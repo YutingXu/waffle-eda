@@ -53,6 +53,31 @@ function harness() {
   assert.deepEqual(ran, ["new", "saved", "frame first"]);
 }
 
+// By default a prepared worker's dispatch follows the staging task as a microtask: it is out
+// before a frame that is already due, and a newer edit or a hold still stops it.
+{
+  const frames = [], ran = [];
+  const p = WaffleEditPipeline.create({afterFrame: fn => frames.push(fn)}, () => true);
+  const worker = label => p.stage("pours", "viewport", () => ran.push(label), {short:true, dispatchWorker:true});
+  worker("obsolete");
+  worker("first");
+  assert.deepEqual(ran, [], "the staging task itself dispatches nothing");
+  queueMicrotask(() => {
+    assert.deepEqual(ran, ["first"], "dispatched before any frame or timer");
+    frames.splice(0).forEach(fn => fn());
+    assert.deepEqual(ran, ["first"], "the frame does not run the job again");
+    p.supersede();
+    worker("saved");
+    const release = p.holdFrom("pours");
+    queueMicrotask(() => {
+      assert.deepEqual(ran, ["first"], "a hold keeps the dispatch back");
+      release();
+      frames.splice(0).forEach(fn => fn());
+      assert.deepEqual(ran, ["first", "saved"]);
+    });
+  });
+}
+
 for (const [contactTime, projectionTime, firstTurn, secondTurn] of [
   [2,1,["contacts","airwires","inline"],["contacts","airwires","inline"]],
   [5,1,["contacts"],["contacts","airwires","inline"]],

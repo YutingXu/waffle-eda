@@ -283,10 +283,59 @@ async function main() {
   assert.equal(P.live.last.transport.mode,"scoped-snapshot","dynamic rules refresh query anchors and project context");
   move(11.75);
   await settle("room query inputs change on the next edit");
-  assert.equal(P.live.last.transport.mode,"scoped-snapshot");
+  // An item edit alone travels as rows; the worker gives its project, board and item array new
+  // identities so the room query is read again. The copper below must equal a native save's.
+  assert.equal(P.live.last.transport.mode,"scoped-journal");
   const scoped = nativeRoundTrip(project), typedBoard = scoped.documents.find(d => d.kind === "pcb");
   assert.deepEqual(P.stale(typedBoard,defs,{project:scoped}),[],"native save keeps typed-rule copper current");
   assert.deepEqual(typedBoard.pcbDrawing.pours.map(r => r.data),board.pcbDrawing.pours.map(r => r.data));
+  // The track leaves the room and returns. Each time its clearance follows the room rule in the
+  // worker's mirror, whose rows are the ones it held: the copper equals a repour from nothing.
+  // The room rule decides the copper only while the track is in the room (checked on a saved copy).
+  const ruleMatters = () => {
+    const copy = nativeRoundTrip(project), b = copy.documents.find(d => d.kind === "pcb");
+    const copper = () => P.repourAll(b,defs,{project:copy,reuse:false}).regions.map(r => r.data).join("|");
+    const on = copper();
+    WaffleProjectRules.edit(copy, book => { book.list.find(r => r.name === "Wide room").enabled = false; });
+    return on !== copper();
+  };
+  // A via enters the board inside the room, leaves it and returns (the track is wider than the room,
+  // so the room rule never names it).
+  const via = {id:"room-via",kind:"via",layer:"Multi",net:"SIG",x:15,y:13,diameter:.65,drill:.3};
+  const place = fn => host.edit(fn);
+  for (const [step,inside] of [[() => board.items.push(via),true],[() => { via.x = 30; },false],[() => { via.x = 16; },true],[() => { via.x = 31; via.y = 20; },false],[() => { via.x = 17; via.y = 12; },true]]) {
+    place(step);
+    await settle("a via crosses the room's boundary");
+    assert.equal(P.live.last.transport.mode,"scoped-journal");
+    const fresh = P.repourAll(board,defs,{project,reuse:false});
+    assert.deepEqual(board.pcbDrawing.pours.map(r => r.data),fresh.regions.map(r => r.data),"copper with the via at " + via.x + ", " + via.y);
+    assert.equal(ruleMatters(),inside,"the room rule decides the copper with the via at " + via.x + ", " + via.y + ": " + inside);
+  }
+  place(() => { board.items.splice(board.items.indexOf(via),1); });
+  await settle("the via is deleted");
+  assert.deepEqual(board.pcbDrawing.pours.map(r => r.data),P.repourAll(board,defs,{project,reuse:false}).regions.map(r => r.data));
+
+  // What an edit touches beyond the edited objects comes from the rules kit's scope table: the tile
+  // preview and the reuse of prepared inputs go by it (scopeTouched: the unedited items, or null for
+  // any of them).
+  {
+    assert.equal(P._internal.narrowScopes(board,defs,project),true,"a room scope can be narrowed");
+    const table = P._internal.scopeTable(), row = board.items.find(item => item.id === "track");
+    assert.equal(P._internal.scopeTouched(table,board,defs,project,null),null,"the first reading names every object");
+    assert.deepEqual(P._internal.scopeTouched(table,board,defs,project,{ids:new Set([row.id]),items:new Map([[row.id,row]])}),[],"a moved track touches no other object");
+    assert.equal(P._internal.scopeTouched(table,board,defs,project,null),null,"a change that is not only items names every object");
+  }
+  // The refill worker stays warm between edits while live pours are on and its board is in view
+  // (the client's idle timer asks; tests/checks/drc-worker-mirror.cjs covers the timer).
+  assert.equal(P._internal.keepRefillWorker(),true,"live pours on a mirrored board keep the refill worker");
+  {
+    const power = globalThis.WafflePower;
+    globalThis.WafflePower = {...power, efficient:() => true};
+    assert.equal(P._internal.keepRefillWorker(),false,"energy saving lets it retire");
+    globalThis.WafflePower = {...power, visible:() => false};
+    assert.equal(P._internal.keepRefillWorker(),false,"a hidden editor lets it retire");
+    globalThis.WafflePower = power;
+  }
 
   P.live.useWorker(false);
   const last = commits;

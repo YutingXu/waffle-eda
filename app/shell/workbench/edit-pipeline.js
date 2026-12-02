@@ -4,7 +4,11 @@
 globalThis.WaffleEditPipeline = (() => {
   const phases = Object.freeze({connectivity: 0, airwires: 1, pours: 2, rules: 3, idle: 4});
 
-  function create(idle, visible, nextTask = callback => setTimeout(callback, 0), now = () => performance.now()) {
+  // beforeFrame runs a prepared worker's dispatch. A timer loses to a frame that is already due and
+  // then waits for that frame's whole paint, so by default the dispatch follows the edit's own task
+  // as a microtask: the worker computes while the frame paints.
+  function create(idle, visible, nextTask, now = () => performance.now(), beforeFrame = nextTask || (callback => queueMicrotask(callback))) {
+    nextTask ||= callback => setTimeout(callback, 0);
     const pending = new Map(), newest = new Map(), holds = new Map();
     let turn = null, waitingIdle = null, painted = false, running = false;
 
@@ -79,9 +83,10 @@ globalThis.WaffleEditPipeline = (() => {
       newest.set(key, token);
       pending.set(key, job);
       if (rank < phases.idle) cancelIdle();
-      // A warm worker may start independently of the first paint and connectivity.
-      // The frame never waits for it. A save, hidden view or newer edit takes priority.
-      if (dispatchWorker && visible() && rank < firstHeld()) nextTask(() => {
+      // A warm worker may start independently of the first paint and connectivity. The frame waits
+      // only for the dispatch itself (under a millisecond: the changed objects' diff and one post).
+      // A save, hidden view or newer edit takes priority.
+      if (dispatchWorker && visible() && rank < firstHeld()) beforeFrame(() => {
         if (pending.get(key) === job && visible() && rank < firstHeld()) run(job);
       });
       resume();

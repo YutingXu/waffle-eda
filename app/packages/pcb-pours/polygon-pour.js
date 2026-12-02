@@ -382,11 +382,14 @@ globalThis.WafflePolygonPour=(()=>{
         };
         for(let i=0;i<n;i++)splitEdge(i,emit);
         const edges=writer.edges();
+        // stats.witness (ordinaryWitness): where the split pieces still meet, and the pieces.
+        if(stats.witness){intersections(edges,dirty.subarray(0,written),(e,x,y)=>{stats.witness.push(e,x,y);});stats.pieces=edges;return stats.witness.length?null:edges;}
         return intersections(edges,dirty.subarray(0,written))?null:edges;
       }
       stats.passes=2;
       const planar=completeSplit();
       if(planar)return planar;
+      if(stats.witness)return E;
       // The original intersection stream is already in discovery order.
       // Its rounded points seed the first snap round without another grid search.
       const hot=snapPixels(E,visit=>{
@@ -944,6 +947,292 @@ globalThis.WafflePolygonPour=(()=>{
     // The most words of component records the engine reassembles (bridge.js componentWords). A
     // partitioned solve that passes it stops at once; the whole task then solves in one call.
     const componentWords=()=>globalThis.WaffleEngine?.componentWords||Infinity;
+    // ---- A cache that outlives its shape objects (cache.content: the exact refill of a board whose
+    // rules read other objects prepares every shape again), by content. shapeDigests: two numbers a
+    // shape (four 32-bit lanes over its class, sign, vertices and edge tags); groupKey: a group's
+    // shapes in order, its exterior winding, K and the board flag. Equal digests are taken as equal
+    // content, as equal task hashes are (jobWords).
+    function shapeDigests(shapes){
+      const out=new Float64Array(2*shapes.length);
+      for(let k=0;k<shapes.length;k++){
+        const {cls,sign,ring,tags}=shapes[k];
+        let a=0x811c9dc5,b=0x9e3779b9,c=0x85ebca6b,d=0xc2b2ae35,v=cls*4+(sign>0?1:0)+(tags?2:0);
+        a=Math.imul(a^v,0x01000193);b=Math.imul((b<<5|b>>>27)^ring.length,0x9e3779b1);
+        for(let i=0;i<ring.length;i++){
+          v=ring[i];
+          a=Math.imul(a^v,0x01000193);b=Math.imul((b<<5|b>>>27)^v,0x9e3779b1);
+          c=Math.imul(c+v|0,0x85ebca6b);c^=c>>>15;d=Math.imul(d^(v+0x165667b1|0),0xc2b2ae35);d=d<<13|d>>>19;
+        }
+        if(tags)for(let i=0;i<tags.length;i++){
+          v=tags[i];
+          a=Math.imul(a^v,0x01000193);b=Math.imul((b<<5|b>>>27)^v,0x9e3779b1);
+          c=Math.imul(c+v|0,0x85ebca6b);c^=c>>>15;d=Math.imul(d^(v+0x165667b1|0),0xc2b2ae35);d=d<<13|d>>>19;
+        }
+        out[2*k]=(a>>>0)*2097152+((b>>>0)>>>11);out[2*k+1]=(c>>>0)*2097152+((d>>>0)>>>11);
+      }
+      return out;
+    }
+    function groupKey(digests,exterior,K,hasBoard){
+      let a=0x811c9dc5^K,b=hasBoard?0x9e3779b9:0x7f4a7c15,c=0x85ebca6b,d=0xc2b2ae35;
+      const word=v=>{
+        a=Math.imul(a^v,0x01000193);b=Math.imul((b<<5|b>>>27)^v,0x9e3779b1);
+        c=Math.imul(c+v|0,0x85ebca6b);c^=c>>>15;d=Math.imul(d^(v+0x165667b1|0),0xc2b2ae35);d=d<<13|d>>>19;
+      };
+      for(let i=0;i<digests.length;i++){const x=digests[i];word(x>>>0);word(Math.floor(x/4294967296));}
+      word(digests.length);for(let i=0;i<exterior.length;i++)word(exterior[i]);
+      return (a>>>0).toString(36)+"."+(b>>>0).toString(36)+"."+(c>>>0).toString(36)+"."+(d>>>0).toString(36);
+    }
+    // ---- A snap-rounded component solved again only where it changed (windowPatch).
+    // The component's directed boundary rows are pieces of its input edges between hot pixels (snap
+    // rounding: every edge end and every rounded crossing; an edge is routed through each hot pixel it
+    // meets). A changed shape adds or removes hot pixels only within a unit of its own edges, old and
+    // new, and winds only inside its own box. So, with a window W around the changed boxes (grown by
+    // WIN_CORE + WIN_GUARD):
+    //  - an old row that does not meet W is a new row (its ends, its input edge and the winding on
+    //    both sides are unchanged);
+    //  - the shapes with an edge within WIN_REACH of W, solved alone in the same snap round with the
+    //    winding of the others at W as their exterior, give every hot pixel in W, so every row with
+    //    both ends in W, and for a row that leaves W its end inside, its direction and its tag;
+    //  - the end outside W of such a row is the end of the old row on the same input edge that leaves
+    //    W on that side: the hot pixels on the edge outside W are the old ones.
+    // The rows keep the solver's order (by shape, input edge, position along the edge). Windows that
+    // one old row joins become one. Anything this cannot show (an ambiguous input edge, an old row
+    // without its new row, a window that needs a second snap round) returns null and the caller
+    // solves the component in full. tests/pcb/engine-pour.cjs compares it with full solves.
+    const WIN_CORE=3,WIN_GUARD=8,WIN_REACH=4,WIN_CHANGED=24,WIN_SHARE=.5;
+    const winGrow=(b,g)=>[b[0]-g,b[1]-g,b[2]+g,b[3]+g];
+    const winJoin=(a,b)=>[Math.min(a[0],b[0]),Math.min(a[1],b[1]),Math.max(a[2],b[2]),Math.max(a[3],b[3])];
+    const winMeets=(a,b)=>a[0]<=b[2]&&a[1]<=b[3]&&a[2]>=b[0]&&a[3]>=b[1];
+    const winHolds=(x,y,b)=>x>=b[0]&&x<=b[2]&&y>=b[1]&&y<=b[3];
+    // Whether the closed segment meets the closed box.
+    function winSegment(ax,ay,bx,by,b){
+      if(ax<b[0]&&bx<b[0]||ax>b[2]&&bx>b[2]||ay<b[1]&&by<b[1]||ay>b[3]&&by>b[3])return false;
+      const dx=bx-ax,dy=by-ay;let t0=0,t1=1;
+      for(let side=0;side<4;side++){
+        const p=side===0?-dx:side===1?dx:side===2?-dy:dy,q=side===0?ax-b[0]:side===1?b[2]-ax:side===2?ay-b[1]:b[3]-ay;
+        if(p===0){if(q<0)return false;continue;}
+        const r=q/p;
+        if(p<0){if(r>t1)return false;if(r>t0)t0=r;}else{if(r<t0)return false;if(r<t1)t1=r;}
+      }
+      return true;
+    }
+    // The input edges of `ring` (start vertex index, among `list` or all) a row can lie on: both row
+    // ends within .75 of the edge (a hot pixel an edge meets is within half a unit of it), over a
+    // stretch of the edge longer than nothing. Writes up to two into `into`, returns how many (3: more).
+    function winEdges(ring,list,x1,y1,x2,y2,into){
+      const n=ring.length,count=list?list.length:n>>1;let found=0;
+      for(let q=0;q<count;q++){
+        const i=list?list[q]:2*q,j=i+2===n?0:i+2,ax=ring[i],ay=ring[i+1],dx=ring[j]-ax,dy=ring[j+1]-ay,L=dx*dx+dy*dy;
+        if(!L)continue;
+        let t=((x1-ax)*dx+(y1-ay)*dy)/L,u=((x2-ax)*dx+(y2-ay)*dy)/L;
+        t=t<0?0:t>1?1:t;u=u<0?0:u>1?1:u;
+        if(t===u)continue;
+        if(Math.abs(ax+t*dx-x1)>.75||Math.abs(ay+t*dy-y1)>.75||Math.abs(ax+u*dx-x2)>.75||Math.abs(ay+u*dy-y2)>.75)continue;
+        if(found<2)into[found]=i;
+        found++;
+      }
+      return found;
+    }
+    const winParam=(ring,i,x,y)=>{const j=i+2===ring.length?0:i+2;return (x-ring[i])*(ring[j]-ring[i])+(y-ring[i+1])*(ring[j+1]-ring[i+1]);};
+    function winWinding(ring,x,y){
+      let w=0;
+      for(let k=0,j=ring.length-2;k<ring.length;j=k,k+=2){
+        const ax=ring[j],ay=ring[j+1],bx=ring[k],by=ring[k+1];
+        if((ay<=y)===(by<=y))continue;
+        const side=(bx-ax)*(y-ay)-(by-ay)*(x-ax);
+        if(ay<=y&&side>0)w++;else if(by<=y&&side<0)w--;
+      }
+      return w;
+    }
+    // Whether the ordinary split of the shapes around window W provably leaves a crossing inside W
+    // (so the whole component needs the snap round, whatever changes away from W). `members` are all
+    // the shapes with an edge within WIN_REACH of W. A split piece with both ends in W is the full
+    // solve's piece: its ends are crossings of edges that pass through W, all of them here. The proof
+    // is a remaining crossing in W with every piece near it of that kind.
+    function ordinaryWitness(members,W){
+      const stats={witness:[]};
+      planarize(edgeList(members),stats);
+      const h=stats.witness,F=stats.pieces;
+      if(!h.length||!F)return false;
+      const inner=winGrow(W,-2),n=F.X1.length;
+      for(let q=0;q<h.length&&q<96;q+=3){
+        const x=h[q+1],y=h[q+2];
+        if(!winHolds(x,y,inner))continue;
+        const near=[x-2,y-2,x+2,y+2];let sound=true,count=0;
+        for(let e=0;e<n&&sound;e++){
+          if(!winSegment(F.X1[e],F.Y1[e],F.X2[e],F.Y2[e],near))continue;
+          count++;
+          if(!winHolds(F.X1[e],F.Y1[e],W)||!winHolds(F.X2[e],F.Y2[e],W))sound=false;
+        }
+        if(sound&&count>1)return true;
+      }
+      return false;
+    }
+    // A few places where a component provably needs the snap round (boxes: each witness window grown
+    // by WIN_REACH; a later change that keeps clear of one leaves its proof standing).
+    function findWitnesses(shapes,boxes){
+      const n=shapes.length,found=[];let seed=n*2654435761>>>0,spent=0;
+      for(let tries=0;tries<WIN_TRIES&&found.length<4*WIN_KNOWN&&spent<WIN_SPEND;tries++){
+        seed=Math.imul(seed,1664525)+1013904223>>>0;
+        const i=seed%n,r=shapes[i].ring,v=2*((seed>>>8)%(r.length>>1));
+        // A window around one vertex of one shape.
+        const W=[r[v]-WIN_SPAN,r[v+1]-WIN_SPAN,r[v]+WIN_SPAN,r[v+1]+WIN_SPAN],reach=winGrow(W,WIN_REACH),members=[];
+        for(let k=0;k<n&&members.length<=WIN_CROWD;k++){
+          if(boxes[4*k]>reach[2]||boxes[4*k+2]<reach[0]||boxes[4*k+1]>reach[3]||boxes[4*k+3]<reach[1])continue;
+          const g=shapes[k].ring;
+          for(let a=0;a<g.length;a+=2){const b=a+2===g.length?0:a+2;if(winSegment(g[a],g[a+1],g[b],g[b+1],reach)){members.push(shapes[k]);spent+=g.length;break;}}
+        }
+        if(members.length<2||members.length>WIN_CROWD)continue;
+        if(ordinaryWitness(members,W))found.push(reach[0],reach[1],reach[2],reach[3]);
+      }
+      return Int32Array.from(found);
+    }
+    // donor: {snapped: {edges, metrics}, keys (shapeDigests), boxes (four numbers a shape)} of the
+    // component before the change; shapes, keys, boxes: the component now; exterior: its exterior
+    // winding (the donor's). Returns {edges, metrics, window: {shapes, windows}} or null.
+    // donor.witnesses (findWitnesses): with `proof`, null unless one stands clear of every window.
+    function windowPatch(donor,shapes,keys,boxes,exterior,K,hasBoard,proof=false){
+      const R=donor.snapped.edges,nOld=donor.keys.length>>1,nNew=shapes.length,rows=R.length/6;
+      // 1. The shapes both have, in order.
+      const where=new Map();
+      for(let o=0;o<nOld;o++){const k=donor.keys[2*o],l=where.get(k);if(l===undefined)where.set(k,o);else if(typeof l==="number")where.set(k,[l,o]);else l.push(o);}
+      const toOld=new Int32Array(nNew).fill(-1),toNew=new Int32Array(nOld).fill(-1),taken=new Map();
+      let last=-1,changedCount=0;
+      for(let i=0;i<nNew;i++){
+        const l=where.get(keys[2*i]);if(l===undefined){changedCount++;continue;}
+        let o=-1;
+        if(typeof l==="number"){if(toNew[l]<0)o=l;}
+        else{let at=taken.get(l)||0;while(at<l.length&&toNew[l[at]]>=0)at++;taken.set(l,at);if(at<l.length)o=l[at];}
+        if(o<0||donor.keys[2*o+1]!==keys[2*i+1]){changedCount++;continue;}
+        if(o<last)return null;
+        last=o;toOld[i]=o;toNew[o]=i;
+      }
+      let windows=[];
+      for(let o=0;o<nOld;o++)if(toNew[o]<0){changedCount++;windows.push(winGrow([donor.boxes[4*o],donor.boxes[4*o+1],donor.boxes[4*o+2],donor.boxes[4*o+3]],WIN_CORE+WIN_GUARD));}
+      if(changedCount>WIN_CHANGED)return null;
+      for(let i=0;i<nNew;i++)if(toOld[i]<0)windows.push(winGrow([boxes[4*i],boxes[4*i+1],boxes[4*i+2],boxes[4*i+3]],WIN_CORE+WIN_GUARD));
+      // 2. Windows that touch, or that one old row passes through, become one rectangle.
+      const hit=new Int32Array(rows).fill(-1);
+      for(let again=true;again;){
+        again=false;
+        for(let a=0;a<windows.length;a++)for(let b=a+1;b<windows.length;b++)if(winMeets(winGrow(windows[a],2*WIN_REACH),windows[b])){windows[a]=winJoin(windows[a],windows[b]);windows.splice(b,1);b=a;}
+        hit.fill(-1);
+        for(let p=0;p<rows&&!again;p++){
+          const x1=R[6*p+1],y1=R[6*p+2],x2=R[6*p+3],y2=R[6*p+4];
+          for(let k=0;k<windows.length;k++)if(winSegment(x1,y1,x2,y2,windows[k])){
+            if(hit[p]<0){hit[p]=k;continue;}
+            windows[hit[p]]=winJoin(windows[hit[p]],windows[k]);windows.splice(k,1);again=true;break;
+          }
+        }
+      }
+      const standing=[],wit=donor.witnesses;
+      if(wit)for(let q=0;q<wit.length;q+=4){
+        const box=[wit[q],wit[q+1],wit[q+2],wit[q+3]];
+        if(!windows.some(w=>winMeets(winGrow(w,WIN_REACH),box)))standing.push(box[0],box[1],box[2],box[3]);
+      }
+      if(proof&&!standing.length)return null;
+      // Where each old shape's rows are (the rows are in shape order).
+      const from=new Int32Array(nOld+1);
+      for(let p=0;p<rows;p++)from[R[6*p]+1]++;
+      for(let o=0;o<nOld;o++)from[o+1]+=from[o];
+      for(let p=0;p<rows;p++)if(hit[p]>=0&&toNew[R[6*p]]<0);else if(toNew[R[6*p]]<0)return null; // a changed shape's row outside the windows
+      // 3. Each window's shapes, solved with the winding of the others at the window.
+      const fresh=new Map(),pair=new Int32Array(2);let included=0,weight=0,total=0; // fresh: new shape -> rows [x1,y1,x2,y2,tag,edge,t] flat
+      for(let i=0;i<nNew;i++)total+=shapes[i].ring.length;
+      const push=(i,x1,y1,x2,y2,tag,e,t)=>{let l=fresh.get(i);if(!l)fresh.set(i,l=[]);l.push(x1,y1,x2,y2,tag,e,t);};
+      for(let k=0;k<windows.length;k++){
+        const W=windows[k],reach=winGrow(W,WIN_REACH),members=[],lists=[],ext=Int32Array.from(exterior),memberOf=new Map();
+        for(let i=0;i<nNew;i++){
+          if(boxes[4*i]>reach[2]||boxes[4*i+2]<reach[0]||boxes[4*i+1]>reach[3]||boxes[4*i+3]<reach[1])continue;
+          const s=shapes[i],r=s.ring,list=[];
+          for(let a=0;a<r.length;a+=2){const b=a+2===r.length?0:a+2;if(winSegment(r[a],r[a+1],r[b],r[b+1],reach))list.push(a);}
+          if(list.length){memberOf.set(i,members.length);members.push(i);lists.push(list);weight+=r.length;}
+          else if(winHolds(W[0],W[1],[boxes[4*i],boxes[4*i+1],boxes[4*i+2],boxes[4*i+3]]))ext[s.cls]+=winWinding(r,W[0],W[1])*s.sign;
+        }
+        if(weight>total*WIN_SHARE)return null;
+        included+=members.length;
+        if(!members.length)continue;
+        const sub=globalThis.WaffleEngine?.pourSolve({K,hasBoard,minArea:0,minSize:0,shapes:members.map(i=>shapes[i]),anchors:[]},2,ext);
+        if(!sub||sub.metrics[0]!==13)return null;
+        // The old rows that leave this window, by new shape and input edge.
+        const crossing=new Map(),used=new Set();
+        for(let p=0;p<rows;p++){
+          if(hit[p]!==k)continue;
+          const x1=R[6*p+1],y1=R[6*p+2],x2=R[6*p+3],y2=R[6*p+4];
+          if(winHolds(x1,y1,W)&&winHolds(x2,y2,W))continue;
+          const ni=toNew[R[6*p]],m=ni<0?undefined:memberOf.get(ni);
+          if(m===undefined)return null;
+          if(winEdges(shapes[ni].ring,lists[m],x1,y1,x2,y2,pair)!==1)return null;
+          const key=ni*4194304+pair[0]/2;let l=crossing.get(key);if(!l)crossing.set(key,l=[]);
+          l.push(p);
+        }
+        const E=sub.edges;
+        for(let q=0;q<E.length;q+=6){
+          const m=E[q],ni=members[m],ring=shapes[ni].ring,tag=E[q+5];let x1=E[q+1],y1=E[q+2],x2=E[q+3],y2=E[q+4];
+          if(!winSegment(x1,y1,x2,y2,W))continue;
+          if(winEdges(ring,lists[m],x1,y1,x2,y2,pair)!==1)return null;
+          const e=pair[0],in1=winHolds(x1,y1,W),in2=winHolds(x2,y2,W);
+          if(!in1||!in2){
+            const olds=crossing.get(ni*4194304+e/2)||[],forward=winParam(ring,e,x2,y2)>winParam(ring,e,x1,y1);
+            // An end outside the window is the end, on that side, of the old row on the same input
+            // edge with the same direction and tag.
+            for(let side=0;side<2;side++){
+              if(side?in2:in1)continue;
+              const beyond=winParam(ring,e,side?x2:x1,side?y2:y1)>winParam(ring,e,side?x1:x2,side?y1:y2);
+              let got=-1;
+              for(const p of olds){
+                const ax=R[6*p+1],ay=R[6*p+2],bx=R[6*p+3],by=R[6*p+4];
+                if(used.has(p)&&(winHolds(ax,ay,W)||winHolds(bx,by,W)))continue;
+                if((winParam(ring,e,bx,by)>winParam(ring,e,ax,ay))!==forward||R[6*p+5]!==tag)continue;
+                const ox=side?bx:ax,oy=side?by:ay;
+                if(winHolds(ox,oy,W))continue;
+                if((winParam(ring,e,ox,oy)>winParam(ring,e,side?ax:bx,side?ay:by))!==beyond)continue;
+                if(got>=0)return null;
+                got=p;
+              }
+              if(got<0)return null;
+              used.add(got);
+              if(side){x2=R[6*got+3];y2=R[6*got+4];}else{x1=R[6*got+1];y1=R[6*got+2];}
+            }
+            for(let j=0;j<windows.length;j++)if(j!==k&&winSegment(x1,y1,x2,y2,windows[j]))return null;
+          }
+          push(ni,x1,y1,x2,y2,tag,e,Math.min(winParam(ring,e,x1,y1),winParam(ring,e,x2,y2)));
+        }
+        for(const l of crossing.values())for(const p of l)if(!used.has(p))return null;
+      }
+      // 4. The rows in the solver's order: by shape, input edge and position along it. A shape's old
+      // rows are in that order already; its new rows go where the old rows around them say.
+      let count=0;for(let p=0;p<rows;p++)if(hit[p]<0)count++;
+      for(const l of fresh.values())count+=l.length/7;
+      const out=new Int32Array(6*count),memo=new Map();let at=0;
+      // Whether old row p comes after a new row on edge e at t; null when p's input edge is unclear.
+      const after=(ring,p,e,t)=>{
+        let m=memo.get(p);
+        if(m===undefined){const n=winEdges(ring,null,R[6*p+1],R[6*p+2],R[6*p+3],R[6*p+4],pair);m=n===1?[pair[0],pair[0]]:n===2?[Math.min(pair[0],pair[1]),Math.max(pair[0],pair[1])]:null;memo.set(p,m);}
+        if(!m)return null;
+        if(e<m[0])return true;
+        if(e>m[1])return false;
+        if(m[0]!==m[1])return null;
+        return Math.min(winParam(ring,e,R[6*p+1],R[6*p+2]),winParam(ring,e,R[6*p+3],R[6*p+4]))>t;
+      };
+      for(let i=0;i<nNew;i++){
+        const o=toOld[i],l=fresh.get(i),lo=o<0?0:from[o],hi=o<0?0:from[o+1];
+        if(!l){for(let p=lo;p<hi;p++){if(hit[p]>=0)continue;out[at]=i;for(let c=1;c<6;c++)out[at+c]=R[6*p+c];at+=6;}continue;}
+        const n=l.length/7,order=Array.from({length:n},(_,q)=>q).sort((a,b)=>l[7*a+5]-l[7*b+5]||l[7*a+6]-l[7*b+6]);
+        const kept=[];for(let p=lo;p<hi;p++)if(hit[p]<0)kept.push(p);
+        const ring=shapes[i].ring;let next=0;
+        for(const q of order){
+          const e=l[7*q+5],t=l[7*q+6];
+          // The first kept old row after this new row (they are sorted: a binary search).
+          let a=next,b=kept.length;
+          while(a<b){const mid=a+b>>1,v=after(ring,kept[mid],e,t);if(v===null)return null;if(v)b=mid;else a=mid+1;}
+          for(;next<a;next++){const p=kept[next];out[at]=i;for(let c=1;c<6;c++)out[at+c]=R[6*p+c];at+=6;}
+          out[at]=i;for(let c=0;c<5;c++)out[at+1+c]=l[7*q+c];at+=6;
+        }
+        for(;next<kept.length;next++){const p=kept[next];out[at]=i;for(let c=1;c<6;c++)out[at+c]=R[6*p+c];at+=6;}
+      }
+      return {edges:out,metrics:donor.snapped.metrics,witnesses:Int32Array.from(standing),window:{shapes:included,windows:windows.length}};
+    }
     // A batch first tests the ordinary split. Once any group witnesses a
     // crossing, all groups must use the same snap round, including earlier ones.
     function componentBatch(task,cache){
@@ -960,23 +1249,67 @@ globalThis.WafflePolygonPour=(()=>{
         const head=task.head.subarray(4*g.start,4*(g.start+n));
         return {...base,packed:1,nShapes:n,nAnchors:0,head,data:task.data.subarray(starts[g.start],starts[g.start+n])};
       });
+      // By content: each group's shape digests and key, and the entry it has.
+      const content=!!cache?.content,digests=content?parts.map(p=>shapeDigests(p.shapes)):null;
+      const keys=content?parts.map((p,i)=>groupKey(digests[i],groups[i].base,K,hasBoard)):null;
+      const held=i=>cache.next.get(keys[i])||cache.previous.get(keys[i]);
+      // An unchanged group known to need the snap round settles it for all, as its ordinary solve would.
+      if(content&&!snap)for(let i=0;i<groups.length&&!snap;i++)if(held(i)?.natural)snap=true;
+      // The earlier component most of a changed group's shapes were in (windowPatch's donor).
+      let donors=null;
+      const donorOf=i=>{
+        if(!donors){
+          donors=new Map();
+          for(const e of cache.previous.values())if(e.snapped&&e.keys&&e.snapped.metrics[0]===13)for(let o=0;o<e.keys.length;o+=2)donors.set(e.keys[o],e);
+        }
+        const votes=new Map(),d=digests[i];let best=null,most=0;
+        for(let o=0;o<d.length;o+=2){const e=donors.get(d[o]);if(!e)continue;const v=(votes.get(e)||0)+1;votes.set(e,v);if(v>most){most=v;best=e;}}
+        const ext=groups[i].base;
+        return best&&4*most>=d.length&&best.K===K&&best.hasBoard===hasBoard&&best.exterior.length===ext.length&&best.exterior.every((w,j)=>w===ext[j])?best:null;
+      };
+      const boxesOf=list=>{const b=new Int32Array(4*list.length);list.forEach((s,k)=>{const q=boxOf(s.ring);b[4*k]=q[0];b[4*k+1]=q[1];b[4*k+2]=q[2];b[4*k+3]=q[3];});return b;};
       const run=(i,snap)=>{
         const part=parts[i],exterior=groups[i].base;
         const solve=()=>globalThis.WaffleEngine?.pourSolve(part,snap?2:1,exterior);
         if(!cache)return solve();
         // Tile inputs are immutable. A component can move in the global edge
         // order while its own inputs and surrounding winding stay identical.
-        const shapes=part.shapes,key=shapes[0];
+        const shapes=part.shapes,key=content?keys[i]:shapes[0];
         let entry=cache.next.get(key)||cache.previous.get(key);
-        if(!entry||entry.hasBoard!==hasBoard||entry.exterior.length!==K||
+        if(content)entry||={keys:digests[i],boxes:null,exterior,K,hasBoard};
+        else if(!entry||entry.hasBoard!==hasBoard||entry.exterior.length!==K||
            !exterior.every((w,j)=>w===entry.exterior[j])||entry.shapes.length!==shapes.length||
            !shapes.every((s,j)=>s===entry.shapes[j]))entry={shapes,exterior,hasBoard};
         let result=snap?entry.snapped:entry.ordinary;
         if(!result){
-          result=solve();if(!result)return null;
-          // A forced snap cannot establish whether the ordinary split worked.
-          if(!snap)entry.ordinary=result;
-          if(snap||result.metrics[0]===13)entry.snapped=result;
+          if(content)entry.boxes||=boxesOf(shapes);
+          // A large component a few shapes changed in: only around them (windowPatch). Before the
+          // snap round is settled, only with a witness of the donor's that the change left standing:
+          // the component then needs the snap round as surely as its ordinary solve would show.
+          const donor=content&&shapes.length>=WIN_MIN&&!entry.snapped?donorOf(i):null;
+          // Any failure inside the windowed solve means a full solve, never a failed pour.
+          let patched=null;
+          if(donor&&(snap||donor.witnesses?.length))try{patched=windowPatch(donor,shapes,digests[i],entry.boxes,exterior,K,hasBoard,!snap);}catch{patched=null;}
+          if(donor&&cache.stats){const k=patched?"windowed":snap||donor.witnesses?.length?"windowDeclined":"windowUnproven";cache.stats[k]=(cache.stats[k]||0)+1;}
+          if(patched){
+            entry.snapped=patched;entry.witnesses=patched.witnesses;
+            if(!snap)entry.natural=true;
+            result=patched;
+          }else{
+            result=solve();if(!result)return null;
+            // A forced snap cannot establish whether the ordinary split worked.
+            if(!snap){
+              entry.ordinary=result;
+              if(content){
+                entry.natural=result.metrics[0]===13;
+                if(entry.natural&&shapes.length>=WIN_MIN){
+                  try{entry.witnesses=findWitnesses(shapes,entry.boxes);}catch{entry.witnesses=null;}
+                  if(cache.stats)cache.stats.witnesses=(cache.stats.witnesses||0)+(entry.witnesses?.length||0)/4;
+                }
+              }
+            }
+            if(snap||result.metrics[0]===13)entry.snapped=result;
+          }
         }
         cache.next.set(key,entry);
         return result;
@@ -993,6 +1326,21 @@ globalThis.WafflePolygonPour=(()=>{
         metrics[0]=Math.max(metrics[0],r.metrics[0]);for(let k=1;k<5;k++)metrics[k]+=r.metrics[k];
         results[i]=r;length+=r.edges.length;
       }
+      // Keep a few small groups known to need the snap round: when the one that showed it changes,
+      // the next solve still starts in that round (their ordinary solves are cheap).
+      if(content&&snap){
+        let known=0;const small=[];
+        for(let i=0;i<groups.length;i++){
+          const e=cache.next.get(keys[i]);
+          if(e?.natural)known++;
+          else if(e&&e.natural===undefined&&parts[i].shapes.length>1&&parts[i].shapes.length<=WIN_WITNESS)small.push(i);
+        }
+        for(let q=0;q<small.length&&q<WIN_TRIES&&known<WIN_KNOWN;q++){
+          const i=small[q],e=cache.next.get(keys[i]),r=globalThis.WaffleEngine?.pourSolve(parts[i],1,groups[i].base);
+          if(!r)continue;
+          e.ordinary=r;e.natural=r.metrics[0]===13;if(e.natural)known++;
+        }
+      }
       const out=new Int32Array(length);let at=0;
       for(let i=0;i<results.length;i++){
         const {edges}=results[i],{indices}=groups[i];out.set(edges,at);
@@ -1001,6 +1349,7 @@ globalThis.WafflePolygonPour=(()=>{
       }
       return {edges:out,metrics};
     }
+    const WIN_MIN=64,WIN_WITNESS=12,WIN_TRIES=96,WIN_KNOWN=3,WIN_SPAN=96,WIN_CROWD=160,WIN_SPEND=400000;
     function solvePiece(task){
       return task.groups?componentBatch(task):globalThis.WaffleEngine?.pourSolve(task,3,task.componentData);
     }
@@ -1317,7 +1666,7 @@ globalThis.WafflePolygonPour=(()=>{
       const join=(a,b)=>{a=find(a);b=find(b);if(a!==b)parent[a<b?b:a]=a<b?a:b;};
       return {find,join};
     }
-    return {unionFind,partitionSteps,solvePiece,componentSteps,orient,edgeList,planarize,merge,classify,classifyRays,trace,simplify,area2,boxOf,pointInRing,islands,overlayRings,overlayInt,segmentsTouch,touches,pourInside,solve,solveSteps,keep,keepSolved,canonical,pack,unpack,spans,convolution,boxSlit,shapeIslands};
+    return {unionFind,partitionSteps,solvePiece,componentSteps,windowPatch,shapeDigests,findWitnesses,ordinaryWitness,orient,edgeList,planarize,merge,classify,classifyRays,trace,simplify,area2,boxOf,pointInRing,islands,overlayRings,overlayInt,segmentsTouch,touches,pourInside,solve,solveSteps,keep,keepSolved,canonical,pack,unpack,spans,convolution,boxSlit,shapeIslands};
   }
   // ------------------------------------------------------- tiled repour
   // PourTiles keeps each pour as a grid of square tiles in the pour's integer
@@ -1433,11 +1782,41 @@ globalThis.WafflePolygonPour=(()=>{
       const holes=isl.holes.map(h=>{area+=area2(h.ring);return h.ring;});
       return {ring,holes,linked:isl.links.length>0,area:area/2,box,sides,kept:true};
     }
+    // A shape far larger than the tile, as the tile needs it: on each side of the tile's box (grown by
+    // THIN_MARGIN), a run of vertices beyond that side keeps its first and last vertex. The edges
+    // that enter the box are the shape's own (a seam crossing is the same point in both tiles), the
+    // ones made lie beyond the side, and no winding inside the box changes. A pour outline, a long
+    // track or a plane boundary then costs a tile the vertices near it, not all of them.
+    const THIN_MIN=24,THIN_MARGIN=64;
+    function thinned(e,b){
+      const ring=e.ring,q=e.box,x0=b[0]-THIN_MARGIN,y0=b[1]-THIN_MARGIN,x1=b[2]+THIN_MARGIN,y1=b[3]+THIN_MARGIN;
+      if(ring.length<THIN_MIN||(q[0]>=x0&&q[1]>=y0&&q[2]<=x1&&q[3]<=y1))return e;
+      const lim=[x0,y0,x1,y1];
+      let P=ring;
+      for(let side=0;side<4;side++){
+        const n=P.length>>1;if(n<4)break;
+        const axis=side&1,v=lim[side],lower=side<2;
+        let out=null;
+        for(let i=0;i<n;i++){
+          const c=P[2*i+axis],h=P[2*((i+n-1)%n)+axis],j=P[2*((i+1)%n)+axis];
+          if(lower?c<v&&h<v&&j<v:c>v&&h>v&&j>v){if(!out){out=[];for(let k=0;k<2*i;k++)out.push(P[k]);}continue;}
+          if(out)out.push(P[2*i],P[2*i+1]);
+        }
+        if(out)P=out;
+      }
+      if(P===ring)return e;
+      if(P.length<6)return null;
+      const thin=Int32Array.from(P);
+      return {cls:e.cls,sign:e.sign,ring:thin,box:boxOf(thin)};
+    }
     function solveTile(s,t,cache){
       const b=tileBox(s,t),shapes=[];let bx0=b[0],by0=b[1],bx1=b[2],by1=b[3],outline=false;
       const take=e=>{
-        const q=e.box;if(q[2]<b[0]||q[0]>b[2]||q[3]<b[1]||q[1]>b[3])return;
-        shapes.push(e);if(e.cls===0)outline=true;
+        let q=e.box;if(q[2]<b[0]||q[0]>b[2]||q[3]<b[1]||q[1]>b[3])return;
+        const cls=e.cls;
+        e=thinned(e,b);if(!e)return;
+        q=e.box;
+        shapes.push(e);if(cls===0)outline=true;
         if(q[0]<bx0)bx0=q[0];if(q[1]<by0)by0=q[1];if(q[2]>bx1)bx1=q[2];if(q[3]>by1)by1=q[3];
       };
       for(const e of s.global)take(e);
@@ -2104,6 +2483,7 @@ globalThis.WafflePolygonPour=(()=>{
     return (rules?.list||[]).some(r=>r.enabled!==false&&r.type==="polygonConnect"&&
       (r.style&&r.style!=="polygon"||Object.values(r.kinds||{}).some(k=>k.style&&k.style!=="polygon")));
   }
+  const autoConnections=s=>!!s.net&&(s.connectStyle==="auto"||s.viaConnectStyle==="auto");
   function variableConnections(s,connectRules){
     return !!s.net&&(s.connectStyle==="auto"||s.viaConnectStyle==="auto"||connectRules);
   }
@@ -2228,6 +2608,7 @@ globalThis.WafflePolygonPour=(()=>{
   // Journaled item deltas can also reuse the preparation of unaffected
   // objects in an unchanged integer frame. Scoped clearance rules can read other
   // objects, so those rules always evaluate on the complete board.
+  const areaNothing=new WeakMap(),AREA_NONE=Object.freeze([]);
   function areaPreparationKey(doc,P,options,connect){
     if(!options.area?.sessions||options.keyed||options.items||options.frame||options.traceClearance||
       typeof options.clearanceFor==="function")return null;
@@ -2235,7 +2616,9 @@ globalThis.WafflePolygonPour=(()=>{
     if(P.clearance==null&&!finite(options.clearance)){
       const scoped=(connect?.compiled?.byType.clearance||rules?.list||[]).some(r=>
         (r.type==null||r.type==="clearance")&&r.enabled!==false&&(!K?.allScope(r.scope)||!K?.allScope(r.scope2)));
-      if(scoped)return null;
+      // Unless the holder asked the rules kit what this change touched and listed those items among
+      // the changed ones (area.narrowed, live-pour-worker.js): the others keep their rules.
+      if(scoped&&!options.area.narrowed)return null;
     }
     return JSON.stringify([P,doc.outline,doc.stackup,rules,options.clearance,options.arcs===false]);
   }
@@ -2543,7 +2926,17 @@ globalThis.WafflePolygonPour=(()=>{
         }
       }
       if(sourceRecords){
-        sourceRecords.set(id,{item:i,def,footprint,decision,shapeStart,shapeEnd:shapes.length,anchorStart,anchorEnd:anchors.length,spokeStart,spokeEnd:spokes.length});
+        // Most items give a pour nothing (another layer, outside its outline). Such an item has one
+        // record for every pour, not one a pour: a board of 70,000 items with 30 pours refilled would
+        // otherwise hold two million records.
+        const nothing=decision===null&&shapes.length===shapeStart&&anchors.length===anchorStart&&spokes.length===spokeStart;
+        let record=nothing?areaNothing.get(i):null;
+        if(!record||record.def!==def||record.footprint!==footprint){
+          record=nothing?{item:i,def,footprint,decision:null,shapes:AREA_NONE,anchors:AREA_NONE,spokes:AREA_NONE}
+            :{item:i,def,footprint,decision,shapeStart,shapeEnd:shapes.length,anchorStart,anchorEnd:anchors.length,spokeStart,spokeEnd:spokes.length};
+          if(nothing)areaNothing.set(i,record);
+        }
+        sourceRecords.set(id,record);
         preparedItems++;
       }
     }
@@ -2869,36 +3262,54 @@ globalThis.WafflePolygonPour=(()=>{
       for(let j=3*t;j<3*t+3;j++)if(!Object.is(A[j],B[j]))return false;
     return true;
   }
+  // ids: the registered arcs a ring's tags name, in order of first use. pattern: a number for the
+  // sequence of the tags as places in ids (untagged edges all alike), 0 when no edge is tagged.
   function areaTagInfo(tags){
-    if(!tags)return {ids:[],pattern:""};
+    if(!tags)return {ids:[],pattern:0};
     let info=areaTagMemo.get(tags);
     if(info)return info;
-    const ids=[],ordinals=new Map();let pattern="";
+    const ids=[],ordinals=new Map();let a=2166136261|0,b=0x9747b28c;
     for(const tag of tags){
-      if(tag<0){pattern+="-,";continue;}
-      if(!ordinals.has(tag)){ordinals.set(tag,ids.length);ids.push(tag);}
-      pattern+=ordinals.get(tag)+",";
+      let place=-1;
+      if(tag>=0){
+        place=ordinals.get(tag);
+        if(place===undefined){place=ids.length;ordinals.set(tag,place);ids.push(tag);}
+      }
+      a=Math.imul(a^place,16777619);b=Math.imul(b^place,0x5bd1e995);b^=b>>>15;
     }
-    info={ids,pattern:ids.length?pattern:""};
+    info={ids,pattern:ids.length?(a>>>0)*2097152+((b>>>0)>>>11):0};
     areaTagMemo.set(tags,info);
     return info;
   }
+  // The inputs of a solve, grouped by content: an input's key is a number made from its ring, class,
+  // sign, tag pattern and the values of its arcs (equal inputs have equal keys; areaDifference compares
+  // the inputs it pairs under a key, value for value). No text of an input is built or kept.
+  const areaBits=new Float64Array(1),areaWords=new Uint32Array(areaBits.buffer);
   function areaInputs(task,arcs){
     const groups=new Map(),records=[];let primitives=0,indexedPrimitives=0;
     for(const shape of task.shapes){
       const info=areaRingInfo(shape.ring),{ids:arcIds,pattern}=areaTagInfo(shape.tags);
-      if(info.key==null){info.key=shape.ring.join(",");indexedPrimitives+=shape.ring.length/2;}
-      // The key is built again only when the class, sign, tags or the values of their arcs differ
-      // from the ones it was built with (the same values give the same text).
+      if(info.h1==null){
+        const ring=shape.ring;let a=2166136261|0,b=0x9747b28c^ring.length;
+        for(let i=0;i<ring.length;i++){const x=ring[i];a=Math.imul(a^x,16777619);b=Math.imul(b^x,0x5bd1e995);b^=b>>>15;}
+        info.h1=a;info.h2=b;indexedPrimitives+=ring.length/2;
+      }
+      // The key is made again only when the class, sign, tags or the values of their arcs differ
+      // from the ones it was made with.
       const v=info.arcValues;
       let same=!!v&&info.tags===shape.tags&&info.cls===shape.cls&&info.sign===shape.sign&&v.length===3*arcIds.length;
       for(let i=0;same&&i<arcIds.length;i++){const t=3*arcIds[i];same=v[3*i]===arcs[t]&&v[3*i+1]===arcs[t+1]&&v[3*i+2]===arcs[t+2];}
       if(!same){
-        let arcKey=pattern+";";const values=new Array(3*arcIds.length);
-        arcIds.forEach((tag,i)=>{arcKey+=arcs[3*tag]+","+arcs[3*tag+1]+","+arcs[3*tag+2]+";";values[3*i]=arcs[3*tag];values[3*i+1]=arcs[3*tag+1];values[3*i+2]=arcs[3*tag+2];});
-        const variant=shape.cls+":"+shape.sign+":"+arcKey;
-        if(info.variant!==variant){info.variant=variant;info.shapeKey=variant+":"+info.key;}
-        Object.assign(info,{arcValues:values,tags:shape.tags,cls:shape.cls,sign:shape.sign});
+        const values=new Array(3*arcIds.length);
+        let a=info.h1,b=info.h2;
+        const mix=x=>{a=Math.imul(a^x,16777619);b=Math.imul(b^x,0x5bd1e995);b^=b>>>15;};
+        mix(shape.cls|0);mix(shape.sign|0);mix(pattern/2097152|0);mix(pattern|0);
+        for(let i=0;i<arcIds.length;i++)for(let j=0;j<3;j++){
+          const x=arcs[3*arcIds[i]+j];values[3*i+j]=x;
+          areaBits[0]=x===0?0:x!==x?NaN:x;mix(areaWords[0]);mix(areaWords[1]);
+        }
+        info.shapeKey=(a>>>0)*2097152+((b>>>0)>>>11);
+        info.arcValues=values;info.tags=shape.tags;info.cls=shape.cls;info.sign=shape.sign;
       }
       const key=info.shapeKey;
       const record={shape,arcIds,box:info.box,k:records.length};
@@ -2906,7 +3317,35 @@ globalThis.WafflePolygonPour=(()=>{
       if(!group)groups.set(key,group=[]);
       group.push(record);records.push(record);primitives+=shape.ring.length/2;
     }
-    return {groups,records,primitives,indexedPrimitives};
+    return {groups,records,primitives,indexedPrimitives,arcs};
+  }
+  // Whether inputs a (of a solve with arcs A) and b (arcs B) are the same input: the same class, sign,
+  // ring, tag pattern and arc values. Two numbers are the same when they print the same.
+  function areaSameInput(a,b,A,B){
+    const p=a.shape,q=b.shape;
+    if(p.cls!==q.cls||p.sign!==q.sign)return false;
+    if(p.ring!==q.ring){
+      const x=p.ring,y=q.ring;
+      if(x.length!==y.length)return false;
+      for(let i=0;i<x.length;i++)if(x[i]!==y[i])return false;
+    }
+    const s=a.arcIds,t=b.arcIds;
+    if(s.length!==t.length)return false;
+    if(s.length&&p.tags!==q.tags){
+      const u=p.tags,v=q.tags;
+      if(u.length!==v.length)return false;
+      const sp=new Map(s.map((id,k)=>[id,k])),tp=new Map(t.map((id,k)=>[id,k]));
+      for(let i=0;i<u.length;i++){
+        const m=u[i],n=v[i];
+        if(m<0||n<0){if(m>=0||n>=0)return false;}
+        else if(sp.get(m)!==tp.get(n))return false;
+      }
+    }
+    for(let k=0;k<s.length;k++)for(let j=0;j<3;j++){
+      const m=A[3*s[k]+j],n=B[3*t[k]+j];
+      if(m!==n&&(m===m||n===n))return false;
+    }
+    return true;
   }
   // The changed records (old ones gone, new ones added) and, when any kept input's arcs moved to other
   // ids (shifted), the map from old to new ids. Without a shift every kept ring keeps its tags.
@@ -2915,6 +3354,8 @@ globalThis.WafflePolygonPour=(()=>{
     const sameIds=(a,b)=>{if(a===b)return true;if(a.length!==b.length)return false;for(let k=0;k<a.length;k++)if(a[k]!==b[k])return false;return true;};
     for(const [key,records] of old.groups){
       const newer=next.groups.get(key),n=newer?Math.min(records.length,newer.length):0;
+      // Two different inputs under one key (their 53-bit keys met): no pairing is known, a full solve.
+      for(let i=0;i<n;i++)if(!areaSameInput(records[i],newer[i],old.arcs,next.arcs))return null;
       for(let i=0;!shifted&&i<n;i++)if(!sameIds(records[i].arcIds,newer[i].arcIds))shifted=true;
       for(let i=n;i<records.length;i++)changed.push(records[i]);
     }
@@ -3665,12 +4106,36 @@ globalThis.WafflePolygonPour=(()=>{
     // No box: a long ring changed only where its vertex list starts (the same edges).
     return b&&b.map((v,k)=>v/job.S+(k%2?job.oy:job.ox));
   }
-  function* areaSolveSteps({job,task,prior,area,hash,stage,j}){
+  // Why no local solve can start, before its inputs are read (areaPatch gives the same reasons).
+  function areaBlocked(job,task,prior,dirtyBoxes){
+    if(!prior)return "first-solve";
+    if(!Array.isArray(dirtyBoxes))return "global-change";
+    if(prior.S!==job.S||prior.ox!==job.ox||prior.oy!==job.oy||prior.hasBoard!==task.hasBoard||prior.K!==task.K)return "frame-or-classes";
+    if(!ordinaryOverlay(prior.solved.stats))return "previous-overlay";
+    return null;
+  }
+  function* areaSolveSteps({job,task,prior,area,hash,stage,j,id}){
+    const blocked=areaBlocked(job,task,prior,area.dirtyBoxes);
+    if(blocked){
+      // A full solve. Its inputs are read only if the next local solve can build on the solution:
+      // one made with snap rounding cannot (areaPatch "previous-overlay"), and reading them costs
+      // about as much as preparing the pour.
+      const t0=now(),mm2=areaOf(job.clear.work),n=task.shapes.length;
+      const stats={fullMm2:mm2,fullShapes:n,checkedPrimitives:0,mode:"full",reason:blocked,mm2,shapes:n};
+      const solved=yield {task,hash,stage,j,job,id};
+      let inputs=null;
+      if(ordinaryOverlay(solved.stats)){
+        const ti=now();inputs=areaInputs(task,job.arcs);
+        Object.assign(stats,{fullPrimitives:inputs.primitives,indexedPrimitives:inputs.indexedPrimitives,primitives:inputs.primitives,tInputs:now()-ti});
+      }
+      stats.milliseconds=now()-t0;
+      return {S:job.S,ox:job.ox,oy:job.oy,K:task.K,hasBoard:task.hasBoard,inputs,solved,stats};
+    }
     const t0=now(),inputs=areaInputs(task,job.arcs),stats={fullMm2:areaOf(job.clear.work),fullShapes:inputs.records.length,
       fullPrimitives:inputs.primitives,indexedPrimitives:inputs.indexedPrimitives,checkedPrimitives:0,tInputs:now()-t0};
     let solved=areaPatch(job,task,prior,inputs,area.dirtyBoxes,stats);    if(typeof solved==="string"){
       Object.assign(stats,{mode:"full",reason:solved,mm2:stats.fullMm2,shapes:stats.fullShapes,primitives:stats.fullPrimitives});
-      solved=yield {task,hash,stage,j,job};
+      solved=yield {task,hash,stage,j,job,id};
     }
     stats.milliseconds=now()-t0;
     return {S:job.S,ox:job.ox,oy:job.oy,K:task.K,hasBoard:task.hasBoard,inputs,solved,stats};
@@ -3879,28 +4344,93 @@ globalThis.WafflePolygonPour=(()=>{
   // dropped when any other edge of the region reaches into that sliver, so
   // the arc contour can never touch or cross another edge.
   function trueArcs(rs,job){const g=trueArcSteps(rs,job);let r=g.next();while(!r.done)r=g.next();return r.value;}
+  // What the last arc scan of an area solve's island found, by ring (areaArcRings): the ring as scanned
+  // (started at a change of tag), its candidate runs [i0, i1, tag, ...] and, for each, the arc's centre
+  // or null when the run was dropped. A run's verdict reads the ring and the edges of the island inside
+  // the arc's circle. The next scan of an island made of the same rings but for a few (the area patch
+  // keeps a ring it did not change as the same object) therefore keeps every verdict whose circle is
+  // clear of the boxes of the rings that went and of the rings that came, and tests only the others,
+  // against the rings near them. Rings last scanned in different islands (two islands joined) are all
+  // tested again. The arcs are the ones a scan of every ring finds.
+  const areaArcRings=new WeakMap(),NO_RUNS=Object.freeze([]);
+  const ARC_DIRTY_MAX=64;
+  // The registered arcs (their ids) a ring's edges are tagged with.
+  function arcTagIds(tags){
+    if(!tags)return NO_RUNS;
+    const ids=[];let seen=null,last=-1;
+    for(let i=0;i<tags.length;i++){
+      const t=tags[i];
+      if(t<0||t===last)continue;
+      last=t;
+      if(seen){if(seen.has(t))continue;seen.add(t);}
+      else if(ids.includes(t))continue;
+      else if(ids.length===16)seen=new Set(ids).add(t);
+      ids.push(t);
+    }
+    return ids.length?ids:NO_RUNS;
+  }
+  // One box per ring around the edges (x0, y0 to x1, y1, in ring order) that the rings in `gone` and
+  // the rings in `came` do not share. A ring's start does not matter.
+  function changedEdgeBoxes(gone,came){
+    let n=0;for(const g of gone)n+=g.length>>1;
+    let size=4;while(size<2*n+1)size<<=1;
+    const table=new Int32Array(size).fill(-1),at=new Int32Array(4*n),owner=new Int32Array(n),used=new Uint8Array(n),mask=size-1;
+    const slot=(a,b,c,d)=>{let h=Math.imul(a,0x9E3779B1)^Math.imul(b,0x85EBCA6B)^Math.imul(c,0xC2B2AE35)^Math.imul(d,0x27D4EB2F);h^=h>>>15;return h&mask;};
+    const grow=(box,a,b,c,d)=>{
+      box??=[Infinity,Infinity,-Infinity,-Infinity];
+      box[0]=Math.min(box[0],a,c);box[1]=Math.min(box[1],b,d);box[2]=Math.max(box[2],a,c);box[3]=Math.max(box[3],b,d);
+      return box;
+    };
+    let e=0;
+    gone.forEach((g,q)=>{
+      const m=g.length>>1;
+      for(let j=0;j<m;j++,e++){
+        const k=(j+1)%m;at[4*e]=g[2*j];at[4*e+1]=g[2*j+1];at[4*e+2]=g[2*k];at[4*e+3]=g[2*k+1];owner[e]=q;
+        let h=slot(at[4*e],at[4*e+1],at[4*e+2],at[4*e+3]);while(table[h]>=0)h=(h+1)&mask;table[h]=e;
+      }
+    });
+    const boxes=[];
+    for(const g of came){
+      const m=g.length>>1;let box=null;
+      for(let j=0;j<m;j++){
+        const k=(j+1)%m,a=g[2*j],b=g[2*j+1],c=g[2*k],d=g[2*k+1];
+        let found=false;
+        for(let h=slot(a,b,c,d);table[h]>=0;h=(h+1)&mask){
+          const i=table[h];
+          if(!used[i]&&at[4*i]===a&&at[4*i+1]===b&&at[4*i+2]===c&&at[4*i+3]===d){used[i]=1;found=true;break;}
+        }
+        if(!found)box=grow(box,a,b,c,d);
+      }
+      if(box)boxes.push(box);
+    }
+    const left=new Array(gone.length).fill(null);
+    for(let i=0;i<n;i++)if(!used[i])left[owner[i]]=grow(left[owner[i]],at[4*i],at[4*i+1],at[4*i+2],at[4*i+3]);
+    for(const box of left)if(box)boxes.push(box);
+    return boxes;
+  }
   // trueArcs as steps: yields every 500 rings and every 2000 candidate runs (live pours).
   function* trueArcSteps(rs,job){
-    const A=job.arcs,S=job.S,ox=job.ox,oy=job.oy,cand=[];
+    const A=job.arcs,S=job.S,ox=job.ox,oy=job.oy;
     const on=(ring,v,t)=>{const n=ring.length>>1,w=v%n;return Math.abs(Math.hypot(ring[2*w]-(A[3*t]-ox)*S,ring[2*w+1]-(A[3*t+1]-oy)*S)-A[3*t+2]*S)<=1.5;};
     const onArc=(ring,i0,i1,t)=>{for(let v=i0;v<=i1;v++)if(!on(ring,v,t))return false;return true;};
+    let cand=null;
     // Split edges keep their arc's tag, so a run can start or end at a
     // crossing: keep the stretches whose vertices are on the circle.
-    const runs=(k,ring,i,j,t)=>{
+    const runs=(ring,i,j,t)=>{
       let a=-1;
       for(let v=i;v<=j+1;v++){
         const ok=v<=j&&on(ring,v,t);
         if(ok&&a<0)a=v;
-        if(!ok&&a>=0){if(v-1-a>=2)cand.push([k,a,v-1,t]);a=-1;}
+        if(!ok&&a>=0){if(v-1-a>=2)cand.push(a,v-1,t);a=-1;}
       }
     };
-    const scan=(r,k)=>{
+    const scan=r=>{
       const n=r.ring.length>>1;
       if(!r.tags||r.tags.length!==n||n<3)return;
       let s=-1;for(let i=0;i<n;i++)if(r.tags[i]!==r.tags[(i+n-1)%n]){s=i;break;}
       if(s<0){
         const t=r.tags[0];if(t<0||n<4||!onArc(r.ring,0,n,t))return;
-        cand.push([k,0,n>>1,t],[k,n>>1,n,t]);return;
+        cand.push(0,n>>1,t,n>>1,n,t);return;
       }
       if(s>0){
         const memo=job.areaExact?areaArcRotation.get(r.ring):null;
@@ -3913,90 +4443,189 @@ globalThis.WafflePolygonPour=(()=>{
       }
       for(let i=0;i<n;){
         let j=i;const t=r.tags[i];while(j<n&&r.tags[j]===t)j++;
-        if(t>=0&&j-i>=2)runs(k,r.ring,i,j,t);
+        if(t>=0&&j-i>=2)runs(r.ring,i,j,t);
         i=j;
       }
     };
-    for(let k=0;k<rs.length;k++){scan(rs[k],k);if(k%500===499)yield;}
-    if(!cand.length)return null;
-    // Uniform grid over every edge of the region.
-    let maxR=1,bx0=Infinity,by0=Infinity,bx1=-Infinity,by1=-Infinity;
-    for(const c of cand)maxR=Math.max(maxR,A[3*c[3]+2]*S);
-    for(const r of rs)for(let i=0;i<r.ring.length;i+=2){const x=r.ring[i],y=r.ring[i+1];if(x<bx0)bx0=x;if(x>bx1)bx1=x;if(y<by0)by0=y;if(y>by1)by1=y;}
-    const cs=Math.max(2*maxR+4,(bx1-bx0)/1024,(by1-by0)/1024),cols=Math.floor((bx1-bx0)/cs)+1,rows=Math.floor((by1-by0)/cs)+1;
-    const cell=(x,y)=>Math.min(rows-1,Math.max(0,Math.floor((y-by0)/cs)))*cols+Math.min(cols-1,Math.max(0,Math.floor((x-bx0)/cs)));
-    // The grid as flat arrays (counts, prefix sums, then the edges of each cell as global edge ids;
-    // first[k] is ring k's first id): no per-cell arrays, and the candidate scan dedupes by a stamp.
-    const first=new Int32Array(rs.length+1);for(let k=0;k<rs.length;k++)first[k+1]=first[k]+(rs[k].ring.length>>1);
-    const ringOf=new Int32Array(first[rs.length]);for(let k=0;k<rs.length;k++)ringOf.fill(k,first[k],first[k+1]);
-    const start=new Int32Array(rows*cols+1);
-    const index=(r,k,put)=>{
-      const g=r.ring,n=g.length>>1,e0=first[k];
-      for(let j=0;j<n;j++){
-        const q=(j+1)%n,c0=cell(Math.min(g[2*j],g[2*q]),Math.min(g[2*j+1],g[2*q+1])),c1=cell(Math.max(g[2*j],g[2*q]),Math.max(g[2*j+1],g[2*q+1]));
-        const r0=Math.floor(c0/cols),r1=Math.floor(c1/cols),k0=c0%cols,k1=c1%cols;
-        for(let a=r0;a<=r1;a++)for(let b=k0;b<=k1;b++){const id=a*cols+b;if(put)put[fill[id]++]=e0+j;else start[id+1]++;}
-      }
+    // Each ring's runs: the ones its last scan found when the ring, its tags and their arcs are the same.
+    const N=rs.length,memo=job.areaExact?new Array(N):null,source=memo&&rs.map(r=>r.ring),sourceTags=memo&&rs.map(r=>r.tags);
+    const lists=new Array(N);
+    let family=null,mixed=false,total=0;
+    const families=memo&&new Set();
+    // The registered arcs a ring's edges are tagged with are the ones its record was made with.
+    const sameArcs=e=>{
+      const B=e.A;
+      if(B===A)return true;
+      for(const t of e.ids)if(!Object.is(A[3*t],B[3*t])||!Object.is(A[3*t+1],B[3*t+1])||!Object.is(A[3*t+2],B[3*t+2]))return false;
+      return true;
     };
-    for(let k=0;k<rs.length;k++){index(rs[k],k,null);if(k%500===499)yield;}
-    for(let c=0;c<rows*cols;c++)start[c+1]+=start[c];
-    const fill=start.slice(0,rows*cols),items=new Int32Array(start[rows*cols]),stamp=new Int32Array(first[rs.length]);
-    for(let k=0;k<rs.length;k++){index(rs[k],k,items);if(k%500===499)yield;}
-    const out=[],TWO=2*Math.PI,wrap=a=>{a%=TWO;return a<0?a+TWO:a;};
-    let done=0;
-    for(const [k,i0,i1,t] of cand){
-      if(++done%2000===0)yield;
-      const g=rs[k].ring,n=g.length>>1,cx=(A[3*t]-ox)*S,cy=(A[3*t+1]-oy)*S,R=A[3*t+2]*S+1;
-      const ang=v=>Math.atan2(g[2*(v%n)+1]-cy,g[2*(v%n)]-cx);
-      let sweep=0;for(let v=i0;v<i1;v++){let d=ang(v+1)-ang(v);while(d>Math.PI)d-=TWO;while(d< -Math.PI)d+=TWO;sweep+=d;}
-      const dir=sweep<0?-1:1,a0=ang(i0);sweep=Math.abs(sweep);
-      if(!(sweep>1e-9&&sweep<TWO-1e-9))continue;
-      const rel=a=>wrap(dir*(a-a0));
-      // The arc only moves the run's chords out to the circle: copper nearer the centre than every
-      // chord of the run (a relief spoke running in to the land's centre) cannot meet it.
-      let rIn=Infinity;
-      for(let v=i0;v<i1;v++){
-        const ax=g[2*(v%n)]-cx,ay=g[2*(v%n)+1]-cy,bx=g[2*((v+1)%n)]-cx,by=g[2*((v+1)%n)+1]-cy,ex=bx-ax,ey=by-ay,l=ex*ex+ey*ey;
-        const f=l>0?Math.max(0,Math.min(1,-(ax*ex+ay*ey)/l)):0;rIn=Math.min(rIn,Math.hypot(ax+f*ex,ay+f*ey));
+    for(let k=0;k<N;k++){
+      const r=rs[k],e=memo?areaArcRings.get(r.ring):null;
+      if(e)families.add(e.family);
+      if(e&&e.tags===r.tags&&e.S===S&&e.ox===ox&&e.oy===oy&&sameArcs(e)){
+        memo[k]=e;
+        if(family===null)family=e.family;else if(family!==e.family)mixed=true;
+        r.ring=e.ring;r.tags=e.rtags;lists[k]=e.cands;
+      }else{cand=[];scan(r);lists[k]=cand.length?cand:NO_RUNS;}
+      total+=lists[k].length;
+      if(k%500===499)yield;
+    }
+    if(!total&&!memo)return null;
+    const boxes=new Array(N);
+    const boxAt=k=>boxes[k]||(boxes[k]=memo?.[k]?.box||boxOf(rs[k].ring));
+    // The boxes where the island's edges are not the ones the kept verdicts read: of the edges that
+    // only the rings that went or only the rings that came have (a long ring cut in one place differs
+    // there, not over its whole box).
+    let dirty=null;
+    if(family&&!mixed){
+      const here=new Set(source),gone=[],came=[];
+      for(const ring of family.rings)if(!here.has(ring))gone.push(ring);
+      for(let k=0;k<N;k++)if(!memo[k])came.push(rs[k].ring);
+      if(gone.length+came.length<=ARC_DIRTY_MAX)dirty=changedEdgeBoxes(gone,came);
+    }
+    // need: [ring, run] pairs to test. outs[k][c]: run c's centre [x, y] in mm, or null.
+    const outs=new Array(N),need=[];
+    let maxR=1,ux0=Infinity,uy0=Infinity,ux1=-Infinity,uy1=-Infinity;
+    for(let k=0;k<N;k++){
+      const list=lists[k],e=memo?.[k],n=list.length/3;
+      if(!n){outs[k]=NO_RUNS;continue;}
+      // A kept ring whose circles all lie clear of the changed edges (reach: the box around them) keeps
+      // every verdict without a look at its runs.
+      if(dirty&&e&&e.reach){
+        const q=e.reach;let near=false;
+        for(const b of dirty)if(b[0]<=q[2]&&b[2]>=q[0]&&b[1]<=q[3]&&b[3]>=q[1]){near=true;break;}
+        if(!near){outs[k]=e.outs;continue;}
       }
-      rIn-=2;
-      // The angular stretch of the edge piece from t1 to t2 (relative to the centre) meets the sweep.
-      const meets=(px,py,dx,dy,t1,t2)=>{
-        if(t2<t1)return false;
-        const x1=px+t1*dx,y1=py+t1*dy,x2=px+t2*dx,y2=py+t2*dy;
-        const u=rel(Math.atan2(y1,x1)),dl=dir*Math.atan2(x1*y2-y1*x2,x1*x2+y1*y2);
-        const lo=Math.min(u,u+dl),hi=Math.max(u,u+dl),eps=1e-7;
-        return (hi>eps&&lo<sweep-eps)||(hi-TWO>eps&&lo-TWO<sweep-eps)||(hi+TWO>eps&&lo+TWO<sweep-eps);
-      };
-      let clear=true;
-      const cA=cell(cx-R,cy-R),cB=cell(cx+R,cy+R);
-      for(let a=Math.floor(cA/cols);a<=Math.floor(cB/cols)&&clear;a++)for(let b=cA%cols;b<=cB%cols&&clear;b++){
-        const id=a*cols+b,q1=start[id+1];
-        for(let q=start[id];q<q1&&clear;q++){
-          const e=items[q];if(stamp[e]===done)continue;stamp[e]=done;
-          const rk=ringOf[e],j=e-first[rk];
-          // Edges incident to the run's vertices are the arc's own neighbours.
-          if(rk===k&&((j-(i0-1)+n)%n)<=i1-i0+1)continue;
-          const h=rs[rk].ring,m=h.length>>1,jq=(j+1)%m,px=h[2*j]-cx,py=h[2*j+1]-cy,dx=h[2*jq]-h[2*j],dy=h[2*jq+1]-h[2*j+1];
-          const qa=dx*dx+dy*dy,qb=2*(px*dx+py*dy),qc=px*px+py*py-R*R,disc=qb*qb-4*qa*qc;
-          if(!(qa>0)||disc<0)continue;
-          const sq=Math.sqrt(disc),t1=Math.max(0,(-qb-sq)/(2*qa)),t2=Math.min(1,(-qb+sq)/(2*qa));
-          if(t1>t2)continue;
-          // Leave out the piece inside the inner circle.
-          const qi=px*px+py*py-rIn*rIn,di=rIn>0?qb*qb-4*qa*qi:-1;
-          if(di>0){
-            const si=Math.sqrt(di),s1=(-qb-si)/(2*qa),s2=(-qb+si)/(2*qa);
-            if(meets(px,py,dx,dy,t1,Math.min(t2,s1))||meets(px,py,dx,dy,Math.max(t1,s2),t2))clear=false;
-          }else if(meets(px,py,dx,dy,t1,t2))clear=false;
+      let out=dirty&&e?e.outs:null;
+      for(let c=0;c<n;c++){
+        const t=list[3*c+2],cx=(A[3*t]-ox)*S,cy=(A[3*t+1]-oy)*S,R=A[3*t+2]*S+1;
+        if(dirty&&e){
+          let hit=false;
+          for(const b of dirty)if(b[0]<=cx+R&&b[2]>=cx-R&&b[1]<=cy+R&&b[3]>=cy-R){hit=true;break;}
+          if(!hit)continue;
+          if(out===e.outs)out=e.outs.slice();
         }
+        need.push(k,c);
+        if(R-1>maxR)maxR=R-1;
+        if(cx-R<ux0)ux0=cx-R;if(cy-R<uy0)uy0=cy-R;if(cx+R>ux1)ux1=cx+R;if(cy+R>uy1)uy1=cy+R;
       }
-      if(!clear)continue;
-      // Centre on the bisector of the end points: both radii are then equal.
-      const sxm=g[2*(i0%n)]/S+ox,sym=g[2*(i0%n)+1]/S+oy,exm=g[2*(i1%n)]/S+ox,eym=g[2*(i1%n)+1]/S+oy;
-      let ccx=A[3*t],ccy=A[3*t+1];
-      const ux=exm-sxm,uy=eym-sym,ul=Math.hypot(ux,uy);
-      if(ul>1e-9){const nx=-uy/ul,ny=ux/ul,mx=(sxm+exm)/2,my=(sym+eym)/2,d=(ccx-mx)*nx+(ccy-my)*ny;ccx=mx+nx*d;ccy=my+ny*d;}
-      out.push(k,i0,i1,Math.round(ccx*1e6)/1e6,Math.round(ccy*1e6)/1e6);
+      outs[k]=out||new Array(n).fill(null);
+    }
+    // stats.arcRuns: candidate runs of the pour's islands scanned for arcs; arcRunsTested: the ones tested.
+    if(job.stats){job.stats.arcRuns=(job.stats.arcRuns||0)+total/3;job.stats.arcRunsTested=(job.stats.arcRunsTested||0)+need.length/2;}
+    if(need.length){
+      // Uniform grid over every edge of the rings that reach the circles under test.
+      const sel=[];
+      let bx0=Infinity,by0=Infinity,bx1=-Infinity,by1=-Infinity;
+      for(let k=0;k<N;k++){
+        const b=boxAt(k);
+        if(dirty&&!(b[0]<=ux1&&b[2]>=ux0&&b[1]<=uy1&&b[3]>=uy0))continue;
+        sel.push(k);
+        if(b[0]<bx0)bx0=b[0];if(b[2]>bx1)bx1=b[2];if(b[1]<by0)by0=b[1];if(b[3]>by1)by1=b[3];
+      }
+      const cs=Math.max(2*maxR+4,(bx1-bx0)/1024,(by1-by0)/1024),cols=Math.floor((bx1-bx0)/cs)+1,rows=Math.floor((by1-by0)/cs)+1;
+      const cell=(x,y)=>Math.min(rows-1,Math.max(0,Math.floor((y-by0)/cs)))*cols+Math.min(cols-1,Math.max(0,Math.floor((x-bx0)/cs)));
+      // The grid as flat arrays (counts, prefix sums, then the edges of each cell as edge ids;
+      // first[q] is the first id of the q-th ring taken): no per-cell arrays, and the candidate scan
+      // dedupes by a stamp.
+      const first=new Int32Array(sel.length+1);for(let q=0;q<sel.length;q++)first[q+1]=first[q]+(rs[sel[q]].ring.length>>1);
+      const ringOf=new Int32Array(first[sel.length]);for(let q=0;q<sel.length;q++)ringOf.fill(q,first[q],first[q+1]);
+      const start=new Int32Array(rows*cols+1);
+      let fill=null;
+      const index=(g,e0,put)=>{
+        const n=g.length>>1;
+        for(let j=0;j<n;j++){
+          const q=(j+1)%n,c0=cell(Math.min(g[2*j],g[2*q]),Math.min(g[2*j+1],g[2*q+1])),c1=cell(Math.max(g[2*j],g[2*q]),Math.max(g[2*j+1],g[2*q+1]));
+          const r0=Math.floor(c0/cols),r1=Math.floor(c1/cols),k0=c0%cols,k1=c1%cols;
+          for(let a=r0;a<=r1;a++)for(let b=k0;b<=k1;b++){const id=a*cols+b;if(put)put[fill[id]++]=e0+j;else start[id+1]++;}
+        }
+      };
+      for(let q=0;q<sel.length;q++){index(rs[sel[q]].ring,first[q],null);if(q%500===499)yield;}
+      for(let c=0;c<rows*cols;c++)start[c+1]+=start[c];
+      fill=start.slice(0,rows*cols);
+      const items=new Int32Array(start[rows*cols]),stamp=new Int32Array(first[sel.length]);
+      for(let q=0;q<sel.length;q++){index(rs[sel[q]].ring,first[q],items);if(q%500===499)yield;}
+      const TWO=2*Math.PI,wrap=a=>{a%=TWO;return a<0?a+TWO:a;};
+      let done=0;
+      for(let p=0;p<need.length;p+=2){
+        if(++done%2000===0)yield;
+        const k=need[p],c=need[p+1],list=lists[k],i0=list[3*c],i1=list[3*c+1],t=list[3*c+2];
+        outs[k][c]=null;
+        const g=rs[k].ring,n=g.length>>1,cx=(A[3*t]-ox)*S,cy=(A[3*t+1]-oy)*S,R=A[3*t+2]*S+1;
+        const ang=v=>Math.atan2(g[2*(v%n)+1]-cy,g[2*(v%n)]-cx);
+        let sweep=0;for(let v=i0;v<i1;v++){let d=ang(v+1)-ang(v);while(d>Math.PI)d-=TWO;while(d< -Math.PI)d+=TWO;sweep+=d;}
+        const dir=sweep<0?-1:1,a0=ang(i0);sweep=Math.abs(sweep);
+        if(!(sweep>1e-9&&sweep<TWO-1e-9))continue;
+        const rel=a=>wrap(dir*(a-a0));
+        // The arc only moves the run's chords out to the circle: copper nearer the centre than every
+        // chord of the run (a relief spoke running in to the land's centre) cannot meet it.
+        let rIn=Infinity;
+        for(let v=i0;v<i1;v++){
+          const ax=g[2*(v%n)]-cx,ay=g[2*(v%n)+1]-cy,bx=g[2*((v+1)%n)]-cx,by=g[2*((v+1)%n)+1]-cy,ex=bx-ax,ey=by-ay,l=ex*ex+ey*ey;
+          const f=l>0?Math.max(0,Math.min(1,-(ax*ex+ay*ey)/l)):0;rIn=Math.min(rIn,Math.hypot(ax+f*ex,ay+f*ey));
+        }
+        rIn-=2;
+        // The angular stretch of the edge piece from t1 to t2 (relative to the centre) meets the sweep.
+        const meets=(px,py,dx,dy,t1,t2)=>{
+          if(t2<t1)return false;
+          const x1=px+t1*dx,y1=py+t1*dy,x2=px+t2*dx,y2=py+t2*dy;
+          const u=rel(Math.atan2(y1,x1)),dl=dir*Math.atan2(x1*y2-y1*x2,x1*x2+y1*y2);
+          const lo=Math.min(u,u+dl),hi=Math.max(u,u+dl),eps=1e-7;
+          return (hi>eps&&lo<sweep-eps)||(hi-TWO>eps&&lo-TWO<sweep-eps)||(hi+TWO>eps&&lo+TWO<sweep-eps);
+        };
+        let clear=true;
+        const cA=cell(cx-R,cy-R),cB=cell(cx+R,cy+R);
+        for(let a=Math.floor(cA/cols);a<=Math.floor(cB/cols)&&clear;a++)for(let b=cA%cols;b<=cB%cols&&clear;b++){
+          const id=a*cols+b,q1=start[id+1];
+          for(let q=start[id];q<q1&&clear;q++){
+            const e=items[q];if(stamp[e]===done)continue;stamp[e]=done;
+            const rq=ringOf[e],rk=sel[rq],j=e-first[rq];
+            // Edges incident to the run's vertices are the arc's own neighbours.
+            if(rk===k&&((j-(i0-1)+n)%n)<=i1-i0+1)continue;
+            const h=rs[rk].ring,m=h.length>>1,jq=(j+1)%m,px=h[2*j]-cx,py=h[2*j+1]-cy,dx=h[2*jq]-h[2*j],dy=h[2*jq+1]-h[2*j+1];
+            const qa=dx*dx+dy*dy,qb=2*(px*dx+py*dy),qc=px*px+py*py-R*R,disc=qb*qb-4*qa*qc;
+            if(!(qa>0)||disc<0)continue;
+            const sq=Math.sqrt(disc),t1=Math.max(0,(-qb-sq)/(2*qa)),t2=Math.min(1,(-qb+sq)/(2*qa));
+            if(t1>t2)continue;
+            // Leave out the piece inside the inner circle.
+            const qi=px*px+py*py-rIn*rIn,di=rIn>0?qb*qb-4*qa*qi:-1;
+            if(di>0){
+              const si=Math.sqrt(di),s1=(-qb-si)/(2*qa),s2=(-qb+si)/(2*qa);
+              if(meets(px,py,dx,dy,t1,Math.min(t2,s1))||meets(px,py,dx,dy,Math.max(t1,s2),t2))clear=false;
+            }else if(meets(px,py,dx,dy,t1,t2))clear=false;
+          }
+        }
+        if(!clear)continue;
+        // Centre on the bisector of the end points: both radii are then equal.
+        const sxm=g[2*(i0%n)]/S+ox,sym=g[2*(i0%n)+1]/S+oy,exm=g[2*(i1%n)]/S+ox,eym=g[2*(i1%n)+1]/S+oy;
+        let ccx=A[3*t],ccy=A[3*t+1];
+        const ux=exm-sxm,uy=eym-sym,ul=Math.hypot(ux,uy);
+        if(ul>1e-9){const nx=-uy/ul,ny=ux/ul,mx=(sxm+exm)/2,my=(sym+eym)/2,d=(ccx-mx)*nx+(ccy-my)*ny;ccx=mx+nx*d;ccy=my+ny*d;}
+        outs[k][c]=[Math.round(ccx*1e6)/1e6,Math.round(ccy*1e6)/1e6];
+      }
+    }
+    // Every ring's record changes together, after the last step: a scan dropped part way leaves the
+    // records of the scan before it. A ring that left its island loses its record: a record keeps the
+    // arcs of the solve that made it.
+    if(memo){
+      const next={rings:source},here=new Set(source);
+      for(const f of families)for(const ring of f.rings)if(!here.has(ring))areaArcRings.delete(ring);
+      for(let k=0;k<N;k++){
+        const e=memo[k];
+        if(e){e.family=next;e.A=A;e.outs=outs[k];continue;}
+        const list=lists[k];let reach=null;
+        for(let c=0;c<list.length;c+=3){
+          const t=list[c+2],cx=(A[3*t]-ox)*S,cy=(A[3*t+1]-oy)*S,R=A[3*t+2]*S+1;
+          reach??=[Infinity,Infinity,-Infinity,-Infinity];
+          if(cx-R<reach[0])reach[0]=cx-R;if(cy-R<reach[1])reach[1]=cy-R;if(cx+R>reach[2])reach[2]=cx+R;if(cy+R>reach[3])reach[3]=cy+R;
+        }
+        areaArcRings.set(source[k],{tags:sourceTags[k],ids:arcTagIds(sourceTags[k]),A,S,ox,oy,family:next,ring:rs[k].ring,rtags:rs[k].tags,cands:list,outs:outs[k],box:boxAt(k),reach});
+      }
+    }
+    const out=[];
+    for(let k=0;k<N;k++){
+      const list=lists[k],o=outs[k];
+      for(let c=0;c<o.length;c++)if(o[c])out.push(k,list[3*c],list[3*c+1],o[c][0],o[c][1]);
     }
     return out.length?out:null;
   }
@@ -4203,6 +4832,11 @@ globalThis.WafflePolygonPour=(()=>{
     options.keepBasis?.(basis);
     return yield* regionSignatureSteps(basis,options.sourceInputs?null:doc.pcbDrawing?.pours||[],chunk);
   }
+  // A board mirror's per-item signature entries, by its board (live-pour-worker.js): every pass over
+  // that board reads them, whoever asks (the refill, or a rule check reading the copper's state). A
+  // mirror replaces a row it edits, so an entry holds for as long as its row is there.
+  const mirrorBoards=new WeakMap();
+  const mirrorBoard=(doc,entries)=>{if(entries)mirrorBoards.set(doc,entries);else mirrorBoards.delete(doc);};
   // The circuit inputs and resolved rules do not read the newly poured regions.
   // A revision-guarded repour prepares them once while the geometry worker runs.
   function* polygonBasisSteps(doc,defs,options={},chunk=Infinity){
@@ -4212,7 +4846,7 @@ globalThis.WafflePolygonPour=(()=>{
     const reuse=options.itemHashes&&options.itemHashes.source===doc.items&&options.itemHashes.length===doc.items.length?options.itemHashes:null;
     const items=reuse?reuse.items:(doc.items||[]).filter(i=>i.kind!=="netlabel"&&!(i.kind==="polygon"&&!i.cutout));
     const fps=new Map(),boxes=reuse?reuse.boxes:new Float64Array(items.length*4),words=reuse?reuse.words:new Uint32Array(items.length*2),layerOf=reuse?reuse.layerOf:new Array(items.length);
-    const mirrored=options.mirrorSignatures;
+    const mirrored=options.mirrorSignatures??mirrorBoards.get(doc)??null;
     if(options.keepItemHashes)options.keepItemHashes({source:doc.items,length:(doc.items||[]).length,items,boxes,words,layerOf});
     // An item the undo journal certifies unchanged since this board's last pass keeps its entry
     // without a field check (its footprint words are still compared), so Undo and Redo after a small
@@ -4538,9 +5172,9 @@ globalThis.WafflePolygonPour=(()=>{
         if(old&&old.hash1===hash1&&old.solved1){solved1=old.solved1;how="task";reuseUsed(rc,old);}
       }
       if(area){
-        area1=yield* areaSolveSteps({job,task:job.task,prior:previousArea?.stage1,area,hash:hash1,stage:1,j});
+        area1=yield* areaSolveSteps({job,task:job.task,prior:previousArea?.stage1,area,hash:hash1,stage:1,j,id:p.id});
         solved1=area1.solved;
-      }else if(!solved1){solved1=yield {task:job.task,hash:hash1,stage:1,j,job};solvedHere=true;}
+      }else if(!solved1){solved1=yield {task:job.task,hash:hash1,stage:1,j,job,id:p.id};solvedHere=true;}
       // The solve and any retries are done. Later stages use the solved rings and metadata,
       // so release the original task before waiting for prerequisites.
       job.task=null;
@@ -4564,7 +5198,7 @@ globalThis.WafflePolygonPour=(()=>{
     if(s2.task){
       if(area&&!s2.task.morph){
         const rawTask={...s2.task,anchors:[],removeDead:false,minArea:0,minSize:0};
-        area2=yield* areaSolveSteps({job:s2.job,task:rawTask,prior:previousArea?.stage2,area,hash:null,stage:2,j});
+        area2=yield* areaSolveSteps({job:s2.job,task:rawTask,prior:previousArea?.stage2,area,hash:null,stage:2,j,id:p.id});
         const r=areaKeep(area2.solved,s2.task,previousArea?.kept||null);
         if(r){solved=r.solved;kept.cache=r.cache;}
         else{
@@ -4573,7 +5207,7 @@ globalThis.WafflePolygonPour=(()=>{
             tSolve:(area2.solved.stats.tSolve||0)+solved.stats.tSolve};
         }
       }else{
-        solved=yield {task:s2.task,hash:rc?hash1+"/"+ek:null,stage:2,j};solvedHere=true;
+        solved=yield {task:s2.task,hash:rc?hash1+"/"+ek:null,stage:2,j,id:p.id};solvedHere=true;
       }
     }
     // Stage 3 (spokeStage). An incremental (area) repour keeps each of its solutions while that task's
@@ -4594,7 +5228,10 @@ globalThis.WafflePolygonPour=(()=>{
     const regions=slices?yield* pauses(finishSteps(s2.job,solved)):finish(s2.job,solved);
     if(area){
       s2.job.stats.area={stage1:area1.stats,stage2:area2?.stats||(s2.task?.morph?{mode:"full",reason:"island-shaping"}:null)};
-      area.sessions.set(p.id,{stage1:area1,stage2:area2,stage3,prepared:job.areaPrepared,offsets,kept:kept.cache});
+      // A solution the next local solve cannot build on (snap rounding: areaPatch's "previous-overlay")
+      // keeps only what tells it so, not its inputs and rings.
+      const held=a=>a&&(!a.inputs||!ordinaryOverlay(a.solved.stats))?{S:a.S,ox:a.ox,oy:a.oy,K:a.K,hasBoard:a.hasBoard,inputs:null,solved:{stats:a.solved.stats},stats:a.stats}:a;
+      area.sessions.set(p.id,{stage1:held(area1),stage2:held(area2),stage3,prepared:job.areaPrepared,offsets,kept:kept.cache});
     }
     if(rc){
       if(solvedHere)REUSE.stats.solved++;
@@ -5435,9 +6072,12 @@ globalThis.WafflePolygonPour=(()=>{
     const by = typeof key === "object" && key ? key : region;
     let cached = packedCopperHashes.get(by);
     if (!cached || cached.data !== key) {
-      const hash = hasher();
-      hash.value(region.data);
-      cached = {data:key, digest:hash.hex()};
+      // Copper held as runs is hashed from its bytes (the digest of its text, which is not joined).
+      const P = globalThis.WafflePCBPours;
+      let digest;
+      if (by === key && P?.textDigest) digest = P.textDigest(key);
+      else { const hash = hasher(); hash.value(region.data); digest = hash.hex(); }
+      cached = {data:key, digest};
       packedCopperHashes.set(by, cached);
     }
     return cached.digest;
@@ -6137,7 +6777,7 @@ globalThis.WafflePolygonPour=(()=>{
   }
   // Run by the dedicated worker. All of the work that reads the whole board
   // (including the post-fill signatures) finishes before the editor derives.
-  function* liveWorkerSteps(doc,defs,{project,known,failed,area,mirrorSignatures}){
+  function* liveWorkerSteps(doc,defs,{project,known,failed,area,mirrorSignatures,boardText}){
     const drawing=doc.pcbDrawing;
     // Source hatches and the old format's verified artwork can require changes to items.
     // The usual source-adoption path handles those edits with its provenance checks.
@@ -6153,10 +6793,15 @@ globalThis.WafflePolygonPour=(()=>{
     if(!ids.length)return {ids,all,next:[]};
 
     const result=yield* repourSteps(doc,defs,{...options,only:ids});
-    const boardSig=yield* pauses(WafflePCBPours.signatureSteps(doc,defs,SLICE_CHUNK,project));
+    const boardSig=yield* pauses(WafflePCBPours.signatureSteps(doc,defs,SLICE_CHUNK,project,false,undefined,undefined,boardText));
     const plan=yield* pauses(commitPlanSteps(doc,defs,{...options,only:ids,result,boardSig},SLICE_CHUNK,basis));
     const view={...doc,pcbDrawing:{...(drawing||{annotations:{}})}};
     apply(view,defs,{...scopedBoardView(doc,defs,options),only:ids,plan,result,detached:true,derived:true});
+    // The view is this board with the new copper: the contour digests of the pours this job left alone
+    // are the board's, and the next job reads the ones made here (copperBases).
+    let digests=basisMemo.get(doc);
+    if(!digests)basisMemo.set(doc,digests=new Map());
+    basisMemo.set(view,digests);
     sigs=result.signatures;all=staleFromSignatures(view,sigs);
     const failuresAfter={...failed};
     for(const id of Object.keys(result.stats.polygons))if(!result.stats.polygons[id]?.failed)delete failuresAfter[id];
@@ -6169,6 +6814,13 @@ globalThis.WafflePolygonPour=(()=>{
       stats:result.stats,failed:result.failed,signatures:sigs,unverified:result.unverified};
   }
   const liveEnabled=()=>liveMode()==="live"&&editorVisible();
+  // As the design rule mirror (drc-view.js sessionFor): the refill worker and its mirror stay warm
+  // while live pours are on and a board it can mirror is in view, so the next edit finds each pour's
+  // sessions and solved components (held as typed arrays). Otherwise its idle timer retires it.
+  const keepRefillWorker=()=>{
+    const H=live.host,doc=H?.doc?.();
+    return liveEnabled()&&!globalThis.WafflePower?.efficient?.()&&doc?.kind==="pcb"&&canMirrorBoard(doc,H.project?.());
+  };
   // Live slices: about SLICE_MS of work each; signatures hash SLICE_CHUNK items between checks.
   const SLICE_MS=8,SLICE_MAX=40,SLICE_CHUNK=1500;
   const slot=fn=>globalThis.requestIdleCallback?globalThis.requestIdleCallback(fn,{timeout:50}):setTimeout(fn,0);
@@ -6266,12 +6918,14 @@ globalThis.WafflePolygonPour=(()=>{
     // The legacy fill waits while a tile pass paints, to keep its own main-thread slices out of that
     // frame. The dedicated board worker can start independently of the tile worker.
     live.timerDoc=doc;
+    // A board whose mirror worker is already open posts its refill before the edit's frame: the post
+    // is the journal's delta, and the worker solves while the frame paints.
     if(H.stageEdit)live.timer=H.stageEdit("pours","exact-pour",current=>{
       live.timer=null;live.timerDoc=null;if(!current())return;
       if(canMirrorBoard(doc,H.project?.())||!tiles.busy&&!tiles.painting){run(doc);return;}
       const wait={current};live.timer=wait;live.timerDoc=doc;
       afterTiles(()=>{if(live.timer!==wait)return;live.timer=null;live.timerDoc=null;if(current())run(doc);});
-    });
+    },{dispatchWorker:!!live.client&&!live.running&&canMirrorBoard(doc,H.project?.())});
     else live.timer=idle(()=>{live.timer=null;live.timerDoc=null;run(doc);});
   }
   // A timed-out or interrupted job has no result whose signatures can be trusted.
@@ -6362,7 +7016,7 @@ globalThis.WafflePolygonPour=(()=>{
       // direct inspections and in the worker. Demand their reader on first use.
       if(scopedWorkerSnapshot(doc,project)&&!globalThis.WaffleDFA&&lazy?.need)await lazy.need("WaffleDFA");
       if(!still())return;
-      const client=live.client??=C.create();
+      const client=live.client??=C.create(undefined,undefined,keepRefillWorker);
       const r=await client.refill(doc,defs,project,journal,known.get(doc.id)||new Set(),failures(doc),still);
       if(!still())return;
       if(r.unsupported){fallback=true;return;}
@@ -6381,7 +7035,9 @@ globalThis.WafflePolygonPour=(()=>{
         const C=WafflePCBPours,lookup=r.rows.some(row=>row?.fields)?C.runLookup(previous):null;
         const regions=r.rows.map(row=>typeof row==="number"?previous[row]:row?.fields?C.fromRuns(row.fields,row.runs,r.runs,lookup):row);
         if(regions.some(region=>!region||!C.hasData(region)))throw Error("The live pour worker returned incomplete copper.");
-        await new Promise(resolve=>slot(resolve));
+        // The commit is short and its copper is ready: it takes the next task, after any input
+        // already queued, and does not wait for an idle period.
+        await yieldTurn();
         if(storedReads.has(doc))await waitingReader(doc);
         if(!still())return;
         const start=now();
@@ -6409,7 +7065,7 @@ globalThis.WafflePolygonPour=(()=>{
         if(!r.all.length&&H.doc?.()===doc)warmMirrorTiles(H);
       }
       if(r.ids.length)live.last={ids:r.ids,ms:now()-t0,main:r.transport.ms+commit,
-        longest:Math.max(r.transport.longest,r.transport.receive,commit),commit,polygons:r.stats.polygons,at:Date.now(),transport:r.transport,
+        longest:Math.max(r.transport.longest,r.transport.receive,commit),commit,polygons:r.stats.polygons,components:r.stats.components,at:Date.now(),transport:r.transport,
         received:r.bytes,regions:r.rows.length,kept:r.rows.filter(row=>typeof row==="number").length};
     }catch(e){
       if(!still()||e?.cancelled)return;
@@ -6849,6 +7505,8 @@ globalThis.WafflePolygonPour=(()=>{
   // While a part is dragged the same diff runs every frame (latest wins: one
   // request in flight), so the copper follows the part.
   const TILE_TARGET=1024,TILE_MIN=2,DIFF_SLICE=6;
+  // A dense pour takes smaller tiles: about TILE_SHAPES input shapes to a tile, at most TILE_MOST tiles.
+  const TILE_SHAPES=24,TILE_MOST=8192;
   // The tile worker's message handler (also run in-process when workers are unavailable).
   function tileMessage(T,m,progress){
     if(m.op==="init")T.init(m.list,m.order);
@@ -6951,13 +7609,17 @@ globalThis.WafflePolygonPour=(()=>{
     return {keys,shapes:Int32Array.from(meta),anchors:Int32Array.from(am),data};
   }
   // The tile grid of a keyed job: square tiles of at least TILE_MIN mm and twice the largest
-  // clearance to an earlier pour, about TILE_TARGET of them over the work box.
+  // clearance to an earlier pour, about TILE_TARGET of them over the work box, or more and smaller
+  // ones where the pour holds more than TILE_SHAPES shapes to a tile (a tile's solve grows with the
+  // shapes in it; an edit dirties the tiles its object reaches, however small they are).
   // A later pour's tiles are at least as large as its earlier pours' (each of its tiles clears
   // the earlier copper around it, so fewer, larger tiles re-solve less of it).
   function tileSpec(job,minMm=0){
     const S=job.S,w=job.work,gx0=Math.floor((w[0]-job.ox)*S)-1,gy0=Math.floor((w[1]-job.oy)*S)-1,gx1=Math.ceil((w[2]-job.ox)*S)+1,gy1=Math.ceil((w[3]-job.oy)*S)+1;
     const maxC=Math.max(0,...job.earlier.map(e=>e.c)),area=(w[2]-w[0])*(w[3]-w[1]);
-    const mm=Math.max(TILE_MIN,minMm,2*(maxC+job.tol)+.1,Math.sqrt(area/TILE_TARGET)),TS=Math.max(16,Math.ceil(mm*S));
+    const shapes=job.task?.shapes?.length||0;
+    const even=Math.sqrt(area/TILE_TARGET),dense=shapes?Math.sqrt(area*TILE_SHAPES/shapes):even;
+    const mm=Math.max(TILE_MIN,minMm,2*(maxC+job.tol)+.1,Math.sqrt(area/TILE_MOST),Math.min(even,dense)),TS=Math.max(16,Math.ceil(mm*S));
     const P=job.P,net=P.net;
     return {id:P.id,layer:P.layer,net,S,ox:job.ox,oy:job.oy,tol:job.tol,K:6+job.earlier.length,hasBoard:job.task.hasBoard,
       removeDead:job.task.removeDead,minArea:job.task.minArea,minSize:job.task.minSize,earlier:job.earlier,
@@ -7373,9 +8035,16 @@ globalThis.WafflePolygonPour=(()=>{
     }
     tiles.building=null;tiles.quick=false;tiles.full=false;
     const evaluated=mirror?evaluatedPours(doc):null;
-    const eligible=mirror&&specs.length>0&&!variable&&specs.every(s=>evaluated.has(s.id));
+    // A mirror preview reads only the edited objects, so it is for boards where an edit changes no
+    // other object's rules: no automatic connect styles, and rule scopes the kit can narrow (each
+    // preview then asks the table what the edit touched; anything beyond the edited objects and the
+    // preview goes off for the session). Connect rules alone do not need that: their scopes are read
+    // through the same table.
+    const scopes=mirror?scopeTable():null;
+    const narrow=!!scopes&&narrowScopes(doc,defs,options.project)&&(scopeTouched(scopes,doc,defs,options.project,null),true);
+    const eligible=mirror&&specs.length>0&&narrow&&!polygons(doc).some(p=>autoConnections(settings(p)))&&specs.every(s=>evaluated.has(s.id));
     tiles.state={doc,defs,project:options.project,gk:globalKey(doc,defs,options),specs:specs.map(s=>({...s,pack:null})),
-      ord,prints,variable,baseConnect:connect,byPolygon,initMs:now()-t0,rev,at,outer,pours,mirror,eligible};
+      ord,prints,variable,baseConnect:connect,byPolygon,initMs:now()-t0,rev,at,outer,pours,mirror,eligible,scopes};
     // Legacy sessions reconcile edits made while they were built.
     if(!mirror&&H.revision()!==rev)scheduleTileEdit(H);
   }
@@ -7405,12 +8074,36 @@ globalThis.WafflePolygonPour=(()=>{
     tiles.state=null;tiles.building=null;tiles.recorded=null;tiles.warm=null;
     if(clearPatches())live.host?.redraw?.();
   }
+  // What an edit changes beyond the edited objects is the rules kit's to say (WaffleRules.kit
+  // .membership, #292): the objects on the nets and components whose named sets changed, the ones
+  // near a moved anchor, or every object.
+  const scopeTypes=["clearance","polygonConnect","width"];
+  const scopeTable=()=>globalThis.WaffleRules?.kit?.membership?.(scopeTypes,{boxes:true})||null;
+  const scopeRules=(doc,defs,project)=>globalThis.WaffleRules.compiled(doc,{rules:pourRules(doc,{project}),defs,project});
+  // Whether the board's copper rule scopes can be narrowed at all: no rule forces every object on
+  // every edit. The tile preview and the reuse of prepared inputs are for such boards.
+  function narrowScopes(doc,defs,project){
+    try{const m=scopeRules(doc,defs,project).members?.(scopeTypes);return !!m&&!m.forced.length;}catch{return false;}
+  }
+  // The unedited items a change touches (ids), or null when it may be any of them. changes: {ids,
+  // items} when only the board's items changed since the table's last update, else null.
+  function scopeTouched(table,doc,defs,project,changes){
+    if(!table)return null;
+    let answer;
+    try{answer=table.update(doc,scopeRules(doc,defs,project),changes);}catch{return null;}
+    if(answer.all||!changes?.ids)return null;
+    const out=[];
+    if(answer.nets.size||answer.components.size||answer.ids.size||answer.boxes.length)for(const item of doc.items||[]){
+      if(changes.ids.has(item.id))continue;
+      if(table.touches(answer,item,answer.boxes.length?itemBox(item,defs):undefined))out.push(item.id);
+    }
+    return out;
+  }
   function mirrorTileBoard(doc,project){
     if(tiles.off||globalThis.WafflePower?.efficient?.()||!canMirrorBoard(doc,project))return false;
     const drawing=doc.pcbDrawing;
     return !!drawing?.pours?.length&&!drawing.pours.some(r=>r.source!=null)&&
-      !globalThis.WafflePourMarker.read(drawing)?.length&&!queryPending(doc,{project})&&
-      !copperRuleScopes(doc,project).some(s=>!globalThis.WaffleRules?.kit?.allScope(s));
+      !globalThis.WafflePourMarker.read(drawing)?.length&&!queryPending(doc,{project});
   }
   // Prepare once in idle time after an accepted fill of the visible board.
   function warmMirrorTiles(H){
@@ -7422,8 +8115,8 @@ globalThis.WafflePolygonPour=(()=>{
       tiles.warm=null;
       if(tiles.state||tiles.building||tiles.busy||!liveEnabled()||tileDragging()||H!==live.host||
           H.doc?.()!==doc||H.project?.()!==project||H.revision?.()!==rev||!mirrorTileBoard(doc,project))return;
-      const active=polygons(doc),evaluated=evaluatedPours(doc),connectRules=hasConnectRules(pourRules(doc,{project}));
-      if(active.some(p=>!evaluated.has(p.id)||variableConnections(settings(p),connectRules)))return;
+      const active=polygons(doc),evaluated=evaluatedPours(doc);
+      if(active.some(p=>!evaluated.has(p.id)||autoConnections(settings(p)))||!narrowScopes(doc,H.defs(),project))return;
       tileRebuild();
     });
   }
@@ -7451,6 +8144,10 @@ globalThis.WafflePolygonPour=(()=>{
         forgetTilePreview();
         return;
       }
+      // The edit moved another object in or out of a rule's scope: the sessions hold its old shapes.
+      const touched=scopeTouched(st.scopes,doc,st.defs,project,changes);
+      if(!touched){st.eligible=false;return;}
+      if(touched.length){forgetTilePreview();return;}
       tiles.recorded={st,changes,outer:st.outer,current,mirror:true,structural};
       if(tiles.busy)tiles.again=true;else tileRun();
     };
@@ -8000,5 +8697,5 @@ globalThis.WafflePolygonPour=(()=>{
     signature: (doc,defs,project,rules) => WafflePCBPours.signature(doc,defs,project,false,rules),
     copperBases,adoptSourceCopper,adoptRuleTransition,needsScopeTrace,polygonSignatureSteps,polygonSignatures,rings,encode,protectStoredLands,svgPath,fromAltium,polygons,adopt,adoptAsync,pendingPlanes,linkStored,repourOne,
     boolean:booleanMm,union,difference,intersection,open,defaultNet,
-    mainSolve,_internal:{forwardMarkPrerequisites,MAIN,interacting,liveWorkerSteps,yieldTurn,scopedWorkerSnapshot,itemBox,pool:solvePool,discTemplate,morphOf,rounded,overlayInt,pointInRing,area2,core:CORE,prepare,prepareSteps,finish,finishSteps,PourCore,PourTiles,offsetRing,jobWords,clipRing,stage2Steps,finalize,solveStages,CLIP_MM}});
+    mainSolve,_internal:{keepRefillWorker,narrowScopes,scopeTable,scopeTouched,mirrorBoard,forwardMarkPrerequisites,MAIN,interacting,liveWorkerSteps,yieldTurn,scopedWorkerSnapshot,itemBox,pool:solvePool,discTemplate,morphOf,rounded,overlayInt,pointInRing,area2,core:CORE,prepare,prepareSteps,finish,finishSteps,PourCore,PourTiles,offsetRing,jobWords,clipRing,stage2Steps,finalize,solveStages,CLIP_MM}});
 })();

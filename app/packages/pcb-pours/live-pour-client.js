@@ -153,23 +153,47 @@ globalThis.WaffleLivePourClient = (() => {
       }
       if (rows.length) yield {type, index, rows};
     }
+    // Copper rows for the mirror. A region the engine holds as runs (WafflePCBPours) goes as its fields
+    // and run ids, after the runs the mirror does not hold yet, as bytes: its text is never joined. A
+    // retained position (a number) and a region held as text go as they are.
+    // known: the ids of the runs the mirror holds. sent (optional): each region sent as runs, to its ids.
+    function* copper(regions, index, stats, known, sent) {
+      const P = globalThis.WafflePCBPours, rows = [];
+      let runs = [], weight = 0;
+      for (const row of regions) {
+        const c = !copy && row && typeof row === "object" && P?.copperOf?.(row);
+        if (!c || (row.links?.length || 0) > 4096) {rows.push(row); continue;}
+        const ids = c.runs.map(run => run.id);
+        for (const run of c.runs) {
+          if (known.has(run.id)) continue;
+          known.add(run.id);
+          const record = P.runRecord(run), size = record.bytes.byteLength + (record.arcs?.byteLength || 0) + 12 * record.n + 64;
+          if (runs.length && weight + size > 131072) {yield {type:"runs", runs}; runs = []; weight = 0;}
+          runs.push(record); weight += size;
+        }
+        sent?.set(row, ids);
+        rows.push({fields:P.fieldsOf(row), runs:ids});
+      }
+      if (runs.length) yield {type:"runs", runs};
+      yield* batches("copper", rows, index, stats);
+    }
     // One document's fields, drawing, items and copper, replacing that document in the mirror.
-    function* documentRows(d, index, stats, ids) {
+    function* documentRows(d, index, stats, ids, sent) {
       const {items, pcbDrawing, ...fields} = d;
       const {pours, ...drawing} = pcbDrawing || {};
       yield {type:"document", index, fields, drawing:pcbDrawing ? drawing : null};
       yield* batches("items", items || [], index, stats, ids);
       if (pours) {
         if (!pours.length) yield {type:"copper", index, rows:[]};
-        else yield* batches("copper", pours, index, stats);
+        else yield* copper(pours, index, stats, new Set(), sent);
       }
     }
-    function* snapshot(project, doc, defs, stats, ids) {
+    function* snapshot(project, doc, defs, stats, ids, sent) {
       const {documents, library, ...fields} = project;
       const board = documents.indexOf(doc);
       yield {type:"reset", fields, board};
       for (let index = 0; index < documents.length; index++)
-        yield* documentRows(documents[index], index, stats, index === board ? ids : null);
+        yield* documentRows(documents[index], index, stats, index === board ? ids : null, index === board ? sent : null);
       yield* batches("definitions", defs.values(), null, stats);
     }
     function stableVersions(a, b, doc, check) {
@@ -228,13 +252,18 @@ globalThis.WaffleLivePourClient = (() => {
       const scoped = !check && WafflePolygonPour._internal.scopedWorkerSnapshot(doc,project);
       const sameCopper = previous && previous.pours === pours && previous.signatures === signatures &&
         previous.unverified === unverified && previous.stamp === doc.sourcePourSignature && previous.pourVersion === v?.pours;
-      const edits = !scoped && v && previous?.doc === doc && previous.project === project && (check ? checkEdits(previous, versions, doc, project, journal) :
+      // Rules that read other objects (scoped) still take item deltas: the worker then gives its
+      // project, board and item array new identities, so its query indexes are built again (rescope),
+      // as the design rule mirror gives a delta its own item array.
+      const edits = v && previous?.doc === doc && previous.project === project && (check ? checkEdits(previous, versions, doc, project, journal) :
         previous.defs === defs && sameCopper && stableVersions(previous.versions, versions, doc, check) &&
         journal.orderedItemChanges?.(doc, previous.seq, id => previous.ids.has(id)));
       const setup = performance.now() - start;
-      const stats = {mode:edits ? "journal" : scoped ? "scoped-snapshot" : "snapshot", rows:0, messages:0, ms:setup, longest:setup, clone:0};
+      const stats = {mode:edits ? scoped ? "scoped-journal" : "journal" : scoped ? "scoped-snapshot" : "snapshot", rows:0, messages:0, ms:setup, longest:setup, clone:0};
       const ids = edits ? previous.ids : new Set();
       const index = project.documents.indexOf(doc);
+      // The board's regions the mirror holds as runs after this send (each to its run ids).
+      let pourRuns = edits ? previous.pourRuns : new Map();
       // Only small journal deltas go in one message. A larger delta can still use the mirror,
       // but each buffer must be posted in its own slice, just like a cold snapshot.
       function* changes() {
@@ -253,9 +282,14 @@ globalThis.WaffleLivePourClient = (() => {
           // Refills replace changed regions. Send retained regions by their old position,
           // preserving the identities used by the incremental copper checker. Undo can change
           // the regions array in place, so positions come from its rows as last sent.
-          const held = new Map();
+          const held = new Map(), known = new Set(), was = previous.pourRuns;
           previous.pourRows?.forEach((row,i) => held.set(row,i));
-          if (regions) yield* batches("copper",regions.map(row => held.get(row) ?? row),index,stats);
+          // The mirror still holds every region last sent while it reads these rows: a new region
+          // sends only the runs none of them has.
+          for (const row of previous.pourRows || []) for (const id of was?.get(row) || []) known.add(id);
+          pourRuns = new Map();
+          for (const row of regions || []) if (held.has(row) && was?.has(row)) pourRuns.set(row, was.get(row));
+          if (regions) yield* copper(regions.map(row => held.get(row) ?? row),index,stats,known,pourRuns);
         }
         const {change, append, insert} = edits;
         if (insert) {
@@ -273,10 +307,11 @@ globalThis.WaffleLivePourClient = (() => {
         }
         yield* batches("append", append, null, stats);
       }
-      const messages = edits ? changes() : snapshot(project, doc, defs, stats, ids);
+      const messages = edits ? changes() : snapshot(project, doc, defs, stats, ids, pourRuns);
       // Invalidate a partial mirror until every message has been sent.
       mirror = null;
-      const result = await ask({...command, incremental:!!edits, from:edits ? previous.seq : null,
+      // sameBoard: a snapshot of the board the mirror held, so the worker keeps its pours' sessions.
+      const result = await ask({...command, incremental:!!edits, rescope:!!edits && !!scoped, sameBoard:!edits && !check && previous?.doc?.id === doc.id, from:edits ? previous.seq : null,
         variant:globalThis.WaffleEngine?.variant, length:!!globalThis.WaffleLength}, still, async id => {
         let item;
         do {
@@ -299,7 +334,7 @@ globalThis.WaffleLivePourClient = (() => {
           for (const id of edits.change.ids) if (!edits.change.items.has(id)) ids.delete(id);
           for (const row of edits.insert ?? edits.append) ids.add(row.id);
         }
-        mirror = {doc,defs,project,ids,versions,seq:v?.seq,pours,pourRows:pours?.slice(),pourVersion:v?.pours,signatures,unverified,stamp:doc.sourcePourSignature};
+        mirror = {doc,defs,project,ids,versions,seq:v?.seq,pours,pourRows:pours?.slice(),pourRuns,pourVersion:v?.pours,signatures,unverified,stamp:doc.sourcePourSignature};
       });
       return {...result, transport:{...stats, receive:result.receive}};
     }
@@ -309,7 +344,7 @@ globalThis.WaffleLivePourClient = (() => {
       const versions = versionsFor(project, journal);
       const version = versions.find(([d]) => d === doc)?.[1];
       Object.assign(mirror, {versions,seq:version?.seq,pourVersion:version?.pours,defs,
-        pours:doc.pcbDrawing?.pours,pourRows:doc.pcbDrawing?.pours?.slice(),signatures:doc.pcbDrawing?.pourSignatures,unverified:globalThis.WafflePourMarker.read(doc.pcbDrawing),stamp:doc.sourcePourSignature});
+        pours:doc.pcbDrawing?.pours,pourRows:doc.pcbDrawing?.pours?.slice(),pourRuns:null,signatures:doc.pcbDrawing?.pourSignatures,unverified:globalThis.WafflePourMarker.read(doc.pcbDrawing),stamp:doc.sourcePourSignature});
     }
     const refill = (doc, defs, project, journal, known, failed, still) =>
       send(doc,defs,project,journal,still,{type:"refill",known:[...known],failed});

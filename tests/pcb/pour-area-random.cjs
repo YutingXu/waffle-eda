@@ -24,6 +24,7 @@ for (const m of ["model", "net-ties", "parts", "nav-common", "spatial", "board-s
 require("../pcb/dense-board.js");
 const A = Waffle, U = WaffleUndoStore, PP = WafflePolygonPour, I = PP._internal;
 const quick = process.argv.includes("--quick"), large = process.argv.includes("--large");
+const arcRuns = {found: 0, tested: 0};
 function rng(seed) { return () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 const pick = (r, list) => list[Math.floor(r() * list.length)];
 let uid = 0;
@@ -156,11 +157,14 @@ const regionKey = r => JSON.stringify(r);
 // The worker solves its own mirror of the board (`mirror`), whose rows are replaced for every item the
 // journal names, as live-pour-worker.js patch() replaces them; the editor's items are edited in place
 // here and Undo restores them in place, so the worker must not see the editor's objects.
-function workerRefill(ed, doc, mirror, area, mirrorSignatures) {
-  const defs = defsOf(ed.project), polygons = {}, project = {...ed.project, documents: ed.project.documents.map(d => d === doc ? mirror : d)};let jobs = 0, v;
-  for (let useArea = area; ; useArea = {sessions: area.sessions, dirtyBoxes: [], changedItems: new Set()}) {
+function workerRefill(ed, doc, mirror, area, mirrorSignatures, resend) {
+  const defs = defsOf(ed.project), polygons = {};let jobs = 0, v;
+  // A board sent whole again (resend) gives every job new rows and no list of changed items.
+  for (let useArea = area; ; useArea = {sessions: area.sessions, dirtyBoxes: [], changedItems: resend ? null : new Set()}) {
+    if (resend && jobs) mirror = resend();
+    const project = {...ed.project, documents: ed.project.documents.map(d => d === doc ? mirror : d)};
     mirror.pcbDrawing = doc.pcbDrawing; if (doc.sourcePourSignature) mirror.sourcePourSignature = doc.sourcePourSignature; else delete mirror.sourcePourSignature;
-    const g = I.liveWorkerSteps(mirror, defs, {project, known: new Set(), failed: {}, area: useArea, mirrorSignatures});
+    const g = I.liveWorkerSteps(mirror, defs, {project, known: new Set(), failed: {}, area: useArea, mirrorSignatures: resend ? new WeakMap() : mirrorSignatures});
     let x = g.next();
     while (!x.done) x = x.value?.task ? g.next(I.core.solve(x.value.task)) : g.next();
     v = x.value; jobs++;
@@ -178,7 +182,7 @@ function workerRefill(ed, doc, mirror, area, mirrorSignatures) {
   }
   return {jobs, polygons, failed: v.failed || []};
 }
-function run(label, project, {seed, steps, worker = false}) {
+function run(label, project, {seed, steps, worker = false, resend = false}) {
   const ed = editor(project), docOf = e => e.project.documents.find(d => d.kind === "pcb"), list = ops(docOf), r = rng(seed);
   // The worker's area state (live-pour-worker.js): sessions, the changed items and their old and new boxes.
   const area = {sessions: new Map(), dirtyBoxes: null, changedItems: null}, rows = new Map(), mirrorSignatures = new WeakMap();
@@ -193,7 +197,10 @@ function run(label, project, {seed, steps, worker = false}) {
   const snapshot = () => { const defs = defsOf(ed.project); boxes = new Map(docOf(ed).items.map(i => [i.id, I.itemBox(i, defs)])); };
   const refill = step => {
     const doc = docOf(ed), defs = defsOf(ed.project), ch = U.changed(doc, at);
-    if (!area.sessions.size || !ch.ids) { area.dirtyBoxes = null; area.changedItems = null; }
+    if (!area.sessions.size || !ch.ids && !resend) { area.dirtyBoxes = null; area.changedItems = null; }
+    // The whole board sent again while the sessions are kept (live-pour-worker.js, a board whose rules
+    // read other objects): no changed items and no boxes, only what each pour's inputs show.
+    else if (resend) { area.dirtyBoxes = []; area.changedItems = null; }
     else {
       const byId = new Map(doc.items.map(i => [i.id, i]));
       area.changedItems = new Set(ch.ids); area.dirtyBoxes = [];
@@ -203,7 +210,7 @@ function run(label, project, {seed, steps, worker = false}) {
     // repourAll with the sessions (every pour), or the worker's own choice of pours and follow-up jobs.
     let inc, regions, signatures;
     if (worker) {
-      const w = workerRefill(ed, doc, mirrorOf(doc, area.changedItems), area, mirrorSignatures);
+      const w = workerRefill(ed, doc, mirrorOf(doc, area.changedItems), area, mirrorSignatures, resend ? () => mirrorOf(doc, null) : null);
       inc = {failed: w.failed, stats: {polygons: w.polygons}};
       regions = doc.pcbDrawing?.pours || []; signatures = doc.pcbDrawing?.pourSignatures;
       chained += w.jobs - 1;
@@ -222,6 +229,7 @@ function run(label, project, {seed, steps, worker = false}) {
         "; stage 1 " + modeOf(st?.stage1) + ", stage 2 " + modeOf(st?.stage2) + ")");
     }
     assert.deepEqual(signatures, full.signatures, label + " seed " + seed + " step " + step + " signatures");
+    for (const s of Object.values(inc.stats.polygons)) { arcRuns.found += s?.arcRuns || 0; arcRuns.tested += s?.arcRunsTested || 0; }
     for (const [id, s] of Object.entries(inc.stats.polygons)) if (s?.area) for (const stage of ["stage1", "stage2"]) {
       const m = modeOf(s.area[stage]); if (!m || m === "unchanged") continue;
       for (const kind of pendingKinds) note(kind + " " + stage, m);
@@ -255,12 +263,21 @@ test("the worker's own jobs (its choice of stale pours, then the dependent pours
   for (const seed of process.env.ONLY_SEED ? [+process.env.ONLY_SEED] : [41, 42, ...(quick ? [] : [43, 44]), ...more(500)]) run("board 40, worker", bench(40), {seed, steps: +process.env.STEPS || (quick ? 10 : 20), worker: true});
   for (const seed of [51, ...(quick ? [] : [52]), ...more(600)]) run("via grid, worker", viaGrid(), {seed, steps: quick ? 10 : 20, worker: true});
 });
+test("the board sent whole before every job, the sessions kept: stored copper equals a full repour", () => {
+  for (const seed of process.env.ONLY_SEED ? [+process.env.ONLY_SEED] : [61, 62, ...(quick ? [] : [63, 64]), ...more(700)]) run("board 40, resent", bench(40), {seed, steps: +process.env.STEPS || (quick ? 10 : 20), worker: true, resend: true});
+  for (const seed of [71, ...(quick ? [] : [72]), ...more(800)]) run("via grid, resent", viaGrid(), {seed, steps: quick ? 10 : 20, worker: true, resend: true});
+  for (const seed of [81, ...more(900)]) run("board 40, resent, every pour", bench(40), {seed, steps: quick ? 10 : 20, resend: true});
+});
 test("larger board (6,400 objects)", () => {
   for (const seed of [21, ...(quick ? [] : [22]), ...more(200)]) run("board 80", bench(80), {seed, steps: quick ? 5 : 10});
 });
 if (large) test("benchmark board with pours (25,600 objects)", () => {
   for (const seed of [31, 32, ...more(400)]) run("perf board", perfBoard(), {seed, steps: 8});
 });
+// The arc scan of an island the area patch changed tests the runs near the rings that changed and keeps
+// the verdicts of the others (polygon-pour.js trueArcSteps): the arcs above equal a full repour's.
+console.log("arc runs tested again: " + arcRuns.tested + " of " + arcRuns.found);
+assert.ok(arcRuns.found > 0 && arcRuns.tested < arcRuns.found, "a local refill keeps arc verdicts");
 console.log("how each kind of edit reached the solver (stage: modes):");
 for (const [kind, h] of [...how].sort()) console.log("  " + kind.padEnd(40) + JSON.stringify(h));
 console.log(passed + " pour-area-random tests passed");
