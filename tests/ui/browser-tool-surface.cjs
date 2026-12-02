@@ -21,7 +21,8 @@ async function testToolSurface(browser) {
     await page.locator("#doc-name", {hasText: "Sensor board"}).waitFor();
     await page.evaluate(() => WaffleLazy.need(["WaffleDock", "WaffleToolSurface"]));
 
-    // 1. Open floating by default with automatic "<Title> — <Project>" title and single header bar.
+    // 1. Open floating by default. The float's tab strip is its title bar, as for every panel: the
+    //    tab names the tool and carries its close, and the tool's own header keeps the host controls.
     const opened = await page.evaluate(async () => {
       window.__toolEvents = {reuse: [], host: [], closed: 0};
       const K = await WaffleLazy.need("WaffleUIKit");
@@ -46,14 +47,16 @@ async function testToolSurface(browser) {
       });
       const root = document.querySelector('[data-tool-surface="test-tool"]');
       const floatEl = root?.closest("#dock-floats > .dock-float");
-      const bar = floatEl?.querySelector(".dock-float-bar");
+      const strip = floatEl?.querySelector(":scope > .dock-group > .dock-tabs"), tab = strip?.querySelector('[data-dock-tab="test-tool"]');
+      const shown = n => !!n?.getClientRects().length;
       const rect = root.getBoundingClientRect();
       const floatRect = floatEl.getBoundingClientRect();
       return {
         inFloats: !!floatEl,
-        toolFloatAttr: floatEl?.dataset.toolFloat,
-        floatBarHidden: bar ? getComputedStyle(bar).display === "none" : false,
-        title: root.querySelector(".ui-tool-title")?.textContent,
+        strip: shown(strip), tab: tab?.textContent, tabClose: strip?.querySelector('[data-dock-close="test-tool"]')?.getAttribute("aria-label"),
+        headTitleShown: shown(root.querySelector(".ui-tool-title")), headCloseShown: shown(root.querySelector(".ui-tool-close-btn")),
+        headControls: [...root.querySelectorAll(".ui-tool-controls button")].filter(shown).map(b => b.getAttribute("aria-label")),
+        title: root.querySelector(".ui-tool-title")?.textContent, label: root.getAttribute("aria-label"),
         host: root.dataset.dockHost,
         tabbed: root.dataset.dockTabbed,
         width: Math.round(rect.width),
@@ -61,11 +64,13 @@ async function testToolSurface(browser) {
       };
     });
     assert.equal(opened.inFloats, true, "opens inside #dock-floats");
-    assert.equal(opened.toolFloatAttr, "true", "single tool float stamps data-tool-float=true");
-    assert.equal(opened.floatBarHidden, true, "duplicate .dock-float-bar is hidden");
-    assert.equal(opened.title, "Test Tool", "in-window title uses short baseTitle: " + opened.title);
+    assert.deepEqual({strip: opened.strip, tab: opened.tab, tabClose: opened.tabClose}, {strip: true, tab: "Test Tool", tabClose: "Close Test Tool"},
+      "the float's tab strip names the tool and closes it");
+    assert.deepEqual({title: opened.headTitleShown, close: opened.headCloseShown}, {title: false, close: false}, "the tool header does not repeat the tab's title and close");
+    assert.deepEqual(opened.headControls, ["Dock to side", "Pop out to window"], "the tool header keeps the host controls");
+    assert.deepEqual([opened.title, opened.label], ["Test Tool", "Test Tool"], "the surface keeps its short title as its name");
     assert.equal(opened.host, "float");
-    assert.equal(opened.tabbed, "false");
+    assert.equal(opened.tabbed, "true", "every panel has its tab, a lone floating tool too");
     assert.equal(opened.floatWidth, 640);
     assert.ok(opened.width >= 638 && opened.width <= 640);
 
@@ -155,7 +160,7 @@ async function testToolSurface(browser) {
     assert.equal(afterDockedEsc.canvasFocused, true, "docked Escape returns focus to canvas");
 
     // Close via surface close button and reopen -> restores remembered "left" slot.
-    await page.locator('[data-tool-surface="test-tool"] .ui-tool-close-btn').click();
+    await page.locator('[data-dock-close="test-tool"]').click();
     await frames(3);
     assert.equal(await page.evaluate(() => !!document.querySelector('[data-tool-surface="test-tool"]')), false, "tab close closes docked tool");
     assert.equal(await page.evaluate(() => window.__toolEvents.closed), 1, "onClose invoked once on tab close");

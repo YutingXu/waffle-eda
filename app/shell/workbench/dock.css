@@ -91,7 +91,6 @@
 .dock-float {position:fixed;z-index:var(--z-float);display:flex;flex-direction:column;min-width:220px;min-height:140px;resize:both;overflow:hidden;
   background:var(--surface);border:1px solid var(--line-strong);border-radius:var(--r-md);box-shadow:var(--elev-2)}
 .dock-floats > .dock-float {z-index:1}
-.dock-float[data-tool-float=true] > .dock-float-bar {display:none}
 .dock-float[hidden] {display:none}
 /* The window's tab strip is its title bar: its empty space moves the window, and Dock sits before the ⋯. */
 .dock-float > .dock-group > .dock-tabs {cursor:move}

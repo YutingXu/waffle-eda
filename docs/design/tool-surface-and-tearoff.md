@@ -43,7 +43,7 @@ Because Waffle supports both `butter.windows` (Writer + Mirror windows for one p
    - In web browsers, `window.open` target names are scoped with a per-tab `instanceId` (`waffle-tool:<instanceId>:<panelId>`) so two open Waffle tabs never hijack each other's popup.
 2. **Disambiguating Window Titles (`"<Tool> — <Project>"`)**
    - Dock tabs keep the short tool title (`"Via Fencing"`) so dock tab strips stay compact.
-   - Floating tool headers show the short title too: the float sits inside its own project window. Torn-off OS utility windows display `"<Title> — <Project>"` (and append `" · <Document>"` when a multi-window session distinguishes documents).
+   - A tool is a dock panel like any other, so in a dock and in a floating window its tab carries the short title and the close (a floating window's tab strip is its title bar). The tool's own header shows neither. Torn-off OS utility windows display `"<Title> — <Project>"` (and append `" · <Document>"` when a multi-window session distinguishes documents).
    - `WaffleToolSurface` listens for document switches and project replacement (not for every edit) and updates the OS window title through `WaffleHost.toolWindow({ operation: "update", title })`.
 3. **macOS `NSPanel` Deactivation Policy**
    - Torn-off `NSPanel` windows MUST set `hidesOnDeactivate = false` and `isFloatingPanel = false` so focusing a second Waffle instance, a datasheet viewer, or another app never makes torn-off CAD tools vanish.
@@ -71,7 +71,7 @@ Because Waffle supports both `butter.windows` (Writer + Mirror windows for one p
 ```js
 const handle = await WaffleShell.openTool({
   id: "via-fence",                    // stable WaffleDock panel ID
-  title: "Via Fencing",               // short title (tabs and floats); the OS window adds " — <Project>"
+  title: "Via Fencing",               // short title (the dock tab); the OS window adds " — <Project>"
   scope: "pcb",                       // optional: "pcb" | "schematic" | "panel" | "any" | string[]
   defaultHost: "float",               // "float" | "right" | "left" | "bottom"
   defaultSize: { w: 760, h: 560 },    // initial floating / OS window size
@@ -130,8 +130,8 @@ A dialog blocked the editor; a tool does not. These rules keep a tool honest abo
 - **Transient tool registry**: `registerTool(spec)`, `unregisterTool(id)`, `setToolTitle(id, title)`, `setHostState(id, host, extra)`, `dockTool(id, area)`, `floatTool(id, rect)`, `focusTool(id)`, `toolSlot(id)`.
 - **Clean layout persistence**: `stripTransient(layout, ids)` strips all `transient: true` IDs when `snapshot()` saves `workbench.layout` or named layouts. Tool slots save separately under `workbench.toolSlots`.
 - **Unified drag handling**: `.ui-tool-head` (and `.ui-split-head` when used) joins `HANDLE`; interactive children (`input,select,textarea,a,[contenteditable],[role=tab],[data-no-drag],.dock-tab-close,button:not(.dock-tab)`) never start drags. Dragging a single-panel floating tool moves the float smoothly while live-testing dock landing zones (`left`, `right`, `bottom`, group tabs).
-- **Float stacking & chrome**: `.dock-float` instances live inside `.dock-floats { position: relative; z-index: var(--z-float); }` so clicking/focusing promotes a float above sibling floats while staying strictly below `--z-toast`, `--z-popover`, and `:modal`. Single-tool floats stamp `data-tool-float="true"` to hide the duplicate `.dock-float-bar`.
-- **Host attributes**: `fillGroup()` stamps `data-dock-host="float|left|right|bottom"` and `data-dock-tabbed="true|false"` and emits `ui-tool-host-change` + `onHostChange`.
+- **Float stacking & chrome**: `.dock-float` instances live inside `.dock-floats { position: relative; z-index: var(--z-float); }` so clicking/focusing promotes a float above sibling floats while staying strictly below `--z-toast`, `--z-popover`, and `:modal`. A float's tab strip is its title bar, for a tool as for any panel, so the tool header does not repeat the title or the close.
+- **Host attributes**: `fillGroup()` stamps `data-dock-host="float|left|right|bottom"` and `data-dock-tabbed="true"` (every group shows its tab strip, one tab or many) and emits `ui-tool-host-change` + `onHostChange`. In a torn-off window the root carries `data-dock-host="window"` and `data-dock-tabbed="false"`.
 - **External drop preview**: `previewExternalDrop(panelId, vx, vy)` and `clearExternalDrop()` drive `.dock-preview` for OS window redock.
 
 ### 3. The CSS Container Query Contract (`app/shell/ui/components.css`)

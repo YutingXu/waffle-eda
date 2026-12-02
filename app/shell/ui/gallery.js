@@ -436,7 +436,7 @@ globalThis.WaffleUIGallery = (() => {
           split.append(ctrl, stage);
           return split;
         })())),
-      family("tool-surface", "Tool surfaces", "Dockable and tearable CAD tools hosted in WaffleDock. Container queries adapt the layout at 719, 599 and 419 px of the tool's own width.",
+      family("tool-surface", "Tool surfaces", "Dockable and tearable CAD tools hosted in WaffleDock, under their dock tab. Container queries adapt the layout at 719, 599 and 419 px of the tool's own width.",
         ...(() => {
           // The real component in each host state (WaffleToolSurface.specimen), not a copy of its DOM.
           const T = globalThis.WaffleToolSurface;
@@ -448,8 +448,10 @@ globalThis.WaffleUIGallery = (() => {
             if (narrow) s.classList.add("ui-gallery-tool-narrow");
             return s;
           };
+          // In a dock or a floating window the tool's tab carries its title and close, so the header
+          // keeps the badge and the host controls. Only the torn-off window differs: Dock back.
           return [
-            specimen("Floating", makeSurface("float", "float", false, false)),
+            specimen("Floating", makeSurface("float", "float", true, false)),
             specimen("Docked narrow", makeSurface("docked", "right", true, true)),
             specimen("Torn-off window", makeSurface("window", "window", false, false))
           ];

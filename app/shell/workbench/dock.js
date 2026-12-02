@@ -651,8 +651,6 @@ globalThis.WaffleDock = (() => {
       }
       const g = w.querySelector(":scope > .dock-group");
       const {open, count: n} = fillGroup(g, f, "float");
-      const isToolSurface = open.length === 1 && !!open[0]?.el?.classList?.contains("ui-tool-surface");
-      w.dataset.toolFloat = String(isToolSurface);
       const t = title(reg.get(f.active) || {id: "Panel"});
       const back = w.querySelector(".dock-float-dock"); back.title = "Dock " + t + " back to its side bar"; back.setAttribute("aria-label", back.title);
       g.firstElementChild.setAttribute("aria-label", t + " floating window: arrows move, Alt+arrows resize");
@@ -868,6 +866,12 @@ globalThis.WaffleDock = (() => {
           h: Math.round(extra.bounds.h ?? 420),
         };
       }
+    }
+    // In its own window the tool is no tab panel: drop the role and the label that named a dock tab
+    // (the surface's own aria-label names it there). Docking back makes it a tab panel again.
+    if (hostName === "window" && p.el.dataset.dockRole) {
+      p.el.removeAttribute("role"); p.el.removeAttribute("aria-labelledby"); delete p.el.dataset.dockRole;
+      p.el.classList.remove("dock-inactive");
     }
     syncHostState(p, hostName, !!extra.tabbed);
     if (hostName === "window") render();

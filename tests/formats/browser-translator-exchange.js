@@ -30,7 +30,7 @@ module.exports = async function exchange(browser, {url = pathToFileURL(path.join
     await outlineDialog.getByRole("tab",{name:"Define from Selection"}).click();
     await outlineDialog.getByRole("button",{name:"Define Board Shape"}).waitFor();
     assert.equal(await page.evaluate(()=>typeof WaffleBoardShapeSources.fromSegments),"function");
-    await outlineDialog.getByRole("button",{name:"Close Board Shape",exact:true}).click();
+    await page.locator('[data-dock-close="board-shape"]').click();
     const area=await page.evaluate(async()=>{
       const pairs=[0,"SECTION",2,"ENTITIES"], points=[[0,0],[12,0],[12,6],[0,6]];
       points.forEach(([x,y],i)=>{const [a,b]=points[(i+1)%points.length];pairs.push(0,"LINE",8,"EDGE",10,x,20,y,11,a,21,b);});
@@ -100,7 +100,7 @@ module.exports = async function exchange(browser, {url = pathToFileURL(path.join
       assert.ok(summary.requests.some(([type,translator]) => type === op && translator === id),op+" "+id);
     }
     assert.ok(summary.requests.filter(([type])=>type==="translate-import").length >= 2);
-    await page.locator('[data-tool-surface="eco"] .ui-tool-close-btn').click();
+    await page.locator('[data-dock-close="eco"]').click();
     await page.locator('#document-tabs [data-tab="' + boardId + '"]').click();
 
     const layerGraphics = () => page.evaluate(() => WaffleNavHost.doc().items.filter(i => i.kind === "graphic" && i.layer === "Mechanical 7").length);
