@@ -103,10 +103,10 @@ async function measureZoomSettle({bursts, events, quietMs, renderer, prepare}) {
             throw Error("Invalid GPU work counter: retainedFrames");
           work.gpu.retainedFrames = delta;
         }
-        for (const key of ["textSliceRows", "wideSliceRows", "textSliceWorkMs", "wideSliceWorkMs"]) {
+        for (const key of ["settleWorkMs", "wideWorkMs"]) {
           if (!(key in before) && !(key in after)) continue;
           const delta = after[key] - before[key];
-          if (!Number.isFinite(delta) || delta < 0) throw Error("Invalid text raster work counter: " + key);
+          if (!Number.isFinite(delta) || delta < 0) throw Error("Invalid settle work counter: " + key);
           work.gpu[key] = delta;
         }
       }

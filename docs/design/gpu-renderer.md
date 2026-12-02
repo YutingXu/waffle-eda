@@ -31,7 +31,7 @@ With the native macOS header and the full PiDP project open, changing the shortc
 
 The full numerical comparison passed every original limit on 157 Chromium frames and 193 WKWebView frames. WKWebView used a 1× backing store on the 2× display for the original numerical budgets. A separate native Retina sample passed all 16 comparisons with zero solid or interior mismatches and a maximum mean edge difference of 0.94. An anonymized comparison board passed all 36 frames with zero solid or interior mismatches. That board exercises thermal vias, pad lettering underneath later copper, and overlapping mechanical layers of equal rank.
 
-The PiDP board's high-contrast fit comparison measured 0.90 mean edge difference against a 1.50 limit. When a stored clearance curve has sampled edges shorter than one device pixel, an exact redraw can cache the native vector fill's coverage for that copper layer. It reuses the coverage after ordinary edits. Changes to stored contour bytes upload their old and new rectangle. The GPU's retained stencil geometry supplies live repours and camera frames that can reuse the cached artwork. A camera cache miss takes the exact redraw path, including any required copper masks. Ordinary disjoint pad captions stay in the text bands. A caption underneath later artwork on its own layer follows the original drawing order.
+The PiDP board's high-contrast fit comparison measured 0.90 mean edge difference against a 1.50 limit. When a stored clearance curve has sampled edges shorter than one device pixel, an exact redraw can cache the native vector fill's coverage for that copper layer. It reuses the coverage after ordinary edits. Changes to stored contour bytes upload their old and new rectangle. The GPU's retained stencil geometry supplies live repours and camera frames that can reuse the cached artwork. A camera cache miss takes the exact redraw path, including any required copper masks. Pad captions are glyph instances in their land's layer pass (§2).
 
 Eleven edit and selection cases, including insertion, deletion, undo, redo, a growing polyline, coalesced edits and selected lettering under translucent copper, matched new GPU scenes byte-for-byte. A separate test moved two stored regions in place, preserving their object identity. It exercised a subpixel clearance texture and an independent GPU stencil fan against the same geometry in a fresh project view. The changed copper layer uploaded 31,857 bytes in Chromium and 36,226 in WKWebView, with zero upload on the next unchanged frame. On a separate physical Retina board with translucent copper, Repour All finished on identical pixels with animations Off and Full on both renderers. Each comparison covered 2,511,130 pixels and the stored copper also matched. After idle processing changes the displayed contour detail, the affected translucent bands refresh. The suite also verifies the normal renderer selection, context restoration, explicit memory fallback, split contexts and live drag tiles.
 
@@ -41,9 +41,10 @@ Eleven edit and selection cases, including insertion, deletion, undo, redo, a gr
 - **The GPU draws** the workspace, line grid, board area and edge, origin marker, board-shape edit handles, poured
   copper (live pour tile patches included), tracks, pads and vias (pad stacks, via stacks, blind and buried drill
   colours), custom pads, footprint line art and bodies, filled graphics, connection lines and net colours.
-- **Text stays with the 2D engine** (designators, labels, footprint text, keepouts, dimensions): drawn on the view's
-  canvas, copied into one texture per gap between GPU passes and composited by the GPU in layer order. The copy is
-  cached: pointer, tool, selection frames and every pan or zoom gesture frame reuse it (§2, "Text layer"). Pad numbers, net names and selected part lettering keep their original layer order. Via marks, selection boxes and tools use the top overlay.
+- **Lettering, pad captions, keepouts, cutout guides and dimensions are retained geometry** (§2, "Static
+  geometry"). What the 2D engine still paints (§2, "Text layer") is drawn on the view's canvas, copied into one
+  texture per gap between GPU passes and composited by the GPU in layer order. The copy is cached: pointer, tool,
+  selection frames and every pan or zoom gesture frame reuse it. Pad numbers, net names and selected part lettering keep their original layer order. Via marks, selection boxes and tools use the top overlay.
 - **Pixel test** (§5): GPU against 2D on five boards × three views × thirteen cases (Board Planning and a live pour
   drag included), Chrome and WKWebView. Edge-tolerant comparison with strict interiors, per-object-class masks and
   per-case budgets from the real GPU output; a fault-injection suite of ten deliberate faults (hole colours, a layer
@@ -115,10 +116,10 @@ WebGPU when WebKitGTK ships it, or if GPU compute becomes useful, for example:
   its view and grows one with a quarter to spare each way; the view is drawn in the backing's bottom-left corner,
   placed and clipped (`clip-path`) to lie exactly under the 2D canvas. The frame at rest trims the backing to the
   view. The editor marks a frame whose only change is the pane's size as camera-only, so it is drawn like a zoom
-  gesture frame: the retained text bands and world overlay, drawn for the old size, are moved to keep the centre,
+  gesture frame: the world overlay, drawn for the old size, is moved to keep the centre,
   and the exact frame follows once the size rests.
-- **Per frame** (`render(I, doc, defs, opts, gesture)`): scene update, the text layer (redrawn only if its key
-  changed), GL draw with the text texture composited in layer order, then the top 2D layer.
+- **Per frame** (`render(I, doc, defs, opts, gesture)`): scene update, GL draw of the retained geometry in layer
+  order (with pour coverage on an exact frame), then the top 2D layer.
 - **Which frames.** Editor frames only: the active pane's (`reuseBase` in opts) and the other split pane's
   (`editorPane: true`, one flag added in `editor.js renderOther`). Print, PDF, diff, previews and thumbnails stay
   2D.
@@ -126,56 +127,49 @@ WebGPU when WebKitGTK ships it, or if GPU compute becomes useful, for example:
   gesture blit (`g`: canvas.js's camera-only flag). `I` exposes `drawBoard`, `paintTop`, `query`, `pourState`,
   `airwireConnectivity` and `padText`. `drawBoard` takes `opts.gpu` (objects the GPU draws are skipped).
 
-### Text layer
+### Lettering, guides and the settled frame
 
-canvas.js's `drawBoard` of the objects the 2D engine keeps (parts for their text, labels, keepouts, dimensions) is
-drawn on the view's own 2D canvas, copied into a texture (`texSubImage2D` from the canvas) and composited by the GPU
-in layer order. A layer painted above everything (the active layer in dim and single-layer modes, or an active
-non-copper layer) has its text on the top 2D layer instead, and the text of other layers is in the textures under it.
+Lettering (text objects, footprint text, designator and value labels), pad captions, keepouts, cutout guides
+and dimensions are retained geometry in their layer's buffers
+([Static geometry](#static-geometry-per-layer-instance-buffers)). The renderer used to have the 2D engine paint
+them into textures that it composited between its layer passes; that path is gone, with its slicing, pan strips
+and wide copies.
 
-- **Bands.** canvas.js paints a layer's text in that layer's pass, so the text is split into one texture per gap
-  between GPU passes that holds text: each band is drawn by `drawBoard` with every other band's layers hidden, and
-  composited just before the first GPU pass whose order is above its layers'. Usually two or three: Mechanical and
-  Keepout text under the copper, Bottom-overlay text under the Top overlay's line art, Top-overlay text under
-  through-hole copper (connection lines stay above all). The bands needed come from a scan of the text objects'
-  layers (`textLayers`); the last band also takes any layer the scan missed. In Board Planning a band above every
-  pass carries the tints and the pad text under them.
-- **Selection.** A selected part's reference and footprint text use the selection colour in their layer bands.
-  The top canvas paints its selection rectangle after the copper. In a stable opaque view, selecting or deselecting
-  text updates the texture rectangle covered by the affected objects. The pixel test compares these updates
-  byte-for-byte with a fresh GPU render and checks that the scene geometry stays cached.
-
-- **Why the view's canvas.** A detached canvas (element or OffscreenCanvas) rasterizes glyphs with different
-  coverage (measured: alpha 228 vs 157 at the same edge pixel in Chrome); the view's canvas gives the 2D path's
-  pixels exactly.
-- **Cache key:** scene revision, document signature, camera, size, dpr, active layer, layer mode, hidden layers,
-  highlight, route-preview hidden ids, system and layer
-  colours, opacity, whether the designator and PCB text modules are loaded.
-- **Measured.** Text redraw and copy took 0.4–0.6 ms in Chrome and 1.1–1.9 ms in WebKit on the original edit workload.
-  Copying accounted for 3 ms of a separate 3.8 ms WebKit text frame at fit.
-- **Gesture frames.** The GPU draws retained geometry at the current camera. For zoom it resamples the text bands
-  from the current or half-scale raster when one covers the view at adequate resolution. A same-scale pan can
-  repair exposed strips. If neither path covers the required artwork, the renderer draws the exact viewport
-  synchronously, including its text and any subpixel copper coverage. Cache misses can therefore delay the next input.
-- **After a gesture.** At the end of a wheel glide, or after 140 ms of stillness for other gestures, the renderer
-  can show a retained frame and sharpen its text in cancellable row slices. A final task prepares copper coverage
-  before the exact composite. The half-scale raster becomes eligible after 250 ms at rest. On the original
-  four-layer WKWebView workload, slicing reduced the frame that ended a zoom from about 37 ms to 2 ms.
-- **Glyph rendering.** Designators and pad captions can use system glyphs, whose coverage depends on the native
-  canvas. PCB stroke-font labels and footprint text use vector paths.
+- **Until the modules load.** A board with lettering, keepouts or dimensions waits for the modules that lay
+  them out (`WafflePCBText`, `WafflePCBDraw`): until they have loaded the 2D renderer keeps the view, and the
+  GPU renderer takes over on the frame after they arrive. Text whose font module is still loading is retained
+  in the stroke font, as canvas.js draws it meanwhile, and lettered again when that module arrives. A page that
+  cannot rasterize the caption font draws no captions.
+- **What the 2D engine still paints for the GPU.** Pour coverage for clearance holes under a device pixel
+  ([Pours](#pours-stencil-then-cover-no-tessellation)), uploaded as one texture per layer for the exact camera.
+- **After a gesture.** The frame that ends a zoom draws from retained geometry. A settle job then prepares the
+  exact frame in idle steps (`settleSlices`): the view's scope, then its pour coverage, which is painted on the
+  view's canvas with the overlay there put back. A camera, revision or visibility change abandons the job.
+- **Layers that tie.** Layers with the same rank in `PCB.order` draw in the order canvas.js meets them in view
+  (`paintOrder`). `scope` asks for that order only when layers tie and the view, selection or board changed,
+  and stationary tool frames share one spatial query.
 
 ### Top 2D layer
 
-Cleared every exact frame, it draws: pad numbers and net names once a pad is over 15 px (`canvas.js padText`,
-after the land and stack lookup), via marks (tented, filled, back-drilled, via-in-pad) once the hole is 6 px,
-boxes of selected pads and vias, the selected text objects (text in the selection colour and part boxes), the top
-layer's text (above) and `paintTop` (router preview, tuning, via
-fence, guides, DRC markers and caller overlays, route feel, marquee, measure, paste ghost, snap glyph).
+Cleared every exact frame, it draws the world overlay and then the screen overlay:
+
+- **World overlay** (`overlayWorld`): boxes of selected parts, pads, vias and text objects, and Board Planning's
+  tints, bend lines and labels, over every GPU pass and under the settled connection lines.
+  - It is painted for one camera. A pan moves it by whole device pixels and paints only the uncovered strips
+    (`scrollOverlay`). A zoom scales the copy while it covers the view.
+  - **Wide copy.** After 250 ms at rest, and only while there is a world overlay, the same overlay is painted
+    once more for twice the area in idle steps. A zoom-out gesture scales that copy, and a gesture that runs
+    past it paints the next one at once: one build per halving of the scale. The copy is keyed on what the
+    overlay shows (selection, Board Planning, layer view), so a changed selection rebuilds it.
+- **Settled connection lines**, drawn by canvas.js with its own stroke.
+- **Screen overlay** (`paintTop`): net names, via marks, router preview, tuning, via fence, guides, DRC markers
+  and caller overlays, route feel, marquee, measure, paste ghost, snap glyph.
 
 ### Static geometry: per-layer instance buffers
 
-Each layer has six buffers: item triangles, segments and blobs, and the same three for parts. Within a pass, part
-geometry draws after item geometry, as in `drawBoard`.
+Each layer has twelve buffers: item triangles, segments and blobs, the same three for parts, three for keepout
+and cutout guides, caption glyphs, and triangles and segments for lettering. Within a pass, part geometry draws
+after item geometry, as in `drawBoard`, then guides, then captions, then lettering.
 
 - **Segments** (8 floats an instance): `ax, ay, bx, by, width, minimum width in CSS px, kind, butt`.
   - Tracks, graphics, footprint line art, the board edge and connection lines all use this.
@@ -201,6 +195,62 @@ geometry draws after item geometry, as in `drawBoard`.
     pad-hole colour, then the drill edge for a non-plated hole.
 - **Triangles** (3 floats a vertex): filled footprint bodies (in the board colour, as `drawShape` does) and filled
   graphics. These are small simple polygons, ear-clipped once.
+- **Pad captions** (12 floats an instance, one per glyph): the pad number and net name `padText` draws on a
+  land over 15 px.
+  - **Atlas.** Captions use the system monospace font, whose outlines Canvas does not expose. Each character
+    and weight is painted once at 144 px and stored as a signed distance to its outline in a 64 × 80 cell of
+    one single-channel texture, shared by every view and uploaded when it grows. The fragment shader turns
+    the distance into coverage, so a glyph is sharp at any size. Small captions sample a reduced mip level.
+  - **Layout.** `captionGlyphs` follows `padText`: net over number once both reach 6 px, otherwise one line
+    from 5 px. A caption's size in millimetres is fixed, so both layouts are emitted once with the scales each
+    shows between, and the vertex shader picks. The caption stays upright and unmirrored on a flipped board.
+  - **Ink.** Dark letters on a light land, otherwise the pad text colour, read each frame from the layer's
+    ink, the via ink and the selection colour.
+  - **Order.** Canvas paints a footprint's pads in turn, each land then its caption, so a later pad covers an
+    earlier caption. Here every caption follows every land, so at build time each glyph is tested against the
+    later lands of its footprint that can reach it, and a covered glyph is hidden (separately for the board
+    as drawn and flipped, since the caption mirrors). A glyph is hidden whole, where Canvas would leave a
+    sliver. Captions of two separate objects that overlap on one layer both draw.
+  - **Changes.** Showing or hiding net names rebuilds the scene. A page that cannot rasterize glyphs draws no
+    captions.
+  - **Look.** The glyphs follow the font's true outline. macOS thickens small system text, so small captions
+    are slightly thinner than the 2D engine's.
+- **Keepouts and cutout guides** follow `WafflePCBDraw.drawKeepout` and `drawShape`, for keepout objects on a
+  copper layer and for a footprint's keepout and cutout shapes.
+  - **Hatched area.** The area's triangles carry a hatch coordinate (x + y from its box corner, in the shape's
+    own axes, so a rotated or mirrored footprint turns its hatch). The fragment shader draws one-pixel lines at
+    45 degrees, 8 CSS px apart or a 400th of the box where that is wider, so the pitch follows the zoom with
+    no new geometry.
+  - **Band.** A line or arc keepout is one stroke at 35 %: its segments are unioned through the same texture
+    as translucent tracks, and only when a band is in view.
+  - **Dashes.** A boundary, a band's spine and a cutout's outline are dashed in CSS pixels (6 on 4 off, or 4 on
+    3 off for a cutout). Each segment instance carries the path's length before it, and the fragment shader
+    places round-ended dashes from that, so the phase runs on around corners as Canvas dashes it.
+  - On the 2D engine's frame of the same objects at two scales and on a flipped board, 2 to 5 pixels out of
+    1,200 to 8,400 inked differed by more than 96 levels (`guides` check).
+- **Dimensions.** A dimension's lines, arrowheads and value (`WafflePCBDraw.dimensionGeometry`, the value in
+  `WafflePCBText` strokes) go in its layer's lettering buffers: lines at least one pixel wide, the value shown
+  above 2.5 px tall. Changing the display units letters the values again.
+- **Until the modules load.** The 2D renderer keeps a board with keepouts, cutouts or dimensions until
+  `WafflePCBDraw` has loaded ([Lettering, guides and the settled frame](#lettering-guides-and-the-settled-frame)).
+- **Lettering.** `WaffleCanvas.partVectorText` returns a part's footprint text and its designator and value
+  labels, and `itemVectorText` a text object's, as the strokes and filled rings `WafflePCBText` lays out, in
+  board coordinates. Strokes become round segments with a 0.8 px minimum width and fills become triangles,
+  owned by the part or the text object, so a move, a selection or an edit updates them with the rest of its
+  geometry and a camera move uploads nothing. A selected text object's box is drawn on the top layer.
+  - Each instance carries the scale at which canvas.js starts to draw that text (2.4 px for a designator, 3.3 px
+    for other labels, 3 px for footprint text). The vertex shader drops it at or below that scale, and a layer
+    whose lettering is all unreadable submits no draw.
+  - Footprint text has a second, faint rectangle that shows only at or below that scale, as `WafflePCBText.draw`
+    paints.
+  - The analytic coverage of these strokes differs slightly from Canvas's on glyphs a few pixels tall.
+  - On the 78,237-item Marble board, a viewport-length pan at 25.5 px/mm in WKWebView on an Apple M6 took a
+    median 31 to 38 ms with the 2D engine painting lettering and captions, of which 21 to 25 ms was stroking
+    136 labels. With lettering and captions retained, and translucent layers drawn from their geometry, it
+    takes 0 to 1 ms and uploads nothing, with every layer opaque or the bottom layer at half opacity (24 pans
+    a process, two processes). The
+    scene holds 400,502 instances against 147,393, building it took about 100 to 125 ms against 77 ms in an
+    idle callback, and tracked GPU memory fell from 119 MB to 52 MB.
 
 ### Colour, order and opacity are uniforms
 
@@ -216,7 +266,7 @@ geometry draws after item geometry, as in `drawBoard`.
 ### Camera
 
 The camera uniforms carry the centre, device pixels per millimetre, flip and device size. The same geometry
-buffers draw at each camera. Raster layers follow the reuse and exact-redraw rules in [Text layer](#text-layer).
+buffers draw at each camera. The top 2D layer follows the reuse rules in [Top 2D layer](#top-2d-layer).
 
 ### Pours: stencil-then-cover, no tessellation
 
@@ -301,6 +351,14 @@ The earlier comparison measured 1.9–2.2 ms for a synchronous journal scan and 
 - **Opacity below 1.** A layer's segments are drawn with MAX blending into a texture and composited once with the
   layer alpha, so a track's joints are covered once (one Canvas stroke). Overlapping tracks of one layer are also
   unioned, where the 2D engine blends two strokes twice (§5).
+  - Fills, pads, vias and captions blend one object at a time, as Canvas does. A caption takes its land's
+    opacity.
+  - This is the settled frame too: a translucent layer is no longer handed to the 2D engine as an ordered layer.
+    One view-sized texture serves every translucent layer.
+  - On the Marble board (same setup as [Lettering](#static-geometry-per-layer-instance-buffers)), a frame at a
+    new camera with tracks at half opacity took 13 ms with the GPU's work included (a one-pixel read after each
+    frame, three processes), against 89 ms when the 2D engine painted those layers (two processes); tracked GPU
+    memory was 64 MB against 199 MB. With every layer opaque the same frame took 10 ms either way.
 - **Selection.** Selected objects are drawn once, by the GPU in the selection colour in their own layer; a selected
   track's edit handles too (a selection-coloured square in a 1 px board-coloured ring, after the layer's segments);
   only the boxes of pads, vias and parts are on the top layer.
@@ -443,6 +501,12 @@ scale. Set `DPR=2` or `DPR=native` to view results at another scale using the ge
 - **Determinism.** Connection lines are computed before each view and the 2D path's idle-time indexes are built
   first. Selecting `CASES` still runs prior paints and readbacks to keep the browser's Canvas raster backend
   consistent with a full run. Selecting `BOARDS` can change the window layout after fixture import.
+  - **Chrome's canvas backend.** The Chrome run turns accelerated 2D canvases off
+    (`--disable-accelerated-2d-canvas`). Asking for a read-back canvas was not enough: in most launches Chrome
+    158 kept the editor's canvas accelerated, which rasterises one-pixel lines differently in both frames, so
+    the dense board measured an edge mean of 9.41 in some launches and 6.15 in others. With the switch, ten
+    launches in a row gave identical numbers, and the test fails if the editor's canvas does not rasterise like
+    a read-back canvas.
 
 ### Metrics (2026-11-20)
 
@@ -519,8 +583,9 @@ the drop's edit (or its "no change" frame) settles them as before. The copper af
   ignores vertices at a corner's coordinates, drops zero-area corners and, when stuck, cuts a convex corner (as
   earcut does); the clipped area matches the polygon's on every fill of the board.
 - **Text order across layers.** One text texture under through-hole copper put Bottom-overlay text above Top-overlay
-  line art (and Mechanical text above copper). The text layer is now split into bands, one per gap between GPU
-  passes (§2), so each layer's text is under the next GPU pass above it, as canvas.js paints it.
+  line art (and Mechanical text above copper). The text layer was split into bands, one per gap between GPU
+  passes, so each layer's text was under the next GPU pass above it. Lettering has since become retained
+  geometry in its own layer's pass (§2), which orders it by construction.
 - **Track handles.** A selected track's edit handles were on the top 2D layer, above later layers' copper; they are
   now drawn by the GPU in the track's layer, after its segments.
 - **Board Planning on gesture frames** composited the text at through-hole order; the planning band is above every
@@ -574,9 +639,11 @@ Every case is within its budget in both, two runs in a row; robustness checks pa
 2. **Hairlines.** Connection lines are one CSS pixel. Skia draws them lighter (hairline coverage); CoreGraphics
    strokes all connection lines as one path, so nearly coincident lines cover a pixel once. The GPU blends each line.
    MAX-blending them was tried and was worse in both engines. This is the `c_conn` budget at fit (WebKit 336 px).
-3. **Copper overlaps.** Translucent layers and mixed filled graphics with net-coloured tracks use ordered layer
-   composition. Settled pours under translucent tracks share the same coverage pass. Live patches and animated
-   reveals use their GPU draw. Pad numbers and net names use their pad's layer.
+3. **Copper overlaps.** Where net-coloured tracks share a copper layer with filled graphics, the fills and the
+   track segments draw in document order, in runs: a fill covers the tracks before it and lies under the ones
+   after, as Canvas paints one object at a time. A layer below full opacity draws from retained geometry: two
+   overlapping tracks blend once, where Canvas blends them twice, so a joint of two translucent tracks shows
+   no brighter dot. Pad numbers and net names use their pad's layer.
 4. **Selection.** Track handles paint after their own track, so later artwork can cover them. A selected part's
    text keeps its layer order and its selection rectangle draws over the board geometry.
 
@@ -597,7 +664,7 @@ Every case is within its budget in both, two runs in a row; robustness checks pa
   A loss also drops every retained 2D copy (zoom layers, board copies), whose surfaces lost their pixels with it;
   Chrome's `contextlost`/`contextrestored` on the view's 2D canvas do the same and redraw it in full
   (the `surfaces` case in `tests/canvas/browser-zoom-geometry.js` ends the GPU process mid-zoom). After four losses the view stays 2D.
-- **Memory cap.** 768 MB a view (instances, pours, outline, union and text textures); parked scenes are dropped
+- **Memory cap.** 768 MB a view (instances, pours, outline, the union texture and pour coverage); parked scenes are dropped
   first; a board over the cap, or `OUT_OF_MEMORY` after an upload, falls back to 2D for that document with the
   reason in `status()`. Pour buffers of replaced regions are freed.
 - **Device pixel ratio and resize.** The GPU canvas follows the 2D canvas's device size and offset every frame;
@@ -614,7 +681,7 @@ Every case is within its budget in both, two runs in a row; robustness checks pa
 
 | Gap (from the experiment) | Status |
 |---|---|
-| Pad numbers and net names on large pads | Done. Captions share their copper layer and preserve occlusion by later artwork |
+| Pad numbers and net names on large pads | Done. Glyph instances from a distance-field atlas in the land's layer. A layer with a covered caption is drawn in order by the 2D engine |
 | Pad stacks | Done (active layer's land, re-emitted on a layer change) |
 | Via stack display and via marks | Done (stack lands on the GPU; marks on the top layer from 6 px, as canvas.js) |
 | Custom-shape pads | Done (ear-clipped) |
@@ -626,7 +693,7 @@ Every case is within its budget in both, two runs in a row; robustness checks pa
 | Origin marker above copper | Done (GPU, under copper) |
 | Track joint double-blend below opacity 1 | Done (union pass); overlapping tracks differ, §5.4 |
 | Selected objects' layering | Done (drawn once in their layer, track handles too; pad, via and part boxes above) |
-| Text | Kept on the 2D engine, cached, in bands between GPU passes (§2) |
+| Text | Lettering (text objects and part text), pad captions, dimensions, keepouts and cutout guides are retained geometry. The 2D engine paints them in bands between GPU passes only until their modules load (§2) |
 
 ## 8. What remains
 
@@ -637,5 +704,5 @@ Every case is within its budget in both, two runs in a row; robustness checks pa
 - **DRC hover at fit** (9 ms with 1,000 markers) redraws `paintTop` every pointer frame on both paths; caching the
   caller overlays would help both.
 - **Cross-platform live copper.** Current Chrome and WKWebView runs both exercise a live tile patch while dragging a component. Native Windows and Linux hardware still need equivalent runs.
-- **Text bands.** An ordinary committed edit can reuse the entire texture or upload its old and new painted bounds. A change to the camera, layer composition or board-planning display can still require a whole texture upload.
+- **Pour coverage.** Pours with clearance holes under a device pixel are still painted by the 2D engine and uploaded for each exact camera. On the AFC v4 board that is 12 to 14 ms of an 18 ms settled frame.
 - **WebGPU** later, as a second backend behind the same scene arrays, once WebKitGTK ships it (§1).

@@ -43,7 +43,7 @@ const sandbox = vm.createContext(world);
 // cases still use render(), including its normal GPU preparation path.
 const gpuCode = fs.readFileSync(file, "utf8"), sceneExport = "{render, damage, stats,";
 assert.ok(gpuCode.includes(sceneExport));
-vm.runInContext(gpuCode.replace(sceneExport, "{render, damage, stats, views, update, states, buffer, push, upload, padDetails, coveredPadDetails, paintPadDetails, bandRectangle,"), sandbox);
+vm.runInContext(gpuCode.replace(sceneExport, "{render, damage, stats, views, update, states, buffer, push, upload,"), sandbox);
 const gpu = sandbox.WaffleCanvasGPU;
 {
   const allocations = [], patches = [];
@@ -69,21 +69,6 @@ const gpu = sandbox.WaffleCanvasGPU;
   assert.equal(b.glCap, b.cap, "continued insertion gets the usual geometric growth");
   assert.equal(grownBytes, b.glCap * 40);
   assert.deepEqual(allocations.slice(2), [b.glCap * 8, b.glCap * 2]);
-}
-{
-  const width = 100, height = 80;
-  const context = (a=1,b=0,c=0,d=1,e=0,f=0) => ({getTransform:() => ({a,b,c,d,e,f})});
-  const band = gpu.bandRectangle(width,height);
-  // The first and last glyphs fall on opposite sides of the backing. Their union crosses the screen.
-  band.include(context(),-20,2,-3,10);
-  band.include(context(0,1,-1,0,114,63),0,0,7,10);
-  assert.equal(band.rect(),null,"disjoint offscreen ink leaves a fresh texture empty");
-  band.include(context(-1,0,0,1,53,27),3,0,8,9);
-  assert.deepEqual(Array.from(band.rect()),[43,25,52,38],"only the visible transformed ink needs upload");
-  band.include(context(),-6,50,-1.2,54);
-  assert.deepEqual(Array.from(band.rect()),[0,25,52,56],"a subpixel edge inside the antialiasing fringe stays visible");
-  band.include(context(),Infinity,50,Infinity,54);
-  assert.equal(band.rect(),undefined,"unknown ink still requests the full band");
 }
 {
   let copiedPixels = 0, outlines = 0, partBoxes = 0;
@@ -211,8 +196,6 @@ console.log("GPU preparation yields to input and waits once for the final folder
     publish(ink,prior);
     const scene=drawTrack(ink);
     assert.equal(scene,retained);
-    assert.deepEqual(Array.from(scene.damage.layers),[prior.layer,ink.layer]);
-    assert.deepEqual(Array.from(scene.damage.box),[-.25,-.25,7.25,.25],"dirty extents include old and new ink");
     assert.equal(scene.layers.get(prior.layer).seg.dead,1,"removing or undoing the layer move clears the old slot");
   }
   assert.deepEqual([reads,details,diffs],[4,4,3]);
@@ -504,11 +487,9 @@ console.log("GPU region fills keep their cutouts open");
     assert.equal(scene,initialScene,"source edits retain GPU buffers");
     const [[thirdBuffer,thirdSlot]] = scene.recs.get(thirdItem.id);
     assert.equal(thirdBuffer.own[thirdSlot],thirdItem);
-    assert.ok(scene.damage.layers.includes("Top") && scene.damage.layers.includes("Bottom"));
     for (const [index,expected] of [[1,wider?11:9],[2,wider?5:7]]) {
       const [[buffer,slot]] = scene.recs.get("P"+index+":trace");
       assert.equal(buffer.f[slot*buffer.stride+1],expected,"track follows the occurrence transform");
-      assert.ok(scene.damage.box[0]<5 && scene.damage.box[2]>39,"dirty extents cover both source occurrences");
     }
   }
   checkFrame(true);
@@ -527,9 +508,10 @@ console.log("GPU region fills keep their cutouts open");
   }
   assert.equal(reads,readCount,"camera updates in either pane do not resolve geometry or reproject");
 }
-console.log("Repeated and mirrored panel occurrences update Canvas hits and GPU damage through source edit, Undo and Redo");
+console.log("Repeated and mirrored panel occurrences update Canvas hits and GPU buffers through source edit, Undo and Redo");
 
-// Compare both real caption painters to a glyph placed independently at the authored row centre.
+// Compare the Canvas caption painter to a glyph placed independently at the authored row centre. (The GPU's
+// glyph captions are checked against it in a browser: tests/canvas/gpu-pixels.js, padCaptions.)
 {
   Object.assign(sandbox,{WaffleResolvedLand,WaffleSpatial});
   const scale=40, width=800, height=600, {x,y,angle}=F4.part, a=angle*Math.PI/180;
@@ -548,235 +530,24 @@ console.log("Repeated and mirrored panel occurrences update Canvas hits and GPU 
     const part={...F4.part,id:"F4",kind:"part",def:"pad",layer,mirror,showRef:false};
     const defs=new Map([[part.def,{id:part.def,footprint:{pads:[pad],shapes:[]}}]]);
     board.items=[part];
-    const exact=WafflePDF.recorder(width,height), band=WafflePDF.recorder(width,height), expected=WafflePDF.recorder(width,height);
+    const exact=WafflePDF.recorder(width,height), expected=WafflePDF.recorder(width,height);
     const view=WaffleCanvas.create(exact.canvas), I=view.internals();
     const opts={layer,layerMode:"single",grid:false,origin:false,noReuse:true,netNames:false,flipped,hidden:new Set(["Board"])};
     view.restoreCamera({cx:0,cy:0,scale,referenceScale:scale,flipped});view.render(board,defs,opts);
-    const rows=gpu.padDetails(board.items,defs,scale,opts,board), sx=flipped?-scale:scale;
+    const sx=flipped?-scale:scale;
     const u=mirror?-local.x:local.x, v=local.y;
     const cx=x+u*Math.cos(a)-v*Math.sin(a), cy=y+u*Math.sin(a)+v*Math.cos(a);
-    let box;
-    const covered=gpu.coveredPadDetails({query(doc,library,rect){box=rect;return I.query(doc,library,rect);}},board,defs,rows);
-    assert.equal(covered.size,0,name+" exercises the retained GPU caption band");
-    band.ctx.setTransform(sx,0,0,scale,width/2,height/2);
-    for(const [key,entries] of rows)gpu.paintPadDetails(I,band.ctx,entries,key,scale,opts);
     const ref=expected.ctx;
     ref.font="600 "+size+"px monospace";ref.textAlign="center";ref.textBaseline="alphabetic";
     ref.fillText("1",width/2+sx*cx,height/2+scale*cy+size*.37);
     assert.deepEqual(rounded(glyph(exact)),rounded(glyph(expected)),name+" exact Canvas caption");
-    assert.deepEqual(rounded(glyph(band)),rounded(glyph(expected)),name+" retained GPU caption");
-    assert.deepEqual(rounded([(box[0]+box[2])/2,(box[1]+box[3])/2]),rounded([cx,cy]),name+" caption occlusion query");
   }
-  console.log("F4 ordinary and retained GPU captions use the resolved row, with upright mirrored and flipped controls");
+  console.log("F4 Canvas captions use the resolved row, with upright mirrored and flipped controls");
 }
 
-// The unfinished pick grid can answer a large batch from one temporary ordered index.
-{
-  const spatial=WaffleSpatial, defs=new Map();
-  let localItems=[];
-  const localSpatial={...spatial,create(items,getBox,pitch) {
-    localItems.push(items.map(item=>item.id));
-    return spatial.create(items,getBox,pitch);
-  }};
-  const local=vm.createContext({WaffleResolvedLand,WafflePCBAppearance,WaffleSpatial:localSpatial});
-  vm.runInContext(gpuCode.replace(sceneExport,"{render, damage, stats, coveredPadDetails,"),local);
-  const {coveredPadDetails}=local.WaffleCanvasGPU;
-  const pads=Array.from({length:8},(_,n)=>({id:"pad"+n,kind:"pad",layer:"Top",x:n*4,y:0}));
-  const earlier={id:"earlier",kind:"track",layer:"Top"}, cover={id:"outside",kind:"track",layer:"Top"},
-    unrelated={id:"unrelated",kind:"track",layer:"Top"};
-  const edge=[28.25,-.2,28.4,.2], boxes=new Map([[earlier,edge],[cover,edge],[unrelated,[12,1.3,14,1.8]]]);
-  for (const p of pads) boxes.set(p,[p.x-.5,-.5,p.x+.5,.5]);
-  const doc={kind:"pcb",items:[earlier,...pads,unrelated,cover]}, cache={doc,boxes,rev:1};
-  const viewport=[-2,-2,28.15,2];
-  assert.equal(spatial.overlaps(boxes.get(cover),viewport),false,"the viewport misses the later copper");
-  assert.equal(spatial.overlaps(boxes.get(cover),boxes.get(pads.at(-1))),true,"the edge caption can still overlap it");
-  function check(count,pending=true) {
-    cache.preparation=pending?{}:null; localItems=[];
-    const queries=[];
-    const I={cache,query(_doc,_defs,box) {
-      queries.push(box);
-      return doc.items.filter(item=>spatial.overlaps(boxes.get(item),box));
-    }};
-    const groups=new Map([["Top",pads.slice(0,count).map(p=>({p,parent:null,g:{x:p.x,y:p.y,w:1,h:1,angle:0}}))]]);
-    return {covered:[...coveredPadDetails(I,doc,defs,groups)],queries,local:localItems};
-  }
-  const seven=check(7), eight=check(8), ready=check(8,false);
-  assert.deepEqual([seven.queries.length,seven.local],[7,[]],"seven queries stay on the ordinary path");
-  assert.deepEqual(eight.covered,["Top"],"the later occluder outside the viewport still makes copper ordered");
-  assert.equal(eight.queries.length,8);
-  assert.deepEqual(Array.from(eight.queries.at(-1)),[-.5,-.5,28.5,.5],"the eighth query covers the caption union");
-  assert.deepEqual(eight.local,[["earlier",...pads.map(item=>item.id),"outside"]],"index the authoritative items in document order");
-  assert.deepEqual([ready.covered,ready.queries.length,ready.local],[["Top"],8,[]],"the complete grid stays on the normal path");
-  boxes.set(cover,[30,3,31,4]); cache.rev++;
-  assert.deepEqual(check(8).covered,[],"after the later track moves, the preceding track cannot cover the caption");
-  console.log("Pending GPU caption queries preserve document order and outside-viewport occluders");
-}
 
-// A ready board grid shares its broad query only across dense placed captions.
-{
-  const U=WaffleUndoStore, spatial=WaffleSpatial, builds=[], queries=[], admissions=[];
-  const pad=(x,n)=>({...F4.pad,x,y:0,w:.5,h:.5,angle:0,drill:0,number:String(n),layer:"Bottom"});
-  const part=(id,def,x)=>({...F4.part,kind:"part",id,def,x,y:0,angle:0,mirror:true,layer:"Bottom",showRef:false});
-  const host=part("many","many",0), first=part("first","custom",.34), last=part("last","custom",20);
-  const remote=part("remote","custom",1600);
-  const pkg={id:"many",footprint:{pads:Array.from({length:70},(_,n)=>({...pad((69-n)*.8,n+1),w:n===69?.75:.5})),shapes:[]}};
-  const custom={id:"custom",footprint:{pads:[{...pad(0,1),w:.22,h:.22,poly:[[-.11,-.11],[.11,-.11],[0,.11]]}],shapes:[]}};
-  const copper={id:"track",kind:"track",layer:"Bottom",width:.05,points:[[0,-.2],[0,.2]]};
-  const loose={...pad(-3,1),id:"loose",kind:"pad",layer:"Top",net:"loose",y:10};
-  const looseCover={id:"loose-cover",kind:"track",layer:"Top",width:.1,points:[[-3,9.9],[-3,10.1]]};
-  const board=Waffle.sheet("pcb","Ready caption grid");
-  board.items=[first,host,copper,last,remote,loose,looseCover];
-  const project={documents:[board],library:[pkg,custom]}, history=[], future=[];
-  const definitions=()=>new Map(project.library.map(def=>[def.id,def]));
-  const opts={layer:"Bottom",netNames:true};
-  const I=WaffleCanvas.create(WafflePDF.recorder(800,600).canvas).internals();
-  const wrap=ready=>({
-    get cache(){return ready?I.cache:null;},
-    query(doc,defs,rect,keep){
-      queries.push(Array.from(rect));
-      const items=I.query(doc,defs,rect,keep);
-      if(keep)admissions.push(items.map(item=>item.kind));
-      return items;
-    }
-  });
-  const byId=id=>board.items.find(item=>item.id===id);
-  const viewport=[-70,-3,.1,3];
-  const probe=(name,expected,{sparse=false,spread=false,standalone=false}={})=>{
-    const defs=definitions(), parts=[byId("many")];
-    if(spread)parts.push(byId("remote"));
-    if(standalone)parts.push(byId("loose"));
-    I.query(board,defs,viewport);
-    assert.ok(I.cache.index && !I.cache.preparation);
-    const groups=gpu.padDetails(parts,defs,80,opts,board);
-    assert.equal(groups.get("Bottom").length,spread?71:70);
-    if(sparse)groups.get("Bottom").length=63;
-    const linear=Array.from(gpu.coveredPadDetails(wrap(false),board,defs,groups));
-    builds.length=0; queries.length=0; admissions.length=0;
-    sandbox.WaffleSpatial={...spatial,create(items,getBox,pitch) {
-      if(pitch===4)builds.push(items.map(item=>item.id));
-      return spatial.create(items,getBox,pitch);
-    }};
-    try {
-      const indexed=Array.from(gpu.coveredPadDetails(wrap(true),board,defs,groups));
-      assert.deepEqual(indexed,linear,name+" preserves the authoritative grid result");
-      assert.deepEqual(indexed,expected,name);
-      if(sparse || spread) {
-        assert.equal(builds.length,0,name+" does not build a second index");
-        assert.equal(queries.length,sparse?63:71);
-      } else {
-        assert.equal(builds.length,1,name+" uses one local index");
-        assert.equal(admissions.length,1,name+" filters the broad ordered query before allocating its rows");
-        assert.ok(admissions[0].length && admissions[0].every(kind=>kind==="part"));
-        assert.ok(builds[0].includes("many") && !builds[0].includes("track"));
-        if(standalone)assert.equal(queries.length,65,"a loose pad still uses the authoritative document query");
-        else assert.equal(queries.length,64,"dense placed captions share one document query");
-      }
-    } finally { sandbox.WaffleSpatial=spatial; }
-  };
 
-  U.record(project);
-  probe("Earlier cross-footprint copper and later nonpart copper do not cover a placed caption",[]);
-  probe("Sparse placed captions",[],{sparse:true});
-  probe("Spread-out caption union",[],{spread:true});
-  probe("Later copper still covers a loose caption",["Top"],{standalone:true});
 
-  const mark=U.mark(project);
-  last.x=.34;
-  U.checkpoint(history,future,mark,"Move custom copper beside the mirrored package");
-  U.record(project,[{doc:board,items:[last]}]);
-  I.query(board,definitions(),viewport);
-  assert.ok(!spatial.overlaps(I.cache.boxes.get(last),viewport),"custom footprint starts outside the viewport");
-  probe("Later custom copper beyond the viewport covers the mirrored edge caption",["Bottom"]);
-  assert.deepEqual(builds[0],["first","many","last"],"the scoped part index follows authoritative document order");
-  U.jump(history,future,U.mark(project),-1);
-  probe("Undo restores the exact earlier-only overlap",[]);
-  U.jump(history,future,U.mark(project),1);
-  probe("Redo restores the later outside-viewport occluder",["Bottom"]);
-  U.reset();
-  console.log("Ready placed-caption queries share dense bounds and preserve mirrored order through Undo and Redo");
-}
-
-// Large footprint indices must give the same occlusion result in authored order.
-{
-  const spatial = WaffleSpatial, builds = [];
-  const pad = (x, extra = {}) => ({...F4.pad, x, y:0, w:.5, h:.5, drill:0, layer:"Top", ...extra});
-  const filler = Array.from({length:65}, (_,n)=>pad(20+n*2));
-  const test=(label, prefix, suffix, expected, options={})=>{
-    const target=pad(0,options.land), pads=[...prefix,target,...filler,...suffix];
-    const component={kind:"part",id:"C1",def:"shared",layer:"Top",x:15,y:12,angle:options.angular?-58:90};
-    const other={...component,id:"C2",x:options.coincident?15:400,angle:options.angular?90:-58,mirror:true};
-    const definitions=new Map([["shared",{id:"shared",footprint:{pads,shapes:[]}}]]);
-    if (options.duplicate) pads.push(target);
-    const board=Waffle.sheet("pcb","Large-pad occlusion");
-    board.items=[component,other];
-    const captions = options.only===1?[component]:options.only===2?[other]:board.items;
-    const groups = new Map([["Top",captions.flatMap(parent =>
-      Array.from({length:options.few?2:65},()=>({p:target,parent,g:WafflePCBAppearance.padGeometry(target,"Top","Top")})))]]);
-    const I={query(_doc,_defs,box) {
-      return board.items.filter(({x,y})=>spatial.overlaps(box,[x-1,y-1,x+1,y+1]));
-    }};
-    sandbox.WaffleSpatial={overlaps:spatial.overlaps};
-    const linear = Array.from(gpu.coveredPadDetails(I,board,definitions,groups));
-    builds.length=0;
-    sandbox.WaffleSpatial={...spatial,create(rows,getBox,pitch) {
-      builds.push(rows.map(getBox));
-      return spatial.create(rows,getBox,pitch);
-    }};
-    try {
-      const indexed = Array.from(gpu.coveredPadDetails(I,board,definitions,groups));
-      assert.deepEqual(indexed,linear,label+" preserves the linear result");
-      assert.deepEqual(indexed,expected,label);
-      if (options.few) assert.equal(builds.length,0,"sparse captions do not build a grid for a large footprint");
-      else if (!expected.length && !options.only) {
-        assert.equal(builds.length,2,"each placement builds one grid");
-        assert.notDeepEqual(builds[0][0],builds[1][0],"shared geometry keeps each placement's own world bounds");
-      }
-    } finally { sandbox.WaffleSpatial=spatial; }
-  };
-  test("Only the mirrored occurrence has a later sibling overlap",
-    [],[pad(.9,{w:.08,h:.08})],["Top"],{land:{w:2,h:.2},angular:true});
-  test("Earlier sibling overlap and earlier unbounded stack do not promote",
-    [pad(.1),pad(-100,{padStack:{Top:{}}})],[],[]);
-  test("Later sibling overlap promotes",[pad(-2)],[pad(.1)],["Top"]);
-  test("A later stack conservatively promotes without a geometric hit",[],[pad(500,{padStack:{Top:{}}})],["Top"]);
-  test("A later custom pad conservatively promotes without a geometric hit",[],[pad(500,{poly:[[0,0],[1,0],[0,1]]})],["Top"]);
-  test("Repeated pad identity retains the first authored occurrence",[],[],["Top"],{duplicate:true});
-  test("Mirrored placement sharing its definition does not reuse the first transform",[],[],[]);
-  test("A large footprint with few eligible pads stays linear",[],[],[],{few:true});
-  test("Coincident earlier placement does not cover the later caption",[],[],[],{coincident:true,only:2});
-  test("Coincident later placement covers the earlier caption",[],[],["Top"],{coincident:true,only:1});
-  test("A non-finite outline follows the legacy predicate",[],[pad(500,{w:Infinity})],["Top"]);
-}
-console.log("Large sibling pads preserve earlier/later order, unbounded pads, and distinct mirrored placements");
-
-// A retained pan still collects captions for newly exposed layers. Ordered copper paints its own.
-{
-  const measured=[], layers=new Set(["Top","Multi"]);
-  const appearance={...WafflePCBAppearance,padGeometry(p,active,layer) {
-    measured.push(layer); return WafflePCBAppearance.padGeometry(p,active,layer);
-  }};
-  const world=vm.createContext({WaffleCanvas,WafflePCBAppearance:appearance});
-  vm.runInContext(gpuCode.replace(sceneExport,"{scrollText, render, damage, stats,"),world);
-  const doc=Waffle.sheet("pcb","Caption layers"), defs=new Map();
-  const free={...F4.pad,kind:"pad",layer:"Top",drill:0,net:"TOP"};
-  const via={...free,kind:"via",layer:"Multi",drill:.3,net:"VIA"};
-  const part={kind:"part",id:"P",def:"footprint",layer:"Top",x:0,y:0};
-  defs.set(part.def,{footprint:{shapes:[],pads:[{...F4.pad,number:"1",layer:"Top"},{...F4.pad,number:"2",layer:"Bottom"}]}});
-  const rec=WafflePDF.recorder(24,24), I=WaffleCanvas.create(rec.canvas).internals();
-  I.query=()=>[free,via,part];
-  const st={gl:{bindTexture(){},texSubImage2D(){}},scene:{cache:{boxes:new Map()}},stats:{acc:{text:0}}};
-  let received;
-  const P={need:[Infinity],cam:[0,0,80,false,24,24,1],o2:{layer:"Top",netNames:true},exact:layers,padDetails:true,
-    paintBand(g,band,items,found,details){received=Array.from(details,([name,rows])=>[name,rows.length]);}};
-  const T={w:24,h:24,bands:[{tex:{}}],valid:[0,0],strip:P};
-  world.document={createElement:()=>WafflePDF.recorder(1,1).canvas};
-  assert.ok(world.WaffleCanvasGPU.scrollText(I,st,doc,defs,P.o2,T,-1,0));
-  assert.deepEqual(measured,["Bottom"],"ordered free, via and footprint lands need no second geometry lookup");
-  assert.deepEqual(received,[["Bottom",1]],"the entering footprint pad on the other layer still has its caption");
-  layers.clear(); measured.length=0;
-  assert.ok(world.WaffleCanvasGPU.scrollText(I,st,doc,defs,P.o2,T,-2,0));
-  assert.deepEqual(received,[["Top",2],["Multi",1],["Bottom",1]],"without ordered copper the separate painter receives every caption");
-}
 
 // WebGL2 reserves the largest unsigned index for primitive restart. The four
 // cover vertices are drawn separately and never enter the index buffer.
@@ -864,7 +635,7 @@ console.log("Large sibling pads preserve earlier/later order, unbounded pads, an
   const I={canvas,ctx,worldToScreen:point=>point,boardTransform(){},drawBoard(){paints++;if(failing)throw Error("coverage painter failed");}};
   const list=[region], doc={pcbDrawing:{pours:list}}, defs=new Map(), c={pourSig:[]};
   const opts={layer:"Top"}, view={o2:opts,viewport:[0,0,W,H]};
-  const cover=x=>context.WaffleCanvasGPU.pourCoverage(I,st,doc,defs,opts,[x,0,1,false,W,H,1],view,list,null,c).get("Top");
+  const cover=x=>context.WaffleCanvasGPU.pourCoverage(I,st,doc,defs,opts,[x,0,1,false,W,H,1],view,list,c).get("Top");
   const prior=cover(0).regions[0];
   assert.equal(cover(1).regions[0],prior,"moving the camera reuses the same geometry record");
   assert.equal(inkChecks,0,"RGBA fallback does not inspect mask colours");
@@ -925,7 +696,7 @@ console.log("Large sibling pads preserve earlier/later order, unbounded pads, an
     }};
   const cover=x=>{
     shift=x;
-    return context.WaffleCanvasGPU.pourCoverage(I,st,doc,defs,opts,[x,0,1,false,W,H,1],view,list,null,c).get("Top");
+    return context.WaffleCanvasGPU.pourCoverage(I,st,doc,defs,opts,[x,0,1,false,W,H,1],view,list,c).get("Top");
   };
   const expected=x=>{
     const pixels=new Uint8Array(W*H);
@@ -959,281 +730,6 @@ console.log("Large sibling pads preserve earlier/later order, unbounded pads, an
   assert.equal(paints,before,"the successful reentrant coverage remains a cache hit");
 }
 
-// Cold text bands visit each part once and preserve the same glyphs and late fallback artwork.
-{
-  const {appFile}=require("../support/app-source-paths.cjs");
-  let definitions=0, layerReads=0, orderedCopper=false;
-  const context=vm.createContext({WaffleUUID,WaffleResolvedLand,WafflePCBText:{draw(g,shape){g.fillText(shape.text);}}});
-  vm.runInContext(fs.readFileSync(appFile("model.js"),"utf8"),context);
-  vm.runInContext(fs.readFileSync(appFile("undo-store.js"),"utf8"),context);
-  vm.runInContext(fs.readFileSync(appFile("pcb-appearance.js"),"utf8"),context);
-  const appearance=context.WafflePCBAppearance;
-  context.WafflePCBAppearance={...appearance,readDefinition(...args){
-    definitions++;return appearance.readDefinition(...args);
-  },partTextLayers(...args){
-    layerReads++;return appearance.partTextLayers(...args);
-  },layerAlpha(layer){return orderedCopper && layer==="Top" ? .5 : 1;}};
-  vm.runInContext(fs.readFileSync(appFile("canvas.js"),"utf8"),context);
-  vm.runInContext(gpuCode.replace(sceneExport,"{textLayer, render, damage, stats,"),context);
-  const ink=[], uploaded=[], W=96, H=64;
-  const ctx=new Proxy({clearRect(){ink.length=0;},fillText(text){ink.push(text);},
-    moveTo(x,y){
-      if(x===9.5)ink.push("cutout");
-      if(x===1)ink.push(y===0?"near copper":"far copper");
-    }},
-    {get(o,key){return o[key]??(()=>{});}});
-  const canvas={width:W,height:H,getContext:()=>ctx};ctx.canvas=canvas;
-  const I=context.WaffleCanvas.create(canvas).internals();
-  I.worldToScreen=([x,y])=>[48+x*10,32+y*10];
-  let bound;
-  const gl={bindTexture(_,tex){bound=tex;},createTexture:()=>new Map(),deleteTexture(){},texStorage2D(){},texParameteri(){},pixelStorei(){},
-    texSubImage2D(_,level,x,y){const drawn=[...ink];uploaded.push(drawn);bound.set(y,drawn);}};
-  const layer=(name,text)=>({id:text,kind:"label",layer:name,text,x:0,y:0,size:1});
-  const front=layer("Silk","front"), back=layer("Bottom silk","back"), hidden=layer("Hidden note","hidden");
-  const part={id:"U",kind:"part",def:"fo",x:0,y:0,layer:"Top",showRef:false};
-  const items=[front,part,back,hidden], doc=context.Waffle.sheet("pcb","Layer plan");
-  doc.items=items;
-  doc.pcbDrawing=vm.runInContext("({annotations:{}})",context);
-  const shapes=[{kind:"path",points:[[9.5,0],[10,0],[9.5,1]],layer:"Mechanical 2",cutout:true}];
-  const defs=new Map([["fo",{footprint:{shapes,pads:[]}}]]);
-  const names=["Mechanical 2","Mechanical 3","Silk","Multi","Bottom silk","Top"];
-  const layers=new Map(names.map(layer=>[layer,{layer,seg:{n:1},tri:{n:0},blob:{n:0},pblob:{n:0}}]));
-  const scene={layers,order:new Map(names.map((name,n)=>[name,n+1])),cache:{},textRev:1,padRev:1};
-  scene.order.set("Hidden note",90);
-  const st={scene,gl,canvas,text:{},stats:{acc:{board:0,text:0}}};
-  const opts={layer:"Top",hidden:new Set(["Hidden note"])}, cam=[0,0,10,false,W,H,1], viewport=[-15,-15,15,15];
-  const V={active:"Top",items,o2:opts,viewport};
-  const text=context.WaffleCanvasGPU.textLayer(I,st,doc,defs,opts,cam,V,null);
-  assert.deepEqual(uploaded,[["front"],["back"],["cutout"]],"band order and the unlisted cutout match the ordinary painter");
-  assert.equal(definitions,2,"one definition in the band plan and one during shared drawing setup");
-  ink.length=0;
-  const newStrip=layer("Silk","entering strip");
-  text.strip.paintBand(ctx,4,[newStrip],null,null,list=>list,viewport);
-  assert.deepEqual(ink,["entering strip"],"pan repair uses its current objects");
-
-  // Texture storage may stay warm for a temporary empty camera. It belongs to
-  // the current document and must be given back when that document loses its ink.
-  const held = {}, vacant = {...V, items:[]}, farCam = [100, ...cam.slice(1)], freed = [];
-  gl.deleteTexture = texture => { if (texture) freed.push(texture); };
-  const renderHeld = (at, scope) => context.WaffleCanvasGPU.textLayer(I,st,doc,defs,opts,at,scope,null,held);
-  renderHeld(cam,V);
-  const allocated = Array.from(held.bands, b=>b.tex);
-  assert.ok(allocated.length>1 && allocated.every(Boolean));
-  assert.equal(renderHeld(farCam,vacant),null);
-  assert.equal(held.strip,null,"an empty camera releases its old pan painter");
-  assert.deepEqual(freed,[],"crossing the board edge can reuse its texture storage");
-  assert.equal(renderHeld(cam,V),held);
-  assert.deepEqual(Array.from(held.bands,b=>b.tex),allocated);
-  scene.rev = 1; scene.textRev++;
-  assert.equal(renderHeld(cam,vacant),null);
-  assert.deepEqual(freed,allocated,"removing the final text returns every allocated band");
-  assert.equal(renderHeld(cam,vacant),null);
-  assert.deepEqual(freed,allocated,"a second empty frame cannot free the same textures twice");
-  scene.rev++; scene.textRev++;
-  uploaded.length=0; renderHeld(cam,V);
-  assert.deepEqual(uploaded,[["front"],["back"],["cutout"]],"restoring the edit rebuilds the same band contents");
-  assert.ok(Array.from(held.bands,b=>b.tex).every(t=>!allocated.includes(t)));
-
-  // The camera retains both candidate lists, but ordinary slices use the text candidates only.
-  const track=y=>({kind:"track",layer:"Top",width:.2,points:[[1,y],[2,y]]});
-  const near=track(0), far=track(9), area=[0,28,W,8];
-  let allScans=0;
-  V.all=new Proxy([...items,near,far],{get(rows,key){
-    if(key==="filter")allScans++;
-    return rows[key];
-  }});
-  scene.cache.boxes=new Map([[near,[1,0,2,0]],[far,[1,9,2,9]]]);
-  I.lodFor=()=>null;
-  const slice=()=>{
-    uploaded.length=0;
-    context.WaffleCanvasGPU.textLayer(I,st,doc,defs,opts,cam,V,null,text,area);
-    return uploaded.flat();
-  };
-  const ordinary=slice();
-  assert.ok(ordinary.includes("front") && ordinary.includes("back"),"ordinary slices paint their visible glyphs");
-  assert.equal(allScans,0,"ordinary slices do not filter the unused full viewport");
-  orderedCopper=true;
-  const copper=slice();
-  assert.equal(allScans,1,"an ordered copper layer still filters its full candidate list");
-  assert.ok(copper.includes("near copper") && !copper.includes("far copper"),"ordered copper uses the current row bounds");
-  near.points=far.points;
-  scene.cache.boxes.set(near,scene.cache.boxes.get(far));
-  assert.equal(slice().includes("near copper"),false,"the next slice reads edits from the current bounds");
-
-  orderedCopper=false;
-  const pad={kind:"pad",x:0,y:0,w:2,h:2,number:"caption",net:"VCC",layer:"Multi"};
-  V.padDetails=true; V.all=[...items,pad];
-  I.query=()=>[pad];
-  I.padText=(g,p)=>g.fillText(p.number);
-  for(const item of V.all)scene.cache.boxes.set(item, [0,-.25,1,.25]);
-  const allRows=owner=>{
-    const target={key:null};
-    const counter=owner==="wideText"?"wideSliceUploadBytes":"textSliceUploadBytes";
-    const previous=st.stats.textUpload, before=st.stats[counter] || 0;
-    uploaded.length=0;
-    if(owner)st[owner]={T:target};
-    for(let y=0;y<H;y+=8)context.WaffleCanvasGPU.textLayer(I,st,doc,defs,opts,cam,V,null,target,[0,y,W,8]);
-    if(owner)st[owner]=null;
-    if(owner) {
-      assert.equal(st.stats.textUpload,previous,"offscreen preparation cannot change the displayed frame's byte count");
-      assert.equal(st.stats[counter]-before,uploaded.length*W*8*4,"count the texture bytes in the owning slice job");
-    }
-    const images=Array.from(target.bands,b=>Array.from({length:H/8},(_,y)=>b.tex?.get(y*8)??[]));
-    return {images,calls:uploaded.length,target};
-  };
-  const explicit=allRows(), fresh=allRows("textJob"), wide=allRows("wideText");
-  assert.deepEqual(fresh.images,explicit.images,"untouched texture rows match explicitly uploaded transparent rows");
-  assert.ok(fresh.calls<explicit.calls,"fresh slices do not submit empty band rows");
-  assert.deepEqual(wide.images,explicit.images,"the same rows match during wide preparation");
-  assert.equal(wide.calls,fresh.calls);
-  const captions=fresh.images.find(rows=>rows.some(row=>row.includes("caption")));
-  assert.ok(captions?.[3].includes("caption") && captions[4].includes("caption"),
-    "a caption-only band crosses the boundary between two slices");
-
-  // The active slice may reuse the viewport's layer scan, but not across drafts,
-  // library replacement, late designator loading or a different viewport list.
-  const U=context.WaffleUndoStore, project=context.Waffle.project("Layer scan test"), history=[], future=[];
-  project.documents=[doc];
-  project.library=[{...defs.get("fo"),id:"fo"}];
-  defs.set("fo",project.library[0]);
-  const target={key:null};
-  st.textJob={T:target,V};
-  const render=(scope=V,T=target,board=doc)=>{
-    context.WaffleCanvasGPU.textLayer(I,st,board,defs,opts,cam,scope,null,T,area);
-    return Array.from(T.bands,b=>b.next);
-  };
-  const scans=(expected, reason, board=doc)=>{
-    const before=layerReads;
-    render(V,target,board); render(V,target,board);
-    assert.equal(layerReads-before,expected,reason);
-  };
-
-  U.reset(project);
-  assert.equal(U.documentVersions(doc),null);
-  assert.ok(U.verifiedDocumentVersion(doc)!=null);
-  scans(1,"two rows reuse a verified native snapshot before the first Undo mark");
-  assert.equal(U.root(),null);
-  assert.equal(U.stats().records,0);
-  st.textJob=null;
-  scans(2,"a collapsed or cancelled job leaves no verified plan for a direct render");
-  st.textJob={T:target,V};
-  scans(1,"replacement jobs resolve a fresh verified layer set");
-  U.duringEdit(()=>{
-    assert.equal(U.verifiedDocumentVersion(doc),null);
-    scans(2,"a live draft never uses a prior verified snapshot");
-  });
-  scans(1,"the first verified row after a draft rebuilds the cleared snapshot");
-
-  const page=context.Waffle.sheet("pcb","Page loaded later");
-  scans(2,"a foreign page cannot borrow the verified document snapshot",page);
-  scans(1,"the original verified page can cache again");
-  const beforePage=U.verifiedDocumentVersion(doc), beforePageLibrary=U.libraryVersion();
-  U.reconcile(project,()=>project.documents.push(page),{structureChanged:true});
-  assert.equal(U.documentVersions(doc),null);
-  assert.ok(U.verifiedDocumentVersion(doc)>beforePage);
-  assert.equal(U.libraryVersion(),beforePageLibrary);
-  scans(1,"lazy document adoption advances the verified floor without changing the library");
-  scans(1,"the newly adopted page uses its own verified snapshot",page);
-  scans(1,"returning to the original page builds its snapshot");
-
-  U.reconcile(project,()=>{
-    project.library[0].footprint.shapes=[...shapes,{kind:"text",layer:"Mechanical 3",text:"disk glyph",x:0,y:0,size:1}];
-  },{doc,library:true});
-  uploaded.length=0;
-  scans(1,"disk adoption refreshes the cached footprint text layers");
-  assert.ok(uploaded.flat().includes("disk glyph"));
-  U.touch(project,{doc,items:[part]});
-  assert.equal(U.verifiedDocumentVersion(doc),null);
-  scans(2,"an unrecorded item change invalidates cold layer reuse immediately");
-
-  U.reset(project);
-  scans(1,"a verified reset starts a fresh layer scan");
-  U.reset();
-  scans(2,"a reset without verification cannot inherit the previous scan");
-  U.reset(project);
-  context.WaffleUndoStore={...U,verifiedDocumentVersion:board=>board===doc?0:null};
-  scans(1,"a verified floor of zero qualifies");
-  context.WaffleUndoStore=U;
-  scans(1,"returning to the native store starts a new verified snapshot");
-  const beforeMark=U.verifiedDocumentVersion(doc), mark=U.mark(project);
-  assert.equal(U.verifiedDocumentVersion(doc),null);
-  assert.equal(U.documentVersions(doc).floor,beforeMark,"a first mark keeps the existing disk floor");
-  scans(1,"the first Undo mark starts a separate committed snapshot at the same floor");
-  const beforeLibrary=layerReads;
-  project.library[0].footprint.shapes=[...shapes,{kind:"text",layer:"Mechanical 3",text:"new footprint glyph",x:0,y:0,size:1}];
-  U.checkpoint(history,future,mark,"Add footprint text");
-  U.record(project,[{library:true}]);
-  uploaded.length=0;
-  const editedBands=render();
-  assert.equal(layerReads-beforeLibrary,1,"new definitions invalidate the previous band scan");
-  assert.ok(uploaded.flat().includes("new footprint glyph"),"a new library revision paints its authored glyph");
-  assert.deepEqual(editedBands,render(V,{key:null}),"the edited band order matches a fresh read");
-  U.jump(history,future,U.mark(project),-1);
-  uploaded.length=0; render();
-  assert.ok(!uploaded.flat().includes("new footprint glyph"),"Undo restores the pre-edit band content");
-  U.jump(history,future,U.mark(project),1);
-  uploaded.length=0; render();
-  assert.ok(uploaded.flat().includes("new footprint glyph"),"Redo restores the authored footprint text");
-  const beforeRevision=U.documentVersions(doc);
-  const beforeItemEdit=layerReads;
-  part.designator={x:0,y:0}; part.showRef=true; part.ref="U1";
-  U.record(project,[{doc,items:[part]}]);
-  assert.ok(U.documentVersions(doc).items>beforeRevision.items,"the journal records the authored item edit");
-  render();
-  assert.equal(layerReads-beforeItemEdit,1,"a committed item edit invalidates the scan before the viewport list changes");
-  const oldItems=V.items; V.items=V.items.filter(item=>item!==front);
-  const withoutDesignators=render(), beforeDesignators=layerReads;
-  vm.runInContext(fs.readFileSync(appFile("designator-place.js"),"utf8"),context);
-  uploaded.length=0;
-  const withDesignators=render();
-  assert.equal(layerReads-beforeDesignators,1,"late designator availability invalidates a committed layer scan");
-  assert.notDeepEqual(withDesignators,withoutDesignators,"the new silk designator adds its layer to the band plan");
-  assert.ok(uploaded.flat().includes("U1"),"the new band paints the authored designator");
-  assert.deepEqual(withDesignators,render(V,{key:null}),"the loaded designator uses the fresh band order");
-  delete part.designator;
-  part.sourceRecord="components6/data#0";
-  U.record(project,{doc,items:[part]});
-  render();
-  const beforeAnnotations=U.documentVersions(doc), beforeAnnotationScan=layerReads;
-  doc.pcbDrawing.annotations={"components6/data#0":[{field:"ref",at:[0,0],angle:0,size:1,layer:"Silk"}]};
-  U.record(project,{doc});
-  assert.equal(U.documentVersions(doc).seq,beforeAnnotations.seq,"annotation metadata does not advance the item journal");
-  assert.ok(U.documentVersions(doc).outer>beforeAnnotations.outer);
-  uploaded.length=0; render();
-  assert.equal(layerReads-beforeAnnotationScan,1,"imported annotation metadata invalidates the owned scan");
-  assert.ok(uploaded.flat().includes("U1"),"the updated imported annotation is painted");
-  const replacement=context.Waffle.project("Same document in a replacement project");
-  replacement.documents=[doc]; replacement.library=project.library;
-  const beforeReplacement=U.documentVersions(doc), beforeReplacementScan=layerReads;
-  U.mark(replacement);
-  assert.ok(U.documentVersions(doc).floor>beforeReplacement.floor,"project replacement moves the journal floor");
-  render();
-  assert.equal(layerReads-beforeReplacementScan,1,"the same doc and definitions may not retain a scan across project replacement");
-  const beforeList=layerReads;
-  V.items=V.items.slice();
-  render();
-  assert.equal(layerReads-beforeList,1,"a different viewport list cannot borrow the scan");
-  V.items=oldItems;
-  const beforeDraft=layerReads;
-  U.duringEdit(()=>{
-    assert.equal(U.documentVersions(doc),null);
-    render(); render();
-  });
-  assert.equal(layerReads-beforeDraft,2,"uncommitted rows always resolve live part layers");
-  U.reset();
-  st.textJob=null;
-
-  for(const item of V.all){
-    item.y=9;
-    scene.cache.boxes.set(item,[0,9,1,9.5]);
-  }
-  uploaded.length=0;
-  st.textJob={T:{key:null}};
-  context.WaffleCanvasGPU.textLayer(I,st,doc,defs,opts,cam,V,null,fresh.target,[0,24,W,8]);
-  st.textJob=null;
-  assert.ok(uploaded.length && uploaded.every(row=>!row.length),"a reused band explicitly clears stale rows");
-  assert.ok(fresh.target.bands.every(b=>!b.tex?.get(32)?.length));
-}
 
 // Only a complete, single-colour coverage mask takes the direct WebKitGTK transfer.
 {
@@ -1257,27 +753,6 @@ console.log("Large sibling pads preserve earlier/later order, unbounded pads, an
     assert.deepEqual(area,direct?[[2,4,7,9],[0,0,W,H]]:[[0,0,W,H],[2,4,7,9],[0,0,W,H]]);
     assert.equal(stores.get(gl.UNPACK_ALIGNMENT),4);
     assert.equal(stores.get(gl.UNPACK_FLIP_Y_WEBGL),false);
-    data.data=new Uint8ClampedArray(4*8);
-    if (direct) {
-      let count=transfers.length;
-      assert.equal(upload(3,5,4,2,gl.RGBA,undefined,true),false,"zero RGBA can stay untouched on a brand-new stripe");
-      assert.equal(transfers.length,count);
-      assert.equal(stores.get(gl.UNPACK_FLIP_Y_WEBGL),false,"empty transfer restores the unpack setting");
-      upload(3,5,4,2,gl.RGBA);
-      assert.equal(transfers.length,++count,"a reused stripe still needs an explicit transparent clear");
-      data.data[7]=1;
-      upload(3,5,4,2,gl.RGBA,undefined,true);
-      assert.equal(transfers.length,++count,"even the faintest nonempty pixel is written");
-      data.data[7]=0;
-      data.data[12]=1;
-      upload(3,5,4,2,gl.RGBA,undefined,true);
-      assert.equal(transfers.length,++count,"zero-alpha pixels with nonzero colour bytes are still written");
-      data.data.fill(0);
-      assert.equal(upload(3,5,4,2,gl.ALPHA,undefined,true),true,"a partial mask still uses the normal transfer");
-      assert.equal(stores.get(gl.UNPACK_ALIGNMENT),4);
-    } else {
-      assert.equal(upload(3,5,4,2,gl.RGBA,undefined,true),true,"other platforms keep their usual transfer");
-    }
   }
 }
 
@@ -1301,14 +776,13 @@ console.log("Large sibling pads preserve earlier/later order, unbounded pads, an
   const preview = [stored,{layer:"Mechanical 2",bounds:[-2,-2,2,2]}];
   for (const layerMode of ["all","single","dim"]) {
     const opts = {...active,layerMode,ghost:{kind:"track",layer:"Mechanical 2",width:.2,points:[[0,0],[2,0]]}};
-    const V = scope(I,st,board,defs,opts,cam,preview);
+    scope(I,st,board,defs,opts,cam,preview);
     const plan=layerPlan(st,opts,true), pass=drawPasses(st,plan,st.scene.order,new Map());
     const layersInOrder=Array.from(pass,x=>x.layer);
     if (layerMode==="single") {
       assert.equal(st.scene.order,null,"visible single-layer ranks need no viewport tie scan");
       assert.equal(calls,1,"the hidden mechanical pair never triggers single-layer order collection");
       assert.deepEqual(layersInOrder,["Multi","Top"],"spanning copper and the active layer keep their physical order");
-      assert.equal(V.liveLayers,null,"a hidden preview pour cannot add a visible band");
       assert.ok(!WafflePCBAppearance.visible(opts.ghost.layer,opts.ghost,opts),"the ghost uses the same single-layer visibility");
     } else {
       assert.equal(calls,layerMode==="all"?1:2,"tied visible layers still consult the reference painter");
@@ -1316,398 +790,18 @@ console.log("Large sibling pads preserve earlier/later order, unbounded pads, an
         "equal-ranked mechanics still use the order from the live viewport");
     }
   }
-  // A prospective visible layer can be pour-only. It still reserves its band
+  // A prospective visible layer can be pour-only. It still has its pass
   // and composes above Multi without needing the arbitrary hidden ties.
   layers.delete("Top");
   board.pcbDrawing.pours=[];
   const only = {layer:"Top",bounds:[-2,-2,2,2]}, opts={...active,layerMode:"single"};
-  const V=scope(I,st,board,defs,opts,cam,[only]);
-  assert.deepEqual(Array.from(V.liveLayers),["Top"]);
+  scope(I,st,board,defs,opts,cam,[only]);
   const passes=drawPasses(st,layerPlan(st,opts,true),st.scene.order,new Map([["Top",[only]]]));
   assert.deepEqual(Array.from(passes,p=>p.layer),["Multi","Top"]);
   assert.equal(calls,2,"preview-only copper does not start tie ordering in single mode");
   console.log("Single-layer GPU order ignores hidden ties and keeps the active and spanning physical passes");
 }
 
-// Keep the full pixel result when a band's new footprint is smaller or moves away.
-{
-  require("../../app/packages/pcb-editing/pcb-draw.js");
-  const webKit=vm.createContext({WafflePCBAppearance,WaffleResolvedLand,WaffleSpatial,navigator:{userAgent:"AppleWebKit"}});
-  vm.runInContext(gpuCode.replace(sceneExport,"{textLayer, L, render, damage, stats,"),webKit);
-  const {textLayer,L}=webKit.WaffleCanvasGPU;
-  let W=144,H=96;
-  const doc=Waffle.sheet("pcb","Text band uploads"),defs=new Map();
-  const label={id:"legend",kind:"label",layer:"Silk",text:"jÉ",size:.08,width:.002,x:0,y:0,angle:37,italic:true};
-  const pad={...F4.pad,id:"land",kind:"pad",layer:"Top",net:"LONG_NET_NAME",x:0,y:0,w:6,h:3,drill:0};
-  const line={id:"path",kind:"label",text:"Imported annotation",size:1.1,width:.2,layer:"Silk",x:1,y:1,
-    points:[[-5,-4],[5,-4]]};
-  const rec=WafflePDF.recorder(W,H), view=WaffleCanvas.create(rec.canvas);
-  let scratch=new Uint8Array(W*H);
-  const reads=[];
-  let bound, drawCaption=false;
-  rec.ctx.clearRect=()=>scratch.fill(0);
-  rec.ctx.fillRect=(x,y,w,h)=>{
-    const {a,b,c,d,e,f}=rec.ctx.getTransform();
-    const points=[[x,y],[x+w,y],[x,y+h],[x+w,y+h]];
-    const xs=points.map(([u,v])=>a*u+c*v+e), ys=points.map(([u,v])=>b*u+d*v+f);
-    for(let row=Math.floor(Math.min(...ys));row<Math.ceil(Math.max(...ys));row++)
-      scratch.fill(1,row*W+Math.floor(Math.min(...xs)),row*W+Math.ceil(Math.max(...xs)));
-  };
-  rec.ctx.fillText=value=>{ if(value===pad.net)drawCaption=true; };
-  let pathY;
-  const moveTo=rec.ctx.moveTo.bind(rec.ctx);
-  rec.ctx.moveTo=(x,y)=>{ if(y===-4)pathY=y; moveTo(x,y); };
-  rec.ctx.getImageData=(x,y,w,h)=>{ reads.push([x,y,w,h]); return scratch; };
-  const gl={RGBA:1,createTexture:()=>new Uint8Array(W*H),bindTexture(_,t){bound=t;},
-    texStorage2D(){},texParameteri(){},pixelStorei(){},deleteTexture(){},
-    texSubImage2D(_,level,x,bottom,w,h,format,type,pixels){
-      for(let row=H-bottom-h;row<H-bottom;row++) {
-        if(pixels===scratch) bound.set(pixels.subarray(row*W+x,row*W+x+w),row*W+x);
-        else {
-          const start=(row-(H-bottom-h))*w*4;
-          assert.ok(pixels.length>=w*h*4 && !pixels.subarray(start,start+w*4).some(Boolean),"blank RGBA strip");
-          bound.fill(0,row*W+x,row*W+x+w);
-        }
-      }
-    }};
-  function paint(st,items,cx,flipped,dpr,scale,hidden,useLOD=false,hooks) {
-    doc.items=items;
-    const layer="Top",opts={layer,layerMode:"all",flipped,hidden,...hooks};
-    const I={...view.internals(),ctx:rec.ctx,worldToScreen:()=>[W/(2*dpr)+(flipped?cx:-cx)*scale,H/(2*dpr)],query:()=>items};
-    if (useLOD) { view.internals().sync(doc,defs); view.internals().lodForce=true; }
-    const V={items:items.filter(i=>i.kind==="label" || i.kind==="part" || i.keepout),all:items,active:layer,o2:opts,padDetails:items.includes(pad),viewport:[-20,-20,20,20]};
-    return textLayer(I,st,doc,defs,opts,[cx,0,scale,flipped,W/dpr,H/dpr,dpr],V,null);
-  }
-  const state=()=>({gl,canvas:rec.canvas,text:{},stats:{acc:{board:0,text:0}},scene:{
-    id:1,rev:1,textRev:1,layers:new Map(),byId:new Map(),cache:{boxes:new Map([[label,[-.25,-.25,.25,.25]]])}}});
-  for(const [flipped,dpr] of [[false,1],[true,2]]) {
-    const st=state();
-    paint(st,[label],-2,flipped,dpr,6);
-    const [x,y,w,h]=reads.at(-1);
-    assert.ok(w*h<W*H/4,"a low-detail glyph reads only its occupied area");
-    assert.ok(scratch.includes(1),"the rotated low-detail label painted");
-    const first=scratch.indexOf(1);
-    assert.ok(x<=first%W && first%W<x+w && y<=Math.floor(first/W) && Math.floor(first/W)<y+h);
-    paint(st,[label],2,flipped,dpr,6);
-    assert.equal(scratch[first],0,"the old and new label poses are disjoint");
-    assert.deepEqual(st.text.bands[0].tex,scratch,"upload both new and previous ink with the flipped/DPR transform");
-    paint(st,[label],1,flipped,dpr,6);
-    assert.deepEqual(st.text.bands[0].tex,scratch,"the next crop has exactly the current glyph");
-    const [left,,width]=reads.at(-1);
-    assert.ok(first%W<left || first%W>=left+width,"drop the first ink extent once it has been cleared");
-  }
-  for(const [flipped,dpr] of [[false,1],[true,2]]) {
-    const st=state(), before={...label,x:-10,y:-6}, after={...label,x:10,y:6};
-    paint(st,[before],0,flipped,dpr,6/dpr);
-    const oldPixel=scratch.indexOf(1), readStart=reads.length;
-    assert.ok(oldPixel>=0,"the first camera drew visible ink");
-    paint(st,[after],.125,flipped,dpr,6/dpr);
-    assert.ok(scratch.includes(1) && !scratch[oldPixel],"the new ink is far from the old");
-    assert.deepEqual(st.text.bands[0].tex,scratch,"the previous ink was erased");
-    const readPixels=reads.slice(readStart).reduce((sum,[,,w,h])=>sum+w*h,0);
-    assert.ok(readPixels<512,`separated ink should not read the empty gap (${readPixels} pixels)`);
-  }
-  const measure=rec.ctx.measureText;
-  try {
-    rec.ctx.measureText=undefined;
-    paint(state(),[pad],0,false,1,19);
-    assert.equal(drawCaption,true,"the real native-font pad caption was painted");
-    assert.deepEqual(reads.at(-1),[0,0,W,H],"unknown caption bounds require a full band transfer");
-    let measured=0;
-    rec.ctx.measureText=function(text){
-      assert.equal(text,pad.net);assert.equal(this.textAlign,"center");assert.equal(this.textBaseline,"alphabetic");
-      measured++;return {actualBoundingBoxLeft:11,actualBoundingBoxRight:13,actualBoundingBoxAscent:8,actualBoundingBoxDescent:3};
-    };
-    const retained=state();
-    paint(retained,[pad],0,false,1,19);
-    assert.equal(measured,1,"measure just the caption that was drawn, at its real font and alignment");
-    const [x,y,w,h]=reads.at(-1);
-    assert.ok(x<=W/2-11 && x+w>=W/2+13 && w<32 && h<20,"read only the native ink and its antialiasing margin");
-    paint(retained,[pad],8,false,1,19);
-    assert.deepEqual(reads.at(-1),[x,y,w,h],"a fully offscreen caption only clears the previous ink");
-    const offscreen=state();
-    paint(offscreen,[pad],8,false,1,19);
-    assert.equal(offscreen.text.bands[0].tex,null,"an initially offscreen caption needs no backing");
-    paint(offscreen,[pad],0,false,1,19);
-    assert.ok(offscreen.text.bands[0].tex,"the same band acquires its backing when the caption enters");
-    rec.ctx.measureText=()=>({actualBoundingBoxLeft:NaN});
-    paint(state(),[pad],0,false,1,19);
-    assert.deepEqual(reads.at(-1),[0,0,W,H],"incomplete native metrics retain the full transfer");
-  } finally {rec.ctx.measureText=measure;}
-  // The clipped WebKit slice uses real padText with a raster oracle for the platform glyph bounds.
-  {
-    const U=WaffleUndoStore, project=Waffle.project("Caption slices");
-    project.documents=[doc];
-    const parent={id:"P",kind:"part",def:"slices",x:0,y:0,angle:180,mirror:true,layer:"Bottom",showRef:false};
-    defs.set(parent.def,{id:parent.def,footprint:{shapes:[],pads:[
-      {...pad,number:"short",net:"N",x:1,y:1.5,w:3,h:1.4,angle:90},
-      {...pad,number:"tall",net:"",x:-1,y:0,w:3,h:1.4,angle:90},
-      {...pad,number:"µ?",net:"",x:0,y:-1,w:3,h:1.4,angle:90}
-    ]}});
-    project.library=[...defs.values()];
-    doc.items=[parent];
-    U.reset(project);
-    webKit.WaffleUndoStore=U;
-    const fonts={status:"loaded",ready:{},size:1};
-    rec.canvas.ownerDocument={fonts};
-    const previousPaint=rec.ctx.fillText;
-    let fills=[], metrics=[], flipped=true, tall=17;
-    const glyph=text=>({actualBoundingBoxLeft:3,actualBoundingBoxRight:4,
-      actualBoundingBoxAscent:text==="tall"?tall:3,actualBoundingBoxDescent:2});
-    rec.ctx.measureText=text=>{metrics.push(text);return text==="µ?"?null:glyph(text);};
-    rec.ctx.fillText=(text,x,y)=>{
-      fills.push(text);
-      const m=glyph(text), {a,b,c,d,e,f}=rec.ctx.getTransform();
-      const corners=[];
-      for(const px of [x-m.actualBoundingBoxLeft,x+m.actualBoundingBoxRight])
-        for(const py of [y-m.actualBoundingBoxAscent,y+m.actualBoundingBoxDescent])corners.push([a*px+c*py+e,b*px+d*py+f]);
-      const xs=corners.map(q=>q[0]),ys=corners.map(q=>q[1]);
-      const x0=Math.max(0,Math.floor(Math.min(...xs))),x1=Math.min(W,Math.ceil(Math.max(...xs)));
-      if(x0>=x1)return;
-      for(let row=Math.max(0,Math.floor(Math.min(...ys)));row<Math.min(H,Math.ceil(Math.max(...ys)));row++)
-        scratch.fill(1,row*W+x0,row*W+x1);
-    };
-    try {
-      function rows(owned) {
-        const st=state(), T={}, dpr=2, scale=18, opts={layer:"Bottom",flipped,selected:parent.id};
-        const V={items:[parent],all:[parent],active:opts.layer,o2:opts,padDetails:true,viewport:[-8,-8,8,8]};
-        const I={...view.internals(),ctx:rec.ctx,worldToScreen:([x,y])=>[W/4+(flipped?-x:x)*scale,H/4+y*scale],query:()=>[]};
-        if(owned) st.textJob={T,V};
-        return {st,T,draw(y){textLayer(I,st,doc,defs,opts,[0,0,scale,flipped,W/dpr,H/dpr,dpr],V,null,T,[0,y,W,8]);}};
-      }
-      for(const mirrorView of [true,false]){
-        flipped=mirrorView;
-        const expected=rows(false), sliced=rows(true);
-        const render=job=>{
-          fills=[];metrics=[];
-          job.draw(0);
-          assert.equal(metrics.length,0,"the first slice does not measure captions");
-          for(let y=8;y<H;y+=8)job.draw(y);
-          return {fills:[...fills],metrics:[...metrics],ink:Array.from(job.T.bands,b=>b.tex)};
-        };
-        const control=render(expected), result=render(sliced);
-        assert.deepEqual(result.ink,control.ink,"exact captured glyph coverage keeps mirrored, selected, dual and oversized caption pixels");
-        assert.ok(result.ink.some(pixels=>pixels?.some(Boolean)),"the caption tiles include real overlapping rows");
-        assert.ok(result.fills.length<control.fills.length,"owned clipped rows skip captions using their measured ink");
-        assert.equal(result.fills.filter(text=>text==="µ?").length,12,"missing font metrics retain every draw");
-        assert.ok(result.metrics.length>0 && new Set(result.metrics).size===result.metrics.length,"measure each glyph once");
-      }
-
-      tall=8;
-      const changing=rows(true);
-      fills=[];metrics=[];
-      changing.draw(0);changing.draw(8);
-      fills=[];metrics=[];
-      changing.draw(16);
-      assert.ok(!fills.includes("tall"));
-      fonts.status="loading";
-      fills=[];metrics=[];
-      changing.draw(24);
-      assert.ok(fills.includes("tall") && !metrics.length,"loading fonts bypass the measurements");
-      fonts.status="loaded";fonts.ready={};changing.draw(32);
-      fonts.ready={};tall=40;
-      fills=[];metrics=[];
-      changing.draw(40);
-      assert.ok(metrics.includes("tall"),"new font readiness discards all previously measured bounds");
-      fonts.size++;
-      fills=[];metrics=[];
-      changing.draw(48);
-      assert.ok(metrics.includes("tall"),"adding an already loaded face invalidates the prior bounds");
-      rec.canvas.ownerDocument.fonts={...fonts};
-      fills=[];metrics=[];
-      changing.draw(56);
-      assert.ok(metrics.includes("tall"),"a new font set cannot inherit the previous bounds");
-      fills=[];metrics=[];
-      U.duringEdit(()=>changing.draw(64));
-      assert.ok(fills.includes("tall") && !metrics.length,"a live draft draws with no retained metrics");
-      fills=[];metrics=[];
-      changing.draw(72);
-      assert.ok(metrics.includes("tall"),"the verified job resolves again after draft invalidation");
-      delete changing.st.textJob;
-      fills=[];metrics=[];
-      changing.draw(80);
-      assert.ok(fills.includes("short")&&!metrics.length,"a retired job cannot expose its caption map to direct or strip paint");
-    } finally {
-      U.reset();
-      delete webKit.WaffleUndoStore;
-      delete rec.canvas.ownerDocument;
-      rec.ctx.fillText=previousPaint;
-      rec.ctx.measureText=measure;
-      defs.delete(parent.def);
-    }
-  }
-  paint(state(),[label,line],0,false,1,9);
-  assert.equal(pathY,-4,"a label record with points took the path painter");
-  assert.deepEqual(reads.at(-1),[0,0,W,H],"artwork from the path branch falls back despite the label kind");
-  const part={id:"P1",kind:"part",def:"legend",ref:"U1",refAt:[0,1],x:0,y:0,layer:"Top"};
-  const shapes=[40,0,3,6].map((x,i)=>({kind:"text",layer:"Silk",text:"L"+i,x,y:0,size:.25}));
-  defs.set(part.def,{id:part.def,footprint:{pads:[],shapes}});
-  const probed=[], drawn=[], {paintBox,draw}=WafflePCBText;
-  try {
-    WafflePCBText.paintBox=(item,...args)=>{probed.push(item.text);return paintBox(item,...args);};
-    WafflePCBText.draw=(ctx,item,...args)=>{drawn.push(item.text);return draw(ctx,item,...args);};
-    paint(state(),[part],0,false,1,6);
-    assert.deepEqual(drawn,["L0","L1","L2","L3","U1"],"every glyph still reaches the band painter");
-    assert.deepEqual(probed,["L0","L1"],"an offscreen glyph is insufficient, but the first visible glyph proves occupancy for the whole band");
-  } finally { Object.assign(WafflePCBText,{paintBox,draw}); }
-  const keepout={id:"hatch",kind:"graphic",layer:"Silk",keepout:true,fill:true,closed:true,
-    points:[[-1.3,-3],[1.2,-2.9],[1,-1.2],[-1.2,-1.1]]};
-  const stroke=rec.ctx.stroke;
-  let boundary, wideCap;
-  try {
-    rec.ctx.stroke=function(...args) {
-      stroke.apply(this,args);
-      // Stamp the emitted dashed path in the fake backing independently of its upload bounds.
-      const op=rec.list.at(-1);
-      if (!op?.dash?.length && !(op?.w > 4)) return;
-      const x=Math.floor(op.d[1]-(op.dash?.length ? 0 : op.w/2-.25)), y=Math.floor(op.d[2]);
-      if (x>=0 && y>=0 && x<W && y<H) {
-        const pixel=y*W+x;
-        if (op.dash?.length) boundary=pixel;
-        else {
-          assert.equal(op.join,"round"); assert.equal(op.cap,"round");
-          wideCap=pixel;
-        }
-        scratch[pixel]=2;
-      }
-    };
-    const st=state();
-    paint(st,[label,keepout],-3,true,1.5,6);
-    const first=boundary, [, , w,h]=reads.at(-1);
-    assert.ok(w*h<W*H/4,"the actual hatched keepout narrows the upload");
-    assert.equal(scratch[first],2,"a visible boundary reached the backing");
-    assert.deepEqual(st.text.bands[0].tex,scratch,"first transfer keeps the keepout");
-    paint(st,[label,keepout],3,true,1.5,6);
-    const second=boundary;
-    assert.notEqual(second,first,"the new camera moves the keepout boundary");
-    assert.equal(st.text.bands[0].tex[first],0,"a crop clears the prior keepout location");
-    assert.deepEqual(st.text.bands[0].tex,scratch,"the new location and surrounding blank agree");
-    paint(st,[label,keepout],2,true,1.5,6,new Set(["Silk"]));
-    assert.ok(!st.text.bands[0]?.tex,"hiding the band removes its backing from composition");
-    paint(st,[label,keepout],3,true,1.5,6);
-    assert.equal(st.text.bands[0].tex[boundary],2,"the visible band repaints");
-    st.scene.rev++; st.scene.textRev++;
-    paint(st,[label],3,true,1.5,6);
-    assert.deepEqual(st.text.bands[0].tex,scratch,"deleting the keepout clears its prior ink");
-    assert.ok(!scratch.includes(2));
-    const thick={...keepout,fill:false,closed:false,width:2};
-    const lineState=state();
-    paint(lineState,[label,thick],0,false,1,6);
-    assert.ok(reads.at(-1)[2]*reads.at(-1)[3]<W*H/4,"the thick open keepout narrows the upload");
-    const originalCap=wideCap;
-    assert.equal(scratch[originalCap],2,"the wide round cap extends beyond its dashed spine");
-    assert.deepEqual(lineState.text.bands[0].tex,scratch,"the crop retains the outer stroke");
-    paint(lineState,[label,{...thick,closed:true}],-3,true,1.5,6);
-    assert.equal(lineState.text.bands[0].tex[originalCap],0,"the flipped move erases the old cap");
-    assert.deepEqual(lineState.text.bands[0].tex,scratch);
-    lineState.scene.rev++; lineState.scene.textRev++;
-    const empty={...thick,points:[thick.points[0]]};
-    paint(lineState,[label,empty],-3,true,1.5,6);
-    assert.ok(!scratch.includes(2),"a one-vertex path draws no keepout ink");
-    assert.deepEqual(lineState.text.bands[0].tex,scratch,"a degenerate edit clears the prior stroke");
-    const unknown={...thick,width:Infinity}, unknownState=state();
-    paint(unknownState,[label,unknown],0,false,1,6);
-    assert.deepEqual(reads.at(-1),[0,0,W,H],"an invalid pen width retains the unknown ink fallback");
-    paint(unknownState,[label,thick],1,false,1,6);
-    assert.deepEqual(reads.at(-1),[0,0,W,H],"unknown prior ink must be cleared with a full transfer");
-    const mounted={...part,def:"keepout-part",showRef:false,x:1,y:1,angle:30,mirror:true};
-    const fp=shape=>({id:mounted.def,footprint:{pads:[],shapes:[shape]}});
-    defs.set(mounted.def,fp({...thick,kind:"path"}));
-    const mountedState=state();
-    for(const [camera,flip] of [[-3,false],[3,true],[-3,false]]) {
-      paint(mountedState,[mounted],camera,flip,1.5,6);
-      const [,,w,h]=reads.at(-1);
-      assert.ok(w*h<W*H/2,"the placed keepout supplies its transformed paint bounds");
-      assert.ok(scratch.includes(2),"the footprint keepout is visible");
-      assert.deepEqual(mountedState.text.bands[0].tex,scratch,"the cropped upload includes the placed dashes and wide caps");
-    }
-    defs.set(mounted.def,fp({...thick,kind:"path",width:Infinity}));
-    paint(state(),[mounted],0,false,1,6);
-    assert.deepEqual(reads.at(-1),[0,0,W,H],"an unknown footprint pen retains the full upload");
-    defs.delete(mounted.def);
-  } finally { rec.ctx.stroke=stroke; }
-  // Widely separated glyphs leave large transparent gaps in one ordered band.
-  W=1024; H=640; rec.canvas.width=W; rec.canvas.height=H; scratch=new Uint8Array(W*H);
-  for(const [flip,dpr] of [[false,1],[true,1.25]]) {
-    const st=state(), glyph=(x,y)=>({...label,id:x+","+y,x,y}), pixels=()=>reads.reduce((n,[,,w,h])=>n+w*h,0);
-    const first=[glyph(-68,-41),glyph(-43,.1),glyph(64,38)], second=[first[1],glyph(-64,39),glyph(68,-40)];
-    reads.length=0;
-    paint(st,first,0,flip,dpr,6/dpr);
-    assert.ok(scratch.includes(1),"some of the separated glyphs painted");
-    assert.deepEqual(st.text.bands[0].tex,scratch,"sparse upload includes every visible glyph");
-    const before=scratch.slice();
-    paint(st,second,.25,flip,dpr,6/dpr);
-    assert.ok(before.some((v,i)=>v!==scratch[i]),"the edit places and removes visible ink");
-    assert.deepEqual(st.text.bands[0].tex,scratch,"moving across upload regions clears old ink and retains the boundary glyph");
-    assert.ok(pixels()<W*H/4,"separated glyphs do not read the transparent space between them");
-    const band=st.text.bands[0];
-    band.tex[10*W+20]=1;
-    band.inkRect=[0,0,W,H];
-    paint(st,second,.4,flip,dpr,6/dpr);
-    assert.deepEqual(band.tex,scratch,"a later strip write invalidates previous sparse bounds");
-    st.text.bands[0].inkRect=undefined;
-    reads.length=0;
-    paint(st,first,.5,flip,dpr,6/dpr);
-    assert.deepEqual(reads,[[0,0,W,H]],"an unknown previous texture requires a full read");
-    assert.deepEqual(st.text.bands[0].tex,scratch,"the fallback clears every previous texel");
-  }
-  // A real ordered Bottom layer requires batch fallback. An independent Silk
-  // band can still crop its authored label and erase a moved or hidden inscription.
-  {
-    const U=WaffleUndoStore, project=Waffle.project("Independent LOD bands");
-    const silk={...label,x:-4}, bottom={...label,id:"bottom-label",layer:"Bottom",x:0,y:3};
-    const track={id:"track",kind:"track",layer:"Bottom",points:[[-4,0],[4,0]],width:.3};
-    const items=doc.items=[silk,bottom,track], history=[], future=[], st=state();
-    project.documents=[doc];
-    const alpha=WafflePCBAppearance.layerAlpha("Bottom");
-    try {
-      WafflePCBAppearance.setLayerOpacity("Bottom",.5);
-      L(st.scene,"Bottom"); L(st.scene,"Top");
-      const show=(hidden)=>paint(st,items,0,true,1.25,6,hidden,true);
-      const render=()=>{reads.length=0;show();return Array.from(st.text.bands,b=>b.tex);};
-      const initial=render();
-      assert.ok(view.internals().cache.lod.info.has(track),"the Bottom copper uses the real batched path");
-      assert.deepEqual(Array.from(st.text.exact),["Bottom"]);
-      assert.equal(initial.length,2);
-      assert.deepEqual(reads[0],[0,0,W,H],"the ordered LOD band still uploads its full backing");
-      assert.ok(reads.length===2 && reads[1][2]*reads[1][3]<W*H/4,
-        "a separate glyph band remains tightly bounded under ordered copper LOD");
-      assert.ok(initial[0].some(Boolean) && initial[1].some(Boolean),"both real layers produce ink");
-      const original=initial[1].slice();
-      U.reset(project);
-      U.checkpoint(history,future,U.mark(project),"Move Silk label");
-      silk.x=4; U.record(project,{doc,items:[silk]}); st.scene.rev++; st.scene.textRev++;
-      const moved=render()[1];
-      assert.ok(moved.some(Boolean) && moved.some((v,i)=>v!==original[i]),"the edit paints at the new position");
-      assert.ok(original.some((v,i)=>v && !moved[i]),"the old ink is cleared");
-      U.jump(history,future,U.mark(project),-1); st.scene.rev++; st.scene.textRev++;
-      assert.deepEqual(render()[1],original,"Undo restores all original glyph pixels and clears the edited location");
-      const band=st.text.bands[1];
-      band.tex[0]=1; band.inkRect=undefined;
-      silk.x=-4.1; st.scene.rev++; st.scene.textRev++;
-      assert.equal(render()[1][0],0,"unknown prior contents are cleared");
-      assert.deepEqual(reads[1],[0,0,W,H],"unknown prior ink still requires a complete transfer");
-      show(new Set(["Silk"]));
-      assert.ok(!st.text.bands[1]?.tex?.some(Boolean),"the hidden label no longer contributes pixels");
-      assert.ok(st.text.bands[0].tex.some(Boolean),"the ordered layer remains visible");
-
-      const recording=state(), recorded=[], clipped=[];
-      L(recording.scene,"Bottom"); L(recording.scene,"Top");
-      reads.length=0;
-      paint(recording,items,0,true,1.25,6,undefined,true,{
-        recordLayer:layer=>recorded.push(layer), clipLayer:layer=>{clipped.push(layer); return null;}
-      });
-      assert.equal(recorded.filter(layer=>layer==="Bottom").length,2,"custom record hooks retain the original LOD visits");
-      assert.deepEqual(clipped,recorded.filter(Boolean),"custom clipping hooks see those same visits");
-      assert.deepEqual(reads,[[0,0,W,H],[0,0,W,H]],"custom hooks retain the conservative LOD upload");
-    } finally {
-      view.internals().lodForce=undefined;
-      WafflePCBAppearance.setLayerOpacity("Bottom",alpha);
-      U.reset();
-    }
-  }
-  console.log("WebKit text crops preserve old/new glyph pixels and fall back for native captions and mixed label/path records");
-}
 
 {
   const angle = 33, location = [20,11], disk = [3,-2], pad = [2,4], ellipse = [4,-6];
@@ -1846,206 +940,7 @@ console.log("Large sibling pads preserve earlier/later order, unbounded pads, an
   console.log("Diagonal pan strips match a fresh repaint at DPR 1 and 2");
 }
 
-{
-  const W=192,H=128, made=[], uploads=[], view=WaffleCanvas.create(WafflePDF.recorder(W,H).canvas);
-  view.resized({width:W,height:H});
-  const I=view.internals(), opts={layer:"Top"}, defs=new Map(), label={kind:"label"};
-  I.query=()=>[label];
-  const live=()=>made.filter(c=>c.width>1 || c.height>1);
-  const area=()=>live().reduce((n,c)=>n+c.width*c.height,0);
-  let peak=0, deleted=0, time=0, resizes=0;
-  const webKit=vm.createContext({WafflePCBAppearance,WaffleCanvas,navigator:{userAgent:"AppleWebKit"},performance:{now:()=>time},
-    setTimeout:()=>1,clearTimeout(){},requestAnimationFrame:()=>2,cancelAnimationFrame(){},
-    document:{createElement(){
-      const {ctx}=WafflePDF.recorder(1,1);
-      let width=1,height=1;
-      const c={
-        get width(){return width;}, set width(w){width=w;resizes++;peak=Math.max(peak,area());},
-        get height(){return height;}, set height(h){height=h;resizes++;peak=Math.max(peak,area());},
-        getContext:()=>ctx
-      };
-      ctx.getImageData=(x,y,w,h)=>{
-        assert.ok(x===0 && y===0 && w<=c.width && h<=c.height,"readback fits its strip backing");
-        return {w,h};
-      };
-      made.push(c);
-      return c;
-    }}
-  });
-  vm.runInContext(gpuCode.replace(sceneExport,"{scrollText, afterMove, freeViewport, place, listen, views, render, damage, stats,"),webKit);
-  const {scrollText,afterMove,freeViewport,place,listen,views}=webKit.WaffleCanvasGPU;
-  const gl={RGBA:1,bindTexture(){},pixelStorei(){},deleteTexture(){deleted++;},
-    texSubImage2D(_,level,x,bottom,w,h,format,type,ink){
-      assert.deepEqual([ink.w,ink.h],[w,h],"the painted strip is uploaded");
-      uploads.push([x,bottom,w,h]);
-    }};
-  const T={w:W,h:H,valid:[0,0],bands:[{tex:{}}],strip:{
-    need:[Infinity],cam:I.cam(),paintBand(ctx,next,items,all,details,entries,box,painted){painted(label);}
-  }};
-  const state={gl,canvas:I.canvas,text:T,stats:{textUpload:0,acc:{text:0}},scene:{cache:{boxes:new Map()}}};
-  const pan=(x,y)=>assert.ok(scrollText(I,state,board,defs,opts,T,x,y));
-  pan(7,-4); pan(-9,8);
-  assert.ok(uploads.some(([, , w,h])=>w>h) && uploads.some(([, , w,h])=>h>w),"the pan uploads both strip orientations");
-  assert.ok(peak<=W*H/4,"two thin crossing strips never hold a viewport-sized backing");
-  const count=uploads.length;
-  pan(-9,8);
-  assert.equal(uploads.length,count,"the same pose does not repaint its strips");
 
-  pan(W,H);
-  assert.deepEqual(uploads.at(-1),[0,0,W,H],"a viewport-length jump repaints the entire texture");
-  assert.equal(area(),W*H,"the large fallback releases both thin backings first");
-  assert.equal(peak,W*H,"the large fallback never coexists with the thin backings");
-  const broad=live()[0];
-  afterMove(I,state,board,defs,opts,null,false,true);
-  pan(W+3,H-4);
-  assert.deepEqual(live(),[broad],"one backing covers continued pan after a large jump");
-  afterMove(I,state,board,defs,opts,null,true,false);
-  assert.ok(state.textJob,"normal settle queues exact text");
-  assert.equal(area(),0,"settling releases the large backing before exact text");
-  pan(W+6,H-7);
-  assert.ok(area()>0,"a later pan reacquires scratch");
-  freeViewport(state);
-  assert.equal(area(),0,"viewport teardown releases the remaining pan scratch");
-  assert.equal(deleted,1,"viewport teardown deletes the retained texture");
-
-  T.valid=[0,0]; state.text=T;
-  pan(W,H);
-  const full=state.stripLarge, initial=made.length;
-  let x=W,y=H;
-  // Genuine large jumps interspersed with thin frames keep the same canvas.
-  for(let n=0;n<24;n++){
-    time+=16; x+=n%2 ? W : 3; y-=n%2 ? 0 : 4;
-    pan(x,y);
-    afterMove(I,state,board,defs,opts,null,false,true);
-    assert.equal(state.stripLarge,full);
-  }
-  assert.equal(made.length,initial,"alternating rapid pans reuse one large surface");
-  // Every camera frame continues to rearm settle; only strip demand turns thin.
-  for(let n=0;n<15;n++){
-    time+=16; x+=3; y-=4;
-    pan(x,y);
-    afterMove(I,state,board,defs,opts,null,false,true);
-    assert.equal(state.stripLarge,full,"short gaps in large demand reuse the surface");
-  }
-  time+=16; x+=3; y-=4;
-  pan(x,y);
-  afterMove(I,state,board,defs,opts,null,false,true);
-  assert.ok(state.idle && !state.settling,"the continuous pan has not settled");
-  assert.equal(state.stripLarge,null,"sustained thin motion releases the broad backing");
-  assert.deepEqual([full.width,full.height],[1,1],"release gives the backing store back");
-  assert.ok(area()>0 && area()<=W*H/4,"only thin strip backing remains");
-  const thinResizes=resizes;
-  for(let n=0;n<20;n++){
-    time+=16; x+=3; y-=4;
-    pan(x,y);
-  }
-  assert.equal(resizes,thinResizes,"wrapped strips do not grow the thin long axes a few pixels at a time");
-  assert.equal(made.length,initial+2,"the rest of the thin motion only reuses its two canvases");
-  time+=16; x+=W;
-  pan(x,y);
-  assert.ok(state.stripLarge && !state.stripWide && !state.stripTall,"a later jump releases thin backings before regrowth");
-  assert.equal(made.length,initial+3);
-  const events=new Map();
-  state.canvas={width:W+32,height:H+32,style:{},addEventListener:(name,run)=>events.set(name,run)};
-  state.place=(W+32)+"x"+(H+32)+"/"+W+"x"+H;
-  state.overlayCopy={width:W,height:H}; state.ovAt=[x,y];
-  gl.drawingBufferWidth=state.canvas.width; gl.drawingBufferHeight=state.canvas.height;
-  I.canvas.width=W+1; I.canvas.height=H; I.canvas.style={};
-  const retained=state.stripLarge;
-  assert.ok(place(I,state,W+1,H,true),"the resized view draws inside its retained backing");
-  assert.deepEqual([state.canvas.width,state.canvas.height],[W+32,H+32],"the resize reuses the larger framebuffer");
-  assert.equal(state.stripLarge,retained,"viewport placement retains the pan scratch");
-  assert.equal(state.overlayCopy,null,"the changed view size releases the copied top layer");
-  assert.equal(state.ovAt,null);
-  afterMove(I,state,board,defs,opts,null,true,false);
-  assert.equal(area(),0,"the exact text pass releases the large pan backing");
-  T.valid=[0,0]; state.text=T; pan(W,H);
-  views.set(I,state);
-  listen(I,state);
-  let prevented=false;
-  events.get("webglcontextlost")({preventDefault(){prevented=true;}});
-  assert.ok(prevented && state.lost && !state.idle);
-  assert.equal(area(),0,"context loss cancels the gesture and releases its large backing");
-  console.log("GPU pan scratch stays bounded during alternating jumps and releases its broad backing during continuous thin motion");
-}
-
-{
-  // Simulate physical texture writes and check every texel against the unwrapped
-  // artwork. Test both a measured ink bound and a texture with unknown contents.
-  for (const dpr of [1, 2]) for (const known of [true, false]) {
-    const W = 24*dpr, H = 18*dpr, uploads = [];
-    const view = WaffleCanvas.create(WafflePDF.recorder(24,18).canvas);
-    view.resized({width:24,height:18});
-    view.setFlipped(dpr === 2);
-    const I = view.internals(), cam = I.cam(), origin = I.worldToScreen([0,0]);
-    cam[6] = dpr;
-    const label = {kind:"label"};
-    I.query = () => [label];
-    function ink(x,y) {
-      x /= dpr; y /= dpr;
-      return x >= 8 && x < 15 && y >= 3 && y < 10 ||
-             x >= 38 && x < 46 && y >= 1 && y < 9 ||
-             x >= -5 && x < -1 && y >= -9 && y < 4;
-    }
-    const texels = new Uint8Array(W*H);
-    for (let y=0;y<H;y++) for (let x=0;x<W;x++) texels[y*W+x] = ink(x,y) ? 255 : 0;
-    const sandbox = vm.createContext({WafflePCBAppearance,WaffleCanvas,
-      navigator:{userAgent:dpr === 1 ? "AppleWebKit" : "Chrome/140"},
-      document:{createElement(){
-        let top, left, width, height, data;
-        const ctx = {
-          globalAlpha:1, save(){},restore(){},beginPath(){},rect(){},clip(){},
-          setTransform(a,b,c,d,e,f) { left = Math.round(dpr*origin[0]-e); top = Math.round(dpr*origin[1]-f); },
-          clearRect(x,y,w,h) { width=w; height=h; data=new Uint8Array(w*h*4); },
-          getImageData() { return {data}; },
-          paint(painted) {
-            let drawn=false;
-            for (let y=0;y<height;y++) for (let x=0;x<width;x++) if (ink(left+x,top+y)) {
-              data[(y*width+x)*4+3] = 255;
-              drawn=true;
-            }
-            if (drawn) painted(label);
-          }
-        };
-        return {width:1,height:1,getContext:()=>ctx};
-      }}
-    });
-    vm.runInContext(gpuCode.replace(sceneExport,"{scrollText, render, damage, stats,"),sandbox);
-    const gl = {RGBA:1,bindTexture(){},pixelStorei(){},
-      texSubImage2D(target,level,x,bottom,w,h,format,type,source) {
-        const y=H-bottom-h, data=source.data;
-        assert.ok(x>=0 && y>=0 && x+w<=W && y+h<=H);
-        assert.ok(data || source.length>=w*h*4,"every clear has enough zero texels");
-        uploads.push([x,y,w,h,!!data]);
-        for (let j=0;j<h;j++) for (let k=0;k<w;k++) texels[(y+j)*W+x+k]=data?.[(j*w+k)*4+3] || 0;
-      }};
-    const T = {w:W,h:H,valid:[0,0],bands:[{tex:{},inkRect:known?[8*dpr,3*dpr,15*dpr,10*dpr]:undefined}],
-      strip:{need:[Infinity],cam,paintBand(g,next,items,found,details,filter,box,painted){g.paint(painted);}}};
-    const state={gl,stats:{textUpload:0,acc:{text:0}},scene:{cache:{boxes:new Map()}}};
-    const mod = (v,n)=>(v%n+n)%n;
-    function pan(x,y) {
-      uploads.length=0;
-      const before=state.stats.textUpload;
-      const nx=x*dpr, ny=y*dpr;
-      assert.ok(sandbox.WaffleCanvasGPU.scrollText(I,state,board,new Map(),{layer:"Top"},T,-nx,-ny));
-      for (let j=0;j<H;j++) for(let k=0;k<W;k++)
-        assert.equal(texels[mod(ny+j,H)*W+mod(nx+k,W)],ink(nx+k,ny+j)?255:0,
-          `physical texture matches authored pixels at DPR ${dpr}, ${x}/${y}, pixel ${k}/${j}`);
-      assert.equal(state.stats.textUpload-before,uploads.reduce((n,[,,w,h])=>n+w*h*4,0));
-      return uploads.slice();
-    }
-    const empty = pan(4,0);
-    assert.deepEqual(empty,known?[]:[[0,0,4*dpr,H,false]],
-      "skip only where a known bound excludes old ink");
-    const clears = pan(12,0);
-    assert.deepEqual(clears,known?[[8*dpr,3*dpr,4*dpr,7*dpr,false]]:[[4*dpr,0,8*dpr,H,false]],
-      "a real clear covers the old wrapped ink, and clips to the known possible ink");
-    assert.ok(pan(9,0).some(a=>a[4]),"reverse direction restores ink outside the shortened bound");
-    assert.ok(pan(12,0).some(a=>!a[4]),"leaving that ink again still clears it");
-    for (const [x,y] of [[17,4],[14,-6],[-5,-11],[36,24],[0,0]]) pan(x,y);
-  }
-  console.log("GPU pan zero uploads preserve ink, cropped clears, diagonal wrap and re-entry at DPR 1 and 2");
-}
 
 {
   // Drive the real memory accounting and probe scheduler on a 120 Hz clock.
@@ -2119,17 +1014,6 @@ console.log("Large sibling pads preserve earlier/later order, unbounded pads, an
   }
 
   newState();
-  const coldBand = {}, freedBands = [];
-  gl.deleteTexture = tex => freedBands.push(tex);
-  state.text = {key:"empty",empty:true,w:360,h:260,bands:[{tex:coldBand}]};
-  state.checkMemory = true;
-  vmMemory.__waffleGpuCapMB = .5;
-  assert.ok(memoryGPU.memory(input,state,board),"a camera with no artwork gives up its warm texture before GPU fallback");
-  assert.deepEqual(freedBands,[coldBand]);
-  assert.equal(state.over,undefined);
-  delete vmMemory.__waffleGpuCapMB;
-
-  newState();
   sync = false;
   paint(true); tick(40);
   assert.equal(submitted.length,1,"the initial allocation submits a fence");
@@ -2176,10 +1060,10 @@ console.log("Large sibling pads preserve earlier/later order, unbounded pads, an
 
   newState();
   paint(true); tick(34);
-  state.checkMemory = true; state.commandEpoch++; state.textJob = {};
+  state.checkMemory = true; state.commandEpoch++; state.settleJob = {};
   tick(64);
   assert.equal(state.stats.driverMemoryChecks,0,"a partial texture slice blocks the old fence from authorizing getError");
-  state.textJob = null; tick(128);
+  state.settleJob = null; tick(128);
   assert.equal(state.stats.driverMemoryChecks,1,"a cancelled slice still accounts for submitted allocations");
   assert.equal(queries.at(-1).memory,2);
   assert.deepEqual([queries.at(-1).command,queries.at(-1).memory],[queries.at(-1).fence,queries.at(-1).covered]);
@@ -2202,8 +1086,8 @@ console.log("Large sibling pads preserve earlier/later order, unbounded pads, an
 }
 
 for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
-  // Run production textSlices on a virtual display clock with deterministic raster costs.
-  // Replace the raster leaves with a per-row witness so the scheduling test needs no WebGL driver.
+  // Run production settleSlices on a virtual display clock with deterministic costs for its two steps
+  // (scope, then pour coverage), so the scheduling test needs no WebGL driver.
   const period = 1000 / hz, tasks = new Map(), perFrame = new Map(), order = [], worked = [];
   let running, displayDelay=0, messageDelay=.25, channels=0, staleMessage, clockReads=0;
   const scratch = [], drawn = [], shownOverlays = [];
@@ -2277,35 +1161,20 @@ for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
       scratch.push(c);
       return c;
     }},
-    draw(_I, _st, _doc, _defs, _opts, _cam, _scene, text) { drawn.push(text); },
+    draw(_I, _st, _doc, _defs, _opts, cam) { drawn.push(cam.slice(0,3)); },
     scope(I, ...args) {
       if (I.scopeWitness) return I.scopeWitness(I, ...args);
       work(I, I.scopeWork ?? .75); I.onScope?.(); return {viewport:[0,0,4,4],o2:{}};
     },
-    textLayer(I, st, doc, defs, opts, cam, V, pours, T, [, y, , h], timing) {
-      if (!h) {
-        T.key = "painted"; T.bands = [{tex:I.name}]; T.pixels = new Uint8Array(st.canvas.height);
-        T.exact = new Set(["Top"]); T.pours = pours;
-        T.canvas = I.ctx.canvas; T.ctx = I.ctx; T.strip = {paintBand: () => T.canvas};
-      }
-      else if (I.fail) throw new Error("raster failed");
-      T.pixels.fill(1, y, y + h);
-      if (h) { T.canvas = I.ctx.canvas; T.ctx = I.ctx; I.onRows?.(y,h); }
-      const rowMs = h * (I.workPerRow ?? .125);
-      st.stats.acc.board += rowMs / 2;
-      if (timing) { timing.upload += rowMs / 4; timing.readback += rowMs / 8; }
-      work(I, h ? rowMs : .75);
-      return T;
-    },
-    pourCoverage:I => work(I, .75),
+    pourCoverage(I) { if (I.fail) throw new Error("coverage failed"); work(I, .75); I.onCoverage?.(); },
     copyCanvas(c, prior) { return Object.assign(prior || {}, {width:c.width,height:c.height,ink:c.ink}); }
   };
   if (!posted) delete fixture.MessageChannel;
   const sliceVM = vm.createContext(fixture);
   vm.runInContext(gpuCode.replace("  return Object.freeze(" + sceneExport,
-    "  const realScope = scope; ({scope, textLayer, pourCoverage, copyCanvas, draw} = globalThis);\n" +
+    "  const realScope = scope; ({scope, pourCoverage, copyCanvas, draw} = globalThis);\n" +
     "  const settleAfterMove = afterMove; place = memory = () => true; update = afterMove = queueDriverMemoryProbe = () => {};\n" +
-    "  return Object.freeze({render, damage, stats, views, textSlices, wideLayers, scheduleWide, wideFits, freeWide, releaseCanvas, covers, settleAfterMove, realScope,"), sliceVM);
+    "  return Object.freeze({render, damage, stats, views, settleSlices, wideLayers, scheduleWide, wideFits, freeWide, releaseCanvas, covers, settleAfterMove, realScope,"), sliceVM);
   const slices = sliceVM.WaffleCanvasGPU;
   function viewForSlices(name, wide = false, height = 80) {
     const cam = [0, 0, 1, false, 200, height, 1], canvas = {width:200,height,isConnected:true}, deleted = [];
@@ -2316,13 +1185,13 @@ for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
       boardTransform() {}, paintTop() {}, drawBoard(ctx, parts) { ctx.canvas.ink = parts[0].id; this.onOverlay?.(); }};
     const st = {canvas, shown:true, strict:true, powerPreference:"low-power",
       scene:{rev:1,cache:{all:[{id:"selected",kind:"part"}]}}, commandEpoch:0, gl:{deleteTexture:tex => deleted.push(tex)},
-      stats:{acc:{n:0,gesture:0,board:0}, textSliceRows:0, wideSliceRows:0, textSliceWorkMs:0, wideSliceWorkMs:0}};
+      stats:{acc:{n:0,gesture:0,board:0}, settleWorkMs:0, wideWorkMs:0}};
     slices.views.set(I, st);
     const target = wide ? {getContext:() => ctx} : canvas;
     let completed;
     return {I, st, cam, deleted, get completed() { return completed; }, start() {
-      slices.textSlices(I, st, board, new Map(), {}, [], wide ? "wideText" : "textJob", cam, target,
-        T => { assert.ok(T.pixels.every(p => p === 1)); completed = time; });
+      slices.settleSlices(I, st, board, new Map(), {}, [], wide ? "widePrep" : "settleJob", cam, target,
+        () => { completed = time; });
     }};
   }
 
@@ -2332,113 +1201,31 @@ for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
   wide.start(); exact.start();
   assert.equal(tasks.size, 1, "views subscribe to one display clock");
   drain();
-  // Each 80-row paint costs 0.125 ms per row. Setup, waits and coverage have their own lifetimes.
-  for (const stage of ["stationary-text-rows", "wide-text-rows"]) {
-    const samples = stageRows.filter(([name]) => name === stage);
-    assert.ok(samples.length > 1 && samples.every(([,ms]) => ms > 0));
-    assert.equal(samples.reduce((sum,[,ms]) => sum + ms, 0), 10);
-  }
+  // The view's own job takes two steps (its scope, then pour coverage); a wide job only its scope.
   sliceVM.WaffleDiagnostics.performance.rendererStages = false;
   sliceVM.WaffleDiagnostics.performance.rendererStageEpoch = 0;
-  sliceVM.WaffleDiagnostics.performance.renderStage = () => assert.fail("ordinary operation must skip detailed row recording");
-  const peak = Math.max(...perFrame.values());
+  sliceVM.WaffleDiagnostics.performance.renderStage = () => assert.fail("ordinary operation must skip detailed stage recording");
   const foreground=worked.filter(task=>task.exact);
-  const maxTask=Math.max(...foreground.map(task=>task.ms));
-  const deliveries=stageRows.filter(([name])=>name==="stationary-text-dispatch").map(([,ms])=>ms);
+  const deliveries=stageRows.filter(([name])=>name==="stationary-dispatch").map(([,ms])=>ms);
   assert.deepEqual(deliveries,posted?foreground.map(()=>.25):[],"record exactly one wait for each accepted posted step");
+  assert.deepEqual([order.filter(name=>name==="exact").length,order.filter(name=>name==="wide").length],[2,1]);
+  const e = slices.resourceCounters(exact.I), w = slices.resourceCounters(wide.I);
+  assert.deepEqual([e.slicing, e.settleWorkMs, e.wideWorkMs], [false, 1.5, 0]);
+  assert.deepEqual([w.slicing, w.wideWorkMs, w.settleWorkMs], [false, .75, 0]);
   if (!posted) {
     assert.ok(foreground.every(job=>job.fromDisplay),"when message tasks are unavailable, exact work starts on a display sample");
-    assert.ok(peak <= (hz === 60 ? 8 : 5),"both queues then share the stock refresh budget");
-    assert.equal(exact.st.stats.textSliceRows,80);
-    assert.equal(exact.st.stats.textSliceWorkMs,12.25);
-    assert.equal(wide.st.stats.wideSliceRows,80);
-    console.log(`GPU text slices at ${hz} Hz without MessageChannel, exact ${exact.completed.toFixed(2)} ms, wide ${wide.completed.toFixed(2)} ms`);
+    console.log(`GPU settle steps at ${hz} Hz without MessageChannel, exact ${exact.completed.toFixed(2)} ms, wide ${wide.completed.toFixed(2)} ms`);
     continue;
   }
-  console.log(`GPU text slices at ${hz} Hz, exact ${exact.completed.toFixed(2)} ms, largest task ${maxTask.toFixed(2)} ms, wide ${wide.completed.toFixed(2)} ms`);
+  console.log(`GPU settle steps at ${hz} Hz, exact ${exact.completed.toFixed(2)} ms, wide ${wide.completed.toFixed(2)} ms`);
   assert.ok(foreground.every(task=>task.exact===1&&!task.wide),"every exact step yields before returning to another pane or job");
-  assert.ok(maxTask <= 4,"the measured foreground row step stays bounded");
-  assert.ok(peak <= (hz === 60 ? 8 : 5), "speculative wide retains its measured budget per refresh");
   assert.ok(worked.filter(job=>job.wide).every(job=>job.fromDisplay),"only a display sample can start wide work");
-  assert.deepEqual(order.slice(0, 7), Array(7).fill("exact"), "exact-camera work gets priority");
+  assert.deepEqual(order.slice(0, 2), ["exact","exact"], "exact-camera work gets priority");
   assert.ok(exact.completed < 17, "a foreground message task never inherits nested timer delays");
-  assert.ok(wide.completed <= (hz === 60 ? 5 : 7) * period + 4, "all wide rows publish within their refresh limit");
-  const e = slices.resourceCounters(exact.I), w = slices.resourceCounters(wide.I);
-  assert.deepEqual([e.slicing, e.textSliceRows, e.textSliceWorkMs, e.wideSliceRows], [false, 80, 12.25, 0]);
-  assert.deepEqual([w.slicing, w.wideSliceRows, w.wideSliceWorkMs, w.textSliceRows], [false, 80, 11.5, 0]);
 
-  // A dense foreground job respects the clip height it measured before culling.
-  function heights(name, wide, count, culled) {
-    const fixture=viewForSlices(name,wide), rows=[];
-    fixture.I.onRows=(y,h)=>{
-      rows.push(h);
-      fixture.I.workPerRow=y===0?1.25:.01;
-      if(y>=16 && count) {
-        const job=fixture.st[wide?"wideText":"textJob"];
-        job.captionBoxes={culled,bounds:new Map(Array.from({length:count},(_,i)=>[i,null]))};
-      }
-    };
-    fixture.start(); drain();
-    return rows;
-  }
-  assert.deepEqual(heights("dense verified",false,64,true),[16,...Array(8).fill(8)],
-    "a measured dense foreground job keeps its observed 8-pixel floor");
-  for(const [name,wide,count,culled] of [
-    ["sparse verified",false,8,true],["no witness",false,0,false],["unculled",false,64,false],
-    ["speculative dense",true,64,true]
-  ]) assert.ok(heights(name,wide,count,culled).slice(2).some(h=>h>8),
-    name+" keeps the normal growth policy");
-
-  if (hz === 60) {
-    const checkpoint=time, f=viewForSlices("exact viewport publication"), {I,st,cam}=f, defs=new Map(), pours=[];
-    const track={id:"route",kind:"track",x:0}, label={id:"legend",kind:"label",x:1}, far={id:"far",kind:"label",x:500};
-    let queries=0, revision=1, items=[track,label,far];
-    Object.assign(I.cache,{bounds:[-600,-50,600,50],all:items});
-    st.scene.cache=I.cache; st.scene.layers=new Map(); st.scene.maxPad=0;
-    I.scopeWitness=slices.realScope;
-    I.query=(_doc,_defs,box)=>{queries++;return items.filter(item=>box[0]<=item.x&&item.x<=box[2]);};
-    I.withCamera=(cx,cy,scale,run)=>{
-      const previous=cam.slice(0,3);cam.splice(0,3,cx,cy,scale);
-      try {return run();} finally {cam.splice(0,3,...previous);}
-    };
-    sliceVM.WaffleSpatial={};
-    const visible=opts=>slices.realScope(I,st,board,defs,opts||{},cam,pours);
-    const hidden={routePreview:{hidden:[track.id]}}, present=[];
-    const job=(opts,target,at=cam.slice())=>{
-      slices.textSlices(I,st,board,defs,opts,pours,target===I.canvas?"textJob":"wideText",at,target,
-        (_text,V)=>present.push(Array.from(V.all, i=>i.id)));
-    };
-    job(hidden,I.canvas); drain();
-    assert.deepEqual(present,[["legend"]],"sliced artwork filters its own preview items");
-    assert.deepEqual(Array.from(visible().all,i=>i.id),["route","legend"],"raw cache keeps items needed by the subsequent exact draw");
-    assert.equal(queries,1,"the exact draw reuses the ordered viewport built by the foreground slice");
-    job({}, {getContext:I.canvas.getContext}, [500,0,1,false,200,80,1]); drain();
-    assert.deepEqual(present.at(-1),["far"],"the speculative job still queries its own wide camera");
-    assert.equal(queries,2);
-    assert.deepEqual(visible(hidden).all.map(i=>i.id).join(","),"legend");
-    assert.equal(queries,2,"the wide job cannot evict the exact camera viewport");
-    items=[track,{...label,x:550},far];I.cache.rev=st.scene.rev=++revision;
-    assert.deepEqual(Array.from(visible().all,i=>i.id),["route"],"an edit changes the viewport membership");
-    items=[track,label,far];I.cache.rev=st.scene.rev=++revision;
-    assert.deepEqual(Array.from(visible().all,i=>i.id),["route","legend"],"Undo uses a fresh ordered query");
-    assert.equal(queries,4);
-    cam[0]=500;
-    job({},I.canvas);
-    while(!st.textJob.V)runNext();
-    cam[0]=0;drain();
-    assert.deepEqual(Array.from(visible().all,i=>i.id),["route","legend"],"cancelled exact slices cannot substitute a different viewport");
-    assert.equal(queries,6);
-    assert.equal(present.length,2,"cancelled results never publish");
-    assert.equal(tasks.size,0);
-    slices.views.delete(I);
-    delete sliceVM.WaffleSpatial;
-    time=checkpoint;
-  }
-
-  // A new camera invalidates partial artwork, including its footprint on the GPU.
-  exact.start(); runNext(); runNext();
+  // A new camera abandons the job and asks for a repaint.
+  exact.start(); runNext();
   exact.cam[0]++; drain();
-  assert.deepEqual(exact.deleted, ["exact"]);
   assert.equal(exact.I.repaints, 1);
   assert.equal(slices.resourceCounters(exact.I).slicing, false);
 
@@ -2450,13 +1237,12 @@ for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
   assert.equal(slices.resourceCounters(wide.I).slicing, false);
 
   hidden = false; onPower({visible:true});
-  const failure = viewForSlices("failed");
+  const failure = viewForSlices("failed"), wideBefore = wide.completed;
   failure.I.fail = true;
   failure.start(); wide.start(); drain();
-  assert.deepEqual(failure.deleted, ["failed"]);
   assert.equal(failure.completed, undefined);
   assert.equal(slices.resourceCounters(failure.I).slicing, false);
-  assert.equal(slices.resourceCounters(wide.I).wideSliceRows, 160, "failure cannot strand other work");
+  assert.ok(wide.completed > wideBefore, "failure cannot strand other work");
 
   // A running step can cancel the last queued view, enqueue a new one, and cancel itself.
   const active = viewForSlices("cancelling"), pending = viewForSlices("superseded", true), fresh = viewForSlices("fresh");
@@ -2476,20 +1262,13 @@ for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
   order.length=0;
   const left=viewForSlices("left"), right=viewForSlices("right");
   left.start();right.start();drain();
-  assert.deepEqual(order.slice(0,8),["left","right","left","right","left","right","left","right"],
-    "exact panes take turns even when the first one still has rows");
+  assert.deepEqual(order,["left","right","left","right"],"exact panes take turns between their steps");
   assert.ok(left.completed > 0 && right.completed > 0);
 
   const interrupted=viewForSlices("interrupted");
-  let paints=0;
-  interrupted.I.onRows=()=>{
-    paints++;
-    if(paints===1)task(()=>interrupted.cam[0]++,time+.1,"input");
-  };
+  interrupted.I.onScope=()=>task(()=>interrupted.cam[0]++,time+.1,"input");
   interrupted.start();drain();
-  assert.equal(paints,1,"new input runs before the next stationary strip");
-  assert.equal(interrupted.completed,undefined,"rows for the old camera are never published");
-  assert.deepEqual(interrupted.deleted,["interrupted"]);
+  assert.equal(interrupted.completed,undefined,"new input runs before the coverage step, which is never published");
   assert.equal(interrupted.I.repaints,1);
   assert.equal(tasks.size,0);
 
@@ -2515,345 +1294,135 @@ for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
     runNext();
   }
   assert.ok(heldExact.completed-began<28);
-  assert.equal(held.st.stats.wideSliceRows,0,"the speculative view still waits for display refresh");
+  assert.equal(held.completed,undefined,"the speculative view still waits for display refresh");
   slices.pause(held.I);
   displayDelay=0;
   assert.equal(tasks.size,0,"completion and cancellation leave no idle callback");
   assert.equal(channels,0,"closed or completed jobs leave no message ports");
   if (hz !== 60) continue;
   {
-    // A deterministic delivery delay stays separate from row work and stops at the recorder boundary.
+    // A deterministic delivery delay is recorded once per accepted posted step, and stops at the recorder boundary.
     const source=fs.readFileSync(path.join(__dirname,"../../app/shell/problems-diagnostics/performance-diagnostics.js"),"utf8");
     vm.runInContext(source,sliceVM);
     const diagnostics=sliceVM.WaffleDiagnostics=sliceVM.WafflePerformanceDiagnostics;
     const stage=name=>diagnostics.performanceSnapshot().rows.find(row=>row.operation===name);
-    const waitStage=()=>stage("stationary-text-dispatch"), waits=()=>waitStage()?.counts.completed||0;
+    const waitStage=()=>stage("stationary-dispatch"), waits=()=>waitStage()?.counts.completed||0;
     const ordinary=diagnostics.startPerformance();
     const unmeasured=viewForSlices("without detail");
     const reads=clockReads;
     unmeasured.start();
     assert.equal(clockReads,reads,"a disabled post does not read the clock");
     runNext();
-    assert.equal(clockReads,reads+3,"a disabled handler uses only existing work clocks");
     assert.equal(waitStage(),undefined);
     slices.pause(unmeasured.I);
 
-    let detail=diagnostics.startPerformance({rendererStages:true});
+    const detail=diagnostics.startPerformance({rendererStages:true});
     messageDelay=11;
-    const partial=viewForSlices("delayed partial");
-    partial.start(); runNext();
+    const delayed=viewForSlices("delayed");
+    delayed.start(); runNext();
     assert.equal(waits(),1);
     assert.equal(waitStage().runP95,11,"wait ends at handler entry, before scope work");
-    assert.equal(stage("stationary-text-rows"),undefined,"scope work has no row sample");
-    runNext(); runNext();
-    assert.equal(waits(),3,"both setup and paint deliveries are measured");
-    assert.equal(stage("stationary-text-rows").runP95,2,"row paint remains a separate sample");
-    assert.deepEqual(["stationary-band-paint","stationary-text-upload","stationary-text-readback"]
-      .map(name => stage(name)?.runP95),[1,.5,.25],"readback is nested in upload; band painting is separate");
-    partial.cam[0]++;
+    delayed.cam[0]++;
     runNext();
-    assert.equal(waits(),3,"a changed camera invalidates the pending measurement");
+    assert.equal(waits(),1,"a changed camera invalidates the pending measurement");
 
     const cancelled=viewForSlices("cancelled dispatch"), replacement=viewForSlices("new dispatch");
     cancelled.start();
-    const late=staleMessage;
+    const stale=staleMessage;
     slices.pause(cancelled.I); replacement.start();
-    task(late,time,"message"); runNext();
-    assert.equal(waits(),3,"a stale channel cannot claim the successor's measurement");
+    task(stale,time,"message"); runNext();
+    assert.equal(waits(),1,"a stale channel cannot claim the successor's measurement");
     runNext();
-    assert.equal(waits(),4);
+    assert.equal(waits(),2);
     slices.pause(replacement.I);
-
-    const head=viewForSlices("old queue head"), nextPane=viewForSlices("next queue head");
-    head.start(); nextPane.start(); slices.pause(head.I);
-    runNext();
-    assert.equal(waits(),4,"a changed queue head does not inherit the old post");
-    runNext();
-    assert.equal(waits(),5,"the successor's next post has its own timing");
-    slices.pause(nextPane.I);
-
-    const restart=viewForSlices("new detailed lease");
-    restart.start(); detail.stop();
-    detail=diagnostics.startPerformance({rendererStages:true});
-    runNext();
-    assert.equal(waits(),5,"detail restarting under the same ordinary lease discards the old post");
-    runNext();
-    assert.equal(waits(),6);
-    slices.pause(restart.I);
-
-    const crossing=viewForSlices("new recorder");
-    crossing.start(); detail.stop(); ordinary.stop();
-    detail=diagnostics.startPerformance({rendererStages:true});
-    runNext();
-    assert.equal(waits(),0,"a later recording cannot claim an older post");
-    runNext();
-    assert.equal(waits(),1);
-    crossing.I.onRows = () => { detail.stop(); detail=diagnostics.startPerformance({rendererStages:true}); };
-    runNext();
-    for (const name of ["stationary-text-rows","stationary-band-paint","stationary-text-upload","stationary-text-readback"])
-      assert.equal(stage(name),undefined,"a recording started during a strip cannot claim its timing");
-    slices.pause(crossing.I); detail.stop();
+    detail.stop(); ordinary.stop();
     messageDelay=.25;
     assert.equal(tasks.size,0);
     assert.equal(channels,0);
   }
-  for (const [ua,platform,readback,gtk] of [
-    ["Chrome/158","Linux aarch64",false,false],["AppleWebKit/621","MacIntel",true,false],
-    ["AppleWebKit/621 Android","Linux armv8",true,false],["AppleWebKit/621","Linux aarch64",true,true]
-  ]) {
-    // Keep the real overlay transfers. Each synthetic Canvas row has its own visible value.
-    const made = [], copied = [];
-    let denyFullContext = false, throwContext = false, loseContext = false, lastRaster;
-    let lang = "en", dir = "ltr", styledDir = "ltr";
-    const rasterBytes = 200 * 240 * 4;
+  {
+    // Pour coverage paints on the view's own canvas. Keep the real overlay transfers: each row has its own value.
+    const made = [];
     const canvasForRows = (w,h) => {
       let rows = new Uint8Array(h);
       const canvas = {
         isConnected:true,
-        closest(selector){return selector==="[lang]"?{lang}:{dir};},
-        ownerDocument:{
-          defaultView:{getComputedStyle(){return {direction:styledDir};}},
-          createElement(){const scratch=canvasForRows(300,150);made.push(scratch);return scratch;}
-        },
+        ownerDocument:{createElement(){const scratch=canvasForRows(300,150);made.push(scratch);return scratch;}},
         get width(){return w;},set width(n){w=n;rows.fill(0);},
         get height(){return h;},set height(n){h=n;rows=new Uint8Array(h);},
         get rows(){return rows;},
-        getContext(){
-          if (!made.includes(canvas) || h!==240) return ctx;
-          if (throwContext) throw Error("Unable to allocate the offscreen context");
-          return denyFullContext ? null : ctx;
-        }
+        getContext(){return ctx;}
       };
       const ctx = {canvas,save(){},restore(){},setTransform(){},beginPath(){},rect(){},clip(){},
-        isContextLost(){return loseContext && made.includes(canvas) && h===240;},
         drawImage(source,...args){
           const [sy,height,dy] = args.length===2 ? [0,source.height,0] : [args[1],args[3],args[5]];
-          copied.push([source,canvas,sy,height,dy]);
           rows.set(source.rows.subarray(sy,sy+height),dy);
         }};
       return canvas;
     };
-    const ctx = vm.createContext({...fixture,navigator:{userAgent:ua,platform},
+    const ctx = vm.createContext({...fixture,
       WafflePower:{visible:()=>!hidden},
-      WaffleCanvas:{webKitGTK:WaffleCanvas.webKitGTK,resizeBacking(c,w,h){if(c.width!==w)c.width=w;if(c.height!==h)c.height=h;}},
+      WaffleCanvas:{resizeBacking(c,w,h){if(c.width!==w)c.width=w;if(c.height!==h)c.height=h;}},
       pourCoverage(I){I.onCoverage?.();}
     });
+    delete ctx.copyCanvas;
     vm.runInContext(gpuCode.replace("  return Object.freeze("+sceneExport,
-      "  ({scope, textLayer, pourCoverage} = globalThis); memory = queueDriverMemoryProbe = () => true;\n" +
-      "  return Object.freeze({render, damage, stats, views, textSlices, restorePixels, bytesOf,"),ctx);
+      "  ({scope, pourCoverage} = globalThis); memory = queueDriverMemoryProbe = () => true;\n" +
+      "  return Object.freeze({render, damage, stats, views, settleSlices, restorePixels,"),ctx);
     const api = ctx.WaffleCanvasGPU, canvas = canvasForRows(200,240), camera = [0,0,1,false,200,240,1];
     const overlay = Uint8Array.from(canvas.rows,(_,i)=>i%19 ? 0 : 207);
     let done = 0, repaints = 0;
-    const zero={glCap:0,stride:0}, gl = {deleteTexture(){}};
-    const framebuffer = {width:240,height:300};
-    const st = {canvas:framebuffer,shown:true,scene:{rev:1,layers:new Map(),edge:zero,air:zero},parked:new Map(),
-      gl,commandEpoch:0,stats:{acc:{board:0},textSliceRows:0,textSliceWorkMs:0,pourBytes:0}};
-    const I = {name:ua,canvas,ctx:canvas.getContext(),cache:{doc:board},cam:()=>camera,
-      withCamera(x,y,s,fn){fn();},repaint(){repaints++;},onRows(y,h){
-        lastRaster=I.ctx.canvas;
-        lastRaster.rows.fill(17,readback?y:0,readback?y+h:lastRaster.height);
-        assert.ok(lastRaster.rows.subarray(y,y+h).every(value=>value===17),"the raster keeps its source row coordinates");
-        st.textJob.T.w=canvas.width;st.textJob.T.h=canvas.height;
-      }};
+    const st = {canvas:{width:240,height:300},shown:true,scene:{rev:1,layers:new Map()},parked:new Map(),
+      gl:{deleteTexture(){}},commandEpoch:0,exact:{},stats:{acc:{board:0},settleWorkMs:0,pourBytes:0}};
+    const I = {name:"coverage",canvas,ctx:canvas.getContext(),cache:{doc:board},cam:()=>camera,
+      withCamera(x,y,s,fn){fn();},repaint(){repaints++;}};
     I.sync = () => I.cache;
     api.views.set(I,st);
-    const start = () => api.textSlices(I,st,board,new Map(),{},[],"textJob",camera,canvas,(T,V,foreground)=>{
-      assert.equal(T.canvas,canvas,"a published band uses the stable canvas for later drawing");
-      assert.equal(T.ctx,I.ctx);
-      assert.equal(api.bytesOf(st),0,"the released job cannot keep its surface in the app budget");
-      if (st.exact) {
-        assert.ok(foreground);
-        assert.deepEqual(foreground.rows,overlay,"the final coverage stage preserves the full live overlay");
-        api.restorePixels(I.ctx,foreground);
-      }
+    const start = () => api.settleSlices(I,st,board,new Map(),{},[],"settleJob",camera,canvas,(V,foreground)=>{
+      assert.ok(foreground);
+      assert.deepEqual(foreground.rows,overlay,"the coverage step hands back the full live overlay");
+      api.restorePixels(I.ctx,foreground);
       done++;
     });
-    const firstRows = () => {runNext();runNext();runNext();};
-    const twoSteps = fn => {start();runNext();runNext();fn();};
-    const identical = () => assert.deepEqual(canvas.rows,overlay,ua+" restores all live overlay rows");
-    const size = c => [c.width,c.height];
-    const released = c => assert.deepEqual(size(c),[1,1],ua+" discards the abandoned backing");
-    let rows = I.onRows;
+    const identical = () => assert.deepEqual(canvas.rows,overlay,"all live overlay rows are restored");
+    const released = c => assert.deepEqual([c.width,c.height],[1,1],"the abandoned backing is discarded");
     canvas.rows.set(overlay);
-    start();firstRows();
-    let scratch=made.at(-1);
-    assert.equal(lastRaster===canvas,!gtk,platform+" chooses the expected foreground surface");
-    assert.deepEqual(size(scratch),[200,gtk||!readback?240:150],platform+" owns one working backing");
-    if (gtk) assert.deepEqual([scratch.lang,scratch.dir],["en","ltr"],"the allowed detached scene keeps English LTR shaping");
-    assert.equal(copied.length,gtk?0:2,platform+" only snapshots and restores the attached raster");
-    assert.equal(api.bytesOf(st),rasterBytes*(gtk?2:1),"live WebGL texture and new raster both count");
-    identical();
-    if (gtk) {
-      canvas.rows[33]=89;
-      runNext();
-      assert.equal(canvas.rows[33],89,"interleaved live tool pixels survive the next detached stripe");
-      assert.equal(copied.length,0);
-      canvas.rows[33]=overlay[33];
-    }
-    api.pause(I);
-    released(scratch);
-    assert.equal(tasks.size,0);
-    assert.equal(done,0);
-    identical();
 
-    I.onRows=(y,h)=>{
-      rows(y,h);
-      api.pause(I);
-      scratch=made.at(-1);
-      assert.ok(scratch.width>1,"a mid-row pause cannot release pixels needed by finally");
-    };
-    twoSteps(runNext);
-    released(scratch);
-    assert.equal(tasks.size,0);
-    assert.equal(done,0);
-    identical();
-
-    I.onRows=(y,h)=>{rows(y,h);throw new Error("after a destructive row");};
-    twoSteps(runNext);
-    released(made.at(-1));
-    assert.equal(repaints,1,"a failing row still asks for the normal repaint");
-    assert.equal(tasks.size,0);
-    identical();
-
-    I.onRows=rows;
-    start();firstRows();scratch=made.at(-1);
-    const allocated=made.length;
-    start();firstRows();
-    assert.equal(made.length,allocated,"a direct replacement reuses its idle snapshot");
-    drain();
-    released(scratch);
-    assert.equal(done,1);
-    identical();
-
-    I.onRows=(y,h)=>{rows(y,h);I.onRows=rows;start();};
-    twoSteps(runNext);
-    scratch=made.at(-1);released(scratch);
-    assert.equal(tasks.size,1,"a synchronous replacement owns the only successor");
-    firstRows();
-    const replacement=made.at(-1);
-    assert.notEqual(replacement,scratch);
-    assert.ok(replacement.width>1);
-    drain();
-    released(replacement);
-    assert.equal(done,2);
-    assert.equal(tasks.size,0);
-    identical();
-
-    st.exact = {};
     I.onCoverage=()=>{canvas.rows.fill(93);api.pause(I);};
     start();drain();
     released(made.at(-1));
-    assert.equal(done,2,"cancelled final coverage never publishes");
+    assert.equal(done,0,"cancelled coverage never publishes");
     identical();
 
     I.onCoverage=()=>canvas.rows.fill(93);
     start();drain();
     released(made.at(-1));
-    assert.equal(done,3,"ordinary coverage publishes and releases the overlay snapshot");
+    assert.equal(done,1,"ordinary coverage publishes and releases the overlay snapshot");
     identical();
 
-    if (gtk) {
-      st.exact=null;
-      st.driverOutOfMemory=false;
-      I.onRows=(y,h)=>{rows(y,h);st.driverOutOfMemory=true;};
-      start();firstRows();
-      released(made.at(-1));
-      assert.equal(tasks.size,0);
-      assert.equal(done,3,"a driver failure never publishes the half-painted texture");
-      st.driverOutOfMemory=false;
-      I.onRows=rows;
-      identical();
-
-      ctx.__waffleGpuCapMB=(framebuffer.width * framebuffer.height * 4 + rasterBytes) / 1048576;
-      start();firstRows();
-      assert.notEqual(lastRaster,canvas,"one large framebuffer and one view-size raster fit their combined budget");
-      api.pause(I);
-      identical();
-
-      ctx.__waffleGpuCapMB=.25;
-      start();firstRows();
-      assert.equal(lastRaster,canvas,"insufficient headroom uses the already-admitted attached path");
-      api.pause(I);
-      delete ctx.__waffleGpuCapMB;
-      identical();
-
-      denyFullContext=true;
-      start();firstRows();
-      assert.equal(lastRaster,canvas,"a failed scratch context retries the same row on the attached path");
-      released(made.at(-2));
-      api.pause(I);
-      denyFullContext=false;
-      identical();
-
-      throwContext=true;
-      start();firstRows();
-      assert.equal(lastRaster,canvas,"a throwing scratch allocation retries the same row on the attached path");
-      released(made.at(-2));
-      api.pause(I);
-      throwContext=false;
-      identical();
-
-      for (const [locale,direction,style] of [["ar","rtl","rtl"],["ja","ltr","ltr"],
-        ["en","auto","ltr"],["en","ltr","rtl"]]) {
-        [lang,dir,styledDir]=[locale,direction,style];
-        start();firstRows();
-        assert.equal(lastRaster,canvas,"unsupported locale or computed direction stays attached");
-        api.pause(I);
-        identical();
-      }
-      [lang,dir,styledDir]=["en","ltr","ltr"];
-      start();firstRows();
-      assert.notEqual(lastRaster,canvas,"restored English LTR enables the same detached painter");
-      scratch=made.at(-1);
-      styledDir="rtl";
-      runNext();
-      released(scratch);
-      assert.equal(tasks.size,0,"an ancestor's direction change drops the old partial texture");
-      assert.equal(done,3);
-      identical();
-      styledDir="ltr";
-
-      start();firstRows();scratch=made.at(-1);
-      const beforeLoss=repaints;
-      I.onRows=(y,h)=>{rows(y,h);loseContext=true;};
-      runNext();
-      assert.equal(repaints,beforeLoss+1,"a lost 2D raster asks the standard attached paint to recover");
-      assert.equal(tasks.size,0);
-      assert.equal(done,3,"a lost 2D raster cannot publish a partially cleared band");
-      released(scratch);
-      identical();
-      loseContext=false;
-      I.onRows=rows;
-      start();firstRows();
-      assert.equal(lastRaster,canvas,"a view with an independent 2D loss does not retry the detached context");
-      api.pause(I);
-      identical();
-    }
-
-    // The ordinary attached coverage job may fail after queuing a successor.
-    // No newer paint runs inline. The successor owns the only future task.
-    st.exact={};
+    // The coverage step may fail after queuing a successor. No newer paint runs inline: the successor owns the
+    // only future task.
     let successor;
-    const beginDone=done, beginRepaints=repaints;
+    const beginRepaints=repaints;
     I.onCoverage=()=>{
       I.ctx.canvas.rows.fill(213);
       I.onCoverage=null;
       start();
-      successor=st.textJob;
+      successor=st.settleJob;
       throw Error("old coverage failed after another job was queued");
     };
     start();
     while(!successor)runNext();
     identical();
-    assert.equal(st.textJob,successor,"failure in the old job must not cancel a queued successor");
+    assert.equal(st.settleJob,successor,"failure in the old job must not cancel a queued successor");
     assert.equal(tasks.size,1);
-    assert.equal(done,beginDone,"the stale job cannot publish");
+    assert.equal(done,1,"the stale job cannot publish");
     assert.equal(repaints,beginRepaints,"an older renderer failure must not schedule another paint");
     drain();
-    assert.equal(done,beginDone+1,"the pending successor owns publication");
+    assert.equal(done,2,"the pending successor owns publication");
     identical();
   }
-  console.log("Foreground slice scratch restores Chromium and WebKit overlay rows and releases on cancel, failure and publication");
+  console.log("The settle job's coverage step restores the live overlay and releases its copy on cancel, failure and publication");
   // Drive the LOD publisher through the editor's draw/settle route. The prior
   // generic redraw scheduled a stationary frame during a retained camera move.
   const appFile = name => path.join(__dirname,"../../app",name);
@@ -2894,8 +1463,8 @@ for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
     const host = hostForInterrupt({pane,clock:run => task(()=>{ paints++; run(); },time+period,"display")});
     view.onRepaint(host.repaint);
     job.I.repaint = view.internals().repaint;
-    job.start(); runNext(); runNext(); runNext();
-    assert.equal(job.st.stats.textSliceRows,16,"partial textures are written before the next input");
+    job.start(); runNext();
+    assert.ok(job.st.settleJob?.V,"the scope step ran before the next input");
     if(kind==="queued movement" || kind==="changed revision")host.cameraFrame(pane,false,false);
     if(kind==="unowned motion")view.moving();
     job.cam[0]++;
@@ -2903,13 +1472,12 @@ for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
     assert.equal(paints,0);
     runNext();
     assert.equal(paints,0,"the stale message ran before the scheduled view paint");
-    assert.deepEqual(job.deleted,[kind],"the abandoned texture is freed");
     assert.equal(job.completed,undefined,"the old camera never publishes");
     assert.equal(settles,kind==="changed revision"?2:1,kind+" preserves only an already queued camera gesture");
     drain();
     assert.equal(paints,1,kind+" still receives one editor paint");
   }
-  console.log("Stale posted text rows preserve queued editor motion and standalone camera recovery");
+  console.log("A stale posted settle step preserves queued editor motion and standalone camera recovery");
 
   for (const kind of ["queued motion", "queued artwork", "displayed motion", "inactive", "covered"]) {
     const job=viewForSlices("finish editor "+kind), paints=[];
@@ -2947,7 +1515,6 @@ for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
   }
   for (const kind of ["signal", "ordinary", "covered", "paused", "hidden"]) {
     const {I,st,cam}=viewForSlices("motion finish "+kind), start=time, defs=new Map();
-    st.text={bands:[]};
     slices.settleAfterMove(I,st,board,defs,{},[],false,true);
     assert.equal(tasks.size,1);
     if (kind==="covered") I.canvas.inert=true;
@@ -2960,18 +1527,20 @@ for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
       assert.equal(tasks.size,0,"completion replaces rather than duplicates the outstanding retry");
       assert.equal(st.settling,true);
       slices.settleAfterMove(I,st,board,defs,{},[],true,false);
-      assert.ok(st.textJob,"the next paint prepares the final camera");
-      slices.finishMove?.(I); // A delayed duplicate arrives while exact rows are pending.
-      runNext(); runNext(); runNext();
-      assert.ok(st.stats.textSliceRows>0);
+      assert.ok(st.settleJob,"the next paint prepares the final camera");
+      slices.finishMove?.(I); // A delayed duplicate arrives while the job is pending.
+      runNext();
+      assert.ok(st.settleJob?.V);
+      const repaintsBefore=I.repaints;
       cam[0]++;
       runNext(); drain();
-      assert.equal(st.text.bands.length,0,"interruption cannot publish abandoned rows");
+      assert.equal(st.settleJob,null,"interruption abandons the job");
+      assert.equal(I.repaints,repaintsBefore+1,"and asks for the frame of the new camera");
     } else {
       assert.equal(I.repaints,undefined,kind+" waits for normal idle behavior");
       hidden=false;
       runNext();
-      assert.equal(time-start,140);
+      assert.ok(Math.abs(time-start-140)<1e-9);
       assert.equal(I.repaints,1);
     }
     slices.finishMove?.(I);
@@ -3027,18 +1596,18 @@ for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
   const setEfficiency = value => { efficient = value; onPower({visible:true,efficient}); };
   st.exact = {doc:board, rev:1, cx:0, cy:0, scale:1, flipped:false, width:200, height:80, dpr:1,pourList:list};
   st.overlayWorld = {ink:"exact"};
-  st.text = {bands:[{}], key:"visible exact"};
+  st.overlayKey = "visible exact";
   const start = time;
   schedule();
   assert.equal(tasks.values().next().value.at, start + 250, "AC keeps the idle delay");
   drain();
   const ready = st.wide;
   assert.equal(st.stats.wideBuilds, 1);
-  assert.deepEqual([st.stats.wideSliceRows, st.stats.wideSliceWorkMs], [80, 11.5]);
+  assert.equal(st.stats.wideWorkMs, .75);
   assert.ok(slices.wideFits(st, st.exact, board, 1, list));
-  assert.equal(slices.covers(st.exact, 0, 0, .6, false, 200, 80), undefined);
+  assert.equal(slices.covers(st.exact, 0, 0, .6, false, 200, 80), false);
   assert.equal(slices.covers(ready, 0, 0, .6, false, 200, 80), true,
-    "a completed wide texture can still support the first retreat");
+    "a completed wide copy can still support the first retreat");
 
   assert.deepEqual([ready.overlay.ink,ready.overlay.width,ready.overlay.height], ["selected",200,80]);
   assert.notEqual(ready.overlay, scratch[0], "the wide world overlay is a separate copy");
@@ -3046,10 +1615,7 @@ for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
   cam[2] = .6;
   for (let pass = 0; pass < 2; pass++) {
     assert.equal(slices.render(I,board,defs,opts,true,{pours:list}),true);
-    const drawnText = drawn.at(-1);
-    assert.equal(drawnText.bands,ready.text.bands,"both retreats draw the prepared wide texture");
-    assert.equal(drawnText.exact,ready.text.exact,"the exact layer set remains current");
-    assert.equal(drawnText.pours,list,"the kept bands still use the same geometry");
+    assert.deepEqual(Array.from(drawn.at(-1)),[0,0,.6],"both retreats draw the live camera from retained geometry");
     assert.equal(shownOverlays.at(-1),ready.overlay,"both retreats display the published world overlay");
   }
   cam[2] = 1;
@@ -3059,9 +1625,7 @@ for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
   assert.deepEqual([scratch.length,fullBackings],[1,1],"first prepaint acquires one scratch backing");
   assert.equal(st.wideCanvas,scratch[0],"the view retains one reusable canvas shell");
   assert.equal(scratch[0].width,0,"publishing shrinks the private backing");
-  assert.deepEqual([ready.text.canvas,ready.text.ctx,ready.text.strip],[null,null,null],
-    "published wide text keeps no drawing context or strip painter");
-  st.text.key = "changed artwork";
+  st.overlayKey = "changed selection";
   // A policy change does not redraw the current camera or discard a finished wide copy.
   schedule();
   assert.ok(st.wideJob);
@@ -3072,34 +1636,32 @@ for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
   const before = backingSizes;
   schedule(); drain();
   assert.equal(backingSizes, before, "Efficiency produces no speculative surface");
-  assert.equal(st.stats.wideSliceWorkMs, 11.5, "Efficiency adds zero speculative row work");
+  assert.equal(st.stats.wideWorkMs, .75, "Efficiency adds zero speculative work");
 
   // Recheck policy at timer dispatch even if the notification has not reached the view.
   setEfficiency(false);
-  st.text.key = "new exact";
+  st.overlayKey = "new exact";
   schedule();
   efficient = true; drain();
   assert.equal(backingSizes, before, "a stale prepaint timer cannot start in Efficiency");
 
   setEfficiency(false); schedule();
-  for (let i = 0; !st.wideText?.T.bands; i++) {
-    assert.ok(i < 10, "an AC job has allocated a partial texture");
+  for (let i = 0; !st.widePrep; i++) {
+    assert.ok(i < 10, "an AC job is queued");
     runNext();
   }
-  const rows = st.stats.wideSliceRows;
-  const cancelledScratch = st.wideText.T.canvas;
+  const wideWork = st.stats.wideWorkMs;
+  const cancelledScratch = st.wideCanvas;
   assert.equal(cancelledScratch,scratch[0],"dirty wide prep reuses the existing canvas");
   exactPane.start();
   setEfficiency(true); drain();
-  assert.deepEqual(widePane.deleted, ["wide policy"], "cancel returns only unfinished texture resources");
-  assert.equal(st.wideText, null);
+  assert.equal(st.widePrep, null);
   assert.equal(st.wideCanvas,cancelledScratch,"cancellation leaves the view's single scratch available");
   assert.equal(cancelledScratch.width,200,"cancelling wide work does not resize its canvas on input");
   assert.equal(st.wide, ready);
   assert.equal(ready.overlay.ink,"selected");
-  assert.equal(st.stats.wideSliceRows, rows);
-  assert.deepEqual([exactPane.st.stats.textSliceRows, exactPane.st.stats.textSliceWorkMs], [80,12.25],
-    "real exact-camera work completes in Efficiency");
+  assert.equal(st.stats.wideWorkMs, wideWork);
+  assert.equal(exactPane.st.stats.settleWorkMs, 1.5, "real exact-camera work completes in Efficiency");
 
   // A pane can disconnect before the next renderer entry can release the view.
   setEfficiency(false); schedule();
@@ -3108,14 +1670,13 @@ for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
   drain();
   assert.equal(backingSizes, allocated, "a detached pane cannot start its delayed prepaint");
   I.canvas.isConnected = true; schedule();
-  for (let i = 0; !st.wideText?.T.bands; i++) {
+  for (let i = 0; !st.widePrep; i++) {
     assert.ok(i < 10);
     runNext();
   }
-  const detachedRows = st.stats.wideSliceRows;
+  const detachedWork = st.stats.wideWorkMs;
   I.canvas.isConnected = false; drain();
-  assert.equal(st.stats.wideSliceRows, detachedRows, "a detached pane cannot rasterize more wide rows");
-  assert.deepEqual(widePane.deleted, ["wide policy", "wide policy"]);
+  assert.equal(st.stats.wideWorkMs, detachedWork, "a detached pane cannot do more wide work");
   assert.equal(st.stats.wideBuilds, 1, "neither cancelled job published");
   I.canvas.isConnected = true;
   schedule(); drain();
@@ -3123,9 +1684,9 @@ for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
   assert.notEqual(st.wide,ready);
   assert.equal(st.wide.overlay,ready.overlay,"rebuilding still reuses the independent overlay");
   for (let i = 0; i < 2; i++) {
-    st.text.key = "finished edit " + i;
+    st.overlayKey = "finished edit " + i;
     schedule(); drain();
-    assert.equal(st.wide.forKey,st.text.key);
+    assert.equal(st.wide.forOverlay,st.overlayKey);
     assert.equal(st.wide.overlay,ready.overlay,"each rebuild uses the separate retained overlay");
   }
   assert.equal(st.stats.wideBuilds,4,"three successive dirty builds publish");
@@ -3149,28 +1710,28 @@ for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
 
   // An overlay callback can reenter before the first publisher reaches cleanup.
   teardown();
-  st.text.key = "reentrant";
+  st.overlayKey = "reentrant";
   const restart = () => slices.wideLayers(I,st,board,defs,opts,list,0,0,.5);
   let replacement;
-  I.onOverlay = () => { I.onOverlay = null; restart(); replacement = st.wideText; };
+  I.onOverlay = () => { I.onOverlay = null; restart(); replacement = st.widePrep; };
   schedule();
   for (let i = 0; !replacement; i++) {
     assert.ok(i < 20,"the wide overlay published");
     runNext();
   }
-  assert.equal(st.wideText,replacement);
+  // The replacement only needs its scope, so it can finish within the same refresh.
   assert.equal(st.wideCanvas.width,200,"old cleanup must not shrink a replacement's active backing");
   drain();
   assert.equal(st.wideCanvas.width,200,"a first publish with an active replacement retains the shared backing");
 
   const prior = st.wide;
-  st.text.key = "stale";
+  st.overlayKey = "stale";
   I.onScope = () => { I.onScope = null; st.exact = {...st.exact}; };
   schedule(); drain();
   assert.equal(st.wide,prior,"a stale publication leaves the previous artifact");
   assert.equal(st.wideCanvas.width,200,"a stale rebuild keeps the reusable backing");
 
-  st.text.key = "overlay error";
+  st.overlayKey = "overlay error";
   const ctx = I.ctx, overlay = st.overlayWorld;
   I.onOverlay = () => { I.onOverlay = null; throw new Error("overlay failed"); };
   schedule();
@@ -3190,40 +1751,37 @@ function renderStageAttribution() {
   const viewport = {viewport:[-5,-5,5,5], o2:{}};
   const leaf = {
     place: work(0), update: work(0), memory: work(3), covers: () => !failedStrip || sameScaleCopy,
-    scrollText(_I,st) { elapsed+=2; st.stats.textUpload+=64; return true; },
     scrollOverlay: () => { elapsed += 3; return !failedStrip; },
     draw: work(5), moveOverlay: work(17), afterMove: work(23),
     scope(I) { elapsed += 7; return I.stageViewport || viewport; },
-    textLayer(_I, st) { elapsed += 11; st.stats.acc.board += 9; return null; },
     // Keep the real coverage and upload routines. Charge geometry discovery and
     // backing allocation separately from the layer paint and synchronous submission.
     smallHoleEdges: work(3), texture: work(1, {}), coveragePixels: work(2, [0,0,200,80]),
     overlay: work(19), scheduleWide: work(0)
   };
-  const stubbed = realText => Object.keys(leaf).filter(name => !realText || name !== "textLayer").reduce((code, name) => {
+  const stubbed = () => Object.keys(leaf).reduce((code, name) => {
     const declaration = new RegExp("(function " + name + "\\([^\\n]*\\) \\{)");
     assert.match(code, declaration, "the production render leaf exists");
     return code.replace(declaration, "$1 return G.stageLeaves." + name + "(...arguments);");
   }, gpuCode).replace(sceneExport, "{render, damage, stats, views, pourCoverage, scene, L,");
   const diagnostics = ["performance-diagnostics.js", "diagnostics.js"].map(file =>
     fs.readFileSync(path.join(__dirname, "../../app/shell/problems-diagnostics", file), "utf8")).join("\n");
-  function rendererContext(userAgent, realText = false) {
+  function rendererContext(userAgent) {
     const context = vm.createContext({
       WafflePCBAppearance, WaffleResolvedLand, WaffleCanvasGPUPref:{decision:() => ({use:true})}, stageLeaves:leaf,
       navigator:{userAgent}, WafflePCBPours:{},
       performance:{now() { clockReads++; return elapsed; }}, clearTimeout:cancel => cancel()
     });
     vm.runInContext(diagnostics, context);
-    vm.runInContext(stubbed(realText), context);
+    vm.runInContext(stubbed(), context);
     return context;
   }
   const webKit = rendererContext("AppleWebKit"), chromium = rendererContext("AppleWebKit Chrome/144");
-  const webKitText = rendererContext("AppleWebKit", true), chromiumText = rendererContext("AppleWebKit Chrome/144", true);
   const list = ["Top","Bottom"].map(layer => ({layer,bounds:[-2,-2,2,2]}));
   const doc = {...board,pcbDrawing:{pours:list}}, cache = {doc,rev:1,pourSig:"fixture"};
   const defs = new Map(), frame = {pours:list};
-  function capture(kind, mode, {rejectStrip = false, cacheHit = false, direct = false, wires = true, speculative = false, realText = false} = {}) {
-    const {WaffleDiagnostics:D, WaffleCanvasGPU:renderer} = realText ? (direct ? chromiumText : webKitText) : (direct ? chromium : webKit);
+  function capture(kind, mode, {rejectStrip = false, cacheHit = false, direct = false, wires = true, speculative = false} = {}) {
+    const {WaffleDiagnostics:D, WaffleCanvasGPU:renderer} = direct ? chromium : webKit;
     const opts = {reuseBase:true, showUnrouted:wires};
     const readback = {};
     sameScaleCopy = kind === "copy";
@@ -3232,19 +1790,17 @@ function renderStageAttribution() {
     const I = {
       canvas:{width:200,height:80,isConnected:true,getContext:()=>I.ctx}, cache,
       cam:() => [1,0,scale,false,200,80,1], sync:() => cache,
-      ctx:{save:work(0),setTransform:work(0),clearRect:work(0),restore:work(0),getImageData:work(5, readback)},
+      ctx:{save:work(0),setTransform:work(0),clearRect:work(0),restore:work(0),drawImage:work(0),getImageData:work(5, readback)},
       boardTransform:work(0), paintTop:work(17), airwireConnectivity:work(13, {airwires:[]}),
-      drawBoard(g, items, _doc, _defs, _scale, options, regions, _view, _lod, painted, bounds) {
+      drawBoard(g, items, _doc, _defs, _scale, options, regions) {
         if (regions) {
           elapsed += regions[0].layer === "Top" ? 3 : 7;
           st.stats.acc.board += 29;
-        } else for (const item of items) if (!options.hidden?.has(item.layer)) {
-          painted?.(item); bounds?.(g, 6, 6, 9, 9);
         }
       }
     };
     const st = {
-      strict:true, powerPreference:"low-power", shown:true, text:{bands:[{}], key:"fixture"},
+      strict:true, powerPreference:"low-power", shown:true, overlayWorld:{width:200,height:80}, overlayKey:"fixture",
       canvas:{width:200,height:80}, parked:new Map(), alphaTextures:true,
       exact:{doc,rev:1,cx:0,cy:0,scale:1,flipped:false,width:200,height:80,dpr:1,pourList:list},
       gl:{
@@ -3258,50 +1814,29 @@ function renderStageAttribution() {
         getParameter() { driverReads++; return null; },
         getError() { driverReads++; return 0; }
       },
-      stats:{acc:{n:0,gesture:0,update:0,gl:0,overlay:0,board:0}, last:prior,pourBytes:0,coverageUpload:0,textUpload:4096}
+      stats:{acc:{n:0,gesture:0,update:0,gl:0,overlay:0,board:0}, last:prior,pourBytes:0,coverageUpload:0}
     };
-    if (realText) {
-      const pad = {...F4.pad, id:"caption",kind:"pad",layer:"Top",net:"CAPTION",x:0,y:0,w:60,h:30,drill:0};
-      const items = ["Bottom","Top"].map(layer => ({id:layer,kind:"label",layer}));
-      I.ctx.canvas = I.canvas;
-      I.ctx.getTransform = () => ({a:1,b:0,c:0,d:1,e:0,f:0});
-      I.worldToScreen = p => p;
-      I.query = work(4, [pad]);
-      I.padText = work(0);
-      I.stageViewport = {...viewport,active:"Top",padDetails:true,all:[pad],items,o2:opts};
-      st.scene = renderer.scene({...cache,boxes:new Map(),byId:new Map()},null);
-      renderer.L(st.scene,"Top");
-      st.text = {};
-    }
-    const broad = kind === "zoom" || rejectStrip ? {width:200,height:80} : null;
-    if (broad) st.stripLarge = broad;
     renderer.views.set(I, st);
     const cancelled = [];
     if (speculative) {
-      st.wide = {...st.exact, scale:.5, forKey:st.text.key, forOverlay:false, text:st.text};
+      st.wide = {...st.exact, scale:.5, forOverlay:"fixture"};
       st.wideJob = () => cancelled.push("timer");
-      st.wideText = {T:{bands:[{tex:"partial"}]}, cancel:() => cancelled.push("rows")};
-      st.gl.deleteTexture = tex => cancelled.push(tex);
+      st.widePrep = {cancel:() => cancelled.push("prep")};
     }
     const completeWide = st.wide;
     if (cacheHit) assert.equal(renderer.render(I, doc, defs, opts, false, frame), true);
     const lease = mode && D.startPerformance({rendererStages:mode === "detailed"});
     const readsBefore = clockReads, driverBefore = driverReads;
     if (kind === "slice") {
-      st.textJob = {};
-      assert.equal(renderer.pourCoverage(I, st, doc, defs, opts, I.cam(), viewport, list, null, cache).size, 2);
+      st.settleJob = {};
+      assert.equal(renderer.pourCoverage(I, st, doc, defs, opts, I.cam(), viewport, list, cache).size, 2);
     } else assert.equal(renderer.render(I, doc, defs, opts, kind !== "full", frame), true);
     if (speculative) {
-      assert.deepEqual(cancelled, ["timer","rows","partial"], kind + " cancels unfinished wide work before another refresh");
+      assert.deepEqual(cancelled, ["timer","prep"], kind + " cancels unfinished wide work before another refresh");
       assert.equal(st.wide, completeWide, "camera motion preserves the completed wide artwork");
     }
-    if (broad) assert.deepEqual([st.stripLarge,broad.width,broad.height],[null,1,1],
-      "zoom and abandoned pan release the broad scratch");
     const afterRender = clockReads;
     assert.equal(driverReads, driverBefore);
-    if(kind==="zoom" || kind==="pan" || kind==="copy")
-      assert.equal(renderer.resourceCounters(I).textUpload,kind==="zoom"?0:64,
-        "each frame reports its own transfers, including a strip abandoned before the final draw");
     assert.equal(st.stats.acc.gesture, kind === "full" || kind === "slice" || rejectStrip ? 0 : 1);
     if (st.stats.acc.gesture) assert.equal(st.stats.last, prior, "legacy last remains the last full draw");
     renderer.views.delete(I);
@@ -3315,15 +1850,14 @@ function renderStageAttribution() {
     return {reads:afterRender-readsBefore, driverReads:driverReads-driverBefore, legacy:JSON.stringify(st.stats),
       stages:Object.fromEntries(Array.from(snap.rows, row => [row.operation,row.runP95]))};
   }
-  const full = {"full-scope":7,"full-text":11,"full-band-paint":9,
-    "full-text-caption-occlusion":0,"full-text-upload":0,"full-text-readback":0,"full-coverage":44,
+  const full = {"full-scope":7,"full-coverage":44,
     "full-coverage-paint":10,"full-coverage-upload":22,"full-coverage-readback":10,
     "full-airwires":13,"full-draw":5,"full-overlay":19};
   for (const [kind, legacyClocks, detailedClocks, stages] of [
-    ["pan", 3, 6, {"retained-pan-text":2,"retained-pan-overlay":3,"retained-pan-draw":5}],
+    ["pan", 3, 5, {"retained-pan-overlay":3,"retained-pan-draw":5}],
     ["zoom", 3, 6, {"retained-zoom-draw":5,"retained-zoom-overlay":17}],
-    ["copy", 4, 8, {"retained-copy-draw":5,"retained-copy-overlay":17}],
-    ["full", 7, 20, full],
+    ["copy", 4, 7, {"retained-copy-draw":5,"retained-copy-overlay":17}],
+    ["full", 6, 19, full],
     ["slice", 0, 0, {}]
   ]) {
     const off = capture(kind, null), ordinary = capture(kind, "ordinary"), detailed = capture(kind, "detailed");
@@ -3338,44 +1872,34 @@ function renderStageAttribution() {
   assert.deepEqual(fallback.stages, full, "abandoned strips do not create a retained frame sample");
   const cached = capture("full", "detailed", {cacheHit:true});
   assert.deepEqual(cached.stages, {...full,"full-coverage":0,"full-coverage-paint":0,"full-coverage-upload":0,"full-coverage-readback":0});
-  assert.equal(cached.reads, 10, "a cached coverage pass uses no additional timing");
+  assert.equal(cached.reads, 9, "a cached coverage pass uses no additional timing");
   const direct = capture("full", "detailed", {direct:true});
   // Both paths test whether the layer reaches the viewport. Direct upload skips the two readbacks.
   assert.deepEqual(direct.stages, {...full,"full-coverage":full["full-coverage"]-full["full-coverage-readback"],
     "full-coverage-upload":12,"full-coverage-readback":0});
-  assert.equal(direct.reads, 16, "direct texture submission adds no readback clock reads");
+  assert.equal(direct.reads, 15, "direct texture submission adds no readback clock reads");
   const noWires = capture("full", "detailed", {wires:false});
   assert.deepEqual(noWires.stages, {...full,"full-airwires":0});
-  assert.equal(noWires.reads, 19, "a hidden connection layer skips its lookup clock");
-  assert.equal(capture("full", "ordinary", {direct:true}).reads, 7);
-  for (const direct of [false, true]) {
-    const off = capture("full", null, {realText:true,direct}), ordinary = capture("full", "ordinary", {realText:true,direct});
-    const detailed = capture("full", "detailed", {realText:true,direct}), cached = capture("full", "detailed", {realText:true,direct,cacheHit:true});
-    const text = row => ["full-text-caption-occlusion","full-text-upload","full-text-readback"].map(key => row.stages[key]);
-    assert.deepEqual(text(detailed), [4,direct ? 12 : 22,direct ? 0 : 10], "two actual text-band uploads and a caption occlusion query");
-    assert.deepEqual(text(cached), [0,0,0], "a cached frame reports zero caption, upload and readback work");
-    assert.equal(ordinary.reads,off.reads, "ordinary recording adds no text clock reads");
-    assert.deepEqual(ordinary.stages,{});
-    assert.equal(detailed.legacy, off.legacy, "recording text stages does not alter the original draw");
-  }
-  console.log("GPU stages separate caption occlusion, text upload, explicit readback, coverage, airwires and draw");
+  assert.equal(noWires.reads, 18, "a hidden connection layer skips its lookup clock");
+  assert.equal(capture("full", "ordinary", {direct:true}).reads, 6);
+  console.log("GPU stages separate scope, coverage paint, upload and readback, airwires, draw and overlay");
 }
 renderStageAttribution();
 
 {
   // Keep the real render decision, overlay order and idle/end lifecycle. The
-  // fixture starts with no retained viewport or text and a nonempty wire graph.
+  // fixture starts with no retained viewport, a selected part and a nonempty wire graph.
   const order = [], timers = new Map(), listeners = new Map(), defs = new Map(), frame = {pours:[]};
   const result = {airwires:[{from:[0,0],to:[3,4],net:"signal"}]};
-  const opts = {editorPane:true, layer:"Silk", showUnrouted:true, highlight:"signal", netColors:new Map([["signal","#ffaa11"]])};
+  const opts = {editorPane:true, layer:"Silk", showUnrouted:true, highlight:"signal", selected:"chosen", netColors:new Map([["signal","#ffaa11"]])};
   let next = 0, lookups = 0, repaints = 0;
   const leaf = {
     // Exercise the full repaint when neither the prior nor wider raster can be used.
     place:() => true, update() {}, memory:() => true, wideNowFits:() => false,
-    scope:() => ({top:true, active:"Silk", o2:opts, items:[], viewport:[-10,-10,10,10]}),
-    textLayer:() => null, pourCoverage:() => null, scheduleWide() {}, queueDriverMemoryProbe() {},
+    scope:() => ({top:true, active:"Silk", o2:opts, viewport:[-10,-10,10,10]}),
+    pourCoverage:() => null, scheduleWide() {}, queueDriverMemoryProbe() {},
     copyCanvas:() => ({width:200,height:80}),
-    draw(I, st, doc, defs, options, cam, c, text, pours, coverage, wires, moving = wires === undefined) {
+    draw(I, st, doc, defs, options, cam, c, pours, coverage, wires, moving = wires === undefined) {
       assert.equal(options.netColors,opts.netColors);
       assert.equal(options.highlight,opts.highlight);
       assert.equal(wires,result,"the painter gets the already-resolved graph");
@@ -3394,7 +1918,7 @@ renderStageAttribution();
     code = code.replace(declaration,"$1 return G.leaf." + name + "(...arguments);");
   }
   vm.runInContext(code,context);
-  const R = context.WaffleCanvasGPU, doc = {...board}, cache = {doc,rev:1}, cam = [0,0,1,false,200,80,1];
+  const R = context.WaffleCanvasGPU, doc = {...board}, cache = {doc,rev:1,all:[{id:"chosen",kind:"part"}]}, cam = [0,0,1,false,200,80,1];
   const I = {canvas:{width:200,height:80,isConnected:true,style:{}},cache,cam:() => cam,sync:() => cache,
     ctx:{setTransform() {},clearRect() {}}, boardTransform() {},
     drawBoard() { order.push("world"); }, paintTop() { order.push("tools"); },
@@ -3405,7 +1929,7 @@ renderStageAttribution();
     },
     repaint() { repaints++; if (!st.lost) render(false); }
   };
-  const st = {strict:true, powerPreference:"low-power", shown:true, losses:0, text:{key:null},
+  const st = {strict:true, powerPreference:"low-power", shown:true, losses:0,
     canvas:{style:{},addEventListener(name,run) { listeners.set(name,run); }},
     scene:{cache}, gl:{isContextLost:() => st.lost}, stats:{acc:{n:0,gesture:0,board:0,update:0,gl:0,overlay:0}}};
   R.views.set(I,st); R.listen(I,st);
@@ -3417,7 +1941,7 @@ renderStageAttribution();
     assert.deepEqual(order,["gpu wires","world","tools"],"moving full redraw draws the GPU wires below the world overlay");
     assert.equal(lookups,before+1);
     assert.equal(R.resourceCounters(I).exactCamera,false,"a wire preview is not the exact stationary frame");
-    assert.deepEqual([...timers.values()].map(item=>item.delay),[140],"the empty text layer still gets one settle timer");
+    assert.deepEqual([...timers.values()].map(item=>item.delay),[140],"the moving frame gets one settle timer");
   }
   function exact() {
     assert.deepEqual(order,["geometry","world","exact wires","tools"],"exact wire art returns between world and tools");
@@ -3437,7 +1961,7 @@ renderStageAttribution();
   moving(); listeners.get("webglcontextlost")({preventDefault() {}});
   assert.equal(timers.size,0,"context loss cancels deferred exact work");
   assert.equal(st.exact,null,"a lost context cannot retain its preview camera");
-  console.log("Moving full GPU frames settle exact wire order once, including empty text and cancellation");
+  console.log("Moving full GPU frames settle exact wire order once, including cancellation");
 }
 
 async function frameCounterBurst() {
@@ -3446,8 +1970,8 @@ async function frameCounterBurst() {
   const I = {cam: () => [0, 0, 1, false, 200, 80, 1]};
   const st = {canvas:{width:200,height:80}, parked:new Map(), shown:true,
     gl:{getExtension() { driverReads++; return null; }, getParameter() { driverReads++; return ""; }},
-    stats:{acc:{n:12,gesture:7,update:0,gl:0,overlay:0,board:0,text:0,textHits:0}, pourBytes:0,
-      textSliceRows:0, wideSliceRows:0, textSliceWorkMs:0, wideSliceWorkMs:0,
+    stats:{acc:{n:12,gesture:7,update:0,gl:0,overlay:0,board:0}, pourBytes:0,
+      settleWorkMs:0, wideWorkMs:0,
       gridBufferAllocations:0, driverFenceSubmissions:0, driverMemoryChecks:0}};
   gpu.views.set(I, st);
   const canvas = {getBoundingClientRect: () => ({width:200,height:80,left:0,top:0}),

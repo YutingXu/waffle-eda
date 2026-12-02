@@ -11,6 +11,8 @@
 #      BUDGETS=none (diagnosis: ignore the per-case budgets and raster residual baselines)
 #      CAPTURE_RASTER=board.view.case,... (include these cases' tile fingerprints in the result JSON)
 #      ROBUSTNESS=powerVisibility,contextLost,... (select lifecycle checks, with all other robustness checks off)
+#      CHROME_FLAGS="--flag ..." (extra Chrome switches)
+#      Chrome runs with its accelerated 2D canvas off, so every launch rasterises alike.
 #      FAULTS=all|holes,offset,... the fault-injection matrix instead: every fault must fail the suite.
 #      CALIBRATE=1 (with BUDGETS=none) writes this run's per-case budgets to tests/canvas/gpu-pixels-budgets.json.
 # Exit: 0 every case within budget (or skipped: no WebGL2 with --skip-if-no-webgl), 1 a case over budget, 2 no run.
@@ -72,7 +74,10 @@ open(tmp + "/px.html", "w").write(h)
 s0 = socket.socket(); s0.bind(("127.0.0.1", 0)); port = s0.getsockname()[1]; s0.close()
 proc = subprocess.Popen([chrome, "--headless=new", "--no-first-run", "--allow-file-access-from-files", "--ignore-gpu-blocklist",
     "--user-data-dir=" + tmp + "/prof", "--remote-debugging-port=%d" % port, "--window-size=1440,900", "--force-device-scale-factor=" + dpr,
-    "about:blank"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    # The getContext hint above is not enough: in most launches Chrome 158 kept the editor's canvas accelerated,
+    # with different budgets failing from one launch to the next. With no accelerated 2D canvas every launch
+    # gives the same frames (WebGL is unaffected).
+    "--disable-accelerated-2d-canvas", *os.environ.get("CHROME_FLAGS", "").split(), "about:blank"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 try:
     tab = None
     for _ in range(150):

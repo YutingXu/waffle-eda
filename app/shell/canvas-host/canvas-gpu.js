@@ -7,19 +7,18 @@
 //   Two canvases. A WebGL2 canvas sits under the 2D canvas (same size, pointer-events off). It draws the
 //     workspace, the line grid, the board area and edge, the origin marker and board-shape handles, poured
 //     copper (with live pour tile patches), tracks, free pads and vias (pad and via stacks, blind and buried
-//     ring colours), custom pads, footprint pads and line art, filled graphics and moving connection lines.
-//     The 2D engine rasterizes text, pad captions, keepouts and dimensions in their actual copper or
-//     artwork pass. Visible layers with translucent overlaps use the same ordered drawing primitives.
-//     The GPU composites those textures between its layer draws. Settled connection lines, selection
-//     controls and tool previews use the transparent top canvas.
+//     ring colours), custom pads, footprint pads and line art, pad captions, lettering (text objects,
+//     footprint text, designator and value labels), keepouts, cutout guides, dimensions, filled graphics and
+//     moving connection lines, all from retained geometry. The 2D engine paints only pour coverage for
+//     clearance holes under a pixel wide, which is uploaded as a texture. Settled connection lines,
+//     selection controls, Board Planning and tool previews use the transparent top canvas.
 //   Geometry. Layer buffers retain track capsules, pad/via lands and drills, footprint shapes and
 //     filled triangles. The camera uses uniforms. Zoomed frames skip groups of off-screen instances.
 //     Pours use the same display rings and viewport priorities as 2D, with stencil holes, live tile
 //     patches and the repour reveal.
 //   Edits. The view reconciles the undo journal or its snapshots, then coalesces changes before paint.
 //     Objects overwrite their original slots. Inserting geometry before existing objects or growing a
-//     primitive reorders its affected buffer. Selection updates instance state. Letters that change in
-//     an otherwise stable view can upload just the changed rectangle.
+//     primitive reorders its affected buffer. Selection updates instance state.
 //   Robustness. Lost contexts are restored on a fresh canvas and re-uploaded (the 2D path draws meanwhile); boards over the
 //     GPU memory cap, too many views and any error fall back to 2D, with the reason in status().
 globalThis.WaffleCanvasGPU = (() => {
@@ -51,24 +50,22 @@ globalThis.WaffleCanvasGPU = (() => {
     preparing.get(I)?.cancel();
     preparing.delete(I);
   }
-  function cancelSettle(st, continuing = false) {
-    if (!continuing) releaseCanvas(st, "stripLarge");
+  function cancelSettle(st) {
     if (st.idle) clearTimeout(st.idle);
     st.idle = 0; st.settling = false;
-    cancelSlices(st, "textJob");
+    cancelSlices(st, "settleJob");
   }
   function canDeferPourLODRedraw(I, doc) {
     const st = views.get(I);
     return !!st?.idle && st.shown && st.exact?.doc === doc && I.canvas.isConnected &&
       !st.lost && !st.restoring && !st.off && !st.over && !failed && visible();
   }
-  // An idle job of text slices (textSlices) gives back its unfinished textures.
+  // An idle job (settleSlices) gives back its copy of the overlay.
   function cancelSlices(st, name) {
     const job = st[name];
     if (!job) return;
     st[name] = null; job.cancel?.();
     if (!job.painting) releaseCanvas(job, "copy");
-    if (job.T !== st.text && job.T !== st.wide?.text) releaseTextBands(st, job.T);
   }
   // The preference changed (canvas-gpu-pref.js calls this): hide every view the GPU no longer draws.
   function refresh(preferenceChanged = false) {
@@ -127,6 +124,9 @@ globalThis.WaffleCanvasGPU = (() => {
   const CLIP = "uniform vec4 u_cam;uniform vec2 u_res;uniform float u_scale;\n" +
     "vec4 clip(vec2 w){vec2 d=vec2(u_cam.w*(w.x-u_cam.x),w.y-u_cam.y)*u_cam.z+u_res*.5;return vec4(d.x/u_res.x*2.-1.,1.-d.y/u_res.y*2.,0.,1.);}\n";
   const KIND = "uniform vec4 u_kinds;float kindAlpha(float k){int i=int(k+.5);return i==1?u_kinds.y:i==2?u_kinds.z:i==3?u_kinds.w:u_kinds.x;}\n";
+  // Vector text (TEXT_KIND + s in the kind slot) is drawn above s CSS px per mm, as canvas.js skips unreadable
+  // lettering; a negated value marks the faint box that stands in for it at or below that scale.
+  const TEXT_KIND = 16;
   // i_st = (state, net colour index): state -1 hidden, 0 normal, 1 selected or lit; index 0 = no net colour.
   function segmentShader(arcs = false) {
     return [HEAD + CLIP + `
@@ -156,9 +156,10 @@ void main(){
   float hw=.5*max(i_w.x,i_w.y*mm/u_scale), m=1.5/u_cam.z, e=hw+m;
   bool far=(gl_VertexID&1)==1; float side=(gl_VertexID&2)==2?1.:-1.;
   float along=i_w.w>.5?(far?len+m:-m):(far?len+e:-e);
-  v_uv=vec2(along,side*e); v_len=len; v_hw=hw; v_st=i_st.x; v_kind=i_w.z; v_butt=i_w.w; v_tint=i_st.y;
+  bool text=i_w.z>=${TEXT_KIND}.;
+  v_uv=vec2(along,side*e); v_len=len; v_hw=hw; v_st=i_st.x; v_kind=text?0.:i_w.z; v_butt=i_w.w; v_tint=i_st.y;
   v_axis=max(abs(t.x),abs(t.y));
-  gl_Position=i_st.x<-.5?vec4(2.,2.,2.,1.):clip(a+t*along+n*side*e);
+  gl_Position=i_st.x<-.5||text&&u_scale<=i_w.z-${TEXT_KIND}.?vec4(2.,2.,2.,1.):clip(a+t*along+n*side*e);
 }`, HEAD + KIND + `
 in vec2 v_uv; flat in float v_len, v_hw, v_st, v_kind, v_butt, v_tint, v_axis;
 ${arcs ? "flat in vec4 v_arc;" : ""}
@@ -273,16 +274,83 @@ void main(){
 }`],
     tri: [HEAD + CLIP + `
 layout(location=0) in vec4 a_p; layout(location=1) in vec2 a_st;
-flat out float v_k, v_st, v_kind;
-void main(){v_k=a_p.z;v_kind=a_p.w;v_st=a_st.x;gl_Position=a_st.x<-.5?vec4(2.,2.,2.,1.):clip(a_p.xy);}`, HEAD + KIND + `
-flat in float v_k, v_st, v_kind; uniform vec3 u_color, u_sel, u_board; uniform float u_alpha; out vec4 o;
-void main(){float a=u_alpha*kindAlpha(v_kind);o=vec4((v_k>.5?u_board:v_st>.5?u_sel:u_color)*a,a);}`],
+flat out float v_k, v_st, v_kind, v_fade;
+void main(){
+  float k=a_p.w, t=abs(k)-${TEXT_KIND}.; bool text=t>=0., box=text&&k<0.;
+  v_k=a_p.z;v_kind=text?0.:k;v_st=a_st.x;v_fade=box?.4:1.;
+  gl_Position=a_st.x<-.5||text&&(u_scale<=t)!=box?vec4(2.,2.,2.,1.):clip(a_p.xy);
+}`, HEAD + KIND + `
+flat in float v_k, v_st, v_kind, v_fade; uniform vec3 u_color, u_sel, u_board; uniform float u_alpha; out vec4 o;
+void main(){float a=u_alpha*v_fade*kindAlpha(v_kind);o=vec4((v_k>.5?u_board:v_st>.5?u_sel:u_color)*a,a);}`],
+    // A dashed guide line (a keep-out's boundary or spine, a footprint cutout's outline), as Canvas dashes it:
+    // a, b | width (mm), least width (CSS px), the path's length before this segment (mm), dash (CSS px) |
+    // gap (CSS px), alpha, 1 on a cutout guide (hidden with u_guides 0). Dashes have round ends.
+    dash: [HEAD + CLIP + `
+layout(location=0) in vec4 i_a; layout(location=1) in vec4 i_b; layout(location=2) in vec4 i_c; layout(location=3) in vec2 i_st;
+uniform float u_guides;
+out vec2 v_uv; flat out float v_len, v_hw, v_st; flat out vec4 v_dash;
+void main(){
+  vec2 a=i_a.xy, d=i_a.zw-a; float len=length(d);
+  vec2 t=len>0.?d/len:vec2(1.,0.), n=vec2(-t.y,t.x);
+  float hw=.5*max(i_b.x,i_b.y/u_scale), e=hw+1.5/u_cam.z;
+  float along=(gl_VertexID&1)==1?len+e:-e, side=(gl_VertexID&2)==2?1.:-1.;
+  v_uv=vec2(along,side*e); v_len=len; v_hw=hw; v_st=i_st.x;
+  v_dash=vec4(i_b.w/u_scale,i_c.x/u_scale,i_b.z,i_c.y);
+  gl_Position=i_st.x<-.5||i_c.z>.5&&u_guides<.5?vec4(2.,2.,2.,1.):clip(a+t*along+n*side*e);
+}`, HEAD + `
+in vec2 v_uv; flat in float v_len, v_hw, v_st; flat in vec4 v_dash;
+uniform vec4 u_cam; uniform vec3 u_color, u_sel; uniform float u_alpha; out vec4 o;
+void main(){
+  float px=1./u_cam.z, x=clamp(v_uv.x,0.,v_len), period=v_dash.x+v_dash.y;
+  float m=mod(v_dash.z+x,period);
+  // Along the path to the nearest dash; past a path end, to that end.
+  float gap=m<=v_dash.x?0.:min(m-v_dash.x,period-m);
+  float c=clamp(.5-(length(vec2(gap+abs(v_uv.x-x),v_uv.y))-v_hw)/px,0.,1.);
+  float a=c*u_alpha*v_dash.w; if(a<=0.)discard;
+  o=vec4((v_st>.5?u_sel:u_color)*a,a);
+}`],
+    // A hatched keep-out area (WafflePCBDraw.drawKeepout): vertex | hatch coordinate (mm: x + y from the
+    // area's box corner, in the shape's own axes) | the box's width plus height. One-pixel lines at 45 degrees,
+    // 8 CSS px apart, or a 400th of the box where that is wider.
+    hatch: [HEAD + CLIP + `
+layout(location=0) in vec4 a_p; layout(location=1) in vec2 a_st;
+out float v_c; flat out float v_st, v_extent;
+void main(){v_c=a_p.z;v_extent=a_p.w;v_st=a_st.x;gl_Position=a_st.x<-.5?vec4(2.,2.,2.,1.):clip(a_p.xy);}`, HEAD + `
+in float v_c; flat in float v_st, v_extent;
+uniform vec4 u_cam; uniform float u_scale, u_alpha; uniform vec3 u_color, u_sel; out vec4 o;
+void main(){
+  float pitch=max(8./u_scale,v_extent/400.), px=1./u_cam.z;
+  float d=abs(v_c-pitch*floor(v_c/pitch+.5))*.70710678;
+  float a=clamp(.5-(d-.5/u_scale)/px,0.,1.)*u_alpha; if(a<=0.)discard;
+  o=vec4((v_st>.5?u_sel:u_color)*a,a);
+}`],
+    // A pad caption's glyph, one cell of the distance-field atlas (glyphCell): pad centre, the cell's top-left
+    // from it (mm, y down, never mirrored) | mm per atlas pixel, the scales it shows between, 1 on a via |
+    // the cell's atlas origin, its covered mask. The caption stays upright and unmirrored on a flipped board, as
+    // padText draws it.
+    glyph: [HEAD + CLIP + `
+layout(location=0) in vec4 i_a; layout(location=1) in vec4 i_b; layout(location=2) in vec4 i_c; layout(location=3) in vec2 i_st;
+uniform vec2 u_cell, u_atlas; uniform float u_spread;
+out vec2 v_uv; flat out float v_k, v_st, v_via;
+void main(){
+  vec2 c=vec2((gl_VertexID&1)==1?1.:0.,(gl_VertexID&2)==2?1.:0.), local=i_a.zw+c*u_cell*i_b.x;
+  v_uv=(i_c.xy+c*u_cell)/u_atlas; v_k=2.*u_spread*i_b.x*u_cam.z; v_st=i_st.x; v_via=i_b.w;
+  // i_c.z: 1 covered by later copper on the board as drawn, 2 on a flipped board (the caption mirrors), 3 on both.
+  bool covered=u_cam.w>0.?mod(i_c.z,2.)>.5:i_c.z>1.5;
+  bool hidden=i_st.x<-.5||u_scale<=i_b.y||u_scale>=i_b.z||covered;
+  gl_Position=hidden?vec4(2.,2.,2.,1.):clip(i_a.xy+vec2(u_cam.w*local.x,local.y));
+}`, HEAD + `
+in vec2 v_uv; flat in float v_k, v_st, v_via; uniform sampler2D u_tex; uniform vec3 u_ink, u_inkLit, u_inkVia; uniform vec2 u_alpha; out vec4 o;
+void main(){
+  float a=clamp((texture(u_tex,v_uv).r-.5)*v_k+.5,0.,1.)*(v_via>.5?u_alpha.y:u_alpha.x); if(a<=0.)discard;
+  o=vec4((v_st>.5?u_inkLit:v_via>.5?u_inkVia:u_ink)*a,a);
+}`],
     fan: [HEAD + CLIP + `
 layout(location=0) in vec2 a_p; void main(){gl_Position=clip(a_p);}`, HEAD + `
 uniform vec4 u_rgba; out vec4 o; void main(){o=u_rgba;}`],
     // A texture over the whole target: the union texture composited with an alpha.
     // u_xf = (k, tx, ty): the texture as drawn for an earlier camera, moved to this one (device px, top-left).
-    // u_wrap: a panned text band (scrollText): moved by whole pixels, its texels addressed modulo its size.
+    // u_wrap: the texels addressed modulo the texture's size.
     // u_size: the view, u_tsize: the texture (a resizing pane composites textures drawn for its old size).
     copy: [HEAD + `void main(){vec2 p=vec2(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.);gl_Position=vec4(p,0.,1.);}`, HEAD + `
 uniform sampler2D u_tex; uniform float u_alpha, u_straight, u_wrap; uniform vec3 u_xf; uniform vec2 u_size, u_tsize; uniform vec4 u_maskInk; out vec4 o;
@@ -440,9 +508,146 @@ void main(){
   }
   function free(gl, b) { if (b.gl) { gl.deleteBuffer(b.gl); gl.deleteBuffer(b.gst); gl.deleteVertexArray(b.vao); b.gl = null; b.glCap = 0; } }
 
+  // ------------------------------------------------------------------ caption glyphs
+  // Pad captions use the system monospace font, whose outlines Canvas does not expose. Each glyph is painted
+  // once, large, and stored as a signed distance to its outline, so one atlas texture draws it sharp at any
+  // size. The atlas is shared by every view. Cells keep their place as it grows.
+  const CAPTION = {em: 48, w: 64, h: 80, base: 58, spread: 8, sample: 3, columns: 16, rows: 64};
+  const glyphAtlas = {cells: new Map(), data: null, width: CAPTION.columns * CAPTION.w, height: 0, version: 0, failed: false, ctx: null};
+  // Exact squared distance to the nearest zero of f (w × h), in place: one pass down each column, one along each row.
+  function distanceSquared(f, w, h) {
+    const n = Math.max(w, h), line = new Float64Array(n), at = new Int32Array(n), cut = new Float64Array(n + 1);
+    for (let pass = 0; pass < 2; pass++) {
+      const count = pass ? h : w, len = pass ? w : h, step = pass ? 1 : w;
+      for (let j = 0; j < count; j++) {
+        const first = pass ? j * w : j;
+        for (let q = 0; q < len; q++) line[q] = f[first + q * step];
+        let k = 0; at[0] = 0; cut[0] = -1e20; cut[1] = 1e20;
+        for (let q = 1; q < len; q++) {
+          let v = at[k], s = ((line[q] + q * q) - (line[v] + v * v)) / (2 * q - 2 * v);
+          while (s <= cut[k]) { v = at[--k]; s = ((line[q] + q * q) - (line[v] + v * v)) / (2 * q - 2 * v); }
+          at[++k] = q; cut[k] = s; cut[k + 1] = 1e20;
+        }
+        k = 0;
+        for (let q = 0; q < len; q++) { while (cut[k + 1] < q) k++; const v = at[k]; f[first + q * step] = (q - v) * (q - v) + line[v]; }
+      }
+    }
+  }
+  // The atlas cell of one character at a font weight, made on first use: {u, v} its origin in atlas pixels and
+  // adv its advance in ems. Null where the page cannot rasterize text (then captions stay with the 2D engine).
+  function glyphCell(weight, ch) {
+    const A = glyphAtlas, C = CAPTION, key = weight + ch, known = A.cells.get(key);
+    if (known || A.failed) return known || null;
+    try {
+      const n = A.cells.size;
+      if (n >= C.columns * C.rows) return A.cells.get(weight + "?") || A.cells.get("600?") || null;
+      const W = C.w * C.sample, H = C.h * C.sample;
+      if (!A.ctx) {
+        const canvas = G.document.createElement("canvas"); canvas.width = W; canvas.height = H;
+        A.ctx = canvas.getContext("2d", {willReadFrequently: true});
+      }
+      const g = A.ctx, font = G.WaffleCanvas.monoFont;
+      if (!font) throw Error("no caption font");
+      g.clearRect(0, 0, W, H); g.font = weight + " " + C.em * C.sample + "px " + font;
+      g.textAlign = "center"; g.textBaseline = "alphabetic"; g.fillStyle = "#fff";
+      g.fillText(ch, W / 2, C.base * C.sample);
+      const adv = g.measureText(ch).width / (C.em * C.sample), pixels = g.getImageData(0, 0, W, H).data;
+      if (!(adv >= 0) || !Number.isFinite(adv) || pixels?.length !== W * H * 4) throw Error("no caption raster");
+      const toInk = new Float64Array(W * H), toGap = new Float64Array(W * H);
+      for (let i = 0; i < W * H; i++) { const ink = pixels[4 * i + 3] >= 128; toInk[i] = ink ? 0 : 1e20; toGap[i] = ink ? 1e20 : 0; }
+      distanceSquared(toInk, W, H); distanceSquared(toGap, W, H);
+      const row = Math.floor(n / C.columns), u = n % C.columns * C.w, v = row * C.h;
+      if ((row + 1) * C.h > A.height) {
+        const height = Math.max(4, Math.ceil((row + 1) / 4) * 4) * C.h, data = new Uint8Array(A.width * height);
+        if (A.data) data.set(A.data);
+        A.data = data; A.height = height;
+      }
+      const mid = (C.sample - 1) >> 1;
+      for (let y = 0; y < C.h; y++) for (let x = 0; x < C.w; x++) {
+        const i = (y * C.sample + mid) * W + x * C.sample + mid, d = (Math.sqrt(toInk[i]) - Math.sqrt(toGap[i])) / C.sample;
+        A.data[(v + y) * A.width + u + x] = Math.max(0, Math.min(255, Math.round((.5 - d / (2 * C.spread)) * 255)));
+      }
+      const cell = {u, v, adv};
+      A.cells.set(key, cell); A.version++;
+      return cell;
+    } catch { A.failed = true; return null; }
+  }
+  function glyphTexture(st) {
+    const A = glyphAtlas, gl = st.gl;
+    if (!A.data) return null;
+    let T = st.glyphs;
+    if (!T || T.version !== A.version) {
+      if (!T) st.glyphs = T = {tex: gl.createTexture(), version: -1, bytes: 0};
+      gl.bindTexture(gl.TEXTURE_2D, T.tex); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, A.width, A.height, 0, gl.RED, gl.UNSIGNED_BYTE, A.data);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+      // Small captions sample a reduced level, which keeps neighbouring strokes apart.
+      gl.generateMipmap(gl.TEXTURE_2D);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      const bytes = Math.ceil(A.width * A.height * 4 / 3);
+      if (bytes !== T.bytes) st.checkMemory = true;
+      T.version = A.version; T.w = A.width; T.h = A.height; T.bytes = bytes;
+    }
+    return T;
+  }
+  // One pad's caption as glyph instances, with canvas.js padText's two layouts and the scales (CSS px per mm)
+  // each shows between: net over number once both reach 6 px, else one line from 5 px, and nothing until the
+  // land is over PCB.padCaptionMinPx. nets: net names are shown. covered(x0, y0, x1, y1): the mask of a glyph
+  // whose ink box, from the land's centre in the caption's own upright axes, lies under later copper (see the
+  // glyph shader). Returns rows of 12 floats, or null if a glyph cannot be made.
+  function captionGlyphs(p, parent, g, nets, covered) {
+    if (g.holeOnly || !(g.min > 0)) return [];
+    const number = parent ? String(p.number ?? "") : "", net = nets ? String(PCB.padNet(p, parent) || "") : "";
+    if (!number && !(net && (!(g.drill > 0) || !parent && p.kind === "via"))) return [];
+    const {at, angle} = G.WaffleResolvedLand.place(g, parent), quarter = Math.abs(Math.round(angle / 90)) % 2 === 1;
+    const sw = quarter ? g.h : g.w, sh = quarter ? g.w : g.h, hole = p.drill > 0, c = .74, C = CAPTION;
+    const fit = (text, k) => Math.min(sh * k, sw * .85 / (.62 * text.length + .3));
+    const via = !parent && p.kind === "via" ? 1 : 0, from = PCB.padCaptionMinPx / g.min, always = 1e30, out = [];
+    const line = (text, weight, size, baseline, lo, hi) => {
+      const cells = [];
+      let width = 0;
+      for (const ch of text) { const cell = glyphCell(weight, ch); if (!cell) return false; cells.push(cell); width += cell.adv; }
+      const k = size / C.em;
+      let x = -width * size / 2;
+      for (const cell of cells) {
+        const mask = covered ? covered(x, baseline - .78 * size, x + cell.adv * size, baseline + .2 * size) : 0;
+        out.push([at[0], at[1], x + cell.adv * size / 2 - C.w / 2 * k, baseline - C.base * k, k, lo, hi, via, cell.u, cell.v, mask, 0]);
+        x += cell.adv * size;
+      }
+      return true;
+    };
+    // The shader shows a glyph above its first scale. padText's own limits include the scale itself.
+    const reach = px => px * (1 - 1e-6);
+    let pair = always;
+    if (net && number && !hole) {
+      const ns = fit(net, .24), us = fit(number, .22), half = ((ns + us) * c + .22 * Math.max(ns, us)) / 2;
+      if (ns > 0 && us > 0) {
+        pair = Math.max(from, reach(6) / Math.min(ns, us));
+        if (!line(net, 500, ns, ns * c - half, pair, always) || !line(number, 600, us, half, pair, always)) return null;
+      }
+    }
+    const text = number || (hole && (parent || p.kind !== "via") ? "" : net), size = text ? fit(text, .45) : 0;
+    if (size > 0) {
+      const lo = Math.max(from, reach(5) / size);
+      if (lo < pair && !line(text, 600, size, size * c / 2, lo, pair)) return null;
+    }
+    return out;
+  }
+
   // ------------------------------------------------------------------ scene: objects to instances
   const ITEMS = ["tri", "seg", "blob", "viaMarks"], PARTS = ["ptri", "pseg", "pblob"];
-  // Objects the 2D canvas keeps (text, keepouts, dimensions).
+  // Vector text (text objects, footprint text, designator and value labels), drawn after its layer's other geometry.
+  const TEXT = ["xtri", "xseg"];
+  // Pad captions (number and net name), drawn after the layer's lands and under its lettering.
+  const CAPTIONS = ["cap"];
+  // Keep-out and cutout guides: hatched areas, translucent bands, dashed lines.
+  const GUIDES = ["kfill", "kband", "kdash"];
+  const displayUnits = () => { try { return G.WaffleNavHost?.units?.() === "mil" ? "mil" : "mm"; } catch { return "mm"; } };
+  // Whether pad captions show net names (opts.netNames), for the scene being built or updated.
+  let captionNets = true;
+  // Objects canvas.js lays out with its text and drawing modules (text, keepouts, dimensions): retained once
+  // those have loaded.
   const twoD = i => i.kind === "label" || i.kind === "netlabel" || i.kind === "part" || i.dimension || (i.keepout === true && i.points);
   const marked = i => i.kind === "via" && (i.ipc4761 || i.backdrill);
   const {boardLayer, layerRank} = PCB;
@@ -453,12 +658,45 @@ void main(){
     {documentId:c.panel?.root.id??c.doc.id,instancePath:[],kind:"item",id};
   const projectedId = (c,owner) => c.panel ? G.WafflePanel.projectedItem(c.panel,owner) :
     owner.kind==="item" && owner.documentId===c.doc.id && !owner.instancePath.length ? owner.id : undefined;
+  // Lettering depends on modules that can load after the first scene.
+  const textModules = () => [G.WafflePCBText, G.WafflePCBTextRich, G.WaffleDesignators, G.WafflePCBDraw];
+  // Keep-outs, cutouts and dimensions are retained geometry once WafflePCBDraw, which defines their look, has loaded.
+  const retainGuides = () => !!G.WafflePCBDraw;
+  // Lettering, keep-outs and dimensions are laid out by modules that load on demand. While a board has objects
+  // waiting for one, the 2D renderer keeps the view: nothing here stands in for them.
+  let moduleRequest = null;
+  function awaitingModules(I, S) {
+    if (!S?.unretained?.size) return false;
+    const lazy = G.WaffleLazy, names = ["WafflePCBText", "WafflePCBDraw"].filter(name => !G[name]);
+    if (!lazy?.need || !names.length) return false;
+    moduleRequest ||= lazy.need(names).then(() => { moduleRequest = null; refresh(); }, error => {
+      moduleRequest = null; failed = true; failReason = "the board's text and drawing modules did not load: " + (error?.message || error);
+      refresh();
+    });
+    return true;
+  }
+  // A dimension's lines, arrowheads and value (WafflePCBDraw.drawDimension) as lettering rows. A value with no
+  // stroke glyphs is left out.
+  function dimensionLettering(i) {
+    const g = G.WafflePCBDraw.dimensionGeometry(i, {units: displayUnits()}), layer = boardLayer(i), width = i.width || .1;
+    const rows = [{layer, net: "", minScale: 0, strokes: g.lines.map(points => ({points, width, minPx: 1})), regions: g.arrows}];
+    if (g.text) {
+      const size = g.text.size, strokes = G.WafflePCBText?.strokeText?.(g.text.label, g.text.at, g.text.angle, size, "center")?.strokes;
+      // Shown above 2.5 px tall.
+      if (strokes?.length) rows.push({layer, net: "", minScale: size > 0 ? 2.5 / size : 0, strokes: strokes.map(points => ({points, width: size * .12, minPx: 1})), regions: []});
+    }
+    return rows;
+  }
   function scene(c, geometry) {
     return {id: ++nextScene, cache: c, rev: c.rev, lib: c.lib, defs: c.defs, geometry, geometryRevision: geometry?.revision,
       geometryProvider: G.WaffleResolvedGeometry, layers: new Map(), recs: new Map(), nets: new Map([["", 0]]), netNames: [""],
       prints: mode === "prints" ? new Map(c.prints) : null, edge: buffer("seg"), air: buffer("seg", 2), airRes: null,
       outline: null, docSig: null, stKey: null, stSel: null, fresh: [], two: null, byId: c.byId, built: 0, active: "Top", dep: new Map(), awaitingMarks: null, maxPad: 0,
-      textRev: c.rev, padRev: c.rev, stackDisplay: G.WaffleViaStack?.display, stackEpoch:0, textItems: new Set(), reorder: new Set(), pending: null};
+      stackDisplay: G.WaffleViaStack?.display, stackEpoch:0, textItems: new Set(), reorder: new Set(), pending: null,
+      textBoxes: new Map(), textModules: textModules(),
+      guides: retainGuides(), units: displayUnits(), unretained: new Set(),
+      // Captions are glyph instances. A page that cannot rasterize the caption font has none.
+      captions: !!glyphCell(600, "0"), captionNets};
   }
   // A layer bucket; Multi objects with a layer span (blind and buried vias) get a bucket per span, so their
   // visibility and dim ink follow the span (PCB.onLayer with the object) and their ring shows both colours.
@@ -468,14 +706,15 @@ void main(){
     if (!l) {
       const rep = span === layer ? null : {fromLayer: item.fromLayer, toLayer: item.toLayer};
       l = {layer, rep, blind: !!rep && PCB.partialSpan(rep),
-        tri: buffer("tri"), seg: buffer("seg", 1), blob: buffer("blob"), viaMarks: buffer("blob"), ptri: buffer("tri"), pseg: buffer("seg"), pblob: buffer("blob")};
-      for (const name of [...ITEMS, ...PARTS]) l[name].geometry = true;
+        tri: buffer("tri"), seg: buffer("seg", 1), blob: buffer("blob"), viaMarks: buffer("blob"), ptri: buffer("tri"), pseg: buffer("seg"), pblob: buffer("blob"),
+        xtri: buffer("tri"), xseg: buffer("seg"), cap: buffer("blob"), kfill: buffer("tri"), kband: buffer("seg"), kdash: buffer("blob")};
+      for (const name of [...ITEMS, ...PARTS, ...TEXT, ...CAPTIONS, ...GUIDES]) l[name].geometry = true;
       S.layers.set(span, l);
     }
     return l;
   }
   const netOf = (S, n) => { if (!n) return 0; let v = S.nets.get(n); if (v == null) { v = S.nets.size; S.nets.set(n, v); S.netNames.push(n); } return v; };
-  function* bufs(S) { for (const l of S.layers.values()) { for (const k of ITEMS) yield l[k]; for (const k of PARTS) yield l[k]; } yield S.edge; yield S.air; }
+  function* bufs(S) { for (const l of S.layers.values()) { for (const k of ITEMS) yield l[k]; for (const k of PARTS) yield l[k]; for (const k of TEXT) yield l[k]; for (const k of CAPTIONS) yield l[k]; for (const k of GUIDES) yield l[k]; } yield S.edge; yield S.air; }
 
   // The ring a filled shape triangulates. An exact region's cutouts stay open, as in the 2D
   // even-odd fill: each hole joins the ring by a slit to the first edge to its right.
@@ -527,6 +766,34 @@ void main(){
     return [x, y, angle, half, r, width, kind, -1];
   }
 
+  // For each pad of a footprint layer, the later pads whose lands can overlap it (their boxes in the
+  // footprint's axes do): Map(index, [later indices]), or null when no two pads overlap. Kept per pad list.
+  const laterPadCache = new WeakMap();
+  function laterPads(pads) {
+    if (pads.length < 2) return null;
+    if (laterPadCache.has(pads)) return laterPadCache.get(pads);
+    const boxes = pads.map(p => {
+      const w = p.w || p.diameter || 0, h = p.h || p.diameter || 0;
+      // A stack or a custom shape has no single box here: let it reach every pad.
+      if (p.padStack || p.poly || !(w > 0 && h > 0)) return [-Infinity, -Infinity, Infinity, Infinity];
+      const t = rad(p.angle), c = Math.abs(Math.cos(t)), sn = Math.abs(Math.sin(t)), hx = (w * c + h * sn) / 2, hy = (w * sn + h * c) / 2;
+      return [p.x - hx, p.y - hy, p.x + hx, p.y + hy];
+    });
+    const byLeft = boxes.map((_, k) => k).sort((a, b) => boxes[a][0] - boxes[b][0]);
+    let out = null;
+    for (let m = 0; m < byLeft.length; m++) {
+      const a = byLeft[m], A = boxes[a];
+      for (let n = m + 1; n < byLeft.length; n++) {
+        const b = byLeft[n], B = boxes[b];
+        if (B[0] > A[2]) break;
+        if (B[1] > A[3] || B[3] < A[1]) continue;
+        const first = Math.min(a, b), list = (out ||= new Map()).get(first);
+        if (list) list.push(Math.max(a, b)); else out.set(first, [Math.max(a, b)]);
+      }
+    }
+    laterPadCache.set(pads, out);
+    return out;
+  }
   // One object's instances; returns the slots it took ([buffer, first, count] triples).
   function emit(S, i, previous, geometry = S.geometry) {
     const out = [], active = S.active;
@@ -557,9 +824,11 @@ void main(){
       }
     };
     // drawPad: land (shape), then the drill in the via-hole or pad-hole colour, then a non-plated hole's edge.
-    const pad = (l, parts, p0, x, y, local, angle, kind, net, tf, mirror = false) => {
+    const captioned = [];
+    const pad = (l, parts, p0, x, y, local, angle, kind, net, tf, mirror = false, over = null) => {
       const g = PCB.padGeometry(p0, active, l.layer);
       if (!g) return;
+      if (S.captions) captioned.push(l, p0, g, net, over);
       const {w, h, shape, min:m} = g;
       let drill = g.drill > 0 ? g.drill / 2 : 0;
       const npth = g.holeOnly ? 1 : 0;
@@ -580,15 +849,80 @@ void main(){
       put(parts ? l.pblob : l.blob, [...tf([x, y]), w / 2, h / 2, angle, code, code === 2 ? g.r : g.t, kind, drill, holeKind, 0, npth], net);
     };
     const id = p => p;
+    // Lettering (WaffleCanvas.partVectorText, itemVectorText) as segments and triangles in its layers' text buffers.
+    const letters = lettering => {
+      for (const t of lettering) {
+        const l = L(S, t.layer), net = netOf(S, t.net), kind = TEXT_KIND + t.minScale;
+        if (!(t.minScale >= l.xseg.textFrom)) l.xseg.textFrom = l.xtri.textFrom = t.minScale;
+        for (const stroke of t.strokes) {
+          const pts = stroke.points;
+          const least = stroke.minPx ?? .8;
+          if (pts.length === 1) put(l.xseg, [pts[0][0], pts[0][1], pts[0][0], pts[0][1], stroke.width, least, kind, 0], net);
+          else segs(l.xseg, pts, false, stroke.width, least, kind, net, id);
+        }
+        for (const ring of t.regions) if (ring.length > 2) fill(l.xtri, ring, false, kind, net, id);
+        if (t.preview) { l.xtri.textBoxes = true; fill(l.xtri, t.preview, false, -kind, net, id); }
+      }
+    };
+    // A dashed one-pixel-or-wider line along a path: dash and gap in CSS px, the phase running on along the path.
+    const dashes = (l, pts, closed, width, dash, gap, cutout, net, tf) => {
+      let along = 0;
+      for (let k = 1; k < pts.length + (closed ? 1 : 0); k++) {
+        const a = tf(pts[k - 1]), b = tf(pts[k % pts.length]);
+        put(l.kdash, [a[0], a[1], b[0], b[1], width, 1, along, dash, gap, 1, cutout ? 1 : 0, 0], net);
+        along += Math.hypot(b[0] - a[0], b[1] - a[1]);
+      }
+    };
+    // WafflePCBDraw.drawKeepout: an area is hatched inside a dashed boundary; a line or arc is a band at 35 %
+    // with a dashed spine.
+    const keepout = (l, s, net, tf) => {
+      const pts = s.points || [];
+      if (pts.length < 2) return;
+      if (s.fill && pts.length > 2) {
+        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+        for (const q of pts) { x0 = Math.min(x0, q[0]); y0 = Math.min(y0, q[1]); x1 = Math.max(x1, q[0]); y1 = Math.max(y1, q[1]); }
+        for (const triangle of G.Waffle.triangulateRing(pts, undefined, "paint")) for (const q of triangle) {
+          const at = tf(q); put(l.kfill, [at[0], at[1], q[0] + q[1] - x0 - y0, x1 - x0 + y1 - y0], net);
+        }
+        dashes(l, pts, true, 0, 6, 4, false, net, tf);
+      } else {
+        segs(l.kband, pts, !!s.closed, s.width || 0, 1, 0, net, tf);
+        dashes(l, pts, !!s.closed, 0, 6, 4, false, net, tf);
+      }
+    };
+    // After the lands, so an object's slots stay in a few runs.
+    // Canvas paints a footprint's pads in order, each land then its caption, so a later pad of the same layer
+    // covers an earlier caption. Here every caption follows every land: a glyph under a later land is hidden.
+    const captions = parent => {
+      for (let n = 0; n < captioned.length; n += 5) {
+        const g = captioned[n + 2], over = captioned[n + 4];
+        let covered = null;
+        if (over?.length) {
+          const [cx, cy] = G.WaffleResolvedLand.place(g, parent).at;
+          const under = (x0, y0, x1, y1) => over.some(q => q[0] < x1 && q[2] > x0 && q[1] < y1 && q[3] > y0);
+          covered = (x0, y0, x1, y1) => (under(cx + x0, cy + y0, cx + x1, cy + y1) ? 1 : 0) + (under(cx - x1, cy + y0, cx - x0, cy + y1) ? 2 : 0);
+        }
+        const rows = captionGlyphs(captioned[n + 1], parent, g, S.captionNets, covered);
+        if (!rows) { S.captions = false; return; }
+        for (const row of rows) put(captioned[n].cap, row, captioned[n + 3]);
+      }
+    };
     let dep = false;
     if (i.kind === "part") {
-      const fp = PCB.readDefinition(S.defs,i.def,S.cache.doc)?.footprint;
+      const def = PCB.readDefinition(S.defs,i.def,S.cache.doc), fp = def?.footprint;
       if (!fp) return out;
       const {angle:a,at:tf,mirror} = PCB.footprintPlacement(i);
       for (const group of PCB.footprintLayers(i, fp)) {
         const l = L(S, group.layer);
         for (const s of group.shapes) {
-          if (s.kind === "text" || s.cutout || s.keepout) continue;
+          if (s.kind === "text") continue;
+          // drawShape: a keep-out shape, else a cutout's dashed outline.
+          if (s.cutout || s.keepout) {
+            if (!S.guides) continue;
+            if (s.keepout) keepout(l, s, netOf(S, s.net), tf);
+            else if (s.points?.length > 1) dashes(l, s.points, true, s.width || 0, 4, 3, true, netOf(S, s.net), tf);
+            continue;
+          }
           // Native style-only overlay outlines use the beta GPU hairline.
           // The ordinary 2D pen also drives the vector print output.
           const legacySilk = s.style === "silk" && !s.layer && s.width == null && (s.closed || s.fill);
@@ -602,13 +936,39 @@ void main(){
             if (w !== null) segs(l.pseg, s.points, s.closed, w, .9, 0, net, tf);
           }
         }
-        for (const p of group.pads) {
+        const later = S.captions ? laterPads(group.pads) : null;
+        for (const [k, p] of group.pads.entries()) {
           if (stacked(p)) dep = true;
           const local=rad(p.angle);
-          pad(l, true, p, p.x, p.y, local, a + (mirror ? -local : local), 3, netOf(S, PCB.padNet(p,i)), tf, mirror);
+          // The board boxes of the later lands that can reach this one.
+          const over = later?.get(k)?.map(n => {
+            const g = PCB.padGeometry(group.pads[n], active, l.layer);
+            if (!g) return null;
+            const at = tf([g.x, g.y]), turn = a + (mirror ? -1 : 1) * rad(g.angle), c = Math.abs(Math.cos(turn)), sn = Math.abs(Math.sin(turn));
+            const hx = (g.w * c + g.h * sn) / 2, hy = (g.w * sn + g.h * c) / 2;
+            return [at[0] - hx, at[1] - hy, at[0] + hx, at[1] + hy];
+          }).filter(Boolean);
+          pad(l, true, p, p.x, p.y, local, a + (mirror ? -local : local), 3, netOf(S, PCB.padNet(p,i)), tf, mirror, over);
         }
       }
+      captions(i);
+      // Lettering and guides stay resident with the part. What a module that has not loaded leaves out is
+      // noted: render keeps the board on the 2D renderer until it arrives.
+      const lettering = G.WaffleCanvas?.partVectorText?.(i, def, S.cache.doc);
+      if (lettering) letters(lettering);
+      if (!lettering || !S.guides && PCB.footprintLayers(i, fp).some(group => group.shapes.some(shape => shape.cutout || shape.keepout))) S.unretained.add(i.id);
     } else if (twoD(i)) {
+      if (i.kind === "label") {
+        // A text object's lettering is retained like a part's. Its selection box goes on the overlay.
+        const lettering = G.WaffleCanvas?.itemVectorText?.(i, S.cache.doc);
+        if (lettering) { letters(lettering); if (lettering[0]?.box) S.textBoxes.set(i.id, lettering[0].box); }
+        else S.unretained.add(i.id);
+      } else if (i.kind !== "netlabel") {
+        // drawItem: a keep-out, else a dimension. Both are retained whole.
+        if (!S.guides) S.unretained.add(i.id);
+        else if (i.keepout === true && i.points) keepout(L(S, boardLayer(i)), i, netOf(S, i.net), id);
+        else if (i.dimension) letters(dimensionLettering(i));
+      }
       return out;
     } else if (i.kind === "track" && geometry) {
       const owner = geometry.owner(sourceOwner(S.cache,i.id));
@@ -651,6 +1011,7 @@ void main(){
       if (stacked(i)) dep = true;
       const layer = L(S, boardLayer(i), i), net = netOf(S, i.net);
       pad(layer, false, i, i.x, i.y, rad(i.angle), rad(i.angle), i.kind === "via" ? 2 : 3, net, id);
+      captions(null);
       if (marked(i)) {
         const geometry = G.WaffleViaStack?.markGeometry;
         if (!geometry) (S.awaitingMarks ||= new Map()).set(i.id, i);
@@ -667,7 +1028,7 @@ void main(){
   }
   function kill(S, id) {
     const r = S.recs.get(id);
-    S.dep.delete(id); S.awaitingMarks?.delete(id);
+    S.dep.delete(id); S.awaitingMarks?.delete(id); S.textBoxes.delete(id); S.unretained?.delete(id);
     if (!r) return;
     for (const [b, s, n] of r) {
       for (let k = s; k < s + n; k++) {
@@ -709,6 +1070,34 @@ void main(){
     }
     S.reorder.clear(); S.stKey = null; S.fresh.length = 0;
   }
+  // Where a layer's fills draw among its segments, both in document order: [{at, first, end}], the fill
+  // vertices first..end before segment slot at. A shape's own outline follows its fill.
+  function fillOrder(S, l) {
+    const tri = l.tri, seg = l.seg, key = [S.rev, tri.n, seg.n, tri.dead, seg.dead].join("|");
+    if (l.fillOrder?.key === key) return l.fillOrder.runs;
+    if (S.itemOrder?.rev !== S.rev) S.itemOrder = {rev: S.rev, of: new Map(S.cache.all.map((item, n) => [item, n]))};
+    const of = S.itemOrder.of, runs = [];
+    let s = 0, owner = null, rank = 0;
+    for (let v = 0; v < tri.n;) {
+      const o = tri.own[v];
+      if (!o) { v++; continue; }
+      let e = v + 1;
+      while (e < tri.n && tri.own[e] === o) e++;
+      const at = of.get(o) ?? Infinity;
+      for (; s < seg.n; s++) {
+        const q = seg.own[s];
+        if (!q) continue;
+        if (q !== owner) { owner = q; rank = of.get(q) ?? Infinity; }
+        if (rank >= at) break;
+      }
+      const last = runs[runs.length - 1];
+      // Slots between two fills of one run are dead: they draw nothing.
+      if (last && last.at === s) last.end = e; else runs.push({at: s, first: v, end: e});
+      v = e;
+    }
+    l.fillOrder = {key, runs};
+    return runs;
+  }
   // Several input events can arrive before the next paint or while a split is inactive.
   function mergeBounds(a, b) {
     if (!a || !b) return a || b;
@@ -748,7 +1137,8 @@ void main(){
   }
   // The objects an edit changed: canvas.js's snapshots (mode "prints") or the undo journal. A document
   // switch parks this scene and takes back a parked one (canvas-fast.js parks canvas.js's caches the same way).
-  function update(st, c, active, transient = false) {
+  function update(st, c, active, transient = false, netNames = true) {
+    captionNets = netNames;
     let S = st.scene;
     // The spatial cache may rebuild on a definition or board metadata edit.
     // Keep the GPU slots if the same item array still has a committed lineage.
@@ -762,6 +1152,8 @@ void main(){
       st.scene = S = back || null;
     }
     if (!S || S.lib !== c.lib && !rebound) return build(st, c, active, transient);
+    // Captions hold their text: showing or hiding net names lays every one out again.
+    if (S.captions && S.captionNets !== netNames) return build(st, c, active, transient);
     const stackDisplay=G.WaffleViaStack?.display, stackChanged=S.stackDisplay!==stackDisplay;
     if (S.awaitingMarks?.size && G.WaffleViaStack?.markGeometry) {
       // The board can start drawing before the idle-loaded via stack module.
@@ -771,6 +1163,20 @@ void main(){
     }
     const providerChanged = S.geometryProvider !== G.WaffleResolvedGeometry ||
       !!c.panel && c.panel.revision!==S.geometryRevision;
+    const modules = textModules();
+    if (modules.some((m, k) => m !== S.textModules[k])) {
+      // A lettering or drawing module arrived: text, keep-outs and dimensions are laid out again.
+      S.textModules = modules; S.guides = retainGuides();
+      for (const item of S.textItems) if (c.byId.get(item.id) === item) replace(S, item);
+      reorder(S);
+    }
+    const units = displayUnits();
+    if (units !== S.units) {
+      // A dimension's value is lettered in the display units.
+      S.units = units;
+      for (const item of S.textItems) if (item.dimension && c.byId.get(item.id) === item) replace(S, item);
+      reorder(S);
+    }
     if (S.rev === c.rev && S.active === active && !stackChanged && !providerChanged && S.transient === transient) return S;
     const t = now();
     let n = 0, ink = null;
@@ -809,16 +1215,10 @@ void main(){
           changed = items;
         }
       }
-      const oldRev = S.rev;
       S.rev = c.rev; S.cache = c; S.lib = c.lib; S.defs = c.defs; S.byId = c.byId; S.viewItems = null;
-      const box = ink ? ink.bounds.reduce(mergeBounds, delta?.box) : delta?.box;
-      S.damage = {from: oldRev, to: c.rev, known: contiguous && delta.known,
-        itemsKnown: contiguous && (delta.itemsKnown ?? delta.known), poursChanged: !!delta?.poursChanged, box, layers: ink?.layers};
-      if (delta?.poursChanged) S.textRev = c.rev;
       for (const {id, item} of contiguous ? p ? p.removed.values() : delta.removed : []) {
         kill(S, id); S.prints?.delete(item);
-        if (S.textItems.delete(item)) { S.textRev = c.rev; S.two = null; }
-        if (item.kind === "via" || item.kind === "pad") S.padRev = c.rev;
+        S.textItems.delete(item);
         n++;
       }
       let effective = S.geometry;
@@ -832,10 +1232,7 @@ void main(){
         }
       }
       for (const i of changed) {
-        const before = S.textItems.has(i), after = !!twoD(i);
-        if (before || after) S.textRev = c.rev;
-        if (before !== after) { if (after) S.textItems.add(i); else S.textItems.delete(i); S.two = null; }
-        if (i.kind === "pad" || i.kind === "via" || i.kind === "part") S.padRev = c.rev;
+        if (twoD(i)) S.textItems.add(i); else S.textItems.delete(i);
         if (c.boxes.has(i)) replace(S, i, !delta?.appendOnly, effective); n++;
       }
     }
@@ -1055,18 +1452,6 @@ void main(){
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     return tex;
   }
-  function bandTexture(st, band, w, h) {
-    if (!band.tex) { band.tex = texture(st.gl,w,h); st.checkMemory = true; }
-    return band.tex;
-  }
-  const BLANK_CACHE_BYTES = 256 * 1024;
-  const pixelArea = rect => (rect[2] - rect[0]) * (rect[3] - rect[1]);
-  function blankTexels(st, bytes, previous = st.emptyStrip) {
-    if (previous && previous.length >= bytes) return previous;
-    const blank = new Uint8Array(bytes);
-    if (bytes <= BLANK_CACHE_BYTES) st.emptyStrip = blank;
-    return blank;
-  }
   // In WKWebView a small damaged area uploaded directly from the canvas measured about as slow
   // as a full layer. Read only the changed rectangle there. WebKitGTK also benefits from cropping,
   // and uploads a full single-channel mask faster directly from the canvas. Chromium uses its
@@ -1075,15 +1460,7 @@ void main(){
   const READBACK = /AppleWebKit/.test(ua) && !/Chrome\/|Chromium\//.test(ua);
   // canvas.js loads first and defines the WebKitGTK test that also picks its caption font.
   const webKitGTK = !!G.WaffleCanvas?.webKitGTK?.(G.navigator);
-  const directStrips = !READBACK && /(?:Chrome|Chromium)\//.test(ua);
-  function emptyRGBA(pixels) {
-    if (!pixels?.byteLength || pixels.byteOffset % 4 || pixels.byteLength % 4) return false;
-    const words = new Uint32Array(pixels.buffer, pixels.byteOffset, pixels.byteLength / 4);
-    for (let i = 0; i < words.length; i++) if (words[i]) return false;
-    return true;
-  }
-  function uploadCanvas(gl, tex, canvas, sx, sy, sw, sh, format=gl.RGBA, timing, freshStripe=false,
-                        targetX=sx, targetY) {
+  function uploadCanvas(gl, tex, canvas, sx, sy, sw, sh, format=gl.RGBA, timing) {
     const w = canvas.width, h = canvas.height, bottom = h-sy-sh, partial = sw !== w || sh !== h;
     gl.bindTexture(gl.TEXTURE_2D, tex); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
     const directMask = webKitGTK && !partial && format === gl.ALPHA;
@@ -1093,12 +1470,7 @@ void main(){
       const readbackStart = timing ? now() : 0;
       const source = g.getImageData(sx, sy, sw, sh);
       if (timing) timing.readback += now() - readbackStart;
-      // Each stripe in a new text texture starts at zero and is written once.
-      if (freshStripe && webKitGTK && format === gl.RGBA && emptyRGBA(source.data)) {
-        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-        return false;
-      }
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, targetX, targetY ?? bottom, sw, sh, format, gl.UNSIGNED_BYTE, source);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, sx, bottom, sw, sh, format, gl.UNSIGNED_BYTE, source);
       if (format === gl.ALPHA) gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
       return true;
@@ -1107,93 +1479,13 @@ void main(){
       gl.pixelStorei(gl.UNPACK_ROW_LENGTH, w); gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, sx); gl.pixelStorei(gl.UNPACK_SKIP_ROWS, bottom);
     }
     if (format === gl.ALPHA) gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-    gl.texSubImage2D(gl.TEXTURE_2D, 0, targetX, targetY ?? bottom, sw, sh, format, gl.UNSIGNED_BYTE, canvas);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, sx, bottom, sw, sh, format, gl.UNSIGNED_BYTE, canvas);
     if (format === gl.ALPHA) gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
     if (partial) {
       gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0); gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, 0); gl.pixelStorei(gl.UNPACK_SKIP_ROWS, 0);
     }
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
     return true;
-  }
-  // Source bounds run down from the canvas top. A wrapped strip can occupy
-  // a different position in the destination texture, whose Y axis runs up.
-  function uploadBandRegions(gl, tex, canvas, regions, timing, targetLeft=0, targetTop=canvas.height) {
-    let bytes = 0;
-    for (const [left, top, right, bottom] of regions) {
-      const width = right - left, height = bottom - top;
-      uploadCanvas(gl, tex, canvas, left, top, width, height, gl.RGBA, timing, false, targetLeft + left, targetTop - bottom);
-      bytes += width * height * 4;
-    }
-    return bytes;
-  }
-  // Keep a small set of bounds for widely spaced marks, using device pixels
-  // in the same top-down coordinates as getImageData. Cells never overlap.
-  function addBandCells(cells, rect, width, height) {
-    const [x0,y0,x1,y1] = rect, stepX = Math.ceil(width/4), stepY = Math.ceil(height/2);
-    for (let y = Math.floor(y0/stepY); y*stepY < y1; y++) {
-      for (let x = Math.floor(x0/stepX); x*stepX < x1; x++) {
-        const i = y*4+x;
-        cells[i] = mergeBounds(cells[i], [Math.max(x0,x*stepX), Math.max(y0,y*stepY),
-          Math.min(x1,(x+1)*stepX), Math.min(y1,(y+1)*stepY)]);
-      }
-    }
-  }
-  function bandReadRegions(cells, previous, oldCells, box, width, height) {
-    if (!cells) return null;
-    const area = pixelArea(box);
-    if (area < 131072) return null;
-    const dirty = cells.slice();
-    if (oldCells) {
-      for (let i=0; i<oldCells.length; i++) if (oldCells[i]) dirty[i] = mergeBounds(dirty[i],oldCells[i]);
-    } else if (previous) addBandCells(dirty,previous,width,height);
-    const regions = dirty.filter(Boolean);
-    const pixels = regions.reduce((sum,r) => sum+pixelArea(r),0);
-    // Each read synchronizes with the rasterizer. Require a 30% reduction
-    // and at least 128 KiB of avoided RGBA traffic per read.
-    return pixels < area*.7 && area-pixels >= regions.length*32768 ? regions : null;
-  }
-  // Collect the device-pixel bounds of the paths the PCB text painter actually draws.
-  // Null means a fresh/empty texture, undefined means its contents are unknown.
-  function bandRectangle(w,h,sparse=false) {
-    const fringe = 2;
-    const cells = sparse && w*h >= 262144 ? [] : null;
-    let box = null, hasGlyph = false;
-    const include = (ctx, x0, y0, x1, y1) => {
-      if (box === undefined) return;
-      if (!ctx?.getTransform) { box = undefined; return; }
-      const {a,b,c,d,e,f} = ctx.getTransform();
-      const x = a * x0 + c * y0 + e, y = b * x0 + d * y0 + f;
-      const xu = a * (x1 - x0), xv = c * (y1 - y0);
-      const yu = b * (x1 - x0), yv = d * (y1 - y0);
-      const next = [x + Math.min(0,xu) + Math.min(0,xv), y + Math.min(0,yu) + Math.min(0,yv),
-        x + Math.max(0,xu) + Math.max(0,xv), y + Math.max(0,yu) + Math.max(0,yv)];
-      if (!next.every(Number.isFinite)) { box = undefined; return; }
-      // Opposite offscreen glyphs can span the whole backing when combined.
-      // Test each transformed bound with the same antialiasing margin used for the upload.
-      if (next[0] >= w + fringe || next[1] >= h + fringe || next[2] <= -fringe || next[3] <= -fringe) return;
-      box = mergeBounds(box, next);
-      if (cells) {
-        const clipped = rect(next);
-        if (clipped) addBandCells(cells,clipped,w,h);
-      }
-    };
-    function rect(extent=box) {
-      if (!extent) return extent;
-      const r = [Math.max(0,Math.floor(extent[0])-fringe), Math.max(0,Math.floor(extent[1])-fringe),
-        Math.min(w,Math.ceil(extent[2])+fringe), Math.min(h,Math.ceil(extent[3])+fringe)];
-      return r[0] < r[2] && r[1] < r[3] ? r : null;
-    }
-    // The caption painter supplies the real font, alignment, baseline and transform from fillText.
-    const glyph = (ctx, text, x, y) => {
-      hasGlyph = true;
-      if (box === undefined) return;
-      const m = ctx.measureText?.(text);
-      if (!(m && m.actualBoundingBoxLeft + m.actualBoundingBoxRight > 0 && m.actualBoundingBoxAscent + m.actualBoundingBoxDescent > 0)) {
-        box = undefined; return;
-      }
-      include(ctx, x - m.actualBoundingBoxLeft, y - m.actualBoundingBoxAscent, x + m.actualBoundingBoxRight, y + m.actualBoundingBoxDescent);
-    };
-    return {include, rect, glyph, cells, get hasGlyph() { return hasGlyph; }};
   }
   function damagePixels(I, box, dpr, margin, w, h) {
     const p = I.worldToScreen([box[0],box[1]]), q = I.worldToScreen([box[2],box[3]]);
@@ -1301,7 +1593,7 @@ void main(){
   // Stencil coverage can quantize narrow clearance curves. Exact camera paints, including moving
   // fallbacks, use the same coverage as the 2D path for subpixel hole edges. Retained frames and
   // live tiles can use the fans; ordinary edits reuse these coverage textures.
-  function pourCoverage(I, st, doc, defs, opts, cam, V, list, text, c, timing) {
+  function pourCoverage(I, st, doc, defs, opts, cam, V, list, c, timing) {
     if (!list) {
       if (st.coverage && (st.coverage.doc !== doc || !doc.pcbDrawing?.pours?.length)) freeCoverage(st);
       return null;
@@ -1309,7 +1601,7 @@ void main(){
     if (list !== doc.pcbDrawing?.pours || opts.transientGeometry || G.WafflePourAnim?.active?.(doc)) return null;
     const [,,scale,,,,dpr] = cam, gl = st.gl, w = I.canvas.width, h = I.canvas.height;
     const paintKey = [appearanceVersion, ...cam, w, h, opts.highlight, opts.layer, opts.layerMode, pourLodKey(scale,dpr)].join("|");
-    const key = JSON.stringify([paintKey,[...(opts.hidden || [])],[...(text?.exact || [])]]);
+    const key = JSON.stringify([paintKey,[...(opts.hidden || [])]]);
     // Visibility chooses the layer and its regions; surviving masks still use the same paint.
     // An external layer-paint hook can depend on those view options.
     const bandKey = V.o2.clipLayer || V.o2.recordLayer ? key : paintKey;
@@ -1320,7 +1612,7 @@ void main(){
     const active = new Set(), candidates = new Map(), view = V.viewport;
     for (const r of list) {
       const b = r?.bounds;
-      if (!b || text?.pours && text.exact.has(r.layer) || !PCB.visible(r.layer, r, opts) ||
+      if (!b || !PCB.visible(r.layer, r, opts) ||
           b[2] < view[0] || b[0] > view[2] || b[3] < view[1] || b[1] > view[3]) continue;
       let group = candidates.get(r.layer); if (!group) candidates.set(r.layer, group = []);
       group.push(r);
@@ -1396,7 +1688,7 @@ void main(){
       try {
         g.setTransform(1,0,0,1,0,0); g.globalAlpha = 1; g.globalCompositeOperation = "source-over";
         // The sliced settle path also snapshots this canvas between draws.
-        if (READBACK && !st.textJob) g.clearRect(sx,sy,sw,sh); else g.clearRect(0,0,w,h);
+        if (READBACK && !st.settleJob) g.clearRect(sx,sy,sw,sh); else g.clearRect(0,0,w,h);
         I.boardTransform();
         I.drawBoard(g, [], doc, defs, scale, V.o2, visibleRegions, view, null);
         const uploadStart = timing ? now() : 0;
@@ -1540,8 +1832,9 @@ void main(){
     for (const [key, source] of Object.entries(SRC)) st.prog[key] = program(gl, source);
     st.empty = gl.createVertexArray(); st.grid = null;
     st.scene = null; st.parked = new Map(); st.pours = new Map(); st.pourAlternates = new Map(); st.pourList = null;
-    st.union = null; st.rects = null; st.text = {key: null}; st.wide = null; st.coverage = null; st.alphaTextures = null;
+    st.union = null; st.rects = null; st.wide = null; st.coverage = null; st.alphaTextures = null;
     st.tint = {key: "", byNet: null, tex: null, map: null};
+    st.glyphs = null;
     st.camFbos = null;
     freeCamCache(gl);
     st.ui = {ring: buffer("blob"), line: buffer("seg"), hFill: buffer("blob"), hOn: buffer("blob"), hLine: buffer("blob"), selOut: buffer("blob"), selIn: buffer("blob")};
@@ -1562,7 +1855,7 @@ void main(){
   // Context loss. A restored context comes back on a fresh canvas: after a GPU process restart
   // (memory pressure, a driver reset) Chrome never composites the canvas whose context was restored
   // again, so the view showed the overlays over an empty board. Every 2D surface the GPU process held
-  // (the view's board copies, zoom layers, text bands) lost its pixels with it: canvas.js drops them
+  // (the view's board copies, zoom layers) lost its pixels with it: canvas.js drops them
   // (I.surfacesLost) and the next frame is drawn in full.
   function listen(I, st) {
     const canvas = st.canvas;
@@ -1615,9 +1908,8 @@ void main(){
       stats: {builds: 0, buildMs: 0, updates: 0, updateMs: 0, updated: 0, pourBytes: 0, pourMs: 0, pourUploads: 0, pourUploadBytes: 0,
         pourCacheBytes: 0, pourCacheHits: 0, gridBufferAllocations: 0, driverFenceSubmissions: 0,
         driverMemoryChecks: 0, driverMemoryCheckMs: 0, setupMs: 0, last: null, restored: 0,
-        textSliceRows: 0, wideSliceRows: 0, textSliceWorkMs: 0, wideSliceWorkMs: 0,
-        textSliceUploadBytes: 0, wideSliceUploadBytes: 0,
-        acc: {n: 0, update: 0, gl: 0, overlay: 0, board: 0, text: 0, textHits: 0, gesture: 0}}};
+        settleWorkMs: 0, wideWorkMs: 0,
+        acc: {n: 0, update: 0, gl: 0, overlay: 0, board: 0, gesture: 0}}};
     listen(I, st);
     views.set(I, st);
     try { init(st); }
@@ -1662,12 +1954,8 @@ void main(){
   const backingBytes = st => st.canvas.width * st.canvas.height * 4;
   const bufferBytes = b => b.glCap * (b.stride + 2) * 4;
   function bytesOf(st) {
-    let n = st.stats.pourBytes + (st.grid?.bytes || 0) + (st.rects?.bytes || 0) + (st.tint?.bytes || 0) +
+    let n = st.stats.pourBytes + (st.grid?.bytes || 0) + (st.rects?.bytes || 0) + (st.tint?.bytes || 0) + (st.glyphs?.bytes || 0) +
       (st.union ? st.union.w * st.union.h * 4 : 0);
-    const texts = [st.text, st.wide?.text, st.textJob?.T, st.wideText?.T];
-    for (const [i, T] of texts.entries()) if (T?.bands?.length && texts.indexOf(T) === i) for (const band of T.bands) if (band.tex) n += T.w * T.h * 4;
-    const textRaster = st.textJob?.detached && st.textJob.copy;
-    if (textRaster) n += textRaster.width * textRaster.height * 4;
     if (st.coverage) for (const band of st.coverage.layers.values()) if (band.tex) n += st.coverage.w * st.coverage.h * (band.ink ? 1 : 4);
     for (const b of Object.values(st.ui || {})) n += bufferBytes(b);
     for (const S of [st.scene, ...st.parked.values()]) if (S) {
@@ -1677,13 +1965,6 @@ void main(){
     n += (st.camFbos?.bytes || 0) + (glCamCaches.get(st.gl)?.bytes || 0);
     return n;
   }
-  function releaseTextBands(st, text) {
-    for (const band of text?.bands || []) if (band.tex) st.gl.deleteTexture(band.tex);
-  }
-  function freeText(st) {
-    releaseTextBands(st, st.text);
-    st.text = {key: null};
-  }
   function freeUnion(st) {
     if (!st.union) return;
     st.gl.deleteTexture(st.union.tex); st.gl.deleteFramebuffer(st.union.fb);
@@ -1691,10 +1972,9 @@ void main(){
   }
   function freeViewport(st) {
     cancelSettle(st); freeWide(st);
-    freeText(st); freeCoverage(st); freeUnion(st);
+    freeCoverage(st); freeUnion(st);
     freeCamFbos(st.gl, st.camFbos); st.camFbos = null;
-    for (const key of ["overlayCopy", "overlayWorld", "wideCanvas", "stripWide", "stripTall", "stripLarge"]) releaseCanvas(st,key);
-    st.emptyStrip = null;
+    for (const key of ["overlayCopy", "overlayWorld", "wideCanvas"]) releaseCanvas(st,key);
     st.exact = st.overlayV = st.ovAt = null; st.wideNowOff = false;
   }
   function freeBoard(st) {
@@ -1711,6 +1991,7 @@ void main(){
     if (st.grid) { gl.deleteVertexArray(st.grid.vao); gl.deleteBuffer(st.grid.buffer); st.grid = null; }
     if (st.tint?.tex) gl.deleteTexture(st.tint.tex);
     st.tint = {key: "", byNet: null, tex: null, map: null};
+    if (st.glyphs) { gl.deleteTexture(st.glyphs.tex); st.glyphs = null; }
     freeCamCache(gl);
   }
   const memoryLimit = (n, cap) => "this board needs " + Math.ceil(n / 1048576) + " MB of GPU memory (limit " + Math.round(cap / 1048576) + " MB)";
@@ -1757,16 +2038,12 @@ void main(){
     const cap = capBytes(), backing = backingBytes(st);
     st.checkedCap = cap;
     let n = bytesOf(st) + backing;
-    if (n > cap && (replacingViewport || st.text?.empty)) {
-      // An empty camera only kept these textures warm. A full paint also
-      // replaces rasters of the previous size.
+    if (n > cap && replacingViewport) {
+      // A full paint replaces rasters of the previous size.
       const {width:w, height:h} = I.canvas;
       const obsolete = r => r && (r.w !== w || r.h !== h);
-      const T = st.text;
-      if (T?.bands?.length && (T.empty || obsolete(T)) && T !== st.wide?.text && T !== st.textJob?.T && T !== st.wideText?.T)
-        freeText(st);
-      if (replacingViewport && obsolete(st.coverage)) freeCoverage(st);
-      if (replacingViewport && obsolete(st.union)) freeUnion(st);
+      if (obsolete(st.coverage)) freeCoverage(st);
+      if (obsolete(st.union)) freeUnion(st);
       n = bytesOf(st) + backing;
     }
     n = trimOffscreenCoverage(I,st,doc,n,cap);
@@ -1827,7 +2104,7 @@ void main(){
         return;
       }
       // A slice may still submit commands. If it is cancelled, close its memory accounting here.
-      if (st.checkMemory && (st.textJob || st.wideText)) { later(quietMs); return; }
+      if (st.checkMemory && (st.settleJob || st.widePrep)) { later(quietMs); return; }
       if (st.checkMemory && !memory(I, st, doc)) { repaint(I); return; }
       if (probe.fence) {
         const status = gl.clientWaitSync(probe.fence,0,0);
@@ -1916,36 +2193,7 @@ void main(){
     st.stats.layerPourPassBuilds = (st.stats.layerPourPassBuilds || 0) + 1;
     return plan.pourPasses;
   }
-  function bandOrders(st, plan, order, doc, opts, pourSig, liveLayers, liveSignature) {
-    const passes = orderedPasses(st, plan, order);
-    if (!plan.bandOrders || plan.pourSig !== pourSig || plan.liveSignature !== liveSignature) {
-      // Stored pour layers reserve band boundaries even when the current camera
-      // clips them. A visible preview can add another physical layer before commit.
-      const ranks = new Set(passes.map(pass => pass.order));
-      for (const r of doc.pcbDrawing?.pours || []) if (r?.layer && PCB.visible(r.layer, null, opts))
-        ranks.add(passOrder(plan, order, r.layer));
-      if (liveLayers) for (const layer of liveLayers) ranks.add(passOrder(plan, order, layer));
-      plan.bandOrders = [...ranks].sort((a, b) => a - b);
-      plan.pourSig = pourSig;
-      plan.liveSignature = liveSignature;
-      st.stats.layerBandBuilds = (st.stats.layerBandBuilds || 0) + 1;
-    }
-    return plan.bandOrders;
-  }
-  // The layers drawBoard paints text-layer objects on: their own layer for labels, keepouts and dimensions; for parts,
-  // the footprint layers with text, the overlay (designator) and the source labels' layers.
-  function textLayers(doc, defs, items) {
-    const out = new Set();
-    for (const i of items) {
-      if (i.kind !== "part") { out.add(boardLayer(i)); continue; }
-      const def = PCB.readDefinition(defs,i.def,doc);
-      if (!def?.footprint) continue;
-      for (const g of PCB.footprintLayers(i, def.footprint)) if (g.shapes.some(x => x.kind === "text")) out.add(g.layer);
-      for (const layer of PCB.partTextLayers(doc,i,def)) out.add(layer);
-    }
-    return out;
-  }
-  function draw(I, st, doc, defs, opts, cam, c, text, list, coverage, wireResult, moving = wireResult === undefined) {
+  function draw(I, st, doc, defs, opts, cam, c, list, coverage, wireResult, moving = wireResult === undefined) {
     const [cx, cy, scale, flipped, width, height, dpr] = cam, gl = st.gl, S = st.scene, P = st.prog, sys = PCB.system;
     const kinds = PCB.opacity, layerAlpha = PCB.layerAlpha || (() => 1);
     // The view's device size: the backing can be larger while a pane resizes (place).
@@ -2113,12 +2361,27 @@ void main(){
       if (blind) { v3(u.u_holeA, PCB.color(l.rep.fromLayer)); v3(u.u_holeB, PCB.color(l.rep.toLayer)); }
       geometry(b);
     };
-    const tris = (b, color, alpha) => {
-      if (!b.n) return;
+    const captionInk = land => G.WaffleCanvas.lightInk(land) ? "#000000" : sys.padText;
+    const glyphs = (b, layer, l, alpha) => {
+      const A = b.n && S.captions && !fault("padText") ? glyphTexture(st) : null;
+      if (!A) return;
+      bytes += upload(st, b);
+      const u = use(P.glyph), C = CAPTION, rep = l.rep || null;
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, A.tex);
+      gl.uniform2f(u.u_cell, C.w, C.h); gl.uniform2f(u.u_atlas, A.w, A.h); gl.uniform1f(u.u_spread, C.spread);
+      // padText: dark letters on a light land, else the pad text colour. A lit land takes the selection colour.
+      v3(u.u_ink, captionInk(PCB.ink(layer, rep, opts, false))); v3(u.u_inkLit, captionInk(PCB.ink(layer, rep, opts, true)));
+      v3(u.u_inkVia, captionInk(PCB.viaInk(l.rep || {}, opts, false)));
+      // padText: a caption fades with its land.
+      gl.uniform2f(u.u_alpha, alpha * kinds.pad, alpha * kinds.via);
+      geometry(b);
+    };
+    const tris = (b, color, alpha, first = 0, end = b.n) => {
+      if (end <= first) return;
       bytes += upload(st, b);
       const u = use(P.tri);
       v3(u.u_color, color); gl.uniform1f(u.u_alpha, alpha);
-      geometry(b);
+      geometry(b, first, end);
     };
     // Segments under an opacity below 1: their union (MAX blending into a texture) composited once, so a
     // track's joints are not blended twice (a Canvas stroke covers each pixel once).
@@ -2143,6 +2406,32 @@ void main(){
       gl.uniform4f(u.u_maskInk,0,0,0,0);
       gl.uniform3f(u.u_xf, 1, 0, 0); gl.uniform1f(u.u_wrap, 0); gl.uniform2f(u.u_tsize, W, H);
       gl.bindVertexArray(st.empty); gl.drawArrays(gl.TRIANGLES, 0, 3);
+    };
+    // Keep-out and cutout guides of a layer: hatch, bands, then the dashed lines over both.
+    const inView = b => {
+      if (!zoomed) return true;
+      const pages = b.pages || (b.pages = []);
+      for (let s = 0; s < b.n; s += PAGE) {
+        const q = pages[s / PAGE] || (pages[s / PAGE] = pageBounds(b, s, c.boxes));
+        if (q[2] >= x0 && q[3] >= y0 && q[0] <= x1 && q[1] <= y1) return true;
+      }
+      return false;
+    };
+    const guides = (l, color, alpha) => {
+      if (l.kfill.n) {
+        bytes += upload(st, l.kfill);
+        const u = use(P.hatch ||= program(gl, SRC.hatch));
+        v3(u.u_color, color); gl.uniform1f(u.u_alpha, alpha);
+        geometry(l.kfill);
+      }
+      // A band is one Canvas stroke at 35 %: its segments are unioned, and only when one is in view.
+      if (l.kband.n && inView(l.kband)) unionSegs(l.kband, color, alpha * .35, {});
+      if (l.kdash.n) {
+        bytes += upload(st, l.kdash);
+        const u = use(P.dash ||= program(gl, SRC.dash));
+        v3(u.u_color, color); gl.uniform1f(u.u_alpha, alpha); gl.uniform1f(u.u_guides, opts.hideRegionGuides ? 0 : 1);
+        geometry(l.kdash);
+      }
     };
     if (substrate) segs(S.edge, sys.edge, 1);
     ui(I, st, opts, cam, doc, segs, blobs);
@@ -2209,20 +2498,14 @@ void main(){
       const k2 = passes.findIndex(p => p.layer === "Bottom");
       if (k2 >= 0) passes.push(...passes.splice(k2, 1));
     }
-    // The text layer goes under the first pass at through-hole order (Multi) or above.
-    // In Board Planning the layer also holds the region tints, which canvas.js paints over every layer: it goes last.
-    // Text bands (textLayer) go under the first pass at their band's order or above, the rest after the last pass.
-    const bands = text?.bands || [];
-    let bandAt = 0;
-    const textUpTo = o => { while (bandAt < bands.length && bands[bandAt].next <= o) textPass(bands[bandAt++]); };
-    const textPass = band => {
+    // A layer's pour coverage texture (pourCoverage), painted for this camera: a mask in the pours' ink, or colour.
+    const coveragePass = band => {
       if (!band.tex || band.offscreen) return;
       const u = use(P.copy);
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, band.tex); gl.uniform1f(u.u_alpha, 1); gl.uniform1f(u.u_straight, 1);
       if (band.ink) { const v = rgb(band.ink); gl.uniform4f(u.u_maskInk,v[0],v[1],v[2],1); }
       else gl.uniform4f(u.u_maskInk,0,0,0,0);
-      const xf = text?.xf || [1, 0, 0]; gl.uniform3f(u.u_xf, xf[0], xf[1], xf[2]); gl.uniform1f(u.u_wrap, text?.wrap ? 1 : 0);
-      gl.uniform2f(u.u_tsize, text?.w || W, text?.h || H);
+      gl.uniform3f(u.u_xf, 1, 0, 0); gl.uniform1f(u.u_wrap, 0); gl.uniform2f(u.u_tsize, W, H);
       gl.bindVertexArray(st.empty); gl.drawArrays(gl.TRIANGLES, 0, 3);
     };
     // Draw each selected track's edit handles after its segments. Later artwork on the
@@ -2247,12 +2530,10 @@ void main(){
     };
     passes.forEach(({key, layer, l, order}) => {
       const rs = pours.get(key);
-      textUpTo(order);
       if (fault("offset")) { ox = layer === "Top" ? 1 / k : 0; cur = null; }
       const base = layerAlpha(layer), ink = PCB.ink(layer, l?.rep || null, opts, false);
-      const bandPours = text?.pours && text.exact.has(layer);
-      if (coverage?.has(layer)) textPass(coverage.get(layer));
-      else if (!bandPours) for (const r of rs || []) {
+      if (coverage?.has(layer)) coveragePass(coverage.get(layer));
+      else for (const r of rs || []) {
         const v = rgb(PCB.ink(r.layer, r, opts, !!opts.highlight && opts.highlight === r.net));
         // A Repour All reveal (pour-anim.js): the region's alpha, and its sweep as scissor columns.
         const A = G.WafflePourAnim?.gpu?.(r, cam, W);
@@ -2262,36 +2543,46 @@ void main(){
         if (A) gl.disable(gl.SCISSOR_TEST);
       }
       finishFans();
-      if (text?.exact?.has(layer)) return;
       const chosen = handleAt.get(layer);
       if (!l) { handles(chosen, base); return; }
       // Net colours only where the 2D view shows them: not on dimmed layers.
       const tintOn = !(lm === "dim" && !PCB.onLayer(layer, active, l.rep));
-      tris(l.tri, ink, base);
-      if (base * Math.min(1, kinds.track) < 1) {
-        unionSegs(l.seg, ink, base, {tint: tintOn});
-        handles(chosen, base);
-      } else if (chosen) {
-        const stops = chosen.map(item => {
-          let end = l.seg.n;
-          for (const [buffer, first, count] of S.recs.get(item.id) || []) if (buffer === l.seg) end = first + count;
-          return {item, end};
-        }).sort((a, b) => a.end - b.end);
-        let first = 0;
-        for (const stop of stops) {
-          segs(l.seg, ink, base, {tint: tintOn, first, end: stop.end});
-          handles([stop.item], base);
-          first = stop.end;
-        }
-        segs(l.seg, ink, base, {tint: tintOn, first});
-      } else segs(l.seg, ink, base, {tint: tintOn});
+      // The layer's fills and lines. What draws between runs of its segments, by the segment slot it precedes:
+      // a selected track's handles after that track and, where net-coloured tracks share a copper layer with
+      // filled graphics, each fill in document order (Canvas paints one object at a time, so a fill covers the
+      // tracks before it and lies under the ones after).
+      const translucent = base * Math.min(1, kinds.track) < 1, between = [];
+      const fills = tint.byNet && tintOn && l.tri.n && l.seg.n && PCB.index(layer) >= 0 ? fillOrder(S, l) : null;
+      // A union pass covers the whole view: a translucent layer orders at most a few fills.
+      if (fills && !(translucent && fills.length > 8)) for (const f of fills) between.push({at: f.at, draw: () => tris(l.tri, ink, base, f.first, f.end)});
+      else tris(l.tri, ink, base);
+      if (chosen && !translucent) for (const item of chosen) {
+        let end = l.seg.n;
+        for (const [buffer, first, count] of S.recs.get(item.id) || []) if (buffer === l.seg) end = first + count;
+        between.push({at: end, draw: () => handles([item], base)});
+      }
+      between.sort((a, b) => a.at - b.at);
+      const lines = (first, end) => {
+        if (end <= first) return;
+        if (translucent) unionSegs(l.seg, ink, base, {tint: tintOn, first, end});
+        else segs(l.seg, ink, base, {tint: tintOn, first, end});
+      };
+      let drawn = 0;
+      for (const step of between) { lines(drawn, step.at); step.draw(); drawn = Math.max(drawn, step.at); }
+      lines(drawn, l.seg.n);
+      if (translucent) handles(chosen, base);
       blobs(l.blob, ink, base, l);
       if (opts.viaMarks !== false) blobs(l.viaMarks, ink, base);
       tris(l.ptri, ink, base);
       if (base < 1) unionSegs(l.pseg, ink, base, {}); else segs(l.pseg, ink, base);
       blobs(l.pblob, ink, base, l);
+      guides(l, ink, base);
+      glyphs(l.cap, layer, l, base);
+      // Lettering below its smallest readable size submits nothing (its boxes aside).
+      const readable = scale > l.xseg.textFrom;
+      if (readable || l.xtri.textBoxes) tris(l.xtri, ink, base);
+      if (readable) { if (base < 1) unionSegs(l.xseg, ink, base, {}); else segs(l.xseg, ink, base); }
     });
-    textUpTo(Infinity);
     if (showWires && moving) {
       const hl = !!opts.highlight;
       const wireOpts = {onlyLit: hl ? 1 : 0, minmul: hl ? 1.5 : 1, tintmul: hl ? 4 / 3 : 1.5, tint: true};
@@ -2357,382 +2648,57 @@ void main(){
     }
   }
 
-  // What the 2D layers draw in this frame: the viewport, the objects canvas.js's drawBoard keeps (parts for their
-  // text and selection boxes, labels, keepouts, dimensions) and, once pads are large enough for their numbers,
-  // every object in view. A view of the whole board takes the scene's list instead of a query.
+  // A frame's view for the 2D top layer and pour coverage: the viewport, whether the active layer is painted
+  // above everything, and the options for a flipped board. It also settles the order of layers that tie in
+  // PCB.order, which canvas.js paints in the order it meets them in view.
   function scope(I, st, doc, defs, opts, cam, list, retainQuery = true) {
     const [cx, cy, scale, flipped, width, height] = cam;
     const e = 7 / scale, x0 = (flipped ? width / 2 : -width / 2) / scale + cx, x1 = (flipped ? -width / 2 : width / 2) / scale + cx;
     const viewport = [Math.min(x0, x1) - e, -height / 2 / scale + cy - e, Math.max(x0, x1) + e, height / 2 / scale + cy + e];
     const S = st.scene, c = S.cache, B = c.bounds;
-    const whole = B && viewport[0] <= B[0] && viewport[1] <= B[1] && viewport[2] >= B[2] && viewport[3] >= B[3];
-    const padDetails = S.maxPad * scale > PCB.padCaptionMinPx && typeof I.padText === "function" && !fault("padText");
-    let items, all = null;
-    if (whole && !padDetails) {
-      if (!S.two) S.two = c.all.filter(twoD);
-      items = S.two;
-    } else {
-      // Stationary tool frames share the same ordered geometry. Apply current hidden ids below.
-      const rev = c.rev, keep = retainQuery && rev != null && G.WaffleSpatial;
-      const prior = keep && S.viewItems;
-      if (prior && prior.rev === rev && viewport.every((edge, i) => edge === prior.viewport[i])) {
-        ({all, items} = prior);
-      } else {
-        all = I.query(doc, defs, viewport);
-        items = all.filter(twoD);
-        if (keep) S.viewItems = {rev, viewport, all, items};
-      }
-    }
-    const rawItems = G.WaffleSpatial ? all || c.all : doc.items, rev = c.rev;
-    if (goneIds(opts)?.length) { const gone = new Set(goneIds(opts)); items = items.filter(i => !gone.has(i.id)); if (all) all = all.filter(i => !gone.has(i.id)); }
-    // A layer painted above everything (the active layer in dim and single-layer modes, or an active
-    // non-copper layer): its text goes on the top 2D layer, all other text in the text layer under it.
+    // A layer painted above everything: the active layer in dim and single-layer modes, or an active non-copper layer.
     const active = opts.layer || "Top", top = PCB.order(active, active, opts.layerMode) >= 200;
     const o2 = flipped ? {...opts, flipped: true} : opts;
     const plan = layerPlan(st, opts, flipped);
     // Single-layer mode shows only the active layer and spanning Multi copper, whose ranks differ.
     const tied = opts.layerMode !== "single" && I.paintOrder && plan.tied;
-    const stored = doc.pcbDrawing?.pours, preview = list && list !== stored;
     const key = tied ? [c.rev, ...cam, active, opts.layerMode, ...(opts.hidden || []), opts.highlight || "", opts.selected,
       ...(opts.selectedIds || []), ...(goneIds(opts) || [])].join("|") : null;
     const orderChanged = tied && (key !== S.orderKey || S.orderPours !== list);
-    let pourLayers = null;
-    if (list?.length && (orderChanged || preview)) {
-      for (const r of list) {
+    if (orderChanged) {
+      let pourLayers = null;
+      for (const r of list || []) {
         const b = r?.bounds;
         if (!Array.isArray(b) || b.length !== 4 || !PCB.visible(r.layer, r, opts) ||
             b[0] > viewport[2] || b[1] > viewport[3] || b[2] < viewport[0] || b[3] < viewport[1]) continue;
         (pourLayers ||= new Set()).add(r.layer);
       }
-    }
-    if (orderChanged) {
       // The reference painter visits visible pours before its board items.
       // Their layer sequence can change a tie even for an existing bucket.
       const contribution = pourLayers ? JSON.stringify([...pourLayers].sort((a, b) => plan.rank(a) - plan.rank(b))) : "";
       if (key !== S.orderKey || contribution !== S.orderPourSignature) {
+        // The objects in view (the scene's list when the whole board is). Stationary tool frames share one query.
+        let all = null;
+        if (!(B && viewport[0] <= B[0] && viewport[1] <= B[1] && viewport[2] >= B[2] && viewport[3] >= B[3])) {
+          const rev = c.rev, keep = retainQuery && rev != null && G.WaffleSpatial, prior = keep && S.viewItems;
+          if (prior && prior.rev === rev && viewport.every((edge, i) => edge === prior.viewport[i])) all = prior.all;
+          else {
+            all = I.query(doc, defs, viewport);
+            if (keep) S.viewItems = {rev, viewport, all};
+          }
+          if (goneIds(opts)?.length) { const gone = new Set(goneIds(opts)); all = all.filter(i => !gone.has(i.id)); }
+        }
         const exact = I.paintOrder(doc, defs, o2, all || c.all, viewport, list);
         const names = [...new Set([...exact, ...[...S.layers.values()].map(l => l.layer)])].sort((a, b) => plan.rank(a) - plan.rank(b));
         if (S.order?.size !== names.length || names.some((layer, i) => S.order.get(layer) !== i))
           S.order = new Map(names.map((l, i) => [l, i]));
-        S.orderKey = key; S.orderPourSignature = contribution; S.orderSignature = names.join(",");
+        S.orderKey = key; S.orderPourSignature = contribution;
       }
       S.orderPours = list;
     } else if (!tied) {
-      S.order = null; S.orderKey = null; S.orderPours = null; S.orderSignature = "";
+      S.order = null; S.orderKey = null; S.orderPours = null;
     }
-    let liveLayers = null;
-    if (preview && pourLayers) {
-      const storedLayers = new Set();
-      for (const r of stored || []) storedLayers.add(r?.layer);
-      for (const layer of pourLayers) if (layer && !plan.buckets.has(layer) && !storedLayers.has(layer) && PCB.visible(layer, null, opts))
-        (liveLayers ||= new Set()).add(layer);
-    }
-    const liveSignature = liveLayers ? JSON.stringify([...liveLayers].sort()) : "";
-    return {viewport, items, all, rawItems, rev, padDetails, top, active, o2, liveLayers, liveSignature};
-  }
-  function inkTouches(boxes, viewport, item, bounds) {
-    const b = bounds || boxes.get(item);
-    return !b || b[0] <= viewport[2] && b[1] <= viewport[3] && b[2] >= viewport[0] && b[3] >= viewport[1];
-  }
-  // The text layer: drawBoard of those objects into its own canvas, composited by the GPU in layer order (under
-  // through-hole copper and a layer painted above everything; connection lines over it), as the 2D path orders
-  // them. Redrawn and uploaded only when its key changes (camera, edits, view options, colours), so pointer
-  // and tool frames reuse it as it is.
-  // area: [x, y, w, h] device pixels: paint and upload only that part of T's bands (an idle slice of the
-  // text for a new camera, textSlices), never answering from T's key.
-  // fresh: T's bands are new for this camera (wideNow): bands without art stay without a texture.
-  function textLayer(I, st, doc, defs, opts, cam, V, pours, T = st.text, area = null, timing, fresh = false) {
-    const [cx, cy, scale, flipped, width, height, dpr] = cam, gl = st.gl, S = st.scene, W = I.canvas.width, H = I.canvas.height;
-    let sig = "";
-    for (const k in PCB.system) sig += PCB.system[k];
-    for (const l of ["Silk", "Bottom silk", "Top", "Bottom", "Mechanical", "Keepout", ...S.layers.keys()]) sig += PCB.color(l);
-    const planning = !!(G.WaffleStackup?.isPlanning?.() && G.WaffleRigidFlex);
-    // Canvas composites one stroked or filled object at a time. Keep that order for translucent
-    // layers and when net-coloured tracks can overlap a filled graphic on the same copper layer.
-    const netColours = opts.netColors?.size && !fault("netColor");
-    const exact = new Set();
-    for (const l of S.layers.values()) if (PCB.visible(l.layer, l.rep, opts) &&
-      (PCB.layerAlpha(l.layer) < 1 || PCB.opacity.track < 1 && l.seg.n ||
-      netColours && PCB.index(l.layer) >= 0 && l.seg.n && l.tri.n ||
-      (PCB.opacity.pad < 1 || PCB.opacity.via < 1) && (l.blob.n || l.pblob.n))) exact.add(l.layer);
-    let details = null;
-    if (V.padDetails && V.all) {
-      const key = [S.rev, S.stackEpoch, ...cam, V.active, opts.layerMode, opts.netNames, ...(opts.hidden || []), ...(goneIds(opts) || [])].join("|");
-      if (S.padDetailsKey !== key) {
-        S.padDetailsKey = key; S.padDetails = padDetails(V.all, defs, scale, V.o2, doc);
-        const occlusionStart = timing ? now() : 0;
-        S.coveredDetails = coveredPadDetails(I, doc, defs, S.padDetails);
-        if (timing) timing.occlusion += now() - occlusionStart;
-      }
-      details = S.padDetails;
-      for (const layer of S.coveredDetails) exact.add(layer);
-    }
-    // Static pours under translucent tracks share their ordered layer's coverage. A tile patch or
-    // animated reveal keeps its own GPU pass so it can move without refreshing these textures.
-    const bandPours = exact.size && PCB.opacity.track > 0 && PCB.opacity.track < 1 && !opts.transientGeometry &&
-      pours === doc.pcbDrawing?.pours && !G.WafflePourAnim?.active?.(doc) ? pours : null;
-    const selection = new Set(opts.selectedIds || []);
-    if (opts.selected != null) selection.add(opts.selected);
-    if (!V.padDetails && !exact.size) for (const id of selection) {
-      const item = S.byId.get(id);
-      if (!item || !twoD(item)) selection.delete(id);
-    }
-    // A band carrying copper must repaint when the idle-built display contours become available.
-    const rest = [planning, opts.planning?.region, opts.planning?.line ? JSON.stringify(opts.planning.line) : "", V.padDetails, S.cache.docSig, flipped, W, H, width, height, dpr, V.active, V.top, opts.layerMode, opts.hidden?.size ? [...opts.hidden].join("\u0001") : "",
-      opts.highlight || "", goneIds(opts)?.join(",") || "", sig, opts.netNames !== false, opts.viaMarks !== false,
-      exact.size && opts.netColors?.size ? [...opts.netColors].join(",") : "", [...exact].join(","), S.orderSignature, V.liveSignature,
-      !!G.WaffleDesignators, !!G.WafflePCBText, PCB.opacity.track, PCB.opacity.pad, PCB.opacity.via,
-      bandPours ? PCB.opacity.pour : "", bandPours ? pourLodKey(scale,dpr) : "",
-      ...Object.entries(PCB.layerOpacity || {}), S.stackEpoch].join("|") + "|" + cx + "," + cy + "," + scale;
-    const key = rest + "|" + S.textRev + "|" + (V.padDetails ? S.padRev : "") + "|" + (exact.size ? S.rev : "") + "|" + JSON.stringify([...selection]);
-    const modelChanged = T.scene !== S.id || T.rev !== S.rev;
-    if (T.scene !== S.id) { T.scene = S.id; T.key = null; }
-    // Bands a pan moved (scrollText) hold the view around another camera: drawn afresh.
-    const rolled = T.valid && (T.valid[0] || T.valid[1]);
-    if (rolled) { T.key = null; T.valid = [0, 0]; }
-    if (!area && T.key === key && T.pours === bandPours) { T.rev = S.rev; st.stats.acc.textHits++; return T.empty ? null : T; }
-    // Which parts of the key changed (stats().textWhy: benchmarks see why the text layer was redrawn).
-    if (T.key) { const a = T.key.split("|"), b = key.split("|"); st.stats.textWhy = b.map((x, k) => x === a[k] ? -1 : k).filter(k => k >= 0).join(","); }
-    const t = now();
-    // A land's lettering belongs to its copper layer. Later copper, including thermal vias inside a part,
-    // covers it in exactly the same position as it does on the 2D board.
-    if (exact.size && !V.all) V.all = I.query(doc, defs, V.viewport);
-    const lod = exact.size ? I.lodFor(doc, V.all, opts, V.viewport) : null;
-    const delta = S.damage;
-    // An edit with a known set of changed objects repaints only their boxes. Pours that changed with it
-    // (a live drag's tile patches) matter only when the bands carry pours (bandPours).
-    const edited = !!delta && T.rev === delta.from && S.rev === delta.to &&
-      (delta.known || delta.itemsKnown && (!delta.poursChanged || !bandPours));
-    const editedBox = edited ? delta.box : null;
-    const local = !area && T.key && !T.empty && T.appearance === rest && T.pours === bandPours && !planning &&
-      (T.rev === S.rev || edited && (!exact.size || !lod));
-    let damage = editedBox;
-    if (local) for (const id of new Set([...selection, ...T.selection])) {
-      if (selection.has(id) === T.selection.has(id)) continue;
-      const b = S.cache.boxes.get(S.byId.get(id));
-      damage = mergeBounds(damage, b);
-    }
-    T.key = key; T.appearance = rest; T.selection = selection; T.rev = S.rev; T.planning = planning; T.exact = exact; T.pours = bandPours; T.empty = !exact.size && !details?.size && (!V.items.length || V.top && opts.layerMode === "single") && !planning;
-    if (T.empty) {
-      T.strip = T.canvas = T.ctx = null;
-      // Keep storage warm across a camera move. An empty replacement or edit
-      // has no artwork to keep from the previous document revision.
-      if (modelChanged && T.bands?.length) {
-        releaseTextBands(st, T);
-        T.bands.length = 0;
-      }
-      return null;
-    }
-    // Drawn on the view's own canvas (cleared again by the top layer after the copy): the browser rasterizes
-    // its text exactly as on the 2D path, which a detached canvas does not (glyph coverage differs there).
-    T.canvas = I.ctx.canvas; T.ctx = I.ctx;
-    // Bands: canvas.js paints a layer's text in that layer's pass, so text goes in one texture per gap between
-    // GPU passes (e.g. Bottom overlay text under the Top overlay's line art, Mechanical text under the copper).
-    // band.next is the order of the GPU pass it goes under (Infinity: above them all, Board Planning).
-    const plan = layerPlan(st, opts, flipped), order = S.order;
-    const ord = layer => passOrder(plan, order, layer);
-    const gpuOrders = bandOrders(st, plan, order, doc, opts, S.cache.pourSig, V.liveLayers, V.liveSignature);
-    const nextOf = l => { const t = ord(l); for (const o of gpuOrders) if (o > t) return o; return Infinity; };
-    const job = area && !planning &&
-      (st.textJob?.T === T ? st.textJob : st.wideText?.T === T ? st.wideText : null);
-    const owner = job?.V === V ? job : null;
-    // A slice job reuses its viewport, but a draft or a newly loaded designator module can change its layers.
-    const store = G.WaffleUndoStore, version = owner && store?.documentVersions?.(doc), labelLayer = G.WaffleDesignators?.labelLayer;
-    // A verified native document also has a stable floor before Undo captures its first baseline.
-    const verifiedFloor = owner && !version ? store?.verifiedDocumentVersion?.(doc) : null;
-    const verifiedLibrary = verifiedFloor == null ? null : store.libraryVersion?.();
-    const cached = owner?.layerScan, prior = cached?.version;
-    const sameVersion = version ? prior && prior.floor === version.floor && prior.seq === version.seq && prior.items === version.items &&
-      prior.outer === version.outer && prior.library === version.library && prior.project === version.project :
-      !prior && verifiedFloor != null && verifiedFloor === cached?.verifiedFloor && verifiedLibrary === cached.verifiedLibrary;
-    let textLayersInView;
-    if (sameVersion && cached.store === store && cached.doc === doc && cached.defs === defs &&
-        cached.items === V.items && cached.labelLayer === labelLayer) {
-      textLayersInView = cached.layers;
-    } else {
-      if (owner) owner.layerScan = null;
-      textLayersInView = textLayers(doc, defs, V.items);
-      if (owner && (version || verifiedFloor != null)) owner.layerScan = {version, verifiedFloor, verifiedLibrary,
-        store, doc, defs, items: V.items, labelLayer, layers: textLayersInView};
-    }
-    const textOrders = [...textLayersInView].filter(l => !(V.top && l === V.active));
-    const orderedBands = new Set(Array.from(exact, nextOf));
-    const observeLayers = opts.recordLayer || opts.clipLayer;
-    const need = [...new Set([...textOrders.map(nextOf), ...Array.from(details?.keys() || [], nextOf), ...orderedBands])].sort((x, y) => x - y);
-    // Board Planning's tints (and the pad text under them) go over every layer: a band above all passes.
-    if (!need.length || planning && need[need.length - 1] !== Infinity) need.push(Infinity);
-    const last = need[need.length - 1], own = new Set(need.slice(0, -1));
-    // A band's drawBoard hides every other band's layers; the last band takes any layer the scan missed.
-    class Hide extends Set { constructor(base, keep) { super(base); this.keep = keep; } has(l) { return super.has(l) || !this.keep(l); } get size() { return super.size + 1; } }
-    const o3 = V.top ? {...V.o2, hidden: new Set([...(opts.hidden || []), V.active])} : V.o2;
-    const bands = T.bands || (T.bands = []);
-    let sx = 0, sy = 0, sw = W, sh = H, items = V.items, all = V.all, entries = list => list, clipped = false;
-    const sameBands = bands.length === need.length && bands.every((b, i) => b.next === need[i]);
-    // Nothing the bands draw changed (a pour-only revision, or a selection already shown).
-    if (local && !damage && sameBands) return T;
-    let areaBox = null;
-    if (area) {
-      // The slice's world box: device pixels through the view's own transform (flipped X included).
-      const o = I.worldToScreen([0, 0]), u = I.worldToScreen([1, 1]), wx = px => (px / dpr - o[0]) / (u[0] - o[0]), wy = py => (py / dpr - o[1]) / (u[1] - o[1]);
-      const xa = wx(area[0]), xb = wx(area[0] + area[2]), ya = wy(area[1]), yb = wy(area[1] + area[3]);
-      areaBox = [Math.min(xa, xb), Math.min(ya, yb), Math.max(xa, xb), Math.max(ya, yb)];
-    }
-    if (local && damage && sameBands || areaBox) {
-      const b = areaBox || damage, margin = 8;
-      [sx,sy,sw,sh] = areaBox ? area : damagePixels(I,b,dpr,margin*dpr,W,H);
-      if (sw <= 0 || sh <= 0) return T;
-      const e = (margin + 2) / scale;
-      const near = i => { const v = S.cache.boxes.get(i); return !v || (v[2] >= b[0] - e && v[0] <= b[2] + e && v[3] >= b[1] - e && v[1] <= b[3] + e); };
-      // Only what reaches the uploaded area is drawn: the layer's text, its ordered copper and pad captions.
-      items = V.items.filter(near);
-      if (all && exact.size) all = all.filter(near);
-      entries = (list, captions) => list.filter(entry => {
-        if (!near(entry.parent || entry.p)) return false;
-        const box = captions?.bounds.get(entry);
-        if (box === undefined || box && box[0] < sx + sw && box[1] < sy + sh && box[2] > sx && box[3] > sy) return true;
-        captions.culled = true;
-        return false;
-      });
-      // WebKit rasterizes the long copper that crosses the area only where it is uploaded. (A clip changes
-      // Chromium's antialiasing, so there the layer stays byte for byte what a whole repaint gives.)
-      clipped = READBACK;
-    }
-    while (bands.length > need.length) { gl.deleteTexture(bands.pop().tex); st.checkMemory = true; }
-    if (T.w !== W || T.h !== H) { releaseTextBands(st, T); bands.length = 0; T.w = W; T.h = H; }
-    const g = T.ctx, o = I.worldToScreen([0, 0]);
-    const textOptions = {...o3, skipPartBoxes: true, gpu: i => !twoD(i)};
-    const freshRows = !!job || fresh && !planning;
-    let prepared;
-    if ((freshRows || !area && !local && need.length > 1) && !exact.size && I.collectBoardLayers &&
-        !opts.partBoxesOnly && !opts.recordLayer && !opts.clipLayer) {
-      // Each layer still paints in its original band, but all bands share one object scan.
-      // Do not retain this viewport's groups in the pan-strip painter.
-      const start = now();
-      const canMeasure = clipped && owner?.layerScan && details?.size;
-      const fonts = canMeasure ? I.ctx.canvas.ownerDocument?.fonts : null;
-      let captionBoxes;
-      if (canMeasure && fonts?.status !== "loading") {
-        const ready = fonts?.ready, fontCount = fonts?.size, old = owner.captionBoxes;
-        if (old?.scope === owner.layerScan && old.key === key && old.details === details &&
-            old.fonts === fonts && old.ready === ready && old.fontCount === fontCount) captionBoxes = old;
-        else owner.captionBoxes = captionBoxes = {scope:owner.layerScan,key,details,fonts,ready,fontCount,bounds:new Map(),W,H};
-        // Measure a few captions only as their ordinary draw reaches a slice, after the first row.
-        captionBoxes.remaining = sy === 0 ? 0 : 64;
-      } else if (owner) owner.captionBoxes = null;
-      const {ordered, selectedParts} = I.collectBoardLayers(items,doc,defs,scale,textOptions,null,V.viewport,null);
-      const grouped = new Map(need.map(next => [next,{ordered:[],selectedParts,captions:null,captionBoxes}]));
-      const forLayer = layer => {
-        const next = nextOf(layer);
-        return grouped.get(own.has(next) ? next : last);
-      };
-      for (const pass of ordered) forLayer(pass.layer).ordered.push(pass);
-      if (freshRows) {
-        for (const [layer, list] of details || []) {
-          const captions = entries(list, captionBoxes);
-          if (captions.length) (forLayer(layer).captions ||= new Map()).set(layer, captions);
-        }
-        entries = list => list;
-      }
-      prepared = grouped;
-      st.stats.acc.board += now() - start;
-    } else if (owner) owner.captionBoxes = null;
-    // One band's content for its pass (in g's current transform), from these objects: also how a pan draws
-    // the strips it uncovers (scrollText), with the objects there.
-    const copperBand = next => orderedBands.has(next) || !!observeLayers && exact.size > 0;
-    function paintBand(g, next, items, all, details, entries, viewport, painted, bounds, layers) {
-      const bandBounds = bounds?.include;
-      const mine = next === last ? l => !own.has(nextOf(l)) : l => nextOf(l) === next;
-      if (copperBand(next)) I.drawBoard(g, all, doc, defs, scale, {...V.o2, skipPartBoxes: true, hidden: new Hide(opts.hidden || [], l => exact.has(l) && mine(l))}, bandPours, viewport, lod, painted, bandBounds);
-      for (const [layer, list] of details || []) if (!exact.has(layer) && mine(layer)) {
-        const captions = entries(list);
-        if (painted) for (const {parent,p} of captions) painted(parent || p);
-        paintPadDetails(I, g, captions, layer, scale, V.o2, bounds?.glyph, layers?.captionBoxes);
-      }
-      // Each glyph is drawn once in its layer. Component selection rectangles go over all layers.
-      const options = exact.size || need.length > 1 ?
-        {...textOptions, hidden: new Hide(o3.hidden || [], l => !exact.has(l) && mine(l))} : textOptions;
-      I.drawBoard(g, items, doc, defs, scale, options, null, viewport, null, painted, bandBounds, layers);
-    }
-    // A pan can extend these bands only while they hold just text and pad captions drawn for this camera.
-    T.valid = [0, 0];
-    // drawBoard reports unknown bounds for copper drawn with level of detail, so a pan uploads each piece of those bands whole.
-    T.strip = planning ? null : {paintBand, need: need.slice(), exact, lod: !!lod, wholeBands: lod ? need.map(copperBand) : null,
-      cam: cam.slice(), padDetails: V.padDetails, o2: V.o2, gone: goneIds(opts)};
-    // A raster callback can be interrupted by a foreground paint. Attribute
-    // its transfers to the job that started it.
-    const uploadCounter = area && T === st.wideText?.T ? "wideSliceUploadBytes" :
-      area && T === st.textJob?.T ? "textSliceUploadBytes" : "textUpload";
-    let uploaded = 0;
-    for (let n = 0; n < need.length; n++) {
-      const next = need[n];
-      // Linear: a gesture frame samples it moved and scaled; at rest it is sampled at pixel centres.
-      const band = bands[n] ||= {tex:null};
-      band.next = next;
-      const layers = prepared?.get(next), row = freshRows && layers;
-      // A fresh slice writes these rows once. Empty rows stay transparent in the new texture.
-      if (row && !row.ordered.length && !row.captions) continue;
-      g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = "source-over";
-      if (clipped) g.clearRect(sx, sy, sw, sh); else g.clearRect(0, 0, W, H);
-      if (clipped) { g.save(); g.beginPath(); g.rect(sx, sy, sw, sh); g.clip(); }
-      g.setTransform((flipped ? -scale : scale) * dpr, 0, 0, scale * dpr, o[0] * dpr, o[1] * dpr); g.lineJoin = "round"; g.lineCap = "round";
-      const t1 = now();
-      // In a full WebKit paint, remember whether any of this band’s art can reach the canvas.
-      // Keep the ordered band descriptor so a pan can paint into it if ink comes into view.
-      let ink = !READBACK || !!area || local || T.planning || !!lod;
-      const painted = (item, bounds) => ink ||= inkTouches(S.cache.boxes, V.viewport, item, bounds);
-      // Only the bands that actually paint ordered copper inherit its unknown LOD bounds.
-      const bounds = READBACK && !area && !local && !rolled && !T.planning && !(lod && (orderedBands.has(next) || observeLayers)) ?
-        bandRectangle(W,H,true) : null;
-      paintBand(g, next, items, all, row ? row.captions : details, entries, V.viewport, ink ? null : painted, bounds, layers);
-      st.stats.acc.board += now() - t1;
-      // Board Planning mode (key 1): regions as tinted areas, bend lines dashed with labels, under the connection lines.
-      // The layer goes over every board layer then, so pad numbers and nets join it, under the tints as in canvas.js.
-      if (T.planning && next === Infinity && !fault("planning")) G.WaffleRigidFlex.drawPlanning(g, doc, {scale, dpr, worldToScreen: I.worldToScreen, selected: opts.planning?.region, line: opts.planning?.line}, defs);
-      if (clipped) g.restore();
-      // Straight (not premultiplied) alpha: the copy shader premultiplies (u_straight).
-      if (ink) {
-        let x = sx, y = sy, w = sw, h = sh, staleInk, regions;
-        if (READBACK) {
-          const current = bounds?.rect(), previous = band.tex ? band.inkRect : null;
-          const oldCells = previous && band.cellExtent === previous ? band.cells : null;
-          band.inkRect = band.cellExtent = current;
-          band.cells = current && bounds?.cells;
-          if (current !== undefined && previous !== undefined) {
-            let box = mergeBounds(current, previous);
-            // A camera jump can put the old and new ink far apart. Clear the old
-            // texels directly when a second upload saves at least 16 KiB of traffic.
-            if (previous && current && pixelArea(previous)*4 <= BLANK_CACHE_BYTES &&
-                pixelArea(box) - pixelArea(current) - pixelArea(previous) >= 4096) {
-              staleInk = previous;
-              box = current;
-            } else if (box) regions = bandReadRegions(band.cells,previous,oldCells,box,W,H);
-            if (box) [x,y,w,h] = [box[0],box[1],box[2]-box[0],box[3]-box[1]];
-            else w = h = 0;
-          }
-        } else band.inkRect = undefined;
-        if (w > 0 && h > 0) {
-          const tex = bandTexture(st,band,W,H), uploadStart = timing ? now() : 0;
-          if (staleInk) {
-            const cw = staleInk[2]-staleInk[0], ch = staleInk[3]-staleInk[1], bytes = cw*ch*4;
-            gl.bindTexture(gl.TEXTURE_2D, tex);
-            gl.texSubImage2D(gl.TEXTURE_2D, 0, staleInk[0], H-staleInk[3], cw, ch,
-              gl.RGBA, gl.UNSIGNED_BYTE, blankTexels(st,bytes));
-            uploaded += bytes;
-          }
-          if (regions) {
-            uploaded += uploadBandRegions(gl, tex, T.canvas, regions, timing);
-          } else if (uploadCanvas(gl,tex,T.canvas,x,y,w,h,gl.RGBA,timing,!!row && job === st.textJob)) {
-            uploaded += w*h*4;
-          }
-          if (timing) timing.upload += now() - uploadStart;
-        }
-      } else if (band.tex) {
-        gl.deleteTexture(band.tex); band.tex = null;
-      }
-    }
-    if (uploaded) st.stats[uploadCounter] = (st.stats[uploadCounter] || 0) + uploaded;
-    st.stats.acc.text += now() - t;
-    return T;
+    return {viewport, top, active, o2};
   }
   // Mutate one settled connection for the pixel gate, keeping the reference path and
   // the editor's connectivity cache intact.
@@ -2833,100 +2799,50 @@ void main(){
       scheduleSliceFrame();
     }
   }
-  function queueTextSlice(job, own) {
+  function queueSlice(job, own) {
     const jobs = own ? cameraSlices : wideSlices;
     jobs.add(job);
     job.cancel = () => { jobs.delete(job); scheduleSliceFrame(); };
     scheduleSliceFrame();
   }
-  // The text layer for a camera, painted a slice of rows at a time in steps of about SLICE_MS, into
-  // textures of its own (memory: one more set of bands while it runs), so neither the frame that ends a
-  // zoom nor anything after it blocks input: that frame scales the layers it has (as a gesture frame does)
-  // and this replaces them once every row is drawn. A camera, revision or visibility change abandons it.
-  // target: the canvas the slices are drawn on: the view's own (whose pixels each slice puts back: the
-  // overlay drawn for this camera) or the wide copy's; cam: the camera to draw for (I.withCamera).
-  function textSlices(I, st, doc, defs, opts, list, name, cam, target, done) {
+  // What a new camera needs besides the retained geometry, in idle steps, so the frame that ends a zoom does
+  // not block input: that frame draws from what it has, and the exact frame follows once this is done. The
+  // steps are the view's scope and then, for the view's own job, its pour coverage, which is painted on the
+  // view's canvas (the overlay there is put back). A camera, revision or visibility change abandons it.
+  // target: the view's canvas, or the wide copy's; cam: the camera to prepare for (I.withCamera).
+  function settleSlices(I, st, doc, defs, opts, list, name, cam, target, done) {
     const own = target === I.canvas, prior = st[name], W = I.canvas.width, H = I.canvas.height;
-    // WebKitGTK can rasterize offscreen without changing this painter's glyphs.
-    // Reserve the full backing alongside the WebGL bytes while the job owns it.
-    const detached = own && webKitGTK && !st.detachedTextLost && bytesOf(st) + backingBytes(st) + W * H * 4 <= capBytes();
-    const copy = own && !prior?.painting && prior?.detached === detached ? prior?.copy : null;
+    const copy = own && !prior?.painting ? prior?.copy : null;
     if (copy) prior.copy = null;
     cancelSlices(st, name);
     const rev = st.scene?.rev, at = I.cam().join();
-    const job = st[name] = {at, T: {key: null}, y: 0, rows: 16, V: null, step, estimate: 1, cancel: null, copy, detached};
-    const queue = () => queueTextSlice(job, own);
-    function matchesRasterLocale(ctx) {
-      // Inherited RTL uses different glyph ordering on detached WebKitGTK canvases.
-      // Accept the English LTR presentation we can reproduce, including ancestor styles.
-      const dir = target.closest?.("[dir]")?.dir, lang = target.closest?.("[lang]")?.lang;
-      const contextDir = ctx.direction, contextLang = ctx.lang;
-      return lang === "en" && (!dir || dir === "ltr") &&
-        (!contextDir || contextDir === "inherit" || contextDir === "ltr") &&
-        (!contextLang || contextLang === "inherit" || contextLang === "en") &&
-        target.ownerDocument.defaultView?.getComputedStyle(target)?.direction === "ltr";
-    }
-    function rasterLost(ctx) {
-      if (!ctx?.isContextLost?.()) return false;
-      st.detachedTextLost = true;
-      return true;
-    }
+    const job = st[name] = {at, V: null, step, estimate: 1, cancel: null, copy};
+    const queue = () => queueSlice(job, own);
     function step(dispatch) {
       job.cancel = null;
       if (st[name] !== job) return;
       const current = views.get(I) === st && !st.lost && st.shown && visible() && st.scene?.rev === rev &&
         I.cache?.doc === doc && I.canvas.width === W && I.canvas.height === H && (own || canPrepaintWide(I));
       if (!current || I.cam().join() !== at) {
-        // Abandon old rows. If only the camera changed, a queued gesture frame may already own the repaint.
+        // Abandon the job. If only the camera changed, a queued gesture frame may already own the repaint.
         cancelSlices(st, name); st.stats.sliceAbandoned = (st.stats.sliceAbandoned || 0) + 1;
         if (own && views.get(I) === st && st.shown) repaint(I,current);
         return;
       }
-      // Steps: the objects in view, then the text key and pad captions, then rows of text,
-      // then pour coverage for this camera (the view's own text only).
-      const t0 = now(), keep = I.ctx, phase = job.phase = (job.phase || 0) + 1, h = phase < 3 ? 0 : Math.min(job.rows, H - job.y);
-      const recorder = h ? G.WaffleDiagnostics?.performance : null, epoch = recorder?.rendererStageEpoch;
-      const timing = own && epoch ? {occlusion:0, upload:0, readback:0} : null;
-      const bandPaintBefore = timing ? st.stats.acc.board : 0;
-      if (phase > 1) st.commandEpoch++;
-      let T = job.T, foreground;
+      const t0 = now(), keep = I.ctx, phase = job.phase = (job.phase || 0) + 1, coverage = own && phase > 1;
+      if (coverage) st.commandEpoch++;
+      let foreground;
       if (own) job.painting = true;
       try {
-        let raster;
-        if (job.detached && (h || job.y >= H) && !matchesRasterLocale(keep)) {
-          if (job.y) throw Error("The presenter locale changed during text rasterization");
-          releaseCanvas(job, "copy"); job.detached = false;
-        }
-        if (job.detached && h) {
-          try {
-            const canvas = job.copy ||= target.ownerDocument.createElement("canvas");
-            canvas.lang = "en"; canvas.dir = "ltr";
-            G.WaffleCanvas.resizeBacking(canvas,W,H);
-            raster = canvas.getContext("2d",keep.getContextAttributes?.());
-          } catch {}
-          if (rasterLost(raster)) {
-            if (job.y) throw Error("The detached text context was lost");
-            raster = null;
-          }
-          if (!raster) { releaseCanvas(job, "copy"); job.detached = false; }
-        }
-        if (own && h && !raster) job.copy = READBACK ? copyRows(target, job.copy, job.y, h) : copyCanvas(target, job.copy);
-        // Terminal coverage and publication still use the visible canvas.
-        else if (own && job.y >= H && st.exact) {
-          const g = job.detached && job.copy?.getContext("2d");
-          if (rasterLost(g)) throw Error("The detached text context was lost");
-          if (g) { g.setTransform(1,0,0,1,0,0); g.globalAlpha = 1; }
-          foreground = job.copy = copyCanvas(target, job.copy);
-        }
-        I.ctx = raster || target.getContext("2d");
+        // Coverage paints on the visible canvas: keep the overlay it shows.
+        if (coverage && st.exact) foreground = job.copy = copyCanvas(target, job.copy);
+        I.ctx = target.getContext("2d");
         I.withCamera(cam[0], cam[1], cam[2], () => {
           const c2 = I.cam();
           // The visible exact draw can reuse this viewport. Wide prep has its own camera.
-          if (phase === 1) job.V = scope(I, st, doc, defs, opts, c2, list, own);
-          else if (job.y < H) T = textLayer(I, st, doc, defs, opts, c2, job.V, list, job.T, [0, job.y, W, h], timing);
-          else if (own) pourCoverage(I, st, doc, defs, opts, c2, job.V, list, job.T, I.sync(doc, defs));
+          if (!coverage) job.V = scope(I, st, doc, defs, opts, c2, list, own);
+          else pourCoverage(I, st, doc, defs, opts, c2, job.V, list, I.sync(doc, defs));
         });
-        if (rasterLost(raster)) throw Error("The detached text context was lost");
       } catch (e) {
         // A reentrant paint can replace this job before validation fails.
         if (st[name] === job) {
@@ -2938,10 +2854,8 @@ void main(){
       finally {
         I.ctx = keep;
         if (own) {
-          try {
-            if (h && job.copy && !job.detached) restorePixels(keep, job.copy, W, job.y, h);
-            if (foreground && (st[name] !== job || st.driverOutOfMemory)) restorePixels(keep, foreground);
-          } finally {
+          try { if (foreground && (st[name] !== job || st.driverOutOfMemory)) restorePixels(keep, foreground); }
+          finally {
             job.painting = false;
             if (st[name] !== job || st.driverOutOfMemory) releaseCanvas(job, "copy");
           }
@@ -2949,45 +2863,24 @@ void main(){
       }
       if (st[name] !== job) return;
       if (st.driverOutOfMemory) { cancelSlices(st, name); memory(I, st, doc); repaint(I); return; }
-      const ms = now() - t0, done1 = job.y >= H;
+      const ms = now() - t0;
       if (dispatch && dispatch.recorder.rendererStageEpoch === dispatch.epoch)
-        dispatch.recorder.renderStage("stationary-text-dispatch", dispatch.elapsed);
-      job.y += h;
+        dispatch.recorder.renderStage("stationary-dispatch", dispatch.elapsed);
       st.stats.slices = (st.stats.slices || 0) + 1; st.stats.sliceMs = Math.max(st.stats.sliceMs || 0, ms);
-      (st.stats.slicePhases ||= {})[Math.min(phase, 3) + (done1 ? 1 : 0)] = Math.max(st.stats.slicePhases[Math.min(phase, 3) + (done1 ? 1 : 0)] || 0, +ms.toFixed(1));
-      // Work includes scope, captions and coverage. Rows sum device row heights across jobs.
-      st.stats[own ? "textSliceRows" : "wideSliceRows"] += h;
-      st.stats[own ? "textSliceWorkMs" : "wideSliceWorkMs"] += ms;
-      // Estimate the next raster step from rows just drawn. Scope, setup and coverage have their own costs.
-      if (h) {
-        // A dense foreground caption pass that already reached the floor can
-        // have cold glyphs later in the view. Keep its established small clips.
-        const boxes = job.captionBoxes;
-        const limit = own && job.rows === 8 && boxes?.culled && boxes.bounds.size >= 64 ? 8 : H;
-        job.rows = Math.max(8, Math.min(limit, H, Math.ceil(job.rows * 1.5), Math.round(h * SLICE_MS / Math.max(ms, .25))));
-        if (epoch && recorder.rendererStageEpoch === epoch) {
-          recorder.renderStage(own ? "stationary-text-rows" : "wide-text-rows", ms);
-          if (timing) {
-            recorder.renderStage("stationary-band-paint", st.stats.acc.board - bandPaintBefore);
-            recorder.renderStage("stationary-text-upload", timing.upload);
-            recorder.renderStage("stationary-text-readback", timing.readback);
-          }
-        }
-      }
-      job.estimate = phase === 1 ? 1 : h && job.y < H ? Math.max(.25, ms * Math.min(job.rows, H - job.y) / h) : SLICE_MS;
-      if (T && (job.y < H || own && !done1)) { queue(); return; }
+      st.stats[own ? "settleWorkMs" : "wideWorkMs"] += ms;
+      job.estimate = SLICE_MS;
+      if (own && !coverage) { queue(); return; }
       st[name] = null;
-      if (own && job.detached) { job.T.canvas = target; job.T.ctx = keep; }
-      try { done(T ? job.T : null, job.V, foreground); }
+      try { done(job.V, foreground); }
       finally { releaseCanvas(job, "copy"); }
       if (!memory(I, st, doc)) repaint(I);
       else queueDriverMemoryProbe(I, st, doc);
     }
     queue();
   }
-  // Selections and the active layer's text above the GPU board. Pad captions
-  // are composited with the copper in textLayer.
+  // Selection boxes, Board Planning, settled connection lines and tools above the GPU board.
   function overlay(I, st, doc, defs, opts, cam, V, exactWires, frame) {
+    st.overlayKey = overlayKey(opts);
     overlayWorld(I, st, doc, defs, opts, cam, V);
     if (exactWires) {
       // The editor already has a transparent tool canvas. Rasterize the settled wire path there
@@ -3005,9 +2898,18 @@ void main(){
     try { I.paintTop(doc, defs, opts, area, true, doc.outline?.length >= 3 && !opts.hidden?.has("Board"), strips, V, frame); }
     finally { overlays = before; }
   }
+  // What the world overlay shows besides the board revision: the selection, Board Planning and the layer view.
+  // A wide copy painted for another key is stale.
+  function overlayKey(opts) {
+    const ids = opts.selectedIds, planning = G.WaffleStackup?.isPlanning?.() && G.WaffleRigidFlex ? opts.planning || {} : null;
+    return [opts.selected ?? "", ids?.size ? [...ids].join("\u0001") : "", planning ? "planning" : "", planning?.region ?? "",
+      planning?.line ? JSON.stringify(planning.line) : "", opts.layer || "", opts.layerMode || "",
+      opts.hidden?.size ? [...opts.hidden].join("\u0001") : ""].join("|");
+  }
+  const wideKey = st => st.overlayWorld ? st.overlayKey ?? "" : null;
   // The world-sized part of the overlay (a zoom gesture scales it), kept in st.overlayWorld.
   // strip: a pan's uncovered strip (scrollOverlay; the caller clips and clears it), not kept as the copy.
-  function overlayWorld(I, st, doc, defs, opts, cam, V, strip = false, text = st.text) {
+  function overlayWorld(I, st, doc, defs, opts, cam, V, strip = false) {
     const [, , scale] = cam, ctx = I.ctx, S = st.scene, c = S.cache, sel = opts.selected, ids = opts.selectedIds, viewport = V.viewport;
     ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = "source-over";
     if (!strip) { ctx.clearRect(0, 0, I.canvas.width, I.canvas.height); st.overlayV = {top: V.top, active: V.active, o2: V.o2}; }
@@ -3019,13 +2921,6 @@ void main(){
       const byId = S.byId || (S.byId = new Map(c.all.map(i => [i.id, i]))), list = [...new Set([...(opts.selectedIds || []), opts.selected])].map(id => byId.get(id)).filter(i => i && !twoD(i));
       I.drawBoard(ctx, list, doc, defs, scale, V.o2, null, viewport, null);
     }
-    if (V.top && !text?.exact?.has(V.active)) {
-      const t = now(); drew = true;
-      const gone = V.items ? null : new Set(goneIds(opts));
-      const items = V.items || I.query(doc, defs, viewport).filter(i => twoD(i) && !gone.has(i.id));
-      I.drawBoard(ctx, items, doc, defs, scale, {...V.o2, layerMode: "single", skipPartBoxes: true, gpu: i => !twoD(i)}, null, viewport, null);
-      st.stats.acc.board += now() - t;
-    }
     // Selection boxes above the layered geometry. Text and track handles stay with their layers.
     if (sel != null || ids?.size) {
       const byId = S.byId || (S.byId = new Map(c.all.map(i => [i.id, i])));
@@ -3034,9 +2929,10 @@ void main(){
       for (const id of chosen) {
         const i = byId.get(id);
         if (i?.kind === "part") { parts.push(i); continue; }
-        if (!i || twoD(i) || !PCB.visible(boardLayer(i), i, opts)) continue;
-        if (i.kind === "via" || i.kind === "pad") {
-          const b = G.Waffle.bounds(G.Waffle.itemPoints(i, null, "pcb")), pad = 2 / scale;
+        const lettered = i && S.textBoxes?.get(id);
+        if (!i || twoD(i) && !lettered || !PCB.visible(boardLayer(i), i, opts)) continue;
+        if (lettered || i.kind === "via" || i.kind === "pad") {
+          const b = lettered || G.Waffle.bounds(G.Waffle.itemPoints(i, null, "pcb")), pad = 2 / scale;
           if (!b) continue;
           drew = true;
           ctx.save(); ctx.globalAlpha *= .7; ctx.strokeStyle = PCB.system.selection; ctx.lineWidth = 1 / scale;
@@ -3048,173 +2944,15 @@ void main(){
         I.drawBoard(ctx, parts, doc, defs, scale, {...V.o2, partBoxesOnly: true}, null, viewport, null);
       }
     }
+    // Board Planning (key 1): region tints, bend lines and their labels over every layer and under the
+    // connection lines, as canvas.js paints them.
+    if (G.WaffleStackup?.isPlanning?.() && G.WaffleRigidFlex && !fault("planning")) {
+      drew = true;
+      G.WaffleRigidFlex.drawPlanning(ctx, doc, {scale, dpr: cam[6], worldToScreen: I.worldToScreen, selected: opts.planning?.region, line: opts.planning?.line}, defs);
+    }
     // A zoom gesture scales this world-sized part; the screen-sized top layer is drawn again for each camera.
     if (strip) return;
     if (drew) st.overlayWorld = copyCanvas(I.ctx.canvas, st.overlayWorld); else releaseCanvas(st, "overlayWorld");
-  }
-  function stripContext(st, key, w, h, direct) {
-    let c = st[key];
-    if (!c) { c = st[key] = G.document.createElement("canvas"); c.width = c.height = 1; }
-    G.WaffleCanvas.resizeBacking(c,Math.max(c.width,w),Math.max(c.height,h));
-    return c.getContext("2d", {willReadFrequently: !direct});
-  }
-  // The band bound is in physical texture coordinates, independent of the
-  // rolled view. Clearing a complete edge can narrow it even after an unknown upload.
-  function blankBandArea(band, W, H, x, y, w, h) {
-    const ink = band.inkRect;
-    if (ink === null) return null;
-    const prior = ink || [0, 0, W, H];
-    let [left, top, right, bottom] = prior;
-    const x0 = Math.max(left, x), y0 = Math.max(top, y);
-    const x1 = Math.min(right, x + w), y1 = Math.min(bottom, y + h);
-    if (x0 >= x1 || y0 >= y1) return null;
-    if (x0 === left && x1 === right) {
-      if (y0 === top) top = y1;
-      else if (y1 === bottom) bottom = y0;
-    } else if (y0 === top && y1 === bottom) {
-      if (x0 === left) left = x1;
-      else if (x1 === right) right = x0;
-    }
-    if (left !== prior[0] || top !== prior[1] || right !== prior[2] || bottom !== prior[3])
-      band.inkRect = left < right && top < bottom ? [left, top, right, bottom] : null;
-    return [x0, y0, x1 - x0, y1 - y0];
-  }
-  // A viewport-length pan replaces every wrapped piece. Clear the old ink once
-  // on WebKitGTK so only new ink is read back. The framebuffer owns no pixels.
-  function clearPanTextures(gl, bands) {
-    const fb = gl.createFramebuffer();
-    if (!fb) return false;
-    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, fb);
-    try {
-      const clear = new Float32Array(4);
-      for (const band of bands) if (band.tex) {
-        gl.framebufferTexture2D(gl.DRAW_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, band.tex, 0);
-        gl.clearBufferfv(gl.COLOR, 0, clear);
-        band.inkRect = null;
-      }
-    } finally {
-      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
-      gl.deleteFramebuffer(fb);
-    }
-    return true;
-  }
-  // A pan (the exact frame's scale) moves the text bands by whole device pixels (X, Y) and draws only what it
-  // uncovers. A band's texels hold the view around the exact camera modulo the band's size (the copy shader's
-  // u_wrap), so each frame paints the strips that came into view where the strips that left it were, in a
-  // small canvas of its own, and uploads just those (a few rows and columns, against a whole layer per band).
-  // T.valid is the top-left, in the exact frame's device pixels, of the window the bands now hold.
-  // False when the bands cannot be extended (the caller falls back to the wide copy).
-  function scrollText(I, st, doc, defs, opts, T, X, Y) {
-    const P = T.strip, gl = st.gl, W = T.w, H = T.h;
-    if (!P || !T.bands?.length || T.bands.length !== P.need.length || !W || !H) { st.stats.panRefused = P ? "bands" : "no strip painter"; return false; }
-    const [ecx, ecy, scale, flipped, , , dpr] = P.cam, f = flipped ? -1 : 1;
-    const [vx, vy] = T.valid, nx = -X, ny = -Y;
-    if (nx === vx && ny === vy) return true;
-    // The uncovered strips, in the exact frame's device pixels (unwrapped).
-    // Transpose the strips so the vertical texture upload retains the corner.
-    const ddx = nx - vx, ddy = ny - vy;
-    const fullPan = Math.abs(ddx) >= W || Math.abs(ddy) >= H;
-    const rects = fullPan ? [[nx, ny, W, H]]
-      : I.exposedPanStrips(H, W, -ddy, -ddx).map(([y0, x0, y1, x1]) => [nx + x0, ny + y0, x1 - x0, y1 - y0]);
-    // Each strip in texels: split where it wraps.
-    const mod = (a, n) => ((a % n) + n) % n, pieces = [];
-    const split = (a, n, size) => { const t = mod(a, size); return t + n <= size ? [[a, t, n]] : [[a, t, size - t], [a + size - t, 0, n - (size - t)]]; };
-    for (const [x, y, w, h] of rects) if (w > 0 && h > 0) for (const [sx, tx, tw] of split(x, w, W)) for (const [sy, ty, th] of split(y, h, H)) pieces.push([sx, sy, tx, ty, tw, th]);
-    const k = scale * dpr, o = I.withCamera(ecx, ecy, scale, () => I.worldToScreen([0, 0]));
-    // Keep the short sides independent: a diagonal pan can need almost the full width and height
-    // in different pieces. Thin pieces hold at most a quarter of a viewport across both backings.
-    const wide = [0, 0], tall = [0, 0];
-    for (const [, , , , w, h] of pieces) {
-      const size = w >= h ? wide : tall;
-      size[0] = Math.max(size[0], w); size[1] = Math.max(size[1], h);
-    }
-    const needsLarge = Math.max(wide[1], tall[0]) > Math.min(W, H) / 8;
-    // Keep the broad backing across nearby large moves, then give it back
-    // during a sustained thin pan even if the gesture has not settled.
-    if (needsLarge) st.stripLargeUsed = now();
-    else if (st.stripLarge && now() - st.stripLargeUsed >= 250) releaseCanvas(st, "stripLarge");
-    const direct = directStrips && gl.UNPACK_SKIP_ROWS !== undefined;
-    let horizontal, vertical;
-    if (needsLarge || st.stripLarge) {
-      // A large jump can need a whole-frame backing. Drop the thin caches before allocating it.
-      if (!st.stripLarge) { releaseCanvas(st, "stripWide"); releaseCanvas(st, "stripTall"); }
-      horizontal = vertical = stripContext(st, "stripLarge", Math.max(wide[0], tall[0]), Math.max(wide[1], tall[1]), direct);
-    } else {
-      // Reserve only the long axes, so wrap changes do not resize either strip.
-      if (wide[0]) horizontal = stripContext(st, "stripWide", W, wide[1], direct);
-      if (tall[0]) vertical = stripContext(st, "stripTall", tall[0], H, direct);
-    }
-    const gone = P.gone?.length ? new Set(P.gone) : null, t = now();
-    const all = e => e, boxes = st.scene.cache.boxes;
-    // A band uploaded whole in every piece gains nothing from the clear.
-    const crop = fullPan && webKitGTK && gl.clearBufferfv ? T.bands.map((band, n) => !P.wholeBands?.[n]) : null;
-    const cleared = !!crop?.includes(true) && clearPanTextures(gl, T.bands.filter((band, n) => crop[n]));
-    let blank = st.emptyStrip;
-    for (const [sx, sy, tx, ty, w, h] of pieces) {
-      const g = w >= h ? horizontal : vertical;
-      // The strip's world box (device px of the exact frame to world), with a margin for glyphs and strokes.
-      const wx0 = (sx / dpr - o[0]) / (f * scale), wx1 = ((sx + w) / dpr - o[0]) / (f * scale), m = 8 / scale;
-      const box = [Math.min(wx0, wx1) - m, (sy / dpr - o[1]) / scale - m, Math.max(wx0, wx1) + m, ((sy + h) / dpr - o[1]) / scale + m];
-      let found = I.query(doc, defs, box);
-      if (gone) found = found.filter(i => !gone.has(i.id));
-      const items = found.filter(twoD);
-      let details = null;
-      // Captions that later copper covers on a layer the bands do not order (coveredPadDetails) show above it
-      // until the exact frame at rest: a pan never stops to redraw whole bands for them.
-      if (P.padDetails) details = padDetails(found, defs, scale, P.o2, doc, P.exact);
-      P.need.forEach((next, n) => {
-        const band = T.bands[n], bounds = cleared && crop[n] ? bandRectangle(w, h, true) : null;
-        let ink = P.lod;
-        if (found.length || T.pours || ink) {
-          g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = "source-over"; g.clearRect(0, 0, w, h);
-          g.save(); g.beginPath(); g.rect(0, 0, w, h); g.clip();
-          g.setTransform(f * k, 0, 0, k, o[0] * dpr - sx, o[1] * dpr - sy); g.lineJoin = "round"; g.lineCap = "round";
-          P.paintBand(g, next, items, found, details, all, box,
-            ink ? null : (item, extent) => ink ||= inkTouches(boxes, box, item, extent), bounds);
-          g.restore();
-        }
-        if (bounds) {
-          const rect = bounds.rect();
-          if (rect) {
-            const tex = bandTexture(st, band, W, H);
-            band.inkRect = mergeBounds(band.inkRect, [tx + rect[0], ty + rect[1], tx + rect[2], ty + rect[3]]);
-            const regions = bandReadRegions(bounds.cells, null, null, rect, w, h) || [rect];
-            st.stats.textUpload += uploadBandRegions(gl, tex, g.canvas, regions, null, tx, H - ty);
-            return;
-          }
-          // Null: nothing reached this piece, which the clear left empty. Undefined
-          // (unknown bounds) falls through to read the whole piece.
-          if (!ink || rect === null) return;
-        }
-        let x = tx, y = ty, width = w, height = h;
-        if (ink) {
-          if (!band.tex) band.inkRect = [tx, ty, tx + w, ty + h];
-          else if (band.inkRect !== undefined) band.inkRect = mergeBounds(band.inkRect, [tx, ty, tx + w, ty + h]);
-        } else {
-          // Clear only where old wrapped ink can remain, without reading the blank canvas.
-          if (!band.tex) return;
-          const clear = blankBandArea(band, W, H, tx, ty, w, h);
-          if (!clear) return;
-          [x, y, width, height] = clear;
-          blank = blankTexels(st, width * height * 4, blank);
-        }
-        gl.bindTexture(gl.TEXTURE_2D, bandTexture(st,band,W,H));
-        const source = ink && direct && g.canvas;
-        // Skip unused rows in the source scratch after flipping it. The texture's
-        // destination offset is independent of the scratch's allocated height.
-        const skip = source ? source.height - h : 0;
-        if (ink) gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
-        if (skip) gl.pixelStorei(gl.UNPACK_SKIP_ROWS, skip);
-        gl.texSubImage2D(gl.TEXTURE_2D, 0, x, H - y - height, width, height,
-          gl.RGBA, gl.UNSIGNED_BYTE, ink ? source || g.getImageData(0, 0, w, h) : blank);
-        if (skip) gl.pixelStorei(gl.UNPACK_SKIP_ROWS, 0);
-        if (ink) gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-        st.stats.textUpload += width * height * 4;
-      });
-    }
-    T.valid = [nx, ny];
-    st.stats.acc.text += now() - t;
-    return true;
   }
   // The top 2D layer during a pan: its pixels shifted by whole device pixels (the change from the shift it
   // shows, st.ovAt), and only the strips that uncovers painted, with the camera that matches those pixels,
@@ -3258,30 +2996,23 @@ void main(){
     });
     return true;
   }
-  // Clip-free reuse of bands from the exact camera or the wider camera built
-  // at rest. A band can own a whole ordered copper layer as well as text.
+  // Whether the world overlay painted for the exact camera, or for the wider camera built at rest, covers a view.
   // E's view (E.width x E.height) at the camera (cx, cy, scale, width, height): a resized pane keeps the centre.
-  function covers(E, cx, cy, scale, flipped, width, height, artworkBounds) {
+  function covers(E, cx, cy, scale, flipped, width, height) {
     const k = scale / E.scale, f = flipped ? -1 : 1;
     if (k > 3) return false;
     const tx = (width - k * E.width) / 2 + f * (E.cx - cx) * scale, ty = (height - k * E.height) / 2 + (E.cy - cy) * scale;
-    if (tx <= .5 && ty <= .5 && tx + E.width * k >= width - .5 && ty + E.height * k >= height - .5) return true;
-    // A raster that already contains the finished artwork may expose more
-    // workspace without being replaced by a lower-resolution version.
-    const dx = (E.width / 2 - 8) / E.scale, dy = (E.height / 2 - 8) / E.scale;
-    return artworkBounds && E.cx - dx <= artworkBounds[0] && E.cx + dx >= artworkBounds[2] &&
-      E.cy - dy <= artworkBounds[1] && E.cy + dy >= artworkBounds[3];
+    return tx <= .5 && ty <= .5 && tx + E.width * k >= width - .5 && ty + E.height * k >= height - .5;
   }
   function cancelWide(st) {
     if (st.wideJob) { clearTimeout(st.wideJob); st.wideJob = 0; }
-    cancelSlices(st, "wideText");
+    cancelSlices(st, "widePrep");
   }
   function freeWide(st) {
     cancelWide(st);
     const w = st.wide;
     st.wide = null;
     if (!w) return;
-    releaseTextBands(st, w.text);
     if (w.overlay) w.overlay.width = w.overlay.height = 1;
     st.checkMemory = true;
   }
@@ -3292,19 +3023,15 @@ void main(){
     clearTimeout(st.idle);
     settleMove(I, st);
   }
-  // After a gesture frame: settle the camera and prepare its exact text; inputs with no end signal wait for idle.
+  // After a gesture frame: settle the camera and prepare its exact frame; inputs with no end signal wait for idle.
   function afterMove(I, st, doc, defs, opts, list, settling, gesture) {
-    if (!gesture && !settling) return; // a frame while the text is prepared
-    if (!settling) { cancelSettle(st, true); st.idle = setTimeout(() => settleMove(I, st), 140); return; }
+    if (!gesture && !settling) return; // a frame while the exact one is prepared
+    if (!settling) { cancelSettle(st); st.idle = setTimeout(() => settleMove(I, st), 140); return; }
     if (st.idle) clearTimeout(st.idle);
     st.idle = 0;
-    releaseCanvas(st, "stripLarge");
     const cam = I.cam();
-    textSlices(I, st, doc, defs, opts, list, "textJob", cam, I.canvas, (T, V, foreground) => {
-      const old = st.text;
-      if (old !== T) releaseTextBands(st, old);
-      st.text = T || {key: null}; st.checkMemory = true;
-      // The layers are this camera's from here: the next gesture starts from them, not the previous exact frame's.
+    settleSlices(I, st, doc, defs, opts, list, "settleJob", cam, I.canvas, (V, foreground) => {
+      // The overlay is this camera's from here: the next gesture starts from it, not the previous exact frame's.
       if (st.exact) {
         const keep = foreground || copyCanvas(I.canvas);
         try { overlayWorld(I, st, doc, defs, opts, cam, V); }
@@ -3314,17 +3041,16 @@ void main(){
         }
         st.exact = {...st.exact, cx: cam[0], cy: cam[1], scale: cam[2], width: cam[4], height: cam[5]}; st.ovAt = null; releaseOverlayCopy(st);
       }
-      // The exact frame: its text layer is current now, so it only composites (and draws the top layer).
+      // The exact frame: its coverage is current now.
       repaint(I);
     });
   }
-  // The wide copy for the camera (cx, cy, scale), on a canvas of its own, in idle slices (textSlices): glyphs
-  // there may differ slightly from the view's, which only a moving frame shows.
+  // The wide copy of the world overlay for the camera (cx, cy, scale), on a canvas of its own, in idle steps
+  // (settleSlices). A zoom-out gesture scales it once the exact frame's copy no longer covers the view.
   function wideLayers(I, st, doc, defs, opts, list, cx, cy, scale) {
-    const E = st.exact, forKey = st.text.key, forOverlay = !!st.overlayWorld, c = wideCanvas(I, st);
-    textSlices(I, st, doc, defs, opts, list, "wideText", [cx, cy, scale], c, (T, V) => {
-      if (st.exact !== E || st.text.key !== forKey) { releaseTextBands(st, T); return; }
-      publishWide(I, st, doc, defs, opts, c, E, forKey, forOverlay, cx, cy, scale, T, V);
+    const E = st.exact, forOverlay = wideKey(st), c = wideCanvas(I, st);
+    settleSlices(I, st, doc, defs, opts, list, "widePrep", [cx, cy, scale], c, V => {
+      if (st.exact === E) publishWide(I, st, doc, defs, opts, c, E, forOverlay, cx, cy, scale, V);
     });
   }
   function wideCanvas(I, st) {
@@ -3336,75 +3062,57 @@ void main(){
     G.WaffleCanvas.resizeBacking(c, I.canvas.width, I.canvas.height);
     return c;
   }
-  function publishWide(I, st, doc, defs, opts, c, E, forKey, forOverlay, cx, cy, scale, T, V) {
+  function publishWide(I, st, doc, defs, opts, c, E, forOverlay, cx, cy, scale, V) {
     const old = st.wide, keep = I.ctx, overlayKeep = st.overlayWorld, overlayView = st.overlayV;
     st.wide = null;
-    if (old && old.text !== T) releaseTextBands(st, old.text);
     try {
       I.ctx = c.getContext("2d");
       st.overlayWorld = old?.overlay || null;
-      // The wide overlay belongs to the bands completed by this job.
-      I.withCamera(cx, cy, scale, () => overlayWorld(I, st, doc, defs, opts, I.cam(), V, false, T));
-      // Retained zoom reads the bands and copied overlay; only exact text paints strips.
-      if (T) T.canvas = T.ctx = T.strip = null;
-      st.wide = {...E, cx, cy, scale, text: T || {key: null}, overlay: st.overlayWorld, forKey, forOverlay};
+      I.withCamera(cx, cy, scale, () => overlayWorld(I, st, doc, defs, opts, I.cam(), V));
+      st.wide = {...E, cx, cy, scale, overlay: st.overlayWorld, forOverlay};
     } finally {
       I.ctx = keep; st.overlayWorld = overlayKeep; st.overlayV = overlayView;
     }
-    // Give back the initial idle backing once. A later build reuses the regrown canvas,
-    // even if GPU pressure has discarded the prior wide textures.
+    // Give back the initial idle backing once. A later build reuses the regrown canvas.
     if (st.wideCanvas === c && !st.wideCanvasPublished) {
       st.wideCanvasPublished = true;
-      if (!old && !st.wideText) c.width = 0;
+      if (!old && !st.widePrep) c.width = 0;
     }
     st.checkMemory = true;
     st.stats.wideBuilds = (st.stats.wideBuilds || 0) + 1;
   }
-  // A gesture frame zooming out past every retained source. An exact frame for the live camera covers
-  // only that camera, so each following outward step would need another; prepare the layers for twice
-  // the area at once instead, as the idle wide copy does. Later outward steps scale them until they are
+  // A gesture frame zooming out past every retained copy of the world overlay. An exact frame for the live
+  // camera covers only that camera, so each following outward step would need another; paint the overlay for
+  // twice the area at once instead, as the idle wide copy does. Later outward steps scale it until it is
   // exhausted: one build per halving of the scale rather than one per gesture frame.
-  // Painted whole like an exact frame (one shared object scan, empty bands skipped, WebKit uploads only the
-  // ink), but into new bands. False when it failed: its bands are freed and the caller draws the exact frame.
+  // False when it failed: the caller draws the exact frame.
   function wideNow(I, st, doc, defs, opts, list, cx, cy, scale) {
-    const T = {key: null};
     try {
-      const E = st.exact, forKey = st.text.key, forOverlay = !!st.overlayWorld, c = wideCanvas(I, st), keep = I.ctx;
+      const E = st.exact, forOverlay = wideKey(st), c = wideCanvas(I, st);
       cancelWide(st);
-      let painted = null, V = null;
-      try {
-        I.ctx = c.getContext("2d");
-        I.withCamera(cx, cy, scale, () => {
-          const cam = I.cam();
-          V = scope(I, st, doc, defs, opts, cam, list, false);
-          painted = textLayer(I, st, doc, defs, opts, cam, V, list, T, null, null, true);
-        });
-      } finally { I.ctx = keep; }
-      if (!painted) { releaseTextBands(st, T); T.bands = []; }
-      publishWide(I, st, doc, defs, opts, c, E, forKey, forOverlay, cx, cy, scale, painted ? T : null, V);
+      let V = null;
+      I.withCamera(cx, cy, scale, () => { V = scope(I, st, doc, defs, opts, I.cam(), list, false); });
+      publishWide(I, st, doc, defs, opts, c, E, forOverlay, cx, cy, scale, V);
       return true;
     } catch (e) {
       // Only the wide copy is lost: the gesture frame is drawn exactly, as without one.
-      if (st.wide?.text !== T) releaseTextBands(st, T);
       st.checkMemory = true;
-      G.console?.warn?.("GPU board renderer: wider zoom layers not built:", e);
+      G.console?.warn?.("GPU board renderer: wider zoom overlay not built:", e);
       return false;
     }
   }
-  // Whether wideNow's layers (as many full-view bands as the exact frame's) fit under the cap. publishWide
-  // frees the current wide copy, and memory() trims dormant coverage and pour alternates before a wide copy.
+  // Whether the view's memory leaves room for a wide copy's canvas. memory() trims dormant coverage and pour
+  // alternates before a wide copy.
   function wideNowFits(I, st, doc) {
-    const cap = capBytes(), view = I.canvas.width * I.canvas.height * 4, old = st.wide?.text;
-    let used = bytesOf(st) + backingBytes(st) + Math.max(1, st.text.bands?.length || 0) * view - (st.stats.pourCacheBytes || 0);
-    if (old) for (const b of old.bands || []) if (b.tex) used -= old.w * old.h * 4;
-    return trimOffscreenCoverage(I, st, doc, used, cap) <= cap;
+    const cap = capBytes();
+    return trimOffscreenCoverage(I, st, doc, bytesOf(st) + backingBytes(st) - (st.stats.pourCacheBytes || 0), cap) <= cap;
   }
   // After an exact frame, once the view has been still for 250 ms (never during a drag or gesture).
   function scheduleWide(I, st, doc, defs, opts, list) {
     if (!canPrepaintWide(I)) { cancelWide(st); return; }
     if (st.wideJob) clearTimeout(st.wideJob);
     st.wideJob = 0;
-    if (opts.transientGeometry || !(st.text.bands?.length && st.text.key && !st.text.empty || st.overlayWorld)) return;
+    if (opts.transientGeometry || !st.overlayWorld) return;
     const E = st.exact;
     function ready() {
       const w = st.wide;
@@ -3420,152 +3128,11 @@ void main(){
   function wideFits(st, E, doc, rev, list) {
     const w = st.wide;
     return !!w && w.doc === doc && w.rev === rev && w.flipped === E.flipped && w.width === E.width && w.height === E.height && w.dpr === E.dpr &&
-      w.forKey === st.text.key && w.forOverlay === !!st.overlayWorld && (!w.text.pours || w.text.pours === list);
+      w.forOverlay === wideKey(st);
   }
   // True while the overlays above a GPU frame are drawn (on the 2D canvas the GPU path also uses as
   // scratch for its text and coverage uploads): drc-markers.js then draws its markers directly.
   let overlays = false;
-  // Pad captions belong to their land's pass. Active copper, connection lines
-  // and planning tints can cover them in later passes.
-  function padDetails(items, defs, scale, opts, doc, orderedLayers) {
-    const groups = new Map(), showCaptions = !fault("padText");
-    const one = (p, parent, layer) => {
-      const g = PCB.padGeometry(p, opts.layer || "Top", layer);
-      if (!showCaptions || !PCB.padCaption(p,parent,g,scale,opts)) return;
-      if (!groups.has(layer)) groups.set(layer, []);
-      groups.get(layer).push({p, parent, g});
-    };
-    for (const i of items) {
-      if (i.kind === "pad" || i.kind === "via") {
-        const layer = boardLayer(i);
-        if (!orderedLayers?.has(layer) && PCB.visible(layer, i, opts)) one(i, null, layer);
-        continue;
-      }
-      if (i.kind !== "part") continue;
-      const fp = PCB.readDefinition(defs,i.def,doc)?.footprint;
-      if (!fp) continue;
-      for (const g of PCB.footprintLayers(i, fp)) {
-        if (orderedLayers?.has(g.layer) || !PCB.visible(g.layer, null, opts)) continue;
-        for (const p of g.pads) if (PCB.visible(g.layer, p, opts)) one(p, i, g.layer);
-      }
-    }
-    return groups;
-  }
-  function padDetailBox(g, parent) {
-    const {at: [x,y], angle} = G.WaffleResolvedLand.place(g,parent), quarter = Math.abs(Math.round(angle / 90)) % 2;
-    const hw = (quarter ? g.h : g.w) / 2, hh = (quarter ? g.w : g.h) / 2;
-    return [x - hw, y - hh, x + hw, y + hh];
-  }
-  // Later copper on the same layer can cover a caption painted with its land.
-  // Ordinary disjoint pads keep the retained GPU pass; overlapping ones use the ordered layer.
-  function coveredPadDetails(I, doc, defs, groups) {
-    const layers = new Set(), spatial = G.WaffleSpatial, c = I.cache;
-    const cached = c?.doc === doc && spatial?.create && c.boxes;
-    const pending = cached && c.preparation, ready = cached && !pending && c.index;
-    let queries = 0, local;
-    let placed, captionCounts;
-    const boundsOf = (pad, item) => {
-      const [x,y] = PCB.padCenter(pad,item), r = Math.hypot(pad.w || pad.diameter || 0, pad.h || pad.diameter || 0) / 2;
-      return [x-r,y-r,x+r,y+r];
-    };
-    function manyCaptions(item, entries) {
-      if (entries.length <= 64) return false;
-      captionCounts ??= new WeakMap();
-      let count = captionCounts.get(entries);
-      if (!count) {
-        captionCounts.set(entries,count = new Map());
-        for (const {parent} of entries) if (parent) count.set(parent,(count.get(parent) || 0) + 1);
-      }
-      return count.get(item) > 64;
-    }
-    // Groups share geometry between placed instances. Index world-space bounds
-    // by placement and only for this synchronous occlusion calculation.
-    function siblingIndex(item, group) {
-      placed ??= new WeakMap();
-      let byGroup = placed.get(item);
-      if (!byGroup) placed.set(item, byGroup = new Map());
-      if (byGroup.has(group)) return byGroup.get(group);
-      const rows = [], first = new Map();
-      let unbounded = -1;
-      for (const [order,pad] of group.pads.entries()) {
-        if (!first.has(pad)) first.set(pad,order+1);
-        if (pad.padStack || pad.poly) { unbounded = order; continue; }
-        const box = boundsOf(pad,item);
-        // The legacy overlap predicate still decides malformed bounds.
-        if (!box.every(Number.isFinite)) { byGroup.set(group,null); return null; }
-        rows.push({order,box});
-      }
-      const entry = {first, unbounded, grid:spatial.create(rows,row=>row.box,1)};
-      byGroup.set(group,entry);
-      return entry;
-    }
-    layerPass: for (const [layer, entries] of groups) for (const {p, parent, g} of entries) {
-      const box = padDetailBox(g,parent);
-      // Reuse one authoritative query in dense caption regions. With a ready board
-      // index only placed captions benefit: their later occluders must be parts.
-      if ((pending || ready && parent) && ++queries === (pending ? 8 : 64)) {
-        let bounds = null, count = 0;
-        for (const entries of groups.values()) for (const {g,parent} of entries) {
-          if (ready && !parent) continue;
-          const rect = padDetailBox(g,parent);
-          if (!rect.every(Number.isFinite)) continue;
-          bounds = mergeBounds(bounds,rect);
-          count++;
-        }
-        // Allow occluders beyond the viewport or suppressed by its painter.
-        // Keep narrow ready-index queries when the union spans more cells than captions.
-        if (bounds) {
-          const [x0,y0,x1,y1] = bounds.map(v => Math.floor(v / 4));
-          if (pending || (x1-x0+1)*(y1-y0+1) <= count) {
-            const items = I.query(doc,defs,bounds,ready ? item => item.kind === "part" : undefined), boxes = I.cache.boxes;
-            local = spatial.create(items,item => boxes.get(item),4);
-          }
-        }
-      }
-      let after = false;
-      const items = local && (pending || parent) && box.every(Number.isFinite) ? local.query(box) : I.query(doc, defs, box);
-      for (const i of items) {
-        if (i === (parent || p)) after = true;
-        if (i.kind !== "part") {
-          if (after && !parent && i !== p && boardLayer(i) === layer) { layers.add(layer); continue layerPass; }
-          continue;
-        }
-        if (parent && !after) continue;
-        const group = PCB.footprintLayers(i, PCB.readDefinition(defs,i.def,doc)?.footprint).find(g => g.layer === layer);
-        if (!group) continue;
-        if (i !== parent && group.shapes.length) { layers.add(layer); continue layerPass; }
-        const indexed = i === parent && group.pads.length > 64 && spatial.create && manyCaptions(i,entries) &&
-          box.every(Number.isFinite) && siblingIndex(i,group);
-        if (indexed) {
-          const first = indexed.first.get(p) ?? 0;
-          if (indexed.unbounded >= first || indexed.grid.query(box).some(row=>row.order >= first)) {
-            layers.add(layer); continue layerPass;
-          }
-          continue;
-        }
-        const first = i === parent ? group.pads.indexOf(p) + 1 : 0;
-        for (let n = first; n < group.pads.length; n++) {
-          const pad = group.pads[n];
-          if (pad.padStack || pad.poly || spatial.overlaps(box,boundsOf(pad,i))) { layers.add(layer); continue layerPass; }
-        }
-      }
-    }
-    return layers;
-  }
-  function paintPadDetails(I, ctx, entries, layer, scale, opts, glyphBounds, captionBoxes) {
-    const boxes = captionBoxes?.bounds;
-    for (const entry of entries) {
-      const {p, parent, g} = entry;
-      // Measure the actual platform glyphs on their first draw. An unknown ink
-      // rectangle retains every later draw for that caption.
-      const measure = captionBoxes?.remaining > 0 && boxes.size < 4096 && !boxes.has(entry) ? bandRectangle(captionBoxes.W,captionBoxes.H) : null;
-      if (measure) captionBoxes.remaining--;
-      ctx.save();
-      I.padText(ctx, p, g, scale, opts, parent, undefined, layer, measure?.glyph || glyphBounds);
-      ctx.restore();
-      if (measure) boxes.set(entry, measure.hasGlyph ? measure.rect() : undefined);
-    }
-  }
 
   function releaseCanvas(st, key) {
     if (st[key]) { st[key].width = st[key].height = 1; st[key] = null; }
@@ -3585,14 +3152,6 @@ void main(){
     g.restore();
   }
   function releaseOverlayCopy(st) { releaseCanvas(st, "overlayCopy"); }
-  // Rows y..y+h of a canvas, at the top of a canvas of their own.
-  function copyRows(c, copy, y, h) {
-    copy ||= c.ownerDocument.createElement("canvas");
-    if (copy.width !== c.width) copy.width = c.width;
-    if (copy.height < h) copy.height = h;
-    const g = copy.getContext("2d"); g.globalCompositeOperation = "copy"; g.drawImage(c, 0, y, c.width, h, 0, 0, c.width, h);
-    return copy;
-  }
   // Only move the overlay's pixels. The canvas itself receives pointer events and its
   // bounding rectangle is the coordinate system for every editor tool.
   function moveOverlay(I, st, k, tx, ty) {
@@ -3657,7 +3216,7 @@ void main(){
           }
           // A deadline can expire during input. Wait for a real idle interval.
           if (deadline?.didTimeout) { queue(); return; }
-          try { const s = state(I, choice); if (s) update(s, I.sync(doc, defs), opts.layer || "Top", !!opts.transientGeometry); } catch {}
+          try { const s = state(I, choice); if (s) update(s, I.sync(doc, defs), opts.layer || "Top", !!opts.transientGeometry, opts.netNames !== false); } catch {}
           repaint(I);
         };
         queue();
@@ -3673,7 +3232,7 @@ void main(){
       const t0 = now(), cam = I.cam(), [, , , , width, height] = cam;
       if (!width || !height) return false;
       st.commandEpoch++;
-      st.stats.textUpload = st.stats.coverageUpload = 0;
+      st.stats.coverageUpload = 0;
       const c = I.sync(doc, defs), active = opts.layer || "Top";
       const cap = capBytes(), w = I.canvas.width, h = I.canvas.height, backing = w * h * 4, transient = !!opts.transientGeometry;
       if (!retryMemory(st, c, cap, w, h, t0, transient)) return false;
@@ -3681,99 +3240,90 @@ void main(){
       if (w > st.maxW || h > st.maxH) return rejectMemory(I, st, doc, "the viewport exceeds the WebGL backing limit", "viewport");
       if (backing > cap) return rejectMemory(I, st, doc, memoryLimit(backing, cap), "viewport");
       if (!place(I, st, width, height, !!gesture)) return rejectMemory(I, st, doc, "the GPU could not allocate the viewport backing", "driver");
-      update(st, c, active, transient);
+      update(st, c, active, transient, opts.netNames !== false);
+      if (awaitingModules(I, st.scene)) { hide(I, st); return false; }
       const mayReuseViewport = !opts.noReuse && (gesture || st.settling ||
-        opts.reuseBase && st.textJob && st.textJob.at === cam.join());
+        opts.reuseBase && st.settleJob && st.settleJob.at === cam.join());
       if (!memory(I, st, doc, !mayReuseViewport)) return false;
-      // A camera-only frame can move the retained text bands and world overlay
-      // with the live GPU scene when their pixels cover the new camera.
+      // A camera-only frame can move the world overlay with the live GPU scene when its pixels cover the new camera.
       frame ||= I.pourFrame(doc, defs, opts);
-      const E = st.exact, T = st.text, list = frame.pours, [cx, cy, scale, flipped, , , dpr] = cam;
+      const E = st.exact, list = frame.pours, [cx, cy, scale, flipped, , , dpr] = cam;
       // A completed wheel glide knows its final camera. Other gestures settle after 140 ms of stillness.
-      // Present the retained frame first, then sharpen its text in cancellable slices.
+      // Present the retained frame first, then prepare the exact one in cancellable steps.
       let settling = (st.settling || gesture === "wheel-end") && !opts.noReuse, finishingWires = false;
       st.settling = false;
-      if (settling && E && E.cx === cx && E.cy === cy && E.scale === scale && E.width === width && E.height === height && !(T.valid && (T.valid[0] || T.valid[1]))) {
+      if (settling && E && E.cx === cx && E.cy === cy && E.scale === scale && E.width === width && E.height === height) {
         settling = false;
         finishingWires = !!E.wirePreview;
       }
       // An overlay-only repaint can reuse the pending camera. Artwork or visibility changes need a fresh draw.
-      const pending = !gesture && !settling && opts.reuseBase && st.textJob?.at === cam.join() && !opts.noReuse;
+      const pending = !gesture && !settling && opts.reuseBase && st.settleJob?.at === cam.join() && !opts.noReuse;
       // Each exact gesture frame is a new st.exact: a refused wider build stays off until the gesture ends.
       if (settling || !gesture && !pending) st.wideNowOff = false;
       // A moving or settling camera owns these refreshes. Its last completed wide copy is still usable.
-      if ((gesture || settling || pending) && (st.wideJob || st.wideText)) cancelWide(st);
+      if ((gesture || settling || pending) && (st.wideJob || st.widePrep)) cancelWide(st);
       // A resized pane is such a frame too (the editor's camera-only frame): the view's size can differ from E's.
       if (!finishingWires && (gesture || settling || pending) && E && E.doc === doc && E.rev === c.rev && E.flipped === flipped && E.dpr === dpr && E.pourList === list &&
-        (!T.pours || T.pours === list) && !opts.noReuse) {
+        !opts.noReuse) {
         st.stats.gestureScale = 1;
         const sized = E.width === width && E.height === height;
-        // A pan at the exact frame's scale: its layers moved by whole device pixels, the uncovered strips drawn.
+        // A pan at the exact frame's scale: the top layer moved by whole device pixels, the uncovered strips drawn.
         if (scale === E.scale && sized) {
           const f = flipped ? -1 : 1, X = Math.round(f * (E.cx - cx) * scale * dpr), Y = Math.round((E.cy - cy) * scale * dpr);
-          const hasText = T.bands?.length && T.key && !T.empty, t1 = now();
-          const textReady = !hasText || scrollText(I, st, doc, defs, opts, T, X, Y);
-          const textEnd = stages && hasText && textReady ? now() : t1;
-          if (textReady && scrollOverlay(I, st, doc, defs, opts, E, X, Y, frame)) {
+          const t1 = now();
+          if (scrollOverlay(I, st, doc, defs, opts, E, X, Y, frame)) {
             const overlayEnd = stages ? now() : 0;
-            draw(I, st, doc, defs, opts, cam, c, hasText ? {bands: T.bands, exact: T.exact, pours: T.pours, w: T.w, h: T.h, xf: [1, X, Y], wrap: true} : null, list);
+            draw(I, st, doc, defs, opts, cam, c, list);
             const drawEnd = stages ? now() : 0;
             if (!memory(I, st, doc)) return false;
             afterMove(I, st, doc, defs, opts, list, settling, gesture);
             const a = st.stats.acc; a.n++; a.gesture++; a.update += t1 - t0; a.gl += now() - t1;
             if (stages) {
-              if (hasText) stages.renderStage("retained-pan-text", textEnd - t1);
-              stages.renderStage("retained-pan-overlay", overlayEnd - textEnd);
+              stages.renderStage("retained-pan-overlay", overlayEnd - t1);
               stages.renderStage("retained-pan-draw", drawEnd - overlayEnd);
             }
             return true;
           }
         }
-        releaseCanvas(st, "stripLarge");
         // The top layer is repainted or moved from its copy below: a later pan starts it afresh.
         st.ovAt = null;
-        // Both the exact and wide rasters have finite camera bounds. A panned
-        // band is stored modulo the texture size and cannot be scaled this way.
-        let L = {...E, text: T, overlay: st.overlayWorld};
-        const artworkBounds = !st.overlayWorld && !T.pours && !T.planning && c.bounds;
-        if (T.bands?.length && T.key && !T.empty || st.overlayWorld) {
-          if (T.valid?.some(Boolean) || !covers(E, cx, cy, scale, flipped, width, height, artworkBounds)) L = null;
+        // The world overlay was painted for one camera: it can be scaled while it covers the view.
+        let L = {...E, overlay: st.overlayWorld};
+        if (st.overlayWorld) {
+          if (!covers(E, cx, cy, scale, flipped, width, height)) L = null;
           const wide = st.wide;
           // Among complete sources, use the pixel density closest to the
           // live camera. Resampling screen-sized strokes can erase a dash.
           if (wide && (!L || Math.abs(wide.scale - scale) < Math.abs(E.scale - scale)) &&
               wideFits(st, E, doc, c.rev, list) &&
-              covers(wide, cx, cy, scale, flipped, width, height, !wide.text.pours && artworkBounds)) L = wide;
+              covers(wide, cx, cy, scale, flipped, width, height)) L = wide;
           // A gesture frame, not the settling one: that frame is exact for its camera anyway. A build that
           // would not fit, failed, or that memory() gave back is not tried again in this gesture.
           if (!L && gesture && !settling && sized && scale < E.scale && !st.wideNowOff && I.canvas?.isConnected && !opts.transientGeometry) {
             const built = wideNowFits(I, st, doc) && wideNow(I, st, doc, defs, opts, list, cx, cy, scale * .5);
             if (!memory(I, st, doc)) return false;
             const w = st.wide;
-            if (built && wideFits(st, E, doc, c.rev, list) && covers(w, cx, cy, scale, flipped, width, height, !w.text.pours && artworkBounds)) L = w;
+            if (built && wideFits(st, E, doc, c.rev, list) && covers(w, cx, cy, scale, flipped, width, height)) L = w;
             else st.wideNowOff = true;
           }
         }
         if (L) {
-          const k = scale / L.scale, f = flipped ? -1 : 1, LT = L.text;
+          const k = scale / L.scale, f = flipped ? -1 : 1;
           st.stats.gestureScale = k;
           // L's view (its own size) scaled by k about the camera: a resize keeps the centre where it was.
           const tx = (width - k * L.width) / 2 + f * (L.cx - cx) * scale, ty = (height - k * L.height) / 2 + (L.cy - cy) * scale;
           const t1 = now();
-          draw(I, st, doc, defs, opts, cam, c, LT.bands?.length && LT.key && !LT.empty ? {bands: LT.bands, exact: LT.exact, pours: LT.pours, w: LT.w, h: LT.h, xf: [k, tx * dpr, ty * dpr]} : null, list);
+          draw(I, st, doc, defs, opts, cam, c, list);
           const drawEnd = stages ? now() : 0;
           if (!memory(I, st, doc)) return false;
           const overlayStart = stages ? now() : 0;
           // The canvas still holds the top layer to move unless the view was resized (its backing was cleared).
-          if (k === 1 && L.text === T && !E.exactWires && sized) moveOverlay(I, st, k, tx * dpr, ty * dpr);
+          if (k === 1 && L !== st.wide && !E.exactWires && sized) moveOverlay(I, st, k, tx * dpr, ty * dpr);
           else {
-            // Repaint the active layer's world overlay before minification
-            // makes its screen-width strokes subpixel. Keep the bands intact.
-            const g = I.ctx, fresh = L.overlay && st.overlayV?.top && !LT.exact?.has(active) && k * dpr < 1;
+            const g = I.ctx;
             g.save(); g.setTransform(k, 0, 0, k, tx * dpr, ty * dpr); g.globalAlpha = 1; g.globalCompositeOperation = "copy";
-            if (L.overlay && !fresh) g.drawImage(L.overlay, 0, 0); else { g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, I.canvas.width, I.canvas.height); }
+            if (L.overlay) g.drawImage(L.overlay, 0, 0); else { g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, I.canvas.width, I.canvas.height); }
             g.restore();
-            if (fresh) overlayWorld(I, st, doc, defs, opts, cam, {...st.overlayV, viewport: I.artworkViewport()}, true, LT);
             I.boardTransform(); overlayTop(I, doc, defs, opts, null, undefined, null, frame);
           }
           const overlayEnd = stages ? now() : 0;
@@ -3787,19 +3337,14 @@ void main(){
           }
           return true;
         }
-        // Paint the live viewport when neither source covers it. Otherwise a
-        // clipped band suppresses retained GPU artwork outside the old camera.
+        // Paint the live viewport when neither copy covers it.
       }
       cancelSettle(st);
-      if (E && E.pourList !== list) cancelSlices(st, "wideText");
+      if (E && E.pourList !== list) cancelSlices(st, "widePrep");
       releaseOverlayCopy(st);
       const t1 = now(), V = scope(I, st, doc, defs, opts, cam, list), ta = now();
-      const bandPaintBefore = stages ? st.stats.acc.board : 0;
-      const textTiming = stages ? {occlusion:0, upload:0, readback:0} : null;
-      const text = textLayer(I, st, doc, defs, opts, cam, V, list, st.text, null, textTiming), tb = now();
-      const bandPaint = stages ? st.stats.acc.board - bandPaintBefore : 0;
       const coverageTiming = stages ? {paint:0, upload:0, readback:0} : null;
-      const coverage = pourCoverage(I, st, doc, defs, opts, cam, V, list, text, c, coverageTiming), tc = now();
+      const coverage = pourCoverage(I, st, doc, defs, opts, cam, V, list, c, coverageTiming), tc = now();
       if (!memory(I, st, doc)) return false;
       const showWires = opts.showUnrouted && !opts.transientGeometry;
       const wireStart = stages && showWires ? now() : 0;
@@ -3809,7 +3354,7 @@ void main(){
       const wirePreview = !!result?.airwires?.length && gesture === true && !settling && !finishingWires && !opts.noReuse;
       const exactWires = wirePreview ? null : result?.airwires, hasWires = !!exactWires?.length;
       const drawStart = stages ? now() : 0;
-      draw(I, st, doc, defs, opts, cam, c, text, list, coverage, result, wirePreview);
+      draw(I, st, doc, defs, opts, cam, c, list, coverage, result, wirePreview);
       const drawEnd = stages ? now() : 0;
       if (!memory(I, st, doc)) return false;
       const t2 = now();
@@ -3821,17 +3366,11 @@ void main(){
       if (wirePreview) afterMove(I, st, doc, defs, opts, list, false, gesture);
       else scheduleWide(I, st, doc, defs, opts, list);
       const t3 = now(), a = st.stats.acc;
-      st.stats.last = {update: t1 - t0, gl: t2 - t1, overlay: t3 - t2, scope: ta - t1, text: tb - ta, coverage: tc - tb};
+      st.stats.last = {update: t1 - t0, gl: t2 - t1, overlay: t3 - t2, scope: ta - t1, coverage: tc - ta};
       a.n++; a.update += t1 - t0; a.gl += t2 - t1; a.overlay += t3 - t2;
       if (stages) {
         stages.renderStage("full-scope", ta - t1);
-        stages.renderStage("full-text", tb - ta);
-        // The existing board painter counter is nested within textLayer here.
-        stages.renderStage("full-band-paint", bandPaint);
-        stages.renderStage("full-text-caption-occlusion", textTiming.occlusion);
-        stages.renderStage("full-text-upload", textTiming.upload);
-        stages.renderStage("full-text-readback", textTiming.readback);
-        stages.renderStage("full-coverage", tc - tb);
+        stages.renderStage("full-coverage", tc - ta);
         stages.renderStage("full-coverage-paint", coverageTiming.paint);
         stages.renderStage("full-coverage-upload", coverageTiming.upload);
         stages.renderStage("full-coverage-readback", coverageTiming.readback);
@@ -3873,15 +3412,15 @@ void main(){
     const st = I ? views.get(I) : views.values().next().value;
     if (!st) return null;
     const a = st.stats.acc, f = v => +(v / a.n).toFixed(2);
-    const avg = a.n ? {frames: a.n, update: f(a.update), gl: f(a.gl), overlay: f(a.overlay), board: f(a.board), text: f(a.text), textHits: a.textHits, gesture: a.gesture} : null;
+    const avg = a.n ? {frames: a.n, update: f(a.update), gl: f(a.gl), overlay: f(a.overlay), board: f(a.board), gesture: a.gesture} : null;
     if (reset) {
       st.frameOffset = (st.frameOffset ?? 0) + a.n;
       st.retainedFrameOffset = (st.retainedFrameOffset ?? 0) + a.gesture;
-      st.stats.acc = {n: 0, update: 0, gl: 0, overlay: 0, board: 0, text: 0, textHits: 0, gesture: 0};
+      st.stats.acc = {n: 0, update: 0, gl: 0, overlay: 0, board: 0, gesture: 0};
     }
     let instances = 0, dead = 0, bytes = 0, layers = 0;
     if (st.scene) { layers = st.scene.layers.size; for (const b of bufs(st.scene)) { instances += b.n; dead += b.dead; bytes += b.f.byteLength + b.st.byteLength; } }
-    return {...st.stats, acc: avg, exactAt: st.exact ? [st.exact.cx, st.exact.cy, st.exact.scale] : null, slicing: !!st.textJob || !!st.wideText, wideAt: st.wide ? st.wide.scale : null, instances, dead, instanceBytes: bytes, gpuBytes: bytesOf(st), backingBytes: backingBytes(st), layers, mode, parked: st.parked.size, lost: st.lost,
+    return {...st.stats, acc: avg, exactAt: st.exact ? [st.exact.cx, st.exact.cy, st.exact.scale] : null, slicing: !!st.settleJob || !!st.widePrep, wideAt: st.wide ? st.wide.scale : null, instances, dead, instanceBytes: bytes, gpuBytes: bytesOf(st), backingBytes: backingBytes(st), layers, mode, parked: st.parked.size, lost: st.lost,
       renderer: (() => { try { const x = st.gl.getExtension("WEBGL_debug_renderer_info"); return x ? st.gl.getParameter(x.UNMASKED_RENDERER_WEBGL) : st.gl.getParameter(st.gl.RENDERER); } catch { return ""; } })()};
   }
   function diagnosticRenderState(st) {
@@ -3897,15 +3436,13 @@ void main(){
     const exactCamera = !!exact && !exact.wirePreview && exact.doc === I.cache?.doc && exact.rev === I.cache?.rev &&
       exact.cx === cx && exact.cy === cy && exact.scale === scale && exact.flipped === flipped &&
       exact.width === width && exact.height === height && exact.dpr === dpr;
-    const {pourUploads, pourUploadBytes, pourBytes, pourCacheBytes, pourCacheHits, coverageUpload, textUpload, wideBuilds,
-      gridBufferAllocations, driverFenceSubmissions, driverMemoryChecks, driverMemoryCheckMs,
-      textSliceRows, wideSliceRows, textSliceWorkMs, wideSliceWorkMs, textSliceUploadBytes, wideSliceUploadBytes} = s;
-    return {renderState:diagnosticRenderState(st), exactCamera, slicing:!!st.textJob || !!st.wideText,
+    const {pourUploads, pourUploadBytes, pourBytes, pourCacheBytes, pourCacheHits, coverageUpload, wideBuilds,
+      gridBufferAllocations, driverFenceSubmissions, driverMemoryChecks, driverMemoryCheckMs, settleWorkMs, wideWorkMs} = s;
+    return {renderState:diagnosticRenderState(st), exactCamera, slicing:!!st.settleJob || !!st.widePrep,
       frames:(st.frameOffset ?? 0) + s.acc.n, retainedFrames:(st.retainedFrameOffset ?? 0) + s.acc.gesture,
       gestureScale:s.gestureScale ?? null, gridBufferAllocations, driverFenceSubmissions,
       pourUploads, pourUploadBytes, pourBytes, pourCacheBytes, pourCacheHits, driverMemoryChecks, driverMemoryCheckMs,
-      textSliceRows, wideSliceRows, textSliceWorkMs, wideSliceWorkMs, textSliceUploadBytes, wideSliceUploadBytes,
-      coverageUpload:coverageUpload || 0, textUpload:textUpload || 0, wideBuilds:wideBuilds || 0};
+      settleWorkMs, wideWorkMs, coverageUpload:coverageUpload || 0, wideBuilds:wideBuilds || 0};
   }
   // Shareable diagnostics read application state only. No driver, DOM readback, or render work.
   function diagnosticState(I) {
