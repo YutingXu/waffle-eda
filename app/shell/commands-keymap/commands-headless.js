@@ -264,6 +264,15 @@ globalThis.WaffleCommandsHeadless = (() => {
           fail(i.kind + " item[" + idx + "]: requires points as [[x, y], ...] with at least 2 points" + (i.kind === "track" || i.kind === "graphic" ? " (or arc)" : "") + ".");
         if (i.kind === "polygon" && !ptsOk(i.points, 3))
           fail("polygon item[" + idx + "]: requires points as [[x, y], ...] with at least 3 points.");
+        if (i.kind === "polygon" && i.powerPlane && typeof i.powerPlane === "object") {
+          // An internal plane sits on a Plane-type inner layer; the pour engine gives it the layer's plane number.
+          const PP = need("WafflePolygonPour", "packages/pcb-pours/polygon-pour.js"), scope = {...doc, items: doc.items.concat(added)};
+          if (!PP.planeLayer(scope, i.layer, defsOf(p))) fail("polygon item[" + idx + "]: an internal plane (powerPlane) needs an inner layer whose layer stack type is Plane; " + i.layer + " is not one.");
+          if (i.powerPlane.sourceLayer == null) {
+            const source = PP.planeSource(scope, i.layer) || fail("polygon item[" + idx + "]: all 16 internal plane numbers are used by other layers.");
+            i.powerPlane = {...i.powerPlane, sourceLayer: source};
+          }
+        }
         if (i.kind === "via" && (!numOk(i.x) || !numOk(i.y) || !numOk(i.diameter) || i.diameter <= 0))
           fail("via item[" + idx + "]: requires x, y, and diameter > 0.");
         if (i.kind === "pad" && (!numOk(i.x) || !numOk(i.y) || !numOk(i.w) || i.w <= 0 || !numOk(i.h) || i.h <= 0))
