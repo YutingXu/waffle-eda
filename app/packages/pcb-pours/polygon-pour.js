@@ -999,7 +999,7 @@ globalThis.WafflePolygonPour=(()=>{
     // one old row joins become one. Anything this cannot show (an ambiguous input edge, an old row
     // without its new row, a window that needs a second snap round) returns null and the caller
     // solves the component in full. tests/pcb/engine-pour.cjs compares it with full solves.
-    const WIN_CORE=3,WIN_GUARD=8,WIN_REACH=4,WIN_CHANGED=24,WIN_SHARE=.5;
+    const WIN_CORE=3,WIN_GUARD=8,WIN_REACH=4,WIN_CHANGED=512,WIN_SHARE=.5;
     const winGrow=(b,g)=>[b[0]-g,b[1]-g,b[2]+g,b[3]+g];
     const winJoin=(a,b)=>[Math.min(a[0],b[0]),Math.min(a[1],b[1]),Math.max(a[2],b[2]),Math.max(a[3],b[3])];
     const winMeets=(a,b)=>a[0]<=b[2]&&a[1]<=b[3]&&a[2]>=b[0]&&a[3]>=b[1];
@@ -1074,9 +1074,13 @@ globalThis.WafflePolygonPour=(()=>{
       const n=shapes.length,found=[];let seed=n*2654435761>>>0,spent=0;
       for(let tries=0;tries<WIN_TRIES&&found.length<4*WIN_KNOWN&&spent<WIN_SPEND;tries++){
         seed=Math.imul(seed,1664525)+1013904223>>>0;
-        const i=seed%n,r=shapes[i].ring,v=2*((seed>>>8)%(r.length>>1));
-        // A window around one vertex of one shape.
-        const W=[r[v]-WIN_SPAN,r[v+1]-WIN_SPAN,r[v]+WIN_SPAN,r[v+1]+WIN_SPAN],reach=winGrow(W,WIN_REACH),members=[];
+        const i=seed%n;
+        // A window around one small shape, a quarter of its size wider: its crossings with its
+        // neighbours lie inside with every piece that ends near them. Long rings (outlines, earlier
+        // copper) make poor windows: their pieces end far away.
+        if(shapes[i].ring.length>2*WIN_RING)continue;
+        const pad=Math.max(WIN_SPAN,Math.max(boxes[4*i+2]-boxes[4*i],boxes[4*i+3]-boxes[4*i+1])>>2);
+        const W=[boxes[4*i]-pad,boxes[4*i+1]-pad,boxes[4*i+2]+pad,boxes[4*i+3]+pad],reach=winGrow(W,WIN_REACH),members=[];
         for(let k=0;k<n&&members.length<=WIN_CROWD;k++){
           if(boxes[4*k]>reach[2]||boxes[4*k+2]<reach[0]||boxes[4*k+1]>reach[3]||boxes[4*k+3]<reach[1])continue;
           const g=shapes[k].ring;
@@ -1090,8 +1094,11 @@ globalThis.WafflePolygonPour=(()=>{
     // donor: {snapped: {edges, metrics}, keys (shapeDigests), boxes (four numbers a shape)} of the
     // component before the change; shapes, keys, boxes: the component now; exterior: its exterior
     // winding (the donor's). Returns {edges, metrics, window: {shapes, windows}} or null.
+    // Why the last windowPatch declined, for the caller's counts.
+    let windowWhy=null;
     // donor.witnesses (findWitnesses): with `proof`, null unless one stands clear of every window.
     function windowPatch(donor,shapes,keys,boxes,exterior,K,hasBoard,proof=false){
+      const decline=why=>{windowWhy=why;return null;};
       const R=donor.snapped.edges,nOld=donor.keys.length>>1,nNew=shapes.length,rows=R.length/6;
       // 1. The shapes both have, in order.
       const where=new Map();
@@ -1104,12 +1111,12 @@ globalThis.WafflePolygonPour=(()=>{
         if(typeof l==="number"){if(toNew[l]<0)o=l;}
         else{let at=taken.get(l)||0;while(at<l.length&&toNew[l[at]]>=0)at++;taken.set(l,at);if(at<l.length)o=l[at];}
         if(o<0||donor.keys[2*o+1]!==keys[2*i+1]){changedCount++;continue;}
-        if(o<last)return null;
+        if(o<last)return decline("order");
         last=o;toOld[i]=o;toNew[o]=i;
       }
       let windows=[];
       for(let o=0;o<nOld;o++)if(toNew[o]<0){changedCount++;windows.push(winGrow([donor.boxes[4*o],donor.boxes[4*o+1],donor.boxes[4*o+2],donor.boxes[4*o+3]],WIN_CORE+WIN_GUARD));}
-      if(changedCount>WIN_CHANGED)return null;
+      if(changedCount>WIN_CHANGED)return decline("many changes");
       for(let i=0;i<nNew;i++)if(toOld[i]<0)windows.push(winGrow([boxes[4*i],boxes[4*i+1],boxes[4*i+2],boxes[4*i+3]],WIN_CORE+WIN_GUARD));
       // 2. Windows that touch, or that one old row passes through, become one rectangle.
       const hit=new Int32Array(rows).fill(-1);
@@ -1130,13 +1137,13 @@ globalThis.WafflePolygonPour=(()=>{
         const box=[wit[q],wit[q+1],wit[q+2],wit[q+3]];
         if(!windows.some(w=>winMeets(winGrow(w,WIN_REACH),box)))standing.push(box[0],box[1],box[2],box[3]);
       }
-      if(proof&&!standing.length)return null;
+      if(proof&&!standing.length)return decline("no witness left");
       // Where each old shape's rows are (the rows are in shape order).
       const from=new Int32Array(nOld+1);
       for(let p=0;p<rows;p++)from[R[6*p]+1]++;
       for(let o=0;o<nOld;o++)from[o+1]+=from[o];
       // A changed shape's row outside the windows cannot be: its box is inside one.
-      for(let p=0;p<rows;p++)if(hit[p]<0&&toNew[R[6*p]]<0)return null;
+      for(let p=0;p<rows;p++)if(hit[p]<0&&toNew[R[6*p]]<0)return decline("row outside");
       // 3. Each window's shapes, solved with the winding of the others at the window.
       const fresh=new Map(),pair=new Int32Array(2);let included=0,weight=0,total=0; // fresh: new shape -> rows [x1,y1,x2,y2,tag,edge,t] flat
       for(let i=0;i<nNew;i++)total+=shapes[i].ring.length;
@@ -1150,11 +1157,11 @@ globalThis.WafflePolygonPour=(()=>{
           if(list.length){memberOf.set(i,members.length);members.push(i);lists.push(list);weight+=r.length;}
           else if(winHolds(W[0],W[1],[boxes[4*i],boxes[4*i+1],boxes[4*i+2],boxes[4*i+3]]))ext[s.cls]+=winWinding(r,W[0],W[1])*s.sign;
         }
-        if(weight>total*WIN_SHARE)return null;
+        if(weight>total*WIN_SHARE)return decline("wide");
         included+=members.length;
         if(!members.length)continue;
         const sub=globalThis.WaffleEngine?.pourSolve({K,hasBoard,minArea:0,minSize:0,shapes:members.map(i=>shapes[i]),anchors:[]},2,ext);
-        if(!sub||sub.metrics[0]!==13)return null;
+        if(!sub||sub.metrics[0]!==13)return decline(sub?"second round":"window solve");
         // The old rows that leave this window, by new shape and input edge.
         const crossing=new Map(),used=new Set();
         for(let p=0;p<rows;p++){
@@ -1162,8 +1169,8 @@ globalThis.WafflePolygonPour=(()=>{
           const x1=R[6*p+1],y1=R[6*p+2],x2=R[6*p+3],y2=R[6*p+4];
           if(winHolds(x1,y1,W)&&winHolds(x2,y2,W))continue;
           const ni=toNew[R[6*p]],m=ni<0?undefined:memberOf.get(ni);
-          if(m===undefined)return null;
-          if(winEdges(shapes[ni].ring,lists[m],x1,y1,x2,y2,pair)!==1)return null;
+          if(m===undefined)return decline("old row shape");
+          if(winEdges(shapes[ni].ring,lists[m],x1,y1,x2,y2,pair)!==1)return decline("old row edge");
           const key=ni*4194304+pair[0]/2;let l=crossing.get(key);if(!l)crossing.set(key,l=[]);
           l.push(p);
         }
@@ -1171,7 +1178,7 @@ globalThis.WafflePolygonPour=(()=>{
         for(let q=0;q<E.length;q+=6){
           const m=E[q],ni=members[m],ring=shapes[ni].ring,tag=E[q+5];let x1=E[q+1],y1=E[q+2],x2=E[q+3],y2=E[q+4];
           if(!winSegment(x1,y1,x2,y2,W))continue;
-          if(winEdges(ring,lists[m],x1,y1,x2,y2,pair)!==1)return null;
+          if(winEdges(ring,lists[m],x1,y1,x2,y2,pair)!==1)return decline("new row edge");
           const e=pair[0],in1=winHolds(x1,y1,W),in2=winHolds(x2,y2,W);
           if(!in1||!in2){
             const olds=crossing.get(ni*4194304+e/2)||[],forward=winParam(ring,e,x2,y2)>winParam(ring,e,x1,y1);
@@ -1188,18 +1195,18 @@ globalThis.WafflePolygonPour=(()=>{
                 const ox=side?bx:ax,oy=side?by:ay;
                 if(winHolds(ox,oy,W))continue;
                 if((winParam(ring,e,ox,oy)>winParam(ring,e,side?ax:bx,side?ay:by))!==beyond)continue;
-                if(got>=0)return null;
+                if(got>=0)return decline("two old rows");
                 got=p;
               }
-              if(got<0)return null;
+              if(got<0)return decline("no old row");
               used.add(got);
               if(side){x2=R[6*got+3];y2=R[6*got+4];}else{x1=R[6*got+1];y1=R[6*got+2];}
             }
-            for(let j=0;j<windows.length;j++)if(j!==k&&winSegment(x1,y1,x2,y2,windows[j]))return null;
+            for(let j=0;j<windows.length;j++)if(j!==k&&winSegment(x1,y1,x2,y2,windows[j]))return decline("two windows");
           }
           push(ni,x1,y1,x2,y2,tag,e,Math.min(winParam(ring,e,x1,y1),winParam(ring,e,x2,y2)));
         }
-        for(const l of crossing.values())for(const p of l)if(!used.has(p))return null;
+        for(const l of crossing.values())for(const p of l)if(!used.has(p))return decline("old row unused");
       }
       // 4. The rows in the solver's order: by shape, input edge and position along it. A shape's old
       // rows are in that order already; its new rows go where the old rows around them say.
@@ -1226,7 +1233,7 @@ globalThis.WafflePolygonPour=(()=>{
           const e=l[7*q+5],t=l[7*q+6];
           // The first kept old row after this new row (they are sorted: a binary search).
           let a=next,b=kept.length;
-          while(a<b){const mid=a+b>>1,v=after(ring,kept[mid],e,t);if(v===null)return null;if(v)b=mid;else a=mid+1;}
+          while(a<b){const mid=a+b>>1,v=after(ring,kept[mid],e,t);if(v===null)return decline("row order");if(v)b=mid;else a=mid+1;}
           for(;next<a;next++){const p=kept[next];out[at]=i;for(let c=1;c<6;c++)out[at+c]=R[6*p+c];at+=6;}
           out[at]=i;for(let c=0;c<5;c++)out[at+1+c]=l[7*q+c];at+=6;
         }
@@ -1290,8 +1297,9 @@ globalThis.WafflePolygonPour=(()=>{
           const donor=content&&shapes.length>=WIN_MIN&&!entry.snapped?donorOf(i):null;
           // Any failure inside the windowed solve means a full solve, never a failed pour.
           let patched=null;
+          windowWhy=null;
           if(donor&&(snap||donor.witnesses?.length))try{patched=windowPatch(donor,shapes,digests[i],entry.boxes,exterior,K,hasBoard,!snap);}catch{patched=null;}
-          if(donor&&cache.stats){const k=patched?"windowed":snap||donor.witnesses?.length?"windowDeclined":"windowUnproven";cache.stats[k]=(cache.stats[k]||0)+1;}
+          if(donor&&cache.stats){const k=patched?"windowed":snap||donor.witnesses?.length?"declined: "+(windowWhy||"error"):"windowUnproven";cache.stats[k]=(cache.stats[k]||0)+1;}
           if(patched){
             entry.snapped=patched;entry.witnesses=patched.witnesses;
             if(!snap)entry.natural=true;
@@ -1350,7 +1358,7 @@ globalThis.WafflePolygonPour=(()=>{
       }
       return {edges:out,metrics};
     }
-    const WIN_MIN=64,WIN_WITNESS=12,WIN_TRIES=96,WIN_KNOWN=3,WIN_SPAN=96,WIN_CROWD=160,WIN_SPEND=400000;
+    const WIN_MIN=64,WIN_WITNESS=12,WIN_TRIES=96,WIN_KNOWN=3,WIN_SPAN=64,WIN_RING=128,WIN_CROWD=160,WIN_SPEND=600000;
     function solvePiece(task){
       return task.groups?componentBatch(task):globalThis.WaffleEngine?.pourSolve(task,3,task.componentData);
     }
@@ -4913,6 +4921,19 @@ globalThis.WafflePolygonPour=(()=>{
           if(targets&&(items[k].kind==="part"||items[k].kind==="pad"||items[k].kind==="via"))targets.push(items[k]);
         }
       }
+      // The connect decisions and scoped clearance gaps below read each nearby item through the
+      // rules. A mirror that asked the rules kit what this change touched, and was told nothing
+      // beyond the edited rows (area.untouched), knows they stand for a polygon whose signature so
+      // far (rules, settings and every nearby item) is the one it last signed: the words it then
+      // reached are kept. Automatic connect styles read the rest of a net, so they are always read.
+      const kept=options.area?.basis,pre=kept&&!autoConnections(s)?h.words():null,last=pre&&options.area.untouched?kept.get(p.id):null;
+      if(last&&last.a===pre[0]&&last.b===pre[1]){
+        let regionGap;
+        if(nearby){connect||=connectContext(doc,defs,options);regionGap=clearanceFor(doc,s,{...options,connect,defs,owner:p});}
+        basis.push({p,net:s.net,area,words:last.words,regionGap});
+        if(chunk!==Infinity)yield;
+        continue;
+      }
       // A transistor elsewhere on the net, copper thickness or a component-scoped rule can
       // change a local pad's connection. Fingerprint the copper-making decisions, not labels.
       if(targets?.length){
@@ -4933,7 +4954,9 @@ globalThis.WafflePolygonPour=(()=>{
           slices:chunk!==Infinity,stats:{},traceClearance:gap=>h.value(gap)});
         regionGap=clearanceFor(doc,s,{...options,connect,defs,owner:p});
       }
-      basis.push({p,net:s.net,area,words:h.words(),regionGap});
+      const signed=h.words();
+      if(pre)kept.set(p.id,{a:pre[0],b:pre[1],words:signed});
+      basis.push({p,net:s.net,area,words:signed,regionGap});
       if(chunk!==Infinity)yield;
     }
     return basis;

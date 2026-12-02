@@ -110,7 +110,10 @@
       if (ids) for (const id of ids) { const at = index(doc.items).get(id); if (at != null) items.set(id, doc.items[at]); }
       const touched = P._internal.scopeTouched(scopes, doc, defs, project, ids ? {ids, items} : null);
       if (touched) { for (const id of touched) ids.add(id); useArea.narrowed = true; }
+      // Nothing beyond the edited rows: the polygon signatures a row did not enter keep their words.
+      useArea.untouched = !!touched && !touched.length;
     }
+    useArea.basis = area.basis ??= new Map();
     // A cancelled solve still advances the mirror's items. An incomplete area solve cannot
     // establish which sessions were updated, so the next job must use a full solve.
     area.dirtyBoxes = []; area.changedItems = new Set(); pending = null;
