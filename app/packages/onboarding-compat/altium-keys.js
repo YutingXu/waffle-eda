@@ -334,7 +334,7 @@ globalThis.WaffleAltiumKeys = (() => {
     const p = host.pointer(); let hit = p && host.hitAt(p);
     if (hit && !host.selectableItems().includes(hit)) hit = null;
     if (!hit) return;
-    document.body.classList.remove("hide-right");
+    globalThis.WaffleWorkbench?.revealPanel?.("properties");
     host.select([hit.id], hit.id);
     const field = [...document.querySelectorAll("#inspector input:not([type=hidden]):not([type=checkbox]):not([disabled]):not([readonly]),#inspector select:not([disabled]),#inspector textarea:not([disabled])")]
       .find(n => !n.closest(".pcb-edit-filter-section"));

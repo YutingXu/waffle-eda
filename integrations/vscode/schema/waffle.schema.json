@@ -1821,6 +1821,36 @@
         "teardrop": {
           "type": "boolean"
         },
+        "teardropStyle": {
+          "type": "object",
+          "required": [
+            "style",
+            "length",
+            "width"
+          ],
+          "description": "Settings the teardrop was made with.",
+          "properties": {
+            "style": {
+              "enum": [
+                "curved",
+                "straight"
+              ]
+            },
+            "length": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "exclusiveMaximum": 100000000.0
+            },
+            "width": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "exclusiveMaximum": 100000000.0
+            },
+            "clearance": {
+              "type": "boolean"
+            }
+          }
+        },
         "arc": {
           "oneOf": [
             {

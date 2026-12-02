@@ -233,9 +233,12 @@ globalThis.WaffleBars = (() => {
   // Tools the markup hides on a kind (data-hide-kind: drawings hide the schematic and board tools).
   const hiddenOn = k => new Set(pristine.filter(n => (n.dataset.hideKind || "").split(/\s+/).includes(k)).map(idOf));
   function iconOf(id, k) {
-    if (id.startsWith("power:")) return groundNet(id.slice(6)) ? "power-gnd" : "power-bar";
     const use = template(id)?.querySelector("use")?.getAttribute("href");
     if (use) return use.replace(/^#i-/, "");
+    if (id.startsWith("power:")) {
+      const net = id.slice(6);
+      return groundNet(net) ? "power-gnd" : net.toUpperCase() === "VDD" ? "power-vdd" : "power-bar";
+    }
     const c = K()?.command(id), i = c?.icon || known.get(id)?.icon;
     return /^[a-z0-9-]{1,40}$/.test(i || "") && D.getElementById("i-" + i) ? i : "";
   }

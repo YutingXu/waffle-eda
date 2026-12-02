@@ -58,9 +58,9 @@
 /* The keycap is taller than the label's capitals, so the optical padding a text-only button takes
    (controls.css) would make Comment taller than Cancel. Plain padding keeps both at the control height. */
 .ann-c-post {display:inline-flex;align-items:center;gap:var(--s-6);padding-block:var(--s-2)}
-.ann-c-post .ui-shortcut {--shortcut-ink:currentColor;gap:var(--s-2)}
+.ann-c-post .ui-shortcut {--shortcut-ink:currentColor;--ui-keycap-size:var(--s-16);gap:var(--s-2)}
 .ann-c-post .ui-shortcut-step {gap:var(--s-2)}
-.ann-c-post .ui-shortcut[data-variant=keycap] .ui-shortcut-cap {min-inline-size:var(--s-16);min-block-size:var(--s-16);padding:0 var(--s-2);
+.ann-c-post .ui-shortcut[data-variant=keycap] .ui-shortcut-cap {padding:0 var(--s-2);
   border-color:color-mix(in srgb,currentColor 50%,transparent);background:transparent;box-shadow:none;color:currentColor;font-size:var(--fs-10)}
 .ann-c-status {margin:0;color:var(--error);font-size:var(--fs-11)}
 .ann-c-status:empty {display:none}

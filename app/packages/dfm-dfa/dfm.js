@@ -572,16 +572,22 @@ globalThis.WaffleDFM = (() => {
     const xs = ol.map(p => p[0]), ys = ol.map(p => p[1]), b = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
     const lines = [[[b[0], b[1]], [b[2], b[1]]], [[b[2], b[1]], [b[2], b[3]]], [[b[2], b[3]], [b[0], b[3]]], [[b[0], b[3]], [b[0], b[1]]]].map(c => feat({edge: true}, c, 0));
     for (const pd of panelsOf) {
-      const v = pd.panel.separation === "vscore", need = v ? L.vScoreClearance : (L.mouseBiteClearance || 0) + ((pd.panel.tabs?.hole || .5) / 2);
-      if (!(need > 0)) continue;
+      // Each edge by the gap it faces: the panel engine's answer when single gaps differ (cuts), else the panel's separation.
+      const name = pd.name || pd.id, P = globalThis.WafflePanel, one = [pd.panel.separation === "vscore" ? "vscore" : "mousebite"];
+      const kinds = pd.panel.cuts && Object.keys(pd.panel.cuts).length && P?.boardEdges ? P.boardEdges(project, pd, doc.id) : null;
+      if (pd.panel.cuts && !kinds) notes.push("Panel " + name + " separates some gaps differently; its edges were judged by its separation because the panel engine is not loaded.");
+      const needOf = kind => kind === "vscore" ? L.vScoreClearance : (L.mouseBiteClearance || 0) + ((pd.panel.tabs?.hole || .5) / 2);
+      const edges = lines.flatMap((e, k) => (kinds ? kinds[["top", "right", "bottom", "left"][k]] : one).map(kind => ({e, v: kind === "vscore", need: needOf(kind)}))).filter(x => x.need > 0);
+      if (!edges.length) continue;
       const hit = new Set();
       for (const c of F.copper) {
         if (hit.has(c.own || c.id)) continue;
-        let d = Infinity;
-        for (const e of lines) if (boxGap(c.box, e.box) < need) d = Math.min(d, gap(c, e));
-        if (d + EPS < need) { hit.add(c.own || c.id); add("panel", v ? "error" : "warning", c.label + (c.net ? " (" + c.net + ")" : "") + " is " + mm(d) + " from the " + (v ? "V-score line" : "mouse-bite edge") + " of panel " + (pd.name || pd.id) + " (minimum " + mm(need) + ").", c.id, c.core[0]); }
+        // The worst edge: a V-score line before a mouse-bite edge, then the closest.
+        let w = null;
+        for (const x of edges) if (boxGap(c.box, x.e.box) < x.need) { const d = gap(c, x.e); if (d + EPS < x.need && (!w || x.v && !w.v || x.v === w.v && d < w.d)) w = {...x, d}; }
+        if (w) { hit.add(c.own || c.id); add("panel", w.v ? "error" : "warning", c.label + (c.net ? " (" + c.net + ")" : "") + " is " + mm(w.d) + " from the " + (w.v ? "V-score line" : "mouse-bite edge") + " of panel " + name + " (minimum " + mm(w.need) + ").", c.id, c.core[0]); }
       }
-      if (!v) notes.push("Mouse-bite clearance is checked along the whole board edge of panel " + (pd.name || pd.id) + "; tabs sit on part of it.");
+      if (edges.some(x => !x.v)) notes.push("Mouse-bite clearance is checked along the whole board edge of panel " + name + "; tabs sit on part of it.");
     }
   }
 

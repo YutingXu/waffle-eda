@@ -135,7 +135,7 @@ globalThis.WaffleVSKeys = (() => {
 
   // ------------------------------------------------------------------ focus and rename
   function focusProjects() {
-    if (doc.body.classList.contains("hide-left")) host.act("toggle-left");
+    globalThis.WaffleWorkbench?.revealPanel?.("projects");
     const panel = doc.querySelector(".panel-projects");
     const target = panel?.querySelector('[aria-selected="true"],[aria-current],button,[tabindex="0"],a') || panel;
     if (target) { if (!target.hasAttribute("tabindex") && !/^(BUTTON|A|INPUT)$/.test(target.tagName)) target.tabIndex = -1; target.focus(); }
@@ -143,7 +143,7 @@ globalThis.WaffleVSKeys = (() => {
   function rename() {
     const ids = host.selection?.() || [];
     if (ids.length !== 1) { info(t("Select one part, label or track to rename (F2).")); return; }
-    if (doc.body.classList.contains("hide-right")) host.act("toggle-right");
+    globalThis.WaffleWorkbench?.revealPanel?.("properties");
     setTimeout(() => {
       const ins = doc.getElementById("inspector");
       const f = ins?.querySelector('input[aria-label="Designator"],input[aria-label="Text"],input[aria-label="Net"]');

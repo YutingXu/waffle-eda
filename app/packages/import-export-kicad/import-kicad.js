@@ -460,8 +460,15 @@ globalThis.WaffleKiCadImport = (() => {
           const ln = val(k, "layer"), l = L.layer(ln), p = xy(k, "at");
           if (!l || !p || hidden(k)) return;
           const original = String(k[2] || "");
-          const txt = original === "${REFERENCE}" ? ".Designator" : original === "${VALUE}" ? ".Comment" : original.replace(/\$\{REFERENCE\}/g, item.ref);
-          if (!txt || /^\$\{.*\}$/.test(txt)) return;
+          // Text that names the footprint's fields (${REFERENCE}, ${VALUE}, ${MPN}) stays as written and shows
+          // the part's values as they change (Waffle.partText). Other text variables (${LAYER}) have no
+          // value here: a lone one is omitted, and ${REFERENCE} inside other text reads the designator.
+          const tokens = [...original.matchAll(/\$\{([^{}$]+)\}/g)].map(m => A.partParameters.paramKey(m[1]));
+          const field = name => name === "REFERENCE" || name === "VALUE" || Object.keys(params).some(key => A.partParameters.paramKey(key) === name);
+          const live = tokens.length > 0 && tokens.every(field);
+          const txt = original === "${REFERENCE}" ? ".Designator" : original === "${VALUE}" ? ".Comment" :
+            live ? original : original.replace(/\$\{REFERENCE\}/g, item.ref);
+          if (!txt || !live && /^\$\{.*\}$/.test(txt)) return;
           shapes.push({kind: "text", x: r4(p[0]), y: r4(p[1]), text: txt, size: textSize(k),
             angle: r4(norm(-num(one(k, "at")?.[3]) - angle)), layer: l, style: "silk", ...shapeStyle(k), ...(textUnlocked(k) ? {upright: false} : {})});
         } else if (head === "fp_text_box" || head === "dimension") notes.add("Footprint text boxes and dimensions omitted");

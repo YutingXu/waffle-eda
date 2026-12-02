@@ -184,7 +184,6 @@
 .msg-compact .msg-head {flex-wrap:wrap;overflow:visible;row-gap:0;column-gap:var(--s-4);min-height:var(--chrome-tab-height);padding-block:0}
 .msg-compact .msg-head > * {margin-block:calc((var(--chrome-tab-height) - var(--ctl-h)) / 2)}
 .msg-compact .msg-head > :is(.msg-context,.ui-toolbar-spacer,button:not(.msg-more,.msg-close),.msg-extra,.msg-export) {display:none}
-.msg-compact.dock-tabbed .msg-head > h2 {display:none}
 .msg-compact .msg-head > .msg-filters {margin-left:0}
 .msg-compact .msg-filters:not(.msg-tabs,.msg-chips) .msg-filter {gap:var(--s-2);padding:0 var(--s-4)}
 .msg-compact .msg-more {display:inline-flex;margin-left:auto;padding:0;width:var(--ctl-h);height:var(--ctl-h)}
