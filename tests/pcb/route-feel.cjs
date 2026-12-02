@@ -271,4 +271,85 @@ test("mid-segment same-net track snap for T-junctions; rotated pad bounds in sta
   delete prefs["routing.pushVias"];
 });
 
+test("Ctrl+Shift+G cycles the gloss effort of the route in progress and the preference", () => {
+  globalThis.WafflePrefs.set = (k, v) => { prefs[k] = v; };
+  try {
+    const items = [{id: "a", kind: "pad", x: 0, y: 0, w: 1, h: 1, shape: "round", layer: "Top", net: "SIG"}];
+    const s = RT.begin({kind: "pcb", items}, new Map(), {net: "SIG", layer: "Top", start: [0, 0], interactive: true, width: .25});
+    assert.equal(F.glossKey(s), "Gloss on finish: Strong");
+    assert.equal(prefs["routing.glossEffort"], "strong");
+    // The route commits with the cycled effort: strong straightens the clicked jog.
+    s.move([5, 0]); s.click(); s.move([9, 4]); s.click(); s.move([10, 4]); s.click();
+    assert.equal(s.commit().add[0].points.length, 3);
+    assert.equal(F.glossKey(s), "Gloss on finish: Off");
+    // Without a session (or in a pair session) the preference cycles: off -> weak.
+    assert.equal(F.glossKey(null), "Gloss on finish: Weak (keep clicks)");
+    assert.equal(prefs["routing.glossEffort"], "weak");
+  } finally { delete globalThis.WafflePrefs.set; delete prefs["routing.glossEffort"]; }
+});
+
+test("Gloss Selected and Retrace Selected: one undo step, counts, pair tracks left to the pair commands", () => {
+  require("../../app/packages/pcb-routing/diffpair.js");
+  const doc = {kind: "pcb", rules: {defaults: {trackWidth: .6, clearance: .2}}, items: [
+    {id: "w", kind: "track", points: [[0, 5], [2, 5], [2, 6], [4, 6], [4, 5], [8, 5]], width: .25, layer: "Top", net: "Y"},
+    {id: "t", kind: "track", points: [[0, 0], [10, 0]], width: .15, layer: "Top", net: "S"},
+    {id: "n", kind: "track", points: [[0, 2], [1.5, .5], [8.5, .5], [10, 2]], width: .15, layer: "Top", net: "A"},
+    {id: "p", kind: "track", points: [[0, -3], [10, -3]], width: .15, layer: "Top", net: "CLK_P"},
+    {id: "q", kind: "track", points: [[0, -3.6], [10, -3.6]], width: .15, layer: "Top", net: "CLK_N"}]};
+  let sel = [], edits = 0, text = "", mode;
+  const host = {doc: () => doc, defs: () => new Map(), selection: () => sel, project: () => null, revision: () => 0,
+    info: t => { text = t; }, edit: fn => { edits++; fn(); return true; }};
+  const run = (action, ids) => { sel = ids; edits = 0; F.editTracks(action, host, {mode: () => mode}); return text; };
+  try {
+    // Weak (the default) keeps the deliberate wiggle; strong straightens it. Off has nothing to do.
+    assert.equal(run("route-gloss", ["w", "p"]), "Nothing to gloss · 1 pair track left to Smooth Pair Transitions");
+    assert.equal(edits, 0);
+    prefs["routing.glossEffort"] = "off";
+    assert.match(run("route-gloss", ["w"]), /^Gloss on finish is Off/);
+    prefs["routing.glossEffort"] = "strong";
+    assert.equal(run("route-gloss", ["w"]), "Glossed 1 track");
+    assert.equal(edits, 1);
+    assert.deepEqual(doc.items[0].points, [[0, 5], [8, 5]]);
+    assert.match(run("route-gloss", ["p", "q"]), /^Differential pair tracks: use Route › Differential Pairs › Smooth Pair Transitions/);
+    // Retrace at the rule's 0.6 mm: walkaround (the last mode) goes round the neighbour; the push preference shoves it.
+    mode = "walkaround";
+    assert.equal(run("route-retrace", ["t"]), "Retraced 1 track");
+    assert.equal(doc.items[1].width, .6);
+    assert.equal(doc.items[2].points[1][1], .5, "the neighbour stays put");
+    doc.items[1].points = [[0, 0], [10, 0]];
+    prefs["routing.conflictMode"] = "push";
+    assert.equal(run("route-retrace", ["t", "q"]), "Retraced 1 track · pushed 1 · 1 pair track left to Retrace Differential Pair");
+    assert.equal(edits, 1);
+    assert.deepEqual(doc.items[1].points, [[0, 0], [10, 0]]);
+    assert.ok(doc.items[2].points[1][1] > .5, "the neighbour was pushed");
+  } finally { delete prefs["routing.glossEffort"]; delete prefs["routing.conflictMode"]; }
+});
+
+test("track commands honour the push-vias preference and report nothing when the edit is refused", () => {
+  const mk = () => ({kind: "pcb", rules: {defaults: {trackWidth: .6, clearance: .2}}, outline: [[-2, -5], [12, -5], [12, 5], [-2, 5]], items: [
+    {id: "t", kind: "track", points: [[0, 0], [10, 0]], width: .15, layer: "Top", net: "S"},
+    {id: "w", kind: "track", points: [[0, 3], [2, 3], [2, 4], [4, 4], [4, 3], [8, 3]], width: .25, layer: "Top", net: "Y"},
+    {id: "q", kind: "via", x: 5, y: .65, diameter: .6, drill: .3, layer: "Multi", net: "Q"}]});
+  let doc = mk(), text = "", allow = true;
+  const host = {doc: () => doc, defs: () => new Map(), selection: () => ["t"], project: () => null, revision: () => 0, units: () => "mm",
+    info: t => { text = t; }, edit: fn => { if (!allow) { text = "This revision is released and read-only."; return false; } fn(); return true; }};
+  prefs["routing.conflictMode"] = "push"; prefs["routing.pushVias"] = false;
+  try {
+    F.editTracks("route-retrace", host, {});
+    assert.deepEqual([doc.items[2].x, doc.items[2].y], [5, .65], "the via stays put: " + text);
+    assert.equal(doc.items[0].width, .6, "the track walked round it instead");
+    delete prefs["routing.pushVias"];
+    doc = mk(); F.editTracks("route-retrace", host, {});
+    assert.ok(doc.items[2].y > .65, "with the default the via is pushed");
+    // A refused edit (released revision) leaves the guard's notice, not a count.
+    allow = false; prefs["routing.glossEffort"] = "strong";
+    for (const [action, sel] of [["route-retrace", ["t"]], ["route-gloss", ["w"]]]) {
+      doc = mk(); host.selection = () => sel;
+      F.editTracks(action, host, {len: v => v + " mm", transition: () => "mitered"});
+      assert.equal(text, "This revision is released and read-only.", action);
+      assert.deepEqual(doc, mk(), action + " leaves the board unchanged");
+    }
+  } finally { delete prefs["routing.conflictMode"]; delete prefs["routing.pushVias"]; delete prefs["routing.glossEffort"]; }
+});
+
 if (failed) { if (typeof process !== "undefined") process.exitCode = 1; throw Error(failed + " route-feel test(s) failed"); }

@@ -54,7 +54,7 @@ PAGE = {"export-settings", "import-settings", "import-vscode-theme", "import-vsc
 
 # Actions that are keys inside a live session, pointer gestures or internal plumbing: they are not
 # meant to be on a menu, and the palette hides them.
-SESSION = re.compile(r"^(route-(arc|autoshrink|back|bend|conflict|layer-next|layer-prev|mode|transition|via|via-size|width)|length-(amplitude|gap|miter|rounding|properties|key)"
+SESSION = re.compile(r"^(route-(arc|autoshrink|back|bend|conflict|gloss-effort|layer-next|layer-prev|mode|transition|via|via-size|width)|length-(amplitude|gap|miter|rounding|properties|key)"
                      r"|route-suggest-(accept|next|prev|word|dismiss)$|cursor-|camera-pan-|nudge|zoom-at|zoom-(in|out)-pointer|pan-hold|keep-routing|prefix-cancel|escape|place-at-pointer|select-at-pointer|tool-properties|select$|deselect$"
                      r"|rotate-c|move-object|move-corner-mode|move-properties|swap-components-origin|swap-variant-back|close-dialog|view3d-|grid-(next|prev)$|context-menu$)")
 # Toggles: their menu item must show a check mark (data-checkable or role=menuitemcheckbox).

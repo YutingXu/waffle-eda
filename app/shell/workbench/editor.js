@@ -1752,8 +1752,8 @@
     case "phase-tune-static":
       if(!globalThis.WaffleLength||!pcb()){info("Open a board layout to match pair phase.");break;}
       WaffleLength.matchPhase(doc(),defs,{rounding:lengthPrefs.rounding,edit,info});break;
-    case "diffpair-retrace":case "diffpair-gloss":case "route-tabs":case "route-tabs-trapezoid":
-      if(globalThis.WaffleRouteFeel)WaffleRouteFeel.editTracks(a,navHost,{trackHit,promptValue,len,transition:()=>routePrefs.transition});
+    case "diffpair-retrace":case "diffpair-gloss":case "route-tabs":case "route-tabs-trapezoid":case "route-gloss":case "route-retrace":
+      if(globalThis.WaffleRouteFeel)WaffleRouteFeel.editTracks(a,navHost,{trackHit,promptValue,len,transition:()=>routePrefs.transition,mode:()=>routePrefs.mode});
       else info("This feature is unavailable in this build.");break;
     case "drag-reroute-toggle":dragPrefs.enabled=!dragPrefs.enabled;prefOut("pcb.rerouteOnDrag",dragPrefs.enabled);info(dragPrefs.enabled?"Re-route on component drag: on (up to "+dragPrefs.maxConnections+" connections)":"Re-route on component drag: off");break;
     case "length-tune":case "length-tune-pair":case "length-tune-skew":case "length-tune-phase":
@@ -2447,6 +2447,7 @@
         routeMode=modes[(modes.indexOf(routeMode||modes[0])+1)%modes.length];
         info(routeMode==="free"?"Free-angle routing":routeMode+"° routing");draw();return;}
       case "route-conflict":if(routeArm)routeArm.steps++;else cycleConflict(1);return;
+      case "route-gloss-effort":if(globalThis.WaffleRouteFeel){info(WaffleRouteFeel.glossKey(routeSession));draw();}return;
       case "route-layer-next":case "route-layer-prev":{
         if(!routeSession)return;const ls=currentLayers();if(ls.length<2)return;
         const k=ls.indexOf(layer),step=action==="route-layer-next"?1:-1;routerLayer(ls[(k+step+ls.length)%ls.length]);return;}

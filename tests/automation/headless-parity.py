@@ -253,6 +253,8 @@ class Smoke(unittest.TestCase):
             ("length_tune", {"document_id": P, "phase": True}, "plan", True),
             ("diffpair_gloss", {"document_id": P, "ids": T[:1]}, "plan", False),  # no differential pairs in the sample
             ("diffpair_retrace", {"document_id": P, "ids": T[:1]}, "plan", False),
+            ("route_gloss", {"document_id": P, "ids": T[:1]}, "plan", True),
+            ("route_retrace", {"document_id": P, "ids": T[:1], "mode": "push"}, "plan", True),
             ("route_tabs", {"document_id": P, "ids": T[:1]}, "plan", False),
             ("rooms_fit", {"document_id": P}, "plan", True),
             ("rooms_lock", {"document_id": P, "locked": True}, "plan", True),

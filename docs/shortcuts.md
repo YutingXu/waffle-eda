@@ -110,7 +110,7 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 
 ## Altium-style (default)
 
-319 of 490 commands have a default key.
+320 of 493 commands have a default key.
 
 ### File
 
@@ -311,6 +311,7 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 | --- | --- | --- |
 | Keep routing | `Ctrl+W` | On boards, while routing |
 | Cycle routing conflict mode | `Shift+R` | On boards, while routing |
+| Cycle gloss effort (weak, strong, off) | `Mod+Shift+G` | On boards, while routing |
 | Add via while routing | `2` | On boards, while routing |
 | Next track width | `3` | On boards, while routing |
 | Next via size | `4` | On boards, while routing |
@@ -569,7 +570,7 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 
 ## Waffle Classic
 
-Only the commands this preset changes are listed (167). Everything else is as in the default preset. An empty key cell means the preset removes the default key.
+Only the commands this preset changes are listed (168). Everything else is as in the default preset. An empty key cell means the preset removes the default key.
 
 ### File (Waffle Classic)
 
@@ -668,6 +669,7 @@ Only the commands this preset changes are listed (167). Everything else is as in
 | Command | Keys | Context |
 | --- | --- | --- |
 | Keep routing | `Ctrl+W` | While routing |
+| Cycle gloss effort (weak, strong, off) | — | |
 | Next routing layer | `*` | On boards, while routing |
 | Interactive length tuning | `T` `R` | On boards |
 | Delete net copper (un-route net) | — | |
@@ -800,7 +802,7 @@ Only the commands this preset changes are listed (167). Everything else is as in
 
 ## KiCad-like
 
-Only the commands this preset changes are listed (181). Everything else is as in the default preset. An empty key cell means the preset removes the default key.
+Only the commands this preset changes are listed (182). Everything else is as in the default preset. An empty key cell means the preset removes the default key.
 
 ### File (KiCad-like)
 
@@ -914,6 +916,7 @@ Only the commands this preset changes are listed (181). Everything else is as in
 | Command | Keys | Context |
 | --- | --- | --- |
 | Keep routing | `Ctrl+W` | While routing |
+| Cycle gloss effort (weak, strong, off) | — | |
 | Next routing layer | `*` | On boards, while routing |
 | Interactive length tuning | `T` `R` | On boards |
 | Delete net copper (un-route net) | — | |
@@ -1202,7 +1205,7 @@ Only the commands this preset changes are listed (20). Everything else is as in 
 
 ## Modern (Mac)
 
-Only the commands this preset changes are listed (253). Everything else is as in the default preset. An empty key cell means the preset removes the default key.
+Only the commands this preset changes are listed (254). Everything else is as in the default preset. An empty key cell means the preset removes the default key.
 
 ### File (Modern (Mac))
 
@@ -1349,6 +1352,7 @@ Only the commands this preset changes are listed (253). Everything else is as in
 | Command | Keys | Context |
 | --- | --- | --- |
 | Keep routing | — | |
+| Cycle gloss effort (weak, strong, off) | — | |
 | Add via while routing | `V` | On boards, while routing |
 |  | `2` | On boards, while routing |
 | Turn the next corner | `Shift+Space` | While routing |

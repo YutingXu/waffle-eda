@@ -266,6 +266,13 @@ COMMANDS = {
     "diffpair_retrace": cmd("Retrace a differential pair at the rule's min, max or preferred gap, the current gap, or a custom gap.", "edit", ("diffpair",),
                             dict(SEL, gap_mode={"enum": ["min", "max", "preferred", "current", "custom"]}, gap=MM(0.001, 100),
                                  transition={"enum": ["mitered", "rounded", "step"]})),
+    "route_gloss": cmd("Gloss Selected: merge end-to-end pieces and tidy the given single-ended tracks (pair tracks are left to diffpair_gloss).", "edit",
+                       ("router", "diffpair"), dict(SEL, effort={"enum": ["weak", "strong"]})),
+    "route_retrace": cmd("Retrace Selected: re-apply the width and clearance rules to the given single-ended tracks; push or hug mode shoves "
+                         "other-net copper aside, otherwise tracks walk round it (pair tracks are left to diffpair_retrace). A width outside a "
+                         "track's Width rule is refused for that track.", "edit", ("router", "diffpair"),
+                         dict(SEL, mode={"enum": ["walkaround", "push", "hug", "stop", "ignore"]}, width=MM(0.01, 20),
+                              push_vias=dict(BOOL, description="Let push and hug modes move vias (default true, as Preferences › Routing)."))),
     "route_tabs": cmd("Tabbed routing: add T or trapezoid tabs along the given tracks.", "edit", ("router",),
                       dict(SEL, shape={"enum": ["T", "trapezoid"]}, side={"enum": ["inner", "outer", "both"]}, pitch=MM(0.01, 100),
                            tab_width=MM(0.01, 100), tab_length=MM(0.01, 100))),
@@ -426,6 +433,7 @@ COVERAGE = {
     "route-diffpair": I(LIVE_ROUTE), "length-tune": (C, "length_tune"), "length-tune-pair": (C, "length_tune"), "length-tune-skew": (C, "length_tune"),
     "length-tune-phase": (C, "length_tune"), "phase-tune-static": (C, "length_tune"), "length-key": I(CURSOR),
     "diffpair-retrace": (C, "diffpair_retrace"), "diffpair-gloss": (C, "diffpair_gloss"), "route-tabs": (C, "route_tabs"),
+    "route-gloss": (C, "route_gloss"), "route-retrace": (C, "route_retrace"),
     "route-tabs-trapezoid": (C, "route_tabs"), "drag-reroute-toggle": I(PREF), "autoroute": (T, "autoroute"), "autoroute-all": (T, "autoroute"),
     "autoroute-net": (T, "autoroute"), "autoroute-connection": (T, "route_connection"), "autoroute-component": (T, "autoroute"),
     "autoroute-area": (T, "autoroute"), "fanout": (T, "fanout"), "length": (T, "matched_length_report"),
@@ -594,7 +602,7 @@ for _a in ("pcb-pad", "pcb-fill", "pcb-region", "pcb-line", "pcb-arc-center", "p
            "pcb-keepout-fill", "pcb-keepout-region", "pcb-dim-linear", "pcb-dim-aligned", "pcb-dim-radial", "pcb-dim-angular"):
     COVERAGE[_a] = (C, "add_items")
 # Keys of a live routing or tuning session.
-PATTERNS = [(re.compile(r"^route-(arc|autoshrink|back|bend|conflict|layer-next|layer-prev|mode|transition|via|via-size|width)$"), I(LIVE_ROUTE)),
+PATTERNS = [(re.compile(r"^route-(arc|autoshrink|back|bend|conflict|gloss-effort|layer-next|layer-prev|mode|transition|via|via-size|width)$"), I(LIVE_ROUTE)),
             (re.compile(r"^length-(amplitude|gap|miter|rounding|properties)"), I(CURSOR)),
             (re.compile(r"^theme-"), I(VIEW)),
             # Camera and mouse (app/shell/canvas-host/camera.js, minimap.js): pans, saved views, view history, last alert.
