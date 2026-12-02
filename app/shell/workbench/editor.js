@@ -301,9 +301,14 @@
   let fencePreview=null;   // WaffleViaFence preview overlay while the Via Fencing panel is open
   let routeFromNet=null,routeSession=null,routePreview=null,routePointer=null,routeArm=null,routeCornerOverride=null,routeModeOverride=null,routePrefs={},routeWidthSet=false,clickCtrl=false;
   // Route in Corridor (route-feel.js corridorOf): later single-track routes on this board stay inside a room or closed
-  // shape. Editor session state, not saved; kept by reference ({doc, room | item}) so edits to the shape follow.
+  // shape. Editor session state, not saved; kept by reference ({docId, room | item}) so edits to the shape follow.
   let routeCorridor=null;
-  const corridorNow=()=>{const c=routeCorridor;if(!c||c.doc!==doc()||!globalThis.WaffleRouteFeel)return null;const r=WaffleRouteFeel.corridorOf(c.doc,c.room?{room:c.room}:{ids:[c.item]});return r.points?r:null;};
+  const corridorHere=()=>!!routeCorridor&&routeCorridor.docId===doc()?.id;
+  const corridorNow=()=>{const c=routeCorridor;if(!corridorHere()||!globalThis.WaffleRouteFeel)return null;const r=WaffleRouteFeel.corridorOf(doc(),c.room?{room:c.room}:{ids:[c.item]});return r.points?r:null;};
+  // Its room deleted, or its shape deleted or no longer closed: the corridor goes, and the status says so once.
+  function corridorLost(){if(!corridorHere()||!globalThis.WaffleRouteFeel||corridorNow())return false;const room=!!routeCorridor.room;routeCorridor=null;syncChecks();draw();
+    info(room?"The corridor's room was deleted; routing is no longer confined.":"The corridor's shape was deleted or is no longer closed; routing is no longer confined.");return true;}
+  for(const t of ["change","replace"]){if(!navListeners.has(t))navListeners.set(t,new Set());navListeners.get(t).add(()=>corridorLost());}
   // Dynamic re-route on component drag (WaffleRouter.dragSession) and tabbed-routing defaults.
   let dragPreview=null,dragPrefs={enabled:true,maxConnections:32};
   // Part text (sch-fields.js): a sheet field (Designator, Comment, visible parameter) that is selected or under
@@ -1389,7 +1394,7 @@
       if(routeWidthSet)o.width=routeWidth;
       try{
         if(tool==="route-diffpair"){if(!globalThis.WaffleDiffPair)throw Error("Differential pair routing is unavailable in this build.");routeSession=WaffleDiffPair.begin(doc(),defs,o);}
-        else routeSession=WaffleRouter.begin(doc(),defs,routeCorridor?{...o,corridor:corridorNow()?.points}:o);
+        else{if(corridorLost())return;routeSession=WaffleRouter.begin(doc(),defs,corridorHere()?{...o,corridor:corridorNow()?.points}:o);}
       }catch(e){routeSession=null;info(e.message);return;}
       routeCornerOverride=null;routeModeOverride=null;routePreview=routeSession.move(p);routeStatus();draw();return;
     }
@@ -1706,7 +1711,7 @@
   const prefOut=(k,v)=>{if(k)globalThis.WafflePref?.set(k,v);}; // menu toggles -> Preferences
   function syncChecks(){try{
     const S=globalThis.WaffleSchPlace,auto=S?S.prefs().autoIncrement:globalThis.WafflePref?.get("general.autoIncrement",true)!==false;
-    const on={"drag-reroute-toggle":dragPrefs.enabled,"route-corridor":!!routeCorridor&&routeCorridor.doc===doc(),"smart-guides":smartGuides,"designators-follow":designatorFollow,"sch-hop-overs":!!doc()?.hopOvers,
+    const on={"drag-reroute-toggle":dragPrefs.enabled,"route-corridor":corridorHere(),"smart-guides":smartGuides,"designators-follow":designatorFollow,"sch-hop-overs":!!doc()?.hopOvers,
       grid,"toggle-left":!document.body.classList.contains("hide-left"),"toggle-right":!document.body.classList.contains("hide-right"),messages:!!globalThis.WaffleMessages?.isOpen?.(),"library-panel":document.body.classList.contains("library-panel-open"),"scripting-console":document.querySelector('[data-action="scripting-console"]')?.getAttribute("aria-pressed")==="true",
       "view-planning":pcb()&&!in3D(activePane)&&!!globalThis.WaffleStackup?.isPlanning?.(),"view-3d":pcb()&&in3D(activePane),"view-2d":pcb()&&!in3D(activePane)&&!globalThis.WaffleStackup?.isPlanning?.(),/* integ-checks */
       hud:!!pcbEdit?.state?.hud,"snap-object":!!pcbEdit?.snapPrefs?.objects,unrouted:showUnrouted,"gerber-overlay":!!globalThis.WaffleGerberOverlay?.state?.()?.active,"sch-auto-increment":auto};
@@ -1761,10 +1766,11 @@
       else info("This feature is unavailable in this build.");break;
     case "route-corridor":{
       if(!pcb()){info("Open a board layout to route in a corridor.");break;}
-      if(routeCorridor?.doc===doc()){routeCorridor=null;info("Route corridor cleared.");draw();break;}
-      const c=WaffleRouteFeel.corridorOf(doc(),{ids:[...selectedIds]});
-      if(!c.points){routeCorridor=null;info(c.message);draw();break;}
-      routeCorridor={doc:doc(),room:c.room,item:c.item};info("Routes stay inside the "+c.name+". Run Route in Corridor again, or press Escape when not routing, to clear it.");draw();break;}
+      if(corridorHere()){routeCorridor=null;syncChecks();info("Route corridor cleared.");draw();break;}
+      const d=doc(),set=c=>{if(!c.points){info(c.message);return;}routeCorridor={docId:d.id,room:c.room,item:c.item};syncChecks();draw();info("Routes stay inside the "+c.name+". Run Route in Corridor again to clear it.");};
+      // Nothing selected: click inside a room, as Move Room and Arrange Within Room ask (rooms.js pickRoom).
+      if(!selectedIds.size&&globalThis.WaffleRooms?.list(d).length){pickPoint("Route in Corridor: click inside a room. Escape cancels.").then(p=>{if(p&&doc()===d)set(WaffleRouteFeel.corridorOf(d,{point:pointer||p}));});break;}
+      set(WaffleRouteFeel.corridorOf(d,{ids:[...selectedIds]}));break;}
     case "drag-reroute-toggle":dragPrefs.enabled=!dragPrefs.enabled;prefOut("pcb.rerouteOnDrag",dragPrefs.enabled);info(dragPrefs.enabled?"Re-route on component drag: on (up to "+dragPrefs.maxConnections+" connections)":"Re-route on component drag: off");break;
     case "length-tune":case "length-tune-pair":case "length-tune-skew":case "length-tune-phase":
       if(!globalThis.WaffleLength){if(lazyRetry(a,"WaffleLength",()=>dispatchAction(a)))break;info("This feature is unavailable in this build.");break;}
@@ -2409,7 +2415,6 @@
         if(routeSession){finishRoute();info("Click to start another route, or Escape to select.");return;}
         if(tool==="route"&&chain.length){commitRoute();if(tool==="route")info(pcb()?"Click to start another route, or Escape to select.":"Click a pin to start another wire, or Escape to select.");return;}
         if(tool==="sch-place"&&globalThis.WaffleSchObjects?.finish()){info("Placed. Click to start another, or Escape to select.");return;}
-        if(routeCorridor?.doc===doc()&&!drag){routeCorridor=null;info("Route corridor cleared.");syncChecks();draw();return;}
         endDrag(true);setTool("select");choose(null);return;
       case "deselect":setTool("select");choose(null);return;
       case "fit-document":case "fit-objects":{

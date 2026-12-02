@@ -1140,6 +1140,7 @@ class HeadlessToolTests(HeadlessFixture):
             self.assertEqual(self.tool("route_connection", dict(args, corridor=[[-1e3, -1e3], [1e3, -1e3], [1e3, 1e3], [-1e3, 1e3]]))["net"], "FILTER")
             self.assertIn("outside the route corridor", self.tool("route_connection", dict(args, corridor=[[900, 900], [901, 900], [901, 901]]), error=True))
             self.assertIn("no room", self.tool("route_connection", dict(args, room="Nowhere"), error=True))
+            self.assertIn("not both", self.tool("route_connection", dict(args, room="Nowhere", corridor=[[0, 0], [1, 0], [1, 1]]), error=True))
             # Routed in one pipeline, the connection no longer counts as unrouted.
             routed = self.tool("pipeline", {"steps": [{"tool": "route_connection", "args": args}, {"tool": "run_drc", "args": {"rules": ["unrouted"]}}]})
             self.assertEqual(routed["steps"][1]["result"]["total"], unrouted - 1)

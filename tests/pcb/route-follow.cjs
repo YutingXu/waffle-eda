@@ -7,6 +7,10 @@ const {segSeg, pointSeg} = require("../support/segment-distance.cjs");
 const {audit} = require("../support/placed-route-clearance.cjs");
 require("../../app/kernel/model/model.js");
 require("../../app/packages/library/parts.js");
+// Distance queries counted (the router takes them from WaffleGeometry when it loads): the per-move work test.
+require("../../app/shared/geometry-graphics/geometry.js");
+let distanceOps = 0;
+for (const k of ["pointSegmentDistanceSquared", "segmentDistanceSquared"]) { const f = WaffleGeometry[k]; WaffleGeometry[k] = (...a) => { distanceOps++; return f(...a); }; }
 require("../../app/packages/pcb-routing/router.js");
 const R = globalThis.WaffleRouter;
 const cases = [];
@@ -117,6 +121,33 @@ test("clicking anchors the followed path and restarts the trail there", () => {
   assert.ok(r.preview[0].points.some(p => Math.abs(p[0]) < 1e-6 && p[1] > 4), "the anchored leg kept the followed corner");
   // Auto-complete (Ctrl+click) ignores the trail and still reaches the pad.
   assert.equal(s.complete([20, 0]).done, true);
+});
+
+test("strong gloss stays weak on a followed leg, and the status says so", () => {
+  for (const glossEffort of ["strong", "weak"]) {
+    const s = R.begin(board(), new Map(), {net:"SIG", layer:"Top", start:[0, 0], width:.25, mode:"walkaround", glossEffort});
+    s.toggleFollow();
+    let r; for (const p of walk(BOW)) r = s.move(p);
+    assert.equal(!!r.glossCapped, glossEffort === "strong", glossEffort);
+    s.click();
+    assert.ok(distTo([10, 6], s.commit().add[0].points) < .3, glossEffort + " keeps the followed shape");
+  }
+  // A leg routed without follow still glosses strongly.
+  const s = R.begin(board(), new Map(), {net:"SIG", layer:"Top", start:[0, 0], width:.25, mode:"walkaround", glossEffort:"strong"});
+  s.move([10, 6]); s.click(); s.move([20, 0]); s.click();
+  assert.deepEqual(s.commit().add[0].points, [[0, 0], [20, 0]]);
+});
+
+test("per-move work does not grow with the trail (distance queries counted, not timed)", () => {
+  const empty = {kind:"pcb", items:[pad("a", 10, 5)], outline:[[-30, -30], [50, -30], [50, 40], [-30, 40]]};
+  const spiral = []; for (let t = 0; t <= 12 * 2 * Math.PI; t += .02) { const r = .5 + t * 1.2 / (2 * Math.PI); spiral.push([10 + r * Math.cos(t), 5 + r * .8 * Math.sin(t)]); }
+  const s = R.begin(empty, new Map(), {net:"SIG", layer:"Top", start:[10, 5], width:.25, mode:"ignore", interactive:true});
+  s.toggleFollow();
+  let worst = 0, r;
+  for (const p of spiral) { distanceOps = 0; r = s.move(p); worst = Math.max(worst, distanceOps); }
+  assert.ok(head(r).length > 100, "a long followed head: " + head(r).length);
+  // Decimation looks at most 16 raw points since the last kept one; loops are sought by bounding box first.
+  assert.ok(worst <= 40, "distance queries in one move: " + worst);
 });
 
 let failed = 0;
