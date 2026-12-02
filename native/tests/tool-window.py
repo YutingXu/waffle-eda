@@ -113,10 +113,24 @@ assert gate_a.consume(True, "about:blank") is None
 gate_a.authorize(spec2)
 assert gate_a.get("drc-rules") is None
 assert gate_a.consume(True, "about:blank", frame_name="wrong-target") is None
-assert gate_a.consume(True, "about:blank", frame_name=None) is None
 consumed2 = gate_a.consume(True, "about:blank", frame_name="waffle-tool:inst1:drc-rules")
 assert consumed2 is not None and consumed2["panelId"] == "drc-rules"
 assert consumed2["target_name"] == "waffle-tool:inst1:drc-rules"
+# WebKitGTK's "create" signal carries no frame name for window.open (it is set once the page
+# exists), so a missing or empty name is unknown, not a mismatch: the armed slot still opens.
+for unknown in (None, ""):
+    gate_a.authorize(spec2)
+    opened = gate_a.consume(True, "about:blank", frame_name=unknown)
+    assert opened is not None and opened["panelId"] == "drc-rules", unknown
+    assert gate_a.consume(True, "about:blank", frame_name=unknown) is None, "the slot is spent"
+
+# A close for the armed panel disarms it; a close for another panel leaves it armed
+gate_a.authorize(spec2)
+gate_a.disarm("some-other-panel")
+assert gate_a.can_open("about:blank")
+gate_a.disarm("drc-rules")
+assert not gate_a.can_open("about:blank")
+assert gate_a.consume(True, "about:blank") is None
 
 # Overwrite prior slot
 gate_a.authorize({"panelId": "first", "title": "First", "bounds": None, "minSize": None, "theme": None})

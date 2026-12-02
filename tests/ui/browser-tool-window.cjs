@@ -96,6 +96,12 @@ async function testToolWindow(browser) {
     await frames(popupPage, 3);
     await frames(page, 2);
     assert.equal(await page.locator(".ui-scroll-thumb").count(), 0, "no orphaned .ui-scroll-thumb left in main window after tear-off");
+    // Adoption into the popup's document drops layout: the scroll offset and the keyboard focus are put back.
+    const carried = await popupPage.evaluate(() => ({
+      scrollTop: document.querySelector(".tearoff-scroller").scrollTop,
+      focusInTool: !!document.activeElement?.closest?.('[data-tool-surface="tearoff-test-tool"]'),
+    }));
+    assert.deepEqual(carried, {scrollTop: 120, focusInTool: true}, "tear-off keeps the scroll offset and moves focus into the tool");
 
     // 4. Verify icon-bank, computed CSS, overlay scrollbar, select popup, live theme sync, live callback, and zero quirks.
     const visualCheck = await popupPage.evaluate(() => {
@@ -222,6 +228,114 @@ async function testToolWindow(browser) {
     await closed2;
     await frames(page, 2);
     assert.equal(await page.evaluate(() => WaffleToolWindow.isOpen("tearoff-test-tool")), false, "onNativeEvent({kind:'closed'}) closes tool window");
+
+    // 7. Native move events. A window resized from its left or top edge also changes position, and
+    //    the hosts report that as a move: it must not dock the tool. A real drag onto a dock does.
+    await page.evaluate(async () => {
+      window.__openFeatures = [];
+      const open = window.open;
+      window.open = (...a) => { window.__openFeatures.push(a[2]); return open.apply(window, a); };
+      await WaffleShell.openTool({id: "geom-tool", title: "Geometry", scope: "pcb", defaultSize: {w: 520, h: 400}, minSize: {w: 300, h: 240},
+        build(ctx) { const d = ctx.doc().createElement("div"); d.textContent = "Geometry"; return d; }});
+    });
+    await frames(page, 3);
+    const popGeom = () => page.locator('[data-tool-surface="geom-tool"] .ui-tool-controls button[aria-label="Pop out to window"]');
+    const [geom1] = await Promise.all([context.waitForEvent("page"), popGeom().click()]);
+    await geom1.locator('.ui-tool-surface[data-tool-surface="geom-tool"][data-dock-host="window"]').waitFor();
+    const moves = await page.evaluate(async () => {
+      const Prefs = await WaffleLazy.need("WafflePrefs");
+      const r = document.getElementById("properties").getBoundingClientRect();
+      const at = {clientX: Math.round(r.left + r.width / 2), clientY: Math.round(r.top + r.height / 2)};
+      const send = (kind, bounds, point = at) => WaffleToolWindow.onNativeEvent({kind, panelId: "geom-tool", bounds, ...point});
+      const out = {target: !!WaffleDock.previewExternalDrop("geom-tool", at.clientX, at.clientY)};
+      WaffleDock.clearExternalDrop();
+      // Left-edge resize: x and w change together, released over the right dock.
+      send("moved", {x: 300, y: 200, w: 520, h: 400});
+      send("moved", {x: 280, y: 200, w: 540, h: 400});
+      send("moved", {x: 250, y: 200, w: 570, h: 400});
+      out.previewWhileResizing = !!document.querySelector(".dock-preview:not([hidden])");
+      send("dropped", {x: 250, y: 200, w: 570, h: 400});
+      out.afterResize = WaffleToolWindow.isOpen("geom-tool");
+      // A move that ends away from any dock stays a window and saves where it ended, once.
+      let writes = 0;
+      const off = Prefs.on(e => { if (e?.key === "workbench.toolSlots") writes++; });
+      for (let i = 0; i < 12; i++) send("moved", {x: 333 + i - 11, y: 222, w: 570, h: 400}, {clientX: -500, clientY: -500});
+      out.writesWhileMoving = writes;
+      send("dropped", {x: 333, y: 222, w: 570, h: 400}, {clientX: -500, clientY: -500});
+      out.writesAfterDrop = writes;
+      off();
+      out.afterMoveAway = WaffleToolWindow.isOpen("geom-tool");
+      out.slot = WafflePref.get("workbench.toolSlots")?.["geom-tool"];
+      return out;
+    });
+    assert.equal(moves.target, true, "the release point is a dock target");
+    assert.equal(moves.afterResize, true, "a resize released over a dock leaves the tool in its window");
+    assert.equal(moves.afterMoveAway, true, "a move released away from the docks leaves the tool in its window");
+    assert.deepEqual(moves.slot, {where: "window", x: 333, y: 222, w: 570, h: 400}, "the window rectangle is saved when the move ends");
+    assert.deepEqual([moves.writesWhileMoving, moves.writesAfterDrop], [0, 1], "preferences are written once per move, not per event");
+    // A real drag (constant size) released over the right dock docks the tool there.
+    const geomClosed = geom1.waitForEvent("close");
+    await page.evaluate(() => {
+      const r = document.getElementById("properties").getBoundingClientRect();
+      const at = {clientX: Math.round(r.left + r.width / 2), clientY: Math.round(r.top + r.height / 2)};
+      WaffleToolWindow.onNativeEvent({kind: "moved", panelId: "geom-tool", bounds: {x: 340, y: 230, w: 570, h: 400}, ...at});
+      WaffleToolWindow.onNativeEvent({kind: "moved", panelId: "geom-tool", bounds: {x: 360, y: 240, w: 570, h: 400}, ...at});
+      WaffleToolWindow.onNativeEvent({kind: "dropped", panelId: "geom-tool", bounds: {x: 360, y: 240, w: 570, h: 400}, ...at});
+    });
+    await geomClosed;
+    await frames(page, 3);
+    const docked = await page.evaluate(() => ({window: WaffleToolWindow.isOpen("geom-tool"), host: document.querySelector('[data-tool-surface="geom-tool"]')?.dataset.dockHost,
+      slot: WafflePref.get("workbench.toolSlots")?.["geom-tool"]}));
+    assert.deepEqual({window: docked.window, host: docked.host}, {window: false, host: "right"}, "a drag released over a dock docks the tool");
+    assert.deepEqual(docked.slot?.win, {x: 360, y: 240, w: 570, h: 400}, "the last window rectangle outlives the dock-back");
+    // Pop out again: the window reopens where it last was.
+    const [geom2] = await Promise.all([context.waitForEvent("page"), popGeom().click()]);
+    await geom2.locator('.ui-tool-surface[data-tool-surface="geom-tool"][data-dock-host="window"]').waitFor();
+    const features = await page.evaluate(() => window.__openFeatures.at(-1));
+    assert.match(features, /width=570,height=400,left=360,top=240/, "Pop out reuses the saved window rectangle: " + features);
+    // A file dropped on the popup must not navigate it away from the tool.
+    const dropGuard = await geom2.evaluate(() => {
+      const over = new DragEvent("dragover", {bubbles: true, cancelable: true}), drop = new DragEvent("drop", {bubbles: true, cancelable: true});
+      document.body.dispatchEvent(over); document.body.dispatchEvent(drop);
+      return [over.defaultPrevented, drop.defaultPrevented];
+    });
+    assert.deepEqual(dropGuard, [true, true], "the popup cancels file drops");
+    const geom2Closed = geom2.waitForEvent("close");
+    await page.evaluate(() => WaffleToolSurface.get("geom-tool").close());
+    await geom2Closed;
+
+    // 8. Translation. A tool surface is shell text like the dialog it replaced: its header controls
+    //    and its body are translated, in the editor and in a torn-off window (the pseudo-locale
+    //    wraps every catalogue string in brackets).
+    await page.evaluate(async () => {
+      await WaffleI18n.setLocale("en-XA");
+      const K = await WaffleLazy.need("WaffleUIKit");
+      await WaffleShell.openTool({id: "locale-tool", title: "Locale", scope: "pcb",
+        build(ctx) { const d = ctx.doc().createElement("div"); d.append(K.button("Apply", {variant: "primary", doc: ctx.doc()})); return d; }});
+    });
+    const localeRoot = page.locator('[data-tool-surface="locale-tool"]');
+    await page.waitForFunction(() => /^\[/.test(document.querySelector('[data-tool-surface="locale-tool"] .ui-tool-content button')?.textContent || ""));
+    const bracketed = text => /^\[.+\]$/.test(text || "");
+    const inEditor = await localeRoot.evaluate(root => ({
+      controls: [...root.querySelectorAll(".ui-tool-controls button")].filter(b => !b.hidden).map(b => b.getAttribute("aria-label")),
+      body: root.querySelector(".ui-tool-content button").textContent,
+    }));
+    assert.ok(inEditor.controls.length === 3 && inEditor.controls.every(bracketed), "the header controls are translated: " + inEditor.controls.join(" | "));
+    assert.ok(bracketed(inEditor.body), "the tool body is translated: " + inEditor.body);
+    const [localePopup] = await Promise.all([context.waitForEvent("page"),
+      localeRoot.locator(".ui-tool-controls button:not([hidden])").nth(1).click()]);
+    await localePopup.locator('[data-tool-surface="locale-tool"][data-dock-host="window"]').waitFor();
+    // Text a tool adds after it was torn off is translated in the window's own document.
+    await page.evaluate(() => {
+      const root = WaffleToolSurface.get("locale-tool").root, late = root.ownerDocument.createElement("button");
+      late.className = "ui-button locale-late"; late.textContent = "Cancel";
+      root.querySelector(".ui-tool-content").append(late);
+    });
+    await localePopup.waitForFunction(() => /^\[/.test(document.querySelector(".locale-late")?.textContent || ""));
+    assert.ok(bracketed(await localePopup.locator(".ui-tool-controls button:not([hidden])").first().textContent()), "Dock back is translated in the torn-off window");
+    const localeClosed = localePopup.waitForEvent("close");
+    await page.evaluate(() => WaffleToolSurface.get("locale-tool").close());
+    await localeClosed;
 
     assert.deepEqual(errors, [], "zero page errors in main and popup windows");
     console.log("browser-tool-window: ok");

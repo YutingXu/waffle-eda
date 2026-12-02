@@ -1118,6 +1118,10 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     private func makeWebView(recoveringSession: String? = nil, dataStore: WKWebsiteDataStore? = nil) -> WKWebView {
         let config = WKWebViewConfiguration()
         if let dataStore = dataStore { config.websiteDataStore = dataStore }
+        // A tool tears off with window.open after the host has answered "authorize", so the call no
+        // longer runs inside the click. This is the macOS default; stated because the tear-off
+        // depends on it. createWebViewWith admits only the one about:blank window whose slot is armed.
+        config.preferences.javaScriptCanOpenWindowsAutomatically = true
         Desktop.unpinFrameRate(config.preferences)
         config.userContentController.add(self, name: "atriumHost")
         func inject(_ source: String) {
@@ -3862,6 +3866,9 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             panel.focus()
             reply(id, true)
         case "close":
+            // The page abandons a window it armed (the tool closed, window.open was refused): the
+            // slot must not stay live for the next window.open to take.
+            if pendingToolWindow?.panelId == panelId { pendingToolWindow = nil }
             guard let panel = toolWindows.removeValue(forKey: panelId) else { reply(id, false); return }
             panel.closeProgrammatically()
             reply(id, true)
@@ -3981,6 +3988,7 @@ private final class ToolWindowPanelController: NSObject, NSWindowDelegate, WKUID
     private var suppressMoveEvents = false
     private var suppressClosedEvent = false
     private var isDraggingPanel = false
+    private var isResizingPanel = false
     private var mouseUpMonitor: Any?
     private var dragEndTimer: Timer?
 
@@ -4170,8 +4178,20 @@ private final class ToolWindowPanelController: NSObject, NSWindowDelegate, WKUID
         owner?.emitToolWindowMoveEvent(panelId: panelId, kind: "dropped", panelFrame: panel.frame)
     }
 
+    // A resize from the left or bottom edge changes the frame origin, so AppKit also reports it as
+    // a move while the button is down. That is not a drag: it must not dock the tool on release.
+    func windowWillStartLiveResize(_ notification: Notification) {
+        isResizingPanel = true
+        stopDragMonitors()
+        isDraggingPanel = false
+    }
+
+    func windowDidEndLiveResize(_ notification: Notification) {
+        isResizingPanel = false
+    }
+
     func windowDidMove(_ notification: Notification) {
-        guard !suppressMoveEvents,
+        guard !suppressMoveEvents, !isResizingPanel, !panel.inLiveResize,
               let ownerWin = ownerWindow, ownerWin.isVisible, !ownerWin.isMiniaturized else { return }
         if (NSEvent.pressedMouseButtons & 1) != 0 {
             beginDragTracking()

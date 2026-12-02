@@ -141,6 +141,57 @@ globalThis.WaffleToolWindow = (() => {
     childDoc.head.append(base);
   }
 
+  // Moving a node to another document drops its layout boxes: scroll offsets reset and focus is
+  // lost. Record both before the move and put them back after the root is in its new place.
+  function captureView(root) {
+    const doc = root.ownerDocument, active = doc?.activeElement;
+    const scrolls = [];
+    for (const el of [root, ...root.querySelectorAll("*")]) {
+      if (el.scrollTop || el.scrollLeft) scrolls.push([el, el.scrollTop, el.scrollLeft]);
+    }
+    return {focused: active && root.contains(active) ? active : null, scrolls};
+  }
+  function restoreView(root, view) {
+    if (!view) return;
+    for (const [el, top, left] of view.scrolls) {
+      if (!root.contains(el)) continue;
+      el.scrollTop = top; el.scrollLeft = left;
+    }
+    const target = view.focused && root.contains(view.focused) && !view.focused.hidden && view.focused.getClientRects().length ? view.focused : null;
+    try {
+      if (target) target.focus({preventScroll: true});
+      else { if (!root.hasAttribute("tabindex")) root.tabIndex = -1; root.focus({preventScroll: true}); }
+    } catch {}
+  }
+  // Mirrored stylesheets load after the tool is appended, and the base style reads tokens they
+  // define. Until they have loaded the body stays hidden over the panel colour, so the window
+  // never shows unstyled controls or a white flash in a dark theme.
+  // `shown` runs once the body is visible (at once when nothing is pending): a hidden element
+  // cannot take focus, so focus is restored from there.
+  function holdUntilStyled(childWin, childDoc, shown) {
+    const body = childDoc.body;
+    const pending = body ? [...childDoc.head.querySelectorAll('link[rel~="stylesheet"]')].filter(l => !l.sheet) : [];
+    if (!pending.length) { shown?.(); return; }
+    let panel = "";
+    try { panel = G.getComputedStyle?.(G.document.documentElement).getPropertyValue("--panel").trim() || ""; } catch {}
+    // The base style paints html and body with --panel; give it the editor's value until the
+    // theme sheets that define it arrive.
+    const root = childDoc.documentElement, lend = !!panel && !root.style.getPropertyValue("--panel");
+    body.style.visibility = "hidden";
+    if (lend) root.style.setProperty("--panel", panel);
+    let left = pending.length, done = false;
+    const show = () => {
+      if (done) return;
+      done = true;
+      body.style.removeProperty("visibility");
+      if (lend && !G.document.documentElement.style.getPropertyValue("--panel")) root.style.removeProperty("--panel");
+      shown?.();
+    };
+    const one = () => { if (--left <= 0) show(); };
+    for (const l of pending) { l.addEventListener("load", one, {once: true}); l.addEventListener("error", one, {once: true}); }
+    (childWin.setTimeout || G.setTimeout)(show, 1500);
+  }
+
   function onParentUnload() {
     for (const entry of [...windows.values()]) {
       try {
@@ -211,6 +262,8 @@ globalThis.WaffleToolWindow = (() => {
         unloadBound = true;
         G.addEventListener?.("pagehide", onParentUnload);
         G.addEventListener?.("unload", onParentUnload);
+        G.addEventListener?.("focus", sweep);
+        G.document?.addEventListener?.("visibilitychange", sweep);
       }
     } else {
       rootObserver?.disconnect();
@@ -221,6 +274,8 @@ globalThis.WaffleToolWindow = (() => {
         unloadBound = false;
         G.removeEventListener?.("pagehide", onParentUnload);
         G.removeEventListener?.("unload", onParentUnload);
+        G.removeEventListener?.("focus", sweep);
+        G.document?.removeEventListener?.("visibilitychange", sweep);
       }
     }
   }
@@ -321,27 +376,46 @@ globalThis.WaffleToolWindow = (() => {
       childDoc.body.append(imported);
     }
 
+    const view = captureView(root);
     childDoc.adoptNode(root);
     childDoc.body.append(root);
 
     const cleanups = [];
     const entry = {
       panelId, childWin, childDoc, root, preferredArea, cleanups, headNodes,
-      closing: false, native, lastTheme: nativeTheme(),
+      closing: false, native, lastTheme: nativeTheme(), gesture: null,
       bounds: bounds ? {x: bounds.left, y: bounds.top, w: bounds.width, h: bounds.height} : null,
+      inner: {w: childWin.innerWidth || 0, h: childWin.innerHeight || 0},
     };
     windows.set(panelId, entry);
 
     const onUnload = () => handleChildClosed(panelId);
+    // A file dropped on the window would navigate it away from the tool: nothing here takes drops.
+    const noDrop = e => { e.preventDefault(); if (e.dataTransfer) e.dataTransfer.dropEffect = "none"; };
+    // The hosts report moves, not resizes. The content size follows the window's, so the saved
+    // size tracks it by the same amount whatever frame the host adds around the content.
+    const onResize = () => {
+      const w = childWin.innerWidth || 0, h = childWin.innerHeight || 0;
+      if (entry.bounds && entry.inner.w && entry.inner.h && w && h) {
+        entry.bounds = {...entry.bounds, w: Math.round(entry.bounds.w + w - entry.inner.w), h: Math.round(entry.bounds.h + h - entry.inner.h)};
+      }
+      if (w && h) entry.inner = {w, h};
+    };
     childWin.addEventListener("pagehide", onUnload);
     childWin.addEventListener("beforeunload", onUnload);
     childWin.addEventListener("keydown", forwardShortcut, true);
     childWin.addEventListener("keydown", onChildEscape);
+    childWin.addEventListener("dragover", noDrop);
+    childWin.addEventListener("drop", noDrop);
+    childWin.addEventListener("resize", onResize);
     cleanups.push(
       () => childWin.removeEventListener("pagehide", onUnload),
       () => childWin.removeEventListener("beforeunload", onUnload),
       () => childWin.removeEventListener("keydown", forwardShortcut, true),
-      () => childWin.removeEventListener("keydown", onChildEscape)
+      () => childWin.removeEventListener("keydown", onChildEscape),
+      () => childWin.removeEventListener("dragover", noDrop),
+      () => childWin.removeEventListener("drop", noDrop),
+      () => childWin.removeEventListener("resize", onResize)
     );
 
     syncGlobalWatchers();
@@ -350,7 +424,31 @@ globalThis.WaffleToolWindow = (() => {
     if (!G.WaffleTooltip) G.WaffleLazy?.need?.("WaffleTooltip")?.catch?.(() => {});
     G.WaffleDock?.setHostState?.(panelId, "window", {tabbed: false, bounds: entry.bounds});
     G.WaffleDock?.saveWindowSlot?.(panelId, entry.bounds);
+    try { childWin.focus?.(); } catch {}
+    restoreView(root, view);
+    holdUntilStyled(childWin, childDoc, () => { if (windows.get(panelId) === entry && !entry.closing) restoreView(root, view); });
     return true;
+  }
+
+  // The window opened but could not take the tool (its document is unreachable, a node could not
+  // be adopted). Put the tool back in the editor and close the empty window: a blank OS window
+  // that nothing tracks could never be closed from here.
+  function openInto(panelId, childWin, root, title, preferredArea, native, bounds) {
+    try {
+      return setupChildWindow(panelId, childWin, root, title, preferredArea, native, bounds);
+    } catch (err) {
+      G.console?.error?.(err);
+      const entry = windows.get(panelId);
+      windows.delete(panelId);
+      if (entry) cleanupEntry(entry);
+      try { if (entry?.childDoc) G.WaffleHostDocuments?.detach?.(entry.childDoc); } catch {}
+      try { if (root.ownerDocument !== G.document) G.document.adoptNode(root); } catch {}
+      try { if (!childWin.closed) childWin.close(); } catch {}
+      if (native) G.WaffleHost?.toolWindow?.({operation: "close", panelId})?.catch?.(() => {});
+      G.WaffleDock?.floatTool?.(panelId);
+      G.WaffleNavHost?.info?.("The tool could not move to its own window, so it stays in the editor.");
+      return false;
+    }
   }
 
   function computeBounds(root, bounds, opts) {
@@ -369,6 +467,12 @@ globalThis.WaffleToolWindow = (() => {
   async function detachNative(panelId, root, title, preferredArea, b, targetName, features, display, fromDrag) {
     if (inFlight.has(panelId)) return false;
     inFlight.add(panelId);
+    // The host would not open the window. A drag still lands the tool as a float; either way the
+    // user is told, as on the web path, since the Pop out button otherwise appears to do nothing.
+    const refused = () => {
+      if (fromDrag) G.WaffleDock?.floatTool?.(panelId);
+      G.WaffleNavHost?.info?.("This tool could not open in its own window, so it stays in the editor.");
+    };
     try {
       const theme = nativeTheme();
       try {
@@ -381,14 +485,8 @@ globalThis.WaffleToolWindow = (() => {
           minSize: {w: b.minW, h: b.minH},
           theme
         });
-        if (auth === false) {
-          if (fromDrag) G.WaffleDock?.floatTool?.(panelId);
-          return false;
-        }
-      } catch {
-        if (fromDrag) G.WaffleDock?.floatTool?.(panelId);
-        return false;
-      }
+        if (auth === false) { refused(); return false; }
+      } catch { refused(); return false; }
       if (G.WaffleToolSurface?.get?.(panelId)?.root !== root || windows.has(panelId)) {
         G.WaffleHost.toolWindow({operation: "close", panelId})?.catch?.(() => {});
         return false;
@@ -396,10 +494,10 @@ globalThis.WaffleToolWindow = (() => {
       const childWin = G.open?.("about:blank", targetName, features);
       if (!childWin || childWin.closed) {
         G.WaffleHost.toolWindow({operation: "close", panelId})?.catch?.(() => {});
-        if (fromDrag) G.WaffleDock?.floatTool?.(panelId);
+        refused();
         return false;
       }
-      return setupChildWindow(panelId, childWin, root, title, preferredArea, true, b);
+      return openInto(panelId, childWin, root, title, preferredArea, true, b);
     } finally {
       inFlight.delete(panelId);
     }
@@ -414,6 +512,12 @@ globalThis.WaffleToolWindow = (() => {
     const handle = G.WaffleToolSurface?.get?.(panelId);
     const root = handle?.root;
     if (!root) return false;
+    // Pop out reopens the window where it was last time. The host (or the browser) keeps the
+    // rectangle on a visible screen, so a monitor that has gone since is no trap.
+    if (!bounds) {
+      const slot = G.WaffleDock?.toolSlot?.(panelId), saved = slot?.where === "window" ? slot : slot?.win;
+      if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y) && saved.w > 0 && saved.h > 0) bounds = {x: saved.x, y: saved.y, w: saved.w, h: saved.h};
+    }
     const b = computeBounds(root, bounds, opts);
     const features = `width=${b.width},height=${b.height},left=${b.left},top=${b.top},popup=yes,resizable=yes`;
     const nonce = G.crypto?.randomUUID?.()?.slice(0, 8) || Math.random().toString(36).slice(2, 10);
@@ -433,7 +537,7 @@ globalThis.WaffleToolWindow = (() => {
       if (fromDrag) G.WaffleDock?.floatTool?.(panelId);
       return false;
     }
-    return setupChildWindow(panelId, childWin, root, title, preferredArea, false, b);
+    return openInto(panelId, childWin, root, title, preferredArea, false, b);
   }
 
   function redock(panelId, target = {}) {
@@ -442,6 +546,9 @@ globalThis.WaffleToolWindow = (() => {
     entry.closing = true;
     windows.delete(panelId);
     cleanupEntry(entry);
+    G.WaffleDock?.saveWindowSlot?.(panelId, entry.bounds);
+    let view = null;
+    try { view = captureView(entry.root); } catch {}
     try { G.WaffleHostDocuments?.detach?.(entry.childDoc); } catch {}
     if (entry.root && entry.root.ownerDocument !== G.document) {
       G.document.adoptNode(entry.root);
@@ -461,15 +568,36 @@ globalThis.WaffleToolWindow = (() => {
     } else {
       G.WaffleDock?.dockTool?.(panelId, area);
     }
+    try { G.focus?.(); } catch {}
+    restoreView(entry.root, view);
     return true;
+  }
+
+  // A window that went away without a closed event. A host closes its tool windows itself when it
+  // hides the Writer window, and does not report that; the tool then still thinks it is in a
+  // window nothing shows. Bring it back into the editor, where it can be seen, moved and closed.
+  function gone(entry) {
+    try { return !entry.childWin || entry.childWin.closed === true; } catch { return true; }
+  }
+  function recover(panelId) {
+    const entry = windows.get(panelId);
+    if (!entry || entry.closing) return false;
+    return redock(panelId, {});
+  }
+  function sweep() {
+    for (const entry of [...windows.values()]) if (!entry.closing && gone(entry)) recover(entry.panelId);
   }
 
   function focus(panelId) {
     const entry = windows.get(panelId);
     if (!entry || entry.closing) return false;
+    if (gone(entry)) { recover(panelId); return true; }
     try { entry.childWin?.focus?.(); } catch {}
     if (entry.native) {
-      G.WaffleHost?.toolWindow?.({operation: "focus", panelId})?.catch?.(() => {});
+      // The host answers false when it has no such window any more.
+      Promise.resolve(G.WaffleHost?.toolWindow?.({operation: "focus", panelId})).then(
+        ok => { if (ok === false && windows.get(panelId) === entry) recover(panelId); },
+        () => {});
     }
     return true;
   }
@@ -499,27 +627,40 @@ globalThis.WaffleToolWindow = (() => {
   function onNativeEvent(ev) {
     if (!ev || typeof ev !== "object" || !ev.panelId) return;
     const kind = ev.kind || ev.type;
+    // A window dragged by its title bar keeps its size. One resized from its left or top edge also
+    // changes position, and the hosts report that as a move too: a gesture whose size changes is
+    // a resize, and must neither preview nor perform a dock.
+    const sized = (entry, b) => {
+      if (!b || !Number.isFinite(+b.w) || !Number.isFinite(+b.h)) return;
+      const g = entry.gesture ||= {w: +b.w, h: +b.h, resized: false};
+      if (Math.abs(+b.w - g.w) > 1 || Math.abs(+b.h - g.h) > 1) g.resized = true;
+    };
     if (kind === "moved") {
       const entry = windows.get(ev.panelId);
       const b = ev.bounds;
       if (entry && (b || ev.x != null || ev.w != null)) {
+        // Kept in memory while the window moves; written to preferences once, when the move ends.
         entry.bounds = {
           x: Math.round(b?.x ?? ev.x ?? entry.bounds?.x ?? 0),
           y: Math.round(b?.y ?? ev.y ?? entry.bounds?.y ?? 0),
           w: Math.round(b?.w ?? ev.w ?? entry.bounds?.w ?? 480),
           h: Math.round(b?.h ?? ev.h ?? entry.bounds?.h ?? 420),
         };
-        G.WaffleDock?.saveWindowSlot?.(ev.panelId, entry.bounds);
-      } else if (entry) {
-        G.WaffleDock?.saveToolSlot?.(ev.panelId);
+        sized(entry, entry.bounds);
       }
       const vx = ev.clientX ?? ev.vx, vy = ev.clientY ?? ev.vy;
-      if (vx != null && vy != null) G.WaffleDock?.previewExternalDrop?.(ev.panelId, vx, vy);
+      if (entry?.gesture?.resized) G.WaffleDock?.clearExternalDrop?.();
+      else if (vx != null && vy != null) G.WaffleDock?.previewExternalDrop?.(ev.panelId, vx, vy);
     } else if (kind === "dropped") {
+      const entry = windows.get(ev.panelId);
+      if (entry && ev.bounds) sized(entry, ev.bounds);
+      const resized = entry?.gesture?.resized === true;
+      if (entry) entry.gesture = null;
       const vx = ev.clientX ?? ev.vx, vy = ev.clientY ?? ev.vy;
-      const target = (vx != null && vy != null) ? G.WaffleDock?.previewExternalDrop?.(ev.panelId, vx, vy) : null;
+      const target = (!resized && vx != null && vy != null) ? G.WaffleDock?.previewExternalDrop?.(ev.panelId, vx, vy) : null;
       G.WaffleDock?.clearExternalDrop?.();
       if (target && windows.has(ev.panelId)) redock(ev.panelId, target);
+      else if (entry) G.WaffleDock?.saveWindowSlot?.(ev.panelId, entry.bounds);
     } else if (kind === "closed") {
       handleChildClosed(ev.panelId);
     }

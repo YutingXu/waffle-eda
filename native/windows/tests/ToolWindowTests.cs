@@ -97,6 +97,15 @@ namespace Waffle.Windows.Tests
             gateA.Authorize(new ToolWindowSpec { PanelId = "pdn" }, t0);
             Check(gateA.TryConsume(true, "", t0 + TimeSpan.FromMilliseconds(500))?.PanelId == "pdn", "accepts empty URI for WebView2 window.open");
 
+            // A close for the armed panel disarms it; a close for another panel leaves it armed
+            gateA.Authorize(new ToolWindowSpec { PanelId = "si" }, t0);
+            gateA.Disarm("some-other-panel");
+            gateA.Disarm("si");
+            Check(gateA.TryConsume(true, "about:blank", t0) == null, "a close for the armed panel disarms its slot");
+            gateA.Authorize(new ToolWindowSpec { PanelId = "si" }, t0);
+            gateA.Disarm("some-other-panel");
+            Check(gateA.TryConsume(true, "about:blank", t0)?.PanelId == "si", "a close for another panel leaves the slot armed");
+
             // Overwrite prior slot & TTL expiry
             gateA.Authorize(new ToolWindowSpec { PanelId = "first" }, t0);
             gateA.Authorize(new ToolWindowSpec { PanelId = "second" }, t0 + TimeSpan.FromSeconds(1));

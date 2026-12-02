@@ -21,7 +21,9 @@ namespace Waffle.Windows
         bool suppressClosedEvent;
         bool inSizeMove;
         bool movedDuringDrag;
+        bool resizedDuringDrag;
         Point lastLocation;
+        Size sizeAtDragStart;
         int minDipWidth = 300;
         int minDipHeight = 240;
 
@@ -248,7 +250,9 @@ namespace Waffle.Windows
             base.OnResizeBegin(e);
             inSizeMove = true;
             movedDuringDrag = false;
+            resizedDuringDrag = false;
             lastLocation = Location;
+            sizeAtDragStart = Size;
         }
 
         protected override void OnMove(EventArgs e)
@@ -257,6 +261,10 @@ namespace Waffle.Windows
             if (suppressMoveEvents || !inSizeMove || !Visible || WindowState == FormWindowState.Minimized) return;
             if (Location == lastLocation) return;
             lastLocation = Location;
+            // The size-move loop also runs for a resize, and a resize from the left or top edge
+            // changes the location. That is not a drag: it must not dock the tool on release.
+            if (Size != sizeAtDragStart) resizedDuringDrag = true;
+            if (resizedDuringDrag) return;
             movedDuringDrag = true;
             owner.EmitToolWindowMoved(panelId, "moved", Bounds, DeviceDpi);
         }
@@ -264,9 +272,10 @@ namespace Waffle.Windows
         protected override void OnResizeEnd(EventArgs e)
         {
             base.OnResizeEnd(e);
-            bool wasMoved = inSizeMove && movedDuringDrag;
+            bool wasMoved = inSizeMove && movedDuringDrag && !resizedDuringDrag && Size == sizeAtDragStart;
             inSizeMove = false;
             movedDuringDrag = false;
+            resizedDuringDrag = false;
             if (suppressMoveEvents || !wasMoved) return;
             owner.EmitToolWindowMoved(panelId, "dropped", Bounds, DeviceDpi);
         }

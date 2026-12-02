@@ -1501,13 +1501,22 @@ class ToolWindowGate:
             return None
         spec, _ = self._pending
         expected_target = spec.get("target_name")
-        if frame_name is not self._UNSET and expected_target and frame_name != expected_target:
+        # WebKitGTK reports the frame name of a window.open request only once the new page exists:
+        # in the "create" signal it is still None. A missing or empty name is therefore unknown,
+        # not a mismatch; only a different, non-empty name is refused. The slot, the about:blank
+        # URI and the main-page check still gate the request.
+        if frame_name is not self._UNSET and frame_name and expected_target and frame_name != expected_target:
             return None
         self._pending = None
         return spec
 
     def clear(self):
         self._pending = None
+
+    def disarm(self, panel_id):
+        """Drop the armed slot when it is this panel's: the page gave up on the window it asked for."""
+        if self._pending is not None and self._pending[0].get("panelId") == panel_id:
+            self._pending = None
 
     def register(self, panel_id, handle):
         self.windows[panel_id] = handle
@@ -1622,6 +1631,14 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         if any(p.name == "enable-webrtc" for p in settings.list_properties()):
             settings.set_property("enable-webrtc", True)
     except Exception:  # an older WebKitGTK: the relay carries everything
+        pass
+    # A tool tears off with window.open after the host has answered "authorize", so the call no
+    # longer runs inside the click. WebKitGTK refuses such a window unless this is set. It widens
+    # nothing: "create" and the new-window policy admit only the one about:blank window whose
+    # slot was just armed.
+    try:
+        editor.get_settings().set_property("javascript-can-open-windows-automatically", True)
+    except Exception:
         pass
 
     # Native behaviour (docs/design-system.md): the page opens its own menus and cancels the
@@ -3189,6 +3206,21 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             pass
         return monitors, fallback
 
+    tool_theme_css = {"loaded": False}
+
+    def ensure_tool_theme_css():
+        # The style classes a tool window carries (waffle-dark, waffle-light) paint the window
+        # behind its web view, so it does not show the desktop theme's colour before the page draws.
+        if tool_theme_css["loaded"]:
+            return
+        tool_theme_css["loaded"] = True
+        try:
+            provider = Gtk.CssProvider()
+            provider.load_from_data(b"window.waffle-dark { background-color: #1c1f24; } window.waffle-light { background-color: #f5f6f8; }")
+            Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        except Exception:
+            pass
+
     def pointer_client_coords():
         try:
             display = window.get_display()
@@ -3224,6 +3256,9 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             entry["win"].present()
             return True
         if operation == "close":
+            # The page abandons a window it armed (the tool closed, window.open was refused): the
+            # slot must not stay live for the next window.open to take.
+            tool_gate.disarm(panel_id)
             entry = tool_gate.unregister(panel_id)
             if entry is None:
                 return False
@@ -3286,6 +3321,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             "suppress_closed": False,
             "moved": False,
             "last_pos": None,
+            "last_size": None,
             "drag_timer": 0,
             "cleaned": False,
             "min_size": spec["minSize"],
@@ -3298,6 +3334,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             if next_spec.get("title") is not None:
                 child_win.set_title(next_spec["title"])
             if next_spec.get("theme") is not None:
+                ensure_tool_theme_css()
                 ctx = child_win.get_style_context()
                 ctx.remove_class("waffle-dark")
                 ctx.remove_class("waffle-light")
@@ -3371,10 +3408,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             })
             return False
 
-        def poll_drag_end():
-            if state["cleaned"] or not state["moved"]:
-                state["drag_timer"] = 0
-                return False
+        def button_held():
             try:
                 gdk_win = child_win.get_window() or window.get_window()
                 display = child_win.get_display() or window.get_display()
@@ -3382,10 +3416,17 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
                 pointer = seat.get_pointer() if seat is not None else None
                 if gdk_win is not None and pointer is not None:
                     _, _px, _py, mask = gdk_win.get_device_position(pointer)
-                    if mask & Gdk.ModifierType.BUTTON1_MASK:
-                        return True
+                    return bool(mask & Gdk.ModifierType.BUTTON1_MASK)
             except Exception:
                 pass
+            return False
+
+        def poll_drag_end():
+            if state["cleaned"] or not state["moved"]:
+                state["drag_timer"] = 0
+                return False
+            if button_held():
+                return True
             emit_dropped()
             return False
 
@@ -3401,6 +3442,8 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
                 w, h = child_win.get_size()
             except Exception:
                 return False
+            resized = state["last_size"] is not None and (w, h) != state["last_size"]
+            state["last_size"] = (w, h)
             if state["last_pos"] is None:
                 state["last_pos"] = (x, y)
                 return False
@@ -3408,6 +3451,17 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
                 return False
             state["last_pos"] = (x, y)
             if state["suppress_move"] or not window.get_visible():
+                return False
+            # A resize from the left or top edge moves the window too; that is not a drag, and
+            # must not dock the tool where the pointer is released.
+            if resized:
+                state["moved"] = False
+                stop_drag_timer()
+                return False
+            # Only a move made with the button held is a drag. The window manager also moves a
+            # window when it places it after map, snaps it or a monitor goes away; reporting
+            # those would "drop" the tool wherever the pointer happens to be.
+            if not state["moved"] and not button_held():
                 return False
             cx, cy = pointer_client_coords()
             state["moved"] = True

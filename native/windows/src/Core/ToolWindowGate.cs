@@ -165,6 +165,12 @@ namespace Waffle.Windows
             armedExpiresUtc = DateTime.MinValue;
         }
 
+        // Drops the armed slot when it is this panel's: the page gave up on the window it asked for.
+        public void Disarm(string panelId)
+        {
+            if (armed != null && string.Equals(armed.PanelId, panelId, StringComparison.Ordinal)) Clear();
+        }
+
         public static Rect ClampBounds(Rect? requested, int minWidth, int minHeight,
                                        IList<Rect> workAreas, Rect fallbackArea, Rect ownerBounds)
         {

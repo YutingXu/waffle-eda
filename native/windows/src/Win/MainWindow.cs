@@ -122,6 +122,9 @@ namespace Waffle.Windows
                     else reply(false, null);
                     break;
                 case "close":
+                    // The page abandons a window it armed (the tool closed, window.open was refused):
+                    // the slot must not stay live for the next window.open to take.
+                    toolWindowGate.Disarm(spec.PanelId);
                     if (toolWindows.TryGetValue(spec.PanelId, out var toClose))
                     {
                         toolWindows.Remove(spec.PanelId);
