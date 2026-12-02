@@ -28,7 +28,7 @@
 // the margins can be that tight. Fault injection (FAULTS=all; app/shell/canvas-host/canvas-gpu.js fault()) proves each budget
 // set catches: dropped hole colours, a layer offset by 1 px, a layer out of order, missing pad numbers, wrong
 // net colours, missing small vias, selected copper drawn above everything, tracks 10 % thin, unclipped pour
-// patches, missing Board Planning. A case without a calibrated budget uses the global fallback (o.budget):
+// patches, pours without their edge coverage, missing Board Planning. A case without a calibrated budget uses the global fallback (o.budget):
 // over8 <= 40 %, over48 <= 6 %, solidPx <= 100. Runs of a subset (BOARDS, VIEWS, CASES) can measure a little
 // differently from the full run the budgets come from.
 // A failing case returns its 2D, GPU and diff images (red: interior or solid differences, white over 48
@@ -273,7 +273,7 @@ function probeGpuStrokes(GPU, PCB, doc) {
 
 globalThis.waffleGpuPixels = async function (o = {}) {
   const wait = ms => new Promise(r => setTimeout(r, ms));
-  const lifecycle = {contextLost, powerVisibility, memoryCap, viewportResources, hidden, parked, splitPane, layoutResize, gridCapacity, padCaptions, partLettering, textObjects, guides, drcMarkerPan, earlySettle, zoomOutGesture, zoomOutFailure, terminalOverlay, pourCoverageBounds, pourCoverageLod};
+  const lifecycle = {contextLost, powerVisibility, memoryCap, viewportResources, hidden, parked, splitPane, layoutResize, gridCapacity, padCaptions, partLettering, textObjects, guides, drcMarkerPan, earlySettle, zoomOutGesture, zoomOutFailure, terminalOverlay, pourArea, pourAreaLod};
   const selected = o.robustness && new Set(o.robustness);
   if (selected) for (const name of selected) {
     if (!Object.hasOwn(lifecycle,name)) throw new Error("Unknown GPU robustness check: " + name);
@@ -500,9 +500,18 @@ globalThis.waffleGpuPixels = async function (o = {}) {
         unset: () => { PCB.setOpacity("track", PCB.defaultOpacity.track); PCB.setOpacity("pour", PCB.defaultOpacity.pour); PCB.setLayerOpacity("Bottom", 1); }}
     };
     const only = o.cases ? new Set(o.cases) : null;
-    const R = out.boards[name] = {items: doc.items.length, cases: {}};
+    const R = out.boards[name] = {items: doc.items.length, cases: {}}, expected = [];
     // One case: the same frame drawn by both renderers and compared (see the header for the metrics).
-    const measureCase = (vname, cname, c, [d0, f0, opts0], record = true) => {
+    // board: this board's name and record, handed over by the caller. Two full WKWebView runs in five on
+    // 2026-12-02 filed the starter and KiCad boards' cases under "pours", as if this function had run with an
+    // earlier board in scope. The cause is not established. The function therefore reads neither from its scope,
+    // and adds a note when the two differ.
+    const here = {name, R};
+    const measureCase = (vname, cname, c, [d0, f0, opts0], record, board) => {
+      if (board.R !== R || board.name !== name) {
+        const note = "The case function of " + board.name + " ran with the scope of " + name + ".";
+        if (!(out.notes ??= []).includes(note)) out.notes.push(note);
+      }
       const extra = typeof c.opts === "function" ? c.opts() : c.opts || {};
       const palette = c.set?.();
       // Caller overlays (DRC markers) are painted by the same code on both paths: left out.
@@ -523,11 +532,11 @@ globalThis.waffleGpuPixels = async function (o = {}) {
       if (!record) return;
       if (!g) {
         const error = comp ? `frame backing: 2D ${W}×${Hh}, overlay ${cv().width}×${cv().height}, GPU ${comp.width}×${comp.height}` : "no GPU frame";
-        R.cases[vname + "." + cname] = {error};
-        out.failures.push(name + " " + vname + "." + cname + ": " + error);
+        board.R.cases[vname + "." + cname] = {error};
+        out.failures.push(board.name + " " + vname + "." + cname + ": " + error);
         return;
       }
-      R.backing ??= {width: W, height: Hh};
+      board.R.backing ??= {width: W, height: Hh};
       const n = W * Hh, A = a.data, G = g.data, dm = new Uint8Array(n);
       let n8 = 0, n48 = 0, sum = 0, solid = 0;
       for (let i = 0, p = 0; p < n; i += 4, p++) {
@@ -554,7 +563,7 @@ globalThis.waffleGpuPixels = async function (o = {}) {
       }
       const pc = x => +(x / n * 100).toFixed(3);
       const m = {over8: pc(n8), over48: pc(n48), solid: pc(solid), solidPx: solid, meanAbs: +(sum / n).toFixed(2), interiorPx: interior, edgeMean: +(eN ? eSum / eN : 0).toFixed(2), ...perClass};
-      const key = name + "." + vname + "." + cname;
+      const key = board.name + "." + vname + "." + cname;
       const lim = o.budgets?.[key] || {...budget, ...(c.solidPx && !o.budget?.solidPx ? {solidPx: c.solidPx} : {})};
       const bad = Object.keys(lim).filter(k => m[k] > lim[k]);
       const limits = bad.map(k => k + " " + m[k] + " > " + lim[k]);
@@ -568,7 +577,7 @@ globalThis.waffleGpuPixels = async function (o = {}) {
           if (changed) { bad.push("raster"); limits.push("raster residual: " + changed); }
         }
       }
-      if (bad.length) { m.fail = bad; out.failures.push(name + " " + vname + "." + cname + ": " + limits.join(", ")); }
+      if (bad.length) { m.fail = bad; out.failures.push(board.name + " " + vname + "." + cname + ": " + limits.join(", ")); }
       if (o.images === true || (bad.length && o.images !== false)) {
         const dc = document.createElement("canvas"); dc.width = W; dc.height = Hh; const dg = dc.getContext("2d"), di = dg.createImageData(W, Hh);
         for (let p = 0, i = 0; p < n; p++, i += 4) {
@@ -577,9 +586,9 @@ globalThis.waffleGpuPixels = async function (o = {}) {
         }
         dg.putImageData(di, 0, 0);
         const c2 = document.createElement("canvas"); c2.width = W; c2.height = Hh; c2.getContext("2d").putImageData(a, 0, 0);
-        (out.images ??= {})[name + "." + vname + "." + cname] = {"2d": c2.toDataURL("image/png"), gpu: comp.toDataURL("image/png"), diff: dc.toDataURL("image/png")};
+        (out.images ??= {})[key] = {"2d": c2.toDataURL("image/png"), gpu: comp.toDataURL("image/png"), diff: dc.toDataURL("image/png")};
       }
-      R.cases[vname + "." + cname] = m;
+      board.R.cases[vname + "." + cname] = m;
     };
     for (const [vname, go] of Object.entries(views)) {
       if (!go || (o.views && !o.views.includes(vname))) continue;
@@ -590,8 +599,15 @@ globalThis.waffleGpuPixels = async function (o = {}) {
       H().redraw(); await settle(doc.items.length > 6000 ? 600 : 100);
       // Run the earlier paints and readbacks even when a case is selected. The browser
       // may choose a different Canvas raster backend after repeated pixel reads.
-      for (const [cname, c] of Object.entries(cases)) measureCase(vname, cname, c, lastArgs, !only || only.has(cname));
+      for (const [cname, c] of Object.entries(cases)) {
+        const record = !only || only.has(cname);
+        if (record) expected.push(vname + "." + cname);
+        measureCase(vname, cname, c, lastArgs, record, here);
+      }
     }
+    // Every case measured on this board is in this board's record.
+    const missing = expected.filter(key => !R.cases[key]);
+    if (missing.length) out.failures.push(name + ": " + missing.length + " of " + expected.length + " cases were not recorded (" + missing.slice(0, 3).join(", ") + ")");
     // Live pour tile patches (polygon-pour.js): a part dragged inside a pour, compared in the middle of the drag
     // (pointer down), when the tiles have patched the pours around it.
     if (doc.pcbDrawing?.pours?.length && PP?.tiles && (!only || only.has("pourDrag")) && (!o.views || o.views.includes("zoomed")) && views.zoomed) {
@@ -618,7 +634,7 @@ globalThis.waffleGpuPixels = async function (o = {}) {
           for (let i = 1; i <= 40 && !patched; i++) { pev("pointermove", [q[0] + i * 2, q[1] + i]); await wait(60); patched = !PP.tiles.busy && !!last?.[2]?.transientGeometry && !!PP.displayPours(doc)?.some(g => g.patch); }
           await settle(100); v.render = r0;
           tried.push(part.id + (patched ? " patched" : " (moved " + +(part.x - x0).toFixed(3) + " mm, tile runs " + PP.tiles.history.length + ", follows the drag " + !!PP.tiles.dragVisible?.(doc) + ")"));
-          if (patched && last) { measureCase("zoomed", "pourDrag", {}, last); out.pourDrag = (out.pourDrag || 0) + 1; }
+          if (patched && last) { measureCase("zoomed", "pourDrag", {}, last, true, here); out.pourDrag = (out.pourDrag || 0) + 1; }
           pev("pointerup", [q[0] + 120, q[1] + 60]); await settle(400); H().select([]); act("undo"); await settle(800);
           if (patched) break;
         }
@@ -789,12 +805,22 @@ globalThis.waffleGpuPixels = async function (o = {}) {
       capLabel={id:"gpu-cap-"+Date.now(),kind:"label",x,y,layer:"Silk",size:10/v.camera().scale,text:"Memory test"};
       H().edit(()=>H().doc().items.push(capLabel));
     }
+    // What the page did while the check waited, reported with a failure. In Chrome this check fails in bursts
+    // (on main as well, 2026-12-02) and it has not failed in WKWebView. The cause is not established: these
+    // counts show whether the page drew at all, or was hidden or throttled meanwhile.
+    const seen = {frames: 0, renders: 0, visibility: document.visibilityState, power: globalThis.WafflePower?.state?.()};
+    let counting = true;
+    const tick = () => { if (counting) { seen.frames++; requestAnimationFrame(tick); } }; requestAnimationFrame(tick);
+    const view = H().view(), render = view.render;
+    view.render = (...a) => { seen.renders++; return render(...a); };
     globalThis.__waffleGpuCapMB = 1; GPU().reset(); H().redraw();
     // The renderer is rebuilt in an idle interval, which a full run's queued work can delay by several seconds.
     await until(() => /GPU memory/.test(GPU().status().reason), 400);
+    counting = false; view.render = render;
+    seen.visibilityAfter = document.visibilityState; seen.powerAfter = globalThis.WafflePower?.state?.();
     const capped = GPU().status();
     delete globalThis.__waffleGpuCapMB; GPU().reset(); H().redraw(); await settle(60); await ready();
-    if (capped.renderer !== "2d" || !/GPU memory/.test(capped.reason)) failLifecycle("memoryCap", JSON.stringify(capped));
+    if (capped.renderer !== "2d" || !/GPU memory/.test(capped.reason)) failLifecycle("memoryCap", JSON.stringify({...capped, seen}));
     else if (GPU().status().renderer !== "gpu") failLifecycle("memoryCap", "not back on the GPU after the cap was lifted");
     else okLifecycle("memoryCap", "2D: " + capped.reason);
     if(capLabel)H().edit(()=>H().doc().items.splice(H().doc().items.indexOf(capLabel),1));
@@ -1011,13 +1037,15 @@ globalThis.waffleGpuPixels = async function (o = {}) {
 
   async function terminalOverlay() {
     const row = await gpuTerminalOverlay(GPU());
-    if (!row.marker || !row.coverage || row.beforeCallback || row.beforeAfter || row.nextFresh || row.nextFreshComposite)
+    if (!row.marker || !row.exact || row.beforeCallback || row.beforeAfter || row.nextFresh || row.nextFreshComposite)
       failLifecycle("terminalOverlay", JSON.stringify(row));
-    else okLifecycle("terminalOverlay", "analytic coverage preserves the visible overlay until the fresh exact frame");
+    else okLifecycle("terminalOverlay", "the settle step preserves the visible overlay until the fresh exact frame");
   }
 
-  function pourCoverageBounds() {
-    const usesReadback = /AppleWebKit/.test(navigator.userAgent) && !/Chrome\/|Chromium\//.test(navigator.userAgent);
+  // Pours take the exact area they cover of each pixel on the GPU (canvas-gpu.js areaFill): a camera change,
+  // an edit, a visibility toggle, a winding void and a clearance narrower than a pixel, against fresh views
+  // and the 2D renderer.
+  function pourArea() {
     const stage = document.createElement("div"), canvas = document.createElement("canvas");
     stage.style.cssText = "position:fixed;left:0;top:0;visibility:hidden;width:360px;height:256px";
     canvas.style.cssText = "display:block;width:100%;height:100%";
@@ -1030,39 +1058,24 @@ globalThis.waffleGpuPixels = async function (o = {}) {
       if (escaped) rings.push(rect(x+14,y+3,2,2));
       return WafflePCBPours.region(rings,layer,"GND");
     };
-    const board = Waffle.sheet("pcb","Pour mask bounds"), defs = new Map();
+    const board = Waffle.sheet("pcb","Pour area"), defs = new Map();
     const top = region(-12,-9,"Top");
     const original = {...top}, bottom = region(-7,3,"Bottom",true);
     board.outline = rect(-45,-35,90,70);
     board.pcbDrawing = {annotations:{},pours:[top,bottom,WafflePCBPours.region([rect(-14,-4,2,3)],"Top","SIG")]};
     board.sourcePourSignature = WafflePCBPours.signature(board,defs);
     const opts = {editorPane:true,noReuse:true,grid:false,origin:false,showUnrouted:false,netNames:false};
-    const getImage = ctx.getImageData;
-    let bytes = 0, allocated = 0;
-    const proto = globalThis.WebGL2RenderingContext.prototype;
-    const storage = ["texImage2D","texStorage2D"].map(name =>
-      [name,proto[name],Object.getOwnPropertyDescriptor(proto,name)]);
-    for (const [name,call] of storage) proto[name] = function (...args) {
-      if (new Error().stack?.includes("pourCoverage")) allocated += args[3]*args[4]*(args[2]===this.ALPHA?1:4);
-      return call.apply(this,args);
-    };
-    ctx.getImageData = function (...args) {
-      if (new Error().stack?.includes("pourCoverage")) bytes += args[2]*args[3]*4;
-      return getImage.apply(this,args);
-    };
     const paint = (cx,cy,scale,flipped=false,highlight=undefined,moving=false,viewOptions={}) => {
       view.restoreCamera({cx,cy,scale,flipped,referenceScale:10});
       if (moving) view.moving();
-      bytes = allocated = 0;
       view.render(board,defs,{...opts,...viewOptions,highlight,noReuse:!moving});
       const stats = GPU().stats(I), c = GPU().composite(I);
-      if (!c || !stats) throw Error("no GPU coverage frame");
-      return {image:c.getContext("2d").getImageData(0,0,c.width,c.height), bytes, allocated,
-        uploaded:stats.coverageUpload, memory:stats.gpuBytes, fanUploads:stats.pourUploads, coverageMs:stats.last.coverage};
+      if (!c || !stats) throw Error("no GPU pour frame");
+      return {image:c.getContext("2d").getImageData(0,0,c.width,c.height), memory:stats.gpuBytes, fanUploads:stats.pourUploads};
     };
     try {
       const close = paint(0,-1,10), retreat = paint(8,-2,8), reverse = paint(0,-1,10,true,"GND");
-      const moving = paint(-3,-1,11,true,"GND",true);
+      const moving = paint(-3,-1,11,true,"GND",true), stopped = paint(-3,-1,11,true,"GND");
       const settled = paint(0,-1,10,true,"GND");
       Object.assign(top,region(-4,-12,"Top"));
       view.invalidate();
@@ -1080,22 +1093,23 @@ globalThis.waffleGpuPixels = async function (o = {}) {
       const freshWithoutIsland = paint(0,-1,10);
       const islandRemoved = differentBytes(withIsland.image.data,freshWithoutIsland.image.data);
       const islandStale = differentBytes(removedIsland.image.data,freshWithoutIsland.image.data);
-      const rows = out.pourCoverageBounds = Object.fromEntries(Object.entries({close,retreat,reverse,moving,settled,edited,repeated,fresh,restored})
+      const rows = out.pourArea = Object.fromEntries(Object.entries({close,retreat,reverse,moving,settled,edited,repeated,fresh,restored})
         .map(([key,{image:{data,width,height},...work}]) => [key,{...work,raster:rasterResidual(new Uint8ClampedArray(data.length),data,width,height)}]));
-      const frameBytes = close.image.data.length;
       const changes = differentBytes(settled.image.data,edited.image.data), stale = differentBytes(edited.image.data,fresh.image.data);
+      // A frame during a gesture draws the same copper as the frame at rest.
+      const movingDelta = differentBytes(moving.image.data,stopped.image.data), repeatDelta = differentBytes(edited.image.data,repeated.image.data);
       const restoredDiff = differentBytes(settled.image.data,restored.image.data);
       const {data,width,height} = close.image, dpr = width/360;
       const at = (x,y) => (Math.floor(height/2 + (y+1)*10*dpr)*width + Math.floor(width/2+x*10*dpr))*4;
       const thinHole = rgbDifference(data,data,at(-10,-7),at(-9,-7));
       const escapedInk = rgbDifference(data,data,at(8,7),at(10,7));
-      if (!changes || stale || restoredDiff || !islandRemoved || islandStale || thinHole <= 16 || escapedInk <= 16 || repeated.uploaded ||
-          usesReadback && [close,retreat,reverse].some(row => row.bytes <= 0 || row.bytes >= frameBytes))
-        failLifecycle("pourCoverageBounds", JSON.stringify({changes,stale,restoredDiff,islandRemoved,islandStale,thinHole,escapedInk,frameBytes,reads:Object.values(rows).map(r=>r.bytes),
-          repeated:repeated.uploaded,memory:[settled.memory,fresh.memory]}));
-      else okLifecycle("pourCoverageBounds","camera reversal and edit match fresh copper, with bounded mask readbacks");
+      if (!changes || stale || restoredDiff || !islandRemoved || islandStale || thinHole <= 16 || escapedInk <= 16 || movingDelta || repeatDelta ||
+          settled.memory !== fresh.memory)
+        failLifecycle("pourArea", JSON.stringify({changes,stale,restoredDiff,islandRemoved,islandStale,thinHole,escapedInk,movingDelta,repeatDelta,
+          memory:[settled.memory,fresh.memory]}));
+      else okLifecycle("pourArea","camera reversal, a gesture frame and an edit match fresh copper");
 
-      // Hiding one copper layer should leave the other layer's exact mask ready.
+      // Hiding one copper layer leaves the other layer's copper as a fresh view draws it.
       const hiddenOptions = {hidden:new Set(["Top"])};
       const paintHidden = () => paint(0,-1,10,false,undefined,false,hiddenOptions);
       const hidden = paintHidden(), shownAgain = paint(0,-1,10);
@@ -1103,16 +1117,11 @@ globalThis.waffleGpuPixels = async function (o = {}) {
       const freshHidden = paintHidden(), freshShown = paint(0,-1,10);
       const delta = (a,b) => differentBytes(a.image.data,b.image.data);
       const visibility = rows.visibility = {
-        uploaded:[hidden.uploaded,shownAgain.uploaded,freshHidden.uploaded,freshShown.uploaded],
-        allocated:[hidden.allocated,shownAgain.allocated],
-        differences:[delta(hidden,freshHidden),delta(shownAgain,freshWithoutIsland),delta(hidden,shownAgain)],
-        layerVisible:freshHidden.uploaded>0
+        differences:[delta(hidden,freshHidden),delta(shownAgain,freshWithoutIsland),delta(hidden,shownAgain),delta(shownAgain,freshShown)]
       };
-      if (hidden.uploaded || hidden.allocated || !shownAgain.uploaded ||
-          shownAgain.uploaded >= freshWithoutIsland.uploaded || !visibility.layerVisible ||
-          visibility.differences[0] || visibility.differences[1] || !visibility.differences[2])
-        failLifecycle("pourCoverageVisibility",JSON.stringify(visibility));
-      else okLifecycle("pourCoverageVisibility","a visibility toggle keeps untouched copper pixels ready");
+      if (visibility.differences[0] || visibility.differences[1] || !visibility.differences[2] || visibility.differences[3])
+        failLifecycle("pourAreaVisibility",JSON.stringify(visibility));
+      else okLifecycle("pourAreaVisibility","a visibility toggle draws the same copper as a fresh view");
 
       // Sample both sides of a winding void inside a stored pour, far enough
       // from its edges that antialiasing cannot account for a missing sample.
@@ -1132,9 +1141,18 @@ globalThis.waffleGpuPixels = async function (o = {}) {
           wave.slice(4,-4).every(([x,y])=>matches(x,y,clearSample) &&
             matches(x,y-2.5,metalSample) && matches(x,y+2.5,metalSample));
       };
-      if (!winding.fanUploads || winding.uploaded || !windingCoverage(canvasWinding) || !windingCoverage(winding.image.data))
-        failLifecycle("pourStencilInterior","stored copper or its winding clearance disagreed with interior samples");
-      else okLifecycle("pourStencilInterior","solid copper and a winding void survive native stencil drawing");
+      if (!winding.fanUploads || !windingCoverage(canvasWinding) || !windingCoverage(winding.image.data))
+        failLifecycle("pourAreaInterior","stored copper or its winding clearance disagreed with interior samples");
+      else okLifecycle("pourAreaInterior","solid copper and a winding void survive GPU drawing");
+
+      // A context that cannot draw to a float texture fills through the stencil: the same interior, other edges.
+      let fallback;
+      globalThis.__waffleGpuNoArea = true;
+      try { GPU().release(I); view.invalidate(); fallback = paint(0,-1,10); }
+      finally { delete globalThis.__waffleGpuNoArea; GPU().release(I); view.invalidate(); }
+      if (!windingCoverage(fallback.image.data) || !differentBytes(winding.image.data,fallback.image.data))
+        failLifecycle("pourAreaFallback","the stencil fill of a context without a float texture lost copper or was not used");
+      else okLifecycle("pourAreaFallback","without a float texture the stencil fill draws the same interior");
 
       // Center a 0.55-device-pixel clearance on a sample column. Its contrast
       // must survive Canvas coverage and the actual GPU composite.
@@ -1151,7 +1169,6 @@ globalThis.waffleGpuPixels = async function (o = {}) {
       const reference = ctx.getImageData(0,0,width,height).data;
       GPU().enable(true);
       const actual = paint(0,-1,10);
-      // Keep the second clearance so the fault controls use the same coverage path.
       const repaint = holes => {
         Object.assign(narrow,WafflePCBPours.region([body,...holes,otherGap],"Top","GND"));
         view.invalidate();
@@ -1174,14 +1191,16 @@ globalThis.waffleGpuPixels = async function (o = {}) {
       // contrast along the entire slit so a one-pixel interruption is still detected.
       const retainsContrast = (ink,i) => 1-ink >= .75*(1-a[i]);
       const brokenRows = profile(interrupted.image.data).filter((ink,i) => !retainsContrast(ink,i)).length;
-      const result = rows.narrowGap = {reference:a,composite:b,filled:c,oldPosition,newPosition,brokenRows,uploaded:[actual.uploaded,filled.uploaded]};
+      // The gap takes the same share of its pixel column as Canvas gives it.
+      const worst = Math.max(...a.map((ink,i) => Math.abs(ink-b[i])));
+      const result = rows.narrowGap = {reference:a,composite:b,filled:c,oldPosition,newPosition,brokenRows,worst};
       if (Math.abs(contrast)<16 || !a.every(ink => 1-ink >= .75*widthPx) || !b.every(retainsContrast) ||
           c.some(ink => ink<.9) || oldPosition.some(retainsContrast) || !newPosition.every(retainsContrast) ||
-          !brokenRows || brokenRows>3)
-        failLifecycle("pourCoverageNarrowGap",JSON.stringify(result));
-      else okLifecycle("pourCoverageNarrowGap","a subpixel clearance retains contrast where drawn, including after a one-pixel move");
+          !brokenRows || brokenRows>3 || worst>.05)
+        failLifecycle("pourAreaNarrowGap",JSON.stringify(result));
+      else okLifecycle("pourAreaNarrowGap","a subpixel clearance keeps the contrast Canvas gives it, including after a one-pixel move");
 
-      // Offscreen admission and exact re-entry apply to both texture upload paths.
+      // Pours outside the view leave no ink, and a return to them, also after an edit, matches a fresh view.
       {
         rows.offscreen = [];
         board.outline = rect(-100,-100,200,200);
@@ -1191,23 +1210,22 @@ globalThis.waffleGpuPixels = async function (o = {}) {
         for (const [w,h,flipped] of [[360,256,false],[842,717,true]]) {
           stage.style.width = w+"px"; stage.style.height = h+"px";
           GPU().release(I); view.invalidate();
-          const poses = offset => paint(offset,0,10,flipped);
+          const poses = offset => paint(offset,0,10,flipped,"GND");
           board.pcbDrawing.pours = [];
           const enteringCamera = 3.2;
           const empty = poses(0), emptyEnter = poses(enteringCamera);
           const edge = w/20, north = -h/20+.3, south = h/20-7-.3;
           const right = region(edge+.4,north,"Top"), left = region(-edge-9.5,south,"Top");
-          board.pcbDrawing.pours = [right];
-          const single = poses(0);
-          board.pcbDrawing.pours = [right,left];
-          const disjoint = poses(0), enter = poses(enteringCamera), exit = poses(0);
-          Object.assign(right,region(edge+.45,north,"Top"));
+          // A second ink on the layer: one more pass through the same texture.
+          const mixed = {...region(edge+.45,north+8,"Top"),net:"SIG"};
+          board.pcbDrawing.pours = [right,left,mixed];
+          const disjoint = poses(0), enter = poses(enteringCamera), exit = poses(0), again = poses(enteringCamera);
+          Object.assign(right,region(edge+1.25,north,"Top"));
           view.invalidate();
-          const edited = poses(0);
+          const edited = poses(0), editedEnter = poses(enteringCamera);
           GPU().release(I); view.invalidate();
-          const fresh = poses(0);
+          const fresh = poses(0), freshEnter = poses(enteringCamera);
           const imageDelta = (a,b) => differentBytes(a.image.data,b.image.data);
-          const track = [single,disjoint,enter,exit,edited,fresh];
           const sample = (x,y) => {
             const {width,height,data} = enter.image, density = 10*width/w;
             const i = Math.floor(width/2+(x-enteringCamera)*density*(flipped?-1:1));
@@ -1215,99 +1233,33 @@ globalThis.waffleGpuPixels = async function (o = {}) {
             return rgbDifference(emptyEnter.image.data,data,(j*width+i)*4);
           };
           const report = {flipped,width:empty.image.width,height:empty.image.height,
-            upload:track.map(frame=>frame.uploaded), readback:track.map(frame=>frame.bytes),
-            allocated:track.map(frame=>frame.allocated), fanUploads:track.map(frame=>frame.fanUploads),
-            noInk:[single,disjoint,exit,edited,fresh].map(frame=>imageDelta(empty,frame)),
-            entered:rasterResidual(emptyEnter.image.data,enter.image.data,enter.image.width,enter.image.height),
-            hole:sample(edge+2.4,north+2), ink:sample(edge+1.4,north+2)};
+            noInk:[disjoint,exit,edited,fresh].map(frame=>imageDelta(empty,frame)),
+            hole:sample(edge+2.4,north+2), ink:sample(edge+1.4,north+2), otherInk:sample(edge+1.4,north+10),
+            returned:imageDelta(enter,again), editChanged:imageDelta(enter,editedEnter), editStale:imageDelta(editedEnter,freshEnter),
+            memory:[enter.memory-emptyEnter.memory-(enter.image.width*enter.image.height*4), again.memory-enter.memory]};
           rows.offscreen.push(report);
-          const limit = empty.image.width * empty.image.height / 25;
-          if (report.noInk.some(Boolean) || report.hole>8 || report.ink<=16 ||
-              [single,disjoint,exit,edited,fresh].some(frame=>frame.uploaded || frame.bytes) ||
-              !enter.uploaded || (usesReadback ? enter.uploaded>=limit || !enter.bytes || enter.bytes>=limit*4 : enter.bytes!==0))
-            failLifecycle("pourCoverageOffscreen",JSON.stringify({...report,entered:undefined}));
-          if ([single,disjoint,exit,edited,fresh].some(frame=>frame.allocated) || !enter.allocated || report.fanUploads.some(Boolean))
-            failLifecycle("pourCoverageOffscreenStorage",JSON.stringify({allocated:report.allocated,fanUploads:report.fanUploads}));
-
-          // Repeated offscreen/onscreen reversals keep the existing mask, even
-          // with multiple ink colors in one RGBA layer.
-          GPU().release(I); view.invalidate();
-          const mixed = {...region(edge+.45,north+4,"Top"),net:"SIG"};
-          board.pcbDrawing.pours = [];
-          const clear = paint(0,0,10,flipped,"GND");
-          board.pcbDrawing.pours = [right,mixed];
-          const visible = paint(enteringCamera,0,10,flipped,"GND");
-          const bounces = [];
-          for (let n=0;n<3;n++) {
-            const a = paint(0,0,10,flipped,"GND"), b = paint(enteringCamera,0,10,flipped,"GND");
-            bounces.push({read:a.bytes+b.bytes,upload:a.uploaded+b.uploaded,allocated:a.allocated+b.allocated,
-              emptyDelta:imageDelta(a,clear),returnDelta:imageDelta(b,visible),exitCoverageMs:a.coverageMs});
-          }
-          report.bounces = {visibleAllocated:visible.allocated,rows:bounces};
-          if (visible.allocated!==empty.image.width*empty.image.height*4 ||
-              bounces.some(row=>row.upload || row.read || row.allocated || row.emptyDelta || row.returnDelta))
-            failLifecycle("pourCoverageOffscreenBounce",JSON.stringify(report.bounces));
-
-          const mixedAt = offset => paint(offset,0,10,flipped,"GND");
-          const dormant = mixedAt(0);
-          const backing = dormant.image.width * dormant.image.height * 4;
-          const cap = globalThis.__waffleGpuCapMB;
-          let pressured;
-          try {
-            globalThis.__waffleGpuCapMB = (dormant.memory + backing - 1) / 1048576;
-            pressured = mixedAt(0);
-          } finally {
-            if (cap === undefined) delete globalThis.__waffleGpuCapMB;
-            else globalThis.__waffleGpuCapMB = cap;
-          }
-          const returned = mixedAt(enteringCamera);
-          const emptyAgain = mixedAt(0), retainedAgain = mixedAt(enteringCamera);
-          GPU().release(I); view.invalidate();
-          const freshReturn = mixedAt(enteringCamera);
-          report.pressure = {freed: dormant.memory - pressured.memory, expected: visible.allocated,
-            whileOffscreen: imageDelta(clear,pressured), allocationOnReturn: returned.allocated,
-            uploadOnReturn: returned.uploaded, freshDelta: imageDelta(returned,freshReturn),
-            nextUpload: emptyAgain.uploaded + retainedAgain.uploaded,
-            nextAllocation: emptyAgain.allocated + retainedAgain.allocated};
-          if (report.pressure.freed !== visible.allocated || report.pressure.whileOffscreen ||
-              pressured.uploaded || pressured.allocated || returned.allocated !== visible.allocated ||
-              !returned.uploaded || report.pressure.freshDelta || report.pressure.nextUpload || report.pressure.nextAllocation)
-            failLifecycle("pourCoveragePressure",JSON.stringify(report.pressure));
-
-          mixedAt(0);
-          const otherCamera = mixedAt(enteringCamera+1);
-          GPU().release(I); view.invalidate();
-          const freshCamera = mixedAt(enteringCamera+1);
-          mixedAt(0);
-          Object.assign(right,region(edge+1.25,north,"Top")); view.invalidate();
-          mixedAt(0);
-          const changed = mixedAt(enteringCamera+1);
-          GPU().release(I); view.invalidate();
-          const freshEdit = mixedAt(enteringCamera+1);
-          if (!otherCamera.uploaded || !changed.uploaded || !imageDelta(visible,otherCamera) ||
-              !imageDelta(freshCamera,changed) || imageDelta(otherCamera,freshCamera) || imageDelta(changed,freshEdit))
-            failLifecycle("pourCoverageOffscreenReturn","a changed camera or edited contour did not restore fresh copper");
+          // The one float texture of the view's size serves every layer and ink: only the fans come on top of it.
+          if (report.noInk.some(Boolean) || report.hole>8 || report.ink<=16 || report.otherInk<=16 || report.returned ||
+              !report.editChanged || report.editStale || report.memory[0]<0 || report.memory[0]>65536 || report.memory[1])
+            failLifecycle("pourAreaOffscreen",JSON.stringify(report));
         }
-        if (!out.failures.some(f=>f.includes("pourCoverageOffscreen")))
-          okLifecycle("pourCoverageOffscreen","empty padded pours skip allocation and repeat camera visits reuse the mask");
+        if (!out.failures.some(f=>f.includes("pourAreaOffscreen")))
+          okLifecycle("pourAreaOffscreen","pours outside the view leave no ink, and a return or an edit matches a fresh view");
       }
     } finally {
-      ctx.getImageData = getImage;
-      for (const [name,,descriptor] of storage) {
-        if (descriptor) Object.defineProperty(proto,name,descriptor);
-        else delete proto[name];
-      }
       view.dispose(); stage.remove();
     }
   }
 
-  async function pourCoverageLod() {
+  // Display detail of a large pour (pcb-pours.js lod): a level that arrives changes the copper drawn, and a
+  // level that does not apply leaves it as it was.
+  async function pourAreaLod() {
     const stage = document.createElement("div"), canvas = document.createElement("canvas");
     stage.style.cssText = "position:fixed;left:0;top:0;visibility:hidden;width:360px;height:256px";
     canvas.style.cssText = "display:block;width:100%;height:100%";
     stage.append(canvas); document.body.append(stage);
     const view = WaffleCanvas.create(canvas), I = view.internals(), P = WafflePCBPours, {lod} = P;
-    const board = Waffle.sheet("pcb","Coverage display detail"), defs = new Map();
+    const board = Waffle.sheet("pcb","Pour display detail"), defs = new Map();
     const opacity = PCB.opacity.track, enabled = lod.enabled, dpr = Math.min(4,Math.max(1,devicePixelRatio));
     const rect = (x,y,w,h) => [[x,y],[x+w,y],[x+w,y+h],[x,y+h]];
     // shift moves the whole copper: each pass below has copper of its own. The pour engine keeps a
@@ -1321,7 +1273,7 @@ globalThis.waffleGpuPixels = async function (o = {}) {
     board.outline = rect(-21,-16,42,32);
     board.items = [{id:"lod-track",kind:"track",layer:"Top",width:.4,points:[[-16,0],[16,0]]}];
     board.sourcePourSignature = P.signature(board,defs);
-    const rows = out.pourCoverageLod = {};
+    const rows = out.pourAreaLod = {};
     let region;
     try {
       {
@@ -1335,8 +1287,8 @@ globalThis.waffleGpuPixels = async function (o = {}) {
           view.restoreCamera({cx:0,cy:0,scale:deviceScale/dpr,referenceScale:deviceScale/dpr});
           view.render(board,defs,{editorPane:true,noReuse:true,grid:false,origin:false,netNames:false,showUnrouted:false});
           const work=GPU().resourceCounters(I), image=GPU().composite(I);
-          if (!work || !image) throw Error("no coverage display-detail frame");
-          return {bytes:work.coverageUpload,
+          if (!work || !image) throw Error("no pour display-detail frame");
+          return {uploads:work.pourUploads,
             pixels:image.getContext("2d").getImageData(0,0,image.width,image.height).data};
         };
         const high=paint(26), firstVersion=lod.version;
@@ -1363,21 +1315,22 @@ globalThis.waffleGpuPixels = async function (o = {}) {
         const restored=paint(26);
         Object.assign(region,moved); view.invalidate();
         const redone=paint(26);
-        const report = rows.mask = {
-          initial:high.bytes, highAgain:highAgain.bytes, highDelta:differentBytes(high.pixels,highAgain.pixels),
-          upgraded:upgraded.bytes, lowDelta:differentBytes(low.pixels,upgraded.pixels), repeated:repeated.bytes,
-          disabled:disabled.bytes, enabledAgain:enabledAgain.bytes,
+        // Fans uploaded: one for the stored rings, none for a level that does not apply at this scale, one for
+        // the level that does, and none to go back to either (the previous level is kept).
+        const report = rows.detail = {
+          initial:high.uploads, highAgain:highAgain.uploads-high.uploads, highDelta:differentBytes(high.pixels,highAgain.pixels),
+          upgraded:upgraded.uploads-low.uploads, lowDelta:differentBytes(low.pixels,upgraded.pixels), repeated:repeated.uploads-upgraded.uploads,
           disabledDelta:differentBytes(low.pixels,disabled.pixels), enabledDelta:differentBytes(upgraded.pixels,enabledAgain.pixels),
           editDelta:differentBytes(high.pixels,edited.pixels), restoreDelta:differentBytes(high.pixels,restored.pixels),
           redoDelta:differentBytes(edited.pixels,redone.pixels)};
         if (!report.initial || report.highAgain || report.highDelta || !report.upgraded || !report.lowDelta ||
-            report.repeated || !report.disabled || !report.enabledAgain || report.disabledDelta || report.enabledDelta ||
+            report.repeated || report.disabledDelta || report.enabledDelta ||
             !report.editDelta || report.restoreDelta || report.redoDelta)
-          failLifecycle("pourCoverageLod",JSON.stringify(report));
+          failLifecycle("pourAreaLod",JSON.stringify(report));
         P.release([region],[]);
       }
-      if (!out.failures.some(f=>f.includes("pourCoverageLod")))
-        okLifecycle("pourCoverageLod","only applicable display detail invalidates coverage");
+      if (!out.failures.some(f=>f.includes("pourAreaLod")))
+        okLifecycle("pourAreaLod","only applicable display detail changes the copper drawn");
     } finally {
       if (region) P.release([region],[]);
       lod.enabled=enabled; PCB.setOpacity("track",opacity);
@@ -1510,18 +1463,18 @@ globalThis.waffleGpuPixels = async function (o = {}) {
         if (args.at(-1) === canvas || args.at(-1) instanceof ImageData) textures++;
         return upload.apply(this,args);
       };
-      let moving, bytes;
+      let moving;
       try {
         view.pan(-540,0); view.moving(); view.render(board,defs,opts);
-        moving = frame(); bytes = GPU().resourceCounters(I).coverageUpload;
+        moving = frame();
       } finally { gl.texSubImage2D = upload; }
       const at = view.camera(), settled = exact(at);
       const shown = settled !== exact(at,["Silk"]) && settled !== exact(at,["Top"]);
       // The 0.68 mm designator is 2 px tall here, under its 2.4 px limit. The 1.2 mm footprint text still shows.
       const far = {...at,scale:3,referenceScale:3}, small = exact(far);
       const hiddenSmall = small === exact(far,["Silk"]) && small !== exact(far,["Top"]);
-      out.partLettering = {textures,bytes,retained:!!moving && moving === settled,shown,hiddenSmall};
-      if (textures || bytes || !moving || moving !== settled || !shown || !hiddenSmall) failLifecycle(key,JSON.stringify(out.partLettering));
+      out.partLettering = {textures,retained:!!moving && moving === settled,shown,hiddenSmall};
+      if (textures || !moving || moving !== settled || !shown || !hiddenSmall) failLifecycle(key,JSON.stringify(out.partLettering));
       else okLifecycle(key,"a pan to a part's text uploads no texture, matches the settled frame, and hides an unreadable designator");
     } catch (error) { failLifecycle(key,String(error?.message || error)); }
     finally { view.dispose(); canvas.remove(); }
@@ -1952,15 +1905,14 @@ globalThis.waffleGpuPixels = async function (o = {}) {
         const c=GPU().composite();return c.getContext("2d").getImageData(0,0,c.width,c.height).data;};
       GPU().enable(true);const before=paint();
       h.edit(()=>{Object.assign(regs[0],area(12));Object.assign(regs[1],solid(22));});
-      globalThis.WaffleUndoStore?.sync();const after=paint(),uploaded=GPU().stats().coverageUpload;
-      paint();const repeated=GPU().stats().coverageUpload;
+      globalThis.WaffleUndoStore?.sync();const after=paint(),repeated=differentBytes(after,paint());
       act("undo");const undoBytes=differentBytes(before,paint());
       act("redo");const redoBytes=differentBytes(after,paint());
       const doc=h.doc(), edited=doc.pcbDrawing.pours;
       h.edit(()=>{doc.pcbDrawing.pours=edited.map(r=>({...r}));});
       P.release(edited,[]);GPU().reset();v.invalidate();const full=paint();
-      out.mutablePours = {changedBytes:differentBytes(before,after),differentBytes:differentBytes(after,full),undoBytes,redoBytes,coverageUpload:uploaded,repeatedUpload:repeated};
-      if (!out.mutablePours.changedBytes || out.mutablePours.differentBytes || undoBytes || redoBytes || !(uploaded>0 && uploaded<after.length) || repeated)
+      out.mutablePours = {changedBytes:differentBytes(before,after),differentBytes:differentBytes(after,full),undoBytes,redoBytes,repeatedBytes:repeated};
+      if (!out.mutablePours.changedBytes || out.mutablePours.differentBytes || undoBytes || redoBytes || repeated)
         out.failures.push("mutable stored copper: "+JSON.stringify(out.mutablePours));
 
       // A translucent layer initially draws the stored rings. Its cached fill must pick up the
@@ -2240,7 +2192,7 @@ function gpuZoomOutGesture(GPU, mode = "") {
   }
 }
 
-// Exercise the real coverage step of the settle job, with a frame boundary before the exact repaint.
+// Exercise the real settle job, with a frame boundary before the exact repaint.
 async function gpuTerminalOverlay(GPU) {
   const canvas = document.createElement("canvas");
   canvas.style.cssText = "position:fixed;left:0;top:0;width:320px;height:220px";
@@ -2266,14 +2218,13 @@ async function gpuTerminalOverlay(GPU) {
     view.render(board,defs,{...opts,noReuse:true});
     view.zoom(1.25); view.moving(true); view.render(board,defs,opts);
     const retained = GPU.resourceCounters(I), before = pixels();
-    if (!retained?.slicing || retained.exactCamera || retained.coverageUpload)
-      throw Error("zoom did not schedule exact text slices from a retained frame");
-    const {atCallback,coverage} = await new Promise((resolve,reject) => {
-      timeout = setTimeout(() => reject(Error("the exact coverage slice did not finish")),3000);
+    if (!retained?.slicing || retained.exactCamera)
+      throw Error("zoom did not schedule the settle job from a retained frame");
+    const {atCallback,exact} = await new Promise((resolve,reject) => {
+      timeout = setTimeout(() => reject(Error("the settle job did not finish")),3000);
       view.onRepaint(() => {
         const work = GPU.resourceCounters(I);
-        if (work?.exactCamera && work.coverageUpload)
-          resolve({atCallback:pixels(),coverage:work.coverageUpload});
+        if (work?.exactCamera && !work.slicing) resolve({atCallback:pixels(),exact:true});
       });
     });
     const after = pixels();
@@ -2284,7 +2235,7 @@ async function gpuTerminalOverlay(GPU) {
     const next = pixels(), nextComposite = pixels(GPU.composite(I));
     GPU.release(I); view.invalidate();
     view.render(board,defs,{...opts,noReuse:true});
-    return {marker:markerDrawn, coverage, beforeCallback:differentBytes(before,atCallback), beforeAfter:differentBytes(before,after),
+    return {marker:markerDrawn, exact, beforeCallback:differentBytes(before,atCallback), beforeAfter:differentBytes(before,after),
       nextFresh:differentBytes(next,pixels()), nextFreshComposite:differentBytes(nextComposite,pixels(GPU.composite(I)))};
   } finally {
     clearTimeout(timeout); view.dispose(); canvas.remove();

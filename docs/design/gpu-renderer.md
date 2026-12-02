@@ -31,7 +31,7 @@ With the native macOS header and the full PiDP project open, changing the shortc
 
 The full numerical comparison passed every original limit on 157 Chromium frames and 193 WKWebView frames. WKWebView used a 1× backing store on the 2× display for the original numerical budgets. A separate native Retina sample passed all 16 comparisons with zero solid or interior mismatches and a maximum mean edge difference of 0.94. An anonymized comparison board passed all 36 frames with zero solid or interior mismatches. That board exercises thermal vias, pad lettering underneath later copper, and overlapping mechanical layers of equal rank.
 
-The PiDP board's high-contrast fit comparison measured 0.90 mean edge difference against a 1.50 limit. When a stored clearance curve has sampled edges shorter than one device pixel, an exact redraw can cache the native vector fill's coverage for that copper layer. It reuses the coverage after ordinary edits. Changes to stored contour bytes upload their old and new rectangle. The GPU's retained stencil geometry supplies live repours and camera frames that can reuse the cached artwork. A camera cache miss takes the exact redraw path, including any required copper masks. Pad captions are glyph instances in their land's layer pass (§2).
+The PiDP board's high-contrast fit comparison measured 0.90 mean edge difference against a 1.50 limit. Stored pours take the exact area they cover of each pixel on the GPU ([Pours](#pours-exact-area-coverage-no-tessellation)), on gesture frames and exact frames alike, so a clearance narrower than a device pixel keeps the weight Canvas gives it. Pad captions are glyph instances in their land's layer pass (§2).
 
 Eleven edit and selection cases, including insertion, deletion, undo, redo, a growing polyline, coalesced edits and selected lettering under translucent copper, matched new GPU scenes byte-for-byte. A separate test moved two stored regions in place, preserving their object identity. It exercised a subpixel clearance texture and an independent GPU stencil fan against the same geometry in a fresh project view. The changed copper layer uploaded 31,857 bytes in Chromium and 36,226 in WKWebView, with zero upload on the next unchanged frame. On a separate physical Retina board with translucent copper, Repour All finished on identical pixels with animations Off and Full on both renderers. Each comparison covered 2,511,130 pixels and the stored copper also matched. After idle processing changes the displayed contour detail, the affected translucent bands refresh. The suite also verifies the normal renderer selection, context restoration, explicit memory fallback, split contexts and live drag tiles.
 
@@ -119,7 +119,7 @@ WebGPU when WebKitGTK ships it, or if GPU compute becomes useful, for example:
   gesture frame: the world overlay, drawn for the old size, is moved to keep the centre,
   and the exact frame follows once the size rests.
 - **Per frame** (`render(I, doc, defs, opts, gesture)`): scene update, GL draw of the retained geometry in layer
-  order (with pour coverage on an exact frame), then the top 2D layer.
+  order, then the top 2D layer.
 - **Which frames.** Editor frames only: the active pane's (`reuseBase` in opts) and the other split pane's
   (`editorPane: true`, one flag added in `editor.js renderOther`). Print, PDF, diff, previews and thumbnails stay
   2D.
@@ -140,11 +140,10 @@ and wide copies.
   GPU renderer takes over on the frame after they arrive. Text whose font module is still loading is retained
   in the stroke font, as canvas.js draws it meanwhile, and lettered again when that module arrives. A page that
   cannot rasterize the caption font draws no captions.
-- **What the 2D engine still paints for the GPU.** Pour coverage for clearance holes under a device pixel
-  ([Pours](#pours-stencil-then-cover-no-tessellation)), uploaded as one texture per layer for the exact camera.
+- **What the 2D engine still paints for the GPU.** Nothing of the board: only the top 2D layer.
 - **After a gesture.** The frame that ends a zoom draws from retained geometry. A settle job then prepares the
-  exact frame in idle steps (`settleSlices`): the view's scope, then its pour coverage, which is painted on the
-  view's canvas with the overlay there put back. A camera, revision or visibility change abandons the job.
+  exact frame in one idle step (`settleSlices`): the view's scope. A camera, revision or visibility change
+  abandons the job.
 - **Layers that tie.** Layers with the same rank in `PCB.order` draw in the order canvas.js meets them in view
   (`paintOrder`). `scope` asks for that order only when layers tie and the view, selection or board changed,
   and stationary tool frames share one spatial query.
@@ -268,26 +267,59 @@ after item geometry, as in `drawBoard`, then guides, then captions, then letteri
 The camera uniforms carry the centre, device pixels per millimetre, flip and device size. The same geometry
 buffers draw at each camera. The top 2D layer follows the reuse rules in [Top 2D layer](#top-2d-layer).
 
-### Pours: stencil-then-cover, no tessellation
+### Pours: exact area coverage, no tessellation
 
-A poured region is an even-odd set of rings (outline plus clearance holes); here, 64 regions.
+A poured region is an even-odd set of rings (outline plus clearance holes); here, 64 regions. A pour pixel takes
+the fraction of its area the region covers, as Canvas computes it. A clearance or a neck narrower than a pixel
+keeps its weight, and a frame during a gesture shows the same copper as the frame at rest.
 
-- **Upload.** A ring with `n` vertices contributes `n−2` stencil triangles. For finite rings of 32 or more
+- **Upload.** A ring with `n` vertices contributes `n−2` triangles. For finite rings of 32 or more
   vertices, the renderer joins neighbouring vertices at successively doubled strides. Each interior diagonal
-  occurs twice and cancels in the stencil. This reduces overdraw on long, winding contours. Smaller rings
+  occurs twice and cancels. This reduces overdraw on long, winding contours. Smaller rings
   keep a fan from the first vertex, as do rings with non-finite Float32 coordinates. A region with up to
-  65,535 vertices uses 16-bit indices. Larger regions use 32-bit indices.
-- **Pass 1 (stencil only).** Draw the triangles with `INVERT` on stencil bit 1. A sample inside an odd number
-  of rings ends with the bit set.
-- **Pass 2 (cover).** Draw a four-vertex rectangle around the region. Each set sample takes the pour colour
-  and opacity once and has its stencil bit cleared.
-- **Board outline.** It uses the same mechanism. Its stencil bit is left set while the board-grid pass draws, which
+  65,535 vertices uses 16-bit indices. Larger regions use 32-bit indices. Each ring also keeps a closing vertex
+  and the side of its direction the fill lies on (`ringSides`): a point just off the middle of the ring's longest
+  edge is tested against every ring through a band index. A ring may therefore be an outline, a hole or an
+  island, and may run either way. The same vertex buffer then draws as edge instances.
+- **The sum** (`areaFill`). A pixel's covered fraction is the winding at one reference point inside it plus a
+  term for every contour edge that passes through it. Both are added into one half-float texture (`RG16F`) of
+  the view's size, with additive blending.
+  - **Winding (red).** The triangles add or subtract one by their facing and their ring's side. The geometry is
+    shifted so that the pixel's sample reads the reference point. The sum is 1 inside the fill and 0 outside.
+  - **Edges (green).** Each edge is an instanced quad that reaches 1.5 px around it. Its fragment clips the edge
+    to the pixel and adds the signed area that crossing the edge changes on the way from the reference point
+    along its column and then along the row. A pixel the edge misses gets nothing, so only edge pixels cost.
+- **Composite.** One triangle over the view reads the sum, limits it to 0–1 and multiplies it by the pour's ink
+  and opacity. Regions of one ink on a layer share a pass, so overlapping regions blend once. A highlighted net
+  has an ink, and so a pass, of its own.
+- **Rounding.** The rasteriser places an edge on its sub-pixel grid. Where an edge passes the reference point
+  within that step, the winding may be off by one. The edge pass marks such a pixel (1/64 in red, exact beside a
+  small whole number), and the composite takes the fractional part of the sum there.
+- **Stencil fill.** A region with a live tile patch, a region in the Repour All reveal, and every region on a
+  context that cannot draw to a half-float texture (`EXT_color_buffer_float` or
+  `EXT_color_buffer_half_float`) is filled through the stencil instead, with the framebuffer's multisampling
+  on its edges. Pass 1 draws the triangles with `INVERT` on stencil bit 1, so a sample inside an odd number of
+  rings ends with the bit set. Pass 2 draws a four-vertex rectangle around the region: each set sample takes
+  the pour colour and opacity once and has its stencil bit cleared.
+- **Board outline.** It uses the stencil fill. Its stencil bit is left set while the board-grid pass draws, which
   clips the board grid to the board as canvas.js does with `clip(rule)`.
 - **Caching.** The view keeps buffers by region and level of detail, reuses them across camera changes and
   releases regions removed by a repour.
 - **Cost.** On this board: 11.0 MB of GPU memory, uploaded in 2.5–4 ms, plus a 5–11 ms one-time shader setup. Fan
   building is a loop over decoded rings. A worker is not needed at this size, but it is the natural next step for
-  1M-vertex pours (see §7).
+  1M-vertex pours (see §7). The float texture takes four bytes for each pixel of the view.
+- **Measured, 2026-12-02** (WKWebView on Apple M6, 1684 × 1484 backing, close zoom, a settled frame up to the
+  GPU finishing it). AFC v4 (71,760 items; 843 pour regions with 398,557 vertices): 20–21 ms with the earlier
+  2D-painted coverage, 6 ms now; with tracks at half opacity 23 ms before, 9–12 ms now. The editor thread spends
+  2–3 ms of that. The same frames filled through the stencil take 5–6 ms and 9 ms, so exact coverage costs about
+  1 ms or less there. The Marble board never needed 2D coverage at this zoom: its frame goes from 4.7–5.8 ms to
+  5.2–5.7 ms, and from 6.2–7.1 ms to 7.8–8.6 ms with tracks at half opacity. Finding the sides of AFC's rings
+  takes about 20 ms in total, once for each level of detail. Tracked GPU memory: AFC 56 → 61 MB, Marble
+  54 → 64 MB (the float texture is 10 MB at this size, and every region now keeps a fan).
+- **Against Canvas.** The mean edge difference from the 2D renderer on the dense board at fit fell from 18.1 to
+  5.8 levels in Chrome and from 9.1 to 1.6 in WKWebView. A 0.55 px clearance keeps 0.450 of its pixel column in
+  ink, where Canvas keeps 0.443. A case whose pours the 2D engine used to paint for the exact frame can differ
+  by a little more than before (0.3 levels at most), since those pixels were Canvas's own.
 
 ### Grid
 
@@ -325,8 +357,9 @@ The earlier comparison measured 1.9–2.2 ms for a synchronous journal scan and 
 
 - **Segments and blobs.** Coverage is analytic, a linear ramp over one device pixel of signed distance. This is
   close to Canvas's area coverage for edges and round caps.
-- **Pours, fills and the board area.** The renderer requests an antialiased stencil framebuffer. The driver
-  chooses the sample count. Exact redraws can use native Canvas coverage for narrow pour clearances.
+- **Pours.** Exact area coverage ([Pours](#pours-exact-area-coverage-no-tessellation)), as Canvas computes it.
+- **Fills and the board area.** The renderer requests an antialiased stencil framebuffer. The driver
+  chooses the sample count. Pours filled through the stencil take it too.
 - **Grid.** It is not anti-aliased in either path, and the pixels are identical.
 
 
@@ -562,6 +595,7 @@ purpose (`globalThis.__atriumGpuFault`, test pages only). Every fault must fail 
 | selection: selected copper drawn again above every layer | caught, 7 (dense zoomed.selection: solidPx 58 > 7; pours close.selection: interiorPx 442 > 6) | caught, 6 (pours close.selection: interiorPx 349 > 6) |
 | trackWidth: tracks 10 % thinner | caught, 83 (dense close.base: edgeMean 4.1 > 2.71) | caught, 114 (dense zoomed.base: edgeMean) |
 | pourPatch: live pour patches drawn unclipped | caught, 1 (pours zoomed.pourDrag: interiorPx 48 > 6, c_bottom 15 > 6) | caught, 1 (pours zoomed.pourDrag: interiorPx 15 > 6, solidPx 83 > 6, c_bottom 9 > 6) |
+| pourEdges: pours drawn without their edge coverage (2026-12-02) | caught, 109 (dense fit.base: edgeMean 10 > 6.48) | caught, 110 (dense fit.base: edgeMean 6.44 > 1.95) |
 | planning: Board Planning tints missing | caught, 12 (dense zoomed.planning: interiorPx 60435 > 6) | caught, 12 (dense zoomed.planning: interiorPx 69854 > 13) |
 
 Chrome: `PASS fault injection (Chrome): 0 fault(s) missed`. WKWebView: every fault caught (pourPatch since the fix below). Faults caught only by `edgeMean`
@@ -664,7 +698,7 @@ Every case is within its budget in both, two runs in a row; robustness checks pa
   A loss also drops every retained 2D copy (zoom layers, board copies), whose surfaces lost their pixels with it;
   Chrome's `contextlost`/`contextrestored` on the view's 2D canvas do the same and redraw it in full
   (the `surfaces` case in `tests/canvas/browser-zoom-geometry.js` ends the GPU process mid-zoom). After four losses the view stays 2D.
-- **Memory cap.** 768 MB a view (instances, pours, outline, the union texture and pour coverage); parked scenes are dropped
+- **Memory cap.** 768 MB a view (instances, pours, outline, the union texture and the pour area texture); parked scenes are dropped
   first; a board over the cap, or `OUT_OF_MEMORY` after an upload, falls back to 2D for that document with the
   reason in `status()`. Pour buffers of replaced regions are freed.
 - **Device pixel ratio and resize.** The GPU canvas follows the 2D canvas's device size and offset every frame;
@@ -704,5 +738,6 @@ Every case is within its budget in both, two runs in a row; robustness checks pa
 - **DRC hover at fit** (9 ms with 1,000 markers) redraws `paintTop` every pointer frame on both paths; caching the
   caller overlays would help both.
 - **Cross-platform live copper.** Current Chrome and WKWebView runs both exercise a live tile patch while dragging a component. Native Windows and Linux hardware still need equivalent runs.
-- **Pour coverage.** Pours with clearance holes under a device pixel are still painted by the 2D engine and uploaded for each exact camera. On the AFC v4 board that is 12 to 14 ms of an 18 ms settled frame.
+- **Pour edges out of view.** Every edge of a visible region is submitted each frame and clipped by the GPU. On the Marble board (about 17 MB of pour buffers) the area passes add about 1 ms of GPU time to a frame. Submitting edges by page of the view, as the instance buffers do, would remove most of it.
+- **Pours under a live edit.** A pour with a live tile patch and a pour in the Repour All reveal fill through the stencil, so their edges take the framebuffer's multisampling until the edit ends.
 - **WebGPU** later, as a second backend behind the same scene arrays, once WebKitGTK ships it (§1).
