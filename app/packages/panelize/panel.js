@@ -435,12 +435,9 @@ globalThis.WafflePanel = (() => {
     const instances = cells.map((x, k) => {
       const box = [colX[x.c], rowY[x.r], colX[x.c] + x.w, rowY[x.r] + x.h].map(r6);
       const center = [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2], bc = x.b.center, rot = x.rot;
-      const mirror = x.mirror, sign = mirror ? -1 : 1;
-      const at = p => { const q = A().rotate([sign * (p[0] - bc[0]), p[1] - bc[1]], rot); return [r6(q[0] + center[0]), r6(q[1] + center[1])]; };
+      const mirror = x.mirror;
       const inner = mirror ? Math.max(0, globalThis.WaffleStackup.copperLayers(x.b.board, defs).length - 2) : 0;
-      const angle = degrees => ((rot + sign * (degrees || 0)) % 360 + 360) % 360;
-      const layer = name => mirror ? A().pcbMirror.layer(name, inner) : name;
-      const transform = {at, turn: rot, mirror, layer, angle, inner};
+      const transform = A().boardTransform(bc, center, rot, mirror, inner), at = transform.at;
       return {index:k+1, row:x.r, col:x.c, instancePath:[x.r+","+x.c], board:x.b.board, info:x.b, rotation:rot, mirror, box, T:at, transform, poly:x.b.poly.map(at)};
     });
     const errors = [], blocking = (code, message) => errors.push({code, message});
@@ -1019,27 +1016,13 @@ globalThis.WafflePanel = (() => {
   const definitionsFor = (doc, defs) => projectionOf(doc)?.defs || defs;
   const occurrenceId = (inst, id) => "P" + inst.index + ":" + id;
   function occurrenceItem(item, inst, originalDefs, mappedDefs) {
-    const {at, layer, angle, inner, mirror, turn} = inst.transform, M = A().pcbMirror;
-    const PCB = globalThis.WafflePCBAppearance, S = globalThis.WaffleBoardShape;
-    const pad = item.kind === "pad" || item.kind === "via";
-    const out = {...(mirror && pad ? M.pad(item, inner) : item), id: occurrenceId(inst,item.id)};
-    if (Array.isArray(item.points)) out.points = item.points.map(at);
-    const arc = A().pathArc(item);
-    if (arc) out.arc = A().transformArc(arc, at, turn, mirror);
-    const shape = item.regionShape && S?.regionOf(item);
-    if (shape) {
-      const place = loop => S.placeContour(loop, at, turn, mirror);
-      out.regionShape = S.mapCutoutRegions(shape, {...shape, contour: place(shape.contour), cutouts: shape.cutouts.map(place),
-        sig: S.signature(out.points)}, place);
-    }
-    if (fin(item.x) && fin(item.y)) {
-      [out.x, out.y] = at([item.x, item.y]);
-      if ((turn || mirror) && (item.kind !== "via" || mirror)) out.angle = angle(item.angle);
-    }
+    const {layer, inner, mirror, turn} = inst.transform, M = A().pcbMirror;
+    const PCB = globalThis.WafflePCBAppearance;
+    const out = A().transformItem(item, inst.transform, PCB.boardLayer);
+    out.id = occurrenceId(inst,item.id);
     if (item.groupId) out.groupId = occurrenceId(inst,item.groupId);
     delete out.locked;
     if (mirror) {
-      out.layer = layer(PCB.boardLayer(item));
       if (item.kind === "part") {
         const source = PCB.readDefinition(originalDefs, item.def, inst.board);
         if (source?.footprint) {
@@ -1052,12 +1035,6 @@ globalThis.WafflePanel = (() => {
           out.designator = {...item.designator, x:-item.designator.x, angle:-(item.designator.angle || 0)};
       }
       if (item.kind === "label") out.mirrored = !PCB.textMirrored(item, item.layer);
-      if (item.kind === "via") {
-        if (item.backdrill) out.backdrill = {...item.backdrill, from:item.backdrill.from === "top" ? "bottom" : "top",
-          toLayer:layer(item.backdrill.toLayer)};
-        if (item.tent) out.tent = {top:item.tent.bottom, bottom:item.tent.top};
-        if (item.ipcSides === "top" || item.ipcSides === "bottom") out.ipcSides = item.ipcSides === "top" ? "bottom" : "top";
-      }
     }
     if (item.kind === "part") {
       const placedRows = rows => turn || mirror ? rows.map(row=>{
