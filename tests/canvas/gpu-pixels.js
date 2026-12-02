@@ -805,12 +805,22 @@ globalThis.waffleGpuPixels = async function (o = {}) {
       capLabel={id:"gpu-cap-"+Date.now(),kind:"label",x,y,layer:"Silk",size:10/v.camera().scale,text:"Memory test"};
       H().edit(()=>H().doc().items.push(capLabel));
     }
+    // What the page did while the check waited, reported with a failure. In Chrome this check fails in bursts
+    // (on main as well, 2026-12-02) and it has not failed in WKWebView. The cause is not established: these
+    // counts show whether the page drew at all, or was hidden or throttled meanwhile.
+    const seen = {frames: 0, renders: 0, visibility: document.visibilityState, power: globalThis.WafflePower?.state?.()};
+    let counting = true;
+    const tick = () => { if (counting) { seen.frames++; requestAnimationFrame(tick); } }; requestAnimationFrame(tick);
+    const view = H().view(), render = view.render;
+    view.render = (...a) => { seen.renders++; return render(...a); };
     globalThis.__waffleGpuCapMB = 1; GPU().reset(); H().redraw();
     // The renderer is rebuilt in an idle interval, which a full run's queued work can delay by several seconds.
     await until(() => /GPU memory/.test(GPU().status().reason), 400);
+    counting = false; view.render = render;
+    seen.visibilityAfter = document.visibilityState; seen.powerAfter = globalThis.WafflePower?.state?.();
     const capped = GPU().status();
     delete globalThis.__waffleGpuCapMB; GPU().reset(); H().redraw(); await settle(60); await ready();
-    if (capped.renderer !== "2d" || !/GPU memory/.test(capped.reason)) failLifecycle("memoryCap", JSON.stringify(capped));
+    if (capped.renderer !== "2d" || !/GPU memory/.test(capped.reason)) failLifecycle("memoryCap", JSON.stringify({...capped, seen}));
     else if (GPU().status().renderer !== "gpu") failLifecycle("memoryCap", "not back on the GPU after the cap was lifted");
     else okLifecycle("memoryCap", "2D: " + capped.reason);
     if(capLabel)H().edit(()=>H().doc().items.splice(H().doc().items.indexOf(capLabel),1));
