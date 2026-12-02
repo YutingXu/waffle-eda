@@ -823,6 +823,13 @@ globalThis.Waffle = (() => {
       && nearSegment(p, a, b) < wireContactTolerance;
   }
   const onWirePath = (p, points) => points.some((b, n) => n > 0 && onWireSpan(p, points[n - 1], b));
+  function isZeroLengthWire(item) {
+    return item?.kind === "wire" && Array.isArray(item.points) &&
+      item.points.length >= 2 && item.points.every(p => same(p, item.points[0]));
+  }
+  function isImplicitWire(item) {
+    return !!item?.implicitNet && isZeroLengthWire(item);
+  }
   function wireArms(p, points) {
     let arms = 0;
     for (let n = 1; n < points.length; n++) {
@@ -836,10 +843,64 @@ globalThis.Waffle = (() => {
     if (item.kind === "junction" || item.kind === "netlabel" && !globalThis.WaffleSchObjects?.isBus(item.text)) return [[item.x, item.y]];
     return globalThis.WaffleSchObjects?.netSources(item).map(([p]) => p) || [];
   }
+  // True when an implicit power join at `at` belongs solely to the moving/deleted terminal(s):
+  // no stationary non-junction contact and at most `maxArms` stationary wire arms (1 on move, 0 on delete).
+  function implicitExclusive(doc, defs, at, selected, query, maxArms = 1) {
+    const ε = wireContactTolerance;
+    const local = query ? query([at[0] - ε, at[1] - ε, at[0] + ε, at[1] + ε]) : doc.items;
+    let arms = 0;
+    for (const o of local) {
+      if (selected.has(o.id) || isImplicitWire(o)) continue;
+      if (o.kind === "wire") {
+        if (isZeroLengthWire(o)) {
+          if (same(o.points[0], at) && maxArms === 0) return false;
+          continue;
+        }
+        arms += wireArms(at, o.points);
+        if (arms > maxArms) return false;
+      } else if (o.kind !== "junction" && terminalContacts(o, defs).some(p => same(p, at))) return false;
+    }
+    return true;
+  }
+  // Zero-length implicitNet wires sitting on pins of `targets` (items or IDs) on a schematic sheet.
+  // With `lone: true` (default, for deletion), omits wires still shared with a remaining stationary contact or wire.
+  function implicitPinWires(doc, defs, targets, options = {}) {
+    if (doc?.kind !== "schematic") return [];
+    const list = Array.isArray(targets) ? targets : [...(targets || [])];
+    const byId = list.some(t => typeof t === "string") ? new Map(doc.items.map(i => [i.id, i])) : null;
+    const ids = new Set(list.map(t => typeof t === "string" ? t : t?.id).filter(Boolean));
+    const parts = list.map(t => typeof t === "string" ? byId.get(t) : t).filter(i => i?.kind === "part");
+    if (!parts.length) return [];
+    const selected = options.selected || ids, lone = options.lone !== false, query = options.query;
+    const pinMap = new Map();
+    for (const part of parts) {
+      for (const {at} of pins(part, defs.get(part.def), "schematic")) pinMap.set(pointKey(at), at);
+    }
+    if (!pinMap.size) return [];
+    const found = new Set(), ε = wireContactTolerance;
+    if (query) {
+      for (const at of pinMap.values()) {
+        for (const o of query([at[0] - ε, at[1] - ε, at[0] + ε, at[1] + ε])) {
+          if (!selected.has(o.id) && isImplicitWire(o) && same(o.points[0], at)) found.add(o);
+        }
+      }
+    } else {
+      for (const o of doc.items) {
+        if (!selected.has(o.id) && isImplicitWire(o) && pinMap.has(pointKey(o.points[0]))) found.add(o);
+      }
+    }
+    if (!found.size || !lone) return [...found];
+    const cache = new Map();
+    return [...found].filter(w => {
+      const k = pointKey(w.points[0]);
+      if (!cache.has(k)) cache.set(k, implicitExclusive(doc, defs, w.points[0], selected, query, 0));
+      return cache.get(k);
+    });
+  }
   /** @param {SchematicAttachmentOptions & {junctionCopies?: Map<string, JunctionItem>}} [options] */
   function schematicAttachments(doc, defs, terminals, selected, options = {}) {
     const {query, existingOnly = false, junctionCopies} = options;
-    const routed = new Map(), dots = [], branches = [];
+    const routed = new Map(), dots = [], branches = [], implicits = [];
     /** @param {number[]} box */
     const around = ([x0, y0, x1, y1]) => {
       const ε = wireContactTolerance;
@@ -853,12 +914,13 @@ globalThis.Waffle = (() => {
     };
     for (const at of new Map(terminals.map(p => [pointKey(p), p])).values()) {
       const [x, y] = at, local = around([x, y, x, y]).filter(stationary);
-      const incident = [], junctions = [];
+      const incident = [], junctions = [], implicit = [];
       let arms = 0, stationaryContact = false;
       for (const item of local) {
         if (item.kind === "wire") {
           const n = wireArms(at, item.points);
           if (n) {incident.push(item); arms += n;}
+          else if (isImplicitWire(item) && same(item.points[0], at)) implicit.push(item);
         } else if (of(item).some(p => same(p, at))) {
           if (item.kind === "junction") junctions.push(item);
           else stationaryContact = true;
@@ -867,16 +929,19 @@ globalThis.Waffle = (() => {
       if (arms > 1 || stationaryContact) {
         if (!existingOnly) branches.push({at, fixed: junctions.length ? [junctions[0].x, junctions[0].y] : at, incident});
       } else {
-        // A dot at the head of a single outgoing wire belongs to the moving terminal.
+        // A dot or implicit power join at the head of a single outgoing wire (or alone on the pin) belongs to the moving terminal.
         for (const dot of junctions) {
           const copy = junctionCopies ? junctionCopies.get(dot.id) : dot;
           if (copy) dots.push({dot:copy, at, original:[dot.x, dot.y]});
         }
-        if (!junctionCopies && incident.length) {
-          const wire = incident[0];
-          if (!routed.has(wire)) routed.set(wire, {wire, ends: [null, null]});
-          const end = same(wire.points[0], at) ? 0 : 1;
-          routed.get(wire).ends[end] = at;
+        if (!junctionCopies) {
+          for (const wire of implicit) implicits.push({wire, at, original:wire.points});
+          if (incident.length) {
+            const wire = incident[0];
+            if (!routed.has(wire)) routed.set(wire, {wire, ends: [null, null]});
+            const end = same(wire.points[0], at) ? 0 : 1;
+            routed.get(wire).ends[end] = at;
+          }
         }
       }
     }
@@ -893,8 +958,8 @@ globalThis.Waffle = (() => {
       }
       r.session = wireStretch(r.wire, [...stops.values()]);
     }
-    const affected = [...routed.keys(), ...dots.map(d => d.dot)];
-    return {affected, get linked() {return routed.size + dots.length + branches.length;}, apply(targetFor, turn = undefined) {
+    const affected = [...routed.keys(), ...dots.map(d => d.dot), ...implicits.map(w => w.wire)];
+    return {affected, get linked() {return routed.size + dots.length + branches.length + implicits.length;}, apply(targetFor, turn = undefined) {
       let structural = false;
       for (const {session, ends} of routed.values()) {
         session.apply(ends[0] && targetFor(ends[0]), ends[1] && targetFor(ends[1]), turn);
@@ -902,6 +967,10 @@ globalThis.Waffle = (() => {
       for (const {dot, at, original} of dots) {
         const p = targetFor(at);
         [dot.x, dot.y] = p && !same(at, p) ? p : original;
+      }
+      for (const {wire, at, original} of implicits) {
+        const p = targetFor(at);
+        wire.points = p && !same(at, p) ? [p.slice(), p.slice()] : original;
       }
       for (const branch of branches) {
         const {at, fixed, incident} = branch;
@@ -992,16 +1061,24 @@ globalThis.Waffle = (() => {
     // their taps (contacts along them) as the attached ones do.
     const target = p => {const to = moved.get(pointKey(p)); return to && !same(to, p) ? to : null;};
     const moving = new Set([item.id, ...(wires || []).filter(w => tagKinds.has(w.kind)).map(t => t.id)]);
-    const sessions = [];
+    const sessions = [], implicitMoves = [];
     for (const wire of wires || []) if (wire.kind === "wire") {
+      if (isZeroLengthWire(wire)) {
+        if (isImplicitWire(wire)) {
+          const to = target(wire.points[0]);
+          if (to && implicitExclusive(doc, defs, wire.points[0], moving, query, 1)) implicitMoves.push({wire, to});
+        }
+        continue;
+      }
       const start = target(wire.points[0]), end = target(wire.points.at(-1));
       if (start || end) sessions.push({wire, old:wire.points, start, end});
     }
     // Pin nets before the turn (copies stand for the objects they replace, unchanged so far).
-    const groups = turns && (tags.length || edges?.linked || sessions.length) ? pinGroups(doc.items, defs) : null;
+    const groups = turns && (tags.length || edges?.linked || sessions.length || implicitMoves.length) ? pinGroups(doc.items, defs) : null;
     for (const s of sessions) s.session = wireStretch(s.wire, wireTaps(doc.items, defs, s.wire, moving));
     tags.forEach(carry);
     const carried = new Set((wires || []).filter(t => tagKinds.has(t.kind) && carry(t)));
+    for (const m of implicitMoves) m.wire.points = [m.to.slice(), m.to.slice()];
     const route = lead => {
       edges?.apply(p => moved.get(pointKey(p)), lead);
       for (const {start, end, session} of sessions) session.apply(start, end, lead);
@@ -1020,11 +1097,15 @@ globalThis.Waffle = (() => {
       if (!wires) return [item, ...edges.affected, ...tags];
     }
     const changed = [item, ...(edges?.affected || [])], routed = new Map(sessions.map(s => [s.wire, s.old]));
+    const movedImplicit = new Set(implicitMoves.map(m => m.wire));
     for (const wire of wires) {
-      if (carried.has(wire)) {changed.push(wire); continue;}
+      if (carried.has(wire) || movedImplicit.has(wire)) {changed.push(wire); continue;}
       if (wire.kind !== "wire") continue;
       const old = routed.get(wire) || wire.points;
-      if (!routed.has(wire) && old.some((p, i) => i && same(p, old[i - 1]))) wire.points = old.filter((p, i) => !i || !same(p, old[i - 1]));
+      if (!routed.has(wire) && old.some((p, i) => i && same(p, old[i - 1]))) {
+        const cleaned = old.filter((p, i) => !i || !same(p, old[i - 1]));
+        if (cleaned.length > 1) wire.points = cleaned;
+      }
       if (wire.points !== old) changed.push(wire);
     }
     return changed;
@@ -1490,5 +1571,5 @@ globalThis.Waffle = (() => {
     do{step=steps.next();}while(!step.done);
     return step.value;
   }
-  return {gate,gateLabel,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,padCornerRatio,padNumericSpec,padDimensions,partParameters,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,transformArc,pathArc,pathLength,pinArt,nearSegment,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,preferredDocument,pristineImportPlaceholder,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,pcbMirror,footprintPadKeys,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireTaps,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,AUTO_NET_NAME,isAutoNetName};
+  return {gate,gateLabel,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,padCornerRatio,padNumericSpec,padDimensions,partParameters,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,transformArc,pathArc,pathLength,pinArt,nearSegment,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,preferredDocument,pristineImportPlaceholder,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,pcbMirror,footprintPadKeys,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireTaps,isImplicitWire,implicitExclusive,implicitPinWires,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,AUTO_NET_NAME,isAutoNetName};
 })();

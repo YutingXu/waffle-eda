@@ -411,7 +411,7 @@ globalThis.WaffleGuides = (() => {
       const item = byId.get(m.id);
       if (!item) continue;
       if (item.kind === "part") {
-        const moved = A.transformPart(doc, item, defs.get(item.def), {x: round(item.x + m.dx), y: round(item.y + m.dy)}, wiresOf?.(item));
+        const moved = A.transformPart(doc, item, defs.get(item.def), {x: round(item.x + m.dx), y: round(item.y + m.dy)}, wiresOf?.(item), {defs});
         if (touched) for (const obj of moved) touched.add(obj);
       } else {
         A.moveItem(item, m.dx, m.dy);

@@ -156,7 +156,7 @@ globalThis.WaffleSchPlace = (() => {
       if (i.kind === "part") {
         const a = i.angle || 0, at = P([i.x, i.y]), def = defs.get(i.def);
         const old = A.pins(i, def, "schematic").map(q => q.at), keys = new Set(old.map(A.pointKey));
-        const attached = wires.filter(w => keys.has(A.pointKey(w.points[0])) || keys.has(A.pointKey(w.points.at(-1))));
+        const attached = wires.filter(w => !w.points.every(p => A.same(p, w.points[0])) && (keys.has(A.pointKey(w.points[0])) || keys.has(A.pointKey(w.points.at(-1)))));
         const saved = attached.map(w => w.points.map(q => q.slice()));
         const tags = avoidPinShorts ? A.pinTags(doc, defs, i, set) : [];
         const before = attached.length || tags.length ? A.pinGroups(doc.items, defs) : null;

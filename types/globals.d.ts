@@ -299,6 +299,12 @@ interface WaffleModelAPI {
   sameGroups(a: Map<string, string>, b: Map<string, string>): boolean;
   /** Points along a wire, other than its ends, where objects not in `moving` touch it. */
   wireTaps(items: Item[], defs: Map<string, Definition>, wire: {id: string; points: Point[]}, moving: Set<string>): Point[];
+  /** True for a zero-length wire carrying an implicit power join (implicitNet: true). */
+  isImplicitWire(item: Item | null | undefined): boolean;
+  /** True when an implicit power join at `at` has no stationary non-junction contact and at most `maxArms` wire arms. */
+  implicitExclusive(doc: WaffleDocument | DocumentBase, defs: Map<string, Definition>, at: Point, selected: Set<string>, query?: ((box: Box) => Item[]) | null, maxArms?: number): boolean;
+  /** Zero-length implicitNet wires sitting on pins of `targets` (items or IDs). */
+  implicitPinWires(doc: WaffleDocument | DocumentBase, defs: Map<string, Definition>, targets: Iterable<Item | string>, options?: {selected?: Set<string>; lone?: boolean; query?: ((box: Box) => Item[]) | null}): WireItem[];
   validOutline(pts: unknown): boolean;
   /**
    * Throws Error("This file is not a supported Waffle project.") or a module's own message.

@@ -660,8 +660,9 @@ globalThis.WaffleGenericParts = (() => {
       const sch = d.kind === "schematic", connBefore = sch ? A().connectivity(d, beforeDefs) : null, netBefore = connBefore?.byPin || null;
       const wiresBefore = sch ? d.items.filter(i => i.kind === "wire").map(w => [w, w.points.map(q => q.slice())]) : [];
       const dotsBefore = sch ? d.items.filter(i => i.kind === "junction").map(j => [j, j.x, j.y]) : [];
+      const removedGates = [];
       for (const i of list) {
-        if (d.kind === "schematic" && (i.unit || i.part || 1) > parts) { d.items.splice(d.items.indexOf(i), 1); report.removedGates++; continue; }
+        if (d.kind === "schematic" && (i.unit || i.part || 1) > parts) { removedGates.push(i); report.removedGates++; continue; }
         if (d.kind === "schematic" && oldDef?.symbol && def.symbol) {
           const before = A().pins(i, oldDef, "schematic");
           i.def = def.id;
@@ -674,6 +675,11 @@ globalThis.WaffleGenericParts = (() => {
         } else i.def = def.id;
         if (i.pinNets) for (const k of Object.keys(i.pinNets)) if (!pads.has(k)) { delete i.pinNets[k]; report.dropped++; }
         touched.add(i.id); report.parts++;
+      }
+      if (removedGates.length) {
+        const drop = new Set(removedGates.map(i => i.id));
+        if (A().implicitPinWires) for (const w of A().implicitPinWires(d, beforeDefs, removedGates, {selected: drop})) drop.add(w.id);
+        d.items = d.items.filter(i => !drop.has(i.id));
       }
       if (moved.size && Lib?.rewire) {
         const r = Lib.rewire(d, moved, {froms, skip: touched, stationary, defs: beforeDefs, detail: true});
