@@ -657,6 +657,7 @@
       C?.shortcutTitle(button,title,shortcutBinding(action,kind));
       button.setAttribute("aria-label",title);
       if(label&&label.textContent!==title)label.textContent=title;
+      if(action==="label"){const u=button.querySelector("use");if(u)u.setAttribute("href",kind==="pcb"?"#i-label":"#i-netlabel");}
     }
     const status=$("tool-value"),text=toolName(tool);
     if(status&&(newKind||lastToolTitle!==tool||status.textContent!==text)){
@@ -1940,6 +1941,11 @@
     // Altium: Ctrl+click (⌘+click on macOS) on copper highlights its net and dims the rest.
     if(pcb()&&e.pointerType!=="touch"&&(e.ctrlKey||e.metaKey)&&!e.shiftKey&&e.button===0){act("net-click");return;}
     const gripRadius=6/view.scale(),selectedWire=!pcb()&&!e.shiftKey&&selectedIds.size===1?active():null;
+    const gripCursor=g=>!g?"":g.v===.5?"ew-resize":g.u===.5?"ns-resize":g.u===g.v?"nwse-resize":"nesw-resize";
+    const copy=e.pointerType==="touch"&&e.ctrlKey&&globalThis.WaffleTouchPrecision;
+    // Schematic: clicking any grip of the selected resizable card resizes it even on the grip's outer half.
+    const gripResize=!pcb()&&!e.shiftKey&&!copy&&selectedWire&&!(e.ctrlKey||e.metaKey)&&globalThis.WaffleSchObjects?.resizeAt?.(selectedWire,p,7/view.scale(),doc(),defs);
+    if(gripResize){drag={kind:"resize",id:e.pointerId,item:selectedWire,start:s,resize:gripResize,before:null};canvas.style.cursor=gripCursor(gripResize.grip);info("Drag to size. Escape cancels.");return;}
     const onGrip=WaffleWireEdit.endpointAt(selectedWire,p,gripRadius)!==null;
     // Altium: a press on a part's Designator, Comment or visible parameter takes that text, not the part
     // (unless the part is one of several selected objects, which then move together).
@@ -1961,9 +1967,8 @@
     const frameOnly=(e.ctrlKey||e.metaKey)&&globalThis.WaffleSchObjects?.isFrame(hit);
     if(frameOnly && selectedIds.size>1)choose(hit.id);
     // Schematic: a grip of the selected rectangle resizes it.
-    const resize=!pcb()&&selectedIds.size===1&&selectedIds.has(hit.id)&&globalThis.WaffleSchObjects?.resizeAt?.(hit,p,6/view.scale(),doc(),defs);
-    const copy=e.pointerType==="touch"&&e.ctrlKey&&globalThis.WaffleTouchPrecision;
-    if(resize&&!e.shiftKey&&!copy&&!frameOnly){drag={kind:"resize",id:e.pointerId,item:hit,start:s,resize,before:null};info("Drag to size. Escape cancels.");return;}
+    const resize=!pcb()&&selectedIds.size===1&&selectedIds.has(hit.id)&&globalThis.WaffleSchObjects?.resizeAt?.(hit,p,7/view.scale(),doc(),defs);
+    if(resize&&!e.shiftKey&&!copy&&!frameOnly){drag={kind:"resize",id:e.pointerId,item:hit,start:s,resize,before:null};canvas.style.cursor=gripCursor(resize.grip);info("Drag to size. Escape cancels.");return;}
     if(e.shiftKey){
       const ids=new Set(selectedIds);if(ids.has(hit.id))ids.delete(hit.id);else ids.add(hit.id);
       assignSelection(ids,hit.id);inspect();syncTools();draw();return;
@@ -2040,8 +2045,15 @@
     if(drag?.kind==="copy"&&(drag.copy.plan||Math.hypot(s[0]-drag.start[0],s[1]-drag.start[1])>3))drag.copy.move(p);
     if(drag?.kind==="resize"&&(drag.before||Math.hypot(s[0]-drag.start[0],s[1]-drag.start[1])>3)){
       if(!drag.before)drag.before=snapshot();
-      drag.resize.move(p,touchFree()?0:doc().grid);invalidateViews(doc(),drag.resize.changed===undefined?[drag.item]:drag.resize.changed);
-      info("Size "+len(drag.item.w)+" × "+len(drag.item.h));
+      const smoothCard=drag.item.kind==="textframe"||drag.item.kind==="image";
+      const step=touchFree()||(smoothCard&&!e.shiftKey)?0:doc().grid;
+      drag.resize.move(p,step);
+      const boxKey=drag.item.x+","+drag.item.y+","+drag.item.w+","+drag.item.h;
+      if(boxKey!==drag.lastBox){
+        drag.lastBox=boxKey;
+        invalidateViews(doc(),drag.resize.changed===undefined?[drag.item]:drag.resize.changed);
+        info("Size "+len(drag.item.w)+" × "+len(drag.item.h));
+      }
     }
     if(drag?.kind==="text"&&(drag.before||Math.hypot(s[0]-drag.start[0],s[1]-drag.start[1])>3)){
       if(!drag.before){drag.before=snapshot();drag.session=SF().session(doc(),defs,drag.t);if(!drag.session){drag=null;return;}}
@@ -2050,9 +2062,14 @@
       const at=drag.session.anchor.map((v,k)=>free?v+p[k]-drag.origin[k]:A.snap(v+p[k]-drag.origin[k],doc().grid));
       if(""+at!==""+drag.last){drag.session.move(at);drag.last=at;invalidateViews(doc(),[drag.item]);}
     }
-    else if(!drag&&!pcb()&&e.pointerType!=="touch"){
-      const f=textAt(p),was=fieldHover;fieldHover=f?{id:f.item.id,key:f.key}:null;
-      if(was?.id!==fieldHover?.id||was?.key!==fieldHover?.key){canvas.style.cursor=fieldHover?"move":"";drawPointer();}
+    else if(!drag&&!pcb()&&tool==="select"&&e.pointerType!=="touch"){
+      const selItem=selectedIds.size===1?active():null;
+      const g=selItem&&globalThis.WaffleSchObjects?.grips?.(selItem).find(q=>Math.hypot(q.at[0]-p[0],q.at[1]-p[1])<=7/view.scale());
+      const gCur=g?(g.v===.5?"ew-resize":g.u===.5?"ns-resize":g.u===g.v?"nwse-resize":"nesw-resize"):"";
+      const f=!gCur?textAt(p):null,was=fieldHover;fieldHover=f?{id:f.item.id,key:f.key}:null;
+      const nextCur=gCur||(fieldHover?"move":"default");
+      if(canvas.style.cursor!==nextCur)canvas.style.cursor=nextCur;
+      if(was?.id!==fieldHover?.id||was?.key!==fieldHover?.key)drawPointer();
     }
     if(drag?.kind==="move"&&(drag.before||Math.hypot(s[0]-drag.start[0],s[1]-drag.start[1])>3)){
       drag.shift=!!e.shiftKey;
@@ -2074,9 +2091,11 @@
         const F=drag.segment.followers||[];for(const f of F)f.wire.points=f.session.pointsAt(p,step);
         invalidateViews(doc(),[drag.item,...F.map(f=>f.wire)]);
       }else{
-        let d=drag.anchor.map((v,k)=>{const raw=v+p[k]-drag.origin[k];return (touchFree()||pcbEdit&&pcb()&&!pcbEdit.snapPrefs.grid?raw:A.snap(raw,doc().grid))-v;});
+        const freeCards=!pcb()&&!e.shiftKey&&drag.translation.affected.length>0&&drag.translation.affected.every(x=>x.kind==="textframe"||x.kind==="image");
+        const snapGrid=freeCards?0:doc().grid;
+        let d=drag.anchor.map((v,k)=>{const raw=v+p[k]-drag.origin[k];return (touchFree()||freeCards||pcbEdit&&pcb()&&!pcbEdit.snapPrefs.grid?raw:A.snap(raw,snapGrid))-v;});
         // Smart guides override the grid on the axis they snap; Ctrl/Cmd suspends them.
-        guideResult=guideSession&&!touchFree()?guideSession.snap([p[0]-drag.origin[0],p[1]-drag.origin[1]],{scale:view.scale(),threshold_px:6,grid:doc().grid,anchor:drag.anchor,suspend:e.ctrlKey||e.metaKey,gridOnly:!pcb()}):null;
+        guideResult=guideSession&&!touchFree()?guideSession.snap([p[0]-drag.origin[0],p[1]-drag.origin[1]],{scale:view.scale(),threshold_px:6,grid:snapGrid,anchor:drag.anchor,suspend:e.ctrlKey||e.metaKey,gridOnly:!pcb()&&!freeCards}):null;
         const osnap=!touchFree()&&pcbEdit&&pcb()&&!(e.ctrlKey||e.metaKey)?pcbEdit.snap([drag.anchor[0]+p[0]-drag.origin[0],drag.anchor[1]+p[1]-drag.origin[1]],{exclude:selectedIds}):null;
         if(osnap){d=[osnap[0]-drag.anchor[0],osnap[1]-drag.anchor[1]];guideResult=null;}
         else if(guideResult)d=guideResult.delta;
