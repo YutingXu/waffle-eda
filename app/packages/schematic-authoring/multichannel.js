@@ -25,11 +25,12 @@
 // syncPlan()/applySync() add missing channel footprints with their nets, update
 // designators, values and nets, and create one room per channel (rooms.js).
 // replicatePlan()/applyReplicate() copy a reference room's placement and routing to the
-// other rooms of the same sheet (Altium's Copy Room Formats), as one edit.
+// other rooms of the same sheet (Altium's Copy Room Formats), as one edit, turned and mirrored
+// per room as its outline shows or as the caller gives (detectTurn).
 // sheetParts(), ercParts() and netlist() give ECO, ERC, BOM and the netlist the expanded
 // channels. Everything except the dialogs is DOM-free and runs headless.
 globalThis.WaffleMultichannel = (() => {
-  const A = () => globalThis.Waffle, H = () => globalThis.WaffleHierarchy, R = () => globalThis.WaffleRooms;
+  const A = () => globalThis.Waffle, H = () => globalThis.WaffleHierarchy, R = () => globalThis.WaffleRooms, PE = () => globalThis.WafflePCBEdit;
   const NAMING = {suffix:"Designator then channel (R1_CH1)", index:"Channel index then number (R101, R201)", custom:"Custom template"};
   const natural = new Intl.Collator("en", {numeric:true}).compare;
   const isPart = i => i.kind === "part";
@@ -399,6 +400,32 @@ globalThis.WaffleMultichannel = (() => {
     for (const r of rooms) {const c = R().copperIn(board, r).length * 1000 + R().members(board, r).length; if (c > n) {n = c; best = r;}}
     return best;
   }
+  // A target room's turn: rotation in a part angle's sense (90 takes +X to +Y: clockwise on screen, Y down) and
+  // mirror, which flips X first and moves the copy to the other side; both about the reference room's
+  // bounding-box centre, which lands on the target's (Waffle.boardTransform). The identity keeps the
+  // top-left anchoring (WaffleRooms.origin). TURNS is in order of preference.
+  const TURNS = [false, true].flatMap(mirror => [0, 90, 180, 270].map(rotation => ({rotation, mirror})));
+  const centre = points => {const b = R().bbox(points); return [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2];};
+  const turnOf = (ref, room, t, inner = 0) => A().boardTransform(centre(ref.points), centre(room.points), t.rotation, t.mirror, inner);
+  // The turns under which a room's outline is the reference's (every vertex within tol mm), preferred first.
+  function outlineTurns(ref, room, tol = .005) {
+    const near = (p, q) => Math.abs(p[0] - q[0]) <= tol && Math.abs(p[1] - q[1]) <= tol, pts = room.points;
+    if (ref.points.length !== pts.length) return [];
+    return TURNS.filter(t => {const moved = ref.points.map(turnOf(ref, room, t).at); return moved.every(p => pts.some(q => near(p, q))) && pts.every(q => moved.some(p => near(p, q)));});
+  }
+  // The turn a room's outline shows: the identity when it matches, else the smallest rotation, unmirrored first; null when none does.
+  function detectTurn(ref, room) {const m = outlineTurns(ref, room); return m.length ? {rotation:m[0].rotation, mirror:m[0].mirror, matches:m.length} : null;}
+  function givenTurns(rooms, given) {
+    const out = new Map();
+    for (const [k, v] of given instanceof Map ? given : Object.entries(given || {})) {
+      const r = findRoom(rooms, k); if (!r) throw Error("There is no room " + k + ".");
+      const rotation = v?.rotation ?? 0;
+      if (![0, 90, 180, 270].includes(rotation)) throw Error("Rotation for " + r.name + " must be 0, 90, 180 or 270 degrees.");
+      out.set(r.id, {rotation, mirror:v?.mirror === true});
+    }
+    return out;
+  }
+  const sideOf = p => p.layer === "Bottom" ? "Bottom" : "Top", otherSide = s => s === "Top" ? "Bottom" : "Top";
   function replicatePlan(project, boardId, defs = new Map(project.library.map(d => [d.id, d])), o = {}) {
     const board = boardFor(project, boardId), rooms = R().list(board);
     if (!rooms.length) throw Error("This board has no rooms. Update the board from the channels first.");
@@ -410,6 +437,8 @@ globalThis.WaffleMultichannel = (() => {
     else targets = rooms.filter(r => r !== ref && ref.sheet && r.sheet === ref.sheet);
     targets = targets.filter(t => t !== ref);
     if (!targets.length) throw Error("No other room shows the same sheet as " + ref.name + ".");
+    const given = givenTurns(rooms, o.transforms);
+    for (const id of given.keys()) if (!targets.some(t => t.id === id)) throw Error("Room " + rooms.find(r => r.id === id).name + " is not a target.");
     const refParts = R().members(board, ref);
     if (!refParts.length) throw Error("Room " + ref.name + " has no components.");
     const o0 = R().origin(ref), refByKey = new Map(refParts.map(p => [keyOf(p), p]));
@@ -421,27 +450,41 @@ globalThis.WaffleMultichannel = (() => {
     const crossing = opt.routing ? board.items.filter(i => (i.kind === "track" || i.kind === "polygon") && !refCopper.includes(i) &&
       R().itemPoints(i).some(p => R().inside(ref, p)) && i.net && !outside.has(i.net)) : [];
     const plan = {board:board.id, reference:ref.id, referenceName:ref.name, options:opt, moves:[], remove:[], add:[], shapes:[], rooms:[]};
+    // A mirrored copy needs the flip (pcb-edit.js) and a stack whose layers it can mirror (stackup.js).
+    let mirrorWhy;
+    const mirrorProblem = () => mirrorWhy ??= !PE() ? "the board editing module (pcb-edit.js) is not loaded" : globalThis.WaffleStackup?.mirrorProblem?.(board, defs, {
+      layers:[...new Set(refCopper.map(i => i.layer).filter(Boolean))],
+      spans:refCopper.filter(i => i.kind === "via" && (i.fromLayer || i.toLayer)).map(i => [i.fromLayer || "Top", i.toLayer || "Bottom"])}) || "";
     for (const t of targets) {
       const rep = {room:t.id, name:t.name, placed:0, locked:[], unmatched:[], extra:[], footprints:[], tracks:0, vias:0, polygons:0, removed:0,
-        unmappedNets:[], conflicts:[], crossing:crossing.length, skipped:null};
+        unmappedNets:[], conflicts:[], crossing:crossing.length, skipped:null, rotation:0, mirror:false, turn:"none"};
       plan.rooms.push(rep);
       if (t.locked && opt.skipLocked) {rep.skipped = "Room " + t.name + " is locked."; continue;}
+      // turn: "given" (the caller's), "outline" (detected) or "none" (no outline match: copied unturned).
+      const seen = given.has(t.id) ? null : detectTurn(ref, t), turn = given.get(t.id) || seen || TURNS[0];
+      Object.assign(rep, {rotation:turn.rotation, mirror:turn.mirror, turn:given.has(t.id) ? "given" : seen ? "outline" : "none"});
+      if (turn.mirror && mirrorProblem()) {rep.skipped = "Room " + t.name + " cannot take a mirrored copy: " + mirrorProblem() + "."; continue;}
       const o1 = R().origin(t), dx = o1[0] - o0[0], dy = o1[1] - o0[1];
+      const T = turn.rotation || turn.mirror ? turnOf(ref, t, turn, turn.mirror ? PE().innerCount(board, defs) : 0) : null;
+      const at = T ? T.at : ([x, y]) => [x + dx, y + dy];
       const tParts = R().members(board, t), tByKey = new Map(tParts.map(p => [keyOf(p), p])), mates = [];
       for (const rp of refParts) {
         const tp = tByKey.get(keyOf(rp));
         if (!tp) {rep.unmatched.push(rp.ref); continue;}
         mates.push([rp, tp]);
         if (opt.skipLocked && tp.locked === true) {rep.locked.push(tp.ref); continue;}
-        const set = {x:rp.x + dx, y:rp.y + dy, angle:rp.angle || 0}, unset = [];
-        if (baseDef(rp.def) === baseDef(tp.def)) {set.def = rp.def; if (rp.layer != null) set.layer = rp.layer; else unset.push("layer");}
+        const [x, y] = at([rp.x, rp.y]), set = {x, y, angle:T ? T.angle(rp.angle) : rp.angle || 0}, unset = [], same = baseDef(rp.def) === baseDef(tp.def);
+        // A mirrored copy is placed on the reference's side, then flipped (applyReplicate); a part with another
+        // footprint keeps its own text positions and only changes side when it is not on the new one yet.
+        const flip = !turn.mirror ? null : same || sideOf(tp) === sideOf(rp) ? otherSide(sideOf(rp)) : null;
+        if (same) {set.def = rp.def; if (rp.layer != null) set.layer = rp.layer; else unset.push("layer");}
         else rep.footprints.push(tp.ref);
-        for (const k of COPY_FIELDS) if (rp[k] !== undefined) set[k] = A().clone(rp[k]); else if (tp[k] !== undefined) unset.push(k);
-        plan.moves.push({id:tp.id, set, unset}); rep.placed++;
+        if (same || !turn.mirror) for (const k of COPY_FIELDS) if (rp[k] !== undefined) set[k] = A().clone(rp[k]); else if (tp[k] !== undefined) unset.push(k);
+        plan.moves.push(flip ? {id:tp.id, set, unset, flip} : {id:tp.id, set, unset}); rep.placed++;
       }
       const matched = new Set(mates.map(m => m[1].id));
       for (const tp of tParts) if (!matched.has(tp.id)) rep.extra.push(tp.ref);
-      if (opt.copyShape) plan.shapes.push({id:t.id, points:ref.points.map(([x, y]) => [x + dx, y + dy])});
+      if (opt.copyShape) plan.shapes.push({id:t.id, points:ref.points.map(at)});
       if (!opt.routing) continue;
       // Reference net -> target net, from the pads of matched parts.
       const netMap = new Map();
@@ -466,10 +509,10 @@ globalThis.WaffleMultichannel = (() => {
       for (const i of refCopper) {
         const net = resolve(i.net);
         if (net === undefined) continue;
-        const copy = A().clone(i);
+        const copy = T ? A().transformItem(A().clone(i), T) : A().clone(i);
         copy.id = A().id(); delete copy.locked;
         if (i.net != null) copy.net = net;
-        A().moveItem(copy, dx, dy);
+        if (!T) A().moveItem(copy, dx, dy);
         plan.add.push(copy);
         if (i.kind === "track") rep.tracks++; else if (i.kind === "via") rep.vias++; else rep.polygons++;
       }
@@ -480,8 +523,21 @@ globalThis.WaffleMultichannel = (() => {
     return plan;
   }
   function applyReplicate(project, plan, defs = new Map(project.library.map(d => [d.id, d]))) {
-    const board = project.documents.find(d => d.id === plan.board), byId = new Map(board.items.map(i => [i.id, i]));
-    for (const m of plan.moves) {const i = byId.get(m.id); if (!i) continue; Object.assign(i, A().clone(m.set)); for (const k of m.unset) delete i[k];}
+    const board = project.documents.find(d => d.id === plan.board), byId = new Map(board.items.map(i => [i.id, i])), flips = [];
+    const notes = board.pcbDrawing?.annotations, rowsOf = i => [i.boardLabels, i.hiddenBoardLabels, i.sourceRecord && notes?.[i.sourceRecord]];
+    for (const m of plan.moves) {
+      const i = byId.get(m.id); if (!i) continue;
+      if (m.flip) flips.push({part:i, to:m.flip, was:sideOf(i), rows:rowsOf(i), step:{id:i.id, to:{side:m.flip, angle:m.set.angle, x:m.set.x, y:m.set.y}}});
+      Object.assign(i, A().clone(m.set)); for (const k of m.unset) delete i[k];
+    }
+    // Mirrored copies change side through the flip, which makes or refreshes the mirrored definitions in this edit.
+    // A part that was already on its new side keeps the text rows it had (the flip mirrors them for the side it leaves).
+    if (flips.length) {
+      PE().applyFlip(board, project, {parts:flips.map(f => f.step)}, defs);
+      for (const {part, to, was, rows:[labels, hidden, kept]} of flips) if (was === to) {
+        if (labels !== undefined) part.boardLabels = labels; if (hidden !== undefined) part.hiddenBoardLabels = hidden; if (kept) notes[part.sourceRecord] = kept;
+      }
+    }
     const gone = new Set(plan.remove);
     if (gone.size) {
       for (let k = board.items.length - 1; k >= 0; k--) if (gone.has(board.items[k].id)) board.items.splice(k, 1);
@@ -501,11 +557,15 @@ globalThis.WaffleMultichannel = (() => {
       (plan.options.routing ? ", " + plural(t.copper, "copper object") + " copied" + (t.removed ? ", " + t.removed + " replaced" : "") : "") +
       (t.problems ? " · " + plural(t.problems, "item") + " could not be mapped" : "") + ".";
   }
-  // Plain-text lines of what could not be mapped, per room.
+  // How a target room's copy was turned ("" for none): "turned 90°", "mirrored", "turned 90° and mirrored".
+  const turnText = r => [r.rotation ? "turned " + r.rotation + "°" : "", r.mirror ? "mirrored" : ""].filter(Boolean).join(" and ");
+  // Plain-text lines of how each room was turned and of what could not be mapped, per room.
   function replicateIssues(plan) {
     const out = [];
     for (const r of plan.rooms) {
       if (r.skipped) {out.push(r.skipped); continue;}
+      if (turnText(r)) out.push(r.name + ": " + turnText(r) + (r.turn === "outline" ? " to match its outline" : ""));
+      else if (r.turn === "none") out.push(r.name + ": its outline is not " + plan.referenceName + "'s turned or mirrored, so the copy keeps the top-left corner");
       if (r.unmatched.length) out.push(r.name + ": no counterpart for " + r.unmatched.join(", "));
       if (r.locked.length) out.push(r.name + ": locked, left in place: " + r.locked.join(", "));
       if (r.footprints.length) out.push(r.name + ": different footprint, position only: " + r.footprints.join(", "));
@@ -622,7 +682,7 @@ globalThis.WaffleMultichannel = (() => {
     const l = el("label"); l.append(el("span", "Reference room"), refSel); form.append(l); d.append(form);
     const targetsBox = el("fieldset", null, "mc-targets"); targetsBox.append(el("legend", "Apply to")); d.append(targetsBox);
     const opts = el("fieldset", null, "mc-options"); opts.append(el("legend", "Copy"));
-    check(opts, "Component placement (relative to the room origin)", true, true);
+    check(opts, "Component placement (turned and mirrored per room)", true, true);
     const routing = check(opts, "Routing: tracks, vias and polygon pours", true);
     const replace = check(opts, "Replace existing routing in the target rooms", true);
     const locked = check(opts, "Skip locked rooms, components and copper", true);
@@ -630,18 +690,25 @@ globalThis.WaffleMultichannel = (() => {
     d.append(opts);
     const report = el("div", null, "mc-report"); report.setAttribute("role", "status"); d.append(report);
     let boxes = [];
+    // One row per room: whether to copy to it, its rotation and mirror, preset from its outline (detectTurn).
     function targets() {
-      targetsBox.querySelectorAll("label").forEach(n => n.remove()); boxes = [];
+      targetsBox.querySelectorAll(":scope > :not(legend)").forEach(n => n.remove()); boxes = [];
       const ref = rooms.find(r => r.id === refSel.value);
       for (const r of rooms) {
         if (r === ref) continue;
         const same = ref.sheet && r.sheet === ref.sheet, c = check(targetsBox, r.name + (r.locked ? " (locked)" : "") + (same ? "" : " · another sheet"), same);
-        c.dataset.room = r.id; boxes.push(c);
+        const seen = detectTurn(ref, r) || TURNS[0], rot = el("select"); rot.setAttribute("aria-label", "Rotation of " + r.name);
+        for (const a of [0, 90, 180, 270]) rot.add(new Option(a + "°", a));
+        rot.value = String(seen.rotation); targetsBox.append(rot);
+        const mir = check(targetsBox, "Mirror", seen.mirror); mir.setAttribute("aria-label", "Mirror " + r.name);
+        c.dataset.room = r.id; boxes.push({c, rot, mir, seen});
       }
-      if (!boxes.length) targetsBox.append(el("label", "No other rooms."));
+      if (!boxes.length) targetsBox.append(el("p", "No other rooms.", "work-note"));
     }
-    const options = () => ({reference:refSel.value, targets:boxes.filter(b => b.checked).map(b => b.dataset.room), routing:routing.checked,
-      replaceRouting:replace.checked, skipLocked:locked.checked, copyShape:shape.checked});
+    // A turn the user left as detected stays the engine's to detect, so the report says where it came from.
+    const options = () => {const on = boxes.filter(b => b.c.checked); return {reference:refSel.value, targets:on.map(b => b.c.dataset.room),
+      transforms:Object.fromEntries(on.filter(b => +b.rot.value !== b.seen.rotation || b.mir.checked !== b.seen.mirror).map(b => [b.c.dataset.room, {rotation:+b.rot.value, mirror:b.mir.checked}])),
+      routing:routing.checked, replaceRouting:replace.checked, skipLocked:locked.checked, copyShape:shape.checked};};
     function show(plan, done) {
       report.replaceChildren(el("p", (done ? "" : "Preview: ") + replicateSummary(plan)));
       const issues = replicateIssues(plan);
@@ -686,5 +753,5 @@ globalThis.WaffleMultichannel = (() => {
   if (globalThis.WaffleNavCommon) boot(); else if (globalThis.document?.addEventListener) document.addEventListener("DOMContentLoaded", boot, {once:true});
 
   return {NAMING, settings, validate, store, designator, decorate, instances, channels, chLink, baseLink, virtual, sheetParts, ercParts, netlist,
-    ecoRooms, syncPlan, applySync, renameChannels, syncSummary, replicatePlan, applyReplicate, replicateSummary, replicateIssues, install};
+    ecoRooms, syncPlan, applySync, renameChannels, syncSummary, detectTurn, replicatePlan, applyReplicate, replicateSummary, replicateIssues, install};
 })();
