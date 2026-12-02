@@ -2910,6 +2910,8 @@ globalThis.WaffleRouter = (() => {
   // clear limit, so moves within it cost one check, moves beyond it none, and only the part of the way not
   // yet walked is walked (in steps under a track width plus clearance). Push runs one budgeted shove per
   // move (pushBudgetMs, 5 ms), and up to four more on the move where it first fails.
+  // The shortest piece a slide leaves (the slid segment, a stretched neighbour); shorter ones collapse into a jog.
+  const SLIDE_MIN = 0.01;
   const SLIDE_STATUS = {ok:"Slid", pushed:"Slid and pushed", blocked:"Held", violation:"Slid with a clearance violation", refused:"Not slid"};
   // Why segment k of track `it` cannot slide in this version, or null.
   function slideRefusal(board, it, k) {
@@ -2965,13 +2967,14 @@ globalThis.WaffleRouter = (() => {
     // A T-junction (or other same-net copper) on segment q-v bounds how far it may shorten: the touching point nearest v.
     const limitOn = (ow, q, v) => { const j = junctions(W, ow, net, li, [q, v]).pts; return j.length > 2 ? j[j.length - 2] : null; };
     // An end of the segment: open (nothing touches it), fixed (pad, via, branch), self (the next segment of the
-    // track) or joint (another track item); Q is the neighbour's far vertex, `before` the fixed copper up to Q.
+    // track) or joint (another track item); Q is the neighbour's far vertex, `before` the copper kept as it is, up to
+    // Q (up to V itself for a fixed end, so a fixed bend keeps the rest of the track beyond it).
     const endOf = (kind, e, V, Q = V, before = [V], limit = null, owner = -1, reversed = false) => ({kind, e, V, inward:e ? [-u[0], -u[1]] : u, Q, before, limit, owner, reversed});
     const ends = [0, 1].map(e => {
       const V = e ? B : A, idx = e ? k + 1 : k, interior = e ? idx < P0.length - 1 : idx > 0;
       const others = touching(W, V, 0, li, li, net, own);
       if (interior) {
-        if (others.length) return endOf("fixed", e, V);
+        if (others.length) return endOf("fixed", e, V, V, e ? P0.slice(k + 1).reverse() : P0.slice(0, k + 1));
         const Q = P0[e ? idx + 1 : idx - 1];
         return endOf("self", e, V, Q, e ? P0.slice(k + 2).reverse() : P0.slice(0, k), limitOn(own, Q, V));
       }
@@ -3005,6 +3008,27 @@ globalThis.WaffleRouter = (() => {
         tees.push({owner:ow, reversed:!atEnd, E2, Q, before:Nq.slice(0, -1), limit:limitOn(ow, Q, E2)});
       }
     }
+    // Same-net copper the touched tracks touch now (pads, vias, other tracks; not teardrops, which settle rebuilds).
+    // commit() refuses a slide that would leave one of them untouched.
+    function touchedBy(tracks, only) {
+      const found = new Set();
+      for (const [ow, pts] of tracks) {
+        const hw = (items.get(ow).item.width || 0) / 2;
+        for (let i = 1; i < pts.length; i++) {
+          const a = pts[i - 1], b = pts[i], m = candidates(W, a[0], a[1], b[0], b[1], hw + 1e-3, li, li), list = Array.from(W.qb.subarray(0, m));
+          for (const f of list) {
+            const o2 = W.own[f];
+            if (o2 < 0 || items.has(o2) || W.net[f] !== net || found.has(o2) || only && !only.has(o2) || W.owners[o2].item?.teardrop) continue;
+            if (fdist(W, f, a[0], a[1], b[0], b[1]) <= hw + 1e-4) found.add(o2);
+          }
+        }
+      }
+      return found;
+    }
+    const contacts = touchedBy(new Map([...items].map(([ow, t]) => [ow, t.pts])));
+    const pinKey = p => round6(p[0]) + "," + round6(p[1]), pins = new Set();
+    for (const [ow, t] of items) for (const p of t.pts) if (touching(W, p, 0, li, li, net, ow).some(o2 => !W.owners[o2].item?.teardrop)) pins.add(pinKey(p));
+    for (const x of [...ends, ...tees]) if (x.limit) pins.add(pinKey(x.limit));
     // The touched copper leaves the world for the session (its new shape is checked on its own); finish() restores it.
     const killed = [];
     for (const ow of items.keys()) for (let f = W.owners[ow].first, e = f + W.owners[ow].count; f < e; f++) if (!(W.dead[f] & 5)) { W.dead[f] |= 4; killed.push(f); }
@@ -3015,41 +3039,53 @@ globalThis.WaffleRouter = (() => {
       const w = [v[0] - q[0], v[1] - q[1]], wl = Math.hypot(w[0], w[1]), wn = w[0] * n[0] + w[1] * n[1];
       if (wl < 1e-9 || Math.abs(wn) < 1e-6 * wl) return {parallel:true};
       const t = d / wn;
-      if ((1 + t) * wl < (stop ? dist(q, stop) : 0) + 1e-4) return {collapse:true};
+      if ((1 + t) * wl < (stop ? dist(q, stop) : 0) + SLIDE_MIN) return {collapse:true};
       return {X:[v[0] + t * w[0], v[1] + t * w[1]]};
     }
     // A jog from fixed point F to the moved line, meeting it at Y (45° inward, or square when `square`).
-    function jog(F, d, inward, square) {
+    // The jog never folds back onto the copper it leaves (P, the kept point before F): that would turn sharper
+    // than 90°, so it then goes square or 45° outward instead.
+    function jog(F, d, inward, square, P) {
       const h = d - ((F[0] - A[0]) * n[0] + (F[1] - A[1]) * n[1]), Fp = [F[0] + n[0] * h, F[1] + n[1] * h];
       if (Math.abs(h) < 1e-9) return {path:[F], Y:F};
-      const Y = square || base === "90" ? Fp : [Fp[0] + inward[0] * Math.abs(h), Fp[1] + inward[1] * Math.abs(h)];
+      const at = k => [Fp[0] + inward[0] * k * Math.abs(h), Fp[1] + inward[1] * k * Math.abs(h)];
+      const tries = square || base === "90" ? [Fp] : [at(1), Fp, at(-1)];
+      const folds = Y => P && ((F[0] - P[0]) * (Y[0] - F[0]) + (F[1] - P[1]) * (Y[1] - F[1])) < -1e-9 * dist(P, F) * dist(F, Y);
+      const Y = tries.find(y => !folds(y)) || tries[0];
       return {path:connector(F, Y, base, false), Y};
     }
     // One end: {lead (fixed side, from the far end towards the segment, before E), E, nb (the joint neighbour's new points or null)}.
     function side(end, d, square) {
-      const {V, inward} = end, out = (lead, E, nb = null) => ({lead, E, nb});
+      const {V, inward} = end, out = (lead, E, nb = null) => ({lead, E, nb}), before = end.before;
       if (end.kind === "open") return out([], [V[0] + n[0] * d, V[1] + n[1] * d]);
-      if (end.kind === "fixed") { const j = jog(V, d, inward, square); return out(j.path.slice(0, -1), j.Y); }
+      if (end.kind === "fixed") { const j = jog(V, d, inward, square, before[before.length - 2]); return out([...before.slice(0, -1), ...j.path.slice(0, -1)], j.Y); }
       const r = meet(end.Q, V, d, end.limit), self = end.kind === "self";
-      if (r.X) return self ? out(end.before, r.X) : out([], r.X, [...end.before, r.X]);
-      if (r.parallel) { const j = jog(V, d, inward, square); return self ? out([...end.before, ...j.path.slice(0, -1)], j.Y) : out(j.path.slice(0, -1), j.Y, [...end.before, V]); }
-      const kept = end.limit ? [...end.before, end.limit] : end.before, F = kept[kept.length - 1], j = jog(F, d, inward, square);
+      if (r.X) return self ? out(before, r.X) : out([], r.X, [...before, r.X]);
+      if (r.parallel) { const j = jog(V, d, inward, square, end.Q); return self ? out([...before, ...j.path.slice(0, -1)], j.Y) : out(j.path.slice(0, -1), j.Y, [...before, V]); }
+      const kept = end.limit ? [...before, end.limit] : before, F = kept[kept.length - 1], j = jog(F, d, inward, square, kept[kept.length - 2]);
       return self ? out([...kept, ...j.path.slice(1, -1)], j.Y) : out(j.path.slice(0, -1), j.Y, kept);
+    }
+    // simplify() that never drops a vertex where other copper joins (a fixed bend, a T point): each run between
+    // two such vertices is simplified on its own.
+    function pinned(pts) {
+      const out = [];
+      for (let i = 0, from = 0; i < pts.length; i++) if (i === pts.length - 1 || i > from && pins.has(pinKey(pts[i]))) { const run = simplify(pts.slice(from, i + 1)); out.push(...(out.length ? run.slice(1) : run)); from = i; }
+      return out;
     }
     const orient = (pts, reversed) => reversed ? pts.slice().reverse() : pts;
     function shapeAt(d) {
       let s0 = side(ends[0], d, false), s1 = side(ends[1], d, false);
-      if (along(s1.E) - along(s0.E) < 1e-3) { s0 = side(ends[0], d, true); s1 = side(ends[1], d, true); }
+      if (along(s1.E) - along(s0.E) < SLIDE_MIN) { s0 = side(ends[0], d, true); s1 = side(ends[1], d, true); }
       const sA = along(s0.E), sB = along(s1.E);
-      if (sB - sA < 1e-3) return {ok:false, why:"the segment would vanish"};
+      if (sB - sA < SLIDE_MIN) return {ok:false, why:"the segment would vanish"};
       const tracks = new Map(), remove = [];
       for (const [ow, t] of items) tracks.set(ow, t.pts);
-      tracks.set(own, simplify([...s0.lead, s0.E, s1.E, ...s1.lead.slice().reverse()]));
+      tracks.set(own, pinned([...s0.lead, s0.E, s1.E, ...s1.lead.slice().reverse()]));
       for (const e of [0, 1]) {
         const s = e ? s1 : s0, end = ends[e];
         if (!s.nb) continue;
         const pts = trackPoints(s.nb);
-        if (pts.length < 2) { tracks.delete(end.owner); remove.push(end.owner); } else tracks.set(end.owner, orient(simplify(pts), end.reversed));
+        if (pts.length < 2) { tracks.delete(end.owner); remove.push(end.owner); } else tracks.set(end.owner, orient(pinned(pts), end.reversed));
       }
       const room = Math.min(1e-3, (sB - sA) / 4);
       for (const t of tees) {
@@ -3062,7 +3098,7 @@ globalThis.WaffleRouter = (() => {
           const Y = [A[0] + u[0] * s + n[0] * d, A[1] + u[1] * s + n[1] * d];
           pts = Math.abs(h) < 1e-9 && dist(F, Y) < 1e-9 ? kept : [...kept, ...connector(F, Y, base, false).slice(1)];
         }
-        tracks.set(t.owner, orient(simplify(pts), t.reversed));
+        tracks.set(t.owner, orient(pinned(pts), t.reversed));
       }
       return {ok:true, d, tracks, remove, EA:s0.E, EB:s1.E};
     }
@@ -3125,20 +3161,22 @@ globalThis.WaffleRouter = (() => {
       let m = lim.get(key); if (!m) lim.set(key, m = {clear:0, block:Infinity, hold:null});
       if (D >= m.block) return m.hold;
       if (D <= m.clear) { const r = probe(d, hardOnly); if (!r.hit) return {d, g:r.g}; m.clear = 0; }
-      for (let a = m.clear; ;) {
+      for (let a = m.clear, guard = 0; guard < 1e5; guard++) {
         const b = Math.min(D, a + STEP), r = probe(s * b, hardOnly);
         if (r.hit) {
           let lo = a, hi = b, why = r.hit.why;
           for (let i = 0; i < 24 && hi - lo > 2e-5; i++) { const mid = (lo + hi) / 2, q = probe(s * mid, hardOnly); if (q.hit) { hi = mid; why = q.hit.why; } else lo = mid; }
-          lo = Math.max(0, lo - 1e-5);
+          lo = lo - 1e-5 < SLIDE_MIN ? 0 : lo - 1e-5;
           m.clear = lo; m.block = hi; m.hold = {d:s * lo, g:shapeAt(s * lo), held:true, why};
           return m.hold;
         }
         m.clear = a = b;
         if (b >= D) return {d, g:r.g};
       }
+      return {d:0, g:shapeAt(0)};
     }
     // ---- push and hug: shove other-net copper out of the way of the changed spans
+    let tuned = null;
     function shoveFor(g) {
       sc.reset();
       const heads = [];
@@ -3150,7 +3188,9 @@ globalThis.WaffleRouter = (() => {
       if (!heads.length) return {ok:true, mods:new Map()};
       const c = ctxOf(it.width || 0);
       c.deadline = now() + pushMs;
-      const r = shove(null, c, heads, {ms:pushMs, shoves:maxShoves, locked:lockedIds, pushVias});
+      // Length-tuning meanders hold the slide rather than being reshaped.
+      tuned ??= new Set([...lockedIds, ...(board.items || []).filter(i => i.kind === "track" && i.net !== netName && meanderTrack(board, i)).map(i => i.id)]);
+      const r = shove(null, c, heads, {ms:pushMs, shoves:maxShoves, locked:tuned, pushVias});
       if (!r.ok) return {ok:false, why:r.why === "budget" ? "too much copper to push" : (r.why === "immovable" ? "" : "no room to push ") + describe(r.owner)};
       return {ok:true, mods:new Map(sc.mods)};
     }
@@ -3174,20 +3214,26 @@ globalThis.WaffleRouter = (() => {
       for (let i = 0; i < 4 && hi - lo > 1e-3; i++) { const mid = (lo + hi) / 2, q = tryPush(s * mid); if (q.ok) { lo = mid; best = q; } else { hi = mid; why = q.why; } }
       if (!best) best = tryPush(s * lo);
       if (!best.ok) best = {d:0, g:shapeAt(0), mods:null};
+      if (lo < SLIDE_MIN && best.d) best = {d:0, g:shapeAt(0), mods:null};
       m.good = lo; m.bad = hi; m.hold = {...best, held:true, why};
       return m.hold;
     }
     // ---- the session
     let alive = true, last = null;
+    // NaN for anything that is not a finite offset, delta or point (nothing given is offset 0).
     function offsetOf(x) {
-      if (finite(x)) return x;
-      if (Array.isArray(x)) return (finite(x[0]) ? x[0] : 0) * n[0] + (finite(x[1]) ? x[1] : 0) * n[1];
-      if (x && Array.isArray(x.point)) return (x.point[0] - A[0]) * n[0] + (x.point[1] - A[1]) * n[1];
-      return x && finite(x.offset) ? x.offset : 0;
+      if (x == null) return 0;
+      if (typeof x === "number") return x;
+      const xy = v => Array.isArray(v) && v.length === 2 && finite(v[0]) && finite(v[1]);
+      if (xy(x)) return x[0] * n[0] + x[1] * n[1];
+      if (x && xy(x.point)) return (x.point[0] - A[0]) * n[0] + (x.point[1] - A[1]) * n[1];
+      return x && typeof x.offset === "number" ? x.offset : NaN;
     }
     function move(x) {
       if (!alive) throw Error("This slide has ended.");
-      const want = offsetOf(x);
+      let want = offsetOf(x);
+      if (!finite(want)) { const kept = last ? last.out : move(0); return {...kept, statusText:"Slide · not a finite offset or point: nothing moved"}; }
+      if (Math.abs(want) < SLIDE_MIN) want = 0;
       if (last && last.want === want && last.mode === mode) return last.out;
       const t1 = now();
       sc.reset();
@@ -3250,6 +3296,14 @@ globalThis.WaffleRouter = (() => {
       commit(x) {
         const out = x !== undefined ? move(x) : last ? last.out : move(0), r = last.r;
         const tracks = glossEffort !== "off" ? glossed(r) : r.g.tracks;
+        // Every same-net contact the touched tracks had must still touch them.
+        sc.reset(); for (const [ow, g] of r.mods || []) sc.set(ow, g);
+        const kept = touchedBy(tracks, contacts), lost = [...contacts].find(ow => !kept.has(ow));
+        if (lost != null) {
+          finish();
+          const message = "Not slid: it would disconnect " + describe(lost) + " from the track.";
+          return {add:[], remove:[], modify:[], moved:[], pushed:[], redundant:[], status:"refused", refused:message, offset:0, wanted:out.wanted, held:false, blocker:message, message};
+        }
         const modify = [], moved = [];
         for (const [ow, pts] of tracks) if (changed(items.get(ow).pts, pts)) { const id = items.get(ow).item.id; modify.push({id, points:trackPoints(pts)}); moved.push(id); }
         // The old copper is back for the loop search: a ring that already existed stays.

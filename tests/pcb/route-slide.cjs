@@ -4,7 +4,7 @@
 const assert = require("node:assert/strict");
 const {audit} = require("../support/placed-route-clearance.cjs");
 const {appFile} = require("../support/app-source-paths.cjs");
-for (const m of ["model", "parts", "connectivity", "router", "diffpair"]) require(appFile(m + ".js"));
+for (const m of ["model", "parts", "connectivity", "rules", "drc", "router", "diffpair"]) require(appFile(m + ".js"));
 require(appFile("legacy-command-contract.js"));
 require(appFile("shell/commands-keymap/commands-headless.js"));
 const R = globalThis.WaffleRouter;
@@ -246,6 +246,105 @@ test("headless slide_track: success and stopped short", () => {
   project.documents[0].items.find(i => i.id === "t").locked = true;
   assert.throws(() => run({track:"t", segment:2, offset:1}), /locked/);
   assert.throws(() => run({track:"nope", segment:0, offset:1}), /no track/);
+  // Input is checked: finite numbers, a point on the track, a known mode.
+  project.documents[0].items.find(i => i.id === "t").locked = false;
+  assert.throws(() => run({track:"t", segment:2, to:[8]}), /target point/);
+  assert.throws(() => run({track:"t", segment:1.5, offset:1}), /segment index/);
+  assert.throws(() => run({track:"t", at:[100, 100], offset:1}), /not on track/);
+  assert.throws(() => run({track:"t", segment:2, offset:1, mode:"bogus"}), /Unknown mode/);
+});
+
+test("a session refuses non-finite offsets and points: the preview is unchanged", () => {
+  const board = boardWith(track("t", bump()));
+  for (const mode of ["walkaround", "stop", "ignore", "push"]) {
+    const s = R.slideSession(board, defs, {id:"t", seg:2, mode}), before = s.move([0, 1]);
+    for (const bad of [{point:[8, undefined]}, [8], NaN, {offset:Infinity}, "1"]) {
+      const pv = s.move(bad);
+      assert.equal(pv.offset, before.offset, mode + " " + JSON.stringify(bad));
+      assert.match(pv.statusText, /not a finite/);
+    }
+    s.cancel();
+  }
+});
+
+// A bend of the track that other same-net copper joins (a via, a branch, an overlapping track) stays where it is,
+// and the copper beyond it is kept: the jog joins the slid segment to that bend.
+test("a fixed bend keeps the rest of the track: by via, branch or overlapping track, at either end or both", () => {
+  const viaAt = (id, x, y) => [{id, kind:"via", x, y, diameter:.6, drill:.3, layer:"Multi", net:"A"}, track(id + "b", [[x, y], [x, y + 6]], "A", {layer:"Bottom"})];
+  const branchAt = (id, x, y) => [track(id, [[x, y], [x, y + 6]])];
+  const overlapAt = (id, x, y) => [track(id, x < 8 ? [[x - 1, y - 1], [x, y]] : [[x + 1, y - 1], [x, y]])];
+  for (const [kind, make] of [["via", viaAt], ["branch", branchAt], ["overlapping track", overlapAt]]) {
+    for (const where of [["start", [5]], ["far", [11]], ["both", [5, 11]]]) {
+      const extra = where[1].flatMap((x, i) => make("j" + i, x, 2));
+      const board = boardWith(track("t", bump()), ...extra);
+      const aw = airwires(board, "A");
+      const s = R.slideSession(board, defs, {id:"t", seg:2});
+      assert.deepEqual(s.state.ends, [where[1].includes(5) ? "fixed" : "self", where[1].includes(11) ? "fixed" : "self"], kind + " " + where[0]);
+      for (const d of [0, 0.6, -0.6]) {
+        const plan = R.slideSession(board, defs, {id:"t", seg:2}).commit({offset:d});
+        assert.notEqual(plan.status, "refused", plan.message);
+        const after = applied(board, plan), t = pointsOf(after, "t");
+        assert.equal(airwires(after, "A"), aw, kind + " " + where[0] + " " + d + " keeps the net connected");
+        for (const x of where[1]) assert.ok(t.some(p => p[0] === x && p[1] === 2), kind + " " + where[0] + " " + d + ": the bend at " + x + " stays: " + JSON.stringify(t));
+        assert.deepEqual([t[0], t.at(-1)], [[1, 0], [15, 0]], "both pad ends stay");
+        assert.ok(octilinear(t), JSON.stringify(t));
+        assert.ok(audit(after.items, defs).worst >= -1e-6);
+      }
+    }
+  }
+});
+
+test("commit refuses a slide that would disconnect same-net copper touching the track", () => {
+  // A same-net track crosses the left diagonal at (4, 1): shortening that diagonal past it would lose the contact.
+  const board = boardWith(track("t", bump()), track("x", [[3.6, 1.4], [4.4, 0.6]]));
+  const ok = R.slideSession(board, defs, {id:"t", seg:2}).commit({offset:-0.5});
+  assert.equal(ok.status, "ok");
+  const no = R.slideSession(board, defs, {id:"t", seg:2}).commit({offset:-1.9});
+  assert.equal(no.status, "refused");
+  assert.match(no.message, /would disconnect a track of A/);
+  assert.deepEqual(no.modify, []);
+});
+
+test("push holds at a length-tuning meander instead of reshaping it", () => {
+  const flat = [[1, 0], [3, 0], [3, 2], [13, 2], [13, 0], [15, 0]];
+  const board = boardWith(track("t", flat), {id:"m1", kind:"via", x:-2, y:5, diameter:.6, drill:.3, layer:"Multi", net:"B"}, {id:"m2", kind:"via", x:18, y:5, diameter:.6, drill:.3, layer:"Multi", net:"B"},
+    track("m", [[-2, 5], [6, 5], [6, 6], [7, 6], [7, 5], [18, 5]], "B", {groupId:"meander:1"}));
+  for (const mode of ["push", "hug"]) {
+    const pv = R.slideSession(board, defs, {id:"t", seg:2, mode}).move([0, 2.6]);
+    assert.ok(pv.held && !pv.shoved.includes("m"), mode + " " + pv.statusText);
+  }
+});
+
+test("no slid segment is shorter than the minimum piece: it vanishes first", () => {
+  const board = boardWith(track("t", bump()));
+  for (const mode of ["walkaround", "push", "ignore"]) {
+    const plan = R.slideSession(board, defs, {id:"t", seg:2, mode}).commit({offset:3});
+    const t = applied(board, plan).items.find(i => i.id === "t").points;
+    for (let i = 1; i < t.length; i++) assert.ok(Math.hypot(t[i][0] - t[i - 1][0], t[i][1] - t[i - 1][1]) >= 0.01 - 1e-9, mode + " " + JSON.stringify(t));
+    assert.equal(plan.blocker, "the segment would vanish");
+  }
+});
+
+// Every segment of every copper track of the demo board, both ways, in walkaround and push: the nets stay
+// connected and no clearance error appears (DRC: the demo has rotated parts the simple audit does not model).
+test("demo board sweep: every segment slides without changing connectivity or adding clearance errors", () => {
+  const project = WaffleParts.example(), board = project.documents.find(d => d.kind === "pcb");
+  const lib = new Map([...(project.library || []), ...WaffleParts.catalogue].map(p => [p.id, p]));
+  const aw = b => WaffleConnectivity.inspectFull(b, lib).airwires.length;
+  const bad = b => WaffleRules.drc(b, lib, b.rules || undefined).violations.filter(v => ["clearance", "short"].includes(v.type)).length;
+  const aw0 = aw(board), bad0 = bad(board), before = JSON.stringify(board);
+  let runs = 0;
+  for (const t of board.items.filter(i => i.kind === "track" && WafflePCBAppearance.index(i.layer) >= 0)) for (let k = 0; k + 1 < t.points.length; k++) for (const mode of ["walkaround", "push"]) for (const d of [0, 0.2, -0.2]) {
+    const s = R.slideSession(board, lib, {id:t.id, seg:k, mode});
+    if (s.refused) continue;
+    const plan = s.commit({offset:d}), after = clone(board);
+    assert.notEqual(plan.status, "refused", t.id + " " + k + " " + plan.message);
+    R.apply(after, plan); R.invalidate(board); runs++;
+    assert.equal(aw(after), aw0, t.id + " seg " + k + " " + mode + " " + d + " keeps the nets connected");
+    assert.ok(bad(after) <= bad0, t.id + " seg " + k + " " + mode + " " + d + " adds no clearance error");
+  }
+  assert.ok(runs > 300, "runs " + runs); console.log("     demo sweep runs " + runs + ", airwires " + aw0 + ", clearance errors " + bad0);
+  assert.equal(JSON.stringify(board), before);
 });
 
 let failed = 0;

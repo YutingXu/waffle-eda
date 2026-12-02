@@ -564,8 +564,14 @@ globalThis.WaffleCommandsHeadless = (() => {
     slide_track: {run(p, a) {
       const R = need("WaffleRouter", "packages/pcb-routing/router.js"), doc = docOf(p, {...a, id: a.track}, "pcb");
       if (!doc.items.some(i => i.id === a.track && i.kind === "track")) fail("Document " + doc.name + " has no track " + a.track + ".");
-      if (a.segment == null && !a.at) fail("Give the segment index or a point on the track (at).");
-      if (a.offset == null && !a.to) fail("Give the offset along the segment's normal or a target point (to).");
+      const xy = v => Array.isArray(v) && v.length === 2 && v.every(Number.isFinite), t = doc.items.find(i => i.id === a.track);
+      if (a.segment != null ? !Number.isInteger(a.segment) : !xy(a.at)) fail("Give the segment index (an integer) or a point on the track (at: [x, y] mm).");
+      if (a.offset != null ? !Number.isFinite(a.offset) : !xy(a.to)) fail("Give the offset along the segment's normal (mm) or a target point (to: [x, y] mm).");
+      if (a.mode != null && !R.modes.includes(a.mode)) fail("Unknown mode " + a.mode + ": use " + R.modes.join(", ") + ".");
+      if (a.segment == null) {
+        const far = Math.min(...t.points.slice(1).map((q, i) => A().nearSegment(a.at, t.points[i], q)));
+        if (!(far <= (t.width || 0) / 2 + .5)) fail("The point " + JSON.stringify(a.at) + " is not on track " + a.track + ".");
+      }
       const s = R.slideSession(doc, defsOf(p), {id: a.track, seg: a.segment, at: a.at, mode: a.mode || "walkaround", pushVias: a.push_vias !== false, project: p});
       if (s.refused) fail(s.refused);
       const plan = s.commit(a.to ? {point: a.to} : a.offset);
