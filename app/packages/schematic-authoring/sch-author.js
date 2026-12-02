@@ -11,7 +11,8 @@
 //   addPowerPort(p,{sheet,net,style,x,y | at})
 //   setBoardOutline(p,{board,rect:[x0,y0,x1,y1] | points:[[x,y],...],corners:[{style,size,at|contour|vertex}]})
 //   moveComponent(p,{board,component,x,y,rotation,dx,dy})
-//   deleteItems(p,{document,ids,designators,allDocuments})   designators need a document or allDocuments
+//   deleteItems(p,{document,ids,designators,where,allDocuments})   designators need a document or allDocuments;
+//                                                 where (a design query, query.js targets) needs a document
 // Positions are millimetres. Schematic positions snap to the sheet grid unless snap is false.
 globalThis.WaffleSchAuthor = (() => {
   const A = Waffle;
@@ -398,10 +399,16 @@ globalThis.WaffleSchAuthor = (() => {
     return {id: part.id, document_id: doc.id, ref: part.ref, at: [part.x, part.y], rotation: part.angle || 0};
   }
   function deleteItems(p, a) {
-    const ids = new Set(a.ids || []), removed = [], missing = [];
+    const ids = new Set(a.ids || []), removed = [], missing = [], Q = globalThis.WaffleQuery;
+    let hit;
     if (a.designators?.length && a.document == null && !a.allDocuments)
       fail("Name the document whose components to delete (a designator is on the schematic and the board), or pass all_documents.");
     const docs = a.document != null ? [p.documents.find(d => d.id === a.document || up(d.name) === up(a.document)) || fail("No document " + a.document + ".")] : p.documents;
+    if (a.where != null) {
+      if (!Q) fail("WaffleQuery is not available in this build (packages/query/query.js).");
+      hit = Q.targets(p, docs[0], a.where, {expect: a.expectCount, named: a.document != null, picked: !!(a.ids || a.designators)});
+      for (const id of hit.ids) ids.add(id);
+    } else if (a.expectCount != null) fail("expect_count applies to a where query.");
     for (const ref of a.designators || []) {
       const hits = docs.flatMap(d => d.items.filter(i => i.kind === "part" && up(i.ref) === up(ref)));
       if (!hits.length) missing.push(ref);
@@ -416,7 +423,7 @@ globalThis.WaffleSchAuthor = (() => {
       for (const i of d.items) if (ids.has(i.id)) removed.push({id: i.id, kind: i.kind, document_id: d.id, ...(i.ref ? {ref: i.ref} : {})}); else keep.push(i);
       d.items = keep;
     }
-    return {removed};
+    return {removed, ...(hit ? Q.resolved([hit]) : {})};
   }
 
   return {resolveDef, documentOf, pinAt, placePart, addWire, addNetLabel, addPowerPort, setBoardOutline, moveComponent, deleteItems, POWER_STYLES};

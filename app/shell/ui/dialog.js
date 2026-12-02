@@ -266,6 +266,18 @@ globalThis.WaffleUI = (() => {
       if (status.scrollWidth > status.clientWidth) status.dataset.tooltip = status.textContent;
       else delete status.dataset.tooltip;
     }, true);
+    // A menu has one active item. While focus is in a menu (a key opened it, or arrows moved in it), a mouse
+    // or pen moving over another enabled item moves focus there, so the pointer and the keys share that one
+    // item and hover never lights a second row (components.css draws hover only on the focused item, or in
+    // a menu that does not hold focus). Submenus count as part of the menu that holds them.
+    doc.addEventListener("pointermove", event => {
+      if (event.pointerType === "touch" || event.buttons) return;
+      const item = event.target.closest?.('[role^="menuitem"]');
+      if (!item || item === doc.activeElement || item.matches(':disabled,[aria-disabled="true"]')) return;
+      let menu = item.closest('[role="menu"]');
+      for (let outer = menu?.parentElement?.closest('[role="menu"]'); outer; outer = outer.parentElement?.closest('[role="menu"]')) menu = outer;
+      if (menu?.contains(doc.activeElement)) item.focus({preventScroll: true});
+    }, true);
     let touch = false;
     const mac = /Mac|iP/.test(globalThis.navigator?.userAgentData?.platform || globalThis.navigator?.platform || "");
     const ours = s => s?.tagName === "SELECT" && !s.multiple && !(s.size > 1) && !s.disabled && !s.closest("[data-native-select]");

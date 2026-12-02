@@ -266,7 +266,7 @@ globalThis.WafflePourManager = (() => {
     dock.append(panel);
     ui = {count, list, empty, detail, status, all, stale, sel, shelveAll, restoreAll};
     list.addEventListener("keydown", keys);
-    const spec = {id: "pours", title: t("pours.title"), element: panel, area: "right", alwaysTab: true, action: "pour-manager", scope: "pcb"};
+    const spec = {id: "pours", title: t("pours.title"), element: panel, area: "right", action: "pour-manager", scope: "pcb"};
     if (G.WaffleDock?.register) G.WaffleDock.register(spec); else (G.WaffleDockPending ||= []).push(spec);
     return true;
   }

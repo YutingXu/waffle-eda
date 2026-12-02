@@ -336,9 +336,79 @@ async function keyboardThenPointer(browser) {
   console.log("PASS action-menu focus follows the mouse after keyboard opening");
 }
 
+// Every menu has one active item. Opened from the keyboard, the pointer moving onto another row takes the
+// highlight (and focus) with it, and a key pressed while the pointer rests on a row moves the one highlight
+// on: never two lit rows. Covers each way menus are built (menu bar, context menu, Active Bar flyout, the
+// Quick Search Actions menu) and the component pick list, whose pointer moves the chosen row.
+async function oneActiveItem(browser) {
+  const {context, page, errors} = await boot(browser, {name:"one active item"});
+  const lit = scope => page.evaluate(scope => {
+    const root = scope === "library" ? document.getElementById("library-list") : document.activeElement?.closest("[role=menu]");
+    const rows = [...root.querySelectorAll(scope === "library" ? "button.library-row" : "[role^=menuitem]")].filter(row => row.getClientRects().length);
+    const face = getComputedStyle(root).backgroundColor;
+    return {focused:document.activeElement?.textContent.trim(), rows:rows.filter(row => !["rgba(0, 0, 0, 0)", face].includes(getComputedStyle(row).backgroundColor)).map(row => row.textContent.trim())};
+  }, scope);
+  const rowsOf = scope => scope === "library" ? page.locator("#library-list button.library-row") :
+    page.locator(":focus").locator("xpath=ancestor-or-self::*[@role='menu'][1]").locator(":scope > [role^=menuitem]:not(:disabled), :scope > * > [role^=menuitem]:not(:disabled):not(.submenu-trigger)");
+  async function check(label, scope = "menu") {
+    const before = await lit(scope);
+    assert.equal(before.rows.length, 1, label + ": one row is lit when it opens " + JSON.stringify(before));
+    const target = rowsOf(scope).nth(2), box = await target.boundingBox();
+    await page.mouse.move(box.x + 8, box.y + box.height / 2);
+    await page.mouse.move(box.x + 16, box.y + box.height / 2, {steps:3});
+    const hovered = await lit(scope);
+    assert.deepEqual(hovered.rows, [(await target.textContent()).trim()], label + ": the row under the pointer is the one lit row " + JSON.stringify(hovered));
+    await page.keyboard.press("ArrowDown");
+    const keyed = await lit(scope);
+    assert.equal(keyed.rows.length, 1, label + ": a key moves the one highlight away from the resting pointer " + JSON.stringify(keyed));
+    if (scope === "menu") assert.equal(keyed.rows[0], keyed.focused, label + ": the lit row is the focused row");
+  }
+  try {
+    await page.mouse.move(4, 400);
+    await page.locator('.work-menu[data-menu="edit"] > summary').focus();
+    await page.keyboard.press("ArrowDown");
+    await check("menu bar");
+    await page.keyboard.press("Escape");
+    await page.mouse.move(4, 400);
+    await page.locator("#canvas").focus();
+    await page.keyboard.press("Shift+F10");
+    await page.getByRole("menu").locator("[role^=menuitem]").first().waitFor();
+    await check("context menu");
+    await page.keyboard.press("Escape");
+    await page.mouse.move(4, 400);
+    await page.locator(".active-bar .tool[data-tool-group]").first().focus();
+    await page.keyboard.press("ArrowDown");
+    await page.locator("#active-bar-flyout [role=menuitem]").first().and(page.locator(":focus")).waitFor();
+    await check("Active Bar flyout");
+    await page.keyboard.press("Escape");
+    await page.mouse.move(4, 400);
+    await page.locator("#canvas").focus();
+    await page.keyboard.press("/");
+    const palette = page.locator("dialog.nav-palette[open]");
+    await palette.locator(".nav-palette-preview-content").waitFor({state:"attached"});
+    await palette.getByRole("combobox").fill(">route");
+    await palette.getByRole("option", {selected:true}).waitFor();
+    await page.keyboard.press(await page.evaluate(() => WaffleKeymap.mac ? "Meta+k" : "Control+k"));
+    await palette.getByRole("menu", {name:"Actions", exact:true}).getByRole("menuitem").first().and(page.locator(":focus")).waitFor();
+    await check("Quick Search actions");
+    await page.keyboard.press("Escape"); await page.keyboard.press("Escape");
+    await palette.waitFor({state:"hidden"});
+    await page.mouse.move(4, 400);
+    await page.evaluate(() => WaffleNavHost.act("library-catalogue"));
+    await page.locator("#library-dialog[open] #library-search").fill("r");
+    await page.locator("#library-list button.library-row[aria-selected=true]").waitFor();
+    await check("component pick list", "library");
+    assert.deepEqual(errors, []);
+  } finally {
+    await context.close();
+  }
+  console.log("PASS one active item in the menu bar, context menu, Active Bar flyout, Quick Search actions and component pick list");
+}
+
 module.exports = async function menuToggle(browser) {
   if (process.argv.includes("--file-focus-only")) { await fileMenuFocus(browser); return; }
   await keyboardThenPointer(browser);
+  await oneActiveItem(browser);
   if (process.argv.includes("--pointer-focus-only")) return;
   await fileMenuFocus(browser);
   const counts = [];

@@ -1,6 +1,7 @@
 "use strict";
 const assert = require("node:assert/strict"), path = require("node:path");
 const {pathToFileURL} = require("node:url");
+const {openDocument} = require("../support/open-document.cjs");
 
 module.exports = async function terminalDrag(browser) {
   const page = await browser.newPage({viewport: {width: 1280, height: 880}}), errors = [];
@@ -10,7 +11,9 @@ module.exports = async function terminalDrag(browser) {
     const choose = page.waitForEvent("filechooser");
     await page.locator('dialog.sp-dialog[open] [data-start-action="import"]').click();
     await (await choose).setFiles(path.join(__dirname, "../fixtures/altium/terminal-drag/Terminal drag.SchDoc"));
-    await page.locator("button.document-tab", {hasText: "Terminal drag"}).first().click();
+    // The import shows only its report: the sheet opens from the Projects panel.
+    await page.locator(".import-report").waitFor();
+    await openDocument(page, {kind: "schematic"});
     await page.evaluate(async () => {
       await WaffleLazy.need(["WaffleUndoStore", "WaffleWireEdit"]);
       const h = WaffleNavHost, p = h.doc().items.find(i => i.ref === "R1");

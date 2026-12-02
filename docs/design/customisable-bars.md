@@ -158,8 +158,9 @@ markup like every other default button.
   the button into Text block.
 - **GND** and **VDD** power ports, on schematic sheets. They use the existing `power:<net>` key that
   the palette, aliases and shortcut hints already understand (`palette.js`, `palette-personal.js`,
-  `keymap.js`), so a bar item may be a command id or one of these existing keys. Their faces are
-  drawn from the power-port symbol geometry the schematic already renders, not from new artwork.
+  `keymap.js`), so a bar item may be a command id or one of these existing keys. `#i-power-gnd` and
+  `#i-power-bar` follow the schematic power-port glyph geometry; `#i-power-vdd` pairs the `VDD`
+  label above the bar T, following Altium.
 
 ## Customise UI
 
