@@ -209,12 +209,13 @@ function dragProbe(page, part) {
     window.__requireBoardAt(cv, x0, y0);
     const pev = (type, x, y, o = {}) => cv.dispatchEvent(new PointerEvent(type, {clientX: x, clientY: y, button: 0, buttons: type === "pointerup" ? 0 : 1,
       pointerId: 1, bubbles: true, cancelable: true, isPrimary: true, pointerType: "mouse", ...o}));
-    // Each render's main-thread time and, on the GPU, the bytes of 2D layers it uploaded (text bands, pour coverage).
+    // Each render's main-thread time and, on the GPU, the bytes of 2D layers it uploaded (pour coverage; lettering is
+    // retained geometry, so the first of the pair stays zero).
     const G = globalThis.WaffleCanvasGPU, I = v.internals(), gpu = G?.status?.(I).renderer === "gpu", ms = [], bytes = [];
     let renders = 0; const render = v.render;
     v.render = function (...a) {
       const t = performance.now(), out = render.apply(this, a); ms.push(performance.now() - t); renders++;
-      if (gpu) { const s = G.resourceCounters(I); bytes.push([s?.textUpload || 0, s?.coverageUpload || 0]); }
+      if (gpu) { const s = G.resourceCounters(I); bytes.push([0, s?.coverageUpload || 0]); }
       return out;
     };
     const before = [p.x, p.y];

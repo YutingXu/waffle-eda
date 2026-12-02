@@ -273,7 +273,7 @@ function probeGpuStrokes(GPU, PCB, doc) {
 
 globalThis.waffleGpuPixels = async function (o = {}) {
   const wait = ms => new Promise(r => setTimeout(r, ms));
-  const lifecycle = {contextLost, powerVisibility, memoryCap, viewportResources, hidden, parked, splitPane, layoutResize, gridCapacity, emptyTextBands, padCaptionBounds, padCaptions, emptyBandPan, partLettering, textObjects, guides, panStripUpload, drcMarkerPan, earlySettle, zoomOutGesture, zoomOutMemory, zoomOutFailure, terminalOverlay, pourCoverageBounds, pourCoverageLod};
+  const lifecycle = {contextLost, powerVisibility, memoryCap, viewportResources, hidden, parked, splitPane, layoutResize, gridCapacity, padCaptions, partLettering, textObjects, guides, drcMarkerPan, earlySettle, zoomOutGesture, zoomOutFailure, terminalOverlay, pourCoverageBounds, pourCoverageLod};
   const selected = o.robustness && new Set(o.robustness);
   if (selected) for (const name of selected) {
     if (!Object.hasOwn(lifecycle,name)) throw new Error("Unknown GPU robustness check: " + name);
@@ -654,11 +654,10 @@ globalThis.waffleGpuPixels = async function (o = {}) {
       mutate(); U?.sync(); const actual = frame(), retained = GPU().stats();
       v.invalidate(); const fresh = frame();
       const diff = differentBytes(actual, fresh);
-      results[name] = {differentBytes: diff, builds: retained.builds - builds, upload: retained.frameUpload, textUpload: retained.textUpload, dead: retained.dead};
+      results[name] = {differentBytes: diff, builds: retained.builds - builds, upload: retained.frameUpload, dead: retained.dead};
       if (before) results[name].visualChange = differentBytes(before, actual);
-      // Selecting retained lettering uploads its instance states. Text the 2D engine keeps uploads its rectangle.
-      const localText = !before || results[name].visualChange > 0 &&
-        (retained.textUpload ? retained.textUpload < actual.length : retained.frameUpload > 0 && retained.frameUpload < 4096);
+      // Selecting retained lettering uploads only its instance states.
+      const localText = !before || results[name].visualChange > 0 && retained.frameUpload > 0 && retained.frameUpload < 4096;
       if (diff || builds !== retained.builds || !localText) out.failures.push("retained edit " + name + ": " + JSON.stringify(results[name]));
       return actual;
     };
@@ -999,16 +998,11 @@ globalThis.waffleGpuPixels = async function (o = {}) {
     const row = gpuZoomOutGesture(GPU());
     if (row.fullFrames || !row.builds || row.builds > row.limit || !row.exactInk || row.unmatched > .03)
       failLifecycle("zoomOutGesture", JSON.stringify(row));
-    else okLifecycle("zoomOutGesture", `${row.frames} outward gesture frames scaled retained layers, with ${row.builds} wider builds and ${(row.unmatched * 100).toFixed(2)}% of exact pixels unmatched`);
+    else okLifecycle("zoomOutGesture", `${row.frames} outward gesture frames scaled the retained overlay, with ${row.builds} wider builds and ${(row.unmatched * 100).toFixed(2)}% of exact pixels unmatched`);
   }
 
-  // The same zoom out when the wider layers cannot fit under the memory cap, or their build throws:
-  // the exact frames draw it, the build is not retried on every frame, and the GPU renderer stays on.
-  function zoomOutMemory() {
-    const row = gpuZoomOutGesture(GPU(), "cap");
-    if (row.builds || row.attempts > 1 || !row.alive || !row.frames) failLifecycle("zoomOutMemory", JSON.stringify(row));
-    else okLifecycle("zoomOutMemory", `${row.frames} outward frames under a ${row.capMB} MB cap: no wider build, GPU kept`);
-  }
+  // The same zoom out when the wider build throws: the exact frames draw it, the build is not retried on every
+  // frame, and the GPU renderer stays on.
   function zoomOutFailure() {
     const row = gpuZoomOutGesture(GPU(), "throw");
     if (row.builds || row.attempts !== 1 || !row.alive || row.fullFrames !== row.frames) failLifecycle("zoomOutFailure", JSON.stringify(row));
@@ -1391,183 +1385,7 @@ globalThis.waffleGpuPixels = async function (o = {}) {
     }
   }
 
-  function emptyTextBands() {
-    const readsImageData = /AppleWebKit/.test(navigator.userAgent) && !/Chrome\/|Chromium\//.test(navigator.userAgent);
-    const stage = document.createElement("div"), canvas = document.createElement("canvas");
-    stage.style.cssText = "position:fixed;left:0;top:0;visibility:hidden;width:324px;height:240px";
-    canvas.style.cssText = "display:block;width:100%;height:100%";
-    stage.append(canvas); document.body.append(stage);
-    // Keep this diagnostic's repeated readbacks on one Canvas2D raster backend.
-    canvas.getContext("2d",{willReadFrequently:true});
-    const board = Waffle.sheet("pcb", "Ordered text bands"), view = WaffleCanvas.create(canvas), I = view.internals();
-    // Lettering is retained geometry (partLettering below). These bands are what the 2D engine uses for
-    // text while its font modules load: the fault keeps this view's text there.
-    const priorFault = globalThis.__waffleGpuFault;
-    globalThis.__waffleGpuFault = "text2D";
-    const restoreFault = () => { if (priorFault === undefined) delete globalThis.__waffleGpuFault; else globalThis.__waffleGpuFault = priorFault; };
-    const track = {id:"band-track",kind:"track",layer:"Top",width:.4,points:[[-4,4],[4,4]]};
-    const visible = {id:"band-text",kind:"label",layer:"Top",x:0,y:0,text:"Occupied",size:1.2,width:.13};
-    const moved = {id:"band-moved",kind:"label",layer:"Mechanical 15",x:35,y:-2,text:"Refill",size:1.3,width:.16,angle:37,align:"center"};
-    const hairline = {id:"band-stroke",kind:"graphic",layer:"Mechanical 15",keepout:true,width:.06,
-      points:[[9.02,-4],[9.02,2]]};
-    const opts = {editorPane:true,noReuse:true,grid:false,origin:false,showUnrouted:false,netNames:false};
-    const defs = new Map(), items = (x, stroke) => [track,visible,{...moved,x},...(stroke ? [hairline] : [])];
-    board.items = items(35);
-    view.restoreCamera({cx:0,cy:0,scale:18,referenceScale:18});
-    view.render(board,defs,{...opts,hidden:new Set(["Top","Mechanical 15"])});
-    const gl = canvas.previousElementSibling?.getContext("webgl2");
-    if (!gl) { view.dispose(); stage.remove(); restoreFault(); failLifecycle("emptyTextBands", "no GPU drawing context"); return; }
-    const upload = gl.texSubImage2D, ctx2d = canvas.getContext("2d");
-    let uploads = [];
-    gl.texSubImage2D = function (...args) {
-      const [target,level,x,bottom,w,h,format,type,source] = args;
-      // This fixture has no pours. Only RGBA canvas and ImageData transfers carry text bands.
-      if (args.length === 9 && target === gl.TEXTURE_2D && level === 0 && format === gl.RGBA && type === gl.UNSIGNED_BYTE &&
-          (source === canvas || source instanceof ImageData)) {
-        const y = canvas.height-bottom-h;
-        const valid = w > 0 && h > 0 && x >= 0 && y >= 0 && x+w <= canvas.width && y+h <= canvas.height &&
-          (source === canvas || source.width === w && source.height === h);
-        const pixels = valid && (source === canvas ? ctx2d.getImageData(x,y,w,h) : source);
-        uploads.push({rect:[x,y,w,h],valid,cropped:w < canvas.width || h < canvas.height,
-          ink:!!pixels && pixels.data.some((value,index) => index%4===3 && value!==0)});
-      }
-      return upload.apply(this,args);
-    };
-    const paint = (x, stroke=false) => {
-      uploads = [];
-      board.items = items(x,stroke);
-      view.invalidate();
-      view.render(board,defs,opts);
-      return {uploads,bands:uploads.map(row => row.ink),pixels:GPU().composite(I)?.toDataURL()};
-    };
-    try {
-      const empty = paint(35), occupied = paint(1), edgeText = paint(9.02), edgeStroke = paint(35,true), cleared = paint(35);
-      const withText = GPU().stats(I).gpuBytes;
-      board.items = [track]; view.invalidate(); view.render(board,defs,opts);
-      const released = withText - GPU().stats(I).gpuBytes;
-      const restored = paint(35);
-      const cases = {empty,occupied,edgeText,edgeStroke,cleared}, ref = document.createElement("canvas"), dpr = I.cam()[6];
-      ref.width=canvas.width; ref.height=canvas.height;
-      const ctx = ref.getContext("2d",{willReadFrequently:true}), k = view.scale()*dpr;
-      ctx.setTransform(k,0,0,k,ref.width/2,ref.height/2);
-      WafflePCBDraw.drawKeepout(ctx,hairline,{scale:view.scale(),ink:"#ff0000"});
-      const ink = ctx.getImageData(ref.width-2,0,2,ref.height).data.some((value,index) => index%4===3 && value!==0);
-      // A text object outside the view plans no band, so only the occupied one is sent.
-      const emptyBands = "true";
-      const croppedText = occupied.uploads.some(row => row.cropped && row.ink);
-      const croppedEdge = edgeText.uploads.some(({rect:[x,,w],cropped,ink}) => cropped && ink && x+w === canvas.width);
-      if (!ink || !Object.values(cases).every(row => row.pixels && row.uploads.every(upload => upload.valid)) ||
-          readsImageData && (!croppedText || !croppedEdge) ||
-          String(empty.bands)!==emptyBands || String(cleared.bands)!==emptyBands ||
-          [occupied,edgeText,edgeStroke].some(row => String(row.bands)!=="true,true" || row.pixels===empty.pixels) ||
-          empty.pixels!==cleared.pixels || released < canvas.width*canvas.height*4 || restored.pixels!==cleared.pixels)
-        failLifecycle("emptyTextBands", JSON.stringify({ink,croppedText,croppedEdge,released,restored:restored.pixels===cleared.pixels,cases:Object.fromEntries(Object.entries(cases).map(([k,row]) =>
-          [k,{uploads:row.uploads,pixelsChanged:!!row.pixels&&row.pixels!==empty.pixels}]))}));
-      else okLifecycle("emptyTextBands", "edge ink restored, deleting the final artwork released its textures, restoring it matched");
-    } finally {
-      gl.texSubImage2D = upload;
-      view.dispose(); stage.remove(); restoreFault();
-    }
-  }
 
-  function padCaptionBounds() {
-    const name = "padCaptionBounds";
-    if (!/AppleWebKit/.test(navigator.userAgent) || /Chrome\/|Chromium\//.test(navigator.userAgent)) {
-      okLifecycle(name,"skipped: caption bounds apply to WebKit readback");
-      return;
-    }
-    // Captions are glyph instances (padCaptions below). This covers the 2D engine's captions, which a
-    // scene keeps only where it cannot rasterize glyphs: the fault selects that path for this view.
-    const priorFault = globalThis.__waffleGpuFault;
-    globalThis.__waffleGpuFault = "captions2D";
-    const stage = document.createElement("div"), canvas = document.createElement("canvas");
-    stage.style.cssText = "position:fixed;left:0;top:0;visibility:hidden;width:300px;height:220px";
-    canvas.style.cssText = "display:block;width:100%;height:100%";
-    stage.append(canvas); document.body.append(stage);
-    const ctx = canvas.getContext("2d",{willReadFrequently:true}), view = WaffleCanvas.create(canvas), I = view.internals();
-    const board = Waffle.sheet("pcb","Pad caption bounds"), scale = 22;
-    board.outline = [[-15,-12],[15,-12],[15,12],[-15,12]];
-    const part = (id,x,y,angle,mirror,number,net) => ({
-      id,kind:"part",def:id,layer:mirror?"Bottom":"Top",x,y,angle,mirror,showRef:false,showValue:false,pinNets:{[number]:net}
-    });
-    board.items = [part("front",-3.6,-2.3,12,false,"Pq7","AgypΩ"), part("mirrored",1.65,2.15,97,true,"Rgj","ω_NPg"),
-      {id:"caption-via",kind:"via",layer:"Multi",x:6.79,y:-2.15,diameter:2.8,drill:.6,net:"Δgy"}];
-    const defs = new Map(board.items.slice(0,2).map(item => [item.def,{footprint:{shapes:[],pads:[
-      {number:Object.keys(item.pinNets)[0],layer:"Top",shape:"rect",x:0,y:0,w:4.6,h:3.1,angle:21}
-    ]}}]));
-    const rest = {editorPane:true,noReuse:true,grid:false,origin:false,showUnrouted:false,layer:"Top"};
-    const seed = {cx:0,cy:0,scale:2,referenceScale:scale};
-    const geometry = [
-      {id:"start",cx:0,cy:0,netNames:true},
-      {id:"shifted",cx:-1.4,cy:1.35,netNames:true},
-      {id:"numberOnly",cx:-1.4,cy:1.35,netNames:false}
-    ];
-    const poses = [false,true].flatMap(flipped=>geometry.map(pose=>({...pose,flipped})));
-    view.restoreCamera(seed); view.render(board,defs,rest);
-    const gl = canvas.previousElementSibling?.getContext("webgl2");
-    const restoreFault = () => { if (priorFault === undefined) delete globalThis.__waffleGpuFault; else globalThis.__waffleGpuFault = priorFault; };
-    if (!gl) { view.dispose(); stage.remove(); restoreFault(); failLifecycle(name,"no GPU drawing context"); return; }
-    const upload = gl.texSubImage2D, fillText = ctx.fillText;
-    let full = false, uploads, captions;
-    const webKitGTK = WaffleCanvas.webKitGTK();
-    try {
-      ctx.fillText = function(text,x,y,...more) {
-        if (captions) {
-          if (webKitGTK && !/px\s+["']?DejaVu Sans Mono["']?,/.test(ctx.font))
-            throw Error("WebKitGTK captions must try DejaVu Sans Mono before the fallback faces: " + ctx.font);
-          const {a,b,c,d} = ctx.getTransform();
-          captions.push({text,upright:a>0 && d>0 && Math.abs(b)+Math.abs(c)<.001});
-        }
-        return fillText.call(this,text,x,y,...more);
-      };
-      gl.texSubImage2D = function(...args) {
-        const [target,level,x,bottom,w,h,format,type,source] = args;
-        // With no pours or other artwork in the bands, these are the caption transfers.
-        if (uploads && args.length===9 && target===gl.TEXTURE_2D && level===0 && format===gl.RGBA &&
-            type===gl.UNSIGNED_BYTE && source instanceof ImageData) {
-          const W=canvas.width, H=canvas.height, y=H-bottom-h;
-          uploads.push({rect:[x,y,w,h],cropped:w<W || h<H,edge:x===0 || x+w===W,
-            ink:source.data.some((value,index)=>index%4===3 && value!==0)});
-          // Sample the same freshly painted source before scratch reuse. Full-band upload is
-          // independent of the crop calculations and also clears all previous text pixels.
-          if (full) return upload.call(this,target,level,0,0,W,H,format,type,ctx.getImageData(0,0,W,H));
-        }
-        return upload.apply(this,args);
-      };
-      const paint = ({cx,cy,flipped,netNames}) => {
-        uploads = []; captions = [];
-        view.restoreCamera({cx,cy,scale,referenceScale:scale,flipped});
-        view.render(board,defs,{...rest,netNames});
-        const surface = GPU().composite(I);
-        if (!surface) throw Error("no GPU frame for pad captions");
-        const image = surface.getContext("2d").getImageData(0,0,surface.width,surface.height).data;
-        return {image,uploads,captions};
-      };
-      const cropped = poses.map(paint);
-      full = true;
-      const fallback = poses.map(paint);
-      const report = poses.map(({id,flipped},n) => {
-        const row=cropped[n];
-        return {id,flipped,delta:differentBytes(row.image,fallback[n].image),uploads:row.uploads,
-          referenceUploads:fallback[n].uploads.length,captions:row.captions};
-      });
-      out.padCaptionBounds = {dpr:I.cam()[6],rows:report};
-      const text = ["Pq7","Rgj","AgypΩ","ω_NPg","Δgy"];
-      const valid = report.every(({id,uploads,referenceUploads,captions,delta}) => !delta && referenceUploads>0 &&
-        uploads.some(row=>row.cropped && row.ink) && captions.every(row=>row.upright) &&
-        (id==="start" ? text.every(t=>captions.some(row=>row.text===t)) && uploads.some(row=>row.cropped && row.edge && row.ink) :
-          id==="shifted" ? text.slice(0,4).every(t=>captions.some(row=>row.text===t)) :
-            text.slice(0,2).every(t=>captions.some(row=>row.text===t)) && captions.every(row=>text.slice(0,2).includes(row.text))));
-      if (!valid || differentBytes(cropped[0].image,cropped[1].image)===0 ||
-          differentBytes(cropped[1].image,cropped[2].image)===0)
-        failLifecycle(name,JSON.stringify(out.padCaptionBounds));
-      else okLifecycle(name,"cropped captions match full source uploads through camera, edge and visibility changes");
-    } finally {
-      ctx.fillText = fillText;
-      gl.texSubImage2D = upload;
-      view.dispose(); stage.remove(); restoreFault();
-    }
-  }
 
   // Pad captions are glyph instances from a distance-field atlas: they upload no text texture, sit where
   // the 2D engine's captions sit (rotated, mirrored and via lands, a flipped board, numbers only), and
@@ -1601,12 +1419,13 @@ globalThis.waffleGpuPixels = async function (o = {}) {
       stages.push({stage,view});
       return {canvas,view,I:view.internals()};
     };
-    // One view holds glyph instances, the other the 2D engine's captions.
-    const glyph = make(), painted = make();
-    const frame = ({view,I}, pose, fault, opts = {}) => {
+    // One view holds glyph instances. The other is drawn by the 2D renderer (not an editor pane), whose captions
+    // are the reference.
+    const glyph = make(), painted = {...make(), twoD:true};
+    const frame = ({view,I,canvas,twoD}, pose, fault, opts = {}) => {
       setFault(fault);
-      view.restoreCamera({referenceScale:scale,scale,...pose}); view.render(board,defs,{...rest,...opts});
-      const surface = GPU().composite(I);
+      view.restoreCamera({referenceScale:scale,scale,...pose}); view.render(board,defs,{...rest,...opts,...(twoD ? {editorPane:false} : null)});
+      const surface = twoD ? canvas : GPU().composite(I);
       if (!surface) throw Error("no GPU frame for pad captions");
       return surface.getContext("2d").getImageData(0,0,surface.width,surface.height).data;
     };
@@ -1627,7 +1446,7 @@ globalThis.waffleGpuPixels = async function (o = {}) {
         for (const flipped of [false,true]) for (const [id,cx,cy,netNames] of [["start",0,0,true],["shifted",-1.4,1.35,true],["numberOnly",-1.4,1.35,false]]) {
           const pose = {cx,cy,flipped}, opts = {netNames};
           const shown = frame(glyph,pose,undefined,opts), bare = frame(glyph,pose,"padText",opts);
-          const reference = frame(painted,pose,"captions2D",opts);
+          const reference = frame(painted,pose,undefined,opts);
           const ink = strong(shown,bare);
           frames.push(shown);
           // Thinner strokes move edge pixels. A caption out of place would differ by about twice its ink.
@@ -1637,14 +1456,14 @@ globalThis.waffleGpuPixels = async function (o = {}) {
         const small = {cx:0,cy:0,scale:4,referenceScale:4};
         const hidden = strong(frame(glyph,small,undefined,{netNames:true}),frame(glyph,small,"padText",{netNames:true})) === 0;
         const status = GPU().stats(glyph.I);
-        out.padCaptions = {textures,textUpload:GPU().resourceCounters(glyph.I).textUpload,hidden,rows,renderer:status?.mode};
+        out.padCaptions = {textures,hidden,rows,renderer:status?.mode};
         const placed = rows.every(row => row.ink > 40 && row.referenceInk > 40 && row.apart < row.referenceInk * .6);
         // Hiding net names lays the same pads out again, with larger numbers and no via caption.
         const relaid = [1,4].every(n => strong(frames[n],frames[n+1]) > 40);
         // The covered glyphs of "Big9" are gone, as on the 2D engine's frame, on both sides of the board.
         const covered = [false,true].map(flipped => {
           const pose = {cx:9,cy:6,flipped}, opts = {netNames:false};
-          const shown = frame(glyph,pose,undefined,opts), bare = frame(glyph,pose,"padText",opts), reference = frame(painted,pose,"captions2D",opts);
+          const shown = frame(glyph,pose,undefined,opts), bare = frame(glyph,pose,"padText",opts), reference = frame(painted,pose,undefined,opts);
           return {flipped,ink:strong(shown,bare),referenceInk:strong(reference,bare),apart:strong(shown,reference)};
         });
         out.padCaptions.covered = covered;
@@ -1660,121 +1479,7 @@ globalThis.waffleGpuPixels = async function (o = {}) {
     }
   }
 
-  function panStripUpload() {
-    const key = "panStripUpload";
-    if (!/(?:Chrome|Chromium)\//.test(navigator.userAgent)) { okLifecycle(key,"skipped: Chromium direct strip path"); return; }
-    // The direct strips come from Chrome's accelerated canvas: scripts/gpu-pixels.sh gives this check its own launch.
-    if (!o.acceleratedCanvas) { okLifecycle(key,"skipped: runs in the accelerated-canvas launch"); return; }
-    const canvas = document.createElement("canvas");
-    canvas.style.cssText = "position:fixed;left:0;top:0;visibility:hidden;width:257px;height:183px";
-    document.body.append(canvas);
-    const view = WaffleCanvas.create(canvas), I = view.internals(), defs = new Map();
-    const doc = Waffle.sheet("pcb","Pan strip upload");
-    doc.outline = [[-25,-16],[25,-16],[25,16],[-25,16]];
-    doc.items = [
-      {kind:"label",id:"east",layer:"Silk",x:10.2,y:1,size:1.4,width:.18,text:"Pgq"},
-      {kind:"label",id:"west",layer:"Silk",x:-11.8,y:-1,size:1.6,width:.19,text:"Qjy"},
-      {kind:"label",id:"north",layer:"Silk",x:-2,y:-7.6,size:1.3,width:.16,text:"Ag"},
-      {kind:"label",id:"south",layer:"Silk",x:1,y:7.4,size:1.1,width:.18,text:"dj"},
-      {kind:"label",id:"corner",layer:"Silk",x:10.4,y:7.45,size:1.9,width:.21,text:"Jq"}
-    ];
-    const opts={editorPane:true,grid:false,origin:false,showUnrouted:false,netNames:false};
-    const opacity=PCB.layerAlpha("Silk"), rows=out.panStripUpload=[], priorFault=globalThis.__waffleGpuFault;
-    try {
-      // The strips are the 2D engine's: keep the lettering with it, at a layer opacity that leaves partial alpha.
-      globalThis.__waffleGpuFault="text2D";
-      PCB.setLayerOpacity("Silk",.63);
-      for (const flipped of [false,true]) {
-        const initial={cx:0,cy:0,scale:12,referenceScale:12,flipped};
-        view.restoreCamera(initial); view.render(doc,defs,{...opts,noReuse:true});
-        const gl=canvas.previousElementSibling?.getContext("webgl2");
-        if (!gl) throw Error("no GPU strip context");
-        const texSub=gl.texSubImage2D, fb=gl.createFramebuffer(), uploads=[], frames=[];
-        const dpr=I.cam()[6];
-        const pixels=()=>{
-          const c=GPU().composite(I);
-          if (!c) throw Error("no GPU strip frame");
-          return c.getContext("2d").getImageData(0,0,c.width,c.height).data;
-        };
-        gl.texSubImage2D=function(...args) {
-          const [target,level,x,y,w,h,format,type,source]=args;
-          const direct=source instanceof HTMLCanvasElement && source!==canvas;
-          if (args.length!==9 || target!==gl.TEXTURE_2D || level!==0 || format!==gl.RGBA ||
-              type!==gl.UNSIGNED_BYTE || !(direct || source instanceof ImageData))
-            return texSub.apply(this,args);
-          const tex=gl.getParameter(gl.TEXTURE_BINDING_2D), prior=gl.getParameter(gl.FRAMEBUFFER_BINDING);
-          const skip=gl.getParameter(gl.UNPACK_SKIP_ROWS), flip=gl.getParameter(gl.UNPACK_FLIP_Y_WEBGL);
-          const straight=!gl.getParameter(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL);
-          const expected=direct?source.getContext("2d").getImageData(0,0,w,h).data:source.data;
-          const out=texSub.apply(this,args), actual=new Uint8Array(w*h*4);
-          try {
-            gl.bindFramebuffer(gl.FRAMEBUFFER,fb);
-            gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,tex,0);
-            gl.readPixels(x,y,w,h,gl.RGBA,gl.UNSIGNED_BYTE,actual);
-          } finally {
-            gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,null,0);
-            gl.bindFramebuffer(gl.FRAMEBUFFER,prior);
-          }
-          let delta=0, max=0, alphaDelta=0, ink=0;
-          for(let i=0;i<actual.length;i++){
-            const row=Math.floor(i/(w*4)), j=(h-1-row)*w*4+i%(w*4);
-            const change=Math.abs(actual[i]-expected[j]);
-            if(change) delta++;
-            if(i%4===3) { if(change) alphaDelta++; if(expected[j]>0 && expected[j]<255) ink++; }
-            max=Math.max(max,change);
-          }
-          uploads.push({direct,rect:[x,y,w,h],source:[source.width,source.height],skip,flip,straight,delta,max,alphaDelta,ink});
-          return out;
-        };
-        try {
-          const start=GPU().resourceCounters(I).retainedFrames;
-          for(const [dx,dy] of [[13,-19],[-7,9],[3,1],[-1,-3],[-19,13]]) {
-            view.pan(dx/dpr,dy/dpr); view.moving(); view.render(doc,defs,opts);
-            frames.push({camera:view.camera(),pixels:pixels()});
-            if (gl.getParameter(gl.UNPACK_SKIP_ROWS)!==0 || gl.getParameter(gl.UNPACK_FLIP_Y_WEBGL))
-              throw Error("strip upload did not restore unpack state");
-          }
-          const retained=GPU().resourceCounters(I).retainedFrames-start;
-          const comparisons=[];
-          gl.texSubImage2D=texSub;
-          for(const frame of frames){
-            view.restoreCamera(frame.camera); view.render(doc,defs,{...opts,noReuse:true});
-            const fresh=pixels();
-            comparisons.push({bytes:differentBytes(frame.pixels,fresh),strong:differentPixels(frame.pixels,fresh,16)});
-          }
-          rows.push({flipped,dpr,retained,uploads,comparisons});
-        } finally {
-          gl.texSubImage2D=texSub;
-          gl.deleteFramebuffer(fb);
-        }
-      }
-      const passed=rows.every(row=>row.retained===5 && row.uploads.length>0 &&
-        row.uploads.every(u=>u.direct && u.flip && u.straight && !u.delta) &&
-        row.uploads.some(u=>u.ink>0 && u.skip>0 && u.rect[1]>0) &&
-        row.uploads.some(u=>u.rect[2]%2===1 || u.rect[3]%2===1) &&
-        row.uploads.some(u=>u.source[0]>u.rect[2] || u.source[1]>u.rect[3]) &&
-        row.uploads.some(u=>u.rect[2]>u.rect[3]) && row.uploads.some(u=>u.rect[3]>u.rect[2]) &&
-        row.comparisons.every(c=>!c.bytes));
-      if (passed) okLifecycle(key,"wrapped strips match full frames and the requested source texels");
-      else failLifecycle(key,JSON.stringify(rows.map(({uploads,...row})=>({...row,uploads:uploads.length,
-        direct:uploads.filter(u=>u.direct).length,incorrect:uploads.filter(u=>u.delta||!u.flip||!u.straight).slice(0,5),
-        oversized:uploads.filter(u=>u.skip>0 && u.ink>0).length}))));
-    } finally {
-      if (priorFault === undefined) delete globalThis.__waffleGpuFault; else globalThis.__waffleGpuFault = priorFault;
-      PCB.setLayerOpacity("Silk",opacity);
-      view.dispose(); canvas.remove();
-    }
-  }
 
-  function emptyBandPan() {
-    const readsImageData = /AppleWebKit/.test(navigator.userAgent) && !/Chrome\/|Chromium\//.test(navigator.userAgent);
-    if (!readsImageData) { okLifecycle("emptyBandPan", "skipped: empty textures are deferred on the WebKit upload path"); return; }
-    const result = gpuEmptyBandPan(GPU());
-    if (result.frames !== 8 || result.allocations || result.readbacks || result.clears || !result.refilled || !result.restored || !result.clearedInk || !result.validJump)
-      failLifecycle("emptyBandPan", JSON.stringify({frames:result.frames,allocations:result.allocations,
-        readbacks:result.readbacks,clears:result.clears,refilled:result.refilled,restored:result.restored,clearedInk:result.clearedInk,jumpBytes:result.jumpBytes,jumpMatches:result.jumpMatches}));
-    else okLifecycle("emptyBandPan", "blank strips need no writes, entering ink refills the band, and a pan clears old ink before it wraps");
-  }
 
   // A part's footprint text and designator are retained geometry: a pan that brings them into view
   // uploads no text band, shows them in the moving frame, and hides a label too small to read.
@@ -1808,7 +1513,7 @@ globalThis.waffleGpuPixels = async function (o = {}) {
       let moving, bytes;
       try {
         view.pan(-540,0); view.moving(); view.render(board,defs,opts);
-        moving = frame(); bytes = GPU().resourceCounters(I).textUpload;
+        moving = frame(); bytes = GPU().resourceCounters(I).coverageUpload;
       } finally { gl.texSubImage2D = upload; }
       const at = view.camera(), settled = exact(at);
       const shown = settled !== exact(at,["Silk"]) && settled !== exact(at,["Top"]);
@@ -1892,12 +1597,12 @@ globalThis.waffleGpuPixels = async function (o = {}) {
       stages.push({stage,view});
       return {canvas,view,I:view.internals()};
     };
-    // One view holds the retained guides, the other the 2D engine's.
-    const retained = make(), painted = make();
-    const surface = ({view,I}, pose, fault, opts = {}) => {
+    // One view holds the retained guides. The other is drawn by the 2D renderer (not an editor pane): the reference.
+    const retained = make(), painted = {...make(), twoD:true};
+    const surface = ({view,I,canvas,twoD}, pose, fault, opts = {}) => {
       setFault(fault);
-      view.restoreCamera({cx:0,cy:0,...pose}); view.render(board,defs,{...rest,...opts});
-      const c = GPU().composite(I);
+      view.restoreCamera({cx:0,cy:0,...pose}); view.render(board,defs,{...rest,...opts,...(twoD ? {editorPane:false} : null)});
+      const c = twoD ? canvas : GPU().composite(I);
       if (!c) throw Error("no GPU frame for guides");
       return c;
     };
@@ -1908,10 +1613,10 @@ globalThis.waffleGpuPixels = async function (o = {}) {
     try {
       const rows = [];
       for (const [id,pose] of [["near",{scale:22,referenceScale:22}],["flipped",{scale:22,referenceScale:22,flipped:true}],["far",{scale:9,referenceScale:9}]]) {
-        const shown = frame(retained,pose), bare = frame(retained,pose,undefined,none), reference = frame(painted,pose,"guides2D");
+        const shown = frame(retained,pose), bare = frame(retained,pose,undefined,none), reference = frame(painted,pose);
         // Thin dashes and hatch lines move edge pixels. Guides out of place would differ by about twice their ink.
         rows.push({id,ink:strong(shown,bare),referenceInk:strong(reference,bare),apart:strong(shown,reference)});
-        if (o.images === true) (out.images ??= {})["guides." + id] = {"2d":surface(painted,pose,"guides2D").toDataURL("image/png"),gpu:surface(retained,pose).toDataURL("image/png"),diff:surface(retained,pose,undefined,none).toDataURL("image/png")};
+        if (o.images === true) (out.images ??= {})["guides." + id] = {"2d":surface(painted,pose).toDataURL("image/png"),gpu:surface(retained,pose).toDataURL("image/png"),diff:surface(retained,pose,undefined,none).toDataURL("image/png")};
       }
       setFault(undefined);
       const {view,I,canvas} = retained, opts = {...rest,noReuse:false};
@@ -1928,7 +1633,7 @@ globalThis.waffleGpuPixels = async function (o = {}) {
       finally { gl.texSubImage2D = upload; }
       const at = view.camera(), exact = extra => { view.restoreCamera(at); view.render(board,defs,{...rest,...extra}); return shot(); };
       const settled = exact(), selected = ["area","band","upright","linear"].every(id => exact({selected:id}) !== settled);
-      out.guides = {textures,textUpload:GPU().resourceCounters(I).textUpload,retained:!!moving && moving === settled,selected,rows};
+      out.guides = {textures,retained:!!moving && moving === settled,selected,rows};
       const placed = rows.every(row => row.ink > 400 && row.referenceInk > 400 && row.apart < row.referenceInk * .6);
       if (textures || !moving || moving !== settled || !selected || !placed) failLifecycle(key,JSON.stringify(out.guides));
       else okLifecycle(key,"keep-outs, cutouts and dimensions upload no texture, sit where the 2D engine paints them at two scales and flipped, and take the selection colour");
@@ -2322,7 +2027,7 @@ globalThis.waffleGpuPixels = async function (o = {}) {
     const c = document.createElement("canvas"); c.width = c.height = 64;
     const reading = mark(c.getContext("2d", {willReadFrequently: true})), editor = mark(cv().getContext("2d"));
     out.canvasBackend = {editor, reading};
-    if (editor !== reading && !o.acceleratedCanvas) out.failures.push("canvas backend: the editor's canvas does not rasterise like a canvas made for reading");
+    if (editor !== reading) out.failures.push("canvas backend: the editor's canvas does not rasterise like a canvas made for reading");
   } catch (e) { out.failures.push("canvas backend: " + e.message); }
   if (o.fault) { delete globalThis.__waffleGpuFault; GPU().reset(); }
   return out;
@@ -2426,74 +2131,6 @@ async function gpuPowerVisibility(host, gpu, wait, until) {
   }
 }
 
-function gpuEmptyBandPan(GPU) {
-  const canvas = document.createElement("canvas");
-  canvas.style.cssText = "position:fixed;left:0;top:0;visibility:hidden;width:324px;height:240px";
-  document.body.append(canvas);
-  canvas.getContext("2d", {willReadFrequently:true});
-  const view = WaffleCanvas.create(canvas), I = view.internals(), board = Waffle.sheet("pcb", "Empty band during pan");
-  // The 2D engine's text bands, which hold text while its font modules load (fault text2D).
-  const priorFault = globalThis.__waffleGpuFault;
-  globalThis.__waffleGpuFault = "text2D";
-  const visible = {id:"pan-text",kind:"label",layer:"Top",x:0,y:0,text:"A",size:1.2,width:.13};
-  const outside = {id:"pan-outside",kind:"label",layer:"Mechanical 15",x:35,y:-2,text:"Refill",size:1.3,width:.16,angle:37,align:"center"};
-  const defs = new Map();
-  board.items = [{id:"pan-track",kind:"track",layer:"Top",width:.4,points:[[-4,4],[4,4]]},visible,outside];
-  const opts = {editorPane:true,grid:false,origin:false,showUnrouted:false,netNames:false};
-  function pan(dx) { view.pan(dx,0); view.moving(); view.render(board,defs,opts); }
-
-  try {
-    view.restoreCamera({cx:0,cy:0,scale:18,referenceScale:18});
-    view.render(board,defs,{...opts,noReuse:true});
-    const gl = canvas.previousElementSibling?.getContext("webgl2");
-    if (!gl) throw Error("empty band needs a real GPU context");
-    const texStorage = gl.texStorage2D, texUpload = gl.texSubImage2D;
-    const uploads = [];
-    let allocations = 0, clears = 0;
-    gl.texStorage2D = function (...args) { allocations++; return texStorage.apply(this,args); };
-    gl.texSubImage2D = function (...args) {
-      const data = args.at(-1);
-      if (data instanceof ImageData) uploads.push(data);
-      else if (data instanceof Uint8Array && !data.some(Boolean)) clears++;
-      return texUpload.apply(this,args);
-    };
-    try {
-      const base = GPU.resourceCounters(I).retainedFrames;
-      for (let i=0;i<8;i++) pan(-3);
-      const result = {frames:GPU.resourceCounters(I).retainedFrames-base,allocations,readbacks:uploads.length,clears};
-      const beforeRefill = GPU.composite(I)?.toDataURL(), before = view.camera();
-      uploads.length=0;
-      pan(-570);
-      const refilled = uploads.some(({data}) => data.some((a,i) => i%4===3 && a!==0));
-      const afterRefill = GPU.composite(I)?.toDataURL(), jumpBytes = GPU.resourceCounters(I).textUpload;
-      view.restoreCamera(before); view.moving(); view.render(board,defs,opts);
-      const restored = !!beforeRefill && beforeRefill === GPU.composite(I)?.toDataURL();
-      // The Top glyph is now near x=138 CSS px. Its physical texels move
-      // into the entering strip on the next pan and must be erased.
-      const priorClears = clears;
-      pan(-165);
-      const wrapped = GPU.composite(I)?.toDataURL(), wroteClear = clears > priorClears;
-      view.render(board,defs,{...opts,noReuse:true});
-      const clearedInk = wroteClear && !!wrapped && wrapped === GPU.composite(I)?.toDataURL();
-      // Compare the moving frame with a full overwrite at the same camera and opacity.
-      const clear = gl.clearBufferfv;
-      try {
-        gl.clearBufferfv = undefined;
-        view.restoreCamera(before); view.render(board,defs,{...opts,noReuse:true});
-        pan(-570);
-        const jumpMatches = afterRefill === GPU.composite(I)?.toDataURL();
-        const layerBytes = canvas.width * canvas.height * 4;
-        const gtk = WaffleCanvas.webKitGTK();
-        const validJump = jumpMatches && jumpBytes > 0 && (!gtk || jumpBytes < layerBytes / 4);
-        return {...result,refilled,restored,clearedInk,beforeRefill,afterRefill,jumpBytes,jumpMatches,validJump};
-      } finally { gl.clearBufferfv = clear; }
-    } finally { gl.texStorage2D = texStorage; gl.texSubImage2D = texUpload; }
-  } finally {
-    view.dispose(); canvas.remove();
-    if (priorFault === undefined) delete globalThis.__waffleGpuFault; else globalThis.__waffleGpuFault = priorFault;
-  }
-}
-
 // Wheel motion ends before the exact-camera timer. A repaint in that window
 // should keep the moving image until there is new content or the timer settles it.
 function gpuEarlySettle(GPU) {
@@ -2545,14 +2182,11 @@ function gpuEarlySettle(GPU) {
   }
 }
 
-// A continuous zoom out (a trackpad pinch: many small steps) reveals area that no retained layer
-// holds. Each step must not redraw the exact layers for its camera. The renderer prepares twice the
-// area at once and scales it, so an 8x zoom out needs about one build per halving of the scale.
-// mode "cap": a memory cap with room for the exact frame but not for wider bands. "throw": the build fails.
+// A continuous zoom out (a trackpad pinch: many small steps) reveals area that the world overlay painted for
+// the exact frame does not hold (here the boxes of selected text). Each step must not repaint that overlay for
+// its camera. The renderer paints twice the area at once and scales it, so an 8x zoom out needs about one
+// build per halving of the scale. mode "throw": the build fails.
 function gpuZoomOutGesture(GPU, mode = "") {
-  // Wider layers are text bands: keep this view's text with the 2D engine (fault text2D).
-  const priorFault = globalThis.__waffleGpuFault;
-  globalThis.__waffleGpuFault = "text2D";
   const canvas = document.createElement("canvas");
   canvas.style.cssText = "position:fixed;left:0;top:0;visibility:hidden;width:320px;height:200px";
   document.body.append(canvas);
@@ -2562,7 +2196,7 @@ function gpuZoomOutGesture(GPU, mode = "") {
   doc.outline = [[-160,-100],[160,-100],[160,100],[-160,100]];
   for (let x = -150; x <= 150; x += 25) for (let y = -100; y <= 100; y += 20)
     doc.items.push({kind:"label",id:`l${x},${y}`,layer:"Silk",x,y,size:4,width:.5,text:"SILK"});
-  const opts = {editorPane:true, grid:false, origin:false, showUnrouted:false};
+  const opts = {editorPane:true, grid:false, origin:false, showUnrouted:false, selectedIds:new Set(doc.items.map(item => item.id))};
   const pixels = () => {
     const image = GPU.composite(I);
     if (!image) throw Error("zoom out needs an actual GPU frame");
@@ -2574,16 +2208,15 @@ function gpuZoomOutGesture(GPU, mode = "") {
     const before = GPU.resourceCounters(I), start = GPU.stats(I), builds = start.wideBuilds || 0, steps = 20;
     // Only the wider build moves the camera (withCamera) on these frames.
     const withCamera = I.withCamera;
-    let attempts = 0, capMB = null;
+    let attempts = 0;
     I.withCamera = function (...a) { attempts++; if (mode === "throw") throw Error("injected wide build failure"); return withCamera.apply(this, a); };
-    if (mode === "cap") globalThis.__waffleGpuCapMB = capMB = +((start.gpuBytes + start.backingBytes + canvas.width * canvas.height * 2) / 1048576).toFixed(6);
     try { for (let i = 0; i < steps; i++) { view.zoom(.9); view.moving(); view.render(doc, defs, opts); } }
-    finally { I.withCamera = withCamera; if (mode === "cap") delete globalThis.__waffleGpuCapMB; }
+    finally { I.withCamera = withCamera; }
     const after = GPU.resourceCounters(I), alive = !!after && GPU.status(I).renderer === "gpu";
     if (mode) {
       const frames = after ? after.frames - before.frames : 0;
       return {mode, frames, fullFrames:after ? frames - (after.retainedFrames - before.retainedFrames) : null,
-        builds:(GPU.stats(I)?.wideBuilds || 0) - builds, attempts, alive, capMB};
+        builds:(GPU.stats(I)?.wideBuilds || 0) - builds, attempts, alive};
     }
     const moving = pixels();
     view.settle(); view.render(doc, defs, {...opts, noReuse:true});
@@ -2604,11 +2237,10 @@ function gpuZoomOutGesture(GPU, mode = "") {
       exactInk, unmatched:+(unmatched / ((w - 2) * (h - 2))).toFixed(4)};
   } finally {
     view.dispose(); canvas.remove();
-    if (priorFault === undefined) delete globalThis.__waffleGpuFault; else globalThis.__waffleGpuFault = priorFault;
   }
 }
 
-// Exercise the real zero-row coverage slice, with a frame boundary before the exact repaint.
+// Exercise the real coverage step of the settle job, with a frame boundary before the exact repaint.
 async function gpuTerminalOverlay(GPU) {
   const canvas = document.createElement("canvas");
   canvas.style.cssText = "position:fixed;left:0;top:0;width:320px;height:220px";
@@ -2673,7 +2305,9 @@ function gpuViewportScope(GPU) {
   const left = {id: "scope-left", kind: "label", x: 20, y: 10, size: 3, text: "Left", layer: "Silk"};
   const right = {...left, id: "scope-right", x: 77, text: "Right"};
   const track = {id: "scope-track", kind: "track", layer: "Top", width: .8, points: [[0, 16], [110, 16]]};
-  doc.items.push(left, right, track);
+  // Two layers that tie in PCB.order: the renderer asks canvas.js for the order it meets them in view.
+  const tied = ["Mechanical A", "Mechanical B"].map((layer, n) => ({id: "scope-tied-" + n, kind: "graphic", layer, width: .3, points: [[10 + n, 3], [100 + n, 3]]}));
+  doc.items.push(left, right, track, ...tied);
   const opts = {editorPane: true, netNames: false, viaMarks: false, grid: false, origin: false};
   const camera = cx => view.restoreCamera({cx, cy: 12, scale: 10, referenceScale: 1});
   let queries = 0;

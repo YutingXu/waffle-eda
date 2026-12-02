@@ -12,8 +12,7 @@
 #      CAPTURE_RASTER=board.view.case,... (include these cases' tile fingerprints in the result JSON)
 #      ROBUSTNESS=powerVisibility,contextLost,... (select lifecycle checks, with all other robustness checks off)
 #      CHROME_FLAGS="--flag ..." (extra Chrome switches)
-#      The cases run with Chrome's accelerated 2D canvas off, so every launch rasterises alike. A second launch
-#      with it on runs the lifecycle checks that need it (panStripUpload).
+#      Chrome runs with its accelerated 2D canvas off, so every launch rasterises alike.
 #      FAULTS=all|holes,offset,... the fault-injection matrix instead: every fault must fail the suite.
 #      CALIBRATE=1 (with BUDGETS=none) writes this run's per-case budgets to tests/canvas/gpu-pixels-budgets.json.
 # Exit: 0 every case within budget (or skipped: no WebGL2 with --skip-if-no-webgl), 1 a case over budget, 2 no run.
@@ -77,9 +76,8 @@ proc = subprocess.Popen([chrome, "--headless=new", "--no-first-run", "--allow-fi
     "--user-data-dir=" + tmp + "/prof", "--remote-debugging-port=%d" % port, "--window-size=1440,900", "--force-device-scale-factor=" + dpr,
     # The getContext hint above is not enough: in most launches Chrome 158 kept the editor's canvas accelerated,
     # with different budgets failing from one launch to the next. With no accelerated 2D canvas every launch
-    # gives the same frames (WebGL is unaffected). ACCELERATED_CANVAS=1 is the second launch below.
-    *([] if os.environ.get("ACCELERATED_CANVAS") else ["--disable-accelerated-2d-canvas"]),
-    *os.environ.get("CHROME_FLAGS", "").split(), "about:blank"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    # gives the same frames (WebGL is unaffected).
+    "--disable-accelerated-2d-canvas", *os.environ.get("CHROME_FLAGS", "").split(), "about:blank"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 try:
     tab = None
     for _ in range(150):
@@ -115,7 +113,6 @@ try:
             opts["budgets"] = thresholds.get("chrome", {})
             if float(dpr) == 1: opts["raster"] = thresholds.get("_raster", {}).get("chrome", {})
     if os.environ.get("CAPTURE_RASTER"): opts["captureRaster"] = os.environ["CAPTURE_RASTER"].split(",")
-    if os.environ.get("ACCELERATED_CANVAS"): opts["acceleratedCanvas"] = True
     if os.environ.get("FAULT"): opts["fault"] = os.environ["FAULT"]; opts["robust"] = False; opts["images"] = False
     r = call("Runtime.evaluate", expression="waffleGpuPixels(%s).then(o=>JSON.stringify(o)).catch(e=>'ERR '+e.message+' '+e.stack)" % json.dumps(opts), awaitPromise=True, returnByValue=True)
     v = r.get("result", {}).get("result", {}).get("value")
@@ -129,17 +126,3 @@ try:
     sys.exit(rep.report(o, outp, images, "Chrome", skip == "1"))
 finally: proc.kill()
 PY
-rc=$?
-# Lifecycle checks of Chrome's accelerated 2D canvas (its direct canvas-to-texture strips) need a launch with it on.
-# They run on the smallest board; the pixel cases above keep the launch without it.
-accelerated=(panStripUpload)
-if [[ -z ${ACCELERATED_CANVAS:-} && -z ${FAULT:-} && -z ${CALIBRATE:-} ]] && (( rc < 2 )); then
-  want=()
-  for check in $accelerated; do [[ -z ${ROBUSTNESS:-} || ,$ROBUSTNESS, == *,$check,* ]] && want+=($check); done
-  if (( $#want )); then
-    res=$(ACCELERATED_CANVAS=1 ROBUSTNESS=${(j:,:)want} BOARDS=starter CASES=base VIEWS=fit IMAGES= BUDGET= CAPTURE_RASTER= zsh $0 2>&1); rc2=$?
-    print -r -- "$res" | grep -E "^  robustness |^FAIL  robustness " | sed 's/^  robustness /  robustness (accelerated canvas) /'
-    if (( rc2 )); then print "FAIL  GPU pixel test (Chrome, accelerated canvas): exit $rc2"; (( rc )) || rc=1; fi
-  fi
-fi
-exit $rc

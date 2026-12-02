@@ -120,13 +120,12 @@ globalThis.WaffleCanvas = (() => {
     ctx.beginPath();
     ctx.arc(x, y, Math.max(0, r), 0, Math.PI * 2);
   }
-  function textAt(ctx, text, x, y, size, ink, align = "left", weight = 500, mono = false, glyphBounds) {
+  function textAt(ctx, text, x, y, size, ink, align = "left", weight = 500, mono = false) {
     ctx.font = weight + " " + size + "px " + (mono ? monoFont : labelFont);
     ctx.textAlign = align;
     ctx.textBaseline = "alphabetic";
     ctx.fillStyle = ink;
     ctx.fillText(text, x, y);
-    glyphBounds?.(ctx,text,x,y);
   }
   const copper=PCB.color;
   function drawPad(ctx, p, scale, selected, boardView, parent = null, opts={}) {
@@ -188,21 +187,12 @@ globalThis.WaffleCanvas = (() => {
     return v;
   }
   // Screen px (WebKit rounds tiny fonts); net over number by cap height, no overlap.
-  function padText(ctx,p,g,scale,opts,parent,land,layer,glyphBounds){
+  function padText(ctx,p,g,scale,opts,parent,land){
     const number=parent?String(p.number??""):"", net=opts.netNames===false?"":String(PCB.padNet(p,parent)||"");
-    const {at,angle,mirror}=WaffleResolvedLand.place(g,parent);
-    if(land===undefined){
-      // A retained caption band starts in board space, with no layer or item opacity applied.
-      ctx.translate(...at);
-      const via=!parent&&p.kind==="via";
-      const selected=chosen(parent||p,opts)||opts.highlight&&PCB.padNet(p,parent)===opts.highlight;
-      ctx.globalAlpha*=PCB.layerAlpha(layer)*(via?PCB.opacity.via:PCB.opacity.pad);
-      land=via?PCB.viaInk(p,opts,selected):PCB.ink(layer,p,opts,selected);
-    }else{
-      // The exact painter is already at the land, in its rotated and possibly mirrored frame.
-      if(mirror)ctx.scale(-1,1);
-      ctx.rotate(-A.rad(angle));
-    }
+    const {angle,mirror}=WaffleResolvedLand.place(g,parent);
+    // The painter is already at the land, in its rotated and possibly mirrored frame.
+    if(mirror)ctx.scale(-1,1);
+    ctx.rotate(-A.rad(angle));
     if(opts.flipped)ctx.scale(-1,1);
     const quarter=Math.abs(Math.round(angle/90))%2===1;
     const sw=(quarter?g.h:g.w)*scale, sh=(quarter?g.w:g.h)*scale;
@@ -211,12 +201,12 @@ globalThis.WaffleCanvas = (() => {
     const hole=p.drill>0, fit=(t,k)=>Math.min(sh*k,sw*.85/(.62*t.length+.3)), c=.74;
     const ns=fit(net,.24), us=fit(number,.22), half=((ns+us)*c+.22*Math.max(ns,us))/2;
     if(net && number && !hole && ns>=6 && us>=6){
-      textAt(ctx,net,0,ns*c-half,ns,ink,"center",500,true,glyphBounds);
-      textAt(ctx,number,0,half,us,ink,"center",600,true,glyphBounds);
+      textAt(ctx,net,0,ns*c-half,ns,ink,"center",500,true);
+      textAt(ctx,number,0,half,us,ink,"center",600,true);
       return;
     }
     const text=number||(hole&&(parent||p.kind!=="via")?"":net), size=fit(text,.45);
-    if(text && size>=5)textAt(ctx,text,0,size*c/2,size,ink,"center",600,true,glyphBounds);
+    if(text && size>=5)textAt(ctx,text,0,size*c/2,size,ink,"center",600,true);
   }
   function drawRegionPath(ctx,item) {
     const region=PCB.curvedRegion(item);
@@ -225,19 +215,18 @@ globalThis.WaffleCanvas = (() => {
     for(const contour of [region.contour,...region.cutouts])WaffleBoardShape.traceContour(ctx,contour,true);
     return true;
   }
-  function drawShape(ctx, s, kind, scale, selected, substrate, boardInk, layer, bandBounds) {
+  function drawShape(ctx, s, kind, scale, selected, substrate, boardInk, layer) {
     const pcb = kind === "pcb";
     const silk = s.style === "silk" || /silk|overlay/i.test(s.layer || "");
     const packageBody=s.style==="package";
     const ink = boardInk || (selected ? (pcb ? color.lightSelect : color.select) :
       pcb ? (packageBody ? color.packageEdge : silk ? (substrate ? color.silk : "#64736b") : copper(s.layer)) : color.ink);
     ctx.strokeStyle=ink;
-    if (s.kind === "text" && pcb && T) { T.draw(ctx,s,scale,ink,{layer:layer??s.layer},bandBounds); return; }
+    if (s.kind === "text" && pcb && T) { T.draw(ctx,s,scale,ink,{layer:layer??s.layer}); return; }
     if (s.kind !== "text" && pcb && s.keepout && globalThis.WafflePCBDraw) {
-      if (!WafflePCBDraw.drawKeepout(ctx,s,{scale,ink,bandBounds})) bandBounds?.(null);
+      WafflePCBDraw.drawKeepout(ctx,s,{scale,ink});
       return;
     }
-    bandBounds?.(null);
     if (s.kind === "text") {
       ctx.save(); ctx.translate(s.x, s.y); ctx.rotate(A.rad(s.angle || 0));
       textAt(ctx,s.text,0,0,s.size || (pcb ? .7 : 1.5),ink,s.align || "left",500,pcb);
@@ -556,7 +545,7 @@ globalThis.WaffleCanvas = (() => {
     return opts.layerMode==="dim"&&!PCB.onLayer(boardLayer(i),opts.layer||"Top",i)?null:c;
   }
   const schematicStrokeWidth=i=>i.width||i.schPaint?.width||(i.kind==="wire"?.254:.2);
-  function drawItem(ctx,i,doc,defs,scale,opts,substrate,bandBounds) {
+  function drawItem(ctx,i,doc,defs,scale,opts,substrate) {
     if(opts.hideRegionGuides&&i.cutout)return;
     if(doc.schRestored && SCH)i=SCH.displayItem(doc,i);
     if(i.kind==="imageMarkup")return;
@@ -582,7 +571,8 @@ globalThis.WaffleCanvas = (() => {
       drawPart(ctx,i,doc.schRestored&&SCH?SCH.displayDef(doc,i,getDef(defs,i,doc)):getDef(defs,i,doc),doc.kind,scale,opts,substrate);
       if (selected) pcb ? boardSelectionBox(ctx,partBox(i,partGeom(getDef(defs,i,doc),doc.kind,i)),scale) : schBox(partBox(i,partGeom(getDef(defs,i,doc),doc.kind,i)));
     } else if (i.keepout===true && pcb && i.points && globalThis.WafflePCBDraw) {
-      return WafflePCBDraw.drawKeepout(ctx,i,{scale,ink:selected||lit?accent:PCB.ink(boardLayer(i),i,opts,false),bandBounds});
+      WafflePCBDraw.drawKeepout(ctx,i,{scale,ink:selected||lit?accent:PCB.ink(boardLayer(i),i,opts,false)});
+      return;
     } else if (i.dimension && pcb && globalThis.WafflePCBDraw) {
       WafflePCBDraw.drawDimension(ctx,i,{scale,ink:selected||lit?accent:PCB.ink(boardLayer(i),i,opts,false)});
     } else if (i.points) {
@@ -620,9 +610,9 @@ globalThis.WaffleCanvas = (() => {
       }
       if(pcb&&T&&i.kind==="label"){
         const text=boardText(i,doc);
-        T.draw(ctx,text,scale,selected || lit ? accent : PCB.ink(boardLayer(i),i,opts,false),{layer:boardLayer(i)},bandBounds);
+        T.draw(ctx,text,scale,selected || lit ? accent : PCB.ink(boardLayer(i),i,opts,false),{layer:boardLayer(i)});
         if(selected)boardSelectionBox(ctx,T.hitBox(text),scale);
-        return bandBounds && !selected;
+        return;
       }
       ctx.save();ctx.translate(i.x,i.y);ctx.rotate(A.rad(i.angle || 0));
       const d=labelData(i,pcb), ink=selected || lit ? accent : pcb ? PCB.ink(boardLayer(i),i,opts,false) : i.kind==="netlabel"?color.wire:color.ink;
@@ -651,7 +641,7 @@ globalThis.WaffleCanvas = (() => {
       if(opts.hide?.has(i))continue; // collab-object-motion.js
       const batched=lod?.info.get(i),skip=batched&&lod.skip?.has(batched.chunk);
       if(i.kind!=="part"){
-        if(batched && !skip && !batches.special(i,batched,opts,scale) || opts.gpu?.(i))continue;
+        if(batched && !skip && !batches.special(i,batched,opts,scale))continue;
         const layer=boardLayer(i);
         if(!names?.has(layer) && boardVisible(i,opts))bucket(layer)?.items.push(i);
         for(const opening of PCB.traceOpenings(i,layer))if(boardVisible(opening,opts))bucket(opening.layer)?.items.push(opening);
@@ -660,12 +650,10 @@ globalThis.WaffleCanvas = (() => {
       const def=getDef(defs,i,doc),fp=def?.footprint;
       if(!fp)continue;
       let shown=false;
-      // A renderer that keeps this part's lettering as geometry draws it in its layer pass (canvas-gpu.js).
-      const retained=!!opts.gpuText?.(i);
       const groups=batched && !skip && !batches.special(i,batched,opts,scale)?batches.groups(batched,scale,opts):PCB.footprintLayers(i,fp);
       for(const group of groups){
         if(!PCB.visible(group.layer,null,opts))continue;
-        if(!opts.gpu || group.shapes.some(s=>s.kind==="text"?!retained:(s.cutout||s.keepout)&&!opts.gpuGuides))bucket(group.layer)?.parts.push(i,group);
+        bucket(group.layer)?.parts.push(i,group);
         if(selectedParts)shown=shown || group.shapes.length>0 || group.pads.some(p=>PCB.visible(group.layer,p,opts));
       }
       if(names){
@@ -673,10 +661,10 @@ globalThis.WaffleCanvas = (() => {
           if(!names.has(layer) && PCB.visible(layer,i,opts))names.add(layer);
       }else for(const row of PCB.partText(doc,i,def)){
         if(!PCB.visible(row.text.layer,i,opts))continue;
-        if(!retained)bucket(row.text.layer).labels.push(i,row);
+        bucket(row.text.layer).labels.push(i,row);
         shown=true;
       }
-      if(selectedParts && shown && !opts.skipPartBoxes && chosen(i,opts))selectedParts.push(i);
+      if(selectedParts && shown && chosen(i,opts))selectedParts.push(i);
     }
     if(lod)for(const l of lod.layers)bucket(l);
     // Flipped board: bottom layers paint above top layers.
@@ -684,9 +672,8 @@ globalThis.WaffleCanvas = (() => {
     const ordered=[...layers.values()].sort((a,b)=>layerRank(a.layer,opts,opts.flipped)-layerRank(b.layer,opts,opts.flipped));
     return {ordered,selectedParts};
   }
-  function drawBoard(ctx,items,doc,defs,scale,opts,pours,viewport,lod,painted,bandBounds,layers){
-    const {ordered,selectedParts}=layers||collectBoardLayers(items,doc,defs,scale,opts,pours,viewport,lod);
-    if(bandBounds && (lod || selectedParts.length)) bandBounds(null);
+  function drawBoard(ctx,items,doc,defs,scale,opts,pours,viewport,lod){
+    const {ordered,selectedParts}=collectBoardLayers(items,doc,defs,scale,opts,pours,viewport,lod);
     if(opts.partBoxesOnly){
       for(const i of selectedParts)boardSelectionBox(ctx,partBox(i,getDef(defs,i,doc).footprint),scale);
       return;
@@ -703,10 +690,8 @@ globalThis.WaffleCanvas = (() => {
       const clip = opts.clipLayer?.(pass.layer,viewport);
       if (clip) {ctx.save();boardPath(ctx,clip,WaffleBoardShape);ctx.clip("evenodd");}
       if(pass.pours.length){
-        bandBounds?.(null);
         ctx.save();ctx.globalAlpha=base*see.pour;
         for(const region of pass.pours){
-          painted?.(region,region.bounds);
           ctx.fillStyle=PCB.ink(region.layer,region,opts,opts.highlight && opts.highlight===region.net);
           if(!(viewport&&hasPath2D&&globalThis.WaffleCanvasFast?.paintPour(ctx,region,viewport)))WafflePCBPours.paint(ctx,region);
         }
@@ -715,34 +700,28 @@ globalThis.WaffleCanvas = (() => {
       if(lod)batches.draw(ctx,lod,pass.layer,LOD_CATS_ITEMS,scale,opts,fade,see);
       for(const i of pass.items){
         fade(i.kind==="track"?see.track:i.kind==="via"?see.via:i.kind==="pad"?see.pad:1);
-        painted?.(i);
-        const bounded=drawItem(ctx,i,doc,defs,scale,opts,true,bandBounds);
-        if(bandBounds && !bounded)bandBounds(null);
+        drawItem(ctx,i,doc,defs,scale,opts,true);
       }
       fade(1);
       if(lod)batches.draw(ctx,lod,pass.layer,LOD_CATS_PARTS,scale,opts,fade,see);
       for(let n=0;n<pass.parts.length;n+=2){
-        const i=pass.parts[n],group=pass.parts[n+1],selected=chosen(i,opts),retained=!!opts.gpuText?.(i);
+        const i=pass.parts[n],group=pass.parts[n+1],selected=chosen(i,opts);
         ctx.save();ctx.translate(i.x,i.y);ctx.rotate(A.rad(i.angle||0));if(i.mirror)ctx.scale(-1,1);
         for(const s of group.shapes){
-          if(opts.hideRegionGuides&&s.cutout || opts.gpu && s.kind!=="text"&&(opts.gpuGuides||!s.cutout&&!s.keepout) || retained&&s.kind==="text")continue;
+          if(opts.hideRegionGuides&&s.cutout)continue;
           const lit=opts.highlight && s.net===opts.highlight,ink=PCB.ink(pass.layer,s,opts,selected||lit);
           const shape=footprintText(s,i,doc);
-          // One visible glyph proves this band contains ink. Keep drawing its remaining glyphs.
-          if(painted && painted(i,s.kind==="text"&&T?T.paintBox(shape,{frame:i,layer:pass.layer}):null))painted=null;
           if(s.kind==="text" && (i.mirror || T && s.upright)){
             ctx.save();if(i.mirror)ctx.scale(-1,1);ctx.rotate(-A.rad(i.angle||0));ctx.translate(-i.x,-i.y);
-            if(T)T.draw(ctx,shape,scale,ink,{frame:i,layer:pass.layer},bandBounds);
-            else drawShape(ctx,PCB.placeText(shape,i,pass.layer),"pcb",scale,selected,true,ink,pass.layer,bandBounds);
+            if(T)T.draw(ctx,shape,scale,ink,{frame:i,layer:pass.layer});
+            else drawShape(ctx,PCB.placeText(shape,i,pass.layer),"pcb",scale,selected,true,ink,pass.layer);
             ctx.restore();
-          }else drawShape(ctx,shape,"pcb",scale,selected,true,ink,pass.layer,bandBounds);
+          }else drawShape(ctx,shape,"pcb",scale,selected,true,ink,pass.layer);
         }
         if(group.pads.length)fade(see.pad);
         for(const p of group.pads){
-          if(opts.gpu || !PCB.visible(pass.layer,p,opts))continue;
+          if(!PCB.visible(pass.layer,p,opts))continue;
           const lit=opts.highlight && (i.pinNets?.[p.number]??p.net)===opts.highlight;
-          painted?.(i);
-          bandBounds?.(null);
           drawPad(ctx,p,scale,selected||lit,true,i,opts);
         }
         fade(1);
@@ -751,11 +730,9 @@ globalThis.WaffleCanvas = (() => {
       for(let n=0;n<pass.labels.length;n+=2){
         const i=pass.labels[n],row=pass.labels[n+1],text=row.text;
         if(text.size*scale<=(row.kind==="designator"?2.4:3.3))continue;
-        if(painted && painted(i,partTextBounds(row,doc)))painted=null;
         const ink=PCB.ink(pass.layer,i,opts,chosen(i,opts));
-        if(T)T.draw(ctx,boardText(text,doc),scale,ink,{lod:0},bandBounds);
+        if(T)T.draw(ctx,boardText(text,doc),scale,ink,{lod:0});
         else{
-          bandBounds?.(null);
           const {x,y,angle,mirror,vertical,horizontal}=fallbackLabel(text);
           ctx.save();ctx.translate(x,y);ctx.rotate(A.rad(angle));if(mirror)ctx.scale(-1,1);
           const baseline=vertical==="top"?text.size:vertical==="middle"?text.size/2:0;
@@ -1070,7 +1047,7 @@ globalThis.WaffleCanvas = (() => {
     let ctx=canvas.getContext("2d");
     let scale=8, referenceScale=8, cx=0, cy=0, width=0,height=0,dpr=1;
     // This view's internals for canvas-fast.js (lazy).
-    const I={netLabels:()=>netLabels,canvas,paint,sync,worldToScreen,drawItem,frame:()=>last,openingOverview:()=>!!openingOverview,armIdle:()=>armIdle(),repaint:cameraChanged=>repaint?.(cameraChanged && !!gesture),surfacesLost(){finishGesture();shown=null;},size:null,drawBoard,collectBoardLayers,paintTop,query,lodFor,canBatch,paintLayers,paintOrder,pourState,pourFrame,airwireConnectivity,padText,cam:()=>[cx,cy,scale,flipped,width,height,dpr],
+    const I={netLabels:()=>netLabels,canvas,paint,sync,worldToScreen,drawItem,frame:()=>last,openingOverview:()=>!!openingOverview,armIdle:()=>armIdle(),repaint:cameraChanged=>repaint?.(cameraChanged && !!gesture),surfacesLost(){finishGesture();shown=null;},size:null,drawBoard,paintTop,query,canBatch,paintLayers,paintOrder,pourState,pourFrame,airwireConnectivity,cam:()=>[cx,cy,scale,flipped,width,height,dpr],
       // Runs f with the camera at (x, y, s), then restores it (canvas-gpu.js prepares a wider gesture layer).
       withCamera(x,y,s,f){const a=cx,b=cy,k=scale;cx=x;cy=y;scale=s;try{return f();}finally{cx=a;cy=b;scale=k;}},
       // Exposed pan strips in the caller's units, [x0, y0, x1, y1]. The full-width strip owns the corner.
