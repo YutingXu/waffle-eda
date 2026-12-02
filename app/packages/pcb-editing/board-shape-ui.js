@@ -193,9 +193,12 @@ globalThis.WaffleBoardShapeUI = (() => {
     if (first?.kind !== "pcb") { ctx.info?.("Open a board layout to edit its shape."); return null; }
     ensureCss();
     // Undo replaces the editor's project, so look the document up on each use.
-    const live = () => ctx.currentProject?.()?.documents?.find(x => x.id === first.id) || first;
+    const NH = () => globalThis.WaffleNavHost;
+    const found = () => (ctx.currentProject?.() || NH()?.currentProject?.())?.documents?.find(x => x.id === first.id);
+    const live = () => found() || first;
     const u = unitsOf(ctx), DXF = globalThis.WaffleDXF;
-    let selectTab = null, importApi = null, cleanupFn = null, closed = false;
+    let selectTab = null, importApi = null, cleanupFn = null, closed = false, offs = [];
+    let queued = null; // a drawing handed to a reopen before the Import tab was built
 
     return globalThis.WaffleShell.openTool({
       id: "board-shape",
@@ -208,7 +211,7 @@ globalThis.WaffleBoardShapeUI = (() => {
       rememberPosition: true,
       tearable: true,
       className: "ui-split-dialog bsh-dialog",
-      args: opts,
+      args: {...opts, docId: first.id},
       build(sctx) {
         const tDoc = () => sctx.doc(), tWin = () => sctx.win();
         const bel = (tag, text, cls, attrs) => elIn(tDoc(), tag, text, cls, attrs);
@@ -448,7 +451,7 @@ globalThis.WaffleBoardShapeUI = (() => {
           const pick = bel("div", null, "bsh-row"), info = bel("p", "Choose an ASCII DXF exported from your MCAD tool (R12 to R2018).", "bsh-note");
           pick.append(bbtn("Choose DXF file…", async () => {
             if (!ctx.pickFile) { say("File picking is unavailable in this build.", "error"); return; }
-            const f = await ctx.pickFile([".dxf"]);
+            const f = await ctx.pickFile([".dxf"], {doc: tDoc()});
             if (!f) return;
             say("Reading " + f.name + "…");
             // Browser File, or a host object with text/bytes/content.
@@ -537,8 +540,9 @@ globalThis.WaffleBoardShapeUI = (() => {
             syncPrimary();
           }
           importApi = {load};
-          if (opts.dxfTranslation) load(opts.dxfTranslation.provenance.files[0].name, null, opts.dxfTranslation);
-          else if (opts.dxfText) load(opts.dxfName || "drawing.dxf", opts.dxfText);
+          const given = queued || opts; queued = null;
+          if (given.dxfTranslation) load(given.dxfTranslation.provenance.files[0].name, null, given.dxfTranslation);
+          else if (given.dxfText) load(given.dxfName || "drawing.dxf", given.dxfText);
           else preview(view, {empty: "No drawing loaded."});
           return {
             disabled: () => !plan || plan.kind === "shape" && !plan.res.shape,
@@ -640,21 +644,47 @@ globalThis.WaffleBoardShapeUI = (() => {
         };
         cleanupFn = cleanupFollow;
 
+        // The tool is not modal: the outline can change on the canvas, by undo or from another
+        // window while it is open. The tabs that show the current shape repaint from the board as
+        // it is now, so a typed dimension resizes that shape and not the one painted earlier.
+        const host = NH();
+        const repaint = () => {
+          if (closed) return;
+          if (host && !found()) { sctx.close(); return; }
+          refreshHead();
+          if ((tab === "dims" || tab === "define") && T[tab].built) T[tab].api.show?.();
+        };
+        offs = [
+          host?.on?.("change", repaint),
+          host?.on?.("replace", detail => { if (detail?.sameProject) repaint(); }),
+          // Another board came to the front: the tool works on that board from here on.
+          host?.on?.("document", () => {
+            if (closed) return;
+            const cur = host.doc?.();
+            if (cur?.kind === "pcb" && cur.id !== first.id) open({...ctx, doc: cur}, {});
+            else repaint();
+          })
+        ];
+
         refreshHead();
         const initial = T[opts.tab] ? opts.tab : (ctx.selection?.() || []).length ? "define" : current(live()) ? "dims" : "wizard";
         select(initial);
         return {content, footer: footFrag};
       },
+      // A second open switches tab or loads a drawing. One for another board cannot reuse this
+      // instance (it is bound to its board), so the surface rebuilds from the new call.
       onReuse(sctx, nextOpts = {}) {
+        if (nextOpts?.docId && nextOpts.docId !== first.id) return false;
         if (!selectTab) return;
         const target = nextOpts?.tab && ["define", "dims", "wizard", "import", "export"].includes(nextOpts.tab) ? nextOpts.tab : null;
         if (target) selectTab(target);
-        if (nextOpts?.dxfTranslation) {
+        if (nextOpts?.dxfTranslation || nextOpts?.dxfText) {
+          // The Import tab loads its sources on first use: until it is built, it picks the
+          // drawing up from here when it is.
+          if (!importApi) { queued = nextOpts; selectTab("import"); return; }
           selectTab("import");
-          importApi?.load(nextOpts.dxfTranslation.provenance.files[0].name, null, nextOpts.dxfTranslation);
-        } else if (nextOpts?.dxfText) {
-          selectTab("import");
-          importApi?.load(nextOpts.dxfName || "drawing.dxf", nextOpts.dxfText);
+          if (nextOpts.dxfTranslation) importApi.load(nextOpts.dxfTranslation.provenance.files[0].name, null, nextOpts.dxfTranslation);
+          else importApi.load(nextOpts.dxfName || "drawing.dxf", nextOpts.dxfText);
         }
       },
       onHostChange() {},
@@ -662,6 +692,8 @@ globalThis.WaffleBoardShapeUI = (() => {
         closed = true;
         cleanupFn?.();
         cleanupFn = null;
+        offs.forEach(f => f?.());
+        offs = [];
         selectTab = null;
         importApi = null;
       }

@@ -18,7 +18,7 @@ module.exports=async function componentMatch(browser){
       matchFixture.reopen(sch);
     });
     const dlg=page.locator('[data-tool-surface="eco"]'),rows=dlg.locator(".eco-matches tbody tr");
-    const execute=dlg.locator(".eco-actions button").last();
+    const execute=dlg.locator(".ui-tool-foot button").last();
     await rows.nth(1).waitFor();assert.ok(await execute.isDisabled());
     assert.doesNotMatch(await rows.first().locator("td").first().innerText(),/ mm\)/);
     assert.ok((await rows.first().locator("option").allTextContents()).every(label=>!label.includes(" mm)")));
@@ -37,7 +37,7 @@ module.exports=async function componentMatch(browser){
     await pair("R1","p2");await pair("R2","");
     assert.ok(await execute.isDisabled());
     await dlg.getByRole("combobox",{name:"Unpaired footprint R1"}).selectOption("remove");
-    await page.waitForFunction(()=>!document.querySelector(".eco-actions button:last-child").disabled);
+    await page.waitForFunction(()=>![...document.querySelectorAll('[data-tool-surface="eco"] .ui-tool-foot button')].pop().disabled);
     await execute.click();
     if(await execute.getAttribute("class").then(c=>c?.includes("is-armed")))await execute.click();
     await dlg.locator(".eco-report h3").waitFor();assert.deepEqual(await page.evaluate(()=>matchFixture.pcb.items.map(p=>[p.ref,p.value,p.id==="p2"]).sort()),[["R1","47k",true],["R2","10k",false]]);

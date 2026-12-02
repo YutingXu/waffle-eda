@@ -82,6 +82,8 @@
 .eco-detail[hidden] {display:none}
 .eco-detail strong {font-family:var(--mono)}
 .eco-why {margin:var(--s-4) 0 0;color:var(--muted);line-height:var(--lh)}
+.eco-detail-narrow {display:none}
+.eco-detail-msg {margin:0;flex:1 1 12em;color:var(--muted);overflow-wrap:anywhere}
 .eco-warn {margin:var(--s-8) var(--s-16) 0;max-height:22vh;overflow:auto;flex-direction:column;align-items:stretch;flex:0 0 auto}
 .eco-report {margin:var(--s-8) var(--s-16) 0;max-height:22vh;overflow:auto;flex-direction:column;align-items:stretch;flex:0 0 auto}
 .eco-warn[hidden],.eco-report[hidden],.eco-diff[hidden],.eco-notes[hidden] {display:none}
@@ -124,6 +126,8 @@
   .eco-changes-table .eco-what {min-width:0}
   .eco-stale,.eco-warn,.eco-report {margin:var(--s-6) var(--s-12) 0}
   .eco-detail,.eco-diff,.eco-notes {padding-inline:var(--s-12)}
+  /* The Message and Never Sync columns are hidden at this width: the detail strip shows them. */
+  .eco-detail-narrow {display:flex;flex-wrap:wrap;align-items:center;gap:var(--s-8);margin-top:var(--s-6)}
   .eco-settings {padding:var(--s-12)}
   .eco-dialog > .ui-tool-foot {flex-wrap:wrap}
   .eco-dialog > .ui-tool-foot > .ui-split-foot-start {flex-wrap:wrap}

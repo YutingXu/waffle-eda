@@ -99,6 +99,10 @@ globalThis.WaffleThermalView = (() => {
       onHostChange() {
         (activeWin().requestAnimationFrame || globalThis.requestAnimationFrame)(() => ui?.redrawMap?.());
       },
+      // A dock sash, float or window resize: the preview bitmap is drawn for the canvas's size.
+      onResize() {
+        (activeWin().requestAnimationFrame || globalThis.requestAnimationFrame)(() => ui?.redrawMap?.());
+      },
       onClose() {
         job?.cancel(); job = null;
         save();
@@ -218,7 +222,7 @@ globalThis.WaffleThermalView = (() => {
     const rect = canvas.getBoundingClientRect();
     const w = Math.max(240, Math.round(rect.width || 440));
     const h = Math.max(150, Math.round(rect.height || 204));
-    const dpr = Math.min(2, globalThis.devicePixelRatio || 1);
+    const dpr = Math.min(2, activeWin().devicePixelRatio || globalThis.devicePixelRatio || 1);
     if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
       canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
     }
@@ -766,7 +770,9 @@ globalThis.WaffleThermalView = (() => {
   function image(R, li, dark) {
     const key = R.stamp + "|" + li + "|" + dark;
     if (images.has(key)) return images.get(key);
-    const g = R.res.grid, lay = R.res.layers[li], c = activeDoc().createElement("canvas");
+    // Painted onto the board in the editor's window, so it belongs to the editor's document: one
+    // made in a torn-off window would keep that window alive after it closes.
+    const g = R.res.grid, lay = R.res.layers[li], c = document.createElement("canvas");
     c.width = g.nx; c.height = g.ny;
     const ctx = c.getContext("2d"), img = ctx.createImageData(g.nx, g.ny), px = img.data, sc = scale(R);
     for (let i = 0; i < g.nx * g.ny; i++) {

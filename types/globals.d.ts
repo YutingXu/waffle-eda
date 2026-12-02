@@ -380,7 +380,7 @@ interface WaffleIOAPI {
     IterableIterator<{asset: {id: string; file: string; stepText?: string}, f: F, parsed: ImportResult}>;
   modelNotes(parsed: ImportResult, count: number): void;
   serializer(): Promise<any>;
-  pickFile(exts: string[]): Promise<File | null>;
+  pickFile(exts: string[], options?: {doc?: Document}): Promise<File | null>;
   exportFile(name: string, text: string | Uint8Array, options?: {diagnostics?: boolean; manufacturing?: boolean}): Promise<unknown>;
   exportBinaryCopy(name: string, bytes: Uint8Array, sourceFile: File | null | undefined): Promise<unknown>;
 }

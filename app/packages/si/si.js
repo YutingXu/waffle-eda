@@ -1460,8 +1460,9 @@ globalThis.WaffleSI = (() => {
           reuse() {
             if (!isOpen) return;
             refreshTargetBadges();
+            // Opening the tool again analyses again, as a fresh open does: the board may have changed.
             const sel = selectedNet();
-            if (sel) quick(sel); else paint();
+            if (sel) quick(sel); else run();
           },
           repaint() {
             if (!isOpen) return;

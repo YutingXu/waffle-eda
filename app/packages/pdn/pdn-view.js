@@ -111,6 +111,10 @@ globalThis.WafflePDNView = (() => {
       onHostChange() {
         (activeWin().requestAnimationFrame || globalThis.requestAnimationFrame)(() => paintMap());
       },
+      // A dock sash, float or window resize: the preview bitmap is drawn for the canvas's size.
+      onResize() {
+        (activeWin().requestAnimationFrame || globalThis.requestAnimationFrame)(() => paintMap());
+      },
       onClose() {
         job?.cancel(); job = null;
         save();
@@ -277,7 +281,7 @@ globalThis.WafflePDNView = (() => {
   function paintMap() {
     const canvas = ui?.canvas, doc = board();
     if (!canvas || !doc) return;
-    const W = Math.max(280, Math.round(canvas.clientWidth || 420)), Hh = canvas.clientHeight || 204, dpr = Math.min(2, globalThis.devicePixelRatio || 1);
+    const W = Math.max(280, Math.round(canvas.clientWidth || 420)), Hh = canvas.clientHeight || 204, dpr = Math.min(2, activeWin().devicePixelRatio || globalThis.devicePixelRatio || 1);
     if (canvas.width !== Math.round(W * dpr) || canvas.height !== Math.round(Hh * dpr)) {
       canvas.width = Math.round(W * dpr); canvas.height = Math.round(Hh * dpr);
     }
@@ -648,7 +652,9 @@ globalThis.WafflePDNView = (() => {
     if (images.has(key)) return images.get(key);
     const g = which.layers[li].grid;
     if (!g) { images.set(key, null); return null; }
-    const c = activeDoc().createElement("canvas");
+    // These bitmaps are painted onto the board in the editor's window, so they belong to the
+    // editor's document: one made in a torn-off window would keep that window alive after it closes.
+    const c = document.createElement("canvas");
     c.width = g.nx; c.height = g.ny;
     const ctx = c.getContext("2d"), img = ctx.createImageData(g.nx, g.ny), px = img.data, span = scale.hi - scale.lo;
     for (let i = 0; i < g.nx * g.ny; i++) {

@@ -384,21 +384,27 @@ globalThis.WafflePanelUI = (() => {
         scope: ["pcb", "panel"],
         requiresWriter: true,
         action: "panelize",
-        args: options,
+        // The Writer shows its own document: name the board or panel this window is on.
+        args: {...options, docId: host.doc()?.id},
         build: () => null,
       }) ?? null;
     }
     ensureCss();
     const project = host.project();
     let doc = host.doc();
+    // A request forwarded from a Mirror window names the board or panel that window shows; it
+    // takes the place of this window's own document.
+    const asked = options.docId ? project.documents.find(x => x.id === options.docId) : null;
+    if (asked?.kind === "panel" && asked.id !== doc.id && !options.create) { host.selectDocument(asked.id); doc = host.doc(); }
+    const from = asked?.kind === "pcb" || asked?.kind === "panel" ? asked : doc;
     if (doc.kind !== "panel" && !options.create) {
-      const board = doc.kind === "pcb" ? doc : PN().panelBoards(project)[0];
+      const board = from.kind === "pcb" ? from : PN().panelBoards(project)[0];
       const existing = board && project.documents.find(x => x.kind === "panel" && x.panel?.board === board.id);
       if (existing) { host.selectDocument(existing.id); doc = host.doc(); }
     }
     if (doc.kind !== "panel" || options.create) {
       const boards = PN().panelBoards(project);
-      const board = doc.kind === "pcb" ? doc : doc.kind === "panel" ? boards.find(b => b.id === doc.panel?.board) || boards[0] : boards[0];
+      const board = from.kind === "pcb" ? from : from.kind === "panel" ? boards.find(b => b.id === from.panel?.board) || boards[0] : boards[0];
       if (!board) { host.info("Add a board layout first, then panelize it."); return null; }
       const created = PN().create(project, {board: board.id, preset: "mousebite-5mm-rails"});
       created.panel = PN().applyPreset(created.panel, "mousebite-5mm-rails");
@@ -424,7 +430,7 @@ globalThis.WafflePanelUI = (() => {
       rememberPosition: true,
       tearable: true,
       className: "ui-split-dialog panel-dialog",
-      args: {docId: doc.id, ...options},
+      args: {...options, docId: doc.id},
       build(sctx) {
         const tDoc = () => sctx.doc(), tWin = () => sctx.win();
         winFn = tWin;

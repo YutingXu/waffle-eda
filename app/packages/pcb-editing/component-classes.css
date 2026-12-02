@@ -22,7 +22,6 @@
 .cc-muted {color:var(--muted)}
 .cc-table tr[aria-selected=true] td {background:color-mix(in srgb,var(--selection) 42%,var(--field));color:var(--ink)}
 .cc-status {font-size:var(--fs-11);color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-inline-size:0}
-.cc-rename-error {margin:var(--s-6) 0 0;font-size:var(--fs-11);color:var(--error)}
 @container ui-tool (max-width:719px) {
   .cc-dialog .ui-manager-side {max-block-size:180px}
   .cc-map-band {padding:var(--s-8) var(--s-12) 0}

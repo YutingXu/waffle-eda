@@ -1196,7 +1196,7 @@ globalThis.WaffleECO = (() => {
     return describe(c);
   }
   const hostCtx=H=>({currentProject:()=>H.project(),project:H.project(),doc:H.doc(),edit:H.edit,info:H.info,
-    pickFile:accept=>globalThis.WaffleIO?.pickFile?.(accept),exportFile:(name,text)=>globalThis.WaffleIO?.exportFile?.(name,text)});
+    pickFile:(accept,opts)=>globalThis.WaffleIO?.pickFile?.(accept,opts),exportFile:(name,text)=>globalThis.WaffleIO?.exportFile?.(name,text)});
   function itemBox(item,def,kind){
     const g=A.geometries(def,kind);if(!g)return null;
     const pts=A.symbolPoints(g).map(p=>A.world(p,item));
@@ -1218,8 +1218,9 @@ globalThis.WaffleECO = (() => {
     if(!sheets.length||!boards.length){ctx.info("Add a schematic and a board to compare.");return null;}
     const directionInit=o.reverse||o.direction==="sch"?"sch":"pcb";
     if(o.settings)return mountECO(ctx,o,null);
-    pendingOpen={ctx,o};
-    return globalThis.WaffleShell.openTool({
+    // A reopen hands its context to the live instance through onReuse; a build always uses its own.
+    const handoff=pendingOpen={ctx,o};
+    const opened=globalThis.WaffleShell.openTool({
       id:"eco",
       title:directionInit==="sch"?"Update Schematics from PCB":"Update PCB from Schematics",
       scope:"any",
@@ -1234,9 +1235,8 @@ globalThis.WaffleECO = (() => {
       tearable:true,
       className:"ui-split-dialog eco-dialog",
       build(sctx){
-        const cur=pendingOpen||{ctx,o};
-        pendingOpen=null;
-        return mountECO(cur.ctx,cur.o,sctx);
+        if(pendingOpen===handoff)pendingOpen=null;
+        return mountECO(ctx,o,sctx);
       },
       onReuse(sctx,args){
         const cur=pendingOpen;
@@ -1247,6 +1247,10 @@ globalThis.WaffleECO = (() => {
         mountClose?.();
       }
     });
+    // A Mirror forwards the request and never builds: do not keep its context alive.
+    const release=()=>{if(pendingOpen===handoff)pendingOpen=null;};
+    Promise.resolve(opened).then(release,release);
+    return opened;
   }
   let mountReuse=null,mountClose=null;
   function mountECO(ctx,o={},sctx=null){
@@ -1338,7 +1342,7 @@ globalThis.WaffleECO = (() => {
     const controls=node("div",null,"eco-controls");controls.append(bar,opts,tools);
     const staleBox=node("div",null,"ui-notice eco-stale");staleBox.dataset.tone="info";staleBox.hidden=true;
     const staleDot=node("span",null,"ui-dot");staleDot.dataset.tone="info";staleDot.setAttribute("aria-hidden","true");
-    const staleText=node("div",null,"ui-notice-text");staleText.append(node("p","The design changed while ECO was open."));
+    const staleText=node("div",null,"ui-notice-text");staleText.append(node("p","The design changed while ECO was open. Re-compare before you validate or execute."));
     const staleActions=node("div",null,"ui-notice-actions");
     const recompareBtn=button("Re-compare",()=>{stale=false;staleBox.hidden=true;compare();},"Re-compare schematic and board",null,"secondary");
     recompareBtn.dataset.size="sm";staleActions.append(recompareBtn);
@@ -1368,7 +1372,7 @@ globalThis.WaffleECO = (() => {
     const footEnd=node("div",null,"ui-split-foot-end work-actions");
     const doOpenFile=async()=>{
       try{
-        const f=await ctx.pickFile([".waffle-eco"]);if(!f)return;
+        const f=await ctx.pickFile([".waffle-eco"],{doc:tDoc()});if(!f)return;
         const r=reopen(proj(),JSON.parse(await f.text()));
         direction=r.plan.direction;scope=r.plan.scope;boardId=r.plan.board;dir.value=direction;source.value=scope;target.value=boardId;
         planToken++;current=r.plan;matchDecisions=current.options.matchDecisions||[];planScope=JSON.stringify([scope,boardId,direction]);
@@ -1410,7 +1414,7 @@ globalThis.WaffleECO = (() => {
       diffBox.append(sum,ul);
     }
     // ---- linked preview on the target canvas
-    let ghosts=null,offRender=null,shownDoc=null;
+    let ghosts=null,offRender=null,shownDoc=null,previewSel=null;
     function paintGhosts(ctx2,info){
       if(!ghosts||H?.currentId?.()!==ghosts.doc)return;
       const px=1/info.scale,css=k=>{try{return tWin().getComputedStyle(tDoc().documentElement).getPropertyValue(k).trim()||globalThis.getComputedStyle(document.documentElement).getPropertyValue(k).trim();}catch{return "";}};
@@ -1438,7 +1442,8 @@ globalThis.WaffleECO = (() => {
       for(const i of items){const b=itemBox(i,defs.get(i.def),doc.kind);if(b)boxes.push(b);}
       // The diff engine's geometry for the same object, when the preview has it.
       for(const id of ids)for(const k of diff?.byObject?.[id]||[]){const g=diff.changes[k]?.geometry;if(g?.box&&g.doc===doc.id)boxes.push(g.box);}
-      H.select(items.map(i=>i.id),items[0]?.id||null);
+      previewSel=items.map(i=>i.id);
+      H.select(previewSel,items[0]?.id||null);
       const net=c.action==="padNet"||c.action==="renameNet"||c.action==="removeNet"?(toBoard?(c.before||c.after):(c.after||c.before)):c.action==="addNet"?c.object:"";
       if(net&&doc.kind==="pcb")H.setHighlight?.(net);else H.clearHighlight?.();
       if(!offRender&&H.addRenderer)offRender=H.addRenderer(d=>ghosts&&d?.id===ghosts.doc?{overlay:paintGhosts}:null);
@@ -1473,6 +1478,8 @@ globalThis.WaffleECO = (() => {
     const run2=button("Execute Changes",()=>{
       try{
         if(!current||current.review?.pending||!current.changes.some(c=>c.selected))return;
+        // The list was computed before the design changed: it would write the old values.
+        if(stale){say("The design changed. Re-compare, then execute.");return;}
         // Validate first; warnings are shown and explained, and a second click executes.
         if(!checked||!warned){runValidate();if(checked.error){render();say(checked.error);return;}}
         if(warned.length&&!confirmArmed){confirmArmed=true;render();say("Read the notes above, then Execute again to apply.");run2.focus();return;}
@@ -1536,7 +1543,7 @@ globalThis.WaffleECO = (() => {
     function syncTotals(){
       const changes=(current?.changes||[]).filter(c=>!c.ignored),on=changes.filter(c=>c.selected).length;
       all.checked=on===changes.length&&on>0;all.indeterminate=on>0&&on<changes.length;all.disabled=executed||!changes.length;
-      run2.disabled=executed||!on||!!current?.review?.pending;validate.disabled=run2.disabled;
+      run2.disabled=executed||stale||!on||!!current?.review?.pending;validate.disabled=run2.disabled;
       run2.textContent=executed?"Executed":confirmArmed?"Execute anyway":on?"Execute "+on+" Change"+(on===1?"":"s"):"Execute Changes";
       run2.classList.toggle("is-armed",confirmArmed);
       run2.dataset.variant=confirmArmed?"danger":"primary";
@@ -1588,6 +1595,14 @@ globalThis.WaffleECO = (() => {
       }
       td.append(box);
     }
+    function neverButton(c){
+      const never=button(c.ignored?"Sync Again":"Never Sync",e=>{e.stopPropagation();
+        const was=!!c.ignored;ctx.edit(()=>{if(was)syncAgain(board(),ruleOf(c));else neverSync(board(),c);});
+        compare();say(was?"“"+describe(c)+"” is back in the list.":"“"+describe(c)+"” will not be synced. Sync Settings lists it and can bring it back.");},
+        c.ignored?"Bring this change back into updates":"Leave this difference alone in every future update (listed in Sync Settings)","eco-never","quiet");
+      never.disabled=executed;
+      return never;
+    }
     function renderDetail(){
       detail.replaceChildren();const c=focus&&current?.changes.find(x=>x.id===focus);detail.hidden=!c||settings;
       if(!c)return;
@@ -1601,6 +1616,12 @@ globalThis.WaffleECO = (() => {
       else if(c.origin)why.push(ORIGIN[c.origin]+" since the last sync.");
       if(c.ignored)why.push("You chose never to sync this. Sync Settings lists it; Sync Again brings it back.");
       detail.append(node("p",why.join(" "),"eco-why"));
+      // A narrow (docked) tool drops the Message and Never Sync columns: the focused change
+      // carries both here, where the stylesheet shows them only at that width.
+      const row=(result||checked)?.rows?.find(x=>x.id===c.id),narrow=node("div",null,"eco-detail-narrow");
+      if(row?.message)narrow.append(node("p",row.message,"eco-detail-msg"));
+      narrow.append(neverButton(c));
+      detail.append(narrow);
     }
     function renderSettings(){
       page.replaceChildren();
@@ -1755,11 +1776,7 @@ globalThis.WaffleECO = (() => {
           if(c.ignored)meta.append(node("span","Never sync","ui-badge eco-badge eco-badge-ignored"));
           what.append(meta);
           if(c.conflict&&!executed)choice(c,what);
-          const never=button(c.ignored?"Sync Again":"Never Sync",e=>{e.stopPropagation();
-            const was=!!c.ignored;ctx.edit(()=>{if(was)syncAgain(board(),ruleOf(c));else neverSync(board(),c);});
-            compare();say(was?"“"+describe(c)+"” is back in the list.":"“"+describe(c)+"” will not be synced. Sync Settings lists it and can bring it back.");},
-            c.ignored?"Bring this change back into updates":"Leave this difference alone in every future update (listed in Sync Settings)","eco-never","quiet");
-          never.disabled=executed;
+          const never=neverButton(c);
           const tdN=node("td",null,"eco-row-tools");tdN.append(never);
           tr.append(c0,what,node("td",c.use==="reverse"?(direction==="pcb"?(c.sheetName||"Schematic"):current.boardName):(c.document||""),"eco-doc"),
             stCell(c,r,"check"),stCell(c,r,"done"),node("td",r?.message||"","eco-msg"),tdN);
@@ -1814,14 +1831,24 @@ globalThis.WaffleECO = (() => {
       offDoc?.();offDoc=null;
       offReplace?.();offReplace=null;
       clearPreview();offRender?.();offRender=null;
-      // The preview switched documents or selection: go back unless the update ran.
-      if(!executed&&H){try{if(shownDoc&&startDoc&&H.currentId()!==startDoc)H.selectDocument(startDoc);H.select?.(startSel);}catch{}}
+      // The preview switched documents or selection: go back unless the update ran. The tool is
+      // not modal, so only what the preview set is undone; a document or selection the user has
+      // since moved to stays as it is.
+      if(!executed&&H&&previewSel){try{
+        const now=H.selection?.()||[],mine=now.length===previewSel.length&&now.every(id=>previewSel.includes(id));
+        if(mine){
+          if(shownDoc&&startDoc&&shownDoc!==startDoc&&H.currentId()===shownDoc)H.selectDocument(startDoc);
+          if(!startDoc||H.currentId()===startDoc)H.select?.(startSel);
+        }
+      }catch{}}
     };
     if(sctx){
       if(H?.on){
         offChange=H.on("change",detail=>{
           if(closed||executing||detail?.source==="pours")return;
-          if(!stale){stale=true;if(!settings)staleBox.hidden=false;}
+          // The change list, its validation and the "what Execute will change" preview all describe
+          // the design as it was: drop them, and hold Validate and Execute until a re-compare.
+          if(!stale){stale=true;if(!invalidate())render();}
         });
         offDoc=H.on("document",()=>{
           if(closed)return;
@@ -1834,8 +1861,9 @@ globalThis.WaffleECO = (() => {
           if(!sheets.length||!boards.length){sctx.close();return;}
           if(boardId!==prevBoard)compare();
         });
-        offReplace=H.on("replace",()=>{
-          if(closed)return;
+        offReplace=H.on("replace",detail=>{
+          // Another project: the surface closes every tool. Only undo, redo and branch switches re-compare.
+          if(closed||!detail?.sameProject)return;
           populateDocs();
           if(!sheets.length||!boards.length){sctx.close();return;}
           if(!executing)compare();

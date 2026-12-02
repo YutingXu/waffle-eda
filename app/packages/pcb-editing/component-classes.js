@@ -367,14 +367,15 @@ globalThis.WaffleComponentClasses = (() => {
           field.type = "text";
           field.value = currentName;
           field.setAttribute("aria-label", "Class name");
+          // The library's property row carries its own error line (.ui-prop-error).
           const row = cel("label", null, "ui-prop-row");
-          row.append(cel("span", "Class name"), field);
-          const err = cel("p", "", "cc-rename-error");
+          const err = cel("span", "", "ui-prop-error");
           err.setAttribute("role", "status");
           err.hidden = true;
+          row.append(cel("span", "Class name"), field, err);
           Shell.dialog({
             title: "Rename component class",
-            body: [row, err],
+            body: [row],
             doc: tDoc(),
             actions: [
               {label: "Cancel"},
@@ -418,7 +419,8 @@ globalThis.WaffleComponentClasses = (() => {
           if (closed || !mapCanvas || !mapCanvas.isConnected || mapCanvas.clientWidth === 0) return;
           const board = host.doc(), defs = host.defs?.();
           if (!board || board.kind !== "pcb") return;
-          const W = Math.max(320, Math.round(mapCanvas.clientWidth || 540)), H = 118, dpr = Math.min(2, tWin()?.devicePixelRatio || globalThis.devicePixelRatio || 1);
+          // The stylesheet sets the height (shorter when the tool is narrow): draw at that size.
+          const W = Math.max(320, Math.round(mapCanvas.clientWidth || 540)), H = Math.max(72, Math.round(mapCanvas.clientHeight || 118)), dpr = Math.min(2, tWin()?.devicePixelRatio || globalThis.devicePixelRatio || 1);
           if (mapCanvas.width !== Math.round(W * dpr) || mapCanvas.height !== Math.round(H * dpr)) {
             mapCanvas.width = Math.round(W * dpr); mapCanvas.height = Math.round(H * dpr);
           }
@@ -574,7 +576,9 @@ globalThis.WaffleComponentClasses = (() => {
                 openRenameDialog(c.name, value => {
                   if (value === c.name) return;
                   const doc = host.doc(), project = host.project();
-                  if (names(doc, project).includes(value)) throw Error("A class named " + value + " already exists.");
+                  // Only another user class blocks the name, as rename() itself decides: a class
+                  // generated from a sheet, room or parameter may share it.
+                  if (Object.hasOwn(store(doc), value)) throw Error("A class named " + value + " already exists.");
                   const commit = () => {
                     if (closed || host.doc() !== doc || host.project() !== project) return;
                     host.edit(() => rename(doc, c.name, value, project));
@@ -732,6 +736,10 @@ globalThis.WaffleComponentClasses = (() => {
         paintFn?.();
       },
       onHostChange() {
+        const raf = winFn()?.requestAnimationFrame || globalThis.requestAnimationFrame;
+        raf?.(() => { if (!closed) paintMapFn?.(); });
+      },
+      onResize() {
         const raf = winFn()?.requestAnimationFrame || globalThis.requestAnimationFrame;
         raf?.(() => { if (!closed) paintMapFn?.(); });
       },

@@ -1037,11 +1037,23 @@ globalThis.WaffleViaFence = (() => {
   const MODE_TITLES = {path:"Fence", edge:"Edge", area:"Area", return:"Return path"};
   // open(ctx, {mode, polygonId, fenceId}) — ctx: {doc, defs, project, edit, info, revision(), selection(), preview(p), select(ids), units}
   function open(ctx, o = {}) {
-    const doc = ctx.doc, defs = ctx.defs;
+    let doc = ctx.doc, defs = ctx.defs;
     if (!doc || doc.kind !== "pcb") { ctx.info?.("Open a board layout first."); return null; }
     ensureCss();
 
-    let closed = false, timer = 0, reuseFn = null, repaintFn = null, winFn = () => globalThis.window;
+    let closed = false, timer = 0, reuseFn = null, repaintFn = null, winFn = () => globalThis.window, offs = [];
+    // The tool stays open while the design changes under it. Undo, redo and a Mirror's forwarded
+    // edits replace the project object, so the board and its definitions are looked up again
+    // before every use; a captured document would take edits nobody sees.
+    const NH = () => globalThis.WaffleNavHost;
+    const proj = () => ctx.currentProject?.() || NH()?.currentProject?.() || NH()?.project?.() || ctx.project;
+    const rebind = () => {
+      const live = proj()?.documents?.find(x => x.id === doc.id);
+      if (!live) return false;
+      doc = live;
+      defs = NH()?.defs?.() || defs;
+      return true;
+    };
 
     return globalThis.WaffleShell.openTool({
       id: "via-fence",
@@ -1054,7 +1066,7 @@ globalThis.WaffleViaFence = (() => {
       rememberPosition: true,
       tearable: true,
       className: "ui-split-dialog via-fence-panel",
-      args: o,
+      args: {...o, docId: doc.id},
       build(sctx) {
         const tDoc = () => sctx.doc(), tWin = () => sctx.win();
         winFn = tWin;
@@ -1073,9 +1085,21 @@ globalThis.WaffleViaFence = (() => {
           s.append(opt);
         };
 
-        const nets = boardNets(doc, defs), classes = Object.keys((() => { try { return globalThis.WaffleRules?.netClasses?.(doc, {project:ctx.project}) || {}; } catch { return {}; } })());
-        const pairs = (() => { try { return globalThis.WaffleRules?.diffPairs?.(doc, {project:ctx.project}) || []; } catch { return []; } })();
-        const templates = (() => { try { return globalThis.WaffleViaStack?.templates?.(doc, ctx.project) || []; } catch { return []; } })();
+        let nets = [], classes = [], pairs = [], templates = [], choices = "";
+        // The lists the form offers. Returns whether they changed, so a design edit rebuilds the
+        // form only when its choices did.
+        function loadBoard() {
+          nets = boardNets(doc, defs);
+          classes = Object.keys((() => { try { return globalThis.WaffleRules?.netClasses?.(doc, {project:proj()}) || {}; } catch { return {}; } })());
+          pairs = (() => { try { return globalThis.WaffleRules?.diffPairs?.(doc, {project:proj()}) || []; } catch { return []; } })();
+          templates = (() => { try { return globalThis.WaffleViaStack?.templates?.(doc, proj()) || []; } catch { return []; } })();
+          const polygons = (doc.items || []).filter(i => i.kind === "polygon").map(i => [i.id, i.name, i.net, i.layer]);
+          const next = JSON.stringify([nets, classes, pairs.map(x => [x.name, x.positive, x.negative]), templates.map(x => [x.id, x.name]), polygons]);
+          const changed = next !== choices;
+          choices = next;
+          return changed;
+        }
+        loadBoard();
 
         let editing = null, sel = new Set(), selTracks = [], selPoly = null, polys = [], regions = [];
         const state = {mode:"path", P:{...DEFAULTS}, source:{}};
@@ -1333,7 +1357,8 @@ globalThis.WaffleViaFence = (() => {
         function paintPreview() {
           if (closed || !canvas.isConnected || canvas.clientWidth === 0) return;
           const items = doc.items || [];
-          const W = Math.max(260, Math.round(canvas.clientWidth || 360)), H = 218, dpr = Math.min(2, tWin()?.devicePixelRatio || globalThis.devicePixelRatio || 1);
+          // The stylesheet sets the height (shorter when the tool is narrow): draw at that size.
+          const W = Math.max(260, Math.round(canvas.clientWidth || 360)), H = Math.max(120, Math.round(canvas.clientHeight || 218)), dpr = Math.min(2, tWin()?.devicePixelRatio || globalThis.devicePixelRatio || 1);
           if (canvas.width !== Math.round(W * dpr) || canvas.height !== Math.round(H * dpr)) {
             canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
           }
@@ -1467,10 +1492,13 @@ globalThis.WaffleViaFence = (() => {
         }
         repaintFn = paintPreview;
         function specNow() { return {kind:state.mode, id:editing?.id, name:editing?.name, source:state.source || {}, params:Object.fromEntries(Object.entries(state.P).filter(([k, v]) => v !== DEFAULTS[k] || k === "net"))}; }
+        let planDue = false;
         function run() {
           if (closed) return;
+          planDue = false;
+          if (!rebind()) { sctx.close(); return; }
           try {
-            current = plan(doc, defs, specNow(), {project:ctx.project, revision:ctx.revision?.()});
+            current = plan(doc, defs, specNow(), {project:proj(), revision:ctx.revision?.()});
             const s = current.stats, rs = Object.entries(s.reasons).sort((a, b) => b[1] - a[1]).map(([k, v]) => v + " " + (REASONS[k] || k)).join(", ");
             headBadge.textContent = s.placed + " via" + (s.placed === 1 ? "" : "s") + " · " + s.skipped + " skipped";
             if (s.placed && !s.skipped) headBadge.dataset.tone = "success";
@@ -1507,18 +1535,23 @@ globalThis.WaffleViaFence = (() => {
         function schedule() {
           const ct = tWin()?.clearTimeout || clearTimeout;
           const st = tWin()?.setTimeout || setTimeout;
+          planDue = true;
           ct(timer); timer = st(run, 60);
         }
         function commit() {
-          if (!current) return;
+          // Place what the current board yields: a plan still waiting on its debounce, or made
+          // before the last design edit, is recomputed first.
+          if (planDue) { (tWin()?.clearTimeout || clearTimeout)(timer); run(); }
+          if (closed || !current || !rebind()) return;
           const p = current;
-          ctx.edit(() => applyPlan(doc, p, {defs, repour:true, project:ctx.project}));
+          ctx.edit(() => applyPlan(doc, p, {defs, repour:true, project:proj()}));
           ctx.info?.((editing ? "Fence regenerated" : "Placed " + p.stats.placed + " fence vias") + (p.stats.skipped ? " · " + p.stats.skipped + " positions skipped" : ""));
           ctx.preview?.(null);
           sctx.close();
         }
         function paintList() {
-          const st = status(doc, defs, {project:ctx.project});
+          if (!rebind()) return;
+          const st = status(doc, defs, {project:proj()});
           list.replaceChildren();
           if (!st.length) return;
           const t = vel("table", {class:"ui-table vf-table"}), tb = vel("tbody");
@@ -1526,24 +1559,60 @@ globalThis.WaffleViaFence = (() => {
           for (const f of st) tb.append(vel("tr", {"data-stale":String(f.stale)}, vel("td", {text:f.name}), vel("td", {text:f.net || ""}), vel("td", {text:String(f.vias)}),
             vel("td", {}, vel("span", {class:"vf-row-acts"}, f.stale ? vel("span", {class:"ui-badge", "data-tone":"warning", text:"stale"}) : null,
               vel("button", {type:"button", class:"ui-button", "data-size":"sm", text:"Select", onclick:() => ctx.select?.((doc.items || []).filter(i => fenceOfItem(i) === f.id).map(i => i.id))}),
-              vel("button", {type:"button", class:"ui-button", "data-size":"sm", text:"Regenerate", onclick:() => { const p = regenerate(doc, defs, [f.id], {project:ctx.project, revision:ctx.revision?.()}); ctx.edit(() => applyPlan(doc, p, {defs, repour:true, project:ctx.project})); ctx.info?.("Fence regenerated · " + p.stats.placed + " vias"); paintList(); run(); }}),
-              vel("button", {type:"button", class:"ui-button", "data-size":"sm", "data-variant":"danger", text:"Remove", onclick:() => { ctx.edit(() => applyPlan(doc, removePlan(doc, [f.id]), {defs, repour:true, project:ctx.project})); if (editing?.id === f.id) editing = null; ctx.info?.("Fence removed"); paintList(); run(); }})))));
+              vel("button", {type:"button", class:"ui-button", "data-size":"sm", text:"Regenerate", onclick:() => { if (!rebind()) return; const p = regenerate(doc, defs, [f.id], {project:proj(), revision:ctx.revision?.()}); ctx.edit(() => applyPlan(doc, p, {defs, repour:true, project:proj()})); ctx.info?.("Fence regenerated · " + p.stats.placed + " vias"); paintList(); run(); }}),
+              vel("button", {type:"button", class:"ui-button", "data-size":"sm", "data-variant":"danger", text:"Remove", onclick:() => { if (!rebind()) return; ctx.edit(() => applyPlan(doc, removePlan(doc, [f.id]), {defs, repour:true, project:proj()})); if (editing?.id === f.id) editing = null; ctx.info?.("Fence removed"); paintList(); run(); }})))));
           list.append(vel("details", {class:"vf-existing", open:true}, vel("summary", {class:"ui-disclosure-marker", text:"Fences on this board (" + st.length + ")"}), vel("div", {class:"vf-table-wrap"}, t)));
         }
         reuseFn = nextOpts => {
           if (closed) return;
+          if (!rebind()) { sctx.close(); return; }
+          loadBoard();
           initState(nextOpts || {});
           build();
           paintList();
           run();
         };
+        // A design edit, undo or redo: plan again against the board as it is now. The form is
+        // rebuilt only when its choices changed, so a field being edited keeps the focus.
+        const follow = () => {
+          if (closed) return;
+          if (!rebind()) { sctx.close(); return; }
+          // Hidden behind another document: plan again when the board is back in front.
+          const front = NH()?.doc?.();
+          if (front && front.id !== doc.id) { planDue = true; return; }
+          if (editing && !(editing = fenceById(doc, editing.id))) { initState({}); loadBoard(); build(); }
+          else if (loadBoard()) build();
+          paintList();
+          schedule();
+        };
+        const host = NH();
+        offs = [
+          host?.on?.("change", follow),
+          host?.on?.("replace", detail => { if (detail?.sameProject) follow(); }),
+          // Another board came to the front: the fence belongs to that board now. On any other
+          // document the tool is hidden, and its preview leaves the canvas with it.
+          host?.on?.("document", () => {
+            if (closed) return;
+            const cur = host.doc?.();
+            if (cur?.kind === "pcb" && cur.id !== doc.id) { doc = cur; ctx.preview?.(null); reuseFn({}); }
+            else if (cur?.id === doc.id) follow();
+            else ctx.preview?.(null);
+          })
+        ];
         build(); paintList(); run();
         return {content: rootWrap, footer: footFrag};
       },
+      // A second open (Edit… on a fence, a Fence command) re-reads the selection and options.
+      // One for another board cannot reuse this instance's context: the surface rebuilds.
       onReuse(sctx, nextOpts) {
+        if (nextOpts?.docId && nextOpts.docId !== doc.id) return false;
         reuseFn?.(nextOpts);
       },
       onHostChange() {
+        const raf = winFn()?.requestAnimationFrame || globalThis.requestAnimationFrame;
+        raf?.(() => { if (!closed) repaintFn?.(); });
+      },
+      onResize() {
         const raf = winFn()?.requestAnimationFrame || globalThis.requestAnimationFrame;
         raf?.(() => { if (!closed) repaintFn?.(); });
       },
@@ -1552,6 +1621,8 @@ globalThis.WaffleViaFence = (() => {
         const ct = winFn()?.clearTimeout || clearTimeout;
         ct(timer);
         ctx.preview?.(null);
+        offs.forEach(f => f?.());
+        offs = [];
         reuseFn = null;
         repaintFn = null;
       }
