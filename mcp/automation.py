@@ -634,7 +634,7 @@ class Automation:
                   paper={"enum": ["A4", "A3", "A2", "Letter", "Tabloid"]}, color={"enum": ["color", "mono"]},
                   variant=VARIANT, output_dir=OUTPUT, date=DATE), (), "output")
         tool("replicate_layout", "Copy Room Formats for a multichannel design: apply a reference room's component placement and routing "
-             "(tracks, vias, polygon pours, relative to the room origin) to the other channel rooms. Locked rooms, components and copper are skipped; "
+             "(tracks, vias, polygon pours) to the other channel rooms, turned and mirrored as each room's outline shows or as transforms gives. Locked rooms, components and copper are skipped; "
              "the result lists what could not be mapped. plan (default) changes nothing.",
              dict(document_id=DOC, reference={"type": "string", "maxLength": 256, "description": "Reference room name or ID. Defaults to the room with the most copper."},
                   targets={"type": "array", "items": STRING, "minItems": 1, "maxItems": 1024, "uniqueItems": True,
@@ -643,6 +643,11 @@ class Automation:
                   replace_routing={"type": "boolean", "description": "Remove the target rooms' existing copper first (default true)."},
                   skip_locked={"type": "boolean", "description": "Leave locked rooms, components and copper alone (default true)."},
                   copy_shape={"type": "boolean", "description": "Give the target rooms the reference room's shape (default true)."},
+                  transforms={"type": "object", "maxProperties": 1024, "description": "Turn per target room (name or ID): rotation in degrees in a part angle's sense "
+                              "(90 takes +X to +Y, clockwise on screen) and mirror (flip X first, onto the other side), about the reference room's centre placed on the target's. "
+                              "A room left out is turned as its outline shows (identity when it matches no turn). Each room in the result reports rotation, mirror and turn (given, outline or none).",
+                              "additionalProperties": {"type": "object", "additionalProperties": False, "properties": {
+                                  "rotation": {"enum": [0, 90, 180, 270]}, "mirror": {"type": "boolean"}}}},
                   sync={"type": "boolean", "description": "First update the board from the schematic channels: add missing channel footprints and rooms."},
                   mode=dict(plan_mode, description="plan (default) reports the changes without writing anything. " + mode["description"]),
                   source_sha256=SHA), (), "edit")
@@ -2485,7 +2490,7 @@ class Automation:
 
     def tool_replicate_layout(self, a):
         mode = a.get("mode", "plan")
-        result = self.js("replicate_layout", dict(self.args(a), mode=mode), modules=("multichannel", "rooms", "polygon-pour"))[0]
+        result = self.js("replicate_layout", dict(self.args(a), mode=mode), modules=("multichannel", "rooms", "polygon-pour", "pcb-edit", "stackup", "board-shape-core"))[0]
         if mode == "plan":
             return dict(result, file_revision=self.server.digest)
         return self.edited("replicate_layout", dict(a, mode=mode), result)

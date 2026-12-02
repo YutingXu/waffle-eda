@@ -284,6 +284,7 @@ class Smoke(unittest.TestCase):
             ("erc", {"limit": 5}, None, True), ("bom", {"formats": ["csv"], "output_dir": "smoke"}, None, True),
             ("via_stubs", {}, None, True), ("drc", {"rules": ["width"]}, "read", True), ("erc", {"limit": 5}, "plan", True),
             ("via_stubs", {}, "read", True), ("delete", {"designators": ["R2"], "document_id": S}, "proposal", True),
+            ("replicate_layout", {"document_id": P, "reference": "Smoke", "transforms": {"Smoke": {"rotation": 90, "mirror": True}}}, "plan", False),  # no channel rooms
         ]
 
     def test_every_command_runs_through_the_cli(self):
