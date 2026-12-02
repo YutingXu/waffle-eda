@@ -284,8 +284,24 @@ class Smoke(unittest.TestCase):
             ("erc", {"limit": 5}, None, True), ("bom", {"formats": ["csv"], "output_dir": "smoke"}, None, True),
             ("via_stubs", {}, None, True), ("drc", {"rules": ["width"]}, "read", True), ("erc", {"limit": 5}, "plan", True),
             ("via_stubs", {}, "read", True), ("delete", {"designators": ["R2"], "document_id": S}, "proposal", True),
-            ("replicate_layout", {"document_id": P, "reference": "Smoke", "transforms": {"Smoke": {"rotation": 90, "mirror": True}}}, "plan", False),  # no channel rooms
         ]
+
+    def test_replicate_layout_turns_channel_rooms(self):
+        # The sample's schematic repeated twice: sync adds the second channel and both rooms, and the copy to CH2 takes the
+        # turn given for it (or none, as CH2's outline matches no turn of CH1's).
+        design = read_design(self.path)
+        sheet = next(d for d in design["documents"] if d["kind"] == "schematic")
+        design["documents"].insert(0, {"id": "mc-top", "kind": "schematic", "name": "Channels", "grid": 1.27, "outline": [], "notes": [], "items": [
+            {"id": "mc-sym", "kind": "sheetsymbol", "x": 0, "y": 0, "w": 20, "h": 15, "name": "Repeat(CH,1,2)", "sheet": sheet["id"], "entries": []}]})
+        self.path = self.dir / "channels" / "Channels.waffle"
+        write_design(self.path, design)
+        base = {"document_id": self.pcb, "sync": True, "reference": "CH1"}
+        for given, want in (({"CH2": {"rotation": 90}}, [90, False, "given"]), ({"CH2": {"rotation": 180, "mirror": True}}, [180, True, "given"]), (None, [0, False, "none"])):
+            r = self.cli("replicate_layout", dict(base, transforms=given) if given else base)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            room = json.loads(r.stdout)["rooms"][0]
+            self.assertEqual([room["room"], room["rotation"], room["mirror"], room["turn"], room["skipped"]], ["CH2", *want, None])
+            self.assertGreater(room["placed"], 0)
 
     def test_every_command_runs_through_the_cli(self):
         cases = self.cases()
