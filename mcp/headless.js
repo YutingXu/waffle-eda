@@ -743,7 +743,7 @@ globalThis.WaffleHeadless = (() => {
       skipLocked: a.skip_locked, copyShape: a.copy_shape, transforms: a.transforms});
     if (apply) { M.applyReplicate(p, plan, defs); touched(); } else if (sync) touched();
     return {document_id: doc.id, reference: plan.referenceName, summary: M.replicateSummary(plan), totals: plan.totals, issues: M.replicateIssues(plan), sync,
-      rooms: plan.rooms.map(r => ({room: r.name, rotation: r.rotation, mirror: r.mirror, turn: r.turn, placed: r.placed, tracks: r.tracks, vias: r.vias, polygons: r.polygons, replaced: r.removed,
+      rooms: plan.rooms.map(r => ({room: r.name, rotation: r.rotation, mirror: r.mirror, turn: r.turn, ambiguous: r.ambiguous, placed: r.placed, tracks: r.tracks, vias: r.vias, polygons: r.polygons, replaced: r.removed,
         unmatched: r.unmatched, locked: r.locked, different_footprint: r.footprints, not_in_reference: r.extra, unmapped_nets: r.unmappedNets,
         net_conflicts: r.conflicts, skipped: r.skipped}))};
   }

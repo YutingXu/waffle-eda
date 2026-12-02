@@ -645,7 +645,7 @@ class Automation:
                   copy_shape={"type": "boolean", "description": "Give the target rooms the reference room's shape (default true)."},
                   transforms={"type": "object", "maxProperties": 1024, "description": "Turn per target room (name or ID): rotation in degrees in a part angle's sense "
                               "(90 takes +X to +Y, clockwise on screen) and mirror (flip X first, onto the other side), about the reference room's centre placed on the target's. "
-                              "A room left out is turned as its outline shows (identity when it matches no turn). Each room in the result reports rotation, mirror and turn (given, outline or none).",
+                              "A room left out is turned as its outline shows (identity when it matches no turn). Each room in the result reports rotation, mirror, turn (given, outline or none) and ambiguous (other turns fit its outline too).",
                               "additionalProperties": {"type": "object", "additionalProperties": False, "properties": {
                                   "rotation": {"enum": [0, 90, 180, 270]}, "mirror": {"type": "boolean"}}}},
                   sync={"type": "boolean", "description": "First update the board from the schematic channels: add missing channel footprints and rooms."},

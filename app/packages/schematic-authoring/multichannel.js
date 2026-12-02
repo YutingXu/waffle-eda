@@ -407,13 +407,15 @@ globalThis.WaffleMultichannel = (() => {
   const TURNS = [false, true].flatMap(mirror => [0, 90, 180, 270].map(rotation => ({rotation, mirror})));
   const centre = points => {const b = R().bbox(points); return [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2];};
   const turnOf = (ref, room, t, inner = 0) => A().boardTransform(centre(ref.points), centre(room.points), t.rotation, t.mirror, inner);
-  // The turns under which a room's outline is the reference's (every vertex within tol mm), preferred first.
+  // The turns under which a room's outline is the reference's (every corner within tol mm), preferred first.
+  // Outlines compare by their corners (WaffleRooms.corners), so extra straight-run or closing vertices do not count.
   function outlineTurns(ref, room, tol = .005) {
-    const near = (p, q) => Math.abs(p[0] - q[0]) <= tol && Math.abs(p[1] - q[1]) <= tol, pts = room.points;
-    if (ref.points.length !== pts.length) return [];
-    return TURNS.filter(t => {const moved = ref.points.map(turnOf(ref, room, t).at); return moved.every(p => pts.some(q => near(p, q))) && pts.every(q => moved.some(p => near(p, q)));});
+    const near = (p, q) => Math.abs(p[0] - q[0]) <= tol && Math.abs(p[1] - q[1]) <= tol, from = R().corners(ref.points), pts = R().corners(room.points);
+    if (from.length !== pts.length) return [];
+    return TURNS.filter(t => {const moved = from.map(turnOf(ref, room, t).at); return moved.every(p => pts.some(q => near(p, q))) && pts.every(q => moved.some(p => near(p, q)));});
   }
-  // The turn a room's outline shows: the identity when it matches, else the smallest rotation, unmirrored first; null when none does.
+  // The turn a room's outline shows: the identity when it matches, else the smallest rotation, unmirrored first; null when
+  // none does. matches > 1: other turns fit the outline too (a rectangle, a square, a symmetric shape).
   function detectTurn(ref, room) {const m = outlineTurns(ref, room); return m.length ? {rotation:m[0].rotation, mirror:m[0].mirror, matches:m.length} : null;}
   function givenTurns(rooms, given) {
     const out = new Map();
@@ -452,17 +454,21 @@ globalThis.WaffleMultichannel = (() => {
     const plan = {board:board.id, reference:ref.id, referenceName:ref.name, options:opt, moves:[], remove:[], add:[], shapes:[], rooms:[]};
     // A mirrored copy needs the flip (pcb-edit.js) and a stack whose layers it can mirror (stackup.js).
     let mirrorWhy;
-    const mirrorProblem = () => mirrorWhy ??= !PE() ? "the board editing module (pcb-edit.js) is not loaded" : globalThis.WaffleStackup?.mirrorProblem?.(board, defs, {
-      layers:[...new Set(refCopper.map(i => i.layer).filter(Boolean))],
-      spans:refCopper.filter(i => i.kind === "via" && (i.fromLayer || i.toLayer)).map(i => [i.fromLayer || "Top", i.toLayer || "Bottom"])}) || "";
+    // Without the stack module the stack cannot be read, and a mirrored copy does not guess it.
+    const mirrorProblem = () => mirrorWhy ??= !PE() ? "the board editing module (pcb-edit.js) is not loaded"
+      : !globalThis.WaffleStackup?.mirrorProblem ? "the layer stack module (stackup.js) is not loaded, so the layer stack cannot be read"
+      : globalThis.WaffleStackup.mirrorProblem(board, defs, {
+        layers:[...new Set(refCopper.map(i => i.layer).filter(Boolean))],
+        spans:refCopper.filter(i => i.kind === "via" && (i.fromLayer || i.toLayer)).map(i => [i.fromLayer || "Top", i.toLayer || "Bottom"])}) || "";
     for (const t of targets) {
       const rep = {room:t.id, name:t.name, placed:0, locked:[], unmatched:[], extra:[], footprints:[], tracks:0, vias:0, polygons:0, removed:0,
-        unmappedNets:[], conflicts:[], crossing:crossing.length, skipped:null, rotation:0, mirror:false, turn:"none"};
+        unmappedNets:[], conflicts:[], crossing:crossing.length, skipped:null, rotation:0, mirror:false, turn:"none", ambiguous:false};
       plan.rooms.push(rep);
       if (t.locked && opt.skipLocked) {rep.skipped = "Room " + t.name + " is locked."; continue;}
-      // turn: "given" (the caller's), "outline" (detected) or "none" (no outline match: copied unturned).
+      // turn: "given" (the caller's), "outline" (detected; ambiguous when other turns fit it too) or "none" (no outline
+      // match: copied unturned, as before turns existed).
       const seen = given.has(t.id) ? null : detectTurn(ref, t), turn = given.get(t.id) || seen || TURNS[0];
-      Object.assign(rep, {rotation:turn.rotation, mirror:turn.mirror, turn:given.has(t.id) ? "given" : seen ? "outline" : "none"});
+      Object.assign(rep, {rotation:turn.rotation, mirror:turn.mirror, turn:given.has(t.id) ? "given" : seen ? "outline" : "none", ambiguous:(seen?.matches || 0) > 1});
       if (turn.mirror && mirrorProblem()) {rep.skipped = "Room " + t.name + " cannot take a mirrored copy: " + mirrorProblem() + "."; continue;}
       const o1 = R().origin(t), dx = o1[0] - o0[0], dy = o1[1] - o0[1];
       const T = turn.rotation || turn.mirror ? turnOf(ref, t, turn, turn.mirror ? PE().innerCount(board, defs) : 0) : null;
@@ -474,13 +480,22 @@ globalThis.WaffleMultichannel = (() => {
         mates.push([rp, tp]);
         if (opt.skipLocked && tp.locked === true) {rep.locked.push(tp.ref); continue;}
         const [x, y] = at([rp.x, rp.y]), set = {x, y, angle:T ? T.angle(rp.angle) : rp.angle || 0}, unset = [], same = baseDef(rp.def) === baseDef(tp.def);
-        // A mirrored copy is placed on the reference's side, then flipped (applyReplicate); a part with another
-        // footprint keeps its own text positions and only changes side when it is not on the new one yet.
-        const flip = !turn.mirror ? null : same || sideOf(tp) === sideOf(rp) ? otherSide(sideOf(rp)) : null;
-        if (same) {set.def = rp.def; if (rp.layer != null) set.layer = rp.layer; else unset.push("layer");}
-        else rep.footprints.push(tp.ref);
+        // A part changes side only through the flip (pcb-edit.js applyFlip), which keeps its definition, text and label
+        // rows on that side: pre flips it to the reference's side before set takes the reference's state there (set's
+        // layer then only normalises how that side is written); side flips it afterwards, for a mirrored copy. A part
+        // with another footprint keeps its own text positions and only changes side when a mirrored copy needs it to.
+        const move = {id:tp.id, set, unset};
+        if (same) {
+          set.def = rp.def; if (rp.layer != null) set.layer = rp.layer; else unset.push("layer");
+          if (sideOf(tp) !== sideOf(rp)) move.pre = sideOf(rp);
+          if (turn.mirror) move.side = otherSide(sideOf(rp));
+        } else {
+          rep.footprints.push(tp.ref);
+          if (turn.mirror && sideOf(tp) === sideOf(rp)) move.side = otherSide(sideOf(rp));
+        }
         if (same || !turn.mirror) for (const k of COPY_FIELDS) if (rp[k] !== undefined) set[k] = A().clone(rp[k]); else if (tp[k] !== undefined) unset.push(k);
-        plan.moves.push(flip ? {id:tp.id, set, unset, flip} : {id:tp.id, set, unset}); rep.placed++;
+        if ((move.pre || move.side) && !PE()) throw Error("Copy Room Formats needs the board editing module (pcb-edit.js) to move " + tp.ref + " to the other side.");
+        plan.moves.push(move); rep.placed++;
       }
       const matched = new Set(mates.map(m => m[1].id));
       for (const tp of tParts) if (!matched.has(tp.id)) rep.extra.push(tp.ref);
@@ -523,21 +538,14 @@ globalThis.WaffleMultichannel = (() => {
     return plan;
   }
   function applyReplicate(project, plan, defs = new Map(project.library.map(d => [d.id, d]))) {
-    const board = project.documents.find(d => d.id === plan.board), byId = new Map(board.items.map(i => [i.id, i])), flips = [];
-    const notes = board.pcbDrawing?.annotations, rowsOf = i => [i.boardLabels, i.hiddenBoardLabels, i.sourceRecord && notes?.[i.sourceRecord]];
-    for (const m of plan.moves) {
-      const i = byId.get(m.id); if (!i) continue;
-      if (m.flip) flips.push({part:i, to:m.flip, was:sideOf(i), rows:rowsOf(i), step:{id:i.id, to:{side:m.flip, angle:m.set.angle, x:m.set.x, y:m.set.y}}});
-      Object.assign(i, A().clone(m.set)); for (const k of m.unset) delete i[k];
-    }
-    // Mirrored copies change side through the flip, which makes or refreshes the mirrored definitions in this edit.
-    // A part that was already on its new side keeps the text rows it had (the flip mirrors them for the side it leaves).
-    if (flips.length) {
-      PE().applyFlip(board, project, {parts:flips.map(f => f.step)}, defs);
-      for (const {part, to, was, rows:[labels, hidden, kept]} of flips) if (was === to) {
-        if (labels !== undefined) part.boardLabels = labels; if (hidden !== undefined) part.hiddenBoardLabels = hidden; if (kept) notes[part.sourceRecord] = kept;
-      }
-    }
+    const board = project.documents.find(d => d.id === plan.board), byId = new Map(board.items.map(i => [i.id, i]));
+    // Every side change is a flip (replicatePlan): it makes or refreshes mirrored definitions in this edit and mirrors
+    // the part's text and label rows. pre runs where the part stands; side runs at its new place.
+    const flip = steps => steps.length && PE().applyFlip(board, project, {parts:steps}, defs);
+    const moves = plan.moves.map(m => [m, byId.get(m.id)]).filter(([, i]) => i);
+    flip(moves.filter(([m]) => m.pre).map(([m, i]) => ({id:i.id, to:{side:m.pre, angle:(-(i.angle || 0) % 360 + 360) % 360, x:i.x, y:i.y}})));
+    for (const [m, i] of moves) {Object.assign(i, A().clone(m.set)); for (const k of m.unset) delete i[k];}
+    flip(moves.filter(([m]) => m.side).map(([m, i]) => ({id:i.id, to:{side:m.side, angle:m.set.angle, x:m.set.x, y:m.set.y}})));
     const gone = new Set(plan.remove);
     if (gone.size) {
       for (let k = board.items.length - 1; k >= 0; k--) if (gone.has(board.items[k].id)) board.items.splice(k, 1);
@@ -564,8 +572,9 @@ globalThis.WaffleMultichannel = (() => {
     const out = [];
     for (const r of plan.rooms) {
       if (r.skipped) {out.push(r.skipped); continue;}
-      if (turnText(r)) out.push(r.name + ": " + turnText(r) + (r.turn === "outline" ? " to match its outline" : ""));
-      else if (r.turn === "none") out.push(r.name + ": its outline is not " + plan.referenceName + "'s turned or mirrored, so the copy keeps the top-left corner");
+      const fits = r.ambiguous ? " (other turns fit this outline too)" : "";
+      if (turnText(r)) out.push(r.name + ": " + turnText(r) + (r.turn === "outline" ? " to match its outline" + fits : ""));
+      else if (r.ambiguous) out.push(r.name + ": not turned" + fits);
       if (r.unmatched.length) out.push(r.name + ": no counterpart for " + r.unmatched.join(", "));
       if (r.locked.length) out.push(r.name + ": locked, left in place: " + r.locked.join(", "));
       if (r.footprints.length) out.push(r.name + ": different footprint, position only: " + r.footprints.join(", "));

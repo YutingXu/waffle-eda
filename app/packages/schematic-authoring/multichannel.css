@@ -10,7 +10,7 @@
 .mc-dialog .mc-row span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .mc-dialog .mc-head {border-top:0;color:var(--muted);background:var(--soft);position:sticky;top:0}
 .mc-dialog fieldset {border:1px solid var(--line);border-radius:var(--r-sm);margin:8px 0;padding:6px 8px;display:grid;gap:4px}
-.mc-dialog fieldset.mc-targets {grid-template-columns:minmax(0, 1fr) auto auto;align-items:center;column-gap:8px;max-height:160px;overflow:auto}
+.mc-dialog fieldset.mc-targets {grid-template-columns:minmax(0, 1fr) auto auto;align-items:center;column-gap:8px;max-height:calc(8 * (var(--ctl-h) + 4px) + 1lh);overflow:auto}
 .mc-dialog .mc-targets > p {grid-column:1 / -1;margin:0}
 .mc-dialog legend {color:var(--muted);padding:0 4px}
 .mc-dialog .mc-check {display:flex;align-items:center;gap:6px;min-width:0}

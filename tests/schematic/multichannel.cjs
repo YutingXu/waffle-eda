@@ -365,8 +365,13 @@ if (integrated) {
   assert.deepEqual(plan.rooms.map(r => [r.name, r.rotation, r.mirror, r.turn, r.skipped]),
     [["CH2", 90, false, "outline", null], ["CH3", 270, false, "outline", null], ["CH4", 0, true, "outline", null]]);
   assert.ok(M.replicateIssues(plan).includes("CH4: mirrored to match its outline"));
+  // Text rows follow every side change: R1_CH4's board labels, C1_CH4's annotation rows.
+  const label = {field:"ref", text:"X", at:[.5, -1], angle:0, size:1, layer:"Silk", mirrored:false}, flipped = {...label, at:[-.5, -1], layer:"Bottom silk", mirrored:true};
+  const r1c4 = byRef(board, "R1_CH4"), c1c4 = byRef(board, "C1_CH4"), rows = () => board.pcbDrawing.annotations["components6/data#7"];
+  r1c4.boardLabels = [{...label}]; c1c4.sourceRecord = "components6/data#7"; (board.pcbDrawing ||= {}).annotations = {...board.pcbDrawing.annotations, "components6/data#7":[{...label}]};
   const libBefore = p.library.length;
   M.applyReplicate(p, plan, new Map(p.library.map(d => [d.id, d]))); A.validate(p);
+  assert.deepEqual([r1c4.boardLabels, rows()], [[flipped], [flipped]], "a mirrored copy mirrors the labels and annotation rows");
   const defs = new Map(p.library.map(d => [d.id, d]));
   const check = (n, rot, mirror) => {
     const t = room(n), T = A.boardTransform(centre(L), centre(t.points), rot, mirror), k = n.slice(2);
@@ -398,7 +403,7 @@ if (integrated) {
   const conn = C.inspect(board, defs), per = (list, k) => list.filter(x => (x.net ? [x.net] : x.nets || []).some(v => v.endsWith("_CH" + k))).length;
   for (const k of [2, 3, 4]) {assert.equal(per(conn.airwires, k), per(conn.airwires, 1), "CH" + k + " airwires"); assert.equal(per(conn.shorts, k), per(conn.shorts, 1), "CH" + k + " shorts");}
   // Applying again changes nothing but the copper's ids.
-  const state = () => JSON.stringify({parts:parts(board), rooms:board.rooms, lib:p.library.length,
+  const state = () => JSON.stringify({parts:parts(board), rooms:board.rooms, lib:p.library.length, notes:board.pcbDrawing.annotations,
     copper:board.items.filter(i => i.kind !== "part").map(({id, ...rest}) => JSON.stringify(rest)).sort()});
   const once = state();
   M.applyReplicate(p, M.replicatePlan(p, board.id, defs, {reference:"CH1"}), defs);
@@ -416,22 +421,38 @@ if (integrated) {
   const flat = {CH2:{rotation:90}, CH3:{rotation:270}, CH4:{rotation:0}};
   M.applyReplicate(p, M.replicatePlan(p, board.id, defs2, {reference:"CH1", transforms:flat}), defs2);
   assert.ok(parts(board).every(i => i.layer !== "Bottom"), "unmirrored copies return to the top");
+  assert.ok(parts(board).every(i => !p.library.find(d => d.id === i.def)?.mirrorOf), "with their own footprints");
+  assert.deepEqual([r1c4.boardLabels, rows()], [[label], [label]], "back on the top, labels and annotation rows read as before");
+  // A target flipped by hand takes an unturned copy through the flip too (labels follow it back).
+  WafflePCBEdit.flip(board, p, [r1c4.id, c1c4.id], {about:"each"});
+  assert.deepEqual([r1c4.layer, r1c4.boardLabels, rows()], ["Bottom", [flipped], [flipped]]);
+  M.applyReplicate(p, M.replicatePlan(p, board.id, defs2, {reference:"CH1", transforms:flat}), defs2);
+  assert.deepEqual([r1c4.layer, r1c4.def, r1c4.boardLabels, rows()], [undefined, byRef(board, "R1_CH1").def, [label], [label]]);
   board.stackup = ST.build(["Signal", "Plane", "Signal", "Signal"]);
   const odd = M.replicatePlan(p, board.id, defs2, {reference:"CH1", transforms:{CH4:{mirror:true}}});
   assert.match(odd.rooms.find(r => r.name === "CH4").skipped, /CH4 cannot take a mirrored copy: the layer stack is not symmetric: Inner 1 is a plane layer, Inner 2 a signal layer/);
-  assert.ok(!odd.moves.some(m => m.flip), "a refused room is left alone");
+  assert.ok(!odd.moves.some(m => m.side || m.pre), "a refused room is left alone");
+  // A stack that cannot be read, or no stack module, refuses a mirror rather than guess the layers.
+  const stack = board.stackup; board.stackup = {version:1, layers:"unreadable"};
+  assert.match(M.replicatePlan(p, board.id, defs2, {reference:"CH1", transforms:{CH4:{mirror:true}}}).rooms.find(r => r.name === "CH4").skipped, /its layer stack cannot be read/);
+  board.stackup = stack; delete globalThis.WaffleStackup;
+  try {assert.match(M.replicatePlan(p, board.id, defs2, {reference:"CH1", transforms:{CH4:{mirror:true}}}).rooms.find(r => r.name === "CH4").skipped, /stack module \(stackup.js\) is not loaded/);}
+  finally {globalThis.WaffleStackup = ST;}
   board.stackup = {...ST.build(["Signal", "Signal", "Signal", "Signal"]), drillPairs:[{from:"Top", to:"Inner 1"}]};
   const pairless = M.replicatePlan(p, board.id, defs2, {reference:"CH1", transforms:{CH4:{mirror:true}}});
   assert.match(pairless.rooms.find(r => r.name === "CH4").skipped, /no Inner 2 – Bottom drill pair for the mirrored Top – Inner 1 vias/);
   board.stackup.drillPairs.push({from:"Inner 2", to:"Bottom"});
   assert.equal(M.replicatePlan(p, board.id, defs2, {reference:"CH1", transforms:{CH4:{mirror:true}}}).rooms.find(r => r.name === "CH4").skipped, null);
-  // A different-sized room falls back to the identity with a note; a hand-drawn channel room is a target.
+  // A different-sized room keeps today's unturned copy, without a note; a hand-drawn channel room is a target, and
+  // an extra vertex on a straight edge or a repeated closing vertex does not hide its turn.
   room("CH2").points = RM.rectPoints(200, 0, 260, 30);
   const ch3 = room("CH3"); RM.remove(board, [ch3.id]);
-  const hand = RM.add(board, {points:L.map(A.boardTransform(centre(L), [190, 120], 180, false).at), channel:ch3.channel, name:"Hand", project:p});
+  const handPts = L.map(A.boardTransform(centre(L), [190, 120], 180, false).at);
+  const hand = RM.add(board, {points:[handPts[0], handPts[0].map((v, i) => (v + handPts[1][i]) / 2), ...handPts.slice(1)], channel:ch3.channel, name:"Hand", project:p});
+  hand.points.push([...hand.points[0]]);
   const last = M.replicatePlan(p, board.id, defs2, {reference:"CH1"});
-  assert.deepEqual(last.rooms.map(r => [r.name, r.rotation, r.mirror, r.turn]), [["CH2", 0, false, "none"], ["CH4", 0, false, "outline"], ["Hand", 180, false, "outline"]]);
-  assert.ok(M.replicateIssues(last).includes("CH2: its outline is not CH1's turned or mirrored, so the copy keeps the top-left corner"));
+  assert.deepEqual(last.rooms.map(r => [r.name, r.rotation, r.mirror, r.turn, r.ambiguous]), [["CH2", 0, false, "none", false], ["CH4", 0, false, "outline", false], ["Hand", 180, false, "outline", false]]);
+  assert.ok(!M.replicateIssues(last).some(t => /^CH2:/.test(t)), "no note for an unturned copy");
   assert.ok(last.rooms.find(r => r.room === hand.id).placed === 7);
   // MCP replicate_layout: the turn per room is reported; transforms override it.
   require("../../mcp/headless.js");
@@ -441,6 +462,15 @@ if (integrated) {
   assert.deepEqual(auto.rooms.map(r => [r.room, r.rotation, r.mirror, r.turn]), [["CH2", 0, false, "none"], ["CH4", 0, false, "outline"], ["Hand", 180, false, "outline"]]);
   const forced = mcp("replicate_layout", {document_id:board.id, reference:"CH1", transforms:{Hand:{rotation:0, mirror:false}, CH4:{rotation:90, mirror:true}}});
   assert.deepEqual(forced.rooms.map(r => [r.room, r.rotation, r.mirror, r.turn]), [["CH2", 0, false, "none"], ["CH4", 90, true, "given"], ["Hand", 0, false, "given"]]);
+  // A rectangle fits several turns: the preferred one is used and the room says others fit too.
+  const box = RM.rectPoints(...RM.bbox(L));
+  room("CH1").points = box; room("CH2").points = box.map(A.boardTransform(centre(box), [200, 200], 90, false).at);
+  room("CH4").points = box.map(A.boardTransform(centre(box), [300, 200], 180, false).at);
+  const rect = M.replicatePlan(p, board.id, defs2, {reference:"CH1", targets:["CH2", "CH4"]});
+  assert.deepEqual(rect.rooms.map(r => [r.name, r.rotation, r.mirror, r.turn, r.ambiguous]), [["CH2", 90, false, "outline", true], ["CH4", 0, false, "outline", true]]);
+  assert.deepEqual(M.replicateIssues(rect).filter(t => /turn/.test(t)), ["CH2: turned 90° to match its outline (other turns fit this outline too)", "CH4: not turned (other turns fit this outline too)"]);
+  mcp("load", {digest:"room-formats-rect"}, JSON.stringify(p));
+  assert.deepEqual(mcp("replicate_layout", {document_id:board.id, reference:"CH1", targets:["CH2", "CH4"]}).rooms.map(r => r.ambiguous), [true, true]);
 }
 
 console.log("Multichannel tests passed" + (integrated ? "" : " (module checks only; integration patch not applied)") +

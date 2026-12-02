@@ -444,6 +444,7 @@ globalThis.WaffleStackup = (() => {
   // the copper must run Top, Inner 1…n, Bottom, each used layer must face one of its own type (signal or
   // plane), and a used drill pair the stack defines must have its mirror defined too.
   function mirrorProblem(doc, defs, {layers = [], spans = []} = {}) {
+    if (doc?.stackup != null && !stored(doc)) return "its layer stack cannot be read";
     const stack = get(doc, defs), copper = copperOf(stack), n = copper.length - 2;
     if (copper.some((l, i) => l.key !== (i === 0 ? "Top" : i === n + 1 ? "Bottom" : "Inner " + i))) return "its copper layers do not run Top, Inner 1… Bottom";
     const flip = k => globalThis.Waffle.pcbMirror.layer(k, n), type = new Map(copper.map(l => [l.key, l.type]));
