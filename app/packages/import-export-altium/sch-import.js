@@ -1,43 +1,21 @@
 "use strict";
 if (!globalThis.WaffleAltiumRecords) { if (typeof importScripts === "function" && !globalThis.WaffleEmbeddedTranslatorScripts) importScripts("../../shared/parsers/altium-records.js"); else if (typeof require === "function") require("../../shared/parsers/altium-records.js"); }
 globalThis.WaffleSCH = (() => {
-  const A = Waffle;
-  const legacy = new TextDecoder("windows-1252");
+  const A = Waffle, R = WaffleAltiumRecords;
   const numeric = (v, fallback=0) => Number.isFinite(Number(v)) ? Number(v) : fallback;
   const isTrue = v => /^(T|true|1)$/i.test(v || "");
   function mm(r, key) {
-    const whole = numeric(r[key]), frac = numeric(r[key + "_FRAC"]);
-    // Native ticks are 127/50 nm. Combine the signed fields before conversion so
-    // the 2.0 import binding records the source decimal, including at midpoint ties.
-    const ticks = whole * 100000 + frac;
-    if (Number.isInteger(whole) && Number.isInteger(frac) && Number.isSafeInteger(ticks * 127)) return ticks * 127 / 50000000;
-    return whole * .254 + frac * .00000254;
+    return R.dxpTicks(numeric(r[key]), numeric(r[key + "_FRAC"]));
   }
   const at = (r,stem="LOCATION") => [mm(r,stem+".X"),-mm(r,stem+".Y")];
   const xy = ([x,y]) => ({x,y});
   const delta = (a,b) => [a[0]-b[0],a[1]-b[1]];
   const path = (points,closed=false,fill=false) => ({kind:"path",style:"body",points,closed,fill});
-  const KINDS=[null,"mechanical","graphical","netTie","netTieNoBom","standardNoBom","jumper"];
+  const KINDS = R.COMPONENT_KIND_FROM_CODE;
   const KIND_NAMES={mechanical:"mechanical",graphical:"graphical",netTie:"net tie",netTieNoBom:"net tie (no BOM)",standardNoBom:"standard (no BOM)",jumper:"jumper"};
   const recordNames={3:"IEEE symbols",5:"Bézier curves",7:"polygons",9:"pie charts",10:"rounded rectangles",11:"elliptical arcs",15:"hierarchical sheet symbols",16:"sheet entries",18:"ports",22:"No ERC markers",26:"buses",28:"text frames",30:"embedded images",32:"sheet names",33:"sheet filenames",37:"bus entries",39:"sheet templates",43:"parameter sets",45:"models",209:"notes",211:"compile masks",215:"harness connectors",216:"harness entries",217:"harness types",218:"signal harnesses",225:"blankets"};
   function properties(text) { return WaffleAltiumRecords.properties(text, true, false); }
-  function binaryPin(bytes) {
-    const d=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
-    const fail=()=>{throw Error("Invalid binary pin record.");};
-    if(bytes.length<26 || d.getInt32(0,true)!==2)fail();
-    let p=12;
-    function string(){
-      if(p>=bytes.length)fail();
-      const end=p+1+bytes[p];if(end>bytes.length)fail();
-      const value=legacy.decode(bytes.subarray(p+1,end));p=end;return value;
-    }
-    string(); // Optional description precedes all pin geometry.
-    if(p+13>bytes.length)fail();
-    const r={RECORD:"2",OWNERPARTID:d.getInt16(5,true),OWNERPARTDISPLAYMODE:bytes[7],
-      ELECTRICAL:bytes[p+1],PINCONGLOMERATE:bytes[p+2],PINLENGTH:d.getInt16(p+3,true),
-      "LOCATION.X":d.getInt16(p+5,true),"LOCATION.Y":d.getInt16(p+7,true),COLOR:d.getUint32(p+9,true)};
-    p+=13;r.NAME=string();r.DESIGNATOR=string();return r;
-  }
+  function binaryPin(bytes) { return R.readBinaryPin(bytes); }
   function decodeBinary(bytes) {
     const records=[];
     for(let off=0;off<bytes.length;){

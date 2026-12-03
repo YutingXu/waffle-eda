@@ -3035,6 +3035,26 @@
    "target": "export_netlist"
   },
   {
+   "action": "export-pcblib",
+   "commands": [
+    "export-pcblib"
+   ],
+   "labels": [
+    "Altium PCB Library (.PcbLib)\u2026",
+    "Export Altium footprint library (.PcbLib)\u2026"
+   ],
+   "menus": [
+    "file"
+   ],
+   "sources": [
+    "index.html",
+    "packages/import-export-altium/altium-project-export.js registerAction",
+    "shell/commands-keymap/keymap.js"
+   ],
+   "status": "tool",
+   "target": "export_design"
+  },
+  {
    "action": "export-pdf",
    "commands": [
     "export-pdf"
@@ -3052,6 +3072,26 @@
    ],
    "status": "tool",
    "target": "export_pdf"
+  },
+  {
+   "action": "export-schlib",
+   "commands": [
+    "export-schlib"
+   ],
+   "labels": [
+    "Altium Schematic Library (.SchLib)\u2026",
+    "Export Altium symbol library (.SchLib)\u2026"
+   ],
+   "menus": [
+    "file"
+   ],
+   "sources": [
+    "index.html",
+    "packages/import-export-altium/altium-project-export.js registerAction",
+    "shell/commands-keymap/keymap.js"
+   ],
+   "status": "tool",
+   "target": "export_design"
   },
   {
    "action": "export-settings",
@@ -10589,10 +10629,10 @@
  ],
  "summary": {
   "command": 121,
-  "headless": 281,
+  "headless": 283,
   "interactive": 319,
   "missing": 0,
-  "tool": 160,
-  "total": 600
+  "tool": 162,
+  "total": 602
  }
 }

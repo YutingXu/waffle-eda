@@ -5,7 +5,8 @@ if (!globalThis.WaffleAltiumRecords) { if (typeof importScripts === "function" &
 // supported coordinates, dimensions and net/layer fields are rewritten. Unknown
 // bytes, including version-specific trailing properties, are copied verbatim.
 globalThis.WafflePCBPatch = (() => {
-  const UNIT = 0.00000254; // mm per Altium internal coordinate unit
+  const R = WaffleAltiumRecords;
+  const UNIT = R.TICK; // mm per Altium internal coordinate unit
   const NONE = 0xffff;
   const knownTop = 0x01000001, knownBottom = 0x0100ffff;
   function same(a,b) {
@@ -39,11 +40,7 @@ globalThis.WafflePCBPatch = (() => {
     if(!Number.isFinite(value)||n< -2147483648||n>2147483647||(positive&&n<=0))fail(record,"Value is outside the representable PCB range.");
     return n;
   }
-  function code(layer){
-    if(layer==="Top")return 1;
-    if(layer==="Bottom")return 32;
-    const m=/^Inner ([1-9]|[12]\d|30)$/.exec(layer);return m?Number(m[1])+1:null;
-  }
+  const code = R.pcbCopperCode;
   // Every record of a primitive stream: its geometry block (a pad's fifth block, after its name and
   // three auxiliary blocks; a text's first, before its string), padDetails (a pad's sixth block), and end.
   function primitiveFrames(bytes,type,path){
@@ -483,12 +480,7 @@ globalThis.WafflePCBPatch = (() => {
     return {...a,at:[-a.at[0],a.at[1]],angle:v===0?0:v,layer:Waffle.pcbMirror.layer(a.layer),mirrored:!a.mirrored};
   });
   // Components6 ROTATION in Delphi's float text, " 1.80000000000000E+0002".
-  function delphiFloat(v){
-    if(v===0)return " 0.00000000000000E+0000";
-    let e=Math.floor(Math.log10(Math.abs(v))),m=(Math.abs(v)/10**e).toFixed(14);
-    if(m.startsWith("10")){e++;m=(Math.abs(v)/10**e).toFixed(14);}
-    return (v<0?"-":" ")+m+"E"+(e<0?"-":"+")+String(Math.abs(e)).padStart(4,"0");
-  }
+  const delphiFloat = R.delphiFloat;
   const sameAngle=(a,b)=>Math.abs(((a-b)%360+540)%360-180)<1e-9;
   function placements(streams,edits){
     const path="components6/data",source=streams.get(path);

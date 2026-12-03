@@ -91,6 +91,21 @@ globalThis.WaffleAltiumProjectExport = (() => {
     } catch(error) {if(d.open)status.textContent=error.message;}
     return d;
   }
-  globalThis.WaffleNavCommon?.ready?.(h => h.registerAction("export-altium", () => open(h)));
-  return Object.freeze({open});
+  async function exportLibrary(host = globalThis.WaffleNavHost, scope = "schlib") {
+    const project = host.project(), session = host.folderProject?.();
+    if (session?.completeFor("export") === false) await session.requireClosure({purpose: "export"});
+    const result = await WaffleTranslatorClient.export("altium", project, {scope, provenance: globalThis.WaffleImportReports?.provenance() || []});
+    const file = result.files?.[0];
+    if (!file) throw Error("No library file was generated.");
+    if (await (host.exportFile || WaffleIO.exportFile)(file.name, file.bytes)) {
+      host.info?.("Exported " + file.name);
+    }
+    return result;
+  }
+  globalThis.WaffleNavCommon?.ready?.(h => {
+    h.registerAction("export-altium", () => open(h));
+    h.registerAction("export-schlib", () => exportLibrary(h, "schlib"));
+    h.registerAction("export-pcblib", () => exportLibrary(h, "pcblib"));
+  });
+  return Object.freeze({open, exportLibrary});
 })();
