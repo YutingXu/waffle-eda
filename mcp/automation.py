@@ -650,6 +650,9 @@ class Automation:
              "Proposes the new tracks and vias.",
              dict(document_id=DOC, net={"type": "string", "maxLength": 512}, **{"from": POINT, "to": POINT},
                   layer={"type": "string", "maxLength": 64}, width={"type": "number", "minimum": 0.01, "maximum": 50},
+                  corridor={"type": "array", "minItems": 3, "maxItems": 4096, "items": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"}},
+                            "description": "Keep the route's centreline inside this closed polygon of [x, y] points in mm (a route corridor). Both ends must lie inside it. Not with room."},
+                  room={"type": "string", "maxLength": 512, "description": "Keep the route inside the room with this name (or id), as Route in Corridor does. Not with corridor."},
                   time_limit_ms={"type": "integer", "minimum": 10, "maximum": 60000}, **edit), ["from", "to"], "edit")
         tool("suggest_route", "Suggest how to route one connection (Route Suggestions): the best legal completion between two pads (or points) and up to three alternatives "
              "(fewer vias, shorter, another layer, push aside), each with length, vias, layers, the reasons it looks that way, and its edit plan as a proposal. "

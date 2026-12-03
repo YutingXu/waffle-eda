@@ -445,6 +445,8 @@ COVERAGE = {
     "length-tune-phase": (C, "length_tune"), "phase-tune-static": (C, "length_tune"), "length-key": I(CURSOR),
     "diffpair-retrace": (C, "diffpair_retrace"), "diffpair-gloss": (C, "diffpair_gloss"), "route-tabs": (C, "route_tabs"),
     "route-gloss": (C, "route_gloss"), "route-retrace": (C, "route_retrace"),
+    "route-corridor": (T, "route_connection"),
+    "route-follow": I(LIVE_ROUTE),
     "route-tabs-trapezoid": (C, "route_tabs"), "drag-reroute-toggle": I(PREF), "autoroute": (T, "autoroute"), "autoroute-all": (T, "autoroute"),
     "autoroute-net": (T, "autoroute"), "autoroute-connection": (T, "route_connection"), "autoroute-component": (T, "autoroute"),
     "autoroute-area": (T, "autoroute"), "fanout": (T, "fanout"), "length": (T, "matched_length_report"),

@@ -300,6 +300,15 @@
   // PCB interactive router (WaffleRouter / WaffleDiffPair). Schematic wires keep the chain code.
   let fencePreview=null;   // WaffleViaFence preview overlay while the Via Fencing panel is open
   let routeFromNet=null,routeSession=null,routePreview=null,routePointer=null,routeArm=null,routeCornerOverride=null,routeModeOverride=null,routePrefs={},routeWidthSet=false,clickCtrl=false;
+  // Route in Corridor (route-feel.js corridorOf): later single-track routes on this board stay inside a room or closed
+  // shape. Editor session state, not saved; kept by reference ({docId, room | item}) so edits to the shape follow.
+  let routeCorridor=null;
+  const corridorHere=()=>!!routeCorridor&&routeCorridor.docId===doc()?.id;
+  const corridorNow=()=>{const c=routeCorridor;if(!corridorHere()||!globalThis.WaffleRouteFeel)return null;const r=WaffleRouteFeel.corridorOf(doc(),c.room?{room:c.room}:{ids:[c.item]});return r.points?r:null;};
+  // Its room deleted, or its shape deleted or no longer closed: the corridor goes, and the status says so once.
+  function corridorLost(){if(!corridorHere()||!globalThis.WaffleRouteFeel||corridorNow())return false;const room=!!routeCorridor.room;routeCorridor=null;syncChecks();draw();
+    info(room?"The corridor's room was deleted; routing is no longer confined.":"The corridor's shape was deleted or is no longer closed; routing is no longer confined.");return true;}
+  for(const t of ["change","replace"]){if(!navListeners.has(t))navListeners.set(t,new Set());navListeners.get(t).add(()=>corridorLost());}
   // Dynamic re-route on component drag (WaffleRouter.dragSession) and tabbed-routing defaults.
   let dragPreview=null,dragPrefs={enabled:true,maxConnections:32};
   // Part text (sch-fields.js): a sheet field (Designator, Comment, visible parameter) that is selected or under
@@ -612,7 +621,7 @@
     const ghost=tool==="label"&&!pcb()&&pointer&&globalThis.WaffleSchPlace?WaffleSchPlace.labelGhost(snapAt(pointer)):tool==="sch-place"&&pointer?globalThis.WaffleSchObjects?.preview(snapAt(pointer)):movingObject&&pointer?moveProjection(snapAt(pointer)):pending&&pointer?{kind:"part",id:"preview",def:pending.id,ref:focusedPart?.ref||pending.prefix+"?",value:pending.value||"",x:snapAt(pointer)[0],y:snapAt(pointer)[1],angle:ghostAngle,...(!pcb()&&!focusedPart&&globalThis.WaffleSchPlace?WaffleSchPlace.ghostPart(pending,project):{})}:null;
     const measureTo=measureEnd||(tool==="measure"&&measureStart&&pointer?snapAt(pointer):null);
     const measure=measureStart&&measureTo?{a:measureStart,b:measureTo,text:measureText(measureStart,measureTo)}:null;
-    const d=doc(),schematicHighlightIds=schematicHighlight(d)?.ids,drawDefs=pcbEdit&&ghost?pcbEdit.renderDefs(defs,ghost):defs,opts={...lineOpts(),measure,block:blockOverlay(),marquee:drag?.kind==="box"&&drag.moved?boxOf(drag.origin,pointer||drag.origin):pickFrom&&pointer?boxOf(pickFrom,pointer):null,paste:drag?.copy?.plan||paste,pasteAt:drag?.copy?.at||(paste&&pointer?pastePoint(pointer):null),route,routePreview:pcb()&&globalThis.WaffleRouteFeel?WaffleRouteFeel.frame(routeSession?routePreview:dragPreview,!!routeSession,!routeSession&&useRouter()&&pointer?snapAt(pointer):null):routeSession?routePreview:dragPreview,pointer,lengthTuning:lengthSession?.overlay?.(),viaFence:fencePreview,guides:drag?.kind==="move"?guideResult:null,fieldFocus:fieldFocus(),ghost,netByWire:!pcb()&&highlight&&!schematicHighlightIds?nets().byWire:undefined,schematicHighlightIds,snapAt:(chain.length||keyboardPoint)&&pointer?snapAt(pointer):null,...navRender(doc(),{active:true,ghost}),reuseBase:pointerOnly};
+    const d=doc(),schematicHighlightIds=schematicHighlight(d)?.ids,drawDefs=pcbEdit&&ghost?pcbEdit.renderDefs(defs,ghost):defs,opts={...lineOpts(),measure,block:blockOverlay()||(routeCorridor&&pcb()?corridorNow():null),marquee:drag?.kind==="box"&&drag.moved?boxOf(drag.origin,pointer||drag.origin):pickFrom&&pointer?boxOf(pickFrom,pointer):null,paste:drag?.copy?.plan||paste,pasteAt:drag?.copy?.at||(paste&&pointer?pastePoint(pointer):null),route,routePreview:pcb()&&globalThis.WaffleRouteFeel?WaffleRouteFeel.frame(routeSession?routePreview:dragPreview,!!routeSession,!routeSession&&useRouter()&&pointer?snapAt(pointer):null):routeSession?routePreview:dragPreview,pointer,lengthTuning:lengthSession?.overlay?.(),viaFence:fencePreview,guides:drag?.kind==="move"?guideResult:null,fieldFocus:fieldFocus(),ghost,netByWire:!pcb()&&highlight&&!schematicHighlightIds?nets().byWire:undefined,schematicHighlightIds,snapAt:(chain.length||keyboardPoint)&&pointer?snapAt(pointer):null,...navRender(doc(),{active:true,ghost}),reuseBase:pointerOnly};
     const started=trace?performance.now():0;
     const reused=view.render(d,drawDefs,opts,activePane.size);pointerOnly=false;
     if(renderedPane?.size?.width&&renderedPane.size.height)trace.draw(renderedPane.canvas,started,performance.now());
@@ -1385,7 +1394,7 @@
       if(routeWidthSet)o.width=routeWidth;
       try{
         if(tool==="route-diffpair"){if(!globalThis.WaffleDiffPair)throw Error("Differential pair routing is unavailable in this build.");routeSession=WaffleDiffPair.begin(doc(),defs,o);}
-        else routeSession=WaffleRouter.begin(doc(),defs,o);
+        else{if(corridorLost())return;routeSession=WaffleRouter.begin(doc(),defs,corridorHere()?{...o,corridor:corridorNow()?.points}:o);}
       }catch(e){routeSession=null;info(e.message);return;}
       routeCornerOverride=null;routeModeOverride=null;routePreview=routeSession.move(p);routeStatus();draw();return;
     }
@@ -1702,7 +1711,7 @@
   const prefOut=(k,v)=>{if(k)globalThis.WafflePref?.set(k,v);}; // menu toggles -> Preferences
   function syncChecks(){try{
     const S=globalThis.WaffleSchPlace,auto=S?S.prefs().autoIncrement:globalThis.WafflePref?.get("general.autoIncrement",true)!==false;
-    const on={"drag-reroute-toggle":dragPrefs.enabled,"smart-guides":smartGuides,"designators-follow":designatorFollow,"sch-hop-overs":!!doc()?.hopOvers,
+    const on={"drag-reroute-toggle":dragPrefs.enabled,"route-corridor":corridorHere(),"smart-guides":smartGuides,"designators-follow":designatorFollow,"sch-hop-overs":!!doc()?.hopOvers,
       grid,"toggle-left":!document.body.classList.contains("hide-left"),"toggle-right":!document.body.classList.contains("hide-right"),messages:!!globalThis.WaffleMessages?.isOpen?.(),"library-panel":document.body.classList.contains("library-panel-open"),"scripting-console":document.querySelector('[data-action="scripting-console"]')?.getAttribute("aria-pressed")==="true",
       "view-planning":pcb()&&!in3D(activePane)&&!!globalThis.WaffleStackup?.isPlanning?.(),"view-3d":pcb()&&in3D(activePane),"view-2d":pcb()&&!in3D(activePane)&&!globalThis.WaffleStackup?.isPlanning?.(),/* integ-checks */
       hud:!!pcbEdit?.state?.hud,"snap-object":!!pcbEdit?.snapPrefs?.objects,unrouted:showUnrouted,"gerber-overlay":!!globalThis.WaffleGerberOverlay?.state?.()?.active,"sch-auto-increment":auto};
@@ -1755,6 +1764,13 @@
     case "diffpair-retrace":case "diffpair-gloss":case "route-tabs":case "route-tabs-trapezoid":case "route-gloss":case "route-retrace":
       if(globalThis.WaffleRouteFeel)WaffleRouteFeel.editTracks(a,navHost,{trackHit,promptValue,len,transition:()=>routePrefs.transition,mode:()=>routePrefs.mode});
       else info("This feature is unavailable in this build.");break;
+    case "route-corridor":{
+      if(!pcb()){info("Open a board layout to route in a corridor.");break;}
+      if(corridorHere()){routeCorridor=null;syncChecks();info("Route corridor cleared.");draw();break;}
+      const d=doc(),set=c=>{if(!c.points){info(c.message);return;}routeCorridor={docId:d.id,room:c.room,item:c.item};syncChecks();draw();info("Routes stay inside the "+c.name+". Run Route in Corridor again to clear it.");};
+      // Nothing selected: click inside a room, as Move Room and Arrange Within Room ask (rooms.js pickRoom).
+      if(!selectedIds.size&&globalThis.WaffleRooms?.list(d).length){pickPoint("Route in Corridor: click inside a room. Escape cancels.").then(p=>{if(p&&doc()===d)set(WaffleRouteFeel.corridorOf(d,{point:pointer||p}));});break;}
+      set(WaffleRouteFeel.corridorOf(d,{ids:[...selectedIds]}));break;}
     case "drag-reroute-toggle":dragPrefs.enabled=!dragPrefs.enabled;prefOut("pcb.rerouteOnDrag",dragPrefs.enabled);info(dragPrefs.enabled?"Re-route on component drag: on (up to "+dragPrefs.maxConnections+" connections)":"Re-route on component drag: off");break;
     case "length-tune":case "length-tune-pair":case "length-tune-skew":case "length-tune-phase":
       if(!globalThis.WaffleLength){if(lazyRetry(a,"WaffleLength",()=>dispatchAction(a)))break;info("This feature is unavailable in this build.");break;}
@@ -2467,6 +2483,7 @@
         info(routeMode==="free"?"Free-angle routing":routeMode+"° routing");draw();return;}
       case "route-conflict":if(routeArm)routeArm.steps++;else cycleConflict(1);return;
       case "route-gloss-effort":if(globalThis.WaffleRouteFeel){info(WaffleRouteFeel.glossKey(routeSession));draw();}return;
+      case "route-follow":if(globalThis.WaffleRouteFeel&&useRouter()){info(WaffleRouteFeel.followKey(routeSession));routePointer=null;draw();}return;
       case "route-layer-next":case "route-layer-prev":{
         if(!routeSession)return;const ls=currentLayers();if(ls.length<2)return;
         const k=ls.indexOf(layer),step=action==="route-layer-next"?1:-1;routerLayer(ls[(k+step+ls.length)%ls.length]);return;}

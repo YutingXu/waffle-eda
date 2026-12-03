@@ -7204,6 +7204,25 @@
    "status": "interactive"
   },
   {
+   "action": "route-corridor",
+   "commands": [
+    "route-corridor"
+   ],
+   "labels": [
+    "Route in Corridor",
+    "Toggle routing inside a room or closed shape"
+   ],
+   "menus": [
+    "route"
+   ],
+   "sources": [
+    "index.html",
+    "shell/commands-keymap/keymap.js"
+   ],
+   "status": "tool",
+   "target": "route_connection"
+  },
+  {
    "action": "route-diffpair",
    "commands": [
     "route-diffpair"
@@ -7219,6 +7238,22 @@
    "sources": [
     "index.html",
     "shell/commands-keymap/keymap.js"
+   ],
+   "status": "interactive"
+  },
+  {
+   "action": "route-follow",
+   "commands": [
+    "route-follow"
+   ],
+   "labels": [
+    "Toggle following the cursor's path while routing"
+   ],
+   "menus": [],
+   "reason": "live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands.",
+   "sources": [
+    "shell/commands-keymap/keymap.js",
+    "shell/workbench/editor.js executeKey"
    ],
    "status": "interactive"
   },
@@ -10738,10 +10773,10 @@
  ],
  "summary": {
   "command": 128,
-  "headless": 288,
-  "interactive": 320,
+  "headless": 289,
+  "interactive": 321,
   "missing": 0,
-  "tool": 160,
-  "total": 608
+  "tool": 161,
+  "total": 610
  }
 }
