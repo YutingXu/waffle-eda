@@ -68,6 +68,9 @@
     }
   }
   const NONE = new Map();
+  // A refill that did not finish leaves the sessions and the signed rows (area.basis) of an unknown
+  // revision: the next refill solves and signs in full.
+  const forget = () => { area?.sessions.clear(); area?.basis?.clear(); };
   // The refill's solve workers. The refill worker prepares and finishes every stale pour; their
   // solves, the long part, go to SOLVERS workers at once, each pour always to the same one, which
   // keeps the pour's solved components between refills (polygon-pour.js stickySolveSource). Without
@@ -96,13 +99,23 @@
         };
         // A worker that fails takes the pool with it: the next refill solves here again.
         w.onerror = e => { e?.preventDefault?.(); lost(); };
-        return {w, jobs};
+        return {w, jobs, load:0};
       });
-      const slotOf = text => { let h = 2166136261; for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619); return slots[(h >>> 0) % n]; };
+      // A pour keeps the worker it was first given: the one then carrying the least (by the size of
+      // the tasks of its pours). A task of no pour's cache goes to the worker with the fewest solves waiting.
+      const home = new Map(), size = task => task.data?.byteLength || task.shapes?.length || 1;
+      const lightest = weigh => slots.reduce((a, b) => weigh(b) < weigh(a) ? b : a);
+      const slotOf = (pour, task) => {
+        let at = home.get(pour);
+        if (!at) { at = {slot:lightest(slot => slot.load), weight:0}; home.set(pour, at); }
+        const weight = size(task);
+        if (weight > at.weight) { at.slot.load += weight - at.weight; at.weight = weight; }
+        return at.slot;
+      };
       solvers = {
         size:n, available:true, busy:true,
         run(task, transfer, progress, retry, route) {
-          const id = ++sequence, slot = route ? slotOf(String(route.id)) : slots[id % n];
+          const id = ++sequence, slot = route && route.stage < 3 ? slotOf(String(route.id), task) : lightest(slot => slot.jobs.size * 1e12 + slot.load);
           let cancel;
           const answer = new Promise((ok, no) => {
             slot.jobs.set(id, {ok, no});
@@ -111,7 +124,11 @@
           });
           return Object.assign(answer, {cancel});
         },
-        keep(ids) { for (const slot of slots) slot.w.postMessage({keep:ids}); }
+        keep(ids) {
+          const keep = new Set(ids);
+          for (const [pour, at] of home) if (!keep.has(pour)) { at.slot.load -= at.weight; home.delete(pour); }
+          for (const slot of slots) slot.w.postMessage({keep:ids});
+        }
       };
     } catch { solvers = false; }
     return solvers || null;
@@ -158,8 +175,6 @@
       if (ids) for (const id of ids) { const at = index(doc.items).get(id); if (at != null) items.set(id, doc.items[at]); }
       const touched = P._internal.scopeTouched(scopes, doc, defs, project, ids ? {ids, items} : null);
       if (touched) { for (const id of touched) ids.add(id); useArea.narrowed = true; }
-      // Nothing beyond the edited rows: the polygon signatures a row did not enter keep their words.
-      useArea.untouched = !!touched && !touched.length;
     }
     useArea.basis = area.basis ??= new Map();
     // A cancelled solve still advances the mirror's items. An incomplete area solve cannot
@@ -178,7 +193,7 @@
         if (r.value?.repour) {
           // Every stale pour at once: prepared and finished here, solved by the solve workers.
           const result = await P._internal.repourParallel(doc, defs, {...r.value.repour, active:() => !cancelled.has(id)}, pool);
-          if (!result || cancelled.has(id)) {area.sessions.clear();return;}
+          if (!result || cancelled.has(id)) {forget();return;}
           r = g.next(result);
         } else if (r.value?.task) {
           let solved;
@@ -194,10 +209,10 @@
       } while (!r.done && performance.now()-t < 8);
       // Yield for cancellations without a nested timer's delay.
       if (!r.done) await P._internal.yieldTurn();
-      if (cancelled.has(id)) {area.sessions.clear();return;}
+      if (cancelled.has(id)) {forget();return;}
     }
     await P._internal.yieldTurn();
-    if (cancelled.has(id)) {area.sessions.clear();return;}
+    if (cancelled.has(id)) {forget();return;}
     if (components.size || solvers) {
       // Components of pours the board no longer has.
       const pours = new Set();
@@ -305,11 +320,13 @@
           lastRow = rows[rows.length-1];
         } else if (m.type === "definitions") {
           mirrorSignatures = boardText = null; // Footprint geometry also contributes to a part's signature.
+          area?.basis?.clear();
           for (const row of m.rows) { defs.set(row.id, row); project.library.push(row); }
           lastRow = m.rows.at(-1);
         } else if (m.type === "field") {
           // Sliced data is the one path that appends to a row already in the mirror.
           mirrorSignatures = boardText = null;
+          area?.basis?.clear();
           const p = lastRow[m.field];
           if (p == null) lastRow[m.field] = m.value;
           else if (Array.isArray(p)) p.push(...m.value);
@@ -321,11 +338,13 @@
         } else if (m.type === "project") {
           // Project fields (rules, classes, parameters). The documents and the library keep their identity.
           project = {...m.fields, documents:project.documents, library:project.library};
+          area?.basis?.clear();
         } else if (m.type === "fields") {
           // The board's own fields change in place: its online engine is keyed by the document.
           const d = project.documents[m.index];
           for (const key of Object.keys(d)) if (key !== "items" && key !== "pcbDrawing" && !Object.hasOwn(m.fields, key)) delete d[key];
           Object.assign(d, m.fields);
+          area?.basis?.clear();
         } else if (m.type === "drc") {
           const doc = project.documents[board], ids = area.changedItems;
           previousCopper = incoming = null;
@@ -352,7 +371,7 @@
         } else if (m.type === "refill") {
           running = m.id;
           if (!cancelled.has(m.id)) await refill(m);
-          else {area.sessions.clear();area.dirtyBoxes = null;carried = null;}
+          else {forget();area.dirtyBoxes = null;carried = null;}
           running = 0;
           cancelled.delete(m.id);
         } else if (m.type === "accept" && pending?.id === m.id) {
@@ -366,7 +385,7 @@
         // A malformed setup message fails the worker itself. A failure while solving is
         // associated with this request, so the editor can recover with its fallback.
         if (!m.id) {setTimeout(() => {throw error;}, 0);break;}
-        area?.sessions.clear(); cancelled.delete(m.id); running = 0;
+        forget(); cancelled.delete(m.id); running = 0;
         // A failed rule pass may have stopped part way: the next check starts again from the mirror.
         if (m.type === "drc") G.WaffleDRCWorker.forget(project.documents[board]);
         G.postMessage({type:"result", id:m.id, error:String(error?.message || error)});

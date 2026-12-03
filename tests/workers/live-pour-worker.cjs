@@ -310,6 +310,34 @@ async function main() {
     const fresh = P.repourAll(board,defs,{project,reuse:false});
     assert.deepEqual(board.pcbDrawing.pours.map(r => r.data),fresh.regions.map(r => r.data),"copper with the via at " + via.x + ", " + via.y);
     assert.equal(ruleMatters(),inside,"the room rule decides the copper with the via at " + via.x + ", " + via.y + ": " + inside);
+    assert.deepEqual(P.stale(board,defs,{project}),[],"the mirror signs the copper as the editor reads it, the via at " + via.x + ", " + via.y);
+  }
+  // More vias, in and out of the room, then moved one at a time, some across the room's boundary: the
+  // mirror signs each pour from what the unchanged rows gave it last time (their scoped clearance
+  // gaps and connect decisions) and reads only the changed rows through the rules. Its signatures
+  // must be the ones the editor computes from nothing, and the copper a full repour's.
+  {
+    const more = [[12,10],[14,16],[20,11],[23,15],[28,10],[30,16],[8,6]].map(([x,y],k) => ({id:"more-via-" + k,kind:"via",layer:"Multi",net:k % 2 ? "SIG" : "GND",x,y,diameter:.65,drill:.3}));
+    place(() => board.items.push(...more));
+    await settle("more vias");
+    const check = text => {
+      assert.deepEqual(P.stale(board,defs,{project}),[],"signatures " + text);
+      assert.deepEqual(board.pcbDrawing.pours.map(r => r.data),P.repourAll(board,defs,{project,reuse:false}).regions.map(r => r.data),"copper " + text);
+    };
+    check("with more vias");
+    const moves = [[0,29,12],[4,13,12],[2,20.4,11.2],[0,12.5,10.5],[5,21,13],[6,11,9],[3,23.3,15.1],[4,28,10]];
+    for (const [k,x,y] of moves) {
+      place(() => { more[k].x = x; more[k].y = y; });
+      await settle("one of several vias moves");
+      assert.equal(P.live.last.transport.mode,"scoped-journal");
+      check("after via " + k + " moved to " + x + ", " + y);
+    }
+    place(() => { board.items.splice(board.items.indexOf(more[1]),1); more[3].net = "GND"; });
+    await settle("a via is deleted and another changes net");
+    check("after a deletion and a net change");
+    place(() => { for (const v of more) if (board.items.includes(v)) board.items.splice(board.items.indexOf(v),1); });
+    await settle("the vias are deleted");
+    check("without the vias");
   }
   place(() => { board.items.splice(board.items.indexOf(via),1); });
   await settle("the via is deleted");

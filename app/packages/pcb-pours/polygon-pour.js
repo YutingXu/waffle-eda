@@ -2943,6 +2943,7 @@ globalThis.WafflePolygonPour=(()=>{
     let tick=0;
     for(const i of scan||doc.items||[]){
       if(options.slices&&++tick%SLICE_CHUNK===0)yield;
+      if(trace)options.traceItem?.(i);
       const id=i.id;cur=id;
       const old=previous?.sources.get(id),def=sourceRecords&&i.kind==="part"?defs?.get?.(i.def):null;
       const footprint=def?.footprint,decision=sourceDecisions?.has(id)?JSON.stringify(sourceDecisions.get(id)):null;
@@ -4907,6 +4908,39 @@ globalThis.WafflePolygonPour=(()=>{
   // mirror replaces a row it edits, so an entry holds for as long as its row is there.
   const mirrorBoards=new WeakMap();
   const mirrorBoard=(doc,entries)=>{if(entries)mirrorBoards.set(doc,entries);else mirrorBoards.delete(doc);};
+  // What each row of a list gives a polygon's signature (its connect decisions, its scoped clearance
+  // gaps), kept between passes of a board mirror: {rows, ends, values}, the values of rows[j] being
+  // values[ends[j]..ends[j+1]]. signRows mixes the values of `rows` in order: those `old` holds for a
+  // row that is not `dirty`, else the ones compute(subset, emit) gives (emit(row, value), row by row
+  // in the subset's order). Returns the new record, or null where compute emitted for no row (the
+  // caller then signs the list whole, without a record).
+  function* signRows(h,rows,dirty,old,compute){
+    const n=rows.length,from=new Int32Array(n).fill(-1),need=[];
+    if(old){
+      const at=new Map();
+      for(let i=0;i<old.rows.length;i++)at.set(old.rows[i],i);
+      for(let j=0;j<n;j++){const i=dirty?.(rows[j])?undefined:at.get(rows[j]);if(i===undefined)need.push(rows[j]);else from[j]=i;}
+    }else for(const row of rows)need.push(row);
+    const fresh=[],starts=new Uint32Array(need.length+1);let q=-1,loose=false;
+    if(need.length)yield* compute(need,(row,value)=>{
+      if(q<0||need[q]!==row){
+        let k=q+1;while(k<need.length&&need[k]!==row)k++;
+        if(k>=need.length){loose=true;return;}
+        while(q<k)starts[++q]=fresh.length;
+      }
+      fresh.push(value);
+    });
+    if(loose)return null;
+    while(q<need.length-1)starts[++q]=fresh.length;
+    starts[need.length]=fresh.length;
+    const ends=new Uint32Array(n+1),values=[];
+    for(let j=0,k=0;j<n;j++){
+      if(from[j]>=0)for(let i=old.ends[from[j]];i<old.ends[from[j]+1];i++){const v=old.values[i];h.value(v);values.push(v);}
+      else{for(let i=starts[k];i<starts[k+1];i++){const v=fresh[i];h.value(v);values.push(v);}k++;}
+      ends[j+1]=values.length;
+    }
+    return {rows,ends,values};
+  }
   // The circuit inputs and resolved rules do not read the newly poured regions.
   // A revision-guarded repour prepares them once while the geometry worker runs.
   function* polygonBasisSteps(doc,defs,options={},chunk=Infinity){
@@ -4965,6 +4999,18 @@ globalThis.WafflePolygonPour=(()=>{
       [rules.defaults?.clearance,...Object.values(rules.nets||{}).map(r=>r?.clearance)].some(gap=>finite(gap)&&gap!==.2)&&
       !rules.list.some(r=>r.type==="clearance"&&R.kit.allScope(r.scope)&&R.kit.allScope(r.scope2)&&R.ruleActive(rules,r));
     let connect=options.connect;
+    // A board mirror keeps what it signed (options.area.basis, by polygon). When the rules kit has
+    // named every row this change touched beyond the edited ones (area.narrowed: they are all in
+    // area.changedItems), a row outside that set reads through the rules as it did, so:
+    //  - a polygon with the same settings and rules, the same nearby rows in the same order and none
+    //    of them changed keeps its words;
+    //  - otherwise each nearby row that did not change keeps the connect decisions and the scoped
+    //    clearance gaps it gave, and only the changed rows are read through the rules again.
+    // Automatic connect styles read the rest of a net, so those polygons are always read in full.
+    const kept=options.area?.basis||null,changedIds=kept&&options.area.narrowed&&options.area.changedItems instanceof Set?options.area.changedItems:null;
+    const changedRow=changedIds?.size?row=>changedIds.has(row.id):null;
+    let changedAt=null;
+    if(changedRow){changedAt=new Uint8Array(items.length);for(let k=0;k<items.length;k++)if(changedIds.has(items[k].id))changedAt[k]=1;}
     for(const p of list){
       const s=settings(p),h=fastHasher(projectPrecision),area=signatureArea(s,reach);
       const targets=projectPrecision&&variableConnections(s,connectRules)?[]:null;
@@ -4972,23 +5018,23 @@ globalThis.WafflePolygonPour=(()=>{
       h.mix(version);h.mix(common[0]);h.mix(common[1]);
       if(changedFallback&&s.clearance==null&&!finite(options.clearance)&&!options.clearanceFor)h.value("native clearance fallback");
       const {id,...rest}=s;h.value(rest);
+      const head=kept&&!autoConnections(s)?h.words():null;
+      let changedNear=false;
       for(let start=0,page=0;start<items.length;start+=pageSize,page+=4){
         if(pages&&missesSignatureArea(pages,page,area))continue;
         const end=Math.min(start+pageSize,items.length);
         for(let k=start;k<end;k++){
           if(missesSignatureArea(boxes,4*k,area)||(layerOf[k]&&layerOf[k]!==p.layer))continue;
           h.mix(words[2*k]);h.mix(words[2*k+1]);
+          if(changedAt&&changedAt[k])changedNear=true;
           if(nearby)nearby.push(items[k]);
           if(targets&&(items[k].kind==="part"||items[k].kind==="pad"||items[k].kind==="via"))targets.push(items[k]);
         }
       }
-      // The connect decisions and scoped clearance gaps below read each nearby item through the
-      // rules. A mirror that asked the rules kit what this change touched, and was told nothing
-      // beyond the edited rows (area.untouched), knows they stand for a polygon whose signature so
-      // far (rules, settings and every nearby item) is the one it last signed: the words it then
-      // reached are kept. Automatic connect styles read the rest of a net, so they are always read.
-      const kept=options.area?.basis,pre=kept&&!autoConnections(s)?h.words():null,last=pre&&options.area.untouched?kept.get(p.id):null;
-      if(last&&last.a===pre[0]&&last.b===pre[1]){
+      const pre=head?h.words():null,was=head?kept.get(p.id):null;
+      // What the mirror last signed for this polygon still stands for the rows that did not change.
+      const last=was&&changedIds&&was.h0===head[0]&&was.h1===head[1]&&!changedIds.has(p.id)?was:null;
+      if(last&&!changedNear&&last.a===pre[0]&&last.b===pre[1]){
         let regionGap;
         if(nearby){connect||=connectContext(doc,defs,options);regionGap=clearanceFor(doc,s,{...options,connect,defs,owner:p});}
         basis.push({p,net:s.net,area,words:last.words,regionGap});
@@ -4997,12 +5043,15 @@ globalThis.WafflePolygonPour=(()=>{
       }
       // A transistor elsewhere on the net, copper thickness or a component-scoped rule can
       // change a local pad's connection. Fingerprint the copper-making decisions, not labels.
+      let decisions=null,gaps=null;
       if(targets?.length){
         connect||=connectContext(doc,defs,options);
-        connectTargets(doc,defs,s,o=>{
-          const d=connect.decide(o);h.value(d.key);h.value(d.style);
-          if(d.style==="relief")h.value([d.spokeWidth,d.entries,d.angle,d.airGap]);
-        },targets);
+        const decide=(visit,rows)=>connectTargets(doc,defs,s,o=>{
+          const d=connect.decide(o);visit(o,d.key);visit(o,d.style);
+          if(d.style==="relief")visit(o,[d.spokeWidth,d.entries,d.angle,d.airGap]);
+        },rows);
+        if(head)decisions=yield* signRows(h,targets,changedRow,last?.decisions,function*(rows,emit){decide((o,value)=>emit(o.parent||o.pad,value),rows);});
+        if(!decisions)decide((o,value)=>h.value(value),targets);
       }
       // A typed clearance scope can read comments, custom fields, or geometry
       // elsewhere on the board. Sign the gaps the physical solver selected for
@@ -5011,12 +5060,14 @@ globalThis.WafflePolygonPour=(()=>{
       if(nearby){
         connect||=connectContext(doc,defs,options);
         h.value("scoped-clearance");
-        yield* prepareSteps(doc,defs,p,{...options,connect,items:nearby,noGlobals:true,arcs:false,
-          slices:chunk!==Infinity,stats:{},traceClearance:gap=>h.value(gap)});
+        const read=(rows,traceClearance,traceItem)=>prepareSteps(doc,defs,p,{...options,connect,items:rows,noGlobals:true,arcs:false,
+          slices:chunk!==Infinity,stats:{},traceClearance,traceItem});
+        if(head)gaps=yield* signRows(h,nearby,changedRow,last?.gaps,function*(rows,emit){let row=null;yield* read(rows,gap=>emit(row,gap),i=>{row=i;});});
+        if(!gaps)yield* read(nearby,gap=>h.value(gap));
         regionGap=clearanceFor(doc,s,{...options,connect,defs,owner:p});
       }
       const signed=h.words();
-      if(pre)kept.set(p.id,{a:pre[0],b:pre[1],words:signed});
+      if(pre)kept.set(p.id,{h0:head[0],h1:head[1],a:pre[0],b:pre[1],words:signed,decisions,gaps});
       basis.push({p,net:s.net,area,words:signed,regionGap});
       if(chunk!==Infinity)yield;
     }
@@ -5316,7 +5367,7 @@ globalThis.WafflePolygonPour=(()=>{
       // A solution the next local solve cannot build on (snap rounding: areaPatch's "previous-overlay")
       // keeps only what tells it so, not its inputs and rings.
       const held=a=>a&&(!a.inputs||!ordinaryOverlay(a.solved.stats))?{S:a.S,ox:a.ox,oy:a.oy,K:a.K,hasBoard:a.hasBoard,inputs:null,solved:{stats:a.solved.stats},stats:a.stats}:a;
-      area.sessions.set(p.id,{stage1:held(area1),stage2:held(area2),stage3,prepared:job.areaPrepared,offsets,kept:kept.cache});
+      area.sessions.set(p.id,{stage1:held(area1),stage2:held(area2),stage3,prepared:job.areaPrepared,offsets,kept:kept.cache,cost:job.nShapes||0});
     }
     if(rc){
       if(solvedHere)REUSE.stats.solved++;
@@ -5723,6 +5774,15 @@ globalThis.WafflePolygonPour=(()=>{
     if(vb){
       const inView=list.map(p=>{const o=(settings(p).outline||[]).filter(q=>Array.isArray(q)&&finite(q[0])&&finite(q[1]));if(o.length<3)return false;const b=boxOf(o.flatMap(q=>[+q[0],+q[1]]));return b[0]<=vb[2]&&b[2]>=vb[0]&&b[1]<=vb[3]&&b[3]>=vb[1];});
       order.sort((a,b)=>(inView[b]?1:0)-(inView[a]?1:0)||a-b);
+    }
+    // A live refill knows what each pour cost last time (its session): the heaviest pours start first,
+    // and with them the pours they wait for, so the longest chain of solves is not also the last begun.
+    const sessions=options.area?.sessions;
+    if(sessions?.size){
+      const cost=new Float64Array(n);
+      for(let j=0;j<n;j++)if(!only||only.has(list[j].id))cost[j]=sessions.get(list[j].id)?.cost||0;
+      for(let j=n-1;j>=0;j--)for(const i of ctx.deps[j])if(cost[i]<cost[j])cost[i]=cost[j];
+      order.sort((a,b)=>cost[b]-cost[a]||a-b);
     }
     let left=n,error=null,wake=null,main=0,longest=0;
     for(let j=0;j<n;j++){
