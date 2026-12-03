@@ -33,6 +33,8 @@ globalThis.WaffleCanvasGPU = (() => {
   // name breaks one thing on purpose, so the pixel test can show it catches that kind of regression.
   const fault = n => G.__waffleGpuFault === n;
   let force = null, failed = false, failReason = "", mode = "journal", nextScene = 0;
+  // Preparation without an idle interval: how long to wait for one, and how recent a gesture frame defers it.
+  const START_WAIT_MS = 6000, START_GESTURE_MS = 300;
   const views = new Map(), preparing = new Map(), camSurfaces = new Set(), glCamCaches = new WeakMap();
   let camOverlayProvider = null;
   let appearanceVersion = 0;
@@ -3060,6 +3062,7 @@ void main(){
     for (const V of preparing.keys()) if (V !== I && !V.canvas?.isConnected) cancelPreparation(V);
     const queued = preparing.get(I);
     if (queued && queued.doc !== doc) cancelPreparation(I);
+    else if (queued?.wait && gesture) queued.wait.moved = now();
     // The 2D renderer keeps drawing until GPU preparation can use a quiet interval.
     // Exact renders (noReuse: tests, benchmarks) build at once.
     if (!views.has(I) && !opts.noReuse) {
@@ -3070,9 +3073,11 @@ void main(){
           const panes = host?.panes?.();
           return !panes || panes.some(p => p.canvas === I.canvas && p.docId === (I.cache?.panel?.root.id ?? doc.id));
         };
+        // since: when this preparation was first asked for. moved: the last camera gesture frame since.
+        const wait = {since: now(), moved: -Infinity};
         const queue = () => {
           const id = idle ? idle.idle(prepare) : setTimeout(prepare, 0);
-          preparing.set(I, {doc, cancel: idle ? () => idle.cancel(id) : () => clearTimeout(id)});
+          preparing.set(I, {doc, wait, cancel: idle ? () => idle.cancel(id) : () => clearTimeout(id)});
         };
         const prepare = deadline => {
           preparing.delete(I);
@@ -3088,11 +3093,17 @@ void main(){
             });
             const checkPane = () => { if (!isCurrent()) cancelPreparation(I); };
             const offPane = ["document", "panes", "replace"].map(event => host.on?.(event, checkPane));
-            preparing.set(I, {doc, cancel() { offSave(); for (const off of offPane) off?.(); }});
+            preparing.set(I, {doc, wait, cancel() { offSave(); for (const off of offPane) off?.(); }});
             return;
           }
-          // A deadline can expire during input. Wait for a real idle interval.
-          if (deadline?.didTimeout) { queue(); return; }
+          // A deadline can expire during input. Wait for a real idle interval, but not without end: a page
+          // that never offers one (an animation that keeps drawing frames in WebKit, whose idle stand-in
+          // counts every frame as busy, or a saturated headless browser) would stay on the 2D renderer.
+          // After START_WAIT_MS the first expired deadline outside a camera gesture or a drag prepares.
+          if (deadline?.didTimeout) {
+            const t = now();
+            if (t - wait.since < START_WAIT_MS || t - wait.moved < START_GESTURE_MS || host?.drag?.()) { queue(); return; }
+          }
           try { const s = state(I, choice); if (s) update(s, I.sync(doc, defs), opts.layer || "Top", !!opts.transientGeometry, opts.netNames !== false); } catch {}
           repaint(I);
         };
