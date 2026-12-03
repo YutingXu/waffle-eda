@@ -31,6 +31,7 @@
 //                     over the range: {all, why, rules, nets, components, ids, boxes}. It needs a
 //                     whole cursor, and is asked while the journal still stands at S.to
 //   S.touched(types)  the ids of the objects that answer names beyond the edited ones (null: all)
+//   S.compiled()      WaffleRules.compiled for the board at S.to, compiled once for every consumer
 //
 // Every side is read from the journal (WaffleUndoStore.recordedSides): the value before the first
 // edit of the range and the value after the last. Nothing keeps a copy of the board to compare
@@ -90,15 +91,16 @@ globalThis.WaffleEditSummary = (() => {
     const b = strokeBox(item);
     return finite(b) ? b : null;
   }
-  // Everything it draws: the model's outline of it, its strokes and its lands.
-  function extentBox(item, doc, defs, copper) {
+  // Everything it draws: the model's outline of it, its strokes and its lands (its copper box,
+  // when the caller already has it).
+  function extentBox(item, doc, defs, copper, lands) {
     let b = null;
     try { const m = A().bounds(A().itemPoints(item, defs?.get?.(item.def), doc.kind)); if (finite(m)) b = m; } catch { /* the parts below */ }
-    b = union(b, strokeBox(item));
     if (!b && item.kind === "part") {
       try { for (const p of A().pins(item, defs.get(item.def), doc.kind)) { const r = Math.max(+p.w || 0, +p.h || 0, +p.diameter || 0) / 2 || .3; b = union(b, [p.at[0] - r, p.at[1] - r, p.at[0] + r, p.at[1] + r]); } } catch { b = null; }
     }
-    try { b = union(b, copperBox(item, doc, defs, copper)); } catch { /* a definition that cannot be read has no lands */ }
+    if (lands === undefined) { try { lands = copperBox(item, doc, defs, copper); } catch { lands = null; /* a definition that cannot be read has no lands */ } }
+    b = union(b, lands);
     if (finite(b)) return b;
     if (!Number.isFinite(item.x) || !Number.isFinite(item.y)) return null;
     const r = item.kind === "part" ? 2 : Math.max(+item.diameter || 0, +item.w || 0, +item.h || 0) / 2 || .5;
@@ -125,7 +127,10 @@ globalThis.WaffleEditSummary = (() => {
       get layers() { return layers === undefined ? layers = layersOf(of()) : layers; },
       box(which = "copper") {
         boxes ??= new Map();
-        if (!boxes.has(which)) boxes.set(which, boxOf(which, of(), env.doc, env.defs, env.copper()));
+        if (!boxes.has(which)) {
+          if (which === "extent") { stats.boxes++; boxes.set(which, extentBox(of(), env.doc, env.defs, env.copper(), this.box("copper"))); }
+          else boxes.set(which, boxOf(which, of(), env.doc, env.defs, env.copper()));
+        }
         return boxes.get(which);
       }
     };
@@ -227,6 +232,11 @@ globalThis.WaffleEditSummary = (() => {
         let out = boxes.get(which);
         if (!out) { out = []; each(x => { const b = x.box(which); if (b) out.push(b); }); boxes.set(which, out); }
         return out;
+      },
+      // The rules compiled for the board at this position: one compile for every consumer on the thread.
+      compiled(o) {
+        if (!G.WaffleRules?.compiled || seqOf(store, doc) !== to) return null;
+        try { return compiledFor(doc, project, defs, to, stamp, o?.rules); } catch { return null; }
       },
       scope(types, o) {
         const key = typesKey(types, o);
