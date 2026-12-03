@@ -781,6 +781,13 @@ globalThis.WaffleHeadless = (() => {
     const net = a.net ?? (from.net || to.net), layer = a.layer || from.layer || to.layer || "Top";
     const o = {from: from.at, to: to.at, net, layer, budgetMs: a.time_limit_ms ?? 2000};
     if (a.width != null) o.width = a.width;
+    // Route corridor (Route in Corridor): a polygon, or a room's shape (rooms live on doc.rooms, rooms.js).
+    if (a.room != null && a.corridor != null) fail("Give either room or corridor, not both.");
+    if (a.room != null) {
+      const rooms = Array.isArray(doc.rooms) ? doc.rooms : [], room = rooms.find(r => r.id === a.room) || rooms.find(r => r.name === a.room);
+      if (!room) fail("This board has no room " + a.room + ".");
+      o.corridor = room.points;
+    } else if (a.corridor != null) o.corridor = a.corridor;
     const r = R.route(doc, defs, o);
     if (!r.ok) fail("No route was found (" + (r.status || "blocked") + ").");
     const counts = applyPlan(doc, r.plan);

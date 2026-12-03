@@ -260,3 +260,29 @@ const KICAD = [
   assert.throws(() => W.headless({action: "nope"}), /action/);
   console.log("PASS CSV batch (ranges, ±, dotted keys, comments), headless list / describe / generate");
 }
+{
+  // A preset that is not the family's is refused (it used to fall back to the family's first preset with
+  // no warning: sop + SOIC-8 made a 16-pin SOIC-16). The message names the family that has the preset
+  // and the family's closest presets. No preset still gives the family default; a batch row is reported.
+  const msg = f => { try { f(); } catch (e) { return e.message; } assert.fail("expected an error"); };
+  const wrong = msg(() => W.headless({action: "generate", family: "sop", preset: "SOIC-8"}));
+  assert.match(wrong, /Unknown preset "SOIC-8" for family sop/);
+  assert.match(wrong, /is a gullwing preset: use family gullwing/);
+  assert.match(wrong, /sop presets, closest first: SOIC-16, SOIC-8 EP/);
+  for (const p of ["SO-8", "nonsense-xyz"]) assert.match(msg(() => W.headless({action: "generate", family: "sop", preset: p})), /Unknown preset .* for family sop\. sop presets/);
+  assert.match(msg(() => W.headless({action: "describe", family: "sop", preset: "SOIC-8"})), /use family gullwing/);
+  assert.match(msg(() => W.checkPreset("gullwing", "soic-8")), /gullwing presets, closest first: SOIC-8,/);
+  assert.match(msg(() => W.checkPreset("sot223", "SOT-23")), /sot223 presets: SOT-223\./);
+  assert.match(msg(() => L.createFootprint({library: []}, {family: "sop", preset: "SOIC-8"})), /use family gullwing/);
+  for (const p of [undefined, null, ""]) assert.doesNotThrow(() => W.checkPreset("sop", p));
+  assert.doesNotThrow(() => W.checkPreset("dip", "DIP-32"), "DIP-n beyond the listed presets is accepted, as defaults() does");
+  assert.doesNotThrow(() => W.checkPreset("nope", "x"), "an unknown family is left to defaults()");
+  assert.equal(W.headless({action: "generate", family: "sop"}).ipc_name, W.headless({action: "generate", family: "sop", preset: W.family("sop").presets[0]}).ipc_name);
+  assert.equal(W.headless({action: "generate", family: "gullwing", preset: "SOIC-8"}).ipc_name, "SOIC127P600X175-8N");
+  assert.equal(W.defaults("sop", "SOIC-8").preset, "SOIC-16", "the dialog keeps the fallback");
+  const rows = W.headless({action: "batch", csv: "family,preset\nsop,SOIC-8\nsop,SOIC-16\nsop,\n"}).rows;
+  assert.deepEqual(rows.map(r => r.ok), [false, true, true]);
+  assert.match(rows[0].error, /use family gullwing/);
+  for (const f of W.FAMILIES) for (const p of f.presets) assert.doesNotThrow(() => W.checkPreset(f.id, p), f.id + " " + p);
+  console.log("PASS unknown preset refused with the owning family and closest presets; no preset gives the default; batch row reported");
+}

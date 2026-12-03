@@ -255,6 +255,7 @@ class Smoke(unittest.TestCase):
             ("diffpair_retrace", {"document_id": P, "ids": T[:1]}, "plan", False),
             ("route_gloss", {"document_id": P, "ids": T[:1]}, "plan", True),
             ("route_retrace", {"document_id": P, "ids": T[:1], "mode": "push"}, "plan", True),
+            ("slide_track", {"document_id": P, "track": T[0], "segment": 0, "offset": 0.1}, "plan", True),
             ("route_tabs", {"document_id": P, "ids": T[:1]}, "plan", False),
             ("rooms_fit", {"document_id": P}, "plan", True),
             ("rooms_lock", {"document_id": P, "locked": True}, "plan", True),
