@@ -278,7 +278,7 @@ keeps its weight, and a frame during a gesture shows the same copper as the fram
   occurs twice and cancels. This reduces overdraw on long, winding contours. Smaller rings
   keep a fan from the first vertex, as do rings with non-finite Float32 coordinates. A region with up to
   65,535 vertices uses 16-bit indices. Larger regions use 32-bit indices. Each ring also keeps a closing vertex
-  and the side of its direction the fill lies on (`ringSides`): a point just off the middle of the ring's longest
+  and, as a third float of every vertex, the side of its direction the fill lies on (`ringSides`): a point just off the middle of the ring's longest
   edge is tested against every ring through a band index. A ring may therefore be an outline, a hole or an
   island, and may run either way. The same vertex buffer then draws as edge instances.
 - **The sum** (`areaFill`). A pixel's covered fraction is the winding at one reference point inside it plus a
@@ -289,6 +289,11 @@ keeps its weight, and a frame during a gesture shows the same copper as the fram
   - **Edges (green).** Each edge is an instanced quad that reaches 1.5 px around it. Its fragment clips the edge
     to the pixel and adds the signed area that crossing the edge changes on the way from the reference point
     along its column and then along the row. A pixel the edge misses gets nothing, so only edge pixels cost.
+  - **No flat varyings.** What a triangle or an edge quad shares is given to every vertex alike, and the edge's
+    endpoints reach the fragment measured from its own centre, which varies linearly. In WKWebView each vertex
+    array drawn with a `flat` varying held about a megabyte of GPU memory: 1.3 GB on the AFC v4 board's 800
+    regions, counted against the web process, which WebKit then ended in idle (measured 2026-12-03; with the
+    plain varyings the web process owns 0.45 GB of graphics memory there, as before).
 - **Composite.** One triangle over the view reads the sum, limits it to 0–1 and multiplies it by the pour's ink
   and opacity. Regions of one ink on a layer share a pass, so overlapping regions blend once. A highlighted net
   has an ink, and so a pass, of its own.

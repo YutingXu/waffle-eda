@@ -356,36 +356,42 @@ uniform vec4 u_rgba; out vec4 o; void main(){o=u_rgba;}`],
     // wind: the fan triangles of each ring add or subtract one where they cover r. u_shift (clip units) moves
     // the geometry so that the pixel's sample reads r. a_s is the side of the ring the fill lies on (ringSides),
     // so the sum is 1 inside the even-odd fill and 0 outside it whichever way a ring runs.
+    // Neither shader has a flat varying: in WKWebView each vertex array drawn with one took about a megabyte of
+    // GPU memory, 1.3 GB on a board with 800 pour regions. What a triangle or an edge quad shares is given to
+    // every vertex alike, or varies linearly.
     wind: [HEAD + CLIP + `
-layout(location=0) in vec2 a_p; layout(location=1) in float a_s; uniform vec2 u_shift; flat out float v_s;
+layout(location=0) in vec2 a_p; layout(location=1) in float a_s; uniform vec2 u_shift; out float v_s;
 void main(){gl_Position=clip(a_p);gl_Position.xy+=u_shift;v_s=-a_s*u_cam.w;}`, HEAD + `
-flat in float v_s; out vec4 o; void main(){o=vec4(gl_FrontFacing?v_s:-v_s,0.,0.,0.);}`],
-    // edge: the term of one edge (a to b in window pixels, the region's interior on its left when v_s is 1). An
+in float v_s; out vec4 o; void main(){o=vec4(gl_FrontFacing?sign(v_s):-sign(v_s),0.,0.,0.);}`],
+    // edge: the term of one edge (a to b in window pixels, the region's interior on its left when v_s is 1). The
+    // fragment gets both endpoints measured from its own centre: these vary linearly over the quad, and stay
+    // small beside a pixel where the window position of a far endpoint would have lost precision. An
     // edge that misses the pixel adds nothing, so only edge pixels are shaded. The rasteriser places an edge
     // within its sub-pixel step, so where an edge passes r closer than that (u_near) the winding in red may be
     // off by one: such a pixel is marked with 1/64 in red, which is exact beside the small whole number.
     edge: [HEAD + CLIP + `
 layout(location=0) in vec2 i_a; layout(location=1) in vec2 i_b; layout(location=2) in float i_s;
 uniform float u_near;
-flat out vec4 v_ab; flat out float v_s; flat out float v_near;
+out vec2 v_a, v_b; out float v_s, v_near;
 vec2 win(vec2 w){vec2 d=vec2(u_cam.w*(w.x-u_cam.x),w.y-u_cam.y)*u_cam.z+u_res*.5;return vec2(d.x,u_res.y-d.y);}
 void main(){
   vec2 A=win(i_a), B=win(i_b), d=B-A; float len=length(d);
   vec2 t=len>0.?d/len:vec2(1.,0.), n=vec2(-t.y,t.x);
   // Every pixel the edge passes through has its centre within 0.71 px of it.
-  vec2 p=A+t*((gl_VertexID&1)==1?len+1.5:-1.5)+n*((gl_VertexID&2)==2?1.5:-1.5);
+  vec2 off=t*((gl_VertexID&1)==1?len+1.5:-1.5)+n*((gl_VertexID&2)==2?1.5:-1.5), p=A+off;
   // A ring's direction is stored for the board's axes: the window flips y, and x on a flipped board.
-  v_ab=vec4(A,B); v_s=-i_s*u_cam.w;
+  v_a=-off; v_b=d-off; v_s=-i_s*u_cam.w;
   // Far endpoints lose position in single precision.
   v_near=u_near+3e-7*max(max(abs(A.x),abs(A.y)),max(abs(B.x),abs(B.y)));
   gl_Position=i_s==0.?vec4(2.,2.,2.,1.):vec4(p/u_res*2.-1.,0.,1.);
 }`, HEAD + `
-flat in vec4 v_ab; flat in float v_s; flat in float v_near; out vec4 o;
+in vec2 v_a, v_b; in float v_s, v_near; out vec4 o;
 const vec2 R=vec2(${AREA_REF[0]},${AREA_REF[1]});
 // The row term of one piece of the edge that stays on one side of r's column.
 float piece(vec2 p,vec2 q){float m=.5*(p.x+q.x);return -(q.y-p.y)*(m>R.x?1.-m:-m);}
 void main(){
-  vec2 p0=floor(gl_FragCoord.xy), a=v_ab.xy-p0, b=v_ab.zw-p0, d=b-a;
+  // From the pixel's lower-left corner: its centre is half a pixel in.
+  vec2 a=v_a+.5, b=v_b+.5, d=b-a;
   // The part of the edge inside this pixel.
   float t0=0., t1=1.;
   if(abs(d.x)<1e-12){if(a.x<0.||a.x>1.)t1=-1.;}else{float u=-a.x/d.x,w=(1.-a.x)/d.x;t0=max(t0,min(u,w));t1=min(t1,max(u,w));}
@@ -399,7 +405,7 @@ void main(){
   // The column term: the edge crosses r's column above or below r.
   if((a.x<=R.x)!=(b.x<=R.x)){float y=a.y+(R.x-a.x)/d.x*d.y;if(y>0.&&y<1.)e+=sign(d.x)*(y>R.y?1.-y:-y);}
   vec2 ar=R-a; float l2=dot(d,d), t=l2>0.?clamp(dot(ar,d)/l2,0.,1.):0.;
-  o=vec4(length(ar-t*d)<v_near?.015625:0.,v_s*e,0.,0.);
+  o=vec4(length(ar-t*d)<v_near?.015625:0.,sign(v_s)*e,0.,0.);
 }`],
     // area: the sum in the pours' ink. Regions that overlap add up to more than 1 and are covered once. In a
     // marked pixel the sum may be a whole number off, and a covered fraction lies between 0 and 1.
@@ -1423,24 +1429,27 @@ void main(){
   function fanOf(gl, rings, edges = false) {
     let verts = 0, tris = 0;
     for (const r of rings) { const n = r.length >> 1; verts += n + (edges ? 1 : 0); if (n >= 3) tris += n - 2; }
-    const v = new Float32Array((verts + 4) * 2), signs = edges ? new Int8Array(verts + 4) : null;
+    // A vertex is x, y and, with edges, its ring's side as a third float: one buffer for a region, every
+    // attribute a float at a stride of twelve bytes.
+    const S = edges ? 3 : 2, v = new Float32Array((verts + 4) * S);
     // In WebGL2 the all-ones index restarts a primitive, so 65534 is the last usable short index.
     const ix = verts <= 65535 ? new Uint16Array(tris * 3) : new Uint32Array(tris * 3);
     let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
     const sides = edges ? ringSides(rings) : null;
     let base = 0, k = 0, ring = 0;
     for (const r of rings) {
-      const n = r.length >> 1; v.set(r, base * 2);
+      const n = r.length >> 1;
       let finite = true;
-      for (let j = base * 2; j < (base + n) * 2; j += 2) {
-        const x = v[j], y = v[j + 1];
+      for (let j = 0; j < n; j++) {
+        // Read back what the buffer holds: a number can be finite as a double and not as a float.
+        const o = (base + j) * S; v[o] = r[j * 2]; v[o + 1] = r[j * 2 + 1];
+        const x = v[o], y = v[o + 1];
+        if (edges) v[(base + j) * S + 2] = sides[ring];
         if (!Number.isFinite(x) || !Number.isFinite(y)) { finite = false; continue; }
         left = Math.min(left, x); top = Math.min(top, y); right = Math.max(right, x); bottom = Math.max(bottom, y);
       }
-      if (edges) {
-        v[(base + n) * 2] = v[base * 2]; v[(base + n) * 2 + 1] = v[base * 2 + 1];
-        signs.fill(sides[ring] * 127, base, base + n);
-      }
+      // The closing vertex has no side: the edge from it to the next ring's first vertex draws nothing.
+      if (edges) { v[(base + n) * S] = v[base * S]; v[(base + n) * S + 1] = v[base * S + 1]; }
 
       if (n < 32 || !finite) {
         for (let j = 1; j + 1 < n; j++) { ix[k++] = base; ix[k++] = base + j; ix[k++] = base + j + 1; }
@@ -1458,31 +1467,31 @@ void main(){
     }
     // Strictly enclose the indexed vertices, including at Float32 rounding and raster sample boundaries.
     const margin = Math.max(.25, Math.abs(left) * 1e-6, Math.abs(top) * 1e-6, Math.abs(right) * 1e-6, Math.abs(bottom) * 1e-6);
-    v.set([left-margin, top-margin, right+margin, top-margin, left-margin, bottom+margin, right+margin, bottom+margin], verts * 2);
+    [[left - margin, top - margin], [right + margin, top - margin], [left - margin, bottom + margin], [right + margin, bottom + margin]]
+      .forEach(([x, y], c) => { v[(verts + c) * S] = x; v[(verts + c) * S + 1] = y; });
     const vao = gl.createVertexArray(), vb = gl.createBuffer(), ib = gl.createBuffer();
     gl.bindVertexArray(vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, v, gl.STATIC_DRAW);
-    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 8, 0);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, S * 4, 0);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, ix, gl.STATIC_DRAW);
-    let evao = null, eb = null;
+    let evao = null;
     if (edges) {
-      eb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, eb); gl.bufferData(gl.ARRAY_BUFFER, signs, gl.STATIC_DRAW);
-      gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 1, gl.BYTE, true, 1, 0);
-      // Instance j is the edge from vertex j to vertex j + 1 of the same buffers.
+      gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 1, gl.FLOAT, false, 12, 8);
+      // Instance j is the edge from vertex j to vertex j + 1 of the same buffer, with vertex j's side.
       evao = gl.createVertexArray(); gl.bindVertexArray(evao);
-      gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 1, gl.BYTE, true, 1, 0); gl.vertexAttribDivisor(2, 1);
       gl.bindBuffer(gl.ARRAY_BUFFER, vb);
-      for (const loc of [0, 1]) { gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 8, loc * 8); gl.vertexAttribDivisor(loc, 1); }
+      for (const [loc, size, offset] of [[0, 2, 0], [1, 2, 12], [2, 1, 8]]) {
+        gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 12, offset); gl.vertexAttribDivisor(loc, 1);
+      }
     }
     gl.bindVertexArray(null);
-    return {vao, vb, ib, evao, eb, edges: edges ? Math.max(0, verts - 1) : 0, count: k, cover: verts,
-      indexType: ix.BYTES_PER_ELEMENT === 2 ? gl.UNSIGNED_SHORT : gl.UNSIGNED_INT,
-      bytes: v.byteLength + ix.byteLength + (signs ? signs.byteLength : 0)};
+    return {vao, vb, ib, evao, edges: edges ? Math.max(0, verts - 1) : 0, count: k, cover: verts,
+      indexType: ix.BYTES_PER_ELEMENT === 2 ? gl.UNSIGNED_SHORT : gl.UNSIGNED_INT, bytes: v.byteLength + ix.byteLength};
   }
   const freeFan = (gl, f) => {
     if (!f) return;
     gl.deleteVertexArray(f.vao); gl.deleteBuffer(f.vb); gl.deleteBuffer(f.ib);
-    if (f.evao) { gl.deleteVertexArray(f.evao); gl.deleteBuffer(f.eb); }
+    if (f.evao) gl.deleteVertexArray(f.evao);
   };
   function freePourFan(st, fan) {
     if (!fan) return;
