@@ -68,12 +68,17 @@
     }
   }
   const NONE = new Map();
+  // Only stage 1 keeps its solved components between refills. Its input is the pour's every object,
+  // far larger than its copper, and an edit changes a few of its components. Stages 2 and 3 take
+  // that copper whole and shape or join all of it, so a kept component saves them nothing (measured
+  // on a 100,000-object pour: the same time with and without), and they are free to run on any worker.
+  const keyOf = ({id, stage}) => id != null && stage === 1 ? id + ":1" : null;
   // A refill that did not finish leaves the sessions and the signed rows (area.basis) of an unknown
   // revision: the next refill solves and signs in full.
   const forget = () => { area?.sessions.clear(); area?.basis?.clear(); };
   // The refill's solve workers. The refill worker prepares and finishes every stale pour; their
-  // solves, the long part, go to SOLVERS workers at once, each pour always to the same one, which
-  // keeps the pour's solved components between refills (polygon-pour.js stickySolveSource). Without
+  // solves, the long part, go to SOLVERS workers at once. A pour's stage 1 always goes to the same
+  // one, which keeps its solved components between refills (polygon-pour.js stickySolveSource). Without
   // nested workers (or with too few cores) the pours are solved here one after another, as before.
   const SOLVERS = 6;
   let solvers = null, solverStats = null;
@@ -115,12 +120,12 @@
       solvers = {
         size:n, available:true, busy:true,
         run(task, transfer, progress, retry, route) {
-          const id = ++sequence, slot = route && route.stage < 3 ? slotOf(String(route.id), task) : lightest(slot => slot.jobs.size * 1e12 + slot.load);
+          const id = ++sequence, key = route ? keyOf(route) : null, slot = key ? slotOf(String(route.id), task) : lightest(slot => slot.jobs.size * 1e12 + slot.load);
           let cancel;
           const answer = new Promise((ok, no) => {
             slot.jobs.set(id, {ok, no});
             cancel = () => { if (slot.jobs.delete(id)) no(Object.assign(Error("cancelled"), {cancelled:true})); };
-            slot.w.postMessage({id, task, key:route && route.stage < 3 ? route.id + ":" + route.stage : null}, transfer || []);
+            slot.w.postMessage({id, task, key}, transfer || []);
           });
           return Object.assign(answer, {cancel});
         },
@@ -199,7 +204,7 @@
           let solved;
           // A pour's independent components keep their solved boundaries between refills, by content:
           // a full solve then solves only the components an edit changed (PourCore componentBatch).
-          const key = r.value.id != null && r.value.stage < 3 ? r.value.id + ":" + r.value.stage : null;
+          const key = keyOf(r.value);
           const cache = key ? {previous:components.get(key) || NONE, next:new Map(), content:true, stats:windowed} : null;
           try { solved = P._internal.core.solve(r.value.task, cache); }
           catch (error) {r = g.throw(error);continue;}

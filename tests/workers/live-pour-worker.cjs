@@ -332,6 +332,20 @@ async function main() {
       assert.equal(P.live.last.transport.mode,"scoped-journal");
       check("after via " + k + " moved to " + x + ", " + y);
     }
+    // The same with Remove Necks on every pour: island shaping is solved in full each time, and the
+    // refill finishes only the copper that changed (the rings the last solution already had come back
+    // as the arrays it had). The regions, their true arcs included, must still be a full repour's.
+    place(() => { for (const p of board.items) if (p.kind === "polygon" && !p.cutout) p.neckWidth = .3; });
+    await settle("Remove Necks on");
+    check("with Remove Necks");
+    for (const [k,x,y] of [[0,13,10],[2,19,12],[3,22.6,14.2],[5,29,15],[0,13.4,10.2],[2,19,12.5]]) {
+      place(() => { more[k].x = x; more[k].y = y; });
+      await settle("a via moves beside shaped copper");
+      check("with Remove Necks after via " + k + " moved to " + x + ", " + y);
+    }
+    place(() => { for (const p of board.items) if (p.kind === "polygon") delete p.neckWidth; });
+    await settle("Remove Necks off");
+    check("without Remove Necks again");
     place(() => { board.items.splice(board.items.indexOf(more[1]),1); more[3].net = "GND"; });
     await settle("a via is deleted and another changes net");
     check("after a deletion and a net change");

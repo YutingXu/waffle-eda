@@ -3130,7 +3130,17 @@ globalThis.WafflePolygonPour=(()=>{
       if(probed){
         // What can cut a spoke in stage 3: the polygon, the board and the obstacles over any spoke.
         const over=boxIndex(spokeRings.map(k=>boxOf(k.ring)),S),env=[];
-        if(spokeRings.length)for(const e of input)if(e.cls===CLS.A||e.cls===CLS.B||e.cls===CLS.O&&!e.hatch&&over(boxOf(e.ring)))env.push({cls:e.cls,ring:e.ring,sign:e.sign,tags:e.tags});
+        const take=e=>env.push({cls:e.cls,ring:e.ring,sign:e.sign,tags:e.tags});
+        // A live refill holds each shape's box in mm (its record): grown to whole grid units it holds
+        // the integer ring, so a shape whose grown box is over no spoke needs no reading of its ring.
+        if(spokeRings.length&&sourceRecords)for(const record of shapes){
+          const e=record?.areaInteger;if(!e)continue;
+          if(e.cls===CLS.A||e.cls===CLS.B){take(e);continue;}
+          if(e.cls!==CLS.O||e.hatch)continue;
+          const b=record.areaBox;
+          if(over([Math.floor((b[0]-ox)*S)-1,Math.floor((b[1]-oy)*S)-1,Math.ceil((b[2]-ox)*S)+1,Math.ceil((b[3]-oy)*S)+1])&&over(boxOf(e.ring)))take(e);
+        }
+        else if(spokeRings.length)for(const e of input)if(e.cls===CLS.A||e.cls===CLS.B||e.cls===CLS.O&&!e.hatch&&over(boxOf(e.ring)))take(e);
         // anchors: stage 2's, each probe replaced by its land.
         job.spokes={rings:spokeRings,env,hasBoard,lands,anchors:final.anchors.map((r,k)=>lands[k]||r)};
       }
@@ -5277,6 +5287,45 @@ globalThis.WafflePolygonPour=(()=>{
   // Re-yield a step generator's pauses as PAUSE and return its value.
   function* pauses(g){let r=g.next();while(!r.done){yield PAUSE;r=g.next();}return r.value;}
   function drain(g){let r=g.next();while(!r.done)r=g.next();return r.value;}
+  // `islands` (a solution's) with what `previous` (the islands the pour's last solution finished with)
+  // already holds, by content: an island with the same rings, edge tags and other fields is the
+  // previous island; otherwise a ring or tag array with the same content is the previous array, in a
+  // new island record. Nothing given is changed. Returns the list.
+  function sameIslands(islands,previous){
+    if(!previous?.length||!islands.length)return islands;
+    const same=(a,b)=>{if(a===b)return true;if(!a||!b||a.length!==b.length)return false;for(let i=0;i<a.length;i++)if(a[i]!==b[i])return false;return true;};
+    const old=[];for(const isl of previous){old.push(isl);for(const h of isl.holes)old.push(h);}
+    const now=[];for(const isl of islands){now.push(isl);for(const h of isl.holes)now.push(h);}
+    const shape=r=>({cls:0,sign:1,ring:r.ring,tags:r.tags||null}),was=CORE.shapeDigests(old.map(shape)),is=CORE.shapeDigests(now.map(shape));
+    const by=new Map();
+    for(let k=0;k<old.length;k++)by.set(was[2*k]+","+was[2*k+1],old[k]);
+    // The previous record of each ring now, or null.
+    const twin=new Array(now.length);
+    for(let k=0;k<now.length;k++){
+      const o=by.get(is[2*k]+","+is[2*k+1]),r=now[k];
+      twin[k]=o&&same(o.ring,r.ring)&&same(o.tags||null,r.tags||null)?o:null;
+    }
+    const whole=new Set(previous);
+    const equal=(a,b)=>a===b||(Array.isArray(a)||ArrayBuffer.isView(a))&&(Array.isArray(b)||ArrayBuffer.isView(b))&&same(a,b);
+    const out=new Array(islands.length);
+    for(let i=0,k=0;i<islands.length;i++){
+      const isl=islands[i],first=k,o=twin[first];k+=1+isl.holes.length;
+      let any=false,all=!!o&&whole.has(o)&&o.holes.length===isl.holes.length;
+      for(let q=first;q<k;q++){if(twin[q])any=true;if(all&&q>first&&twin[q]!==o.holes[q-first-1])all=false;}
+      if(all){
+        const keys=Object.keys(isl);
+        if(keys.length!==Object.keys(o).length)all=false;
+        for(let q=0;all&&q<keys.length;q++){const key=keys[q];if(key!=="ring"&&key!=="tags"&&key!=="holes")all=equal(isl[key],o[key]);}
+      }
+      if(all)out[i]=o;
+      else if(!any)out[i]=isl;
+      else{
+        const t=twin[first];
+        out[i]={...isl,ring:t?t.ring:isl.ring,tags:t?t.tags:isl.tags,holes:isl.holes.map((h,q)=>{const u=twin[first+1+q];return u?{...h,ring:u.ring,tags:u.tags}:h;})};
+      }
+    }
+    return out;
+  }
   // One pour: stage 1 (reused by the input key or the task hash, else solved), then once the pours
   // it depends on are done, stage 2 (reused when stage 1 and the earlier copper it clears are the
   // same, else solved), canonical, encoded. Returns {regions, stats}.
@@ -5360,6 +5409,14 @@ globalThis.WafflePolygonPour=(()=>{
       }
       solved=r.value;
     }
+    // A full solve gives every ring as a new array. Where the session does not keep the solution these
+    // islands come from (snap rounding, island shaping: nothing else follows them by identity), what
+    // the last solution finished with comes back by content as the arrays and islands it had, so what
+    // is kept for them (canonical form, arc verdicts, finished regions) is found again and only the
+    // changed copper is finished. The solution itself is left as it was: a copy carries the list.
+    const unkept=a=>!a||!a.inputs||!ordinaryOverlay(a.solved.stats);
+    let final;
+    if(area&&(s2.task?!area2||unkept(area2):unkept(area1))){final=sameIslands(solved.islands,previousArea?.final);solved={...solved,islands:final};}
     finalize(solved,s2.stage1,!!area);
     const regions=slices?yield* pauses(finishSteps(s2.job,solved)):finish(s2.job,solved);
     if(area){
@@ -5367,7 +5424,7 @@ globalThis.WafflePolygonPour=(()=>{
       // A solution the next local solve cannot build on (snap rounding: areaPatch's "previous-overlay")
       // keeps only what tells it so, not its inputs and rings.
       const held=a=>a&&(!a.inputs||!ordinaryOverlay(a.solved.stats))?{S:a.S,ox:a.ox,oy:a.oy,K:a.K,hasBoard:a.hasBoard,inputs:null,solved:{stats:a.solved.stats},stats:a.stats}:a;
-      area.sessions.set(p.id,{stage1:held(area1),stage2:held(area2),stage3,prepared:job.areaPrepared,offsets,kept:kept.cache,cost:job.nShapes||0});
+      area.sessions.set(p.id,{stage1:held(area1),stage2:held(area2),stage3,prepared:job.areaPrepared,offsets,kept:kept.cache,cost:job.nShapes||0,final});
     }
     if(rc){
       if(solvedHere)REUSE.stats.solved++;
