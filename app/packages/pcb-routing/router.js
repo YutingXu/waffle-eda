@@ -2156,12 +2156,7 @@ globalThis.WaffleRouter = (() => {
     }));
     const onLine = (p, li) => added.some(t => layerIndex(t.layer) === li && t.points.some((q, i) => i && pt2(p[0], p[1], t.points[i - 1][0], t.points[i - 1][1], q[0], q[1]) < 1e-10));
     const onRoute = (p, li) => onLine(p, li) || routeVias.some(v => v.lo <= li && li <= v.hi && Math.hypot(p[0] - v.x, p[1] - v.y) <= v.r + 1e-6);
-    // Same-net owners whose copper comes within r of p on layers lo..hi.
-    const near = (p, r, lo, hi) => {
-      const m = candidates(W, p[0], p[1], p[0], p[1], r + 1e-4, lo, hi), list = Array.from(W.qb.subarray(0, m)), found = [];
-      for (const f of list) { const o = W.own[f]; if (o >= 0 && W.net[f] === netId && !found.includes(o) && fdist(W, f, p[0], p[1], p[0], p[1]) <= r + 1e-4) found.push(o); }
-      return found;
-    };
+    const near = (p, r, lo, hi) => touching(W, p, r, lo, hi, netId);
     const free = o => { const rec = W.owners[o]; return !rec.parent && !rec.item.locked && !skip.has(rec.id); };
     const endsOf = o => { const p = W.owners[o].item.points; return [p[0], p[p.length - 1]]; };
     // Another same-net pad, via or track touching a track's interior (away from both ends).
@@ -2242,13 +2237,7 @@ globalThis.WaffleRouter = (() => {
       const li = layerIndex(it.layer), list = pourList().filter(q => q.multi || q.li === li);
       return list.some(q => it.points.some((p, k) => inRingAt(p[0], p[1], q.ring) || k && edgeHit(it.points[k - 1], p, q.ring)));
     };
-    // Length-tuning meanders (length-tuning.js tags their tracks, or lists them on the board).
-    const tuned = o => {
-      const it = W.owners[o].item, L = globalThis.WaffleLength;
-      if (typeof it.groupId === "string" && it.groupId.startsWith("meander:")) return true;
-      if (L?.meanderOfItem) { try { return !!L.meanderOfItem(W.board, it); } catch { return true; } }
-      return (W.board?.lengthTuning?.meanders || []).some(d => d.source?.trackId === it.id || d.source?.partnerTrackId === it.id || d.source?.itemIds?.includes?.(it.id));
-    };
+    const tuned = o => meanderTrack(W.board, W.owners[o].item);
     const pairNet = !!pairsOf(W)?.has(netId), seen = new Set();
     for (const t of added) {
       const li = layerIndex(t.layer);
@@ -2269,6 +2258,20 @@ globalThis.WaffleRouter = (() => {
       }
     }
     return out;
+  }
+  // Same-net owners (other than `self`) whose copper comes within r of p on layers lo..hi. The contact
+  // query of loops() and drag-reroute.js (chainFrom) and the joints of slideSession().
+  function touching(W, p, r, lo, hi, net, self = -1) {
+    const m = candidates(W, p[0], p[1], p[0], p[1], r + 1e-3, lo, hi), list = Array.from(W.qb.subarray(0, m)), found = [];
+    for (const f of list) { const o = W.own[f]; if (o >= 0 && o !== self && W.net[f] === net && !found.includes(o) && fdist(W, f, p[0], p[1], p[0], p[1]) <= r + 1e-4) found.push(o); }
+    return found;
+  }
+  // Length-tuning meanders (length-tuning.js tags their tracks, or lists them on the board).
+  function meanderTrack(board, it) {
+    const L = globalThis.WaffleLength;
+    if (typeof it.groupId === "string" && it.groupId.startsWith("meander:")) return true;
+    if (L?.meanderOfItem) { try { return !!L.meanderOfItem(board, it); } catch { return true; } }
+    return (board?.lengthTuning?.meanders || []).some(d => d.source?.trackId === it.id || d.source?.partnerTrackId === it.id || d.source?.itemIds?.includes?.(it.id));
   }
   // Clearance outlines of copper near p, for the Altium-style boundary display.
   function boundaries(ctx, p, radius) {
@@ -2891,6 +2894,437 @@ globalThis.WaffleRouter = (() => {
     return api;
   }
 
+  // ---------------------------------------------------------------- track slide
+  // Slides segment `seg` of track `id` along its normal (Altium's drag of a track segment). Its direction
+  // is kept and each end follows the line of the neighbouring segment, so 45° and 90° geometry stays and
+  // the neighbours lengthen or shorten; a neighbour in another track item joined end to end (a plain
+  // joint: nothing else touches) follows the same way. An end on a pad, via or branch, a neighbour that
+  // would shrink past its far vertex (or past a T-junction on it) and a neighbour parallel to the segment
+  // keep their fixed point, joined to the moved segment by a connector() jog in the track's corner style.
+  // Tracks ending on the segment's middle (T-junctions) keep their end on it. Conflicts follow the routing
+  // mode: walkaround and stop hold the segment at the last clear offset; push and hug shove other-net
+  // copper; ignore allows violations. Board edges, keep-outs and locked copper always stop the slide.
+  // Arc tracks, differential pair tracks, length-tuning meanders and locked tracks are refused (`refused`).
+  // Cost: the world is built (or taken from the cache) once per session. A move re-shapes only the touched
+  // polylines and checks their changed spans against the grid near them. Sliding one way remembers the
+  // clear limit, so moves within it cost one check, moves beyond it none, and only the part of the way not
+  // yet walked is walked (in steps under a track width plus clearance). Push runs one budgeted shove per
+  // move (pushBudgetMs, 5 ms), and up to four more on the move where it first fails.
+  // The shortest piece a slide leaves (the slid segment, a stretched neighbour); shorter ones collapse into a jog.
+  const SLIDE_MIN = 0.01;
+  const SLIDE_STATUS = {ok:"Slid", pushed:"Slid and pushed", blocked:"Held", violation:"Slid with a clearance violation", refused:"Not slid"};
+  // Why segment k of track `it` cannot slide in this version, or null.
+  function slideRefusal(board, it, k) {
+    if (!it || it.kind !== "track" || !(it.points?.length >= 2) || layerIndex(it.layer) < 0) return "Choose a copper track segment to slide.";
+    if (it.locked) return "The track is locked — unlock in Inspector to slide it.";
+    const p = it.points, arc = it.arc || globalThis.Waffle?.pathArc?.(it);
+    // Tessellated arcs: short segments that turn by small angles.
+    const turn = i => { const a = p[i - 1], b = p[i], c = p[i + 1], x = [b[0] - a[0], b[1] - a[1]], y = [c[0] - b[0], c[1] - b[1]], l = Math.hypot(...x) * Math.hypot(...y);
+      return l > 0 ? Math.acos(Math.max(-1, Math.min(1, (x[0] * y[0] + x[1] * y[1]) / l))) : 0; };
+    const soft = i => i > 0 && i < p.length - 1 && (t => t > 1e-3 && t < 0.35)(turn(i));
+    if (arc || k >= 0 && k < p.length - 1 && dist(p[k], p[k + 1]) < 0.6 && (soft(k) || soft(k + 1))) return "Arc tracks do not slide yet.";
+    if (pairTracks(board, [it.id]).length) return "Differential pair tracks do not slide yet: use Route › Interactive Differential Pair Routing or Route › Differential Pairs › Retrace Differential Pair….";
+    if (meanderTrack(board, it)) return "Length-tuning meanders do not slide: retune them with Route › Interactive Length Tuning.";
+    if (!(k >= 0 && k < p.length - 1)) return "Choose a segment of the track to slide.";
+    if (dist(p[k], p[k + 1]) < 1e-6) return "This segment has no length.";
+    return null;
+  }
+  function refusedSlide(message, mode) {
+    const out = {preview:[], pushed:[], hidden:[], vias:[], status:"refused", statusName:SLIDE_STATUS.refused, statusText:message, refused:message, mode:"slide", modeName:MODE_NAMES[mode],
+      conflictMode:mode, offset:0, wanted:0, held:false, blocker:null, shoved:[], plan:{add:[], remove:[], modify:[]}};
+    return {refused:message, get state() { return {refused:message, mode}; }, move:() => out, preview:() => out, commit:() => ({add:[], remove:[], modify:[], status:"refused", refused:message, message, moved:[], pushed:[]}),
+      cancel() {}, cycleMode:() => mode, setMode:() => mode, world:null};
+  }
+  // o: {id, seg | at:[x, y], mode, pushVias, locked, corner, glossEffort ("off" by default), pushBudgetMs,
+  //   removeLoops, rules, project, revision, world}. move(delta [dx, dy] | offset | {point} | {offset}) ->
+  //   preview; commit() -> plan for apply(); cancel().
+  function slideSession(board, defs, o = {}) {
+    if (!board || board.kind && board.kind !== "pcb") throw Error("Open a PCB layout to slide a track.");
+    const it = (board.items || []).find(i => i.id === o.id && i.kind === "track");
+    if (!it) throw Error("Choose a track to slide.");
+    const P0 = (it.points || []).map(p => [p[0], p[1]]);
+    let k = Number.isInteger(o.seg) ? o.seg : -1, mode = MODES.includes(o.mode) ? o.mode : "walkaround";
+    if (k < 0 && Array.isArray(o.at)) for (let i = 1, best = Infinity; i < P0.length; i++) { const d2 = pt2(o.at[0], o.at[1], P0[i - 1][0], P0[i - 1][1], P0[i][0], P0[i][1]); if (d2 < best - 1e-12) { best = d2; k = i - 1; } }
+    const refusal = slideRefusal(board, it, k);
+    if (refusal) return refusedSlide(refusal, mode);
+    const W = worldFor(board, defs, o), rules = rulesFor(board, o.rules, o.project, defs), sc = W.scene;
+    sc.reset();
+    const own = W.ownerById.get(it.id);
+    if (own == null) return refusedSlide("This track has no copper to slide.", mode);
+    const li = layerIndex(it.layer), net = W.owners[own].net, netName = it.net || "";
+    const A = P0[k], B = P0[k + 1], L = dist(A, B), u = [(B[0] - A[0]) / L, (B[1] - A[1]) / L], n = [-u[1], u[0]];
+    const ruled = (() => { try { return rules.corners(netName).style; } catch { return null; } })();
+    const base = P0.length > 2 ? (isOctilinear(P0) ? (isOrthogonal(P0) ? "90" : "45") : "any") : baseCorner(o.corner || ruled || "45");
+    const lockedIds = new Set([...(board.items || []).filter(i => i.locked).map(i => i.id), ...(o.locked || [])]);
+    const pushVias = o.pushVias !== false, pushMs = finite(o.pushBudgetMs) ? o.pushBudgetMs : 5, maxShoves = o.maxShoves || 48;
+    const glossEffort = ["weak", "strong"].includes(o.glossEffort) ? o.glossEffort : "off";
+    const along = p => (p[0] - A[0]) * u[0] + (p[1] - A[1]) * u[1];
+    // ---- what moves: the track, its joint neighbours and the tracks that end on the segment (T-junctions)
+    const items = new Map();   // owner -> {item, pts (original)}
+    const note = ow => { if (!items.has(ow)) items.set(ow, {owner:ow, item:W.owners[ow].item, pts:W.owners[ow].item.points.map(p => [p[0], p[1]])}); };
+    note(own);
+    const free = ow => { const r = W.owners[ow], t = r.item; return r.kind === "track" && !r.parent && !t.locked && !lockedIds.has(r.id) && t.points?.length >= 2 && !t.arc && !globalThis.Waffle?.pathArc?.(t) && !meanderTrack(board, t); };
+    // A T-junction (or other same-net copper) on segment q-v bounds how far it may shorten: the touching point nearest v.
+    const limitOn = (ow, q, v) => { const j = junctions(W, ow, net, li, [q, v]).pts; return j.length > 2 ? j[j.length - 2] : null; };
+    // An end of the segment: open (nothing touches it), fixed (pad, via, branch), self (the next segment of the
+    // track) or joint (another track item); Q is the neighbour's far vertex, `before` the copper kept as it is, up to
+    // Q (up to V itself for a fixed end, so a fixed bend keeps the rest of the track beyond it).
+    const endOf = (kind, e, V, Q = V, before = [V], limit = null, owner = -1, reversed = false) => ({kind, e, V, inward:e ? [-u[0], -u[1]] : u, Q, before, limit, owner, reversed});
+    const ends = [0, 1].map(e => {
+      const V = e ? B : A, idx = e ? k + 1 : k, interior = e ? idx < P0.length - 1 : idx > 0;
+      const others = touching(W, V, 0, li, li, net, own);
+      if (interior) {
+        if (others.length) return endOf("fixed", e, V, V, e ? P0.slice(k + 1).reverse() : P0.slice(0, k + 1));
+        const Q = P0[e ? idx + 1 : idx - 1];
+        return endOf("self", e, V, Q, e ? P0.slice(k + 2).reverse() : P0.slice(0, k), limitOn(own, Q, V));
+      }
+      if (!others.length) return endOf("open", e, V);
+      if (others.length === 1 && free(others[0])) {
+        const N = W.owners[others[0]].item.points, atEnd = dist(N[N.length - 1], V) <= 1e-4, atStart = dist(N[0], V) <= 1e-4;
+        if (atEnd !== atStart) {
+          const Nq = (atEnd ? N : N.slice().reverse()).map(p => [p[0], p[1]]), Q = Nq[Nq.length - 2];
+          note(others[0]);
+          return endOf("joint", e, V, Q, Nq.slice(0, -1), limitOn(others[0], Q, V), others[0], !atEnd);
+        }
+      }
+      return endOf("fixed", e, V);
+    });
+    const tees = [];
+    {
+      // Copper at an end of the segment is that end's joint, pad or branch.
+      const m = candidates(W, A[0], A[1], B[0], B[1], 1e-3, li, li), list = Array.from(W.qb.subarray(0, m)), seen = new Set([...touching(W, A, 0, li, li, net, own), ...touching(W, B, 0, li, li, net, own)]);
+      for (const f of list) {
+        const ow = W.own[f];
+        if (ow < 0 || ow === own || W.net[f] !== net || seen.has(ow) || fdist(W, f, A[0], A[1], B[0], B[1]) > 1e-4) continue;
+        seen.add(ow);
+        const rec = W.owners[ow], N = rec.kind === "track" && !rec.parent ? rec.item.points : null;
+        // Teardrops follow on their own: the editor's settle rebuilds them after the drop.
+        if (rec.item?.teardrop) continue;
+        const on = p => pt2(p[0], p[1], A[0], A[1], B[0], B[1]) < 1e-8;
+        if (!N || N.length < 2 || on(N[0]) === on(N[N.length - 1])) return refusedSlide("Other copper of this net (a via, pad or crossing track) joins the middle of this segment; it does not slide yet.", mode);
+        if (!free(ow)) return refusedSlide("A locked or tuned track joins the middle of this segment; it does not slide.", mode);
+        const atEnd = on(N[N.length - 1]), Nq = (atEnd ? N : N.slice().reverse()).map(p => [p[0], p[1]]), E2 = Nq[Nq.length - 1], Q = Nq[Nq.length - 2];
+        note(ow);
+        tees.push({owner:ow, reversed:!atEnd, E2, Q, before:Nq.slice(0, -1), limit:limitOn(ow, Q, E2)});
+      }
+    }
+    // Same-net copper the touched tracks touch now (pads, vias, other tracks; not teardrops, which settle rebuilds).
+    // commit() refuses a slide that would leave one of them untouched.
+    function touchedBy(tracks, only) {
+      const found = new Set();
+      for (const [ow, pts] of tracks) {
+        const hw = (items.get(ow).item.width || 0) / 2;
+        for (let i = 1; i < pts.length; i++) {
+          const a = pts[i - 1], b = pts[i], m = candidates(W, a[0], a[1], b[0], b[1], hw + 1e-3, li, li), list = Array.from(W.qb.subarray(0, m));
+          for (const f of list) {
+            const o2 = W.own[f];
+            if (o2 < 0 || items.has(o2) || W.net[f] !== net || found.has(o2) || only && !only.has(o2) || W.owners[o2].item?.teardrop) continue;
+            if (fdist(W, f, a[0], a[1], b[0], b[1]) <= hw + 1e-4) found.add(o2);
+          }
+        }
+      }
+      return found;
+    }
+    const contacts = touchedBy(new Map([...items].map(([ow, t]) => [ow, t.pts])));
+    const pinKey = p => round6(p[0]) + "," + round6(p[1]), pins = new Set();
+    for (const [ow, t] of items) for (const p of t.pts) if (touching(W, p, 0, li, li, net, ow).some(o2 => !W.owners[o2].item?.teardrop)) pins.add(pinKey(p));
+    for (const x of [...ends, ...tees]) if (x.limit) pins.add(pinKey(x.limit));
+    // The touched copper leaves the world for the session (its new shape is checked on its own); finish() restores it.
+    const killed = [];
+    for (const ow of items.keys()) for (let f = W.owners[ow].first, e = f + W.owners[ow].count; f < e; f++) if (!(W.dead[f] & 5)) { W.dead[f] |= 4; killed.push(f); }
+    // ---- the shape at offset d
+    // Where line q->v, carried on past v or cut back, meets the moved line (v lies on the original line):
+    // {X}, {parallel}, or {collapse} when it would shrink past q or past `stop`.
+    function meet(q, v, d, stop) {
+      const w = [v[0] - q[0], v[1] - q[1]], wl = Math.hypot(w[0], w[1]), wn = w[0] * n[0] + w[1] * n[1];
+      if (wl < 1e-9 || Math.abs(wn) < 1e-6 * wl) return {parallel:true};
+      const t = d / wn;
+      if ((1 + t) * wl < (stop ? dist(q, stop) : 0) + SLIDE_MIN) return {collapse:true};
+      return {X:[v[0] + t * w[0], v[1] + t * w[1]]};
+    }
+    // A jog from fixed point F to the moved line, meeting it at Y (45° inward, or square when `square`).
+    // The jog never folds back onto the copper it leaves (P, the kept point before F): that would turn sharper
+    // than 90°, so it then goes square or 45° outward instead.
+    function jog(F, d, inward, square, P) {
+      const h = d - ((F[0] - A[0]) * n[0] + (F[1] - A[1]) * n[1]), Fp = [F[0] + n[0] * h, F[1] + n[1] * h];
+      if (Math.abs(h) < 1e-9) return {path:[F], Y:F};
+      const at = k => [Fp[0] + inward[0] * k * Math.abs(h), Fp[1] + inward[1] * k * Math.abs(h)];
+      const tries = square || base === "90" ? [Fp] : [at(1), Fp, at(-1)];
+      const folds = Y => P && ((F[0] - P[0]) * (Y[0] - F[0]) + (F[1] - P[1]) * (Y[1] - F[1])) < -1e-9 * dist(P, F) * dist(F, Y);
+      const Y = tries.find(y => !folds(y)) || tries[0];
+      return {path:connector(F, Y, base, false), Y};
+    }
+    // One end: {lead (fixed side, from the far end towards the segment, before E), E, nb (the joint neighbour's new points or null)}.
+    function side(end, d, square) {
+      const {V, inward} = end, out = (lead, E, nb = null) => ({lead, E, nb}), before = end.before;
+      if (end.kind === "open") return out([], [V[0] + n[0] * d, V[1] + n[1] * d]);
+      if (end.kind === "fixed") { const j = jog(V, d, inward, square, before[before.length - 2]); return out([...before.slice(0, -1), ...j.path.slice(0, -1)], j.Y); }
+      const r = meet(end.Q, V, d, end.limit), self = end.kind === "self";
+      if (r.X) return self ? out(before, r.X) : out([], r.X, [...before, r.X]);
+      if (r.parallel) { const j = jog(V, d, inward, square, end.Q); return self ? out([...before, ...j.path.slice(0, -1)], j.Y) : out(j.path.slice(0, -1), j.Y, [...before, V]); }
+      const kept = end.limit ? [...before, end.limit] : before, F = kept[kept.length - 1], j = jog(F, d, inward, square, kept[kept.length - 2]);
+      return self ? out([...kept, ...j.path.slice(1, -1)], j.Y) : out(j.path.slice(0, -1), j.Y, kept);
+    }
+    // simplify() that never drops a vertex where other copper joins (a fixed bend, a T point): each run between
+    // two such vertices is simplified on its own.
+    function pinned(pts) {
+      const out = [];
+      for (let i = 0, from = 0; i < pts.length; i++) if (i === pts.length - 1 || i > from && pins.has(pinKey(pts[i]))) { const run = simplify(pts.slice(from, i + 1)); out.push(...(out.length ? run.slice(1) : run)); from = i; }
+      return out;
+    }
+    const orient = (pts, reversed) => reversed ? pts.slice().reverse() : pts;
+    function shapeAt(d) {
+      let s0 = side(ends[0], d, false), s1 = side(ends[1], d, false);
+      if (along(s1.E) - along(s0.E) < SLIDE_MIN) { s0 = side(ends[0], d, true); s1 = side(ends[1], d, true); }
+      const sA = along(s0.E), sB = along(s1.E);
+      if (sB - sA < SLIDE_MIN) return {ok:false, why:"the segment would vanish"};
+      const tracks = new Map(), remove = [];
+      for (const [ow, t] of items) tracks.set(ow, t.pts);
+      tracks.set(own, pinned([...s0.lead, s0.E, s1.E, ...s1.lead.slice().reverse()]));
+      for (const e of [0, 1]) {
+        const s = e ? s1 : s0, end = ends[e];
+        if (!s.nb) continue;
+        const pts = trackPoints(s.nb);
+        if (pts.length < 2) { tracks.delete(end.owner); remove.push(end.owner); } else tracks.set(end.owner, orient(pinned(pts), end.reversed));
+      }
+      const room = Math.min(1e-3, (sB - sA) / 4);
+      for (const t of tees) {
+        const r = meet(t.Q, t.E2, d, t.limit);
+        let pts;
+        if (r.X && along(r.X) > sA + room && along(r.X) < sB - room) pts = [...t.before, r.X];
+        else {
+          const kept = r.collapse && t.limit ? [...t.before, t.limit] : t.before, F = kept[kept.length - 1];
+          const h = d - ((F[0] - A[0]) * n[0] + (F[1] - A[1]) * n[1]), s = Math.max(sA + room, Math.min(sB - room, along(F)));
+          const Y = [A[0] + u[0] * s + n[0] * d, A[1] + u[1] * s + n[1] * d];
+          pts = Math.abs(h) < 1e-9 && dist(F, Y) < 1e-9 ? kept : [...kept, ...connector(F, Y, base, false).slice(1)];
+        }
+        tracks.set(t.owner, orient(pinned(pts), t.reversed));
+      }
+      return {ok:true, d, tracks, remove, EA:s0.E, EB:s1.E};
+    }
+    // The part of polyline b that differs from a (with one unchanged vertex on each side), or null.
+    function changed(a, b) {
+      const same = (p, q) => Math.abs(p[0] - q[0]) < 1e-9 && Math.abs(p[1] - q[1]) < 1e-9;
+      let i = 0; while (i < a.length && i < b.length && same(a[i], b[i])) i++;
+      if (i === a.length && i === b.length) return null;
+      let j = 0; while (j < a.length - i && j < b.length - i && same(a[a.length - 1 - j], b[b.length - 1 - j])) j++;
+      return b.slice(Math.max(0, i - 1), Math.min(b.length, b.length - j + 1));
+    }
+    // ---- clearance: one context per width; copper that already violated before the slide does not hold it
+    const ctxs = new Map();
+    function ctxOf(width) {
+      let c = ctxs.get(width);
+      if (c) return c;
+      c = makeContext(W, rules, {layer:it.layer, hw:width / 2, net, netName, base, dirs:{"45":8, "90":4, any:16}[base]});
+      for (const t of items.values()) for (let i = 1; i < t.pts.length; i++) {
+        const a = t.pts[i - 1], b = t.pts[i], m = candidates(W, a[0], a[1], b[0], b[1], c.reach, li, li), list = Array.from(W.qb.subarray(0, m));
+        for (const f of list) { const req = required(c, f); if (req >= 0 && fdist(W, f, a[0], a[1], b[0], b[1]) < req - TOL) c.exempt.add(f); }
+      }
+      ctxs.set(width, c);
+      return c;
+    }
+    const hard = f => { const q = W.net[f], ow = W.own[f]; return q === OUTLINE || q === KEEPOUT || ow >= 0 && (!!W.owners[ow].item?.locked || lockedIds.has(W.owners[ow].id)); };
+    function hardHit(c, pts) {
+      for (let i = 1; i < pts.length; i++) {
+        const a = pts[i - 1], b = pts[i], m = candidates(W, a[0], a[1], b[0], b[1], c.reach, li, li), list = Array.from(W.qb.subarray(0, m));
+        for (const f of list) { if (!hard(f) || c.exempt.has(f)) continue; const req = required(c, f); if (req >= 0 && fdist(W, f, a[0], a[1], b[0], b[1]) < req - TOL) return {seg:i - 1, f}; }
+      }
+      return null;
+    }
+    function describe(ow, f = -1) {
+      const q = f >= 0 ? W.net[f] : null;
+      if (q === OUTLINE || ow >= 0 && W.owners[ow].kind === "outline") return "the board edge";
+      if (q === KEEPOUT || ow >= 0 && W.owners[ow].kind === "keepout") return "a keep-out";
+      const rec = ow >= 0 ? W.owners[ow] : null;
+      if (!rec) return "this track";
+      const lk = rec.item?.locked || lockedIds.has(rec.id) ? "locked " : "", on = rec.net >= 0 ? " of " + W.netName(rec.net) : "";
+      if (q === HOLE || rec.kind === "hole") return "a drill hole";
+      if (rec.kind === "pad") return lk + "pad " + (rec.parent?.ref ? rec.parent.ref + "-" : "") + (rec.item?.number ?? "") + on;
+      return (lk ? "a locked " : "a ") + (rec.kind === "via" ? "via" : rec.kind === "track" ? "track" : "copper object") + on;
+    }
+    // First new conflict of a shape (hardOnly: board edge, keep-outs and locked copper only).
+    function conflict(g, hardOnly) {
+      for (const [ow, pts] of g.tracks) {
+        const span = changed(items.get(ow).pts, pts);
+        if (!span || span.length < 2) continue;
+        const c = ctxOf(items.get(ow).item.width || 0), h = hardOnly ? hardHit(c, span) : pathHit(c, span, false);
+        if (h) return {f:h.f, why:describe(W.own[h.f], h.f)};
+      }
+      return null;
+    }
+    const probe = (d, hardOnly) => { const g = shapeAt(d); return g.ok ? {g, hit:conflict(g, hardOnly)} : {g:null, hit:{why:g.why}}; };
+    const c0 = ctxOf(it.width || 0), STEP = Math.max(0.02, 0.6 * (c0.hw + Math.min(c0.clr[NONET + NET0], c0.clr[OUTLINE + NET0])));
+    // ---- walkaround, stop and ignore: the last clear offset on the way from 0 to d
+    const lim = new Map();
+    function clearTo(d, hardOnly) {
+      const s = d < 0 ? -1 : 1, D = Math.abs(d), key = s + (hardOnly ? "h" : "w");
+      let m = lim.get(key); if (!m) lim.set(key, m = {clear:0, block:Infinity, hold:null});
+      if (D >= m.block) return m.hold;
+      if (D <= m.clear) { const r = probe(d, hardOnly); if (!r.hit) return {d, g:r.g}; m.clear = 0; }
+      for (let a = m.clear, guard = 0; guard < 1e5; guard++) {
+        const b = Math.min(D, a + STEP), r = probe(s * b, hardOnly);
+        if (r.hit) {
+          let lo = a, hi = b, why = r.hit.why;
+          for (let i = 0; i < 24 && hi - lo > 2e-5; i++) { const mid = (lo + hi) / 2, q = probe(s * mid, hardOnly); if (q.hit) { hi = mid; why = q.hit.why; } else lo = mid; }
+          lo = lo - 1e-5 < SLIDE_MIN ? 0 : lo - 1e-5;
+          m.clear = lo; m.block = hi; m.hold = {d:s * lo, g:shapeAt(s * lo), held:true, why};
+          return m.hold;
+        }
+        m.clear = a = b;
+        if (b >= D) return {d, g:r.g};
+      }
+      return {d:0, g:shapeAt(0)};
+    }
+    // ---- push and hug: shove other-net copper out of the way of the changed spans
+    let tuned = null;
+    function shoveFor(g) {
+      sc.reset();
+      const heads = [];
+      for (const [ow, pts] of g.tracks) {
+        const w = items.get(ow).item.width || 0, span = changed(items.get(ow).pts, pts);
+        if (span && span.length > 1) heads[ow === own ? "unshift" : "push"]({pts:span, hw:w / 2, net, net2:-99, lo:li, hi:li});
+        sc.addLine(pts, w / 2, li, li, net);
+      }
+      if (!heads.length) return {ok:true, mods:new Map()};
+      const c = ctxOf(it.width || 0);
+      c.deadline = now() + pushMs;
+      // Length-tuning meanders hold the slide rather than being reshaped.
+      tuned ??= new Set([...lockedIds, ...(board.items || []).filter(i => i.kind === "track" && i.net !== netName && meanderTrack(board, i)).map(i => i.id)]);
+      const r = shove(null, c, heads, {ms:pushMs, shoves:maxShoves, locked:tuned, pushVias});
+      if (!r.ok) return {ok:false, why:r.why === "budget" ? "too much copper to push" : (r.why === "immovable" ? "" : "no room to push ") + describe(r.owner)};
+      return {ok:true, mods:new Map(sc.mods)};
+    }
+    function tryPush(d) {
+      sc.reset();
+      const r = probe(d, false);
+      if (!r.g) return {ok:false, why:r.hit.why};
+      if (!r.hit) return {ok:true, d, g:r.g, mods:null};
+      const h = conflict(r.g, true);
+      if (h) return {ok:false, why:h.why};
+      const s = shoveFor(r.g);
+      return s.ok ? {ok:true, d, g:r.g, mods:s.mods} : {ok:false, why:s.why};
+    }
+    function pushTo(d) {
+      const s = d < 0 ? -1 : 1, D = Math.abs(d), key = s + "p";
+      let m = lim.get(key); if (!m) lim.set(key, m = {good:0, bad:Infinity, hold:null});
+      if (D >= m.bad) return m.hold;
+      const r = tryPush(d);
+      if (r.ok) { if (D > m.good) m.good = D; return r; }
+      let lo = D > m.good ? m.good : 0, hi = D, why = r.why, best = null;
+      for (let i = 0; i < 4 && hi - lo > 1e-3; i++) { const mid = (lo + hi) / 2, q = tryPush(s * mid); if (q.ok) { lo = mid; best = q; } else { hi = mid; why = q.why; } }
+      if (!best) best = tryPush(s * lo);
+      if (!best.ok) best = {d:0, g:shapeAt(0), mods:null};
+      if (lo < SLIDE_MIN && best.d) best = {d:0, g:shapeAt(0), mods:null};
+      m.good = lo; m.bad = hi; m.hold = {...best, held:true, why};
+      return m.hold;
+    }
+    // ---- the session
+    let alive = true, last = null;
+    // NaN for anything that is not a finite offset, delta or point (nothing given is offset 0).
+    function offsetOf(x) {
+      if (x == null) return 0;
+      if (typeof x === "number") return x;
+      const xy = v => Array.isArray(v) && v.length === 2 && finite(v[0]) && finite(v[1]);
+      if (xy(x)) return x[0] * n[0] + x[1] * n[1];
+      if (x && xy(x.point)) return (x.point[0] - A[0]) * n[0] + (x.point[1] - A[1]) * n[1];
+      return x && typeof x.offset === "number" ? x.offset : NaN;
+    }
+    function move(x) {
+      if (!alive) throw Error("This slide has ended.");
+      let want = offsetOf(x);
+      if (!finite(want)) { const kept = last ? last.out : move(0); return {...kept, statusText:"Slide · not a finite offset or point: nothing moved"}; }
+      if (Math.abs(want) < SLIDE_MIN) want = 0;
+      if (last && last.want === want && last.mode === mode) return last.out;
+      const t1 = now();
+      sc.reset();
+      const r = mode === "push" || mode === "hug" ? pushTo(want) : clearTo(want, mode === "ignore");
+      const bad = mode === "ignore" && !r.held && conflict(r.g, false);
+      const status = r.held ? "blocked" : r.mods?.size ? "pushed" : bad ? "violation" : "ok";
+      const preview = [], pushed = [], hidden = [], modify = [], remove = r.g.remove.map(ow => W.owners[ow].id);
+      for (const t of items.values()) hidden.push(t.item.id);
+      for (const [ow, pts] of r.g.tracks) {
+        const t = items.get(ow).item;
+        preview.push({id:t.id, points:pts, width:t.width, layer:t.layer, net:netName, head:ow === own});
+        if (changed(items.get(ow).pts, pts)) modify.push({id:t.id, points:trackPoints(pts)});
+      }
+      for (const [ow, g] of r.mods || []) {
+        const rec = W.owners[ow]; hidden.push(rec.id);
+        if (g.kind === "track") pushed.push({id:rec.id, kind:"track", points:g.points, width:g.width, layer:g.layer, net:W.netName(g.net)});
+        else pushed.push({id:rec.id, kind:"via", x:g.x, y:g.y, diameter:g.diameter, drill:rec.item.drill, net:W.netName(g.net)});
+      }
+      const mm = v => (Math.round(v * 1000) / 1000) + " mm";
+      const text = "Slide · " + MODE_NAMES[mode] + " · " + (r.held ? "held at " + mm(r.d) + " by " + r.why : status === "pushed" ? mm(r.d) + " · " + r.mods.size + " shoved" : mm(r.d) + (bad ? " · violates clearance to " + bad.why : ""));
+      const out = {preview, pushed, hidden, vias:[], status, statusName:SLIDE_STATUS[status], statusText:text, mode:"slide", modeName:MODE_NAMES[mode], conflictMode:mode,
+        offset:r.d, wanted:want, held:!!r.held, blocker:r.held ? r.why : bad ? bad.why : null, shoved:[...(r.mods || new Map()).keys()].map(ow => W.owners[ow].id), segment:k, ms:now() - t1,
+        plan:{add:[], remove, modify:[...modify, ...shovedModify(W, r.mods || new Map())]}};
+      last = {want, mode, out, r};
+      return out;
+    }
+    // Weak gloss of the changed spans, the slid segment pinned.
+    function glossed(r) {
+      const tracks = new Map(r.g.tracks);
+      sc.reset();
+      for (const [ow, g] of r.mods || []) sc.set(ow, g);
+      for (const [ow, pts] of tracks) {
+        const t = items.get(ow), w = t.item.width || 0, span = changed(t.pts, pts);
+        if (!span || pts.length < 3) continue;
+        const c = ctxOf(w), first = pts.indexOf(span[0]), lastI = first + span.length - 1, pins = [first, lastI];
+        if (ow === own) for (const E of [r.g.EA, r.g.EB]) { const i = pts.findIndex(p => dist(p, E) < 1e-9); if (i > first && i < lastI) pins.push(i); }
+        pins.sort((x, y) => x - y);
+        const out = pts.slice(0, first + 1);
+        for (let q = 1; q < pins.length; q++) {
+          let piece = pts.slice(pins[q - 1], pins[q] + 1);
+          if (piece.length > 2) {
+            c.deadline = now() + 6;
+            const style = isOctilinear(piece) ? (base === "90" && isOrthogonal(piece) ? "90" : "45") : "any";
+            piece = optimize(c, piece, style, 120, false, (2 * w + c.maxClr) ** 2 * 2);
+          }
+          out.push(...piece.slice(1));
+        }
+        out.push(...pts.slice(lastI + 1));
+        tracks.set(ow, simplify(out));
+      }
+      sc.reset();
+      return tracks;
+    }
+    function finish() { if (!alive) return; alive = false; sc.reset(); for (const f of killed) W.dead[f] &= ~4; }
+    const api = {
+      get state() { return {id:it.id, seg:k, mode, corner:base, offset:last ? last.out.offset : 0, involved:[...items.values()].map(t => t.item.id), tees:tees.length, ends:ends.map(e => e.kind), refused:null}; },
+      refused:null,
+      move,
+      preview:() => last ? last.out : move(0),
+      commit(x) {
+        const out = x !== undefined ? move(x) : last ? last.out : move(0), r = last.r;
+        const tracks = glossEffort !== "off" ? glossed(r) : r.g.tracks;
+        // Every same-net contact the touched tracks had must still touch them.
+        sc.reset(); for (const [ow, g] of r.mods || []) sc.set(ow, g);
+        const kept = touchedBy(tracks, contacts), lost = [...contacts].find(ow => !kept.has(ow));
+        if (lost != null) {
+          finish();
+          const message = "Not slid: it would disconnect " + describe(lost) + " from the track.";
+          return {add:[], remove:[], modify:[], moved:[], pushed:[], redundant:[], status:"refused", refused:message, offset:0, wanted:out.wanted, held:false, blocker:message, message};
+        }
+        const modify = [], moved = [];
+        for (const [ow, pts] of tracks) if (changed(items.get(ow).pts, pts)) { const id = items.get(ow).item.id; modify.push({id, points:trackPoints(pts)}); moved.push(id); }
+        // The old copper is back for the loop search: a ring that already existed stays.
+        sc.reset(); for (const f of killed) W.dead[f] &= ~4; killed.length = 0;
+        const skip = new Set([...[...items.values()].map(t => t.item.id), ...out.shoved]);
+        // Only copper the slide made redundant: what was already redundant against the old shape (a ring) stays.
+        const touched = [...tracks].filter(([ow, pts]) => changed(items.get(ow).pts, pts)), shape = list => list.map(points => ({layer:it.layer, points}));
+        const was = new Set(o.removeLoops === false ? [] : loops(W, net, shape(touched.map(([ow]) => items.get(ow).pts)), skip));
+        const extra = o.removeLoops === false ? [] : loops(W, net, shape(touched.map(([, pts]) => pts)), skip).filter(id => !was.has(id));
+        finish();
+        return {add:[], remove:[...out.plan.remove, ...extra], modify:[...modify, ...shovedModify(W, r.mods || new Map())], moved, pushed:out.shoved.slice(), redundant:extra,
+          status:out.status, offset:out.offset, wanted:out.wanted, held:out.held, blocker:out.blocker, message:out.statusText};
+      },
+      cancel() { finish(); last = null; },
+      cycleMode(step = 1) { mode = MODES[(MODES.indexOf(mode) + MODES.length + step) % MODES.length]; lim.clear(); last = null; return mode; },
+      setMode(m) { if (MODES.includes(m)) { mode = m; lim.clear(); last = null; } return mode; },
+      world:W
+    };
+    return api;
+  }
+
   // ---------------------------------------------------------------- tabbed routing
   // Capacitive tabs along tracks (Intel-style "tabbed routing"): T-shaped or trapezoid
   // stubs of the track's own net, as plain tracks so they plot as Gerber strokes and
@@ -3021,7 +3455,7 @@ globalThis.WaffleRouter = (() => {
   }
 
   const core = {routeHeap, viaFitsSpan,layerIndex, layerName, rulesFor, worldFor, buildWorld, makeContext, walkaround, optimize, shove, connector, fillet, simplify, pathLength,
-    pathHit, pathClear, segmentHit, segSeg2, truncate, candidates, fdist, crossesCopper, required, isOrthogonal, makeContextFor:makeContext, baseCorner, hasArc, sameNetAt, viaSpan, viaClear, boundaries, insideOutline, isOctilinear, round6, trackPoints, NONET, MODES, CORNERS, MODE_NAMES, CORNER_NAMES, shovedModify, loops};
-  return Object.freeze({begin, route, gloss, retrace, pairTracks, presets, apply, invalidate, updateWorld, world:worldFor, takeDragWorld, check, copperLayers, dragSession, tabs,
-    modes:MODES.slice(), corners:CORNERS.slice(), modeNames:MODE_NAMES, cornerNames:CORNER_NAMES, dragStatusNames:DRAG_STATUS, core});
+    pathHit, pathClear, segmentHit, segSeg2, truncate, candidates, fdist, crossesCopper, required, isOrthogonal, makeContextFor:makeContext, baseCorner, hasArc, sameNetAt, viaSpan, viaClear, boundaries, insideOutline, isOctilinear, round6, trackPoints, NONET, MODES, CORNERS, MODE_NAMES, CORNER_NAMES, shovedModify, loops, touching};
+  return Object.freeze({begin, route, gloss, retrace, pairTracks, presets, apply, invalidate, updateWorld, world:worldFor, takeDragWorld, check, copperLayers, dragSession, slideSession, slideRefusal, tabs,
+    modes:MODES.slice(), corners:CORNERS.slice(), modeNames:MODE_NAMES, cornerNames:CORNER_NAMES, dragStatusNames:DRAG_STATUS, slideStatusNames:SLIDE_STATUS, core});
 })();

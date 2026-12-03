@@ -4455,6 +4455,7 @@
   "status.switch_to_mil": "Switch to mil",
   "status.switch_to_mm": "Switch to mm",
   "status.the_3d_view_could_not_be_loaded_use_file_export": "The 3D view could not be loaded. Use File → Export 3D STEP… instead.",
+  "status.the_router_did_not_load_so_the_track_was_not_mov": "The router did not load, so the track was not moved.",
   "status.the_via_stack_module_is_not_loaded": "The via stack module is not loaded.",
   "status.the_working_design_has_no_document_for_this_chan": "The working design has no document for this change, so it cannot hold a comment.",
   "status.this_designator_is_already_in_use": "This designator is already in use.",
