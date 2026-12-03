@@ -846,33 +846,20 @@ globalThis.WafflePolygonPour=(()=>{
         return w[4]!==0||(w[3]===0&&w[5]===0);
       };
     }
-    // A cell joins any original rings whose boundaries could meet there after rounding.
-    // Whole rings travel together. No cell side clips copper or introduces a vertex.
     const PARALLEL_EDGES=262144;
-    function* partitionSteps(task,workers,local=false) {
-      if(!globalThis.WaffleEngine?.components || task.shapes.length<2 || !Number.isInteger(task.K) || task.K<6 || task.K>4096)return null;
-      const shapes=task.shapes,n=shapes.reduce((v,s)=>v+s.ring.length/2,0);
-      // A revisited tile can reuse entire boundaries locally. A cold parallel
-      // solve also has to earn back packing, dispatch and the global trace.
-      if(n<(local?1024:PARALLEL_EDGES) || n>8000000)return null;
-      yield;
-      const bounds=new Array(shapes.length),pad=8;
+    // The shapes `ids` (indices, ascending) joined wherever the padded edges of two of them share a grid
+    // cell. Returns {owner, left, width}: owner[k] names the group of ids[k] (one number a group), and
+    // left and width the padded extent in x. null: more cell visits than the join is worth.
+    function* joinCells(shapes,ids,boxes,n){
+      const pad=8;
       let left=Infinity,bottom=Infinity,right=-Infinity,top=-Infinity;
-      for(let i=0;i<shapes.length;i++){
-        const {ring,cls,sign,tags}=shapes[i];
-        if(!(ring instanceof Int32Array)||ring.length<6||ring.length%2||!Number.isInteger(cls)||cls<0||cls>=task.K||
-          (sign!==1&&sign!==-1)||(tags!=null&&(!(tags instanceof Int32Array)||tags.length!==ring.length/2)))return null;
-        const b=bounds[i]=(local&&shapes[i].box)||boxOf(ring);
-        left=Math.min(left,b[0]);bottom=Math.min(bottom,b[1]);right=Math.max(right,b[2]);top=Math.max(top,b[3]);
-        if((i&1023)===1023)yield;
-      }
-      if(Math.max(-left,-bottom,right,top)>2**24)return null;
+      for(let q=0;q<ids.length;q++){const o=4*ids[q];if(boxes[o]<left)left=boxes[o];if(boxes[o+1]<bottom)bottom=boxes[o+1];if(boxes[o+2]>right)right=boxes[o+2];if(boxes[o+3]>top)top=boxes[o+3];}
       left-=pad;bottom-=pad;right+=pad;top+=pad;
       const width=right-left+1,height=top-bottom+1,limit=Math.min(n*4,8<<20);
       const size=2**Math.ceil(Math.log2(Math.max(1,width/limit,height/limit,Math.sqrt(width*height/limit))));
       const cols=Math.ceil(width/size),rows=Math.ceil(height/size);
       if(!Number.isSafeInteger(cols*rows)||cols*rows>2*limit)return null;
-      const cells=new Uint32Array(cols*rows),parent=Uint32Array.from(shapes,(_,i)=>i+1),depth=new Uint8Array(shapes.length);
+      const cells=new Uint32Array(cols*rows),parent=Uint32Array.from(ids,(_,i)=>i+1),depth=new Uint8Array(ids.length);
       function root(i){while(parent[i-1]!==i)i=parent[i-1]=parent[parent[i-1]-1];return i;}
       function join(a,b){
         b=root(b);if(a===b)return a;
@@ -880,8 +867,8 @@ globalThis.WafflePolygonPour=(()=>{
         parent[b-1]=a;if(depth[a-1]===depth[b-1])depth[a-1]++;return a;
       }
       let visits=0,nextSlice=32768;
-      for(let i=0;i<shapes.length;i++){
-        const r=shapes[i].ring;let id=i+1;
+      for(let i=0;i<ids.length;i++){
+        const r=shapes[ids[i]].ring;let id=i+1;
         for(let k=0,j=r.length-2;k<r.length;j=k,k+=2){
           let ax=r[j]-left,ay=r[j+1]-bottom,bx=r[k]-left,by=r[k+1]-bottom;
           if(ax>bx){[ax,bx]=[bx,ax];[ay,by]=[by,ay];}
@@ -901,48 +888,233 @@ globalThis.WafflePolygonPour=(()=>{
           }
         }
       }
-      const groups=new Map(),owners=new Uint32Array(shapes.length);
+      const owner=new Uint32Array(ids.length);
+      for(let i=0;i<ids.length;i++)owner[i]=root(i+1);
+      return {owner,left,width};
+    }
+    // The winding of every class at (x, y) from the shapes `own` does not name, added to `base`: a
+    // horizontal ray from the point. bins: the shapes whose box reaches each of 256 columns of x.
+    function exteriorAt(shapes,boxes,bins,x,y,own,base){
+      for(const i of bins){
+        const o=4*i;if(own(i)||boxes[o]>x||boxes[o+1]>y||boxes[o+2]<x||boxes[o+3]<y)continue;
+        const {ring:r,sign,cls}=shapes[i];
+        for(let k=0,j=r.length-2;k<r.length;j=k,k+=2){
+          const ax=r[j],ay=r[j+1],bx=r[k],by=r[k+1];
+          if((ay<=y)===(by<=y))continue;
+          const side=(bx-ax)*(y-ay)-(by-ay)*(x-ax);
+          if(ay<=y&&side>0)base[cls]+=sign;else if(by<=y&&side<0)base[cls]-=sign;
+        }
+      }
+      return base;
+    }
+    function columnBins(boxes,N,left,width){
+      const bins=Array.from({length:256},()=>[]),col=x=>Math.min(255,Math.max(0,Math.floor((x-left)*256/width)));
+      for(let i=0;i<N;i++)for(let j=col(boxes[4*i]);j<=col(boxes[4*i+2]);j++)bins[j].push(i);
+      return {bins,col};
+    }
+    // A task's shapes in independent groups: {n (edges), boxes, ordered: [{indices, weight, base}]}
+    // (heaviest first; base: the winding of the other groups, constant over the group), or null.
+    function* partitionGroups(task,local=false) {
+      if(!globalThis.WaffleEngine?.components || task.shapes.length<2 || !Number.isInteger(task.K) || task.K<6 || task.K>4096)return null;
+      const shapes=task.shapes,n=shapes.reduce((v,s)=>v+s.ring.length/2,0);
+      // A revisited tile can reuse entire boundaries locally. A cold parallel
+      // solve also has to earn back packing, dispatch and the global trace.
+      if(n<(local?1024:PARALLEL_EDGES) || n>8000000)return null;
+      yield;
+      const boxes=new Int32Array(4*shapes.length);
+      let left=Infinity,bottom=Infinity,right=-Infinity,top=-Infinity;
       for(let i=0;i<shapes.length;i++){
-        const k=owners[i]=root(i+1);let g=groups.get(k);
-        if(!g)groups.set(k,g={owner:k,indices:[],weight:0});
+        const {ring,cls,sign,tags}=shapes[i];
+        if(!(ring instanceof Int32Array)||ring.length<6||ring.length%2||!Number.isInteger(cls)||cls<0||cls>=task.K||
+          (sign!==1&&sign!==-1)||(tags!=null&&(!(tags instanceof Int32Array)||tags.length!==ring.length/2)))return null;
+        const b=(local&&shapes[i].box)||boxOf(ring);
+        boxes[4*i]=b[0];boxes[4*i+1]=b[1];boxes[4*i+2]=b[2];boxes[4*i+3]=b[3];
+        left=Math.min(left,b[0]);bottom=Math.min(bottom,b[1]);right=Math.max(right,b[2]);top=Math.max(top,b[3]);
+        if((i&1023)===1023)yield;
+      }
+      if(Math.max(-left,-bottom,right,top)>2**24)return null;
+      const joined=yield* joinCells(shapes,Uint32Array.from(shapes,(_,i)=>i),boxes,n);
+      if(!joined)return null;
+      const groups=new Map(),owners=joined.owner;
+      for(let i=0;i<shapes.length;i++){
+        const k=owners[i];let g=groups.get(k);
+        if(!g)groups.set(k,g={owner:k,indices:[],weight:0,base:null});
         g.indices.push(i);g.weight+=shapes[i].ring.length/2;
       }
       if(groups.size<2)return null;
       // Other components have constant winding throughout this connected group of cells.
       // A horizontal ray from one original vertex gives that exterior winding for every class.
-      const bins=Array.from({length:256},()=>[]),col=x=>Math.min(255,Math.floor((x-left)*256/width));
-      bounds.forEach((b,i)=>{for(let j=col(b[0]);j<=col(b[2]);j++)bins[j].push(i);});
-      const binsOut=Array.from({length:Math.min(groups.size,workers)},()=>({groups:[],shapes:[],weight:0}));
+      const {bins,col}=columnBins(boxes,shapes.length,joined.left,joined.width);
       const ordered=[...groups.values()].sort((a,b)=>b.weight-a.weight);
-      // All components share one rounding decision. Solve a small interacting
-      // component first, bounding that serial work by the square root of the
-      // input. Its result also contributes copper to the final trace.
-      const limitFirst=Math.sqrt(n),firstGroup=ordered.find(g=>g.indices.length>1&&g.weight<=limitFirst);
-      const initial=firstGroup?{groups:[],shapes:[],weight:0}:null;
       const base=new Int32Array(task.K),windings=new Map();
       for(const group of ordered){
         yield;
         base.fill(0);
         const first=shapes[group.indices[0]].ring,x=first[0],y=first[1];
-        for(const i of bins[col(x)]){
-          const b=bounds[i];if(owners[i]===group.owner||b[0]>x||b[1]>y||b[2]<x||b[3]<y)continue;
-          const {ring:r,sign,cls}=shapes[i];
-          for(let k=0,j=r.length-2;k<r.length;j=k,k+=2){
-            const ax=r[j],ay=r[j+1],bx=r[k],by=r[k+1];
-            if((ay<=y)===(by<=y))continue;
-            const side=(bx-ax)*(y-ay)-(by-ay)*(x-ax);
-            if(ay<=y&&side>0)base[cls]+=sign;else if(by<=y&&side<0)base[cls]-=sign;
-          }
-        }
-        const batch=group===firstGroup?initial:binsOut.reduce((a,b)=>a.weight<=b.weight?a:b);
+        exteriorAt(shapes,boxes,bins[col(x)],x,y,i=>owners[i]===group.owner,base);
         const key=base.join(",");let exterior=windings.get(key);
         if(!exterior){exterior=base.slice();windings.set(key,exterior);}
-        batch.groups.push({start:batch.shapes.length,indices:Uint32Array.from(group.indices),base:exterior});
+        group.base=exterior;
+      }
+      return {n,boxes,ordered};
+    }
+    // The groups in batches for `workers` workers, heaviest first to the lightest batch.
+    function batchesOf(task,ordered,workers,n){
+      const shapes=task.shapes;
+      const binsOut=Array.from({length:Math.min(ordered.length,workers)},()=>({groups:[],shapes:[],weight:0}));
+      // All components share one rounding decision. Solve a small interacting
+      // component first, bounding that serial work by the square root of the
+      // input. Its result also contributes copper to the final trace.
+      const limitFirst=Math.sqrt(n),firstGroup=ordered.find(g=>g.indices.length>1&&g.weight<=limitFirst);
+      const initial=firstGroup?{groups:[],shapes:[],weight:0}:null;
+      for(const group of ordered){
+        const batch=group===firstGroup?initial:binsOut.reduce((a,b)=>a.weight<=b.weight?a:b);
+        batch.groups.push({start:batch.shapes.length,indices:Uint32Array.from(group.indices),base:group.base});
         for(const i of group.indices)batch.shapes.push(shapes[i]);
         batch.weight+=group.weight;
       }
       if(initial)binsOut.unshift(initial);
       return binsOut.filter(b=>b.groups.length).map(b=>({first:b===initial,groups:b.groups,shapes:b.shapes,K:task.K,hasBoard:task.hasBoard,anchors:[],minArea:0,minSize:0}));
+    }
+    // A cell joins any original rings whose boundaries could meet there after rounding.
+    // Whole rings travel together. No cell side clips copper or introduces a vertex.
+    function* partitionSteps(task,workers,local=false) {
+      const g=yield* partitionGroups(task,local);
+      return g?batchesOf(task,g.ordered,workers,g.n):null;
+    }
+    // ---- The groups of a pour kept between solves (a content cache's plan). A refill changes a few
+    // shapes of a task of a hundred thousand, and joining every shape again cost most of a warm solve.
+    // plan: {K, hasBoard, N, digests, boxes, groupOf, groups: [{indices, weight, base}]} of the last task.
+    // planAgain gives the new task's groups from it, joining again only what the change can reach:
+    //  - shapes are matched to the last task's by content (shapeDigests), in order;
+    //  - a group that lost a shape, or that has a shape with an edge within REACH of a new shape's
+    //    box, is taken apart: its shapes and the new ones are joined among themselves (joinCells);
+    //  - every other group stands. Its shapes are the same, no new shape comes within REACH of them
+    //    (the cell join keeps groups 16 units apart at least; REACH is 18), and the shapes of the
+    //    groups taken apart were already apart from it. Its exterior winding is the one it had unless
+    //    a shape that went or came has the group's first vertex in its box; then it is cast again.
+    // Any valid grouping gives the same copper (the groups are solved apart and their edges put back
+    // in task order), so this need not be the grouping a fresh join would give. null: join afresh.
+    const REACH=18;
+    function ringMeetsBox(r,x0,y0,x1,y1){
+      for(let k=0,j=r.length-2;k<r.length;j=k,k+=2){
+        const ax=r[j],ay=r[j+1],bx=r[k],by=r[k+1];
+        if((ax<x0&&bx<x0)||(ax>x1&&bx>x1)||(ay<y0&&by<y0)||(ay>y1&&by>y1))continue;
+        // The part of the edge inside the box (Liang and Barsky), if any.
+        const dx=bx-ax,dy=by-ay;let t0=0,t1=1,inside=true;
+        for(const [p,q] of [[-dx,ax-x0],[dx,x1-ax],[-dy,ay-y0],[dy,y1-ay]]){
+          if(p===0){if(q<0){inside=false;break;}continue;}
+          const t=q/p;
+          if(p<0){if(t>t1){inside=false;break;}if(t>t0)t0=t;}
+          else{if(t<t0){inside=false;break;}if(t<t1)t1=t;}
+        }
+        if(inside)return true;
+      }
+      return false;
+    }
+    function planAgain(task,old,digests){
+      const shapes=task.shapes,N=shapes.length,M=old.N,od=old.digests,K=task.K;
+      if(old.K!==K||old.hasBoard!==task.hasBoard||N<2)return null;
+      const eq=(j,i)=>digests[2*j]===od[2*i]&&digests[2*j+1]===od[2*i+1];
+      let a=0;while(a<N&&a<M&&eq(a,a))a++;
+      let b=0;while(b<N-a&&b<M-a&&eq(N-1-b,M-1-b))b++;
+      const cap=Math.max(64,N>>3);
+      if(N-a-b>cap||M-a-b>cap)return null;
+      // from[j]: the last task's shape that is shape j now; to[i]: where the last task's shape i is now.
+      const from=new Int32Array(N).fill(-1),to=new Int32Array(M).fill(-1);
+      for(let i=0;i<a;i++){from[i]=i;to[i]=i;}
+      for(let k=0;k<b;k++){from[N-1-k]=M-1-k;to[M-1-k]=N-1-k;}
+      if(N-a-b&&M-a-b){
+        const seen=new Map();
+        for(let i=a;i<M-b;i++){const key=od[2*i]+","+od[2*i+1];let l=seen.get(key);if(!l)seen.set(key,l=[]);l.push(i);}
+        for(let j=a;j<N-b;j++){const l=seen.get(digests[2*j]+","+digests[2*j+1]);if(l?.length){const i=l.shift();from[j]=i;to[i]=j;}}
+      }
+      const G=old.groups.length,apart=new Uint8Array(G),ob=old.boxes,boxes=new Int32Array(4*N),came=[],moved=[];
+      for(let i=a;i<M-b;i++)if(to[i]<0){apart[old.groupOf[i]]=1;moved.push(ob[4*i],ob[4*i+1],ob[4*i+2],ob[4*i+3]);}
+      for(let j=0;j<N;j++){
+        const i=from[j];
+        if(i>=0){boxes[4*j]=ob[4*i];boxes[4*j+1]=ob[4*i+1];boxes[4*j+2]=ob[4*i+2];boxes[4*j+3]=ob[4*i+3];continue;}
+        const {ring,cls,sign,tags}=shapes[j];
+        if(!(ring instanceof Int32Array)||ring.length<6||ring.length%2||!Number.isInteger(cls)||cls<0||cls>=K||
+          (sign!==1&&sign!==-1)||(tags!=null&&(!(tags instanceof Int32Array)||tags.length!==ring.length/2)))return null;
+        const q=boxOf(ring);
+        if(Math.max(-q[0],-q[1],q[2],q[3])>2**24)return null;
+        boxes[4*j]=q[0];boxes[4*j+1]=q[1];boxes[4*j+2]=q[2];boxes[4*j+3]=q[3];
+        came.push(j);moved.push(q[0],q[1],q[2],q[3]);
+      }
+      if(came.length*M>2e7)return null;
+      for(const j of came){
+        const x0=boxes[4*j]-REACH,y0=boxes[4*j+1]-REACH,x1=boxes[4*j+2]+REACH,y1=boxes[4*j+3]+REACH;
+        for(let i=0;i<M;i++){
+          if(to[i]<0||apart[old.groupOf[i]]||ob[4*i]>x1||ob[4*i+2]<x0||ob[4*i+1]>y1||ob[4*i+3]<y0)continue;
+          if(ringMeetsBox(shapes[to[i]].ring,x0,y0,x1,y1))apart[old.groupOf[i]]=1;
+        }
+      }
+      const again=[];let n=0,edges=0;
+      for(let j=0;j<N;j++){const i=from[j],w=shapes[j].ring.length/2;n+=w;if(i<0||apart[old.groupOf[i]]){again.push(j);edges+=w;}}
+      if(again.length>N>>1)return null;
+      // Each shape's group now, numbered as `ordered` is filled.
+      const groupOf=new Int32Array(N).fill(-1),ordered=[];
+      for(let g=0;g<G;g++){
+        if(apart[g])continue;
+        const o=old.groups[g],indices=new Uint32Array(o.indices.length);
+        let rising=true;
+        for(let k=0;k<indices.length;k++){indices[k]=to[o.indices[k]];if(k&&indices[k]<indices[k-1])rising=false;}
+        if(!rising)indices.sort();
+        for(let k=0;k<indices.length;k++)groupOf[indices[k]]=ordered.length;
+        ordered.push({indices,weight:o.weight,base:o.base,stood:true});
+      }
+      if(again.length){
+        const steps=joinCells(shapes,again,boxes,edges);let r=steps.next();while(!r.done)r=steps.next();
+        if(!r.value)return null;
+        const byOwner=new Map(),owner=r.value.owner;
+        for(let k=0;k<again.length;k++){
+          let g=byOwner.get(owner[k]);
+          if(!g){byOwner.set(owner[k],g={indices:[],weight:0,base:null,stood:false,number:ordered.length});ordered.push(g);}
+          g.indices.push(again[k]);g.weight+=shapes[again[k]].ring.length/2;groupOf[again[k]]=g.number;
+        }
+      }
+      if(ordered.length<2)return null;
+      // Exterior windings: cast for the new groups, and for a group that stood whose first vertex a
+      // shape that went or came may wind around.
+      let cast=null;
+      const exterior=(number,x,y)=>{
+        if(!cast){
+          let left=Infinity,right=-Infinity;
+          for(let j=0;j<N;j++){if(boxes[4*j]<left)left=boxes[4*j];if(boxes[4*j+2]>right)right=boxes[4*j+2];}
+          cast=columnBins(boxes,N,left,right-left+1);
+        }
+        return exteriorAt(shapes,boxes,cast.bins[cast.col(x)],x,y,i=>groupOf[i]===number,new Int32Array(K));
+      };
+      for(let g=0;g<ordered.length;g++){
+        const group=ordered[g],first=shapes[group.indices[0]].ring,x=first[0],y=first[1];
+        let read=!group.stood;
+        for(let q=0;!read&&q<moved.length;q+=4)read=moved[q]<=x&&moved[q+2]>=x&&moved[q+1]<=y&&moved[q+3]>=y;
+        if(read)group.base=exterior(g,x,y);
+      }
+      // batchesOf takes the heaviest first; the plan keeps this order, with each shape's group.
+      const state=planOf(task,digests,boxes,ordered,groupOf);
+      return {n,boxes,ordered:ordered.slice().sort((p,q)=>q.weight-p.weight),state};
+    }
+    function planOf(task,digests,boxes,ordered,groupOf){
+      const N=task.shapes.length;
+      if(!groupOf){groupOf=new Int32Array(N);ordered.forEach((g,k)=>{for(const i of g.indices)groupOf[i]=k;});}
+      return {K:task.K,hasBoard:task.hasBoard,N,digests,boxes,groupOf,groups:ordered.map(g=>({indices:g.indices instanceof Uint32Array?g.indices:Uint32Array.from(g.indices),weight:g.weight,base:g.base}))};
+    }
+    // A content cache's groups for this task: from the plan it kept, else joined afresh. The new plan
+    // goes to cache.next.
+    function plannedGroups(task,cache){
+      const digests=shapeDigests(task.shapes),old=cache.previous.plan;
+      let g=null;
+      if(old){try{g=planAgain(task,old,digests);}catch{g=null;}}
+      if(cache.stats)cache.stats[g?"planKept":"planJoined"]=(cache.stats[g?"planKept":"planJoined"]||0)+1;
+      if(!g){
+        const steps=partitionGroups(task,true);let r=steps.next();while(!r.done)r=steps.next();
+        g=r.value;if(!g)return null;
+        g.state=planOf(task,digests,g.boxes,g.ordered,null);
+      }
+      cache.next.plan=g.state;
+      return g;
     }
     // The most words of component records the engine reassembles (bridge.js componentWords). A
     // partitioned solve that passes it stops at once; the whole task then solves in one call.
@@ -1363,9 +1535,14 @@ globalThis.WafflePolygonPour=(()=>{
       return task.groups?componentBatch(task):globalThis.WaffleEngine?.pourSolve(task,3,task.componentData);
     }
     function nativeSolve(task,cache){
-      const plan=partitionSteps(task,1,!!cache);let planned=plan.next();
-      while(!planned.done)planned=plan.next();
-      const batches=planned.value;
+      let batches;
+      // A content cache keeps the pour's groups between solves (plannedGroups).
+      if(cache?.content&&cache.next){const g=plannedGroups(task,cache);batches=g?batchesOf(task,g.ordered,1,g.n):null;}
+      else{
+        const plan=partitionSteps(task,1,!!cache);let planned=plan.next();
+        while(!planned.done)planned=plan.next();
+        batches=planned.value;
+      }
       if(batches){
         const steps=componentSteps(task,batches);let r=steps.next();
         while(!r.done)r=steps.next(r.value.map(t=>t.groups?componentBatch(t,cache):solvePiece(t)));

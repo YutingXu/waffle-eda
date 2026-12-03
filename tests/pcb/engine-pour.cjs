@@ -382,8 +382,17 @@ assert.deepEqual(clean(withEngine(false, () => core.solve(packed))), clean(engin
     const far = disc(2, 3 * size, 3 * size, 200, 12, 1), stats = {};
     const copy = list => list.map(sh => ({...sh, ring: sh.ring.slice(), tags: sh.tags ? sh.tags.slice() : null}));
     let kept = new Map();
-    for (let step = 0; step < 4; step++) {
-      if (step) { const at = 1 + Math.floor(r() * (shapes.length - 1)), sh = shapes[at], dx = Math.round((r() - .5) * 80), dy = Math.round((r() - .5) * 80); shapes = shapes.slice(); shapes[at] = {...sh, ring: sh.ring.map((v, i) => v + (i % 2 ? dy : dx))}; edits++; }
+    // Each step moves a shape; later steps also delete one or add one elsewhere in the list, so the
+    // shapes after it change places (the cache's kept groups follow shapes by content, not by place).
+    for (let step = 0; step < 7; step++) {
+      if (step) {
+        const at = 1 + Math.floor(r() * (shapes.length - 1)), sh = shapes[at], dx = Math.round((r() - .5) * 80), dy = Math.round((r() - .5) * 80), moved = {...sh, ring: sh.ring.map((v, i) => v + (i % 2 ? dy : dx))};
+        shapes = shapes.slice();
+        if (step === 4 && shapes.length > 8) shapes.splice(at, 1);
+        else if (step === 5) shapes.splice(1 + Math.floor(r() * (shapes.length - 1)), 0, {...moved, ring: moved.ring.map((v, i) => v + (i % 2 ? 37 : -53))});
+        else shapes[at] = moved;
+        edits++;
+      }
       const outline = {cls: 0, sign: 1, tags: null, ring: Int32Array.from([-50, -50, 4 * size, -50, 4 * size, 4 * size, -50, 4 * size])};
       const t = {shapes: copy([outline, ...shapes.slice(1), far]), K, hasBoard, anchors: [], removeDead: false, minArea: 0, minSize: 0}, cache = {previous: kept, next: new Map(), content: true, stats};
       const got = core.solve(t, cache), want = engine.pourSolve(t);
@@ -394,6 +403,46 @@ assert.deepEqual(clean(withEngine(false, () => core.solve(packed))), clean(engin
   }
   assert.ok(witnesses > 20 && trials > 60, "witnesses were found and tried: " + witnesses);
   assert.ok(solvesWindowed.windowed > 20, "the component cache solved changed components in windows: " + JSON.stringify(solvesWindowed));
+  // The cache keeps a pour's groups between solves (PourCore planAgain): obstacles in many separate
+  // clusters inside one outline, as a real pour has, then moves (some onto a neighbour, some out of
+  // their cluster), deletions and insertions. Only the groups a change reaches are joined again, and
+  // the islands must equal a fresh solve's every time.
+  {
+    const K = 6, plan = {}, pitch = 600, side = 24;
+    let obstacles = [];
+    for (let i = 0; i < side; i++) for (let j = 0; j < side; j++) {
+      const x = 400 + i * pitch, y = 400 + j * pitch;
+      obstacles.push(disc(2, x, y, 120, 10, 1));
+      if (r() < .4) obstacles.push(disc(2, x + 150, y + 40, 90, 8, 1));
+      if (r() < .15) obstacles.push(disc(2, x - 100, y - 160, 110, 9, 1));
+    }
+    const span = 800 + side * pitch;
+    const outline = {cls: 0, sign: 1, tags: null, ring: Int32Array.from([0, 0, span, 0, span, span, 0, span])};
+    const copy = list => list.map(sh => ({...sh, ring: sh.ring.slice(), tags: sh.tags ? sh.tags.slice() : null}));
+    let kept = new Map(), steps = 0, ring = null;
+    for (let step = 0; step < 60; step++) {
+      if (step) {
+        const at = Math.floor(r() * obstacles.length), sh = obstacles[at], kind = step % 5, far = kind === 3;
+        const dx = Math.round((r() - .5) * (far ? 3 * pitch : 260)), dy = Math.round((r() - .5) * (far ? 3 * pitch : 260)), moved = {...sh, ring: sh.ring.map((v, i) => v + (i % 2 ? dy : dx))};
+        obstacles = obstacles.slice();
+        // A wide obstacle comes around whole clusters without touching them (they stand, with a new
+        // winding around them), later moves, and goes.
+        if (step === 20) obstacles.splice(7, 0, ring = disc(2, 400 + 10 * pitch + 290, 400 + 9 * pitch + 310, 1400, 48, 1));
+        else if (step === 30) obstacles[obstacles.indexOf(ring)] = ring = {...ring, ring: ring.ring.map((v, i) => v + (i % 2 ? 2 * pitch : -pitch))};
+        else if (step === 45) obstacles.splice(obstacles.indexOf(ring), 1);
+        else if (sh === ring) continue;
+        else if (kind === 1) obstacles.splice(at, 1);
+        else if (kind === 2) obstacles.splice(Math.floor(r() * obstacles.length), 0, moved);
+        else obstacles[at] = moved;
+      }
+      const t = {shapes: copy([outline, ...obstacles]), K, hasBoard: false, anchors: [], removeDead: false, minArea: 0, minSize: 0}, cache = {previous: kept, next: new Map(), content: true, stats: plan};
+      const got = core.solve(t, cache), want = engine.pourSolve(t);
+      kept = cache.next; steps++;
+      assert.deepEqual(clean(got).islands, clean(want).islands, "kept groups, step " + step);
+    }
+    assert.ok(plan.planKept >= steps - 6, "the groups were kept between solves: " + JSON.stringify(plan));
+    console.log("engine-pour: over " + steps + " edits of " + obstacles.length + " clustered obstacles the cache kept its groups " + plan.planKept + " times; islands equal fresh solves");
+  }
   console.log("engine-pour: " + witnesses + " snap witnesses stand in " + trials + " trials; over " + edits + " edits the component cache counted " + JSON.stringify(solvesWindowed));
 }
 
