@@ -569,22 +569,36 @@ console.log("Repeated and mirrored panel occurrences update Canvas hits and GPU 
     assert.equal(mesh.bytes,vertices.byteLength+indices.byteLength);
   }
 
+  // The area shaders have no flat varying: in WKWebView each vertex array drawn with one held about a megabyte
+  // of GPU memory (1.3 GB with the AFC v4 board's 800 pour regions, enough for WebKit to end the web process).
+  {
+    const from=gpuCode.indexOf("    wind: ["), to=gpuCode.indexOf("    area: [",from);
+    assert.ok(from>0&&to>from);
+    const shaders=gpuCode.slice(from,to).split("\n").filter(line=>!line.trim().startsWith("//")).join("\n");
+    assert.ok(/\bout float v_s\b/.test(shaders)&&!/\bflat\b/.test(shaders),"the winding and edge shaders use no flat varying");
+  }
+
   // The area pass (areaFill) draws each ring's edges with the side the even-odd fill lies on. A ring may be an
   // outline, a hole, an island in a hole or an island outside the first ring, and may run either way.
   {
     const box=(x,y,w,h)=>[x,y,x+w,y,x+w,y+h,x,y+h], back=r=>{const o=[];for(let i=r.length-2;i>=0;i-=2)o.push(r[i],r[i+1]);return o;};
-    const gl2={...gl,BYTE:5120,FLOAT:5126,vertexAttribDivisor(){},signs:null,
-      bufferData(target,data){if(data.BYTES_PER_ELEMENT===1)this.signs=data;else gl.bufferData(target,data);}};
+    const calls=[], gl2={...gl,FLOAT:5126,vertexAttribDivisor(){},vertexAttribPointer(...a){calls.push(a);}};
     const rings=[box(0,0,20,20),box(2,2,10,10),back(box(14,2,4,4)),box(4,4,3,3),back(box(30,0,5,5)),[1,1,2,2,3,3],[0,0,NaN,1,2,2]];
     const sidesOf=list=>{
+      calls.length=0;
       const mesh=context.WaffleCanvasGPU.fanOf(gl2,list,true), out=[];
       let base=0;
-      for(const r of list){const n=r.length/2;
-        assert.deepEqual(Array.from(gl2.signs.subarray(base,base+n+1)),[...Array(n).fill(gl2.signs[base]),0],"one side for a ring, none for its closing vertex");
-        assert.deepEqual([vertices[2*(base+n)],vertices[2*(base+n)+1]],[vertices[2*base],vertices[2*base+1]],"each ring is closed");
-        out.push(gl2.signs[base]/127);base+=n+1;}
+      for(const r of list){const n=r.length/2, side=vertices[3*base+2];
+        for(let j=0;j<n;j++)assert.equal(vertices[3*(base+j)+2],side,"one side for a ring");
+        assert.equal(vertices[3*(base+n)+2],0,"none for its closing vertex");
+        assert.deepEqual([vertices[3*(base+n)],vertices[3*(base+n)+1]],[vertices[3*base],vertices[3*base+1]],"each ring is closed");
+        out.push(side);base+=n+1;}
       assert.equal(mesh.edges,base-1,"one instance for each pair of consecutive vertices");
       assert.equal(mesh.cover,base,"the cover quad follows the closing vertices");
+      assert.equal(vertices.length,(base+4)*3);
+      // Every attribute is a float at a stride of twelve bytes, in the one vertex buffer.
+      assert.ok(calls.length>=5&&calls.every(a=>a[2]===gl2.FLOAT&&a[4]===12),"float attributes at a four-byte multiple");
+      assert.deepEqual(calls.slice(-3).map(a=>[a[0],a[1],a[5]]),[[0,2,0],[1,2,12],[2,1,8]],"edge instances read vertex j, vertex j + 1 and vertex j's side");
       return out;
     };
     // An outline that turns positively has the fill on its left, and so does a hole that turns the other way.
