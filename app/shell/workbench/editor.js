@@ -1876,10 +1876,20 @@
   }
   function clearHighlight(){const had=!!highlight;if(had)setHighlight("");return had;}
   const isRerouteTarget=it=>it&&(it.kind==="part"||it.kind==="via"||it.kind==="pad");
+  // A pointer drag on one copper track segment (that track alone selected, not on an end vertex) slides it
+  // (WaffleRouter.slideSession); Alt held as the drag starts moves it rigidly, as does a slide the router refuses.
+  // Slide is the default until a preference is declared (a stored "routing.dragTrack" of "move" swaps the two).
+  function slideDrag(d){
+    const it=d.item,pts=it?.points||[],r=6/view.scale();
+    if(d.sticky||d.slideRefused||it?.kind!=="track"||!isCopperLayer(it.layer)||selectedIds.size!==1||!selectedIds.has(it.id)||pts.length<2||pts.slice(0,1).concat(pts.slice(-1)).some(p=>Math.hypot(p[0]-d.origin[0],p[1]-d.origin[1])<=Math.max(r,(it.width||0)/2)))return false;
+    return (globalThis.WafflePref?.get("routing.dragTrack","slide")!=="move")!==!!d.alt;
+  }
+  // A track that was to slide is not moved rigidly instead when the router cannot load.
+  function slideUnloaded(){endDrag(true);info("The router did not load, so the track was not moved.");}
   function needsDragReroute(d=drag){
     if(!pcb()||d?.kind!=="move"||d.segment)return false;
     const items=doc().items;
-    return [...selectedIds].some(id=>isRerouteTarget(items.find(i=>i.id===id)));
+    return [...selectedIds].some(id=>isRerouteTarget(items.find(i=>i.id===id)))||slideDrag(d);
   }
   function moveReroute(d,delta){
     if(!d?.reroute)return;
@@ -1892,7 +1902,7 @@
   }
   function attachReroute(d,firstMove=false){
     if(drag!==d||d.cancelled||d.reroute||!d.before||!needsDragReroute(d))return false;
-    const R=globalThis.WaffleDragReroute||globalThis.WaffleRouter;
+    const slide=slideDrag(d),R=slide?globalThis.WaffleRouter:globalThis.WaffleDragReroute||globalThis.WaffleRouter;
     if(!globalThis.WaffleRouter?.dragSession||!R?.dragSession)return false;
     const delta=d.lastDelta,shifted=d.translation&&delta&&(delta[0]||delta[1]);
     if(shifted)d.translation.apply(0,0);
@@ -1904,9 +1914,14 @@
         onUpdate:p=>{if(drag===d&&d.reroute){dragPreview=p;if(p.statusText)info(p.statusText);drawPointer();}}
       };
       if(firstMove)options.world=WaffleRouter.takeDragWorld(board,defs,options);
-      d.reroute=R.dragSession(board,defs,[...selectedIds],options);
-    }catch{d.reroute=null;}
-    finally{if(shifted)d.translation.apply(...delta);}
+      const rf=slide&&globalThis.WaffleRouteFeel?.routeOptions(routePrefs.corner,routePrefs.mode)||{};
+      d.reroute=slide?R.slideSession(board,defs,{...options,mode:rf.mode||routePrefs.mode,pushVias:rf.pushVias,glossEffort:rf.glossEffort,id:d.item.id,at:d.origin}):R.dragSession(board,defs,[...selectedIds],options);
+      // A slide the router refuses (arc, pair, meander) is today's rigid move for the rest of this drag.
+      if(slide&&d.reroute?.refused){d.slideRefused=d.reroute.refused;d.reroute=null;}
+      d.slide=slide&&!!d.reroute;
+    }catch{d.reroute=null;d.slide=false;}
+    finally{if(shifted&&!d.slide)d.translation.apply(...delta);if(shifted&&slide)invalidateViews(doc(),[d.item]);}
+    if(d.slideRefused&&slide)info(d.slideRefused.replace(/\.+$/,"")+"; moving the track.");
     if(!d.reroute)return false;
     if(delta)moveReroute(d,delta);
     return true;
@@ -1928,6 +1943,8 @@
     },()=>{
       d.reroutePending=false;
       d.rerouteFailed=true;
+      // A track that waited to slide is not moved rigidly instead.
+      if(drag===d&&d.slide&&!d.reroute)slideUnloaded();
       return false;
     });
   }
@@ -2079,8 +2096,10 @@
         else {
           // Parts keep their tracks: re-route each pad's connection while dragging (one undo step on drop).
           drag.reroute=null;dragPreview=null;
-          drag.translation=makeTranslation(drag.frameOnly ?? (e.ctrlKey||e.metaKey));
+          drag.translation=makeTranslation(drag.frameOnly ?? (e.ctrlKey||e.metaKey));drag.alt=!!e.altKey;
           attachReroute(drag,true);
+          // The router is still loading: the track waits where it is (the drop waits too) and slides once it arrives.
+          if(!drag.reroute&&!globalThis.WaffleRouter?.slideSession&&slideDrag(drag)){if(!drag.reroutePending){slideUnloaded();return;}drag.slide=true;info("Loading…");}
           guideSession=smartGuides&&globalThis.WaffleGuides?WaffleGuides.begin(doc(),defs,selectedIds,{viewport:boxOf(view.screenToWorld([0,0]),view.screenToWorld([canvas.clientWidth,canvas.clientHeight]))}):null;
         }
       }
@@ -2098,7 +2117,7 @@
         else if(guideResult)d=guideResult.delta;
         if(e.pointerType==="touch")drag.touchPoint=p.map((_,k)=>drag.origin[k]+d[k]);
         if(!drag.lastDelta||d[0]!==drag.lastDelta[0]||d[1]!==drag.lastDelta[1]){
-          invalidateViews(doc(),drag.translation.apply(...d));drag.lastDelta=d;
+          if(!drag.slide)invalidateViews(doc(),drag.translation.apply(...d));drag.lastDelta=d;
         }
         moveReroute(drag,d);
       }
