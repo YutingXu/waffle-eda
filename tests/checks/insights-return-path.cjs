@@ -1,10 +1,13 @@
 "use strict";
-// Design Insights, the return-path check after a change that is not on the net itself
+// Design Insights, the checks that read more than the edited net: the return path and crosstalk
+// after a change that is not on the net itself
 // (app/packages/insights/insights.js, insights-pcb.js, app/packages/si/si.js; issue #291):
 //  * a stitching via, a plated hole or a stitching capacitor that is added, moved, renamed or
 //    removed re-checks the layer changes it serves, and only those;
 //  * a polygon drawn as copper, and a refill of poured copper (which edits no object), re-check
 //    the nets routed over what changed;
+//  * a track that is edited re-checks the nets routed beside its old and new place, and a pair
+//    of nets is reported once whichever of the two was edited;
 //  * after every step the incremental result equals a from-scratch pass: the same insights,
 //    fields and order, also in Efficiency mode after its heavy pass;
 //  * the analysis yields between segments, so a pass can stop every few milliseconds;
@@ -95,8 +98,8 @@ function refill(ed, doc) {
   if (stale.length) ed.derive(() => PP.apply(doc, defs, {project: ed.project, only: stale, derived: true}));
   return stale.length;
 }
-function session() {
-  const ed = editor(makeProject()), docOf = () => ed.project.documents[0], c = client(ed, docOf);
+function session(make = makeProject) {
+  const ed = editor(make()), docOf = () => ed.project.documents[0], c = client(ed, docOf);
   return {ed, get doc() { return docOf(); }, c, touched: items => ({doc: docOf(), items})};
 }
 
@@ -332,11 +335,11 @@ function ops(s, poured) {
   return list;
 }
 const how = new Map();
-function soak(label, seed, steps, {poured = false, efficient = false} = {}) {
-  const ed = editor(makeProject()), docOf = () => ed.project.documents[0], c = client(ed, docOf, efficient);
+function soak(label, seed, steps, {poured = false, efficient = false, make = makeProject, opsOf = ops} = {}) {
+  const ed = editor(make()), docOf = () => ed.project.documents[0], c = client(ed, docOf, efficient);
   const s = {ed, get doc() { return docOf(); }, c, touched: items => ({doc: docOf(), items})};
   if (poured) { for (const i of s.doc.items) if (i.kind === "polygon") i.removeDeadCopper = false; ed.edit(() => { PP.apply(s.doc, defs, {project: ed.project}); }); }
-  const r = rng(seed), list = ops(s, poured);
+  const r = rng(seed), list = opsOf(s, poured);
   let res = c.pass(), most = res.insights.length;
   same(label + " seed " + seed + " open", res, ed, s.doc);
   for (let step = 1; step <= steps; step++) {
@@ -365,6 +368,85 @@ test("random edits and refills on poured copper: incremental equals full after e
 });
 test("Efficiency mode: after each heavy pass the result equals a full pass, refills included", () => {
   for (const seed of seeds(3)) soak("efficient", 200 + seed, steps, {poured: true, efficient: true});
+});
+
+// ---------------------------------------------------------------- crosstalk between neighbours
+// A bus on Top, 0.1 mm apart, each net in two pieces (5..45 and 45..75 mm): CLK_A, CLK_B, the
+// slow net LED_EN, CLK_C. CLK_B also has a piece far from everything.
+const bus = ["CLK_A", "CLK_B", "LED_EN", "CLK_C"];
+function busProject() {
+  const d = A.sheet("pcb", "Bus");
+  d.outline = rect(0, 0, 80, 40);
+  d.stackup = {version: 1, layers: S.build(["Signal", "Plane", "Plane", "Signal"]).layers};
+  d.items.push({id: "g1", kind: "polygon", net: "GND", layer: "Inner 1", points: rect(0, 0, 80, 40)}, {id: "g2", kind: "polygon", net: "GND", layer: "Inner 2", points: rect(0, 0, 80, 40)});
+  bus.forEach((net, k) => {
+    const y = 10 + k * .3;
+    d.items.push({id: net + "-1", kind: "track", net, layer: "Top", width: .2, points: [[5, y], [45, y]]}, {id: net + "-2", kind: "track", net, layer: "Top", width: .2, points: [[45, y], [75, y]]});
+  });
+  d.items.push({id: "CLK_B-far", kind: "track", net: "CLK_B", layer: "Top", width: .2, points: [[5, 30], [30, 30]]});
+  const p = A.project("Bus"); p.documents = [d]; p.library = library.slice();
+  return p;
+}
+const pairOf = (res, a, b) => res.insights.filter(x => x.check === "crosstalk" && x.netPair?.join() === [a, b].sort().join());
+test("crosstalk: an edited track re-checks the nets beside it, and the pair's figures follow", () => {
+  const s = session(busProject), doc = s.doc;
+  let res = s.c.pass();
+  same("open", res, s.ed, doc);
+  assert.equal(pairOf(res, "CLK_A", "CLK_B").length, 1);
+  assert.match(pairOf(res, "CLK_A", "CLK_B")[0].message, /70 mm/);
+  // The second piece of CLK_B leaves the bus. The pair is reported under CLK_A, which is not edited.
+  const b2 = doc.items.find(i => i.id === "CLK_B-2");
+  s.ed.edit(() => { b2.points = [[45, 10.3], [47, 20], [75, 20]]; }, s.touched([b2]));
+  res = s.c.pass();
+  assert.equal(res.mode, "incremental");
+  assert.equal(pairOf(res, "CLK_A", "CLK_B").length, 1, "the pair is reported once");
+  assert.match(pairOf(res, "CLK_A", "CLK_B")[0].message, /40 mm/, "with the length that is left");
+  same("piece moved away", res, s.ed, doc);
+  s.ed.edit(() => { b2.points = [[45, 10.3], [75, 10.3]]; }, s.touched([b2]));
+  res = s.c.pass();
+  assert.match(pairOf(res, "CLK_A", "CLK_B")[0].message, /70 mm/);
+  same("piece moved back", res, s.ed, doc);
+});
+test("crosstalk: a slow net's track is an aggressor, and editing it re-checks its fast neighbours", () => {
+  const s = session(busProject), doc = s.doc;
+  let res = s.c.pass();
+  assert.equal(pairOf(res, "CLK_B", "LED_EN").length, 1);
+  const l1 = doc.items.find(i => i.id === "LED_EN-1"), l2 = doc.items.find(i => i.id === "LED_EN-2");
+  s.ed.edit(() => { for (const t of [l1, l2]) t.points = t.points.map(q => [q[0], q[1] + 12]); }, s.touched([l1, l2]));
+  res = s.c.pass();
+  assert.equal(pairOf(res, "CLK_B", "LED_EN").length + pairOf(res, "CLK_C", "LED_EN").length, 0, "LED_EN is beside nothing now");
+  same("slow net moved away", res, s.ed, doc);
+});
+test("crosstalk: editing a net far from its partner does not report the pair a second time", () => {
+  const s = session(busProject), doc = s.doc;
+  let res = s.c.pass();
+  // CLK_B's far piece is beside nothing: only CLK_B is re-checked, and CLK_A keeps the pair.
+  const far = doc.items.find(i => i.id === "CLK_B-far");
+  s.ed.edit(() => { far.points = [[5, 31], [30, 31]]; }, s.touched([far]));
+  res = s.c.pass();
+  assert.equal(res.ran.find(x => x.id === "crosstalk")?.nets, 1, "only the edited net is asked about");
+  assert.equal(pairOf(res, "CLK_A", "CLK_B").length, 1, "the pair is still reported once");
+  assert.equal(pairOf(res, "CLK_B", "LED_EN").length, 1, "and the pair CLK_B itself reports is there");
+  same("far piece moved", res, s.ed, doc);
+});
+function busOps(s) {
+  const doc = () => s.doc, tracks = () => doc().items.filter(i => i.kind === "track"), t = items => s.touched(items);
+  return [
+    ["shift track", r => { const tr = pick(r, tracks()); if (!tr) return false; s.ed.edit(() => { const dy = pick(r, [-.6, -.3, .3, .6, 5, -5]); tr.points = tr.points.map(q => [q[0], q[1] + dy]); }, t([tr])); return true; }],
+    ["bend track", r => { const tr = pick(r, tracks()); if (!tr) return false; s.ed.edit(() => { const k = Math.floor(r() * tr.points.length); tr.points[k] = [tr.points[k][0] + (r() - .5) * 6, tr.points[k][1] + (r() - .5) * 2]; }, t([tr])); return true; }],
+    ["track width", r => { const tr = pick(r, tracks()); if (!tr) return false; s.ed.edit(() => { tr.width = pick(r, [.1, .15, .2, .25]); }, t([tr])); return true; }],
+    ["track net", r => { const tr = pick(r, tracks()); if (!tr) return false; s.ed.edit(() => { tr.net = pick(r, [...bus, "CLK_D", "SLOW2"]); }, t([tr])); return true; }],
+    ["track layer", r => { const tr = pick(r, tracks()); if (!tr) return false; s.ed.edit(() => { tr.layer = tr.layer === "Top" ? "Bottom" : "Top"; }, t([tr])); return true; }],
+    ["add track", r => { s.ed.edit(() => { const y = 9.4 + Math.floor(r() * 12) * .3, x = 5 + r() * 30; doc().items.push({id: fresh("t"), kind: "track", net: pick(r, [...bus, "CLK_D", "SLOW2"]), layer: r() < .8 ? "Top" : "Bottom", width: .2, points: [[x, y], [x + 8 + r() * 30, y]]}); }); return true; }],
+    ["delete track (no hint)", r => { const tr = pick(r, tracks()); if (!tr || tracks().length < 4) return false; s.ed.edit(() => { doc().items.splice(doc().items.indexOf(tr), 1); }); return true; }],
+    ["undo", () => s.ed.go(-1)], ["redo", () => s.ed.go(1)]
+  ];
+}
+test("crosstalk: random edits of a bus, incremental equals full after every step", () => {
+  let most = 0;
+  for (const seed of seeds(6)) most = Math.max(most, soak("bus", 300 + seed, steps, {make: busProject, opsOf: busOps}));
+  assert.ok(most > 2, "the bus has insights to compare");
+  for (const seed of seeds(2)) soak("bus efficient", 400 + seed, steps, {make: busProject, opsOf: busOps, efficient: true});
 });
 
 // ---------------------------------------------------------------- slices

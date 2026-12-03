@@ -729,8 +729,20 @@ globalThis.WaffleInsightsPCB = (() => {
     }
     return out;
   }
+  // Crosstalk is between two nets, and a pair is reported once, under the first of its nets (by
+  // name) that reads it above the thresholds. So an edited track concerns the nets routed within
+  // the coupling distance of its old or new place as well (si.js searches up to a 2 mm edge gap),
+  // and a pair that a net left as it is already reports is not reported again.
+  const XT_REACH = 2.01;
+  function xtalkAlsoNets(ctx, change) {
+    const boxes = [], nets = new Set();
+    for (const e of change.edits) for (const x of [e.was, e.now]) if (x?.kind === "track" && x.box) boxes.push(ctx.grow(x.box, XT_REACH));
+    if (boxes.length) for (const i of ctx.itemsIn(boxes)) if (i.kind === "track" && i.net) nets.add(i.net);
+    return nets;
+  }
   function* xtalkCheck(ctx, scope) {
     const s = ctx.settings, out = [], seen = new Set(), nets = [];
+    for (const x of scope?.kept || []) if (x.netPair) seen.add(x.netPair.join("\u0001"));
     for (const n of trackNets(ctx, scope?.nets)) { if (ctx.highSpeed(n)) nets.push(n); if (ctx.due()) yield; }
     if (!nets.length || !(yield* siContext(ctx))) return out;
     for (const net of nets) {
@@ -939,7 +951,7 @@ globalThis.WaffleInsightsPCB = (() => {
     R({id: "diffPair", kind: "pcb", severity: "tip", title: t("insights.pair.title"), why: t("insights.pair.why"), prefHelp: () => t("insights.pair.pref_help"), learnMore: t("insights.pair.learn"), scope: "net", heavy: true, needs: ["WaffleSI"],
       defaults: {near: .8, uncoupled: {low: 10, normal: 5, high: 2.5}, skew: {low: 2.5, normal: 1, high: .5}},
       settings: [{key: "uncoupled", label: "Uncoupled longer than (no rule)", unit: "mm", min: .1, max: 100, step: .5}, {key: "skew", label: "Length skew above", unit: "mm", min: .01, max: 50, step: .05}], run: pairCheck});
-    R({id: "crosstalk", kind: "pcb", severity: "tip", title: t("insights.xtalk.title"), why: t("insights.xtalk.why"), prefHelp: () => t("insights.xtalk.pref_help"), learnMore: t("insights.xtalk.learn"), scope: "net", heavy: true, needs: ["WaffleSI"],
+    R({id: "crosstalk", kind: "pcb", severity: "tip", title: t("insights.xtalk.title"), why: t("insights.xtalk.why"), prefHelp: () => t("insights.xtalk.pref_help"), learnMore: t("insights.xtalk.learn"), scope: "net", heavy: true, needs: ["WaffleSI"], alsoNets: xtalkAlsoNets,
       defaults: {next: {low: 5, normal: 3, high: 2}, length: {low: 10, normal: 5, high: 3}},
       settings: [{key: "next", label: "Near-end crosstalk above", unit: "%", min: .1, max: 50, step: .5}, {key: "length", label: "Parallel runs longer than", unit: "mm", min: .5, max: 200, step: .5}], run: xtalkCheck});
     R({id: "silk", kind: "pcb", severity: "tip", title: t("insights.silk.title"), why: t("insights.silk.why"), prefHelp: () => t("insights.silk.pref_help"), learnMore: t("insights.silk.learn"), scope: "area", reach: 3, run: silkCheck});

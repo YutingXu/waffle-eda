@@ -13,7 +13,9 @@ if (!globalThis.WaffleGeometry && typeof require === "function") require("../../
 //   scope, heavy?, needs?, dirtyKinds?, reach?, defaults, settings?, run(ctx, scope)}) where run
 //   returns (or, as a generator, yields its way to) [{objects, at, line?, box?, message, why?,
 //   sig, net?, fix?: {label, apply(doc, project, defs)}}]. Scopes, for incremental runs:
-//     net    run(ctx, {nets}) re-checks the nets the edit touched (old and new nets of each object)
+//     net    run(ctx, {nets, kept}) re-checks the nets the edit touched (old and new nets of each
+//            object); kept is the insights of the other nets, which stay as they are (a check
+//            that reports a pair of nets once reads there which pairs are already reported)
 //            alsoNets(ctx, change) names more nets the change concerns, or null for all of them
 //            (a moved stitching via, changed copper under a track); change is {edits: [{id, was,
 //            now}], dirty, kinds, copper}, was and now the engine's entries of the object
@@ -394,10 +396,12 @@ globalThis.WaffleInsights = (() => {
         if ((++n & 15) === 0 && due()) { yield {phase: "snapshot"}; paced = now(); }
       }
     }
+    // An object that is indexed again goes to the end of its nets' lists. Those nets are noted
+    // (st.unordered), and their lists are put back in document order when they are read.
     function commit(st, updates, live) {
       for (const [id, next] of updates) {
         index(st, id, st.items.get(id), false);
-        if (next) { st.items.set(id, next); st.live.set(id, live.get(id)); index(st, id, next, true); } else { st.items.delete(id); st.live.delete(id); }
+        if (next) { st.items.set(id, next); st.live.set(id, live.get(id)); index(st, id, next, true); for (const n of next.nets) (st.unordered ??= new Set()).add(n); } else { st.items.delete(id); st.live.delete(id); }
       }
     }
     // Views of the indexes for one pass, with the pass's pending changes laid over them.
@@ -423,11 +427,14 @@ globalThis.WaffleInsights = (() => {
           for (const id of ids) { const i = item(id), b = i && (pending.has(id) ? pending.get(id).box : st.items.get(id)?.box); if (i && b && boxes.some(q => overlaps(b, q))) out.push(i); }
           return out.length > 1 ? out.sort((a, b) => rank(a) - rank(b)) : out;
         },
+        // In document order, as a full pass reads them: a check that takes the first of several
+        // (the nearest of two tracks as near, a pair's first track) then takes the same one.
         netItems(net) {
           const out = [];
+          let moved = !!st.unordered?.has(net);
           for (const id of st.byNet.get(net) || []) if (!pending.has(id)) { const i = st.live.get(id); if (i) out.push(i); }
-          for (const [id, n] of pending) if (n && n.nets.includes(net)) { const i = live.get(id); if (i) out.push(i); }
-          return out;
+          for (const [id, n] of pending) if (n && n.nets.includes(net)) { const i = live.get(id); if (i) { out.push(i); moved = true; } }
+          return moved && out.length > 1 ? out.sort((a, b) => rank(a) - rank(b)) : out;
         },
         netNames() { const s = new Set(st.byNet.keys()); for (const n of pending.values()) if (n) for (const x of n.nets) s.add(x); return [...s]; }
       };
@@ -514,7 +521,7 @@ globalThis.WaffleInsights = (() => {
               if (!all) {
                 scope = {nets: new Set(nets), dirty};
                 if (more) for (const n of more) scope.nets.add(n);
-                keep = prev.filter(x => !(x.net != null && scope.nets.has(x.net)) && !x.objects.some(o => dirty.has(o)));
+                keep = scope.kept = prev.filter(x => !(x.net != null && scope.nets.has(x.net)) && !x.objects.some(o => dirty.has(o)));
               }
             } else if (check.scope === "area") {
               if (!boxes.length) continue;
