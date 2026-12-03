@@ -930,7 +930,7 @@ class Automation:
              "batch takes CSV/TSV text (header row: family, preset, density, name, then dimension columns; ranges 5.8..6.2 or 6±0.2) and adds every good row. "
              "Returns the IPC name, the Z/G/X lands, courtyard, height and live footprint checks. Set replace_def_id to regenerate an existing definition.",
              dict(family={"enum": FP_FAMILIES}, batch={"type": "string", "minLength": 1, "maxLength": 200000}, round_off=ROUND_OFF,
-                  preset={"type": "string", "maxLength": 64, "description": "e.g. 0603, SOIC-8, QFN-32 5×5, BGA-256 1.0, 2×5 2.54, DIP-8."},
+                  preset={"type": "string", "maxLength": 64, "description": "One of the family's presets (footprint_wizard action list), e.g. chip 0603, gullwing SOIC-8, nolead QFN-32 5×5, bga BGA-256 1.0, header 2×5 2.54, dip DIP-8. Another family's preset is an error; leave it out for the family default."},
                   density={"enum": ["A", "B", "C"], "description": "IPC-7351B density level: A most, B nominal (default), C least."},
                   dims={"type": "object", "maxProperties": 40, "additionalProperties": dim},
                   footprint={"type": "object", "maxProperties": 16, "description": "Raw footprint instead of a family: {pads:[{number,x,y,w,h,shape,drill}], shapes, height}."},
