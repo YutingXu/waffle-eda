@@ -981,6 +981,8 @@ globalThis.WaffleRules = (() => {
       for(const k of ["list","netClasses","diffPairs","diffPairClasses","nets"])delete rest[k];
       return {rules,base:JSON.stringify(rest),forced:[...forced],net,component:ref=>marks(componentSets,{component:ref}),
         nets:netSets.size>0||signalFields||netPlans.length>0,components:componentSets.size>0,everyEdit:netPlans.some(p=>p.every),
+        // Whether a scope reads a length (a net's measured length or a track's own): what the length module adds to an answer.
+        length:rows.some(r=>[r.scopePlan,r.scope2Plan].some(p=>p?.dependencies?.some(k=>k==="measurement:length"||k==="field:length"))),
         // A scope about nets is asked of every net the rules know, routed or not.
         netNames:netPlans.length?boardNets(doc,set):null,
         distances,roomNames,object,objects:objectLeaves.size>0,objectAnchors:[...new Set([...objectLeaves.values()].flatMap(l=>l.anchors))].sort(),holds};
