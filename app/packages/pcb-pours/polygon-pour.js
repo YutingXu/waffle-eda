@@ -2452,12 +2452,12 @@ globalThis.WafflePolygonPour=(()=>{
   }
   // A same-net pad or via of a polygon on its layer as a decide() input, or null. With `reached`
   // (the polygon outline flattened), only a pad the outline reaches (centre or a corner of the pad box).
-  function connectTarget(P,p,parent,id,slot,index,fp,def,reached){
+  function connectTarget(P,p,parent,id,slot,index,fp,def,reached,memo){
     const layer=P.layer,net=P.net;if(!net)return null;
     const {padLayer,onLayer}=appearance();
     const l=padLayer(parent,p);if(!onLayer(l,layer,p))return null;
     const itemNet=parent&&own(parent.pinNets,p.number)?parent.pinNets[p.number]:p.net||"";if(itemNet!==net)return null;
-    let pc=padOnLayer(p,parent,layer);if(!pc||p.holeOnly||pc.drill>=Math.min(pc.w,pc.h)-1e-9||(pc.drill>0&&p.plated===false))return null;
+    let pc=runLand(memo,p,parent,layer,index);if(!pc||p.holeOnly||pc.drill>=Math.min(pc.w,pc.h)-1e-9||(pc.drill>0&&p.plated===false))return null;
     const kind=p.kind==="via"?"via":pc.drill>0?"th":"smd";
     if(P.powerPlane&&pc.drill>0)pc=drilledShape(p,pc,P.powerPlane[kind==="via"?"via":"pad"]?.expansion||0);
     if(reached){
@@ -2469,16 +2469,16 @@ globalThis.WafflePolygonPour=(()=>{
     return {P,kind,net,layer,parent,pad:p,index,fp,def,pc,key,label,id,slot};
   }
   // Same-net pads and vias of a polygon on its layer that its outline reaches, as decide() inputs.
-  function connectTargets(doc,defs,P,visit,items){
+  function connectTargets(doc,defs,P,visit,items,memo){
     if(!P.net)return;
     const outline=P.outline.flatMap(q=>[+q[0],+q[1]]);if(outline.length<6)return;
-    const take=(p,parent,id,slot,index,fp,def)=>{const o=connectTarget(P,p,parent,id,slot,index,fp,def,outline);if(o)visit(o);};
+    const take=(p,parent,id,slot,index,fp,def)=>{const o=connectTarget(P,p,parent,id,slot,index,fp,def,outline,memo);if(o)visit(o);};
     for(const i of items||doc.items||[]){
       if(i.kind==="via")take(i,null,i.id,0);
       else if(i.kind==="pad")take(i,null,i.id,0);
       else if(i.kind==="part"){
         const def=defs?.get?.(i.def),fp=def?.footprint;if(!fp)continue;
-        (fp.pads||[]).forEach((p,j)=>take({...p,kind:p.kind==="via"?"via":"pad",w:p.w||p.diameter,h:p.h||p.diameter},i,i.id,"pad"+j,j,fp,def));
+        runPads(memo,i,fp).forEach((p,j)=>take(p,i,i.id,"pad"+j,j,fp,def));
       }
     }
   }
@@ -2642,6 +2642,64 @@ globalThis.WafflePolygonPour=(()=>{
       const view=page.subarray(used,used+length);used+=length;return view;
     };
   }
+  // The board's items by pour layer, in board order (options.byLayer of a repour run). prepareSteps
+  // reads only its layer's list, so a board of many layers is not read whole once a pour. An item is
+  // listed for a layer exactly when prepareSteps' own first test would let it through there: a track,
+  // graphic or label on the layer; a track or graphic on a keep-out layer (every layer); a via or pad
+  // the appearance module places on the layer; a cutout polygon on the layer or on Multi; a part with
+  // such a pad, or a footprint shape on the layer, on a keep-out layer or a Multi cutout.
+  const keepoutLayer=l=>/^keep-?out/i.test(l||"");
+  function itemsByLayer(doc,defs){
+    const by=new Map(),{padLayer,onLayer}=appearance()||{};
+    if(!padLayer||!onLayer)return null;
+    for(const i of doc.items||[])if(i.kind==="polygon"&&!i.cutout&&!by.has(i.layer))by.set(i.layer,[]);
+    const layers=[...by.keys()],lists=layers.map(l=>by.get(l)),n=layers.length,on=new Uint8Array(n);
+    for(const i of doc.items||[]){
+      let all=false;on.fill(0);
+      switch(i.kind){
+        case "track":case "graphic":if(keepoutLayer(i.layer))all=true;else{by.get(i.layer)?.push(i);continue;}break;
+        case "label":by.get(i.layer)?.push(i);continue;
+        case "via":case "pad":{const l=padLayer(null,i);for(let k=0;k<n;k++)if(onLayer(l,layers[k],i))lists[k].push(i);continue;}
+        case "polygon":if(i.cutout){if(i.layer==="Multi")all=true;else by.get(i.layer)?.push(i);}break;
+        case "part":{
+          const fp=defs?.get?.(i.def)?.footprint;if(!fp)continue;
+          for(const p of fp.pads||[]){
+            const q={...p,kind:p.kind==="via"?"via":"pad",w:p.w||p.diameter,h:p.h||p.diameter},l=padLayer(i,q);
+            for(let k=0;k<n;k++)if(!on[k]&&onLayer(l,layers[k],q))on[k]=1;
+          }
+          for(const sh of fp.shapes||[]){
+            const l=sh.layer||(sh.style==="package"?"Mechanical":sh.style==="silk"?"Silk":i.layer||"Top");
+            if(keepoutLayer(l)||sh.cutout&&l==="Multi"){all=true;break;}
+            const k=layers.indexOf(l);if(k>=0)on[k]=1;
+          }
+          if(!all){for(let k=0;k<n;k++)if(on[k])lists[k].push(i);continue;}
+          break;
+        }
+        default:continue;
+      }
+      if(all)for(let k=0;k<n;k++)lists[k].push(i);
+    }
+    return Object.assign(by,{memo:{lands:new Map(),pads:new WeakMap()}});
+  }
+  // What a run's index remembers besides the lists (byLayer.memo): pours on one layer ask the same of
+  // the same pads. runLand: a pad's land on a layer (padOnLayer, never changed by its readers);
+  // runPads: a part's pads as prepareSteps and connectTargets read them.
+  function runLand(memo,p,parent,layer,index){
+    if(!memo||parent&&index==null)return padOnLayer(p,parent,layer);
+    let owners=memo.lands.get(layer);if(!owners)memo.lands.set(layer,owners=new WeakMap());
+    const owner=parent||p,k=parent?index:0;
+    let list=owners.get(owner);if(!list)owners.set(owner,list=[]);
+    let land=list[k];if(land===undefined)land=list[k]=padOnLayer(p,parent,layer)||null;
+    return land;
+  }
+  function runPads(memo,part,fp){
+    let pads=memo?.pads.get(part);
+    if(!pads||pads.footprint!==fp){
+      pads=(fp.pads||[]).map(p=>({...p,kind:p.kind==="via"?"via":"pad",w:p.w||p.diameter,h:p.h||p.diameter}));
+      pads.footprint=fp;memo?.pads.set(part,pads);
+    }
+    return pads;
+  }
   function prepare(doc,defs,polygon,options={}){const g=prepareSteps(doc,defs,polygon,options);let r=g.next();while(!r.done)r=g.next();return r.value;}
   function* prepareSteps(doc,defs,polygon,options={},deferScale=false){
     const t0=now(),P=settings(polygon),stats=options.stats||{};
@@ -2661,6 +2719,8 @@ globalThis.WafflePolygonPour=(()=>{
     // ("*" for the polygon, board and hatch); options.items pours only those items and
     // options.noGlobals leaves the polygon-wide shapes out; options.frame fixes the integer frame.
     const keyed=!!options.keyed,subset=options.items||null,globals=!options.noGlobals;let cur="*";
+    // The items to read: the given ones, else this layer's list of the run (itemsByLayer), else all.
+    const scan=subset||(options.byLayer?options.byLayer.get(layer)||AREA_NONE:null);
     // Tiled pours (a display patch until the exact repour lands) and options.earlySpokes keep the
     // relief spokes in stage 1, before the island tests; untiled pours add them in stage 3.
     const deferSpokes=!keyed&&!options.earlySpokes;
@@ -2680,7 +2740,7 @@ globalThis.WafflePolygonPour=(()=>{
         values.push(d.key,d.style,d.spokeWidth,d.entries,d.angle,d.airGap);
       }
       decided.set(o.key,d);
-    },subset);
+    },scan,options.byLayer?.memo);
     stats.connections=[...decided.values()];
     const {poly,board,work}=workBox(doc,outline);
     if(!(work[0]<work[2]&&work[1]<work[3]))return done;
@@ -2828,7 +2888,7 @@ globalThis.WafflePolygonPour=(()=>{
     function pad(p,parent,link,index){
       const {padLayer,onLayer}=appearance(),layerName=padLayer(parent,p);
       if(!onLayer(layerName,layer,p))return;
-      let pc=padOnLayer(p,parent,layer);if(!pc)return;
+      let pc=runLand(options.byLayer?.memo,p,parent,layer,index);if(!pc)return;
       const extent=Math.max(pc.w,pc.h,+p.slotLength||0)+maxRule*2+maxRelief+2;
       if(!near(clipBox([...pc.center,...pc.center],extent)))return;
       const itemNet=parent&&own(parent.pinNets,p.number)?parent.pinNets[p.number]:p.net||"";
@@ -2880,7 +2940,7 @@ globalThis.WafflePolygonPour=(()=>{
     }
     const isKeepout=l=>/^keep-?out/i.test(l||"");
     let tick=0;
-    for(const i of subset||doc.items||[]){
+    for(const i of scan||doc.items||[]){
       if(options.slices&&++tick%SLICE_CHUNK===0)yield;
       const id=i.id;cur=id;
       const old=previous?.sources.get(id),def=sourceRecords&&i.kind==="part"?defs?.get?.(i.def):null;
@@ -2912,7 +2972,7 @@ globalThis.WafflePolygonPour=(()=>{
         }
         case "part":{
           const fp=defs?.get?.(i.def)?.footprint;if(!fp)break;
-          (fp.pads||[]).forEach((p,j)=>pad({...p,kind:p.kind==="via"?"via":"pad",w:p.w||p.diameter,h:p.h||p.diameter},i,[id,"pad"+j],j));
+          runPads(options.byLayer?.memo,i,fp).forEach((p,j)=>pad(p,i,[id,"pad"+j],j));
           (fp.shapes||[]).forEach((s,j)=>{
             const l=s.layer||(s.style==="package"?"Mechanical":s.style==="silk"?"Silk":i.layer||"Top");
             const allKeep=isKeepout(l),keep=allKeep||s.keepout===true;
@@ -5324,6 +5384,8 @@ globalThis.WafflePolygonPour=(()=>{
   function runContext(doc,defs,options){
     const list=polygons(doc),connect=options.connect||(list.length?connectContext(doc,defs,options):null);
     options={...options,connect,ruleReach:ruleReach(pourRules(doc,options),options)};
+    // One reading of the board for the whole run: each pour then prepares from its layer's items.
+    if(!options.items&&options.byLayer===undefined)options.byLayer=itemsByLayer(doc,defs);
     for(const k of ["active","onProgress","concurrency","onSolving","onDone"])delete options[k];
     const rc=list.length&&!options.area?.sessions?reuseRun(doc,defs,options,connect):null;
     const unavailable=new Uint8Array(list.length),previous=doc.pcbDrawing?.pours||[],unverified=globalThis.WafflePourMarker.read(doc.pcbDrawing);
@@ -7740,7 +7802,7 @@ globalThis.WafflePolygonPour=(()=>{
       if(keyedItem(i))prints.set(i.id,printOf(i,defs));
       if(options.slices&&++scanned%DIFF_CHUNK===0)yield;
     }
-    const list=polygons(doc),specs=[],ord=[],earlier=[],connectRules=hasConnectRules(pourRules(doc,options));
+    const list=polygons(doc),specs=[],ord=[],earlier=[],connectRules=hasConnectRules(pourRules(doc,options)),byLayer=itemsByLayer(doc,defs);
     const variable=list.some(p=>variableConnections(settings(p),connectRules));
     const connect=list.length?connectContext(doc,defs,options):null;
     // Remove Necks and Outlines Only are not local (a tile cannot tell a neck): pours on a layer with
@@ -7751,7 +7813,7 @@ globalThis.WafflePolygonPour=(()=>{
     const whole=new Set(list.filter(p=>{const s=settings(p);return s.fillMode==="outline"||s.fillMode==="solid"&&s.neckWidth>=NECK_MIN&&s.neckWidth>s.reliefConductorWidth+1e-9;}).map(p=>p.layer));
     for(const p of list){
       if(whole.has(p.layer))continue;
-      const job=yield* prepareSteps(doc,defs,p,{...options,connect,keyed:true,arcs:false,poured:[],earlier:earlier.slice(),slices:options.slices});
+      const job=yield* prepareSteps(doc,defs,p,{...options,connect,keyed:true,arcs:false,poured:[],earlier:earlier.slice(),slices:options.slices,byLayer});
       earlier.push({id:p.id,net:p.net||"",layer:p.layer});
       if(!job.task)continue;
       const before=specs.filter(x=>job.earlier.some(e=>e.id===x.id)).map(x=>x.TS/x.S);
@@ -8721,5 +8783,5 @@ globalThis.WafflePolygonPour=(()=>{
     signature: (doc,defs,project,rules) => WafflePCBPours.signature(doc,defs,project,false,rules),
     copperBases,adoptSourceCopper,adoptRuleTransition,needsScopeTrace,polygonSignatureSteps,polygonSignatures,rings,encode,protectStoredLands,svgPath,fromAltium,polygons,adopt,adoptAsync,pendingPlanes,linkStored,repourOne,
     boolean:booleanMm,union,difference,intersection,open,defaultNet,
-    mainSolve,_internal:{keepRefillWorker,narrowScopes,scopeTable,scopeTouched,mirrorBoard,forwardMarkPrerequisites,MAIN,interacting,liveWorkerSteps,yieldTurn,scopedWorkerSnapshot,itemBox,pool:solvePool,discTemplate,morphOf,rounded,overlayInt,pointInRing,area2,core:CORE,prepare,prepareSteps,finish,finishSteps,PourCore,PourTiles,offsetRing,jobWords,clipRing,stage2Steps,finalize,solveStages,CLIP_MM}});
+    mainSolve,_internal:{itemsByLayer,keepRefillWorker,narrowScopes,scopeTable,scopeTouched,mirrorBoard,forwardMarkPrerequisites,MAIN,interacting,liveWorkerSteps,yieldTurn,scopedWorkerSnapshot,itemBox,pool:solvePool,discTemplate,morphOf,rounded,overlayInt,pointInRing,area2,core:CORE,prepare,prepareSteps,finish,finishSteps,PourCore,PourTiles,offsetRing,jobWords,clipRing,stage2Steps,finalize,solveStages,CLIP_MM}});
 })();
