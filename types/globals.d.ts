@@ -154,6 +154,14 @@ interface SchematicAttachmentSession {
   apply(targetFor: (point: Point) => Point | null | undefined): Item[] | null;
   finish(): boolean;
 }
+interface WaffleBoardTransform {
+  at(p: readonly number[]): Point;
+  turn: number;
+  mirror: boolean;
+  layer(name: string): string;
+  angle(degrees?: number): number;
+  inner: number;
+}
 interface WaffleModelAPI {
   /** An authored notebook item, including its compatibility representation in the editor. */
   notebookItemKind(item: {kind?: string} | null | undefined): string | null;
@@ -242,6 +250,10 @@ interface WaffleModelAPI {
   arcSweep(arc: {start:number; end:number; ccw:boolean}): number;
   arcProjection(arc: Omit<CircularArc, "kind"|"c"> & {c:readonly number[]}, step?: number): Point[];
   transformArc(arc: CircularArc, place: (p:Point) => readonly number[], rotation?: number, mirrorX?: boolean): CircularArc;
+  /** A rigid board placement: X mirrored about `from`, turned by `turn` degrees (part angle sense), `from` moved to `to`. */
+  boardTransform(from: readonly number[], to: readonly number[], turn?: number, mirror?: boolean, inner?: number): WaffleBoardTransform;
+  /** A board item placed by a boardTransform (points, arcs, region outlines, x/y, angle; layers and spans when mirrored). */
+  transformItem<T extends object>(item: T, transform: WaffleBoardTransform, boardLayer?: (item: any) => string | null | undefined): T;
   pathArc(item: object): CircularArc | null;
   pathLength(item: object): number;
   readonly keepoutBits: Readonly<{via: number; track: number; copper: number; smdPad: number; throughPad: number}>;
