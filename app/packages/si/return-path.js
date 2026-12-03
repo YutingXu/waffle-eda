@@ -23,7 +23,7 @@ globalThis.WaffleReturnPath = (() => {
   const r3 = v => Math.round(v * 1000) / 1000 + 0;
   const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
   const POWER = {test: n => !!globalThis.WaffleNetIntent?.isSupply(String(n ?? ""))};
-  const isRef = n => globalThis.WaffleStackup ? globalThis.WaffleStackup.isReferenceNet(n) : (typeof n === "string" && n.length > 0);
+  const isRef = n => globalThis.WaffleStackup ? globalThis.WaffleStackup.isReferenceNet(n) : (typeof n === "string" && n.length > 0 && n !== "(plane)");
   const segDist = globalThis.WaffleGeometry.pointSegmentDistance;
   // A stitching via site near `at`: free of other nets' tracks and holes by `clear`.
   function suggest(ctx, row, o = {}) {
@@ -51,7 +51,7 @@ globalThis.WaffleReturnPath = (() => {
     doc.items.push(v);
     return v;
   }
-  function drc(doc, defs, {rules, flag, notes, project}) {
+  function drc(doc, defs, {rules, flag, notes, project, boardNetsDoc}) {
     const SI = globalThis.WaffleSI;
     if (!SI) { notes.push("Return path checks need the signal integrity module (si.js)."); return; }
     const nets = new Set();
@@ -62,7 +62,7 @@ globalThis.WaffleReturnPath = (() => {
     for (const [r, list] of byRule) {
       let rep, ctx;
       try {
-        ctx = SI.context(doc, defs, {project, returnRadius: r.distance, capRadius: r.capDistance, minVoid: r.minVoid});
+        ctx = SI.context(doc, defs, {project, boardNetsDoc, returnRadius: r.distance, capRadius: r.capDistance, minVoid: r.minVoid});
         rep = SI.analyze(doc, defs, {context: ctx, nets: list.sort()});
       } catch (e) { notes.push("Return path: " + e.message); continue; }
       const seen = new Set();

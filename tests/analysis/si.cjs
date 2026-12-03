@@ -152,6 +152,7 @@ const defs = new Map();
       [...sig, ...nets.map((net, i) => farPad("fp" + i, net))]);
     for (const [label, nets] of [
       ["3V3 Plane", ["+3V3"]],
+      ["-5V Plane", ["5V"]],
       ["Ground Plane", ["GND"]],
       ["DGND Plane", ["GND"]],
       ["VCC/GND Plane", ["VCC", "GND"]],
@@ -165,6 +166,10 @@ const defs = new Map();
     }
     const exact = mk("+3V3 Plane", ["+3V3"]);
     assert.equal(S.planeNet(exact, defs, "Inner 1"), "+3V3", "stripped label matching board net resolves");
+    const negRail = mk("-5V Plane", ["-5V", "5V"]);
+    assert.equal(S.planeNet(negRail, defs, "Inner 1"), "-5V", "negative rail preserves leading minus sign");
+    const prefixNeg = mk("Plane -5V", ["-5V", "5V"]);
+    assert.equal(S.planeNet(prefixNeg, defs, "Inner 1"), "-5V", "Plane prefix preserves negative rail sign");
   }
 
   // Negative Plane layers assigned via parenthesized/Plane-suffixed names matching board nets.
@@ -269,6 +274,17 @@ const defs = new Map();
     const kn = SI.analyzeNet(SI.context(keepoutDoc, defs, {}), "SIG");
     assert.equal(kn.events.some(e => e.kind === "no-reference"), false, "keepout polygon on GND Plane does not drop whole plane");
     assert.equal(kn.returns[0].kind, "missing-via", "GND Plane still resolves despite keepout polygon");
+
+    // Net-less polygon (logo) or filled graphic on a GND Plane layer does not drop the whole plane.
+    const logoDoc = planeBoard(gndPlanes, [
+      farPad("gp", "GND"),
+      poly("logo", "", "Inner 1", 2, 2, 6, 6),
+      {id: "gfx", kind: "graphic", layer: "Inner 1", fill: true, closed: true, points: [[40, 20], [45, 20], [45, 25], [40, 25]]},
+      ...sig
+    ]);
+    const ln = SI.analyzeNet(SI.context(logoDoc, defs, {}), "SIG");
+    assert.equal(ln.events.some(e => e.kind === "no-reference"), false, "net-less logo/graphic does not drop GND Plane");
+    assert.equal(ln.returns[0].kind, "missing-via", "GND Plane still resolves despite net-less artwork");
   }
 
   // Poured negative powerPlane regions with antipads around the signal via.
@@ -307,15 +323,21 @@ const defs = new Map();
   assert.equal(n.returns[0].kind, "via", "custom net REF_RET stitches across negative planes");
   assert.equal(n.returns[0].status, "ok");
 
-  // Cutout on an unpoured negative Plane layer creates a void under a track.
+  // Cutout on an unpoured negative Plane layer creates a void under a track (including overlapping & out-of-outline cutouts).
   const cutoutDoc = planeBoard(gndPlanes, [
+    farPad("gp", "GND"),
     {id: "cut1", kind: "polygon", cutout: true, layer: "Inner 1", points: [[10, 4], [12, 4], [12, 6], [10, 6]]},
+    {id: "cut2", kind: "polygon", cutout: true, layer: "Inner 1", points: [[11, 4], [13, 4], [13, 6], [11, 6]]},
+    {id: "cutOut", kind: "polygon", cutout: true, layer: "Inner 1", points: [[58, 10], [65, 10], [65, 14], [58, 14]]},
     track("t1", "SIG", "Top", .2, [[5, 5], [20, 5]])
   ]);
+  const cIdx = SI.copperIndex(cutoutDoc, defs, "Inner 1", "Plane");
+  assert.equal(cIdx.at(11.5, 5), -1, "overlapping cutouts stay void (not inverted to solid copper)");
+  assert.equal(cIdx.at(62, 12), -1, "out-of-outline cutout stays void (not phantom copper)");
   n = SI.analyzeNet(SI.context(cutoutDoc, defs, {}), "SIG");
   const cutVoid = n.events.find(e => e.kind === "void" && e.ref === "Inner 1");
   assert.ok(cutVoid, "cutout on unpoured negative Plane layer produces a void");
-  close(cutVoid.length, 2, 1e-6);
+  close(cutVoid.length, 3, 1e-6);
 }
 
 // ---- 4. crosstalk against the formula -----------------------------------------------------

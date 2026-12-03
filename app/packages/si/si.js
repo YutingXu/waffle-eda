@@ -124,30 +124,36 @@ globalThis.WaffleSI = (() => {
       if (i.layer !== key || !Array.isArray(i.points) || i.points.length < 3) continue;
       if (i.kind === "polygon") {
         if (i.cutout) { if (!i.shelved) cutouts.push(flat(i.points)); continue; }
-        if (i.shelved || i.keepout || poured.has(i.id) || pourNets.has(i.net || "")) continue;
+        if (i.shelved || i.keepout || (type === "Plane" && !i.net) || poured.has(i.id) || pourNets.has(i.net || "")) continue;
         regs.push({net: i.net || "", rings: [flat(i.points)], source: "polygon"}); assumed++;
-      } else if ((i.kind === "track" || i.kind === "graphic") && i.fill && i.closed !== false && !i.keepout) regs.push({net: i.net || "", rings: [flat(i.points)], source: "fill"});
+      } else if ((i.kind === "track" || i.kind === "graphic") && i.fill && i.closed !== false && !i.keepout) {
+        if (type === "Plane" && !i.net) continue;
+        regs.push({net: i.net || "", rings: [flat(i.points)], source: "fill"});
+      }
     }
     if (assumed) notes?.add("Unpoured polygons on " + key + " are assumed solid; repour for exact voids.");
+    let planeCutouts = [];
     if (!regs.length && type === "Plane" && Array.isArray(doc.outline) && doc.outline.length > 2) {
       const net = St.planeNet(doc, defs, key, extra?.layer, {getBoardNets: extra?.getBoardNets, pours});
-      regs.push({net, rings: [flat(doc.outline), ...cutouts], source: "plane"});
+      regs.push({net, rings: [flat(doc.outline)], source: "plane"});
+      planeCutouts = cutouts;
       notes?.add(key + " is a Plane layer without copper objects: assumed a solid " + (St.isReferenceNet(net) ? net + " " : "") + "plane.");
     }
     let n = 0;
     for (const g of regs) for (const r of g.rings) n += r.length / 2;
+    for (const r of planeCutouts) n += r.length / 2;
     const X1 = new Float64Array(n), Y1 = new Float64Array(n), X2 = new Float64Array(n), Y2 = new Float64Array(n), R = new Int32Array(n);
     let k = 0, y0 = Infinity, y1 = -Infinity;
-    regs.forEach((g, ri) => {
-      for (const r of g.rings) {
-        const m = r.length / 2;
-        for (let i = 0; i < m; i++) {
-          const j = (i + 1) % m;
-          X1[k] = r[2 * i]; Y1[k] = r[2 * i + 1]; X2[k] = r[2 * j]; Y2[k] = r[2 * j + 1]; R[k] = ri;
-          y0 = Math.min(y0, Y1[k]); y1 = Math.max(y1, Y1[k]); k++;
-        }
+    const addRing = (r, tag) => {
+      const m = r.length / 2;
+      for (let i = 0; i < m; i++) {
+        const j = (i + 1) % m;
+        X1[k] = r[2 * i]; Y1[k] = r[2 * i + 1]; X2[k] = r[2 * j]; Y2[k] = r[2 * j + 1]; R[k] = tag;
+        y0 = Math.min(y0, Y1[k]); y1 = Math.max(y1, Y1[k]); k++;
       }
-    });
+    };
+    regs.forEach((g, ri) => { for (const r of g.rings) addRing(r, ri); });
+    planeCutouts.forEach((r, ci) => addRing(r, -(ci + 1)));
     const nb = n ? Math.max(1, Math.min(4096, Math.ceil((y1 - y0) / .25))) : 0, H = nb ? Math.max((y1 - y0) / nb, 1e-6) : 1;
     const bandOf = y => Math.min(nb - 1, Math.max(0, Math.floor((y - y0) / H)));
     const count = new Int32Array(nb + 1);
@@ -155,7 +161,7 @@ globalThis.WaffleSI = (() => {
     for (let q = 0; q < nb; q++) count[q + 1] += count[q];
     const list = new Int32Array(nb ? count[nb] : 0), fill = count.slice(0, nb);
     for (let e = 0; e < n; e++) { const a = bandOf(Math.min(Y1[e], Y2[e])), b = bandOf(Math.max(Y1[e], Y2[e])); for (let q = a; q <= b; q++) list[fill[q]++] = e; }
-    const parity = new Uint8Array(regs.length), touched = [], stamp = new Uint32Array(n);
+    const parity = new Uint8Array(regs.length), touched = [], cutParity = new Uint8Array(planeCutouts.length), cutTouched = [], stamp = new Uint32Array(n);
     let tick = 0;
     // Region index covering p, or -1 (void).
     function at(x, y) {
@@ -163,12 +169,18 @@ globalThis.WaffleSI = (() => {
       const q = bandOf(y);
       for (let k2 = count[q], end = count[q + 1]; k2 < end; k2++) {
         const e = list[k2];
-        if ((Y1[e] > y) !== (Y2[e] > y) && x < X1[e] + (y - Y1[e]) * (X2[e] - X1[e]) / (Y2[e] - Y1[e])) { if (!parity[R[e]]) touched.push(R[e]); parity[R[e]] ^= 1; }
+        if ((Y1[e] > y) !== (Y2[e] > y) && x < X1[e] + (y - Y1[e]) * (X2[e] - X1[e]) / (Y2[e] - Y1[e])) {
+          const r = R[e];
+          if (r >= 0) { if (!parity[r]) touched.push(r); parity[r] ^= 1; }
+          else { const ci = -r - 1; if (!cutParity[ci]) cutTouched.push(ci); cutParity[ci] ^= 1; }
+        }
       }
-      let best = -1;
+      let best = -1, inCut = false;
       for (const r of touched) { if (parity[r] && (best < 0 || r < best)) best = r; parity[r] = 0; }
       touched.length = 0;
-      return best;
+      for (const ci of cutTouched) { if (cutParity[ci]) inCut = true; cutParity[ci] = 0; }
+      cutTouched.length = 0;
+      return inCut ? -1 : best;
     }
     // Parameters t in (0,1) where segment a-b crosses a copper edge.
     function cuts(ax, ay, bx, by, out) {
@@ -271,7 +283,7 @@ globalThis.WaffleSI = (() => {
     }
     const copper = new Map();
     let boardNets = null;
-    const getBoardNets = () => (boardNets ??= St.boardNets(doc));
+    const getBoardNets = () => (boardNets ??= St.boardNets(options.boardNetsDoc || doc));
     const layer = key => { if (!copper.has(key)) copper.set(key, copperIndex(doc, defs, key, typeOf.get(key), notes, {layer: layerOf.get(key), getBoardNets})); return copper.get(key); };
     // A Supply Nets rule explicitly declares a voltage for SI. Never infer a board power rail from it.
     const hasSupplies = globalThis.WaffleRules?.stored(doc,options.project)?.list?.some(r=>r.type==="supplyNets"&&r.enabled);

@@ -321,7 +321,12 @@ globalThis.WaffleStackup = (() => {
     if (nets.has(name)) return name;
     const m = /\(([^)]+)\)/.exec(name);
     const inner = m ? m[1].trim() : "";
-    const stripped = name.replace(/(?:^|[_\-\s]+)plane(?=$|[_\-\s])/ig, " ").replace(/^[_\-\s]+|[_\-\s]+$/g, "").replace(/\s+/g, " ");
+    const stripped = name
+      .replace(/^plane(?:[_\s]+|-(?!\d))/i, "")
+      .replace(/[_\-\s]+plane$/i, "")
+      .replace(/([_\s]+)plane(?=[_\s]+)/ig, "$1")
+      .trim()
+      .replace(/\s+/g, " ");
     for (const c of [inner, stripped]) if (c && nets.has(c)) return c;
     return null;
   }

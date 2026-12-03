@@ -191,6 +191,7 @@ globalThis.WaffleImpedanceChecks = (() => {
   // refNet(layer, at) -> the net of the reference copper there, or null. stitches: [{id, net, at,
   // covers(layer) -> bool}] vias of other nets; caps: [{id, at, nets:Set}]. distance: mm (default 3h
   // of the farther reference); capDistance: mm (default 5).
+  const isRef = n => globalThis.WaffleStackup ? globalThis.WaffleStackup.isReferenceNet(n) : (typeof n === "string" && n.length > 0 && n !== "(plane)");
   function referenceChangeCheck({vias, tracks, values, refNet, stitches = [], caps = []}, {distance = null, capDistance = 5} = {}) {
     const out = [], byNet = new Map();
     for (const t of tracks) { if (!byNet.has(t.net)) byNet.set(t.net, []); byNet.get(t.net).push(t); }
@@ -206,7 +207,6 @@ globalThis.WaffleImpedanceChecks = (() => {
         if (na == null || nb == null) continue; // no copper there: the missing-reference check reports it
         const d = distance > 0 ? distance : 3 * Math.max(A.h, B.h);
         const from = A.t.layer, to = B.t.layer;
-        const isRef = n => globalThis.WaffleStackup ? globalThis.WaffleStackup.isReferenceNet(n) : (typeof n === "string" && n.length > 0);
         if (!isRef(na) || !isRef(nb)) {
           const missing = [...(isRef(na) ? [] : [A.layer]), ...(isRef(nb) ? [] : [B.layer])];
           out.push({check: "referenceChange", severity: "warning", id: via.id, net: via.net, layer: from, toLayer: to, at: via.at, need: "planeNet", referenceNets: [na, nb].filter(isRef), references: [A.layer, B.layer],
@@ -288,7 +288,7 @@ globalThis.WaffleImpedanceChecks = (() => {
       const stack = S.get(doc, defs), copper = stack.layers.filter(S.isCopper);
       const layerOf = new Map(copper.map(l => [l.key, l])), typeOf = new Map(copper.map(l => [l.key, l.type])), idx = new Map(), local = new Set();
       let boardNets = null;
-      const getBoardNets = () => (boardNets ??= S.boardNets(doc));
+      const getBoardNets = () => (boardNets ??= S.boardNets(env.boardNetsDoc || doc));
       const layerIdx = k => { if (!idx.has(k)) idx.set(k, SI.copperIndex(doc, defs, k, typeOf.get(k), local, {layer: layerOf.get(k), getBoardNets})); return idx.get(k); };
       const copperAt = (k, x, y) => layerIdx(k).at(x, y) >= 0, refNet = (k, p) => { const L = layerIdx(k), r = L.at(p[0], p[1]); return r >= 0 ? L.net(r) : null; };
       const keys = stack.layers.filter(S.isCopper).map(l => l.key), order = new Map(keys.map((k, i) => [k, i]));

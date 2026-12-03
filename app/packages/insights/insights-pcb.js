@@ -401,7 +401,7 @@ globalThis.WaffleInsightsPCB = (() => {
         out.push({objects: [e.id], at: e.at, line: e.a && e.b && (e.a[0] !== e.b[0] || e.a[1] !== e.b[1]) ? [e.a, e.b] : null, net, layer: e.layer, value: length || null,
           severity: kind === "partial" ? "tip" : "advice", message, sig: [kind, e.ref, e.from || "", e.to || "", kind === "void" || kind === "partial" ? Math.round(length) : ""].join("|")});
       }
-      const isRef = n => G.WaffleStackup ? G.WaffleStackup.isReferenceNet(n) : (typeof n === "string" && n.length > 0);
+      const isRef = n => G.WaffleStackup ? G.WaffleStackup.isReferenceNet(n) : (typeof n === "string" && n.length > 0 && n !== "(plane)");
       for (const x of r.returns || []) {
         if (x.status === "ok" || (x.kind !== "missing-via" && x.kind !== "net-change" && x.kind !== "unassigned-plane")) continue;
         const allRefs = [...(x.refsFrom || []), ...(x.refsTo || [])];
