@@ -494,8 +494,8 @@ globalThis.WaffleERC = (() => {
         report("busWidth", doc, "Bus widths differ on one bus: " + list(names.map(n => n.name + " (" + S.busWidth(n.name) + ")"), 6), names[1].item, at, {sig:"bus:" + names.map(n => n.name).sort().join(",")});
       }
       for (const sym of doc.items.filter(i => i.kind === "sheetsymbol")) {
-        const child = sheets.find(d => d.id === sym.sheet);
-        if (!child || child === doc) continue;
+        const child = A.childSheet(project, doc, sym);
+        if (!child) continue;
         const ports = child.items.filter(i => (i.kind === "port" || i.kind === "netlabel" && i.schPaint?.type === "port") && S.isBus(i.text));
         for (const e of sym.entries || []) {
           if (!S.isBus(e.name) || ports.some(p => p.text.trim() === e.name.trim())) continue;

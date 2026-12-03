@@ -185,12 +185,16 @@ globalThis.WaffleAnnotate=(()=>{
   function backAnnotation(project,changes,boards="*"){
     const targets=project.documents.filter(d=>d.kind==="pcb"&&(boards==="*"||(Array.isArray(boards)?boards.includes(d.id):d.id===boards)));
     const renamed=new Map(changes.map(c=>[c.id,c.proposed]));
+    const relinked=new Map(changes.filter(c=>c.link).map(c=>[c.id,c.link]));
     const finalRef=new Map(),changedLinks=new Set();
     for(const d of project.documents)if(d.kind==="schematic")for(const i of d.items){
-      if(i.kind!=="part"||!i.link)continue;
-      if(!finalRef.has(i.link))finalRef.set(i.link,new Set());
-      finalRef.get(i.link).add(renamed.has(i.id)?renamed.get(i.id):i.ref);
-      if(renamed.has(i.id)&&renamed.get(i.id)!==i.ref)changedLinks.add(i.link);
+      if(i.kind!=="part")continue;
+      const effLink=relinked.get(i.id)||i.link;
+      if(!effLink)continue;
+      const effRef=renamed.has(i.id)?renamed.get(i.id):i.ref;
+      if(!finalRef.has(effLink))finalRef.set(effLink,new Set());
+      finalRef.get(effLink).add(effRef);
+      if((renamed.has(i.id)&&effRef!==i.ref)||relinked.has(i.id))changedLinks.add(effLink);
     }
     const rows=[],issues=new Set();
     for(const board of targets){

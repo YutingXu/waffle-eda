@@ -144,7 +144,7 @@ globalThis.WaffleECO = (() => {
   const up=s=>String(s??"").trim().toUpperCase();
   const annotated=r=>!!String(r||"").trim()&&!/[?*]/.test(r);
   const own=(o,k)=>!!o&&typeof o==="object"&&Object.prototype.hasOwnProperty.call(o,k);
-  const unitOf=p=>(Number.isInteger(p.unit)&&p.unit>0?p.unit:0)||(Number.isInteger(p.part)&&p.part>0?p.part:0)||1;
+  const unitOf=p=>A.unitOf(p)||1;
   const gateName=u=>u<=26?String.fromCharCode(64+u):"#"+u;
   const fail=m=>{throw Error(m);};
   const wanted=d=>String(d?.footprintName||d?.footprint?.name||"").trim();

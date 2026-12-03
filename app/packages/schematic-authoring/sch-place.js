@@ -58,7 +58,8 @@ globalThis.WaffleSchPlace = (() => {
   const sameDef = def => part.def === (def?.id || null);
   function parseGate(raw, count) {
     const p = Waffle.parseGateRef(raw, count);
-    return p.explicit && !p.outOfRange ? p : {ref:String(raw || "").trim(), unit:count > 1 ? 1 : null, explicit:false};
+    if (!p.explicit) return {ref:String(raw || "").trim(), unit:count > 1 ? 1 : null, explicit:false};
+    return p.outOfRange ? {...p, unit:Math.min(count, Math.max(1, p.unit)), outOfRange:false} : p;
   }
   function scanProject(project, targetKey) {
     const used = new Set(), same = [];
@@ -494,7 +495,8 @@ globalThis.WaffleSchPlace = (() => {
       case "part": {
         const def = ctx.pending(); if (!sameDef(def)) beginPart(def);
         title = "Component · " + (def?.name || "");
-        text("Designator", part.ref, v => {setTemplate({ref:v});}, ghostPart(def, ctx.project(), ctx.doc?.()).ref);
+        const ghost = ghostPart(def, ctx.project(), ctx.doc?.());
+        text("Designator", part.ref, v => {setTemplate({ref:v});}, Waffle.gateLabel(ghost, def).ref);
         text("Comment", part.value ?? def?.value ?? def?.name ?? "", v => {part.value = v;});
         check("Mirrored", part.mirror, v => {part.mirror = v;});
         break;

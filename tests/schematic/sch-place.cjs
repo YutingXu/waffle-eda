@@ -468,5 +468,28 @@ for (const [side, axis] of [["top", "x"], ["bottom", "x"], ["left", "x"], ["righ
     P.setPrefs({autoIncrement:true});
     if (savedButter === undefined) delete globalThis.WaffleButter; else globalThis.WaffleButter = savedButter;
   }
+  // 10g. Out-of-range gate designators clamp cleanly instead of mangling into U20C1A/U20CA;
+  // unitCount-only definitions gate pins properly; nextRef is case-insensitive and strips "?".
+  {
+    const {p:p5, sch:s5} = blank();
+    const ucDual = {
+      id:"uc-dual", name:"UC Dual", prefix:"U?", value:"LM358", unitCount:2,
+      symbol:{pins:[
+        {number:"1", name:"OUTA", x:5.08, y:0, part:1},
+        {number:"7", name:"OUTB", x:5.08, y:0, part:2}
+      ], shapes:[]}
+    };
+    p5.library.push(ucDual);
+    s5.items.push({id:A.id(), kind:"part", def:R.id, ref:"r1", value:"10k", link:A.id(), x:0, y:0, angle:0, pinNets:{}});
+    assert.equal(A.nextRef(p5, "R"), "R2", "nextRef skips lowercase r1 case-insensitively");
+    assert.equal(A.nextRef(p5, "U?"), "U1", "nextRef strips '?' from prefix");
+    const u1a = {id:A.id(), kind:"part", def:ucDual.id, ref:"U1", unit:1, value:"LM358", link:A.id(), x:10, y:10, angle:0, pinNets:{}};
+    const u1b = {id:A.id(), kind:"part", def:ucDual.id, ref:"U1", unit:2, value:"LM358", link:u1a.link, x:30, y:10, angle:0, pinNets:{}};
+    assert.deepEqual(A.pins(u1a, ucDual, "schematic").map(x => x.number), ["1"], "unitCount-only gate 1 exposes only part 1 pins");
+    assert.deepEqual(A.pins(u1b, ucDual, "schematic").map(x => x.number), ["7"], "unitCount-only gate 2 exposes only part 2 pins");
+    P.beginPart(ucDual); P.setTemplate({ref:"U20E"});
+    const clamped = P.decorate(A.instantiate(p5, ucDual, [50, 10]), ucDual, p5, s5);
+    assert.deepEqual([clamped.ref, clamped.unit], ["U20", 2], "out-of-range gate letter clamps to unitCount instead of mangling ref");
+  }
 }
 console.log("PASS sch-place: auto-increment, repeat placement, mirror X/Y with connected wires");

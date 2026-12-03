@@ -583,9 +583,9 @@ globalThis.WaffleEagleExport = (() => {
       const name = reserveSet(def.name,"Device"), gates = [], connects = [], pinMaps = new Map();
       // A pad connects to one gate pin. Pins shared by every gate of a multi-gate symbol go to a
       // separate power gate (EAGLE's supply-pin pattern) that is placed with one of the part's gates.
-      const multi = (def.symbol.parts || 1) > 1, inStyle = row => row.alt == null || !!row.alt === alternate;
+      const totalUnits = Math.max(1, Waffle.unitCount(def) || 1), multi = totalUnits > 1, inStyle = row => row.alt == null || !!row.alt === alternate;
       const shared = multi ? (def.symbol.pins || []).filter(row=>!row.part && inStyle(row)) : [];
-      for (let unit=1;unit<=Math.max(1,def.symbol.parts || 1);unit++) {
+      for (let unit=1;unit<=totalUnits;unit++) {
         const gate = "G$"+unit, symbol = reserveSymbol(def.name+"-"+unit,"Symbol");
         const ofView = row => (!row.part || row.part === unit) && inStyle(row);
         const geo = {pins:(def.symbol.pins || []).filter(row=>ofView(row) && !shared.includes(row)),shapes:(def.symbol.shapes || []).filter(ofView)};

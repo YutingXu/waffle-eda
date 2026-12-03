@@ -227,13 +227,13 @@ globalThis.WaffleAltiumExport = (() => {
         const angle = mod(i.angle || 0, 360), q = Math.round(angle / 90) % 4;
         if (angle % 90) report("Non-cardinal component rotations were rounded to the nearest 90°.");
         const placed = {...i, angle: q * 90}, world = p => Atr.world(p, placed);
-        const gate = sym.parts > 1 ? (i.unit || i.part || 1) : 1, view = Atr.gate ? Atr.gate(sym, i) : sym;
+        const parts = Atr.unitCount(def) || 1, gate = parts > 1 ? (Atr.unitOf(i) || 1) : 1, view = Atr.gate ? Atr.gate(sym, i, def) : sym;
         if (i.mirror) report("Mirrored components are written with ISMIRRORED; check their pins in Altium.");
         // Altium turns a symbol and then mirrors it; Waffle mirrors and then turns, so a mirrored
         // part's turn is reversed in ORIENTATION (sch-import.js componentAngle).
         const footprint = project.documents.filter(d => d.kind === "pcb").flatMap(d => d.items).find(b => b.kind === "part" && b.link && b.link === i.link);
         const fpName = (footprint && defs.get(footprint.def)?.footprint?.name) || def.footprint?.name || def.footprintName || "";
-        const owner = push([["RECORD", 1], ["LIBREFERENCE", text(def.name || "Symbol")], ["COMPONENTDESCRIPTION", text(def.description || "")], ["PARTCOUNT", (sym.parts > 1 ? sym.parts : 1) + 1],
+        const owner = push([["RECORD", 1], ["LIBREFERENCE", text(def.name || "Symbol")], ["COMPONENTDESCRIPTION", text(def.description || "")], ["PARTCOUNT", parts + 1],
           ["DISPLAYMODECOUNT", 1], ["INDEXINSHEET", counts.components + 1], ["OWNERPARTID", -1], ...at("LOCATION", [i.x, i.y]), ["CURRENTPARTID", gate], ["ORIENTATION", i.mirror ? q : (4 - q) % 4],
           ...(i.mirror ? [["ISMIRRORED", "T"]] : []), ["LIBRARYPATH", "*"], ["SOURCELIBRARYNAME", "Atrium.SchLib"], ["SHEETPARTFILENAME", "*"], ["TARGETFILENAME", "*"],
           ["UNIQUEID", uniqueId(i.link || i.id)], ["AREACOLOR", 11599871], ["COLOR", 128], ["PARTIDLOCKED", "F"], ["DESIGNITEMID", text(def.name || "Symbol")]]);

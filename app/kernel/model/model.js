@@ -370,16 +370,17 @@ globalThis.Waffle = (() => {
   // Pins and shapes without a part (or part 0) belong to every gate; shape.alt true/false
   // keeps a shape to one view. Other geometry is returned unchanged.
   let gateViews = new WeakMap(), gateVersion;
-  function gate(g, item) {
-    if (!g || !(g.parts > 1 || g.alternate)) return g;
+  function gate(g, item, count) {
+    const parts = (typeof count === "number" ? (Number.isInteger(count) && count > 1 ? count : 0) : count ? (unitCount(count) || 0) : 0) || (g?.parts > 1 ? g.parts : 0);
+    if (!g || !(parts > 1 || g.alternate)) return g;
     const store = globalThis.WaffleUndoStore, version = store?.libraryVersion?.();
     if (version !== gateVersion) { gateVersion = version; gateViews = new WeakMap(); }
-    const part = item?.unit || item?.part || 1, alt = !!item?.alt, key = part + (alt ? "a" : "n");
+    const part = unitOf(item) || 1, alt = !!item?.alt, key = parts + ":" + part + (alt ? "a" : "n");
     let views = store?.unrecorded?.() ? new Map() : gateViews.get(g);
     if (!views) gateViews.set(g, views = new Map());
     let v = views.get(key);
     if (!v) {
-      const inGate = x => !(x.part > 0) || x.part === part;
+      const inGate = x => !(parts > 1) || !(x.part > 0) || x.part === part;
       const inView = x => x.alt == null || !!x.alt === alt;
       v = {...g, pins:(g.pins || []).filter(p => inGate(p) && inView(p)), shapes:(g.shapes || []).filter(s => inGate(s) && inView(s))};
       views.set(key, v);
@@ -392,8 +393,10 @@ globalThis.Waffle = (() => {
     return null;
   }
   function unitCount(def) {
-    if (Number.isInteger(def?.unitCount) && def.unitCount > 0) return def.unitCount;
-    return def?.symbol?.parts > 1 ? def.symbol.parts : null;
+    const d = Number.isInteger(def?.unitCount) && def.unitCount > 0 ? def.unitCount : 0;
+    const s = def?.symbol?.parts > 1 ? def.symbol.parts : 0;
+    const n = Math.max(d, s);
+    return n > 0 ? n : null;
   }
   function designatorPrefix(ref, def, suffix = "") {
     let r = String(ref ?? "").trim();
@@ -609,7 +612,7 @@ globalThis.Waffle = (() => {
     return art;
   }
   function pins(item, def, kind) {
-    const g = gate(geometries(def, kind), item);
+    const g = gate(geometries(def, kind), item, kind === "pcb" ? 1 : def);
     return (g?.pins || g?.pads || []).map(p => ({...p,at:world([p.x,p.y],item)}));
   }
   function terminalId(owner, pin, number, occurrence) {
@@ -640,7 +643,7 @@ globalThis.Waffle = (() => {
     if (item.dimension && globalThis.WafflePCBDraw) return WafflePCBDraw.dimensionPoints(item);
     if (item.points) return item.points;
     if (item.kind === "part") {
-      const pts = symbolPoints(gate(geometries(def,kind),item));
+      const pts = symbolPoints(gate(geometries(def,kind),item,kind==="pcb"?1:def));
       if (pts.length) return pts.map(p=>world(p,item));
     }
     if (item.kind === "pad" || item.kind === "via") return symbolPoints({pads:[{...item,w:item.w||item.diameter,h:item.h||item.diameter}]});
@@ -667,7 +670,7 @@ globalThis.Waffle = (() => {
   const naturalCmp = typeof Intl !== "undefined" && Intl.Collator
     ? new Intl.Collator("en", {numeric:true, sensitivity:"base"}).compare
     : (a, b) => a < b ? -1 : a > b ? 1 : 0;
-  // Shared multi-part package index for schematic annotation and interactive placement.
+  // Shared multi-part package index for schematic annotation and headless authoring.
   function packageTracker(proj = null) {
     const used = new Map(), packages = new Map();
     const reserve = (ref, entry, fresh = false) => {
@@ -689,7 +692,7 @@ globalThis.Waffle = (() => {
     };
     const freeUnit = (p, unit, autoUnit) => {
       if (!(p.count > 1)) return 0;
-      if (unit && !p.units.has(unit) && unit <= p.count) return unit;
+      if (Number.isInteger(unit) && unit >= 1 && unit <= p.count && !p.units.has(unit)) return unit;
       if (autoUnit) for (let u = 1; u <= p.count; u++) if (!p.units.has(u)) return u;
       return 0;
     };
@@ -732,10 +735,11 @@ globalThis.Waffle = (() => {
     return {used, packages, reserve, finalize, freeUnit, findFit};
   }
   function nextRef(proj, prefix) {
-    const used = new Set(proj.documents.flatMap(d=>d.items.filter(i=>i.kind==="part").map(i=>i.ref)));
+    const base = String(prefix || "U").replace(/\?/g, "") || "U";
+    const used = new Set(proj.documents.flatMap(d=>d.items.filter(i=>i.kind==="part"&&i.ref).map(i=>upper(i.ref))));
     let n = 1;
-    while (used.has(prefix+n)) n++;
-    return prefix+n;
+    while (used.has(upper(base+n))) n++;
+    return base+n;
   }
   function instantiate(proj,def,p,angle=0,other=null) {
     return {id:id(),kind:"part",def:def.id,ref:other?.ref||nextRef(proj,def.prefix||"U"),value:other?.value??def.value??def.name,

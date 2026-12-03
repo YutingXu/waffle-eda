@@ -216,13 +216,36 @@ function grid(){
   assert.equal(sh4.items.find(i=>i.id==="u1a").unit,1);
   assert.equal(sh4.items.find(i=>i.id==="u1a").link,"link-b");
 
-  // packageTracker ignores single-part or missing definitions even if entry.unit is set.
+  // packageTracker ignores single-part or missing definitions even if entry.unit is set,
+  // and rejects negative/fractional units in freeUnit/findFit.
   const tr=A.packageTracker();
   tr.reserve("X1",{def:"missing-def",unit:1,unitCount:null,sheet:"s1"});
   tr.reserve("R1",{def:"std-r",unit:1,unitCount:1,sheet:"s1"});
+  tr.reserve("U1",{def:"std-opamp",unit:1,unitCount:2,sheet:"s1"});
   tr.finalize();
   assert.equal(tr.findFit({def:"missing-def",unit:2,autoUnit:true}),null);
   assert.equal(tr.findFit({def:"std-r",unit:2,autoUnit:true}),null);
+  assert.equal(tr.findFit({def:"std-opamp",unit:-1,autoUnit:false}),null);
+  assert.equal(tr.findFit({def:"std-opamp",unit:1.5,autoUnit:false}),null);
+
+  // backAnnotation applies change.link unification so merging gates does not falsely collide on the board.
+  {
+    const pb=A.project("BackAnnLink",WaffleParts.catalogue),[sh,pcb]=pb.documents;
+    pb.library.find(d=>d.id==="std-opamp").unitCount=2;
+    sh.items.push(
+      {id:"s1",kind:"part",def:"std-opamp",ref:"U?",unit:1,value:"",link:"L1",x:10,y:20,angle:0,refAt:[0,0],pinNets:{}},
+      {id:"s2",kind:"part",def:"std-opamp",ref:"U?",unit:2,value:"",link:"L2",x:30,y:20,angle:0,refAt:[0,0],pinNets:{}}
+    );
+    pcb.items.push(
+      {id:"b1",kind:"part",def:"std-opamp",ref:"U9",value:"",link:"L1",x:10,y:10,angle:0,pinNets:{}},
+      {id:"b2",kind:"part",def:"std-opamp",ref:"U10",value:"",link:"L2",x:20,y:10,angle:0,pinNets:{}}
+    );
+    const pl=N.plan(pb,{matching:"sheet",order:"across-down"});
+    const prep=N.prepare(pb,pl,{boards:"*"});
+    assert.deepEqual(prep.issues,[],"merged gate link does not produce false PCB duplicate collision");
+    assert.equal(prep.board.length,1);
+    assert.deepEqual([prep.board[0].targetId,prep.board[0].after],["b1","U1"]);
+  }
 
   // Pin Altium "Complete Existing Packages" matching modes ("none", "sheet", "project")
   // using symbol.parts=2 (no def.unitCount):
