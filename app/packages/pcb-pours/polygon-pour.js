@@ -1420,7 +1420,8 @@ globalThis.WafflePolygonPour=(()=>{
     function solve(task,cache){
       // A packed task holds at least two coordinate words per input edge.
       // Small worker solves can go straight to WebAssembly in their wire format.
-      const direct=task.unpartitioned||task.packed&&task.data.length<2*PARALLEL_EDGES;
+      // (not with a component cache: that solve goes by components whatever its size)
+      const direct=task.unpartitioned||!cache?.next&&task.packed&&task.data.length<2*PARALLEL_EDGES;
       if(task.packed&&!direct)task=unpack(task);
       const fast=direct?globalThis.WaffleEngine?.pourSolve?.(task):nativeSolve(task,cache?.next?cache:null);
       if(fast)return fast;
@@ -5471,6 +5472,20 @@ globalThis.WafflePolygonPour=(()=>{
     'if(task.groups||task.componentMode){const r=C.solvePiece(task);postMessage({id,result:r},!r?[]:r.edges?[r.edges.buffer]:bufs(r));return;}'+
     'if(task.previewOpts&&typeof PourPreview==="function"){try{const p=PourPreview().solve(task,{...task.previewOpts,core:C});postMessage({id,progress:p},bufs(p));}catch{/* no preview */}}'+
     'if(task.previewOnly){postMessage({id,result:null});return;}const r=C.solve(task);postMessage({id,result:r},r?bufs(r):[]);}catch(err){postMessage({id,error:String(err&&err.message||err)});}};';
+  // A solve worker of the live refill (live-pour-worker.js): the same core, with each pour's solved
+  // components kept between its solves (key: the pour and stage; C.solve's content cache), so the
+  // refill worker can hand every stale pour's solve to the worker that knows the pour. {keep: ids}
+  // drops the components of pours not named.
+  const stickySolveSource=()=>'"use strict";'+(globalThis.WaffleEngine?.workerSource?.()||"")+'const PourCore='+PourCore.toString()+';const C=PourCore();\n'+
+    'const bufs=r=>{const tr=[];for(const i of r.islands){tr.push(i.ring.buffer,i.tags.buffer);for(const h of i.holes)tr.push(h.ring.buffer,h.tags.buffer);}return tr;};\n'+
+    'const kept=new Map();\n'+
+    'onmessage=e=>{const m=e.data;if(m.keep){const keep=new Set(m.keep);for(const k of [...kept.keys()])if(!keep.has(k.slice(0,k.lastIndexOf(":"))))kept.delete(k);return;}'+
+    'const id=m.id;try{const task=m.task;'+
+    'if(task.groups||task.componentMode){const r=C.solvePiece(task);postMessage({id,result:r},!r?[]:r.edges?[r.edges.buffer]:bufs(r));return;}'+
+    'const cache=m.key?{previous:kept.get(m.key)||new Map(),next:new Map(),content:true,stats:{}}:null;'+
+    'const r=C.solve(task,cache);'+
+    'if(cache){if(cache.next.size)kept.set(m.key,cache.next);else kept.delete(m.key);}'+
+    'postMessage({id,result:r,stats:cache?cache.stats:null},r?bufs(r):[]);}catch(err){postMessage({id,error:String(err&&err.message||err)});}};';
   // POOL_WORKERS workers (POOL_SIZE.n when set: poolSize() for measurements). With two stages every
   // pour's stage 1 solves at once, so more than the two single-stage chains of the 25.6k board pay
   // off. worker-pool.js caps it at 2 while
@@ -5640,12 +5655,14 @@ globalThis.WafflePolygonPour=(()=>{
     const budget=options.budgetMs??POUR_BUDGET_MS;
     // To a worker, tasks go packed (CORE.pack: two transferred buffers instead of a structured clone).
     // The reassembled component records are transferred too; a crash retry rebuilds them (rebuild).
-    const run=(task,progress)=>{
+    // route: {id, stage} of the pour a task belongs to, for a pool that keeps each pour's solved
+    // components in one worker (the live refill's solvers); the shared pool ignores it.
+    const run=(task,progress,route)=>{
       // Without a pool: on this thread, in idle time, within the budget (mainSolve).
       if(!pool)return mainSolve(task,{budgetMs:budget>0?budget:Infinity});
       const post=(t,progress)=>{
         const move=typeof t.rebuild==="function",pk=CORE.pack(t,move);
-        return pool.run(pk.task,pk.transfer,progress,move?()=>({...t,componentData:t.rebuild()}):t);
+        return pool.run(pk.task,pk.transfer,progress,move?()=>({...t,componentData:t.rebuild()}):t,route);
       };
       const workers=Math.min(pool.size,options.concurrency??Infinity,options.limit?.()??Infinity);
       if(!pool.available||pool.busy||PARTITIONING.get(pool)||workers<2)return post(task,progress);
@@ -5681,12 +5698,12 @@ globalThis.WafflePolygonPour=(()=>{
     };
     const requested=Math.max(1,options.concurrency||Infinity),concurrency=()=>Math.max(1,Math.min(requested,pool?.size||1,options.limit?.()??Infinity));
     const inflight=REUSE.inflight,held=new Set();
-    const solve=(task,hash,pv)=>{
+    const solve=(task,hash,pv,route)=>{
       let entry=hash&&inflight.get(hash);
       if(entry)REUSE.stats.joined++;
       else{
         if(pv)task.previewOpts=pv.opts;
-        const answer=run(task,pv?.done);
+        const answer=run(task,pv?.done,route);
         entry={answer,hash,owners:0,done:false};
         if(hash)inflight.set(hash,entry);
         const done=()=>{entry.done=true;if(hash&&inflight.get(hash)===entry)inflight.delete(hash);};
@@ -5725,7 +5742,7 @@ globalThis.WafflePolygonPour=(()=>{
         try{
           options.onSolving?.(list[q.j].id,q.stage);
           const preview=q.stage===1&&q.job&&options.preview?options.preview(list[q.j].id,q.job,q.task):null;
-          entry=solve(q.task,q.hash,preview&&{...preview,done:value=>{if(active())preview.done(value);}});
+          entry=solve(q.task,q.hash,preview&&{...preview,done:value=>{if(active())preview.done(value);}},q.id!=null?{id:q.id,stage:q.stage}:null);
         }catch(e){error=e;break;}
         flying++;
         // The time budget: a solve still running after budgetMs is cancelled (its worker is stopped)
@@ -6863,7 +6880,9 @@ globalThis.WafflePolygonPour=(()=>{
   }
   // Run by the dedicated worker. All of the work that reads the whole board
   // (including the post-fill signatures) finishes before the editor derives.
-  function* liveWorkerSteps(doc,defs,{project,known,failed,area,mirrorSignatures,boardText}){
+  // parallel: the driver has solve workers, so the stale pours are handed to it as one request
+  // ({repour: options}; it answers with repourParallel's result) instead of solved one by one here.
+  function* liveWorkerSteps(doc,defs,{project,known,failed,area,mirrorSignatures,boardText,parallel}){
     const drawing=doc.pcbDrawing;
     // Source hatches and the old format's verified artwork can require changes to items.
     // The usual source-adoption path handles those edits with its provenance checks.
@@ -6878,7 +6897,7 @@ globalThis.WafflePolygonPour=(()=>{
     const ids=runnableStale(doc,defs,options,all,sigs,failed,eligible);
     if(!ids.length)return {ids,all,next:[]};
 
-    const result=yield* repourSteps(doc,defs,{...options,only:ids});
+    const result=parallel?yield {repour:{...options,only:ids}}:yield* repourSteps(doc,defs,{...options,only:ids});
     const boardSig=yield* pauses(WafflePCBPours.signatureSteps(doc,defs,SLICE_CHUNK,project,false,undefined,undefined,boardText));
     const plan=yield* pauses(commitPlanSteps(doc,defs,{...options,only:ids,result,boardSig},SLICE_CHUNK,basis));
     const view={...doc,pcbDrawing:{...(drawing||{annotations:{}})}};
@@ -8783,5 +8802,5 @@ globalThis.WafflePolygonPour=(()=>{
     signature: (doc,defs,project,rules) => WafflePCBPours.signature(doc,defs,project,false,rules),
     copperBases,adoptSourceCopper,adoptRuleTransition,needsScopeTrace,polygonSignatureSteps,polygonSignatures,rings,encode,protectStoredLands,svgPath,fromAltium,polygons,adopt,adoptAsync,pendingPlanes,linkStored,repourOne,
     boolean:booleanMm,union,difference,intersection,open,defaultNet,
-    mainSolve,_internal:{itemsByLayer,keepRefillWorker,narrowScopes,scopeTable,scopeTouched,mirrorBoard,forwardMarkPrerequisites,MAIN,interacting,liveWorkerSteps,yieldTurn,scopedWorkerSnapshot,itemBox,pool:solvePool,discTemplate,morphOf,rounded,overlayInt,pointInRing,area2,core:CORE,prepare,prepareSteps,finish,finishSteps,PourCore,PourTiles,offsetRing,jobWords,clipRing,stage2Steps,finalize,solveStages,CLIP_MM}});
+    mainSolve,_internal:{stickySolveSource,repourParallel,itemsByLayer,keepRefillWorker,narrowScopes,scopeTable,scopeTouched,mirrorBoard,forwardMarkPrerequisites,MAIN,interacting,liveWorkerSteps,yieldTurn,scopedWorkerSnapshot,itemBox,pool:solvePool,discTemplate,morphOf,rounded,overlayInt,pointInRing,area2,core:CORE,prepare,prepareSteps,finish,finishSteps,PourCore,PourTiles,offsetRing,jobWords,clipRing,stage2Steps,finalize,solveStages,CLIP_MM}});
 })();

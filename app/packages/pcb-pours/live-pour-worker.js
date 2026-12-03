@@ -68,6 +68,54 @@
     }
   }
   const NONE = new Map();
+  // The refill's solve workers. The refill worker prepares and finishes every stale pour; their
+  // solves, the long part, go to SOLVERS workers at once, each pour always to the same one, which
+  // keeps the pour's solved components between refills (polygon-pour.js stickySolveSource). Without
+  // nested workers (or with too few cores) the pours are solved here one after another, as before.
+  const SOLVERS = 6;
+  let solvers = null, solverStats = null;
+  function solverPool(P) {
+    if (solvers !== null) return solvers || null;
+    solvers = false;
+    try {
+      const cores = G.navigator?.hardwareConcurrency || 0, n = Math.min(SOLVERS, cores - 3);
+      if (n < 2 || typeof G.Worker !== "function" || typeof G.Blob !== "function" || !G.URL?.createObjectURL || !G.WaffleEngine?.available) return null;
+      const source = P._internal.stickySolveSource?.();
+      if (!source) return null;
+      const url = G.URL.createObjectURL(new G.Blob([source], {type:"text/javascript"}));
+      let sequence = 0;
+      const lost = () => { for (const slot of slots) { for (const job of slot.jobs.values()) job.no(Error("worker")); slot.jobs.clear(); try { slot.w.terminate(); } catch { /* gone */ } } solvers = false; };
+      const slots = Array.from({length:n}, () => {
+        const w = new G.Worker(url), jobs = new Map();
+        w.onmessage = e => {
+          const job = jobs.get(e.data.id);
+          if (!job) return;
+          jobs.delete(e.data.id);
+          if (e.data.stats && solverStats) for (const [k, v] of Object.entries(e.data.stats)) solverStats[k] = (solverStats[k] || 0) + v;
+          if (e.data.error) job.no(Error(e.data.error)); else job.ok(e.data.result);
+        };
+        // A worker that fails takes the pool with it: the next refill solves here again.
+        w.onerror = e => { e?.preventDefault?.(); lost(); };
+        return {w, jobs};
+      });
+      const slotOf = text => { let h = 2166136261; for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619); return slots[(h >>> 0) % n]; };
+      solvers = {
+        size:n, available:true, busy:true,
+        run(task, transfer, progress, retry, route) {
+          const id = ++sequence, slot = route ? slotOf(String(route.id)) : slots[id % n];
+          let cancel;
+          const answer = new Promise((ok, no) => {
+            slot.jobs.set(id, {ok, no});
+            cancel = () => { if (slot.jobs.delete(id)) no(Object.assign(Error("cancelled"), {cancelled:true})); };
+            slot.w.postMessage({id, task, key:route && route.stage < 3 ? route.id + ":" + route.stage : null}, transfer || []);
+          });
+          return Object.assign(answer, {cancel});
+        },
+        keep(ids) { for (const slot of slots) slot.w.postMessage({keep:ids}); }
+      };
+    } catch { solvers = false; }
+    return solvers || null;
+  }
   async function refill(message) {
     const {id, known, failed, incremental, variant, length} = message;
     // Mirror the optional measurement services available to Repour All in the
@@ -99,7 +147,7 @@
     else if (!incremental || !area.dirtyBoxes) {area.sessions.clear();area.dirtyBoxes = null;area.changedItems = null;}
     carried = null;
     // Another board: its pours' solved components are of no use.
-    if (!incremental && !message.sameBoard) components.clear();
+    if (!incremental && !message.sameBoard) {components.clear(); if (solvers) solvers.keep([]);}
     const useArea = {...area};
     // What the change touched beyond the edited rows, by the rules kit: those rows count as changed,
     // and every other row keeps its prepared shapes even under scoped clearance rules (narrowed).
@@ -117,15 +165,22 @@
     // A cancelled solve still advances the mirror's items. An incomplete area solve cannot
     // establish which sessions were updated, so the next job must use a full solve.
     area.dirtyBoxes = []; area.changedItems = new Set(); pending = null;
+    const pool = solverPool(P);
     const g = P._internal.liveWorkerSteps(doc, defs, {project, known, failed, area:useArea,
-      mirrorSignatures:mirrorSignatures ??= new WeakMap(), boardText:boardText ??= {}});
+      mirrorSignatures:mirrorSignatures ??= new WeakMap(), boardText:boardText ??= {}, parallel:!!pool});
     // How many changed components were solved only around the change, and how many in full after trying.
     const windowed = {};
+    solverStats = windowed;
     let r = g.next();
     while (!r.done) {
       const t = performance.now();
       do {
-        if (r.value?.task) {
+        if (r.value?.repour) {
+          // Every stale pour at once: prepared and finished here, solved by the solve workers.
+          const result = await P._internal.repourParallel(doc, defs, {...r.value.repour, active:() => !cancelled.has(id)}, pool);
+          if (!result || cancelled.has(id)) {area.sessions.clear();return;}
+          r = g.next(result);
+        } else if (r.value?.task) {
           let solved;
           // A pour's independent components keep their solved boundaries between refills, by content:
           // a full solve then solves only the components an edit changed (PourCore componentBatch).
@@ -143,11 +198,12 @@
     }
     await P._internal.yieldTurn();
     if (cancelled.has(id)) {area.sessions.clear();return;}
-    if (components.size) {
+    if (components.size || solvers) {
       // Components of pours the board no longer has.
       const pours = new Set();
       for (const item of doc.items) if (item.kind === "polygon") pours.add(item.id);
       for (const key of components.keys()) if (!pours.has(key.slice(0, key.lastIndexOf(":")))) components.delete(key);
+      if (solvers) solvers.keep([...pours]);
     }
     const {drawing, ...result} = r.value;
     if (result.stats) result.stats.components = windowed;
