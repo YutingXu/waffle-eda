@@ -692,6 +692,13 @@ Every case is within its budget in both, two runs in a row; robustness checks pa
   high performance. Home and Preferences can show the setting before a board needs any GPU work. Hidden windows
   pause editor frames and cancel pending GPU preparation. A restored WebGL context rebuilds its shaders and
   uploads buffers when its pane draws again in the foreground.
+- **Starting without idle time.** The 2D renderer draws until the GPU renderer has been prepared, and preparation
+  waits for an idle interval so that it does not land in the middle of input. Some pages never offer one: WebKit
+  has no `requestIdleCallback`, and the stand-in in `idle.js` counts every animation frame as busy, so an animation
+  that keeps drawing holds it off; a saturated headless Chrome gave 11 expired idle callbacks and none idle in
+  20 s. The wait is therefore bounded. Six seconds after preparation was first asked for, the next expired idle
+  callback prepares the renderer, unless a camera gesture frame was drawn in the last 300 ms or a drag is in
+  progress, in which case it waits for the callback after that.
 - **Software renderers.** `canvas-gpu-pref.js` probes each requested power hint with `failIfMajorPerformanceCaveat`
   and `WEBGL_debug_renderer_info`. Automatic uses the 2D renderer when the context needs the caveat or the renderer
   says SwiftShader, llvmpipe, softpipe, lavapipe, Mesa OffScreen, GDI Generic, Microsoft Basic Render Driver or
