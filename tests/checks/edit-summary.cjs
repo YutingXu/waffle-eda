@@ -141,6 +141,87 @@ await test("a side read later still describes its own position", () => {
   assert.equal(S.scope(TYPES).why, "stale", "the scope table follows the board as it is, so a summary the journal has left cannot ask");
 });
 
+await test("an object edited step after step is read once per step", () => {
+  const T = setup(43), {doc, project, env} = T;
+  const via = doc.items.find(i => i.kind === "via"), part = doc.items.find(i => i.kind === "part"), track = doc.items.find(i => i.kind === "track" && !i.arc);
+  E.reset(doc);
+  let cursor = E.cursor(doc, env), snap = snapshot(doc);
+  const stepOf = (k, outside) => {
+    via.x += 1; part.x += .5; track.points = track.points.map(q => [q[0] + .25, q[1]]);
+    if (k === 3) part.pinNets = {...part.pinNets, "1": "N7"};
+    if (outside) doc.outline = [[0, 0], [61 + k, 0], [61, 40], [0, 40]];
+    U.touch(project); U.sync(project);
+    const now = snapshot(doc), before = E.stats(), S = E.of(doc, cursor, env);
+    same("drag step " + k, S, snap, now);
+    const after = E.stats(), d = key => after[key] - before[key];
+    cursor = S.cursor; snap = now;
+    return {S, d, now};
+  };
+  stepOf(0);
+  for (let k = 1; k <= 5; k++) {
+    const {d} = stepOf(k);
+    // As it was is what the step before found it to be: nothing is parsed, and only the new side is worked out.
+    assert.deepEqual([d("carried"), d("parses"), d("boxes")], [3, 0, 6], "step " + k);
+  }
+  // A reader two steps behind starts where the first reader's last summary ended.
+  {
+    const mid = E.cursor(doc, env), midSnap = snap;
+    stepOf(6); const {now} = stepOf(7);
+    const before = E.stats(), S = E.of(doc, mid, env);
+    same("a reader behind", S, midSnap, now);
+    assert.equal(E.stats().carried - before.carried, 3);
+  }
+  // A change outside the items (here the outline) may change what an object's facts are read
+  // against, so nothing is taken over across it.
+  const {d} = stepOf(8, true);
+  assert.deepEqual([d("carried"), d("parses")], [0, 3]);
+  // A summary that ended before this one starts does not describe its start.
+  {
+    via.x += 2; U.touch(project); U.sync(project);   // a step nobody reads
+    const c = E.cursor(doc, env), at = snapshot(doc);
+    via.x += 2; U.touch(project); U.sync(project);
+    const before = E.stats(), S = E.of(doc, c, env);
+    snap = snapshot(doc); cursor = S.cursor;
+    same("after an unread step", S, at, snap);
+    assert.equal(E.stats().carried - before.carried, 0);
+  }
+  // Two objects under one id: what the last summary knew of one is not the other's.
+  {
+    const other = doc.items.find(i => i.kind === "via" && i !== via);
+    other.id = via.id; U.touch(project); U.sync(project);
+    cursor = E.cursor(doc, env);
+    via.x += 1; U.touch(project); U.sync(project);
+    const first = E.of(doc, cursor, env);
+    read(first.objects.get(via.id).now);
+    const was = read(E.facts(other, doc, defs));
+    other.y += 3; U.touch(project); U.sync(project);
+    const S = E.of(doc, first.cursor, env), o = S.objects.get(via.id);
+    assert.equal(o.live, other);
+    assert.deepEqual(read(o.was), was);
+  }
+});
+
+await test("the board's copper layers are read again when the stack-up changes", () => {
+  const T = setup(44), {doc, project, env} = T, layers = n => WaffleStackup.preset(n);
+  // A land that is wider on inner layers: its copper box depends on which layers the board has.
+  const pad = {id: "stacked", kind: "pad", net: "N1", layer: "Multi", x: 20, y: 20, w: 1, h: 1, shape: "rect", drill: .3, stackMode: "topMiddleBottom",
+    padStack: {Top: {w: 1, h: 1}, Mid: {w: 3, h: 3}, Bottom: {w: 1, h: 1}}};
+  doc.items.push(pad); doc.stackup = layers(2);
+  U.touch(project); U.sync(project);
+  const width = b => Math.round((b[2] - b[0]) * 100) / 100, edit = () => { pad.x += 1; U.touch(project); U.sync(project); };
+  edit();
+  const first = E.of(doc, E.cursor(doc, env), env), c = first.cursor;
+  edit();
+  const two = E.of(doc, c, env), narrow = two.objects.get(pad.id).now.box("copper");
+  assert.deepEqual(narrow, E.facts(pad, doc, defs).box("copper"));
+  doc.stackup = layers(4);
+  edit();
+  const three = E.of(doc, two.cursor, env), wide = three.objects.get(pad.id).now.box("copper");
+  assert.deepEqual(wide, E.facts(pad, doc, defs).box("copper"));
+  assert.ok(width(wide) > width(narrow), "the inner land is wider: " + width(narrow) + " then " + width(wide));
+  assert.ok(three.outside.keys.has("stackup"));
+});
+
 await test("the journal says when it cannot tell", () => {
   const T = setup(42), {doc, project, env} = T, c = E.cursor(doc, env);
   const track = doc.items.find(i => i.kind === "track");

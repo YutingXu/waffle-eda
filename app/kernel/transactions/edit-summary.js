@@ -35,11 +35,13 @@
 //
 // Every side is read from the journal (WaffleUndoStore.recordedSides): the value before the first
 // edit of the range and the value after the last. Nothing keeps a copy of the board to compare
-// with. Facts are worked out on first read and kept; summaries of the same range are shared.
+// with. Facts are worked out on first read and kept; summaries of the same range are shared, and
+// a summary that starts where another ended takes over what that one worked out, so an object
+// edited step after step (a drag) costs one reading of it per step.
 // A worker's mirror answers the same questions from the rows it replaced (design-worker.js).
 globalThis.WaffleEditSummary = (() => {
   const G = globalThis, A = () => G.Waffle;
-  const stats = {summaries: 0, shared: 0, sides: 0, parses: 0, boxes: 0, compiles: 0, scopeUpdates: 0, scans: 0};
+  const stats = {summaries: 0, shared: 0, sides: 0, carried: 0, parses: 0, boxes: 0, compiles: 0, scopeUpdates: 0, scans: 0};
   const union = (a, b) => !a ? b : !b ? a : [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])];
   const grow = (b, d) => [b[0] - d, b[1] - d, b[2] + d, b[3] + d];
   const finite = b => !!b && b.length === 4 && b.every(Number.isFinite);
@@ -113,32 +115,43 @@ globalThis.WaffleEditSummary = (() => {
     stats.boxes++;
     return f(item, doc, defs, copper ?? G.WaffleLandContours?.copperLookup?.(doc, defs));
   }
-  // One side of an edit. read() gives the object: the live one or its recorded value.
-  function sideOf(id, read, env) {
-    let item, nets, layers, boxes = null;
-    const of = () => item ??= read();
-    stats.sides++;
-    return {
-      id,
-      get item() { return of(); },
-      get kind() { return of().kind; },
-      get ref() { const i = of(); return i.kind === "part" ? i.ref || "" : undefined; },
-      get nets() { return nets ??= netsOf(of()); },
-      get layers() { return layers === undefined ? layers = layersOf(of()) : layers; },
-      box(which = "copper") {
-        boxes ??= new Map();
-        if (!boxes.has(which)) {
-          if (which === "extent") { stats.boxes++; boxes.set(which, extentBox(of(), env.doc, env.defs, env.copper(), this.box("copper"))); }
-          else boxes.set(which, boxOf(which, of(), env.doc, env.defs, env.copper()));
-        }
-        return boxes.get(which);
+  const recorded = v => v === undefined ? null : typeof v === "string" ? (stats.parses++, JSON.parse(v)) : v.table ? {id: v.id, kind: "textframe"} : v;
+  // One side of an edit: an object at one journal position. Each fact is worked out on first read.
+  //   rec    its recorded value there (WaffleUndoStore.recordedSides), when the journal has one
+  //   live   the live object, for a side that is the object as it is now: it is read while
+  //          env.current(), and its recorded value after that
+  //   same   this object at this position as an earlier summary knew it: the facts that one
+  //          worked out are taken over, so an object edited step after step is read once
+  class Side {
+    constructor(id, rec, live, env, same) {
+      this.id = id;
+      this._rec = rec; this._live = live; this._env = env; this._item = undefined;
+      this._kind = same?._kind; this._ref = same?._ref; this._nets = same?._nets; this._layers = same?._layers;
+      this._boxes = same?._boxes ? new Map(same._boxes) : null;
+      stats.sides++;
+    }
+    get item() { return this._item ??= this._live && (this._rec === undefined || this._env.current()) ? this._live : recorded(this._rec); }
+    get kind() { return this._kind ??= this.item.kind; }
+    // A part's designator; false inside stands for an object that has none.
+    get ref() { if (this._ref === undefined) { const i = this.item; this._ref = i.kind === "part" ? i.ref || "" : false; } return this._ref === false ? undefined : this._ref; }
+    get nets() { return this._nets ??= netsOf(this.item); }
+    get layers() { return this._layers === undefined ? this._layers = layersOf(this.item) : this._layers; }
+    box(which = "copper") {
+      const boxes = this._boxes ??= new Map();
+      let b = boxes.get(which);
+      if (b === undefined && !boxes.has(which)) {
+        const e = this._env;
+        if (which === "extent") { stats.boxes++; b = extentBox(this.item, e.doc, e.defs, e.copper(), this.box("copper")); }
+        else b = boxOf(which, this.item, e.doc, e.defs, e.copper());
+        boxes.set(which, b);
       }
-    };
+      return b;
+    }
   }
   // The facts of a live object, for a consumer that indexes objects no edit named.
   // copper: the board's copper layers (WaffleLandContours.copperLookup), when the caller holds one.
   function facts(item, doc, defs, copper) {
-    return sideOf(item.id, () => item, {doc, defs, copper: () => copper ??= G.WaffleLandContours?.copperLookup?.(doc, defs)});
+    return new Side(item.id, undefined, item, {doc, defs, copper: () => copper ??= G.WaffleLandContours?.copperLookup?.(doc, defs), current: () => true});
   }
 
   // ---------------------------------------------------------------- positions
@@ -181,11 +194,21 @@ globalThis.WaffleEditSummary = (() => {
     return out;
   }
 
+  // The board's copper layers, read once for as long as nothing outside the items changes (the
+  // stack-up is a field of the document, the lands come from the library).
+  const coppers = new WeakMap();
+  function copperFor(doc, defs, stamp) {
+    const old = stamp && coppers.get(doc);
+    if (old && old.key === stamp.text && old.defs === defs) return old.lookup;
+    const lookup = G.WaffleLandContours?.copperLookup?.(doc, defs);
+    if (stamp && lookup) coppers.set(doc, {key: stamp.text, defs, lookup});
+    return lookup;
+  }
+
   // ---------------------------------------------------------------- the summary
   const memo = new WeakMap(), KEEP = 6;
-  const recorded = v => v === undefined ? null : typeof v === "string" ? (stats.parses++, JSON.parse(v)) : v.table ? {id: v.id, kind: "textframe"} : v;
   // The id a recorded value carries, without parsing it when it is the live object's.
-  const idIn = (v, id) => typeof v === "string" ? (v.includes('"id":' + JSON.stringify(id)) ? id : recorded(v).id) : v.id;
+  const idIn = (v, id) => typeof v === "string" ? (v.includes('"id":"' + id + '"') ? id : recorded(v).id) : v.id;
   function of(doc, from, env = {}) {
     const store = env.store || G.WaffleUndoStore;
     if (!store?.recordedSides || !doc) return null;
@@ -202,15 +225,21 @@ globalThis.WaffleEditSummary = (() => {
     if (hit) { stats.shared++; return hit.summary; }
     const read = store.recordedSides(doc, since, env.limit ?? 8192);
     if (!read?.sides || read.seq !== to) return null;
-    let copper;
-    const side = {doc, defs, copper: () => copper ??= G.WaffleLandContours?.copperLookup?.(doc, defs)};
+    let copper, moved = false;
     // The journal stands at `to` and nothing is unrecorded: a live object is its recorded value.
-    const current = () => seqOf(store, doc) === to;
+    // Positions only grow, so a journal that has moved on stays moved on.
+    const current = () => !moved && !(moved = seqOf(store, doc) !== to);
+    const side = {doc, defs, copper: () => copper ??= copperFor(doc, defs, stamp), current};
+    // A summary that ended where this one starts, with nothing outside the items changed since
+    // (the counters of a stamp only grow): its objects as they are now are these as they were.
+    const prior = stamp && list.find(e => e.store === store && e.project === project && e.defs === defs && e.to === since && e.stamp === stamp.text)?.summary.objects;
     const objects = new Map();
     for (const e of read.sides) {
       const live = e.item, wasId = e.was === undefined ? null : idIn(e.was, live.id), nowId = e.present ? live.id : null;
-      const was = wasId == null ? null : sideOf(wasId, () => recorded(e.was), side);
-      const now = nowId == null ? null : sideOf(nowId, () => e.now === undefined || current() ? live : recorded(e.now), side);
+      let same = null;
+      if (prior && wasId != null) { const o = prior.get(wasId); if (o && o.live === live && o.now) { same = o.now; stats.carried++; } }
+      const was = wasId == null ? null : new Side(wasId, e.was, null, side, same);
+      const now = nowId == null ? null : new Side(nowId, e.now, live, side, null);
       // Two objects under one id cannot be told apart by it.
       const put = (id, was, now) => !objects.has(id) && !!objects.set(id, {was, now, live: now ? live : null});
       // An object whose id changed left under one id and arrived under the other.
@@ -342,7 +371,7 @@ globalThis.WaffleEditSummary = (() => {
     return out;
   }
   function reset(doc) {
-    if (doc) { memo.delete(doc); tables.delete(doc); compiledAt.delete(doc); }
+    if (doc) { memo.delete(doc); tables.delete(doc); compiledAt.delete(doc); coppers.delete(doc); }
     for (const k of Object.keys(stats)) stats[k] = 0;
   }
   return Object.freeze({of, cursor, facts, netsOf, layersOf, box: boxOf, stats: () => ({...stats}), reset});

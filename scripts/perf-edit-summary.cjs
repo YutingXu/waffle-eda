@@ -7,8 +7,9 @@
 // Boards: the built-in demo; the vendored PiDP-11 I/O expander (an Altium import with its rules);
 // Garganturam from the fixture cache when it is there; the 25,600-object board of tests/pcb/dense-board.js
 // with plain rules and with scoped ones; and any saved project given with --project (AFC v4).
-// Per board: what the consumers keep per object today (time to build, heap), and per moved part, via
-// and track (through the real undo journal): the summary's cost by part, the consumers' own
+// Per board: what the consumers keep per object today (time to build, heap), and per moved part, via,
+// track and 500-object group (through the real undo journal): the summary's cost for the first edit
+// of an object and for the same object edited again, beside the consumers' own journal reads and
 // derivations, and what today's rule-scope tests decide against what the scope table answers.
 // --drc also runs the real online DRC engine, to show which edits it re-checks whole today.
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path"), os = require("node:os");
@@ -152,25 +153,30 @@ function measureBoard(name, make) {
     cursor = S.cursor;
   }
 
-  // Edits through the journal: every k-th object of a kind, moved and moved back.
+  // Edits through the journal: every k-th object of a kind, moved four times. The first move is the
+  // first edit of that object since the consumers last looked; the others are the same object edited
+  // again in the next step, as a drag does.
   const samples = kind => { const list = doc.items.filter(i => i.kind === kind && (kind !== "track" || i.points?.length > 1)), n = Math.min(12, list.length), step = Math.max(1, Math.floor(list.length / n)); return Array.from({length: n}, (_, k) => list[k * step]); };
   const move = (i, d) => { if (i.points) i.points = i.points.map(q => [q[0] + d, q[1]]); else i.x += d; if (i.arc?.c) i.arc = {...i.arc, c: [i.arc.c[0] + d, i.arc.c[1]]}; };
   const tables = {insights: new Map(), fixes: new Map(), query: new Map()};
   out.edits = {};
-  // A group: up to 500 objects of every kind moved in one step, as a dragged selection is.
-  const every = Math.max(1, Math.floor(doc.items.length / 500)), group = doc.items.filter((i, k) => k % every === 0 && (i.points || Number.isFinite(i.x))).slice(0, 500);
+  // Groups: up to 500 objects of every kind moved in one step, as a dragged selection is.
+  const every = Math.max(1, Math.floor(doc.items.length / 500));
+  const groups = [0, 1, 2].filter(o => o < every).map(o => doc.items.filter((i, k) => k % every === o && (i.points || Number.isFinite(i.x))).slice(0, 500)).filter(g => g.length > 20);
   for (const kind of ["part", "via", "track", "group"]) {
-    const list = kind === "group" ? (group.length > 20 ? Array.from({length: 6}, () => group) : []) : samples(kind).map(i => [i]);
+    const list = kind === "group" ? groups : samples(kind).map(i => [i]);
     if (!list.length) continue;
     const rows = [];
-    for (const items of list) for (const d of [.254, -.254]) {
+    for (const items of list) for (const [m, d] of [.254, -.254, .254, -.254].entries()) {
       // Today's consumers hold the objects as they were in their tables.
-      for (const item of items) for (const key of Object.keys(tables)) tables[key].set(item.id, own[key](item));
+      if (!m) for (const item of items) for (const key of Object.keys(tables)) tables[key].set(item.id, own[key](item));
       for (const item of items) move(item, d);
       let t0 = now(); U.record(project, {doc, items}); const journal = now() - t0;
       const before = E.stats();
       t0 = now(); const S = E.of(doc, cursor, env); const of = now() - t0;
-      assert.ok(S && S.objects.size === items.length, name + ": the edited objects");
+      // (The journal starts over after 8,192 records; every reader then starts over with it.)
+      if (!S) { cursor = E.cursor(doc, env); continue; }
+      assert.equal(S.objects.size, items.length, name + ": the edited objects");
       t0 = now();
       for (const o of S.objects.values()) for (const x of [o.was, o.now]) { void x.kind; void x.nets; void x.ref; void x.layers; x.box("copper"); x.box("extent"); }
       void S.nets; void S.components;
@@ -181,18 +187,23 @@ function measureBoard(name, make) {
       t0 = now(); const again = E.of(doc, cursor, env); again.scope(TYPES); for (const o of again.objects.values()) { o.was.box("extent"); o.now.box("extent"); } const second = now() - t0;
       assert.equal(again, S);
       const after = E.stats();
-      // The same edit, derived by each consumer for itself: the object as it is, compared with its table.
+      // The same edit as the consumers take it today. Each reads the journal for itself
+      // (Design Insights through its caller, the fix extras and the query index directly) …
+      // with the versions of everything outside the items, to know whether its tables still stand …
+      t0 = now(); for (let k = 0; k < 3; k++) { U.recordedChanges(doc, cursor.seq, 8192); const x = U.documentVersions(doc, project, true); void [x.floor, x.outer, x.project, x.parameters, x.library].join("/"); } const reads = now() - t0;
+      // … and derives the object as it is, to compare with its table.
       t0 = now();
       for (const item of items) for (const key of Object.keys(tables)) { const was = tables[key].get(item.id), next = own[key](item); void was; tables[key].set(item.id, next); }
       const derive = now() - t0;
       t0 = now(); const c = compile(); const recompile = now() - t0;
-      rows.push({journal, of, facts, scope, scan, second, total: of + facts + scope + scan, derive, recompile, compiles: after.compiles - before.compiles,
+      rows.push({again: m > 0, journal, of, facts, scope, scan, second, summary: of + facts, reads, derive, today: reads + derive, recompile, carried: after.carried - before.carried, parses: after.parses - before.parses,
         all: answer.all ? answer.why : null, touched: touched ? touched.length : null, online: onlineGate(c, online, items)});
       cursor = S.cursor;
     }
-    const col = k => r3(median(rows.map(r => r[k]))), tally = k => { const m = {}; for (const r of rows) m[String(r[k])] = (m[String(r[k])] || 0) + 1; return m; };
-    out.edits[kind] = {n: rows.length, objects: list[0].length, journal: col("journal"), summary: {of: col("of"), facts: col("facts"), scope: col("scope"), scan: col("scan"), total: col("total"), secondConsumer: col("second")},
-      today: {derivations: col("derive"), compile: col("recompile")}, scopeTable: {all: tally("all"), touched: median(rows.map(r => r.touched ?? -1))}, onlineDRC: tally("online")};
+    const col = (k, list = rows) => r3(median(list.map(r => r[k]))), tally = k => { const m = {}; for (const r of rows) m[String(r[k])] = (m[String(r[k])] || 0) + 1; return m; };
+    const part = list => ({n: list.length, summary: col("summary", list), journalRead: col("of", list), facts: col("facts", list), parses: col("parses", list), today: col("today", list), journalReads: col("reads", list), derivations: col("derive", list)});
+    out.edits[kind] = {n: rows.length, objects: list[0].length, journal: col("journal"), first: part(rows.filter(r => !r.again)), again: part(rows.filter(r => r.again)),
+      scope: col("scope"), compile: col("recompile"), scan: col("scan"), secondConsumer: col("second"), scopeTable: {all: tally("all"), touched: median(rows.map(r => r.touched ?? -1))}, onlineDRC: tally("online")};
   }
   // The real online DRC engine: which edits it re-checks whole today.
   if (flag("--drc")) {
@@ -227,9 +238,12 @@ function show(r) {
   console.log("  kept per object today: " + t + "; by the summary: nothing");
   console.log("  today's scope tests: pour DRC " + r.gates.pourDRC + "; pour engine resends the board per edit: " + r.gates.pourEngineResendsBoard);
   for (const [kind, e] of Object.entries(r.edits)) {
-    const s = e.summary;
-    console.log("  " + (kind === "group" ? e.objects + " objects" : kind).padEnd(5) + " n=" + e.n + "  summary " + s.total + " ms (journal read " + s.of + ", facts " + s.facts + ", scope " + s.scope + ", scan " + s.scan + "); second consumer " + s.secondConsumer +
-      " | today: derivations " + e.today.derivations + ", compile " + e.today.compile + " | table: " + JSON.stringify(e.scopeTable.all).replace(/"null"/, '"narrow"') + ", names " + e.scopeTable.touched + " | online DRC gate: " + JSON.stringify(e.onlineDRC));
+    const line = (label, x) => "    " + label.padEnd(13) + "n=" + String(x.n).padEnd(3) + " summary " + x.summary + " ms (journal read " + x.journalRead + ", facts " + x.facts + "; " + x.parses + " parsed) | today " + x.today + " ms (three journal reads " + x.journalReads + ", derivations " + x.derivations + ")";
+    console.log("  " + (kind === "group" ? e.objects + " objects" : kind) + ": nets and boxes of the edited objects");
+    console.log(line("first edit", e.first));
+    console.log(line("edited again", e.again));
+    console.log("    scope answer " + e.scope + " ms (a rules compile today: " + e.compile + "), scan " + e.scan + "; second consumer " + e.secondConsumer +
+      " | table: " + JSON.stringify(e.scopeTable.all).replace(/"null"/, '"narrow"') + ", names " + e.scopeTable.touched + " | online DRC gate: " + JSON.stringify(e.onlineDRC));
   }
   if (r.drc) console.log("  online DRC engine: " + JSON.stringify(r.drc));
 }
