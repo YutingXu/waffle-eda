@@ -269,22 +269,29 @@ globalThis.WafflePCBEdit = (() => {
     graphic: [["layer", "Layer", "anylayer"], ["width", "Width", "length"], ["net", "Net", "text"], ["locked", "Locked", "bool"]],
     polygon: [["layer", "Layer", "layer"], ["net", "Net", "text"], ["locked", "Locked", "bool"]]
   };
-  function read(i, key) {
+  const SCH_FIELDS = {
+    part: [["value", "Comment", "text"], ["angle", "Rotation (°)", "number"], ["locked", "Locked", "bool"]],
+    label: [["size", "Text height", "length"], ["locked", "Locked", "bool"]],
+    graphic: [["width", "Width", "length"], ["locked", "Locked", "bool"]]
+  };
+  function read(i, key, doc) {
     if (key === "side") return isBottom(i) ? "Bottom" : "Top";
     if (key === "locked") return isLocked(i);
     if (key === "angle") return norm(i.angle || 0);
     if (key === "net") return i.net || "";
     if (key === "layer") return i.layer || (i.kind === "label" ? "Silk" : "Top");
-    if (key === "size") return i.size ?? .75;
+    if (key === "size") return i.size ?? (doc?.kind === "schematic" ? 2 : .75);
     return i[key];
   }
+  const bucketKind = (doc, i) => doc?.kind === "schematic" && i.kind === "textframe" && (i.note || i.sticky != null || i.callout != null || i.ink != null) ? "note" : i.kind;
   /** Kinds in the selection and, when they share one kind, the shared fields (VARIES when mixed). */
   function sharedFields(doc, ids) {
     const s = ids instanceof Set ? ids : new Set(ids), items = doc.items.filter(i => s.has(i.id)), kinds = new Map();
-    for (const i of items) kinds.set(i.kind, (kinds.get(i.kind) || 0) + 1);
+    for (const i of items) { const k = bucketKind(doc, i); kinds.set(k, (kinds.get(k) || 0) + 1); }
     if (kinds.size !== 1) return {kinds, kind: null, items, fields: []};
-    const kind = items[0].kind, fields = (FIELDS[kind] || [["locked", "Locked", "bool"]]).map(([key, label, type]) => {
-      const first = read(items[0], key), same = items.every(i => { const v = read(i, key); return v === first || typeof v === "number" && Math.abs(v - first) < 1e-9; });
+    const kind = [...kinds.keys()][0], table = doc?.kind === "schematic" ? SCH_FIELDS : FIELDS;
+    const fields = (table[kind] || [["locked", "Locked", "bool"]]).map(([key, label, type]) => {
+      const first = read(items[0], key, doc), same = items.every(i => { const v = read(i, key, doc); return v === first || typeof v === "number" && Math.abs(v - first) < 1e-9; });
       return {key, label, type, value: same ? first : VARIES};
     });
     return {kinds, kind, items, fields};
@@ -339,7 +346,13 @@ globalThis.WafflePCBEdit = (() => {
     for (const i of items) {
       value = o.values?.has(i.id) ? o.values.get(i.id) : base;
       if (key === "locked") { if (value) i.locked = true; else delete i.locked; n++; continue; }
-      if (key === "angle" && i.kind === "part") { const moved = A().transformPart(doc, i, defs.get(i.def), {angle: norm(value)}, undefined, {defs}); if (o.touched) for (const obj of moved) o.touched.add(obj); n++; continue; }
+      if (key === "angle" && i.kind === "part") {
+        const deg = doc?.kind === "schematic" ? norm(Math.round(value / 90) * 90) : norm(value);
+        const moved = A().transformPart(doc, i, defs.get(i.def), {angle: deg}, undefined, {defs});
+        if (o.touched) for (const obj of moved) o.touched.add(obj);
+        n++; continue;
+      }
+      if (doc?.kind === "schematic" && key === "net" && i.kind === "graphic") continue;
       if ((key === "diameter" && !(value > (i.drill || 0))) || (key === "drill" && !(value < i.diameter))) continue;
       if (key === "net" && !value) { delete i.net; n++; continue; }
       i[key] = value; n++;

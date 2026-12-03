@@ -206,6 +206,7 @@ assert.ok(!fresh.search("superseded").some(h => h.rec.target?.id === checklist.i
 assert.ok(fresh.search("board revision note").some(h => h.rec.key === "lbl:" + extra.id + ":" + plainFrame.id && h.rec.detail === "Text frame · " + extra.name),"plain textframe stays indexed when Notebook is off");
 assert.ok(fresh.search("calibration point").some(h => h.rec.key === "lbl:" + extra.id + ":" + schLabel.id),"schematic label stays indexed when Notebook is off");
 S.runNow(fresh.sync(project,defs));
+assert.ok(fresh.search("board revision note").some(h => h.rec.key === "lbl:" + extra.id + ":" + plainFrame.id && h.rec.detail === "Text frame · " + extra.name),"plain textframe stays indexed as Text frame when Notebook is on");
 extra.name = "Power input";
 S.runNow(fresh.sync(project, defs));
 assert.ok(fresh.search("power input").some(h => h.rec.kind === "document"), "renamed sheet");

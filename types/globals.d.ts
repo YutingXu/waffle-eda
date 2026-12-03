@@ -157,6 +157,8 @@ interface SchematicAttachmentSession {
 interface WaffleModelAPI {
   /** An authored notebook item, including its compatibility representation in the editor. */
   notebookItemKind(item: {kind?: string} | null | undefined): string | null;
+  /** True when a textframe carries rich notebook, markup, sketch or checklist content. */
+  isRichTextFrame(item: {kind?: string} | null | undefined): boolean;
   notebookImage: {
     readonly MEDIA: ReadonlySet<string>;
     valid(image: object): boolean;

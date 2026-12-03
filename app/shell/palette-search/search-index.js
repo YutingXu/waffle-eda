@@ -794,7 +794,7 @@ globalThis.WaffleSearchIndex = (() => {
               kw: [value, comment, foot, def?.name, i.def].filter(Boolean).join(" "),
               detail: [value, comment, foot, kindName + " · " + d.name].filter(Boolean).join(" · "),
               target: {type: "part", docId: d.id, id: i.id}, docId: d.id});
-          } else if (o.notebook !== false && (i.kind === "textframe" || i.kind === "calculation" || globalThis.WaffleNotebook?.isNote?.(i))) {
+          } else if (o.notebook !== false && ((i.kind === "textframe" && !isPlainTextFrame(i)) || i.kind === "calculation" || (i.kind !== "textframe" && globalThis.WaffleNotebook?.isNote?.(i)))) {
             const content=notebookText(i);
             if (!content) continue;
             const {label,kw}=content;

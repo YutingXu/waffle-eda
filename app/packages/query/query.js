@@ -168,7 +168,7 @@ globalThis.WaffleQuery = (() => {
   }
   const KIND_TESTS = {
     IsTrack:k => k === "track", IsArc:k => k === "arc", IsVia:k => k === "via", IsPad:k => k === "pad", IsComponent:k => k === "part", IsPolygon:k => k === "polygon",
-    IsRegion:k => k === "region", IsFill:k => k === "fill", IsText:k => k === "label" || k === "text" || k === "textframe", IsKeepout:k => k === "keepout",
+    IsRegion:k => k === "region", IsFill:k => k === "fill", IsText:(k, o) => k === "label" || k === "text" || (k === "textframe" && !globalThis.Waffle?.isRichTextFrame?.(o)), IsKeepout:k => k === "keepout",
     IsWire:k => k === "wire", IsBus:k => k === "bus" || k === "busentry", IsNetLabel:k => k === "netlabel", IsPort:k => k === "port" || k === "offsheet",
     IsPowerPort:k => k === "power", IsSheetSymbol:k => k === "sheetsymbol", IsJunction:k => k === "junction", IsPin:k => k === "pin" || k === "pad"
   };
@@ -272,7 +272,7 @@ globalThis.WaffleQuery = (() => {
     const kind = o => kindOf(o, c.kind);
     const pred = name => {
       if (name === "All") return () => true;
-      if (KIND_TESTS[name]) {const t = KIND_TESTS[name]; return o => t(kind(o));}
+      if (KIND_TESTS[name]) {const t = KIND_TESTS[name]; return o => t(kind(o), o);}
       if (name === "IsLocked") return o => (o.sub ? o.part : o).locked === true;
       if (name === "IsThruHole") return o => (kind(o) === "pad" || kind(o) === "via") && (o.drill || 0) > 0;
       if (name === "IsSMD" || name === "IsSMDPad") return o => kind(o) === "pad" && !((o.drill || 0) > 0);
