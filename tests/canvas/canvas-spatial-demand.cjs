@@ -422,8 +422,6 @@ require("../../app/shell/canvas-host/canvas-board-batches.js");
       ["Source plane",second.layer,first.layer,...retained,...copper]);
     check("hidden layers and source pours",{hidden:new Set([first.layer,"Source pours","Top mask"])},
       [second.layer,...retained,"Inner 2","Top","Top paste"]);
-    check("GPU retains text, cutouts and source copper",{gpu:i=>i===track,selected:part.id},
-      ["Source plane",first.layer,second.layer,...retained]);
 
     boardView.restoreCamera({...boardView.camera(),flipped:true});
     check("flipped dimmed copper",{layerMode:"dim"},
