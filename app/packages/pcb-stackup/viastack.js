@@ -553,15 +553,16 @@ globalThis.WaffleViaStack = (() => {
         }
       } catch { /* defaults */ }
     } else if (!o.rulesResolved && Array.isArray(doc?.rules?.list)) {
-      for (const r of doc.rules.list) {
-        if (!r || r.enabled === false) continue;
-        if (r.type === "hdiVias") {
-          if (finite(r.minStagger) && r.minStagger > 0) minStagger = r.minStagger;
-          if (Number.isInteger(r.maxStacked) && r.maxStacked >= 1) maxStacked = r.maxStacked;
-        } else if (r.type === "holeToHole") {
-          if (r.allowStackedMicrovias === false) allowStacked = false;
-          if (finite(r.gap) && r.gap >= 0) holeGap = r.gap;
-        }
+      const enabled = doc.rules.list.filter(r => r && r.enabled !== false).sort((a, b) => (a.priority ?? Infinity) - (b.priority ?? Infinity));
+      const hv = enabled.find(r => r.type === "hdiVias");
+      if (hv) {
+        if (finite(hv.minStagger) && hv.minStagger > 0) minStagger = hv.minStagger;
+        if (Number.isInteger(hv.maxStacked) && hv.maxStacked >= 1) maxStacked = hv.maxStacked;
+      }
+      const hh = enabled.find(r => r.type === "holeToHole");
+      if (hh) {
+        if (hh.allowStackedMicrovias === false) allowStacked = false;
+        if (finite(hh.gap) && hh.gap >= 0) holeGap = hh.gap;
       }
     }
     if (finite(o.minStagger) && o.minStagger > 0) minStagger = o.minStagger;

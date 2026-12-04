@@ -1999,9 +1999,9 @@ globalThis.WaffleRouter = (() => {
         }
         const end = placed.end;
         if (!rules.allowsLayer(net, next, end)) { restoreState(saved); return {ok:false, message:layerDenial(next)}; }
-        const hGap = holeGapFor(rules, net), bVias = st.mode === "ignore" ? null : sameNetBoardVias(W, net);
-        const allowStacked = allowStackedFor(W.board, rules, net);
-        if (viaTooClose(st.vias, checkParts, v.diameter, {baseDrill:v.drill, holeGap:hGap, span, boardVias:bVias, allowStacked})) {
+        const hGap = holeGapFor(rules, net), {allowStacked, minStagger, maxStacked} = hdiLimitsFor(W.board, rules, net);
+        const bVias = st.mode === "ignore" ? null : sameNetBoardVias(W, net);
+        if (viaTooClose(st.vias, checkParts, v.diameter, {baseDrill:v.drill, holeGap:hGap, span, boardVias:bVias, allowStacked, minStagger, maxStacked, net})) {
           restoreState(saved);
           return {ok:false, message:st.vias.length ? "Too close to another via of this route." : "Too close to another via."};
         }
@@ -2015,7 +2015,7 @@ globalThis.WaffleRouter = (() => {
         st.bendLockedAt = null;
         st.last = null; ctx = null;
         if (st.cursor) st.last = compute(st.cursor);
-        return {ok:true, via:{x:placed.pos[0], y:placed.pos[1], diameter:v.diameter, drill:v.drill}, layer:next,
+        return {ok:true, via:{x:placed.pos[0], y:placed.pos[1], diameter:spanDia(span, v.diameter), drill:spanDrill(span, v.drill)}, layer:next,
           ...moved > 1e-6 ? {moved, message:"Via moved back " + moved.toFixed(2) + " mm to clear; now on " + next + "."} : {}};
       },
       // Altium "2": anchors the head and drops a via, staying on the current layer. Nothing changes
@@ -2221,43 +2221,64 @@ globalThis.WaffleRouter = (() => {
     return out.length ? out : null;
   }
   function viaTooClose(existing, parts, baseDia, opt = {}) {
-    const baseDrill = opt.baseDrill || 0, holeGap = opt.holeGap || 0, span = opt.span || null, boardVias = opt.boardVias || null, allowStacked = opt.allowStacked !== false;
-    if (!existing?.length && !(holeGap > 0 && boardVias?.length)) return false;
+    const baseDrill = opt.baseDrill || 0, holeGap = opt.holeGap || 0, span = opt.span || null, boardVias = opt.boardVias || null;
+    const allowStacked = opt.allowStacked !== false, minStagger = opt.minStagger || 0, maxStacked = opt.maxStacked || 2, net = opt.net;
+    if (!existing?.length && !boardVias?.length) return false;
     for (const rp of parts) {
       const rx = rp.x, ry = rp.y, rd = rp.extra?.diameter ?? baseDia, rdl = rp.extra?.drill ?? baseDrill;
       const [rlo, rhi] = span ? partInterval(rp, span) : [rp.lo ?? 0, rp.hi ?? 127];
       const rMicro = !!(rp.extra?.microvia ?? span?.extra?.microvia);
       if (existing?.length) {
-        for (const o of existing) for (const op of o.parts || [o]) {
-          const ox = finite(op.x) ? op.x : o.x, oy = finite(op.y) ? op.y : o.y;
-          const od = op.extra?.diameter ?? o.diameter, odl = op.extra?.drill ?? o.drill ?? 0;
-          const d = Math.hypot(rx - ox, ry - oy);
-          if (d < Math.max(od, rd)) return true;
-          if (holeGap > 0) {
+        for (const o of existing) {
+          const sameNet = !net || !o.net || o.net === net;
+          for (const op of o.parts || [o]) {
+            const ox = finite(op.x) ? op.x : o.x, oy = finite(op.y) ? op.y : o.y;
+            const od = op.extra?.diameter ?? o.diameter, odl = op.extra?.drill ?? o.drill ?? 0;
+            const d = Math.hypot(rx - ox, ry - oy);
+            if (d < Math.max(od, rd)) return true;
             const [olo, ohi] = partInterval(op, o);
-            if (rlo <= ohi && olo <= rhi && d < holeGap + (rdl + odl) / 2 - CLEAR_EPS) return true;
+            if (holeGap > 0 && rlo <= ohi && olo <= rhi && d < holeGap + (rdl + odl) / 2 - CLEAR_EPS) return true;
+            if (sameNet && minStagger > 0 && rMicro && !!(op.extra?.microvia ?? o.extra?.microvia) && (rhi === olo || ohi === rlo) && d >= 1e-3 && d < minStagger - CLEAR_EPS) return true;
           }
         }
       }
-      if (holeGap > 0 && boardVias?.length) {
+      if (boardVias?.length) {
         for (const bv of boardVias) {
           if (rlo > bv.hi || bv.lo > rhi) continue;
           const d = Math.hypot(rx - bv.x, ry - bv.y);
           const touches = rhi === bv.lo || bv.hi === rlo;
-          if (touches && d <= 1e-5 && (allowStacked || !(rMicro && bv.microvia))) continue;
-          if (d < holeGap + (rdl + bv.drill) / 2 - CLEAR_EPS) return true;
+          if (touches && rMicro && bv.microvia) {
+            if (d < 1e-3) {
+              if (!allowStacked) return true;
+              const ivs = [[rlo, rhi]];
+              for (const q of parts) if (q !== rp && !!(q.extra?.microvia ?? span?.extra?.microvia) && Math.hypot(q.x - rx, q.y - ry) < 1e-3) ivs.push(span ? partInterval(q, span) : [q.lo ?? 0, q.hi ?? 127]);
+              for (const b2 of boardVias) if (b2.microvia && Math.hypot(b2.x - rx, b2.y - ry) < 1e-3) ivs.push([b2.lo, b2.hi]);
+              const seen = new Set([0]), stk = [0];
+              while (stk.length) {
+                const [a0, a1] = ivs[stk.pop()];
+                for (let k = 0; k < ivs.length; k++) if (!seen.has(k) && ivs[k][0] <= a1 && a0 <= ivs[k][1]) { seen.add(k); stk.push(k); }
+              }
+              if (seen.size > maxStacked) return true;
+              continue;
+            }
+            if (minStagger > 0 && d < minStagger - CLEAR_EPS) return true;
+          } else if (touches && d <= 1e-5) continue;
+          if (holeGap > 0 && d < holeGap + (rdl + bv.drill) / 2 - CLEAR_EPS) return true;
         }
       }
     }
     return false;
   }
-  function allowStackedFor(board, rules, net) {
-    if (board?.hdi?.stacking === "staggered") return false;
-    if (rules.ask?.(["holeToHole"], {net})?.allowStackedMicrovias === false) return false;
+  function hdiLimitsFor(board, rules, net) {
     const hv = rules.ask?.(["hdiVias"], {net});
-    if (Number.isInteger(hv?.maxStacked) && hv.maxStacked < 2) return false;
-    return true;
+    const minStagger = finite(hv?.minStagger) && hv.minStagger > 0 ? hv.minStagger : 0;
+    const maxStacked = Number.isInteger(hv?.maxStacked) && hv.maxStacked >= 1 ? hv.maxStacked : 2;
+    const allowStacked = board?.hdi?.stacking !== "staggered"
+      && rules.ask?.(["holeToHole"], {net})?.allowStackedMicrovias !== false
+      && maxStacked >= 2;
+    return {allowStacked, minStagger, maxStacked};
   }
+  function allowStackedFor(board, rules, net) { return hdiLimitsFor(board, rules, net).allowStacked; }
   function previewVias(vias) {
     return vias.flatMap(v => (v.parts || [v]).map(p => ({
       x:finite(p.x) ? p.x : v.x, y:finite(p.y) ? p.y : v.y,
@@ -2317,8 +2338,8 @@ globalThis.WaffleRouter = (() => {
   function placeSpan(W, rules, netId, net, v, at, span, dirHint, opt = {}) {
     const q0 = [round6(at[0]), round6(at[1])];
     const holeGap = holeGapFor(rules, net);
-    const allowStacked = allowStackedFor(W.board, rules, net);
-    const boardVias = !opt.ignore && holeGap > 0 ? sameNetBoardVias(W, net) : null;
+    const {allowStacked, minStagger, maxStacked} = hdiLimitsFor(W.board, rules, net);
+    const boardVias = !opt.ignore && (holeGap > 0 || !allowStacked || minStagger > 0 || W.board?.hdi) ? sameNetBoardVias(W, net) : null;
     if (!span.staggered) {
       if (!viaFitsSpan(rules, net, v, q0, span)) return {ok:false, legalSize:false};
       if (!opt.ignore) {
@@ -2329,12 +2350,10 @@ globalThis.WaffleRouter = (() => {
       }
       if (opt.nextLayer && !rules.allowsLayer(net, opt.nextLayer, q0)) return {ok:false, legalSize:true, deniedLayer:true};
       const checkParts = (span.parts || [span]).map(p => ({...p, x:q0[0], y:q0[1]}));
-      if (viaTooClose(opt.existingVias, checkParts, v.diameter, {baseDrill:v.drill, holeGap, span, boardVias, allowStacked})) return {ok:false, legalSize:true, tooClose:true};
+      if (viaTooClose(opt.existingVias, checkParts, v.diameter, {baseDrill:v.drill, holeGap, span, boardVias, allowStacked, minStagger, maxStacked, net})) return {ok:false, legalSize:true, tooClose:true};
       return {ok:true, legalSize:true, pos:q0, end:q0, parts:span.parts ? checkParts : undefined, links:[]};
     }
-    const hv = rules.ask?.(["hdiVias"], {net});
-    const minStagger = finite(hv?.minStagger) && hv.minStagger > 0 ? hv.minStagger : 0.25;
-    const basePitch = Math.max(span.staggerPitch || 0, minStagger);
+    const basePitch = Math.max(span.staggerPitch || 0, minStagger || 0.25);
     const dirs = opt.dirs || staggerDirs(dirHint, opt.corner);
     let anyLegalSize = false, anyClear = false, deniedLayer = false, deniedLinkLayer = null, anyLinkDenied = false;
     for (const dir of dirs) {
@@ -2387,7 +2406,7 @@ globalThis.WaffleRouter = (() => {
       }
       anyClear = true;
       if (opt.nextLayer && !rules.allowsLayer(net, opt.nextLayer, curPos)) { deniedLayer = true; continue; }
-      if (viaTooClose(opt.existingVias, resolved, v.diameter, {baseDrill:v.drill, holeGap, span, boardVias, allowStacked})) continue;
+      if (viaTooClose(opt.existingVias, resolved, v.diameter, {baseDrill:v.drill, holeGap, span, boardVias, allowStacked, minStagger, maxStacked, net})) continue;
       return {ok:true, legalSize:true, pos:q0, end:curPos, parts:resolved, links};
     }
     return {ok:false, legalSize:anyLegalSize, deniedLayer:(anyClear || anyLinkDenied) && deniedLayer, ...(deniedLinkLayer ? {deniedLinkLayer} : {}), tooClose:anyClear && !deniedLayer};
