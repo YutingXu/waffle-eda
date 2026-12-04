@@ -81,7 +81,7 @@
     "extensions": [".zip"], "modules": {"export": ["translator-precision", "fab-outputs", "ipc356", "variants", "bom", "rigid-flex", "viastack", "panel"]}
   },
   {
-    "id": "ipc2581", "label": "IPC-2581 revision B", "import": false, "export": true,
+    "id": "ipc2581", "label": "IPC-2581 revision C", "import": false, "export": true,
     "adapter": {"export": "manufacturing"},
     "extensions": [".xml"], "modules": {"export": ["ipc2581", "variants", "bom", "rigid-flex", "viastack", "impedance", "panel"]}
   },

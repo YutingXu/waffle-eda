@@ -917,7 +917,7 @@ class Automation:
              {"limit": {"type": "integer", "minimum": 1, "maximum": 200}}, (), "read")
         tool("run_output_job", "Run an output job set: one saved in the project (project.outputJobs), a preset (JLCPCB order, PCBWay order, Generic fab + assembly, "
              "Documentation only, Everything; the older Full release and Review pack still run) or an inline definition. Outputs: Gerber/drill, pick and place, assembly drawings, BOM (saved views), STEP/glb, KiCad, "
-             "IPC-2581 rev B, PDF, DRC/ERC reports that fail above a threshold, and a README with SHA-256 checksums, in one folder or ZIP. "
+             "IPC-2581 rev C, PDF, DRC/ERC reports that fail above a threshold, and a README with SHA-256 checksums, in one folder or ZIP. "
              "Returns ok (false when a check failed), per-output status, files, sizes and hashes. list shows the job sets, presets and output kinds.",
              {"job": {"type": "string", "maxLength": 80, "description": "Job set name, saved or preset."},
               "definition": {"type": "object", "maxProperties": 16, "description": "Inline job set {name, folder, zip, zipName, revision, outputs: [{kind, enabled, folder, options}]}."},

@@ -725,7 +725,7 @@ globalThis.WaffleRelease = (() => {
       return set;
     };
     const opts = () => ({date: h.dateOf(a.date), revision: a.revision, variants: a.variants, overrides: a.overrides || [], notes: a.notes,
-      odbEnabled:a.odbEnabled===true,provenance:a.provenance,
+      odbEnabled:a.odbEnabled!==false,provenance:a.provenance,
       git: a.git || {available: false, reason: "No Git repository: the release records no commit."}, toolVersion: a.tool_version});
     if (op === "release_plan") {
       const set = setOf(), o = opts(), pf = preflight(p, set, o), named = variantList(p).length > 0, blocked = blocking(pf.checks, o.overrides);

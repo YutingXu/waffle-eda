@@ -40,10 +40,8 @@ globalThis.WafflePrefs = (() => {
     "routing.dragReroute": "on", "routing.dragRerouteCap": 32, "routing.dragRerouteDepth": 2,
     "checks.courtyard": false, "library.starterInNewProjects": true, "general.layoutByKind": false, "keyboard.peekCheatsheet": false
   });
-  // Butter features ("butter.<feature>") start off. A feature graduates by joining this list:
-  // its key then defaults to true, and a stored false still turns it off. WaffleLabs reads
-  // through get() once bound, and the MCP server mirrors the list (GRADUATED_BUTTER in mcp/server.py).
-  const GRADUATED = Object.freeze(["links", "query", "tables", "slides", "datasheets", "drop"]);
+  // Butter features ("butter.<feature>") start off; GRADUATED entries default to true (mirrored by GRADUATED_BUTTER in mcp/server.py).
+  const GRADUATED = Object.freeze(["links", "query", "tables", "slides", "datasheets", "drop", "odb"]);
   const CHOICES = {"general.units": ["mm", "mil"], "general.startPage": ["auto", "always", "never"], "schematic.orientation": ["landscape", "portrait"],
     "schematic.titleBlock": ["standard", "ansi", "none"], "schematic.afterUpdatePcb": ["show", "stay"],
     "pcb.importRules": ["ask", "use", "keep"], "pcb.livePours": ["live", "manual"], "pcb.livePourDrag": ["live", "drop"], "routing.padEntry": ["centre", "edge", "any"], "routing.dragReroute": ["on", "off", "shift"],

@@ -1068,7 +1068,7 @@ class BoardRunner:
     def translated_job(self, options, body, timeout, memory, output, notebook_modules=(), translator_ids=None):
         # An older plan without translator IDs still loads the full set of permitted exporters.
         selected = None if translator_ids is None else set(translator_ids)
-        odb_needed = options.get("odbEnabled") is True and options.get("odbNeeded") is True
+        odb_needed = options.get("odbEnabled") is not False and options.get("odbNeeded") is True
         entries = [entry for entry in translator_table() if entry["export"]
                    and (selected is None or entry["id"] in selected)
                    and (entry["id"] != "odb" or odb_needed)]

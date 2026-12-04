@@ -1,21 +1,22 @@
 "use strict";
 
-// IPC-2581 revision B export (File → Output Job Sets, MCP run_output_job).
+// IPC-2581 revision C (default) and revision B export (File → Output Job Sets, MCP run_output_job).
 //
-// Revision B (IPC-2581B, 2013, with amendment 1, 2016) is the revision most
-// CAM systems and board houses import (Valor, Genesis, CAM350, Altium,
-// Allegro, KiCad 8+). Revision C (2020) adds DFx and BOM detail that importers
-// adopt more slowly; this writer emits B.
+// Revision C (IPC-2581C, 2020) is the default output revision and adds
+// rigid-flex sub-stackups, Zones/StackupRefs, BendAreas, Backdrill Specs,
+// Color/FillDesc dictionaries, component heights, and richer BOM attributes.
+// Pass {specRevision: "B"} when a legacy board house requires Revision B.
 //
 // The board geometry comes from WaffleFabOutputs.analyse, the same model the
 // Gerber and drill writers plot, so the XML and the Gerbers agree feature for
 // feature: every copper, mask and paste flash becomes a Pad, every track and
 // stroke a Line or Polyline, every pour and filled region a Contour (with
 // Cutouts for holes), and every drill hit a Hole on its span's drill layer.
-// The physical stack-up (materials, Dk/Df, thicknesses) comes from
-// WaffleStackup, drill layers from the via spans the fab model resolves.
+// The physical stack-up (materials, Dk/Df, thicknesses, rigid-flex substacks)
+// comes from WaffleStackup / WaffleRigidFlex, drill layers from the via spans
+// the fab model resolves.
 //
-// Element order and attribute names follow the IPC-2581B schema as far as it
+// Element order and attribute names follow the IPC-2581C/B schema as far as it
 // could be reconstructed without the (paid) XSD, cross-checked against the
 // element order of KiCad's IPC-2581 exporter. `check()` is a structural
 // checker built from that knowledge: well-formedness, required elements and
@@ -26,10 +27,10 @@
 // fabrication outputs ("auto": the board origin, else the lower-left corner of
 // the outline). Angles are counter-clockwise degrees.
 globalThis.WaffleIPC2581 = (() => {
-  const REVISION = "B", NS = "http://webstds.ipc.org/2581";
+  const REVISION = "C", NS = "http://webstds.ipc.org/2581";
   const CHECK_NOTES = Object.freeze([
-    "The IPC-2581B XSD is not freely available, so the file was not validated against it.",
-    "check() enforces the elements, attributes, enumerations, child order and references this writer relies on, reconstructed from IPC-2581B and KiCad's exporter.",
+    "The IPC-2581C/B XSD is not freely available, so the file was not validated against it.",
+    "check() enforces the elements, attributes, enumerations, child order and references this writer relies on, reconstructed from IPC-2581C/B and KiCad's exporter.",
     "Optional details whose exact schema spelling is least certain (impedance Spec, PhyNetPoint attributes) are kept to the common subset; impedance Specs are opt-in."
   ]);
   const F = () => globalThis.WaffleFabOutputs || (() => { throw Error("IPC-2581 export needs the fabrication outputs module (fab-outputs.js)."); })();
@@ -52,11 +53,14 @@ globalThis.WaffleIPC2581 = (() => {
   const ident = s => String(s ?? "").replace(/[^\w.\-+]+/g, "_").replace(/^_+|_+$/g, "") || "X";
 
   // ---------------------------------------------------------------- export
-  // build(project, board, options) -> {name, content, stats, warnings}
+  // build(project, board, options) -> {name, content, stats, warnings, revision, model}
   // options: fabrication options (origin, mask/paste expansion, tentVias, ...)
-  //   plus units ("mm" | "in"), date (Date), impedance (bool: opt-in impedance
-  //   Specs on controlled nets), phyNets (bool, default true).
+  //   plus specRevision ("C" default | "B"), units ("mm" | "in"), date (Date),
+  //   impedance (bool: opt-in impedance Specs on controlled nets), phyNets (bool, default true).
   function build(project, requested, options = {}) {
+    const specRevision = options.specRevision ?? options.ipcRevision ?? REVISION;
+    if (specRevision !== "B" && specRevision !== "C") throw Error("Unsupported IPC-2581 revision " + specRevision + ". Choose B or C.");
+    const revC = specRevision === "C";
     const FO = F(), model = options.model || FO.analyse(project, requested), {model: _m, ...rest} = options, o = FO.settle({...rest, units: options.units === "in" ? "in" : "mm"});
     const doc = model.doc, defs = model.defs, warnings = [...FO.warnings(model)];
     const inch = o.units === "in", k = inch ? 1 / 25.4 : 1, dp = inch ? 7 : 6, unitName = inch ? "INCH" : "MILLIMETER";
@@ -68,34 +72,78 @@ globalThis.WaffleIPC2581 = (() => {
 
     // ---- layers
     const layerName = new Map(), layerDefs = [];
-    const addLayer = (key, name, fn, side, extra) => { layerName.set(key, name); layerDefs.push({key, name, fn, side, polarity: "POSITIVE", ...extra}); return name; };
+    const addLayer = (key, name, fn, side, extra) => {
+      if (layerName.has(key)) return layerName.get(key);
+      layerName.set(key, name);
+      layerDefs.push({key, name, fn, side, polarity: "POSITIVE", ...extra});
+      return name;
+    };
     const copperName = key => key === "Top" ? "TOP" : key === "Bottom" ? "BOTTOM" : "INNER_" + (/\d+/.exec(key)?.[0] || key);
     const ST = globalThis.WaffleStackup;
     let stack = null;
     try { stack = (!model.panel && model.physicalStack) || (ST ? ST.get(doc, defs) : null); } catch { stack = null; }
     const stackCopper = stack ? stack.layers.filter(l => l.type === "Signal" || l.type === "Plane") : [];
     const copperType = key => stackCopper.find(l => l.key === key)?.type === "Plane" ? "PLANE" : "SIGNAL";
+    const rf = (!model.panel && globalThis.WaffleRigidFlex?.regionsResolved) ? (() => { try { return WaffleRigidFlex.regionsResolved(doc, defs); } catch { return null; } })() : null;
     // Silk, mask and paste follow the copper and dielectric order of the stack.
     addLayer("Silk", "SILKSCREEN_TOP", "SILKSCREEN", "TOP");
     addLayer("Top paste", "SOLDERPASTE_TOP", "SOLDERPASTE", "TOP");
     addLayer("Top mask", "SOLDERMASK_TOP", "SOLDERMASK", "TOP");
-    const stackRows = [];
-    if (stack && stackCopper.length === model.stack.length && stackCopper.every((l, i) => l.key === model.stack[i])) {
-      let dielectric = 0, other = 0, seenCopper = false;
-      for (const l of stack.layers) {
+    const stackRows = [], subStackups = [];
+    let dielectric = 0;
+    const ensureSurface = (kind, bottom) => {
+      if (kind === "Coverlay") {
+        const key = bottom ? "Bottom coverlay" : "Top coverlay";
+        const name = bottom ? "COVERLAY_BOTTOM" : "COVERLAY_TOP";
+        return addLayer(key, name, revC ? "COATINGNONCOND" : "DIELBASE", bottom ? "BOTTOM" : "TOP");
+      }
+      if (kind === "Stiffener") {
+        const key = bottom ? "Bottom stiffener" : "Top stiffener";
+        const name = bottom ? "STIFFENER_BOTTOM" : "STIFFENER_TOP";
+        return addLayer(key, name, "STIFFENER", bottom ? "BOTTOM" : "TOP");
+      }
+      if (kind === "Surface Finish") {
+        const key = bottom ? "finish:bottom" : "finish:top";
+        const name = bottom ? "SURFACE_FINISH_BOTTOM" : "SURFACE_FINISH_TOP";
+        return addLayer(key, name, "COATINGCOND", bottom ? "BOTTOM" : "TOP");
+      }
+      return bottom ? "SOLDERMASK_BOTTOM" : "SOLDERMASK_TOP";
+    };
+    const mapStackRows = layers => {
+      const rows = [];
+      let seenCopper = false;
+      for (const l of layers) {
         if (l.type === "Signal" || l.type === "Plane") {
           seenCopper = true;
-          addLayer(l.key, copperName(l.key), copperType(l.key), l.key === "Top" ? "TOP" : l.key === "Bottom" ? "BOTTOM" : "INTERNAL");
-          stackRows.push({layer: copperName(l.key), l});
-        } else if (l.type === "Dielectric" || l.type === "Adhesive" || l.type === "Coverlay") {
+          const name = addLayer(l.key, copperName(l.key), copperType(l.key), l.key === "Top" ? "TOP" : l.key === "Bottom" ? "BOTTOM" : "INTERNAL");
+          rows.push({layer: name, l});
+        } else if (l.type === "Dielectric" || l.type === "Adhesive") {
           const name = "DIELECTRIC_" + ++dielectric;
-          addLayer("dielectric:" + dielectric, name, l.type === "Adhesive" ? "DIELADHV" : l.type === "Coverlay" ? "DIELBASE" : l.dielectric === "Prepreg" ? "DIELPREG" : "DIELCORE", "INTERNAL");
-          stackRows.push({layer: name, l});
-        } else if (l.type === "Solder Mask") stackRows.push({layer: seenCopper ? "SOLDERMASK_BOTTOM" : "SOLDERMASK_TOP", l});
-        else if (l.type === "Stiffener") {
-          const name = "STIFFENER_" + ++other;
-          addLayer("stiffener:" + other, name, "OTHER", seenCopper ? "BOTTOM" : "TOP");
-          stackRows.push({layer: name, l});
+          addLayer("dielectric:" + dielectric, name, l.type === "Adhesive" ? "DIELADHV" : l.dielectric === "Prepreg" ? "DIELPREG" : "DIELCORE", "INTERNAL");
+          rows.push({layer: name, l});
+        } else if (l.type === "Coverlay") {
+          rows.push({layer: ensureSurface("Coverlay", seenCopper), l});
+        } else if (l.type === "Solder Mask") {
+          rows.push({layer: seenCopper ? "SOLDERMASK_BOTTOM" : "SOLDERMASK_TOP", l});
+        } else if (l.type === "Stiffener") {
+          rows.push({layer: ensureSurface("Stiffener", seenCopper), l});
+        } else if (l.type === "Surface Finish" && revC) {
+          rows.push({layer: ensureSurface("Surface Finish", seenCopper), l});
+        }
+      }
+      return rows;
+    };
+    if (stack && stackCopper.length === model.stack.length && stackCopper.every((l, i) => l.key === model.stack[i])) {
+      stackRows.push(...mapStackRows(stack.layers));
+      if (revC && ST?.substacks && stack.substacks?.length) {
+        const subs = ST.substacks(stack);
+        const usedStackupNames = new Set(["PRIMARY"]);
+        for (const sub of subs.slice(1)) {
+          let sName = "STACKUP_" + ident(sub.id).toUpperCase();
+          while (usedStackupNames.has(sName)) sName += "_";
+          usedStackupNames.add(sName);
+          const gName = "GROUP_" + ident(sub.id).toUpperCase();
+          subStackups.push({id: sub.id, name: sName, groupName: gName, flex: !!sub.flex, rows: mapStackRows(sub.layers)});
         }
       }
     } else {
@@ -105,8 +153,14 @@ globalThis.WaffleIPC2581 = (() => {
     addLayer("Bottom mask", "SOLDERMASK_BOTTOM", "SOLDERMASK", "BOTTOM");
     addLayer("Bottom paste", "SOLDERPASTE_BOTTOM", "SOLDERPASTE", "BOTTOM");
     addLayer("Bottom silk", "SILKSCREEN_BOTTOM", "SILKSCREEN", "BOTTOM");
-    // Rigid-flex coverlay and stiffener drawings (fab-outputs flex layers).
-    for (const L of model.flex?.layers || []) if (!layerName.has(L.key)) addLayer(L.key, ident(L.key).toUpperCase(), "OTHER", /^Bottom/.test(L.key) ? "BOTTOM" : "TOP");
+    // Rigid-flex coverlay, stiffener and region drawings (fab-outputs flex layers).
+    for (const L of model.flex?.layers || []) {
+      if (layerName.has(L.key)) continue;
+      const fn = /coverlay/i.test(L.key) ? (revC ? "COATINGNONCOND" : "OTHER")
+        : /stiffener/i.test(L.key) ? "STIFFENER"
+        : /region/i.test(L.key) ? "DOCUMENT" : "OTHER";
+      addLayer(L.key, ident(L.key).toUpperCase(), fn, /^Bottom/.test(L.key) ? "BOTTOM" : "TOP");
+    }
     // IPC separates routed slots from round holes on the same drill span.
     const groups = FO.drillGroups(model).flatMap(g => {
       const slots = g.hits.filter(h => h.endpoints);
@@ -233,6 +287,14 @@ globalThis.WaffleIPC2581 = (() => {
 
     // ---- packages and components
     const A = globalThis.Waffle, packages = new Map(), pkgNames = new Set(), refNames = new Map();
+    const partHeight = (item, def) => {
+      for (const v of [item?.height, item?.model3d?.height, def?.height, def?.footprint?.height,
+        item?.parameters?.Height, def?.parameters?.Height, item?.parameters?.["Package Height"], def?.parameters?.["Package Height"]]) {
+        const val = typeof v === "number" ? v : typeof v === "string" ? parseFloat(v) : NaN;
+        if (Number.isFinite(val) && val > 0) return val;
+      }
+      return null;
+    };
     function packageOf(part) {
       // A part's mirror flag reflects its footprint (pcb-appearance.js); the reflected footprint is its own package.
       const mirror = part.item.mirror === true, key = part.def.id + (mirror ? "/mirror" : "");
@@ -261,12 +323,14 @@ globalThis.WaffleIPC2581 = (() => {
       const b = pts.length ? A.bounds(pts) : [-.5, -.5, .5, .5];
       const local = p => ({x: n(p[0]), y: n(p[1])});
       const outline = [[b[0], -b[3]], [b[2], -b[3]], [b[2], -b[1]], [b[0], -b[1]]].map(local);
-      const pkg = {name, pins, pinFor, thru: pins.some(p => p.thru), pinOne: pins[0]?.number,
+      const pkg = {name, pins, pinFor, thru: pins.some(p => p.thru), pinOne: pins[0]?.number, height: partHeight(null, part.def),
         outline: "<Polygon>" + tag("PolyBegin", outline[0]) + outline.slice(1).map(p => tag("PolyStepSegment", p)).join("") + tag("PolyStepSegment", outline[0]) + "</Polygon>",
         local};
       packages.set(key, pkg);
       return pkg;
     }
+    const readParams = A.partParameters?.parameters;
+    const fieldOf = A.partParameters?.fieldOf;
     const comps = [];
     for (const part of model.parts) {
       const pkg = packageOf(part);
@@ -274,7 +338,12 @@ globalThis.WaffleIPC2581 = (() => {
       if (refNames.has(ref)) { let i = 2; while (refNames.has(ref + "_" + i)) i++; warnings.push("Duplicate designator " + ref + " was renamed " + ref + "_" + i + " in IPC-2581."); ref += "_" + i; }
       refNames.set(ref, part);
       const value = String(part.item.value ?? part.def.parameters?.Value ?? "").trim();
-      comps.push({part, ref, pkg, value, oem: ident(pkg.name + (value ? "_" + value : "")), dnp: !!model.dnp?.has(part.item)});
+      const fields = readParams && fieldOf ? fieldOf(readParams(part.item, part.def)) : {};
+      const mpn = String(fields.mpn || "").trim();
+      const manufacturer = String(fields.manufacturer || "").trim();
+      const description = String(fields.description || part.def.description || "").trim();
+      const height = partHeight(part.item, part.def);
+      comps.push({part, ref, pkg, value, mpn, manufacturer, description, height, oem: ident(pkg.name + (value ? "_" + value : "")), dnp: !!model.dnp?.has(part.item)});
     }
     stats.components = comps.length; stats.packages = packages.size;
 
@@ -382,45 +451,99 @@ globalThis.WaffleIPC2581 = (() => {
       if (body) featureXML.push(tag("LayerFeature", {layerRef: L.name}, body));
     }
     let hole = 0;
+    const backdrillSpecs = new Map();
     for (const g of groups) {
       const byNet = new Map();
       for (const h of g.hits) {
         const net = h.net || "", status = g.backdrill || !g.plated ? "NONPLATED" : h.via || h.thermalVia ? "VIA" : "PLATED";
-        const key = net + "|" + status;
-        if (!byNet.has(key)) byNet.set(key, {net, holes: []});
+        const stub = revC && g.backdrill && Number.isFinite(h.stub) ? n(h.stub) : "";
+        const key = net + "|" + status + (stub ? "|" + stub : "");
+        if (!byNet.has(key)) byNet.set(key, {net, stub, holes: []});
         const name = "H" + ++hole, finish = {platingStatus: status, plusTol: "0", minusTol: "0"};
         byNet.get(key).holes.push(h.endpoints ? tag("SlotCavity", {name, ...finish}, slotOutline(h.endpoints, h.d))
           : tag("Hole", {name, diameter: n(h.d), ...finish, ...xy(h.at)}));
         stats.holes++;
         options.plottedFeature?.(h, true, drillLayer.get(g));
       }
-      const body = [...byNet.values()].map(s => tag("Set", {net: s.net || undefined}, s.holes.join(""))).join("");
+      const body = [...byNet.values()].map(s => {
+        let specTag = "";
+        if (s.stub) {
+          const id = "SPEC_BACKDRILL_" + ident(drillLayer.get(g)) + "_" + ident(s.stub);
+          if (!backdrillSpecs.has(id)) {
+            backdrillSpecs.set(id, tag("Spec", {name: id}, tag("Backdrill", {type: "MAX_STUB"}, tag("Property", {value: s.stub}))));
+          }
+          specTag = tag("SpecRef", {id});
+        }
+        return tag("Set", {net: s.net || undefined}, s.holes.join("") + specTag);
+      }).join("");
       if (body) featureXML.push(tag("LayerFeature", {layerRef: drillLayer.get(g)}, body));
     }
 
-    // ---- stack-up specs
-    const specRef = new Map();
-    for (const row of stackRows) {
-      const l = row.l, name = "SPEC_" + row.layer;
-      if (specRef.has(row.layer)) continue;
-      const parts = [];
-      if (Number.isFinite(l.dk)) parts.push(tag("Dielectric", {type: "DIELECTRIC_CONSTANT"}, tag("Property", {value: trim(l.dk, 4)})));
-      if (Number.isFinite(l.df)) parts.push(tag("Dielectric", {type: "LOSS_TANGENT"}, tag("Property", {value: trim(l.df, 5)})));
-      if (l.material) parts.push(tag("General", {type: "MATERIAL"}, tag("Property", {text: l.material})));
-      if (!parts.length) continue;
-      specs.push(tag("Spec", {name}, parts.join("")));
-      specRef.set(row.layer, name);
+    // ---- rigid-flex zones and bend areas (Rev C)
+    const zoneXML = [], bendXML = [];
+    if (revC && rf && (rf.split || rf.bends.length > 0)) {
+      const stackupNameById = new Map([["main", "PRIMARY"], ...subStackups.map(s => [s.id, s.name])]);
+      const hasPrimary = stackRows.length > 0;
+      if (hasPrimary) {
+        for (const reg of rf.regions) {
+          const sName = stackupNameById.get(reg.stack) || "PRIMARY";
+          const p = poly(reg.points);
+          if (p) zoneXML.push(tag("Zone", {name: reg.name, type: reg.flex ? "FLEX" : "RIGID"}, tag("StackupRef", {name: sName}) + p));
+        }
+      }
+      const rawBends = doc.stackup?.bends || [];
+      for (const b of rf.bends) {
+        const raw = rawBends.find(x => x.id === b.id);
+        const a = xy(b.a), bp = xy(b.b);
+        const zPoly = b.width > 1e-6 && b.zone?.length >= 3 ? poly(b.zone) : "";
+        const axisLine = tag("Line", {startX: a.x, startY: a.y, endX: bp.x, endY: bp.y}, lineRef(.15));
+        bendXML.push(tag("BendArea", {name: b.name, bendAngle: trim(b.angle, 4), innerRadius: n(b.radius), bendWidth: n(b.width),
+          dynamic: b.dynamic ? "true" : "false", sequenceNumber: raw?.order != null ? String(raw.order) : undefined}, zPoly + axisLine));
+      }
     }
-    specs.push(...impedance.values());
+
+    // ---- stack-up specs
+    const specRef = new Map(), specNames = new Set();
+    const registerStackSpecs = rows => {
+      for (const row of rows) {
+        const l = row.l;
+        const parts = [];
+        if (Number.isFinite(l.dk)) parts.push(tag("Dielectric", {type: "DIELECTRIC_CONSTANT"}, tag("Property", {value: trim(l.dk, 4)})));
+        if (Number.isFinite(l.df)) parts.push(tag("Dielectric", {type: "LOSS_TANGENT"}, tag("Property", {value: trim(l.df, 5)})));
+        if (l.material) parts.push(tag("General", {type: "MATERIAL"}, tag("Property", {text: l.material})));
+        if (!parts.length) continue;
+        const key = row.layer + "|" + parts.join("");
+        if (!specRef.has(key)) {
+          let name = "SPEC_" + row.layer;
+          let idx = 2;
+          while (specNames.has(name)) name = "SPEC_" + row.layer + "_" + idx++;
+          specNames.add(name);
+          specs.push(tag("Spec", {name}, parts.join("")));
+          specRef.set(key, name);
+        }
+        row.specId = specRef.get(key);
+      }
+    };
+    registerStackSpecs(stackRows);
+    for (const sub of subStackups) registerStackSpecs(sub.rows);
+    specs.push(...backdrillSpecs.values(), ...impedance.values());
 
     // ---- assemble
     const out = [];
     out.push("<?xml version=\"1.0\" encoding=\"UTF-8\"?>");
-    out.push("<IPC-2581 revision=\"" + REVISION + "\" xmlns=\"" + NS + "\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\">");
+    out.push("<IPC-2581 revision=\"" + specRevision + "\" xmlns=\"" + NS + "\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\">");
     const bomName = stepName + "_BOM";
+    const dictColor = revC ? tag("DictionaryColor", {},
+      tag("EntryColor", {id: "COLOR_COPPER"}, tag("Color", {r: "184", g: "115", b: "51"})) +
+      tag("EntryColor", {id: "COLOR_SOLDERMASK"}, tag("Color", {r: "20", g: "100", b: "40"})) +
+      tag("EntryColor", {id: "COLOR_SILKSCREEN"}, tag("Color", {r: "240", g: "240", b: "240"}))) : "";
+    const dictFill = revC ? tag("DictionaryFillDesc", {units: unitName},
+      tag("EntryFillDesc", {id: "FILL_SOLID"}, tag("FillDesc", {fillProperty: "FILL"}))) : "";
     out.push("<Content roleRef=\"Owner\">" + tag("FunctionMode", {mode: "ASSEMBLY", level: "3"}) + tag("StepRef", {name: stepName}) +
       layerDefs.map(l => tag("LayerRef", {name: l.name})).join("") + (comps.length ? tag("BomRef", {name: bomName}) : "") +
+      dictColor +
       (lines.size ? tag("DictionaryLineDesc", {units: unitName}, [...lines].sort().map(([id, b]) => tag("EntryLineDesc", {id}, b)).join("")) : "") +
+      dictFill +
       (prims.size ? tag("DictionaryStandard", {units: unitName}, [...prims].sort().map(([id, b]) => tag("EntryStandard", {id}, b)).join("")) : "") + "</Content>");
     out.push("<LogisticHeader>" + tag("Role", {id: "Owner", roleFunction: "SENDER"}) + tag("Enterprise", {id: "Waffle", code: "NONE"}) +
       tag("Person", {name: "Waffle", enterpriseRef: "Waffle", roleRef: "Owner"}) + "</LogisticHeader>");
@@ -430,33 +553,47 @@ globalThis.WaffleIPC2581 = (() => {
     if (comps.length) {
       const items = new Map();
       for (const c of comps) { if (!items.has(c.oem)) items.set(c.oem, []); items.get(c.oem).push(c); }
+      const bomTextuals = c => {
+        const list = [];
+        if (c.value) list.push(tag("Textual", {definitionSource: "Waffle", textualCharacteristicName: "Value", textualCharacteristicValue: c.value}));
+        if (revC) {
+          if (c.mpn) list.push(tag("Textual", {definitionSource: "Waffle", textualCharacteristicName: "MPN", textualCharacteristicValue: c.mpn}));
+          if (c.manufacturer) list.push(tag("Textual", {definitionSource: "Waffle", textualCharacteristicName: "Manufacturer", textualCharacteristicValue: c.manufacturer}));
+          if (c.description) list.push(tag("Textual", {definitionSource: "Waffle", textualCharacteristicName: "Description", textualCharacteristicValue: c.description}));
+        }
+        return list.join("");
+      };
       out.push("<Bom name=\"" + esc(bomName) + "\">" + tag("BomHeader", {assembly: stepName, revision: options.revision || "1"}, tag("StepRef", {name: stepName})) +
         [...items].map(([oem, list]) => tag("BomItem", {OEMDesignNumberRef: oem, quantity: String(list.length), pinCount: String(list[0].pkg.pins.length), category: list[0].pkg.pins.length ? "ELECTRICAL" : "MECHANICAL"},
           list.map(c => tag("RefDes", {name: c.ref, packageRef: c.pkg.name, populate: c.dnp ? "false" : "true", layerRef: c.part.side === "Bottom" ? "BOTTOM" : "TOP"})).join("") +
-          tag("Characteristics", {category: list[0].pkg.pins.length ? "ELECTRICAL" : "MECHANICAL"},
-            list[0].value ? tag("Textual", {definitionSource: "Waffle", textualCharacteristicName: "Value", textualCharacteristicValue: list[0].value}) : ""))).join("") + "</Bom>");
+          tag("Characteristics", {category: list[0].pkg.pins.length ? "ELECTRICAL" : "MECHANICAL"}, bomTextuals(list[0])))).join("") + "</Bom>");
     }
     out.push("<Ecad name=\"" + esc(stepName) + "\">");
     out.push(tag("CadHeader", {units: unitName}, specs.join("")));
     out.push("<CadData>");
     for (const l of layerDefs) out.push(tag("Layer", {name: l.name, layerFunction: l.fn, side: l.side, polarity: l.polarity}, l.span ? tag("Span", {fromLayer: l.span[0], toLayer: l.span[1]}) : ""));
-    if (stackRows.length) {
-      const total = stackRows.reduce((s, r) => s + (r.l.thickness || 0), 0);
-      out.push(tag("Stackup", {name: "PRIMARY", overallThickness: n(total), tolPlus: "0", tolMinus: "0", whereMeasured: "MASK"},
-        tag("StackupGroup", {name: "PRIMARY_GROUP", thickness: n(total), tolPlus: "0", tolMinus: "0"},
-          stackRows.map((r, i) => tag("StackupLayer", {layerOrGroupRef: r.layer, thickness: n(r.l.thickness || 0), tolPlus: "0", tolMinus: "0", sequence: String(i + 1)},
-            specRef.has(r.layer) ? tag("SpecRef", {id: specRef.get(r.layer)}) : "")).join(""))));
-    }
+    const emitStackup = (name, groupName, rows) => {
+      if (!rows.length) return;
+      const total = rows.reduce((s, r) => s + (r.l.thickness || 0), 0);
+      out.push(tag("Stackup", {name, overallThickness: n(total), tolPlus: "0", tolMinus: "0", whereMeasured: "MASK"},
+        tag("StackupGroup", {name: groupName, thickness: n(total), tolPlus: "0", tolMinus: "0"},
+          rows.map((r, i) => tag("StackupLayer", {layerOrGroupRef: r.layer, thickness: n(r.l.thickness || 0), tolPlus: "0", tolMinus: "0", sequence: String(i + 1)},
+            r.specId ? tag("SpecRef", {id: r.specId}) : "")).join(""))));
+    };
+    emitStackup("PRIMARY", "PRIMARY_GROUP", stackRows);
+    for (const sub of subStackups) emitStackup(sub.name, sub.groupName, sub.rows);
     out.push("<Step name=\"" + esc(stepName) + "\">" + tag("Datum", {x: "0", y: "0"}) + "<Profile>" + profile() + "</Profile>");
+    out.push(...zoneXML, ...bendXML);
     for (const p of packages.values()) {
-      out.push(tag("Package", {name: p.name, type: "OTHER", pinOne: p.pinOne, pinOneOrientation: "OTHER"},
+      out.push(tag("Package", {name: p.name, type: "OTHER", pinOne: p.pinOne, pinOneOrientation: "OTHER", height: revC && p.height ? n(p.height) : undefined},
         "<Outline>" + p.outline + tag("LineDesc", {lineEnd: "ROUND", lineWidth: n(.1)}) + "</Outline>" +
         p.pins.map(q => tag("Pin", {number: q.number, type: q.thru ? "THRU" : "SURFACE", electricalType: "ELECTRICAL"},
           rotation(q.angle) + tag("Location", p.local(q.at)) + tag("StandardPrimitiveRef", {id: q.prim}))).join("")));
     }
     for (const c of comps) {
       const it = c.part.item;
-      out.push(tag("Component", {refDes: c.ref, packageRef: c.pkg.name, layerRef: c.part.side === "Bottom" ? "BOTTOM" : "TOP", part: c.oem, mountType: c.pkg.thru ? "THMT" : c.pkg.pins.length ? "SMT" : "OTHER"},
+      out.push(tag("Component", {refDes: c.ref, packageRef: c.pkg.name, layerRef: c.part.side === "Bottom" ? "BOTTOM" : "TOP", part: c.oem,
+        mountType: c.pkg.thru ? "THMT" : c.pkg.pins.length ? "SMT" : "OTHER", height: revC && c.height ? n(c.height) : undefined},
         rotation(-(it.angle || 0)) + tag("Location", xy([it.x, it.y]))));
     }
     for (const [net, pins] of [...logical].sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)) out.push(tag("LogicalNet", {name: net}, pins.map(p => tag("PinRef", p)).join("")));
@@ -465,7 +602,7 @@ globalThis.WaffleIPC2581 = (() => {
     out.push("</Step></CadData></Ecad></IPC-2581>", "");
     void refOf; void _m;
     if (o.tentVias) stats.tentedVias = true;
-    return {name: FO.baseName(doc.name) + ".ipc2581.xml", content: out.join("\n"), stats, warnings, revision: REVISION, model};
+    return {name: FO.baseName(doc.name) + ".ipc2581.xml", content: out.join("\n"), stats, warnings, revision: specRevision, model};
   }
 
   // ---------------------------------------------------------------- XML reader
@@ -509,7 +646,10 @@ globalThis.WaffleIPC2581 = (() => {
     bool: E("true", "false"),
     dielectricType: E("DIELECTRIC_CONSTANT", "LOSS_TANGENT", "GLASS_TYPE", "GLASS_STYLE", "RESIN_CONTENT", "PROCESSABILITY_TEMP", "OTHER"),
     generalType: E("ELECTRICAL", "THERMAL", "MATERIAL", "INSTRUCTION", "STANDARD", "CONFIGURATION", "OTHER"),
-    impedanceType: E("IMPEDANCE", "LINEWIDTH", "SPACING", "REF_PLANE_LAYER_ID", "COPLANAR_GROUND_SPACING")
+    impedanceType: E("IMPEDANCE", "LINEWIDTH", "SPACING", "REF_PLANE_LAYER_ID", "COPLANAR_GROUND_SPACING"),
+    backdrillType: E("MAX_STUB", "MUST_NOT_CUT", "START_LAYER", "OTHER"),
+    fillProperty: E("HOLLOW", "FILL", "VOID"),
+    zoneType: E("RIGID", "FLEX")
   };
   const NUM = "#num", POS = "#pos";
   const PRIMS = E("Circle", "RectCenter", "RectRound", "RectCham", "Oval", "Ellipse", "Contour", "Polygon", "Line", "Polyline", "Arc", "Butterfly", "Diamond", "Donut", "Hexagon", "Moire", "Octagon", "RectCorner", "Thermal", "Triangle");
@@ -523,9 +663,18 @@ globalThis.WaffleIPC2581 = (() => {
       ["DictionaryFillDesc", 0, 1], ["DictionaryFont", 0, 1], ["DictionaryStandard", 0, 1], ["DictionaryUser", 0, 1], ["DictionaryFirmware", 0, 1]]},
     FunctionMode: {a: {mode: ENUM.mode}, o: {level: POS, comment: true}, c: []},
     StepRef: {a: {name: true}, c: []}, LayerRef: {a: {name: true}, c: []}, BomRef: {a: {name: true}, c: []},
+    DictionaryColor: {c: [["EntryColor", 1, INF]]},
+    EntryColor: {a: {id: true}, c: [["Color", 1, 1]]},
+    Color: {a: {r: NUM, g: NUM, b: NUM}, c: []},
     DictionaryLineDesc: {a: {units: ENUM.units}, c: [["EntryLineDesc", 1, INF]]},
     EntryLineDesc: {a: {id: true}, c: [["LineDesc", 1, 1]]},
     LineDesc: {a: {lineEnd: ENUM.lineEnd, lineWidth: POS}, o: {lineProperty: true}, c: []},
+    DictionaryFillDesc: {a: {units: ENUM.units}, c: [["EntryFillDesc", 1, INF]]},
+    EntryFillDesc: {a: {id: true}, c: [["FillDesc", 1, 1]]},
+    FillDesc: {a: {fillProperty: ENUM.fillProperty}, o: {lineWidth: NUM, pitch1: NUM, pitch2: NUM, angle1: NUM, angle2: NUM}, c: []},
+    DictionaryFirmware: {c: [["EntryFirmware", 1, INF]]},
+    EntryFirmware: {a: {id: true}, c: [["CachedFirmware", 1, 1]]},
+    CachedFirmware: {a: {hexEncodedBinary: true}, c: []},
     DictionaryStandard: {a: {units: ENUM.units}, c: [["EntryStandard", 1, INF]]},
     EntryStandard: {a: {id: true}, c: [[PRIM.replace("StandardPrimitiveRef|UserPrimitiveRef|", ""), 1, 1]]},
     Circle: {a: {diameter: POS}, c: []},
@@ -551,6 +700,7 @@ globalThis.WaffleIPC2581 = (() => {
     Ecad: {a: {name: true}, c: [["CadHeader", 1, 1], ["CadData", 1, 1]]},
     CadHeader: {a: {units: ENUM.units}, c: [["Spec", 0, INF]]},
     Spec: {a: {name: true}, c: [["Backdrill|Compliance|Conductor|Dielectric|General|Impedance|Technology|Temperature|Tool|V-Cut", 1, INF]]},
+    Backdrill: {a: {type: ENUM.backdrillType}, c: [["Property", 1, INF]]},
     Dielectric: {a: {type: ENUM.dielectricType}, c: [["Property", 1, INF]]},
     General: {a: {type: ENUM.generalType}, c: [["Property", 1, INF]]},
     Impedance: {a: {type: ENUM.impedanceType}, c: [["Property", 1, INF]]},
@@ -562,7 +712,10 @@ globalThis.WaffleIPC2581 = (() => {
     StackupGroup: {a: {name: true, thickness: NUM, tolPlus: NUM, tolMinus: NUM}, c: [["StackupLayer", 1, INF]]},
     StackupLayer: {a: {layerOrGroupRef: true, thickness: NUM, tolPlus: NUM, tolMinus: NUM}, o: {sequence: POS}, c: [["SpecRef", 0, INF]]},
     SpecRef: {a: {id: true}, c: []},
-    Step: {a: {name: true}, c: [["Datum", 1, 1], ["Profile", 1, 1], ["Package", 0, INF], ["Component", 0, INF], ["LogicalNet", 0, INF], ["PhyNetGroup", 0, INF], ["LayerFeature", 0, INF]]},
+    StackupRef: {a: {name: true}, c: []},
+    Step: {a: {name: true}, c: [["Datum", 1, 1], ["Profile", 1, 1], ["Zone", 0, INF], ["BendArea", 0, INF], ["Package", 0, INF], ["Component", 0, INF], ["LogicalNet", 0, INF], ["PhyNetGroup", 0, INF], ["LayerFeature", 0, INF]]},
+    Zone: {a: {name: true, type: ENUM.zoneType}, c: [["StackupRef", 1, 1], ["Polygon", 1, 1]]},
+    BendArea: {a: {name: true, bendAngle: NUM, innerRadius: POS, bendWidth: NUM}, o: {dynamic: ENUM.bool, sequenceNumber: POS}, c: [["Polygon", 0, 1], ["Line", 0, 1]]},
     Datum: {a: {x: NUM, y: NUM}, c: []},
     Profile: {c: [["Polygon", 1, 1], ["Cutout", 0, INF]]},
     Polygon: {c: POLY}, Cutout: {c: POLY},
@@ -576,7 +729,7 @@ globalThis.WaffleIPC2581 = (() => {
     Location: {a: {x: NUM, y: NUM}, c: []},
     StandardPrimitiveRef: {a: {id: true}, c: []},
     LineDescRef: {a: {id: true}, c: []},
-    Component: {a: {refDes: true, packageRef: true, layerRef: true, part: true, mountType: ENUM.mountType}, c: [["Xform", 0, 1], ["Location", 1, 1]]},
+    Component: {a: {refDes: true, packageRef: true, layerRef: true, part: true, mountType: ENUM.mountType}, o: {height: POS, standoff: NUM}, c: [["Xform", 0, 1], ["Location", 1, 1]]},
     LogicalNet: {a: {name: true}, c: [["PinRef", 0, INF]]},
     PinRef: {a: {componentRef: true, pin: true}, c: []},
     PhyNetGroup: {a: {name: true}, c: [["PhyNet", 1, INF]]},
@@ -603,9 +756,9 @@ globalThis.WaffleIPC2581 = (() => {
     catch (e) { return {ok: false, errors: ["Not well-formed: " + e.message], warnings, counts: null, notes: CHECK_NOTES}; }
     if (tree.name !== "IPC-2581") err(tree, "the root element must be IPC-2581");
     if (tree.attrs.xmlns !== NS) err(tree, "the default namespace must be " + NS);
-    const ids = {layer: new Map(), entry: new Map(), line: new Map(), pkg: new Map(), comp: new Map(), step: new Set(), bom: new Set(), spec: new Set(), hole: new Set(), oem: new Set(), net: new Set()};
+    const ids = {layer: new Map(), entry: new Map(), line: new Map(), pkg: new Map(), comp: new Map(), step: new Set(), bom: new Set(), spec: new Set(), stackup: new Set(), hole: new Set(), oem: new Set(), net: new Set()};
     const refs = [];
-    const counts = {layers: 0, packages: 0, components: 0, logicalNets: 0, phyNets: 0, holes: 0, bomItems: 0, stackupLayers: 0, byLayer: Object.create(null)};
+    const counts = {layers: 0, packages: 0, components: 0, logicalNets: 0, phyNets: 0, holes: 0, bomItems: 0, stackups: 0, stackupLayers: 0, zones: 0, bendAreas: 0, byLayer: Object.create(null)};
     function visit(node, parent) {
       const rule = Object.hasOwn(SCHEMA, node.name) && SCHEMA[node.name];
       if (!rule) { err(node, "unexpected element <" + node.name + "> in <" + parent?.name + ">"); return; }
@@ -650,6 +803,10 @@ globalThis.WaffleIPC2581 = (() => {
         case "LayerRef": refs.push(["layer", A.name, node]); break;
         case "StepRef": refs.push(["step", A.name, node]); break;
         case "BomRef": refs.push(["bom", A.name, node]); break;
+        case "Stackup": unique(ids.stackup, A.name, "stackup"); counts.stackups++; break;
+        case "StackupRef": refs.push(["stackup", A.name, node]); break;
+        case "Zone": counts.zones++; break;
+        case "BendArea": counts.bendAreas++; break;
         case "StackupLayer": refs.push(["layer", A.layerOrGroupRef, node]); counts.stackupLayers++; break;
         case "LogicalNet": unique(ids.net, A.name, "logical net"); counts.logicalNets++; break;
         case "PinRef": refs.push(["pin", A.componentRef + "\u0001" + A.pin, node]); break;
@@ -690,7 +847,7 @@ globalThis.WaffleIPC2581 = (() => {
     for (const [kind, key, node] of refs) {
       // The required-attribute pass already reported a missing reference.
       if (key == null) continue;
-      const ok = kind === "pin" ? pinOK(key) : kind === "step" || kind === "bom" || kind === "spec" || kind === "oem" ? ids[kind].has(key) : ids[kind].has(key);
+      const ok = kind === "pin" ? pinOK(key) : kind === "step" || kind === "bom" || kind === "spec" || kind === "stackup" || kind === "oem" ? ids[kind].has(key) : ids[kind].has(key);
       if (!ok) err(node, "<" + node.name + "> refers to the unknown " + ({entry: "standard primitive", line: "line description", pkg: "package", comp: "component", oem: "BOM item", pin: "component pin"}[kind] || kind) + " " + JSON.stringify(key.replace("\u0001", " pin ")));
     }
     // Every LayerRef in Content names a layer, and every layer is listed.

@@ -29,7 +29,7 @@
 //             layers, profileWidth, maskExpansion, pasteExpansion, tentVias, overrideExpansions,
 //             drillUnits, drillFormat, drillOrigin) plus profileOnly (false), drill (true), readme (true),
 //             pack ("" or a zip name template, e.g. "{stem}-Gerber.zip")
-//   ipc2581   IPC-2581 rev B: units mm|in, impedance (opt-in Specs)
+//   ipc2581   IPC-2581 rev C (default) / rev B: specRevision C|B, units mm|in, impedance (opt-in Specs)
 //   notes     board-house order notes (panel.js)
 // Assembly
 //   bom       view (saved BOM view), format csv|xlsx|html, style default|jlc|pcbway, source, name
@@ -64,7 +64,7 @@ globalThis.WaffleOutputJobs = (() => {
   const str = v => typeof v === "string";
   const clone = v => JSON.parse(JSON.stringify(v));
   const fail = m => { throw Error(m); };
-  const odbAvailable = opts => opts.odbEnabled === true || globalThis.WafflePrefs?.get("butter.odb") === true;
+  const odbAvailable = opts => opts?.odbEnabled === true || (opts?.odbEnabled !== false && globalThis.WafflePrefs?.get("butter.odb") !== false);
 
   // ---------------------------------------------------------------- catalogue
   // fields: [key, label, type, values|default, hint, input attributes]
@@ -106,8 +106,10 @@ globalThis.WaffleOutputJobs = (() => {
       ["format", "Format", "select", [["step", "STEP AP214"], ["glb", "Binary glTF (.glb)"]]], ["components", "Components", "bool", true],
       ["copper", "Copper", "bool", false], ["silkscreen", "Silkscreen", "bool", false], ["vias", "Drill vias", "bool", true]]},
     kicad: {label: "KiCad export", folder: "KiCad", fields: [["sheets", "Schematic sheets", "bool", true]]},
-    ipc2581: {label: "IPC-2581 (rev B)", folder: "IPC-2581", fields: [["units", "Units", "select", [["mm", "Millimetres"], ["in", "Inches"]]],
-      ["impedance", "Impedance specs", "bool", false, "Tags controlled-impedance tracks; least certain part of the schema"]]},
+    ipc2581: {label: "IPC-2581 (rev C)", folder: "IPC-2581", fields: [
+      ["specRevision", "Revision", "select", [["C", "Revision C (IPC-2581C)"], ["B", "Revision B (IPC-2581B)"]]],
+      ["units", "Units", "select", [["mm", "Millimetres"], ["in", "Inches"]]],
+      ["impedance", "Impedance specs", "bool", false, "Tags controlled-impedance tracks with impedance Specs"]]},
     ipc356: {label: "IPC-D-356A test netlist", folder: "Test", fields: [
       ["units", "Units", "select", [["mm", "Millimetres (0.001 mm)"], ["in", "Inches (0.0001 in)"]]],
       ["origin", "Origin", "select", ORIGINS],
@@ -561,7 +563,7 @@ globalThis.WaffleOutputJobs = (() => {
     }),
     ipc2581: translatedBy("ipc2581", (ctx, opt) => {
       const X = need("WaffleIPC2581", "IPC-2581 export (ipc2581.js)");
-      const o = {date:ctx.date.toISOString(), units:opt.units, impedance:opt.impedance === true, revision:ctx.vars.rev};
+      const o = {date:ctx.date.toISOString(), units:opt.units, impedance:opt.impedance === true, specRevision:opt.specRevision === "B" ? "B" : "C", revision:ctx.vars.rev};
       if (ctx.translate) return after(ctx.translate(ctx.project, {...o, documentId:ctx.board.id, panelId:ctx.panel?.id}), r => {
         const {stats, warnings, revision, check} = r.details;
         return {files:jobFiles(r), warnings:[...new Set([...warnings, ...check.warnings])],
@@ -799,7 +801,7 @@ globalThis.WaffleOutputJobs = (() => {
   function produce(run, step) {
     const {out} = step;
     if (!out.enabled) return {skip: "Disabled."};
-    if (out.kind === "odb" && !run.ctx.odbEnabled) return {skip:"ODB++ output is disabled in Experimental features."};
+    if (out.kind === "odb" && !run.ctx.odbEnabled) return {skip:"ODB++ output is disabled."};
     // The README still runs, so the folder says what failed.
     if (out.kind === "readme") return {readme: true};
     if (run.report.failed.length && run.set.stopOnFailure) return {skip: "Not run: an earlier output failed."};

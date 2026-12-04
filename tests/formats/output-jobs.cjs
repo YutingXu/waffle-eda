@@ -74,9 +74,9 @@ assert.equal(J.joinPath("../x", "./y/..", "a\\b", "", "c.txt"), "x/y/a/b/c.txt")
 
 // ---- Presets --------------------------------------------------------------------
 const presets = J.presets();
-assert.deepEqual(presets.map(p => p.name), ["JLCPCB order", "PCBWay order", "Generic fab + assembly", "Release (placeholders resolved)", "Documentation only", "Everything"]);
+assert.deepEqual(presets.map(p => p.name), ["JLCPCB order", "PCBWay order", "Generic fab + assembly", "Release (placeholders resolved)", "Documentation only", "Everything", "ODB++ fabrication"]);
 // v1 preset names stay runnable (MCP run_output_job, scripts) but are no longer listed.
-assert.deepEqual(J.presets({legacy: true}).slice(6).map(p => p.name), ["Full release", "Review pack"]);
+assert.deepEqual(J.presets({legacy: true}).slice(7).map(p => p.name), ["Full release", "Review pack"]);
 assert.equal(J.resolve(project(), "Full release").zip, true);
 for (const s of presets) assert.deepEqual(J.normalise(s).outputs.map(o => o.kind), s.outputs.map(o => o.kind));
 assert.equal(WaffleFabProfiles.outputLayout("jlcpcb-2l").vendor, "JLCPCB");
@@ -183,7 +183,7 @@ assert.equal(WaffleFabProfiles.outputLayout("oshpark-2l"), null);
     "Reports/Sensor board DRC.html", "Reports/Sensor interface ERC.html", "README.txt", "SHA256SUMS"]) assert.ok(names.includes("Sensor interface-B2-2026-11-18/" + n), n + " in " + names.join());
   assert.ok(names.some(n => n.endsWith(".kicad_sch")), "schematic sheets exported");
   assert.equal(r.outputs.find(o => o.kind === "pdf").status, "skipped", "PDF is skipped without WafflePDF");
-  assert.match(r.outputs.find(o => o.kind === "ipc2581").summary, /structural check passed/);
+  assert.match(r.outputs.find(o => o.kind === "ipc2581").summary, /^rev C:.*structural check passed/);
   assert.match(r.outputs.find(o => o.id === "bom").summary, /view Purchasing/);
   assert.equal(r.revision, "B2");
   const fileOnly = J.run(p, set, {date, files: false});
