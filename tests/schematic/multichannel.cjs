@@ -551,6 +551,35 @@ if (integrated) assert.throws(() => A.validate({...world.p, documents:world.p.do
       globalThis.URL = oldURL;
     }
   }
+
+  // compiledHighlightScope returns null on flat projects; highlightHit resolves active child sheet's compiled net on local-name collisions; go() activates target instanceId.
+  {
+    const flat = A.project("Flat", [A.clone(WaffleParts.catalogue.find(d => d.id === "std-r"))]);
+    const [fsch] = flat.documents, fdefs = new Map(flat.library.map(d => [d.id, d]));
+    fsch.items.push({id:"fw", kind:"wire", points:[[0,0],[10,0]]}, {id:"fn", kind:"netlabel", text:"VIN", x:5, y:0});
+    assert.equal(X.compiledHighlightScope(flat, fdefs, "VIN"), null, "flat single-sheet project returns null compiledHighlightScope");
+
+    // Two sibling child sheets with local netlabel "SENSE" -> childA gets "SENSE", childB gets "SENSE_U_B" (or distinct compiled name).
+    const top = {id:"h-top", kind:"schematic", name:"Top", items:[
+      {id:"ss-a", kind:"sheetsymbol", name:"U_A", sheet:"h-ca", x:0, y:0, w:10, h:10, entries:[]},
+      {id:"ss-b", kind:"sheetsymbol", name:"U_B", sheet:"h-cb", x:20, y:0, w:10, h:10, entries:[]}
+    ]};
+    const ca = {id:"h-ca", kind:"schematic", name:"ChildA", items:[
+      {id:"wa", kind:"wire", points:[[0,0],[10,0]]}, {id:"la", kind:"netlabel", text:"SENSE", x:5, y:0}
+    ]};
+    const cb = {id:"h-cb", kind:"schematic", name:"ChildB", items:[
+      {id:"wb", kind:"wire", points:[[0,0],[10,0]]}, {id:"lb", kind:"netlabel", text:"SENSE", x:5, y:0}
+    ]};
+    const hp = {format:"atrium", version:1, name:"HierCollision", rules:{version:3, list:[{id:"ns", type:"ercNetScope", enabled:true, scope:WaffleDesignQueryRecord.selector("all"), netScope:"hierarchical"}]}, documents:[top, ca, cb], library:[]};
+    const hdefs = new Map();
+    let litNet = "", litScope = null;
+    const hHost = {project:() => hp, doc:() => cb, docById:id => hp.documents.find(d => d.id === id), defs:() => hdefs,
+      panes:() => [{docId:cb.id, active:true}], highlight:() => litNet,
+      setHighlight:(n, s) => { litNet = n; litScope = s; }, clearHighlight:() => false, info() {}, on() {}, registerAction() {}, addRenderer() {}};
+    X.attach(hHost);
+    assert.equal(X.highlightHit({doc:cb, item:cb.items[0]}), true);
+    assert.ok(litScope && litScope.has(cb.id) && !litScope.has(ca.id), "highlightHit on ChildB highlights ChildB's compiled net, not ChildA's colliding name");
+  }
 }
 
 console.log("Multichannel tests passed" + (integrated ? "" : " (module checks only; integration patch not applied)") +

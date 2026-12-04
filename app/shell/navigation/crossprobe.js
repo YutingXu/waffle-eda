@@ -459,7 +459,23 @@ globalThis.WaffleCrossProbe = (() => {
           label += "-" + t.pin;
         }
       }
-      return {docId:doc.id, ids:[part.id], net, box, label, kind:t.kind};
+      let instanceId = null;
+      if (doc.kind === "schematic") {
+        if (t.instanceId) instanceId = t.instanceId;
+        else if (from.kind === "pcb") {
+          const ch = projectChannels(project).byDoc.get(doc.id);
+          const refKey = cleanRef(t.ref);
+          if (ch?.length && refKey) {
+            const matched = ch.find(inst => {
+              const pRef = cleanRef(part.ref);
+              return pRef && (part.instanceRefs?.[inst.id] && cleanRef(part.instanceRefs[inst.id]) === refKey || (inst.suffix && pRef + upper(inst.suffix) === refKey));
+            });
+            if (matched) instanceId = matched.id;
+          }
+          if (!instanceId && net) instanceId = compiledHighlightScope(project, defs, net)?.get(doc.id)?.keys().next().value || null;
+        }
+      }
+      return {docId:doc.id, ids:[part.id], net, box, label, kind:t.kind, ...(instanceId ? {instanceId} : {})};
     }
     if (t.kind === "net") {
       const candidates = netCandidates(project, defs, from, t.net, t.instanceId);
@@ -467,7 +483,11 @@ globalThis.WaffleCrossProbe = (() => {
         const batch = netObjectsBatch(doc, defs, candidates, {project, compiled:true});
         for (const net of candidates) {
           const found = batch.get(net);
-          if (found?.box) return {docId:doc.id, ids:found.ids, net, box:found.box, label:"net " + net, kind:"net"};
+          if (found?.box) {
+            const occs = doc.kind === "schematic" ? compiledHighlightScope(project, defs, net)?.get(doc.id) : null;
+            const instanceId = occs?.size ? occs.keys().next().value : null;
+            return {docId:doc.id, ids:found.ids, net, box:found.box, label:"net " + net, kind:"net", ...(instanceId ? {instanceId} : {})};
+          }
         }
       }
     }
@@ -611,26 +631,67 @@ globalThis.WaffleCrossProbe = (() => {
   function otherLabel(kind) {return kind === "pcb" ? "schematic" : "board";}
   function compiledHighlightScope(project, defs, net) {
     if (!project || !net) return null;
-    const compiled = compiledProjectNets(project, defs)?.nets?.find(n => n.name === net);
+    const projectNets = compiledProjectNets(project, defs);
+    if (!projectNets?.instances || projectNets.instances.length <= 1) return null;
+    const compiled = projectNets.nets?.find(n => n.name === net);
     return compiled ? compiledNetMembers(compiled) : null;
+  }
+  function compiledNetForHit(project, defs, hit, t) {
+    if (!project || !hit?.doc || !hit.item) return null;
+    const projectNets = compiledProjectNets(project, defs);
+    if (!projectNets?.instances || projectNets.instances.length <= 1) return null;
+    if (hit.doc.kind === "pcb") {
+      const compiled = projectNets.nets?.find(n => n.name === t?.net);
+      return compiled ? {net:compiled.name, scope:compiledNetMembers(compiled)} : null;
+    }
+    const activeInst = C?.paletteInstance?.(host, hit.doc.id) || null;
+    const occs = projectNets.instances.filter(inst => inst.doc.id === hit.doc.id);
+    const chosen = (activeInst && occs.find(inst => inst.id === activeInst)) || occs[0];
+    if (!chosen) return null;
+    const graph = projectNets.byInstance?.get(chosen.id);
+    let name = "";
+    if (hit.item.kind === "wire") name = graph?.byWire?.get(hit.item.id) || "";
+    else if (hit.item.kind === "part" && t?.pin != null) name = graph?.byPin?.get(hit.item.id + "/" + t.pin) || "";
+    else if (["netlabel", "power", "port", "offsheet"].includes(hit.item.kind)) name = compiledItemNets(projectNets, chosen.id)?.get(hit.item.id) || "";
+    else if (hit.item.kind === "junction") {
+      const w = hit.doc.items.find(i => i.kind === "wire" && i.points.some(p => A().same(p, [hit.item.x, hit.item.y])));
+      if (w) name = graph?.byWire?.get(w.id) || "";
+    }
+    const compiled = name ? projectNets.nets?.find(n => n.name === name) : null;
+    return compiled ? {net:compiled.name, scope:compiledNetMembers(compiled)} : null;
   }
   // Carry out a resolved probe. Never steals focus from the active pane in split view.
   function go(res, keyboard = keyboardProbe()) {
     if (!host || !res) return false;
     if (globalThis.WaffleProjectWindowClient?.routeProbe(res, keyboard)) return true;
     const panes = host.panes(), active = panes.find(p => p.active), other = panes.find(p => !p.active);
-    if (res.net) host.setHighlight(res.net, compiledHighlightScope(host.project(), host.defs(), res.net));
+    const scope = res.net ? compiledHighlightScope(host.project(), host.defs(), res.net) : null;
+    const targetDoc = host.docById?.(res.docId);
+    const activateTargetInstance = () => {
+      if (targetDoc?.kind !== "schematic") return;
+      const occs = scope?.get(res.docId);
+      const curInst = C?.paletteInstance?.(host, res.docId) || null;
+      const nextInst = res.instanceId || (occs && (!curInst || !occs.has(curInst)) ? occs.keys().next().value : null);
+      if (nextInst) globalThis.WaffleConnectionPreview?.activateInstance?.(res.docId, nextInst);
+    };
     if (active && active.docId === res.docId) {
+      activateTargetInstance();
+      if (res.net) host.setHighlight(res.net, scope);
       host.select(res.ids);zoomPane(active, res.box, false, keyboard);host.redraw();
     } else if (other && host.showInOther(res.docId)) {
+      activateTargetInstance();
+      if (res.net) host.setHighlight(res.net, scope);
       overrides.set(res.docId, res.ids);
       zoomPane(host.panes().find(p => !p.active), res.box, true, keyboard);host.invalidate();
     } else {
       overrides.delete(res.docId);
-      host.selectDocument(res.docId);host.select(res.ids);
+      host.selectDocument(res.docId);
+      activateTargetInstance();
+      if (res.net) host.setHighlight(res.net, scope);
+      host.select(res.ids);
       zoomPane(host.panes().find(p => p.active), res.box, false, keyboard);host.redraw();
     }
-    host.info("Cross-probe: " + res.label + " in " + (host.docById(res.docId)?.name || "the other document"));
+    host.info("Cross-probe: " + res.label + " in " + (targetDoc?.name || "the other document"));
     return true;
   }
   function probe(target, keyboard = keyboardProbe()) {
@@ -689,9 +750,11 @@ globalThis.WaffleCrossProbe = (() => {
   // Alt+click: highlight the net of the wire, pin, pad or track under the pointer (the editor dims the rest).
   function highlightHit(hit) {
     if (!hit?.item) {if (host.clearHighlight?.()) host.info("Net highlight cleared."); return false;}
-    const t = targetAt(hit.doc, host.defs(), hit.item, hit.point), net = t?.net || "";
-    if (!net) {host.info((t?.ref || "This object") + (t?.kind === "pin" ? "-" + t.pin : "") + " is not on a net."); return false;}
-    host.setHighlight(net, compiledHighlightScope(host.project(), host.defs(), net));
+    const t = targetAt(hit.doc, host.defs(), hit.item, hit.point), localNet = t?.net || "";
+    if (!localNet) {host.info((t?.ref || "This object") + (t?.kind === "pin" ? "-" + t.pin : "") + " is not on a net."); return false;}
+    const resolved = compiledNetForHit(host.project(), host.defs(), hit, t);
+    const net = resolved?.net || localNet;
+    host.setHighlight(net, resolved?.scope || null);
     const clear = globalThis.WaffleKeymap?.hintFor("query-clear", hit.doc.kind);
     host.info("Net " + net + " highlighted. " + (clear ? clear + " or a click" : "A click") + " on empty canvas clears it.");
     return true;

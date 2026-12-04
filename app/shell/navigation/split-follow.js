@@ -70,11 +70,13 @@ globalThis.WaffleSplitFollow = (() => {
       if (lk && keys.links.has(lk)) {n++; continue;}
       if (!i.ref || !keys.refs.size) continue;
       const r = upper(i.ref);
-      if (keys.refs.has(r)) {n++; continue;}
-      if (isSchChannel && XP?.channelRefsFor && XP.channelRefsFor(channels, doc, i).some(cr => keys.refs.has(cr))) {n++; continue;}
+      if (isSchChannel && XP?.channelRefsFor) {
+        if (XP.channelRefsFor(channels, doc, i).some(cr => keys.refs.has(cr))) {n += 2; continue;}
+        if (keys.refs.has(r)) {n += 1; continue;}
+      } else if (keys.refs.has(r)) {n += 2; continue;}
       if (canStripPcb && XP?.stripChannelSuffix) {
         const stripped = XP.stripChannelSuffix(r, channels.suffixes);
-        if (stripped !== r && keys.refs.has(stripped)) n++;
+        if (stripped !== r && keys.refs.has(stripped)) n += 2;
       }
     }
     return n;
