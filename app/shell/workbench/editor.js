@@ -360,7 +360,7 @@
   function schematicHighlight(d){
     if(!schematicNetHighlight||d.kind!=="schematic")return;
     const occurrences=schematicNetHighlight.get(d.id), instance=WaffleNavCommon.paletteInstance(navHost,d.id);
-    const members=instance?occurrences?.get(instance):occurrences?.values().next().value;
+    const members=(instance&&occurrences?.get(instance))||occurrences?.values().next().value;
     return members||emptyHighlightMembers;
   }
   // Keep the definition index stable across item edits. Library changes and outer journal records invalidate it.
@@ -1847,6 +1847,8 @@
   // (lazy) dims everything else, names the net in the status bar and owns the Altium pick tools.
   function setHighlight(n,scope=null){
     n=n||"";
+    if(n&&!scope&&globalThis.WaffleCrossProbe?.compiledHighlightScope)
+      scope=WaffleCrossProbe.compiledHighlightScope(project,defs,n);
     if(n===highlight&&scope===schematicNetHighlight){
       if(n&&highlightSelectionVersion!==selectionVersion){highlightSelectionVersion=selectionVersion;navEmit("highlight");}
       return;

@@ -174,8 +174,7 @@ globalThis.WaffleCrossProbe = (() => {
       try {
         const res = H.instancesCached?.(project) || H.instances?.(project);
         insts = res?.instances || [];
-        if (M?.decorate) M.decorate(project, insts);
-        known = !!res;
+        known = !!res && (!!M || insts.some(i => i.suffix));
       } catch {insts = []; known = false;}
     }
     const byDoc = new Map(), suffixes = new Set();
@@ -225,15 +224,16 @@ globalThis.WaffleCrossProbe = (() => {
   function findPart(project, from, t) {
     const docs = counterparts(project, from);
     const bLink = baseLink(t.link || t.sourceLink || "");
-    if (t.link) for (const d of docs) {const p = d.items.find(i => i.kind === "part" && i.link === t.link); if (p) return {doc:d, part:p};}
     if (t.instanceId && bLink) {
       const instLink = bLink + "@" + t.instanceId;
       for (const d of docs) {const p = d.items.find(i => i.kind === "part" && i.link === instLink); if (p) return {doc:d, part:p};}
     }
+    if (t.link) for (const d of docs) {const p = d.items.find(i => i.kind === "part" && i.link === t.link); if (p) return {doc:d, part:p};}
     if (bLink) for (const d of docs) {const p = d.items.find(i => i.kind === "part" && partLink(i) === bLink); if (p) return {doc:d, part:p};}
     const ref = cleanRef(t.ref);
     if (!ref) return null;
     const channels = projectChannels(project);
+    const allowRoomFallback = !channels.byDoc.size && (!channels.known || channels.suffixes.length > 0);
     if (from.kind === "schematic") {
       const fromPart = t.partId ? from.items.find(i => i.id === t.partId) : null;
       if (channels.byDoc.has(from.id)) {
@@ -244,21 +244,26 @@ globalThis.WaffleCrossProbe = (() => {
         for (const d of docs) {const p = d.items.find(i => i.kind === "part" && cleanRef(i.ref) === ref); if (p) return {doc:d, part:p};}
       } else {
         for (const d of docs) {const p = d.items.find(i => i.kind === "part" && cleanRef(i.ref) === ref); if (p) return {doc:d, part:p};}
-        if (!channels.byDoc.size && !channels.known) {
+        if (allowRoomFallback) {
           for (const d of docs) {const p = d.items.find(i => i.kind === "part" && stripChannelSuffix(cleanRef(i.ref), channels.suffixes) === ref); if (p) return {doc:d, part:p};}
         }
       }
     } else {
-      for (const d of docs) {const p = d.items.find(i => i.kind === "part" && cleanRef(i.ref) === ref); if (p) return {doc:d, part:p};}
+      const nonChannel = docs.filter(d => !channels.byDoc.has(d.id));
+      for (const d of nonChannel) {const p = d.items.find(i => i.kind === "part" && cleanRef(i.ref) === ref); if (p) return {doc:d, part:p};}
       for (const d of docs) {
         if (channels.byDoc.has(d.id)) {
           const sfx = docSuffixes(channels, d.id), stripped = stripChannelSuffix(ref, sfx);
           const p = d.items.find(i => i.kind === "part" && (channelRefsFor(channels, d, i).includes(ref) || stripped !== ref && cleanRef(i.ref) === stripped));
           if (p) return {doc:d, part:p};
-        } else if (!channels.byDoc.size && !channels.known) {
+        } else if (allowRoomFallback) {
           const stripped = stripChannelSuffix(ref, channels.suffixes);
           if (stripped !== ref) {const p = d.items.find(i => i.kind === "part" && cleanRef(i.ref) === stripped); if (p) return {doc:d, part:p};}
         }
+      }
+      for (const d of docs) if (channels.byDoc.has(d.id)) {
+        const p = d.items.find(i => i.kind === "part" && cleanRef(i.ref) === ref);
+        if (p) return {doc:d, part:p};
       }
     }
     return null;
@@ -314,7 +319,7 @@ globalThis.WaffleCrossProbe = (() => {
           addPartPins(i,[pin=>i.pinNets?.[pin.number] ?? pin.net],pin=>Math.max(pin.w || 0,pin.h || 0,.4)/2);
       }
     } else {
-      const wantCompiled = !!(project || useCompiled || instanceId);
+      const wantCompiled = !!(useCompiled || instanceId);
       const compileProj = project ?? (wantCompiled ? host?.project?.() : null);
       const compiled = wantCompiled && compileProj ? compiledProjectNets(compileProj, defs) : null;
       const occ = instanceId && compiled?.byInstance?.get(instanceId);
@@ -366,19 +371,15 @@ globalThis.WaffleCrossProbe = (() => {
     const project = host?.project?.(), revision = host?.revision?.();
     const version = globalThis.WaffleUndoStore?.documentVersions?.(doc,project);
     if (!project || revision == null || !version) return null;
-    const sch = doc.kind === "schematic";
     const key = [project,revision,defs,doc.kind,doc.items,doc.items.length,doc.sourceName,version.floor,version.items,version.outer,
-      version.library,globalThis.WaffleSchObjects,globalThis.WafflePCBDraw,
-      sch ? globalThis.WaffleHierarchy : null, sch ? globalThis.WaffleMultichannel : null,
-      sch ? globalThis.WaffleUndoStore?.hierarchyVersion?.(project) : null,
-      sch ? JSON.stringify(project.multichannel ?? null) : null];
+      version.library,globalThis.WaffleSchObjects,globalThis.WafflePCBDraw];
     const old = netMemo.get(doc);
     if (old?.key.every((value,i) => value === key[i])) return old.rows;
     const rows = new Map(); netMemo.set(doc,{key,rows}); return rows;
   }
   function netObjectsBatch(doc,defs,nets,options = {}) {
     const result = new Map(), missing = new Map();
-    const saved = options.instanceId || options.terminals || options.idsOnly || options.project || options.compiled ? null : rememberedNets(doc,defs);
+    const saved = options.instanceId || options.terminals || options.idsOnly || options.compiled ? null : rememberedNets(doc,defs);
     for (const net of nets) {
       if (result.has(net)) continue;
       const old = saved?.get(net);
@@ -450,14 +451,20 @@ globalThis.WaffleCrossProbe = (() => {
       let box = C.itemBox(doc, defs, part), net = "", label = part.ref || "component";
       if (t.kind === "pin") {
         const pin = A().pins(part, defs.get(part.def), doc.kind).find(p => String(p.number) === t.pin);
-        if (pin) {const r = Math.max(pin.w || 0, pin.h || 0, 1.2) * 1.5; box = [pin.at[0] - r, pin.at[1] - r, pin.at[0] + r, pin.at[1] + r]; net = pinNet(doc, defs, part, pin.number); label += "-" + t.pin;}
+        if (pin) {
+          const r = Math.max(pin.w || 0, pin.h || 0, 1.2) * 1.5;
+          box = [pin.at[0] - r, pin.at[1] - r, pin.at[0] + r, pin.at[1] + r];
+          const localNet = pinNet(doc, defs, part, pin.number);
+          net = (from.kind === "pcb" && t.net && compiledHighlightScope(project, defs, t.net)) ? t.net : (localNet || (from.kind === "pcb" ? t.net || "" : ""));
+          label += "-" + t.pin;
+        }
       }
       return {docId:doc.id, ids:[part.id], net, box, label, kind:t.kind};
     }
     if (t.kind === "net") {
       const candidates = netCandidates(project, defs, from, t.net, t.instanceId);
       for (const doc of counterparts(project, from)) {
-        const batch = netObjectsBatch(doc, defs, candidates, {project});
+        const batch = netObjectsBatch(doc, defs, candidates, {project, compiled:true});
         for (const net of candidates) {
           const found = batch.get(net);
           if (found?.box) return {docId:doc.id, ids:found.ids, net, box:found.box, label:"net " + net, kind:"net"};
@@ -536,8 +543,9 @@ globalThis.WaffleCrossProbe = (() => {
         const toChannel = to.kind === "schematic" && channels.byDoc.has(to.id);
         const fromSfx = fromChannel ? docSuffixes(channels, from.id) : channels.suffixes;
         const toSfx = toChannel ? docSuffixes(channels, to.id) : channels.suffixes;
+        const allowRoomFallback = !channels.byDoc.size && (!channels.known || channels.suffixes.length > 0);
         const byExpandedRef = toChannel ? new Map() : null;
-        const byStrippedToRef = fromChannel && to.kind === "pcb" || (!channels.byDoc.size && !channels.known) ? new Map() : null;
+        const byStrippedToRef = fromChannel && to.kind === "pcb" || allowRoomFallback ? new Map() : null;
         if (byExpandedRef || byStrippedToRef) {
           for (const i of toParts) {
             const r = cleanRef(i.ref);
@@ -549,6 +557,10 @@ globalThis.WaffleCrossProbe = (() => {
             }
           }
         }
+        const rootRefs = from.kind === "pcb" && toChannel
+          ? new Set(project.documents.filter(d => d.kind === "schematic" && !channels.byDoc.has(d.id))
+            .flatMap(d => d.items.filter(i => i.kind === "part").map(i => cleanRef(i.ref)).filter(Boolean)))
+          : null;
         for (const fp of unmatched) {
           const fRef = cleanRef(fp.ref);
           if (!fRef) continue;
@@ -558,14 +570,16 @@ globalThis.WaffleCrossProbe = (() => {
               for (const tp of byRef.get(cr) || []) {out.push(tp.id); chanHit = true;}
             for (const tp of byStrippedToRef?.get(fRef) || []) {out.push(tp.id); chanHit = true;}
             if (!chanHit) for (const tp of byRef.get(fRef) || []) out.push(tp.id);
+          } else if (from.kind === "pcb" && toChannel) {
+            let chanHit = false;
+            for (const tp of byExpandedRef?.get(fRef) || []) {out.push(tp.id); chanHit = true;}
+            const stripped = stripChannelSuffix(fRef, toSfx);
+            if (stripped !== fRef) for (const tp of byRef.get(stripped) || []) {out.push(tp.id); chanHit = true;}
+            if (!chanHit && !rootRefs?.has(fRef)) for (const tp of byRef.get(fRef) || []) out.push(tp.id);
           } else {
             let exactRefHit = false;
             for (const tp of byRef.get(fRef) || []) {out.push(tp.id); exactRefHit = true;}
-            if (from.kind === "pcb" && toChannel) {
-              for (const tp of byExpandedRef?.get(fRef) || []) out.push(tp.id);
-              const stripped = stripChannelSuffix(fRef, toSfx);
-              if (stripped !== fRef) for (const tp of byRef.get(stripped) || []) out.push(tp.id);
-            } else if (!channels.byDoc.size && !channels.known && !exactRefHit) {
+            if (allowRoomFallback && !exactRefHit) {
               for (const tp of byStrippedToRef?.get(fRef) || []) out.push(tp.id);
               const stripped = stripChannelSuffix(fRef, channels.suffixes);
               if (stripped !== fRef) for (const tp of byRef.get(stripped) || []) out.push(tp.id);
@@ -574,7 +588,7 @@ globalThis.WaffleCrossProbe = (() => {
         }
       }
     }
-    if (nets.size) for (const {ids} of netObjectsBatch(to,defs,nets,{project}).values()) for (const id of ids) out.push(id);
+    if (nets.size) for (const {ids} of netObjectsBatch(to,defs,nets,{project,compiled:true}).values()) for (const id of ids) out.push(id);
     return [...new Set(out)];
   }
 
@@ -595,15 +609,17 @@ globalThis.WaffleCrossProbe = (() => {
     else pane.view.restoreCamera(target);
   }
   function otherLabel(kind) {return kind === "pcb" ? "schematic" : "board";}
+  function compiledHighlightScope(project, defs, net) {
+    if (!project || !net) return null;
+    const compiled = compiledProjectNets(project, defs)?.nets?.find(n => n.name === net);
+    return compiled ? compiledNetMembers(compiled) : null;
+  }
   // Carry out a resolved probe. Never steals focus from the active pane in split view.
   function go(res, keyboard = keyboardProbe()) {
     if (!host || !res) return false;
     if (globalThis.WaffleProjectWindowClient?.routeProbe(res, keyboard)) return true;
     const panes = host.panes(), active = panes.find(p => p.active), other = panes.find(p => !p.active);
-    if (res.net) {
-      const compiled = compiledProjectNets(host.project(), host.defs())?.nets?.find(n => n.name === res.net);
-      host.setHighlight(res.net, compiled ? compiledNetMembers(compiled) : null);
-    }
+    if (res.net) host.setHighlight(res.net, compiledHighlightScope(host.project(), host.defs(), res.net));
     if (active && active.docId === res.docId) {
       host.select(res.ids);zoomPane(active, res.box, false, keyboard);host.redraw();
     } else if (other && host.showInOther(res.docId)) {
@@ -675,7 +691,7 @@ globalThis.WaffleCrossProbe = (() => {
     if (!hit?.item) {if (host.clearHighlight?.()) host.info("Net highlight cleared."); return false;}
     const t = targetAt(hit.doc, host.defs(), hit.item, hit.point), net = t?.net || "";
     if (!net) {host.info((t?.ref || "This object") + (t?.kind === "pin" ? "-" + t.pin : "") + " is not on a net."); return false;}
-    host.setHighlight(net);
+    host.setHighlight(net, compiledHighlightScope(host.project(), host.defs(), net));
     const clear = globalThis.WaffleKeymap?.hintFor("query-clear", hit.doc.kind);
     host.info("Net " + net + " highlighted. " + (clear ? clear + " or a click" : "A click") + " on empty canvas clears it.");
     return true;
@@ -796,7 +812,7 @@ globalThis.WaffleCrossProbe = (() => {
   }
   C?.ready(attach);
 
-  return {targetAt, targetForSelection, resolve, resolveLocal, compiledNetMembers, terminal, mirror, netOf, pinNet, netObjects, netObjectsBatch, schematicNets,
+  return {targetAt, targetForSelection, resolve, resolveLocal, compiledNetMembers, compiledHighlightScope, baseLink, terminal, mirror, netOf, pinNet, netObjects, netObjectsBatch, schematicNets,
     projectChannels, channelRefsFor, stripChannelSuffix, netCandidates,
     go, probe, probeSelection, doubleClick, highlightHit,
     highlightAt: (canvas, x, y) => highlightHit(host.hit(canvas, x, y)), setCrossSelect, crossSelect:() => crossSelect, openMenu, closeMenu, attach,

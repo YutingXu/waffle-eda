@@ -445,9 +445,16 @@ if (integrated) assert.throws(() => A.validate({...world.p, documents:world.p.do
     const hHost = makeHost(hp, hdefs, hsub);
     X.attach(hHost);
     assert.deepEqual(X.netObjects(hsub, hdefs, "OUT_A").ids.sort(), ["h-sub-port", "h-sub-wire"], "sheet-local netObjects works with host attached on hierarchical child");
+    assert.deepEqual(X.netObjectsBatch(hsub, hdefs, ["OUT_A"], {project: hp, idsOnly: true}).get("OUT_A").ids.sort(), ["h-sub-port", "h-sub-wire"], "design-query-worker sheet-local batch stays sheet-local when compiled is not set");
     const mcHost = makeHost(p, defs, child, ch3Inst.id);
     X.attach(mcHost);
     assert.deepEqual(X.netObjects(child, defs, "VIN").ids.sort(), [vinLabel.id, vinWire.id].sort(), "sheet-local netObjects works with host attached on multichannel sheet");
+    assert.deepEqual(X.netObjectsBatch(child, defs, ["VIN"], {project: p, idsOnly: true}).get("VIN").ids.sort(), [vinLabel.id, vinWire.id].sort(), "design-query-worker batch on multichannel sheet stays sheet-local without compiled:true");
+    // PCB pad -> schematic pin cross-probe returns the compiled PCB net (VIN_CH2), not sheet-local VIN.
+    const r1Ch2 = byRef(board, "R1_CH2");
+    r1Ch2.pinNets = {1: "VIN_CH2", 2: "VOUT_CH2"};
+    const pinProbe = X.resolve(p, defs, board.id, {kind: "pin", ref: r1Ch2.ref, link: r1Ch2.link, pin: "1", net: "VIN_CH2"});
+    assert.equal(pinProbe.net, "VIN_CH2", "PCB pad -> schematic pin preserves compiled net");
     // Probing from CH3 fills in the active occurrence so R1 and VIN land on CH3, not CH1.
     assert.equal(X.probe(X.targetAt(child, defs, r1Sch, null)), true);
     assert.deepEqual(mcHost.state.sel, [byRef(board, "R1_CH3").id], "probe() from CH3 selects R1_CH3");
