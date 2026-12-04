@@ -3,7 +3,7 @@
 // spice.js (the solver) and export.js (schematic → netlist) load on first use.
 let S = null, X = null, MD = null;
 const lib = () => { S = S || require("./spice.js"); X = X || require("./export.js"); MD = MD || require("./models.js"); };
-const PANEL = "waffle.spice", MAX_TRACES = 6, PLOT_POINTS = 1200, MAX_ROWS = 400;
+const PANEL = "waffle.spice", MAX_TRACES = 8, PLOT_POINTS = 1200, MAX_ROWS = 400;
 const ANALYSES = [["op", "Operating point"], ["dc", "DC sweep"], ["ac", "AC"], ["tran", "Transient"]];
 const ENGINES = {builtin: "Built-in", ngspice: "ngspice", ltspice: "LTspice"};
 // Integration methods by their stored id (trap, be) and the names the panel shows.
@@ -137,7 +137,7 @@ exports.activate = function (api, context) {
       st.view = initialView(res);
     } catch (e) {
       if (token !== generation) return {error: "The bench changed during the run."};
-      st.error = e.message; st.errorRefs = e.refs || []; st.result = null;
+      st.error = e.message; st.errorRefs = e.refs || []; st.result = null; st.view = null;
     }
     await drawProbes();
     await render();
@@ -227,7 +227,10 @@ exports.activate = function (api, context) {
   // Points inside the window, reduced to min/max pairs per bucket so peaks survive.
   function decimate(xs, ys, lo, hi) {
     const idx = [];
-    for (let i = 0; i < xs.length; i++) if (xs[i] >= lo && xs[i] <= hi || (xs[i + 1] >= lo && xs[i] < lo) || (xs[i - 1] <= hi && xs[i] > hi)) idx.push(i);
+    for (let i = 0; i < xs.length; i++) {
+      const x = xs[i], prev = xs[i - 1], next = xs[i + 1];
+      if ((x >= lo && x <= hi) || (x < lo && (prev >= lo || next >= lo)) || (x > hi && (prev <= hi || next <= hi))) idx.push(i);
+    }
     if (idx.length <= PLOT_POINTS) return {x: idx.map(i => xs[i]), y: idx.map(i => ys[i])};
     const x = [], y = [], per = Math.ceil(idx.length / (PLOT_POINTS / 2));
     for (let k = 0; k < idx.length; k += per) {
@@ -245,21 +248,21 @@ exports.activate = function (api, context) {
   }
   function plot(res, title, yLabel, list, view) {
     const xu = xUnit(res, view.lo, view.hi), series = [];
-    let y0 = Infinity, y1 = -Infinity;
     for (const t of list) {
       const d = decimate(res.x, t.y, view.lo, view.hi);
-      for (const y of d.y) if (Number.isFinite(y)) { y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
       series.push({name: t.name, x: d.x.map(x => x * xu.k), y: d.y});
     }
-    if (!(y1 >= y0)) { y0 = 0; y1 = 1; }
-    for (const [name, c] of [["A", view.a], ["B", view.b]]) if (c >= view.lo && c <= view.hi) series.push({name: "cursor " + name, x: [c * xu.k, c * xu.k], y: [y0, y1]});
-    return {type: "plot", title, xLabel: xu.label, yLabel, xLog: isLog(res), series};
+    const vlines = [];
+    for (const [label, c] of [["A", view.a], ["B", view.b]]) if (Number.isFinite(c)) vlines.push({x: c * xu.k, label});
+    return {type: "plot", size: "large", title, xLabel: xu.label, yLabel, xLog: isLog(res),
+      xRange: [view.lo * xu.k, view.hi * xu.k], series, vlines, zoomCommand: "spice.zoom", cursorCommand: "spice.cursor"};
   }
   function cursorTable(res, list, view, fmt) {
     const xu = xUnit(res, view.lo, view.hi), at = (t, c) => S.at(res.x, t.y, c);
     const rows = [{sig: res.type === "tran" ? "time" : res.xName, a: S.eng(view.a, xu.u), b: S.eng(view.b, xu.u), d: S.eng(view.b - view.a, xu.u)}];
     for (const t of list) { const va = at(t, view.a), vb = at(t, view.b); rows.push({sig: t.name, a: fmt(va), b: fmt(vb), d: fmt(vb - va)}); }
-    if (res.type !== "ac" && list.length) rows.push({sig: "1/Δ", a: "", b: "", d: S.eng(1 / Math.abs(view.b - view.a), res.type === "tran" ? "Hz" : "")});
+    const dx = Math.abs(view.b - view.a);
+    if (res.type !== "ac" && list.length) rows.push({sig: "1/Δ", a: "", b: "", d: dx > 0 ? S.eng(1 / dx, res.type === "tran" ? "Hz" : "") : "—"});
     return {type: "table", columns: [{key: "sig", title: "Cursor"}, {key: "a", title: "A", align: "right"}, {key: "b", title: "B", align: "right"}, {key: "d", title: "Δ", align: "right"}], rows};
   }
   function resultView() {
@@ -297,6 +300,7 @@ exports.activate = function (api, context) {
       {label: "Zoom in", command: "spice.view", args: ["in"]}, {label: "Zoom out", command: "spice.view", args: ["out"]},
       {label: "◀ Pan", command: "spice.view", args: ["left"]}, {label: "Pan ▶", command: "spice.view", args: ["right"]},
       {label: "Zoom to cursors", command: "spice.view", args: ["cursors"]}, {label: "Cursors to view", command: "spice.view", args: ["center"]}, {label: "Fit", command: "spice.view", args: ["fit"]}]});
+    out.push({type: "text", muted: true, text: "Drag across the plot to zoom, Ctrl/⌘+wheel zooms, double-click fits. Click places cursor A, Shift+click cursor B."});
     out.push({type: "form", fields: [
       {key: "a", label: "Cursor A (" + xu.label.replace(/^.*\(|\)$/g, "") + ")", type: "string", value: f(v.a)}, {key: "b", label: "Cursor B", type: "string", value: f(v.b)},
       {key: "lo", label: "View from", type: "string", value: f(v.lo)}, {key: "hi", label: "View to", type: "string", value: f(v.hi)}],
@@ -361,7 +365,7 @@ exports.activate = function (api, context) {
       if (st.result && (st.result.deck !== out.text || st.result.engine !== st.engine)) { st.result = null; st.view = null; }
       await drawProbes();
     } catch (e) {
-      st.error = e.message; st.result = null; st.input = null; st.design = null;
+      st.error = e.message; st.result = null; st.view = null; st.input = null; st.design = null;
       if (painted.size) await drawProbes();
     }
     await render();
@@ -407,7 +411,7 @@ exports.activate = function (api, context) {
   api.commands.register("spice.analysis", guard(async kind => {
     await syncBenches();
     if (st.analysis !== kind && ANALYSES.some(([k]) => k === kind)) {
-      generation++; st.analysis = kind; st.result = null; st.error = null; st.errorRefs = []; await drawProbes();
+      generation++; st.analysis = kind; st.result = null; st.view = null; st.error = null; st.errorRefs = []; await drawProbes();
     }
     await render();
   }));
@@ -417,6 +421,29 @@ exports.activate = function (api, context) {
   api.commands.register("spice.clearProbes", guard(async () => { st.probes = []; await drawProbes(); await render(); }));
   api.commands.register("spice.toggleNetlist", guard(async () => { st.showNetlist = !st.showNetlist; if (st.showNetlist) await refresh(); else await render(); }));
   api.commands.register("spice.view", guard(async action => { viewAction(action); await render(); }));
+  api.commands.register("spice.zoom", guard(async o => {
+    const r = st.result?.res, v = st.view; if (!r || !v) return null;
+    const full = initialView(r); if (!full) return null;
+    if (o?.fit) {
+      v.lo = full.lo; v.hi = full.hi;
+    } else if (Number.isFinite(o?.x0) && Number.isFinite(o?.x1) && o.x1 > o.x0) {
+      const k = xUnit(r, v.lo, v.hi).k;
+      const a = Math.max(full.lo, o.x0 / k), b = Math.min(full.hi, o.x1 / k);
+      const f0 = ax(r, full.lo), f1 = ax(r, full.hi);
+      if (b > a && (!isLog(r) || a > 0) && ax(r, b) - ax(r, a) > (f1 - f0) * 1e-6) { v.lo = a; v.hi = b; }
+    }
+    await render();
+    return v;
+  }));
+  api.commands.register("spice.cursor", guard(async o => {
+    const r = st.result?.res, v = st.view; if (!r || !v || !Number.isFinite(o?.x)) return null;
+    const full = initialView(r); if (!full) return null;
+    const k = xUnit(r, v.lo, v.hi).k;
+    const x = Math.max(full.lo, Math.min(full.hi, o.x / k));
+    if (!isLog(r) || x > 0) v[o.cursor === "b" ? "b" : "a"] = x;
+    await render();
+    return v;
+  }));
   api.commands.register("spice.cursors", guard(async values => {
     const r = st.result?.res, v = st.view; if (!r || !v) return;
     lib();
