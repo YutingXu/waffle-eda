@@ -31,7 +31,7 @@
 // Pure model (headless, tests/dock.cjs): BUILTINS, builtin(key), normalize(layout), locate(layout, id),
 // remove(layout, id), move(layout, id, target), place(layout, id, area), activate(layout, id), isCustom(layout).
 globalThis.WaffleDock = (() => {
-  const PREF = "workbench.layout", NAMED = "workbench.layouts", SLOTS = "workbench.kindLayouts", AUTO = "general.layoutByKind";
+  const PREF = "workbench.layout", NAMED = "workbench.layouts", SLOTS = "workbench.kindLayouts", AUTO = "general.layoutByKind", TOOL_SLOTS = "workbench.toolSlots";
   const AREAS = ["left", "right", "bottom"];
   const MIN = {left: 160, right: 180, bottom: 90, group: 64, floatW: 220, floatH: 140};
   const AREA_NAME = {left: "left side bar", right: "right side bar", bottom: "bottom panel", float: "a floating window"};
@@ -133,7 +133,8 @@ globalThis.WaffleDock = (() => {
     take(o, id);
     if (t.area === "float" && t.mode !== "tab") {
       const r = t.rect || {};
-      o.floats.push({panels: [id], active: id, size: null, x: r.x ?? 120, y: r.y ?? 120, w: r.w ?? 320, h: r.h ?? 360});
+      const minW = Math.max(MIN.floatW, t.minW || 0), minH = Math.max(MIN.floatH, t.minH || 0);
+      o.floats.push({panels: [id], active: id, size: null, x: r.x ?? 120, y: r.y ?? 120, w: Math.max(minW, r.w ?? 320), h: Math.max(minH, r.h ?? 360)});
     } else if (t.mode === "tab") {tg.panels.push(id); tg.active = id;}
     else if (t.mode === "before" || t.mode === "after") {
       const i = list.indexOf(tg); list.splice(t.mode === "before" ? i : i + 1, 0, {panels: [id], active: id, size: null});
@@ -173,14 +174,23 @@ globalThis.WaffleDock = (() => {
     const p = locate(L, "projects"), c = locate(L, "components"), r = locate(L, "properties");
     return !!L.closed?.length || !(p?.where === "left" && p.index === 0 && p.group.panels.length === 1 && r?.where === "right" && c?.group === r.group && r.group.active === "properties");
   }
+  function stripTransient(input, transientIds) {
+    if (!input || !transientIds?.size) return normalize(input);
+    const o = clone(input);
+    for (const a of AREAS) o.areas[a] = (o.areas[a] || []).map(g => ({...g, panels: (g.panels || []).filter(id => !transientIds.has(id))})).filter(g => g.panels.length);
+    o.floats = (o.floats || []).map(f => ({...f, panels: (f.panels || []).filter(id => !transientIds.has(id))})).filter(f => f.panels.length);
+    const out = normalize(o);
+    if (typeof input.name === "string") out.name = input.name.slice(0, 80);
+    return out;
+  }
 
   // ------------------------------------------------------------------ DOM
   const D = globalThis.document;
   const live = !!(D && D.getElementById && D.getElementById("workbench"));
-  if (!live) return {BUILTINS, KNOWN, MIN, builtin, normalize, locate, remove, move, place, activate, isCustom, restoreLayout, register() {}, current: () => null};
+  if (!live) return {BUILTINS, KNOWN, MIN, builtin, normalize, locate, remove, move, place, activate, isCustom, stripTransient, restoreLayout, register() {}, registerTool() {}, unregisterTool() {}, current: () => null};
 
-  const reg = new Map(); // id -> {id, title, el, action, startup, area, scope}
-  let L = null, host = null, queued = false, saveTimer = 0, drag = null, lastFocused = null, kindSeen = D.body.dataset.kind || "", applying = false, pendingInto = null;
+  const reg = new Map(); // id -> {id, title, el, action, startup, area, scope, transient, ...}
+  let L = null, host = null, queued = false, saveTimer = 0, drag = null, lastFocused = null, kindSeen = D.body.dataset.kind || "", applying = false, pendingInto = null, floatZ = 1, floatsRoot = null;
   const pref = (k, fallback) => {try {const v = globalThis.WafflePref?.get(k); return v === undefined ? fallback : v;} catch {return fallback;}};
   const setPref = (k, v) => {try {globalThis.WafflePref?.set(k, v);} catch {}};
   // Plain DOM (as classedElement): a saved layout loads this module mid-parse, before nav-common.js.
@@ -195,7 +205,15 @@ globalThis.WaffleDock = (() => {
     return b;
   };
   const areaEl = a => a === "left" ? D.getElementById("navigator") : a === "right" ? D.getElementById("properties") : a === "bottom" ? bottomEl() : null;
-  const isOpen = p => !!p?.el && p.el.isConnected && !p.el.hidden;
+  function scopeMatches(p, kind) {
+    if (!p?.scope || p.scope === "any") return true;
+    if (!kind) return false;
+    return Array.isArray(p.scope) ? p.scope.includes(kind) : p.scope === kind;
+  }
+  const inHostDoc = p => p.el.ownerDocument === D || (p.host === "window" && !!globalThis.WaffleHostDocuments?.has?.(p.el.ownerDocument));
+  // A scope hides a transient tool on the wrong document kind. For registered panels (Pour Manager)
+  // the scope only gates opening, as before: they stay open across document kinds.
+  const isOpen = p => !!p?.el && p.el.isConnected && inHostDoc(p) && (p.host === "window" || (!p.el.hidden && (!p.transient || scopeMatches(p, kindSeen))));
   const title = p => p.title || p.id;
 
   // ---- registration and adoption
@@ -280,7 +298,10 @@ globalThis.WaffleDock = (() => {
       g = el("div", "dock-group " + cls); g.dataset.dockGroup = key;
       const tabs = el("div", "dock-tabs ui-tabs ui-editor-tab-strip"), tablist = el("div", "visually-hidden"); tabs.dataset.tabStrip = "dock";
       tablist.setAttribute("role", "tablist");
-      tabs.append(tablist, moreButton());
+      // A front tool's status badge sits here where the strip is wide (toolChrome below); empty otherwise.
+      const lead = el("span", "ui-tool-strip-lead");
+      tabs.append(tablist, lead, moreButton());
+      for (const slot of [lead, tabs.querySelector(".ui-tool-strip-end")]) slotObserver?.observe(slot, {subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["hidden"]});
       const body = el("div", "dock-body");
       // The outline's heading for the front panel, whose own heading the tab replaces (visually hidden).
       const heading = el("h2", "visually-hidden dock-heading");
@@ -308,7 +329,8 @@ globalThis.WaffleDock = (() => {
     over.setAttribute("aria-haspopup", "menu"); over.setAttribute("aria-expanded", "false");
     chevrons.setAttribute("class", "icon"); chevrons.setAttribute("aria-hidden", "true"); use.setAttribute("href", "#i-chevrons"); chevrons.append(use);
     over.append(chevrons, el("span", "ui-overflow-n"));
-    wrap.append(over, b); globalThis.WaffleWorkbench?.wholePixels(over); // on whole pixels, as the tabs are
+    // Between them, a front tool's own controls (toolChrome below); empty for any other panel.
+    wrap.append(over, el("span", "ui-tool-strip-end"), b); globalThis.WaffleWorkbench?.wholePixels(over); // on whole pixels, as the tabs are
     return wrap;
   }
   function setOverflow(over, n) {
@@ -331,6 +353,15 @@ globalThis.WaffleDock = (() => {
     for (let i = 0, spare = budget - sum(widths); spare > 0 && i < widths.length; i++) if (widths[i] < natural[i]) {widths[i]++; spare--;}
     tabs.forEach((t, i) => t.style.setProperty("--dock-tab-w", widths[i] + "px"));
   }
+  // The full width of what a tool put after the tabs (its status badge), however little room it has now.
+  function leadWidth(strip) {
+    const lead = strip.querySelector(":scope > .ui-tool-strip-lead");
+    if (!lead?.firstElementChild) return 0;
+    lead.style.flex = "none";
+    const w = Math.ceil(lead.getBoundingClientRect().width);
+    lead.style.flex = "";
+    return w;
+  }
   function fitTabs(strip) {
     const wrap = strip.querySelector(":scope > .dock-tab-overflow");
     if (!wrap) return;
@@ -343,6 +374,9 @@ globalThis.WaffleDock = (() => {
     const natural = tabs.map(t => Math.ceil(t.getBoundingClientRect().width - .01)), mins = natural.map(w => Math.min(w, least));
     const sum = list => list.reduce((a, b) => a + b, 0);
     let budget = strip.clientWidth - wrap.offsetWidth;
+    // A front tool's status badge follows the tabs (toolChrome). It takes the room the tabs can spare above their
+    // minimum widths, so a long tab name ends in an ellipsis before the status is cut short.
+    budget -= Math.min(leadWidth(strip), Math.max(0, budget - sum(mins)));
     strip.scrollLeft = 0;
     if (sum(natural) > budget) {
       strip.classList.add("dock-tabs-shrink");
@@ -407,6 +441,13 @@ globalThis.WaffleDock = (() => {
     openPanel(id);
   }
   const stripObserver = typeof ResizeObserver === "function" ? new ResizeObserver(entries => {for (const en of entries) fitTabs(en.target);}) : null;
+  // A tool changes its badge and its strip controls while it is open: the strip then fits its tabs again, once per frame.
+  const refit = new Set();
+  const slotObserver = typeof MutationObserver === "function" ? new MutationObserver(list => {
+    const first = !refit.size;
+    for (const m of list) {const strip = (m.target.nodeType === 1 ? m.target : m.target.parentElement)?.closest(".dock-tabs"); if (strip) refit.add(strip);}
+    if (first && refit.size) requestAnimationFrame(() => {const strips = [...refit]; refit.clear(); for (const strip of strips) if (strip.isConnected) fitTabs(strip);});
+  }) : null;
   // A tab is its panel's name, in a label that can end in an ellipsis when the strip shrinks its tabs.
   function tabLabel(t, p) {
     let name = t.querySelector(":scope > .dock-tab-label");
@@ -478,9 +519,36 @@ globalThis.WaffleDock = (() => {
     motion.enter(indicator,{from:{transform:"translateX(" + x(previous) + "px) scaleX(" + (previous.width / next.width) + ")"},
       to:{transform:to},duration:"base",done:() => {indicator.remove(); strip.classList.remove("dock-sliding");}});
   }
+  function syncHostState(p, hostName, tabbed) {
+    if (!p?.el) return;
+    const nextHost = hostName || "float";
+    const nextTabbed = !!tabbed;
+    const prevHost = p.host || p.el.dataset.dockHost || "";
+    const prevTabbed = p.el.dataset.dockTabbed === "true";
+    p.host = nextHost;
+    p.el.dataset.dockHost = nextHost;
+    p.el.dataset.dockTabbed = String(nextTabbed);
+    if (prevHost !== nextHost || prevTabbed !== nextTabbed) {
+      const width = Math.round(p.el.getBoundingClientRect().width) || 0;
+      const detail = {host: nextHost, tabbed: nextTabbed, width};
+      try { p.onHostChange?.(detail); } catch {}
+      try { p.el.dispatchEvent(new CustomEvent("ui-tool-host-change", {detail})); } catch {}
+    }
+  }
+  // A tool's tab strip is its title bar, so the front tool's own chrome rides in it: Float and Pop out with the strip's
+  // other actions and, where the strip is wide (a floating window, the bottom bar), its status badge after the tabs and
+  // its header actions before Pop out (WaffleToolSurface places them). A side bar has no room beside its tabs, so there
+  // the badge and the actions keep a row under them. A tool behind another tab takes its chrome back.
+  function toolChrome(strip, ps, front, where) {
+    const lead = strip.querySelector(":scope > .ui-tool-strip-lead"), end = strip.querySelector(":scope > .dock-tab-overflow > .ui-tool-strip-end");
+    if (!lead || !end) return;
+    for (const p of ps) if (p.transient && p !== front) {try {p.placeChrome?.(null);} catch {}}
+    if (front?.transient && front.placeChrome) {try {front.placeChrome({lead: where === "left" || where === "right" ? null : lead, end});} catch {}}
+    else if (lead.firstChild || end.firstChild) {lead.replaceChildren(); end.replaceChildren();}
+  }
   function fillGroup(g, gr, where) {
     // A panel its module moved into a dialog of its own (Calculators' float button) is left there.
-    const body = g.lastElementChild, ps = gr.panels.map(id => reg.get(id)).filter(p => p?.el && !p.el.closest("dialog"));
+    const body = g.lastElementChild, ps = gr.panels.map(id => reg.get(id)).filter(p => p?.el && !p.el.closest("dialog") && p.el.ownerDocument === D);
     // Move only what is out of place: re-parenting resets a panel's scroll position.
     let i = 0;
     for (const p of ps) {if (body.children[i] !== p.el) body.insertBefore(p.el, body.children[i] || null); i++;}
@@ -496,15 +564,18 @@ globalThis.WaffleDock = (() => {
       p.el.classList.add("dock-tabbed");
       if (!p.el.hasAttribute("role")) {p.el.dataset.dockRole = "1"; p.el.setAttribute("role", "tabpanel");}
       if (p.el.dataset.dockRole) p.el.setAttribute("aria-labelledby", "dock-tab-" + slug(p.id));
+      // Every panel has its tab, so a tool is always "tabbed": the tab carries its title and its close.
+      syncHostState(p, where, true);
     }
     renderTabs(g, gr, open, (where === "float" ? "Floating" : AREA_NAME[where].replace(/^./, c => c.toUpperCase())) + " tabs");
+    toolChrome(strip, ps, open.find(p => p.id === gr.active), where);
     nameGroup(g, reg.get(gr.active));
     if (switched) animateTabChange(strip,priorRect);
     g.classList.toggle("dock-empty", !open.length);
     // Sized to its content only while a group below it shares the area: dock-fill (render(), the drop preview) wins in dock.css.
     g.classList.toggle("dock-auto", !!gr.auto && !gr.size);
     g.style.flex = gr.size ? "0 0 " + gr.size + "px" : "";
-    return open.length;
+    return {open, count: open.length};
   }
   // The group's hidden h2 names its front panel for the outline (dock.css hides the panel's own title), unless a
   // heading of its own still shows (an extension panel that titles itself further down).
@@ -537,7 +608,7 @@ globalThis.WaffleDock = (() => {
         const anchor = box.querySelector(":scope > .dock-sash-" + a);
         const want = [...box.querySelectorAll(":scope > .dock-group")][i];
         if (want !== g) box.insertBefore(g, want || anchor || null);
-        const n = fillGroup(g, gr, a);
+        const {count: n} = fillGroup(g, gr, a);
         // A sash between this group and the visible one before it.
         let s = g.previousElementSibling?.matches?.(".dock-sash-group") ? g.previousElementSibling : null;
         if (n && prevVisible != null) {
@@ -579,8 +650,23 @@ globalThis.WaffleDock = (() => {
     host?.revealInspector?.();
     if (focus && focus !== D.activeElement && focus.isConnected && !focus.closest(".dock-inactive")) try {focus.focus({preventScroll: true});} catch {}
   }
+  function ensureFloatsRoot() {
+    if (!floatsRoot || !floatsRoot.isConnected) {
+      floatsRoot = D.getElementById("dock-floats") || el("div", "dock-floats");
+      floatsRoot.id = "dock-floats";
+      if (!floatsRoot.isConnected) {
+        const foot = D.querySelector("body > .statusbar");
+        if (foot) foot.before(floatsRoot); else D.body.append(floatsRoot);
+      }
+    }
+    return floatsRoot;
+  }
+  function promoteFloat(w) {
+    if (w) w.style.zIndex = String(++floatZ);
+  }
   function renderFloats() {
     const keep = new Set();
+    const container = L.floats.length ? ensureFloatsRoot() : null;
     L.floats.forEach((f, i) => {
       const key = "float:" + i; keep.add(key);
       let w = D.querySelector('.dock-float[data-dock-float="' + key + '"]');
@@ -592,17 +678,23 @@ globalThis.WaffleDock = (() => {
         strip.tabIndex = 0; strip.setAttribute("role", "group");
         const back = el("button", "dock-float-dock ui-chrome-action ui-chrome-action-compact", "Dock"); back.type = "button"; back.dataset.hover = "ink";
         strip.querySelector(":scope > .dock-tab-overflow > .dock-tab-more").before(back);
-        w.append(g); D.body.append(w);
+        w.append(g); container.append(w);
+        promoteFloat(w);
         floatObserver?.observe(w);
+      } else if (container && w.parentElement !== container) {
+        container.append(w);
       }
       const g = w.querySelector(":scope > .dock-group");
-      const n = fillGroup(g, f, "float");
+      const {open, count: n} = fillGroup(g, f, "float");
       const t = title(reg.get(f.active) || {id: "Panel"});
       const back = w.querySelector(".dock-float-dock"); back.title = "Dock " + t + " back to its side bar"; back.setAttribute("aria-label", back.title);
       g.firstElementChild.setAttribute("aria-label", t + " floating window: arrows move, Alt+arrows resize");
       w.setAttribute("aria-label", t + " (floating)");
       w.hidden = !n;
-      const vw = innerWidth || 1200, vh = innerHeight || 800, top = captionTop(), fw = Math.min(f.w, vw - 16), fh = Math.min(f.h, vh - 16 - top);
+      const minW = Math.max(MIN.floatW, ...open.map(p => p.minSize?.w || 0));
+      const minH = Math.max(MIN.floatH, ...open.map(p => p.minSize?.h || 0));
+      w.style.minWidth = minW + "px"; w.style.minHeight = minH + "px";
+      const vw = innerWidth || 1200, vh = innerHeight || 800, top = captionTop(), fw = Math.min(Math.max(f.w, minW), vw - 16), fh = Math.min(Math.max(f.h, minH), vh - 16 - top);
       Object.assign(w.style, {left: Math.max(0, Math.min(f.x, vw - fw)) + "px", top: Math.max(top, Math.min(f.y, vh - fh)) + "px", width: fw + "px", height: fh + "px"});
     });
     for (const w of D.querySelectorAll(".dock-float")) if (!keep.has(w.dataset.dockFloat)) {
@@ -627,8 +719,47 @@ globalThis.WaffleDock = (() => {
   }
 
   // ---- persistence
+  function readToolSlots() {
+    const raw = pref(TOOL_SLOTS, {});
+    return raw && typeof raw === "object" && !Array.isArray(raw) ? {...raw} : {};
+  }
+  function saveWindowSlot(id, bounds) {
+    const p = reg.get(id);
+    if (!p?.transient || p.rememberPosition === false) return;
+    if (bounds) {
+      p.windowBounds = {
+        x: Math.round(bounds.x ?? 80),
+        y: Math.round(bounds.y ?? 80),
+        w: Math.round(bounds.w ?? 480),
+        h: Math.round(bounds.h ?? 420),
+      };
+    }
+    if (!p.windowBounds) return;
+    const slots = readToolSlots();
+    slots[id] = {where: "window", ...p.windowBounds};
+    setPref(TOOL_SLOTS, slots);
+  }
+  function saveToolSlot(id) {
+    const p = reg.get(id);
+    if (!p?.transient || p.rememberPosition === false) return;
+    if (p.host === "window") { saveWindowSlot(id); return; }
+    const at = locate(L, id);
+    if (!at) return;
+    const slots = readToolSlots();
+    // The last OS window rectangle outlives a dock-back, so Pop out reopens the window where it was.
+    const prev = slots[id], win = prev?.where === "window" ? {x: prev.x, y: prev.y, w: prev.w, h: prev.h} : prev?.win;
+    if (at.where === "float") {
+      slots[id] = {where: "float", x: Math.round(at.group.x), y: Math.round(at.group.y), w: Math.round(at.group.w), h: Math.round(at.group.h)};
+    } else {
+      slots[id] = {where: at.where, group: at.index};
+    }
+    if (win && Number.isFinite(win.x) && Number.isFinite(win.y)) slots[id].win = win;
+    setPref(TOOL_SLOTS, slots);
+  }
+  function toolSlot(id) { return readToolSlots()[id] || null; }
   function snapshot() {
-    const o = clone(L);
+    const transientIds = new Set([...reg.values()].filter(p => p.transient).map(p => p.id));
+    const o = transientIds.size ? stripTransient(L, transientIds) : clone(L);
     // A narrow window hides both side bars by itself: keep the collapsed state chosen at full width.
     if (!matchMedia("(max-width:620px)").matches) {o.hide = {}; for (const a of ["left", "right"]) if (D.body.classList.contains("hide-" + a)) o.hide[a] = true;}
     delete o.open; delete o.closed;
@@ -659,18 +790,155 @@ globalThis.WaffleDock = (() => {
     return close;
   }
   function closePanel(id) {
-    const p = reg.get(id); if (!p || !isOpen(p)) return;
-    const current = D.activeElement, group = current?.closest(".dock-group");
-    const back = current?.dataset.dockTab === id || current?.dataset.dockClose === id || p.el.contains(current);
-    // A startup panel has no module: the dock hides it (a side bar left with nothing open folds away).
-    const b = !p.startup && opener(p);
-    if (p.startup) p.el.hidden = true; else if (b) b.click(); else if (p.action) host?.act?.(p.action);
+    const p = reg.get(id); if (!p || (!p.transient && !isOpen(p))) return;
+    const current = D.activeElement, group = current?.closest?.(".dock-group");
+    const back = current?.dataset.dockTab === id || current?.dataset.dockClose === id || p.el?.contains(current);
+    // A tool closes itself. A startup panel has no module: the dock hides it (a side bar left with nothing
+    // open folds away).
+    if (p.transient && typeof p.requestClose === "function") p.requestClose();
+    else if (p.startup) p.el.hidden = true;
+    else {
+      const b = opener(p);
+      if (b) b.click(); else if (p.action) host?.act?.(p.action);
+    }
     if (back) requestAnimationFrame(() => {
       if (isOpen(p) || (D.activeElement !== D.body && D.activeElement !== current)) return;
       if (!group?.getClientRects().length) {globalThis.WaffleShell?.focusEditor(); return;}
       const tab = group.querySelector(".dock-tabs:not([hidden]) .dock-tab[aria-selected=true]");
       if (tab) tab.focus(); else globalThis.WaffleShell?.focusEditor();
     });
+  }
+  function defaultFloatRect(spec) {
+    const vw = innerWidth || 1200, vh = innerHeight || 800, top = captionTop();
+    const minW = Math.max(MIN.floatW, spec.minSize?.w || 0), minH = Math.max(MIN.floatH, spec.minSize?.h || 0);
+    const w = Math.min(vw - 24, Math.max(minW, spec.defaultSize?.w || 480));
+    const h = Math.min(vh - top - 24, Math.max(minH, spec.defaultSize?.h || 420));
+    const x = Math.max(0, Math.round((vw - w) / 2));
+    const y = Math.max(top, Math.round(top + (vh - top - h) * 0.35));
+    return {x, y, w: Math.round(w), h: Math.round(h)};
+  }
+  function registerTool(spec) {
+    if (!spec?.id || !spec.element) return null;
+    const id = spec.id, node = spec.element;
+    node.id ||= "dock-panel-" + slug(id);
+    node.dataset.dockPanel = id;
+    node.hidden = false;
+    const p = {
+      id,
+      title: spec.title || id,
+      el: node,
+      area: spec.preferredDockArea || "right",
+      scope: spec.scope || "any",
+      transient: true,
+      defaultHost: spec.defaultHost || "float",
+      defaultSize: spec.defaultSize || null,
+      minSize: spec.minSize || null,
+      rememberPosition: spec.rememberPosition !== false,
+      tearable: spec.tearable !== false,
+      onHostChange: spec.onHostChange || null,
+      placeChrome: spec.placeChrome || null,
+      requestClose: spec.requestClose || null,
+    };
+    reg.set(id, p);
+    const saved = p.rememberPosition ? readToolSlots()[id] : null;
+    if (saved?.where === "float") {
+      const vw = innerWidth || 1200, vh = innerHeight || 800, top = captionTop();
+      const minW = Math.max(MIN.floatW, p.minSize?.w || 0), minH = Math.max(MIN.floatH, p.minSize?.h || 0);
+      const w = Math.min(vw - 16, Math.max(minW, saved.w || p.defaultSize?.w || 480));
+      const h = Math.min(vh - top - 16, Math.max(minH, saved.h || p.defaultSize?.h || 420));
+      const x = Math.max(0, Math.min(saved.x ?? 80, vw - w));
+      const y = Math.max(top, Math.min(saved.y ?? top + 40, vh - h));
+      L = move(L, id, {area: "float", rect: {x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h)}, minW, minH});
+    } else if (saved && AREAS.includes(saved.where)) {
+      const list = L.areas[saved.where];
+      let g = typeof saved.group === "number" && list[saved.group] && !list[saved.group].auto ? saved.group : -1;
+      if (g < 0) list.forEach((x, i) => { if (!x.auto) g = i; });
+      L = move(L, id, g >= 0 ? {area: saved.where, mode: "tab", group: g} : {area: saved.where, mode: "end"});
+    } else if (AREAS.includes(p.defaultHost)) {
+      L = place(L, id, p.defaultHost);
+    } else {
+      const rect = defaultFloatRect(saved?.where === "window" ? {...p, defaultSize: {w: saved.w || p.defaultSize?.w, h: saved.h || p.defaultSize?.h}} : p);
+      L = move(L, id, {area: "float", rect, minW: p.minSize?.w, minH: p.minSize?.h});
+    }
+    p.wasOpen = isOpen(p);
+    opened(p);
+    render();
+    focusTool(id);
+    if (p.tearable) globalThis.WaffleLazy?.prefetch?.(["WaffleToolWindow"]);
+    return p;
+  }
+  function unregisterTool(id) {
+    const p = reg.get(id); if (!p) return;
+    saveToolSlot(id);
+    L = remove(L, id);
+    reg.delete(id);
+    if (p.el?.isConnected && p.el.ownerDocument === D) p.el.remove();
+    render();
+  }
+  function setToolTitle(id, nextTitle) {
+    const p = reg.get(id); if (!p) return;
+    const next = nextTitle || id;
+    if (p.title === next) return;
+    p.title = next;
+    render();
+  }
+  function setHostState(id, hostName, extra = {}) {
+    const p = reg.get(id); if (!p) return;
+    if (hostName === "window") {
+      const prev = locate(L, id);
+      if (prev) {
+        p.preDetachSlot = {
+          where: prev.where,
+          index: prev.index,
+          rect: prev.where === "float" ? {x: prev.group.x, y: prev.group.y, w: prev.group.w, h: prev.group.h} : null,
+        };
+        L = remove(L, id);
+      }
+      if (extra.bounds) {
+        p.windowBounds = {
+          x: Math.round(extra.bounds.x ?? 80),
+          y: Math.round(extra.bounds.y ?? 80),
+          w: Math.round(extra.bounds.w ?? 480),
+          h: Math.round(extra.bounds.h ?? 420),
+        };
+      }
+    }
+    // In its own window the tool is no tab panel: drop the role and the label that named a dock tab
+    // (the surface's own aria-label names it there). Docking back makes it a tab panel again.
+    if (hostName === "window" && p.el.dataset.dockRole) {
+      p.el.removeAttribute("role"); p.el.removeAttribute("aria-labelledby"); delete p.el.dataset.dockRole;
+      p.el.classList.remove("dock-inactive");
+    }
+    syncHostState(p, hostName, !!extra.tabbed);
+    if (hostName === "window") render();
+  }
+  function dockTool(id, area) {
+    const p = reg.get(id); if (!p) return;
+    const dest = AREAS.includes(area) ? area : (p.area || "right");
+    const list = L.areas[dest];
+    let g = -1;
+    if (p.preDetachSlot?.where === dest && list[p.preDetachSlot.index] && !list[p.preDetachSlot.index].auto) {
+      g = p.preDetachSlot.index;
+    } else {
+      list.forEach((x, i) => { if (!x.auto) g = i; });
+    }
+    p.preDetachSlot = null;
+    moveTo(id, g >= 0 ? {area: dest, mode: "tab", group: g} : {area: dest, mode: "end"});
+    focusTool(id);
+  }
+  function floatTool(id, rect) {
+    const p = reg.get(id); if (!p) return;
+    const saved = p.rememberPosition ? readToolSlots()[id] : null;
+    const r = rect || (saved?.where === "float" ? saved : defaultFloatRect(p));
+    moveTo(id, {area: "float", rect: {x: r.x, y: r.y, w: r.w, h: r.h}, minW: p.minSize?.w, minH: p.minSize?.h});
+    focusTool(id);
+  }
+  function focusTool(id) {
+    const p = reg.get(id); if (!p) return false;
+    const at = locate(L, id);
+    if (at?.where === "float") promoteFloat(D.querySelector('.dock-float[data-dock-float="float:' + at.index + '"]'));
+    if (at) { L = activate(L, id); render(); }
+    return focusPanel(p);
   }
   // Show a panel (WaffleWorkbench.revealPanel, for every command that shows a panel: the Properties menu item, F2
   // rename; Place › Component): a closed startup panel opens, its side bar unfolds and its tab comes to the front.
@@ -707,6 +975,8 @@ globalThis.WaffleDock = (() => {
   // Window › Panels: open a closed panel, bring one behind a tab to the front, or close the front one.
   function toggle(id) {
     const p = reg.get(id);
+    // A torn-off tool has no slot in the layout: bring its window forward.
+    if (p?.transient && p.host === "window") {globalThis.WaffleToolWindow?.focus?.(id); return;}
     if (!isOpen(p)) {openPanel(id); return;}
     const at = locate(L, id);
     if (!at) return;
@@ -722,16 +992,36 @@ globalThis.WaffleDock = (() => {
   }
   function apply(layout, {quiet = false, name = null} = {}) {
     applying = true;
+    const preserved = [];
+    if (L) {
+      // Every registered tool keeps its place, including one its scope hides on this document
+      // kind: dropping it from the layout would leave its node unmanaged in the side bar.
+      for (const p of reg.values()) {
+        if (!p.transient || p.host === "window" || !p.el?.isConnected) continue;
+        const at = locate(L, p.id);
+        if (at) preserved.push({p, at});
+      }
+    }
     const want = normalize(layout);
     if (name) want.name = name;
-    L = reg.size ? [...reg.values()].reduce((acc, p) => place(acc, p.id, p.area), want) : want;
+    L = reg.size ? [...reg.values()].filter(p => !p.transient).reduce((acc, p) => place(acc, p.id, p.area), want) : want;
+    for (const {p, at} of preserved) {
+      if (at.where === "float") {
+        L = move(L, p.id, {area: "float", rect: {x: at.group.x, y: at.group.y, w: at.group.w, h: at.group.h}, minW: p.minSize?.w, minH: p.minSize?.h});
+      } else {
+        const list = L.areas[at.where];
+        let g = typeof at.index === "number" && list[at.index] && !list[at.index].auto ? at.index : -1;
+        if (g < 0) list.forEach((x, i) => { if (!x.auto) g = i; });
+        L = move(L, p.id, g >= 0 ? {area: at.where, mode: "tab", group: g} : {area: at.where, mode: "end"});
+      }
+    }
     if (name) L.name = name;
     const narrow = matchMedia("(max-width:620px)").matches;
     if (!narrow) for (const a of ["left", "right"]) collapse(a, !!want.hide[a]);
     applyClosed(want.closed);
     if (Array.isArray(want.open)) {
       const keep = new Set(want.open);
-      for (const p of reg.values()) if (!p.startup && isOpen(p) && !keep.has(p.id)) closePanel(p.id);
+      for (const p of reg.values()) if (!p.startup && !p.transient && isOpen(p) && !keep.has(p.id)) closePanel(p.id);
       for (const id of want.open) openPanel(id);
     }
     render(); save();
@@ -741,7 +1031,7 @@ globalThis.WaffleDock = (() => {
   function named() {const n = pref(NAMED, {}); return n && typeof n === "object" && !Array.isArray(n) ? n : {};}
   function applyBuiltin(key) {const b = builtin(key); if (b) apply(b, {name: b.name});}
   function applyNamed(name) {const n = named()[name]; if (n) apply({...n, open: n.open || []}, {name}); else info("No layout named " + name + ".");}
-  function currentOpen() {return [...reg.values()].filter(p => !p.startup && isOpen(p)).map(p => p.id);}
+  function currentOpen() {return [...reg.values()].filter(p => !p.startup && !p.transient && isOpen(p)).map(p => p.id);}
 
   // ---- menus
   function syncMenus() {
@@ -837,8 +1127,13 @@ globalThis.WaffleDock = (() => {
       const id = which.value; if (!id) return true;
       let t = JSON.parse(where.value || "null"); if (!t) return true;
       if (t.area === "float") t = {area: "float", rect: {x: Math.round((innerWidth - 340) / 2), y: Math.round((innerHeight - 380) / 3), w: 340, h: 380}};
-      moveTo(id, t);
-      setTimeout(() => focusPanel(reg.get(id)), 0);
+      const p = reg.get(id);
+      if (p?.host === "window" && globalThis.WaffleToolWindow?.redock) {
+        globalThis.WaffleToolWindow.redock(id, t);
+      } else {
+        moveTo(id, t);
+        setTimeout(() => focusPanel(reg.get(id)), 0);
+      }
       return true;
     };
     const key = globalThis.WaffleKeymap?.hintKey("focus-part-next", host?.doc?.()?.kind);
@@ -862,7 +1157,9 @@ globalThis.WaffleDock = (() => {
     L = move(L, id, target);
     const at = locate(L, id);
     if (at && (at.where === "left" || at.where === "right") && D.body.classList.contains("hide-" + at.where)) collapse(at.where, false);
-    render(); save();
+    render();
+    if (reg.get(id)?.transient) saveToolSlot(id);
+    else save();
     if (at && (!before || before.where !== at.where || before.index !== at.index)) info("Moved " + title(reg.get(id) || {id}) + " to " + (target.mode === "tab" ? "a tab in the " : target.mode === "before" || target.mode === "after" ? "a new group in the " : at.where === "float" ? "" : "the ") + AREA_NAME[at.where] + ".");
   }
 
@@ -928,53 +1225,82 @@ globalThis.WaffleDock = (() => {
   }
 
   // ---- drag and drop
-  const HANDLE = ".dock-tab, [data-dock-panel] > header, [data-dock-panel] > .pane-heading, [data-dock-panel] > .script-bar";
-  const NOT_HANDLE = "input,select,textarea,a,[contenteditable],.dock-tab-close,header button:not(.dock-tab),.pane-heading button";
+  const HANDLE = ".dock-tab, [data-dock-panel] > .ui-tool-head, [data-dock-panel] > .ui-split-head, [data-dock-panel] > header, [data-dock-panel] > .pane-heading, [data-dock-panel] > .script-bar";
+  const NOT_HANDLE = "input,select,textarea,a,[contenteditable],[role=tab],[data-no-drag],.dock-tab-close,button:not(.dock-tab)";
   function startDrag(e) {
     if (e.button !== 0 || drag || matchMedia("(max-width:620px)").matches) return;
-    const h = e.target.closest?.(HANDLE); if (!h || e.target.closest(NOT_HANDLE) && !e.target.closest(".dock-tab")) return;
-    const id = h.dataset.dockTab || h.parentElement?.dataset.dockPanel; if (!id || !reg.get(id)) return;
-    drag = {id, x: e.clientX, y: e.clientY, started: false, pointer: e.pointerId, target: null};
+    const h = e.target.closest?.(HANDLE); if (!h || (e.target.closest(NOT_HANDLE) && !e.target.closest(".dock-tab"))) return;
+    const id = h.dataset.dockTab || h.closest("[data-dock-panel]")?.dataset.dockPanel;
+    const p = id && reg.get(id);
+    if (!p) return;
+    if (p.tearable) globalThis.WaffleLazy?.need?.("WaffleToolWindow")?.catch?.(() => {});
+    const fw = h.closest(".dock-float"), fr = fw?.getBoundingClientRect();
+    drag = {id, x: e.clientX, y: e.clientY, started: false, pointer: e.pointerId, target: null, outsideDetach: false,
+      baseTitle: title(p), offX: fr ? e.clientX - fr.left : 40, offY: fr ? e.clientY - fr.top : 12};
     addEventListener("pointermove", dragMove, true); addEventListener("pointerup", dragEnd, true); addEventListener("pointercancel", dragCancel, true);
     addEventListener("keydown", dragKey, true);
+  }
+  function setGhostDetach(ghost, baseTitle, detach) {
+    if (!ghost) return;
+    const text = detach ? "Detach to window" : baseTitle;
+    if (ghost.textContent !== text) ghost.textContent = text;
+    ghost.toggleAttribute("data-detach", !!detach);
+  }
+  function showPreview(preview, t) {
+    const r = t?.rect;
+    preview.hidden = !r;
+    const motion = globalThis.WaffleMotion;
+    if (motion?.butterEnabled()) {
+      if (drag) drag.hasMotionGuide = true;
+      motion.placeBox(preview, r, {direct: t?.target?.area === "float"});
+    } else {
+      if (drag?.hasMotionGuide) { motion?.placeBox(preview, null); drag.hasMotionGuide = false; }
+      if (r) Object.assign(preview.style, {left: r.left + "px", top: r.top + "px", width: r.width + "px", height: r.height + "px"});
+    }
+    preview.dataset.mode = t?.target?.mode || t?.target?.area || "";
   }
   function dragMove(e) {
     if (!drag) return;
     if (!drag.started) {
       if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 6) return;
       drag.started = true; D.body.classList.add("dock-dragging");
-      drag.ghost = el("div", "dock-ghost", title(reg.get(drag.id))); drag.ghost.setAttribute("aria-hidden", "true");
+      drag.ghost = el("div", "dock-ghost", drag.baseTitle); drag.ghost.setAttribute("aria-hidden", "true");
       drag.preview = el("div", "dock-preview"); drag.preview.setAttribute("aria-hidden", "true");
       D.body.append(drag.preview, drag.ghost);
     }
     e.preventDefault();
-    drag.ghost.style.transform = "translate(" + (e.clientX + 12) + "px," + (e.clientY + 10) + "px)";
+    const p = reg.get(drag.id);
+    const outsideDetach = !!p?.tearable && (e.clientX < -24 || e.clientX > innerWidth + 24 || e.clientY < -24 || e.clientY > innerHeight + 24);
+    drag.outsideDetach = outsideDetach;
+    setGhostDetach(drag.ghost, drag.baseTitle, outsideDetach);
+    const gx = outsideDetach ? Math.max(8, Math.min(e.clientX + 12, (innerWidth || 1200) - 160)) : e.clientX + 12;
+    const gy = outsideDetach ? Math.max(8, Math.min(e.clientY + 10, (innerHeight || 800) - 36)) : e.clientY + 10;
+    drag.ghost.style.transform = "translate(" + gx + "px," + gy + "px)";
+    if (outsideDetach) {
+      drag.target = null;
+      showPreview(drag.preview, null);
+      return;
+    }
     const t = hitTest(e.clientX, e.clientY);
     drag.target = t?.target || null;
-    const r = t?.rect;
-    drag.preview.hidden = !r;
-    const motion = globalThis.WaffleMotion;
-    if (motion?.butterEnabled()) {
-      drag.hasMotionGuide = true;
-      motion.placeBox(drag.preview,r,{direct:t?.target?.area === "float"});
-    } else {
-      if (drag.hasMotionGuide) { motion?.placeBox(drag.preview,null); drag.hasMotionGuide = false; }
-      if (r) Object.assign(drag.preview.style, {left:r.left + "px",top:r.top + "px",width:r.width + "px",height:r.height + "px"});
-    }
-    drag.preview.dataset.mode = t?.target?.mode || t?.target?.area || "";
+    showPreview(drag.preview, t);
   }
   function box(l, t, w, h) {return {left: l, top: t, width: Math.max(0, w), height: Math.max(0, h)};}
   // Where a drop at (x, y) lands, and the rectangle the preview shows.
-  function hitTest(x, y) {
+  function hitTest(x, y, allowFloat = true) {
     const stack = D.elementsFromPoint ? D.elementsFromPoint(x, y) : [D.elementFromPoint(x, y)];
-    const n = stack.find(s => s && !s.closest?.(".dock-ghost,.dock-preview"));
+    const from = locate(L, drag.id);
+    const selfFloat = from?.where === "float" && from.group.panels.length === 1
+      ? D.querySelector('.dock-float[data-dock-float="float:' + from.index + '"]')
+      : null;
+    const n = stack.find(s => s && !s.closest?.(".dock-ghost,.dock-preview") && (!selfFloat || !selfFloat.contains(s)));
     if (!n) return null;
     const g = n.closest?.(".dock-group:not(.dock-empty)");
     if (g) {
       const [where, i] = g.dataset.dockGroup.split(":"), r = g.getBoundingClientRect(), idx = +i;
-      const gr = where === "float" ? L.floats[idx] : L.areas[where][idx], from = locate(L, drag.id);
+      const gr = where === "float" ? L.floats[idx] : L.areas[where][idx];
       const self = from && from.where === where && from.index === idx;
-      if (where === "float" || n.closest(".dock-tabs") || n.closest("[data-dock-panel] > header, .pane-heading")) {
+      if (where === "float" || n.closest(".dock-tabs") || n.closest("[data-dock-panel] > header, .pane-heading, .ui-tool-head, .ui-split-head")) {
         if (self && gr.panels.length === 1) return null;
         return {target: {area: where, mode: "tab", group: idx}, rect: box(r.left, r.top, r.width, r.height)};
       }
@@ -995,10 +1321,36 @@ globalThis.WaffleDock = (() => {
       if (x < r.left + side) return landing({area: "left", mode: "end"});
       if (x > r.right - side) return landing({area: "right", mode: "end"});
       if (y > r.bottom - low) return landing({area: "bottom", mode: "end"});
-      const fw = 320, fh = 360, fx = Math.max(0, Math.min(x - 40, innerWidth - fw)), fy = Math.max(captionTop(), Math.min(y - 12, innerHeight - fh));
-      return {target: {area: "float", rect: {x: Math.round(fx), y: Math.round(fy), w: fw, h: fh}}, rect: box(fx, fy, fw, fh)};
+      if (!allowFloat) return null;
+      const p = reg.get(drag.id);
+      const fromFloat = from?.where === "float" && from.group.panels.length === 1 ? from.group : null;
+      const minW = Math.max(MIN.floatW, p?.minSize?.w || 0), minH = Math.max(MIN.floatH, p?.minSize?.h || 0);
+      const fw = Math.min(innerWidth - 16, Math.max(minW, fromFloat ? fromFloat.w : (p?.defaultSize?.w || 320)));
+      const fh = Math.min(innerHeight - captionTop() - 16, Math.max(minH, fromFloat ? fromFloat.h : (p?.defaultSize?.h || 360)));
+      const fx = Math.max(0, Math.min(x - (drag.offX ?? 40), innerWidth - fw)), fy = Math.max(captionTop(), Math.min(y - (drag.offY ?? 12), innerHeight - fh));
+      return {target: {area: "float", rect: {x: Math.round(fx), y: Math.round(fy), w: Math.round(fw), h: Math.round(fh)}, minW, minH}, rect: box(fx, fy, fw, fh)};
     }
     return null;
+  }
+  let extPreview = null;
+  function previewExternalDrop(panelId, vx, vy) {
+    if (!extPreview) {
+      extPreview = el("div", "dock-preview"); extPreview.setAttribute("aria-hidden", "true");
+      D.body.append(extPreview);
+    }
+    const was = drag;
+    drag = {id: panelId || "", landings: was?.landings};
+    try {
+      const t = hitTest(vx, vy, false);
+      showPreview(extPreview, t);
+      return t?.target || null;
+    } finally { drag = was; }
+  }
+  function clearExternalDrop() {
+    if (!extPreview) return;
+    globalThis.WaffleMotion?.placeBox(extPreview, null);
+    extPreview.remove();
+    extPreview = null;
   }
   // The preview shows exactly where the panel lands: the layout after the move is laid out once per
   // target (the source group emptied, the target area shown, a stand-in group where the new one goes),
@@ -1057,6 +1409,24 @@ globalThis.WaffleDock = (() => {
     const eat = ev => {ev.stopPropagation(); ev.preventDefault();};
     addEventListener("click", eat, {capture: true, once: true});
     setTimeout(() => removeEventListener("click", eat, true), 60);
+    if (d.outsideDetach) {
+      const p = reg.get(d.id);
+      const from = locate(L, d.id);
+      const fromFloat = from?.where === "float" && from.group.panels.length === 1 ? from.group : null;
+      const r = p?.el?.getBoundingClientRect?.();
+      const minW = Math.max(MIN.floatW, p?.minSize?.w || 0), minH = Math.max(MIN.floatH, p?.minSize?.h || 0);
+      const w = Math.max(minW, Math.round(fromFloat?.w || p?.defaultSize?.w || r?.width || 480));
+      const h = Math.max(minH, Math.round(fromFloat?.h || p?.defaultSize?.h || r?.height || 420));
+      const bounds = {x: Math.round((globalThis.screenX || 0) + e.clientX - w / 2), y: Math.round((globalThis.screenY || 0) + e.clientY - 16), w, h};
+      const TW = globalThis.WaffleToolWindow;
+      if (TW?.detach) {
+        const winTitle = globalThis.WaffleToolSurface?.formatTitle ? globalThis.WaffleToolSurface.formatTitle(title(p)) : title(p);
+        TW.detach(d.id, bounds, {title: winTitle, minSize: p?.minSize, defaultSize: p?.defaultSize, preferredArea: p?.area, fromDrag: true});
+        return;
+      }
+      floatTool(d.id);
+      return;
+    }
     if (d.target) moveTo(d.id, d.target);
   }
   function dragCancel() {dragStop();}
@@ -1141,13 +1511,22 @@ globalThis.WaffleDock = (() => {
   function floatOf(n) {const w = n.closest?.(".dock-float"); return w ? {w, f: L.floats[+w.dataset.dockFloat.split(":")[1]]} : null;}
   const FLOAT_BAR = ".dock-float > .dock-group > .dock-tabs";
   function floatDown(e) {
-    const bar = e.target.closest?.(FLOAT_BAR); if (!bar || e.button !== 0 || e.target.closest("button, [data-dock-tab]")) return;
+    const bar = e.target.closest?.(FLOAT_BAR); if (!bar || e.button !== 0 || e.target.closest("button, input, select, a, [data-dock-tab]")) return;
     const {w, f} = floatOf(bar) || {}; if (!f) return;
     e.preventDefault();
     const sx = e.clientX - f.x, sy = e.clientY - f.y;
     const follow = m => {f.x = Math.max(0, Math.min(innerWidth - 60, m.clientX - sx)); f.y = Math.max(captionTop(), Math.min(innerHeight - 30, m.clientY - sy)); w.style.left = f.x + "px"; w.style.top = f.y + "px";};
+    const saveFloatMove = () => {
+      L.name = null;
+      let nonTransient = false;
+      for (const id of f.panels) {
+        if (reg.get(id)?.transient) saveToolSlot(id);
+        else nonTransient = true;
+      }
+      if (nonTransient) save();
+    };
     // Ends with its capture, so a capture taken elsewhere does not leave the window following a hover.
-    globalThis.WafflePointerDrag.follow(bar, e, {move: follow, end: () => {L.name = null; save();}});
+    globalThis.WafflePointerDrag.follow(bar, e, {move: follow, end: saveFloatMove});
   }
   function floatKey(e) {
     const bar = e.target.closest?.(FLOAT_BAR); if (!bar || e.target !== bar) return;
@@ -1156,16 +1535,28 @@ globalThis.WaffleDock = (() => {
     e.preventDefault(); e.stopPropagation();
     const step = e.shiftKey ? 50 : 10;
     if (e.altKey) {f.w = Math.max(MIN.floatW, f.w + v[0] * step); f.h = Math.max(MIN.floatH, f.h + v[1] * step);}
-    else {f.x = Math.max(0, f.x + v[0] * step); f.y = Math.max(0, f.y + v[1] * step);}
-    L.name = null; renderFloats(); save();
+    else {f.x = Math.max(0, f.x + v[0] * step); f.y = Math.max(captionTop(), f.y + v[1] * step);}
+    L.name = null; renderFloats();
+    let nonTransient = false;
+    for (const id of f.panels) {
+      if (reg.get(id)?.transient) saveToolSlot(id);
+      else nonTransient = true;
+    }
+    if (nonTransient) save();
   }
   const floatObserver = typeof ResizeObserver === "function" ? new ResizeObserver(entries => {
-    let changed = false;
+    let changed = false, toolChanged = [];
     for (const en of entries) {
       const w = en.target, f = L?.floats[+w.dataset.dockFloat?.split(":")[1]]; if (!f || w.hidden) continue;
       const r = w.getBoundingClientRect(); if (!r.width || !r.height) continue;
-      if (Math.abs(r.width - f.w) > 2 || Math.abs(r.height - f.h) > 2) {f.w = Math.round(r.width); f.h = Math.round(r.height); changed = true;}
+      if (Math.abs(r.width - f.w) > 2 || Math.abs(r.height - f.h) > 2) {
+        f.w = Math.round(r.width); f.h = Math.round(r.height);
+        const p = reg.get(f.active);
+        if (p?.transient) toolChanged.push(p.id);
+        else changed = true;
+      }
     }
+    for (const id of toolChanged) saveToolSlot(id);
     if (changed) save();
   }) : null;
 
@@ -1208,10 +1599,13 @@ globalThis.WaffleDock = (() => {
     const was = kindSeen;
     if (pref(AUTO, false) && was && L) {clearTimeout(saveTimer); setPref(SLOTS, {...(pref(SLOTS, {}) || {}), [was]: snapshot()});}
     kindSeen = k;
-    if (!pref(AUTO, false) || !k || !was) return;
-    const slot = (pref(SLOTS, {}) || {})[k];
-    if (slot) apply(slot, {quiet: true, name: slot.name}); else applyBuiltin(k === "pcb" ? "pcb" : "schematic");
-    info("Layout for " + (k === "pcb" ? "boards" : "schematics") + ": " + (L.name || "custom") + " (Window › Layouts)");
+    if (pref(AUTO, false) && k && was) {
+      const slot = (pref(SLOTS, {}) || {})[k];
+      if (slot) apply(slot, {quiet: true, name: slot.name}); else applyBuiltin(k === "pcb" ? "pcb" : "schematic");
+      info("Layout for " + (k === "pcb" ? "boards" : "schematics") + ": " + (L.name || "custom") + " (Window › Layouts)");
+    } else if ([...reg.values()].some(p => p.transient && p.scope && p.scope !== "any")) {
+      render();
+    }
   });
   // Turning the switch on starts each kind from its built-in layout; later changes are kept per kind.
   function setAuto(v) {
@@ -1223,15 +1617,37 @@ globalThis.WaffleDock = (() => {
   const bodyObserver = new MutationObserver(() => {if (!applying) save();});
 
   // Escape in a panel that did not handle it: a filled search field clears first; then the Library (a
-  // picker, like Altium's Components panel) closes, and the keyboard goes back to the editor.
+  // picker, like Altium's Components panel) or a transient tool closes, and the keyboard goes back to the editor.
   function panelEscape(e) {
     if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
     const t = e.target, node = t.closest?.("[data-dock-panel]");
-    if (!node || t.closest("dialog[open], select, [contenteditable=true]")) return;
-    e.preventDefault();
-    if (t.matches("input[type=search], input[type=text], input:not([type])") && t.value) {t.value = ""; t.dispatchEvent(new Event("input", {bubbles: true})); return;}
-    if (node.dataset.dockPanel === "library") closePanel("library");
-    host?.canvas?.()?.focus();
+    if (!node || t.closest("dialog[open], select, [contenteditable=true], .nav-menu, .ui-select-list, :popover-open")) return;
+    if (t.matches("input[type=search], .ui-search input") && t.value) {
+      e.preventDefault(); e.stopPropagation();
+      t.value = ""; t.dispatchEvent(new Event("input", {bubbles: true}));
+      return;
+    }
+    const id = node.dataset.dockPanel, p = reg.get(id);
+    const floating = locate(L, id)?.where === "float";
+    if (p?.transient && floating && t.matches("input, textarea")) {
+      // Leave the field but keep the keyboard in the tool, so the next Escape closes it.
+      e.preventDefault(); e.stopPropagation();
+      node.tabIndex = -1;
+      node.focus({preventScroll: true});
+      return;
+    }
+    const refocus = () => {
+      if (globalThis.WaffleShell?.focusEditor) globalThis.WaffleShell.focusEditor();
+      else host?.canvas?.()?.focus();
+    };
+    if (id === "library" || (p?.transient && floating)) {
+      e.preventDefault(); e.stopPropagation();
+      closePanel(id);
+      refocus();
+    } else {
+      e.preventDefault();
+      refocus();
+    }
   }
   // ---- start
   function init() {
@@ -1249,10 +1665,13 @@ globalThis.WaffleDock = (() => {
     applyClosed(L.closed);
     render();
     for (const a of AREAS) syncSash(a);
-    D.addEventListener("pointerdown", e => {startDrag(e); sashDown(e); floatDown(e);}, true);
+    D.addEventListener("pointerdown", e => {const fw = e.target.closest?.(".dock-float"); if (fw) promoteFloat(fw); startDrag(e); sashDown(e); floatDown(e);}, true);
     D.addEventListener("dblclick", e => {const s = e.target.closest?.(".dock-sash"); if (s) {e.preventDefault(); sashReset(s);}});
     D.addEventListener("keydown", e => {sashKey(e); floatKey(e);});
     D.addEventListener("keydown", tabKey, true);
+    // On the document, after the handlers that were there first: an open menu or popup takes its
+    // own Escape (and prevents the default) before this closes the panel under it, and the
+    // editor's Escape has already run.
     D.addEventListener("keydown", panelEscape);
     D.addEventListener("keydown", partKey, true);
     D.addEventListener("click", tabClick, true);
@@ -1279,8 +1698,10 @@ globalThis.WaffleDock = (() => {
   }
   init();
 
-  return {BUILTINS, KNOWN, MIN, builtin, normalize, locate, remove, move, place, activate, isCustom,
-    register, adopt, apply, applyBuiltin, applyNamed, moveTo, focusPart, toggle, reveal, zen, render, syncMenus,
-    reopen, current: () => L && clone(L), panels: () => [...reg.values()].map(p => ({id: p.id, title: title(p), open: isOpen(p), startup: !!p.startup, where: locate(L, p.id)?.where || null})),
+  return {BUILTINS, KNOWN, MIN, builtin, normalize, locate, remove, move, place, activate, isCustom, stripTransient,
+    register, registerTool, unregisterTool, setToolTitle, setHostState, dockTool, floatTool, focusTool, toolSlot, saveToolSlot, saveWindowSlot,
+    adopt, apply, applyBuiltin, applyNamed, moveTo, focusPart, toggle, reveal, zen, render, syncMenus,
+    previewExternalDrop, clearExternalDrop,
+    reopen, current: () => L && clone(L), panels: () => [...reg.values()].map(p => ({id: p.id, title: title(p), open: isOpen(p), startup: !!p.startup, transient: !!p.transient, where: p.host === "window" ? "window" : (locate(L, p.id)?.where || null)})),
     hitTest: (x, y) => {const was = drag; drag = drag || {id: ""}; try {return hitTest(x, y);} finally {drag = was;}}};
 })();

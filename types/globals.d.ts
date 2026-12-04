@@ -380,7 +380,7 @@ interface WaffleIOAPI {
     IterableIterator<{asset: {id: string; file: string; stepText?: string}, f: F, parsed: ImportResult}>;
   modelNotes(parsed: ImportResult, count: number): void;
   serializer(): Promise<any>;
-  pickFile(exts: string[]): Promise<File | null>;
+  pickFile(exts: string[], options?: {doc?: Document}): Promise<File | null>;
   exportFile(name: string, text: string | Uint8Array, options?: {diagnostics?: boolean; manufacturing?: boolean}): Promise<unknown>;
   exportBinaryCopy(name: string, bytes: Uint8Array, sourceFile: File | null | undefined): Promise<unknown>;
 }
@@ -446,6 +446,7 @@ declare var WaffleGeometryCurves: WaffleGen<"WaffleGeometryCurves">; // app/kern
 declare var WaffleGeometryMaterial: WaffleGen<"WaffleGeometryMaterial">; // app/kernel/geometry/geometry-material.js
 declare var WaffleHistoryEntry: WaffleGen<"WaffleHistoryEntry">; // app/packages/history-diff-merge/history-entry.js
 declare var WaffleHistoryView: WaffleGen<"WaffleHistoryView">; // app/packages/history-diff-merge/history-view.js
+declare var WaffleHostDocuments: WaffleGen<"WaffleHostDocuments">; // app/shell/ui/host-documents.js
 declare var WaffleIntelUI: WaffleGen<"WaffleIntelUI">; // app/shell/workbench/workspace-tools.js
 declare var WaffleLandContours: WaffleGen<"WaffleLandContours">; // app/kernel/geometry/land-contours.js
 declare var WaffleLayer: WaffleGen<"WaffleLayer">; // app/shell/ui/owner-layer.js
@@ -957,6 +958,7 @@ declare var WaffleWholePixels: WaffleGen<"WaffleWholePixels">; // app/shell/ui/w
 declare var WaffleShell: Pick<WaffleGen<"WaffleUI">, "dialog" | "confirm" | "adoptDialog" | "openDialog"> & {
   decorateInspector(): void;
   focusEditor(): void;
+  openTool(spec: any): Promise<any>;
   browserShortcut(event: KeyboardEvent): boolean;
 };
 declare var WaffleSI: WaffleGen<"WaffleSI">; // app/si.js
@@ -999,6 +1001,8 @@ declare var WaffleThemes: WaffleGen<"WaffleThemes">; // app/theme-library.js
 declare var WaffleThermal: WaffleGen<"WaffleThermal">; // app/thermal.js
 declare var WaffleThermalView: WaffleGen<"WaffleThermalView">; // app/thermal-view.js
 declare var WaffleTiming: WaffleGen<"WaffleTiming">; // app/timing-vision.js
+declare var WaffleToolSurface: WaffleGen<"WaffleToolSurface">; // app/shell/ui/tool-surface.js
+declare var WaffleToolWindow: WaffleGen<"WaffleToolWindow">; // app/shell/workbench/tool-window.js
 declare var WaffleToast: WaffleGen<"WaffleToast">; // app/nav-common.js
 declare var WaffleTopology: WaffleGen<"WaffleTopology">; // app/topology.js
 declare var WaffleTouchPrecision: WaffleGen<"WaffleTouchPrecision">;

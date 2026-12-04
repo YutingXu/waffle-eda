@@ -25,10 +25,12 @@ globalThis.WaffleLazy = (() => {
     WaffleWholePixels: {scripts: ["shell/ui/whole-pixels.js"]},
     // The UI library builders (docs/ui-library.md) and its living gallery (index.html#ui-gallery).
     WaffleUIKit: {scripts:["shell/ui/kit.js"]},
+    WaffleToolSurface: {scripts:["shell/ui/tool-surface.js"], deps:["WaffleUIKit", "WaffleToolWindow"]},
+    WaffleToolWindow: {scripts:["shell/workbench/tool-window.js"]},
     WaffleLayer: {scripts:["shell/ui/owner-layer.js"]},
     WaffleOverlayScroll: {scripts:["shell/ui/overlay-scroll.js"],deps:["WaffleLayer"]},
     WaffleTabOverflow: {scripts:["shell/ui/tab-overflow.js"]},
-    WaffleUIGallery: {scripts:["shell/ui/gallery.js"],css:["shell/ui/gallery.css","shell/ui/analysis-panels.css"],deps:["WaffleUIKit"]},
+    WaffleUIGallery: {scripts:["shell/ui/gallery.js"],css:["shell/ui/gallery.css","shell/ui/analysis-panels.css"],deps:["WaffleUIKit","WaffleToolSurface"]},
     WafflePlacement: {scripts:["packages/pcb-placement/placement.js"]},
     WafflePastePlan: {scripts:["packages/editor-tools/paste-plan.js"],deps:["WafflePlacement"]},
     WaffleNotebook: {scripts:["kernel/records/notebook.js"],deps:["WaffleNoteFields","WaffleLinkRecord","WaffleMentions"]},
@@ -1002,7 +1004,7 @@ globalThis.WaffleLazy = (() => {
         !(input.type==="number" || input.waffleNumeric || input.dataset?.numericUnit!=null || input.inputMode==="decimal")) return;
     // An ordinary unbound spinner keeps the browser's original synchronous commit.
     if(input.type==="number" && !input.waffleNumeric && input.dataset.unit==null && !input.waffleNativeNumber){
-      const native=doc().createElement("input");native.type="number";
+      const native=(input.ownerDocument || doc()).createElement("input");native.type="number";
       input.waffleNativeNumber=()=>{
         native.min=input.min;native.max=input.max;native.step=input.step || "any";native.value=input.value;
         if(!Number.isFinite(native.valueAsNumber) || !native.validity.valid)return null;
@@ -1067,10 +1069,11 @@ globalThis.WaffleLazy = (() => {
   const runningCommits=()=>[...numericCommits,...globalThis.WaffleNumericFields?.inFlight?.() || []].filter(c=>!abandoned.has(c));
   const numericBusy=()=>runningCommits().length>0;
   const numericDraft=input=>input?.tagName==="INPUT" && !!(globalThis.WaffleNumericFields?.draft?.(input) || input.waffleNumericWaiting && input.waffleNumericEdited);
-  function openModals() {
-    try {return new Set(doc().querySelectorAll("dialog:modal"));} catch {return new Set(doc().querySelectorAll("dialog[open]"));}
+  const eventDoc = e => e?.target?.ownerDocument || (e?.target?.nodeType === 9 ? e.target : doc());
+  function openModals(d = doc()) {
+    try {return new Set(d.querySelectorAll("dialog:modal"));} catch {return new Set(d.querySelectorAll("dialog[open]"));}
   }
-  const askedSince=before=>[...openModals()].find(dialog=>!before.has(dialog));
+  const askedSince=(before, d = doc())=>[...openModals(d)].find(dialog=>!before.has(dialog));
   async function numericLanded() {
     const deadline=Date.now()+3000;
     while(numericBusy() && Date.now()<deadline)
@@ -1091,8 +1094,9 @@ globalThis.WaffleLazy = (() => {
       e.preventDefault();e.stopImmediatePropagation();
       if((e.type==="pointerup" || e.type==="pointercancel") && leaving.dropping.delete(e.pointerId)){
         // Only document-level watchers hear that the press ended (the preview line under the field is released).
-        const end=new PointerEvent("pointercancel",{pointerId:e.pointerId,pointerType:e.pointerType,bubbles:true});
-        leavingReplays.add(end);doc().dispatchEvent(end);
+        const d = eventDoc(e), PE = d?.defaultView?.PointerEvent || PointerEvent;
+        const end=new PE("pointercancel",{pointerId:e.pointerId,pointerType:e.pointerType,bubbles:true});
+        leavingReplays.add(end);d?.dispatchEvent(end);
         const done=leaving;if(!done.dropping.size)setTimeout(()=>{if(leaving===done)leaving=null;},0);
       }
       return;
@@ -1144,8 +1148,9 @@ globalThis.WaffleLazy = (() => {
   // modal dialog or popover. Other keys have no action there that the app leaves to the browser (its
   // clipboard keys, Select All and shortcuts run through the keymap).
   const pressable="button,summary,a[href]";
-  function topModal() {
-    try {return /** @type {HTMLDialogElement | null} */ ([...doc().querySelectorAll("dialog:modal")].at(-1) || null);} catch {return null;}
+  /** @param {Document} [d] @returns {(HTMLDialogElement & {requestClose?: () => void}) | null} */
+  function topModal(d = doc()) {
+    try {return /** @type {(HTMLDialogElement & {requestClose?: () => void}) | null} */ ([...d.querySelectorAll("dialog:modal")].at(-1) || null);} catch {return null;}
   }
   function tabOrder(scope) {
     const radios=new Map(),order=[];
@@ -1161,25 +1166,25 @@ globalThis.WaffleLazy = (() => {
     // Positive tab indexes come first, in index order, then the rest in document order.
     return order.map((el,i)=>[el,i]).sort(([a,i],[b,j])=>(a.tabIndex||Infinity)-(b.tabIndex||Infinity) || i-j).map(([el])=>el);
   }
-  function keyAction(key,target) {
+  function keyAction(key,target, d = eventDoc({target})) {
     if(key.defaultPrevented || key.type!=="keydown" || key.ctrlKey || key.metaKey || key.altKey)return;
-    const d=doc(),focused=d.activeElement && d.activeElement!==d.body ? d.activeElement : target;
+    const focused=d.activeElement && d.activeElement!==d.body ? d.activeElement : target;
     if(key.key==="Tab"){
-      const order=tabOrder(topModal() || d),step=key.shiftKey ? -1 : 1;
+      const order=tabOrder(topModal(d) || d),step=key.shiftKey ? -1 : 1;
       let at=order.indexOf(focused);if(at<0)at=key.shiftKey ? order.length : -1;
       for(let i=at+step;i>=0 && i<order.length;i+=step){order[i].focus();if(d.activeElement===order[i])break;}
     } else if(key.key==="Escape"){
-      const dialog=topModal();
-      if(dialog){if(dialog.requestClose)dialog.requestClose();else if(dialog.dispatchEvent(new Event("cancel",{cancelable:true})))dialog.close();}
+      const dialog=topModal(d);
+      if(dialog){if(dialog.requestClose)dialog.requestClose();else if(dialog.dispatchEvent(new (d.defaultView?.Event || Event)("cancel",{cancelable:true})))dialog.close();}
       else {try {/** @type {HTMLElement | undefined} */ ([...d.querySelectorAll(":popover-open")].at(-1))?.hidePopover();} catch {/* no popovers here */}}
     } else if((key.key==="Enter" || key.key===" ") && focused.matches?.(key.key===" " ? "button,summary" : pressable) && !focused.disabled) {
       focused.click();
     }
   }
-  function replay(queue,before) {
-    const d=doc(),capture=new Map(),moved=shifts(queue);let quietMouse=false;
+  function replay(queue,before, d = doc()) {
+    const capture=new Map(),moved=shifts(queue);let quietMouse=false;
     for(const {event,target:original,at} of queue){
-      if(askedSince(before)){dropPresses(queue.slice(queue.findIndex(q=>q.event===event)));return;}
+      if(askedSince(before, d)){dropPresses(queue.slice(queue.findIndex(q=>q.event===event)));return;}
       const pointer=event.pointerId!=null,point=typeof event.clientX==="number";
       if(quietMouse && /^mouse(down|move|up)$/.test(event.type))continue;
       let target=event.type.startsWith("key") ? d.activeElement || d.body :
@@ -1188,7 +1193,7 @@ globalThis.WaffleLazy = (() => {
       let copy;
       try {copy=new event.constructor(event.type,at ? shifted(event,moved.get(original)) : event);} catch {continue;}
       leavingReplays.add(copy);target.dispatchEvent(copy);
-      keyAction(copy,target);
+      keyAction(copy,target,d);
       if(event.type==="pointerdown"){
         capture.set(event.pointerId,target);
         if(event.pointerType==="mouse")quietMouse=copy.defaultPrevented; // as the browser does after a cancelled pointerdown
@@ -1211,11 +1216,11 @@ globalThis.WaffleLazy = (() => {
     if(leaving){holdInput(e);return;}
     // A host's touch contacts arrive untrusted, from pointer id 1e6 (editor.js __waffleDirectTouch).
     if(e.type!=="pointerdown" && e.type!=="keydown" || !e.isTrusted && !(e.pointerId>=1e6))return;
-    const active=doc().activeElement,target=e.target;
+    const d=eventDoc(e),active=d?.activeElement,target=e.target;
     const leaves=e.type==="pointerdown" && numericDraft(active) && target!==active && !onScrollBar(e) &&
       target?.closest?.(".numeric-field-chip")?.parentElement!==active.parentElement;
     if(!leaves && !numericBusy())return;
-    const before=openModals();
+    const before=openModals(d);
     if(leaves){
       globalThis.WaffleNumericFields?.pressed?.(active,e);
       /** @type {HTMLElement} */ (active).blur(); // as Tab: change commits the value
@@ -1227,19 +1232,37 @@ globalThis.WaffleLazy = (() => {
       numericLanded().then(()=>{
         if(leaving!==held)return;
         leaving=null;
-        if(askedSince(before))dropPresses(held.queue);else replay(held.queue,before);
+        if(askedSince(before,d))dropPresses(held.queue);else replay(held.queue,before,d);
       });
       return;
     }
-    if(e.type==="pointerdown" && askedSince(before)){leaving={queue:[],before};holdInput(e);dropPresses(leaving.queue);}
+    if(e.type==="pointerdown" && askedSince(before,d)){leaving={queue:[],before};holdInput(e);dropPresses(leaving.queue);}
   }
+  const leavingWins=new WeakSet();
+  function bindLeavingWin(w) {
+    if(!w?.addEventListener || leavingWins.has(w))return;
+    leavingWins.add(w);
+    for(const type of leavingTypes)w.addEventListener(type,leavingInput,{capture:true,passive:type.startsWith("touch")});
+  }
+  function unbindLeavingWin(w) {
+    if(!w?.removeEventListener || !leavingWins.has(w))return;
+    leavingWins.delete(w);
+    for(const type of leavingTypes)w.removeEventListener(type,leavingInput,true);
+  }
+  let leavingDocSubscribed=false;
   function watchLeavingPresses() {
-    for(const type of leavingTypes)globalThis.addEventListener(type,leavingInput,{capture:true,passive:type.startsWith("touch")});
+    bindLeavingWin(globalThis);
+    if(!leavingDocSubscribed && globalThis.WaffleHostDocuments?.onDocument){
+      leavingDocSubscribed=true;
+      globalThis.WaffleHostDocuments.onDocument(({type,win})=>{
+        if(type==="attach")bindLeavingWin(win);
+        else if(type==="detach" && win && win!==globalThis)unbindLeavingWin(win);
+      });
+    }
   }
   function watchNumericInputs() {
-    doc().addEventListener("focusin",numericFocus,true);
     const resubmitting=new WeakSet();
-    doc().addEventListener("submit",e=>{
+    const onSubmit=e=>{
       const form=/** @type {HTMLFormElement} */(e.target),ui=globalThis.WaffleNumericFields;
       if (resubmitting.has(form) || !ui?.pending(form)) return;
       e.preventDefault();e.stopImmediatePropagation();
@@ -1250,7 +1273,26 @@ globalThis.WaffleLazy = (() => {
         try {form.requestSubmit(button?.isConnected ? button : undefined);}
         finally {resubmitting.delete(form);}
       });
-    },true);
+    };
+    const numericDocs=new WeakSet();
+    const bindDoc=d=>{
+      if(!d?.addEventListener || numericDocs.has(d))return;
+      numericDocs.add(d);
+      d.addEventListener("focusin",numericFocus,true);
+      d.addEventListener("submit",onSubmit,true);
+    };
+    const unbindDoc=d=>{
+      if(!d?.removeEventListener || !numericDocs.has(d))return;
+      numericDocs.delete(d);
+      d.removeEventListener("focusin",numericFocus,true);
+      d.removeEventListener("submit",onSubmit,true);
+    };
+    if(globalThis.WaffleHostDocuments?.onDocument){
+      globalThis.WaffleHostDocuments.onDocument(({type,doc:d})=>{
+        if(type==="attach")bindDoc(d);
+        else if(type==="detach")unbindDoc(d);
+      });
+    } else bindDoc(doc());
   }
   function watchEditor(host) {
     const live=()=>{
@@ -1322,6 +1364,7 @@ globalThis.WaffleLazy = (() => {
   if (doc()?.addEventListener) {
     const start = () => {
       stubCommands();
+      watchLeavingPresses();
       watchNumericInputs();
       globalThis.WaffleNavCommon?.ready?.(watchEditor);
       const surface = doc();
