@@ -713,7 +713,7 @@ globalThis.WaffleEagleExport = (() => {
         if (!placed.length) { out.add(pin); continue; }
         // A pin reference is written only on a net the graph keeps, under that net's name.
         const nets = placed.map(g=>graphs.get(g.doc).byPin.get(g.item.id+"/"+pin.number));
-        const on = net => net != null && net.toUpperCase() === name.replace(/@\d+$/,"").toUpperCase();
+        const on = net => net != null && net.toUpperCase() === name.replace(/@.*$/,"").toUpperCase();
         if (!(common ? nets.some(on) && nets.every(net=>net == null || on(net)) : nets.every(on))) out.add(pin);
       }
       return out;

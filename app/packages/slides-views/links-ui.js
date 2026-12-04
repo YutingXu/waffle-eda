@@ -52,7 +52,7 @@ globalThis.WaffleLinksUI = (() => {
     summary.dataset.t = "Links";
     content.append(body); collapse.append(content); details.append(summary, collapse);
     details.open = !closed;
-    let populated = false;
+    let populated = false, wasOpen = details.open;
     const done = (...nodes) => { if (token !== version || !details.isConnected) return; body.replaceChildren(...nodes.filter(Boolean)); body.removeAttribute("aria-busy"); };
     const populate = async () => {
       if (populated) return;
@@ -74,7 +74,8 @@ globalThis.WaffleLinksUI = (() => {
       }
     };
     details.addEventListener("toggle", () => {
-      if (!details.isConnected) return;
+      if (!details.isConnected || details.open === wasOpen) return;
+      wasOpen = details.open;
       closed = !details.open;
       if (details.open) void populate();
     });
@@ -270,7 +271,8 @@ globalThis.WaffleLinksUI = (() => {
     const d = G.WaffleShell.dialog({title:"Open link", body:[K.propRow("Link", field), message], actions:[{label:"Cancel"}, {label:"Open", primary:true, run:async () => {
       const result = await U.probe({url:field.value.trim()}, {focus:true});
       if (result.status === "found") return;
-      message.replaceChildren(K.notice({tone:result.status === "partial" ? "warning" : "danger", text:G.WaffleLinksDesktop.message(result.status)}));
+      message.replaceChildren(K.notice({tone:result.status === "partial" ? "warning" : "danger",
+        text:G.WaffleLinksDesktop?.message?.(result.status) ?? REASONS[result.status] ?? "This link could not be opened."}));
       return false;
     }}]});
     field.focus();

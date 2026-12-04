@@ -290,7 +290,7 @@ globalThis.WaffleEagleImport = (() => {
   const DIRECTION = {in: 0, io: 1, out: 2, oc: 3, pas: 4, hiz: 5, nc: 4, pwr: 7, sup: 7};
   const PIN_LENGTH = {point: 0, short: 2.54, middle: 5.08, long: 7.62};
   const SHEET_LAYERS = new Set([91, 92, 94, 95, 96, 97, 98]);
-  const pinLabel = s => String(s || "").replace(/@\d+$/, "");
+  const pinLabel = s => String(s || "").replace(/@.*$/, "");
   const REASON_SCH = {
     swap: "Pin swap levels are not kept.",
     field: "The part's name and value text style (size, layer, ratio, alignment, rotation) is not kept.",
@@ -579,22 +579,25 @@ globalThis.WaffleEagleImport = (() => {
     // gets no join and the report names it. Shared pins are handled once per place: a power gate sits
     // on a gate of its part, and both name the same pins there.
     const named = new Map(), seen = new Set();
-    const touches = (doc, at, net) => {
+    const touched = (doc, at) => {
       if (!named.has(doc)) named.set(doc, doc.items.flatMap(i => i.kind === "wire" && i.net && i.points.length > 1 ? i.points.slice(1).map((b, k) => [i.points[k], b, i.net]) :
         i.kind === "power" ? [[[i.x, i.y], [i.x, i.y], i.text]] : []));
-      return named.get(doc).find(([a, b, n]) => n !== net && A.nearSegment(at, a, b) < 1e-4)?.[2];
+      return named.get(doc).filter(([a, b]) => A.nearSegment(at, a, b) < 1e-4).map(([,, n]) => n);
     };
     for (const {doc, inst, pin, at, net: label} of implicit) {
       if (!label) continue;
-      const net = spelled.get(label.toUpperCase()) ?? label, place = doc.id + "\u001f" + A.pointKey(at) + "\u001f" + net;
+      const upper = label.toUpperCase();
+      const net = spelled.get(upper) ?? (spelled.set(upper, label), label);
+      const place = doc.id + "\u001f" + A.pointKey(at) + "\u001f" + upper;
       if (seen.has(place)) continue;
       seen.add(place);
-      const other = touches(doc, at, net);
+      const hits = touched(doc, at), other = hits.find(n => n.toUpperCase() !== upper);
       if (other) {
         evidence?.use(inst, null, "Power pin " + pin + " is on no net, so Eagle joins it to " + net + ", but net " + other + " touches it there; the join would merge the two nets, so it is left out; review the connection.");
         notes.add("Unwired power pins that another net touches are not joined; the Import Report lists them for review");
         continue;
       }
+      if (hits.length) continue;
       doc.items.push({id: A.id(), kind: "wire", points: [at, at.slice()], net, implicitNet: true});
       named.get(doc).push([at, at, net]);
       evidence?.produced(inst, doc, doc.items.length - 1);

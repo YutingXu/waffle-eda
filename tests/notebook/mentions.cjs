@@ -277,4 +277,38 @@ function makeProject() {
   assert.equal(richNote.text, "Sheet {sheet.Title} check {@R99}", "item.text projection preserves field delimiters");
 }
 
-console.log("PASS mentions unit: people, completion ranking, targets, live note fields, pin/sheet follow, todo backlinks, atomic swap re-annotation, multi-sheet isolation");
+// 7. Cold-start savedView/slide mention jump loads WaffleLinksDesktop on demand before calling reveal()
+(async () => {
+  const { project, schMain } = makeProject();
+  const prevPrefs = globalThis.WafflePrefs, prevLazy = globalThis.WaffleLazy, prevDesktop = globalThis.WaffleLinksDesktop;
+  const revealed = [], needed = [];
+  try {
+    delete globalThis.WaffleLinksDesktop;
+    globalThis.WafflePrefs = { get: key => key === "butter.links" };
+    globalThis.WaffleLazy = {
+      modules: () => ["WaffleLinksDesktop"],
+      async need(name) {
+        needed.push(name);
+        if (name === "WaffleLinksDesktop") {
+          globalThis.WaffleLinksDesktop = {
+            async reveal(target, host, opts) { revealed.push({target, opts}); return {status: "ready"}; }
+          };
+          return globalThis.WaffleLinksDesktop;
+        }
+        return null;
+      }
+    };
+    const host = { project: () => project, doc: () => schMain, currentId: () => schMain.id };
+    const ok = await M.jump(host, {kind: "savedView", objectId: "sv-cold-1", docId: schMain.id, label: "Power view"});
+    assert.equal(ok, true);
+    assert.deepEqual(needed, ["WaffleLinksDesktop"]);
+    assert.equal(revealed.length, 1);
+    assert.equal(revealed[0].target.objectId, "sv-cold-1");
+    assert.equal(revealed[0].target.kind, "savedView");
+  } finally {
+    if (prevPrefs === undefined) delete globalThis.WafflePrefs; else globalThis.WafflePrefs = prevPrefs;
+    if (prevLazy === undefined) delete globalThis.WaffleLazy; else globalThis.WaffleLazy = prevLazy;
+    if (prevDesktop === undefined) delete globalThis.WaffleLinksDesktop; else globalThis.WaffleLinksDesktop = prevDesktop;
+  }
+  console.log("PASS mentions unit: people, completion ranking, targets, live note fields, pin/sheet follow, todo backlinks, atomic swap re-annotation, multi-sheet isolation, cold-start reveal");
+})().catch(e => { console.error(e); process.exitCode = 1; });

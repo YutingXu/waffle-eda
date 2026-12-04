@@ -661,7 +661,7 @@ globalThis.WaffleSCH = (() => {
         // componentAngle for how that matches Altium's ORIENTATION and ISMIRRORED).
         // Rounding removes harmless binary float differences after translation.
         const round=v=>Math.round(v*1e8)/1e8+0,flipX=c.mirror?q=>[-q[0],q[1]]:q=>q;
-        const normalize=p=>flipX(A.rotate(p,-c.angle)).map(round);
+        const rawNormalize=p=>flipX(A.rotate(p,-c.angle)),normalize=p=>rawNormalize(p).map(round);
         const turned=a=>round(a-c.angle);
         const wrap360=a=>{const v=round(((a%360)+360)%360);return v===360?0:v;};
         // A reflection takes screen angle a to 180 - a and reverses the arc's clockwise sweep, so the
@@ -691,9 +691,36 @@ globalThis.WaffleSCH = (() => {
             }
           }
           else Object.assign(s,xy(normalize([s.x,s.y])));
-          if(s.arc){const [x,y]=normalize([s.arc.x,s.arc.y]),[start,end]=arcEnds(s.arc.start,s.arc.end);s.arc={...s.arc,x,y,start,end};if(c.mirror&&s.points)s.points.reverse();}
-          if(c.mirror&&s.kind==="text"){const flip=swapped(s);s.align=flip(s.align);if(s.schPaint)s.schPaint={...s.schPaint,align:flip(s.schPaint.align)};}
-          if(s.ellipse)s.ellipse={...s.ellipse,a:normalize(s.ellipse.a),b:normalize(s.ellipse.b)};
+          if(s.arc){
+            const [x,y]=normalize([s.arc.x,s.arc.y]),span=round(s.arc.end-s.arc.start);
+            if(Math.abs(span)>=360-1e-9){
+              const n=s.points?Math.max(4,s.points.length-1):45;
+              s.arc={...s.arc,x,y,start:0,end:360};
+              if(s.points)s.points=Array.from({length:n+1},(_,i)=>{const a=A.rad(360*i/n);return [round(x+s.arc.r*Math.cos(a)),round(y-s.arc.r*Math.sin(a))];});
+            }else{
+              const [start,end]=arcEnds(s.arc.start,s.arc.end);
+              s.arc={...s.arc,x,y,start,end};
+              if(c.mirror&&s.points)s.points.reverse();
+            }
+          }
+          if(c.mirror&&s.kind==="text"){const flip=swapped(s);if(s.align!==undefined)s.align=flip(s.align);if(s.schPaint)s.schPaint={...s.schPaint,align:flip(s.schPaint.align)};}
+          if(s.ellipse){
+            let a=rawNormalize(s.ellipse.a),b=rawNormalize(s.ellipse.b);
+            const sweep=s.ellipse.sweep;
+            if(Math.abs(sweep)>=360-1e-9&&s.points?.length>1&&Math.abs(a[0]*a[1]+b[0]*b[1])<=1e-5*(Math.hypot(...a)*Math.hypot(...b)+1)){
+              const ec=[round(s.points[0][0]-a[0]),round(s.points[0][1]-a[1])],rx=round(Math.hypot(a[0],b[0])),ry=round(Math.hypot(a[1],b[1])),n=s.points.length-1;
+              a=[rx,0];b=[0,-ry];
+              s.points=Array.from({length:n+1},(_,i)=>{const ang=A.rad(360*i/n);return [round(ec[0]+rx*Math.cos(ang)),round(ec[1]-ry*Math.sin(ang))];});
+            }else if(c.mirror){
+              const r=A.rad(sweep),cs=Math.cos(r),sn=Math.sin(r),a0=a,b0=b;
+              a=[round(a0[0]*cs+b0[0]*sn),round(a0[1]*cs+b0[1]*sn)];
+              b=[round(a0[0]*sn-b0[0]*cs),round(a0[1]*sn-b0[1]*cs)];
+              if(s.points)s.points.reverse();
+            }else{
+              a=a.map(round);b=b.map(round);
+            }
+            s.ellipse={...s.ellipse,a,b};
+          }
           if(s.bezier)s.bezier={...s.bezier,controlPoints:s.bezier.controlPoints.map(normalize)};
         }
         for(const p of c.symbol.pins)Object.assign(p,xy(normalize([p.x,p.y])));

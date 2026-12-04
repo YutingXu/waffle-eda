@@ -299,12 +299,14 @@ module.exports = async function gallery(browser) {
             const [r, g, b] = ctx.getImageData(0, 0, 1, 1).data;
             return "rgb(" + r + ", " + g + ", " + b + ")";
           };
-          for (const badge of document.querySelectorAll("#ui-badge .ui-badge:not([data-outline])")) {
+          const badges = [...document.querySelectorAll("#ui-badge .ui-badge:not([data-outline])")];
+          if (!badges.length) out.push("no solid badges found in #ui-badge");
+          for (const badge of badges) {
             const cs = getComputedStyle(badge), tone = badge.dataset.tone || "neutral";
             for (const surf of ["--panel", "--chrome", "--panel-head"]) {
               const fill = composite(rootStyle.getPropertyValue(surf).trim(), cs.backgroundColor);
               const ratio = WaffleTheme.color.contrast(cs.color, fill);
-              if (ratio < 4.5) out.push(`badge[data-tone=${tone}] on ${surf}: ${ratio.toFixed(2)}:1`);
+              if (!(Number.isFinite(ratio) && ratio >= 4.5)) out.push(`badge[data-tone=${tone}] on ${surf}: ${Number.isFinite(ratio) ? ratio.toFixed(2) + ":1" : String(ratio)}`);
             }
           }
           return out;

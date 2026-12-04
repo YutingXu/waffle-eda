@@ -347,6 +347,66 @@ const nearP = (p, q, tol = 1e-3) => !!p && near(p[0], q[0], tol) && near(p[1], q
   console.log("PASS Eagle shared power pin overlap: single review row emitted");
 }
 
+// Case-insensitive Eagle unwired power pins:
+// (a) unwired pwr pins "gnd" and "GND" at different coordinates join one net (also covering @A suffix),
+// (b) co-located "gnd" and "GND" deduplicate with no false conflict,
+// (c) Sheet 1 <net name="gnd"> + Sheet 2 wire <net name="GND"> touching unwired pwr pin "GND" produces
+//     no spurious conflict warning and no dual-name net conflict.
+{
+  const schAB = `<?xml version="1.0"?><eagle version="9.6.2"><drawing><schematic><libraries><library name="L">
+    <packages><package name="P2"><smd name="1" x="0" y="0" dx="0.5" dy="0.5" layer="1"/><smd name="2" x="1" y="0" dx="0.5" dy="0.5" layer="1"/></package></packages>
+    <symbols>
+      <symbol name="S1"><pin name="gnd" x="0" y="0" length="short" direction="pwr"/><pin name="GND@A" x="0" y="0" length="short" direction="pwr"/></symbol>
+      <symbol name="S2"><pin name="GND" x="0" y="0" length="short" direction="pwr"/><pin name="IO" x="5.08" y="0" length="short" direction="io"/></symbol>
+    </symbols>
+    <devicesets>
+      <deviceset name="D1" prefix="U"><gates><gate name="G$1" symbol="S1" x="0" y="0"/></gates>
+        <devices><device name="" package="P2"><connects><connect gate="G$1" pin="gnd" pad="1"/><connect gate="G$1" pin="GND@A" pad="2"/></connects></device></devices></deviceset>
+      <deviceset name="D2" prefix="U"><gates><gate name="G$1" symbol="S2" x="0" y="0"/></gates>
+        <devices><device name="" package="P2"><connects><connect gate="G$1" pin="GND" pad="1"/><connect gate="G$1" pin="IO" pad="2"/></connects></device></devices></deviceset>
+    </devicesets></library></libraries>
+    <parts><part name="U1" library="L" deviceset="D1" device=""/><part name="U2" library="L" deviceset="D2" device=""/></parts>
+    <sheets><sheet><instances>
+      <instance part="U1" gate="G$1" x="10.16" y="10.16"/><instance part="U2" gate="G$1" x="30.48" y="10.16"/>
+    </instances><nets/></sheet></sheets></schematic></drawing></eagle>`;
+  const rowsAB = [];
+  const [rAB] = I.readSet([{name: "case-pwr.sch", bytes: enc.encode(schAB)}], {fidelity: {add: (kind, status, source, reason) => rowsAB.push({kind, status, source, reason})}});
+  const [sAB] = rAB.documents, defsAB = new Map(rAB.library.map(d => [d.id, d])), cAB = A.connectivity(sAB, defsAB);
+  const u1 = sAB.items.find(i => i.ref === "U1"), u2 = sAB.items.find(i => i.ref === "U2");
+  assert.equal(cAB.byPin.get(u1.id + "/1"), "gnd", "first unwired pwr pin establishes canonical spelling");
+  assert.equal(cAB.byPin.get(u1.id + "/2"), "gnd", "co-located GND@A joins the same net without conflict");
+  assert.equal(cAB.byPin.get(u2.id + "/1"), "gnd", "separate GND pwr pin joins the same net as gnd");
+  assert.equal(sAB.items.filter(i => i.implicitNet).length, 2, "co-located gnd + GND@A emit one wire; U2 emits one wire");
+  assert.ok(!cAB.nets.some(n => n.conflict), "no dual-name net conflict");
+  assert.equal(rowsAB.filter(x => /touches/.test(x.reason || "")).length, 0, "no false overlap conflict on co-located gnd/GND");
+
+  const schC = `<?xml version="1.0"?><eagle version="9.6.2"><drawing><schematic><libraries><library name="L">
+    <packages><package name="P1"><smd name="1" x="0" y="0" dx="0.5" dy="0.5" layer="1"/></package></packages>
+    <symbols><symbol name="S"><pin name="GND" x="0" y="0" length="short" direction="pwr"/></symbol>
+      <symbol name="R"><pin name="1" x="0" y="0" length="short" direction="pas"/></symbol></symbols>
+    <devicesets>
+      <deviceset name="D" prefix="U"><gates><gate name="G$1" symbol="S" x="0" y="0"/></gates>
+        <devices><device name="" package="P1"><connects><connect gate="G$1" pin="GND" pad="1"/></connects></device></devices></deviceset>
+      <deviceset name="R" prefix="R"><gates><gate name="G$1" symbol="R" x="0" y="0"/></gates>
+        <devices><device name="" package="P1"><connects><connect gate="G$1" pin="1" pad="1"/></connects></device></devices></deviceset>
+    </devicesets></library></libraries>
+    <parts><part name="R1" library="L" deviceset="R" device=""/><part name="U1" library="L" deviceset="D" device=""/></parts>
+    <sheets>
+      <sheet><instances><instance part="R1" gate="G$1" x="10.16" y="10.16"/></instances>
+        <nets><net name="gnd"><segment><pinref part="R1" gate="G$1" pin="1"/><wire x1="10.16" y1="10.16" x2="20.32" y2="10.16" width="0.1524" layer="91"/></segment></net></nets></sheet>
+      <sheet><instances><instance part="U1" gate="G$1" x="10.16" y="10.16"/></instances>
+        <nets><net name="GND"><segment><wire x1="0" y1="10.16" x2="10.16" y2="10.16" width="0.1524" layer="91"/></segment></net></nets></sheet>
+    </sheets></schematic></drawing></eagle>`;
+  const rowsC = [];
+  const [rC] = I.readSet([{name: "case-cross-sheet.sch", bytes: enc.encode(schC)}], {fidelity: {add: (kind, status, source, reason) => rowsC.push({kind, status, source, reason})}});
+  const [, sC2] = rC.documents, defsC = new Map(rC.library.map(d => [d.id, d])), cC2 = A.connectivity(sC2, defsC);
+  assert.equal(rowsC.filter(x => /touches/.test(x.reason || "")).length, 0, "same net spelled gnd/GND across sheets is not a conflict");
+  assert.equal(sC2.items.filter(i => i.implicitNet).length, 0, "no redundant differently-cased zero-length wire on top of existing GND wire");
+  assert.ok(!cC2.nets.some(n => n.conflict), "no dual-name net conflict on sheet 2");
+  assert.equal(cC2.byPin.get(sC2.items.find(i => i.ref === "U1").id + "/1"), "GND");
+  console.log("PASS Eagle case-insensitive unwired power pins: shared spelling, co-located dedup, cross-sheet case match");
+}
+
 assert.throws(() => I.read("lib.lbr", enc.encode('<?xml version="1.0"?><eagle><drawing><library/></drawing></eagle>')), /No supported documents/);
 const sampleLbr = I.read("sample.lbr", enc.encode('<?xml version="1.0"?><eagle><drawing><library><packages><package name="P1"><smd name="1" x="0" y="0" dx="1" dy="1" layer="1"/></package></packages><symbols><symbol name="S1"><pin name="A" x="0" y="0" length="short"/></symbol></symbols><devicesets><deviceset name="DEV1" prefix="U"><gates><gate name="G$1" symbol="S1" x="0" y="0"/></gates><devices><device name="" package="P1"><connects><connect gate="G$1" pin="A" pad="1"/></connects></device></devices></deviceset></devicesets></library></drawing></eagle>'));
 assert.equal(sampleLbr.library.length, 1);

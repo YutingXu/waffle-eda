@@ -67,7 +67,7 @@ globalThis.WaffleIntelUI = (() => {
   async function probe(target, {focus = false, activateOccurrence = true, current, status, order} = {}) {
     const h = host();
     if (!h || !target) return {status:"unavailable"};
-    if (target.url) return (G.WaffleLinksDesktop ?? await L.need("WaffleLinksDesktop")).open(target.url, {focus});
+    if (typeof target.url === "string") return (G.WaffleLinksDesktop ?? await L.need("WaffleLinksDesktop")).open(target.url, {focus});
     const project = h.project(), doc = project.documents.find(d => d.id === (target.documentId ?? target.docId));
     if (!doc) {
       if (!status) h.info("The document for this result is no longer in the project.");
@@ -304,7 +304,7 @@ globalThis.WaffleIntelUI = (() => {
   // The Links section joins the Properties inspector after each rebuild while the flag is on.
   // At cold start with no selection, a collapsed disclosure stands in so the Links stack loads
   // only when the user expands it or selects an object.
-  let inspectorObserver = null, linksOpen = null;
+  let inspectorObserver = null, linksOpen = null, linksMounted = false;
   function inspectorWatch() {
     inspectorObserver?.disconnect(); inspectorObserver = null;
     const inspector = D.getElementById("inspector");
@@ -314,8 +314,9 @@ globalThis.WaffleIntelUI = (() => {
       if (!enabled("links") || !inspector.childElementCount || inspector.querySelector(":scope > .intel-links")) return;
       const hasSelection = (host()?.selection?.()?.length ?? 0) > 0;
       if (G.WaffleLinksUI || linksOpen === true || hasSelection) {
-        const open = linksOpen === false ? false : undefined;
+        const open = linksOpen === false || (!linksMounted && !hasSelection && linksOpen !== true) ? false : undefined;
         linksOpen = null;
+        linksMounted = true;
         view("links").then(ui => ui.inspect(inspector, open == null ? undefined : {open})).catch(error => G.console?.warn?.(error));
         return;
       }
@@ -336,7 +337,7 @@ globalThis.WaffleIntelUI = (() => {
         view("links").then(ui => {
           body.removeAttribute("aria-busy");
           // Mount in the stand-in's current state so collapsing while loading stays collapsed across rebuilds.
-          if (details.isConnected) { linksOpen = null; return ui.inspect(inspector, {open:details.open}); }
+          if (details.isConnected) { linksOpen = null; linksMounted = true; return ui.inspect(inspector, {open:details.open}); }
         }).catch(error => {
           body.removeAttribute("aria-busy");
           G.console?.warn?.(error);

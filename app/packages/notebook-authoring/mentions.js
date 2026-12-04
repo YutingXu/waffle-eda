@@ -426,11 +426,17 @@ globalThis.WaffleMentions = (() => {
 
     if (target.kind === "savedView" || target.kind === "slide") {
       const feature = target.kind === "slide" ? "slides" : "savedViews";
-      if (G.WafflePrefs?.get?.("butter.links") === true && G.WaffleLinksDesktop?.reveal) {
-        const res = await G.WaffleLinksDesktop.reveal({
-          kind: target.kind, projectId: project.id, objectId: target.objectId, documentId: target.docId, label: target.label
-        }, host, {focus: opts.focus !== false});
-        if (!res || res.status === "ready" || res.status === "partial") return true;
+      if (G.WafflePrefs?.get?.("butter.links") === true) {
+        let linksDesktop = G.WaffleLinksDesktop;
+        if (!linksDesktop && G.WaffleLazy?.need && (!G.WaffleLazy.modules || G.WaffleLazy.modules().includes("WaffleLinksDesktop"))) {
+          try { linksDesktop = await G.WaffleLazy.need("WaffleLinksDesktop"); } catch {}
+        }
+        if (linksDesktop?.reveal) {
+          const res = await linksDesktop.reveal({
+            kind: target.kind, projectId: project.id, objectId: target.objectId, documentId: target.docId, label: target.label
+          }, host, {focus: opts.focus !== false});
+          if (!res || res.status === "ready" || res.status === "partial") return true;
+        }
       }
       if (G.WafflePrefs?.get?.("butter." + feature) === true && G.WaffleLazy?.modules?.().includes("WaffleButterEditor")) {
         const be = G.WaffleButterEditor || await G.WaffleLazy.need("WaffleButterEditor");

@@ -190,27 +190,98 @@ try{
     ldo.symbol.pins.find(p=>p.number==="2").electrical=2;
     const rt2=verify(imported,imported.documents[0],dir);
     assert.deepEqual(pinTypes(rt2),{"1":"power_in","2":"output","3":"power_out"},"edited pin electrical overrides source power_out");
-    // Symbol editor (#222): a type the user writes drops the import-only power_out hint, even when it
-    // folds to the same Waffle type 7; a name-only edit keeps it. Each edit mirrors the editor's own
-    // calls: symbolModel, then the pins-table paste / type dropdown, then buildSymbol.
+    // Symbol editor (#222): load and drive the real symbol-editor.js edit paths (pin table paste,
+    // Update pins by number, pin table Type dropdown, Properties Electrical type dropdown, and
+    // name-only rename) so reverting any setPinElectrical call in symbol-editor.js fails this test.
     require(require("../support/app-source-paths.cjs").appFile("library-panel.js"));
+    require(require("../support/app-source-paths.cjs").appFile("symbol-editor.js"));
     const L=WaffleLibrary;
-    const edited=fn=>{
-      const project=WaffleKiCadImport.readSheet("reg.kicad_sch",src),def=project.library.find(d=>d.symbol?.pins?.length===3),model=L.symbolModel(def.symbol);
-      fn(model.pins);def.symbol=L.buildSymbol(model).symbol;
+    const makeNode=(tag,text,cls)=>{
+      const attrs={},listeners={},node={
+        tagName:String(tag).toUpperCase(),textContent:text ?? "",className:cls || "",children:[],dataset:{},style:{},options:[],value:"",checked:false,open:true,
+        classList:{add(){},remove(){},contains(){return false;}},
+        append(...items){for(const it of items)if(it!=null&&typeof it==="object")this.children.push(it);},
+        replaceChildren(...items){this.children=[];this.append(...items);},
+        setAttribute(k,v){attrs[k]=String(v);},getAttribute(k){return attrs[k] ?? null;},
+        addEventListener(type,fn){(listeners[type] ||= []).push(fn);},
+        dispatchEvent(e){for(const fn of listeners[e.type] || [])fn(e);},
+        add(opt){this.options.push(opt);},focus(){},select(){},close(){this.open=false;},
+        walk(){return [this,...this.children.flatMap(c=>c.walk ? c.walk() : [])];},
+        querySelector(sel){return this.walk().find(n=>sel==="h2" ? n.tagName==="H2" : false) || null;}
+      };
+      return node;
+    };
+    const editInSymbolEditor=fn=>{
+      const project=WaffleKiCadImport.readSheet("reg.kicad_sch",src),def=project.library.find(d=>d.symbol?.pins?.length===3);
+      const prevNav=globalThis.WaffleNavCommon,prevOption=globalThis.Option,prevCam=globalThis.WaffleCamera;
+      let paletteApi=null;
+      const stubUI={
+        mono:"monospace",
+        el:(t,text,cls)=>makeNode(t,text,cls),
+        button:(text,fn,cls)=>{const b=makeNode("button",text,cls);b.onclick=fn;return b;},
+        showOpenTab:()=>null,
+        editorSurface:()=>{const d=makeNode("dialog");d.heading=makeNode("div");d.heading.append(makeNode("h2"));return d;},
+        editorTool:(label,key,fn)=>stubUI.button(label,fn),
+        editorKeys:()=>makeNode("div"),
+        shortcut:()=>{},
+        activationKey:()=>false,
+        editorSection:(parent,title)=>{const s=makeNode("section");s.title=title;parent.append(s);return s;},
+        propertyFields:()=>(parent,label,val,onChange,opts)=>{
+          const f=makeNode("field");f.label=label;f.value=val;f.onChange=onChange;f.opts=opts;parent.append(f);return f;
+        },
+        stage:()=>({render(){},observe(){},fit(){},zoom(){},scale:()=>1,toScreen:p=>p}),
+        paletteSurface:(_d,_k,_c,_s,api)=>{paletteApi=api;},
+        showSurface:()=>{}
+      };
+      try{
+        globalThis.WaffleLibrary={...L,ui:stubUI};
+        globalThis.WaffleNavCommon={shortcutParts:t=>t};
+        globalThis.WaffleCamera={stopWheel(){}};
+        globalThis.Option=function(text,value){this.text=text;this.value=String(value);};
+        const ed=WaffleSymbolEditor.open({def,library:project.library});
+        fn(ed,paletteApi);
+        def.symbol=ed.build().symbol;
+      }finally{
+        globalThis.WaffleLibrary=L;
+        if(prevNav===undefined)delete globalThis.WaffleNavCommon;else globalThis.WaffleNavCommon=prevNav;
+        if(prevOption===undefined)delete globalThis.Option;else globalThis.Option=prevOption;
+        if(prevCam===undefined)delete globalThis.WaffleCamera;else globalThis.WaffleCamera=prevCam;
+      }
       return pinTypes(verify(project,project.documents[0],dir));
     };
-    // Paste "2 VDD power in / 3 EN input" from row 2: positional applyRows retypes pins 2 and 3 in place.
-    assert.deepEqual(edited(pins=>L.pinsFromTable("2\tVDD\tpower in\n3\tEN\tinput").forEach((r,k)=>{const p=pins[1+k];Object.assign(p,{number:r.number,name:r.name},r.hidden?{hidden:true}:{});L.setPinElectrical(p,r.electrical);})),
-      {"1":"power_in","2":"power_in","3":"input"},"pasted rows retype the pins");
-    // "Update pins by number" with the same rows.
-    assert.deepEqual(edited(pins=>{for(const r of L.pinsFromTable("2\tVDD\tpower in")){const p=pins.find(q=>q.number===r.number);p.name=r.name;L.setPinElectrical(p,r.electrical);}}),
-      {"1":"power_in","2":"power_in","3":"power_out"},"update by number retypes the pin");
-    // Type dropdown Power → Output → Power.
-    assert.deepEqual(edited(pins=>{const p=pins.find(q=>q.number==="2");L.setPinElectrical(p,2);L.setPinElectrical(p,7);}),
-      {"1":"power_in","2":"power_in","3":"power_out"},"a type round trip in the dropdown drops the hint");
-    // Renaming only keeps the source type.
-    assert.deepEqual(edited(pins=>{pins.find(q=>q.number==="2").name="VOUT";}),{"1":"power_in","2":"power_out","3":"power_out"},"a name-only edit keeps power_out");
+    // 1. Pin table paste ("2 VDD power in / 3 EN input" from row 2): exercises applyRows(rows, at, false).
+    assert.deepEqual(editInSymbolEditor(ed=>{
+      ed.setTab("pins");
+      const table=ed.dialog.walk().find(n=>n.tagName==="TABLE");
+      table.dispatchEvent({type:"paste",target:{dataset:{row:"1"}},preventDefault(){},clipboardData:{getData:()=>"2\tVDD\tpower in\n3\tEN\tinput"}});
+    }),{"1":"power_in","2":"power_in","3":"input"},"symbol-editor pin table paste retypes the pins");
+    // 2. "Update pins by number": exercises applyRows(rows, 0, true).
+    assert.deepEqual(editInSymbolEditor(ed=>{
+      ed.setTab("pins");
+      const all=ed.dialog.walk();
+      all.find(n=>n.tagName==="TEXTAREA").value="2\tVDD\tpower in";
+      all.find(n=>n.tagName==="BUTTON"&&n.textContent==="Update pins by number").onclick();
+    }),{"1":"power_in","2":"power_in","3":"power_out"},"symbol-editor Update pins by number retypes the pin");
+    // 3. Pin table Type dropdown (Power -> Output -> Power): exercises pinTable() select onchange.
+    assert.deepEqual(editInSymbolEditor(ed=>{
+      ed.setTab("pins");
+      const sel=()=>ed.dialog.walk().find(n=>n.tagName==="SELECT"&&n.getAttribute("aria-label")==="Type of pin 2");
+      sel().value="2";sel().onchange();
+      sel().value="7";sel().onchange();
+    }),{"1":"power_in","2":"power_in","3":"power_out"},"symbol-editor pin table type dropdown round trip drops power_out hint");
+    // 4. Properties inspector Electrical type dropdown (Power -> Output -> Power): exercises pinFields() Electrical type handler.
+    assert.deepEqual(editInSymbolEditor((ed,api)=>{
+      api.select(1);
+      const elec=()=>ed.dialog.walk().find(n=>n.tagName==="FIELD"&&n.label==="Electrical type");
+      elec().onChange("2");
+      elec().onChange("7");
+    }),{"1":"power_in","2":"power_in","3":"power_out"},"symbol-editor Properties Electrical type dropdown round trip drops power_out hint");
+    // 5. Name-only edit in the pin table keeps the source power_out type.
+    assert.deepEqual(editInSymbolEditor(ed=>{
+      ed.setTab("pins");
+      const inp=ed.dialog.walk().find(n=>n.tagName==="INPUT"&&n.getAttribute("aria-label")==="Name of pin 2");
+      inp.value="VOUT";inp.onchange();
+    }),{"1":"power_in","2":"power_out","3":"power_out"},"symbol-editor name-only edit keeps power_out");
   }
   const fx=process.argv.indexOf("--fixtures");
   if(fx>=0){

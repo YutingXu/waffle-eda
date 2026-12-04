@@ -17,7 +17,11 @@
   --bad-ink:#b0461d;--bad-line:#e2a58a;--err-mark:#c4281c;--warn-mark:#b07a12;--ok-mark:#2e8540;--warn-ink:#7f5200;--sel-sub-ink:#2b3a4d;
   --badge-line:#0b0b0b66;--conflict-line:#b8731d;--km-warn:#9a5b00;--shadow-sm:#00000024;--shadow-md:#00000030;--shadow-lg:#00000040;--backdrop:#00000040;
   --shadow-drawer:#00000030;--swatch-edge:#00000059;--preview-edge:#00000033;--shadow-side:#00000022;--shadow-vc:#0000002e;--swatch-line:#0000004d;--danger:#b42318;
-  --warning:#7f5200;--info:#0b62b0;--danger-fill:#c4281c;--on-danger:#ffffff;--insight:#6a4fd8;--insight-ink:#5a3fc4;}
+  --warning:#7f5200;--info:#0b62b0;--danger-fill:#c4281c;--on-danger:#ffffff;--insight:#6a4fd8;--insight-ink:#5a3fc4;
+  /* Badge and notice tints stay soft enough for WCAG AA (4.5:1) over panel, chrome and header surfaces. */
+  --tint-danger:color-mix(in srgb,var(--error) 10%,transparent);--tint-warning:color-mix(in srgb,var(--warning) 10%,transparent);
+  --tint-success:color-mix(in srgb,var(--success) 10%,transparent);--tint-info:color-mix(in srgb,var(--info) 10%,transparent);
+  --tint-accent:color-mix(in srgb,var(--accent) 12%,transparent);--tint-insight:color-mix(in srgb,var(--insight) 10%,transparent);}
 :root[data-theme=light] :is(.msg-panel,.erc-options) {--msg-fatal:#b3261e;--msg-error:#c4281c;--erc-none:#d3ead3;--erc-warning:#f6e2b3;--erc-error:#f6d0ba;--erc-fatal:#f4c4c4}
 /* High Contrast Dark */
 :root[data-theme=hc] {color-scheme:dark;
@@ -53,12 +57,6 @@
   --shadow-drawer:#00000040;--swatch-edge:#00000066;--preview-edge:#00000040;--shadow-side:#00000030;--shadow-vc:#00000040;--swatch-line:#00000059;--danger:#b3261e;
   --warning:#7a4f00;--info:#1d4f91;--danger-fill:#b3261e;--on-danger:#ffffff;--insight:#5b3fc0;--insight-ink:#4b33a6;}
 :root[data-theme=classic] :is(.msg-panel,.erc-options) {--msg-fatal:#a1160d;--msg-error:#b3261e;--erc-none:#cfe5cf;--erc-warning:#f0dca8;--erc-error:#f1c8b0;--erc-fatal:#efbcbc}
-/* Light: badge and notice tints stay soft enough for WCAG AA (4.5:1) over panel, chrome and header surfaces. */
-:root[data-theme=light] {
-  --tint-danger:color-mix(in srgb,var(--error) 10%,transparent);--tint-warning:color-mix(in srgb,var(--warning) 10%,transparent);
-  --tint-success:color-mix(in srgb,var(--success) 10%,transparent);--tint-info:color-mix(in srgb,var(--info) 10%,transparent);
-  --tint-accent:color-mix(in srgb,var(--accent) 12%,transparent);--tint-insight:color-mix(in srgb,var(--insight) 10%,transparent);
-}
 
 /* UI density: row and bar height offsets (default is 0px in style.css). */
 :root[data-density=compact] {--density-row:-3px;--density-bar:-2px}
