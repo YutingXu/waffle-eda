@@ -138,23 +138,31 @@ globalThis.WaffleProblemMarks = (() => {
     return worldToScreen && scale > 0 && scale < CLOSE_PCB_SCALE ?
       2 ** Math.floor(Math.log2(2 * CLOSE_PCB_SCALE / scale)) : 0;
   }
-  function visibleWinner(group, {worldToScreen, width, height}, atOf, rank, dx = 0, dy = 0) {
+  // screen: screenBox() of the same camera, when the caller has one. A group whose anchors (span) all
+  // lie outside it has no member on screen: one box test says so, where the search projects each member.
+  function visibleWinner(group, {worldToScreen, width, height}, atOf, rank, dx = 0, dy = 0, screen = null) {
     if (!width || !height) return group.rep;
     const onscreen = row => {
       const [x,y] = worldToScreen(atOf(row));
       return x - dx >= 0 && x - dx < width && y - dy >= 0 && y - dy < height;
     };
     if (onscreen(group.rep)) return group.rep;
+    const s = screen && group.span;
+    if (s && (s[0] > screen[2] || s[1] > screen[3] || s[2] < screen[0] || s[3] < screen[1])) return group.rep;
     let best = null;
     for (const row of group.members) if ((!best || rank(row) > rank(best)) && onscreen(row)) best = row;
     return best || group.rep;
   }
+  // The world bounds of the screen as it was (dx, dy) ago, a pixel wider than the on-screen test.
+  function screenBox(frame, dx = 0, dy = 0) {
+    return frame.width && frame.height && frame.worldViewport?.([dx, dy, frame.width + dx, frame.height + dy], 1) || null;
+  }
   // Compare both snapped cameras with the same world membership; only changed glyphs need repairs.
   function groupPanDamage(groups, frame, atOf, rank, radius, dx, dy) {
-    const rects = [];
+    const rects = [], was = screenBox(frame, dx, dy), now = screenBox(frame);
     for (const group of groups) {
       if (group.members.length < 2) continue;
-      const before = visibleWinner(group, frame, atOf, rank, dx, dy), after = visibleWinner(group, frame, atOf, rank);
+      const before = visibleWinner(group, frame, atOf, rank, dx, dy, was), after = visibleWinner(group, frame, atOf, rank, 0, 0, now);
       if (before === after) continue;
       for (const row of [before, after]) {
         const [x,y] = frame.worldToScreen(atOf(row));
@@ -255,6 +263,6 @@ globalThis.WaffleProblemMarks = (() => {
     const p = badgeAt(at, scale, kind);
     return {at: [p.x, p.y], radius: hit(p.z.screen)};
   }
-  return Object.freeze({STROKE, size, hit, scaleOf, cluster, cells, pcbCell, visibleWinner, groupPanDamage, register, release, paneFrame, pick, count,
+  return Object.freeze({STROKE, size, hit, scaleOf, cluster, cells, pcbCell, visibleWinner, screenBox, groupPanDamage, register, release, paneFrame, pick, count,
     mirrored, badge, paintBadges, badgeAt, badgeUnder, badgeDetail, hoverStatus, BOARD, MIN, MAX});
 })();

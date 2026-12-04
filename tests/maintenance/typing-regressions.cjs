@@ -6,6 +6,7 @@ const assert = require("node:assert/strict");
 // ------------------------------------------------------------------ a minimal DOM
 class FakeNode {
   constructor(tag) {
+    this.nodeType = 1;
     this.tagName = String(tag).toUpperCase(); this.children = []; this.parentNode = null; this.attributes = {};
     this.dataset = {}; this.style = {setProperty(k, v) { this[k] = String(v); }, removeProperty(k) { delete this[k]; }, getPropertyValue(k) { return this[k] ?? ""; }}; this.hidden = false; this.value = ""; this.listeners = {}; this._text = "";
     this.className = "";
@@ -20,6 +21,7 @@ class FakeNode {
   get textContent() { return this._text + this.children.map(c => c.textContent).join(""); }
   set textContent(t) { this.children = []; this._text = String(t); }
   get isConnected() { return !!this.parentNode; }
+  get parentElement() { return this.parentNode; }
   append(...nodes) { for (const n of nodes) { const c = typeof n === "string" ? Object.assign(new FakeNode("#text"), {_text: n}) : n; c.remove?.(); c.parentNode = this; this.children.push(c); } }
   prepend(...nodes) { const old = this.children; this.children = []; this.append(...nodes); this.children.push(...old); }
   replaceChildren(...nodes) { for (const c of this.children) c.parentNode = null; this.children = []; this._text = ""; this.append(...nodes); }
@@ -73,8 +75,8 @@ class FakeNode {
 function installDOM() {
   const body = new FakeNode("body");
   const create = tag => Object.assign(new FakeNode(tag), {ownerDocument:globalThis.document});
-  globalThis.document = {body, documentElement: new FakeNode("html"), activeElement: null,
-    createElement: create, createElementNS: (_, t) => create(t), createTextNode: t => Object.assign(new FakeNode("#text"), {_text: t}),
+  globalThis.document = {nodeType: 9, defaultView: globalThis, body, documentElement: new FakeNode("html"), activeElement: null,
+    createElement: create, createElementNS: (_, t) => create(t), createTextNode: t => Object.assign(new FakeNode("#text"), {nodeType: 3, _text: t}),
     querySelector: selector => body.querySelector(selector), querySelectorAll: selector => body.querySelectorAll(selector), getElementById: () => null, addEventListener() {}, removeEventListener() {}};
   globalThis.Option = class extends FakeNode { constructor(text, value) { super("option"); this.textContent = text; this.value = value; } };
   return body;
@@ -138,7 +140,25 @@ const realTimers = {set: globalThis.setTimeout, clear: globalThis.clearTimeout};
 // Design › Board Shape › Import DXF: choosing "Graphics on a layer" read an undefined `doc`
 // (the board is live()), so the import options vanished behind a ReferenceError.
 async function importDXF() {
-  for (const f of ["model.js", "board-shape.js", "board-shape-sources.js", "pcb-draw.js", "dxf.js", "board-shape-ui.js"]) require(require("../support/app-source-paths.cjs").appFile(f));
+  const {appFile} = require("../support/app-source-paths.cjs");
+  for (const f of ["model.js", "host-documents.js", "tool-surface.js", "board-shape.js", "board-shape-sources.js", "pcb-draw.js", "dxf.js", "board-shape-ui.js"]) require(appFile(f));
+  const registered = new Map();
+  globalThis.WaffleDock = {
+    registerTool(spec) { registered.set(spec.id, spec); body.append(spec.element); spec.onHostChange?.({host: "float", tabbed: false, width: spec.defaultSize?.w || 560}); },
+    unregisterTool(id) { registered.get(id)?.element?.remove?.(); registered.delete(id); },
+    setToolTitle() {},
+    toolSlot: () => null,
+    focusTool() {},
+    dockTool() {},
+    floatTool() {},
+  };
+  const lazy = globalThis.WaffleLazy;
+  globalThis.WaffleLazy = {...lazy, async need(name) {
+    if (name === "WaffleDock") return globalThis.WaffleDock;
+    if (name === "WaffleToolSurface") return globalThis.WaffleToolSurface;
+    if (lazy?.need) return lazy.need(name);
+    throw Error("No loader for " + name);
+  }};
   const p = Waffle.project("DXF"), board = p.documents.find(d => d.kind === "pcb");
   board.items.push({id: "silk1", kind: "graphic", layer: "Mechanical 7", points: [[0, 0], [5, 0]], width: .1},
     {id: "silk2", kind: "graphic", layer: "Top Overlay", points: [[0, 1], [5, 1]], width: .1});
@@ -151,10 +171,14 @@ async function importDXF() {
   const infos = [];
   const ctx = {doc: board, project: p, defs: new Map(), currentProject: () => p, info: t => infos.push(t), edit: fn => fn(), selection: () => [],
     pickFile: async () => ({name: "board.dxf", text: async () => dxf})};
-  const d = WaffleBoardShapeUI.open(ctx, {tab: "import"});
-  assert.ok(d, "the Board Shape dialog opens on a board");
-  const footer = d.querySelector(".ui-dialog-actions");
-  assert.equal(footer.children.find(n => n.textContent === "Close").dataset.variant, "secondary", "the real shell adopts the Board Shape actions");
+  const handle = await WaffleBoardShapeUI.open(ctx, {tab: "import"});
+  const d = handle?.root;
+  assert.ok(d, "the Board Shape tool opens on a board");
+  assert.ok(d.find(n => n.attributes["aria-label"] === "Close Board Shape"), "the tool surface adds the header close button");
+  const footer = d.querySelector(".ui-tool-foot");
+  assert.ok(footer && !footer.hidden, "the tool surface adopts the Board Shape footer actions");
+  const primary = footer.find(n => n.tagName === "BUTTON" && n.dataset?.variant === "primary");
+  assert.equal(primary?.textContent, "Import", "the footer's action is the tab's primary button");
   const importAs = () => d.find(n => n.tagName === "SELECT" && n.attributes["aria-label"] === "Import as");
   const choose = d.find(n => n.tagName === "BUTTON" && n.textContent === "Choose DXF file…");
   assert.ok(choose);
@@ -166,6 +190,7 @@ async function importDXF() {
   assert.ok(layer, "the target layer picker is shown");
   const names = layer.children.map(o => o.value);
   assert.ok(names.includes("Mechanical 1") && names.includes("Top Overlay") && names.includes("Mechanical 7"), "the picker offers the board's own layers: " + names.join(", "));
+  handle.close();
 }
 
 // These owners do work directly or through dedicated clients. Exercise the same

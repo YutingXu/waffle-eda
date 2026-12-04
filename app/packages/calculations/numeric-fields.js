@@ -636,6 +636,8 @@ globalThis.WaffleNumericFields = (() => {
     pointerDocuments.add(doc);
     doc.addEventListener("pointerdown",e=>controls.get(doc.activeElement)?.holdPreview(e),true);
   }
+  // Every host document (the editor's and each torn-off tool window's) holds the preview on a press.
+  G.WaffleHostDocuments?.onDocument?.(({type,doc})=>{if(type==="attach"&&doc?.addEventListener)watchPointer(doc);});
   const draftText=input=>input.value;
   function attach(input, provided=input.waffleNumeric || {}) {
     if (controls.has(input)) return controls.get(input);
@@ -661,11 +663,14 @@ globalThis.WaffleNumericFields = (() => {
       sessionEntry:null, echo:false, host, project};
     controls.set(input,state);
     let status, chip, timer, controller, promise, source, cache, evaluatedRevision, shownIssue, lastError="";
-    const doc=input.ownerDocument;
+    // A torn-off tool moves the field into another window's document, and back: read the document
+    // at each use, so focus checks and the nodes made here belong to where the field is now.
+    const docNow=()=>input.ownerDocument;
     function holdPreview(event){
       if(event.button!==0 || event.target===input || !state.dirty || !status || status.hidden || state.pointerHeld)return;
       state.pointerHeld=true;
       // The pressed action must stay under the pointer until its click is delivered.
+      const doc=docNow();
       function release(end){
         if(end.type!=="blur" && end.pointerId!==event.pointerId)return;
         doc.removeEventListener("pointerup",release,true);doc.removeEventListener("pointercancel",release,true);
@@ -687,7 +692,7 @@ globalThis.WaffleNumericFields = (() => {
       state.clearAfterClick=!line && state.pointerHeld;
       if(state.clearAfterClick){input.removeAttribute("aria-invalid");return;}
       if (!status && line) {
-        status=doc.createElement("span"); status.className="numeric-field-preview"; status.id="numeric-preview-"+(++eventId);
+        status=docNow().createElement("span"); status.className="numeric-field-preview"; status.id="numeric-preview-"+(++eventId);
         // In a property row the unit shares the field's box (ui-library.md › Property rows): the preview goes under the box.
         status.setAttribute("role","status"); status.setAttribute("aria-live","polite"); (input.closest(".ui-prop-row > .ui-field-measure") || input).after(status);
         const before=input.getAttribute("aria-describedby"); input.setAttribute("aria-describedby",[before,status.id].filter(Boolean).join(" "));
@@ -710,14 +715,14 @@ globalThis.WaffleNumericFields = (() => {
           const at=locate(project(),spec.target),raw=at?.read?.();
           if(raw!=null && raw!=="" && Number.isFinite(Number(raw))) {
             const previous=state.saved;state.saved=materialise({value:Number(raw)});
-            if(doc.activeElement!==input || input.value===previous)input.value=state.saved;
+            if(docNow().activeElement!==input || input.value===previous)input.value=state.saved;
           }
         }
       }
       if (!presentationEnabled()) {chip?.remove();chip=null;return;}
       G.WaffleLazy?.numericPresentation?.().catch(() => {});
       if (!chip) {
-        chip=doc.createElement("button");chip.type="button";chip.className="ui-button numeric-field-chip";chip.dataset.size="sm";
+        chip=docNow().createElement("button");chip.type="button";chip.className="ui-button numeric-field-chip";chip.dataset.size="sm";
         chip.textContent="ƒx";chip.setAttribute("aria-label","Edit live expression");input.after(chip);
         chip.addEventListener("click",e=>{e.preventDefault();input.focus();enter();input.select();});
       }
@@ -765,7 +770,7 @@ globalThis.WaffleNumericFields = (() => {
     }
     const replay=new WeakSet();
     function dispatch(type) {
-      const E=doc.defaultView?.Event || G.Event;
+      const E=docNow().defaultView?.Event || G.Event;
       const event=new E(type,{bubbles:true,cancelable:true});replay.add(event);input.dispatchEvent(event);
     }
     function materialise(result) {
@@ -784,7 +789,7 @@ globalThis.WaffleNumericFields = (() => {
       if(state.dirty || state.sessionEntry!==entry || owner!==project() || rev!==host?.revision?.() || !input.isConnected)return false;
       if(!next.ok){message(next.diagnostic.message,true);return false;}
       state.sessionRevision=rev;state.saved=materialise(next);
-      if(doc.activeElement===input){input.value="="+entry.source;message(next.display);}
+      if(docNow().activeElement===input){input.value="="+entry.source;message(next.display);}
       else {input.value=state.saved;message("");}
       return true;
     }
@@ -918,7 +923,7 @@ globalThis.WaffleNumericFields = (() => {
     },true);
     input.addEventListener("blur",()=>{if (!state.dirty && originalType==="number") {input.type="number";input.value=state.saved;}});
     state.commit=commit;state.enter=enter;state.changed=()=>{state.dirty=true;run();};state.message=message;
-    state.holdPreview=holdPreview;watchPointer(doc);
+    state.holdPreview=holdPreview;watchPointer(docNow());
     state.syncChip=syncChip;observe(project(),spec.target,input);
     const kept=keepRejected() ? readRejected(scope(),spec.target) : null;
     if (kept) {
@@ -928,7 +933,7 @@ globalThis.WaffleNumericFields = (() => {
         if (kept.message) spec.onRestoreError?.(kept.message);
       } else clearRejected(scope(),spec.target);
     }
-    syncChip(); if(doc.activeElement===input) enter();
+    syncChip(); if(docNow().activeElement===input) enter();
     return state;
   }
   async function flush(container) {

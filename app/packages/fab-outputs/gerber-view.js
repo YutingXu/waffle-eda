@@ -710,6 +710,7 @@ globalThis.WaffleGerberViewer = (() => {
       setDrop(false);
       if (e.dataTransfer?.files?.length) void loadFileList(e.dataTransfer.files);
     });
+    stage.__waffleReceiveFiles = files => { setDrop(false); if (files?.length) void loadFileList(files); };
 
     const ro = typeof ResizeObserver === "function" ? new ResizeObserver(() => scheduleDraw()) : null;
     ro?.observe(stage);

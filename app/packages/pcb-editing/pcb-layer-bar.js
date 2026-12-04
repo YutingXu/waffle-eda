@@ -227,7 +227,7 @@ globalThis.WafflePCBLayerBar = (() => {
   }
 
   function controls() {
-    document.body.classList.remove("hide-right");
+    globalThis.WaffleWorkbench?.revealPanel?.("properties");
     const details = document.getElementById("inspector").querySelector("[data-t=Layers]")?.closest("details");
     if (details) {
       details.open = true;

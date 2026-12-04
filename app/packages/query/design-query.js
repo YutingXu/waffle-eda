@@ -361,7 +361,7 @@ globalThis.WaffleDesignQuery = (() => {
       if (kind !== "object") { terms.unshift({type:"kind",kind}); deps.add("kind:" + kind); }
       const partKind = ["resistor","capacitor","inductor","led"].includes(kind);
       function acceptsKind(row) {
-        if(kind==="object" || row.kind===kind)return true;
+        if(kind==="object")return true;
         const k = ctx.kindOf(row);
         return k === kind || kind === "part" && ["resistor","capacitor","inductor","led"].includes(k) ||
           partKind && k === "part" && ctx.partType(row) === kind;

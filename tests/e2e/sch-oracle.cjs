@@ -499,7 +499,7 @@ function readEagleSch(bytesOrText) {
   const {kids, kid, rot} = E;
   const n = (v, d = 0) => { const x = E.mm(v); return Number.isFinite(x) ? x : d; };
   const yes = v => v === "yes";
-  const pinLabel = s => String(s || "").replace(/@\d+$/, "");
+  const pinLabel = s => String(s || "").replace(/@.*$/, "");
   const ELEC = {in:"input", io:"bidirectional", out:"output", oc:"open_collector", pas:"passive", hiz:"tri_state", pwr:"power", sup:"power", nc:"passive"};
 
   const libs = new Map(), issues = [];

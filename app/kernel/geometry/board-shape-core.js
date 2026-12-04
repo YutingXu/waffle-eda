@@ -61,6 +61,29 @@ globalThis.WaffleBoardShape = (() => {
   }
 
   // ---------------------------------------------------------------------------
+  // One line–line corner at p (edge a→p, then p→b) cut by a fillet of radius
+  // `size` or (o.style "chamfer") a chamfer set back `size` along each edge. The
+  // set-back t is clamped to o.limit (default: half the shorter edge), which
+  // shrinks the radius. T1 and T2 are where the cut leaves and rejoins the edges;
+  // cross is the turn's sign, so a concave corner's arc runs the other way.
+  // Values are unrounded. null for a degenerate, straight or folded corner.
+  function cornerCut(a, p, b, size, o = {}) {
+    const e1 = [p[0] - a[0], p[1] - a[1]], e2 = [b[0] - p[0], b[1] - p[1]], cross = e1[0] * e2[1] - e1[1] * e2[0];
+    const la = Math.hypot(e1[0], e1[1]), lb = Math.hypot(e2[0], e2[1]);
+    if (la < 1e-9 || lb < 1e-9) return null;
+    const u = [-e1[0] / la, -e1[1] / la], v = [e2[0] / lb, e2[1] / lb], th = Math.acos(Math.max(-1, Math.min(1, u[0] * v[0] + u[1] * v[1])));
+    if (th < 1e-3 || th > Math.PI - 1e-3) return null;
+    const chamfer = o.style === "chamfer", lim = o.limit ?? .5 * Math.min(la, lb);
+    let t = chamfer ? size : size / Math.tan(th / 2), r = size;
+    if (t > lim) { t = lim; r = chamfer ? t : t * Math.tan(th / 2); }
+    const T1 = [p[0] + u[0] * t, p[1] + u[1] * t], T2 = [p[0] + v[0] * t, p[1] + v[1] * t];
+    if (chamfer) return {style: "chamfer", T1, T2, t, cross};
+    const bl = Math.hypot(u[0] + v[0], u[1] + v[1]), k = r / Math.sin(th / 2), C = [p[0] + (u[0] + v[0]) / bl * k, p[1] + (u[1] + v[1]) / bl * k];
+    const ang = q => Math.atan2(C[1] - q[1], q[0] - C[0]) * 180 / Math.PI, start = ang(T1), end = ang(T2);
+    return {style: "radius", T1, T2, C, r, start, end, ccw: n360(end - start) <= 180, t, cross};
+  }
+
+  // ---------------------------------------------------------------------------
   // Contours
   function flattenContour(contour, tol = TOL) {
     const out = [];
@@ -93,6 +116,39 @@ globalThis.WaffleBoardShape = (() => {
     return s / 2;
   }
   const contourLength = c => c.reduce((s, g) => s + segLength(g), 0);
+  // A simple shape: no contour crosses or touches itself or another. Every pair of
+  // segments is tested, or with `fresh` (segments just added) only pairs with one
+  // of them, so a problem the shape already had is not blamed on them. Contours are
+  // flattened (TOL). The reason, or null.
+  function crossingProblem(shape, fresh) {
+    const E = [], only = fresh && new Set(fresh), name = ci => ci ? "cutout " + ci : "the outline";
+    [shape.contour, ...(shape.cutouts || [])].forEach((c, ci) => {
+      const start = E.length;
+      for (const g of c) {
+        const q = g.kind === "arc" ? arcPoints(g) : [P(g.a), P(g.b)];
+        for (let i = 1; i < q.length; i++) if (dist(q[i - 1], q[i]) > 1e-9) E.push({a: q[i - 1], b: q[i], ci, k: E.length - start, g});
+      }
+      for (let i = start; i < E.length; i++) E[i].n = E.length - start;
+    });
+    E.forEach((e, id) => { e.id = id; e.box = [Math.min(e.a[0], e.b[0]), Math.min(e.a[1], e.b[1]), Math.max(e.a[0], e.b[0]), Math.max(e.a[1], e.b[1])]; });
+    const side = (a, b, c) => { const v = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]); return Math.abs(v) < 1e-12 ? 0 : Math.sign(v); };
+    const near = (p, e) => { const dx = e.b[0] - e.a[0], dy = e.b[1] - e.a[1], t = Math.max(0, Math.min(1, ((p[0] - e.a[0]) * dx + (p[1] - e.a[1]) * dy) / (dx * dx + dy * dy))); return dist(p, [e.a[0] + t * dx, e.a[1] + t * dy]) < 1e-7; };
+    const meet = (e, f) => side(e.a, e.b, f.a) * side(e.a, e.b, f.b) < 0 && side(f.a, f.b, e.a) * side(f.a, f.b, e.b) < 0 || near(e.a, f) || near(e.b, f) || near(f.a, e) || near(f.b, e);
+    const list = only ? E.filter(e => only.has(e.g)) : E;
+    for (const e of list) for (const f of E) {
+      if (f.id <= e.id && (!only || only.has(f.g))) continue;
+      if (f.ci === e.ci && (Math.abs(f.k - e.k) === 1 || Math.abs(f.k - e.k) === e.n - 1)) continue;
+      if (f.box[0] > e.box[2] + 1e-7 || f.box[2] < e.box[0] - 1e-7 || f.box[1] > e.box[3] + 1e-7 || f.box[3] < e.box[1] - 1e-7 || !meet(e, f)) continue;
+      const first = name(Math.min(e.ci, f.ci));
+      return first[0].toUpperCase() + first.slice(1) + (f.ci === e.ci ? " would cross or touch itself." : " and " + name(Math.max(e.ci, f.ci)) + " would cross or touch.");
+    }
+    return null;
+  }
+  // Cutouts (0-based) that are not inside the outline or lie inside another cutout.
+  function misplacedCutouts(shape) {
+    const cut = shape.cutouts || [], mid = c => { const g = c[0]; return g.kind === "arc" ? at(g.c, g.r, g.start + sweep(g) / 2) : [(g.a[0] + g.b[0]) / 2, (g.a[1] + g.b[1]) / 2]; };
+    return cut.map((c, i) => { const p = mid(c); return !crossings(shape.contour, p) || cut.some((o, j) => j !== i && crossings(o, p)) ? i : -1; }).filter(i => i >= 0);
+  }
   function contourBounds(contour, b = [Infinity, Infinity, -Infinity, -Infinity]) {
     const add = p => { if (p[0] < b[0]) b[0] = p[0]; if (p[1] < b[1]) b[1] = p[1]; if (p[0] > b[2]) b[2] = p[0]; if (p[1] > b[3]) b[3] = p[1]; };
     for (const g of contour) {
@@ -325,8 +381,8 @@ globalThis.WaffleBoardShape = (() => {
 
   return {
     TOL, CHAIN_TOL, roundPoint:P, roundScalar:r6, validSegment:validSeg, validPoint:pt, boundsOf, mapCutoutRegions,
-    line, arc, ends, head, tail, reverse, sweep, segLength, arcPoints, splitArc, within, angleOf, pointAt:at,
-    flatten, flattenContour, signedArea, polyArea, contourLength, contourBounds, area, perimeter, bounds, contains, crossings, polyContains,
+    line, arc, ends, head, tail, reverse, sweep, segLength, arcPoints, splitArc, within, angleOf, pointAt:at, cornerCut,
+    flatten, flattenContour, signedArea, polyArea, contourLength, crossingProblem, misplacedCutouts, contourBounds, area, perimeter, bounds, contains, crossings, polyContains,
     orient, translate, validate, signature, fresh, placeContour, regionOf, cutoutRegion, profileCutouts, profileContours, screenProfile, holes, inCutout, clipOutsideCutouts, clipPolyline,
     toUser, fromUser, traceContour, open, properties
   };

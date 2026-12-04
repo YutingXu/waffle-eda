@@ -33,5 +33,3 @@
 .pm-status.bad {color:var(--error)}
 .pm-copper {fill:var(--primary);opacity:.75}
 .pm-outline {stroke:var(--muted)}
-/* On the selection fill a tinted badge loses contrast: badges in a selected row take the selection ink. */
-.pm-row[aria-selected=true] .ui-badge {--ui-tone:var(--selection-ink);--ui-tone-fill:transparent;outline:1px solid var(--sel-sub-ink);outline-offset:-1px}

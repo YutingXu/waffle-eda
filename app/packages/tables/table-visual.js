@@ -58,12 +58,29 @@ globalThis.WaffleTableVisual = (() => {
     return {title:item.text||"Table",width:item.w,height:item.h,rows:[],fallback:{type:"text",text:preview.join("\n").slice(0,4096)},
       table:{s,shown,value,project,doc,context}};
   }
-  function draw(ctx,v,{x=0,y=0,w=v.width,h=v.height,viewport,theme={},assets,scale=1}={}) {
+  function rrect(ctx,x,y,w,h,r) {
+    const cr=Math.max(0,Math.min(r,w/2,h/2));
+    ctx.beginPath();
+    ctx.moveTo(x+cr,y); ctx.arcTo(x+w,y,x+w,y+h,cr); ctx.arcTo(x+w,y+h,x,y+h,cr);
+    ctx.arcTo(x,y+h,x,y,cr); ctx.arcTo(x,y,x+w,y,cr); ctx.closePath();
+  }
+  function draw(ctx,v,{x=0,y=0,w=v.width,h=v.height,viewport,theme={},assets,scale=1,print}={}) {
     const {s,shown,value,project,doc,context}=v.table;
     const visible=Array.isArray(viewport)&&viewport.length===4?[Math.max(0,viewport[0]-x),Math.max(0,viewport[1]-y),Math.min(w,viewport[2]-x),Math.min(h,viewport[3]-y)]:[0,0,w,h];
     if(visible[0]>=visible[2]||visible[1]>=visible[3])return 0;
     const notice=context.queryDiagnostic && h>=9 ? 4.5 : 0;
-    ctx.save();ctx.translate(x,y);ctx.beginPath();ctx.rect(0,0,w,h);ctx.clip();
+    const isPrint=print===true || context.print===true || context.purpose==="print";
+    const rad=Math.min(1.2,w/8,h/8), strokeBorder=()=>{rrect(ctx,.09,.09,Math.max(0,w-.18),Math.max(0,h-.18),rad);ctx.strokeStyle=theme.line || "#d5dce4";ctx.lineWidth=.18;ctx.stroke();};
+    ctx.save();ctx.translate(x,y);
+    if(!isPrint && scale>=1.2 && typeof ctx.shadowBlur==="number") {
+      ctx.save();
+      ctx.shadowColor=theme.shadow || "rgba(15,23,42,0.11)"; ctx.shadowBlur=Math.min(11,Math.max(4,scale*1.3));
+      ctx.shadowOffsetX=0; ctx.shadowOffsetY=Math.min(3.5,Math.max(1.2,scale*.4));
+      rrect(ctx,0,0,w,h,rad); ctx.fillStyle=theme.paper || "#fff"; ctx.fill();
+      ctx.restore();
+    }
+    ctx.save();rrect(ctx,0,0,w,h,rad);ctx.clip();
+    ctx.fillStyle=theme.paper || "#fff";ctx.fillRect(0,0,w,h);
     if(notice && visible[1]<notice){
       ctx.fillStyle=theme.paper||"#fff";ctx.fillRect(0,0,w,notice);
       ctx.fillStyle=theme.broken||theme.ink||"#192330";ctx.font="1.85px system-ui";
@@ -71,18 +88,20 @@ globalThis.WaffleTableVisual = (() => {
     }
     if(notice)ctx.translate(0,notice);
     const bounds=[visible[0],Math.max(0,visible[1]-notice),visible[2],visible[3]-notice];
-    if(bounds[1]>=bounds[3]){ctx.restore();return 0;}
-    const g=layout(shown,bounds),tokens={paper:"#fff",text:"#192330",muted:"#596575",line:"#a4afbc",accent:"#2563ad",
-      header:"#e2e8f0",band:"#f5f7fa",transparent:"transparent",...theme},ink=color=>tokens[color]||color;
+    if(bounds[1]>=bounds[3]){ctx.restore();strokeBorder();ctx.restore();return 0;}
+    const g=layout(shown,bounds),tokens={paper:"#ffffff",text:"#1d2530",muted:"#5c6878",line:"#d5dce4",accent:"#1559a7",
+      header:theme.headerBg || "#f1f5f9",band:theme.subtle || "#f8fafc",transparent:"transparent",...theme},ink=color=>tokens[color]||color;
     tokens.text=theme.ink||tokens.text;
     const total=(g.r1-g.r0)*(g.c1-g.c0);
-    if(total>4096 && !context.print && context.purpose!=="print") {
+    if(total>4096 && !isPrint) {
       ctx.fillStyle=tokens.paper;ctx.fillRect(bounds[0],bounds[1],bounds[2]-bounds[0],bounds[3]-bounds[1]);
-      ctx.strokeStyle=tokens.line;ctx.lineWidth=.15;ctx.beginPath();
+      ctx.strokeStyle=tokens.line;ctx.lineWidth=.14;ctx.beginPath();
       const eachRow=Math.max(1,Math.ceil((g.r1-g.r0)/64)),eachCol=Math.max(1,Math.ceil((g.c1-g.c0)/64));
       for(let r=g.r0;r<g.r1;r+=eachRow){ctx.moveTo(bounds[0],g.y[r]);ctx.lineTo(bounds[2],g.y[r]);}
       for(let c=g.c0;c<g.c1;c+=eachCol){ctx.moveTo(g.x[c],bounds[1]);ctx.lineTo(g.x[c],bounds[3]);}
-      ctx.stroke();ctx.restore();return 0;
+      ctx.stroke();ctx.restore();
+      strokeBorder();
+      ctx.restore();return 0;
     }
     const seen=new Set();let drawn=0;
     for(let r=g.r0;r<g.r1;r++)for(let c=g.c0;c<g.c1;c++) {
@@ -119,6 +138,8 @@ globalThis.WaffleTableVisual = (() => {
       }
       drawn++;ctx.restore();
     }
+    ctx.restore();
+    strokeBorder();
     ctx.restore();return drawn;
   }
   function imageRequests(project,doc,item,windows) {

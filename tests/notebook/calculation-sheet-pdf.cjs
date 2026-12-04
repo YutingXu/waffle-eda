@@ -16,7 +16,7 @@ async function run() {
   item.calculation.assertions.push(clause); item.h=25;
   const opts = {documents:[doc.id],date:new Date("2026-01-05T00:00:00Z"),revision:"frozen-A",attachments:false,paper:"A4"};
   const snapshot = JSON.stringify(project), jobs=WaffleCalculations.stats().jobs;
-  const tokens = page=>page.list.filter(op=>op.k==="t").map(op=>op.u || op.s).join(" ");
+  const tokens = page=>page.list.filter(op=>op.k==="t").map(op=>op.actualText?.text || op.u || op.s).join(" ");
   const result = WafflePrint.build(project,opts), page = result.pages[0];
   const math = page.list.find(op=>op.k==="math");
   assert.ok(math?.layout.commands.some(o=>o.kind==="rule"),"fraction rule in real sheet output");
@@ -74,6 +74,34 @@ async function run() {
   assert.equal(outputRows[2].checked,true);
   assert.match(Buffer.from(exportBytes).toString("latin1"),/\/Count 1\b/);
   assert.equal(WaffleCalculations.stats().jobs,jobs,"snapshot widgets started a live worker");
+
+  // Regression tests for WaffleCalculationDisplay semantic colours and dark-sheet / print polarity.
+  function drawCalc(evaluated, o = {}) {
+    const texts = [], noop = () => {};
+    const ctx = {
+      fillStyle: "#000", strokeStyle: "#000", font: "", textAlign: "left", textBaseline: "top", lineWidth: 1, lineCap: "butt", lineJoin: "miter",
+      shadowColor: "", shadowBlur: 0, shadowOffsetX: 0, shadowOffsetY: 0,
+      save: noop, restore: noop, beginPath: noop, closePath: noop, moveTo: noop, lineTo: noop, arcTo: noop, arc: noop, quadraticCurveTo: noop, bezierCurveTo: noop, rect: noop, clip: noop,
+      fill: noop, stroke: noop, setLineDash: noop, fillRect: noop, strokeRect: noop, translate: noop, scale: noop,
+      measureText: s => ({width: String(s).length * 0.9}),
+      fillText(t, x, y) { texts.push({text: String(t), x, y, fill: this.fillStyle}); }
+    };
+    WaffleCalculationDisplay.draw(ctx, item, evaluated, {frozen: true, ...o});
+    return texts;
+  }
+  const errTexts = drawCalc({result: {ok: false, message: "Division by zero"}, assertions: []});
+  assert.ok(errTexts.some(t => t.text === "Error" && t.fill === "#c4281c"), "failed evaluation renders red Error pill");
+  assert.ok(!errTexts.some(t => t.fill === "#156b2a"), "failed evaluation never paints green");
+  const pendingTexts = drawCalc(null);
+  assert.ok(!pendingTexts.some(t => t.fill === "#156b2a"), "un-evaluated card never paints green");
+  const warnTexts = drawCalc({result: {ok: true, display: "15.92 kHz"}, assertions: [{id: "minimum", status: "may-violate"}]});
+  assert.ok(warnTexts.some(t => t.text === "Warning" && t.fill === "#9a5b00"), "May violate assertion renders Warning pill in warnInk");
+  assert.ok(warnTexts.some(t => t.text.includes("May violate")), "May violate assertion text rendered");
+  assert.ok(!warnTexts.some(t => t.text === "Pass"), "May violate card does not claim Pass");
+  const darkCalcTexts = drawCalc({result: {ok: true, display: "15.92 kHz"}, assertions: []}, {paper: "#1a1c20"});
+  assert.ok(darkCalcTexts.some(t => t.text === "Calculation" && t.fill === "#e8ecf1"), "dark paper Calculation card uses light ink");
+  const printCalcTexts = drawCalc({result: {ok: true, display: "15.92 kHz"}, assertions: []}, {paper: "#1a1c20", print: true});
+  assert.ok(printCalcTexts.some(t => t.text === "Calculation" && t.fill === "#1d2530"), "print:true forces light ink even on dark sheet");
   console.log("Public Print and prepared PDF preserve the frozen formula, selectable glyphs, current value, uncertainty and changing assertion state.");
 }
 globalThis.__testDone=run();

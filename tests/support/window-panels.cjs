@@ -1,7 +1,7 @@
 "use strict";
 // Window › Panels, the way a user reaches every panel now that the right-edge icon rail is gone:
 // open the Window menu, hover Panels, choose the panel. The item opens a closed panel, brings one
-// behind a tab to the front, or closes (a core panel: collapses the side bar) the one in front.
+// behind a tab to the front, or closes the one in front (Projects, Properties and Components too).
 
 const ITEM = target => '#sub-window-panels [data-dock-target="' + target + '"]';
 

@@ -40,10 +40,10 @@ globalThis.WafflePrefs = (() => {
     "routing.dragReroute": "on", "routing.dragRerouteCap": 32, "routing.dragRerouteDepth": 2,
     "checks.courtyard": false, "library.starterInNewProjects": true, "general.layoutByKind": false, "keyboard.peekCheatsheet": false
   });
-  // Butter features ("butter.<feature>") start in beta, off by default. A feature comes out of beta by
-  // joining this list: its key then defaults to true, and a stored false still turns it off. WaffleLabs
-  // reads through get() once bound, and the MCP server mirrors the list (GRADUATED_BUTTER in mcp/server.py).
-  const GRADUATED = Object.freeze(["links", "query", "tables", "slides", "datasheets"]);
+  // Butter features ("butter.<feature>") start off. A feature graduates by joining this list:
+  // its key then defaults to true, and a stored false still turns it off. WaffleLabs reads
+  // through get() once bound, and the MCP server mirrors the list (GRADUATED_BUTTER in mcp/server.py).
+  const GRADUATED = Object.freeze(["links", "query", "tables", "slides", "datasheets", "drop"]);
   const CHOICES = {"general.units": ["mm", "mil"], "general.startPage": ["auto", "always", "never"], "schematic.orientation": ["landscape", "portrait"],
     "schematic.titleBlock": ["standard", "ansi", "none"], "schematic.afterUpdatePcb": ["show", "stay"],
     "pcb.importRules": ["ask", "use", "keep"], "pcb.livePours": ["live", "manual"], "pcb.livePourDrag": ["live", "drop"], "routing.padEntry": ["centre", "edge", "any"], "routing.dragReroute": ["on", "off", "shift"],
@@ -209,13 +209,13 @@ globalThis.WafflePrefs = (() => {
   // wire ends on the inside of the new one (a T), as Altium places them. Returns the junctions added.
   function junctions(doc, wire) {
     const A = globalThis.Waffle, out = [];
-    if (!get("schematic.autoJunctions") || !A?.nearSegment || doc?.kind !== "schematic" || wire?.kind !== "wire") return out;
+    if (!get("schematic.autoJunctions") || !A?.nearSegment || doc?.kind !== "schematic" || wire?.kind !== "wire" || A.isImplicitWire?.(wire)) return out;
     const inside = (p, w) => w.points.some((q, n) => n > 0 && A.nearSegment(p, w.points[n - 1], q) < 1e-4 && !A.same(p, w.points[n - 1]) && !A.same(p, q));
     const ends = w => [w.points[0], w.points[w.points.length - 1]];
     const at = new Set(doc.items.filter(i => i.kind === "junction").map(i => A.pointKey([i.x, i.y])));
     const add = p => { const k = A.pointKey(p); if (at.has(k)) return; at.add(k); const j = {id: A.id(), kind: "junction", x: p[0], y: p[1]}; doc.items.push(j); out.push(j); };
     for (const w of doc.items) {
-      if (w.kind !== "wire" || w === wire || !w.points?.length) continue;
+      if (w.kind !== "wire" || w === wire || !w.points?.length || A.isImplicitWire?.(w)) continue;
       for (const p of ends(wire)) if (inside(p, w)) add(p);
       for (const p of ends(w)) if (inside(p, wire)) add(p);
     }

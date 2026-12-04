@@ -21,8 +21,17 @@
 // Repour runs repour-selected (polygon-pour.js) on the pour under the pointer, which the
 // trigger has selected.
 globalThis.WaffleContextMenu = (() => {
-  const NC = () => globalThis.WaffleNavCommon;
-  const XP = () => globalThis.WaffleCrossProbe;
+  const G = globalThis;
+  const NC = () => G.WaffleNavCommon;
+  const XP = () => G.WaffleCrossProbe;
+  const docOf = n => G.WaffleHostDocuments?.docOf ? G.WaffleHostDocuments.docOf(n) : (n?.ownerDocument || (n?.nodeType === 9 ? n : G.document) || null);
+  const winOf = n => G.WaffleHostDocuments?.winOf ? G.WaffleHostDocuments.winOf(n) : (docOf(n)?.defaultView || G.window || G);
+  const isEl = n => G.WaffleHostDocuments?.isElement ? G.WaffleHostDocuments.isElement(n) : (!!n && n.nodeType === 1);
+  const onDoc = fn => {
+    if (G.WaffleHostDocuments?.onDocument) return G.WaffleHostDocuments.onDocument(fn);
+    if (G.document) fn({type: "attach", doc: G.document, win: G.window || G});
+    return () => {};
+  };
   // i18n (docs/translating.md): fixed labels match by text inside .nav-menu ("menu" namespace, extracted by
   // scripts/i18n-extract.py); labels and messages built from parts use t(). tx() shows one English string
   // as the current locale has it.
@@ -202,7 +211,7 @@ globalThis.WaffleContextMenu = (() => {
   function hasAction(ctx, action) {
     return !!document.querySelector('[data-action="' + action + '"]') || !!globalThis.WaffleKeymap?.command?.(action) || !!globalThis.WaffleLazy?.forAction?.(action, ctx.kind);
   }
-  function showProperties(ctx) {if (document.body.classList.contains("hide-right")) ctx.host.act("toggle-right"); document.getElementById("inspector")?.focus?.();}
+  function showProperties() {globalThis.WaffleWorkbench?.revealPanel?.("properties"); document.getElementById("inspector")?.focus?.();}
   function editOutline(ctx) {ctx.host.select([ctx.item.id], ctx.item.id); ctx.host.info("Drag a vertex handle to move it, or a midpoint to add a vertex. Escape ends.");}
   function pourProperties(ctx) {
     const P = globalThis.WafflePolygonPour, h = ctx.host;
@@ -367,15 +376,16 @@ globalThis.WaffleContextMenu = (() => {
   // = its trigger) is fixed beside its parent menu: after it, else before it, else on the roomier side;
   // level with the row, shifted up to fit. A menu taller than the window scrolls (.menu-scroll shadows).
   // The top edge stays below the macOS title bar (--window-caption-height, docs/ui-library.md).
-  const captionTop = () => (parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--window-caption-height")) || 0);
+  const captionTop = (d = document) => (parseFloat((winOf(d)?.getComputedStyle || getComputedStyle)(d.documentElement).getPropertyValue("--window-caption-height")) || 0);
   function fitMenu(menu, row) {
-    const s = menu.style, M = 4, W = innerWidth, H = innerHeight, T = M + captionTop();
+    const d = docOf(menu) || document, w = winOf(d);
+    const s = menu.style, M = 4, W = w.innerWidth, H = w.innerHeight, T = M + captionTop(d);
     s.maxHeight = "";
     if (row) {
       // A parent still running its open animation (translate/scale) would hold the fixed submenu. A finished
       // shared-motion effect still fills its transform and stays the containing block until its promise
       // settles, so end those at once (shell/ui/motion.js) and the submenu is measured against the window.
-      for (let n = menu.parentElement; n && n !== document.body; n = n.parentElement) {
+      for (let n = menu.parentElement; n && n !== d.body; n = n.parentElement) {
         globalThis.WaffleMotionUI?.cancel(n, {finish:true});
         for (const a of n.getAnimations?.() || []) a.finish();
       }
@@ -384,10 +394,10 @@ globalThis.WaffleContextMenu = (() => {
     // Use the menu's settled dimensions to fit it even while its entrance scales the box.
     const box = menu.getBoundingClientRect(), r = {left:box.left, top:box.top, width:menu.offsetWidth || box.width, height:menu.offsetHeight || box.height};
     r.right = r.left + r.width; r.bottom = r.top + r.height;
-    const w = r.width, h = Math.min(r.height, H - T - M);
+    const wd = r.width, h = Math.min(r.height, H - T - M);
     if (row) {
-      const p = row.parentElement.parentElement.getBoundingClientRect(), a = p.right - 2, b = p.left + 2 - w;
-      s.left = (a + w <= W - M ? a : b >= M ? b : Math.max(M, Math.min(W - p.right > p.left ? a : b, W - M - w))) - r.left + "px";
+      const p = row.parentElement.parentElement.getBoundingClientRect(), a = p.right - 2, b = p.left + 2 - wd;
+      s.left = (a + wd <= W - M ? a : b >= M ? b : Math.max(M, Math.min(W - p.right > p.left ? a : b, W - M - wd))) - r.left + "px";
       s.top = Math.max(T, Math.min(row.getBoundingClientRect().top - 5, H - M - h)) - r.top + "px";
       if (r.height > h) s.maxHeight = h + "px";
     } else {
@@ -424,32 +434,32 @@ globalThis.WaffleContextMenu = (() => {
     if (refocus) back?.focus?.();
     back = trigger = null;
   }
-  function build(list, ctx, level) {
-    const menu = NC().el("div", null, "nav-menu" + (level ? " nav-submenu" : ""));
+  function build(list, ctx, level, targetDoc = document) {
+    const menu = NC().elementIn(targetDoc, "div", null, "nav-menu" + (level ? " nav-submenu" : ""));
     globalThis.WaffleWorkbench?.wholePixels(menu);
     menu.setAttribute("role", "menu");
     const K = globalThis.WaffleKeymap, kind = ctx.kind || ctx.doc?.kind;
     for (const e of list) {
-      if (e === SEP) {menu.append(NC().el("hr")); continue;}
+      if (e === SEP) {menu.append(NC().elementIn(targetDoc, "hr")); continue;}
       if (e.sub) {
-        const wrap = NC().el("div", null, "nav-sub"); wrap.setAttribute("role", "none");
-        const t = NC().el("button", null, "nav-menu-item"); t.type = "button"; t.tabIndex = -1; t.setAttribute("role", "menuitem"); t.setAttribute("aria-haspopup", "menu"); t.setAttribute("aria-expanded", "false");
-        t.append(NC().el("span", e.sub));
-        const inner = build(e.items, ctx, level + 1); inner.setAttribute("aria-label", e.sub);
+        const wrap = NC().elementIn(targetDoc, "div", null, "nav-sub"); wrap.setAttribute("role", "none");
+        const t = NC().elementIn(targetDoc, "button", null, "nav-menu-item"); t.type = "button"; t.tabIndex = -1; t.setAttribute("role", "menuitem"); t.setAttribute("aria-haspopup", "menu"); t.setAttribute("aria-expanded", "false");
+        t.append(NC().elementIn(targetDoc, "span", e.sub));
+        const inner = build(e.items, ctx, level + 1, targetDoc); inner.setAttribute("aria-label", e.sub);
         t.onclick = () => openSub(wrap, true);
         wrap.addEventListener("pointerenter", ev => {if (ev.pointerType !== "touch") openSub(wrap, false);});
         wrap.addEventListener("pointerleave", ev => {
           if (ev.pointerType === "touch") return;
-          if (inner.contains(document.activeElement)) t.focus({preventScroll:true});
+          if (inner.contains(targetDoc.activeElement)) t.focus({preventScroll:true});
           closeSub(wrap);
         });
         wrap.append(t, inner); menu.append(wrap); continue;
       }
-      const b = NC().el("button", null, "nav-menu-item"); b.type = "button"; b.tabIndex = -1; if (e.action) b.dataset.menuAction = e.action;
+      const b = NC().elementIn(targetDoc, "button", null, "nav-menu-item"); b.type = "button"; b.tabIndex = -1; if (e.action) b.dataset.menuAction = e.action;
       b.setAttribute("role", e.checked == null ? "menuitem" : e.radio ? "menuitemradio" : "menuitemcheckbox");
       if (e.checked != null) b.setAttribute("aria-checked", String(e.checked));
       b.disabled = !e.enabled;
-      b.append(NC().el("span", e.label));
+      b.append(NC().elementIn(targetDoc, "span", e.label));
       // The key comes only from the keymap: a command shows its `action`'s binding (tests/maintenance/shortcut_lint.py).
       NC().shortcutBadge(b, e.action && K?.hintKey(e.action, kind));
       b.onclick = () => {
@@ -476,7 +486,8 @@ globalThis.WaffleContextMenu = (() => {
   }
   function closeSub(wrap) {wrap.classList.remove("open"); wrap.firstChild.setAttribute("aria-expanded", "false"); for (const s of wrap.querySelectorAll(".nav-sub.open")) closeSub(s);}
   function keys(ev) {
-    const at = document.activeElement, level = at?.closest?.(".nav-menu"), list = level ? items(level) : [], i = list.indexOf(at), k = ev.key;
+    const d = docOf(ev.target) || document;
+    const at = d.activeElement, level = at?.closest?.(".nav-menu"), list = level ? items(level) : [], i = list.indexOf(at), k = ev.key;
     const wrap = at?.parentElement?.classList.contains("nav-sub") ? at.parentElement : null, parent = level?.parentElement?.classList.contains("nav-sub") ? level.parentElement : null;
     const stop = () => {ev.preventDefault(); ev.stopPropagation();};
     if (k === "Escape") {stop(); if (parent) {closeSub(parent); parent.firstChild.focus();} else close(); return;}
@@ -670,17 +681,14 @@ globalThis.WaffleContextMenu = (() => {
   function popup(ctx, list, heading, x, y, focus, dropdown = false, above = false, pointer = false, anchor = focus) {
     const switching = !!root;
     close(false, true);
-    root = build(list, ctx, 0);
+    const targetDoc = docOf(anchor || focus) || document, targetWin = winOf(targetDoc);
+    root = build(list, ctx, 0, targetDoc);
     root.setAttribute("aria-label", heading);
     if (!dropdown) {
-      const head = NC().el("div", heading, "nav-menu-head"); head.setAttribute("role", "presentation"); root.prepend(head);
+      const head = NC().elementIn(targetDoc, "div", heading, "nav-menu-head"); head.setAttribute("role", "presentation"); root.prepend(head);
     } else root.classList.add("action-menu");
     root.addEventListener("keydown", keys);
-    root.addEventListener("pointermove", ev => {
-      if (ev.pointerType === "touch") return;
-      const row = ev.target.closest(".nav-menu-item:not(:disabled)");
-      if (row && row !== document.activeElement) row.focus({preventScroll:true});
-    });
+    // The pointer moves focus between rows through the library's one-active-item rule (shell/ui/dialog.js).
     root.addEventListener("focusout", ev => {
       const menu = ev.currentTarget;
       if (root !== menu || menu.contains(ev.relatedTarget) ||
@@ -689,7 +697,7 @@ globalThis.WaffleContextMenu = (() => {
         // A secondary click can leave focus on the body in WebKit. An outside press or
         // window blur already dismisses the menu, so keep keyboard focus for this case.
         queueMicrotask(() => {
-          if (root === menu && document.activeElement === document.body) ev.target.focus({preventScroll:true});
+          if (root === menu && targetDoc.activeElement === targetDoc.body) ev.target.focus({preventScroll:true});
         });
         return;
       }
@@ -708,16 +716,17 @@ globalThis.WaffleContextMenu = (() => {
       dialog.append(root);
       if (root.popover === "manual") try { root.showPopover(); } catch {}
     } else {
-      portal = NC().el("nav", null, "nav-menu-portal");
+      portal = NC().elementIn(targetDoc, "nav", null, "nav-menu-portal");
       portal.setAttribute("aria-label", tx("Context commands"));
       portal.append(root);
-      document.body.append(portal);
+      targetDoc.body.append(portal);
     }
     // Fit the menu to the pointer before the entrance starts.
     const r = {width:root.offsetWidth, height:root.offsetHeight};
     if (pointer) {x -= POINTER_INSET; y -= POINTER_INSET;}
-    const left = Math.max(4, Math.min(x, innerWidth - r.width - 4));
-    const top = Math.max(4 + captionTop(), Math.min(above ? y - r.height : y, innerHeight - r.height - 4));
+    const W = targetWin.innerWidth, H = targetWin.innerHeight;
+    const left = Math.max(4, Math.min(x, W - r.width - 4));
+    const top = Math.max(4 + captionTop(targetDoc), Math.min(above ? y - r.height : y, H - r.height - 4));
     root.style.left = left + "px";
     root.style.top = top + "px";
     const at = root.getBoundingClientRect();
@@ -736,24 +745,44 @@ globalThis.WaffleContextMenu = (() => {
     return root;
   }
   // A press outside the menu closes it, except a press on its trigger: that press's click closes it.
-  if (typeof document !== "undefined") {
-    document.addEventListener("pointerdown", e => {
+  const docCleanups = new WeakMap();
+  onDoc(({type, doc: d, win: w}) => {
+    if (!d?.addEventListener) return;
+    const win = w || d.defaultView || G;
+    if (type === "detach") {
+      docCleanups.get(d)?.();
+      docCleanups.delete(d);
+      if (root && docOf(root) === d) close(false, true);
+      return;
+    }
+    if (docCleanups.has(d)) return;
+    const onDown = e => {
       pressing = trigger?.contains(e.target) ? trigger : null;
       if (root && !root.contains(e.target) && !pressing) close(false);
-    }, true);
+    };
     // A touch press focuses (or, in WebKit, blurs) only after pointerup: the press ends with its click.
-    document.addEventListener("click", () => { pressing = null; }, true);
-    addEventListener("blur", () => { if (back?.tagName === "CANVAS") close(false); });
+    const onClick = () => { pressing = null; };
+    const onBlur = () => { if (back?.tagName === "CANVAS") close(false); };
     // A menu bar menu keeps Escape when WebKit left focus on the body after its title was clicked.
     // (The menu bar loads this module when its first menu opens.)
-    addEventListener("keydown", e => {
-      const menu = e.key === "Escape" && !root && document.querySelector(".work-menu[open] > .menu-items:not([inert])")?.parentElement;
+    const onKey = e => {
+      const menu = e.key === "Escape" && !root && d.querySelector(".work-menu[open] > .menu-items:not([inert])")?.parentElement;
       if (!menu || menu.contains(e.target) || e.target.closest?.("dialog[open]")) return;
       e.preventDefault(); e.stopPropagation();
       globalThis.WaffleWorkbench?.dismiss?.();
       menu.querySelector(":scope > summary")?.focus();
-    }, true);
-  }
+    };
+    d.addEventListener("pointerdown", onDown, true);
+    d.addEventListener("click", onClick, true);
+    win?.addEventListener?.("blur", onBlur);
+    win?.addEventListener?.("keydown", onKey, true);
+    docCleanups.set(d, () => {
+      d.removeEventListener("pointerdown", onDown, true);
+      d.removeEventListener("click", onClick, true);
+      win?.removeEventListener?.("blur", onBlur);
+      win?.removeEventListener?.("keydown", onKey, true);
+    });
+  });
   // A menu that hangs from a button: the button shows it as expanded and a second press closes it.
   function hang(button) {
     trigger = button;
@@ -880,7 +909,7 @@ globalThis.WaffleContextMenu = (() => {
       try { if (doc.execCommand(op)) return; } catch { /* Try the system clipboard. */ }
       const unchanged = () => field?.isConnected && doc.activeElement === field &&
         (!input || (field.selectionStart === start && field.selectionEnd === end && field.value.slice(start, end) === text));
-      const clipboard = globalThis.navigator?.clipboard;
+      const clipboard = winOf(doc)?.navigator?.clipboard || globalThis.navigator?.clipboard;
       try {
         if (op === "paste") {
           const value = await clipboard.readText();
@@ -903,7 +932,7 @@ globalThis.WaffleContextMenu = (() => {
   }
   // A caller's entry for dropdown() and the exported popup(): a command object is enabled unless it says
   // enabled:false (as callers that normalised it themselves did); a button runs its click.
-  const command = entry => entry instanceof HTMLElement ? {label:entry.textContent, enabled:!entry.disabled, run:() => entry.click()}
+  const command = entry => isEl(entry) ? {label:entry.textContent, enabled:!entry.disabled, run:() => entry.click()}
     : !entry || typeof entry !== "object" ? entry // the "-" separator: a string, whose legacy String.prototype.sub is truthy
     : entry.sub ? {...entry, items:entry.items.map(command)} : {...entry, enabled:entry.enabled ?? true};
   function dropdown(trigger, entries, {host = globalThis.WaffleNavHost, above = false} = {}) {

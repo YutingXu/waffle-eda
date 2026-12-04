@@ -35,9 +35,9 @@ async function scenario(browser, modern) {
       window.addEventListener("drop",event=>{
         dropProof.drag={trusted:event.isTrusted,files:event.dataTransfer.files.length,start:performance.now()};
       },true);
-      return {enabled:WafflePrefs.get("butter.drop"),module:typeof globalThis.WaffleDropEditor};
+      return {enabled:WafflePrefs.get("butter.drop"),graduated:WafflePrefs.GRADUATED.includes("drop")};
     },modern);
-    assert.deepEqual(initial,{enabled:false,module:"undefined"});
+    assert.deepEqual(initial,{enabled:true,graduated:true});
     const position = async () => (await page.waitForFunction(()=>{
       const H=WaffleNavHost,T=H.doc().items.find(item=>item.id===dropProof.id);
       const b=H.canvas().getBoundingClientRect();
@@ -52,7 +52,6 @@ async function scenario(browser, modern) {
     const send = async (type,file=filename)=>client.send("Input.dispatchDragEvent",{
       type,...await position(),data:{items:[],files:[file],dragOperationsMask:1}
     });
-    await page.evaluate(()=>WafflePrefs.set("butter.drop",true));
     await page.waitForFunction(()=>!!globalThis.WaffleDropEditor);
     await send("dragEnter");
     await send("dragOver");

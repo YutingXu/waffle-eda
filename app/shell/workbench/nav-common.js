@@ -244,13 +244,18 @@ globalThis.WaffleNavCommon = (() => {
   function hostReady(host) {while (waiting.length) {const fn = waiting.shift(); try {fn(host);} catch (e) {globalThis.console?.error?.(e);}}}
 
   // Install menu items once into an existing menu (by data-menu), after an anchor action if given.
-  function menuItem(menu, action, text, {after = null, scope = null, separator = false, checkable = false} = {}) {
+  function menuItem(menu, action, text, {after = null, scope = null, separator = false, checkable = false, checked = false} = {}) {
     if (!hasDOM()) return null;
     const list = document.querySelector('.work-menu[data-menu="' + menu + '"] .menu-items');
     if (!list || list.querySelector('[data-action="' + action + '"]')) return list?.querySelector('[data-action="' + action + '"]') || null;
-    const b = el("button", globalThis.WaffleI18n?.text?.(text, "menu") ?? text); b.type = "button"; b.setAttribute("role", "menuitem"); b.dataset.action = action; // i18n: menu label
+    const b = el("button", globalThis.WaffleI18n?.text?.(text, "menu") ?? text); b.type = "button"; b.setAttribute("role", checkable ? "menuitemcheckbox" : "menuitem"); b.dataset.action = action; // i18n: menu label
     if (scope) b.dataset.scope = scope;
-    if (checkable) b.dataset.checkable = "true";
+    if (checkable) {
+      const state = String(!!checked);
+      b.dataset.checkable = "true";
+      b.setAttribute("aria-checked", state);
+      b.dataset.checked = state;
+    }
     // integ-slot: index.html names a home for known items (<i data-slot>) inside the menu
     // structure (submenus); the item takes the slot's short label. A slot in another menu
     // (Window › Panels for the status-bar Panels menu) receives a copy.
@@ -269,10 +274,11 @@ globalThis.WaffleNavCommon = (() => {
   }
   function setChecked(action, on) {
     if (!hasDOM()) return;
+    const checked = String(!!on);
     for (const b of document.querySelectorAll('[data-action="' + action + '"][data-checkable]')) {
-      b.dataset.checked = String(!!on);
-      const base = b.dataset.label || (b.dataset.label = menuLabel(b));
-      b.setAttribute("aria-label", base + (on ? " (on)" : " (off)"));
+      b.setAttribute("role", "menuitemcheckbox");
+      b.setAttribute("aria-checked", checked);
+      b.dataset.checked = checked;
     }
   }
 

@@ -484,22 +484,30 @@ async function widgetsAndPower(browser) {
     for (const name of ["Rich Text", "Calculation", "Table", "To-do list", "Counter Widget"]) assert.ok(w.items.includes(name), name + " is in Widgets: " + w.items.join(", "));
     const {items, ...state} = w;
     assert.deepEqual(state, {added:1, face:"insert:rich-text"});
-    // GND and VDD arm Place › Power Port with their nets and place them.
+    // VDD and GND arm Place › Power Port with their nets and place them (VDD first, before WaffleSchPlace loads).
     const power = await page.evaluate(async () => {
+      const icons = {
+        vddUse: document.querySelector('#tools [data-power-net="VDD"] use')?.getAttribute("href"),
+        gndUse: document.querySelector('#tools [data-power-net="GND"] use')?.getAttribute("href"),
+        vddInfo: WaffleBars.info("power:VDD", "schematic").icon,
+        barInfo: WaffleBars.info("power:+5V", "schematic").icon,
+        gndInfo: WaffleBars.info("power:GND", "schematic").icon
+      };
       const out = [];
-      for (const net of ["GND", "VDD"]) {
+      for (const net of ["VDD", "GND"]) {
         document.querySelector('#tools [data-power-net="' + net + '"]').click();
         for (let i = 0; i < 40 && WaffleNavHost.tool() !== "sch-place"; i++) await new Promise(r => setTimeout(r, 100));
         const n = WaffleNavHost.doc().items.length;
         WaffleNavHost.executeKey("place-at-pointer", [20 + out.length * 10, 20]);
         await new Promise(r => setTimeout(r, 200));
         const item = WaffleNavHost.doc().items.slice(n).find(i => i.kind === "power");
-        out.push([item?.text, item?.style]);
+        out.push([item?.text, item?.style, item?.showName]);
         WaffleNavHost.executeKey("escape"); WaffleNavHost.executeKey("escape");
       }
-      return out;
+      return {icons, out};
     });
-    assert.deepEqual(power, [["GND", "gnd"], ["VDD", "bar"]]);
+    assert.deepEqual(power.icons, {vddUse: "#i-power-vdd", gndUse: "#i-power-gnd", vddInfo: "power-vdd", barInfo: "power-bar", gndInfo: "power-gnd"});
+    assert.deepEqual(power.out, [["VDD", "bar", true], ["GND", "gnd", true]]);
     console.log("PASS Widgets is the notebook's insert catalogue (extension widgets too); GND and VDD place their nets");
   } finally { await page.close(); }
 }
@@ -748,9 +756,9 @@ async function fullBarWrites(browser) {
   } finally { await page.close(); }
 }
 
-// [P2] At 770 × 500 with Comfortable density the Widgets menu stays inside the window and scrolls.
+// [P2] At 770 × 380 with Comfortable density the Widgets menu stays inside the window and scrolls.
 async function widgetsMenuFits(browser) {
-  const page = await open(browser, {viewport:{width:770, height:500}});
+  const page = await open(browser, {viewport:{width:770, height:380}});
   try {
     await page.evaluate(() => WaffleTheme.set({density:"comfortable"}));
     await settle(page);

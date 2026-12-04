@@ -130,6 +130,7 @@ These were rebuilt on shared layouts, most with a live preview of the open board
 
 ## Changed behaviour
 
+- **Full tables in older builds.** A full table opened in Waffle 0.8.2 or earlier shows a compatibility note instead of its cells unless the `"butter.tables"` beta preference is turned on; opening the sheet in 0.8.3 or later shows the cells.
 - **Recovery drafts.** A recovery draft written by 0.8.3 cannot be read by 0.8.2 or earlier. Saved projects are unaffected.
 - **Locked objects** from an imported design now arrive locked. Unlock them before moving them.
 - **Pour clearance on a board you only open** is checked once in full; its incremental index is built on your first edit, which runs one more full pass in the background.
