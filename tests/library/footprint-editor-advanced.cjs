@@ -1,0 +1,402 @@
+"use strict";
+// Advanced footprint editor features: custom polygon pads, full per-layer padstacks,
+// plated & NPTH slots, paste windows & mask overrides, arcs & filled polygons,
+// expanded layers, multiple 3D bodies (extruded + STEP + model3d compatibility),
+// and live 3D preview projection & rendering.
+const assert = require("node:assert/strict");
+const {appFile} = require("../support/app-source-paths.cjs");
+for (const m of ["model", "parts", "mask-openings", "library-store", "library-panel", "footprint-wizard", "footprint-editor"]) {
+  require(appFile(m));
+}
+const A = Waffle, L = WaffleLibrary, F = WaffleFootprintEditor, RL = WaffleResolvedLand, MO = WaffleMaskOpenings;
+const near = (a, b, tol = 1e-5, msg = "") => assert.ok(Math.abs(a - b) <= tol, `${msg}: expected ${b}, got ${a}`);
+
+// 1. Custom polygon pads
+{
+  const lShape = [[0, 0], [3, 0], [3, 1], [1, 1], [1, 3], [0, 3]];
+  const pad = F.customPadFromPolygon(lShape, {number: "1", maskExpansion: 0.05});
+  assert.equal(pad.shape, "custom");
+  assert.equal(pad.number, "1");
+  near(pad.x, 1.5); near(pad.y, 1.5);
+  near(pad.w, 3); near(pad.h, 3);
+  assert.equal(pad.poly.length, 6);
+  // Point inside the L-arm hits, point in the notch misses.
+  assert.equal(F.padContains(pad, [0.5, 0.5]), true, "inside L-pad hits");
+  assert.equal(F.padContains(pad, [2.5, 2.5]), false, "notch outside L-pad misses");
+  // Custom anchor and drill hole (placed separate from pad 1 so there is no short).
+  const lShape2 = lShape.map(([x, y]) => [x + 6, y]);
+  const drilled = F.customPadFromPolygon(lShape2, {number: "2", anchor: [6.5, 0.5], drill: 0.4, plated: true});
+  assert.equal(drilled.x, 6.5); assert.equal(drilled.y, 0.5);
+  assert.equal(drilled.layer, "Multi"); assert.equal(drilled.drill, 0.4); assert.equal(drilled.plated, true);
+  F.recenterCustomPad(drilled);
+  near(drilled.x, 7.5); near(drilled.y, 1.5);
+  // Update custom polygon recalculates bounds.
+  F.updateCustomPadPolygon(pad, [[-2, -1], [2, -1], [2, 1], [-2, 1]]);
+  near(pad.w, 4); near(pad.h, 2);
+  // Reject degenerate polygons.
+  assert.throws(() => F.customPadFromPolygon([[0, 0], [1, 0]]), /at least three/);
+  assert.throws(() => F.customPadFromPolygon([[0, 0], [1, 0], [2, 0]]), /collinear/);
+  const def = {id: "cp1", name: "CustomPadFP", prefix: "U", footprint: {name: "CustomPadFP", pads: [pad, drilled], shapes: []}};
+  assert.ok(L.validateDef(def, {footprintWarnings: false}).ok);
+  console.log("PASS custom polygon pads: construction, hit-test, anchor recenter, drill, validation");
+}
+
+// 2. Full padstack per layer (simple, tmb, full + shape, size, offset, roundrect corner radius)
+{
+  const p = {number: "1", x: 2, y: 3, w: 1.8, h: 1.8, shape: "round", drill: 0.8, layer: "Multi", plated: true};
+  F.normalizePadStack(p, "tmb");
+  assert.equal(p.stackMode, "tmb");
+  assert.deepEqual(F.padStackLayers(p), ["Top", "Mid", "Bottom"]);
+  F.setPadStackLayer(p, "Top", {shape: "roundrect", w: 2.0, h: 1.6, roundrectRadiusRatio: 0.25});
+  F.setPadStackLayer(p, "Mid", {shape: "round", w: 1.4, h: 1.4});
+  F.setPadStackLayer(p, "Bottom", {shape: "oval", w: 2.2, h: 1.5, offsetX: 0.2, offsetY: -0.1});
+  assert.equal(p.shape, "roundrect");
+  assert.equal(p.w, 2.0); assert.equal(p.h, 1.6); assert.equal(p.roundrectRadiusRatio, 0.25);
+  assert.deepEqual(F.padStackOffset(p, "Bottom"), [0.2, -0.1]);
+  // Verify WaffleResolvedLand resolves the exact per-layer geometry and offset!
+  const topLand = RL.geometry(p, "Top");
+  const midLand = RL.geometry(p, "Inner 1", ["Top", "Inner 1", "Inner 2", "Bottom"]);
+  const botLand = RL.geometry(p, "Bottom");
+  assert.equal(topLand.shape, "roundrect"); near(topLand.w, 2.0);
+  assert.equal(midLand.shape, "circle"); near(midLand.w, 1.4);
+  assert.equal(botLand.shape, "obround"); near(botLand.x, 2.2); near(botLand.y, 2.9);
+
+  // Upgrade to full per-layer padstack.
+  F.normalizePadStack(p, "full", ["Inner 1", "Inner 2", "Inner 3"]);
+  assert.equal(p.stackMode, "full");
+  assert.deepEqual(F.padStackLayers(p), ["Top", "Inner 1", "Inner 2", "Inner 3", "Bottom"]);
+  F.setPadStackLayer(p, "Inner 2", {shape: "rect", w: 1.5, h: 1.5, offsetX: -0.15, offsetY: 0.1});
+  const i2 = RL.geometry(p, "Inner 2", ["Top", "Inner 1", "Inner 2", "Inner 3", "Bottom"]);
+  assert.equal(i2.shape, "rect"); near(i2.x, 1.85); near(i2.y, 3.1);
+
+  // Moving pad preserves relative stack offsets.
+  F.movePadWithStack(p, 5, -2);
+  near(p.x, 7); near(p.y, 1);
+  assert.deepEqual(F.padStackOffset(p, "Bottom"), [0.2, -0.1]);
+  assert.deepEqual(F.padStackOffset(p, "Inner 2"), [-0.15, 0.1]);
+
+  // Valid against core Waffle model.
+  const def = {id: "ps1", name: "PadStackFP", prefix: "J", footprint: {name: "PadStackFP", pads: [p], shapes: []}};
+  assert.ok(L.validateDef(def, {footprintWarnings: false}).ok);
+
+  // Downgrade back to simple clears stackMode & padStack.
+  F.normalizePadStack(p, "simple");
+  assert.equal(p.stackMode, undefined); assert.equal(p.padStack, undefined);
+  console.log("PASS full padstack per layer: simple/tmb/full, shapes, corner ratio, offsets, move sync, validation");
+}
+
+// 3. Slots (plated and non-plated)
+{
+  const platedSlot = {number: "1", x: 0, y: 0, w: 1.6, h: 3.0, shape: "oval", drill: 0.8};
+  F.setPadSlot(platedSlot, {enabled: true, drill: 0.8, slotLength: 2.2, slotAngle: 90, plated: true});
+  assert.equal(platedSlot.layer, "Multi");
+  assert.equal(platedSlot.plated, true);
+  assert.equal(platedSlot.slotLength, 2.2);
+  assert.equal(platedSlot.slotAngle, 90);
+  const sg = F.slotGeometry(platedSlot);
+  assert.ok(sg && sg.outline.length >= 20);
+  assert.equal(sg.plated, true);
+  near(Math.hypot(sg.b[0] - sg.a[0], sg.b[1] - sg.a[1]), 2.2 - 0.8, 1e-5, "slot core length");
+
+  // Non-plated slot (NPTH).
+  const npthSlot = {number: "", x: 5, y: 0, w: 2.0, h: 1.0, shape: "oval", drill: 1.0};
+  F.setPadSlot(npthSlot, {enabled: true, drill: 1.0, slotLength: 2.0, slotAngle: 0, plated: false});
+  assert.equal(npthSlot.plated, false);
+  assert.equal(npthSlot.slotAngle, undefined);
+  assert.equal(F.slotGeometry(npthSlot).plated, false);
+
+  // Invalid slot length < drill throws.
+  assert.throws(() => F.setPadSlot({w: 2, h: 2}, {enabled: true, drill: 1.0, slotLength: 0.5}), /at least/);
+
+  const def = {id: "sl1", name: "SlotsFP", prefix: "J", footprint: {name: "SlotsFP", pads: [platedSlot, npthSlot], shapes: []}};
+  assert.ok(L.validateDef(def, {footprintWarnings: false}).ok);
+  // Revert to round hole.
+  F.setPadSlot(platedSlot, {enabled: false});
+  assert.equal(platedSlot.slotLength, undefined);
+  assert.equal(F.slotGeometry(platedSlot), null);
+  console.log("PASS plated and non-plated slots: slotLength, slotAngle, stadium geometry, validation");
+}
+
+// 4. Paste windows & solder mask controls
+{
+  const ep = {number: "9", x: 0, y: 0, w: 4.0, h: 4.0, shape: "rect", drill: 0, thermal: true};
+  const grid = F.generatePasteWindows(ep, {cols: 2, rows: 2, coverage: 0.64, margin: 0.2});
+  assert.equal(grid.apertures.length, 4);
+  assert.ok(grid.apertures.every(a => a.w > 0 && a.h > 0));
+  F.setPadMaskControl(ep, {maskExpansion: 0.05, pasteApertures: grid.apertures, tent: {top: false, bottom: true}});
+  assert.equal(ep.maskExpansion, 0.05);
+  assert.equal(ep.pasteApertures.length, 4);
+  assert.deepEqual(ep.tent, {bottom: true});
+
+  // Verify WaffleMaskOpenings emits all 4 explicit paste apertures!
+  const openings = MO.paste(ep, null, "Top", RL.geometry(ep, "Top"));
+  assert.equal(openings.length, 4, "WaffleMaskOpenings uses explicit pasteApertures");
+
+  // Interactive world rectangle -> pad-local paste window (rotated pad).
+  const rotPad = {number: "1", x: 10, y: 5, w: 4, h: 2, angle: 90, shape: "rect", drill: 0};
+  const win = F.pasteWindowFromRect(rotPad, [9.5, 4.0], [10.5, 6.0]);
+  assert.ok(win);
+  near(win.x, 0); near(win.y, 0); near(win.w, 2.0); near(win.h, 1.0);
+
+  // noPaste toggle disables paste.
+  F.setPadMaskControl(rotPad, {noPaste: true});
+  assert.equal(MO.paste(rotPad, null, "Top", RL.geometry(rotPad, "Top")).length, 0);
+  const def = {id: "pw1", name: "PasteFP", prefix: "U", footprint: {name: "PasteFP", pads: [ep, rotPad], shapes: []}};
+  assert.ok(L.validateDef(def, {footprintWarnings: false}).ok);
+  console.log("PASS paste windows & mask controls: grid apertures, rotated local window, tenting, MaskOpenings integration");
+}
+
+// 5. Arcs and filled polygons
+{
+  // 3-point arc from (1,0) through (0,-1) to (-1,0) => center (0,0), r=1, CCW 0° -> 180°.
+  const arc = F.arcFrom3Points([1, 0], [0, -1], [-1, 0]);
+  assert.ok(arc);
+  near(arc.c[0], 0); near(arc.c[1], 0); near(arc.r, 1);
+  near(arc.start, 0); near(arc.end, 180); assert.equal(arc.ccw, true);
+  const shArc = F.arcShape(arc, "silk");
+  assert.equal(shArc.kind, "path");
+  assert.ok(A.pathArc(shArc), "arcShape produces valid Waffle pathArc");
+  // Center-radius-sweep arc.
+  const arc2 = F.arcFromCenter([2, 3], 1.5, 45, -90);
+  assert.equal(arc2.ccw, false);
+  const shArc2 = F.arcShape(arc2, "bottomSilk");
+  assert.equal(shArc2.layer, "Bottom silk");
+  assert.ok(A.pathArc(shArc2));
+  // Collinear 3 points returns null.
+  assert.equal(F.arcFrom3Points([0, 0], [1, 0], [2, 0]), null);
+
+  // Filled polygon on copper and keepout layers.
+  const polyCu = F.filledPolygonShape([[0, 0], [4, 0], [4, 2], [2, 3], [0, 2]], "copper");
+  assert.equal(polyCu.closed, true); assert.equal(polyCu.fill, true); assert.equal(polyCu.layer, "Top");
+  assert.equal(F.shapeDistance(polyCu, [2, 1]), 0, "point inside filled polygon has distance 0");
+  assert.ok(F.shapeDistance(polyCu, [10, 10]) > 5);
+  const polyKo = F.filledPolygonShape([[-1, -1], [1, -1], [1, 1], [-1, 1]], "keepout");
+  assert.equal(polyKo.layer, "Keepout"); assert.equal(polyKo.keepout, true); assert.equal(polyKo.fill, true);
+
+  const def = {id: "ap1", name: "ArcPolyFP", prefix: "U", footprint: {name: "ArcPolyFP", pads: [{number: "1", x: 0, y: 0, w: 1, h: 1}], shapes: [shArc, shArc2, polyCu, polyKo]}};
+  assert.ok(L.validateDef(def, {footprintWarnings: false}).ok);
+  console.log("PASS arcs and filled polygons: 3-point & center arcs, pathArc verification, filled regions & hit test");
+}
+
+// 6. Expanded layers
+{
+  const expectedKeys = ["silk", "bottomSilk", "copper", "bottomCopper", "inner1", "inner2", "topMask", "bottomMask", "topPaste", "bottomPaste", "courtyard", "assembly", "body", "keepout"];
+  for (const k of expectedKeys) {
+    assert.ok(F.LAYERS[k], "missing layer key " + k);
+    const sh = F.layerShape(k);
+    assert.equal(F.layerKey(sh), k, "layerKey roundtrip for " + k);
+    assert.ok(F.layerVisibilityName(k), "visibility layer for " + k);
+  }
+  assert.ok(F.VISIBILITY_LAYERS.length >= 14);
+  // Dynamic inner layers present in padStack appear in footprintLayerList.
+  const fp = {pads: [{number: "1", x: 0, y: 0, w: 1, h: 1, drill: .5, stackMode: "full", padStack: {Top: {w: 1, h: 1}, "Inner 4": {w: 1, h: 1}, Bottom: {w: 1, h: 1}}}], shapes: []};
+  assert.ok(F.footprintLayerList(fp).some(([k]) => k === "Inner 4"), "dynamic Inner 4 layer surfaced");
+  console.log("PASS expanded layers: 14 standard layers + dynamic inner layers round-trip");
+}
+
+// 7. Several 3D bodies + backwards compatibility with fp.model3d
+{
+  // Color BGR <-> Hex conversion (matches step-export.js).
+  assert.equal(F.hexToBgr("#112233"), 0x332211);
+  assert.equal(F.bgrToHex(0x332211), "#112233");
+
+  // Backwards compatibility with legacy fp.model3d.
+  const legacyFp = {
+    name: "Legacy3D",
+    pads: [{number: "1", x: -1, y: 0, w: 1, h: 1}, {number: "2", x: 1, y: 0, w: 1, h: 1}],
+    shapes: [],
+    model3d: {file: "old.step", stepText: "ISO-10303-21;\nEND-ISO-10303-21;", offset: [0.5, -0.25, 0.1], rotation: [0, 0, 90]}
+  };
+  const legacyList = F.listBodies3d(legacyFp);
+  assert.equal(legacyList.length, 1);
+  assert.equal(legacyList[0].legacy, true);
+  assert.equal(legacyList[0].file, "old.step");
+
+  // Adding a second body migrates model3d into bodies3d[0] + bodyModels and appends the new body!
+  const shield = F.createExtrudedBody({identifier: "RF Shield", w: 6, h: 5, minZ: 0.1, height: 2.4, hexColor: "#c0c4cc", opacity: 0.75});
+  const idx = F.addBody3d(legacyFp, shield);
+  assert.equal(idx, 1);
+  assert.equal(legacyFp.bodies3d.length, 2);
+  assert.equal(legacyFp.bodyModels.length, 1);
+  assert.equal(legacyFp.model3d.file, "old.step", "legacy model3d preserved");
+
+  // Add a second STEP body.
+  const {body: capBody, model: capModel} = F.createStepBody({file: "cap.step", stepText: "ISO-10303-21;\n/*CAP*/\nEND-ISO-10303-21;", at: [2, 1], dz: 0.2, rotation: [0, 90, 0]});
+  F.addBody3d(legacyFp, capBody, capModel);
+  assert.equal(legacyFp.bodies3d.length, 3);
+  assert.equal(legacyFp.bodyModels.length, 2);
+
+  // Update extruded body offset translates its rings too!
+  const beforeRingX = legacyFp.bodies3d[1].rings[0][0][0];
+  F.updateBody3d(legacyFp, 1, {x: 1.5, height: 3.0, hexColor: "#228844"});
+  near(legacyFp.bodies3d[1].rings[0][0][0], beforeRingX + 1.5);
+  near(legacyFp.bodies3d[1].maxZ, 3.1);
+  assert.equal(F.bgrToHex(legacyFp.bodies3d[1].color), "#228844");
+
+  // Full Waffle model validation passes with all 3 bodies + 2 STEP assets!
+  const def = {id: "b3d", name: "MultiBodyFP", prefix: "U", footprint: legacyFp};
+  assert.ok(L.validateDef(def, {footprintWarnings: false}).ok, L.validateDef(def, {footprintWarnings: false}).errors.join("; "));
+
+  // Removing a STEP body prunes its unused bodyModel asset.
+  F.removeBody3d(legacyFp, 2);
+  assert.equal(legacyFp.bodies3d.length, 2);
+  assert.equal(legacyFp.bodyModels.length, 1);
+  console.log("PASS multiple 3D bodies: extruded + STEP, legacy model3d migration & sync, pruning, validation");
+}
+
+// 8. Live 3D preview projection & rendering (headless)
+{
+  const fp = {
+    name: "PreviewFP",
+    pads: [
+      F.customPadFromPolygon([[-3, -1], [-1.5, -1], [-1.5, 1], [-2.5, 1], [-3, 0.5]], {number: "1"}),
+      F.setPadSlot({number: "2", x: 2.5, y: 0, w: 2.4, h: 1.4, shape: "oval", drill: 0.7}, {enabled: true, drill: 0.7, slotLength: 1.6, plated: true}),
+      F.setPadMaskControl({number: "3", x: 0, y: 0, w: 2, h: 2, shape: "rect", drill: 0, thermal: true}, {pasteApertures: F.generatePasteWindows({w: 2, h: 2}, {cols: 2, rows: 2}).apertures})
+    ],
+    shapes: [
+      F.arcShape(F.arcFromCenter([0, -2.2], 0.8, 0, 180), "silk"),
+      F.filledPolygonShape([[-1, 1.5], [1, 1.5], [0, 2.5]], "copper")
+    ],
+    bodies3d: [
+      F.createExtrudedBody({identifier: "Main IC", w: 4, h: 3, minZ: 0.05, height: 1.4, hexColor: "#2b2f36"}),
+      F.createExtrudedBody({identifier: "Top Fin", w: 3, h: 2, minZ: 1.45, height: 0.8, hexColor: "#9aa4b2"})
+    ]
+  };
+  const scene = F.build3DScene(fp);
+  assert.equal(scene.bodyCount, 2);
+  assert.ok(scene.faces.some(f => f.tag === "board"), "board slab generated");
+  assert.ok(scene.faces.some(f => f.tag === "pad"), "pads generated");
+  assert.ok(scene.faces.some(f => f.tag === "hole"), "slotted hole generated");
+  assert.ok(scene.faces.some(f => f.tag === "paste"), "paste apertures generated");
+  assert.ok(scene.faces.some(f => f.tag === "body3d"), "3D bodies generated");
+  assert.ok(scene.lines.some(l => l.tag === "silk"), "silk arc generated");
+
+  const cam = F.defaultCamera3D(fp);
+  const proj1 = F.project3DScene(scene, cam, {width: 400, height: 300});
+  assert.equal(proj1.faces.length, scene.faces.length);
+  assert.ok(proj1.faces.every(f => f.pts.every(p => p.every(Number.isFinite))));
+  // Orbiting camera changes projected coordinates.
+  const proj2 = F.project3DScene(scene, {...cam, yaw: cam.yaw + 45}, {width: 400, height: 300});
+  assert.notEqual(proj1.faces[0].pts[0][0], proj2.faces[0].pts[0][0], "orbit changes projection");
+
+  // Render onto a mock Canvas 2D context cleanly.
+  let fills = 0, strokes = 0;
+  const mockCtx = {
+    save() {}, restore() {}, clearRect() {}, fillRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, closePath() {},
+    createLinearGradient() { return {addColorStop() {}}; },
+    fill() { fills++; }, stroke() { strokes++; }
+  };
+  F.render3DPreview(mockCtx, fp, cam, {width: 400, height: 300});
+  assert.ok(fills >= scene.faces.length, "all 3D faces filled");
+  assert.ok(strokes > 0, "edges & silk lines stroked");
+  console.log("PASS live 3D preview: scene build, multi-body, custom pads, slots, paste, projection & canvas draw");
+}
+
+// 8b. End-to-end integration: WaffleSTEP.model + Format 2 native round-trip
+{
+  const {nativeRoundTrip} = require("../support/native-cad.cjs");
+  const fp = {
+    name: "E2E_Full_FP",
+    pads: [
+      F.customPadFromPolygon([[-4, -1], [-2, -1], [-2, 1], [-3, 1], [-4, 0]], {number: "1", maskExpansion: 0.05}),
+      F.normalizePadStack(
+        F.setPadSlot({number: "2", x: 3.5, y: 0, w: 2.6, h: 1.4, shape: "oval", drill: 0.7}, {enabled: true, drill: 0.7, slotLength: 1.6, slotAngle: 0, plated: true}),
+        "full", ["Inner 1", "Inner 2"]
+      ),
+      F.setPadMaskControl({number: "3", x: 0, y: 0, w: 2.4, h: 2.4, shape: "roundrect", roundrectRadiusRatio: 0.2, drill: 0, thermal: true}, {
+        pasteApertures: F.generatePasteWindows({w: 2.4, h: 2.4}, {cols: 2, rows: 2, coverage: 0.65}).apertures,
+        maskExpansion: 0.04
+      })
+    ],
+    shapes: [
+      F.arcShape(F.arcFrom3Points([-2, -3], [0, -4], [2, -3]), "silk"),
+      F.filledPolygonShape([[-1, 2.2], [1, 2.2], [1, 3.2], [-1, 3.2]], "keepout"),
+      {kind: "path", closed: true, points: [[-5, -4.5], [5.5, -4.5], [5.5, 4], [-5, 4]], ...F.layerShape("courtyard")}
+    ]
+  };
+  F.setPadStackLayer(fp.pads[1], "Inner 1", {shape: "rect", w: 2.2, h: 1.4, offsetX: 0.1, offsetY: 0});
+  F.addBody3d(fp, F.createExtrudedBody({identifier: "BodyBase", w: 5, h: 4, minZ: 0.05, height: 1.5, hexColor: "#334455"}));
+  F.addBody3d(fp, F.createExtrudedBody({identifier: "Heatsink", w: 4, h: 3, minZ: 1.55, height: 1.2, hexColor: "#b8bec8"}));
+  const def = {
+    id: "e2e-fp-1", name: "E2E Full Part", prefix: "U", value: "TEST",
+    symbol: {pins: [{number: "1", x: -5.08, y: 0}, {number: "2", x: 5.08, y: 0}, {number: "3", x: 0, y: 5.08}], shapes: []},
+    footprint: fp
+  };
+  assert.ok(L.validateDef(def, {footprintWarnings: false}).ok, L.validateDef(def, {footprintWarnings: false}).errors.join("; "));
+  const proj = A.project("E2E_FP", [def]);
+  proj.documents[1].items.push(A.instantiate(proj, def, [20, 20]));
+  const reopened = nativeRoundTrip(proj);
+  const rfp = reopened.library[0].footprint;
+  assert.equal(rfp.pads[0].shape, "custom");
+  assert.equal(rfp.pads[0].poly.length, 5);
+  assert.equal(rfp.pads[1].stackMode, "full");
+  assert.equal(rfp.pads[1].slotLength, 1.6);
+  assert.equal(rfp.pads[2].pasteApertures.length, 4);
+  assert.equal(rfp.shapes[0].arc.kind, "arc");
+  assert.equal(rfp.shapes[1].fill, true);
+  assert.equal(rfp.bodies3d.length, 2);
+  console.log("PASS end-to-end Format 2 native round-trip: custom pad, full padstack, slot, paste apertures, arc, filled polygon, 2x 3D bodies");
+}
+
+// 9. Interactive DOM test (when --dom is passed or standalone)
+async function domTest() {
+  if (!process.argv.includes("--dom")) return;
+  const {setup} = require("../integration/integration.cjs");
+  const {window, document} = await setup({demo: false});
+  await WaffleLazy.need("WaffleLibrary");
+  let committed = null;
+  const ed = WaffleFootprintEditor.open({
+    library: [],
+    commit: def => { committed = def; }
+  });
+  const dlg = ed.dialog;
+  assert.ok(dlg.classList.contains("fe-dialog"));
+  // Verify all new tools exist in toolbar.
+  for (const tid of ["select", "pad", "customPad", "array", "line", "arc", "rect", "circle", "polygon", "pasteWindow", "text", "renumber", "measure"]) {
+    assert.ok(dlg.querySelector(`[data-tool="${tid}"]`), "tool button " + tid);
+  }
+  // Verify expanded layers in Show layers menu.
+  const layerLabels = [...dlg.querySelectorAll(".fe-layers-list label span:last-child")].map(n => n.textContent);
+  for (const expected of ["Top copper", "Bottom copper", "Inner 1 copper", "Top silk", "Bottom silk", "Top solder mask", "Top paste", "Courtyard", "Assembly", "3D body", "Keepout"]) {
+    assert.ok(layerLabels.includes(expected), "layer toggle " + expected);
+  }
+  // Verify 3D preview mode switch (2D -> Split -> 3D -> 2D).
+  const pane3d = dlg.querySelector(".fe-3d-pane");
+  assert.equal(pane3d.hidden, true);
+  ed.setViewMode("split");
+  assert.equal(pane3d.hidden, false);
+  ed.setViewMode("3d");
+  assert.equal(dlg.querySelector(".fe-canvas").hidden, true);
+  ed.setViewMode("2d");
+  assert.equal(pane3d.hidden, true);
+
+  // Add custom pad, slotted padstack pad, arc, filled polygon, and 2 3D bodies via editor.change, then save!
+  ed.change(() => {
+    const fp = ed.draft.footprint;
+    fp.name = "DOM_Test_FP";
+    fp.pads.push(
+      WaffleFootprintEditor.customPadFromPolygon([[-3, -1], [-1, -1], [-1, 1], [-2, 1], [-3, 0]], {number: "1"}),
+      WaffleFootprintEditor.normalizePadStack(
+        WaffleFootprintEditor.setPadSlot({number: "2", x: 3, y: 0, w: 2.2, h: 1.4, shape: "oval", drill: 0.6}, {enabled: true, drill: 0.6, slotLength: 1.4, plated: true}),
+        "full", ["Inner 1", "Inner 2"]
+      )
+    );
+    fp.shapes.push(
+      WaffleFootprintEditor.arcShape(WaffleFootprintEditor.arcFrom3Points([0, -2], [1, -3], [2, -2]), "silk"),
+      WaffleFootprintEditor.filledPolygonShape([[-1, 2], [1, 2], [1, 3], [-1, 3]], "keepout")
+    );
+    WaffleFootprintEditor.addBody3d(fp, WaffleFootprintEditor.createExtrudedBody({identifier: "Case", w: 5, h: 4, height: 1.8}));
+    WaffleFootprintEditor.addBody3d(fp, WaffleFootprintEditor.createExtrudedBody({identifier: "Cap", w: 2, h: 2, minZ: 1.8, height: 0.6}));
+  });
+  ed.select([1], []);
+  assert.ok(dlg.querySelector(".fe-stack-list"), "full padstack UI rendered for selected pad");
+  ed.select([], []);
+  assert.ok(dlg.querySelector(".fe-body-list"), "multi-body 3D list rendered in footprint props");
+  ed.save(false);
+  assert.ok(committed, "editor saved valid footprint");
+  assert.equal(committed.footprint.pads.length, 2);
+  assert.equal(committed.footprint.bodies3d.length, 2);
+  console.log("PASS DOM footprint editor workflow: tools, 14 layers, padstack UI, 3D bodies UI, 3D preview toggle, save");
+}
+
+globalThis.__testDone = domTest().catch(e => { console.error(e); process.exitCode = 1; });
