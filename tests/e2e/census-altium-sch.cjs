@@ -438,7 +438,11 @@ function locateRecord(M, e, compByFileIdx, sheetSymByFileIdx) {
     const def = part && M.defs.get(part.def);
     if (!def) return null;
     const type = (f.MODELTYPE || "PCBLIB").toUpperCase();
-    if (type === "PCBLIB") return f.MODELNAME && def.footprintName === f.MODELNAME ? def : null;
+    if (type === "PCBLIB") {
+      if (!f.MODELNAME) return null;
+      if (def.footprintName === f.MODELNAME) return def;
+      return (def.footprintModels || []).find(m => m.name === f.MODELNAME) || null;
+    }
     return (def.models || []).find(m => m.type === type && m.name === (f.MODELNAME || "")) || null;
   }
   return null;
