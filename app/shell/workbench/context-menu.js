@@ -232,7 +232,7 @@ globalThis.WaffleContextMenu = (() => {
     return list.length >= 2 && list.every(p => p.layer === list[0].layer);
   }
   function canSubtractPours(ctx) {
-    return selectedPours(ctx).length >= 1;
+    return selectedPours(ctx).length >= 1 || (ctx.item?.kind === "polygon" && !ctx.item?.cutout);
   }
   function runPourOp(ctx, action) {
     const doc = ctx.doc, targetId = ctx.item?.id || null;
@@ -361,7 +361,7 @@ globalThis.WaffleContextMenu = (() => {
     const R = globalThis.WaffleRules;
     if (ctx.type === "marker") {const v = ctx.marker; return t("ctx.head_drc", {rule:v.ruleName || R?.types?.[v.type]?.title || v.type});}
     if (ctx.type === "canvas") return tx(ctx.kind === "pcb" ? "Board" : "Sheet");
-    const i = ctx.item, names = {frame:"Frame", part:ctx.kind === "pcb" ? "Component" : "Part", track:"Track", via:i?.kind === "pad" ? "Pad" : "Via", pour:"Polygon Pour", region:"Region", room:"Room", wire:i?.kind === "netlabel" ? "Net Label" : "Wire", object:ctx.sel.length + (ctx.sel.length === 1 ? " Object" : " Objects")};
+    const i = ctx.item, names = {frame:"Frame", part:ctx.kind === "pcb" ? "Component" : "Part", track:"Track", via:i?.kind === "pad" ? "Pad" : "Via", pour:i?.cutout ? "Polygon Pour Cutout" : "Polygon Pour", region:"Region", room:"Room", wire:i?.kind === "netlabel" ? "Net Label" : "Wire", object:ctx.sel.length + (ctx.sel.length === 1 ? " Object" : " Objects")};
     return tx(names[ctx.type] || "Object") + (ctx.type === "frame" ? " " + i.text : i?.ref ? " " + i.ref : i?.name ? " " + i.name : "") + (ctx.net ? " · " + ctx.net : "");
   }
 

@@ -205,6 +205,27 @@ module.exports = async function run(browser) {
     });
     assert.ok(pmInfo.opts.includes("Multi"), "Pour Manager offers Multi for cutouts");
     assert.ok(!pmInfo.buttons.some(b => /Properties/.test(b)), "Pour Manager omits Properties… on cutouts");
+    // Verify unnamed Multi cutout row text displays "Cutout on All copper layers" and "Cutout · All copper layers".
+    await page.evaluate(() => {
+      const sel = document.querySelector('.panel-pours .pm-detail select[data-key="layer"]');
+      sel.value = "Multi";
+      sel.dispatchEvent(new Event("change", {bubbles: true}));
+    });
+    await page.waitForFunction(id => {
+      const row = document.querySelector(`.panel-pours .pm-row[data-id="${id}"]`);
+      return row?.querySelector(".pm-name")?.textContent?.trim() === "Cutout on All copper layers";
+    }, cutoutId);
+    const pmMultiText = await page.evaluate(id => {
+      const row = document.querySelector(`.panel-pours .pm-row[data-id="${id}"]`);
+      return {
+        name: row?.querySelector(".pm-name")?.textContent?.trim(),
+        meta: row?.querySelector(".pm-meta")?.textContent?.trim()
+      };
+    }, cutoutId);
+    assert.equal(pmMultiText.name, "Cutout on All copper layers", "Pour Manager names unnamed Multi cutout cleanly");
+    assert.equal(pmMultiText.meta, "Cutout · All copper layers", "Pour Manager meta shows Cutout · All copper layers");
+    // Undo the extra Multi change in Pour Manager before the final 3-step Undo check.
+    await page.evaluate(() => WaffleNavHost.act("undo"));
 
     // 8. Undo back to before placement: 2 layer changes + 1 cutout placement = 3 single-step undos restore exact state.
     await page.evaluate(() => {

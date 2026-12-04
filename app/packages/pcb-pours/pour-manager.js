@@ -251,7 +251,8 @@ globalThis.WafflePourManager = (() => {
   const U = () => G.Waffle?.units, unit = () => host?.units?.() === "mil" ? "mil" : "mm";
   const show = mm => mm == null ? "" : U() ? String(U().value(mm, unit())) : String(+(+mm).toFixed(4));
   const parse = text => U() ? U().parse(text, unit()) : parseFloat(text);
-  const nameOf = r => r.name || ((r.net || t("pours.no_net")) + " on " + r.layer);
+  const layerLabel = r => r.layer === "Multi" ? t("pours.all_copper") : r.layer;
+  const nameOf = r => r.name || ((r.cutout ? t("pours.state.cutout") : (r.net || t("pours.no_net"))) + " on " + layerLabel(r));
   const say = (text, bad) => { if (!ui) return; ui.status.textContent = text; ui.status.classList.toggle("bad", !!bad); };
   function build() {
     const dock = document.getElementById("properties");
@@ -325,7 +326,7 @@ globalThis.WafflePourManager = (() => {
     const tone = {poured: "success", empty: "warning", stale: "warning", unpoured: "warning", failed: "danger"}[displayState];
     line.append(el("span", t("pours.state." + displayState), "ui-badge", tone ? {"data-tone": tone} : undefined));
     const meta = el("div", null, "pm-meta");
-    const bits = [r.net || t("pours.no_net"), r.layer];
+    const bits = [r.cutout ? t("pours.state.cutout") : (r.net || t("pours.no_net")), layerLabel(r)];
     if (!r.regions && r.fill !== "outline" && (r.state === "poured" || r.state === "stale")) bits.push(t("pours.no_copper"));
     if (r.regions) bits.push(U() && unit() === "mil" ? (r.area / 645.16).toFixed(3) + " in²" : r.area.toFixed(2) + " mm²", t("pours.islands", {n: r.islands}) + (r.dead ? " (" + t("pours.dead", {n: r.dead}) + ")" : ""));
     if (!r.cutout && r.enabled) bits.push(r.refill ? t("pours.refilled", {time: ago(r.refill.at), ms: Math.round(r.refill.ms) + " ms"}) : t("pours.never"));

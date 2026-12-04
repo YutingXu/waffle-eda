@@ -22,21 +22,6 @@ globalThis.WaffleBoardShapeUI = (() => {
   function svIn(doc, tag, attrs) { const n = (doc || document).createElementNS(SVGNS, tag); for (const [k, v] of Object.entries(attrs || {})) n.setAttribute(k, v); return n; }
   const buttonIn = (doc, text, act, cls, title) => WaffleUI.nativeButton(text, act, cls, title, {doc: doc || document});
   const button = (text, act, cls, title) => buttonIn(document, text, act, cls, title);
-  function iconBtnIn(doc, icon, label, run, size = "sm") {
-    const d = doc || document;
-    const b = elIn(d, "button", null, "ui-icon-button", {type: "button", "aria-label": label, title: label, "data-size": size});
-    const svg = svIn(d, "svg", {class: "icon", "aria-hidden": "true"});
-    svg.append(svIn(d, "use", {href: "#i-" + icon}));
-    b.append(svg);
-    b.onclick = e => { e.stopPropagation(); run(e); };
-    return b;
-  }
-  function noticeIn(doc, text, tone = "info") {
-    const d = doc || document;
-    const box = elIn(d, "div", null, "ui-notice bsh-warn", {"data-tone": tone});
-    box.append(elIn(d, "span", null, "ui-dot", {"data-tone": tone, "aria-hidden": "true"}), elIn(d, "div", text, "ui-notice-text"));
-    return box;
-  }
   function describeCutout(contour, u) {
     const b = contourBounds(contour), w = b[2] - b[0], h = b[3] - b[1], a = Math.abs(Shape.signedArea(contour));
     const circ = editing().analyzeCircle(contour);
@@ -48,8 +33,8 @@ globalThis.WaffleBoardShapeUI = (() => {
       const allRad = cs.every(c => c.style === "radius" && Math.abs(c.size - cs[0].size) <= 1e-4);
       const allChamf = cs.every(c => c.style === "chamfer" && Math.abs(c.size - cs[0].size) <= 1e-4);
       const isSlot = allRad && Math.abs(cs[0].size - Math.min(w, h) / 2) <= 1e-4;
-      const kind = allSharp ? "rect" : isSlot ? "slot" : "rounded";
-      const label = allSharp ? "Rectangle" : isSlot ? "Slot" : allChamf ? "Chamfered rect" : "Rounded rect";
+      const kind = allSharp ? "rect" : isSlot ? "slot" : allRad ? "rounded" : allChamf ? "chamfered" : "mixed";
+      const label = allSharp ? "Rectangle" : isSlot ? "Slot" : allRad ? "Rounded rect" : allChamf ? "Chamfered rect" : "Mixed-corner rect";
       return {kind, label, bounds: b, width: w, height: h, area: a, circle: null, rect: rc, detail: u.fmt(w) + " × " + u.fmt(h) + " · " + u.area(a)};
     }
     return {kind: "polygon", label: "Polygon", bounds: b, width: w, height: h, area: a, circle: null, rect: null, detail: u.fmt(w) + " × " + u.fmt(h) + " · " + u.area(a)};
@@ -64,6 +49,10 @@ globalThis.WaffleBoardShapeUI = (() => {
     if (kind === "slot") {
       const r = Math.min(p.width, p.height) / 2, c = {style: "radius", size: r};
       return Shape.rect({x: ll[0], y: ll[1], width: p.width, height: p.height, corners: {bl: c, br: c, tr: c, tl: c}}).contour;
+    }
+    if (kind === "chamfered") {
+      const s = Math.max(0, p.chamfer || 0), c = {style: s > 0 ? "chamfer" : "sharp", size: s};
+      return Shape.rect({x: ll[0], y: ll[1], width: p.width, height: p.height, corners: corners || {bl: c, br: c, tr: c, tl: c}}).contour;
     }
     const r = Math.max(0, p.radius || 0), c = {style: r > 0 ? "radius" : "sharp", size: r};
     return Shape.rect({x: ll[0], y: ll[1], width: p.width, height: p.height, corners: corners || {bl: c, br: c, tr: c, tl: c}}).contour;
@@ -233,13 +222,14 @@ globalThis.WaffleBoardShapeUI = (() => {
         const txt = elIn(d, "div", null, "ui-row-text");
         txt.append(elIn(d, "span", "Cutout " + (i + 1) + " · " + info.label, "ui-row-title"), elIn(d, "span", info.detail, "ui-row-detail"));
         const acts = elIn(d, "div", null, "ui-row-actions");
-        acts.append(iconBtnIn(d, "delete", "Delete cutout " + (i + 1), () => {
+        acts.append(WaffleUIKit.iconButton("delete", "Delete cutout " + (i + 1), {size: "sm", doc: d, run: e => {
+          e.stopPropagation();
           try {
             ctx.edit(() => apply(doc, editing().removeCutout(shape, i), shape.source));
             opt.after?.();
             say("Cutout " + (i + 1) + " removed.");
-          } catch (e) { say(e.message); }
-        }));
+          } catch (err) { say(err.message); }
+        }}));
         row.append(txt, acts);
         list.append(row);
       });
@@ -557,7 +547,7 @@ globalThis.WaffleBoardShapeUI = (() => {
             planned = null;
             const doc = live(), shape = current(doc, {fitArcs: true});
             if (!shape) {
-              form.append(noticeIn(tDoc(), "The board has no outline yet. Create a board shape first using Board Wizard or Define from Selection.", "info"));
+              form.append(WaffleUIKit.notice({tone: "info", text: "The board has no outline yet. Create a board shape first using Board Wizard or Define from Selection.", doc: tDoc()}));
               preview(view, {empty: "No board outline."});
               syncPrimary();
               return;
@@ -574,14 +564,14 @@ globalThis.WaffleBoardShapeUI = (() => {
             const hdLeft = bel("span", "Board Cutouts");
             const hdRight = bel("div", null, "bsh-sec-acts");
             hdRight.append(bel("span", String(cuts.length), "ui-badge"));
-            const addIcon = iconBtnIn(tDoc(), "plus", "Add cutout", () => {
+            const addIcon = WaffleUIKit.iconButton("plus", "Add cutout", {size: "sm", pressed: st.mode === "add", doc: tDoc(), run: e => {
+              e.stopPropagation();
               seedDefaults(shape);
               st.mode = "add";
               st.editError = "";
               st.editBadContour = null;
               paint();
-            });
-            addIcon.setAttribute("aria-pressed", String(st.mode === "add"));
+            }});
             hdRight.append(addIcon);
             listHd.append(hdLeft, hdRight);
             listSec.append(listHd);
@@ -595,7 +585,8 @@ globalThis.WaffleBoardShapeUI = (() => {
                 const txt = bel("div", null, "ui-row-text");
                 txt.append(bel("span", "Cutout " + (i + 1) + " · " + info.label, "ui-row-title"), bel("span", info.detail, "ui-row-detail"));
                 const acts = bel("div", null, "ui-row-actions");
-                acts.append(iconBtnIn(tDoc(), "delete", "Delete cutout " + (i + 1), () => {
+                acts.append(WaffleUIKit.iconButton("delete", "Delete cutout " + (i + 1), {size: "sm", doc: tDoc(), run: e => {
+                  e.stopPropagation();
                   try {
                     const cur = current(live());
                     ctx.edit(() => apply(live(), editing().removeCutout(cur, i), cur.source));
@@ -607,8 +598,8 @@ globalThis.WaffleBoardShapeUI = (() => {
                     say("Cutout " + (i + 1) + " removed.");
                     refreshHead();
                     paint();
-                  } catch (e) { say(e.message, "error"); }
-                }));
+                  } catch (err) { say(err.message, "error"); }
+                }}));
                 row.onclick = () => { st.mode = "edit"; st.selected = i; st.editError = ""; st.editBadContour = null; paint(); };
                 row.onkeydown = e => {
                   if (e.key === "Enter" || e.key === " ") { e.preventDefault(); row.click(); }
@@ -650,10 +641,10 @@ globalThis.WaffleBoardShapeUI = (() => {
               const drawPreview = () => {
                 planned = planAdd(current(live(), {fitArcs: true}));
                 feedback.replaceChildren();
-                if (planned.problem) feedback.append(noticeIn(tDoc(), planned.problem, "danger"));
-                else if (planned.note) feedback.append(noticeIn(tDoc(), planned.note, "info"));
+                if (planned.problem) feedback.append(WaffleUIKit.notice({tone: "danger", text: planned.problem, doc: tDoc()}));
+                else if (planned.note) feedback.append(WaffleUIKit.notice({tone: "info", text: planned.note, doc: tDoc()}));
                 else if (st.addType === "selection" && planned.contours.length) {
-                  feedback.append(noticeIn(tDoc(), planned.contours.length + " closed loop" + (planned.contours.length === 1 ? "" : "s") + " ready to add.", "info"));
+                  feedback.append(WaffleUIKit.notice({tone: "info", text: planned.contours.length + " closed loop" + (planned.contours.length === 1 ? "" : "s") + " ready to add.", doc: tDoc()}));
                 }
                 preview(view, {shape: current(live()), candidates: planned.candidates, u, badge: planned.problem ? "Invalid placement" : "New cutout preview", badgeTone: planned.problem ? "danger" : "info"});
                 syncPrimary();
@@ -683,7 +674,7 @@ globalThis.WaffleBoardShapeUI = (() => {
               const idx = st.selected, contour = cuts[idx], info = describeCutout(contour, u);
               const wHd = bel("div", null, "bsh-sec-hd");
               wHd.append(bel("span", "Cutout " + (idx + 1) + " · " + info.label));
-              const editVtxBtn = iconBtnIn(tDoc(), "sketch", "Edit Outline Vertices", () => runCanvasTool("board-edit-vertices"));
+              const editVtxBtn = WaffleUIKit.iconButton("sketch", "Edit Outline Vertices", {size: "sm", doc: tDoc(), run: e => { e.stopPropagation(); runCanvasTool("board-edit-vertices"); }});
               wHd.append(editVtxBtn);
               workSec.append(wHd);
 
@@ -723,11 +714,12 @@ globalThis.WaffleBoardShapeUI = (() => {
               } else if (info.rect) {
                 const rc = info.rect, llU = toUser(doc, [rc.x, rc.y]);
                 const firstR = Object.values(rc.corners).find(c => c.style === "radius")?.size || 0;
-                const vals = {width: rc.width, height: rc.height, radius: firstR, x: llU[0], y: llU[1]};
+                const firstC = Object.values(rc.corners).find(c => c.style === "chamfer")?.size || 0;
+                const vals = {width: rc.width, height: rc.height, radius: firstR, chamfer: firstC, x: llU[0], y: llU[1]};
                 const grid = bel("div", null, "bsh-grid");
-                const update = (overrideRadius = false) => {
+                const update = (overrideCorners = false) => {
                   try {
-                    const corners = info.kind === "rounded" && !overrideRadius ? rc.corners : null;
+                    const corners = (info.kind === "rounded" || info.kind === "chamfered" || info.kind === "mixed") && !overrideCorners ? rc.corners : null;
                     applyEdit(buildCutoutContour(info.kind, vals, live(), corners));
                   } catch (e) { st.editError = e.message; st.editBadContour = null; paint(); }
                 };
@@ -737,6 +729,8 @@ globalThis.WaffleBoardShapeUI = (() => {
                 );
                 if (info.kind === "rounded") {
                   grid.append(bLength(u, vals.radius, "Corner radius", v => { vals.radius = v; update(true); }, {min: 0, error: m => say(m, "error")}).wrap);
+                } else if (info.kind === "chamfered") {
+                  grid.append(bLength(u, vals.chamfer, "Chamfer size", v => { vals.chamfer = v; update(true); }, {min: 0, error: m => say(m, "error")}).wrap);
                 }
                 grid.append(
                   bLength(u, vals.x, "Lower-left X", v => { vals.x = v; update(false); }, {error: m => say(m, "error")}).wrap,
@@ -772,7 +766,7 @@ globalThis.WaffleBoardShapeUI = (() => {
                 workSec.append(rRow);
               }
 
-              if (st.editError) workSec.append(noticeIn(tDoc(), st.editError, "danger"));
+              if (st.editError) workSec.append(WaffleUIKit.notice({tone: "danger", text: st.editError, doc: tDoc()}));
               form.append(workSec);
               preview(view, {
                 shape,

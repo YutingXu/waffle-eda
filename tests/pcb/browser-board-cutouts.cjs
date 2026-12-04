@@ -143,6 +143,45 @@ module.exports = async function run(browser) {
     const arcCount = await page.evaluate(() => WaffleBoardShape.fresh(WaffleNavHost.doc()).cutouts[0].filter(g => g.kind === "arc").length);
     assert.equal(arcCount, 4, "round corners added 4 fillet arcs to cutout");
 
+    // Chamfered cutout edit preservation: convert Cutout 1 to chamfered rect, edit Chamfer size & Width -> stays chamfered!
+    await page.evaluate(() => {
+      const H = WaffleNavHost, S = WaffleBoardShape, E = WaffleBoardShapeEditing;
+      const cur = S.current(H.doc(), {fitArcs: true});
+      const c = {style: "chamfer", size: 1};
+      const chamf = S.rect({x: 10, y: 20, width: 12, height: 6, corners: {bl: c, br: c, tr: c, tl: c}}).contour;
+      H.edit(() => S.apply(H.doc(), E.replaceCutout(cur, 0, chamf), cur.source));
+    });
+    await cutPanel.getByLabel("Chamfer size (mm)").waitFor({state: "visible"});
+    assert.equal(await cutPanel.getByLabel("Corner radius (mm)").count(), 0, "chamfered cutout does not show Corner radius");
+    await setField(cutPanel.getByLabel("Chamfer size (mm)"), "1.5");
+    await setField(cutPanel.getByLabel("Width (mm)"), "14");
+    const chamfAfter = await page.evaluate(() => {
+      const rc = WaffleBoardShapeEditing.analyze({contour: WaffleBoardShape.fresh(WaffleNavHost.doc()).cutouts[0]});
+      return {width: +rc.width.toFixed(3), styles: Object.values(rc.corners).map(c => c.style), sizes: Object.values(rc.corners).map(c => +c.size.toFixed(3))};
+    });
+    assert.equal(chamfAfter.width, 14, "chamfered cutout width updated");
+    assert.deepEqual(chamfAfter.styles, ["chamfer", "chamfer", "chamfer", "chamfer"], "chamfered cutout preserves chamfer style on edit");
+    assert.deepEqual(chamfAfter.sizes, [1.5, 1.5, 1.5, 1.5], "chamfered cutout preserves updated chamfer size");
+
+    // Mixed-corner cutout edit preservation: omits uniform Corner radius / Chamfer size field and preserves corners on Width edit.
+    await page.evaluate(() => {
+      const H = WaffleNavHost, S = WaffleBoardShape, E = WaffleBoardShapeEditing;
+      const cur = S.current(H.doc(), {fitArcs: true});
+      const mixed = S.rect({x: 10, y: 20, width: 14, height: 6, corners: {
+        bl: {style: "chamfer", size: 1}, br: {style: "radius", size: 1}, tr: {style: "sharp", size: 0}, tl: {style: "sharp", size: 0}
+      }}).contour;
+      H.edit(() => S.apply(H.doc(), E.replaceCutout(cur, 0, mixed), cur.source));
+    });
+    await cutPanel.locator(".bsh-sec-hd", {hasText: "Mixed-corner rect"}).waitFor({state: "visible"});
+    assert.equal(await cutPanel.getByLabel("Corner radius (mm)").count(), 0, "mixed cutout omits Corner radius");
+    assert.equal(await cutPanel.getByLabel("Chamfer size (mm)").count(), 0, "mixed cutout omits Chamfer size");
+    await setField(cutPanel.getByLabel("Width (mm)"), "12");
+    const mixedAfter = await page.evaluate(() => {
+      const rc = WaffleBoardShapeEditing.analyze({contour: WaffleBoardShape.fresh(WaffleNavHost.doc()).cutouts[0]});
+      return {width: +rc.width.toFixed(3), bl: rc.corners.bl.style, br: rc.corners.br.style, tr: rc.corners.tr.style, tl: rc.corners.tl.style};
+    });
+    assert.deepEqual(mixedAfter, {width: 12, bl: "chamfer", br: "radius", tr: "sharp", tl: "sharp"}, "mixed-corner cutout preserves all corners on width edit");
+
     // Add a Circular cutout via + button.
     await cutPanel.getByRole("button", {name: "Add cutout"}).click();
     await cutPanel.getByLabel("Shape", {exact: true}).selectOption("circle");

@@ -165,7 +165,7 @@ globalThis.WaffleLazy = (() => {
     WaffleBoardShapeAuthoring: {scripts:["packages/pcb-editing/board-shape.js"], deps:["WaffleGeometryCurves"]},
     WaffleBoardShapeSources: {scripts:["packages/translator-worker/board-shape-sources.js"], deps:["WaffleBoardShapeAuthoring"]},
     WaffleBoardShapeEditing: {scripts:["packages/pcb-editing/board-shape-editing.js"], deps:["WaffleBoardShapeAuthoring"]},
-    WaffleBoardShapeUI: {scripts:["packages/pcb-editing/board-shape-ui.js"], css: ["packages/pcb-editing/board-shape.css"], deps:["WaffleBoardShapeEditing"]},
+    WaffleBoardShapeUI: {scripts:["packages/pcb-editing/board-shape-ui.js"], css: ["packages/pcb-editing/board-shape.css"], deps:["WaffleBoardShapeEditing", "WaffleUIKit"]},
     // Timing Vision; the length engine uses its via delay model.
     WaffleTiming: {scripts: ["packages/pcb-routing/timing-vision.js"], css: ["packages/pcb-routing/timing-vision.css"], deps: ["WaffleLayer","WaffleRules"]},
     WaffleLength: {scripts: ["packages/pcb-routing/length-tuning.js"], css: ["packages/pcb-routing/length-tuning.css"], deps: ["WaffleRules", "WaffleTiming", "WaffleXSignals"]},

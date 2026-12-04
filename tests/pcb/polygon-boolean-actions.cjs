@@ -244,6 +244,67 @@ function validateProject(project) {
   assert.equal(doc.pcbDrawing?.pours, undefined, "no copper generated for shelved pours");
   validateProject(proj);
 }
+// 3i. Concave U-shape right-arm-only zero-gap slice -> 2 pieces (NOT 3, left arm untouched)
+{
+  const uPour = [[0, 0], [40, 0], [40, 40], [30, 40], [30, 10], [10, 10], [10, 40], [0, 40]];
+  // Total area = 40*40 - 20*30 = 1000. Right arm x in [30,40], y in [10,40].
+  // Cut [[25,25],[45,25]] crosses only the right arm -> cap 10*15 = 150, remainder = 850.
+  const pieces = PP.slicePolygonPoints(uPour, [[25, 25], [45, 25]], 0);
+  assert.equal(pieces.length, 2, "U-shape right-arm zero-gap slice yields 2 pieces, not 3");
+  const areas = pieces.map(p => Math.abs(ringArea(p.outline))).sort((a, b) => b - a);
+  near(areas[0], 850, 1e-2, "main U-body with untouched left arm = 850 mm²");
+  near(areas[1], 150, 1e-2, "sliced right arm cap = 150 mm²");
+}
+// 3j. U-shape with narrow 0.5 mm bay: gap = 0.2 starting on inner edge must NOT clip left arm
+{
+  const narrowU = [[0, 0], [20, 0], [20, 40], [10.5, 40], [10.5, 10], [10, 10], [10, 40], [0, 40]];
+  // Total area = 20*40 - 0.5*30 = 785. Right arm width = 9.5 (x in [10.5, 20]).
+  // Cut starts directly on right arm inner edge at [10.5, 25] to [25, 25], gap = 0.2.
+  const pieces = PP.slicePolygonPoints(narrowU, [[10.5, 25], [25, 25]], 0.2);
+  assert.equal(pieces.length, 2, "narrow-bay gapped slice starting on inner edge yields 2 pieces");
+  const areas = pieces.map(p => Math.abs(ringArea(p.outline))).sort((a, b) => b - a);
+  // Right arm cap: 9.5 * 14.9 = 141.55; main U-body: 785 - 9.5 * 15.1 = 641.55 (left arm untouched!).
+  near(areas[1], 9.5 * 14.9, 0.2, "right arm cap area");
+  near(areas[0], 785 - 9.5 * 15.1, 0.2, "left arm untouched in main body");
+}
+// 3k. Converging 3-segment keyhole cut with gap = 0 -> 2 pieces (NOT invalid)
+{
+  const pieces = PP.slicePolygonPoints(rect(0, 0, 20, 20), [[8, -2], [5, 10], [15, 10], [12, -2]], 0);
+  assert.equal(pieces.length, 2, "converging 3-segment keyhole cut yields 2 pieces");
+  const areas = pieces.map(p => Math.abs(ringArea(p.outline))).sort((a, b) => b - a);
+  // Inner trapezoid: base on y=0 from 7.5..12.5 (width 5), top on y=10 from 5..15 (width 10), height 10 -> area 75.
+  near(areas[0], 325, 1e-2, "outer polygon area = 325 mm²");
+  near(areas[1], 75, 1e-2, "inner keyhole trapezoid area = 75 mm²");
+}
+// 3l. Tiny positive gaps (gap = 0.02 mm and gap = 1e-9 mm) + clone metadata stripping + exports
+{
+  const pSmall = PP.slicePolygonPoints(rect(0, 0, 20, 20), [[10, -2], [10, 22]], 0.02);
+  assert.equal(pSmall.length, 2, "tiny gap = 0.02 mm splits into 2 pieces");
+  near(Math.abs(ringArea(pSmall[0].outline)) + Math.abs(ringArea(pSmall[1].outline)), 400 - 0.02 * 20, 0.05, "gap = 0.02 mm removes 0.4 mm² band");
+
+  const pTiny = PP.slicePolygonPoints(rect(0, 0, 20, 20), [[10, -2], [10, 22]], 1e-9);
+  assert.equal(pTiny.length, 2, "sub-2e-6 gap = 1e-9 mm treated as zero-gap and splits into 2 pieces");
+  near(Math.abs(ringArea(pTiny[0].outline)) + Math.abs(ringArea(pTiny[1].outline)), 400, 1e-2, "1e-9 mm gap preserves full 400 mm²");
+
+  // Exported geometry helpers
+  assert.equal(PP.polylineSelfIntersects([[0, 0], [10, 10], [10, 0], [0, 10]]), true);
+  assert.equal(PP.polylineSelfIntersects([[0, 0], [10, 0], [10, 10]]), false);
+  assert.equal(PP.pointInPoly(5, 5, rect(0, 0, 10, 10)), 1);
+  assert.equal(PP.pointInPoly(0, 5, rect(0, 0, 10, 10)), 0);
+  assert.equal(PP.pointInPoly(15, 5, rect(0, 0, 10, 10)), -1);
+
+  // Clone strips import provenance fields
+  const src = PP.make(rect(0, 0, 20, 20), {id: "prov1", net: "GND", layer: "Top", kicadUuid: "u-1", altiumSourceId: "a-1", kicadSourceId: "k-1", sourcePourOver: {style: 1, sameNet: true}});
+  const proj = makeProject([via("v1", 5, 10, "GND"), via("v2", 15, 10, "GND"), src]);
+  const doc = getBoard(proj);
+  const res = PP.slicePolygons(doc, new Map(), [[10, -2], [10, 22]], {project: proj});
+  assert.equal(res.ok, true);
+  const cl = doc.items.find(i => i.id === res.created[0]);
+  assert.equal(cl.kicadUuid, undefined);
+  assert.equal(cl.altiumSourceId, undefined);
+  assert.equal(cl.kicadSourceId, undefined);
+  assert.equal(cl.sourcePourOver, undefined);
+}
 
 // ------------------------------------------------------------ 4. Combine tests
 // 4a. Edge-touching polygons combine into 1
@@ -301,6 +362,23 @@ function validateProject(project) {
   assert.equal(PP.combinePolygons(doc, new Map(), ["a", "e"], {project: proj}).reason, "locked");
   assert.equal(JSON.stringify(doc.items), snap, "failed combines leave document untouched");
 }
+// 4d. Combine forming a hole around another pour on the same layer splits into hole-free pieces (preserves interior pour copper!)
+{
+  const cShape = PP.make([[5, 5], [35, 5], [35, 12], [12, 12], [12, 28], [35, 28], [35, 35], [5, 35]], {id: "c2", name: "GND", net: "GND", layer: "Top", pourIndex: 0});
+  const bar = PP.make(rect(28, 5, 35, 35), {id: "bar2", net: "GND", layer: "Top", pourIndex: 1});
+  const inner = PP.make(rect(15, 15, 25, 25), {id: "in3v3", name: "3V3", net: "+3V3", layer: "Top", pourIndex: 2});
+  const proj = makeProject([via("v1", 8, 8, "GND"), via("v2", 32, 32, "GND"), via("v3", 20, 20, "+3V3"), cShape, bar, inner]);
+  const doc = getBoard(proj);
+  PP.apply(doc, new Map(), {project: proj});
+
+  const res = PP.combinePolygons(doc, new Map(), ["c2", "bar2"], {project: proj});
+  assert.equal(res.ok, true, "combine around existing pour succeeds");
+  assert.equal(res.cutouts.length, 0, "does not emit layer-wide cutout over overlapping interior pour");
+  ok(res.created.length >= 1, "splits holed combined outline into hole-free pieces");
+  ok(totalCopper(doc, "in3v3") > 50, "interior +3V3 pour copper preserved");
+  ok(totalCopper(doc, "c2") > 0, "combined primary GND piece has copper");
+  validateProject(proj);
+}
 
 // ------------------------------------------------------------ 5. Subtract tests
 // 5a. Notch & different-net allowed & cutter preserved
@@ -338,23 +416,24 @@ function validateProject(project) {
   ok(doc.items.some(i => i.id === "cut"), "cutter preserved");
   validateProject(proj);
 }
-// 5c. Interior hole -> cutout: true
+// 5c. Interior hole -> splits into hole-free pieces (does NOT emit layer-wide cutout that erases cutter copper)
 {
-  const target = PP.make(rect(5, 5, 45, 45), {id: "outer", net: "GND", layer: "Top", pourIndex: 0});
-  const cutter = PP.make(rect(15, 15, 25, 25), {id: "inner", net: "+3V3", layer: "Top", pourIndex: 1});
-  const proj = makeProject([via("v1", 8, 8, "GND"), target, cutter]);
+  const target = PP.make(rect(5, 5, 45, 45), {id: "outer", name: "GND", net: "GND", layer: "Top", pourIndex: 0});
+  const cutter = PP.make(rect(15, 15, 25, 25), {id: "inner", name: "3V3", net: "+3V3", layer: "Top", pourIndex: 1});
+  const proj = makeProject([via("v1", 8, 8, "GND"), via("v2", 38, 38, "GND"), via("v3", 20, 20, "+3V3"), target, cutter]);
   const doc = getBoard(proj);
   PP.apply(doc, new Map(), {project: proj});
 
   const res = PP.subtractPolygons(doc, new Map(), "outer", ["inner"], {project: proj});
   assert.equal(res.ok, true, "interior hole subtract succeeds");
-  assert.equal(res.cutouts.length, 1, "emits 1 cutout item");
-  const cut = doc.items.find(i => i.id === res.cutouts[0]);
-  assert.equal(cut.kind, "polygon");
-  assert.equal(cut.cutout, true);
-  assert.equal(cut.layer, "Top");
-  near(Math.abs(ringArea(cut.points)), 100, 1e-2, "cutout matches inner 10x10 hole");
+  assert.equal(res.cutouts.length, 0, "emits no layer-wide cutout over cutter");
+  ok(res.created.length >= 1, "splits holed outer pour into hole-free polygon pieces");
+  const outerPieces = res.resultIds.map(id => doc.items.find(i => i.id === id));
+  const sumArea = outerPieces.reduce((s, p) => s + Math.abs(ringArea(p.points)), 0);
+  near(sumArea, 1600 - 100, 1e-2, "split outer pieces cover exact 1500 mm² area");
   ok(doc.items.some(i => i.id === "inner"), "cutter preserved");
+  ok(totalCopper(doc, "inner") > 0, "interior cutter pour keeps its copper after subtraction");
+  ok(totalCopper(doc, "outer") > 0, "outer target pour keeps its copper after subtraction");
   validateProject(proj);
 }
 // 5d. Subtract guards: full-cover refused, non-overlapping, layer mismatch, locked target

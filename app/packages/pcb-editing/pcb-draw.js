@@ -626,38 +626,6 @@ globalThis.WafflePCBDraw = (() => {
     }
     return false;
   }
-  function openSelfIntersects(pts) {
-    const m = pts.length - 1; if (m < 2 || m > 3000) return false;
-    const on = (a, b, c) => Math.min(a[0], b[0]) - 1e-9 <= c[0] && c[0] <= Math.max(a[0], b[0]) + 1e-9 && Math.min(a[1], b[1]) - 1e-9 <= c[1] && c[1] <= Math.max(a[1], b[1]) + 1e-9;
-    const sgn = v => Math.abs(v) < 1e-12 ? 0 : Math.sign(v);
-    for (let i = 0; i < m; i++) {
-      const a = pts[i], b = pts[i + 1];
-      if (i + 1 < m) {
-        const c = pts[i + 2];
-        const ax = b[0] - a[0], ay = b[1] - a[1], bx = c[0] - b[0], by = c[1] - b[1];
-        const la = Math.hypot(ax, ay), lb = Math.hypot(bx, by);
-        if (la > 1e-12 && lb > 1e-12 && Math.abs(ax * by - ay * bx) <= 1e-9 * la * lb && ax * bx + ay * by < 0) return true;
-      }
-      for (let j = i + 2; j < m; j++) {
-        const c = pts[j], d = pts[j + 1];
-        const o1 = sgn(orient(a, b, c)), o2 = sgn(orient(a, b, d)), o3 = sgn(orient(c, d, a)), o4 = sgn(orient(c, d, b));
-        if (o1 !== o2 && o3 !== o4) return true;
-        if (!o1 && on(a, b, c) || !o2 && on(a, b, d) || !o3 && on(c, d, a) || !o4 && on(c, d, b)) return true;
-      }
-    }
-    return false;
-  }
-  function pointInRing(p, pts) {
-    if (!Array.isArray(pts) || pts.length < 3) return false;
-    let inside = false;
-    const x = p[0], y = p[1], n = pts.length;
-    for (let i = 0, j = n - 1; i < n; j = i++) {
-      const a = pts[j], b = pts[i];
-      if (segPoint(p, a, b) <= 1e-7) return true;
-      if ((a[1] > y) !== (b[1] > y) && x < a[0] + (y - a[1]) * (b[0] - a[0]) / (b[1] - a[1])) inside = !inside;
-    }
-    return inside;
-  }
   /** Keep-out areas as closed polygons (KiCad rule areas): regions as drawn, tracks and arcs as bands. */
   function keepoutOutlines(item) {
     const pts = item.points || [];
@@ -1066,19 +1034,15 @@ globalThis.WafflePCBDraw = (() => {
       return true;
     } catch (err) { H.info(err.message); return false; }
   }
-  function boardEditProblem(before, next, contourIdx) {
-    const S = globalThis.WaffleBoardShape;
+  function boardContourProblem(before, next, ci) {
+    const S = globalThis.WaffleBoardShape, E = globalThis.WaffleBoardShapeEditing;
     if (!S || !next) return null;
-    const target = contourIdx != null && contourIdx >= 0 ? next.cutouts?.[contourIdx] : next.contour;
-    if (!target?.length || !(Math.abs(S.signedArea(target)) >= 1e-9)) return contourIdx >= 0 ? "The cutout encloses no area." : "The board outline encloses no area.";
-    const cross = S.crossingProblem(next, target);
+    if (ci != null && ci >= 0 && E?.cutoutProblem) return E.cutoutProblem(before, next.cutouts?.[ci], ci);
+    if (!next.contour?.length || !(Math.abs(S.signedArea(next.contour)) >= 1e-9)) return "The board outline encloses no area.";
+    const cross = S.crossingProblem(next, next.contour);
     if (cross) return cross;
     const pre = new Set(S.misplacedCutouts(before));
-    if (contourIdx != null && contourIdx >= 0) pre.delete(contourIdx);
-    const bad = S.misplacedCutouts(next);
-    if (contourIdx != null && contourIdx >= 0 && bad.includes(contourIdx)) return "The cutout must lie inside the board outline and outside other cutouts.";
-    if (bad.some(i => !pre.has(i))) return "A cutout would end up outside the board or inside another cutout.";
-    return null;
+    return S.misplacedCutouts(next).some(i => !pre.has(i)) ? "A cutout would end up outside the board or inside another cutout." : null;
   }
   // Rooms: the Bind to choice (Tab properties), else the components selected when the tool started, else
   // (WaffleRooms.add) the components whose origin lies inside the shape.
@@ -1424,7 +1388,7 @@ globalThis.WafflePCBDraw = (() => {
     if (hover?.board !== true || hover.type !== "vertex") { H.info("Point at a vertex to delete it."); return; }
     try {
       const cur = S.current(H.doc()), next = globalThis.WaffleBoardShapeEditing.deleteVertex(cur, hover.ref);
-      const problem = boardEditProblem(cur, next, hover.ref?.contour ?? -1);
+      const problem = boardContourProblem(cur, next, hover.ref?.contour ?? -1);
       if (problem) { H.info(problem + " Nothing changed."); hover = null; H.redraw(); return; }
       H.edit(() => S.apply(H.doc(), next, "vertices"));
       H.info("Board vertex removed");
@@ -1519,7 +1483,7 @@ globalThis.WafflePCBDraw = (() => {
     swallow(e);
     if (!d.moved || !d.preview) { H.redraw(); return; }
     if (d.board) {
-      const problem = boardEditProblem(d.shape, d.preview, d.h?.ref?.contour ?? -1);
+      const problem = boardContourProblem(d.shape, d.preview, d.h?.ref?.contour ?? -1);
       if (problem) { H.info(problem + " Nothing changed."); H.redraw(); return; }
       try { const S = globalThis.WaffleBoardShape; H.edit(() => S.apply(H.doc(), d.preview, "vertices")); H.info("Board shape changed"); }
       catch (err) { H.info(err.message); }
@@ -1657,7 +1621,7 @@ globalThis.WafflePCBDraw = (() => {
         const target = ci >= 0 ? vdrag.preview.cutouts?.[ci] : vdrag.preview.contour;
         if (target?.length) {
           const pts = S.flattenContour(target);
-          ctx.strokeStyle = boardEditProblem(vdrag.shape, vdrag.preview, ci) ? "#ff3b30" : "#ffd400";
+          ctx.strokeStyle = boardContourProblem(vdrag.shape, vdrag.preview, ci) ? "#ff3b30" : "#ffd400";
           ctx.lineWidth = 1.5 * px; ctx.setLineDash([5 * px, 3 * px]); path(ctx, pts, true); ctx.stroke(); ctx.setLineDash([]);
         }
       }
@@ -1694,19 +1658,37 @@ globalThis.WafflePCBDraw = (() => {
     } else if (k === "poly" || k === "line") {
       if (s.pts.length) {
         const pts = [...s.pts, ...legs(s, q)];
-        let bad = k === "poly" ? (pts.length >= 4 && selfIntersects(pts)) : (group === "polygon-slice" && openSelfIntersects(pts));
+        let bad = k === "poly" ? (pts.length >= 4 && selfIntersects(pts)) : (group === "polygon-slice" && !!globalThis.WafflePolygonPour?.polylineSelfIntersects?.(pts));
         if (group === "polygon-slice") {
           const PP = globalThis.WafflePolygonPour, gap = prefs.slice.gap || 0;
           if (!bad && PP?.slicePolygonPoints) {
-            for (const poly of sliceCandidates(s)) {
+            const cands = sliceCandidates(s);
+            const cacheKey = gap + "|" + pts.map(p => p[0] + "," + p[1]).join(";") + "|" + cands.map(p => p.id).join(",");
+            let hitIds = s._sliceHi?.key === cacheKey ? s._sliceHi.ids : null;
+            if (!hitIds) {
+              hitIds = new Set();
+              let lx0 = Infinity, ly0 = Infinity, lx1 = -Infinity, ly1 = -Infinity;
+              for (const p of pts) { if (p[0] < lx0) lx0 = p[0]; if (p[0] > lx1) lx1 = p[0]; if (p[1] < ly0) ly0 = p[1]; if (p[1] > ly1) ly1 = p[1]; }
+              const pad = gap / 2 + 1e-4;
+              lx0 -= pad; ly0 -= pad; lx1 += pad; ly1 += pad;
+              for (const poly of cands) {
+                const outline = poly.points?.length ? poly.points : poly.outline;
+                if (!outline?.length) continue;
+                let ox0 = Infinity, oy0 = Infinity, ox1 = -Infinity, oy1 = -Infinity;
+                for (const p of outline) { if (p[0] < ox0) ox0 = p[0]; if (p[0] > ox1) ox1 = p[0]; if (p[1] < oy0) oy0 = p[1]; if (p[1] > oy1) oy1 = p[1]; }
+                if (ox1 < lx0 || ox0 > lx1 || oy1 < ly0 || oy0 > ly1) continue;
+                if (PP.slicePolygonPoints(outline, pts, gap).length > 0) hitIds.add(poly.id);
+              }
+              s._sliceHi = {key: cacheKey, ids: hitIds};
+            }
+            for (const poly of cands) {
+              if (!hitIds.has(poly.id)) continue;
               const outline = poly.points?.length ? poly.points : poly.outline;
               if (!outline?.length) continue;
-              if (PP.slicePolygonPoints(outline, pts, gap).length > 0) {
-                const hi = poly.locked ? "#ff3b30" : "#ffd400";
-                path(ctx, outline, true);
-                ctx.globalAlpha = .16; ctx.fillStyle = hi; ctx.fill();
-                ctx.globalAlpha = .85; ctx.strokeStyle = hi; ctx.lineWidth = 2 * px; ctx.stroke();
-              }
+              const hi = poly.locked ? "#ff3b30" : "#ffd400";
+              path(ctx, outline, true);
+              ctx.globalAlpha = .16; ctx.fillStyle = hi; ctx.fill();
+              ctx.globalAlpha = .85; ctx.strokeStyle = hi; ctx.lineWidth = 2 * px; ctx.stroke();
             }
           }
           if (gap > 0) {
@@ -2124,12 +2106,14 @@ globalThis.WafflePCBDraw = (() => {
   function pickCutterAt(doc, target, point) {
     const hit = H.hitAt?.(point);
     if (hit?.kind === "polygon" && !hit.cutout && hit.id !== target.id && hit.layer === target.layer) return hit;
+    const PP = globalThis.WafflePolygonPour;
     const polyPts = i => i.points?.length ? i.points : i.outline;
+    const inside = (pt, ring) => Array.isArray(ring) && ring.length >= 3 && (PP?.pointInPoly?.(pt[0], pt[1], ring) ?? -1) >= 0;
     const sameLayer = doc.items
-      .filter(i => i.kind === "polygon" && !i.cutout && i.id !== target.id && i.layer === target.layer && pointInRing(point, polyPts(i)))
+      .filter(i => i.kind === "polygon" && !i.cutout && i.id !== target.id && i.layer === target.layer && inside(point, polyPts(i)))
       .sort((a, b) => Math.abs(area(polyPts(a))) - Math.abs(area(polyPts(b))));
     if (sameLayer.length) return sameLayer[0];
-    const otherLayer = doc.items.find(i => i.kind === "polygon" && !i.cutout && i.id !== target.id && pointInRing(point, polyPts(i)));
+    const otherLayer = doc.items.find(i => i.kind === "polygon" && !i.cutout && i.id !== target.id && inside(point, polyPts(i)));
     if (otherLayer) return {wrongLayer: otherLayer.layer};
     return null;
   }
@@ -2139,6 +2123,10 @@ globalThis.WafflePCBDraw = (() => {
     if (!PP?.subtractPolygons) { notifyPoly("Polygon pours are unavailable in this build."); return; }
     const sel = H.selection?.() || [], byId = new Map(d.items.map(i => [i.id, i]));
     const pours = sel.map(id => byId.get(id)).filter(i => i?.kind === "polygon" && !i.cutout);
+    if (!pours.length && contextTargetId) {
+      const ctxPour = byId.get(contextTargetId);
+      if (ctxPour?.kind === "polygon" && !ctxPour.cutout) pours.push(ctxPour);
+    }
     if (!pours.length) { notifyPoly("Select a target polygon pour first."); return; }
     let targetId = null, cutterIds = [];
     if (pours.length === 1) {
@@ -2187,7 +2175,8 @@ globalThis.WafflePCBDraw = (() => {
       const extra = {};
       if (ctxTarget) {
         const d = H.doc(), sel = H.selection?.() || [];
-        if (!sel.length && d.items.some(i => i.id === ctxTarget && i.kind === "polygon" && !i.cutout)) extra.sliceIds = [ctxTarget];
+        const hasSelectedPour = sel.some(id => { const it = d.items.find(i => i.id === id); return it?.kind === "polygon" && !it.cutout; });
+        if (!hasSelectedPour && d.items.some(i => i.id === ctxTarget && i.kind === "polygon" && !i.cutout)) extra.sliceIds = [ctxTarget];
       }
       start("polygon-slice", extra);
       return;
