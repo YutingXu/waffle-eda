@@ -262,14 +262,35 @@ function reportOf(M, e) {
   return M.status.get((e.extra.file + "\0" + obj).toLowerCase()) || null;
 }
 
-const told = r => r && ["dropped", "approximated", "notApplicable"].includes(r.status);
+// A dropped or inapplicable record explains its absence and all of its fields. An approximated
+// record explains an absent object (or a missing field) only when its reason matches the specific
+// approximation expected for that record kind or field.
+function objectReason(e) {
+  const rec = e.extra.recordNo;
+  if (rec === 41 && (e.extra.ownerRecord == null || e.extra.ownerRecord === 31)) {
+    return /^Sheet parameter used for resolving template text\.$/i;
+  }
+  if (rec === 43) {
+    return /^The directive is on pin .+; a wire or net label of its net .+ carries it\.$/i;
+  }
+  if (rec === 30) {
+    return /^The selected project files do not include the referenced image\.$/i;
+  }
+  return null;
+}
+
+const excuses = (rep, reason) => !!rep && (
+  rep.status === "dropped" ||
+  rep.status === "notApplicable" ||
+  (rep.status === "approximated" && !!reason && reason.test(rep.reason || ""))
+);
 
 function normField(kind, name) {
   if (/^%UTF8%/.test(name)) return "%UTF8%<field>";
   if (/^(X|Y)\d+$/.test(name)) return name[0] + "<n>";
   if (/^(X|Y)\d+_FRAC$/.test(name)) return name[0] + "<n>_FRAC";
   if (/^(FONTNAME|SIZE|BOLD|ITALIC|UNDERLINE)\d+$/.test(name)) return name.replace(/\d+$/, "<n>");
-  if (/^(MODELDATAFILEENTITY|MODELDATAFILEKIND)\d+$/.test(name)) return name.replace(/\d+$/, "<n>");
+  if (/^(MODELDATAFILE|MODELDATAFILEENTITY|MODELDATAFILEKIND)\d+$/.test(name)) return name.replace(/\d+$/, "<n>");
   if (/^DESIMP\d+$/.test(name)) return "DESIMP<n>";
   return name;
 }
@@ -406,12 +427,19 @@ function locateRecord(M, e, compByFileIdx, sheetSymByFileIdx) {
     return doc.items.find(i => i.kind === "wire" && i.points?.some((q, k) => k > 0 && onSegment(p, i.points[k - 1], q)))
       || doc.items.find(i => i.kind === "netlabel" && samePt([i.x, i.y], p)) || null;
   }
-  if (rec === 45 && e.extra.ownerRecord === 1) {
-    const part = compByFileIdx.get(e.extra.file + "\0" + e.extra.owner);
+  if (rec === 45) {
+    let compIdx = -1;
+    if (e.extra.ownerRecord === 1) compIdx = e.extra.owner;
+    else if (e.extra.ownerRecord === 44 && e.extra.ownerFields) {
+      const grand = num(e.extra.ownerFields.OWNERINDEX, -1);
+      if (grand >= 0 && Number(e.extra.allRecords?.[grand]?.RECORD) === 1) compIdx = grand;
+    }
+    const part = compIdx >= 0 ? compByFileIdx.get(e.extra.file + "\0" + compIdx) : null;
     const def = part && M.defs.get(part.def);
     if (!def) return null;
-    if ((f.MODELTYPE || "PCBLIB").toUpperCase() === "PCBLIB" && def.footprintName === (f.MODELNAME || "")) return def;
-    return null;
+    const type = (f.MODELTYPE || "PCBLIB").toUpperCase();
+    if (type === "PCBLIB") return f.MODELNAME && def.footprintName === f.MODELNAME ? def : null;
+    return (def.models || []).find(m => m.type === type && m.name === (f.MODELNAME || "")) || null;
   }
   return null;
 }
@@ -631,6 +659,9 @@ function checkField(M, e, target, normName) {
       const shape = target?.shape || (target?.kind === "graphic" ? {...target, kind:"path"} : null);
       return shape && graphicMatches(rec, f, shape, target?.part || null) ? {held:true} : {lost:"graphic geometry"};
     }
+    if (rec === 10 && ["CORNERXRADIUS", "CORNERYRADIUS", "CORNERXRADIUS_FRAC", "CORNERYRADIUS_FRAC"].includes(normName)) {
+      return {reason:/Rounded rectangles use square corners/i};
+    }
   }
 
   if (rec === 28 || rec === 209) {
@@ -647,8 +678,9 @@ function checkField(M, e, target, normName) {
   if (rec === 43 && ["LOCATION.X", "LOCATION.Y", "LOCATION.X_FRAC", "LOCATION.Y_FRAC"].includes(normName)) return {held:true};
 
   if (rec === 45) {
-    if (normName === "MODELNAME") return target.footprintName === (f.MODELNAME || "") ? {held:true} : {lost:"model name"};
-    if (["MODELTYPE", "DESCRIPTION", "USECOMPONENTLIBRARY", "DATAFILECOUNT", "MODELDATAFILEENTITY<n>", "MODELDATAFILEKIND<n>", "ISCURRENT", "DATALINKSLOCKED", "DATABASEDATALINKSLOCKED", "INTEGRATEDMODEL", "DATABASEMODEL"].includes(normName))
+    if (normName === "MODELNAME") return (target.footprintName ?? target.name) === (f.MODELNAME || "") ? {held:true} : {lost:"model name"};
+    if (normName === "MODELTYPE" && target.type) return target.type === (f.MODELTYPE || "PCBLIB").toUpperCase() ? {held:true} : {lost:"model type"};
+    if (["MODELTYPE", "DESCRIPTION", "USECOMPONENTLIBRARY", "DATAFILECOUNT", "MODELDATAFILE<n>", "MODELDATAFILEENTITY<n>", "MODELDATAFILEKIND<n>", "ISCURRENT", "DATALINKSLOCKED", "DATABASEDATALINKSLOCKED", "INTEGRATEDMODEL", "DATABASEMODEL", "MODELVAULTGUID", "MODELITEMGUID", "MODELREVISIONGUID"].includes(normName))
       return {outside:"Altium model implementation metadata; footprint association is checked on MODELNAME."};
   }
 
@@ -683,7 +715,7 @@ function account(entries, imported, files) {
         s = "held";
         if (e.extra.recordNo === 1) compByFileIdx.set(e.extra.file + "\0" + e.extra.index, t);
         if (e.extra.recordNo === 15) sheetSymByFileIdx.set(e.extra.file + "\0" + e.extra.index, t);
-      } else if (told(rep)) {
+      } else if (excuses(rep, objectReason(e))) {
         s = "reported";
       } else {
         s = "lost";
@@ -692,7 +724,12 @@ function account(entries, imported, files) {
     if (t) targetOf.set(e, t);
     statusOf.set(e, s);
     r[s]++;
-    if (s === "lost" && r.detail.length < 6) r.detail.push(e.id + " (RECORD=" + e.fields.RECORD + "): not found in model and not reported");
+    if (s === "lost" && r.detail.length < 6) {
+      r.detail.push(e.id + " (RECORD=" + e.fields.RECORD + "): " +
+        (rep?.status === "approximated"
+          ? "not found in model (approximation reason did not excuse absence: " + JSON.stringify(rep.reason || "") + ")"
+          : "not found in model and not reported"));
+    }
   }
 
   for (const e of entries) {
@@ -704,7 +741,7 @@ function account(entries, imported, files) {
       if (s === "outside") how = "outside";
       else {
         const res = t ? checkField(M, e, t, name) : (Object.hasOwn(COMMON_OUTSIDE, name) ? {outside:COMMON_OUTSIDE[name]} : null);
-        const repMatch = rep && (rep.status === "dropped" || rep.status === "notApplicable" || (rep.status === "approximated" && res?.reason && res.reason.test(rep.reason || "")));
+        const repMatch = excuses(rep, res?.reason);
         if (res?.outside) how = "outside";
         else if (res?.held) how = "held";
         else if (s === "reported" || repMatch) how = "reported";
