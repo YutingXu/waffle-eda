@@ -578,7 +578,8 @@ globalThis.WaffleBOMOptimiser = (() => {
 
   // Apply chosen proposals to `project` in place. Every change is checked
   // against the value it replaces first, so a stale analysis changes nothing.
-  function apply(project, analysis, ids) {
+  // touched (optional): a list that receives the parts the call changed, by document, as the undo journal's hints.
+  function apply(project, analysis, ids, touched) {
     const chosen = new Set(ids == null ? analysis.proposals.filter(p => p.selected).map(p => p.id) : ids);
     const props = analysis.proposals.filter(p => chosen.has(p.id));
     for (const p of props) if (!p.applicable) throw Error("“" + p.title + "” is advice only and can't be applied automatically.");
@@ -602,6 +603,7 @@ globalThis.WaffleBOMOptimiser = (() => {
       if (sub == null) item[k] = c.after;
       else { if (!item.parameters || typeof item.parameters !== "object") item.parameters = {}; item.parameters[sub] = c.after; }
     }
+    partsTouched(project, plan, touched);
     return {changed: plan.length, proposals: props.length, parts: new Set(plan.map(([i]) => i.id)).size};
   }
 
@@ -1226,7 +1228,13 @@ globalThis.WaffleBOMOptimiser = (() => {
     return out;
   }
   // Apply assignments() in one step (wrap in the editor's edit() for one undo step).
-  function assign(project, plan) {
+  function partsTouched(project, pairs, touched) {
+    if (!touched) return;
+    const by = new Map();
+    for (const [item, c] of pairs) { if (!by.has(c.doc)) by.set(c.doc, new Set()); by.get(c.doc).add(item); }
+    for (const d of project.documents) if (by.has(d.id)) touched.push({doc: d, items: [...by.get(d.id)]});
+  }
+  function assign(project, plan, touched) {
     const docs = new Map(project.documents.map(d => [d.id, d])), todo = [];
     for (const c of plan.changes) {
       const item = docs.get(c.doc)?.items.find(i => i.id === c.id);
@@ -1236,6 +1244,7 @@ globalThis.WaffleBOMOptimiser = (() => {
       todo.push([item, c]);
     }
     for (const [item, c] of todo) { if (!item.parameters || typeof item.parameters !== "object") item.parameters = {}; item.parameters[c.key] = c.after; }
+    partsTouched(project, todo, touched);
     return {changed: todo.length, parts: new Set(todo.map(([i]) => i.id)).size, lines: plan.lines.length};
   }
 
@@ -1352,8 +1361,8 @@ globalThis.WaffleBOMOptimiser = (() => {
     if (!p) throw Error("This suggestion no longer applies.");
     if (!p.applicable) throw Error("“" + p.title + "” is advice only and can't be applied automatically.");
     let r;
-    const run = () => { r = apply(project, analysis, [id]); };
-    if (typeof edit === "function") edit(run); else run();
+    const touched = [], run = () => { r = apply(project, analysis, [id], touched); };
+    if (typeof edit === "function") edit(run, undefined, () => touched); else run();
     return r;
   }
 
@@ -1468,8 +1477,8 @@ globalThis.WaffleBOMOptimiser = (() => {
       if (!ids.length) return;
       let r;
       try {
-        const run = () => { r = apply(host.project(), analysis, ids); };
-        if (typeof ctx.edit === "function") ctx.edit(run); else run();
+        const touched = [], run = () => { r = apply(host.project(), analysis, ids, touched); };
+        if (typeof ctx.edit === "function") ctx.edit(run, undefined, () => touched); else run();
       } catch (e) { say(e.message || String(e)); return; }
       say("Applied " + plural(r.proposals, "proposal") + " to " + plural(r.parts, "part") + ". Undo reverts it in one step.");
       ctx.info?.("BOM optimisation applied");
@@ -1625,8 +1634,8 @@ globalThis.WaffleBOMOptimiser = (() => {
         const go = button(plan.changes.length ? "Assign part numbers to " + plural(plan.lines.length, "line") : "Part numbers are up to date", () => {
           try {
             let r;
-            const run = () => { r = assign(host.project(), plan); };
-            if (typeof ctx.edit === "function") ctx.edit(run); else run();
+            const touched = [], run = () => { r = assign(host.project(), plan, touched); };
+            if (typeof ctx.edit === "function") ctx.edit(run, undefined, () => touched); else run();
             say("Assigned part numbers to " + plural(r.parts, "part") + " on " + plural(r.lines, "line") + ". Undo reverts it in one step.");
             ctx.info?.("Supplier part numbers assigned");
             host.onApplied?.();

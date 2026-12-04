@@ -344,19 +344,25 @@ globalThis.WaffleVariants = (() => {
   }
   // change: {fitted:true|false} | {alternate:{def,value,params}|null} | {params:{...}|null} | {reset:true}
   // variant null edits the base design (fitted only: the parts' DNP flag).
-  function setParts(project, variant, keys, change) {
+  // touched (optional): a list that receives what the call changed, as the undo journal's hints.
+  function setParts(project, variant, keys, change, touched) {
     keys = [...new Set(keys)];
     if (variant == null || variant === "") {
       if (typeof change.fitted !== "boolean" && !change.reset) throw Error("The base design only has fitted and not fitted.");
       const want = new Set(keys);
       let n = 0;
-      for (const doc of project.documents) for (const item of doc.items) {
-        if (item.kind !== "part" || !want.has(keyOf(item))) continue;
-        if (change.reset) delete item.dnp; else item.dnp = !change.fitted;
-        n++;
+      for (const doc of project.documents) {
+        const items = [];
+        for (const item of doc.items) {
+          if (item.kind !== "part" || !want.has(keyOf(item))) continue;
+          if (change.reset) delete item.dnp; else item.dnp = !change.fitted;
+          items.push(item); n++;
+        }
+        if (items.length) touched?.push({doc, items});
       }
       return n;
     }
+    touched?.push(FIELDS);
     const v = find(project, variant) || fail(variant);
     if (!obj(v.parts)) v.parts = {};
     let base = null;
@@ -465,10 +471,13 @@ globalThis.WaffleVariants = (() => {
     return b;
   }
   let host = null, switcher = null, switchSig = "";
+  // Where every variant edit but one writes: these two fields of the project (the base design's fitted flags are on the parts).
+  const FIELDS = Object.freeze({fields: ["variants", "activeVariant"]});
 
   function contextFrom(ctx) {
     const live = () => ctx?.currentProject?.() || host?.project?.() || ctx?.project;
-    const edit = fn => { if (typeof ctx?.edit === "function") ctx.edit(fn); else if (host?.edit) host.edit(fn); else fn(); };
+    // touched: what the edit changes, for the undo journal; the variant list and the active variant unless said.
+    const edit = (fn, touched = [FIELDS]) => { if (typeof ctx?.edit === "function") ctx.edit(fn, undefined, touched); else if (host?.edit) host.edit(fn, undefined, touched); else fn(); };
     return {live, edit, info: m => (ctx?.info || host?.info)?.(m)};
   }
   function activate(c, id) {
@@ -626,7 +635,8 @@ globalThis.WaffleVariants = (() => {
       status.textContent = "";
       if (globalThis.WaffleRevisions?.locked?.(c.live())) { status.textContent = WaffleRevisions.message(c.live()); return false; }
       let msg = "";
-      try { c.edit(() => { msg = fn(c.live()) || ""; }); } catch (e) { status.textContent = e.message || String(e); return false; }
+      const touched = [];
+      try { c.edit(() => { msg = fn(c.live(), touched) || ""; }, () => touched.length ? touched : [FIELDS]); } catch (e) { status.textContent = e.message || String(e); return false; }
       status.textContent = msg; paint_(); host?.invalidate?.(); syncSwitcher(true);
       after?.();
       return true;
@@ -641,7 +651,7 @@ globalThis.WaffleVariants = (() => {
         status.textContent = "The base design only supports Fitted and Not fitted."; return;
       }
       const keys = picked.flatMap(r => r.keys);
-      run(p => { setParts(p, state.selectedId || null, keys, change); return "Set " + picked.length + " part" + (picked.length === 1 ? "" : "s") + " " + what + "."; });
+      run((p, touched) => { setParts(p, state.selectedId || null, keys, change, touched); return "Set " + picked.length + " part" + (picked.length === 1 ? "" : "s") + " " + what + "."; });
     }
     function showPanel(kind) {
       state.panel = kind; panel.replaceChildren(); panel.hidden = false;

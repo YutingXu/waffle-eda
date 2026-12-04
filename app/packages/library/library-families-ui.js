@@ -73,7 +73,7 @@ globalThis.WaffleLibraryFamiliesUI = (() => {
           else if (id) F.update(owner, id, name.value.trim(), members);
           else F.create(owner, name.value.trim(), members);
           changed = true;
-        }, ungroup ? "Ungroup component family" : "Save component family");
+        }, ungroup ? "Ungroup component family" : "Save component family", [{fields: ["componentFamilies"]}]);
         if (!changed) return;
         dlg.close();
         done?.(initialDef?.id || members[0]?.defId);
@@ -138,7 +138,7 @@ globalThis.WaffleLibraryFamiliesUI = (() => {
         ctx.edit(() => {
           exact = variant ? F.addPackage(owner, def.id, asset.id, {name: name.value.trim(), mpn: mpn.value.trim()})
             : F.bindFootprint(owner, selectFootprint ? def.id : asset.id, selectFootprint ? asset.id : def.id);
-        }, action);
+        }, action, [{fields: true}, {library: true}]);   // the families, a hoisted 3D model (project.blobs) and the library
         if (!exact) return;
         dlg.close(); done?.(exact.id);
       } catch (e) { status.textContent = e.message; }

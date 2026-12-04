@@ -762,7 +762,7 @@
     if(current===id||!project.documents.some(d=>d.id===id))return;
     rememberDocumentView();
     resetTools();current=id;single(null);restoreDocumentView();globalThis.WaffleExtensions?.notify("activeDocumentChanged");
-    if(added)change();else {if(session)refreshDefs();refresh();}
+    if(added)change(added===true?undefined:{touched:added});else {if(session)refreshDefs();refresh();}
     if(session){session.focus(current);FUI().rememberView(session,current,documentViews);}
     info("Ready");navEmit("document");
   }
@@ -1292,7 +1292,7 @@
     const owner=project;
     const open=ui=>{if(project===owner)ui.addDocument(kind,navHost,added=>{
       if(project!==owner)return;
-      checkpoint();project.documents.push(added);selectDocument(added.id,true);canvas.focus();info(added.name+" added");
+      checkpoint();project.documents.push(added);selectDocument(added.id,[{doc:added,items:[],fields:true}]);canvas.focus();info(added.name+" added");
     });};
     return globalThis.WaffleEditorFiles?open(WaffleEditorFiles):fileUI().then(open);
   }

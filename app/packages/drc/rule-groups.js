@@ -236,7 +236,7 @@ globalThis.WaffleRuleGroups = (() => {
 
     let selected = null, filterQuery = "";
     const rules = () => R().effective(o.board(), o.project());
-    const run = (fn, done) => { try { let out; o.ctx.edit(() => { out = edit(o.board(), o.project(), fn); }); if (done) o.say(done(out)); paint(); o.onChange?.(); } catch (e) { o.say(e.message); } };
+    const run = (fn, done) => { try { let out; o.ctx.edit(() => { out = edit(o.board(), o.project(), fn); }, undefined, [{doc: o.board(), items: [], fields: true}, {fields: true}]); if (done) o.say(done(out)); paint(); o.onChange?.(); } catch (e) { o.say(e.message); } };
     const typed = () => nameIn.value.trim();
 
     newBtn.onclick = () => {

@@ -172,7 +172,7 @@ globalThis.WafflePalettePersonal = (() => {
       if(h.doc()!==doc || h.project()!==project)throw Error(t("personal.targetChanged"));
       const plan = selection.prepare(project,doc,clip,h.defs());
       let ids;
-      h.edit(() => { ids = plan.commit(point); });
+      h.edit(() => { ids = plan.commit(point); }, undefined, () => [{doc, items: ids}, {library: true}, {fields: true}]);
       if (ids) {h.select(ids); h.canvas()?.focus();}
     }
     const pending=selection.demand(clip);

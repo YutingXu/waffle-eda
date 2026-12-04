@@ -39,7 +39,7 @@ globalThis.WaffleReviewNotes=(()=>{
   function editCurrent(id,label,fn,touchesReview=false) {
     const d=host.doc(),i=d.items.find(x=>x.id===id);
     if(!i)throw Error("The selected note was removed.");
-    host.edit(()=>fn(i,d,host.project()),label,touchesReview?undefined:[i]);
+    host.edit(()=>fn(i,d,host.project()),label,touchesReview?[{doc:d,items:[i]},{fields:["review"]}]:[i]);
   }
   function makeThread(p,d,i,row) {
     return R.add(p,{doc:d.id,anchor:{kind:"item",id:i.id,at:[i.x,i.y],label:"Review checklist"},text:row.text}).id;
@@ -60,7 +60,7 @@ globalThis.WaffleReviewNotes=(()=>{
         i=M.card(type,pos,text||names[type],type==="sticky"?"amber":"blue",p,d,anchor);
       }
       d.items.push(i);
-    },"Place "+names[type],type==="reviewChecklist"?undefined:()=>[i]);
+    },"Place "+names[type],()=>type==="reviewChecklist"?[{doc:d,items:[i]},{fields:["review"]}]:[i]);
     if(!i)return;
     host.setTool("select");host.select([i.id]);open();
     if(type==="sticky"||type==="callout")editRich(i);
@@ -201,7 +201,7 @@ globalThis.WaffleReviewNotes=(()=>{
   function layerSettings(parent,d) {
     const s=group(parent,"Notes layer"),v=M.localView(d);
     input(s,"Show on this sheet",v.visible,x=>local(state=>{state.visible=x;}),{type:"checkbox"});
-    input(s,"Print with this sheet",d.notesLayer?.print!==false,x=>host.edit(()=>{d.notesLayer={...d.notesLayer,id:d.notesLayer?.id || fresh(),print:x};},"Change Notes print setting"),{type:"checkbox"});
+    input(s,"Print with this sheet",d.notesLayer?.print!==false,x=>host.edit(()=>{d.notesLayer={...d.notesLayer,id:d.notesLayer?.id || fresh(),print:x};},"Change Notes print setting",[{doc:d,items:[],fields:["notesLayer"]}]),{type:"checkbox"});
     const more=el("details");more.append(el("summary","Filter note types"));
     for(const [k,label] of Object.entries(names))input(more,label,!v.hiddenKinds.has(k),x=>local(state=>{if(x)state.hiddenKinds.delete(k);else state.hiddenKinds.add(k);}),{type:"checkbox"});
     s.append(more);

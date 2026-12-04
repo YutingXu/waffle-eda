@@ -368,7 +368,7 @@ globalThis.WaffleInsightsIntent = (() => {
   const GROUP = 4;
   function declarationFix(groups, label) {
     return {label, command:{type:"declare", groups}, open(host) {
-      const run = () => host.edit(() => groups.length === 1 ? X().accept(host.project(), groups[0]) : X().acceptAll(host.project(), groups), label);
+      const run = () => host.edit(() => groups.length === 1 ? X().accept(host.project(), groups[0]) : X().acceptAll(host.project(), groups), label, [{fields: ["signals"]}]);
       if (G.WaffleSignals) return run();
       return G.WaffleLazy?.need?.("WaffleSignals").then(run, e => host.info?.(e.message));
     }};

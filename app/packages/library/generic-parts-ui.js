@@ -117,8 +117,8 @@ globalThis.WaffleGenericPartsUI = (() => {
     if (!needSheet(host)) return;
     let def, added = false;
     const project = host.project(), unused = () => !project.documents.some(d => (d.items || []).some(i => i.kind === "part" && i.def === def.id));
-    const drop = () => { if (added && host.project() === project && unused()) host.derive(() => { project.library = project.library.filter(d => d !== def); }); };
-    try { host.derive(() => { const n = project.library.length; def = GP().ensure(project, spec); added = project.library.length > n; }); } catch (e) { host.info(e.message); return; }
+    const drop = () => { if (added && host.project() === project && unused()) host.derive(() => { project.library = project.library.filter(d => d !== def); }, {touched: [{library: true}]}); };
+    try { host.derive(() => { const n = project.library.length; def = GP().ensure(project, spec); added = project.library.length > n; }, {touched: [{library: true}]}); } catch (e) { host.info(e.message); return; }
     const value = spec.value != null ? (GP().valueText(def.generic.family, spec.value) ?? def.value) : def.value;
     const params = {...GP().defaults(def.generic), ...(spec.parameters || {})};
     const probe = {parameters: {}, value};

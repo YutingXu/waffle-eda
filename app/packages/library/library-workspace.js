@@ -19,7 +19,7 @@ globalThis.WaffleLibraryView = (() => {
       documentKind: () => host.doc?.()?.kind || "schematic",
       revision: () => host.revision?.() ?? 0,
       selection: () => host.selection?.() || [],
-      edit: (fn, label) => host.edit(fn, label),
+      edit: (fn, label, touched) => host.edit(fn, label, touched),
       info: msg => host.info?.(msg),
       placeDef: (def, kind) => host.placeDef?.(def, kind),
       act: a => host.act?.(a)
@@ -637,7 +637,10 @@ globalThis.WaffleLibraryView = (() => {
       });
     }
 
-    function runEdit(fn, msg) { try { ctx.edit(fn); if (msg) ctx.info?.(msg); render(); } catch (e) { ctx.info?.(e.message); } }
+    // touched: what fn changes, for the undo journal (nothing said: the whole project is compared).
+    function runEdit(fn, msg, touched) { try { ctx.edit(fn, undefined, touched); if (msg) ctx.info?.(msg); render(); } catch (e) { ctx.info?.(e.message); } }
+    // A definition added, copied or removed: the library, and the project fields that follow it (families, a hoisted 3D model).
+    const LIBRARY = [{fields: true}, {library: true}];
     const kindFor = def => currentKind() === "pcb" && def.footprint ? "pcb" : def.symbol ? "schematic" : "pcb";
     function placeEntry(lib, def, kind = kindFor(def)) { if (lib) placeFromSource(lib, def, kind); else place(def, kind); }
     function place(def, kind) { ROWS().place(ctx, def, kind); }
@@ -645,9 +648,9 @@ globalThis.WaffleLibraryView = (() => {
       const def = project().library.find(d => d.id === id);
       if (def && !S.lib) (kind === "pcb" || (!kind && !def.symbol && def.footprint) ? api.openFootprintEditor : api.openSymbolEditor)(ctx, def, {asTab: true});
     }
-    function duplicate(def) { runEdit(() => { S.selected = api.duplicate(project(), def).id; }, "Duplicated " + def.name); }
+    function duplicate(def) { runEdit(() => { S.selected = api.duplicate(project(), def).id; }, "Duplicated " + def.name, LIBRARY); }
     function remove(def) {
-      try { runEdit(() => api.remove(project(), def.id), def.name + " deleted"); S.selected = null; }
+      try { runEdit(() => api.remove(project(), def.id), def.name + " deleted", LIBRARY); S.selected = null; }
       catch (e) { ctx.info?.(e.message); }
     }
     const listCommands = {edit: editSelected, duplicate, remove};
@@ -667,7 +670,7 @@ globalThis.WaffleLibraryView = (() => {
       const p = project(), linked = p.library.find(d => api.linksEntry(lib, d.libraryRef, def.id));
       if (linked) return linked;
       let exact;
-      runEdit(() => { exact = api.addFromLibrary(lib, def, p); }, def.name + " added to the project from " + lib.name);
+      runEdit(() => { exact = api.addFromLibrary(lib, def, p); }, def.name + " added to the project from " + lib.name, LIBRARY);
       return exact;
     }
     function placeFromSource(lib, def, kind) {

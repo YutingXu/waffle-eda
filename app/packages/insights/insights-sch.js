@@ -143,23 +143,29 @@ globalThis.WaffleInsightsSch = (() => {
   }
   // Findings can outlive this pass. Keep only the two names needed by the later editor action.
   function renameFix(from, to, label = t("insights.typo.fix", {name: from, other: to})) {
-    return {label, command: {type:"rename", from, to}, apply(doc, project) {
+    return {label, command: {type:"rename", from, to}, apply(doc, project, _defs, touched) {
       const changed = [];
-      for (const sheet of project?.documents || [doc]) for (const item of sheet.items) {
-        if ((item.kind === "netlabel" || item.kind === "power" || item.kind === "port" || item.kind === "offsheet") && item.text === from) {
-          item.text = to; changed.push(item.id);
-        } else if (item.kind === "wire" && item.net === from) {
-          item.net = to; changed.push(item.id);
+      for (const sheet of project?.documents || [doc]) {
+        const items = [];
+        for (const item of sheet.items) {
+          if ((item.kind === "netlabel" || item.kind === "power" || item.kind === "port" || item.kind === "offsheet") && item.text === from) {
+            item.text = to; items.push(item);
+          } else if (item.kind === "wire" && item.net === from) {
+            item.net = to; items.push(item);
+          }
         }
+        for (const item of items) changed.push(item.id);
+        if (items.length) touched?.push({doc: sheet, items});
       }
       return changed;
     }};
   }
   function snapFix(id, idx, to, label) {
-    return {label, command:{type:"snap", id, idx, to}, apply(doc) {
+    return {label, command:{type:"snap", id, idx, to}, apply(doc, _project, _defs, touched) {
       const item = doc.items.find(i => i.id === id);
       if (!item?.points?.[idx]) throw Error("The wire changed; check the sheet again.");
       item.points[idx] = to.slice();
+      touched?.push({doc, items: [item]});
       return [id];
     }};
   }
