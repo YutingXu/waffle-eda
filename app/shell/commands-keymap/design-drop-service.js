@@ -19,6 +19,7 @@
     if (!["schematic","pcb"].includes(doc.kind) || !G.Waffle.geometries(def, doc.kind))
       fail("unsupported_target", "Choose a component with a symbol or footprint for this editor.");
     const item = G.Waffle.instantiate(project,def,[args.x,args.y]);
+    if (doc.kind === "schematic" && (G.Waffle.unitCount(def) || 1) > 1) item.unit = 1;
     return {result:{documentId:doc.id, definitionId:def.id, objectId:item.id, reference:item.ref},
       ops:[{op:"add", target:"item", document:doc.id, value:item, after_id:doc.items.at(-1)?.id ?? null}]};
   }

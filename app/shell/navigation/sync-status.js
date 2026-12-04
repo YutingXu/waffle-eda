@@ -89,14 +89,14 @@ globalThis.WaffleSyncStatus = (() => {
   function pinMarks(ids, defs, marks) {
     return [...ids].map(id => {
       if (!marks.has(id)) {
-        const symbol = defs.get(id)?.symbol;
-        marks.set(id, symbol ? JSON.stringify([symbol.parts, symbol.alternate, (symbol.pins || symbol.pads)?.map(A().terminalGeometry)]) : "");
+        const def = defs.get(id), symbol = def?.symbol;
+        marks.set(id, symbol ? JSON.stringify([A().unitCount(def) || 1, symbol.alternate, (symbol.pins || symbol.pads)?.map(A().terminalGeometry)]) : "");
       }
       return marks.get(id);
     });
   }
   // Until the journal records a definition edit, a multi-gate view may hold an old pin list.
-  const freshSymbol = def => def?.symbol?.parts > 1 || def?.symbol?.alternate ? {...def, symbol: {...def.symbol}} : def;
+  const freshSymbol = def => def?.symbol && ((A().unitCount(def) || 1) > 1 || def.symbol.alternate) ? {...def, symbol: {...def.symbol}} : def;
   // Yields after each sheet it had to read, so refresh() can spread a first pass over idle slices.
   function* sheetsSteps(project, defs, tracked) {
     const marks = new Map();
