@@ -1056,7 +1056,8 @@ class BoardRunner:
         modules = translator_modules(entries, direction) + tuple(notebook_modules)
         if imported:
             modules += ("import-export",)
-        if direction == "export" and translator in ("kicad", "altium") and options.get("pageMode") == "frames":
+        is_altium_lib = translator == "altium" and options.get("scope") in ("schlib", "pcblib", "libraries")
+        if direction == "export" and translator in ("kicad", "altium") and options.get("pageMode") == "frames" and not is_altium_lib:
             modules += ("frame-conversion",)
         request = {"op": "translate", "args": {"direction": direction, "translator": translator, "options": options, "imported": imported}}
         return self._translate(request, modules, body, timeout, memory, companion, output, cancel_event)

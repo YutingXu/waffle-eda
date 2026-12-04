@@ -106,7 +106,9 @@ globalThis.WaffleAltiumRecords = (() => {
     return rec;
   }
   function asciiPropertyRecord(line, stripNul, trimValue) {
-    const rec = properties(line, stripNul, trimValue);
+    // Parse untrimmed first so a trailing UTF-8 continuation byte 0xA0 (NBSP in Win-1252)
+    // is not stripped by String.prototype.trim() before UTF-8 decoding.
+    const rec = properties(line, stripNul, false);
     for (const k of Object.keys(rec)) {
       if (k.startsWith("%UTF8%")) {
         const decoded = decodeUtf8Field(rec[k]);
@@ -114,24 +116,27 @@ globalThis.WaffleAltiumRecords = (() => {
         rec[k.slice(6)] = decoded;
       }
     }
+    if (trimValue) {
+      for (const k of Object.keys(rec)) rec[k] = rec[k].trim();
+    }
     return rec;
   }
   function decodeAsciiUtf8Line(line) {
-    if (!line || !line.includes("%UTF8%")) return line;
+    if (!line || !/%utf8%/i.test(line)) return line;
     return line.split("|").map(field => {
       const at = field.indexOf("=");
       if (at <= 0 || !/^%UTF8%/i.test(field.slice(0, at).trim())) return field;
       return field.slice(0, at + 1) + decodeUtf8Field(field.slice(at + 1));
     }).join("|");
   }
-  function textLine(bytes, trimKey) {
+  function textLine(bytes) {
     let line = cp1252.decode(bytes).replace(/\0+$/, "").replace(/^\|/, "");
-    if (line.includes("%UTF8%")) {
+    if (/%utf8%/i.test(line)) {
       const encoded = properties(utf8.decode(bytes), true, true);
       line = line.split("|").map(field => {
         const at = field.indexOf("=");
         if (at <= 0) return field;
-        const key = (trimKey ? field.slice(0, at).trim() : field.slice(0, at).trim()).toUpperCase();
+        const key = field.slice(0, at).trim().toUpperCase();
         return key.startsWith("%UTF8%") && Object.hasOwn(encoded, key) ? field.slice(0, at + 1) + encoded[key] : field;
       }).join("|");
     }
@@ -410,8 +415,7 @@ globalThis.WaffleAltiumRecords = (() => {
     }
     const cap = Math.min(w, h);
     if (drill > 0) return Math.min(cap, Math.max(drill, inside && Number.isFinite(minDist) ? Math.min(cap, minDist * 1.9) : drill));
-    if (inside && Number.isFinite(minDist) && minDist > 0.005) return Math.min(cap, minDist * 1.9);
-    return inside && minDist > 1e-6 ? Math.min(cap, 0.0254) : 0;
+    return inside && Number.isFinite(minDist) && minDist > 1e-6 ? Math.min(cap, minDist * 1.9) : 0;
   }
 
   // Extract STEP text/bytes from a Waffle native model3d reference across Format 1 inline,

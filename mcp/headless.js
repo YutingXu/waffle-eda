@@ -1933,9 +1933,13 @@ if (typeof module !== "undefined" && typeof require === "function" && require.ma
   try {
     if (Number(process.versions.node.split(".")[0]) < 18) throw Error("Node.js 18 or later is required.");
     if (process.argv[2] === "--translate") {
+      const loadMod = file => {
+        const mod = require(file);
+        if (file.endsWith("cfb.min.js") && mod?.utils?.cfb_new && !globalThis.CFB) globalThis.CFB = mod;
+      };
       try {
         const {args} = frames(), request = JSON.parse(args[0]);
-        for (const file of request.modules) require(file);
+        for (const file of request.modules) loadMod(file);
         const head = globalThis.WaffleHeadless(...args);
         if (request.streamOutput) {
           const {files} = JSON.parse(head);
@@ -1987,7 +1991,11 @@ if (typeof module !== "undefined" && typeof require === "function" && require.ma
           let line, pending=false;
           try {
             const request = JSON.parse(frame.args[0]);
-            for (const file of request.modules || []) if (!loaded.has(file)) { require(file); loaded.add(file); }
+            for (const file of request.modules || []) if (!loaded.has(file)) {
+              const mod = require(file);
+              if (file.endsWith("cfb.min.js") && mod?.utils?.cfb_new && !globalThis.CFB) globalThis.CFB = mod;
+              loaded.add(file);
+            }
             const fn = globalThis[request.entry || "WaffleBoardReport"];
             const text = fn(...frame.args);
             pending = request.entry==="WaffleHeadless" && /^\{"pending(?:Calculation|Butter)":/.test(text);

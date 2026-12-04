@@ -1441,7 +1441,7 @@ globalThis.WafflePCB = (() => {
             from:/^bottom$/i.test(p.BACKDRILLFROM||"")?"bottom":"top",
             toLayer,
             stubMax:p.BACKDRILLSTUBMAX!=null?mm(p.BACKDRILLSTUBMAX):0,
-            ...(p.BACKDRILLDIAMETER!=null?{diameter:mm(p.BACKDRILLDIAMETER)}:{})
+            ...(p.BACKDRILLDIAMETER!=null&&p.BACKDRILLDIAMETER!==""?{diameter:mm(p.BACKDRILLDIAMETER)}:{})
           };
         }
       }
@@ -1459,8 +1459,9 @@ globalThis.WafflePCB = (() => {
       const dim={type:dimType,textHeight:p.TEXTHEIGHT!=null?mm(p.TEXTHEIGHT)||1:1,units,export:!/^(false|f|0)$/i.test(p["WAFFLE.DIMEXPORT"]||"")};
       if(p.TEXTPRECISION!=null && Number.isFinite(+p.TEXTPRECISION))dim.precision=Math.max(0,Math.round(+p.TEXTPRECISION));
       if(dimType==="linear"){
-        dim.dir=p["WAFFLE.DIMDIR"]==="v"||p["WAFFLE.DIMDIR"]==="h"?p["WAFFLE.DIMDIR"]:(Math.abs(((Number(p.ANGLE||0)%180)+180)%180-90)<1?"v":"h");
-        dim.offset=p["WAFFLE.DIMOFFSET"]!=null?mm(p["WAFFLE.DIMOFFSET"]):(p.HEIGHT!=null?-mm(p.HEIGHT):0);
+        const ang=((Number(p.ANGLE||0)%360)+360)%360;
+        dim.dir=p["WAFFLE.DIMDIR"]==="v"||p["WAFFLE.DIMDIR"]==="h"?p["WAFFLE.DIMDIR"]:(Math.abs((ang%180)-90)<1?"v":"h");
+        dim.offset=p["WAFFLE.DIMOFFSET"]!=null?mm(p["WAFFLE.DIMOFFSET"]):(p.HEIGHT!=null?(ang>135&&ang<315?1:-1)*mm(p.HEIGHT):0);
       }else if(dimType==="aligned"){
         dim.offset=p["WAFFLE.DIMOFFSET"]!=null?mm(p["WAFFLE.DIMOFFSET"]):(p.HEIGHT!=null?mm(p.HEIGHT):0);
       }else if(dimType==="angular"){
@@ -1512,7 +1513,7 @@ globalThis.WafflePCB = (() => {
       if(top||bottom)obj.fabTestpoint=top&&bottom?"Both":top?"Top":"Bottom";
       if(type==="pad"&&/^(?:false|f|0)$/i.test(p.PLATED||""))obj.plated=false;
     }
-    if(["pad","via","track","arc"].includes(type))Object.assign(obj,manualMaskFields(p));
+    if(["pad","via","track","arc","fill"].includes(type))Object.assign(obj,manualMaskFields(p));
     if(/^(true|t)$/i.test(p.KEEPOUT||"")&&["track","arc","fill"].includes(type)){
       const mask=/^\d+$/.test(p.KEEPOUTRESTRICTIONS?.trim())?Number(p.KEEPOUTRESTRICTIONS):undefined;
       obj=keepoutObject(obj,mask);
@@ -1577,7 +1578,7 @@ globalThis.WafflePCB = (() => {
         if(Math.abs(rotDeg-90)<1e-3||Math.abs(rotDeg-270)<1e-3){
           const off=dimension.offset||0;
           const nextDir=dimension.dir==="v"?"h":"v";
-          const nextOff=(rotDeg>180?1:-1)*(dimension.dir==="v"?-off:off);
+          const nextOff=(rotDeg>180?-1:1)*(dimension.dir==="v"?-off:off);
           dimension={...dimension,dir:nextDir,offset:nextOff};
         }else if(Math.abs(rotDeg-180)<1e-3){
           dimension={...dimension,offset:-(dimension.offset||0)};

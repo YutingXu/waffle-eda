@@ -97,6 +97,7 @@ globalThis.WaffleAltiumProjectExport = (() => {
     await session?.ensureImportReports?.();
     if (host.project() !== project || host.revision?.() !== rev) throw Error("The project changed. Try exporting the library again.");
     const result = await WaffleTranslatorClient.export("altium", project, {scope, provenance: globalThis.WaffleImportReports?.provenance() || []});
+    if (host.project() !== project || host.revision?.() !== rev) throw Error("The project changed. Try exporting the library again.");
     const file = result.files?.[0];
     if (!file) throw Error("No library file was generated.");
     if (await (host.exportFile || WaffleIO.exportFile)(file.name, file.bytes)) {

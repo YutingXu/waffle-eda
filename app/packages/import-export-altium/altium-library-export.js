@@ -90,6 +90,12 @@ globalThis.WaffleAltiumLibraryExport = (() => {
 
   function cfbLib() {
     if (globalThis.CFB?.utils?.cfb_new) return globalThis.CFB;
+    if (typeof require === "function") {
+      try {
+        const mod = require("../../shared/encoding-crypto/vendor/cfb.min.js");
+        if (mod?.utils?.cfb_new) return mod;
+      } catch { /* fall through */ }
+    }
     throw Error("The MS-CFB compound file writer is unavailable.");
   }
   function buildCfb(streams) {
@@ -169,7 +175,8 @@ globalThis.WaffleAltiumLibraryExport = (() => {
     } else if (copy.type === "step") {
       const rot = Array.isArray(copy.rotation) ? copy.rotation : [0, 0, 0];
       if (Math.abs(rot[0] || 0) < 1e-4 && Math.abs(rot[1] || 0) < 1e-4) {
-        copy.rotation = [0, 0, mod((copy.angle || 0) + (rot[2] || 0), 360)];
+        const sign = copy.side === "Bottom" ? -1 : 1;
+        copy.rotation = [0, 0, mod((copy.angle || 0) + sign * (rot[2] || 0), 360)];
         copy.angle = 0;
       }
     }
@@ -189,6 +196,14 @@ globalThis.WaffleAltiumLibraryExport = (() => {
       angle: mod(180 - (b.angle || 0), 360)
     };
   }
+  function footprintSide(def) {
+    const fp = def?.footprint;
+    const smd = (fp?.pads || []).filter(p => p.kind !== "via" && !(p.drill > 0) && (p.layer === "Top" || p.layer === "Bottom"));
+    if (smd.length) return smd.every(p => p.layer === "Bottom") ? "Bottom" : "Top";
+    const silk = (fp?.shapes || []).filter(s => s.layer === "Silk" || s.layer === "Bottom silk");
+    if (silk.length) return silk.every(s => s.layer === "Bottom silk") ? "Bottom" : "Top";
+    return "Top";
+  }
   function collectBoardFootprintExtras(project) {
     const byDef = new Map();
     if (!project?.documents) return byDef;
@@ -201,15 +216,20 @@ globalThis.WaffleAltiumLibraryExport = (() => {
         const rawDef = defsById.get(item.def);
         const isMirrored = !!rawDef?.mirrorOf;
         const canonId = rawDef?.mirrorOf || item.def;
+        const canonDef = defsById.get(canonId) || rawDef;
+        const canonSide = footprintSide(canonDef);
         const existing = byDef.get(canonId);
-        if (existing && (!existing._fromMirror || isMirrored)) continue;
+        const hasPayload = Boolean(item.bodies3d?.length || item.model3d);
+        if (existing && (existing._hasPayload && (!existing._fromMirror || isMirrored || !hasPayload))) continue;
         if (item.bodies3d?.length) {
-          // Imported Bottom-side PcbDoc parts keep pads, silk and bodies3d in the same Bottom frame.
-          // Only Waffle mirrorOf placements (whose canonical def lives on Top) need X-reflection back to Top.
-          const bodies3d = isMirrored ? item.bodies3d.map(reflectBodyX) : item.bodies3d;
-          byDef.set(canonId, {bodies3d, bodyModels: docModels, height: item.height, _fromMirror: isMirrored});
+          // Reflect only bodies whose ownerSide disagrees with the canonical footprint's side
+          // (WafflePCBEdit.flip keeps item.bodies3d in the original ownerSide frame).
+          const bodies3d = item.bodies3d.map(b => b.ownerSide && b.ownerSide !== canonSide ? reflectBodyX(b) : b);
+          byDef.set(canonId, {bodies3d, bodyModels: docModels, height: item.height ?? existing?.height, _fromMirror: isMirrored, _hasPayload: true});
         } else if (item.model3d) {
-          byDef.set(canonId, {model3d: item.model3d, height: item.height, _fromMirror: isMirrored});
+          byDef.set(canonId, {model3d: item.model3d, height: item.height ?? existing?.height, _fromMirror: isMirrored, _hasPayload: true});
+        } else if (!existing && Number.isFinite(item.height)) {
+          byDef.set(canonId, {height: item.height, _fromMirror: isMirrored, _hasPayload: false});
         }
       }
     }
@@ -229,17 +249,24 @@ globalThis.WaffleAltiumLibraryExport = (() => {
       const height = Number(fp.height) || Number(def.height) || Number(extra?.height) || 0;
       const base = clean(fp.name || def.name || "Footprint_" + (idx + 1)).trim() || "Footprint_" + (idx + 1);
       const baseKey = base.toLowerCase();
+      const m3Digest = m3 ? (
+        m3.sha256 || m3.model?.sha256 ||
+        (typeof m3.stepText === "string" ? uniqueId(m3.stepText) + ":" + m3.stepText.length : "") ||
+        (typeof m3.zlib === "string" ? uniqueId(m3.zlib) + ":" + m3.zlib.length : "") ||
+        (typeof m3.model?.zlib === "string" ? uniqueId(m3.model.zlib) + ":" + m3.model.zlib.length : "")
+      ) : "";
       const sig = JSON.stringify([
         canonSet(fp.pads),
         canonSet(fp.shapes, canonicalShape),
         canonSet(bodies, canonicalBody),
-        m3 ? [m3.sha256 || "", m3.file || "", stripInstanceNoise(m3.offset || null), stripInstanceNoise(m3.rotation || null), m3.flip || ""] : "",
+        m3 ? [m3Digest, m3.file || "", stripInstanceNoise(m3.offset || null), stripInstanceNoise(m3.rotation || null), m3.flip || ""] : "",
         round4(height)
       ]);
       const group = byBase.get(baseKey);
       const hit = group?.find(x => x.sig === sig);
+      const mapKey = def.id || def;
       if (hit) {
-        if (def.id) defToPattern.set(def.id, hit.pattern);
+        defToPattern.set(mapKey, hit.pattern);
         continue;
       }
       let pattern = base, n = 1;
@@ -248,7 +275,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
       usedPatterns.add(pattern.toLowerCase());
       const rec = {def, fp, pattern, sig, extra};
       entries.push(rec);
-      if (def.id) defToPattern.set(def.id, pattern);
+      defToPattern.set(mapKey, pattern);
       if (group) group.push(rec); else byBase.set(baseKey, [rec]);
     }
     return {entries, defToPattern};
@@ -380,7 +407,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
       // Detect 2-point pin leads per (part, mode) so Altium draws the pin stem properly.
       const shapes = sym.shapes || [];
       const usedLeads = new Set(); // "mode:shapeIdx"
-      const leadIndices = shapes.map((s, k) => s.kind === "path" && !s.closed && !s.fill && s.points?.length === 2 && !Atr.same(s.points[0], s.points[1]) ? k : -1).filter(k => k >= 0);
+      const leadIndices = shapes.map((s, k) => s.kind === "path" && !s.arc && !s.closed && !s.fill && s.points?.length === 2 && !Atr.same(s.points[0], s.points[1]) ? k : -1).filter(k => k >= 0);
 
       for (const [pinIdx, pin] of (sym.pins || []).entries()) {
         onFeature?.("Pin", "kept", (def.id || ref) + "/Pin[" + pinIdx + "] " + (pin.number || pin.id || ""));
@@ -396,28 +423,30 @@ globalThis.WaffleAltiumLibraryExport = (() => {
           nameStr.length <= 255 && desigStr.length <= 255 && swapIdPin.length <= 255;
 
         for (const pinMode of modes) {
-          const cands = [];
-          for (const k of leadIndices) {
-            if (usedLeads.has(pinMode + ":" + k)) continue;
-            const sh = shapes[k];
-            const shPart = sym.parts > 1 ? (sh.part > 0 ? sh.part : 0) : 1;
-            const shMatchesMode = !hasAlt || sh.alt == null || (sh.alt ? 1 : 0) === pinMode;
-            if (shPart !== pinPart || !shMatchesMode) continue;
-            const match0 = Atr.same(sh.points[0], hot), match1 = Atr.same(sh.points[1], hot);
-            if (!match0 && !match1) continue;
-            const other = match0 ? sh.points[1] : sh.points[0];
-            if (Math.abs(other[0] - hot[0]) >= 1e-6 && Math.abs(other[1] - hot[1]) >= 1e-6) continue;
-            const dist = Math.hypot(hot[0] - other[0], hot[1] - other[1]);
-            const isPinPaint = sh.schPaint?.ink === "#000000" && Math.abs((sh.schPaint.width || 0) - 0.254) < 1e-4;
-            cands.push({k, other, dist, isPinPaint});
-          }
           let body = hot, len = 0;
-          if (cands.length) {
-            cands.sort((a, b) => (b.isPinPaint - a.isPinPaint) || (a.dist - b.dist));
-            const best = cands[0];
-            usedLeads.add(pinMode + ":" + best.k);
-            body = best.other;
-            len = best.dist;
+          if (!pin.hidden) {
+            const cands = [];
+            for (const k of leadIndices) {
+              if (usedLeads.has(pinMode + ":" + k)) continue;
+              const sh = shapes[k];
+              const shPart = sym.parts > 1 ? (sh.part > 0 ? sh.part : 0) : 1;
+              const shMatchesMode = !hasAlt || sh.alt == null || (sh.alt ? 1 : 0) === pinMode;
+              if (shPart !== pinPart || !shMatchesMode) continue;
+              const match0 = Atr.same(sh.points[0], hot), match1 = Atr.same(sh.points[1], hot);
+              if (!match0 && !match1) continue;
+              const other = match0 ? sh.points[1] : sh.points[0];
+              if (Math.abs(other[0] - hot[0]) >= 1e-6 && Math.abs(other[1] - hot[1]) >= 1e-6) continue;
+              const dist = Math.hypot(hot[0] - other[0], hot[1] - other[1]);
+              const isPinPaint = sh.schPaint?.ink === "#000000" && Math.abs((sh.schPaint.width || 0) - 0.254) < 1e-4;
+              cands.push({k, other, dist, isPinPaint});
+            }
+            if (cands.length) {
+              cands.sort((a, b) => (b.isPinPaint - a.isPinPaint) || (a.dist - b.dist));
+              const best = cands[0];
+              usedLeads.add(pinMode + ":" + best.k);
+              body = best.other;
+              len = best.dist;
+            }
           }
           const d = [hot[0] - body[0], hot[1] - body[1]];
           const rot = len ? (Math.abs(d[0]) >= Math.abs(d[1]) ? (d[0] > 0 ? 0 : 2) : (d[1] < 0 ? 1 : 3)) : 0;
@@ -473,7 +502,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
       // Footprint / SPICE / IBIS model links (RECORD=44 container + RECORD=45/46/47/48 entries).
       const fpNames = [];
       const addFp = n => { const s = clean(n || "").trim(); if (s && !fpNames.includes(s)) fpNames.push(s); };
-      const mappedFp = def.id && patternMap?.has(def.id) ? patternMap.get(def.id) : null;
+      const mappedFp = patternMap?.has(def.id || def) ? patternMap.get(def.id || def) : null;
       const origFpBase = clean(def.footprint?.name || def.name || "").trim();
       if (mappedFp) addFp(mappedFp);
       else if (def.footprint?.name) addFp(def.footprint.name);
@@ -685,7 +714,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
     }
     const setRoundRect = (layerIdx, row) => {
       if (overrideSize != null) return;
-      if (String(row.shape || "").toLowerCase() === "roundrect") {
+      if (padShapeByte(row.shape) === 9) {
         const pct = Math.min(100, Math.max(0, Math.round((Atr.padCornerRatio ? Atr.padCornerRatio({...o, ...row}) : (row.roundrectRadiusRatio ?? o.roundrectRadiusRatio ?? 0.25)) * 200)));
         details[532 + layerIdx] = 9;
         details[564 + layerIdx] = pct;
@@ -695,7 +724,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
       setRoundRect(0, topR);
       for (let k = 1; k <= 30; k++) setRoundRect(k, midR);
       setRoundRect(31, botR);
-    } else if (rawShape === "roundrect") {
+    } else if (padShapeByte(rawShape) === 9) {
       for (let k = 0; k < 32; k++) setRoundRect(k, topR);
     }
     // Altium binary Pad blocks 1..3 are shortStrings ("", "|&|0", "").
@@ -783,6 +812,8 @@ globalThis.WaffleAltiumLibraryExport = (() => {
 
     // Shared embedded STEP model table for Library/Models/.
     const modelPayloads = new Map(); // contentKey -> {index, id, file, checksum, zlibBytes}
+    const usedModelIds = new Set();
+    const GUID_RE = /^\{[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\}$/;
     const modelList = [];
     let modelBytes = 0;
     const sanitizeModelFile = raw => {
@@ -798,9 +829,15 @@ globalThis.WaffleAltiumLibraryExport = (() => {
         if (modelBytes + zlibBytes.length > 128 * 1048576) { report("The library exceeds the 128 MB embedded STEP limit."); return null; }
         modelBytes += zlibBytes.length;
         const checksum = meta.checksum != null ? (Number(meta.checksum) >>> 0) : (rawBytes ? crc32(rawBytes) : crc32(zlibBytes));
+        let id = typeof meta.id === "string" && GUID_RE.test(meta.id) && !usedModelIds.has(meta.id.toUpperCase()) ? meta.id : null;
+        if (!id) {
+          let seq = modelList.length;
+          do { id = guid("pcblib/model/" + (seq++) + "/" + (meta.file || "")); } while (usedModelIds.has(id.toUpperCase()));
+        }
+        usedModelIds.add(id.toUpperCase());
         const rec = {
           index: modelList.length,
-          id: meta.id || guid("pcblib/model/" + modelList.length + "/" + meta.file),
+          id,
           file: sanitizeModelFile(meta.file),
           checksum, zlibBytes
         };
@@ -824,10 +861,11 @@ globalThis.WaffleAltiumLibraryExport = (() => {
 
       // Footprint graphics
       for (const s of fp.shapes || []) {
-        const keep = s.keepout === true || /^keep-?out/i.test(s.layer || "");
+        const isKeepoutLayer = /^keep-?out/i.test(s.layer || "");
+        const keep = s.keepout === true || isKeepoutLayer;
         const raw = s.layer || (s.style === "package" ? "Mechanical 13" : "Silk");
-        const layerByte = keep && s.keepout !== true ? 56 : pcbLayerByte(raw);
-        const layerName = keep && s.keepout !== true ? "KEEPOUT" : pcbLayerName(raw);
+        const layerByte = isKeepoutLayer ? 56 : pcbLayerByte(raw);
+        const layerName = isKeepoutLayer ? "KEEPOUT" : pcbLayerName(raw);
         if (!layerByte || !layerName) { report("Footprint graphics on unsupported layer (" + raw + ") omitted."); continue; }
         const keepOpts = {keepout: keep, keepoutRestrictions: s.keepoutRestrictions};
         if (s.kind === "text" || s.kind === "label") {
@@ -993,16 +1031,15 @@ globalThis.WaffleAltiumLibraryExport = (() => {
         if (b.type === "step") {
           fields.push(["MODEL.EMBED", embedded ? "TRUE" : "FALSE"]);
           if (embedded) fields.push(["MODEL.CHECKSUM", embedded.checksum], ["MODEL.NAME", embedded.file]);
-          else {
-            counts.missingStepBodies++;
-            if (b.file) fields.push(["MODEL.NAME", sanitizeModelFile(b.file)]);
-          }
+          else if (b.file) fields.push(["MODEL.NAME", sanitizeModelFile(b.file)]);
         }
         const rec = binPolyBody(12, lb, b.rings || [], fields, report);
         if (rec) {
           primitives.push(rec); counts.bodies3d++;
-          if (b.type === "step" && !embedded) onFeature?.("3D body", "approximated", bodyRef, "STEP model payload was unavailable or exceeded the embed limit.");
-          else onFeature?.("3D body", "kept", bodyRef);
+          if (b.type === "step" && !embedded) {
+            counts.missingStepBodies++;
+            onFeature?.("3D body", "approximated", bodyRef, "STEP model payload was unavailable or exceeded the embed limit.");
+          } else onFeature?.("3D body", "kept", bodyRef);
         } else {
           counts.skippedBodies3d++;
           onFeature?.("3D body", "dropped", bodyRef, "3D body has no valid outline ring.");

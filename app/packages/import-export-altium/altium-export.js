@@ -207,7 +207,7 @@ globalThis.WaffleAltiumExport = (() => {
           const wb = world(body), wh = world(hot), d = [wh[0] - wb[0], wh[1] - wb[1]];
           // Rotation 0 right, 1 up, 2 left, 3 down (Waffle screen directions: up is -y).
           const rot = len ? (Math.abs(d[0]) >= Math.abs(d[1]) ? (d[0] > 0 ? 0 : 2) : (d[1] < 0 ? 1 : 3)) : 0;
-          const flags = rot | (pin.hidden ? 4 : 0) | 8 | 16;
+          const flags = rot | (pin.hidden ? 4 : 0) | (pin.showName === false ? 0 : 8) | (pin.showDesignator === false ? 0 : 16);
           const swap = pin.swapGroup ?? pin.pinGroup;
           const swapId = swap == null ? "" : text(swap).trim();
           owned(owner, gate, [["RECORD", 2], ["OWNERPARTDISPLAYMODE", 0], ["ELECTRICAL", AR.pinElectricalCode(pin.electrical)], ["PINCONGLOMERATE", flags],
@@ -625,7 +625,8 @@ globalThis.WaffleAltiumExport = (() => {
       if (nextPlane <= 16) { usedPlaneIds.add(nextPlane); planes.set(key, "PLANE" + nextPlane); }
       else planeOverflow++;
     };
-    for (const i of doc.items) if (i.kind === "polygon" && i.powerPlane?.sourceLayer) allocPlane(i.layer, i.powerPlane.sourceLayer);
+    const chainSet = new Set(chain);
+    for (const i of doc.items) if (i.kind === "polygon" && i.powerPlane?.sourceLayer && chainSet.has(i.layer)) allocPlane(i.layer, i.powerPlane.sourceLayer);
     for (const key of chain) {
       if (planes.has(key) || key === "Top" || key === "Bottom") continue;
       const layer = copper.find(l => l.key === key);
@@ -715,7 +716,7 @@ globalThis.WaffleAltiumExport = (() => {
       backdrillPairs.forEach((bp, idx) => {
         board.push(["BACKDRILLPAIR" + idx + "FROM", bp.from], ["BACKDRILLPAIR" + idx + "TOLAYER", bp.to]);
         if (Number.isFinite(bp.stubMax)) board.push(["BACKDRILLPAIR" + idx + "STUBMAX", mil(bp.stubMax)]);
-        if (Number.isFinite(bp.diameter)) board.push(["BACKDRILLPAIR" + idx + "DIAMETER", mil(bp.diameter)]);
+        if (Number.isFinite(bp.diameter) && bp.diameter > 0) board.push(["BACKDRILLPAIR" + idx + "DIAMETER", mil(bp.diameter)]);
       });
     }
     const mask = (stack?.layers || []).filter(l => l.type === "Solder Mask");
@@ -726,7 +727,7 @@ globalThis.WaffleAltiumExport = (() => {
     netNames.forEach((name, k) => { push([["RECORD", "Net"], ["ID", k], ["NAME", text(name)]]); counts.nets++; });
     // Primitives. owner: component ID or null.
     const ownerField = owner => owner == null ? [] : [["COMPONENT", owner]];
-    const zones = doc.items.filter(i => i.kind === "polygon" && !i.cutout && i.points?.length >= 3 && COPPER.test(i.layer || "") && (i.powerPlane?.sourceLayer || copperLayerOf(i.layer)));
+    const zones = doc.items.filter(i => i.kind === "polygon" && !i.cutout && i.points?.length >= 3 && COPPER.test(i.layer || "") && copperLayerOf(i.layer));
     const zoneRecords = new Map(zones.map((p,n) => [p.id,n]));
     const pourParent = i => zoneRecords.has(i.sourcePour) ? [["POLYGON",zoneRecords.get(i.sourcePour)]] : [];
 
@@ -735,8 +736,8 @@ globalThis.WaffleAltiumExport = (() => {
     // AREATHRESHOLD in square 1/10000 mil (not square mil).
     const tick = MIL / 10000;
     for (const zone of observer ? observer.items(doc,zones,() => counts.polygons) : zones) {
-      const id = zoneRecords.get(zone.id), isPlane = Boolean(zone.powerPlane || planes.has(zone.layer));
-      const layer = zone.powerPlane?.sourceLayer || copperLayerOf(zone.layer);
+      const id = zoneRecords.get(zone.id), isPlane = planes.has(zone.layer);
+      const layer = copperLayerOf(zone.layer);
       const exact = globalThis.WaffleBoardShape?.regionOf(zone)?.contour;
       const edges = exact ? exact.slice() : zone.points.map(a => ({kind:"line",a}));
       const first = edges[0].kind === "arc" ? Atr.arcPoint(edges[0],edges[0].start) : edges[0].a;
@@ -919,7 +920,7 @@ globalThis.WaffleAltiumExport = (() => {
         ...XY("TEXT1X", "TEXT1Y", textAt), ["TEXT1ANGLE", textAng], ["TEXT1MIRROR", "FALSE"],
         ["ANGLE", n4(dimAngle)], ["TEXTLOCATIONS_COUNT", 1], ...XY("TEXTLOCATIONSX0", "TEXTLOCATIONSY0", textAt),
         ["WAFFLE.DIMTYPE", type],
-        ...(type === "linear" && dim.dir ? [["WAFFLE.DIMDIR", dim.dir]] : []),
+        ...(type === "linear" ? [["WAFFLE.DIMDIR", dim.dir === "v" ? "v" : "h"]] : []),
         ...(Number.isFinite(dim.offset) ? [["WAFFLE.DIMOFFSET", mil(dim.offset)]] : []),
         ...(Number.isFinite(dim.radius) ? [["WAFFLE.DIMRADIUS", mil(dim.radius)]] : []),
         ...(dim.reflex ? [["WAFFLE.DIMREFLEX", "TRUE"]] : []),

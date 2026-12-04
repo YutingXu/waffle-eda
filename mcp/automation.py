@@ -1877,7 +1877,8 @@ class Automation:
         notebook_modules = ()
         translator_ids = None
         manufacturing = translator in ("gerber", "fabrication", "odb")
-        if translator is None or translator in ("kicad", "altium"):
+        is_altium_lib = translator == "altium" and options.get("scope") in ("schlib", "pcblib", "libraries")
+        if (translator is None or translator in ("kicad", "altium")) and not is_altium_lib:
             op = translator or "output_job_plan"
             probe = ("notebook-output",) if translator else ("notebook-output", "output-jobs")
             result, _ = self.js("notebook_output_modules", {"op": op, "args": options}, modules=probe)
