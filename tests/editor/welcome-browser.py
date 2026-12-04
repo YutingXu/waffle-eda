@@ -144,10 +144,37 @@ def main():
             page.emulate_media(reduced_motion="reduce")
             page.wait_for_function("document.querySelector('.wl-motion-stage').dataset.level === 'reduce'")
             check(page.locator(".wl-motion-stage").get_attribute("data-level") == "reduce", "System preview follows reduced motion")
-            page.click('.wl-step[data-step="motion"] button:has-text("Close Properties")')
-            check(not page.is_visible(".wl-motion-stage .wl-mock-side"), "the preview closes its Properties panel")
-            page.click('.wl-step[data-step="motion"] button:has-text("Open Properties")')
-            check(page.is_visible(".wl-motion-stage .wl-mock-side"), "the preview reopens its Properties panel")
+            page.click('.wl-step[data-step="motion"] label:has(input[value="full"])')
+            check(page.locator(".wl-motion-stage").get_attribute("data-level") == "reduce"
+                  and "Reduce Motion" in page.inner_text('.wl-step[data-step="motion"] figcaption'),
+                  "Full explains when the device Reduce Motion setting clamps movement")
+            page.click('.wl-step[data-step="motion"] label:has(input[value="system"])')
+            was_zoomed = page.locator(".wl-motion-stage .wl-mock-canvas").get_attribute("data-zoomed")
+            want_zoomed = "false" if was_zoomed == "true" else "true"
+            want_toast = "Zoomed to R1" if want_zoomed == "true" else "Fitted to board"
+            page.click(".wl-motion-stage .wl-mock-canvas")
+            check(page.locator(".wl-motion-stage .wl-mock-canvas").get_attribute("data-zoomed") == want_zoomed
+                  and page.locator(".wl-motion-stage .wl-mock-toast.is-shown").inner_text() == want_toast,
+                  "clicking the preview board toggles zoom and updates its toast")
+            page.click(".wl-motion-stage .wl-mock-canvas")
+            check(page.locator(".wl-motion-stage .wl-mock-canvas").get_attribute("data-zoomed") == was_zoomed,
+                  "clicking the preview board again restores zoom")
+            page.click(".wl-motion-stage .wl-mock-section > summary")
+            page.wait_for_function("!document.querySelector('.wl-motion-stage .wl-mock-section').open")
+            check(not page.evaluate("document.querySelector('.wl-motion-stage .wl-mock-section').open"),
+                  "clicking the R1 section collapses it")
+            page.click(".wl-motion-stage .wl-mock-section > summary")
+            check(page.evaluate("document.querySelector('.wl-motion-stage .wl-mock-section').open"),
+                  "clicking the R1 section expands it again")
+            page.click(".wl-motion-stage .wl-mock-switch")
+            check(page.evaluate("document.querySelector('.wl-motion-stage .wl-mock-switch input').checked"),
+                  "clicking the Locked switch toggles it")
+            page.emulate_media(reduced_motion="no-preference")
+            page.evaluate("WafflePower.setMode('always')")
+            page.wait_for_function("document.querySelector('.wl-motion-stage').dataset.level === 'off'")
+            check("Efficiency mode" in page.inner_text('.wl-step[data-step="motion"] figcaption'),
+                  "Efficiency mode switches the preview level to off")
+            page.evaluate("WafflePower.setMode('auto')")
             page.click('.wl-step[data-step="performance"] .wl-head')
             page.click('.wl-step[data-step="ai"] .wl-head')
             check(page.evaluate("!!WaffleWelcome.state().done.performance"), "opening the next card accepts the displayed performance defaults")
