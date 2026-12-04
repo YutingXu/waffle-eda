@@ -490,10 +490,10 @@ globalThis.WaffleEagleExport = (() => {
   // The gates a device is written with: each unit's pins and shapes, and the pins every unit of a
   // multi-gate symbol shares, which go to a separate power gate.
   function gateViews(def,alternate) {
-    const multi = (def.symbol.parts || 1) > 1, inStyle = row => row.alt == null || !!row.alt === alternate;
+    const totalUnits = Math.max(1, Waffle.unitCount(def) || 1), multi = totalUnits > 1, inStyle = row => row.alt == null || !!row.alt === alternate;
     const shared = multi ? (def.symbol.pins || []).filter(row=>!row.part && inStyle(row)) : [];
     const units = [];
-    for (let unit=1;unit<=Math.max(1,def.symbol.parts || 1);unit++) {
+    for (let unit=1;unit<=totalUnits;unit++) {
       const ofView = row => (!row.part || row.part === unit) && inStyle(row);
       units.push({unit,pins:(def.symbol.pins || []).filter(row=>ofView(row) && !shared.includes(row)),shapes:(def.symbol.shapes || []).filter(ofView)});
     }
@@ -694,7 +694,7 @@ globalThis.WaffleEagleExport = (() => {
       if (!def?.symbol) continue;
       const match = packageFor(item,def,doc), unit = item.unit || item.part || 1;
       matches.set(item,match);
-      if (!Number.isInteger(unit) || unit < 1 || unit > Math.max(1,def.symbol.parts || 1)) continue;
+      if (!Number.isInteger(unit) || unit < 1 || unit > Math.max(1, Waffle.unitCount(def) || 1)) continue;
       const value = item.value ?? def.value ?? "", k = JSON.stringify([def.id,match?.package?.name || "",item.ref,value,!!item.alt]);
       const slots = partSlots.get(k) || [];
       let slot = slots.find(s=>!s.units.has(unit));

@@ -56,7 +56,7 @@ globalThis.WaffleSchObjectForms = (() => {
       {key:"newName", label:"New sheet name", value:"Sheet " + (project.documents.filter(d => d.kind === "schematic").length + 1)}
     ], {note:"Use Repeat(CH,1,4) as the designator for a multi-channel symbol. Entries are created from the child sheet's ports."});
     if (!r) return;
-    let child = project.documents.find(d => d.id === r.sheet);
+    let child = A.childSheet(project, doc, {sheet:r.sheet});
     if (r.sheet === "*new" || !child) {
       child = A.sheet("schematic", r.newName || "Sheet");
       c.edit(() => c.project().documents.push(child));
@@ -69,7 +69,7 @@ globalThis.WaffleSchObjectForms = (() => {
     const tol = 6 / (ctx.view?.scale?.() || 4);
     const symbol = doc.items.filter(i => i.kind === "sheetsymbol").find(i => {const e = edgeAt(i, p); return e.distance <= Math.max(tol, .3) && p[0] >= i.x - tol && p[0] <= i.x + i.w + tol && p[1] >= i.y - tol && p[1] <= i.y + i.h + tol;});
     if (!symbol) {ctx.info("Click on the border of a sheet symbol."); return;}
-    const where = edgeAt(symbol, p), child = ctx.project().documents.find(d => d.id === symbol.sheet);
+    const where = edgeAt(symbol, p), child = A.childSheet(ctx.project(), doc, symbol);
     const free = portsOf(child).filter(q => !symbol.entries.some(e => entryPort(e.name) === q.name));
     const r = await ask(ctx, "Add sheet entry", [
       {key:"name", label:"Name", value:free[0]?.name || "ENTRY"},

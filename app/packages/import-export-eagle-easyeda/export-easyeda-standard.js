@@ -30,8 +30,8 @@ globalThis.WaffleEasyEDAStandardWriter = (() => {
     const sheetText=(role,at,angle,value,size=1.27,show=true)=>row("T",role,...pt(at),angle,"#000080","Arial",c.round(size/.35)+"pt","","","","comment",clean(value),show?1:0,"start",id(),0);
     const poly=(ps,closed,fill,width)=>row(closed?"PG":"PL",points(ps),"#880000",n(width ?? .254),0,fill?"#FFFFFF":"none",id(),0);
     function symbol(item,def) {
-      const geo=Waffle.gate(def?.symbol,item); if(!geo)return null;
-      const abs=p=>Waffle.world(p,item), unit=geo!==def.symbol && (item.unit || item.part || 1);
+      const geo=Waffle.gate(def?.symbol,item,def); if(!geo)return null;
+      const abs=p=>Waffle.world(p,item), unit=geo!==def.symbol && (Waffle.unitOf(item) || 1);
       const refs=item.ref+(unit?"."+unit:""), prefix=(def.prefix || "U")+"?"+(unit?"."+unit:"");
       const params=["package",def.footprint?.name || def.footprintName || "","pre",prefix,"spiceSymbolName",def.name,"value",item.value ?? def.value ?? ""];
       for(const [k,v] of Object.entries({...def.parameters,...item.parameters}))if(typeof v==="string" || typeof v==="number")params.push(k,v);

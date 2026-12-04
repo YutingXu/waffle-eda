@@ -308,7 +308,7 @@ globalThis.WaffleCommandsHeadless = (() => {
     sync_sheet_entries: {run(p, a) {
       const S = need("WaffleSchObjects", "packages/schematic-authoring/sch-objects.js"), doc = docOf(p, a, "schematic");
       const s = doc.items.find(i => i.id === a.id && i.kind === "sheetsymbol") || fail("Choose a sheet symbol ID.");
-      const child = p.documents.find(d => d.id === s.sheet) || fail("The child sheet of " + (s.name || s.id) + " is missing.");
+      const child = A().childSheet(p, doc, s) || fail("The child sheet of " + (s.name || s.id) + " is missing.");
       if (typeof S.syncEntries !== "function") fail("Sheet entry sync is not available in this build.");
       return {document_id: doc.id, ...S.syncEntries(s, child, doc, defsOf(p))};
     }},
@@ -446,7 +446,7 @@ globalThis.WaffleCommandsHeadless = (() => {
       if (p.documents.length <= 1) fail("Cannot delete the last remaining document in the project.");
       for (const other of p.documents) {
         if (other === doc) continue;
-        if (other.items.some(i => i.kind === "sheetsymbol" && i.sheet === doc.id))
+        if (other.kind === "schematic" && other.items.some(i => i.kind === "sheetsymbol" && A().childSheet(p, other, i)?.id === doc.id))
           fail("Cannot delete " + doc.name + ": referenced by a sheet symbol on " + other.name + ".");
         if ((other.kind === "panel" && other.panel?.board === doc.id) ||
             (other.kind === "drawing" && other.drawing?.board === doc.id))

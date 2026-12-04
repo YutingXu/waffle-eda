@@ -165,5 +165,127 @@ function grid(){
   assert.deepEqual(N.plan(p,{action:"none"}).duplicates,[]);
   s.items.find(i=>i.id==="b").ref="U1";s.items.find(i=>i.id==="b").unit=1;
   assert.deepEqual(N.plan(p,{action:"none"}).duplicates,["U1"],"two copies of unit A are duplicates");
+  // Interactively placed multi-unit parts without explicit item.unit complete packages on sheet/project.
+  const p2=A.project("Units2",WaffleParts.catalogue),[s1]=p2.documents,s2=A.sheet("schematic","Sheet2");
+  p2.documents.push(s2);
+  const d2=p2.library.find(d=>d.id==="std-opamp");d2.unitCount=2;
+  s1.items.push({id:"i1",kind:"part",def:"std-opamp",ref:"U1",value:"",x:10,y:20,angle:0,refAt:[0,0],pinNets:{}});
+  s1.items.push({id:"i2",kind:"part",def:"std-opamp",ref:"U?",value:"",x:30,y:20,angle:0,refAt:[0,0],pinNets:{}});
+  s2.items.push({id:"i3",kind:"part",def:"std-opamp",ref:"U?",value:"",x:10,y:20,angle:0,refAt:[0,0],pinNets:{}});
+  const sameSheet=N.plan(p2,{matching:"sheet",order:"across-down"});
+  assert.deepEqual(sameSheet.rows.map(r=>[r.id,r.proposed,r.unit]),[["i1","U1",1],["i2","U1",2],["i3","U2",1]]);
+  const wholeProject=N.plan(p2,{matching:"project",order:"across-down"});
+  assert.deepEqual(wholeProject.rows.map(r=>[r.id,r.proposed,r.unit]),[["i1","U1",1],["i2","U1",2],["i3","U2",1]]);
+  // Across sheets when U1 is incomplete on Sheet1 and only Sheet2 has U?: matching="project" completes U1.
+  s1.items.pop();
+  assert.equal(N.plan(p2,{matching:"none"}).changes[0].proposed,"U2");
+  assert.equal(N.plan(p2,{matching:"sheet"}).changes[0].proposed,"U2");
+  const projMatch=N.plan(p2,{matching:"project"});
+  assert.deepEqual([projMatch.changes[0].proposed,projMatch.changes[0].unit],["U1",2]);
+  // Fresh multi-sheet completion when both sheets have unannotated parts and matching="project".
+  s1.items[0].ref="U?";
+  const freshProj=N.plan(p2,{matching:"project",order:"across-down"});
+  assert.deepEqual(freshProj.rows.map(r=>[r.id,r.proposed,r.unit]),[["i1","U1",1],["i3","U1",2]]);
+
+  // matching="none" must NOT merge into existing (non-fresh) same-sheet packages even when item.unit is unset.
+  const p3=A.project("NoneVsSheet",WaffleParts.catalogue),[sh]=p3.documents;
+  const d3=p3.library.find(d=>d.id==="std-opamp");d3.unitCount=2;
+  sh.items.push(
+    {id:"g1",kind:"part",def:"std-opamp",ref:"U1",value:"",link:"link-u1",x:10,y:20,angle:0,refAt:[0,0],pinNets:{}},
+    {id:"g2",kind:"part",def:"std-opamp",ref:"U?",value:"",link:"link-u2",x:30,y:20,angle:0,refAt:[0,0],pinNets:{}}
+  );
+  const nonePlan=N.plan(p3,{matching:"none",order:"across-down"});
+  assert.deepEqual(nonePlan.rows.map(r=>[r.id,r.proposed,r.unit]),[["g1","U1",1],["g2","U2",1]]);
+  // matching="sheet" completes U1, unifies g2.link to g1.link, and persists g2.unit=2.
+  const sheetPlan=N.plan(p3,{matching:"sheet",order:"across-down"});
+  assert.deepEqual(sheetPlan.rows.map(r=>[r.id,r.proposed,r.unit]),[["g1","U1",1],["g2","U1",2]]);
+  N.apply(p3,sheetPlan,{boards:null});
+  assert.equal(sh.items.find(i=>i.id==="g2").link,"link-u1");
+  assert.equal(sh.items.find(i=>i.id==="g2").unit,2);
+
+  // Completing unit 1 when item.unit was unset still persists unit=1 and unifies link.
+  const p4=A.project("Unit1Persist",WaffleParts.catalogue),[sh4]=p4.documents;
+  p4.library.find(d=>d.id==="std-opamp").unitCount=2;
+  sh4.items.push(
+    {id:"u1b",kind:"part",def:"std-opamp",ref:"U1",unit:2,value:"",link:"link-b",x:10,y:20,angle:0,refAt:[0,0],pinNets:{}},
+    {id:"u1a",kind:"part",def:"std-opamp",ref:"U?",value:"",link:"link-a",x:30,y:20,angle:0,refAt:[0,0],pinNets:{}}
+  );
+  const u1Plan=N.plan(p4,{matching:"sheet",order:"across-down"});
+  N.apply(p4,u1Plan,{boards:null});
+  assert.equal(sh4.items.find(i=>i.id==="u1a").ref,"U1");
+  assert.equal(sh4.items.find(i=>i.id==="u1a").unit,1);
+  assert.equal(sh4.items.find(i=>i.id==="u1a").link,"link-b");
+
+  // packageTracker ignores single-part or missing definitions even if entry.unit is set,
+  // and rejects negative/fractional units in freeUnit/findFit.
+  const tr=A.packageTracker();
+  tr.reserve("X1",{def:"missing-def",unit:1,unitCount:null,sheet:"s1"});
+  tr.reserve("R1",{def:"std-r",unit:1,unitCount:1,sheet:"s1"});
+  tr.reserve("U1",{def:"std-opamp",unit:1,unitCount:2,sheet:"s1"});
+  tr.finalize();
+  assert.equal(tr.findFit({def:"missing-def",unit:2,autoUnit:true}),null);
+  assert.equal(tr.findFit({def:"std-r",unit:2,autoUnit:true}),null);
+  assert.equal(tr.findFit({def:"std-opamp",unit:-1,autoUnit:false}),null);
+  assert.equal(tr.findFit({def:"std-opamp",unit:1.5,autoUnit:false}),null);
+
+  // backAnnotation applies change.link unification so merging gates does not falsely collide on the board.
+  {
+    const pb=A.project("BackAnnLink",WaffleParts.catalogue),[sh,pcb]=pb.documents;
+    pb.library.find(d=>d.id==="std-opamp").unitCount=2;
+    sh.items.push(
+      {id:"s1",kind:"part",def:"std-opamp",ref:"U?",unit:1,value:"",link:"L1",x:10,y:20,angle:0,refAt:[0,0],pinNets:{}},
+      {id:"s2",kind:"part",def:"std-opamp",ref:"U?",unit:2,value:"",link:"L2",x:30,y:20,angle:0,refAt:[0,0],pinNets:{}}
+    );
+    pcb.items.push(
+      {id:"b1",kind:"part",def:"std-opamp",ref:"U9",value:"",link:"L1",x:10,y:10,angle:0,pinNets:{}},
+      {id:"b2",kind:"part",def:"std-opamp",ref:"U10",value:"",link:"L2",x:20,y:10,angle:0,pinNets:{}}
+    );
+    const pl=N.plan(pb,{matching:"sheet",order:"across-down"});
+    const prep=N.prepare(pb,pl,{boards:"*"});
+    assert.deepEqual(prep.issues,[],"merged gate link does not produce false PCB duplicate collision");
+    assert.equal(prep.board.length,1);
+    assert.deepEqual([prep.board[0].targetId,prep.board[0].after],["b1","U1"]);
+    // Dialog carry-over via action:"none" with proposed preserves link unification (no false PCB collision).
+    const plCarry=N.plan(pb,{action:"none",matching:"sheet",order:"across-down",proposed:pl.proposed});
+    const prepCarry=N.prepare(pb,plCarry,{boards:"*"});
+    assert.deepEqual(prepCarry.issues,[],"carry-over plan preserves link unification");
+    assert.equal(plCarry.changes.find(c=>c.id==="s2").link,"L1");
+    // Locking s1 in the dialog removes s1 from U1; carry-over must drop s2's stale link L1 so distinct packages never share L1.
+    const propLock={...pl.proposed}; delete propLock.s1;
+    // Reuse original WeakMap-backed proposed object by mutating a fresh plan's proposed as the dialog does.
+    const plBeforeLock=N.plan(pb,{action:"annotate",matching:"sheet",order:"across-down"});
+    delete plBeforeLock.proposed.s1;
+    const plLocked=N.plan(pb,{action:"none",matching:"sheet",order:"across-down",proposed:plBeforeLock.proposed,locks:{s1:true}});
+    assert.equal(plLocked.changes.find(c=>c.id==="s2")?.link,undefined,"locking package owner drops stale carried-over link unification");
+  }
+
+  // Pin Altium "Complete Existing Packages" matching modes ("none", "sheet", "project")
+  // using symbol.parts=2 (no def.unitCount):
+  // - "none": existing U1A + unplaced U? -> U1A, U2A (does not complete existing packages)
+  // - "sheet": existing U1A + same-sheet U? -> U1A, U1B; cross-sheet U? -> U2A
+  // - "project": existing U1A + cross-sheet U? -> U1A, U1B; two fresh cross-sheet U? -> U1A, U1B
+  const mkPartsProj=()=>{
+    const pr=A.project("SymParts",WaffleParts.catalogue),[a]=pr.documents,b=A.sheet("schematic","Sheet2");
+    pr.documents.push(b);
+    pr.library.find(d=>d.id==="std-opamp").symbol.parts=2;
+    return {pr,a,b};
+  };
+  {
+    const {pr,a}=mkPartsProj();
+    a.items.push(
+      {id:"p1",kind:"part",def:"std-opamp",ref:"U1",unit:1,value:"",x:10,y:20,angle:0,refAt:[0,0],pinNets:{}},
+      {id:"p2",kind:"part",def:"std-opamp",ref:"U?",value:"",x:30,y:20,angle:0,refAt:[0,0],pinNets:{}}
+    );
+    assert.deepEqual(N.plan(pr,{matching:"none",order:"across-down"}).rows.map(r=>r.display),["U1A","U2A"]);
+    assert.deepEqual(N.plan(pr,{matching:"sheet",order:"across-down"}).rows.map(r=>r.display),["U1A","U1B"]);
+  }
+  {
+    const {pr,a,b}=mkPartsProj();
+    a.items.push({id:"p1",kind:"part",def:"std-opamp",ref:"U?",value:"",x:10,y:20,angle:0,refAt:[0,0],pinNets:{}});
+    b.items.push({id:"p2",kind:"part",def:"std-opamp",ref:"U?",value:"",x:10,y:20,angle:0,refAt:[0,0],pinNets:{}});
+    assert.deepEqual(N.plan(pr,{matching:"none",order:"across-down"}).rows.map(r=>r.display),["U1A","U2A"]);
+    assert.deepEqual(N.plan(pr,{matching:"sheet",order:"across-down"}).rows.map(r=>r.display),["U1A","U2A"]);
+    assert.deepEqual(N.plan(pr,{matching:"project",order:"across-down"}).rows.map(r=>r.display),["U1A","U1B"]);
+  }
 }
 console.log("annotate tests passed");

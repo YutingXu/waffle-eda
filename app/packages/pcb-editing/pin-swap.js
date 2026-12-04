@@ -27,7 +27,7 @@ globalThis.WafflePinSwap = (() => {
   const {copperSpan} = WaffleConnectivity;
   const TOL = 1e-6;
   const groupOf = p => { const g = p?.swapGroup ?? p?.pinGroup; return g == null || String(g).trim() === "" ? null : String(g).trim(); };
-  const unitOf = p => p?.unit || p?.part || 1;
+  const unitOf = p => A().unitOf(p) || 1;
   const letter = u => u <= 26 ? String.fromCharCode(64 + u) : "#" + u;
   const near = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
   const fail = m => { throw Error(m); };
@@ -39,15 +39,16 @@ globalThis.WafflePinSwap = (() => {
   function info(def) {
     const sym = def?.symbol;
     if (!sym) return {pins: new Map(), groups: new Map(), gateGroups: [], swappable: false, pairs: () => []};
+    const parts = A().unitCount(def) || 1;
     let I = infos.get(sym);
-    if (I && I.n === sym.pins?.length) return I;
+    if (I && I.n === sym.pins?.length && I.parts === parts) return I;
     const pins = new Map();
     for (const p of sym.pins || []) if (p.number != null && p.number !== "" && !(p.alt === true && (sym.pins || []).some(q => q !== p && !q.alt && String(q.number) === String(p.number) && (q.part || 0) === (p.part || 0))))
       pins.set(String(p.number), {number: String(p.number), name: p.name || "", part: p.part > 0 ? p.part : 0, group: groupOf(p), x: p.x, y: p.y, electrical: p.electrical});
     const groups = new Map();
     for (const p of pins.values()) if (p.group) { const k = p.part + "|" + p.group; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(p.number); }
     for (const [k, v] of groups) if (v.length < 2) groups.delete(k);
-    const parts = sym.parts || 1, sig = new Map();
+    const sig = new Map();
     const pos = p => Math.round(p.x * 1000) + "," + Math.round(p.y * 1000);
     if (parts > 1 && sym.gateSwap !== false) for (let u = 1; u <= parts; u++) {
       const list = [...pins.values()].filter(p => p.part === u).map(p => pos(p) + ":" + (p.electrical ?? "")).sort();
