@@ -360,6 +360,68 @@ test("move cost: p95 of a ribbon move with push active stays inside a frame budg
   assert.ok(p95 <= 16, "p95 " + p95 + " ms");
 });
 
+test("staggered HDI bus routing: resolves staggered microvias, Inner 1 bridge tracks, preview, and full DRC", () => {
+  for (const m of ["viastack", "hdi"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  const p = Waffle.project("BusHDI", []);
+  const board = p.documents.find(d => d.kind === "pcb");
+  board.outline = [[0, 0], [40, 0], [40, 30], [0, 30]];
+  const stack = WaffleStackup.preset("8");
+  let dk = 0;
+  for (const l of stack.layers) if (l.type === "Dielectric") { dk++; if (dk <= 2 || dk >= 6) { l.thickness = .075; l.dielectric = "Prepreg"; } }
+  board.stackup = {version: 1, layers: stack.layers, drillPairs: []};
+  WaffleHDI.apply(board, new Map(), {config: {top: 2, bottom: 2, stacking: "staggered", microvia: {diameter: .25, drill: .1, ipc4761: "VII"}}}, p);
+  const nets = ["D0", "D1", "D2"];
+  nets.forEach((net, i) => {
+    board.items.push(
+      {id: "s" + i, kind: "pad", x: 5, y: 14 + i * 0.8, w: .4, h: .4, shape: "round", layer: "Top", net},
+      {id: "e" + i, kind: "pad", x: 25, y: 14 + i * 0.8, w: .4, h: .4, shape: "round", layer: "Inner 2", net}
+    );
+  });
+  for (const viaPattern of ["inline", "staggered"]) {
+    const s = B.begin(board, new Map(), {nets, near: [5, 14.8], layer: "Top", viaPattern, project: p});
+    s.move([12, 14.8]); s.click();
+    const sw = s.switchLayer("Inner 2");
+    assert.ok(sw.ok, viaPattern + ": " + sw.message);
+    const preview = s.move([20, 14.8]);
+    assert.equal(preview.vias.length, 6, viaPattern + " preview expands all staggered parts");
+    assert.ok(preview.preview.some(t => t.layer === "Inner 1"), viaPattern + " preview includes Inner 1 bridge tracks");
+    s.click();
+    const done = s.complete([25, 14.8]);
+    assert.ok(done.ok, viaPattern + " complete: " + done.message);
+    const plan = s.commit();
+    const vias = plan.add.filter(i => i.kind === "via");
+    const bridges = plan.add.filter(i => i.kind === "track" && i.layer === "Inner 1");
+    assert.equal(vias.length, 6);
+    assert.equal(bridges.length, 3);
+    assert.ok(vias.every(v => v.microvia && v.diameter === .25 && v.drill === .1));
+    for (const net of nets) {
+      const nv = vias.filter(v => v.net === net);
+      assert.equal(nv.length, 2);
+      assert.ok(Math.hypot(nv[1].x - nv[0].x, nv[1].y - nv[0].y) >= 0.354 - 1e-6);
+      const nb = bridges.find(b => b.net === net);
+      assert.ok(nb && Math.hypot(nb.points[0][0] - nv[0].x, nb.points[0][1] - nv[0].y) < 1e-6 && Math.hypot(nb.points[1][0] - nv[1].x, nb.points[1][1] - nv[1].y) < 1e-6);
+    }
+    const after = {...board, items: [...board.items, ...plan.add]};
+    const res = WaffleRules.drc(after, new Map(), WaffleRules.effective(after, p), {project: p, types: ["layerPairs", "hdiVias", "holeToHole", "clearance", "viaStyle", "annularRing"]});
+    assert.deepEqual(res.violations, [], viaPattern + " DRC: " + JSON.stringify(res.violations));
+    const conn = WaffleConnectivity.inspect(after, new Map());
+    assert.equal(conn.airwires.length, 0); assert.equal(conn.shorts.length, 0);
+  }
+
+  // Tight clearance (0.10 mm) where vd + clearance (0.35) < drill + holeToHole (0.354): inline via array still includes holeToHole in pitch.
+  {
+    const set = Waffle.clone(WaffleRules.effective(board, p));
+    const clr = set.list.find(r => r.type === "clearance");
+    if (clr) clr.gap = 0.1;
+    WaffleRules.store(board, p, set);
+    const s = B.begin(board, new Map(), {nets, near: [5, 14.8], layer: "Top", viaPattern: "inline", project: p});
+    s.move([12, 14.8]); s.click();
+    const sw = s.switchLayer("Inner 2");
+    assert.ok(sw.ok, "inline bus honors holeToHole pitch when vd + clr < drill + h2h: " + sw.message);
+    assert.equal(sw.vias, 6, "switchLayer reports expanded microvia count");
+  }
+});
+
 let failed = 0;
 for (const c of cases) {
   try { c.run(); console.log("ok - " + c.name); }
