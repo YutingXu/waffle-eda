@@ -117,7 +117,7 @@ globalThis.WaffleSchPlace = (() => {
   function labelGhost(p) {return {id:"preview", kind:"netlabel", x:p[0], y:p[1], text:label};}
   function placeLabel(p, ctx) {
     const item = {id:Waffle.id(), kind:"netlabel", x:p[0], y:p[1], text:label};
-    ctx.edit(() => ctx.doc().items.push(item));
+    ctx.edit(() => ctx.doc().items.push(item), undefined, [item]);
     const was = label;
     if (prefs().autoIncrement) label = increment(label, prefs().step);
     ctx.info(was + " placed. Click to place " + label + ". Tab edits the name; Escape or right-click ends.");

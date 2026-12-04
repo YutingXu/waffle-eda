@@ -902,7 +902,7 @@ globalThis.WafflePCBEdit = (() => {
         }
         case "lock": case "unlock": {
           const plan = lockPlan(d, ctx.selection(), a === "lock");
-          if (plan.ids.length) ctx.edit(() => applyLock(ctx.doc(), plan));
+          if (plan.ids.length) ctx.edit(() => applyLock(ctx.doc(), plan), undefined, plan.ids);
           ctx.info(plural(plan.ids.length, "object") + (a === "lock" ? " locked." : " unlocked.")); return true;
         }
         case "union-create": case "union-break": case "union-add": {

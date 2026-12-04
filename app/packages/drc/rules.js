@@ -3671,7 +3671,9 @@ globalThis.WaffleRules = (() => {
           if(adopted.size)doc.appliedSourceRuleRecords=[...adopted].sort((a,b)=>a-b);
           else delete doc.appliedSourceRuleRecords;
         }
-      });
+      // The rule book, the board's own fields (its source rules, its stored copper's signature) and
+      // what was typed in the fields: no object's content.
+      },undefined,[{doc,items:[],fields:true},{fields:true}]);
       if(fieldDrafts.size){fieldDrafts.clear();globalThis.WaffleNumericFields.attachHost(globalThis.WaffleNavHost);}
       calcBase=copyRules(calcRules);calcDefaultsBase={...calcDefaults};
       baseline=json;extrasBase=extrasNow;ercBase=ercNow;sourceAdoption=null;return true;

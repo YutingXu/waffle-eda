@@ -363,7 +363,7 @@ globalThis.WafflePalette = (() => {
       add("units-mil", "Preferences: Units: Mils" + (unit === "mil" ? " (current)" : ""), () => {if (host.units() !== "mil") host.act("toggle-units");});
       if (d && U) for (const g of U.presets(unit, d.kind)) {
         const text = U.format(g, unit);
-        add("grid-" + d.kind + "-" + text, "Preferences: Snap Grid: " + text + (Math.abs(g - d.grid) < 1e-9 ? " (current)" : ""), () => host.edit(() => {host.doc().grid = g;}), "Settings · " + d.name);
+        add("grid-" + d.kind + "-" + text, "Preferences: Snap Grid: " + text + (Math.abs(g - d.grid) < 1e-9 ? " (current)" : ""), () => host.edit(() => {host.doc().grid = g;}, undefined, [{doc: host.doc(), items: [], fields: ["grid"]}]), "Settings · " + d.name);
       }
     }
     return out;
