@@ -6,10 +6,10 @@ const assert = require("node:assert/strict");
 const {appFile} = require("../support/app-source-paths.cjs");
 for (const name of [
   "model", "connectivity", "parts", "sch-objects", "spatial", "placement",
-  "undo-store", "pcb-appearance", "sch-appearance", "canvas",
+  "undo-store", "pcb-appearance", "sch-appearance", "canvas", "nav-common", "crossprobe",
   "paste-plan", "edit-selection", "paste-special", "selection-clipboard",
-  "sch-place", "wire-edit", "sch-author",
-  "smart-guides", "pcb-list",
+  "sch-place", "wire-edit", "sch-author", "sch-similar", "dynamic-symbol", "prefs",
+  "smart-guides", "pcb-list", "query", "palette-actions", "legacy-command-contract", "commands-headless",
   "component-swap", "footprint-wizard", "library-panel", "generic-parts",
   "rules", "pcb-edit", "eco", "pin-swap",
   "atrium-api"
@@ -23,8 +23,15 @@ const SC = WaffleSelectionClipboard;
 const SP = WaffleSchPlace;
 const WE = WaffleWireEdit;
 const SA = WaffleSchAuthor;
+const SS = WaffleSchSimilar;
+const DS = WaffleDynamicSymbol;
+const Prefs = WafflePrefs;
 const G = WaffleGuides;
 const PL = WafflePCBList;
+const Q = WaffleQuery;
+const XP = WaffleCrossProbe;
+const PA = WafflePaletteActions;
+const CH = WaffleCommandsHeadless;
 const SW = WaffleSwap;
 const Lib = WaffleLibrary;
 const GP = WaffleGenericParts;
@@ -972,7 +979,8 @@ function makeFixture() {
   const cowPinEp = A.pins(cowPart, def, "schematic").find(p => p.number === "EP").at;
   assert.ok(A.same(cowEp.points[0], cowPinEp), "copyOnWrite move updates implicit wire in draft project");
 
-  WaffleAPI.applyOps(project, [{op: "move", id: part.id, dx: 2.54, dy: 0}, {op: "transform", id: part.id, angle: 90}], doc.id);
+  WaffleAPI.applyOps(project, [{op: "move", id: part.id, dx: 2.54, dy: 0}, {op: "transform", id: part.id, set: {angle: 90}}], doc.id);
+  assert.equal(part.angle, 90, "atrium-api transform actually rotated the part");
   assert.ok(A.same(wEp.points[0], pinAt("EP")), "atrium-api move + transform moves & rotates implicit wire with part");
   assert.ok(A.same(w7.points[0], pinAt("7")));
   A.validate(project);
@@ -1034,6 +1042,318 @@ function makeFixture() {
   assert.ok(A.same(zNonImp.points[0], epN) && zNonImp.points.length === 2, "non-implicit zero-length wire stays stationary with 2 points");
   assert.ok(A.same(fNonImp.wEp.points[0], epN), "co-located implicit wire is not stolen away from non-implicit zero-length wire");
   A.validate(fNonImp.project);
+}
+
+// 25. Design Query (WaffleQuery) & MCP deleteItems({where: "wire"}) exclude invisible implicitNet wires while keeping net membership intact.
+{
+  const {project, doc, defs, part, wEp, w7, wIn} = makeFixture();
+  assert.deepEqual(Q.run(project, doc, "wire").ids, [wIn.id], "WaffleQuery 'wire' excludes invisible implicitNet wires");
+  assert.deepEqual(Q.run(project, doc, "IsWire").ids, [wIn.id], "WaffleQuery 'IsWire' excludes invisible implicitNet wires");
+  const gndMatch = Q.run(project, doc, "InNet('GND')");
+  assert.ok(!gndMatch.ids.includes(wEp.id) && !gndMatch.ids.includes(w7.id), "InNet('GND') omits invisible implicitNet wire parent rows");
+  assert.ok(gndMatch.subs.some(s => s.ownerId === part.id && s.pin === "EP"), "InNet('GND') still finds pins connected via implicitNet wires");
+  const delRes = SA.deleteItems(project, {document: doc.id, where: "wire"});
+  assert.deepEqual(delRes.removed.map(r => r.id), [wIn.id], "deleteItems({where: 'wire'}) deletes only visible wires");
+  assert.ok(doc.items.includes(wEp) && doc.items.includes(w7), "implicitNet wires survive deleteItems({where: 'wire'})");
+  assert.equal(A.connectivity(doc, defs).byPin.get(part.id + "/EP"), "GND");
+  A.validate(project);
+}
+
+// 26. pin-swap.js rewire(): handles implicit pin + netlabel, implicit pin + 2 outgoing wires, and refuses to steal from non-implicit zero-length wire.
+{
+  const swapDef = {
+    id: "def-pinswap-r2",
+    name: "SwapPartR2",
+    prefix: "U",
+    value: "SWPR2",
+    symbol: {
+      shapes: [{kind: "path", points: [[-5.08, -5.08], [5.08, -5.08], [5.08, 5.08], [-5.08, 5.08]], closed: true}],
+      pins: [
+        {number: "1", name: "P1", x: -7.62, y: -2.54, electrical: 4, swapGroup: "IO"},
+        {number: "2", name: "P2", x: -7.62, y: 2.54, electrical: 4, swapGroup: "IO"}
+      ]
+    }
+  };
+  // 26a. Implicit wire + netlabel at pin1, and implicit wire + 2 outgoing wires at pin2.
+  const p = A.project("PinSwapR2", [swapDef]);
+  const sch = p.documents[0], defs = new Map([[swapDef.id, swapDef]]);
+  const u1 = A.instantiate(p, swapDef, [25.4, 25.4]);
+  const [pin1, pin2] = A.pins(u1, swapDef, "schematic").map(q => q.at);
+  const wImp1 = {id: A.id(), kind: "wire", points: [pin1.slice(), pin1.slice()], net: "NET_A", implicitNet: true};
+  const nl1 = {id: A.id(), kind: "netlabel", text: "NET_A", x: pin1[0], y: pin1[1]};
+  const wImp2 = {id: A.id(), kind: "wire", points: [pin2.slice(), pin2.slice()], net: "NET_B", implicitNet: true};
+  const wOutA = {id: A.id(), kind: "wire", points: [pin2.slice(), [pin2[0] - 5.08, pin2[1]]]};
+  const wOutB = {id: A.id(), kind: "wire", points: [pin2.slice(), [pin2[0], pin2[1] + 5.08]]};
+  sch.items.push(u1, wImp1, nl1, wImp2, wOutA, wOutB);
+  PinSwap.rewire(sch, u1, pin1, pin2, defs);
+  const afterImp1 = sch.items.find(i => i.id === wImp1.id);
+  const afterNl1 = sch.items.find(i => i.id === nl1.id);
+  const afterImp2 = sch.items.find(i => i.id === wImp2.id);
+  assert.ok(A.isImplicitWire(afterImp1) && A.same(afterImp1.points[0], pin2), "pin-swap moves implicit wire with netlabel");
+  assert.ok(A.same([afterNl1.x, afterNl1.y], pin2));
+  assert.ok(A.isImplicitWire(afterImp2) && A.same(afterImp2.points[0], pin1), "pin-swap moves implicit wire with 2 outgoing wires");
+  A.validate(p);
+
+  // 26b. Stationary non-implicit zero-length wire at pin1 blocks stealing co-located implicit wire.
+  const p2 = A.project("PinSwapZero", [swapDef]);
+  const sch2 = p2.documents[0], defs2 = new Map([[swapDef.id, swapDef]]);
+  const u2 = A.instantiate(p2, swapDef, [25.4, 25.4]);
+  const [q1, q2] = A.pins(u2, swapDef, "schematic").map(q => q.at);
+  const wImp = {id: A.id(), kind: "wire", points: [q1.slice(), q1.slice()], net: "NET_A", implicitNet: true};
+  const wZero = {id: A.id(), kind: "wire", points: [q1.slice(), q1.slice()], net: "STATIC"};
+  sch2.items.push(u2, wImp, wZero);
+  PinSwap.rewire(sch2, u2, q1, q2, defs2);
+  assert.ok(A.same(sch2.items.find(i => i.id === wImp.id).points[0], q1), "pin-swap refuses to steal implicit wire sharing a non-implicit zero-length wire");
+  assert.ok(A.same(sch2.items.find(i => i.id === wZero.id).points[0], q1));
+  A.validate(p2);
+}
+
+// 27. generic-parts.js: removedGates keeps shared implicit wire needed by surviving gate's moved pin; sameNets rollback labels split stacked pins.
+{
+  // 27a. Removed gate shares pin coordinate with surviving gate's moved pin.
+  const dualDef = {
+    id: "gp-r2-dual",
+    name: "DualR2",
+    prefix: "U",
+    value: "DUAL",
+    symbol: {
+      parts: 2,
+      shapes: [{kind: "path", points: [[-2.54, -2.54], [2.54, -2.54], [2.54, 2.54], [-2.54, 2.54]], closed: true}],
+      pins: [
+        {number: "1", name: "IN1", x: -5.08, y: 0, part: 1, electrical: 0},
+        {number: "4", name: "GND", x: 5.08, y: 0, part: 1, electrical: 7, hidden: true},
+        {number: "2", name: "IN2", x: -5.08, y: 0, part: 2, electrical: 0},
+        {number: "8", name: "GND2", x: -5.08, y: 0, part: 2, electrical: 7, hidden: true}
+      ]
+    }
+  };
+  const singleMovedDef = {
+    id: "gp-r2-single",
+    name: "SingleR2",
+    prefix: "U",
+    value: "SINGLE",
+    symbol: {
+      parts: 1,
+      shapes: [{kind: "path", points: [[-2.54, -2.54], [2.54, -2.54], [2.54, 2.54], [-2.54, 2.54]], closed: true}],
+      pins: [
+        {number: "1", name: "IN1", x: -5.08, y: 0, electrical: 0},
+        {number: "4", name: "GND", x: 5.08, y: 5.08, electrical: 7, hidden: true} // moved from (5.08, 0)
+      ]
+    }
+  };
+  const pG = A.project("GPRemovedGateShared", [dualDef]);
+  const dG = pG.documents[0];
+  const gA = A.instantiate(pG, dualDef, [10.16, 10.16]); gA.unit = 1; gA.ref = "U1";
+  const gB = A.instantiate(pG, dualDef, [20.32, 10.16]); gB.unit = 2; gB.ref = "U1";
+  // gA pin 4 is at [15.24, 10.16]; gB pin 8 is ALSO at [15.24, 10.16].
+  const sharedAt = A.pins(gA, dualDef, "schematic").find(p => p.number === "4").at;
+  assert.ok(A.same(A.pins(gB, dualDef, "schematic").find(p => p.number === "8").at, sharedAt));
+  const wShared = {id: A.id(), kind: "wire", points: [sharedAt.slice(), sharedAt.slice()], net: "GND", implicitNet: true};
+  dG.items.push(gA, gB, wShared);
+  GP.retarget(pG, gA, singleMovedDef);
+  assert.ok(!dG.items.includes(gB), "removed gate deleted");
+  assert.ok(dG.items.includes(wShared), "shared implicit wire preserved for surviving gate's moved pin");
+  assert.ok(A.same(wShared.points[0], A.pins(gA, singleMovedDef, "schematic").find(p => p.number === "4").at));
+  assert.equal(A.connectivity(dG, new Map(pG.library.map(d => [d.id, d]))).byPin.get(gA.id + "/4"), "GND");
+  A.validate(pG);
+
+  // 27b. Split stacked pins during sameNets rollback: pin 7 and B1 start stacked at (0, 7.62) and split to two destinations.
+  const splitOld = {
+    id: "gp-split-old",
+    name: "SplitOld",
+    prefix: "U",
+    value: "SO",
+    symbol: {
+      shapes: [{kind: "path", points: [[-5.08, -5.08], [5.08, -5.08], [5.08, 5.08], [-5.08, 5.08]], closed: true}],
+      pins: [
+        {number: "1", name: "A", x: -7.62, y: 0, electrical: 0, orientation: "left"},
+        {number: "2", name: "B", x: 7.62, y: 0, electrical: 0, orientation: "right"},
+        {number: "7", name: "GND@1", x: 0, y: 7.62, electrical: 7, orientation: "down"},
+        {number: "B1", name: "GND@2", x: 0, y: 7.62, electrical: 7, orientation: "down"}
+      ]
+    }
+  };
+  const splitNew = {
+    id: "gp-split-new",
+    name: "SplitNew",
+    prefix: "U",
+    value: "SN",
+    symbol: {
+      shapes: [{kind: "path", points: [[-5.08, -5.08], [5.08, -5.08], [5.08, 5.08], [-5.08, 5.08]], closed: true}],
+      pins: [
+        {number: "1", name: "A", x: 7.62, y: 2.54, electrical: 0, orientation: "right"},
+        {number: "2", name: "B", x: -7.62, y: 2.54, electrical: 0, orientation: "left"},
+        {number: "7", name: "GND@1", x: -2.54, y: 12.7, electrical: 7, orientation: "down"},
+        {number: "B1", name: "GND@2", x: 2.54, y: 12.7, electrical: 7, orientation: "down"}
+      ]
+    }
+  };
+  const pS = A.project("GPSplitStacked", [splitOld]);
+  const dS = pS.documents[0];
+  const uS = A.instantiate(pS, splitOld, [25.4, 25.4]);
+  const sAt = (d, n) => A.pins(uS, d, "schematic").find(p => p.number === String(n)).at;
+  const sp1 = sAt(splitOld, "1"), sp2 = sAt(splitOld, "2"), sp7 = sAt(splitOld, "7");
+  const wA = {id: A.id(), kind: "wire", points: [[sp1[0] - 5.08, sp1[1]], sp1.slice()], net: "SIG_A"};
+  const wB = {id: A.id(), kind: "wire", points: [sp2.slice(), [sp2[0] + 5.08, sp2[1]]], net: "SIG_B"};
+  const wStk = {id: A.id(), kind: "wire", points: [sp7.slice(), sp7.slice()], net: "GND", implicitNet: true};
+  dS.items.push(uS, wA, wB, wStk);
+  const sRep = GP.retarget(pS, uS, splitNew);
+  assert.ok(sRep.labelled > 0, "sameNets rollback ran");
+  const sConn = A.connectivity(dS, new Map(pS.library.map(d => [d.id, d])));
+  assert.equal(sConn.byPin.get(uS.id + "/7"), "GND", "split stacked pin 7 keeps GND after rollback");
+  assert.equal(sConn.byPin.get(uS.id + "/B1"), "GND", "split stacked pin B1 keeps GND after rollback");
+  A.validate(pS);
+}
+
+// 28. schematicAttachments & implicitExclusive treat stationary non-implicit zero-length wires as stationary contacts for all maxArms.
+{
+  const {project, doc, defs, def, part, wEp, pinAt, netOf} = makeFixture();
+  const ep = pinAt("EP");
+  const zStat = {id: A.id(), kind: "wire", points: [ep.slice(), ep.slice()], net: "STATIC"};
+  doc.items.push(zStat);
+  assert.equal(A.implicitExclusive(doc, defs, ep, new Set([part.id]), null, 1), false, "implicitExclusive(maxArms=1) rejects stationary non-implicit zero-length wire");
+  assert.equal(A.implicitExclusive(doc, defs, ep, new Set([part.id]), null, 0), false, "implicitExclusive(maxArms=0) rejects stationary non-implicit zero-length wire");
+  const drag = ES.translation(doc, defs, [part]);
+  drag.apply(5.08, 0);
+  drag.finish();
+  assert.ok(A.same(wEp.points[0], ep), "schematicAttachments does not steal implicit wire from stationary non-implicit zero-length wire");
+  assert.ok(A.same(zStat.points[0], ep));
+  assert.ok(netOf(part, "EP"), "moved part remains connected via branch spur");
+  A.validate(project);
+}
+
+// 29. Multi-part smart-guides.applyPlan() handles pin overlap between sequentially moved parts without blocking or double-moving implicit wires.
+{
+  const symDef = {
+    id: "def-guides-pair",
+    name: "GuidesPair",
+    prefix: "U",
+    value: "GP",
+    symbol: {
+      shapes: [{kind: "path", points: [[-2.54, -2.54], [2.54, -2.54], [2.54, 2.54], [-2.54, 2.54]], closed: true}],
+      pins: [
+        {number: "1", name: "IN", x: -5.08, y: 0, electrical: 0},
+        {number: "2", name: "PWR", x: 5.08, y: 0, electrical: 7, hidden: true}
+      ]
+    }
+  };
+  for (const useWiresOf of [false, true]) {
+    const project = A.project("GuidesOverlap", [symDef]);
+    const doc = project.documents[0], defs = new Map([[symDef.id, symDef]]);
+    // Move both parts right by 15.24 so u1's moved pin 2 + wA ([5.08,0] -> [20.32,0]) lands directly
+    // on u2's old pin 2 ([20.32,0]) before u2 moves to [30.48,0].
+    const u1 = A.instantiate(project, symDef, [0, 0]);
+    const u2 = A.instantiate(project, symDef, [15.24, 0]);
+    const wA = {id: A.id(), kind: "wire", points: [[5.08, 0], [5.08, 0]], net: "VCC_A", implicitNet: true};
+    const wB = {id: A.id(), kind: "wire", points: [[20.32, 0], [20.32, 0]], net: "VCC_B", implicitNet: true};
+    doc.items.push(u1, u2, wA, wB);
+    const wiresOf = useWiresOf ? () => doc.items.filter(i => i.kind === "wire") : null;
+    G.applyPlan(doc, defs, {moves: [{id: u1.id, dx: 15.24, dy: 0}, {id: u2.id, dx: 15.24, dy: 0}]}, wiresOf);
+    assert.ok(A.same(wA.points[0], A.pins(u1, symDef, "schematic")[1].at), `wA follows u1 (wiresOf=${useWiresOf})`);
+    assert.ok(A.same(wB.points[0], A.pins(u2, symDef, "schematic")[1].at), `wB follows u2 without double-move or block (wiresOf=${useWiresOf})`);
+    const c = A.connectivity(doc, defs);
+    assert.equal(c.byPin.get(u1.id + "/2"), "VCC_A");
+    assert.equal(c.byPin.get(u2.id + "/2"), "VCC_B");
+    assert.equal(c.byPin.get(u1.id + "/1"), undefined);
+    assert.equal(c.byPin.get(u2.id + "/1"), undefined);
+    A.validate(project);
+  }
+}
+
+// 30. Multi-part mirrorItems() carries netlabels cleanly across swapping pins (both with and without implicit wires).
+{
+  const symDef = {
+    id: "def-mirror-tags",
+    name: "MirrorTags",
+    prefix: "U",
+    value: "MT",
+    symbol: {
+      shapes: [{kind: "path", points: [[-2.54, -2.54], [2.54, -2.54], [2.54, 2.54], [-2.54, 2.54]], closed: true}],
+      pins: [
+        {number: "1", name: "IN", x: -5.08, y: 0, electrical: 0},
+        {number: "2", name: "OUT", x: 5.08, y: 0, electrical: 2}
+      ]
+    }
+  };
+  for (const withImplicit of [false, true]) {
+    const project = A.project("MirrorTags", [symDef]);
+    const doc = project.documents[0], defs = new Map([[symDef.id, symDef]]);
+    const u1 = A.instantiate(project, symDef, [0, 0]);
+    const u2 = A.instantiate(project, symDef, [20.32, 0]);
+    const nl1 = {id: A.id(), kind: "netlabel", text: "SIG_A", x: 5.08, y: 0};
+    const nl2 = {id: A.id(), kind: "netlabel", text: "SIG_B", x: 25.4, y: 0};
+    doc.items.push(u1, u2, nl1, nl2);
+    if (withImplicit) {
+      doc.items.push({id: A.id(), kind: "wire", points: [[5.08, 0], [5.08, 0]], net: "SIG_A", implicitNet: true});
+      doc.items.push({id: A.id(), kind: "wire", points: [[25.4, 0], [25.4, 0]], net: "SIG_B", implicitNet: true});
+    }
+    SP.mirrorItems(doc, defs, new Set([u1.id, u2.id]), "x", [10.16, 0]);
+    const c = A.connectivity(doc, defs);
+    assert.equal(c.byPin.get(u1.id + "/2"), "SIG_A", `U1/2 keeps SIG_A (withImplicit=${withImplicit})`);
+    assert.equal(c.byPin.get(u2.id + "/2"), "SIG_B", `U2/2 keeps SIG_B (withImplicit=${withImplicit})`);
+    assert.equal(c.byPin.get(u1.id + "/1"), undefined, `U1/1 not shorted (withImplicit=${withImplicit})`);
+    assert.equal(c.byPin.get(u2.id + "/1"), undefined, `U2/1 not shorted (withImplicit=${withImplicit})`);
+    A.validate(project);
+  }
+}
+
+// 31. CrossProbe, PaletteActions, CommandsHeadless duplicate, SchSimilar, Prefs autoJunctions, and DynamicSymbol settle ignore implicitNet wires.
+{
+  const {project, doc, defs, def, part, wEp, w7, wIn, pinAt} = makeFixture();
+  // CrossProbe.netObjects excludes invisible implicitNet wires from returned IDs while keeping pin bounds.
+  const gndObjs = XP.netObjects(doc, defs, "GND");
+  assert.ok(!gndObjs.ids.includes(wEp.id) && !gndObjs.ids.includes(w7.id), "CrossProbe.netObjects excludes implicitNet wires");
+  assert.ok(gndObjs.box, "CrossProbe.netObjects still computes pin bounds for GND");
+
+  // PaletteActions.context does not treat an implicitNet wire as a dangling wire end, nor let it suppress a real dangling end.
+  const ep = pinAt("EP");
+  const ctx = new Proxy({save() {}, restore() {}, measureText: t => ({width: String(t).length * 6})}, {get: (o, k) => o[k] ?? (() => {})});
+  const view = WaffleCanvas.create({getContext: () => ctx, getBoundingClientRect: () => ({width: 800, height: 600})});
+  view.fit(doc, defs);
+  const mockHost = {doc: () => doc, defs: () => defs, view: () => view, hitAt: () => null, snapAt: p => p, highlight: () => ""};
+  const palCtx = PA.context(mockHost, {kind: "schematic", point: ep});
+  assert.equal(palCtx.dangling, false, "implicitNet wire alone is not flagged as a dangling wire end");
+  const dangWire = {id: A.id(), kind: "wire", points: [[80, 80], [90, 80]]};
+  const dangImp = {id: A.id(), kind: "wire", points: [[90, 80], [90, 80]], net: "GND", implicitNet: true};
+  doc.items.push(dangWire, dangImp);
+  const palCtx2 = PA.context(mockHost, {kind: "schematic", point: [90, 80]});
+  assert.equal(palCtx2.dangling, true, "implicitNet wire does not mask a real dangling wire end");
+  doc.items.pop(); doc.items.pop();
+
+  // CommandsHeadless duplicate excludes implicitNet wires from reported count/items while still copying them onto the duplicated part.
+  const dupRes = CH.run(project, "duplicate", {document_id: doc.id, ids: [part.id], dx: 30.48, dy: 0});
+  assert.equal(dupRes.added, 1, "headless duplicate counts only the 1 visible part");
+  assert.equal(dupRes.items.length, 1);
+  const dupPart = doc.items.find(i => i.id === dupRes.items[0].id);
+  assert.equal(A.connectivity(doc, defs).byPin.get(dupPart.id + "/EP"), "GND", "headless duplicate still carries implicitNet wires to copied part");
+
+  // SchSimilar.find excludes implicitNet wires when searching for similar wires.
+  const sim = SS.find(project, doc, defs, wIn, {net: "any"});
+  assert.deepEqual(sim.map(h => h.id), [wIn.id], "SchSimilar.find excludes implicitNet wires");
+
+  // Prefs.junctions ignores implicitNet wires when placing auto-junctions.
+  const crossWire = {id: A.id(), kind: "wire", points: [[ep[0] - 5.08, ep[1]], [ep[0] + 5.08, ep[1]]]};
+  doc.items.push(crossWire);
+  const prevAuto = Prefs.get("schematic.autoJunctions");
+  Prefs.set("schematic.autoJunctions", true);
+  try {
+    const addedJ = Prefs.junctions(doc, crossWire);
+    assert.equal(addedJ.length, 0, "autoJunctions ignores implicitNet wires on a crossing wire");
+  } finally {
+    Prefs.set("schematic.autoJunctions", prevAuto);
+    doc.items.pop();
+  }
+
+  // DynamicSymbol.settle ignores implicitNet wires touching a dynamic body edge.
+  const pDyn = A.project("DynImplicit", []);
+  const dDyn = pDyn.documents[0];
+  const {def: dynDef, part: dynPart} = DS.place(pDyn, dDyn, [25.4, 25.4]);
+  const pinsBefore = dynDef.dynamic.pins.length;
+  const edgePt = A.world([dynDef.dynamic.body[0], 0], dynPart);
+  dDyn.items.push({id: A.id(), kind: "wire", points: [edgePt.slice(), edgePt.slice()], net: "GND", implicitNet: true});
+  assert.equal(DS.settle(pDyn, dDyn), 0, "DynamicSymbol.settle ignores implicitNet wires on body edge");
+  assert.equal(dynDef.dynamic.pins.length, pinsBefore);
+  A.validate(project);
 }
 
 console.log("PASS implicit power join wires follow part move, rotate, mirror, drag, swap, copy/paste and delete cleanly");

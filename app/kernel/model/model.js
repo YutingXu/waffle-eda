@@ -894,7 +894,7 @@ globalThis.Waffle = (() => {
       if (selected.has(o.id) || isImplicitWire(o)) continue;
       if (o.kind === "wire") {
         if (isZeroLengthWire(o)) {
-          if (same(o.points[0], at) && maxArms === 0) return false;
+          if (same(o.points[0], at)) return false;
           continue;
         }
         arms += wireArms(at, o.points);
@@ -962,6 +962,7 @@ globalThis.Waffle = (() => {
           const n = wireArms(at, item.points);
           if (n) {incident.push(item); arms += n;}
           else if (isImplicitWire(item) && same(item.points[0], at)) implicit.push(item);
+          else if (isZeroLengthWire(item) && same(item.points[0], at)) stationaryContact = true;
         } else if (of(item).some(p => same(p, at))) {
           if (item.kind === "junction") junctions.push(item);
           else stationaryContact = true;

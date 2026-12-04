@@ -679,7 +679,10 @@ globalThis.WaffleGenericParts = (() => {
       }
       if (removedGates.length) {
         const drop = new Set(removedGates.map(i => i.id));
-        if (A().implicitPinWires) for (const w of A().implicitPinWires(d, beforeDefs, removedGates, {selected: drop})) drop.add(w.id);
+        if (A().implicitPinWires) for (const w of A().implicitPinWires(d, beforeDefs, removedGates, {selected: drop})) {
+          const k = A().pointKey(w.points[0]);
+          if (!moved.has(k) && !stationary.has(k)) drop.add(w.id);
+        }
         d.items = d.items.filter(i => !drop.has(i.id));
       }
       if (droppedPins.length && A().isImplicitWire && A().implicitExclusive) {
@@ -707,14 +710,17 @@ globalThis.WaffleGenericParts = (() => {
         else {
           const kept = new Set(wiresBefore.map(([w]) => w));
           d.items = d.items.filter(i => i.kind !== "wire" || kept.has(i));
-          const movedImplicitFrom = new Set();
+          const movedImplicitFrom = new Set(), movedImplicitTo = new Set();
           for (const [w, pts] of wiresBefore) {
             if (A().isImplicitWire?.(w)) {
-              if (!A().same(w.points[0], pts[0])) movedImplicitFrom.add(A().pointKey(pts[0]));
+              if (!A().same(w.points[0], pts[0])) {
+                movedImplicitFrom.add(A().pointKey(pts[0]));
+                movedImplicitTo.add(A().pointKey(w.points[0]));
+              }
             } else w.points = pts;
           }
           for (const [j, x, y] of dotsBefore) { j.x = x; j.y = y; }
-          const labelPins = movedPins.filter(([, p]) => !movedImplicitFrom.has(A().pointKey(p.at)) || !A().implicitExclusive(d, afterDefs, p.at, touched, null, 0));
+          const labelPins = movedPins.filter(([, p, next]) => !movedImplicitFrom.has(A().pointKey(p.at)) || !movedImplicitTo.has(A().pointKey(next)) || !A().implicitExclusive(d, afterDefs, p.at, touched, null, 0));
           report.labelled = (report.labelled || 0) + labelMoved(d, labelPins, connBefore, def);
         }
       }

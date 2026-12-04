@@ -408,6 +408,20 @@ globalThis.WafflePinSwap = (() => {
       }
       return [to, ...pts.slice(1)];
     };
+    const movingAt = new Map([[px, new Set([part.id])], [py, new Set([part.id])]]);
+    for (const i of sheet.items) {
+      if (i === part) continue;
+      if (i.kind === "wire" && i.points?.length > 1) {
+        const pts = i.points;
+        if (A().isImplicitWire?.(i) || pts.every(pt => eq(pt, pts[0]))) continue;
+        for (const p of [px, py]) {
+          if ((eq(pts[0], p) || eq(pts.at(-1), p)) && A().wireArms(p, pts) === 1) movingAt.get(p).add(i.id);
+        }
+      } else if (i.kind !== "part" && Number.isFinite(i.x) && Number.isFinite(i.y)) {
+        if (eq([i.x, i.y], px)) movingAt.get(px).add(i.id);
+        else if (eq([i.x, i.y], py)) movingAt.get(py).add(i.id);
+      }
+    }
     // Changed objects are replaced, never edited: the ECO dry run shares unchanged sheet objects.
     sheet.items = sheet.items.map(i => {
       if (i === part) return i;
@@ -415,7 +429,7 @@ globalThis.WafflePinSwap = (() => {
         const pts = i.points;
         if (A().isImplicitWire?.(i)) {
           for (const [p, q] of [[px, py], [py, px]]) {
-            if (eq(pts[0], p) && (!defs || A().implicitExclusive(sheet, defs, p, new Set([part.id]), null, 1))) {
+            if (eq(pts[0], p) && (!defs || A().implicitExclusive(sheet, defs, p, movingAt.get(p), null, 0))) {
               n++; return {...i, points: [q.slice(), q.slice()]};
             }
           }

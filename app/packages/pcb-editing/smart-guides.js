@@ -407,13 +407,15 @@ globalThis.WaffleGuides = (() => {
   /** Apply a plan in place. Parts go through A.transformPart so schematic wires follow. */
   function applyPlan(doc, defs, p, wiresOf, touched) {
     const byId = new Map(doc.items.map(i => [i.id, i])), changed = [], movedImplicit = new Set();
+    const movedIds = new Set(p.moves.map(m => m.id));
     for (const m of p.moves) {
       const item = byId.get(m.id);
       if (!item || movedImplicit.has(item)) continue;
       if (item.kind === "part") {
-        const moved = A.transformPart(doc, item, defs.get(item.def), {x: round(item.x + m.dx), y: round(item.y + m.dy)}, wiresOf?.(item), {defs});
+        const wires = wiresOf?.(item)?.filter(w => !movedImplicit.has(w));
+        const moved = A.transformPart(doc, item, defs.get(item.def), {x: round(item.x + m.dx), y: round(item.y + m.dy)}, wires, {defs, selected: movedIds});
         for (const obj of moved) {
-          if (A.isImplicitWire?.(obj)) movedImplicit.add(obj);
+          if (A.isImplicitWire?.(obj)) { movedImplicit.add(obj); movedIds.add(obj.id); }
           touched?.add(obj);
         }
       } else {

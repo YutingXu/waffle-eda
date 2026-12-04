@@ -103,7 +103,7 @@ globalThis.WaffleCrossProbe = (() => {
       if (!instances) docs.set(inst.doc.id, instances = new Map());
       let member = instances.get(inst.id);
       if (!member) instances.set(inst.id, member = {doc:inst.doc, instance:inst.id, ids:new Set(), pins:[]});
-      for (const wire of net.wires) member.ids.add(wire.id);
+      for (const wire of net.wires) if (!A().isImplicitWire?.(wire)) member.ids.add(wire.id);
       for (const source of net.sources) member.ids.add(source.item.id);
     }
     for (const p of compiled.pins) docs.get(p.doc.id)?.get(p.instance)?.pins.push(p);
@@ -142,6 +142,7 @@ globalThis.WaffleCrossProbe = (() => {
       const occurrence=instanceId && project && globalThis.WaffleHierarchy?.compileCached?.(project,{defs,publish:false})?.byInstance.get(instanceId);
       const n = occurrence || A().sheetNets(project,doc,defs,host);
       for (const i of doc.items) {
+        if (A().isImplicitWire?.(i)) continue;
         if (i.kind === "wire" || ["netlabel","power","port","offsheet"].includes(i.kind)) {
           const row = forNet(i.kind === "wire" ? n.byWire.get(i.id) ?? i.net : i.text ?? i.name);
           if (row) addItem(row,i);

@@ -2227,7 +2227,7 @@ globalThis.WaffleCanvas = (() => {
         ctx.save();ctx.translate(opts.pasteAt[0],opts.pasteAt[1]);ctx.globalAlpha=.68;
         if(paste.items.length<=120){
           if(pcb)drawBoard(ctx,paste.items,doc,paste.defs,scale,opts);
-          else for(const i of paste.items)drawItem(ctx,i,doc,paste.defs,scale,opts,substrate);
+          else for(const i of paste.items)if(visible(i,opts.hidden))drawItem(ctx,i,doc,paste.defs,scale,opts,substrate);
         }
         else if(pcb)boardSelectionBox(ctx,paste.bounds,scale);
         else selectionBox(ctx,paste.bounds,scale,!!substrate);

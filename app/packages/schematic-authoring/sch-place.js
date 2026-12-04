@@ -152,10 +152,18 @@ globalThis.WaffleSchPlace = (() => {
     const m = v => +(2 * (fx ? c[0] : c[1]) - v).toFixed(6);
     const P = ([x, y]) => fx ? [m(x), y] : [x, m(y)];
     const regularWires = doc.items.filter(i => i.kind === "wire" && !set.has(i.id) && !A.isImplicitWire?.(i));
+    const tagsPlan = new Map(), partTags = new Set();
+    if (avoidPinShorts) {
+      for (const i of items) if (i.kind === "part") {
+        const list = A.pinTags(doc, defs, i, set);
+        tagsPlan.set(i, list);
+        for (const t of list) partTags.add(t.id);
+      }
+    }
     const implicitPlan = new Map();
     const allImplicit = doc.items.filter(i => A.isImplicitWire?.(i) && !set.has(i.id));
     if (allImplicit.length) {
-      const pinTargets = new Map(), partTags = new Set();
+      const pinTargets = new Map();
       for (const i of items) if (i.kind === "part") {
         const a = i.angle || 0, at = P([i.x, i.y]), def = defs.get(i.def);
         const beforePins = A.pins(i, def, "schematic");
@@ -163,7 +171,6 @@ globalThis.WaffleSchPlace = (() => {
         for (let k = 0; k < beforePins.length; k++) {
           if (!A.same(beforePins[k].at, afterPins[k].at)) pinTargets.set(A.pointKey(beforePins[k].at), i);
         }
-        if (avoidPinShorts) for (const t of A.pinTags(doc, defs, i, set)) partTags.add(t.id);
       }
       const singleArm = new Map();
       for (const w of regularWires) {
@@ -192,7 +199,7 @@ globalThis.WaffleSchPlace = (() => {
         const old = A.pins(i, def, "schematic").map(q => q.at), keys = new Set(old.map(A.pointKey));
         const attached = regularWires.filter(w => !w.points.every(p => A.same(p, w.points[0])) && (keys.has(A.pointKey(w.points[0])) || keys.has(A.pointKey(w.points.at(-1)))));
         const saved = attached.map(w => w.points.map(q => q.slice()));
-        const tags = avoidPinShorts ? A.pinTags(doc, defs, i, movedIds) : [];
+        const tags = avoidPinShorts ? (tagsPlan.get(i) || []) : [];
         const before = attached.length || tags.length ? A.pinGroups(doc.items, defs) : null;
         const partImplicit = implicitPlan.get(i) || [];
         const moved = A.transformPart({kind:"schematic", items:doc.items, grid:doc.grid}, i, def, {x:at[0], y:at[1], angle:fx ? norm(360 - a) : norm(540 - a), mirror:!i.mirror}, [...regularWires, ...partImplicit, ...tags], {defs, avoidPinShorts, selected: movedIds});
