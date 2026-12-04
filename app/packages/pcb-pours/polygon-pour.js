@@ -5301,7 +5301,10 @@ globalThis.WafflePolygonPour=(()=>{
     // Source artwork verification and publication can share their per-item inputs.
     const reuse=options.itemHashes&&options.itemHashes.source===doc.items&&options.itemHashes.length===doc.items.length?options.itemHashes:null;
     const items=reuse?reuse.items:(doc.items||[]).filter(i=>i.kind!=="netlabel"&&!(i.kind==="polygon"&&!i.cutout));
-    const fps=new Map(),boxes=reuse?reuse.boxes:new Float64Array(items.length*4),words=reuse?reuse.words:new Uint32Array(items.length*2),layerOf=reuse?reuse.layerOf:new Array(items.length);
+    // The words of each footprint: read in this pass, but for the ones the editor's kept signing
+    // hands over (keptSigning: footprints of the project's own library, whose every change the
+    // journal counts).
+    const fps=options.area?.footprints||new Map(),boxes=reuse?reuse.boxes:new Float64Array(items.length*4),words=reuse?reuse.words:new Uint32Array(items.length*2),layerOf=reuse?reuse.layerOf:new Array(items.length);
     const mirrored=options.mirrorSignatures??mirrorBoards.get(doc)??null;
     if(options.keepItemHashes)options.keepItemHashes({source:doc.items,length:(doc.items||[]).length,items,boxes,words,layerOf});
     // An item the undo journal certifies unchanged since this board's last pass keeps its entry
@@ -5311,6 +5314,11 @@ globalThis.WafflePolygonPour=(()=>{
     const J=!mirrored&&!reuse&&Array.isArray(doc.items)&&journalCovers(doc)?journalOf():null,cert=J&&signatureCerts.get(doc);
     const now=J?.recordedChanges?.(doc)?.seq,since=cert&&cert.items===doc.items&&now!=null?J.recordedChanges(doc,cert.seq,4096):null;
     const certified=since?.ids?i=>!since.ids.has(i.id):null;
+    // The editor's kept signing (keptSigning) goes by what the journal says changed. An item it did
+    // not name whose entry no longer holds (a built-in footprint edited in place, a field written
+    // outside an edit) is a change nobody reported: this pass then reads every polygon.
+    const named=!mirrored&&options.area?.narrowed&&options.area.changedItems instanceof Set?options.area.changedItems:null;
+    let unreported=false;
     for(let k=reuse?items.length:0;k<items.length;k++){
       if(k&&k%chunk===0)yield;
       const i=items[k];
@@ -5329,7 +5337,7 @@ globalThis.WafflePolygonPour=(()=>{
           if(fpw){h.mix(fpw[0]);h.mix(fpw[1]);}
           const w=h.words();
           if(mirrored){entry={box,layer,w0:w[0],w1:w[1]};mirrored.set(i,entry);}
-          else{entry=sigEntry(i,fpw,box,layer,w);itemSigs.set(i,entry);}
+          else{entry=sigEntry(i,fpw,box,layer,w);itemSigs.set(i,entry);if(named&&!named.has(i.id))unreported=true;}
         }
       }
       boxes.set(entry.box,4*k);layerOf[k]=entry.layer;words[2*k]=entry.w0;words[2*k+1]=entry.w1;
@@ -5359,8 +5367,8 @@ globalThis.WafflePolygonPour=(()=>{
     //  - otherwise each nearby row that did not change keeps the connect decisions and the scoped
     //    clearance gaps it gave, and only the changed rows are read through the rules again.
     // Automatic connect styles read the rest of a net, so those polygons are always read in full.
-    const kept=options.area?.basis||null,changedIds=kept&&options.area.narrowed&&options.area.changedItems instanceof Set?options.area.changedItems:null;
-    const changedRow=changedIds?.size?row=>changedIds.has(row.id):null;
+    const kept=options.area?.basis||null,changedIds=kept&&!unreported&&options.area.narrowed&&options.area.changedItems instanceof Set?options.area.changedItems:null;
+    const changedRow=changedIds?.size?row=>changedIds.has(row.id):null,tally=options.area?.stats||null;
     let changedAt=null;
     if(changedRow){changedAt=new Uint8Array(items.length);for(let k=0;k<items.length;k++)if(changedIds.has(items[k].id))changedAt[k]=1;}
     // Where the changed rows were and are (area.rowBoxes: the mirror recorded the box of every edited
@@ -5385,6 +5393,7 @@ globalThis.WafflePolygonPour=(()=>{
         let regionGap;
         if(nearby){connect||=connectContext(doc,defs,options);regionGap=clearanceFor(doc,s,{...options,connect,defs,owner:p});}
         basis.push({p,net:s.net,area,words:stands.words,regionGap});
+        if(tally)tally.stood++;
         if(chunk!==Infinity)yield;
         continue;
       }
@@ -5407,6 +5416,7 @@ globalThis.WafflePolygonPour=(()=>{
         let regionGap;
         if(nearby){connect||=connectContext(doc,defs,options);regionGap=clearanceFor(doc,s,{...options,connect,defs,owner:p});}
         basis.push({p,net:s.net,area,words:last.words,regionGap});
+        if(tally)tally.stood++;
         if(chunk!==Infinity)yield;
         continue;
       }
@@ -5437,6 +5447,7 @@ globalThis.WafflePolygonPour=(()=>{
       }
       const signed=h.words();
       if(pre)kept.set(p.id,{h0:head[0],h1:head[1],a:pre[0],b:pre[1],words:signed,decisions,gaps});
+      if(tally)tally.signed++;
       basis.push({p,net:s.net,area,words:signed,regionGap});
       if(chunk!==Infinity)yield;
     }
@@ -6777,6 +6788,9 @@ globalThis.WafflePolygonPour=(()=>{
   // The physical verdict is a read. It never starts a load, adopts source
   // contours or promotes a preview into the drawing. Callers own those effects.
   let stateMemo=null;
+  // What the editor's own signing pass keeps of a board between edits (keptSigning): dropped with the
+  // state memo, whenever something the journal does not record may have changed.
+  let pageSigning=null;
   const ruleLoads=new Map(),ruleLoadFailures=new Set();
   function copperProject(doc,options){
     const G=globalThis,H=live.host,active=H?.doc?.()===doc?H.project?.():G.WaffleNavHost?.project?.();
@@ -6800,7 +6814,7 @@ globalThis.WafflePolygonPour=(()=>{
       load=Promise.resolve().then(()=>L.need(name)).then(()=>{
         ruleLoadFailures.delete(name);
       },error=>{ruleLoadFailures.add(name);throw error;}).finally(()=>{
-        ruleLoads.delete(name);stateMemo=null;live.cache=null;
+        ruleLoads.delete(name);stateMemo=null;pageSigning=null;live.cache=null;
         if(!ruleLoadFailures.has(name))schedule();
         live.host?.redraw?.();wakeSettle();
       });
@@ -6859,6 +6873,67 @@ globalThis.WafflePolygonPour=(()=>{
       return deps.has("measurement:length")||deps.has("field:length");
     }catch{return true;}
   }
+  // The editor asks for a board's copper state after every edit (connectivity, the status bar, the
+  // Pours panel), and the answer signs its polygons. As the board mirror does for a refill
+  // (polygonBasisSteps, options.area), the signing keeps what it signed last, by polygon, and reads
+  // only the polygons a changed item reaches: the undo journal says which items changed since the
+  // last pass, the rules kit which others the change touched through a rule scope, and the pass
+  // before left every item's box. It holds while nothing but this board's items (and its copper)
+  // changed: the same definitions, project, rule set and modules, and the same versions of the
+  // board's other fields, the library, the project and every other document's items.
+  // Returns the options of the pass and done() to call after it, or null (sign in full, keep nothing).
+  // The host, project, journal and modules a copper verdict was read with (WaffleLength last).
+  const copperModules=(H,project,undo)=>{
+    const G=globalThis;
+    return [H,project,undo,G.WaffleLazy,G.WafflePCBPours,G.WaffleBoardShape,
+      G.WaffleStackup,G.WaffleRules,G.WaffleProjectRules,G.WaffleSignals,G.WaffleDesignQueryRecord,
+      G.WaffleDesignQuery,G.WaffleQuery,G.WaffleHierarchy,G.WaffleAltiumRules,G.WafflePCBAppearance,
+      G.WaffleComponentClasses,G.WaffleRooms,G.WaffleDFA,G.WaffleLength];
+  };
+  // The kept pass by itself (tests): its signatures and what it kept, or null where nothing is kept.
+  function signedKept(doc,defs,project){
+    const keep=keptSigning(doc,defs,project,pourRules(doc,{project}),copperModules(live.host,project,globalThis.WaffleUndoStore));
+    if(!keep)return null;
+    const signatures=polygonSignatures(doc,defs,{project,area:keep.area,keepItemHashes:keep.keepItemHashes});
+    keep.done();
+    return {signatures,stats:{...keep.area.stats}};
+  }
+  function keptSigning(doc,defs,project,rules,environment){
+    const J=journalOf();
+    if(!J?.recordedChanges||!J.projectDocumentVersions||!Array.isArray(project?.documents)||!journalCovers(doc))return null;
+    const versions=J.projectDocumentVersions(project,true),at=J.recordedChanges(doc)?.seq,mine=project.documents.indexOf(doc);
+    if(!versions||at==null||mine<0)return null;
+    // Not the assembly version (it counts part edits, which are item changes), and the board's other
+    // fields less its meander records (which tracks a tuning pattern owns: the copper is in the items).
+    const key=versions.map((v,k)=>k===mine?[v.floor,v.outer-v.meanders,v.library,v.project,v.parameters].join(":"):v.items+":"+v.outer).join("|");
+    let st=(pageSigning||=new WeakMap()).get(doc);
+    if(!st||st.defs!==defs||st.project!==project||st.rules!==rules||st.key!==key||
+        st.environment.length!==environment.length||!environment.every((v,k)=>v===st.environment[k])){
+      st={defs,project,rules,key,environment:environment.slice(),seq:null,table:scopeTable(),basis:new Map(),footprints:new Map(),rows:null,stats:{passes:0,narrowed:0,stood:0,signed:0}};
+      pageSigning.set(doc,st);
+    }
+    const since=st.seq!=null&&st.rows?J.recordedChanges(doc,st.seq,4096):null;
+    const ids=since?.ids?new Set(since.ids):null;
+    const touched=scopeTouched(st.table,doc,defs,project,ids?{ids,items:since.items}:null);
+    // A footprint of the project's library keeps its words (a change to the library is in the key).
+    // One from anywhere else (a built-in part) can change without the journal knowing: read again.
+    const area={basis:st.basis,footprints:new Map(st.footprints),stats:st.stats};
+    if(ids&&touched){
+      // Where each edited item was: its box at the last pass (where it is now, the pass adds).
+      const boxes=[],was=st.rows;
+      if(since.ids.size)for(let k=0;k<was.items.length;k++)if(since.ids.has(was.items[k].id))boxes.push([was.boxes[4*k],was.boxes[4*k+1],was.boxes[4*k+2],was.boxes[4*k+3]]);
+      for(const id of touched)ids.add(id);
+      area.narrowed=true;area.changedItems=ids;area.rowBoxes=true;area.dirtyBoxes=boxes;
+    }
+    let rows=null;
+    st.seq=null; // Until done(): a pass that throws leaves nothing to go on.
+    return {area,keepItemHashes:r=>{rows=r;},
+      done(){
+        st.rows=rows&&{items:rows.items,boxes:rows.boxes};st.seq=rows?at:null;st.stats.passes++;if(area.narrowed)st.stats.narrowed++;
+        const own=new Set();for(const d of project.library||[])if(d?.footprint)own.add(d.footprint);
+        st.footprints=new Map();for(const [g,w] of area.footprints)if(own.has(g))st.footprints.set(g,w);
+      }};
+  }
   function inspectCopper(doc,defs,options={},cachedOnly=false){
     const G=globalThis,H=live.host,project=copperProject(doc,options);
     const d=doc.pcbDrawing,pours=d?.pours,unverified=G.WafflePourMarker.read(d);
@@ -6867,10 +6942,7 @@ globalThis.WafflePolygonPour=(()=>{
     const undo=G.WaffleUndoStore,tracked=rev!=null&&undo?.root?.()===project;
     const version=tracked?undo.documentVersions?.(doc,project,true):null;
     const outer=version?undo.outer():null;
-    const environment=rev!=null&&(!tracked||version)?[H,project,undo,G.WaffleLazy,G.WafflePCBPours,G.WaffleBoardShape,
-      G.WaffleStackup,G.WaffleRules,G.WaffleProjectRules,G.WaffleSignals,G.WaffleDesignQueryRecord,
-      G.WaffleDesignQuery,G.WaffleQuery,G.WaffleHierarchy,G.WaffleAltiumRules,G.WafflePCBAppearance,
-      G.WaffleComponentClasses,G.WaffleRooms,G.WaffleDFA,G.WaffleLength]:null;
+    const environment=rev!=null&&(!tracked||version)?copperModules(H,project,undo):null;
     const m=stateMemo;
     // The rule set the board reads (rules.js stored: a new object whenever the project rule book
     // changes). A rule edit need not move the editor's revision or the board's undo version, and
@@ -6925,7 +6997,14 @@ globalThis.WafflePolygonPour=(()=>{
         // A matching live result is valid for the implicit editor inputs only.
         const fromLive=environment&&c?.doc===doc&&c.rev===rev&&c.defs===defs&&c.all&&
           !(m?.doc===doc&&m.rev===rev&&!sameInputs);
-        const all=fromLive?c.all:staleFromSignatures(doc,polygonSignatures(doc,defs,check?{...context,keepBasis:b=>{check.basis=b;}}:context));
+        let all;
+        if(fromLive)all=c.all;
+        else{
+          const keep=environment&&version?keptSigning(doc,defs,project,rules,environment):null;
+          const signing={...context,...(check?{keepBasis:b=>{check.basis=b;}}:null),...(keep?{area:keep.area,keepItemHashes:keep.keepItemHashes}:null)};
+          all=staleFromSignatures(doc,polygonSignatures(doc,defs,signing));
+          keep?.done();
+        }
         const eligible=eligibleStale(doc,all,evaluated);
         report.stale=all.slice();
         const staleIds=new Set(all);
@@ -7111,7 +7190,7 @@ globalThis.WafflePolygonPour=(()=>{
     }
     const changed=adoptStored(doc,defs,options,repair,source==="legacy",publication);
     if(!options.detached&&!doc.pcbDrawing.sourceFill){
-      stateMemo=null;
+      stateMemo=null;pageSigning=null;
       if(live.cache?.doc===doc)live.cache=null;
       noteAdoption(doc,mode!=="pour"&&!repair?{doc,items:[]}:undefined);
     }
@@ -7352,7 +7431,7 @@ globalThis.WafflePolygonPour=(()=>{
       live.folderWait={folder,off:folder?.on?.(event=>{
         if(event!=="loaded"||live.host!==host||host.folderProject?.()!==folder)return;
         if(live.withheld)sourcePreparation.delete(live.withheld.doc);
-        stateMemo=null;live.cache=null;
+        stateMemo=null;pageSigning=null;live.cache=null;
         live.withheld=null;host.redraw?.();schedule();wakeSettle();
       })};
     }
@@ -7425,7 +7504,7 @@ globalThis.WafflePolygonPour=(()=>{
     live.mode=mode==="manual"?"manual":"live";
     try{globalThis.WafflePrefs?.set?.("pcb.livePours",live.mode);}catch{/* not stored */}
     try{globalThis.WaffleNavCommon?.setChecked?.("pour-live",live.mode==="live");}catch{/* no menu */}
-    stateMemo=null;live.cache=null;live.host?.invalidate?.();
+    stateMemo=null;pageSigning=null;live.cache=null;live.host?.invalidate?.();
     if(live.mode==="live")schedule();
     else{live.client?.close();cancelExact();stopRun(live.running?.control);live.deferred=false;forgetTilePreview();}
     return live.mode;
@@ -7795,7 +7874,7 @@ globalThis.WafflePolygonPour=(()=>{
       if(project===owner)return;
       owner=project;
       forgetTilePreview();
-      stateMemo=null;live.cache=null;live.failed=null;
+      stateMemo=null;pageSigning=null;live.cache=null;live.failed=null;
       live.client?.close();cancelExact();
       specOnChange();stopRun(pooled?.control);stopRun(live.running?.control);
       clearTimeout(live.timer);live.timer=null;live.deferred=false;live.again=false;
@@ -9276,7 +9355,7 @@ globalThis.WafflePolygonPour=(()=>{
     displayPours,noteView,poolSize(n){POOL_SIZE.n=Math.max(0,Math.floor(+n||0));return POOL_SIZE.n||POOL_WORKERS;},
     live:Object.freeze({attach:attachLive,prepare:prepareLiveCopper,readStored,mode:liveMode,setMode:setLiveMode,schedule,run,get running(){return live.running;},get busy(){return !!(live.timer||live.running||live.deferred);},get last(){return live.last;},usePool(v){if(v!=null)LIVE.pool=!!v;return LIVE.pool;},
       useWorker(v){live.remoteEnabled=!!v;if(!v)live.client?.close();},pendingSave,
-      reset(){known.clear();stateMemo=null;ruleLoadFailures.clear();sourcePreparation=new WeakMap();live.offPower?.();live.client?.close();live.client=null;live.remoteDisabled=false;live.saving=null;live.folderWait?.off?.();live.folderWait=null;live.withheld=null;live.offPower=null;live.host=null;live.running=null;live.failed=null;live.last=null;live.cache=null;live.mode=null;live.deferred=false;tileReset();}}),
+      reset(){known.clear();stateMemo=null;pageSigning=null;ruleLoadFailures.clear();sourcePreparation=new WeakMap();live.offPower?.();live.client?.close();live.client=null;live.remoteDisabled=false;live.saving=null;live.folderWait?.off?.();live.folderWait=null;live.withheld=null;live.offPower=null;live.host=null;live.running=null;live.failed=null;live.last=null;live.cache=null;live.mode=null;live.deferred=false;tileReset();}}),
     // Exact reuse of unchanged pours (Repour All, live and parallel repours): stats, on/off, clear; journal(j) for tests.
     reuse:Object.freeze({get stats(){return {...REUSE.stats,entries:[...reuseEntries()].length};},get last(){return REUSE.last||null;},enable(v){REUSE.on=!!v&&!!EntryRef;if(!REUSE.on)clearReuse();},clear:clearReuse,journal(j){REUSE.journal=j||null;},get on(){return REUSE.on;}}),
     // Speculative Repour All (energy-aware): mode, intent(kind, strong), run(), stats.
@@ -9287,5 +9366,5 @@ globalThis.WafflePolygonPour=(()=>{
     signature: (doc,defs,project,rules) => WafflePCBPours.signature(doc,defs,project,false,rules),
     copperBases,adoptSourceCopper,adoptRuleTransition,needsScopeTrace,polygonSignatureSteps,polygonSignatures,rings,encode,protectStoredLands,svgPath,fromAltium,polygons,adopt,adoptAsync,pendingPlanes,linkStored,repourOne,
     boolean:booleanMm,union,difference,intersection,open,defaultNet,
-    mainSolve,_internal:{stickySolveSource,repourParallel,itemsByLayer,keepRefillWorker,narrowScopes,scopeTable,scopeTouched,mirrorBoard,forwardMarkPrerequisites,MAIN,interacting,liveWorkerSteps,yieldTurn,scopedWorkerSnapshot,itemBox,pool:solvePool,discTemplate,morphOf,rounded,overlayInt,pointInRing,area2,core:CORE,prepare,prepareSteps,finish,finishSteps,PourCore,PourTiles,offsetRing,jobWords,clipRing,stage2Steps,finalize,solveStages,CLIP_MM}});
+    mainSolve,_internal:{signedKept,stickySolveSource,repourParallel,itemsByLayer,keepRefillWorker,narrowScopes,scopeTable,scopeTouched,mirrorBoard,forwardMarkPrerequisites,MAIN,interacting,liveWorkerSteps,yieldTurn,scopedWorkerSnapshot,itemBox,pool:solvePool,discTemplate,morphOf,rounded,overlayInt,pointInRing,area2,core:CORE,prepare,prepareSteps,finish,finishSteps,PourCore,PourTiles,offsetRing,jobWords,clipRing,stage2Steps,finalize,solveStages,CLIP_MM}});
 })();

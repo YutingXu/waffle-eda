@@ -320,7 +320,16 @@ async function main() {
     const more = [[12,10],[14,16],[20,11],[23,15],[28,10],[30,16],[8,6]].map(([x,y],k) => ({id:"more-via-" + k,kind:"via",layer:"Multi",net:k % 2 ? "SIG" : "GND",x,y,diameter:.65,drill:.3}));
     place(() => board.items.push(...more));
     await settle("more vias");
+    // The editor's own signing keeps what it signed too (polygon-pour.js keptSigning): by the undo
+    // journal, the rules kit and each item's box at the last pass. Its signatures are the ones a
+    // pass from nothing gives. (Every pour here spans the board, so each pass reads them all, row by
+    // row; tests/pcb/repour-incremental.cjs has pours an edit does not reach.)
+    let keptPasses = 0;
     const check = text => {
+      const kept = P._internal.signedKept(board,defs,project);
+      assert.ok(kept,"the editor's signing keeps what it signed, " + text);
+      assert.deepEqual(kept.signatures,P.polygonSignatures(board,defs,{project}),"kept signatures " + text);
+      keptPasses = kept.stats.narrowed;
       assert.deepEqual(P.stale(board,defs,{project}),[],"signatures " + text);
       assert.deepEqual(board.pcbDrawing.pours.map(r => r.data),P.repourAll(board,defs,{project,reuse:false}).regions.map(r => r.data),"copper " + text);
     };
@@ -352,6 +361,47 @@ async function main() {
     place(() => { for (const v of more) if (board.items.includes(v)) board.items.splice(board.items.indexOf(v),1); });
     await settle("the vias are deleted");
     check("without the vias");
+    assert.ok(keptPasses > 8,"the editor's signing went by the journal: " + keptPasses + " passes");
+    // A rule bound to one part, for what lies within 3 mm of it: moving the part changes what the rule
+    // gives the vias near where it was and where it is, though they were not edited. The rules kit
+    // names them, and both keepers (the mirror's and the editor's) read them again.
+    {
+      const partDef = {id:"near-def",name:"Anchor",footprint:{pads:[{number:"1",x:0,y:0,w:.6,h:.6,shape:"rect",layer:"Top"}],shapes:[]}};
+      const anchor = {id:"near-anchor",kind:"part",def:partDef.id,x:12,y:12,angle:0,ref:"A1",pinNets:{}};
+      const near = [[13.2,13],[27,14.5]].map(([x,y],k) => ({id:"near-via-" + k,kind:"via",layer:"Multi",net:"SIG",x,y,diameter:.65,drill:.3}));
+      const source = "object near origin of A1 within 3 mm", at = source.indexOf("A1");
+      place(() => {
+        project.library.push(partDef); defs.set(partDef.id,partDef);
+        board.items.push(anchor,...near);
+        WaffleProjectRules.edit(project, book => {
+          const base = book.list.find(r => r.type === "clearance" && WaffleDesignQueryRecord.isAll(r.scope));
+          for (const r of book.list) if (r.type === "clearance") r.priority++;
+          book.list.push({...base,id:"near-clearance",name:"Near",gap:.75,priority:1,scope2:normal,
+            scope:{languageVersion:1,source,bindings:[{id:"anchor",name:"A1",span:[at,at + 2],target:{scope:"item",docId:board.id,itemId:anchor.id}}]}});
+        });
+      });
+      await settle("a rule for what is near a part");
+      check("with a rule for what is near a part");
+      const data = () => JSON.stringify(board.pcbDrawing.pours.map(r => r.data));
+      const first = data();
+      for (const [x,y] of [[26,13.5],[12.4,12.2],[26.5,14],[19,13]]) {
+        place(() => { anchor.x = x; anchor.y = y; });
+        await settle("the rule's part moves");
+        check("with the rule's part at " + x + ", " + y);
+      }
+      assert.ok(keptPasses >= 4,"the rule's part moved under kept signing: " + keptPasses + " passes");
+      assert.notEqual(data(),first,"the rule near the part decides copper");
+      place(() => {
+        for (const v of [anchor,...near]) board.items.splice(board.items.indexOf(v),1);
+        project.library.splice(project.library.indexOf(partDef),1); defs.delete(partDef.id);
+        WaffleProjectRules.edit(project, book => {
+          book.list.splice(book.list.findIndex(r => r.id === "near-clearance"),1);
+          for (const r of book.list) if (r.type === "clearance") r.priority--;
+        });
+      });
+      await settle("the rule and its part are removed");
+      check("without the rule near a part");
+    }
   }
   place(() => { board.items.splice(board.items.indexOf(via),1); });
   await settle("the via is deleted");
