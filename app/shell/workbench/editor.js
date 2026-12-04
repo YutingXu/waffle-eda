@@ -1026,6 +1026,12 @@
     // The fields act on the objects the panel was built for: another object under a selected id is a new panel.
     const items=selectedItems();
     if(items.length!==built.items.length||items.some((item,k)=>item!==built.items[k]))return false;
+    // A part's panel says what the part serves (its placement role, support-placement.js), which follows
+    // the other parts: what each is, its nets, its value. A part that only moved or turned leaves that as it was.
+    if(items.some(i=>i.kind==="part"))for(const x of S.objects.values()){
+      if(x.was?.kind!=="part"&&x.now?.kind!=="part")continue;
+      if(!x.was||!x.now||!placedOnly(x.was.item,x.now.item))return false;
+    }
     let placed=null;
     for(const id of selectedIds){
       const x=S.objects.get(id);if(!x)continue;
