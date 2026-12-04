@@ -137,14 +137,22 @@ for(const id of ["light","hc","classic"]){
   }
   // accentRoles composites translucent surfaces over panel (does not strip alpha) and follows explicit theme polarity.
   {
-    const darkPalette={...T.PRESETS.dark.tokens,hover:"#ffffff20",accent:"#0a84ff"};
+    const baseDarkAccent=T.accentRoles(T.PRESETS.dark.tokens,"dark")["accent-text"];
+    const darkPalette={...T.PRESETS.dark.tokens,hover:"#ffffff44",accent:"#0a84ff"};
     const darkRoles=T.accentRoles(darkPalette,"dark");
-    assert.ok(C.contrast(darkRoles["accent-text"],C.over("#ffffff20",darkPalette.panel))>=4.5,"translucent hover composited over panel");
-    // A light-tinted surface in a dark-polarity theme still uses dark's 14% tint when family="dark".
-    const lightBase={...T.PRESETS.light.tokens,accent:"#104f95"};
-    assert.equal(T.accentRoles(lightBase,"light")["accent-text"],T.accentRoles(lightBase)["accent-text"]);
+    assert.notEqual(darkRoles["accent-text"],baseDarkAccent,"translucent hover lighter than pressed nudges accent-text");
+    assert.ok(C.contrast(darkRoles["accent-text"],C.over("#ffffff44",darkPalette.panel))>=4.5,"translucent hover composited over panel");
+    // Explicit family controls the accent tint strength (14% dark vs 12% light) and polarity.
+    const borderlineDark={...T.PRESETS.dark.tokens,panel:"#303030",chrome:"#2b2b2b","panel-head":"#3b3b3b",
+      hover:"#303030",raised:"#303030","button-hover":"#303030",pressed:"#303030","layer-on":"#303030","menu-bg":"#303030",field:"#222222",
+      accent:"#7bb7ff"};
+    const asDark=T.accentRoles(borderlineDark,"dark")["accent-text"];
+    const asLight=T.accentRoles(borderlineDark,"light")["accent-text"];
+    assert.notEqual(asDark,asLight,"explicit family changes accent-text derivation");
+    assert.ok(C.contrast(asDark,C.mix(borderlineDark["panel-head"],borderlineDark.accent,.14))>=4.5,"dark 14% accent tint clears 4.5:1");
   }
-  // Pre-paint cache invalidation: stale unversioned or older-version entries are ignored and purged.
+  // Pre-paint cache invalidation: stale unversioned or older-version entries are ignored and purged,
+  // and a custom user:* light theme with an unversioned v1 cache does not clobber systemDark on upgrade.
   {
     const staleEntry={name:"Haze",base:"light",family:"light",scheme:"light",tokens:{panel:"#efece7",danger:"#b3261e"},syntax:{},pcb:{},sch:{}};
     const prevResolver=L.entryFor;
@@ -155,7 +163,21 @@ for(const id of ["light","hc","classic"]){
     assert.equal(T.entry("haze"),null,"unversioned stale cache entry is ignored");
     assert.equal(T.entry("user:old"),null,"v1 stale cache entry is ignored");
     assert.equal(store.has(T.CACHE),false,"stale cache key is purged when no current-version entries remain");
+    // Upgrade simulation: saved custom light theme whose v1 cache entry was just purged before theme-library loads.
+    store.set(T.CACHE,JSON.stringify({"user:custom-light":staleEntry}));
+    store.set(T.STORE,JSON.stringify({preset:"user:custom-light",followSystem:false,systemLight:"user:custom-light",systemDark:"dark"}));
+    T.useStorage(storage);
+    assert.equal(T.get().preset,"user:custom-light");
+    assert.equal(T.get().systemDark,"dark","unknown-family user light theme does not clobber systemDark");
     T.useResolver(prevResolver);
+    const customLightId=L.saveUser({"atrium-theme":1,name:"Custom Light",type:"light"},"user:custom-light");
+    assert.equal(customLightId,"user:custom-light");
+    assert.doesNotThrow(()=>T.set({fontSize:13}),"subsequent set() succeeds after v1 cache purge");
+    assert.doesNotThrow(()=>T.toggle(),"subsequent toggle() succeeds after v1 cache purge");
+    assert.equal(T.effectivePreset(),"dark","toggle switches from custom light to systemDark");
+    T.toggle();
+    assert.equal(T.effectivePreset(),"user:custom-light","toggle switches back to custom light");
+    L.removeUser(customLightId);
     store.delete(T.STORE);
     T.useStorage(storage);
   }

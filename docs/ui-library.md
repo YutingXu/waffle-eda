@@ -241,7 +241,7 @@ The `.ui-choice` label paints checked borders or halos around its native radio. 
 - **Use** a badge for a state label (Draft, Stale, Offline), a count beside a label or tab, and a dot for a live or connection state beside text.
 - **Markup** `<span class="ui-badge" data-tone="warning">Stale</span>`, `<span class="ui-count">12</span>` (`data-tone="danger" data-strong` gives the solid red count), `<span class="ui-dot" data-tone="success" data-pulse>` (`data-pulse` adds a still halo for a live state; `data-tone="insight"` is the Design Insights violet for hint-tier problems). `K.badge(text, tone)`, `K.count(n, {tone, strong})`, `K.dot(tone, {pulse, label})`.
 - **Tokens** status ink on its tint (`--success` on `--tint-success`, and so on), `--r-pill`, `--fs-11` (`--fs-10` for counts).
-- **Outline** `.ui-badge[data-outline]` is the compact outline label for fabrication profiles. In a selected row it follows the row's selection ink.
+- **Outline** `.ui-badge[data-outline]` is the compact outline label for fabrication profiles. In a selected row it follows the row's selection ink, and filled `.ui-badge` and non-strong `.ui-count` pills switch to a transparent, selection-ink outlined face so they stay readable over `--selection`.
 - **Don't** use a badge as a button.
 
 <a id="avatar"></a>

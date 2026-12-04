@@ -387,7 +387,7 @@ details[open] > [data-hover=raised]:not([aria-expanded=false]) {background:var(-
 .ui-project-row > .tree-icon {grid-column:2;width:var(--s-16);height:var(--s-16);color:var(--icon-sch)}
 :is(.ui-row,.ui-project-row):where(:not(.ui-list[data-select-on-focus]:not(:focus) .ui-row)):is([aria-selected=true],[aria-current=true],[aria-pressed=true],[aria-checked=true]) {background:var(--ui-row-selected-fill,var(--selection));color:var(--ui-row-selected-ink,var(--selection-ink))}
 :is(.ui-row):where(:not(.ui-list[data-select-on-focus]:not(:focus) .ui-row)):is([aria-selected=true],[aria-current=true],[aria-pressed=true],[aria-checked=true]) :is(.ui-row-detail,.ui-row-subtitle,.ui-row-meta,.ui-row-icon) {color:var(--ui-row-selected-meta,inherit)}
-:is(.ui-row):where(:not(.ui-list[data-select-on-focus]:not(:focus) .ui-row)):is([aria-selected=true],[aria-current=true],[aria-pressed=true],[aria-checked=true]) :is(.ui-badge:where(:not([data-outline])),.ui-count:not([data-tone])) {background:transparent;outline:1px solid color-mix(in srgb,var(--selection-ink) 45%,transparent);outline-offset:-1px;color:var(--selection-ink)}
+:is(.ui-row):where(:not(.ui-list[data-select-on-focus]:not(:focus) .ui-row)):is([aria-selected=true],[aria-current=true],[aria-pressed=true],[aria-checked=true]) :is(.ui-badge:where(:not([data-outline])),.ui-count:not([data-strong])) {background:transparent;outline:1px solid color-mix(in srgb,var(--selection-ink) 45%,transparent);outline-offset:-1px;color:var(--selection-ink)}
 :is(.ui-row):is(:disabled,[aria-disabled=true]) {color:var(--ui-row-disabled-ink,var(--muted))}
 :is(.ui-row)[data-state=broken] :is(.ui-row-title) {color:var(--error);text-decoration:line-through var(--error)}
 :is(.ui-row)[data-state=pending] {color:var(--muted)}

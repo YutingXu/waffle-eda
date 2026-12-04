@@ -156,6 +156,29 @@ assert.deepEqual(presets, ["dark", "light", "hc"]);
       assert.ok(x.ratio >= x.min - .01, sample.name + " resolved --" + x.token + " on --" + x.tint + " / --" + x.on + " " + x.ratio);
     }
   }
+  // Warning/error aliases stay synced even when TEXT nudges warn-ink on panel-head before TINT_PAIRS runs,
+  // and solid TEXT warnings for danger/warning do not duplicate error-ink/warn-ink warnings.
+  {
+    const warnSync = V.convert({name:"WarnSync", type:"dark", colors:{
+      "editor.background":"#1d1d1d", "sideBar.background":"#303030", "sideBarSectionHeader.background":"#3b3b3b",
+      foreground:"#e2e2e2", "editorWarning.foreground":"#c89220", errorForeground:"#c83c36"
+    }});
+    assert.equal(warnSync.tokens["warn-ink"], warnSync.tokens.warning, "warn-ink stays synced with tint-nudged warning");
+    assert.equal(warnSync.tokens["error-ink"], warnSync.tokens.danger, "error-ink stays synced with tint-nudged danger");
+    const panelErrWarns = warnSync.report.warnings.filter(w => /^errorForeground on sideBar\.background is /.test(w));
+    assert.equal(panelErrWarns.length, 1, "no duplicate solid warning for danger vs error-ink on panel");
+    const dangerAdj = warnSync.report.adjusted.find(a => a.token === "danger");
+    assert.equal(dangerAdj?.source, "errorForeground", "danger adjustment records mapped VS Code source key");
+    // HC neutral --soft warning/adjustment omits " over " and tint field (#747474 passes on #fff surfaces, fails on #f2f2f2 soft).
+    const hcSoft = V.convert({name:"BadHCLight", type:"hcLight", colors:{
+      "editor.background":"#ffffff", "sideBar.background":"#ffffff", "titleBar.activeBackground":"#ffffff",
+      "sideBarSectionHeader.background":"#ffffff", "menu.background":"#ffffff", foreground:"#000000", descriptionForeground:"#747474"
+    }});
+    const softWarn = hcSoft.report.warnings.find(w => /descriptionForeground on --soft is /.test(w));
+    assert.ok(softWarn && !/ over /.test(softWarn), "HC --soft warning omits 'over': " + softWarn);
+    const softAdj = hcSoft.report.adjusted.find(a => a.token === "muted" && a.on === "soft");
+    assert.ok(softAdj && !("tint" in softAdj), "HC --soft adjustment omits tint");
+  }
   assert.equal(V.toDocument({type:"hcLight", colors:{"editor.background":"#ffffff"}}).doc.type, "hc-light");
   const id = Lib.saveUser(V.toDocument(V.EXAMPLES[0].json).doc);
   assert.match(id, /^user:/); Lib.removeUser(id);

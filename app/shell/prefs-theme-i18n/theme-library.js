@@ -360,7 +360,7 @@ globalThis.WaffleThemes = (() => {
           if (bg !== "panel" && isDark(back) !== dark) continue;
           const next = hcSolid
             ? legible(ink, fill, min)
-            : legibleOnTint(ink, back, alphas[role], min, fg === tint ? null : opaque(t, back), inkEnd);
+            : legibleOnTint(ink, back, alphas[role], min, fg === tint ? null : opaque(t, back), isDark(back) ? W : B);
           tokens[fg] = next;
           // Keep derived status aliases in step with their nudged semantic token.
           if (fg === "danger" && syncError) tokens["error-ink"] = next;

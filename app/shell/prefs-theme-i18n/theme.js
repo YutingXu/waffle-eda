@@ -353,7 +353,9 @@ globalThis.WaffleTheme = (() => {
     }
     // Following the system keeps the chosen preset in step with its family slot.
     if (!out.followSystem) {
-      if (familyOf(out.preset) === "light") out.systemLight = out.preset; else out.systemDark = out.preset;
+      const fam = familyOf(out.preset);
+      if (fam === "light") out.systemLight = out.preset;
+      else if (fam === "dark") out.systemDark = out.preset;
     }
     return {ok:!errors.length, errors, value:out};
   }

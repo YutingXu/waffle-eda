@@ -279,12 +279,18 @@ async function checkTintedContrast(page, label, failures) {
     const composite = (...layers) => {
       ctx.clearRect(0, 0, 1, 1);
       for (const layer of layers) {
-        if (!layer) continue;
+        if (layer == null) continue;
+        if (!layer || !CSS.supports("color", layer)) throw new Error("invalid colour layer: " + JSON.stringify(layer));
         ctx.fillStyle = layer;
         ctx.fillRect(0, 0, 1, 1);
       }
       const [r, g, b] = ctx.getImageData(0, 0, 1, 1).data;
       return "rgb(" + r + ", " + g + ", " + b + ")";
+    };
+    const surfaceColor = surf => {
+      const value = rootStyle.getPropertyValue(surf).trim();
+      if (!value || !CSS.supports("color", value)) throw new Error(`missing or invalid surface ${surf}: ${JSON.stringify(value)}`);
+      return value;
     };
     // Extract the uniform tint colour from linear-gradient(C, C) on floating notices.
     const gradientTint = bgImage => {
@@ -315,7 +321,7 @@ async function checkTintedContrast(page, label, failures) {
         if (floating && !grad) out.push(`notice[${describe(node)}]: missing linear-gradient tint in backgroundImage (${cs.backgroundImage})`);
         const surfaces = floating ? ["--panel"] : ["--panel", "--chrome", "--panel-head"];
         for (const surf of surfaces) {
-          const fill = composite(rootStyle.getPropertyValue(surf).trim(), cs.backgroundColor, grad);
+          const fill = composite(surfaceColor(surf), cs.backgroundColor, grad);
           const ink = composite(fill, cs.color);
           const ratio = WaffleTheme.color.contrast(ink, fill);
           if (!Number.isFinite(ratio) || ratio < 4.5)
@@ -323,23 +329,32 @@ async function checkTintedContrast(page, label, failures) {
         }
       }
     }
-    // Selected-row badges and neutral counts keep >= 4.5:1 over --selection.
+    // Selected-row badges and non-strong counts (neutral & toned) keep >= 4.5:1 over --selection.
     const selRow = document.querySelector("#ui-row .ui-row[aria-selected=true]");
     if (!selRow) out.push("selected-row: missing #ui-row .ui-row[aria-selected=true]");
     else {
-      const probe = document.createElement("span");
-      probe.className = "ui-badge";
-      probe.textContent = "Current";
-      selRow.append(probe);
-      try {
-        const rcs = getComputedStyle(selRow), bcs = getComputedStyle(probe);
-        const fill = composite(rootStyle.getPropertyValue("--panel").trim(), rcs.backgroundColor, bcs.backgroundColor);
-        const ink = composite(fill, bcs.color);
-        const ratio = WaffleTheme.color.contrast(ink, fill);
-        if (!Number.isFinite(ratio) || ratio < 4.5)
-          out.push(`selected-row badge: ${Number.isFinite(ratio) ? ratio.toFixed(2) : String(ratio)}:1 (color=${ink} fill=${fill})`);
-      } finally {
-        probe.remove();
+      const probes = [
+        ["badge", "ui-badge", null, "Current"],
+        ["badge[danger]", "ui-badge", "danger", "Failed"],
+        ["count", "ui-count", null, "3"],
+        ["count[warning]", "ui-count", "warning", "12"],
+      ];
+      for (const [desc, cls, tone, text] of probes) {
+        const probe = document.createElement("span");
+        probe.className = cls;
+        if (tone) probe.dataset.tone = tone;
+        probe.textContent = text;
+        selRow.append(probe);
+        try {
+          const rcs = getComputedStyle(selRow), bcs = getComputedStyle(probe);
+          const fill = composite(surfaceColor("--panel"), rcs.backgroundColor, bcs.backgroundColor);
+          const ink = composite(fill, bcs.color);
+          const ratio = WaffleTheme.color.contrast(ink, fill);
+          if (!Number.isFinite(ratio) || ratio < 4.5)
+            out.push(`selected-row ${desc}: ${Number.isFinite(ratio) ? ratio.toFixed(2) : String(ratio)}:1 (color=${ink} fill=${fill})`);
+        } finally {
+          probe.remove();
+        }
       }
     }
     return [...new Set(out)];

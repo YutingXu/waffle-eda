@@ -322,22 +322,27 @@ globalThis.WaffleVSCode = (() => {
     // Contrast: nudge what fails. Backgrounds first (they never move), then inks in TEXT order,
     // followed by composited tint fills over panel, chrome and panel-head.
     const hc = kind === "hc" || kind === "hcLight", alphas = TINT_ALPHA[t._dark ? "dark" : "light"];
-    const inkEnd = t._dark ? "#ffffff" : "#000000";
     const tintBg = (bg, tint, role) => role === "neutral" && hc ? c.hex(t.soft) : c.mix(c.hex(t[bg]), c.hex(t[tint]), alphas[role]);
     const tintLabel = (tint, role) => role === "neutral" ? (hc ? "soft" : "button-face") : "tint-" + (tint === "ok-ink" ? "success" : tint);
+    const syncError = t["error-ink"] === t.danger, syncWarn = t["warn-ink"] === t.warning;
+    const warned = new Set();
     for (const [fg, bg, min] of TEXT) {
       if (!t[fg] || !t[bg]) continue;
       if (PANEL_INKS.has(fg) && bg !== "panel" && dark(t[bg]) !== t._dark) continue;
       const r = c.contrast(t[fg], t[bg]);
       if (r >= min - 1e-9) continue;
-      const explicit = !!(from[fg] || (fg === "danger" && from["error-ink"]) || (fg === "warning" && from["warn-ink"]));
-      const fixed = legible(t[fg], t[bg], min), entry = {token:fg, on:bg, ratio:+r.toFixed(2), min, to:fixed, after:ratio(fixed, t[bg]), source:from[fg] || null};
-      if (explicit) report.warnings.push((from[fg] || fg) + " on " + (from[bg] || bg) + " is " + entry.ratio + ":1 (WCAG needs " + min + ":1)" + (opts.fix === false ? "." : "; raised to " + entry.after + ":1."));
+      const srcKey = from[fg] || (fg === "danger" && from["error-ink"]) || (fg === "warning" && from["warn-ink"]) || null;
+      const explicit = !!srcKey;
+      const fixed = legible(t[fg], t[bg], min), entry = {token:fg, on:bg, ratio:+r.toFixed(2), min, to:fixed, after:ratio(fixed, t[bg]), source:srcKey};
+      const warnKey = srcKey ? srcKey + "\0" + (from[bg] || bg) : null;
+      if (explicit && !warned.has(warnKey)) {
+        warned.add(warnKey);
+        report.warnings.push(srcKey + " on " + (from[bg] || bg) + " is " + entry.ratio + ":1 (WCAG needs " + min + ":1)" + (opts.fix === false ? "." : "; raised to " + entry.after + ":1."));
+      }
       if (opts.fix !== false || !explicit) { t[fg] = fixed; report.adjusted.push(entry); }
       // Keep the dependent shades in step.
       if (fg === "accent") t["on-accent"] = t["on-accent-2"] = t["accent-btn-ink"] = c.bestInk(t.accent, "#141414", "#ffffff");
     }
-    const syncError = t["error-ink"] === t.danger, syncWarn = t["warn-ink"] === t.warning;
     for (let pass = 0; pass < 2; pass++) for (const [fg, tint, role, min] of TINT_PAIRS) {
       const hcSolid = role === "neutral" && hc;
       for (const bg of hcSolid ? ["soft"] : TINT_SURFACES) {
@@ -348,10 +353,14 @@ globalThis.WaffleVSCode = (() => {
         if (r >= min - 1e-9) continue;
         const srcKey = from[fg] || (fg === "danger" && from["error-ink"]) || (fg === "warning" && from["warn-ink"]) || null;
         const explicit = !!srcKey, tname = tintLabel(tint, role);
-        const fixed = hcSolid ? legible(t[fg], fill, min) : legibleOnTint(t[fg], back, alphas[role], min, fg === tint ? null : c.hex(t[tint]), inkEnd);
+        const fixed = hcSolid ? legible(t[fg], fill, min) : legibleOnTint(t[fg], back, alphas[role], min, fg === tint ? null : c.hex(t[tint]), dark(back) ? "#ffffff" : "#000000");
         const afterFill = hcSolid ? fill : c.mix(back, fg === tint ? fixed : c.hex(t[tint]), alphas[role]);
-        const entry = {token:fg, on:bg, tint:tname, ratio:+r.toFixed(2), min, to:fixed, after:ratio(fixed, afterFill), source:srcKey};
-        if (explicit && pass === 0) report.warnings.push(srcKey + " on --" + tname + " over " + (from[bg] || bg) + " is " + entry.ratio + ":1 (WCAG needs " + min + ":1)" + (opts.fix === false ? "." : "; raised to " + entry.after + ":1."));
+        const entry = hcSolid
+          ? {token:fg, on:"soft", ratio:+r.toFixed(2), min, to:fixed, after:ratio(fixed, afterFill), source:srcKey}
+          : {token:fg, on:bg, tint:tname, ratio:+r.toFixed(2), min, to:fixed, after:ratio(fixed, afterFill), source:srcKey};
+        if (explicit && pass === 0) report.warnings.push(hcSolid
+          ? srcKey + " on --soft is " + entry.ratio + ":1 (WCAG needs " + min + ":1)" + (opts.fix === false ? "." : "; raised to " + entry.after + ":1.")
+          : srcKey + " on --" + tname + " over " + (from[bg] || bg) + " is " + entry.ratio + ":1 (WCAG needs " + min + ":1)" + (opts.fix === false ? "." : "; raised to " + entry.after + ":1."));
         if (opts.fix !== false || !explicit) {
           t[fg] = fixed; report.adjusted.push(entry);
           if (fg === "danger" && syncError) t["error-ink"] = fixed;
