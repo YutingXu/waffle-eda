@@ -104,7 +104,7 @@ globalThis.WaffleCrossProbe = (() => {
       let member = instances.get(inst.id);
       if (!member) instances.set(inst.id, member = {doc:inst.doc, instance:inst.id, ids:new Set(), pins:[]});
       for (const wire of net.wires) if (!A().isImplicitWire?.(wire)) member.ids.add(wire.id);
-      for (const source of net.sources) member.ids.add(source.item.id);
+      for (const source of net.sources) if (!A().isImplicitWire?.(source.item)) member.ids.add(source.item.id);
     }
     for (const p of compiled.pins) docs.get(p.doc.id)?.get(p.instance)?.pins.push(p);
     memberCache.set(compiled, docs);

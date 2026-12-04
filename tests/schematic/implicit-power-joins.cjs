@@ -5,7 +5,7 @@
 const assert = require("node:assert/strict");
 const {appFile} = require("../support/app-source-paths.cjs");
 for (const name of [
-  "model", "connectivity", "parts", "sch-objects", "spatial", "placement",
+  "model", "connectivity", "parts", "sch-objects", "hierarchy", "spatial", "placement",
   "undo-store", "pcb-appearance", "sch-appearance", "canvas", "nav-common", "crossprobe",
   "paste-plan", "edit-selection", "paste-special", "selection-clipboard",
   "sch-place", "wire-edit", "sch-author", "sch-similar", "dynamic-symbol", "prefs",
@@ -1258,6 +1258,59 @@ function makeFixture() {
     assert.equal(c.byPin.get(u2.id + "/1"), undefined);
     A.validate(project);
   }
+
+  // (b) Shared pin + implicitNet wire with different deltas preserves GND on BOTH U1 and U2.
+  {
+    const project = A.project("GuidesSharedImplicitDiff", [symDef]);
+    const doc = project.documents[0], defs = new Map([[symDef.id, symDef]]);
+    const u1 = A.instantiate(project, symDef, [0, 0]);
+    const u2 = A.instantiate(project, symDef, [10.16, 0]);
+    u2.mirror = true; // u1 pin 2 and u2 pin 2 both sit at [5.08, 0]
+    const wShared = {id: A.id(), kind: "wire", points: [[5.08, 0], [5.08, 0]], net: "GND", implicitNet: true};
+    doc.items.push(u1, u2, wShared);
+    assert.ok(A.same(A.pins(u1, symDef, "schematic")[1].at, [5.08, 0]));
+    assert.ok(A.same(A.pins(u2, symDef, "schematic")[1].at, [5.08, 0]));
+    G.applyPlan(doc, defs, {moves: [{id: u1.id, dx: -5.08, dy: 0}, {id: u2.id, dx: 5.08, dy: 0}]});
+    const c = A.connectivity(doc, defs);
+    assert.equal(c.byPin.get(u1.id + "/2"), "GND", "different-delta applyPlan keeps GND on U1");
+    assert.equal(c.byPin.get(u2.id + "/2"), "GND", "different-delta applyPlan keeps GND on U2");
+    A.validate(project);
+  }
+
+  // (c) Shared pin + regular wire with different deltas preserves SIG on BOTH U1 and U2.
+  {
+    const project = A.project("GuidesSharedWireDiff", [symDef]);
+    const doc = project.documents[0], defs = new Map([[symDef.id, symDef]]);
+    const u1 = A.instantiate(project, symDef, [0, 0]);
+    const u2 = A.instantiate(project, symDef, [10.16, 0]);
+    u2.mirror = true; // u1 pin 2 and u2 pin 2 both sit at [5.08, 0]
+    const wSig = {id: A.id(), kind: "wire", points: [[5.08, 0], [5.08, 7.62]], net: "SIG"};
+    doc.items.push(u1, u2, wSig);
+    G.applyPlan(doc, defs, {moves: [{id: u1.id, dx: -5.08, dy: 0}, {id: u2.id, dx: 5.08, dy: 0}]});
+    const c = A.connectivity(doc, defs);
+    assert.equal(c.byPin.get(u1.id + "/2"), "SIG", "different-delta applyPlan keeps regular wire SIG on U1");
+    assert.equal(c.byPin.get(u2.id + "/2"), "SIG", "different-delta applyPlan keeps regular wire SIG on U2");
+    A.validate(project);
+  }
+
+  // (d) Shared pin with identical deltas moves cleanly together without a spurious branch spur.
+  {
+    const project = A.project("GuidesSharedSameDelta", [symDef]);
+    const doc = project.documents[0], defs = new Map([[symDef.id, symDef]]);
+    const u1 = A.instantiate(project, symDef, [0, 0]);
+    const u2 = A.instantiate(project, symDef, [10.16, 0]);
+    u2.mirror = true; // both pin 2s at [5.08, 0]
+    const wShared = {id: A.id(), kind: "wire", points: [[5.08, 0], [5.08, 0]], net: "GND", implicitNet: true};
+    doc.items.push(u1, u2, wShared);
+    const itemsBefore = doc.items.length;
+    G.applyPlan(doc, defs, {moves: [{id: u1.id, dx: 5.08, dy: 0}, {id: u2.id, dx: 5.08, dy: 0}]});
+    assert.equal(doc.items.length, itemsBefore, "identical-delta applyPlan creates no spurious branch spur");
+    assert.ok(A.same(wShared.points[0], [10.16, 0]));
+    const c = A.connectivity(doc, defs);
+    assert.equal(c.byPin.get(u1.id + "/2"), "GND");
+    assert.equal(c.byPin.get(u2.id + "/2"), "GND");
+    A.validate(project);
+  }
 }
 
 // 30. Multi-part mirrorItems() carries netlabels cleanly across swapping pins (both with and without implicit wires).
@@ -1300,25 +1353,52 @@ function makeFixture() {
 // 31. CrossProbe, PaletteActions, CommandsHeadless duplicate, SchSimilar, Prefs autoJunctions, and DynamicSymbol settle ignore implicitNet wires.
 {
   const {project, doc, defs, def, part, wEp, w7, wIn, pinAt} = makeFixture();
-  // CrossProbe.netObjects excludes invisible implicitNet wires from returned IDs while keeping pin bounds.
+  // CrossProbe.netObjects & compiledNetMembers exclude invisible implicitNet wires (including via net.sources).
   const gndObjs = XP.netObjects(doc, defs, "GND");
   assert.ok(!gndObjs.ids.includes(wEp.id) && !gndObjs.ids.includes(w7.id), "CrossProbe.netObjects excludes implicitNet wires");
   assert.ok(gndObjs.box, "CrossProbe.netObjects still computes pin bounds for GND");
+  const compiled = WaffleHierarchy.compile(project);
+  const gndCompiled = compiled.nets.find(n => n.name === "GND");
+  assert.ok(gndCompiled, "compiled hierarchy contains GND net");
+  const members = XP.compiledNetMembers(gndCompiled);
+  for (const instMap of members.values()) for (const m of instMap.values()) {
+    assert.ok(!m.ids.has(wEp.id) && !m.ids.has(w7.id), "compiledNetMembers excludes implicitNet wires from both net.wires and net.sources");
+  }
 
-  // PaletteActions.context does not treat an implicitNet wire as a dangling wire end, nor let it suppress a real dangling end.
+  // PaletteActions.context does not treat an implicitNet wire as a dangling wire end (including on a hidden pin),
+  // nor let it suppress a real dangling end.
   const ep = pinAt("EP");
   const ctx = new Proxy({save() {}, restore() {}, measureText: t => ({width: String(t).length * 6})}, {get: (o, k) => o[k] ?? (() => {})});
   const view = WaffleCanvas.create({getContext: () => ctx, getBoundingClientRect: () => ({width: 800, height: 600})});
   view.fit(doc, defs);
   const mockHost = {doc: () => doc, defs: () => defs, view: () => view, hitAt: () => null, snapAt: p => p, highlight: () => ""};
   const palCtx = PA.context(mockHost, {kind: "schematic", point: ep});
-  assert.equal(palCtx.dangling, false, "implicitNet wire alone is not flagged as a dangling wire end");
+  assert.equal(palCtx.dangling, false, "implicitNet wire on visible pin is not flagged as dangling");
+  const hidDef = {
+    id: "def-pal-hidden",
+    name: "PalHidden",
+    prefix: "U",
+    value: "PH",
+    symbol: {
+      shapes: [{kind: "path", points: [[-2.54, -2.54], [2.54, -2.54], [2.54, 2.54], [-2.54, 2.54]], closed: true}],
+      pins: [{number: "1", name: "VDD", x: 5.08, y: 0, electrical: 7, hidden: true}]
+    }
+  };
+  project.library.push(hidDef); defs.set(hidDef.id, hidDef);
+  const hidPart = A.instantiate(project, hidDef, [100, 100]);
+  const hidPin = A.pins(hidPart, hidDef, "schematic")[0].at;
+  const hidImp = {id: A.id(), kind: "wire", points: [hidPin.slice(), hidPin.slice()], net: "VDD", implicitNet: true};
   const dangWire = {id: A.id(), kind: "wire", points: [[80, 80], [90, 80]]};
   const dangImp = {id: A.id(), kind: "wire", points: [[90, 80], [90, 80]], net: "GND", implicitNet: true};
-  doc.items.push(dangWire, dangImp);
-  const palCtx2 = PA.context(mockHost, {kind: "schematic", point: [90, 80]});
+  doc.items.push(hidPart, hidImp, dangWire, dangImp);
+  const view2 = WaffleCanvas.create({getContext: () => ctx, getBoundingClientRect: () => ({width: 800, height: 600})});
+  view2.fit(doc, defs);
+  const mockHost2 = {doc: () => doc, defs: () => defs, view: () => view2, hitAt: () => null, snapAt: p => p, highlight: () => ""};
+  const palCtxHid = PA.context(mockHost2, {kind: "schematic", point: hidPin});
+  assert.equal(palCtxHid.dangling, false, "implicitNet wire on hidden power pin is not flagged as dangling");
+  const palCtx2 = PA.context(mockHost2, {kind: "schematic", point: [90, 80]});
   assert.equal(palCtx2.dangling, true, "implicitNet wire does not mask a real dangling wire end");
-  doc.items.pop(); doc.items.pop();
+  doc.items.splice(doc.items.length - 4, 4);
 
   // CommandsHeadless duplicate excludes implicitNet wires from reported count/items while still copying them onto the duplicated part.
   const dupRes = CH.run(project, "duplicate", {document_id: doc.id, ids: [part.id], dx: 30.48, dy: 0});
