@@ -443,6 +443,63 @@ assert.deepEqual(clean(withEngine(false, () => core.solve(packed))), clean(engin
     assert.ok(plan.planKept >= steps - 6, "the groups were kept between solves: " + JSON.stringify(plan));
     console.log("engine-pour: over " + steps + " edits of " + obstacles.length + " clustered obstacles the cache kept its groups " + plan.planKept + " times; islands equal fresh solves");
   }
+  // Stage 2 with island shaping through the cache (PourCore shapedSolve): the copper of a pour among
+  // clustered obstacles, less earlier copper, with Remove Necks and with Outlines Only, anchors and
+  // Remove Dead Copper. Obstacles move, go and come; some pinch the copper into necks and slivers.
+  // Each island's erosion and growth is kept by content and the two overlays by groups, and the
+  // islands, their links and their order must equal the one-call solve every time.
+  for (const shaping of [1, 2]) {
+    const K = 7, counts = {}, pitch = 520, side = 14, span = 800 + side * pitch;
+    let obstacles = [];
+    for (let i = 0; i < side; i++) for (let j = 0; j < side; j++) {
+      const x = 400 + i * pitch, y = 400 + j * pitch;
+      obstacles.push(disc(2, x, y, 110 + Math.round(r() * 60), 10, 1));
+      if (r() < .5) obstacles.push(disc(2, x + 170 + Math.round(r() * 60), y + 30, 90, 8, 1));
+      if (r() < .3) obstacles.push(disc(2, x - 40, y + 230 + Math.round(r() * 50), 100, 9, 1));
+    }
+    // Bars across the whole pour cut the copper into a dozen islands and more; the copper between a
+    // bar and a disc is a neck. One bar stops short, so two of the islands join by a wide passage.
+    const bar = (x0, y0, x1, y1) => ({cls: 2, sign: 1, tags: null, ring: Int32Array.from([x0, y0, x1, y0, x1, y1, x0, y1])});
+    for (const i of [3, 7, 10]) obstacles.push(bar(400 + i * pitch + 350, -50, 400 + i * pitch + 390, i === 7 ? span - 1300 : span + 50));
+    for (const j of [4, 9]) obstacles.push(bar(-50, 400 + j * pitch + 350, span + 50, 400 + j * pitch + 390));
+    const outline = {cls: 0, sign: 1, tags: null, ring: Int32Array.from([0, 0, span, 0, span, span, 0, span])};
+    // A ring-shaped obstacle clear of the others: the copper inside it is an island within a convex
+    // hole of the copper around it. A small obstacle comes and goes in that island; with it there the
+    // island has a convex hole of its own, which counts in the outer copper's hole (shapedSolve step
+    // 3), so the outer copper's erosion is grown again although the copper itself did not change.
+    const well = [disc(2, 7800, 3620, 150, 24, 1), {...disc(2, 7800, 3620, 110, 24, 1), sign: -1}], plug = disc(2, 7800, 3620, 40, 12, 1);
+    const earlier = [disc(6, 2 * pitch, 8 * pitch, 900, 40, null), bar(10 * pitch, 5 * pitch, 13 * pitch, 5 * pitch + 700), disc(6, 11 * pitch + 200, 11 * pitch + 300, 500, 24, null)].map(sh => ({...sh, cls: 6, tags: null}));
+    const anchors = [];
+    for (let i = 0; i < side; i += 2) for (let j = 0; j < side; j += 3) { const x = 400 + i * pitch + 260, y = 400 + j * pitch + 260; anchors.push(Int32Array.from([x, y, x + 30, y, x + 30, y + 30, x, y + 30])); }
+    const t = PP._internal.discTemplate(34, 2).t, k = t.length / 2, u = PP._internal.discTemplate(37, 2, k).t;
+    const keep = [Int32Array.from([300, 300, 700, 300, 700, 340, 300, 340])];
+    const morph = shaping === 1 ? {mode: 1, t, u, keep} : {mode: 2, t, keep};
+    const copy = list => list.map(sh => ({...sh, ring: sh.ring.slice(), tags: sh.tags ? sh.tags.slice() : null}));
+    let kept = new Map(), steps = 0, islands = 0;
+    for (let step = 0; step < 40; step++) {
+      if (step) {
+        const at = Math.floor(r() * obstacles.length), sh = obstacles[at], kind = step % 5;
+        const dx = Math.round((r() - .5) * 300), dy = Math.round((r() - .5) * 300), moved = {...sh, ring: sh.ring.map((v, i) => v + (i % 2 ? dy : dx))};
+        obstacles = obstacles.slice();
+        if (kind === 1) obstacles.splice(at, 1);
+        else if (kind === 2) obstacles.splice(Math.floor(r() * obstacles.length), 0, moved);
+        else obstacles[at] = moved;
+      }
+      // Stage 1's copper, as stage 2 takes it: every ring of its islands in class 0.
+      const first = engine.pourSolve({shapes: copy([outline, ...obstacles, ...well, ...(step % 20 >= 10 ? [plug] : [])]), K: 6, hasBoard: false, anchors: [], removeDead: false, minArea: 0, minSize: 0}), shapes = [];
+      for (const isl of first.islands) { shapes.push({cls: 0, sign: 1, ring: isl.ring, tags: isl.tags}); for (const h of isl.holes) shapes.push({cls: 0, sign: 1, ring: h.ring, tags: h.tags}); }
+      const task = {shapes: [...shapes, ...copy(earlier)], K, hasBoard: false, anchors, removeDead: step % 3 !== 0, minArea: step % 4 === 1 ? 40000 : 0, minSize: 0, morph};
+      const cache = {previous: kept, next: new Map(), content: true, stats: counts, witness: false};
+      const got = core.solve(task, cache), want = engine.pourSolve(task);
+      kept = cache.next; steps++; islands += want.islands.length;
+      assert.deepEqual(clean(got).islands, clean(want).islands, "island shaping in kept steps, mode " + shaping + ", step " + step);
+      assert.equal(got.stats.passes, want.stats.passes, "the main overlay's passes, step " + step);
+    }
+    assert.equal(counts.shaped, steps, "every solve went by the kept steps: " + JSON.stringify(counts));
+    assert.ok(islands > 8 * steps && counts.eroded < counts.shapedIslands / 4, "most islands kept their erosion: " + JSON.stringify(counts));
+    if (shaping === 1) assert.ok(counts.dilated < counts.erodedIslands / 4, "most islands of the erosion kept their growth: " + JSON.stringify(counts));
+    console.log("engine-pour: " + (shaping === 1 ? "Remove Necks" : "Outlines Only") + " in kept steps equals the one-call solve over " + steps + " edits (" + islands + " islands; " + JSON.stringify({eroded: counts.eroded, of: counts.shapedIslands, grown: counts.dilated, ofEroded: counts.erodedIslands, planKept: counts.planKept, planJoined: counts.planJoined}) + ")");
+  }
   console.log("engine-pour: " + witnesses + " snap witnesses stand in " + trials + " trials; over " + edits + " edits the component cache counted " + JSON.stringify(solvesWindowed));
 }
 

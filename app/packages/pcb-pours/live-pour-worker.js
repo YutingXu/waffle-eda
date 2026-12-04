@@ -68,13 +68,14 @@
     }
   }
   const NONE = new Map();
-  // Which solves keep their solved components between refills (the key of the pour's cache in its
-  // solve worker). Stage 1: its input is the pour's every object and an edit changes a few of its
-  // components. Stage 3's first solve: the spokes against the obstacles round them are hundreds of
-  // small components (773 in a 100,000-object pour, none over a tenth of it). Stage 2 and the join of
-  // stage 3 (part 1) take the copper whole, and most of it is one component that changes with any
-  // of its rings: a kept component saves them nothing (measured), and they run on any worker.
-  const keyOf = ({id, stage, part}) => id == null ? null : stage === 1 ? id + ":1" : stage === 3 && !part ? id + ":3" : null;
+  // Which solves keep what they solved between refills (the key of the pour's cache in its solve
+  // worker). Stage 1: its input is the pour's every object and an edit changes a few of its
+  // components. Stage 2: the components of its two overlays, and each island's shaping (PourCore
+  // shapedSolve). Stage 3's first solve: the spokes against the obstacles round them are hundreds of
+  // small components (773 in a 100,000-object pour, none over a tenth of it). The join of stage 3
+  // (part 1) takes the copper whole, most of it one component that changes with any of its rings: a
+  // kept component saves it nothing (measured), and it runs on any worker.
+  const keyOf = ({id, stage, part}) => id == null ? null : stage === 1 ? id + ":1" : stage === 2 ? id + ":2" : stage === 3 && !part ? id + ":3" : null;
   // A refill that did not finish leaves the sessions and the signed rows (area.basis) of an unknown
   // revision: the next refill solves and signs in full.
   const forget = () => { area?.sessions.clear(); area?.basis?.clear(); };

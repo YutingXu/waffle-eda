@@ -915,7 +915,8 @@ globalThis.WafflePolygonPour=(()=>{
     // A task's shapes in independent groups: {n (edges), boxes, ordered: [{indices, weight, base}]}
     // (heaviest first; base: the winding of the other groups, constant over the group), or null.
     function* partitionGroups(task,local=false) {
-      if(!globalThis.WaffleEngine?.components || task.shapes.length<2 || !Number.isInteger(task.K) || task.K<6 || task.K>4096)return null;
+      // (task.inside: the three classes of island shaping's last overlay, shapedSolve)
+      if(!globalThis.WaffleEngine?.components || task.shapes.length<2 || !Number.isInteger(task.K) || task.K<(task.inside?3:6) || task.K>4096)return null;
       const shapes=task.shapes,n=shapes.reduce((v,s)=>v+s.ring.length/2,0);
       // A revisited tile can reuse entire boundaries locally. A cold parallel
       // solve also has to earn back packing, dispatch and the global trace.
@@ -974,7 +975,7 @@ globalThis.WafflePolygonPour=(()=>{
         batch.weight+=group.weight;
       }
       if(initial)binsOut.unshift(initial);
-      return binsOut.filter(b=>b.groups.length).map(b=>({first:b===initial,groups:b.groups,shapes:b.shapes,K:task.K,hasBoard:task.hasBoard,anchors:[],minArea:0,minSize:0}));
+      return binsOut.filter(b=>b.groups.length).map(b=>({first:b===initial,groups:b.groups,shapes:b.shapes,K:task.K,hasBoard:task.hasBoard,inside:task.inside||0,anchors:[],minArea:0,minSize:0}));
     }
     // A cell joins any original rings whose boundaries could meet there after rounding.
     // Whole rings travel together. No cell side clips copper or introduces a vertex.
@@ -1018,17 +1019,29 @@ globalThis.WafflePolygonPour=(()=>{
       const eq=(j,i)=>digests[2*j]===od[2*i]&&digests[2*j+1]===od[2*i+1];
       let a=0;while(a<N&&a<M&&eq(a,a))a++;
       let b=0;while(b<N-a&&b<M-a&&eq(N-1-b,M-1-b))b++;
-      const cap=Math.max(64,N>>3);
-      if(N-a-b>cap||M-a-b>cap)return null;
       // from[j]: the last task's shape that is shape j now; to[i]: where the last task's shape i is now.
+      // Between the common ends the shapes are matched by digest, each to the first of its kind not
+      // yet taken (a ring that changed early and another late leave everything between in place).
       const from=new Int32Array(N).fill(-1),to=new Int32Array(M).fill(-1);
       for(let i=0;i<a;i++){from[i]=i;to[i]=i;}
       for(let k=0;k<b;k++){from[N-1-k]=M-1-k;to[M-1-k]=N-1-k;}
+      let unmatched=Math.max(N,M)-a-b;
       if(N-a-b&&M-a-b){
-        const seen=new Map();
-        for(let i=a;i<M-b;i++){const key=od[2*i]+","+od[2*i+1];let l=seen.get(key);if(!l)seen.set(key,l=[]);l.push(i);}
-        for(let j=a;j<N-b;j++){const l=seen.get(digests[2*j]+","+digests[2*j+1]);if(l?.length){const i=l.shift();from[j]=i;to[i]=j;}}
+        // first: the first old shape of each digest; next: the following one of the same digest.
+        const first=new Map(),next=new Int32Array(M-a-b).fill(-1),last=new Map();
+        for(let i=a;i<M-b;i++){const key=od[2*i],l=last.get(key);if(l===undefined)first.set(key,i);else next[l-a]=i;last.set(key,i);}
+        let got=0;
+        for(let j=a;j<N-b;j++){
+          const key=digests[2*j];let i=first.get(key);
+          while(i!==undefined&&i>=0&&(to[i]>=0||od[2*i+1]!==digests[2*j+1]))i=next[i-a];
+          if(i===undefined||i<0)continue;
+          from[j]=i;to[i]=j;got++;
+          // The shapes before i of this digest are taken or of another second word: start after them next time.
+          if(first.get(key)===i)first.set(key,next[i-a]);
+        }
+        unmatched-=got;
       }
+      if(unmatched>Math.max(64,N>>3))return null;
       const G=old.groups.length,apart=new Uint8Array(G),ob=old.boxes,boxes=new Int32Array(4*N),came=[],moved=[];
       for(let i=a;i<M-b;i++)if(to[i]<0){apart[old.groupOf[i]]=1;moved.push(ob[4*i],ob[4*i+1],ob[4*i+2],ob[4*i+3]);}
       for(let j=0;j<N;j++){
@@ -1269,7 +1282,7 @@ globalThis.WafflePolygonPour=(()=>{
     // Why the last windowPatch declined, for the caller's counts.
     let windowWhy=null;
     // donor.witnesses (findWitnesses): with `proof`, null unless one stands clear of every window.
-    function windowPatch(donor,shapes,keys,boxes,exterior,K,hasBoard,proof=false){
+    function windowPatch(donor,shapes,keys,boxes,exterior,K,hasBoard,proof=false,inside=0){
       const decline=why=>{windowWhy=why;return null;};
       const R=donor.snapped.edges,nOld=donor.keys.length>>1,nNew=shapes.length,rows=R.length/6;
       // 1. The shapes both have, in order.
@@ -1332,7 +1345,7 @@ globalThis.WafflePolygonPour=(()=>{
         if(weight>total*WIN_SHARE)return decline("wide");
         included+=members.length;
         if(!members.length)continue;
-        const sub=globalThis.WaffleEngine?.pourSolve({K,hasBoard,minArea:0,minSize:0,shapes:members.map(i=>shapes[i]),anchors:[]},2,ext);
+        const sub=globalThis.WaffleEngine?.pourSolve({K,hasBoard,inside,minArea:0,minSize:0,shapes:members.map(i=>shapes[i]),anchors:[]},2,ext);
         if(!sub||sub.metrics[0]!==13)return decline(sub?"second round":"window solve");
         // The old rows that leave this window, by new shape and input edge.
         const crossing=new Map(),used=new Set();
@@ -1416,13 +1429,13 @@ globalThis.WafflePolygonPour=(()=>{
     // A batch first tests the ordinary split. Once any group witnesses a
     // crossing, all groups must use the same snap round, including earlier ones.
     function componentBatch(task,cache){
-      const {groups,shapes,K,hasBoard}=task,results=[],cap=componentWords();
+      const {groups,shapes,K,hasBoard}=task,inside=task.inside||0,results=[],cap=componentWords();
       let snap=!!task.snap,words=0;
       // Where each shape's words start (spans), when the batch came packed.
       const starts=task.packed?new Float64Array(task.nShapes+1):null;
       if(starts)spans(task,(d,from,end,cls,sign,k,nt)=>{starts[k+1]=end+Math.max(0,nt);});
       const parts=groups.map(g=>{
-        const n=g.indices.length,base={K,hasBoard,minArea:0,minSize:0};
+        const n=g.indices.length,base={K,hasBoard,inside,minArea:0,minSize:0};
         if(!task.packed)return {...base,shapes:shapes.slice(g.start,g.start+n),anchors:[]};
         // Each group is contiguous in the worker message. Hand its two spans
         // directly to WebAssembly, including when the group needs a second pass.
@@ -1470,7 +1483,7 @@ globalThis.WafflePolygonPour=(()=>{
           // Any failure inside the windowed solve means a full solve, never a failed pour.
           let patched=null;
           windowWhy=null;
-          if(donor&&(snap||donor.witnesses?.length))try{patched=windowPatch(donor,shapes,digests[i],entry.boxes,exterior,K,hasBoard,!snap);}catch{patched=null;}
+          if(donor&&(snap||donor.witnesses?.length))try{patched=windowPatch(donor,shapes,digests[i],entry.boxes,exterior,K,hasBoard,!snap,inside);}catch{patched=null;}
           if(donor&&cache.stats){const k=patched?"windowed":snap||donor.witnesses?.length?"declined: "+(windowWhy||"error"):"windowUnproven";cache.stats[k]=(cache.stats[k]||0)+1;}
           if(patched){
             entry.snapped=patched;entry.witnesses=patched.witnesses;
@@ -1535,8 +1548,114 @@ globalThis.WafflePolygonPour=(()=>{
     function solvePiece(task){
       return task.groups?componentBatch(task):globalThis.WaffleEngine?.pourSolve(task,3,task.componentData);
     }
+    // The boundary records of a task through a content cache (its groups kept, each group's records
+    // by content): {scatter, passes, metrics}, or null when the task does not go by groups.
+    function groupedRows(task,cache){
+      const g=plannedGroups(task,cache);if(!g)return null;
+      const steps=componentRows(task,batchesOf(task,g.ordered,1,g.n));let r=steps.next();
+      while(!r.done)r=steps.next(r.value.map(t=>componentBatch(t,cache)));
+      return r.value;
+    }
+    // ---- Stage 2 with island shaping (task.morph) through a content cache, in the steps of
+    // shapeIslands, each kept between refills so that an edit pays for the copper it changed:
+    //  1. the task's overlay by groups (groupedRows), traced without shaping or island tests: the
+    //     copper P as islands (the engine's assemble; the monolithic solve traces the same records);
+    //  2. each island's erosion by T (the engine's erode): it reads that island alone, so it is
+    //     kept by the island's content (shaped.byIsland);
+    //  3. which holes of the erosion are a convex hole of P grown by T (holeOf, as shapeIslands
+    //     decides it, over all islands: an island inside another's hole counts there);
+    //  4. each island of the erosion grown by U (the engine's dilate), kept on that island while the
+    //     holes step 3 skips are the same;
+    //  5. the last overlay (P, the grown or eroded rings, keep) by groups in a cache of its own
+    //     (cache.next.fin), and the island tests (assemble with the task's anchors and limits).
+    // Every step is the monolithic solve's own (engine/src/pour.rs shape_islands calls the same
+    // erode_island and dilate_island; a grouped overlay gives the single sweep's records), in the
+    // same order, so the islands are the same. null: the caller solves in one call.
+    const NO_GROUPS=new Map();
+    function shapedSolve(task,cache){
+      const engine=globalThis.WaffleEngine,m=task.morph,start=now();
+      if(!engine?.components||!(m.mode===1||m.mode===2))return null;
+      const plain={shapes:task.shapes,K:task.K,hasBoard:task.hasBoard,anchors:[],removeDead:false,minArea:0,minSize:0};
+      const rows=groupedRows(plain,cache);if(!rows)return null;
+      const before=engine.pourSolve({...plain,shapes:[]},3,rows.scatter());if(!before)return null;
+      const found=before.islands;
+      const template=m.mode+":"+m.t.join(",")+":"+(m.mode===1?m.u.join(","):"");
+      const old=cache.previous.shaped?.template===template?cache.previous.shaped.byIsland:null,byIsland=new Map();
+      const only={mode:m.mode,t:m.t,u:m.u,keep:[]},shell={K:2,hasBoard:false,removeDead:false,minArea:0,minSize:0,anchors:[],morph:only};
+      const outer=ring=>({cls:0,sign:1,ring,tags:null}),inner=ring=>({cls:1,sign:1,ring,tags:null});
+      // 2. Erosion.
+      const entries=new Array(found.length),todo=[];
+      found.forEach((isl,i)=>{
+        const key=groupKey(shapeDigests([outer(isl.ring),...isl.holes.map(h=>inner(h.ring))]),[],isl.holes.length,false);
+        const e=byIsland.get(key)||old?.get(key);
+        if(e)byIsland.set(key,e);else todo.push(i);
+        entries[i]=e||key;
+      });
+      if(todo.length){
+        const shapes=[];
+        for(const i of todo){shapes.push(outer(found[i].ring));for(const h of found[i].holes)shapes.push(inner(h.ring));}
+        const parts=engine.pourSolve({...shell,shapes},4);
+        if(!parts||parts.length!==todo.length)return null;
+        todo.forEach((i,q)=>{
+          for(const S of parts[q].islands)for(const h of S.holes)h.box=boxOf(h.ring);
+          byIsland.set(entries[i],parts[q]);entries[i]=parts[q];
+        });
+      }
+      cache.next.shaped={template,byIsland};
+      const E=[],px=[],py=[],areas=[];
+      entries.forEach((e,i)=>{
+        for(const S of e.islands)E.push(S);
+        e.convex.forEach((k,q)=>{const h=found[i].holes[k].ring;px.push(h[0]);py.push(h[1]);areas.push(e.areas[q]);});
+      });
+      if(cache.stats){const T=cache.stats;T.shapedIslands=(T.shapedIslands||0)+found.length;T.eroded=(T.eroded||0)+todo.length;T.erodedIslands=(T.erodedIslands||0)+E.length;}
+      // 3 and 4. The grown rings (Remove Necks), or the erosion itself (Outlines Only).
+      const added=[];
+      if(m.mode===2){for(const S of E){added.push(S.ring);for(const h of S.holes)added.push(h.ring);}}
+      else{
+        const {out:at,holes}=holeOf(E,px,py),count=new Int32Array(holes.length),area=new Float64Array(holes.length);
+        for(let i=0;i<px.length;i++)if(at[i]>=0){count[at[i]]++;area[at[i]]=areas[i];}
+        const again=[];let id=0;
+        for(const S of E){
+          let bits="";const keep=[];
+          for(const h of S.holes){const skip=count[id]===1&&-area2(h.ring)===area[id];id++;bits+=skip?"1":"0";if(!skip)keep.push(h.ring);}
+          if(!S.grown||S.bits!==bits)again.push({S,bits,keep});
+        }
+        if(again.length){
+          const shapes=[];
+          for(const x of again){shapes.push(outer(x.S.ring));for(const r of x.keep)shapes.push(inner(r));}
+          const parts=engine.pourSolve({...shell,shapes},5);
+          if(!parts||parts.length!==again.length)return null;
+          again.forEach((x,q)=>{x.S.grown=parts[q];x.S.bits=x.bits;});
+        }
+        if(cache.stats)cache.stats.dilated=(cache.stats.dilated||0)+again.length;
+        for(const S of E)for(const r of S.grown)added.push(r);
+      }
+      // 5. The last overlay and the island tests.
+      const fin=[];
+      for(const isl of found){fin.push({cls:0,sign:1,ring:isl.ring,tags:isl.tags});for(const h of isl.holes)fin.push({cls:0,sign:1,ring:h.ring,tags:h.tags});}
+      for(const ring of added)fin.push({cls:1,sign:1,ring,tags:null});
+      for(const ring of m.keep||[])fin.push({cls:2,sign:1,ring,tags:null});
+      const last={shapes:fin,K:3,inside:m.mode,hasBoard:false,anchors:task.anchors,removeDead:task.removeDead,minArea:task.minArea,minSize:task.minSize};
+      const sub={previous:cache.previous.fin||NO_GROUPS,next:new Map(),content:true,stats:cache.stats,witness:false};
+      const shaped=groupedRows(last,sub);if(!shaped)return null;
+      cache.next.fin=sub.next;
+      const solved=engine.pourSolve({...last,shapes:[]},3,shaped.scatter());if(!solved)return null;
+      // The stats are the main overlay's, as the monolithic solve reports them, with the dead islands of the tests.
+      const st={...before.stats,deadIslands:solved.stats.deadIslands};
+      st.passes=rows.passes;st.edges=rows.metrics[1];st.merged=rows.metrics[2];
+      if(st.merged){st.faces=rows.metrics[3];st.rays=rows.metrics[4];}
+      st.tSolve=now()-start;
+      return {islands:solved.islands,stats:st};
+    }
     function nativeSolve(task,cache){
       let batches;
+      // Island shaping through a content cache goes in kept steps (shapedSolve).
+      if(cache?.content&&cache.next&&task.morph){
+        let r=null;
+        try{r=shapedSolve(task,cache);}catch{r=null;}
+        if(cache.stats)cache.stats[r?"shaped":"shapedWhole"]=(cache.stats[r?"shaped":"shapedWhole"]||0)+1;
+        return r||globalThis.WaffleEngine?.pourSolve?.(task);
+      }
       // A content cache keeps the pour's groups between solves (plannedGroups).
       if(cache?.content&&cache.next){const g=plannedGroups(task,cache);batches=g?batchesOf(task,g.ordered,1,g.n):null;}
       else{
@@ -1551,8 +1670,12 @@ globalThis.WafflePolygonPour=(()=>{
       }
       return globalThis.WaffleEngine?.pourSolve?.(task);
     }
-    function* componentSteps(task,batches){
-      const start=now(),first=batches[0].first?yield [batches[0]]:[],cap=componentWords();
+    // The boundary records of a partitioned task, in steps: yields lists of batches (each answered
+    // with its {edges, metrics}), returns {scatter, passes, metrics} or null. scatter() gives the
+    // records of every group in original ring and path order: the trace, arc tags, holes, thermal
+    // anchors and island tests then see exactly the single sweep's input.
+    function* componentRows(task,batches){
+      const first=batches[0].first?yield [batches[0]]:[],cap=componentWords();
       const words=list=>list.reduce((n,r)=>n+r.edges.length,0);
       if(first.length&&(!first[0]||words(first)>cap))return null;
       const snap=first[0]?.metrics[0]===13,rest=batches.slice(first.length);
@@ -1568,8 +1691,6 @@ globalThis.WafflePolygonPour=(()=>{
           if(words(results)>cap)return null;
         }
       }
-      // Scatter back into original ring and path order. The trace, arc tags, holes,
-      // thermal anchors and island tests then see exactly the single sweep's input.
       const counts=new Uint32Array(task.shapes.length),metrics=[0,0,0,0,0];let total=0;
       for(const {edges,metrics:m} of results){
         for(let i=0;i<edges.length;i+=6)counts[edges[i]]+=6;
@@ -1581,6 +1702,12 @@ globalThis.WafflePolygonPour=(()=>{
         for(const {edges} of results)for(let i=0;i<edges.length;i+=6){const s=edges[i];for(let k=0;k<6;k++)all[at[s]+k]=edges[i+k];at[s]+=6;}
         return all;
       };
+      return {scatter,passes,metrics};
+    }
+    function* componentSteps(task,batches){
+      const start=now(),rows=yield* componentRows(task,batches);
+      if(!rows)return null;
+      const {scatter,passes,metrics}=rows;
       // rebuild (not enumerable, so never posted): the same records again for a crash retry,
       // so a dispatcher may transfer componentData's buffer to the worker.
       const assemble=Object.defineProperty({...task,shapes:[],componentMode:3,componentData:scatter(),previewOpts:undefined},"rebuild",{value:scatter});
@@ -3409,10 +3536,17 @@ globalThis.WafflePolygonPour=(()=>{
   }
   // The earlier copper stage 2 clears, as integer shapes in the job's frame (classes 6.. per
   // earlier pour), and the arc list extended by its offsets. Yields between earlier regions.
+  const ARC_BLOCK=1024;
   function* earlierSteps(job,poured,offsets){
     const {P,layer,net}=job,{clearance,tol,work}=job.clear,box=clipBox(work),uClass=new Map(),shapes=[];
     const near=b=>b[0]<=work[2]&&b[2]>=work[0]&&b[1]<=work[3]&&b[3]>=work[1];
     const arcs=job.arcs?job.arcs.slice():null;
+    // The earlier copper's arcs follow the pour's own in the table. With kept preparation that table
+    // grows by the arcs of each changed item (prepareSteps keeps the arcs of the others and appends),
+    // which would renumber every earlier arc at every refill, and so change the tags of every earlier
+    // shape and every component the solver keeps with one in it. They start at a multiple of
+    // ARC_BLOCK instead (the numbers between name no arc): the same until the table grows past it.
+    if(arcs&&offsets)for(let n=3*ARC_BLOCK*Math.ceil(arcs.length/(3*ARC_BLOCK));arcs.length<n;)arcs.push(0);
     const offsetKey=offsets?[...box,job.S,job.ox,job.oy,tol,!!arcs].join(","):"";
     let rebuilt=0,reused=0;
     const offsetShape=(ring,k,c,cls,sink)=>{
