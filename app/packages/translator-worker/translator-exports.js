@@ -219,6 +219,51 @@ globalThis.WaffleTranslatorExports = (() => {
     return d => stems.get(d.id);
   }
   function kicad(model, options, fidelity) {
+    if (["kicad-sym", "kicad-mod", "symlib", "modlib", "libraries"].includes(options.scope)) {
+      const p = P().toLegacy(model, options.provenance);
+      const defs = (p.library || []).filter(d => d && !d.mirrorOf);
+      const libName = options.name || p.name || "Library";
+      const wantSym = options.scope === "kicad-sym" || options.scope === "symlib" || (options.scope === "libraries" && defs.some(d => d.symbol));
+      const wantMod = options.scope === "kicad-mod" || options.scope === "modlib" || (options.scope === "libraries" && defs.some(d => d.footprint));
+      const modFeatures = [], symFeatures = [];
+      let modResult = null, symResult = null;
+      if (wantMod) {
+        modResult = WaffleKiCadLibraryExport.exportModLib(p, {
+          name: libName, project: p, looseFiles: true,
+          prettyDir: options.scope === "libraries" ? true : undefined,
+          onFeature: (kind, status, object, reason) => modFeatures.push([kind, status, object, reason])
+        });
+      }
+      if (wantSym) {
+        symResult = WaffleKiCadLibraryExport.exportSymLib(p, {
+          name: libName, project: p,
+          ...(modResult?.patternMap ? {patternMap: modResult.patternMap, footprintLibrary: modResult.libraryName} : {}),
+          onFeature: (kind, status, object, reason) => symFeatures.push([kind, status, object, reason])
+        });
+      }
+      if (!symResult && !modResult) throw Error("No schematic symbols or PCB footprints are available to export.");
+      const files = [], outputs = [], diagSet = new Set(), mergedCounts = {};
+      if (symResult) {
+        files.push({name: symResult.name, text: symResult.content});
+        outputs.push({name: symResult.name, counts: symResult.counts});
+        for (const [k, v] of Object.entries(symResult.counts || {})) mergedCounts[k] = (mergedCounts[k] || 0) + v;
+        for (const m of symResult.diagnostics || []) diagSet.add(m);
+        for (const [kind, status, object, reason] of symFeatures) fidelity.add(kind, status, {file: symResult.name, object}, reason);
+      }
+      if (modResult) {
+        for (const f of modResult.files) {
+          files.push({name: f.name, text: f.content});
+          outputs.push({name: f.name, counts: f.counts});
+        }
+        for (const [k, v] of Object.entries(modResult.counts || {})) mergedCounts[k] = (mergedCounts[k] || 0) + v;
+        for (const m of modResult.diagnostics || []) diagSet.add(m);
+        for (const [kind, status, object, reason] of modFeatures) fidelity.add(kind, status, {file: modResult.name, object}, reason);
+      }
+      const diagnostics = [...diagSet];
+      exportNotes(fidelity, diagnostics);
+      const outName = symResult && modResult ? safe(libName) + "-kicad-libraries.zip" : (symResult ? symResult.name : modResult.name);
+      return {files, details: {name: outName, counts: mergedCounts, outputs, diagnostics}};
+    }
     const {p,scope,doc,projection,movedSources} = pagesFor(model,options,fidelity,"kicad");
     const defs = new Map(p.library.map(d => [d.id,d]));
     const observer = designObserver("KiCad",fidelity,{notebookProjection:projection,usedFeatures:options.usedFeatures,movedSources},globalThis.WaffleTranslatorPrecision?.forExport(p,options.provenance,"kicad"),p,options.provenance);
