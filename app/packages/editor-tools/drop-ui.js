@@ -118,8 +118,12 @@ globalThis.WaffleDropUI = (() => {
     const entries = Array.from({length:offer.count}, (_, i) => classifyItem(offer.mimes?.[i] ?? "", offer.names?.[i] ?? "", offer.directories?.[i] === true));
     const onGerber = !!event.target?.closest?.(".gv-stage");
     const onLogo = !!event.target?.closest?.(".logo-stage");
-    if ((onGerber || entries.some(e => e.kind === "gerber" || e.kind === "cam"))
-        && entries.every(e => e.kind === "gerber" || e.kind === "cam" || e.kind === "design" || e.kind === "other"))
+    const isCamCompanion = (e, name) => e.kind === "gerber" || e.kind === "cam" || /\.(?:txt|zip)$/i.test(name || "");
+    const hasCamFile = entries.some(e => e.kind === "gerber" || e.kind === "cam");
+    const allCamCompatible = entries.every((e, i) => isCamCompanion(e, offer.names?.[i]));
+    if (hasCamFile && allCamCompatible)
+      return {state:"over", text:"Drop to open in Gerber Viewer"};
+    if (onGerber && entries.every((e, i) => isCamCompanion(e, offer.names?.[i]) || (e.kind === "other" && !offer.names?.[i])))
       return {state:"over", text:"Drop to open in Gerber Viewer"};
     if (onLogo && offer.count === 1 && (entries[0].kind === "image" || /\.(gif|bmp)$/i.test(offer.names?.[0] || "")))
       return {state:"over", text:"Drop to load logo image"};
@@ -251,7 +255,7 @@ globalThis.WaffleDropUI = (() => {
   }
 
   // ------------------------------------------------------------------ after the drop
-  const VERBS = {"open-design":["Open", "Opened"], "open-pdf":["Open", "Opened"], "insert-image":["Add", "Added"], "insert-pdf":["Add", "Added"],
+  const VERBS = {"open-design":["Open", "Opened"], "open-cam":["Open", "Opened"], "open-pdf":["Open", "Opened"], "insert-image":["Add", "Added"], "insert-pdf":["Add", "Added"],
     "place-library":["Place", "Placed"], "attach-model":["Attach", "Attached"], "import-table":["Import", "Imported"],
     "scope-rule":["Apply", "Applied"], "bind-calculation":["Bind", "Bound"], "resolve-result":["Show", "Showing"],
     "paste-entry":["Paste", "Pasted"], "transfer-tab":["Move", "Moved"]};
@@ -299,7 +303,7 @@ globalThis.WaffleDropUI = (() => {
       let state;
       try { state = receiver.inspect(ticket).state; } catch { return; }
       if (!label(state)) return;
-      if (stage && K && p.route !== "open-design") K.dropState(stage, "busy");
+      if (stage && K && p.route !== "open-design" && p.route !== "open-cam") K.dropState(stage, "busy");
       if (state === "awaiting-consent") return say("Waiting for approval · " + subject(p), {busy:true});
       if (performance.now() - me.started < SHOW_AFTER) return;
       const detail = p.files?.length === 1 && p.files[0].size ? " · " + size(p.files[0].size) : "";

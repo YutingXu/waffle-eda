@@ -31,10 +31,25 @@ globalThis.WaffleDocViews = (() => {
       const box = el("div", null, "doc-view");
       box.id = "doc-view-" + id; box.setAttribute("role", "tabpanel");
       box.setAttribute("aria-labelledby", "doc-view-tab-" + id); box.dataset.view = id; box.hidden = true;
-      v = {id, title: o.title || id, tip: o.tip || o.title || id, icon: o.icon || "book", pane: activeIndex(), el: box, onClose: o.onClose || null, canClose: o.canClose || null, mayDiscard: o.mayDiscard || null, keep: o.keep || null, tab: null};
+      v = {id, title: o.title || id, tip: o.tip || o.title || id, icon: o.icon || "book", pane: activeIndex(), el: box, onClose: o.onClose || null, onShow: o.onShow || null, onHide: o.onHide || null, canClose: o.canClose || null, mayDiscard: o.mayDiscard || null, keep: o.keep || null, tab: null};
       views.set(id, v);
       place(v);
       o.mount?.(box);
+    } else {
+      if (o.title != null && o.title !== v.title) {
+        v.title = o.title;
+        if (o.tip != null) v.tip = o.tip;
+        if (v.tab) {
+          v.tab.title = v.tip;
+          const label = v.tab.querySelector(":scope > span:not(.view-tab-close)");
+          if (label) label.textContent = v.title;
+        }
+      } else if (o.tip != null && o.tip !== v.tip) {
+        v.tip = o.tip;
+        if (v.tab) v.tab.title = v.tip;
+      }
+      if (o.onShow !== undefined) v.onShow = o.onShow;
+      if (o.onHide !== undefined) v.onHide = o.onHide;
     }
     show(id);
     return v.el;
@@ -47,15 +62,23 @@ globalThis.WaffleDocViews = (() => {
   }
   function show(id) {
     const v = views.get(id); if (!v) return;
-    for (const w of views.values()) if (w !== v && w.pane === v.pane) w.el.hidden = true;
+    const hidden = [];
+    for (const w of views.values()) if (w !== v && w.pane === v.pane && !w.el.hidden) { w.el.hidden = true; hidden.push(w); }
+    const wasHidden = v.el.hidden;
     if (v.pane !== activeIndex()) {
       const canvas = panes()[v.pane]?.canvas;
       if (canvas) { canvas.inert = false; canvas.focus(); }
     }
     place(v); v.el.hidden = false; decorate();
+    for (const w of hidden) try { w.onHide?.(); } catch { /* the view's own state */ }
+    if (wasHidden) try { v.onShow?.(); } catch { /* the view's own state */ }
   }
-  function hide(id) { const v = views.get(id); if (!v || v.el.hidden) return; v.el.hidden = true; decorate(); host()?.canvas?.()?.focus?.(); }
-  function close(id) {
+  function hide(id) {
+    const v = views.get(id); if (!v || v.el.hidden) return;
+    v.el.hidden = true; decorate(); host()?.canvas?.()?.focus?.();
+    try { v.onHide?.(); } catch { /* the view's own state */ }
+  }
+  function close(id, detail = {}) {
     const v = views.get(id); if (!v) return;
     const doc = D(), focused = doc.activeElement;
     const restoreFocus = !focused || focused === doc.body || v.el.contains(focused) || v.tab?.contains(focused);
@@ -63,7 +86,7 @@ globalThis.WaffleDocViews = (() => {
     const strip = v.tab?.parentElement, motion = G.WaffleSpatialMotion;
     if (strip && motion) motion.tabLayout(strip, () => v.tab.remove()); else v.tab?.remove();
     decorate();
-    try { v.onClose?.(); } catch { /* the view's own clean-up */ }
+    try { v.onClose?.(detail); } catch { /* the view's own clean-up */ }
     // A delayed close leaves focus on any control the user has already reached.
     if (restoreFocus && (doc.activeElement === focused || doc.activeElement === doc.body)) {
       host()?.canvas?.()?.focus?.({preventScroll:true});
@@ -80,7 +103,7 @@ globalThis.WaffleDocViews = (() => {
     const v = [...views.values()].find(view => !view.el.hidden && view.el.parentElement === canvas.parentElement);
     if (!v) {canvas.focus({preventScroll:true}); return;}
     if (v.pane !== activeIndex()) show(v.id);
-    const target = v.el.querySelector('pre[tabindex="0"],[role=treeitem][tabindex="0"],[role=grid][tabindex="0"]')
+    const target = v.el.querySelector('canvas[tabindex="0"],pre[tabindex="0"],[role=treeitem][tabindex="0"],[role=grid][tabindex="0"]')
       || v.el.querySelector('button:enabled,[tabindex="0"]');
     if (target) target.focus({preventScroll:true}); else v.tab?.focus();
   }
@@ -182,7 +205,7 @@ globalThis.WaffleDocViews = (() => {
     G.WaffleNavCommon?.ready?.(h => {
       h.on?.("document", () => { showCanvas(); decorate(); });
       h.on?.("panes", decorate);
-      h.on?.("replace", detail => { if (!detail?.sameProject) for (const id of [...views.keys()]) close(id); });
+      h.on?.("replace", detail => { if (!detail?.sameProject) for (const id of [...views.keys()]) close(id, {reason: "replace"}); });
     });
   }
   // The first participant of every project switch (shell/project-io-staging/leave-project.js); a same-project replace keeps the views.

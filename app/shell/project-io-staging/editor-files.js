@@ -17,22 +17,40 @@ globalThis.WaffleEditorFiles = (() => {
   });
   const nativeMemberSuffixes = Object.freeze([".wpcb",".wsch",".wlib",".wdraw",".wpanel"]);
   const nativeMemberName = name => nativeMemberSuffixes.includes(/\.[^.]+$/.exec(name ?? "")?.[0].toLowerCase());
-  const CAM_EXT = /\.(?:gbr|gtl|gbl|gto|gbo|gts|gbs|gtp|gbp|gko|gm\d+|gml|gd\d+|gp\d+|g\d+|drl|xln|ncd)$/i;
-  const CAM_DOC_IGNORE = /(?:report|readme|notes|summary|manifest|bom|cpl|pos|pick|license|changelog)/i;
+  const CAM_EXT_FALLBACK = /\.(?:gbr|gtl|gbl|gto|gbo|gts|gbs|gtp|gbp|gko|gm\d+|gml|gd\d+|gp\d+|g\d+|drl|xln|ncd)$/i;
+  const CAM_DOC_IGNORE_FALLBACK = /(?:report|readme|notes|summary|manifest|bom|cpl|pos|pick|license|changelog)/i;
+  const EXCELLON_M48_RE = /^\s*M48\s*$/m;
+  const EXCELLON_UNIT_RE = /^\s*(?:METRIC|INCH)(?:,(?:LZ|TZ))?(?:,\d+\.\d+)?\s*(?:;.*)?$/m;
+  const EXCELLON_TOOL_RE = /^\s*T0*\d+(?:[FS]\d+(?:\.\d+)?)*C(?:\d+(?:\.\d+)?|\.\d+)\s*(?:;.*)?$/m;
+  const GERBER_HEAD_RE = /^%FS|^%MO(?:MM|IN)\*%|%TF\.FileFunction|%ADD\d+/m;
+  function isCamExtName(name) {
+    const P = globalThis.WaffleGerberParser;
+    if (P?.CAM_EXT_RE) return P.CAM_EXT_RE.test(name || "");
+    const D = globalThis.WaffleDrop;
+    if (D?.gerberExtensions) {
+      const s = String(name || "");
+      const dot = s.lastIndexOf(".");
+      if (dot > 0 && D.gerberExtensions.has(s.slice(dot + 1).toLowerCase())) return true;
+    }
+    return CAM_EXT_FALLBACK.test(name || "");
+  }
   async function sniffCamText(file) {
-    if (!file || !/\.txt$/i.test(file.name || "") || CAM_DOC_IGNORE.test(file.name || "")) return false;
+    const name = file?.name || "";
+    const ignoreRe = globalThis.WaffleGerberParser?.CAM_DOC_IGNORE_RE || CAM_DOC_IGNORE_FALLBACK;
+    if (!file || !/\.txt$/i.test(name) || ignoreRe.test(name)) return false;
     try {
       const slice = typeof file.slice === "function" ? await file.slice(0, 4096).arrayBuffer() : await file.arrayBuffer();
       const head = new TextDecoder().decode(new Uint8Array(slice).subarray(0, 4096));
-      return /^\s*M48\b/m.test(head) || /^\s*(?:METRIC|INCH)(?:,(?:LZ|TZ))?/m.test(head) || /^T\d+.*C[\d.]+/m.test(head)
-        || /^%FS|^%MO(?:MM|IN)\*%|%TF\.FileFunction|%ADD\d+/m.test(head);
+      const P = globalThis.WaffleGerberParser;
+      if (P?.isCamContent) return P.isCamContent(name, head);
+      return EXCELLON_M48_RE.test(head) || EXCELLON_UNIT_RE.test(head) || EXCELLON_TOOL_RE.test(head) || GERBER_HEAD_RE.test(head);
     } catch { return false; }
   }
   async function isCamSelection(selection) {
     if (!selection?.length) return false;
-    const hasCamExt = selection.some(f => CAM_EXT.test(f?.name || ""));
+    const hasCamExt = selection.some(f => isCamExtName(f?.name));
     if (hasCamExt) {
-      return selection.every(f => CAM_EXT.test(f?.name || "") || /\.(?:txt|zip)$/i.test(f?.name || ""));
+      return selection.every(f => isCamExtName(f?.name) || /\.(?:txt|zip)$/i.test(f?.name || ""));
     }
     if (selection.every(f => /\.txt$/i.test(f?.name || ""))) {
       for (const f of selection) if (await sniffCamText(f)) return true;
@@ -46,7 +64,7 @@ globalThis.WaffleEditorFiles = (() => {
       ? {zip: zipBytes, name: zipName || title || "package.zip", standalone, title: title || zipName || "Gerber Viewer", source: source || zipName}
       : {files: items, standalone, title: title || "Gerber Viewer", source};
     const inst = await viewer.open(opts);
-    const count = inst?.layers?.()?.length || 0;
+    const count = inst?.lastLoadedCount?.() ?? inst?.layers?.()?.length ?? 0;
     info(count ? `Opened ${count} fabrication layer${count === 1 ? "" : "s"} in Gerber Viewer` : "Opened Gerber Viewer");
     return true;
   }
@@ -427,7 +445,7 @@ globalThis.WaffleEditorFiles = (() => {
         const items = [];
         for (const file of selection) {
           options.current?.();
-          if (/\.txt$/i.test(file.name) && CAM_DOC_IGNORE.test(file.name)) continue;
+          if (/\.txt$/i.test(file.name) && !(await sniffCamText(file))) continue;
           items.push({name: file.name, data: new Uint8Array(await file.arrayBuffer())});
         }
         options.current?.();
@@ -451,8 +469,9 @@ globalThis.WaffleEditorFiles = (() => {
             options.current?.();
             await WaffleLazy.need(["WaffleImportFormats", "WaffleGerberParser"]);
             let camFiles = [];
-            try { camFiles = globalThis.WaffleGerberParser.extractArchive(bytes); } catch { camFiles = []; }
-            if (!camFiles.length) throw zipError;
+            let camError = null;
+            try { camFiles = globalThis.WaffleGerberParser.extractArchive(bytes); } catch (e) { camError = e; }
+            if (!camFiles.length) throw camError || zipError;
             opened = await openInGerberViewer(camFiles, {host, info, title: first.name, source: first.name});
           }
         }

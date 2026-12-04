@@ -23,7 +23,9 @@ globalThis.WaffleDrop = (() => {
   files("step", [["step","model/step"], ["stp","model/step"]]);
   files("csv", [["csv","text/csv"]]);
   const gerberExtensions = new Set(["gbr","gtl","gbl","gto","gbo","gts","gbs","gtp","gbp","gko","gml",
-    "gd1","gd2","gp1","drl","xln","ncd",
+    "drl","xln","ncd",
+    ...Array.from({length:9},(_,i)=>"gd"+(i+1)),
+    ...Array.from({length:9},(_,i)=>"gp"+(i+1)),
     ...Array.from({length:9},(_,i)=>"gm"+(i+1)),
     ...Array.from({length:30},(_,i)=>"g"+(i+1))]);
   files("cam", [...gerberExtensions].map(extension => [extension, "application/octet-stream"]));
@@ -282,7 +284,7 @@ globalThis.WaffleDrop = (() => {
   function unsupportedReason(name) {
     const ext = suffix(String(name || ""));
     if (ext && Object.hasOwn(exportOnlyExtensions, ext)) return exportOnlyExtensions[ext];
-    if (ext && gerberExtensions.has(ext)) return "Open Gerber Viewer (View \u203A Gerber Overlay) to drop ." + ext + " files.";
+    if (ext && gerberExtensions.has(ext)) return "Drop ." + ext + " files on the window or open Reports \u203A Gerber Viewer.";
     return ext ? "Waffle cannot open ." + ext + " files." : "Waffle cannot accept that type of file here.";
   }
 

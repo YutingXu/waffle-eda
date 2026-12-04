@@ -12,7 +12,14 @@ body.gerber-viewer-mode #properties,
 body.gerber-viewer-mode .layer-bar,
 body.gerber-viewer-mode #document-tabs > [data-tab],
 body.gerber-viewer-mode #document-tabs > #doc-name,
-body.gerber-viewer-mode .editor-tabbar > .split-button {
+body.gerber-viewer-mode .editor-tabbar > .split-button,
+body.gerber-viewer-mode #coords,
+body.gerber-viewer-mode #status-grid-menu,
+body.gerber-viewer-mode .status-snap,
+body.gerber-viewer-mode #tool-value,
+body.gerber-viewer-mode #status-problems,
+body.gerber-viewer-mode .view-palette,
+body.gerber-viewer-mode #status-more {
   display: none;
 }
 
@@ -46,7 +53,14 @@ body.gerber-viewer-mode .editor-tabbar > .split-button {
   min-inline-size: 0;
   min-block-size: 0;
   background: var(--chrome);
-  overflow: auto;
+  overflow: hidden;
+}
+
+.gv-side > .ui-section {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-block-size: 0;
 }
 
 .gv-layer-list {
@@ -56,8 +70,9 @@ body.gerber-viewer-mode .editor-tabbar > .split-button {
 }
 
 .gv-side-foot {
-  flex: none;
-  margin-top: auto;
+  flex: 0 1 auto;
+  max-block-size: 50%;
+  overflow: auto;
   border-block-start: 1px solid var(--divider);
   padding: var(--s-8);
   display: grid;
@@ -149,20 +164,6 @@ body.gerber-viewer-mode .editor-tabbar > .split-button {
   flex: none;
 }
 
-.gv-opacity {
-  inline-size: clamp(64px, 7vw, 96px);
-}
-
-.gv-drop-note {
-  margin: var(--s-6) var(--s-8) 0;
-}
-
-.gv-drop-hint {
-  font-size: var(--fs-11);
-  color: var(--muted);
-  padding: var(--s-4) var(--s-8);
-}
-
 /* PCB Gerber Overlay floating panel inside #canvas-stage */
 .go-panel {
   position: absolute;
@@ -208,9 +209,10 @@ body.gerber-viewer-mode .editor-tabbar > .split-button {
   touch-action: none;
 }
 
-.gd-canvas:focus-visible {
+html[data-focus-nav=keys] .gv-canvas:focus-visible,
+html[data-focus-nav=keys] .gd-canvas:focus-visible {
   outline: var(--focus-w) solid var(--focus);
-  outline-offset: -2px;
+  outline-offset: calc(-1 * var(--focus-w));
 }
 
 .gd-root.dv.mode-xor .dv-before {
@@ -221,23 +223,11 @@ body.gerber-viewer-mode .editor-tabbar > .split-button {
   background: transparent;
 }
 
-.gd-controls {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--s-6);
-}
-
 .gd-metrics {
   display: grid;
   gap: var(--s-4);
   padding: var(--s-8);
   border-block-end: 1px solid var(--line);
-}
-
-.gd-pair-list {
-  max-block-size: 200px;
-  overflow: auto;
 }
 
 .gd-xor-key {

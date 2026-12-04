@@ -1,5 +1,7 @@
 "use strict";
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
 const {appFile} = require("../support/app-source-paths.cjs");
 
 require(appFile("gerber-parse.js"));
@@ -26,6 +28,12 @@ const cases = [
   ["Board.GKO", "", "gerber", {pcbLayer: "Mechanical 1", group: "Profile", polarity: "Positive"}],
   ["Board.G1", "", "gerber", {pcbLayer: "Inner 1", group: "Copper", polarity: "Positive"}],
   ["Board.G4", "", "gerber", {pcbLayer: "Inner 4", group: "Copper", polarity: "Positive"}],
+  ["Board.GP1", "", "gerber", {pcbLayer: "Inner 1", group: "Copper", polarity: "Negative"}],
+  ["Board.GP2", "", "gerber", {pcbLayer: "Inner 2", group: "Copper", polarity: "Negative"}],
+  ["Board_pos_plane.GP1", "%TF.FilePolarity,Positive*%\n%FSLAX36Y36*%\n%MOMM*%\nM02*", null,
+    {pcbLayer: "Inner 1", group: "Copper", polarity: "Positive"}],
+  ["Board.GD1", "", "gerber", {pcbLayer: "Drill drawing", group: "Drillmap", polarity: "Positive"}],
+  ["Board.GD2", "", "gerber", {pcbLayer: "Drill drawing", group: "Drillmap", polarity: "Positive"}],
   ["Board-In2_Cu.gbr", "", "gerber", {pcbLayer: "Inner 2", group: "Copper", polarity: "Positive"}],
   ["Board-Edge_Cuts.gbr", "", "gerber", {pcbLayer: "Mechanical 1", group: "Profile", polarity: "Positive"}],
   ["my_board_outline.gbr", "", "gerber", {pcbLayer: "Mechanical 1", group: "Profile", polarity: "Positive"}],
@@ -68,6 +76,23 @@ assert.equal(P.isCamContent("notes.txt", "Just plain notes"), false);
 assert.equal(P.isCamContent("holes_custom.txt", SAMPLE_DRL), true);
 assert.equal(P.isCamContent("cam_layer.txt", SAMPLE_GBR), true);
 
+// 2b. Strict Excellon .txt sniffing never hijacks Protel/CSV netlists, BOMs, or fab spec notes
+assert.equal(P.isExcellonText("METRIC UNITS\nR1,10k,0603\n", "fab_spec.txt"), false);
+assert.equal(P.isCamContent("fab_spec.txt", "METRIC UNITS\nT1,GND,C1\nM48 is a screw size\n"), false);
+assert.equal(P.isExcellonText("[\nR1\n]\nT1,GND,C1\n", "netlist.txt"), false);
+assert.equal(P.isCamContent("netlist.txt", "[\nR1\n]\nT1,GND,C1\n"), false);
+assert.equal(P.isExcellonText("INCH,00.0000 ; imperial\nT01F00S00C0.0315\n", "drill_custom.txt"), true);
+assert.equal(P.isCamContent("drill_custom.txt", "T1C.0315\n"), true);
+
+// 2c. #file-input accept attribute includes standard CAM extensions
+const indexHtml = fs.readFileSync(path.resolve(__dirname, "../../app/index.html"), "utf8");
+const fileInputMatch = /<input id="file-input"[^>]*accept="([^"]+)"/.exec(indexHtml);
+assert.ok(fileInputMatch, "#file-input has accept attribute");
+const acceptedExts = new Set(fileInputMatch[1].split(",").map(s => s.trim().toLowerCase()));
+for (const ext of [".gbr", ".gtl", ".gbl", ".gts", ".gbs", ".gto", ".gbo", ".gtp", ".gbp", ".gko", ".gm1", ".gm9", ".gml", ".gd1", ".gd2", ".gp1", ".gp2", ".g1", ".g9", ".drl", ".xln", ".ncd"]) {
+  assert.ok(acceptedExts.has(ext), `#file-input accept includes ${ext}`);
+}
+
 // 3. Mirror / Flip camera math in createCamView
 const fakeCanvas = {clientWidth: 800, clientHeight: 600, width: 800, height: 600};
 const view = P.createCamView(fakeCanvas, {referenceScale: 10});
@@ -109,7 +134,7 @@ assert.ok(
 );
 
 // 4. Drop receiver accepts fabrication files & routes to open-cam
-for (const name of ["top.gbr", "top.gtl", "bot.gbl", "mask.gts", "outline.gm1", "outline.gm2", "inner.g1", "drill.drl", "drill.xln"]) {
+for (const name of ["top.gbr", "top.gtl", "bot.gbl", "mask.gts", "outline.gm1", "outline.gm2", "inner.g1", "plane.gp2", "drillmap.gd2", "drill.drl", "drill.xln", "drill.ncd"]) {
   assert.equal(D.fileMetadata({name, size: 128}).kind, "cam", `${name} classified as cam`);
   assert.equal(D.describe({files: [{name, size: 128}]}, {kind: "workspace"}).route, "open-cam", `${name} routes to open-cam`);
 }
@@ -118,7 +143,8 @@ assert.equal(
   "open-cam",
   "multi-file fabrication drop routes to open-cam"
 );
-assert.match(D.unsupportedReason("top.gbr"), /Gerber Viewer/i);
+assert.match(D.unsupportedReason("top.gbr"), /Reports › Gerber Viewer/);
+assert.doesNotMatch(D.unsupportedReason("top.gbr"), /Gerber Overlay/i);
 
 // 5. Gerber Diff multi-pass pairing: unmatched Board.GM1 never steals Board.GTL
 const pairs = GD.pairEntries(

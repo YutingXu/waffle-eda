@@ -138,7 +138,39 @@ globalThis.WaffleGerberDiff = (() => {
     return clusters;
   }
 
-  const CAM_ACCEPT = ".gbr,.gtl,.gbl,.gto,.gbo,.gts,.gbs,.gtp,.gbp,.gko,.gm1,.gm2,.gm3,.gm4,.gm5,.gm6,.gm7,.gm8,.gm9,.gml,.gd1,.gd2,.gp1,.g1,.g2,.g3,.g4,.g5,.g6,.g7,.g8,.g9,.drl,.xln,.ncd,.txt,.zip";
+  const camAccept = () => P()?.CAM_ACCEPT || ".gbr,.gtl,.gbl,.drl,.zip";
+  const DESIGN_DROP_EXT = /\.(?:waffle|wpcb|wsch|wlib|wdraw|wpanel|prjpcb|pcbdoc|schdoc|kicad_pro|kicad_pcb|kicad_sch|kicad_dru|kicad_sym|kicad_mod|sch|brd|lbr|epro|esch|epcb|eprj|json|dxf|emn|idf|emp|idx|xml|net|frp|stackup|rul|schlib|pcblib|intlib|atrlib|dblib|svndblib|xlsx|tsv)$/i;
+
+  function isDesignDropFile(name) {
+    const s = String(name || "");
+    if (!s || /\.zip$/i.test(s)) return false;
+    if (P()?.CAM_EXT_RE?.test(s)) return false;
+    if (G.WaffleDrop?.fileMetadata) {
+      try {
+        const k = G.WaffleDrop.fileMetadata({ name: s }, true).kind;
+        if (k === "design" || k === "library") return true;
+      } catch {}
+    }
+    return DESIGN_DROP_EXT.test(s);
+  }
+
+  function hasWaffleManifest(bytes) {
+    const unzip = G.WaffleImportFormats?.unzip || G.WaffleSexpr?.unzip;
+    if (typeof unzip !== "function") return false;
+    try {
+      const map = unzip(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes));
+      for (const name of map.keys()) {
+        if (/\.waffle$/i.test(name) && !/__MACOSX/.test(name)) return true;
+      }
+    } catch {}
+    return false;
+  }
+
+  function notifyUser(msg, kind = "warn") {
+    if (!msg) return;
+    G.WaffleNavCommon?.toast?.(msg, { kind });
+    G.WaffleNavHost?.info?.(msg);
+  }
 
   function hasOpenPcb(projectOpt, docOpt) {
     if (docOpt?.kind === "pcb") return true;
@@ -156,11 +188,12 @@ globalThis.WaffleGerberDiff = (() => {
       return;
     }
     const body = G.document?.body;
-    if (body) body.classList.toggle("gerber-viewer-mode", !!instance?.state?.()?.standalone);
+    if (!body) return;
+    const dv = G.WaffleDocViews;
+    body.classList.toggle("gerber-viewer-mode", !!(dv?.isShown?.(ID) && instance?.state?.()?.standalone));
   }
 
   let instance = null;
-  let closingForReplace = false;
 
   function mount(hostEl, initialOpts = {}) {
     const doc = G.document, kit = K(), parser = P();
@@ -186,6 +219,9 @@ globalThis.WaffleGerberDiff = (() => {
       project: initialOpts.project || (!standalone ? G.WaffleNavHost?.project?.() : null) || null,
       pcbDoc: initialOpts.doc || (!standalone && G.WaffleNavHost?.doc?.()?.kind === "pcb" ? G.WaffleNavHost.doc() : null),
       disposed: false,
+      loadGenA: 0,
+      loadGenB: 0,
+      needsFit: false,
       raf: 0,
       blinkTimer: null
     };
@@ -196,10 +232,10 @@ globalThis.WaffleGerberDiff = (() => {
 
     const fileInputA = kit.el("input");
     fileInputA.type = "file"; fileInputA.multiple = true; fileInputA.hidden = true;
-    fileInputA.accept = CAM_ACCEPT;
+    fileInputA.accept = camAccept();
     const fileInputB = kit.el("input");
     fileInputB.type = "file"; fileInputB.multiple = true; fileInputB.hidden = true;
-    fileInputB.accept = CAM_ACCEPT;
+    fileInputB.accept = camAccept();
 
     // Outer root reusing .dv from packages/history-diff-merge/diff-view.css
     const root = kit.el("div", "dv gd-root mode-" + state.mode);
@@ -315,9 +351,9 @@ globalThis.WaffleGerberDiff = (() => {
     root.append(head, body);
     hostEl.replaceChildren(root);
 
-    // Paint swatches cleanly with tokens (no raw hex literals)
-    swA.style.setProperty("--swatch", tokenColor("--danger", root) || "currentColor");
-    swB.style.setProperty("--swatch", tokenColor("--ok-ink", root) || "currentColor");
+    // Paint swatches cleanly with CSS custom properties so they track live theme changes
+    swA.style.setProperty("--swatch", "var(--danger)");
+    swB.style.setProperty("--swatch", "var(--ok-ink)");
 
     // Synchronized cameras + optional GPU surfaces
     const viewA = parser.createCamView(canvasBefore);
@@ -346,12 +382,9 @@ globalThis.WaffleGerberDiff = (() => {
     function fitAll() {
       const box = pairBox(currentPair());
       if (!box) return;
-      const cw = Math.max(1, canvasAfter.clientWidth || stage.clientWidth || 800);
-      const ch = Math.max(1, canvasAfter.clientHeight || stage.clientHeight || 600);
-      const cam = G.WaffleNavCommon?.cameraFor
-        ? G.WaffleNavCommon.cameraFor(box, cw, ch, viewB.camera(), { margin: 0.14 })
-        : (() => { viewB.fit(box, 0.14); return viewB.camera(); })();
-      syncCamera(cam);
+      state.needsFit = !(canvasAfter.clientWidth > 0 && canvasAfter.clientHeight > 0);
+      viewB.fit(box, 0.14);
+      syncCamera(viewB.camera());
     }
 
     function flyToBox(box) {
@@ -429,7 +462,7 @@ globalThis.WaffleGerberDiff = (() => {
       return { bw, bh, dpr };
     }
 
-    function paintSingleCanvas(canvas, gpu, entry, cam, { transparent = false, color = null, clusterBox = null } = {}) {
+    function paintSingleCanvas(canvas, view, gpu, entry, cam, { transparent = false, color = null, clusterBox = null } = {}) {
       const ctx = canvas.getContext("2d");
       if (!ctx) return;
       const { bw, bh, dpr } = boundedSize(canvas);
@@ -448,9 +481,7 @@ globalThis.WaffleGerberDiff = (() => {
         ctx.fillRect(0, 0, bw, bh);
       }
 
-      const v = parser.createCamView(canvas);
-      v.restoreCamera(cam);
-      const mat = v.matrix(dpr);
+      const mat = view.matrix(dpr);
 
       if (!gpuDrawn && entry?.shapes?.length) {
         const viewport = parser.camViewportFor(bw, bh, mat);
@@ -475,7 +506,7 @@ globalThis.WaffleGerberDiff = (() => {
       ctx.restore();
     }
 
-    function paintXorCanvas(canvas, gpu, pair, cam, clusterBox) {
+    function paintXorCanvas(canvas, view, gpu, pair, cam, clusterBox) {
       const ctx = canvas.getContext("2d");
       if (!ctx) return;
       const { bw, bh, dpr } = boundedSize(canvas);
@@ -496,9 +527,7 @@ globalThis.WaffleGerberDiff = (() => {
         ctx.fillRect(0, 0, bw, bh);
       }
 
-      const v = parser.createCamView(canvas);
-      v.restoreCamera(cam);
-      const mat = v.matrix(dpr);
+      const mat = view.matrix(dpr);
 
       if (!gpuDrawn) {
         const viewport = parser.camViewportFor(bw, bh, mat);
@@ -584,17 +613,17 @@ globalThis.WaffleGerberDiff = (() => {
       const box = activeCluster?.box || null;
 
       if (state.mode === "xor") {
-        paintXorCanvas(canvasAfter, gpuB, pair, cam, box);
+        paintXorCanvas(canvasAfter, viewB, gpuB, pair, cam, box);
       } else {
         const distinctOverlay = state.mode === "overlay";
         const colorA = distinctOverlay ? (tokenColor("--danger", root) || colorFor(pair.a, 0)) : colorFor(pair.a, 0);
         const colorB = distinctOverlay ? (tokenColor("--ok-ink", root) || colorFor(pair.b, 1)) : colorFor(pair.b, 1);
-        paintSingleCanvas(canvasBefore, gpuA, pair.a, cam, {
+        paintSingleCanvas(canvasBefore, viewA, gpuA, pair.a, cam, {
           transparent: distinctOverlay,
           color: colorA,
           clusterBox: box
         });
-        paintSingleCanvas(canvasAfter, gpuB, pair.b, cam, {
+        paintSingleCanvas(canvasAfter, viewB, gpuB, pair.b, cam, {
           transparent: false,
           color: colorB,
           clusterBox: box
@@ -607,12 +636,61 @@ globalThis.WaffleGerberDiff = (() => {
         : `${cam.scale.toFixed(1)} px/mm`;
     }
 
+    function wireListboxKeys(listEl, onActivate) {
+      listEl.addEventListener("keydown", e => {
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
+        if (e.target !== e.currentTarget && e.target.closest?.("input,button,select,textarea")) return;
+        const rows = [...listEl.querySelectorAll(":scope > .ui-row[data-row-id]")];
+        if (!rows.length) return;
+        const currentRow = e.target.closest?.(".ui-row[data-row-id]");
+        const idx = rows.indexOf(currentRow);
+        if (idx < 0) return;
+        let nextIdx = -1;
+        if (e.key === "ArrowDown") nextIdx = Math.min(rows.length - 1, idx + 1);
+        else if (e.key === "ArrowUp") nextIdx = Math.max(0, idx - 1);
+        else if (e.key === "Home") nextIdx = 0;
+        else if (e.key === "End") nextIdx = rows.length - 1;
+        else if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          e.stopPropagation();
+          onActivate(currentRow.dataset.rowId);
+          return;
+        } else return;
+        e.preventDefault();
+        e.stopPropagation();
+        rows.forEach((r, i) => { r.tabIndex = i === nextIdx ? 0 : -1; });
+        rows[nextIdx].focus({ preventScroll: true });
+      });
+    }
+
+    function restoreListboxFocus(listEl, prevRowId) {
+      if (!prevRowId) return;
+      const rows = [...listEl.querySelectorAll(":scope > .ui-row[data-row-id]")];
+      const match = rows.find(r => r.dataset.rowId === prevRowId) || rows.find(r => r.tabIndex === 0) || rows[0];
+      if (!match) return;
+      for (const r of rows) r.tabIndex = r === match ? 0 : -1;
+      match.focus({ preventScroll: true });
+    }
+
+    wireListboxKeys(pairList, id => { if (id) void selectPair(id); });
+    wireListboxKeys(clusterList, id => {
+      const cl = state.clusters.find(c => c.id === id);
+      if (!cl) return;
+      state.selectedClusterId = cl.id;
+      renderSidebar();
+      flyToBox(cl.box);
+      scheduleDraw();
+    });
+
     function renderPairs() {
+      const prevActive = doc.activeElement;
+      const prevRowId = prevActive && pairList.contains(prevActive) ? prevActive.closest?.("[data-row-id]")?.dataset?.rowId || null : null;
       pairList.replaceChildren();
       if (!state.pairs.length) {
         pairList.append(kit.empty({ text: "No layers loaded." }));
         return;
       }
+      const focusTargetId = currentPair()?.id || state.pairs[0]?.id || null;
       for (const pair of state.pairs) {
         let tone, badgeText = "Pending";
         if (!pair.a || !pair.b) { badgeText = pair.a ? "A only" : "B only"; tone = "warning"; }
@@ -636,12 +714,17 @@ globalThis.WaffleGerberDiff = (() => {
           meta: kit.badge(badgeText, tone),
           selected: pair.id === state.selectedPairId
         });
+        row.dataset.rowId = pair.id;
+        row.tabIndex = pair.id === focusTargetId ? 0 : -1;
         row.addEventListener("click", () => void selectPair(pair.id));
         pairList.append(row);
       }
+      restoreListboxFocus(pairList, prevRowId);
     }
 
     function renderSidebar() {
+      const prevActive = doc.activeElement;
+      const prevClusterId = prevActive && clusterList.contains(prevActive) ? prevActive.closest?.("[data-row-id]")?.dataset?.rowId || null : null;
       const pair = currentPair();
       metricsBox.replaceChildren();
       clusterList.replaceChildren();
@@ -703,6 +786,7 @@ globalThis.WaffleGerberDiff = (() => {
       if (!state.clusters.length) {
         clusterList.append(kit.empty({ text: pair.a && pair.b ? "No geometric discrepancies detected." : "Layer missing on one side." }));
       } else {
+        const focusClusterId = state.clusters.some(c => c.id === state.selectedClusterId) ? state.selectedClusterId : state.clusters[0]?.id;
         for (const cl of state.clusters) {
           const row = kit.row({
             title: cl.kind,
@@ -710,6 +794,8 @@ globalThis.WaffleGerberDiff = (() => {
             meta: cl.areaMm2 ? kit.badge(cl.areaMm2.toFixed(3) + " mm²", "warning") : undefined,
             selected: cl.id === state.selectedClusterId
           });
+          row.dataset.rowId = cl.id;
+          row.tabIndex = cl.id === focusClusterId ? 0 : -1;
           row.addEventListener("click", () => {
             state.selectedClusterId = cl.id;
             renderSidebar();
@@ -718,6 +804,7 @@ globalThis.WaffleGerberDiff = (() => {
           });
           clusterList.append(row);
         }
+        restoreListboxFocus(clusterList, prevClusterId);
       }
 
       const sel = state.clusters.find(c => c.id === state.selectedClusterId);
@@ -796,14 +883,18 @@ globalThis.WaffleGerberDiff = (() => {
     }
 
     function swapSets() {
+      state.loadGenA++;
+      state.loadGenB++;
       [state.beforeEntries, state.afterEntries] = [state.afterEntries, state.beforeEntries];
       [state.beforeLabel, state.afterLabel] = [state.afterLabel, state.beforeLabel];
       rebuildPairs();
     }
 
     async function loadPcbAs(sideKey = "before", opts = {}) {
+      const genKey = sideKey === "before" ? "loadGenA" : "loadGenB";
+      const gen = ++state[genKey];
       const fab = FAB() || await G.WaffleLazy?.need?.("WaffleFabOutputs");
-      if (state.disposed) return [];
+      if (state.disposed || gen !== state[genKey]) return [];
       const host = G.WaffleNavHost;
       const project = opts.project || host?.project?.() || state.project;
       const hostDoc = host?.doc?.()?.kind === "pcb" ? host.doc() : null;
@@ -819,7 +910,7 @@ globalThis.WaffleGerberDiff = (() => {
       const pkg = fab.build(project, doc, opts.fabOptions);
       const cam = (pkg?.files || []).filter(f => parser.isCamFilename(f.name) && typeof f.content === "string");
       const parsed = await Promise.all(cam.map(f => parser.parseFileAsync(f.name, f.content)));
-      if (state.disposed) return [];
+      if (state.disposed || gen !== state[genKey]) return [];
       if (sideKey === "before") {
         state.beforeEntries = parsed;
         state.beforeLabel = doc.name + " (PCB)";
@@ -831,8 +922,12 @@ globalThis.WaffleGerberDiff = (() => {
       return parsed;
     }
 
-    async function loadFilesFor(sideKey, items, label) {
+    async function loadFilesFor(sideKey, items, label, opts = {}) {
+      const genKey = sideKey === "before" ? "loadGenA" : "loadGenB";
+      const gen = ++state[genKey];
       const raw = [];
+      const errors = [];
+      let emptyArchives = 0;
       for (const item of items || []) {
         if (!item) continue;
         if (item.parsed && Array.isArray(item.shapes)) {
@@ -843,17 +938,43 @@ globalThis.WaffleGerberDiff = (() => {
         const data = item.data ?? item.content ?? item.text ?? item;
         if (/\.zip$/i.test(name)) {
           await G.WaffleLazy?.need?.("WaffleImportFormats");
-          if (state.disposed) return [];
-          const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
-          for (const zf of parser.extractArchive(bytes)) raw.push(zf);
+          if (state.disposed || gen !== state[genKey]) return [];
+          const bytes = data instanceof Uint8Array ? data : data instanceof ArrayBuffer ? new Uint8Array(data) : new Uint8Array(0);
+          try {
+            const zfiles = parser.extractArchive(bytes);
+            if (!zfiles.length) emptyArchives++;
+            for (const zf of zfiles) raw.push(zf);
+          } catch (err) {
+            errors.push(`Couldn’t read archive ${name}: ${err?.message || err}`);
+          }
+        } else if (opts.filterNonCam && !parser.isCamContent(name, data)) {
+          continue;
         } else {
           raw.push({ name, data });
         }
       }
-      const parsed = await Promise.all(raw.map(item =>
-        item.preParsed ? Promise.resolve(item.preParsed) : parser.parseFileAsync(item.name, item.data)
-      ));
-      if (state.disposed) return [];
+      const results = await Promise.all(raw.map(async item => {
+        if (item.preParsed) return { ok: true, entry: item.preParsed };
+        try {
+          const entry = await parser.parseFileAsync(item.name, item.data);
+          return { ok: true, entry };
+        } catch (err) {
+          return { ok: false, name: item.name, error: err?.message || String(err) };
+        }
+      }));
+      if (state.disposed || gen !== state[genKey]) return [];
+      const parsed = [];
+      for (const r of results) {
+        if (r.ok && r.entry) parsed.push(r.entry);
+        else if (!r.ok) errors.push(`Couldn’t parse ${r.name}: ${r.error}`);
+      }
+      if (!parsed.length) {
+        if (errors.length) notifyUser(errors[0], "error");
+        else if (emptyArchives > 0) notifyUser("No Gerber or Excellon CAM files found in the archive.", "warn");
+        else if (opts.filterNonCam) notifyUser("No Gerber or Excellon CAM files found in the dropped files.", "warn");
+        return [];
+      }
+      if (errors.length) notifyUser(errors[0], "warn");
       if (sideKey === "before") {
         state.beforeEntries = parsed;
         state.beforeLabel = label || (parsed.length + " files (A)");
@@ -865,16 +986,47 @@ globalThis.WaffleGerberDiff = (() => {
       return parsed;
     }
 
+    async function loadFileListFor(list, sideKey, opts = {}) {
+      if (!list.length) return;
+      if (opts.routeDesigns) {
+        const hasCam = list.some(f => parser.CAM_EXT_RE?.test(f?.name || ""));
+        const hasDesign = list.some(f => isDesignDropFile(f?.name));
+        if (hasDesign && !hasCam) {
+          void G.WaffleNavHost?.openFiles?.(list, { drop: true });
+          return;
+        }
+      }
+      let loaded;
+      try {
+        loaded = await Promise.all(list.map(async f => ({
+          name: f.name,
+          data: new Uint8Array(await f.arrayBuffer())
+        })));
+      } catch (err) {
+        notifyUser(`Couldn’t read files: ${err?.message || err}`, "error");
+        return;
+      }
+      if (state.disposed) return;
+      if (opts.routeDesigns && loaded.length === 1 && /\.zip$/i.test(loaded[0].name)) {
+        await G.WaffleLazy?.need?.("WaffleImportFormats");
+        if (state.disposed) return;
+        if (hasWaffleManifest(loaded[0].data)) {
+          let hasCamInZip = false;
+          try { hasCamInZip = parser.extractArchive(loaded[0].data).length > 0; } catch {}
+          if (!hasCamInZip) {
+            void G.WaffleNavHost?.openFiles?.(list, { drop: true });
+            return;
+          }
+        }
+      }
+      const lbl = list[0].name + (list.length > 1 ? ` +${list.length - 1}` : "");
+      await loadFilesFor(sideKey, loaded, lbl, { filterNonCam: true });
+    }
+
     async function handleInput(input, sideKey) {
       const list = [...(input.files || [])];
-      if (!list.length) return;
-      const loaded = await Promise.all(list.map(async f => ({
-        name: f.name,
-        data: new Uint8Array(await f.arrayBuffer())
-      })));
       input.value = "";
-      if (state.disposed) return;
-      await loadFilesFor(sideKey, loaded, list[0].name + (list.length > 1 ? ` +${list.length - 1}` : ""));
+      await loadFileListFor(list, sideKey);
     }
 
     fileInputA.addEventListener("change", () => void handleInput(fileInputA, "before"));
@@ -887,14 +1039,7 @@ globalThis.WaffleGerberDiff = (() => {
         e.preventDefault();
         e.stopPropagation();
         const list = [...(e.dataTransfer?.files || [])];
-        if (!list.length) return;
-        const loaded = await Promise.all(list.map(async f => ({
-          name: f.name,
-          data: new Uint8Array(await f.arrayBuffer())
-        })));
-        if (state.disposed) return;
-        const sideKey = resolveSide();
-        await loadFilesFor(sideKey, loaded, list[0].name + (list.length > 1 ? ` +${list.length - 1}` : ""));
+        await loadFileListFor(list, resolveSide(), { routeDesigns: true });
       });
     };
     wireDrop(paneBefore, () => "before");
@@ -975,33 +1120,64 @@ globalThis.WaffleGerberDiff = (() => {
       });
     });
     handle.addEventListener("keydown", e => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       const step = { ArrowLeft: -0.02, ArrowRight: 0.02, PageDown: -0.1, PageUp: 0.1 }[e.key];
       if (e.key === "Home" || e.key === "End") state.swipe = e.key === "Home" ? 0 : 1;
       else if (step) state.swipe = Math.min(1, Math.max(0, state.swipe + step));
       else return;
       e.preventDefault();
+      e.stopPropagation();
       panes.style.setProperty("--dv-swipe", (state.swipe * 100).toFixed(2) + "%");
       handle.setAttribute("aria-valuenow", String(Math.round(state.swipe * 100)));
     });
 
     root.addEventListener("keydown", e => {
-      if (e.key === "f" || e.key === "F" || e.key === "Home") { e.preventDefault(); fitAll(); }
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.target.closest?.("input,textarea,select")) return;
+      if (e.key === "f" || e.key === "F" || e.key === "Home") { e.preventDefault(); e.stopPropagation(); fitAll(); }
     });
 
-    const ro = typeof ResizeObserver === "function" ? new ResizeObserver(() => scheduleDraw()) : null;
+    const ro = typeof ResizeObserver === "function" ? new ResizeObserver(() => {
+      if (state.needsFit && canvasAfter.clientWidth > 0 && canvasAfter.clientHeight > 0 && currentPair()) fitAll();
+      else scheduleDraw();
+    }) : null;
     ro?.observe(stage);
+
+    const onTheme = () => scheduleDraw();
+    G.addEventListener?.("atrium-theme", onTheme);
+    const themeMo = typeof MutationObserver === "function" && doc?.documentElement ? new MutationObserver(onTheme) : null;
+    themeMo?.observe(doc.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-theme-id", "data-hc", "style"] });
 
     applyModeUi();
     renderPairs();
     renderSidebar();
+
+    function syncActions() {
+      const pcbAvailable = hasOpenPcb(state.project, state.pcbDoc);
+      loadRefPcbBtn.hidden = !pcbAvailable;
+      closeDiffBtn.hidden = !state.standalone;
+    }
+
+    function exitStandalone() {
+      if (!state.standalone) return;
+      state.standalone = false;
+      const host = G.WaffleNavHost;
+      if (!state.project) state.project = host?.project?.() || null;
+      if (!state.pcbDoc && host?.doc?.()?.kind === "pcb") state.pcbDoc = host.doc();
+      syncActions();
+      syncStandaloneChrome();
+    }
+
+    function focus() {
+      if (!state.disposed && canvasAfter.isConnected) canvasAfter.focus({ preventScroll: true });
+    }
 
     async function apply(opts = {}) {
       if (typeof opts.standalone === "boolean") state.standalone = opts.standalone;
       if (opts.project) { state.project = opts.project; state.standalone = false; }
       if (opts.doc) { state.pcbDoc = opts.doc; state.standalone = false; }
       const pcbAvailable = hasOpenPcb(state.project, state.pcbDoc);
-      loadRefPcbBtn.hidden = !pcbAvailable;
-      closeDiffBtn.hidden = !state.standalone;
+      syncActions();
       syncStandaloneChrome();
       if (opts.mode) setMode(opts.mode);
       if (opts.beforeEntries?.length) {
@@ -1021,13 +1197,15 @@ globalThis.WaffleGerberDiff = (() => {
       if (state.raf) { G.cancelAnimationFrame(state.raf); state.raf = 0; }
       if (state.blinkTimer) { G.clearInterval(state.blinkTimer); state.blinkTimer = null; }
       ro?.disconnect();
+      themeMo?.disconnect();
+      G.removeEventListener?.("atrium-theme", onTheme);
       for (const rel of releases) rel();
       gpuA?.dispose?.();
       gpuB?.dispose?.();
     }
 
     return {
-      root, canvasBefore, canvasAfter, viewA, viewB, apply, dispose,
+      root, canvasBefore, canvasAfter, viewA, viewB, apply, dispose, focus, exitStandalone,
       setMode, selectPair, flyToBox, fitAll, swapSets, loadPcbAs, loadFilesFor,
       composite: (which = "after") => {
         if (!state.disposed) renderCanvases();
@@ -1049,12 +1227,19 @@ globalThis.WaffleGerberDiff = (() => {
       tip: "Compare Gerber & Excellon layers visually",
       icon: "branch",
       mount: box => { instance = mount(box, options); },
-      onClose: () => {
+      onShow: () => {
+        syncStandaloneChrome();
+        instance?.focus?.();
+      },
+      onHide: () => {
+        syncStandaloneChrome();
+      },
+      onClose: detail => {
         const wasStandalone = !!instance?.state?.()?.standalone;
         instance?.dispose();
         instance = null;
         syncStandaloneChrome();
-        if (wasStandalone && !closingForReplace) {
+        if (wasStandalone && detail?.reason !== "replace") {
           Promise.resolve().then(() => {
             if (G.WaffleDocViews?.isOpen?.("gerber-viewer")) {
               G.WaffleDocViews.show("gerber-viewer");
@@ -1067,6 +1252,7 @@ globalThis.WaffleGerberDiff = (() => {
     });
     if (instance) {
       syncStandaloneChrome();
+      instance.focus();
       p = instance.apply(options);
     }
     await p;
@@ -1078,11 +1264,12 @@ globalThis.WaffleGerberDiff = (() => {
   }
 
   G.WaffleNavCommon?.ready?.(host => {
-    host.on?.("replace", detail => {
-      if (detail?.sameProject) return;
-      closingForReplace = true;
-      Promise.resolve().then(() => { closingForReplace = false; });
-    });
+    const syncHostState = () => {
+      if (instance?.state?.()?.standalone && host.isStarter?.() === false) instance.exitStandalone?.();
+      syncStandaloneChrome();
+    };
+    host.on?.("document", syncHostState);
+    host.on?.("change", syncHostState);
     host.registerAction?.("gerber-diff", () => {
       const noProject = host.isStarter?.() === true;
       void open({ vsPcb: !noProject, standalone: noProject });

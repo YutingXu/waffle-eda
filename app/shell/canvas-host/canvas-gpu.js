@@ -3693,19 +3693,49 @@ void main(){
         }
       }
     }
-    if (negOpts?.negative && negOpts.store && negOpts.bounds) {
+    if (negOpts?.negative && negOpts.store) {
       const p = prog.fan, u = p.u;
       gl.useProgram(p.p);
       setCamCommonUniforms(gl, u, uCam, scalePx, w, h);
-      gl.uniform4f(u.u_rgba, 1, 1, 1, 1);
-      gl.disable(gl.STENCIL_TEST);
       gl.disable(gl.CULL_FACE);
       gl.colorMask(true, true, true, true);
-      gl.enable(gl.BLEND);
-      gl.blendEquation(gl.FUNC_ADD);
-      gl.blendFunc(gl.ONE_MINUS_DST_ALPHA, gl.ZERO);
-      gl.bindVertexArray(camNegQuad(gl, negOpts.store, negOpts.bounds));
-      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      const k = Math.max(1e-6, uCam[2]);
+      const halfW = (w / k) * 0.5 + 2 / k, halfH = (h / k) * 0.5 + 2 / k;
+      const viewBounds = [uCam[0] - halfW, -uCam[1] - halfH, uCam[0] + halfW, -uCam[1] + halfH];
+      if (negOpts.bounds) {
+        // Exact Canvas2D source-out parity: inside bounds computes 1 - dst.a; outside bounds clears to alpha 0.
+        gl.enable(gl.STENCIL_TEST);
+        gl.stencilMask(0xff);
+        gl.clearStencil(0);
+        gl.clear(gl.STENCIL_BUFFER_BIT);
+        gl.stencilFunc(gl.ALWAYS, 1, 0xff);
+        gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
+        gl.uniform4f(u.u_rgba, 1, 1, 1, 1);
+        gl.enable(gl.BLEND);
+        gl.blendEquation(gl.FUNC_ADD);
+        gl.blendFunc(gl.ONE_MINUS_DST_ALPHA, gl.ZERO);
+        gl.bindVertexArray(camNegQuad(gl, negOpts.store, negOpts.bounds));
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+        gl.stencilFunc(gl.EQUAL, 0, 0xff);
+        gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP);
+        gl.stencilMask(0x00);
+        gl.disable(gl.BLEND);
+        gl.uniform4f(u.u_rgba, 0, 0, 0, 0);
+        gl.bindVertexArray(camNegQuad(gl, negOpts.store, viewBounds));
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        gl.stencilMask(0xff);
+        gl.disable(gl.STENCIL_TEST);
+        gl.enable(gl.BLEND);
+      } else {
+        gl.disable(gl.STENCIL_TEST);
+        gl.uniform4f(u.u_rgba, 1, 1, 1, 1);
+        gl.enable(gl.BLEND);
+        gl.blendEquation(gl.FUNC_ADD);
+        gl.blendFunc(gl.ONE_MINUS_DST_ALPHA, gl.ZERO);
+        gl.bindVertexArray(camNegQuad(gl, negOpts.store, viewBounds));
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      }
     }
     if (fbo.msaaFb) {
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, fbo.msaaFb);
@@ -3836,6 +3866,7 @@ void main(){
     else if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
   }
   function hideCamSurface(surf) {
+    surf.lastDraw = null;
     if (!surf.shown) return;
     if (surf.glCanvas) surf.glCanvas.style.display = "none";
     if (surf.position != null && surf.canvas) surf.canvas.style.position = surf.position;
@@ -3843,6 +3874,7 @@ void main(){
   }
   function destroyCamSurfaceGl(surf) {
     hideCamSurface(surf);
+    surf.lastDraw = null;
     surf.restoring = false;
     surf.lost = false;
     if (surf.gl) {
@@ -3994,7 +4026,7 @@ void main(){
           const shapes = layer?.shapes || layer?.entry?.shapes;
           const negative = !!layer?.negative;
           const bounds = layer?.bounds || options.bounds || null;
-          if (!shapes?.length && !(negative && bounds)) continue;
+          if (!shapes?.length && !negative) continue;
           const alpha = (layer.opacity ?? 1) * globalAlpha;
           if (alpha <= 0) continue;
           const entry = shapes?.length ? compileCamEntry(gl, shapes) : null;

@@ -121,8 +121,12 @@ module.exports = async function gerberViewerMode(browser) {
       bodyMode: document.body.classList.contains("gerber-viewer-mode"),
       isStarter: WaffleNavHost.isStarter(),
       standalone: WaffleGerberViewer.current()?.state()?.standalone,
+      canvasFocused: document.activeElement === WaffleGerberViewer.current()?.canvas,
+      primaryCount: document.querySelectorAll('.gv-root button[data-variant="primary"]:not([hidden])').length,
       navHidden: getComputedStyle(document.getElementById("navigator")).display === "none",
       propsHidden: getComputedStyle(document.getElementById("properties")).display === "none",
+      coordsHidden: getComputedStyle(document.getElementById("coords")).display === "none",
+      problemsHidden: getComputedStyle(document.getElementById("status-problems")).display === "none",
       loadPcbHidden: [...document.querySelectorAll(".gv-head button")].find(b => b.textContent === "Load Open PCB")?.hidden,
       overlayHidden: [...document.querySelectorAll(".gv-head button")].find(b => b.textContent === "Overlay on PCB")?.hidden,
       exitVisible: [...document.querySelectorAll(".gv-head button")].find(b => b.textContent === "Close Viewer")?.hidden === false
@@ -131,12 +135,22 @@ module.exports = async function gerberViewerMode(browser) {
       bodyMode: true,
       isStarter: true,
       standalone: true,
+      canvasFocused: true,
+      primaryCount: 1,
       navHidden: true,
       propsHidden: true,
+      coordsHidden: true,
+      problemsHidden: true,
       loadPcbHidden: true,
       overlayHidden: true,
       exitVisible: true
-    }, "standalone Gerber Viewer Mode hides project sidebars and PCB-only actions");
+    }, "standalone Gerber Viewer Mode focuses canvas, keeps one primary CTA, and hides project sidebars/statusbar/PCB-only actions");
+
+    // Hiding standalone viewer removes gerber-viewer-mode; showing restores it
+    await page.evaluate(() => WaffleDocViews.hide("gerber-viewer"));
+    assert.equal(await page.evaluate(() => document.body.classList.contains("gerber-viewer-mode")), false, "hiding standalone viewer clears gerber-viewer-mode");
+    await page.evaluate(() => WaffleDocViews.show("gerber-viewer"));
+    assert.equal(await page.evaluate(() => document.body.classList.contains("gerber-viewer-mode")), true, "re-showing standalone viewer restores gerber-viewer-mode");
 
     // Closing standalone viewer returns cleanly to Start Page
     await page.locator(".gv-head").getByRole("button", {name: "Close Viewer"}).click();
@@ -259,27 +273,148 @@ module.exports = async function gerberViewerMode(browser) {
     assert.match(inspMm, /U10/);
     assert.match(inspMm, /mm/);
 
-    // 8. Point-to-point distance measurement & mm/mil unit toggle
+    // 8. Point-to-point distance measurement (locked on 2nd click) & mm/mil unit toggle
     await page.locator(".gv-head").getByRole("button", {name: /Measure/i}).click();
     const mPts = await page.evaluate(() => {
       const v = WaffleGerberViewer.current();
       const r = v.canvas.getBoundingClientRect();
       const p1 = v.view.worldToScreen([0, 0]);
       const p2 = v.view.worldToScreen([3, 4]);
-      return [[r.left + p1[0], r.top + p1[1]], [r.left + p2[0], r.top + p2[1]]];
+      const p3 = v.view.worldToScreen([10, 10]);
+      return [[r.left + p1[0], r.top + p1[1]], [r.left + p2[0], r.top + p2[1]], [r.left + p3[0], r.top + p3[1]]];
     });
     await page.mouse.click(mPts[0][0], mPts[0][1]);
+    await page.mouse.move(mPts[1][0], mPts[1][1]);
     await page.mouse.click(mPts[1][0], mPts[1][1]);
     const measMm = await page.locator(".gv-measure-readout").textContent();
-    assert.match(measMm, /Dist \d+\.\d+ mm/);
+    assert.match(measMm, /Dist 5\.0\d\d mm/, "2nd click locks real 5.000 mm distance instead of resetting to 0");
+    await page.mouse.move(mPts[2][0], mPts[2][1]);
+    const measMmAfterMove = await page.locator(".gv-measure-readout").textContent();
+    assert.equal(measMmAfterMove, measMm, "moving pointer after 2nd click preserves locked measurement");
 
     // Switch units to mil
     await page.locator(".gv-head").getByRole("button", {name: "mil", exact: true}).click();
     const measMil = await page.locator(".gv-measure-readout").textContent();
-    assert.match(measMil, /Dist \d+\.\d+ mil/, "switching to mil updates measure HUD");
+    assert.match(measMil, /Dist 19[67]\.\d mil/, "switching to mil updates measure HUD to ~196.9 mil");
     const inspMil = await page.locator(".gv-side-foot").textContent();
     assert.match(inspMil, /mil/, "switching to mil updates inspector values");
     await page.locator(".gv-head").getByRole("button", {name: "mm", exact: true}).click();
+
+    // 8b. Keyboard isolation & modifier guard + listbox keyboard navigation
+    const keyCheck = await page.evaluate(() => {
+      const v = WaffleGerberViewer.current();
+      v.canvas.focus();
+      const toolBefore = WaffleNavHost.tool();
+      // Modifier chords must not trigger viewer's single-key shortcuts
+      v.canvas.dispatchEvent(new KeyboardEvent("keydown", {key: "v", altKey: true, bubbles: true, cancelable: true}));
+      const flippedAfterAltV = v.view.flipped();
+      // Background PCB/schematic tool keys must not fire while viewer is active
+      v.canvas.dispatchEvent(new KeyboardEvent("keydown", {key: "w", bubbles: true, cancelable: true}));
+      const toolAfterW = WaffleNavHost.tool();
+      // Listbox roving tabindex + ArrowDown + Enter selects next layer & preserves focus
+      const firstRow = document.querySelector(".gv-layer-list .ui-row[tabindex='0']");
+      firstRow.focus();
+      firstRow.dispatchEvent(new KeyboardEvent("keydown", {key: "ArrowDown", bubbles: true, cancelable: true}));
+      const secondRow = document.activeElement;
+      const secondId = secondRow?.dataset?.rowId;
+      secondRow.dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", bubbles: true, cancelable: true}));
+      const afterSelectFocus = document.activeElement?.dataset?.rowId;
+      return {
+        flippedAfterAltV,
+        toolUnchanged: toolBefore === toolAfterW,
+        movedFocus: secondRow !== firstRow && !!secondId,
+        preservedFocus: afterSelectFocus === secondId && v.state().selectedId === secondId
+      };
+    });
+    assert.deepEqual(keyCheck, {
+      flippedAfterAltV: false,
+      toolUnchanged: true,
+      movedFocus: true,
+      preservedFocus: true
+    }, "keyboard modifiers ignored, background editor tools isolated, and listbox roving keyboard navigation preserves focus");
+
+    // 8c. Stage drop filters non-CAM companions (README.txt, BOM.csv, fab_spec.txt) & handles empty/corrupt ZIP errors cleanly
+    await page.evaluate(async ([topCu]) => {
+      await WaffleLazy.need("WaffleZip");
+      const stage = document.querySelector(".gv-stage");
+      const dtBadZip = new DataTransfer();
+      dtBadZip.items.add(new File([new Uint8Array([1, 2, 3, 4])], "corrupt.zip", {type: "application/zip"}));
+      stage.dispatchEvent(new DragEvent("drop", {bubbles: true, cancelable: true, dataTransfer: dtBadZip}));
+      await new Promise(r => setTimeout(r, 60));
+
+      const emptyZip = WaffleZip.create([{name: "notes.txt", data: "METRIC UNITS\nT1,GND,C1\n"}]);
+      const dtEmptyZip = new DataTransfer();
+      dtEmptyZip.items.add(new File([emptyZip], "empty_cam.zip", {type: "application/zip"}));
+      stage.dispatchEvent(new DragEvent("drop", {bubbles: true, cancelable: true, dataTransfer: dtEmptyZip}));
+      await new Promise(r => setTimeout(r, 60));
+    }, [TOP_CU]);
+    assert.equal(await page.evaluate(() => WaffleGerberViewer.current().layers().length), 6, "empty/corrupt ZIP drops leave existing layers intact without crashing");
+
+    // 8d. WebGL2 vs Canvas2D negative polarity parity when bounds == null and when geometry extends past bounds
+    const negParity = await page.evaluate(() => {
+      const host = document.createElement("div");
+      host.style.cssText = "position:fixed;left:-1000px;top:0;width:120px;height:120px";
+      const cv = document.createElement("canvas");
+      cv.width = 120; cv.height = 120;
+      host.append(cv);
+      document.body.append(host);
+      try {
+        const shapes = [{k: "circle", x: 0, y: 0, r: 2, dark: true}, {k: "circle", x: 10, y: 0, r: 2, dark: true}];
+        const cam = {cx: 0, cy: 0, scale: 5, dpr: 1, flipped: false};
+        const view = WaffleGerberParser.createCamView(cv);
+        view.restoreCamera(cam);
+        const mat = view.matrix(1);
+        const off = document.createElement("canvas");
+        off.width = 120; off.height = 120;
+        const octx = off.getContext("2d");
+        // Bounded negative: bounds [-4, -4, 4, 4]; circle at (10, 0) is OUTSIDE bounds -> must be cleared to 0!
+        WaffleGerberParser.paintLayerBuffer(octx, 120, 120, mat, shapes, {color: "#ffffff", negative: true, bounds: [-4, -4, 4, 4]});
+        const px2d = (wx, wy) => {
+          const [sx, sy] = view.worldToScreen([wx, wy]);
+          return octx.getImageData(Math.round(sx), Math.round(sy), 1, 1).data[3];
+        };
+        const res = {
+          c2dOpening: px2d(0, 0),
+          c2dField: px2d(3, 3),
+          c2dOutsideCircle: px2d(10, 0)
+        };
+        const surf = WaffleCanvasGPU.createCamSurface(cv);
+        const okBounded = surf.render([{visible: true, shapes, color: "#ffffff", opacity: 1, negative: true, bounds: [-4, -4, 4, 4]}], cam, {bg: "#000000"});
+        if (okBounded) {
+          const comp = surf.composite(), gctx = comp.getContext("2d");
+          const pxGpu = (wx, wy) => {
+            const [sx, sy] = view.worldToScreen([wx, wy]);
+            return gctx.getImageData(Math.round(sx), Math.round(sy), 1, 1).data[0];
+          };
+          res.gpuBounded = {opening: pxGpu(0, 0), field: pxGpu(3, 3), outsideCircle: pxGpu(10, 0)};
+          const okFull = surf.render([{visible: true, shapes, color: "#ffffff", opacity: 1, negative: true, bounds: null}], cam, {bg: "#000000"});
+          if (okFull) {
+            const comp2 = surf.composite(), gctx2 = comp2.getContext("2d");
+            const pxGpu2 = (wx, wy) => {
+              const [sx, sy] = view.worldToScreen([wx, wy]);
+              return gctx2.getImageData(Math.round(sx), Math.round(sy), 1, 1).data[0];
+            };
+            res.gpuFull = {opening: pxGpu2(0, 0), corner: pxGpu2(-10, -10)};
+          }
+        }
+        surf.dispose();
+        return res;
+      } finally {
+        host.remove();
+      }
+    });
+    assert.equal(negParity.c2dOpening, 0);
+    assert.equal(negParity.c2dField, 255);
+    assert.equal(negParity.c2dOutsideCircle, 0);
+    if (negParity.gpuBounded) {
+      assert.equal(negParity.gpuBounded.opening, 0, "GPU bounded negative opening stays 0");
+      assert.ok(negParity.gpuBounded.field > 200, "GPU bounded negative field painted");
+      assert.equal(negParity.gpuBounded.outsideCircle, 0, "GPU bounded negative clears shapes outside bounds");
+    }
+    if (negParity.gpuFull) {
+      assert.equal(negParity.gpuFull.opening, 0, "GPU unbounded negative opening stays 0");
+      assert.ok(negParity.gpuFull.corner > 200, "GPU unbounded negative inverts full viewport");
+    }
 
     // 9. Gerber-vs-Gerber diff WITHOUT an open project
     await page.locator(".gv-head").getByRole("button", {name: "Visual Diff…"}).click();
@@ -308,10 +443,14 @@ module.exports = async function gerberViewerMode(browser) {
     assert.match(diffMetrics, /Hausdorff maxDev/, "standalone Gerber-vs-Gerber diff computes Hausdorff maxDev");
     assert.match(diffMetrics, /XOR area/, "standalone Gerber-vs-Gerber diff computes XOR area");
 
-    // Close Diff -> returns to Gerber Viewer, then close Viewer -> returns to Start Page
-    await page.locator(".gd-root .dv-actions").getByRole("button", {name: "Close", exact: true}).click();
-    await page.locator(".gv-root").waitFor();
+    // Close Viewer while Diff is open -> symmetrically shows Diff and keeps gerber-viewer-mode
+    await page.evaluate(() => WaffleDocViews.show("gerber-viewer"));
     await page.locator(".gv-head").getByRole("button", {name: "Close Viewer"}).click();
+    await page.waitForFunction(() => WaffleDocViews.isShown("gerber-diff"));
+    assert.equal(await page.evaluate(() => document.body.classList.contains("gerber-viewer-mode")), true, "closing viewer while standalone diff is open shows diff and preserves gerber-viewer-mode");
+
+    // Close Diff -> returns cleanly to Start Page
+    await page.locator(".gd-root .dv-actions").getByRole("button", {name: "Close", exact: true}).click();
     await page.locator("dialog.sp-dialog[open]").waitFor();
 
     // 10. Entry point 3: Fabrication ZIP archive opened/dropped with NO project open

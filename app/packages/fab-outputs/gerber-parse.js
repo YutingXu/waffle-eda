@@ -909,6 +909,8 @@
       const ext = (/\.([A-Za-z0-9]+)$/.exec(name || "")?.[1] || "").toUpperCase();
       if (EXT_LAYERS[ext]) return EXT_LAYERS[ext];
       if (/^G\d+$/.test(ext)) return "Copper,Inner" + ext.slice(1);
+      if (/^GP(\d+)$/.test(ext)) return "Copper,Inner" + ext.slice(2);
+      if (/^GD\d+$/.test(ext)) return "Drillmap";
       if (/^GM\d+$/.test(ext)) return "Mechanical" + ext.slice(2);
       const ff = parsed?.attributes?.file?.[".FileFunction"];
       if (ff) return ff.replace(/,L\d+/, "").replace(/,(Signal|Plane|Mixed)$/, "");
@@ -926,13 +928,15 @@
     };
     function classifyLayer(name, parsed, kind) {
       const base = String(name || "").split("/").pop();
+      const ext = (/\.([A-Za-z0-9]+)$/.exec(base)?.[1] || "").toUpperCase();
+      const negPlaneExt = /^GP\d+$/.test(ext);
       const ff = parsed?.attributes?.file?.[".FileFunction"];
       const filePol = parsed?.attributes?.file?.[".FilePolarity"] || null;
       if (ff) {
         const mCu = /^Copper,L(\d+),(Top|Bot|Inr)/.exec(ff);
         if (mCu) {
           const pcbLayer = mCu[2] === "Top" ? "Top" : mCu[2] === "Bot" ? "Bottom" : "Inner " + Math.max(1, +mCu[1] - 1);
-          return {layer: layerOf(base, parsed), pcbLayer, group: "Copper", polarity: filePol || "Positive"};
+          return {layer: layerOf(base, parsed), pcbLayer, group: "Copper", polarity: filePol || (negPlaneExt ? "Negative" : "Positive")};
         }
         const mPl = /^(Plated|NonPlated),\d+,\d+/.exec(ff);
         if (mPl) return {layer: mPl[1], pcbLayer: mPl[1] === "Plated" ? "Drill guide" : "Drill drawing", group: "Drill", polarity: filePol || "Positive"};
@@ -950,7 +954,7 @@
       }
       const l = layerOf(base, parsed);
       if (PCB_LAYER_MAP[l]) return {layer: l, pcbLayer: PCB_LAYER_MAP[l], group: l.split(",")[0], polarity: filePol || (l.startsWith("Soldermask,") ? "Negative" : "Positive")};
-      if (/^Copper,Inner(\d+)$/.test(l)) return {layer: l, pcbLayer: "Inner " + l.slice(12), group: "Copper", polarity: filePol || "Positive"};
+      if (/^Copper,Inner(\d+)$/.test(l)) return {layer: l, pcbLayer: "Inner " + l.slice(12), group: "Copper", polarity: filePol || (negPlaneExt ? "Negative" : "Positive")};
       if (/^Mechanical(\d+)$/.test(l)) return {layer: l, pcbLayer: "Mechanical " + l.slice(10), group: "Mechanical", polarity: filePol || "Positive"};
       // KiCad / Altium GerberX2 / generic filename heuristics when FileFunction isn't standard
       if (/F[_.-]?Cu|Copper_Signal_Top|Top[_.-]?Copper/i.test(base)) return {layer: "Copper,Top", pcbLayer: "Top", group: "Copper", polarity: filePol || "Positive"};
@@ -1060,19 +1064,26 @@
 
     // -----------------------------------------------------------------------
     // Unified file detection, parsing, hit-inspection, archive loading, and worker offload.
+    const CAM_ACCEPT = ".gbr,.gtl,.gbl,.gts,.gbs,.gto,.gbo,.gtp,.gbp,.gko,.gm1,.gm2,.gm3,.gm4,.gm5,.gm6,.gm7,.gm8,.gm9,.gml,.gd1,.gd2,.gp1,.gp2,.g1,.g2,.g3,.g4,.g5,.g6,.g7,.g8,.g9,.drl,.xln,.ncd,.txt,.zip";
+    const GERBER_EXT_RE = /\.(?:gbr|gtl|gbl|gto|gbo|gts|gbs|gtp|gbp|gko|gm\d+|gml|gd\d+|gp\d+|g\d+)$/i;
+    const CAM_EXT_RE = /\.(?:gbr|gtl|gbl|gto|gbo|gts|gbs|gtp|gbp|gko|gm\d+|gml|gd\d+|gp\d+|g\d+|drl|xln|ncd)$/i;
+    const CAM_DOC_IGNORE_RE = /(?:report|readme|notes|summary|manifest|bom|cpl|pos|pick|license|changelog)/i;
+    const EXCELLON_M48_RE = /^\s*M48\s*$/m;
+    const EXCELLON_UNIT_RE = /^\s*(?:METRIC|INCH)(?:,(?:LZ|TZ))?(?:,\d+\.\d+)?\s*(?:;.*)?$/m;
+    const EXCELLON_TOOL_RE = /^\s*T0*\d+(?:[FS]\d+(?:\.\d+)?)*C(?:\d+(?:\.\d+)?|\.\d+)\s*(?:;.*)?$/m;
     const decodeText = data => typeof data === "string" ? data : ArrayBuffer.isView(data) || data instanceof ArrayBuffer ? new TextDecoder().decode(data) : String(data ?? "");
     function isExcellonText(text, name = "") {
-      if (/\.(?:gbr|gtl|gbl|gto|gbo|gts|gbs|gtp|gbp|gko|gm\d+|gml|gd\d+|g\d+)$/i.test(name)) return false;
-      const head = text.slice(0, 4096);
+      if (GERBER_EXT_RE.test(name)) return false;
+      const head = String(text || "").slice(0, 4096);
       if (/^%FS|^%MO(?:MM|IN)\*%|%TF\.FileFunction/m.test(head)) return false;
-      if (/^\s*M48\b/m.test(head) || /^\s*(?:METRIC|INCH)(?:,(?:LZ|TZ))?/m.test(head) || /^T\d+.*C[\d.]+/m.test(head)) return true;
+      if (EXCELLON_M48_RE.test(head) || EXCELLON_UNIT_RE.test(head) || EXCELLON_TOOL_RE.test(head)) return true;
       return /\.(?:drl|xln|ncd)$/i.test(name) || /(?:roundholes|slotholes|rectholes|plated|nonplated)\.txt$/i.test(name);
     }
     function isCamFilename(name) {
       const base = String(name || "").split("/").pop();
       if (!base || base.startsWith(".") || /__MACOSX/.test(name)) return false;
-      if (/\.(?:gbr|gtl|gbl|gto|gbo|gts|gbs|gtp|gbp|gko|gm\d+|gml|gd\d+|gp\d+|g\d+|drl|xln|ncd)$/i.test(base)) return true;
-      if (/(?:report|readme|notes|summary|manifest)/i.test(base)) return false;
+      if (CAM_EXT_RE.test(base)) return true;
+      if (CAM_DOC_IGNORE_RE.test(base)) return false;
       return /(?:^|[-_])(?:roundholes|slotholes|rectholes|plated|non[-_]?plated)\.txt$/i.test(base)
         || /(?:round|slot|rect)holes\.txt$/i.test(base)
         || /^drill(?:[-_]?(?:pth|npth|plated|non[-_]?plated))?\.txt$/i.test(base);
@@ -1207,7 +1218,7 @@
       const base = String(name || "").split("/").pop();
       if (!base || base.startsWith(".") || /__MACOSX/.test(name)) return false;
       if (!/\.txt$/i.test(base)) return false;
-      if (/(?:report|readme|notes|summary|manifest|bom|cpl|pos|pick|license|changelog)/i.test(base)) return false;
+      if (CAM_DOC_IGNORE_RE.test(base)) return false;
       const sample = content instanceof Uint8Array ? decodeText(content.subarray(0, 4096))
         : content instanceof ArrayBuffer ? decodeText(new Uint8Array(content, 0, Math.min(4096, content.byteLength)))
         : String(content || "").slice(0, 4096);
@@ -1451,6 +1462,7 @@
       vectorDeviation, pathDeviation, drawSegments, regionSegments,
       rasterize, gridFor, compareImages, compareLayer, compareFlashes, compareDrills, compareOutlines,
       holeShapes, layerOf, classifyLayer, hitInspect, extractArchive, isCamFilename, isCamContent, isExcellonText, isGerberText,
+      CAM_ACCEPT, CAM_EXT_RE, CAM_DOC_IGNORE_RE,
       paintLayerBuffer, createCamView, camViewportFor,
       count, evalExpr, bboxOf, shapeBox, MM_PER_IN, _runWorkerTask: runWorkerTask
     });
