@@ -2454,7 +2454,7 @@
   }
   function view3dCtx(){
     const p=activePane,paneDoc=()=>p===activePane?doc():panes.includes(p)?docById(p.docId):null;
-    return {doc:doc(),defs,defsOf:()=>defs,project,stage:p.stage||$("canvas-stage"),info,revision:()=>revision,document:()=>paneDoc()||null,currentProject:()=>project,
+    return {doc:doc(),defs,defsOf:()=>defs,project,stage:p.stage||$("canvas-stage"),info,revision:()=>revision,document:()=>paneDoc()||null,currentProject:()=>project,units:unit,
       alive:()=>panes.includes(p),holdIdle:editPipeline?.holdIdle,view2d:()=>p.view?.camera(),folder,activate:()=>{if(p!==activePane&&panes.includes(p))activatePane(p);},closed:()=>draw(),exportFile:WaffleIO.exportFile,
       edit:(fn,label,touched)=>{if(p!==activePane&&panes.includes(p))activatePane(p);return edit(fn,label,touched);},
       units:()=>unit(),

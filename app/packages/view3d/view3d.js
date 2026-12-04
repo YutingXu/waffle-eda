@@ -502,10 +502,10 @@ void main(){
   }
   function invalidateLayers(c, keys) {
     const dirty = VIEW_LAYERS.filter(key => keys.includes(key));
-    const innerDirty = !!globalThis.WaffleView3DMeasureLayers && keys.some(key => /^Inner \d+$/.test(key));
-    if (!dirty.length && !innerDirty) return;
+    const innerDirty = globalThis.WaffleView3DMeasureLayers ? keys.filter(key => /^Inner \d+$/.test(key)) : [];
+    if (!dirty.length && !innerDirty.length) return;
     for (const key of dirty) c.dirtyLayers.add(key);
-    if (innerDirty) c.dirtyInner = true;
+    for (const key of innerDirty) c.dirtyInnerLayers.add(key);
     if (c.layers) c.staleLayers = c.layers;
     c.layers = null; c.layerError = null; c.layerGeneration++; c.layerJob?.cancel();
   }
@@ -589,7 +589,8 @@ void main(){
     old?.layerJob?.cancel();
     const c = {revision, project, folder, versions, geometryView: geometry, geometryRevision: geometry.revision,
       profile: profile(geometry, doc), boreOwners: new Set(Array.from(geometry.bores(), bore => ownerId(bore.key.owner))),
-      dirtyLayers: new Set(VIEW_LAYERS), layerMeshes: new Map(), partIds: new Set(model.parts.map(p => p.id)),
+      dirtyLayers: new Set(VIEW_LAYERS), dirtyAllInner: true, dirtyInnerLayers: new Set(), dirtyBarrels: true,
+      layerMeshes: new Map(), elevations: null, partIds: new Set(model.parts.map(p => p.id)),
       excluded, model, meshed, pendingModels, pendingBodies, nativeBodies, bodyBytes, bodyRevision: 0, bodyWarnings: [], external, loadingModels: false,
       readyModels: null, layers: null, staleLayers: null, layerJob: null, layerGeneration: 0, layerError: null, layerWarnings: [], layerMs: 0, bodyModules: moduleRefs(BODY_MODULES), fitModules: moduleRefs(FIT_MODULES), ms: now() - t0};
     if (same) c.staleLayers = old.layers || old.staleLayers;
@@ -598,9 +599,16 @@ void main(){
       c.layerMeshes = old.layerMeshes;
       c.layerWarnings = old.layerWarnings;
       c.layerMs = old.layerMs;
+      c.elevations = old.elevations;
+      c.hasMeasureLayers = old.hasMeasureLayers;
       c.dirtyLayers = new Set(old.dirtyLayers);
-      c.dirtyInner = !!old.dirtyInner || (!!update.board && !!globalThis.WaffleView3DMeasureLayers);
-      if (c.dirtyInner && c.layers) { c.staleLayers = c.layers; c.layers = null; }
+      c.dirtyInnerLayers = new Set(old.dirtyInnerLayers || []);
+      c.dirtyAllInner = !!old.dirtyAllInner || !!update.board;
+      c.dirtyBarrels = !!old.dirtyBarrels || !!update.board;
+      if ((c.dirtyAllInner || c.dirtyBarrels) && globalThis.WaffleView3DMeasureLayers) {
+        if (c.layers) { c.staleLayers = c.layers; c.layers = null; }
+        c.layerError = null; c.layerGeneration++;
+      }
       invalidateLayers(c, update.layers);
     }
     cache.set(doc, c);
@@ -642,7 +650,9 @@ void main(){
     } finally { c.loadingBodies = false; }
   }
   const VIEW_LAYERS = ["Top", "Bottom", "Top mask", "Bottom mask", "Silk", "Bottom silk"];
-  const layersCurrent = c => c.layers && !c.dirtyLayers.size && !c.dirtyInner && (!globalThis.WaffleView3DMeasureLayers || c.hasMeasureLayers);
+  const BARRELS_KEY = "__barrels__";
+  const layersCurrent = c => c.layers && !c.dirtyLayers.size &&
+    (!globalThis.WaffleView3DMeasureLayers || (c.hasMeasureLayers && !c.dirtyAllInner && !c.dirtyInnerLayers.size && !c.dirtyBarrels));
   const LAYER_MESH = {tolerance: 0.02, skipInvalidLayerPrisms: true, flatLayerCaps: true};
   // The writer encodes only the current view's dirty films. Tessellation is
   // still sliced, and no work is published until the requested view is current.
@@ -651,12 +661,31 @@ void main(){
     const keys = VIEW_LAYERS.filter(key => c.dirtyLayers.has(key));
     const meshes = new Map(c.layerMeshes), board = {bodies: []};
     for (const key of keys) meshes.set(key, {parts: [], warnings: []});
-    const artwork = S.layerStepsFor(project, doc, c.model,
-      {copper: true, silk: true, maskOpenings: true, geometryView: geometry, layerKeys: keys}, pause);
-    let result;
-    while (!(result = artwork.next()).done) yield {done: 0, total: 0, n: 0};
-    const {layers, layerWarnings} = result.value;
-    const total = layers.reduce((count, layer) => count + layer.prisms.length, 0);
+    let layers = [], layerWarnings = [];
+    if (keys.length) {
+      const artwork = S.layerStepsFor(project, doc, c.model,
+        {copper: true, silk: true, maskOpenings: true, geometryView: geometry, layerKeys: keys}, pause);
+      let result;
+      while (!(result = artwork.next()).done) yield {done: 0, total: 0, n: 0};
+      layers = result.value.layers;
+      layerWarnings = result.value.layerWarnings;
+    }
+    const ML = globalThis.WaffleView3DMeasureLayers;
+    let elevations = null, dirtyInnerKeys = [], needBarrels = false;
+    if (ML) {
+      elevations = c.elevations || (c.elevations = ML.computeLayerElevations(doc, new Map((project.library || []).map(d => [d.id, d])), {geometryView: geometry}));
+      const validInner = new Set(elevations.innerKeys);
+      for (const k of [...meshes.keys()]) if (/^Inner \d+$/.test(k) && !validInner.has(k)) meshes.delete(k);
+      dirtyInnerKeys = !c.hasMeasureLayers || c.dirtyAllInner
+        ? elevations.innerKeys.slice()
+        : elevations.innerKeys.filter(k => c.dirtyInnerLayers.has(k) || !meshes.has(k));
+      needBarrels = !c.hasMeasureLayers || c.dirtyBarrels || !meshes.has(BARRELS_KEY);
+    }
+    const outerTotal = layers.reduce((count, layer) => count + layer.prisms.length, 0);
+    const unitWeight = outerTotal > 0 ? Math.max(10, Math.round(outerTotal * 0.15)) : 10;
+    const innerWeight = dirtyInnerKeys.length * unitWeight;
+    const barrelWeight = needBarrels ? unitWeight : 0;
+    const total = outerTotal + innerWeight + barrelWeight;
     let done = 0;
     yield {done, total, n: 0};
     for (const layer of layers) {
@@ -669,26 +698,56 @@ void main(){
         yield {done, total, n, ms: now() - t};
       }
     }
-    const extraParts = [], extraWarnings = [];
-    const ML = globalThis.WaffleView3DMeasureLayers;
+    const extraWarnings = [];
     if (ML) {
-      const innerGen = ML.innerCopperSteps(project, doc, {geometryView: geometry}, pause);
-      let ir;
-      while (!(ir = innerGen.next()).done) yield {done, total, n: 0};
-      extraParts.push(...ir.value.parts); extraWarnings.push(...ir.value.warnings);
-      const barrelGen = ML.barrelSteps(project, doc, {geometryView: geometry, elevations: ir.value.elevations}, pause);
-      let br;
-      while (!(br = barrelGen.next()).done) yield {done, total, n: 0};
-      extraParts.push(...br.value.parts);
+      if (dirtyInnerKeys.length) {
+        for (const key of dirtyInnerKeys) meshes.set(key, {parts: [], warnings: []});
+        const innerGen = ML.innerCopperSteps(project, doc, {geometryView: geometry, elevations, layerKeys: dirtyInnerKeys}, pause);
+        let ir;
+        while (!(ir = innerGen.next()).done) {
+          const step = ir.value || {};
+          const frac = ((step.layerIndex || 0) + (step.frac || 0)) / Math.max(1, dirtyInnerKeys.length);
+          done = outerTotal + Math.min(innerWeight, Math.round(innerWeight * frac));
+          yield {done, total, n: 0};
+        }
+        for (const part of ir.value.parts) {
+          const bucket = meshes.get(part.layerKey) || {parts: [], warnings: []};
+          bucket.parts.push(part);
+          meshes.set(part.layerKey, bucket);
+        }
+        for (const w of ir.value.warnings) {
+          const m = /^(Inner \d+): /.exec(w);
+          const bucket = m && meshes.get(m[1]);
+          if (bucket) bucket.warnings.push(w);
+          else extraWarnings.push(w);
+        }
+        done = outerTotal + innerWeight;
+      }
+      if (needBarrels) {
+        const barrelGen = ML.barrelSteps(project, doc, {geometryView: geometry, elevations, thickness: c.model.board.thickness}, pause);
+        let br;
+        while (!(br = barrelGen.next()).done) {
+          const step = br.value || {};
+          const frac = step.total > 0 ? step.done / step.total : 0;
+          done = outerTotal + innerWeight + Math.min(barrelWeight, Math.round(barrelWeight * frac));
+          yield {done, total, n: 0};
+        }
+        meshes.set(BARRELS_KEY, {parts: br.value.parts, warnings: []});
+        done = total;
+      }
     }
     geometry.assertCurrent();
     const ordered = VIEW_LAYERS.map(key => meshes.get(key)).filter(Boolean);
-    return {meshes, parts: ordered.flatMap(layer => layer.parts).concat(extraParts),
-      warnings: layerWarnings.concat(ordered.flatMap(layer => layer.warnings), extraWarnings), ms: now() - t0};
+    const innerOrdered = elevations ? elevations.innerKeys.map(key => meshes.get(key)).filter(Boolean) : [];
+    const barrelEntry = ML ? meshes.get(BARRELS_KEY) : null;
+    const allEntries = ordered.concat(innerOrdered, barrelEntry ? [barrelEntry] : []);
+    return {meshes, parts: allEntries.flatMap(layer => layer.parts),
+      warnings: layerWarnings.concat(allEntries.flatMap(layer => layer.warnings), extraWarnings), ms: now() - t0};
   }
   function applyLayers(c, r) {
     c.layers = r.parts; c.staleLayers = null; c.layerWarnings = r.warnings; c.layerMs = r.ms; c.layerError = null;
-    c.layerMeshes = r.meshes; c.dirtyLayers.clear(); c.dirtyInner = false; c.hasMeasureLayers = !!globalThis.WaffleView3DMeasureLayers;
+    c.layerMeshes = r.meshes; c.dirtyLayers.clear(); c.dirtyAllInner = false; c.dirtyInnerLayers.clear(); c.dirtyBarrels = false;
+    c.hasMeasureLayers = !!globalThis.WaffleView3DMeasureLayers;
   }
   function meshLayers(c, project, doc) {
     c.layerJob?.cancel();
@@ -845,7 +904,7 @@ void main(){
     function endOpening(outcome) { openingSpan?.end(outcome); openingSpan = null; }
     const visible = () => !v.closed && globalThis.WafflePower?.visible?.() !== false && document.visibilityState !== "hidden" &&
       stage.isConnected && stage.clientWidth > 0 && stage.clientHeight > 0 && !root.hidden;
-    const wantLayers = () => opt.copper || opt.silk || (!!globalThis.WaffleView3DMeasureLayers && (opt.innerLayers || opt.barrels));
+    const wantLayers = () => opt.copper || opt.silk || (!!globalThis.WaffleView3DMeasureLayers && ((opt.copper && opt.innerLayers) || opt.barrels));
     const completeScene = allowLayerError =>
       (!wantLayers() || scene.hasLayers || allowLayerError && built.mesh?.layerError) &&
       (!opt.components || !built.mesh?.pendingBodies.size && !built.mesh?.pendingModels.length);
@@ -1078,8 +1137,7 @@ void main(){
       const op = el("input", "ui-slider"); op.type = "range"; op.min = "0.15"; op.max = "1"; op.step = "0.05"; op.value = String(opt.boardOpacity); op.setAttribute("aria-label", "Board opacity");
       op.addEventListener("input", () => setOpt("boardOpacity", +op.value));
       const opl = el("label", "v3d-row"); opl.append(el("span", null, "Opacity"), op); pop.append(opl, check("xray", "X-ray (translucent)"));
-      const ML = globalThis.WaffleView3DMeasureLayers;
-      const innerElev = ML && docOf() ? ML.computeLayerElevations(docOf(), new Map((projectOf()?.library || []).map(x => [x.id, x])), {geometryView: built.mesh?.geometryView}) : null;
+      const innerElev = cachedElevations();
       if (innerElev?.innerKeys?.length) {
         const chips = el("div", "ui-chips v3d-layer-chips"); chips.setAttribute("role", "group"); chips.setAttribute("aria-label", "Inner copper layers");
         const hiddenSet = new Set(opt.hiddenInnerLayers || []);
@@ -1094,6 +1152,7 @@ void main(){
                 c.setAttribute("aria-pressed", String(on));
                 return c;
               })();
+          chip.dataset.v3dControl = "inner-" + key;
           chips.append(chip);
         }
         pop.append(sec("Inner layers"), chips);
@@ -1117,8 +1176,13 @@ void main(){
       if (clip && scene) {
         const k = clip.axis === "x" ? 0 : 1, s = el("input", "ui-slider"); s.type = "range"; s.min = String(scene.box[k]); s.max = String(scene.box[k + 3]); s.step = "any"; s.value = String(clip.pos);
         s.setAttribute("aria-label", "Section position");
-        const out = el("output", "v3d-num", clip.pos.toFixed(2) + " mm");
-        s.addEventListener("input", () => { clip.pos = +s.value; out.textContent = clip.pos.toFixed(2) + " mm"; invalidate(); });
+        const fmtClip = mm => {
+          const u = displayUnit(), ML = globalThis.WaffleView3DMeasureLayers;
+          if (ML?.formatDistance) return ML.formatDistance(mm, u, u === "mil" ? 1 : 2);
+          return u === "mil" ? (mm / 0.0254).toFixed(1) + " mil" : mm.toFixed(2) + " mm";
+        };
+        const out = el("output", "v3d-num", fmtClip(clip.pos));
+        s.addEventListener("input", () => { clip.pos = +s.value; out.textContent = fmtClip(clip.pos); invalidate(); });
         const flip = button("⇄", "Keep the other side", () => { clip.flip = !clip.flip; invalidate(); }, "ui-button"); flip.dataset.size = "sm";
         const l = el("label", "v3d-row"); l.append(s, out, flip); pop.append(l);
       }
@@ -1330,6 +1394,12 @@ void main(){
         bodiesSoon(c, d);
         modelsSoon(c, d, project);
         externalModelsSoon(c, d, project).catch(() => { c.external.clear(); });
+        const curUnit = displayUnit();
+        if (curUnit !== lastUnit) {
+          lastUnit = curUnit;
+          if (!pop.hidden) renderPop();
+          if (measure && v.lastMatrices) drawOverlay(v.lastMatrices, ...size());
+        }
         hudText();
         if (openingSpan && wantLayers() && c.layerError) endOpening("failed");
         if (unchanged && !force && !sceneDirty) { span?.ready(); span?.end("completed"); return; }
@@ -1389,7 +1459,7 @@ void main(){
         const list = [];
         for (const x of b.instances) {
           if (!visibleInst(x)) continue;
-          let c = x.kind === "board" ? mask : x.kind === "copper" && opt.board ? covered : x.color || [0.5, 0.5, 0.5], a = x.kind === "board" ? boardAlpha : x.kind === "enclosure" ? 0.3 : x.opacity ?? 1;
+          let c = x.kind === "board" ? mask : x.kind === "copper" && opt.board ? covered : x.color || [0.5, 0.5, 0.5], a = x.kind === "board" || (x.kind === "stiffener" && opt.xray) ? boardAlpha : x.kind === "enclosure" ? 0.3 : x.opacity ?? 1;
           if (x.id && (coll.ids.has(x.id) || globalThis.WaffleMCADPanel?.flagged?.(x.id))) c = c.map((v, i) => v * 0.2 + errC[i] * 0.8);
           if (x.id && selected.has(x.id)) c = c.map((v, i) => v * 0.35 + selC[i] * 0.65);
           if (x === hover) c = c.map(v => v + (1 - v) * 0.28);
@@ -1540,6 +1610,15 @@ void main(){
       const raw = typeof ctx.units === "function" ? ctx.units() : ctx.units ?? projectOf()?.units;
       return globalThis.Waffle?.units?.normal ? globalThis.Waffle.units.normal(raw) : (raw === "mil" ? "mil" : "mm");
     };
+    let lastUnit = displayUnit();
+    function cachedElevations() {
+      const ML = globalThis.WaffleView3DMeasureLayers, d = docOf();
+      if (!ML || !d) return null;
+      if (built.mesh?.elevations) return built.mesh.elevations;
+      const elev = ML.computeLayerElevations(d, new Map((projectOf()?.library || []).map(x => [x.id, x])), {geometryView: built.mesh?.geometryView});
+      if (built.mesh) built.mesh.elevations = elev;
+      return elev;
+    }
     function measureReadout(a, b) {
       const ML = globalThis.WaffleView3DMeasureLayers;
       if (ML) return ML.computeMeasurement(a, b, displayUnit());
@@ -1550,10 +1629,10 @@ void main(){
     function snapTargets() {
       const ML = globalThis.WaffleView3DMeasureLayers, d = docOf();
       if (!ML || !d || !scene) return null;
-      const includeInner = !!(opt.innerLayers && (opt.xray || opt.boardOpacity < 0.99 || clip || !opt.board));
-      const sig = [includeInner, (opt.hiddenInnerLayers || []).join(","), fold.t, opt.sides, opt.components].join("|");
+      const includeInner = !!(opt.copper && opt.innerLayers && (opt.xray || opt.boardOpacity < 0.99 || clip || !opt.board));
+      const sig = [includeInner, (opt.hiddenInnerLayers || []).join(","), fold.t, opt.sides, opt.components, opt.board, opt.copper].join("|");
       if (snapCache && snapCache.scene === scene && snapCache.doc === d && snapCache.sig === sig) return snapCache.targets;
-      const targets = ML.extractSnapTargets(projectOf(), d, {scene, geometryView: built.mesh?.geometryView, includeInner, hiddenInnerLayers: opt.hiddenInnerLayers, visibleInst, foldT: fold.t});
+      const targets = ML.extractSnapTargets(projectOf(), d, {scene, geometryView: built.mesh?.geometryView, elevations: cachedElevations(), includeBoard: opt.board, includeInner, hiddenInnerLayers: opt.hiddenInnerLayers, visibleInst, foldT: fold.t});
       snapCache = {scene, doc: d, sig, targets};
       return targets;
     }
@@ -1568,7 +1647,8 @@ void main(){
         fallbackPoint: h.point,
         fallbackLabel: h.inst?.ref || (h.inst?.kind === "board" ? "Board surface" : "Surface"),
         enabled: opts.freePick ? false : opt.measureSnap !== false,
-        maxDepth: h.point && opaque ? h.t : Infinity
+        maxDepth: h.point && opaque ? h.t : Infinity,
+        allowOccluded: !!opt.xray
       });
     }
     function updateHover() {

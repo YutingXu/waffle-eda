@@ -71,12 +71,17 @@ globalThis.WaffleView3DMeasureLayers = (() => {
     const lx = parent.mirror ? -pt[0] : pt[0], ly = pt[1];
     return [lx * c - ly * s + (parent.x || 0), lx * s + ly * c + (parent.y || 0)];
   }
+  function padTurnDeg(pad, parent) {
+    const PCB = globalThis.WafflePCBAppearance;
+    if (PCB?.padTurn) return PCB.padTurn(pad, parent);
+    return (parent?.angle || 0) + (parent?.mirror ? -(pad.angle || 0) : (pad.angle || 0));
+  }
   function padDrillCore2D(pad, parent, center) {
     const PCB = globalThis.WafflePCBAppearance;
     if (PCB?.padDrillCore) return PCB.padDrillCore(pad, parent, center);
     const half = ((pad.slotLength || 0) - (pad.drill || 0)) / 2;
     if (!(half > 1e-6)) return [center];
-    const angle = ((parent?.angle || 0) + (pad.angle || 0) + (parent?.mirror ? -(pad.slotAngle || 0) : (pad.slotAngle || 0))) * D2R;
+    const angle = (padTurnDeg(pad, parent) + (parent?.mirror ? -(pad.slotAngle || 0) : (pad.slotAngle || 0))) * D2R;
     const dx = Math.cos(angle) * half, dy = Math.sin(angle) * half;
     return [[center[0] - dx, center[1] - dy], [center[0] + dx, center[1] + dy]];
   }
@@ -203,7 +208,7 @@ globalThis.WaffleView3DMeasureLayers = (() => {
       });
       const zMin = Math.min(substrate[0], ...ordered.map(e => e.z0));
       const zMax = Math.max(substrate[1], ...ordered.map(e => e.z1));
-      totalThickness = round(zMax - zMin);
+      totalThickness = round(datum.nominal > 0 ? datum.nominal : zMax - zMin);
     } else {
       // Evenly distributed Z fallback across boardThickness.
       derived = true;
@@ -403,7 +408,14 @@ globalThis.WaffleView3DMeasureLayers = (() => {
       if (tri?.length) return {rings: clean, indices: new Uint32Array(tri)};
     }
     const bridged = bridgeHoles(clean);
-    const raw = earClipSimple(bridged.ring);
+    let raw = null;
+    if (globalThis.Waffle?.triangulateRing) {
+      const pts = [];
+      for (let i = 0; i < bridged.ring.length; i += 2) pts.push([bridged.ring[i], bridged.ring[i + 1]]);
+      const tri = globalThis.Waffle.triangulateRing(pts);
+      if (tri?.length) raw = new Uint32Array(tri);
+    }
+    if (!raw) raw = earClipSimple(bridged.ring);
     if (bridged.map) {
       const remapped = new Uint32Array(raw.length);
       for (let i = 0; i < raw.length; i++) remapped[i] = bridged.map[raw[i]];
@@ -609,7 +621,8 @@ globalThis.WaffleView3DMeasureLayers = (() => {
     const bores = view ? [...view.bores()] : [];
     const cutterIndex = view && bores.length && M?.cutterIndex ? M.cutterIndex(bores) : null;
 
-    for (const entry of innerEntries) {
+    for (let ei = 0; ei < innerEntries.length; ei++) {
+      const entry = innerEntries[ei];
       const buf = new MeshBuf();
       const layerStats = {tracks: 0, arcs: 0, pads: 0, vias: 0, pours: 0, triangles: 0};
       const zRange = [entry.z0, entry.z1];
@@ -622,20 +635,27 @@ globalThis.WaffleView3DMeasureLayers = (() => {
           if (f.key.role === "keepout") continue;
           features.push(f);
           signed ||= f.polarity === "clear";
-          if (pause?.()) { yield {layer: entry.key, done: 0}; view.assertCurrent?.(); }
+          if (pause?.()) { yield {layer: entry.key, layerIndex: ei, layerCount: innerEntries.length, frac: 0, done: 0}; view.assertCurrent?.(); }
         }
         if (signed && features.length) {
           try {
             const area = view.layerArea(entry.key, "film");
             const cut = cutterIndex ? M.clip(area, cutterIndex, zRange) : area;
-            layerStats.triangles += emitAreaPrisms(buf, cut, entry.z0, entry.z1, tol, true);
+            for (let idx = 0; idx < cut.length; idx++) {
+              layerStats.triangles += emitAreaPrisms(buf, [cut[idx]], entry.z0, entry.z1, tol, true);
+              if (pause?.()) {
+                yield {layer: entry.key, layerIndex: ei, layerCount: innerEntries.length, frac: (idx + 1) / Math.max(1, cut.length), done: layerStats.triangles};
+                view.assertCurrent?.();
+              }
+            }
             layerStats.pours++;
           } catch (err) {
             if (err.code === "STALE_GEOMETRY") throw err;
             warnings.push(entry.key + ": " + err.message);
           }
         } else {
-          for (const f of features) {
+          for (let fi = 0; fi < features.length; fi++) {
+            const f = features[fi];
             try {
               const role = f.key.role;
               if (role === "track") layerStats.tracks++;
@@ -644,18 +664,30 @@ globalThis.WaffleView3DMeasureLayers = (() => {
               if (f.ink.kind === "stroke") {
                 for (const piece of M.filmPieces(f)) {
                   const cut = cutterIndex ? M.clip([piece], cutterIndex, zRange) : [piece];
-                  layerStats.triangles += emitAreaPrisms(buf, cut, entry.z0, entry.z1, tol, true);
+                  for (const island of cut) {
+                    layerStats.triangles += emitAreaPrisms(buf, [island], entry.z0, entry.z1, tol, true);
+                    if (pause?.()) {
+                      yield {layer: entry.key, layerIndex: ei, layerCount: innerEntries.length, frac: (fi + 1) / Math.max(1, features.length), done: layerStats.triangles};
+                      view.assertCurrent?.();
+                    }
+                  }
                 }
               } else {
                 const area = view.area(f.key, "film");
                 const cut = cutterIndex ? M.clip(area, cutterIndex, zRange) : area;
-                layerStats.triangles += emitAreaPrisms(buf, cut, entry.z0, entry.z1, tol, true);
+                for (const island of cut) {
+                  layerStats.triangles += emitAreaPrisms(buf, [island], entry.z0, entry.z1, tol, true);
+                  if (pause?.()) {
+                    yield {layer: entry.key, layerIndex: ei, layerCount: innerEntries.length, frac: (fi + 1) / Math.max(1, features.length), done: layerStats.triangles};
+                    view.assertCurrent?.();
+                  }
+                }
               }
             } catch (err) {
               if (err.code === "STALE_GEOMETRY") throw err;
               warnings.push(entry.key + ": " + err.message);
             }
-            if (pause?.()) { yield {layer: entry.key, done: layerStats.triangles}; view.assertCurrent?.(); }
+            if (pause?.()) { yield {layer: entry.key, layerIndex: ei, layerCount: innerEntries.length, frac: (fi + 1) / Math.max(1, features.length), done: layerStats.triangles}; view.assertCurrent?.(); }
           }
         }
       } else {
@@ -663,6 +695,7 @@ globalThis.WaffleView3DMeasureLayers = (() => {
         const VS = globalThis.WaffleViaStack;
         const PCB = globalThis.WafflePCBAppearance;
         const keys = elevations.ordered.map(e => e.key);
+        const layerPours = (doc?.pcbDrawing?.pours || []).filter(p => p.layer === entry.key);
         const inViaSpan = via => {
           if (VS?.inSpan) return VS.inSpan(via, entry.key) && !VS.backdrilled?.(via, entry.key);
           const a = copperIndex(via.fromLayer || "Top"), b = copperIndex(via.toLayer || "Bottom"), idx = copperIndex(entry.key);
@@ -670,7 +703,9 @@ globalThis.WaffleView3DMeasureLayers = (() => {
         };
 
         // 1. Tracks, arcs, graphics, vias, pads, polygons on this inner layer
-        for (const item of doc?.items || []) {
+        const items = doc?.items || [];
+        for (let ii = 0; ii < items.length; ii++) {
+          const item = items[ii];
           if (item.kind === "track" && item.layer === entry.key && opts.includeTracks !== false) {
             const w = item.width > 0 ? item.width : 0.2, r = w / 2;
             const C = globalThis.WaffleGeometryCurves;
@@ -702,10 +737,25 @@ globalThis.WaffleView3DMeasureLayers = (() => {
               }
             }
           } else if ((item.kind === "arc" || (item.kind === "graphic" && item.shape === "arc")) && item.layer === entry.key && opts.includeTracks !== false) {
-            const c = item.center || [item.cx ?? item.x ?? 0, item.cy ?? item.y ?? 0];
+            const c = item.c || item.center || [item.cx ?? item.x ?? 0, item.cy ?? item.y ?? 0];
             const rad = item.radius ?? item.r ?? 0;
-            const sweep = Number.isFinite(item.sweep) ? item.sweep : ((item.endAngle ?? item.end ?? 90) - (item.startAngle ?? item.start ?? 0));
             const start = item.startAngle ?? item.start ?? 0;
+            let sweep;
+            if (Number.isFinite(item.sweep)) {
+              sweep = item.sweep;
+            } else {
+              const end = item.endAngle ?? item.end ?? 90;
+              if (typeof item.ccw === "boolean") {
+                if (globalThis.Waffle?.arcSweep) {
+                  sweep = globalThis.Waffle.arcSweep({start, end, ccw: item.ccw});
+                } else {
+                  const d = (item.ccw ? end - start : start - end) % 360;
+                  sweep = (item.ccw ? 1 : -1) * (d === 0 ? 360 : d < 0 ? d + 360 : d);
+                }
+              } else {
+                sweep = end - start;
+              }
+            }
             layerStats.triangles += emitArcTrack(buf, c[0], c[1], rad, start, sweep, item.width || 0.2, entry.z0, entry.z1);
             layerStats.arcs++;
           } else if (item.kind === "via" && opts.includeVias !== false && inViaSpan(item)) {
@@ -742,7 +792,7 @@ globalThis.WaffleView3DMeasureLayers = (() => {
               if (layer !== entry.key && !(layer === "Multi" && pad.drill > 0 && padIsPlated(pad, item))) continue;
               const at = padCenter2D(pad, item);
               const eff = PCB?.effectivePad ? PCB.effectivePad(pad, entry.key, keys) : pad;
-              const ang = (item.angle || 0) + (eff.angle || 0);
+              const ang = padTurnDeg(eff, item);
               const outer = padUpRing(at[0], -at[1], eff, ang);
               const hole = pad.drill > 0 ? (() => {
                 const core = padDrillCore2D(pad, item, at);
@@ -756,7 +806,8 @@ globalThis.WaffleView3DMeasureLayers = (() => {
               }
             }
           } else if ((item.kind === "polygon" || item.kind === "pour" || item.kind === "region") &&
-              item.layer === entry.key && !item.keepout && !item.cutout && opts.includePours !== false) {
+              item.layer === entry.key && !item.keepout && !item.cutout && !item.shelved && opts.includePours !== false &&
+              (item.kind !== "polygon" || layerPours.length === 0)) {
             const pts = item.points || item.outline;
             if (Array.isArray(pts) && pts.length >= 3) {
               const outer = pts.flatMap(p => [p[0], -p[1]]);
@@ -766,13 +817,13 @@ globalThis.WaffleView3DMeasureLayers = (() => {
               layerStats.pours++;
             }
           }
-          if (pause?.()) yield {layer: entry.key, done: layerStats.triangles};
+          if (pause?.()) yield {layer: entry.key, layerIndex: ei, layerCount: innerEntries.length, frac: (ii + 1) / Math.max(1, items.length + layerPours.length), done: layerStats.triangles};
         }
 
         // 2. Stored pours / planes in doc.pcbDrawing.pours
         if (opts.includePours !== false) {
-          for (const pour of doc?.pcbDrawing?.pours || []) {
-            if (pour.layer !== entry.key) continue;
+          for (let pi = 0; pi < layerPours.length; pi++) {
+            const pour = layerPours[pi];
             const P = globalThis.WafflePCBPours;
             let emitted = false;
             if (P?.contourEdges) {
@@ -795,6 +846,7 @@ globalThis.WaffleView3DMeasureLayers = (() => {
                 layerStats.pours++;
               }
             }
+            if (pause?.()) yield {layer: entry.key, layerIndex: ei, layerCount: innerEntries.length, frac: (items.length + pi + 1) / Math.max(1, items.length + layerPours.length), done: layerStats.triangles};
           }
         }
       }
@@ -883,9 +935,47 @@ globalThis.WaffleView3DMeasureLayers = (() => {
     };
   }
 
+  // Resolve split rigid-flex regions with their 3D [z0, z1] elevations matching WaffleSTEP.
+  function resolveFlexRegions(doc, defs, totalThickness) {
+    const RF = globalThis.WaffleRigidFlex;
+    if (!RF?.regionsResolved || !doc) return null;
+    let R;
+    try { R = RF.regionsResolved(doc, defs); } catch { return null; }
+    if (!R?.split || !Array.isArray(R.regions) || !R.regions.length) return null;
+    const t = totalThickness > 0 ? totalThickness : 0;
+    const list = [];
+    for (const r of R.regions) {
+      const th = +r.thickness;
+      if (!Array.isArray(r.points) || r.points.length < 3 || !(th > 0)) continue;
+      const z0 = Number.isFinite(+r.zBottom) ? round(t - r.zBottom) : round((t - th) / 2);
+      const z1 = round(z0 + th);
+      list.push({
+        id: r.id, name: r.name || r.id || (r.flex ? "Flex" : "Rigid"),
+        flex: !!r.flex, points: r.points, box: r.box,
+        z0, z1, thickness: round(th)
+      });
+    }
+    if (!list.length) return null;
+    const byId = new Map(list.map(r => [r.id, r]));
+    const regionAt = pt => {
+      const hit = R.regionAt?.(pt);
+      return hit ? byId.get(hit.id) || null : null;
+    };
+    return {regions: list, regionAt};
+  }
+
+  function clampZToRegion(z0, z1, reg, isThrough) {
+    if (!reg) return [z0, z1];
+    const c0 = Math.max(z0, reg.z0), c1 = Math.min(z1, reg.z1);
+    if (c1 > c0 + 1e-6) return [round(c0), round(c1)];
+    if (isThrough) return [reg.z0, reg.z1];
+    return [round(c0), round(c1)];
+  }
+
   function collectPlatedFeatures(project, doc, opts = {}) {
     const defs = defsOf(project, opts.defs);
     const elevations = opts.elevations || computeLayerElevations(doc, defs, {geometryView: opts.geometryView, boardThickness: opts.boardThickness});
+    const flexRegions = resolveFlexRegions(doc, defs, opts.thickness || opts.scene?.thickness || elevations.totalThickness);
     const wall = opts.wallThickness > 0 ? +opts.wallThickness : DEFAULT_BARREL_WALL;
     const barrels = [], backdrills = [], npth = [];
     const keys = elevations.ordered.map(e => e.key);
@@ -918,7 +1008,10 @@ globalThis.WaffleView3DMeasureLayers = (() => {
       const from = pad.fromLayer && elevations.copper.has(pad.fromLayer) ? pad.fromLayer : topEntry.key;
       const to = pad.toLayer && elevations.copper.has(pad.toLayer) ? pad.toLayer : botEntry.key;
       const A = elevations.copper.get(from) || topEntry, B = elevations.copper.get(to) || botEntry;
-      const zBot = Math.min(A.z0, B.z0), zTop = Math.max(A.z1, B.z1);
+      const isThrough = from === topEntry.key && to === botEntry.key;
+      const reg = flexRegions?.regionAt(at) || null;
+      const [zBot, zTop] = clampZToRegion(Math.min(A.z0, B.z0), Math.max(A.z1, B.z1), reg, isThrough);
+      if (!(zTop > zBot + 1e-6)) return;
       const {rInner, rOuter, rHole} = radiiFor(d);
       const connectedLayers = keys.filter(k => {
         const idx = copperIndex(k);
@@ -949,8 +1042,10 @@ globalThis.WaffleView3DMeasureLayers = (() => {
         if (!(d > 0)) continue;
         const span = resolveViaSpan(item, elevations);
         const bd = resolveBackdrill(item, span, elevations);
-        const z0 = bd ? bd.platedZ0 : round(span.zBot);
-        const z1 = bd ? bd.platedZ1 : round(span.zTop);
+        const reg = flexRegions?.regionAt([item.x, item.y]) || null;
+        const rawZ0 = bd ? bd.platedZ0 : round(span.zBot);
+        const rawZ1 = bd ? bd.platedZ1 : round(span.zTop);
+        const [z0, z1] = clampZToRegion(rawZ0, rawZ1, reg, span.kind === "via" && !bd);
         const {rInner, rOuter, rHole} = radiiFor(d);
         if (z1 > z0 + 1e-6) {
           barrels.push({
@@ -969,19 +1064,24 @@ globalThis.WaffleView3DMeasureLayers = (() => {
           });
         }
         if (bd) {
-          const br = bd.drill / 2;
-          backdrills.push({
-            id: (item.id || "via") + ":backdrill",
-            viaId: item.id || null,
-            x: item.x, y: -item.y,
-            drill: bd.drill,
-            side: bd.side,
-            stopLayer: bd.stopLayer,
-            stubMax: bd.stubMax,
-            z0: bd.boreZ0, z1: bd.boreZ1,
-            rInner: round(Math.max(br * 0.85, br - 0.01)),
-            rOuter: round(br)
-          });
+          const [bz0, bz1] = clampZToRegion(bd.boreZ0, bd.boreZ1, reg, false);
+          if (bz1 > bz0 + 1e-5) {
+            const br = bd.drill / 2;
+            const bOuter = round(Math.max(br * 0.5, br - 0.002));
+            const bInner = round(Math.max(bOuter * 0.5, Math.min(bOuter - 0.002, Math.max(br * 0.85, br - 0.01))));
+            backdrills.push({
+              id: (item.id || "via") + ":backdrill",
+              viaId: item.id || null,
+              x: item.x, y: -item.y,
+              drill: bd.drill,
+              side: bd.side,
+              stopLayer: bd.stopLayer,
+              stubMax: bd.stubMax,
+              z0: bz0, z1: bz1,
+              rInner: bInner,
+              rOuter: bOuter
+            });
+          }
         }
       } else if (item.kind === "pad") {
         visitPad(item, null);
@@ -997,45 +1097,51 @@ globalThis.WaffleView3DMeasureLayers = (() => {
 
   // Emit a hollow watertight tube (circular cylinder OR rounded stadium slot) along Z.
   // profile: [{cx, cy, nx, ny}] walked CCW around the perimeter.
-  // Outer wall sits at rOuter (in dielectric, visible in X-ray/section), inner wall at rInner
-  // (inside the hole bore, zero z-fighting with board hole wall), top/bottom rims span [rInner, rRim].
-  function emitHollowBarrelProfile(buf, profile, rInner, rOuter, rRim, z0, z1) {
+  // Outer wall sits at rOuter, inner wall at rInner, and top/bottom rim caps close [rInner, rOuter]
+  // flush at z0 and z1 so every edge is shared by two opposite-wound triangles (watertight 2-manifold).
+  // Ring vertices are shared across adjacent wall quads to halve wall vertex count & GPU memory.
+  function emitHollowBarrelProfile(buf, profile, rInner, rOuter, z0, z1) {
     const N = profile.length;
     if (N < 3 || !(z1 > z0 + 1e-7) || !(rOuter > rInner + 1e-7)) return 0;
     const P = buf.p, Nor = buf.n, I = buf.i;
     const startI = I.length;
-    const zOuter0 = z0 + 0.0004, zOuter1 = z1 - 0.0004;
-    const zo0 = zOuter1 > zOuter0 ? zOuter0 : z0, zo1 = zOuter1 > zOuter0 ? zOuter1 : z1;
 
-    // 1. Outer cylindrical / stadium wall (outward normals)
+    // 1. Outer cylindrical / stadium wall (outward normals, shared bottom/top ring vertices)
+    const outerBase = buf.count;
     for (let i = 0; i < N; i++) {
-      const j = (i + 1) % N, a = profile[i], b = profile[j];
+      const a = profile[i];
       const ax = a.cx + a.nx * rOuter, ay = a.cy + a.ny * rOuter;
-      const bx = b.cx + b.nx * rOuter, by = b.cy + b.ny * rOuter;
-      const k = buf.count;
-      P.push(ax, ay, zo0, bx, by, zo0, bx, by, zo1, ax, ay, zo1);
-      Nor.push(a.nx, a.ny, 0, b.nx, b.ny, 0, b.nx, b.ny, 0, a.nx, a.ny, 0);
-      I.push(k, k + 1, k + 2, k, k + 2, k + 3);
+      P.push(ax, ay, z0, ax, ay, z1);
+      Nor.push(a.nx, a.ny, 0, a.nx, a.ny, 0);
     }
-
-    // 2. Inner bore wall (inward normals, reversed winding so front faces face into the hole)
     for (let i = 0; i < N; i++) {
-      const j = (i + 1) % N, a = profile[i], b = profile[j];
-      const ax = a.cx + a.nx * rInner, ay = a.cy + a.ny * rInner;
-      const bx = b.cx + b.nx * rInner, by = b.cy + b.ny * rInner;
-      const k = buf.count;
-      P.push(ax, ay, z0, bx, by, z0, bx, by, z1, ax, ay, z1);
-      Nor.push(-a.nx, -a.ny, 0, -b.nx, -b.ny, 0, -b.nx, -b.ny, 0, -a.nx, -a.ny, 0);
-      I.push(k, k + 2, k + 1, k, k + 3, k + 2);
+      const j = (i + 1) % N;
+      const b0 = outerBase + 2 * i, t0 = b0 + 1;
+      const b1 = outerBase + 2 * j, t1 = b1 + 1;
+      I.push(b0, b1, t1, b0, t1, t0);
     }
 
-    // 3. Top (+Z) and Bottom (-Z) rim caps spanning [rInner, rRim]
-    const rimR = Math.max(rInner + 1e-5, Math.min(rOuter, rRim));
+    // 2. Inner bore wall (inward normals, reversed winding, shared bottom/top ring vertices)
+    const innerBase = buf.count;
+    for (let i = 0; i < N; i++) {
+      const a = profile[i];
+      const ax = a.cx + a.nx * rInner, ay = a.cy + a.ny * rInner;
+      P.push(ax, ay, z0, ax, ay, z1);
+      Nor.push(-a.nx, -a.ny, 0, -a.nx, -a.ny, 0);
+    }
+    for (let i = 0; i < N; i++) {
+      const j = (i + 1) % N;
+      const b0 = innerBase + 2 * i, t0 = b0 + 1;
+      const b1 = innerBase + 2 * j, t1 = b1 + 1;
+      I.push(b0, t1, b1, b0, t0, t1);
+    }
+
+    // 3. Top (+Z) and Bottom (-Z) rim caps spanning full [rInner, rOuter]
     for (const [z, nz] of [[z1, 1], [z0, -1]]) {
       const base = buf.count;
       for (let i = 0; i < N; i++) {
         const a = profile[i];
-        P.push(a.cx + a.nx * rimR, a.cy + a.ny * rimR, z);
+        P.push(a.cx + a.nx * rOuter, a.cy + a.ny * rOuter, z);
         Nor.push(0, 0, nz);
         P.push(a.cx + a.nx * rInner, a.cy + a.ny * rInner, z);
         Nor.push(0, 0, nz);
@@ -1090,7 +1196,7 @@ globalThis.WaffleView3DMeasureLayers = (() => {
     for (let i = 0; i < barrels.length; i++) {
       const b = barrels[i];
       const prof = b.endpoints ? (slots++, slotProfile(b.endpoints[0], b.endpoints[1], halfSegs)) : circleProfile(b.x, b.y, segs);
-      triangles += emitHollowBarrelProfile(barrelBuf, prof, b.rInner, b.rOuter, b.rHole, b.z0, b.z1);
+      triangles += emitHollowBarrelProfile(barrelBuf, prof, b.rInner, b.rOuter, b.z0, b.z1);
       if (opts.includeInnerAnnularRings && b.padW > b.drill + 1e-4) {
         const ringR = Math.min(b.padW, b.padH || b.padW) / 2;
         for (const key of b.connectedLayers) {
@@ -1124,9 +1230,11 @@ globalThis.WaffleView3DMeasureLayers = (() => {
 
     if (opts.includeBackdrillBores !== false && backdrills.length) {
       const bdBuf = new MeshBuf();
-      for (const bd of backdrills) {
+      for (let i = 0; i < backdrills.length; i++) {
+        const bd = backdrills[i];
         const prof = circleProfile(bd.x, bd.y, segs);
-        triangles += emitHollowBarrelProfile(bdBuf, prof, bd.rInner, bd.rOuter, bd.rOuter, bd.z0, bd.z1);
+        triangles += emitHollowBarrelProfile(bdBuf, prof, bd.rInner, bd.rOuter, bd.z0, bd.z1);
+        if (pause?.()) yield {done: barrels.length + i + 1, total: barrels.length + backdrills.length};
       }
       if (bdBuf.i.length) {
         parts.push({
@@ -1173,6 +1281,8 @@ globalThis.WaffleView3DMeasureLayers = (() => {
 
   function transformPoint3(M, p) {
     if (!M) return p;
+    const fn = globalThis.WaffleGeometry?.affine3D?.point;
+    if (fn) return fn(M, p);
     return [
       M[0] * p[0] + M[4] * p[1] + M[8] * p[2] + M[12],
       M[1] * p[0] + M[5] * p[1] + M[9] * p[2] + M[13],
@@ -1180,10 +1290,12 @@ globalThis.WaffleView3DMeasureLayers = (() => {
     ];
   }
   function projectScreen(vp, p, w, h) {
+    const fn = globalThis.Waffle3D?.math?.project;
+    if (fn) return fn(vp, p, w, h);
     const x = vp[0] * p[0] + vp[4] * p[1] + vp[8] * p[2] + vp[12];
     const y = vp[1] * p[0] + vp[5] * p[1] + vp[9] * p[2] + vp[13];
     const W = vp[3] * p[0] + vp[7] * p[1] + vp[11] * p[2] + vp[15];
-    return W > 1e-9 ? [(x / W + 1) / 2 * w, (1 - y / W) / 2 * h, W] : null;
+    return W > 1e-9 ? [(x / W + 1) / 2 * w, (1 - y / W) / 2 * h] : null;
   }
   function pointRayDistance(p, o, d) {
     const v = sub3(p, o);
@@ -1218,6 +1330,10 @@ globalThis.WaffleView3DMeasureLayers = (() => {
     return {t, dist: Math.hypot(px - (sa[0] + dx * t), py - (sa[1] + dy * t))};
   }
   function rayNearBox(o, d, box, pad = 1.5) {
+    const rb = globalThis.Waffle3D?.math?.rayBox;
+    if (rb) {
+      return rb(o, d, [box[0] - pad, box[1] - pad, box[2] - pad, box[3] + pad, box[4] + pad, box[5] + pad]) < Infinity;
+    }
     let t0 = 0, t1 = Infinity;
     for (let k = 0; k < 3; k++) {
       const lo = box[k] - pad, hi = box[k + 3] + pad;
@@ -1231,13 +1347,79 @@ globalThis.WaffleView3DMeasureLayers = (() => {
     return t1 >= 0;
   }
 
-  // Extract deduplicated vertices, feature edges (ignoring coplanar triangulation diagonals),
-  // and planar face centers from a component mesh instance.
-  function extractMeshFeatures(inst) {
+  // Extract deduplicated vertices, feature edges (ignoring coplanar/smooth facets),
+  // and planar face centers from a component mesh instance, bounded so dense STEP
+  // meshes never stall the UI thread.
+  const MAX_FEATURE_TRIANGLES = 12000;
+  const DEFAULT_CREASE_DOT = 0.96; // ~16.3 deg dihedral angle threshold
+  const MAX_MESH_VERTICES = 1024;
+  const MAX_MESH_EDGES = 1024;
+  const MAX_MESH_FACES = 256;
+
+  function extractBoxFeatures(box, M, labelBase, id) {
+    const c = [
+      [box[0], box[1], box[2]], [box[3], box[1], box[2]],
+      [box[3], box[4], box[2]], [box[0], box[4], box[2]],
+      [box[0], box[1], box[5]], [box[3], box[1], box[5]],
+      [box[3], box[4], box[5]], [box[0], box[4], box[5]]
+    ].map(p => transformPoint3(M, p));
+    const edgePairs = [[0, 1], [1, 2], [2, 3], [3, 0], [4, 5], [5, 6], [6, 7], [7, 4], [0, 4], [1, 5], [2, 6], [3, 7]];
+    const mx = (box[0] + box[3]) / 2, my = (box[1] + box[4]) / 2, mz = (box[2] + box[5]) / 2;
+    const facePts = [
+      [box[0], my, mz], [box[3], my, mz],
+      [mx, box[1], mz], [mx, box[4], mz],
+      [mx, my, box[2]], [mx, my, box[5]]
+    ].map(p => transformPoint3(M, p));
+    return {
+      vertices: c.map(p => ({point: p, kind: "body-vertex", priority: SNAP_PRIORITY["body-vertex"], label: labelBase + " vertex", ref: labelBase, id})),
+      edges: edgePairs.map(([u, v]) => ({a: c[u], b: c[v], kind: "body-edge", priority: SNAP_PRIORITY["body-edge"], label: labelBase + " edge", ref: labelBase, id})),
+      faces: facePts.map(p => ({point: p, kind: "body-face", priority: SNAP_PRIORITY["body-face"], label: labelBase + " face center", ref: labelBase, id}))
+    };
+  }
+
+  function extractMeshFeatures(inst, opts = {}) {
     const P = inst.batch?.positions, I = inst.batch?.indices, M = inst.matrix;
     if (!P?.length || !I?.length) return {vertices: [], edges: [], faces: []};
     const labelBase = inst.ref || inst.batch?.name || "Body";
+    const id = inst.id || null;
+    const maxTriangles = opts.maxTriangles > 0 ? opts.maxTriangles : MAX_FEATURE_TRIANGLES;
+    const creaseDot = Number.isFinite(opts.creaseDot) ? opts.creaseDot : DEFAULT_CREASE_DOT;
+    const maxVertices = opts.maxVertices > 0 ? opts.maxVertices : MAX_MESH_VERTICES;
+    const maxEdges = opts.maxEdges > 0 ? opts.maxEdges : MAX_MESH_EDGES;
+    const maxFaces = opts.maxFaces > 0 ? opts.maxFaces : MAX_MESH_FACES;
     const quant = v => Math.round(v * 200); // 0.005 mm vertex merge grid
+    const triCount = I.length / 3;
+
+    // Fast bounded fallback for very dense curved STEP meshes (e.g. 50k+ triangle connectors):
+    // emit exact oriented-AABB corners/edges/faces plus a uniform stride sample of surface vertices.
+    if (triCount > maxTriangles) {
+      let lb = inst.batch?.box;
+      if (!lb) {
+        lb = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+        for (let i = 0; i < P.length; i += 3) {
+          for (let k = 0; k < 3; k++) {
+            const v = P[i + k];
+            if (v < lb[k]) lb[k] = v;
+            if (v > lb[k + 3]) lb[k + 3] = v;
+          }
+        }
+      }
+      const base = extractBoxFeatures(lb, M, labelBase, id);
+      const seen = new Set(base.vertices.map(v => quant(v.point[0]) + "," + quant(v.point[1]) + "," + quant(v.point[2])));
+      const totalV = P.length / 3;
+      const sampleBudget = Math.max(0, maxVertices - base.vertices.length);
+      const stride = sampleBudget > 0 ? Math.max(1, Math.floor(totalV / sampleBudget)) : totalV;
+      for (let vi = 0; vi < totalV && base.vertices.length < maxVertices; vi += stride) {
+        const i = vi * 3;
+        const wp = transformPoint3(M, [P[i], P[i + 1], P[i + 2]]);
+        const key = quant(wp[0]) + "," + quant(wp[1]) + "," + quant(wp[2]);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        base.vertices.push({point: wp, kind: "body-vertex", priority: SNAP_PRIORITY["body-vertex"], label: labelBase + " vertex", ref: labelBase, id});
+      }
+      return {...base, truncated: true};
+    }
+
     const vMap = new Map(), vList = [], vRemap = new Int32Array(P.length / 3);
     for (let i = 0; i < P.length; i += 3) {
       const wp = transformPoint3(M, [P[i], P[i + 1], P[i + 2]]);
@@ -1269,21 +1451,57 @@ globalThis.WaffleView3DMeasureLayers = (() => {
         const ek = u < v ? u + ":" + v : v + ":" + u;
         const prev = edgeMap.get(ek);
         if (!prev) edgeMap.set(ek, {u, v, n, feature: true});
-        else if (dot3(prev.n, n) > 0.995) prev.feature = false;
+        else if (dot3(prev.n, n) > creaseDot) prev.feature = false;
       }
     }
-    const vertices = vList.map(p => ({point: p, kind: "body-vertex", priority: SNAP_PRIORITY["body-vertex"], label: labelBase + " vertex", ref: labelBase, id: inst.id || null}));
-    const edges = [];
+
+    let rawEdges = [];
     for (const e of edgeMap.values()) {
       if (!e.feature) continue;
-      edges.push({a: vList[e.u], b: vList[e.v], kind: "body-edge", priority: SNAP_PRIORITY["body-edge"], label: labelBase + " edge", ref: labelBase, id: inst.id || null});
+      const pa = vList[e.u], pb = vList[e.v];
+      const dx = pb[0] - pa[0], dy = pb[1] - pa[1], dz = pb[2] - pa[2];
+      rawEdges.push({u: e.u, v: e.v, a: pa, b: pb, len2: dx * dx + dy * dy + dz * dz});
     }
-    const faces = [];
+    let truncated = false;
+    if (rawEdges.length > maxEdges) {
+      rawEdges.sort((a, b) => b.len2 - a.len2);
+      rawEdges = rawEdges.slice(0, maxEdges);
+      truncated = true;
+    }
+    const edges = rawEdges.map(e => ({a: e.a, b: e.b, kind: "body-edge", priority: SNAP_PRIORITY["body-edge"], label: labelBase + " edge", ref: labelBase, id}));
+
+    let rawFaces = [];
     for (const f of faceMap.values()) {
-      if (!(f.w > 1e-8)) continue;
-      faces.push({point: [f.sx / f.w, f.sy / f.w, f.sz / f.w], kind: "body-face", priority: SNAP_PRIORITY["body-face"], label: labelBase + " face center", ref: labelBase, id: inst.id || null});
+      if (f.w > 1e-8) rawFaces.push(f);
     }
-    return {vertices, edges, faces};
+    if (rawFaces.length > maxFaces) {
+      rawFaces.sort((a, b) => b.w - a.w);
+      rawFaces = rawFaces.slice(0, maxFaces);
+      truncated = true;
+    }
+    const faces = rawFaces.map(f => ({point: [f.sx / f.w, f.sy / f.w, f.sz / f.w], kind: "body-face", priority: SNAP_PRIORITY["body-face"], label: labelBase + " face center", ref: labelBase, id}));
+
+    let keptVerts;
+    if (vList.length <= maxVertices) {
+      keptVerts = vList;
+    } else {
+      truncated = true;
+      const picked = new Set();
+      keptVerts = [];
+      for (const e of rawEdges) {
+        if (!picked.has(e.u) && keptVerts.length < maxVertices) { picked.add(e.u); keptVerts.push(vList[e.u]); }
+        if (!picked.has(e.v) && keptVerts.length < maxVertices) { picked.add(e.v); keptVerts.push(vList[e.v]); }
+      }
+      if (keptVerts.length < maxVertices) {
+        const remain = maxVertices - keptVerts.length;
+        const step = Math.max(1, Math.floor(vList.length / remain));
+        for (let i = 0; i < vList.length && keptVerts.length < maxVertices; i += step) {
+          if (!picked.has(i)) { picked.add(i); keptVerts.push(vList[i]); }
+        }
+      }
+    }
+    const vertices = keptVerts.map(p => ({point: p, kind: "body-vertex", priority: SNAP_PRIORITY["body-vertex"], label: labelBase + " vertex", ref: labelBase, id}));
+    return truncated ? {vertices, edges, faces, truncated: true} : {vertices, edges, faces};
   }
 
   function extractBoardLoops(doc) {
@@ -1321,8 +1539,11 @@ globalThis.WaffleView3DMeasureLayers = (() => {
     const points = [], edges = [], components = [];
     const stats = {pads: 0, vias: 0, holes: 0, boardVertices: 0, boardEdges: 0, bodyVertices: 0, bodyEdges: 0, bodyFaces: 0};
 
+    const foldThickness = opts.scene?.thickness || opts.thickness || elevations.totalThickness;
+    const flexRegions = resolveFlexRegions(doc, defs, foldThickness);
+    const layerSnapVisible = layer => !isInnerKey(layer) || (includeInner && !hiddenInner.has(layer));
     const foldPlan = opts.foldT > 0 && globalThis.WaffleFlexFold?.hasBends?.(doc)
-      ? (() => { try { return globalThis.WaffleFlexFold.plan(doc, defs, {thickness: elevations.thickness}); } catch { return null; } })()
+      ? (() => { try { return globalThis.WaffleFlexFold.plan(doc, defs, {thickness: foldThickness}); } catch { return null; } })()
       : null;
     const foldStates = foldPlan ? globalThis.WaffleFlexFold.stateOf(foldPlan, opts.foldT) : null;
     const mapPt = p => foldPlan ? globalThis.WaffleFlexFold.pointAt(foldPlan, p, opts.foldT, foldStates).p : p;
@@ -1341,16 +1562,27 @@ globalThis.WaffleView3DMeasureLayers = (() => {
         const label = plated ? baseName : (parent ? "Hole " + (parent.ref || parent.id) : "Mounting hole");
         const from = pad.fromLayer && elevations.copper.has(pad.fromLayer) ? pad.fromLayer : topEntry.key;
         const to = pad.toLayer && elevations.copper.has(pad.toLayer) ? pad.toLayer : botEntry.key;
-        const A = elevations.copper.get(from) || topEntry, B = elevations.copper.get(to) || botEntry;
-        points.push({point: mapPt([x, y, A.z1]), kind, priority: SNAP_PRIORITY[kind], label: label + " (" + from + ")", layer: from, ref: parent?.ref || null, id: parent?.id || pad.id || null});
-        points.push({point: mapPt([x, y, B.z0]), kind, priority: SNAP_PRIORITY[kind], label: label + " (" + to + ")", layer: to, ref: parent?.ref || null, id: parent?.id || pad.id || null});
-        if (plated) stats.pads += 2; else stats.holes += 2;
+        const topL = copperIndex(from) <= copperIndex(to) ? from : to;
+        const botL = topL === from ? to : from;
+        const A = elevations.copper.get(topL) || topEntry, B = elevations.copper.get(botL) || botEntry;
+        const reg = flexRegions?.regionAt(at) || null;
+        const isThrough = topL === topEntry.key && botL === botEntry.key;
+        const [zBot, zTop] = clampZToRegion(Math.min(A.z0, B.z0), Math.max(A.z1, B.z1), reg, isThrough);
+        if (layerSnapVisible(topL)) {
+          points.push({point: mapPt([x, y, zTop]), kind, priority: SNAP_PRIORITY[kind], label: label + " (" + topL + ")", layer: topL, ref: parent?.ref || null, id: parent?.id || pad.id || null});
+          if (plated) stats.pads++; else stats.holes++;
+        }
+        if (layerSnapVisible(botL)) {
+          points.push({point: mapPt([x, y, zBot]), kind, priority: SNAP_PRIORITY[kind], label: label + " (" + botL + ")", layer: botL, ref: parent?.ref || null, id: parent?.id || pad.id || null});
+          if (plated) stats.pads++; else stats.holes++;
+        }
 
         if (includeInner) {
           for (const entry of elevations.ordered) {
             if (entry.side !== "Inner" || hiddenInner.has(entry.key)) continue;
             const idx = copperIndex(entry.key);
             if (idx < Math.min(copperIndex(from), copperIndex(to)) || idx > Math.max(copperIndex(from), copperIndex(to))) continue;
+            if (entry.zMid < zBot - 1e-5 || entry.zMid > zTop + 1e-5) continue;
             points.push({point: mapPt([x, y, entry.zMid]), kind, priority: SNAP_PRIORITY[kind], label: label + " (" + entry.key + ")", layer: entry.key, ref: parent?.ref || null, id: parent?.id || pad.id || null});
             if (plated) stats.pads++; else stats.holes++;
           }
@@ -1370,15 +1602,27 @@ globalThis.WaffleView3DMeasureLayers = (() => {
     for (const item of doc?.items || []) {
       if (item.kind === "via") {
         const span = resolveViaSpan(item, elevations);
+        const bd = resolveBackdrill(item, span, elevations);
+        const reg = flexRegions?.regionAt([item.x, item.y]) || null;
+        const [zBot, zTop] = clampZToRegion(bd ? bd.platedZ0 : span.zBot, bd ? bd.platedZ1 : span.zTop, reg, span.kind === "via" && !bd);
+        const topLayer = bd && bd.side === "top" ? bd.stopLayer : span.from;
+        const botLayer = bd && bd.side === "bottom" ? bd.stopLayer : span.to;
+        const topSuffix = bd && bd.side === "top" ? bd.stopLayer + " stub" : span.from;
+        const botSuffix = bd && bd.side === "bottom" ? bd.stopLayer + " stub" : span.to;
         const tag = item.net ? "Via " + item.net : "Via center";
-        points.push({point: mapPt([item.x, -item.y, span.zTop]), kind: "via", priority: SNAP_PRIORITY.via, label: tag + " (" + span.from + ")", layer: span.from, id: item.id || null});
-        points.push({point: mapPt([item.x, -item.y, span.zBot]), kind: "via", priority: SNAP_PRIORITY.via, label: tag + " (" + span.to + ")", layer: span.to, id: item.id || null});
-        stats.vias += 2;
+        if (layerSnapVisible(topLayer)) {
+          points.push({point: mapPt([item.x, -item.y, zTop]), kind: "via", priority: SNAP_PRIORITY.via, label: tag + " (" + topSuffix + ")", layer: topLayer, id: item.id || null});
+          stats.vias++;
+        }
+        if (layerSnapVisible(botLayer)) {
+          points.push({point: mapPt([item.x, -item.y, zBot]), kind: "via", priority: SNAP_PRIORITY.via, label: tag + " (" + botSuffix + ")", layer: botLayer, id: item.id || null});
+          stats.vias++;
+        }
         if (includeInner) {
           for (const key of span.connectedLayers) {
             if (!isInnerKey(key) || hiddenInner.has(key)) continue;
             const e = elevations.copper.get(key);
-            if (!e) continue;
+            if (!e || e.zMid < zBot - 1e-5 || e.zMid > zTop + 1e-5) continue;
             points.push({point: mapPt([item.x, -item.y, e.zMid]), kind: "via", priority: SNAP_PRIORITY.via, label: tag + " (" + key + ")", layer: key, id: item.id || null});
             stats.vias++;
           }
@@ -1389,17 +1633,19 @@ globalThis.WaffleView3DMeasureLayers = (() => {
         const fp = readFootprint(defs, item, doc);
         for (const pad of fp?.pads || []) addPadTargets(pad, item);
       } else if (item.kind === "hole" && item.drill > 0) {
-        points.push({point: mapPt([item.x, -item.y, zBoardTop]), kind: "hole", priority: SNAP_PRIORITY.hole, label: "Mounting hole (Top)", layer: "Top", id: item.id || null});
-        points.push({point: mapPt([item.x, -item.y, zBoardBot]), kind: "hole", priority: SNAP_PRIORITY.hole, label: "Mounting hole (Bottom)", layer: "Bottom", id: item.id || null});
+        const reg = flexRegions?.regionAt([item.x, item.y]) || null;
+        const hzTop = reg ? reg.z1 : zBoardTop, hzBot = reg ? reg.z0 : zBoardBot;
+        points.push({point: mapPt([item.x, -item.y, hzTop]), kind: "hole", priority: SNAP_PRIORITY.hole, label: "Mounting hole (Top)", layer: "Top", id: item.id || null});
+        points.push({point: mapPt([item.x, -item.y, hzBot]), kind: "hole", priority: SNAP_PRIORITY.hole, label: "Mounting hole (Bottom)", layer: "Bottom", id: item.id || null});
         stats.holes += 2;
       }
     }
 
-    // 2. Board outline & cutout vertices and edges (Top & Bottom Z faces)
+    // 2. Board outline & cutout vertices and edges (Top & Bottom Z faces, per-region for rigid-flex)
     if (opts.includeBoard !== false) {
-      for (const {ring, kind: loopKind} of extractBoardLoops(doc)) {
+      const emitLoop = (ring, loopKind, zTop, zBot) => {
         const n = ring.length >> 1;
-        for (const [z, faceName] of [[zBoardTop, "Top"], [zBoardBot, "Bottom"]]) {
+        for (const [z, faceName] of [[zTop, "Top"], [zBot, "Bottom"]]) {
           for (let i = 0; i < n; i++) {
             const j = (i + 1) % n;
             const a = mapPt([ring[2 * i], ring[2 * i + 1], z]);
@@ -1409,6 +1655,24 @@ globalThis.WaffleView3DMeasureLayers = (() => {
             stats.boardVertices++;
             stats.boardEdges++;
           }
+        }
+      };
+      if (flexRegions) {
+        for (const r of flexRegions.regions) {
+          const ring = cleanFlatRing(r.points.flatMap(p => [p[0], -p[1]]));
+          if (ring.length >= 6) emitLoop(ring, r.name || (r.flex ? "Flex" : "Board"), r.z1, r.z0);
+        }
+        for (const {ring, kind: loopKind} of extractBoardLoops(doc)) {
+          if (loopKind !== "Cutout") continue;
+          const n = ring.length >> 1;
+          let sx = 0, sy = 0;
+          for (let i = 0; i < n; i++) { sx += ring[2 * i]; sy -= ring[2 * i + 1]; }
+          const reg = n > 0 ? flexRegions.regionAt([sx / n, sy / n]) : null;
+          emitLoop(ring, loopKind, reg ? reg.z1 : zBoardTop, reg ? reg.z0 : zBoardBot);
+        }
+      } else {
+        for (const {ring, kind: loopKind} of extractBoardLoops(doc)) {
+          emitLoop(ring, loopKind, zBoardTop, zBoardBot);
         }
       }
     }
@@ -1460,15 +1724,15 @@ globalThis.WaffleView3DMeasureLayers = (() => {
 
     let best = null;
     // Compare candidate against current best:
-    // Priority tier wins strictly when both are inside the snap radius,
-    // except if a higher-priority target is far behind the front surface hit
-    // when maxDepth is given. Within the same priority tier, closer distance wins.
+    // Reject targets occluded behind an opaque hit surface when maxDepth is finite and !allowOccluded.
+    // Otherwise priority tier wins strictly inside the snap radius, then closer distance.
     const maxDepth = Number.isFinite(query.maxDepth) ? query.maxDepth : Infinity;
+    const allowOccluded = !!query.allowOccluded;
     const consider = (cand) => {
+      const candOccluded = Number.isFinite(maxDepth) && cand.rayT > maxDepth + 0.35;
+      if (candOccluded && !allowOccluded) return;
       if (!best) { best = cand; return; }
-      // Prefer targets not occluded behind an opaque hit surface when comparing equal/nearby priority.
-      const candOccluded = cand.rayT > maxDepth + 0.35;
-      const bestOccluded = best.rayT > maxDepth + 0.35;
+      const bestOccluded = Number.isFinite(maxDepth) && best.rayT > maxDepth + 0.35;
       if (candOccluded !== bestOccluded) {
         if (!candOccluded) best = cand;
         return;
@@ -1540,9 +1804,20 @@ globalThis.WaffleView3DMeasureLayers = (() => {
     for (const te of targets.edges || []) testEdge(te);
 
     // Lazy AABB-pruned inspection of large STEP component meshes.
+    // Derive AABB world padding from snapRadiusPx and camera depth so snapping works when zoomed out.
     if (targets.components?.length && ray) {
+      const focal = useScreen ? Math.hypot(vp[1], vp[5], vp[9]) : 0;
       for (const comp of targets.components) {
-        if (!rayNearBox(ray.o, ray.d, comp.inst.box, Math.max(2, worldSnapRadius * 2))) continue;
+        const box = comp.inst.box;
+        let pad = Math.max(worldSnapRadius * 1.5, 0.5);
+        if (useScreen && focal > 1e-6) {
+          const cx = (box[0] + box[3]) / 2, cy = (box[1] + box[4]) / 2, cz = (box[2] + box[5]) / 2;
+          const halfDiag = Math.hypot(box[3] - box[0], box[4] - box[1], box[5] - box[2]) / 2;
+          const wClip = vp[3] * cx + vp[7] * cy + vp[11] * cz + vp[15];
+          const depth = Math.max(0.1, (wClip > 1e-6 ? wClip : Math.hypot(cx - ray.o[0], cy - ray.o[1], cz - ray.o[2])) + halfDiag);
+          pad = Math.max(pad, (2 * depth / (viewport[1] * focal)) * (snapRadiusPx + 2));
+        }
+        if (!rayNearBox(ray.o, ray.d, box, pad)) continue;
         if (!comp.features) comp.features = extractMeshFeatures(comp.inst);
         for (const v of comp.features.vertices) testPoint(v);
         for (const f of comp.features.faces) testPoint(f);

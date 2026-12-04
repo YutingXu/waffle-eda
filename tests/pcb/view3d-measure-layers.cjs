@@ -3,7 +3,7 @@
 const assert = require("node:assert/strict");
 for (const m of [
   "model", "parts", "pcb-appearance", "canvas", "pcb-pours", "stackup", "viastack",
-  "board-shape", "rigid-flex", "zip", "bom", "variants", "fab-outputs",
+  "board-shape", "rigid-flex", "flex-fold", "zip", "bom", "variants", "fab-outputs",
   "step-export", "step-import", "undo-store", "nav-common", "view3d", "view3d-measure-layers"
 ]) {
   require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
@@ -566,6 +566,7 @@ function make4LayerProject() {
   const run = jobs => { for (let n = 0; n < 400 && jobs.size; n++) for (const [id, fn] of [...jobs]) if (jobs.delete(id)) fn(); };
 
   install("document", {createElement: elt, createElementNS: (_, t) => elt(t), querySelector: () => null, head: elt(), visibilityState: "visible"});
+  install("Option", class { constructor(text, value) { this.text = text; this.value = value; } });
   install("requestAnimationFrame", fn => { frames.set(++seq, fn); return seq; });
   install("cancelAnimationFrame", id => frames.delete(id));
   install("setTimeout", fn => { timers.set(++seq, fn); return seq; });
@@ -634,4 +635,531 @@ function make4LayerProject() {
   }
 }
 
-console.log("PASS view3d-measure-layers: stackup Z elevations, inner copper layers, plated/blind/buried/backdrilled/slotted barrels, NPTH exclusion, 3D snapping and viewer integration.");
+// ===========================================================================
+// 6. Regression suite for PR review findings (1-8)
+// ===========================================================================
+
+// 6.1 [HIGH] Opaque 3D measurement rejects occluded back-side targets
+{
+  const {proj, doc, defs} = make4LayerProject();
+  const model = S.model(proj, doc, {copper: false, silk: false});
+  const meshed = S.mesh(model);
+  const scene = V.buildScene(meshed);
+  const elev = ML.computeLayerElevations(doc, defs);
+  const bot = elev.copper.get("Bottom");
+  const targets = ML.extractSnapTargets(proj, doc, {defs, scene, elevations: elev, includeInner: false});
+
+  // Aim straight down from Top onto Bottom-only SMD pad R2.1 at (24.25, -20).
+  // Board top surface hit is at z = elev.substrate[1], so maxDepth = 20 - elev.substrate[1].
+  const topSurfaceZ = elev.substrate[1];
+  const rayDown = {o: [24.25, -20, 20], d: [0, 0, -1]};
+  const maxDepth = 20 - topSurfaceZ;
+  const opaqueHit = ML.snapMeasurePoint(targets, {
+    ray: rayDown, worldSnapRadius: 0.5, maxDepth, allowOccluded: false,
+    fallbackPoint: [24.25, -20, topSurfaceZ], fallbackLabel: "Board surface"
+  });
+  assert.equal(opaqueHit.snapped, false, "opaque top view must NOT snap through board onto hidden bottom pad R2.1");
+  vnear(opaqueHit.point, [24.25, -20, topSurfaceZ], 1e-5, "opaque top view falls back to top board surface");
+
+  // With allowOccluded: true (X-ray mode), the same ray snaps through to R2.1 on Bottom.
+  const xrayHit = ML.snapMeasurePoint(targets, {
+    ray: rayDown, worldSnapRadius: 0.5, maxDepth, allowOccluded: true,
+    fallbackPoint: [24.25, -20, topSurfaceZ]
+  });
+  assert.equal(xrayHit.snapped, true, "X-ray (allowOccluded: true) snaps through to Bottom pad R2.1");
+  assert.match(xrayHit.label, /Pad R2\.1/);
+  vnear(xrayHit.point, [24.25, -20, bot.z0], 1e-4);
+}
+
+// 6.2 [HIGH] Rigid-flex thin-tail barrel clamping, per-region outlines & fold Z-datum match
+{
+  const RF = WaffleRigidFlex, F = WaffleFlexFold;
+  const doc = A.sheet("pcb", "RigidFlexTest");
+  doc.outline = [[0, 0], [100, 0], [100, 30], [0, 30]];
+  const st = ST.preset(4); delete st.derived;
+  const cu = st.layers.filter(ST.isCopper);
+  st.substacks = [{id: "flex", name: "Flex", flex: true, layers: ST.flexLayers(["Top", "Bottom"], cu)}];
+  doc.stackup = JSON.parse(JSON.stringify(st));
+  ST.splitRegion(doc, {a: [35, -1], b: [35, 31]});
+  ST.splitRegion(doc, {a: [65, -1], b: [65, 31]});
+  const flexRegRaw = RF.regions(doc).find(g => RF.geometry.inside([50, 15], g.points));
+  ST.assignStack(doc, flexRegRaw.id, "flex");
+  RF.addBend(doc, {a: [50, 0], b: [50, 30], angle: 90, radius: 3, name: "B1"});
+  doc.items.push(
+    {id: "v-rigid", kind: "via", x: 15, y: 15, diameter: 0.8, drill: 0.4},
+    {id: "v-flex", kind: "via", x: 42, y: 15, diameter: 0.8, drill: 0.4},
+    {id: "v-far", kind: "via", x: 85, y: 15, diameter: 0.8, drill: 0.4}
+  );
+  const proj = {name: "RigidFlexProj", documents: [doc], library: []};
+  const model = S.model(proj, doc, {copper: false, silk: false});
+  const meshed = S.mesh(model);
+  const scene = V.buildScene(meshed);
+  scene.thickness = model.board.thickness;
+
+  // Resolve flex region's exact [z0, z1] matching step-export.js
+  const R = RF.regionsResolved(doc, new Map());
+  const flexInfo = R.regions.find(r => r.flex);
+  const flexZ0 = model.board.thickness - flexInfo.zBottom;
+  const flexZ1 = flexZ0 + flexInfo.thickness;
+  assert.ok(flexInfo.thickness < 0.3, "flex tail is thin (~0.2 mm)");
+
+  // Through-hole via in thin flex tail must be clamped to [flexZ0, flexZ1] (not protruding 1.4 mm!)
+  const barrelRes = ML.buildPlatedBarrelMeshes(proj, doc, {thickness: model.board.thickness});
+  const bFlex = barrelRes.features.barrels.find(b => b.id === "v-flex");
+  const bRigid = barrelRes.features.barrels.find(b => b.id === "v-rigid");
+  assert.ok(bFlex && bRigid);
+  assert.ok(bFlex.z0 >= flexZ0 - 1e-5 && bFlex.z1 <= flexZ1 + 1e-5,
+    `flex tail barrel [${bFlex.z0}, ${bFlex.z1}] clamped inside flex region [${flexZ0}, ${flexZ1}]`);
+  assert.ok((bFlex.z1 - bFlex.z0) <= flexInfo.thickness + 1e-5, "flex tail barrel does not protrude into thin air");
+  assert.ok((bRigid.z1 - bRigid.z0) > 1.2, "rigid region barrel keeps full rigid thickness");
+
+  // Flat outline snap targets in flex region sit at [flexZ0, flexZ1]
+  const flatTargets = ML.extractSnapTargets(proj, doc, {scene, foldT: 0});
+  const flexCornerPts = flatTargets.points.filter(p => p.kind === "board-vertex" && Math.abs(p.point[0] - 35) < 1e-4 && Math.abs(p.point[1] - 0) < 1e-4);
+  assert.ok(flexCornerPts.some(p => Math.abs(p.point[2] - flexZ0) < 1e-4), "flex region bottom corner snaps at flexZ0");
+  assert.ok(flexCornerPts.some(p => Math.abs(p.point[2] - flexZ1) < 1e-4), "flex region top corner snaps at flexZ1");
+
+  // Folded snap targets use exact same thickness datum as WaffleFlexFold.fold(scene)
+  const foldedTargets = ML.extractSnapTargets(proj, doc, {scene, foldT: 1});
+  const plan = F.plan(doc, new Map(), {thickness: model.board.thickness});
+  const elev = ML.computeLayerElevations(doc);
+  const farTopExpected = F.pointAt(plan, [85, -15, Math.min(elev.copper.get("Top").z1, model.board.thickness)], 1).p;
+  const farSnap = foldedTargets.points.find(p => p.id === "v-far" && p.layer === "Top");
+  assert.ok(farSnap, "folded far via Top snap exists");
+  vnear(farSnap.point, farTopExpected, 1e-4, "folded snap point matches rendered mesh fold neutral axis identically");
+}
+
+// 6.3 [HIGH] Direct inner-copper fallback: arc item.c + ccw, pour antipad preservation, mirrored pad angle
+{
+  // 6.3a: Inner graphic arc with item.c and ccw: true vs ccw: false
+  const mkArcDoc = (ccw) => {
+    const p = A.project("ArcTest"), d = p.documents.find(x => x.kind === "pcb");
+    d.outline = [[0, 0], [30, 0], [30, 30], [0, 30]];
+    d.stackup = ST.preset("4");
+    d.items.push({id: "arc1", kind: "graphic", shape: "arc", layer: "Inner 1", width: 0.2, c: [12, 22], r: 3, start: 0, end: 90, ccw});
+    return {p, d};
+  };
+  const {p: pCcw, d: dCcw} = mkArcDoc(true);
+  const mCcw = ML.buildInnerCopperMeshes(pCcw, dCcw).parts.find(x => x.layerKey === "Inner 1");
+  const bCcw = meshBounds(mCcw);
+  // ccw: true sweeps 0..90 deg around (12, -22) -> x in [12-0.1, 15+0.1], y_3d in [-22-0.1, -19+0.1]
+  assert.ok(bCcw[0] > 11.5 && bCcw[3] < 15.5, `ccw arc X centered around c[0]=12, not 0 (got [${bCcw[0]}, ${bCcw[3]}])`);
+  assert.ok(bCcw[1] > -22.5 && bCcw[4] < -18.5, `ccw arc Y centered around -c[1]=-22 (got [${bCcw[1]}, ${bCcw[4]}])`);
+
+  const {p: pCw, d: dCw} = mkArcDoc(false);
+  const mCw = ML.buildInnerCopperMeshes(pCw, dCw).parts.find(x => x.layerKey === "Inner 1");
+  const bCw = meshBounds(mCw);
+  // ccw: false sweeps -270 deg around (12, -22) -> reaches 180 deg (x=9) and 270 deg (y_3d=-25)
+  assert.ok(bCw[0] < 9.2 && bCw[1] < -24.8, `cw arc (ccw:false) sweeps 270 deg to (9, -25) (got [${bCw[0]}, ${bCw[1]}])`);
+
+  // 6.3b: Pour antipad preservation (item.kind === "polygon" must NOT paint solid slab over cleared doc.pcbDrawing.pours)
+  const pPour = A.project("AntipadTest"), dPour = pPour.documents.find(x => x.kind === "pcb");
+  dPour.outline = [[0, 0], [20, 0], [20, 20], [0, 20]];
+  dPour.stackup = ST.preset("4");
+  dPour.items.push({id: "poly-in2", kind: "polygon", layer: "Inner 2", net: "GND", points: [[1, 1], [19, 1], [19, 19], [1, 19]]});
+  dPour.pcbDrawing = {
+    pours: [
+      {...P.region([[[1, 1], [19, 1], [19, 19], [1, 19]], [[7, 7], [13, 7], [13, 13], [7, 13]]], "Inner 2", "GND"), polygon: "poly-in2"}
+    ]
+  };
+  const mPour = ML.buildInnerCopperMeshes(pPour, dPour).parts.find(x => x.layerKey === "Inner 2");
+  assert.ok(mPour, "Inner 2 pour mesh built");
+  // Check that NO triangle in mPour covers the center (10, -10) inside the [7..13]x[-13..-7] antipad cutout!
+  const hitAntipad = (() => {
+    const P3 = mPour.positions, I3 = mPour.indices;
+    const ptInTri2D = (px, py, ax, ay, bx, by, cx, cy) => {
+      const s1 = (bx - ax) * (py - ay) - (by - ay) * (px - ax);
+      const s2 = (cx - bx) * (py - by) - (cy - by) * (px - bx);
+      const s3 = (ax - cx) * (py - cy) - (ay - cy) * (px - cx);
+      return (s1 >= -1e-6 && s2 >= -1e-6 && s3 >= -1e-6) || (s1 <= 1e-6 && s2 <= 1e-6 && s3 <= 1e-6);
+    };
+    for (let t = 0; t < I3.length; t += 3) {
+      const i0 = I3[t] * 3, i1 = I3[t + 1] * 3, i2 = I3[t + 2] * 3;
+      if (ptInTri2D(10, -10, P3[i0], P3[i0 + 1], P3[i1], P3[i1 + 1], P3[i2], P3[i2 + 1])) return true;
+    }
+    return false;
+  })();
+  assert.equal(hitAntipad, false, "polygon antipad cutout at (10, -10) is preserved and NOT obliterated by solid slab");
+
+  // 6.3c: Mirrored parent pad angle matches WafflePCBAppearance.padTurn
+  const pMir = A.project("MirrorPadTest"), dMir = pMir.documents.find(x => x.kind === "pcb");
+  dMir.outline = [[0, 0], [20, 0], [20, 20], [0, 20]];
+  dMir.stackup = ST.preset("4");
+  pMir.library.push({
+    id: "def-rot", name: "ROT", prefix: "U",
+    footprint: {
+      name: "ROT",
+      pads: [
+        {number: "1", x: 0, y: 0, w: 4, h: 0.8, angle: 30, layer: "Inner 1", shape: "rect"},
+        {number: "2", x: 5, y: 0, w: 3, h: 1.2, drill: 0.6, slotLength: 2.0, angle: 30, slotAngle: 15, layer: "Multi", plated: true, shape: "oval"}
+      ]
+    }
+  });
+  dMir.items.push({id: "u-mir", kind: "part", def: "def-rot", ref: "U1", x: 10, y: 10, angle: 0, mirror: true, layer: "Bottom"});
+  const mMir = ML.buildInnerCopperMeshes(pMir, dMir).parts.find(x => x.layerKey === "Inner 1");
+  // Expected corner of pad 1 rotated by padTurn = -30 deg in board Y-down -> +30 deg in 3D Y-up:
+  // Long axis (+2, 0) rotated by +30 deg in 3D Y-up -> (10 + 2*cos30, -10 + 2*sin30) = (11.732, -9.0)
+  // If mirror were ignored (+30 deg board -> -30 deg 3D), that end would be at (11.732, -11.0)!
+  let hasExpectedCorner = false;
+  for (let i = 0; i < mMir.positions.length; i += 3) {
+    if (mMir.positions[i] > 11.5 && mMir.positions[i + 1] > -9.5) { hasExpectedCorner = true; break; }
+  }
+  assert.ok(hasExpectedCorner, "mirrored parent negates pad angle matching WafflePCBAppearance.padTurn");
+
+  // Also verify padDrillCore2D fallback without WafflePCBAppearance matches WafflePCBAppearance.padDrillCore
+  const savedPCB = globalThis.WafflePCBAppearance;
+  const expectedSlot = ML.collectPlatedFeatures(pMir, dMir).barrels[0];
+  try {
+    globalThis.WafflePCBAppearance = undefined;
+    const fallbackSlot = ML.collectPlatedFeatures(pMir, dMir).barrels[0];
+    vnear(fallbackSlot.endpoints[0], expectedSlot.endpoints[0], 1e-4, "fallback mirrored slot endpoint 0 matches PCBAppearance");
+    vnear(fallbackSlot.endpoints[1], expectedSlot.endpoints[1], 1e-4, "fallback mirrored slot endpoint 1 matches PCBAppearance");
+  } finally {
+    globalThis.WafflePCBAppearance = savedPCB;
+  }
+}
+
+// 6.4 [HIGH] Buried/blind inner via snap gating & backdrilled trimmed stub endpoints
+{
+  const {proj, doc, defs} = make4LayerProject();
+  const elev = ML.computeLayerElevations(doc, defs);
+  const in1 = elev.copper.get("Inner 1"), in2 = elev.copper.get("Inner 2"), top = elev.copper.get("Top"), bot = elev.copper.get("Bottom");
+  const outer = ML.extractSnapTargets(proj, doc, {defs, elevations: elev, includeInner: false, includeBoard: false});
+  const inner = ML.extractSnapTargets(proj, doc, {defs, elevations: elev, includeInner: true, includeBoard: false});
+
+  // Buried via (Inner 1 -> Inner 2) must NOT leak into outer-only snap targets
+  assert.equal(outer.points.filter(p => p.id === "v-buried").length, 0, "buried via never leaks when includeInner=false");
+  assert.ok(inner.points.filter(p => p.id === "v-buried").length >= 2, "buried via appears when includeInner=true");
+
+  // Blind via (Top -> Inner 1) must only expose Top when includeInner=false
+  const blindOuter = outer.points.filter(p => p.id === "v-blind");
+  assert.deepEqual(blindOuter.map(p => p.layer), ["Top"], "blind via only exposes outer Top end when includeInner=false");
+
+  // Bottom-backdrilled via (drilled away from Bottom up to Inner 1 - 0.15):
+  // must NEVER expose stale Bottom.z0 endpoint!
+  const bdBotOuter = outer.points.filter(p => p.id === "v-bd-bot");
+  assert.deepEqual(bdBotOuter.map(p => p.layer), ["Top"], "bottom-backdrilled via hides drilled-away bottom endpoint");
+  const bdBotInner = inner.points.filter(p => p.id === "v-bd-bot");
+  assert.ok(!bdBotInner.some(p => Math.abs(p.point[2] - bot.z0) < 1e-3), "no stale Bottom.z0 snap on bottom-backdrilled via");
+  assert.ok(bdBotInner.some(p => Math.abs(p.point[2] - (in1.z0 - 0.15)) < 1e-4), "exposes trimmed stub endpoint at Inner 1 z0 - stubMax");
+
+  // Top-backdrilled via (drilled away from Top down to Inner 2 + 0.12):
+  // must NEVER expose stale Top.z1 endpoint!
+  const bdTopOuter = outer.points.filter(p => p.id === "v-bd-top");
+  assert.deepEqual(bdTopOuter.map(p => p.layer), ["Bottom"], "top-backdrilled via hides drilled-away top endpoint");
+  const bdTopInner = inner.points.filter(p => p.id === "v-bd-top");
+  assert.ok(!bdTopInner.some(p => Math.abs(p.point[2] - top.z1) < 1e-3), "no stale Top.z1 snap on top-backdrilled via");
+  assert.ok(bdTopInner.some(p => Math.abs(p.point[2] - (in2.z1 + 0.12)) < 1e-4), "exposes trimmed stub endpoint at Inner 2 z1 + stubMax");
+}
+
+// 6.5 [MEDIUM] Watertight barrel mesh, shared wall ring vertices & inset backdrill bore
+{
+  const p = A.project("WatertightBarrel"), d = p.documents.find(x => x.kind === "pcb");
+  d.outline = [[0, 0], [10, 0], [10, 10], [0, 10]];
+  d.stackup = ST.preset("4");
+  d.items.push({
+    id: "v1", kind: "via", x: 5, y: 5, diameter: 0.8, drill: 0.4,
+    backdrill: {from: "bottom", toLayer: "Inner 1", stubMax: 0.15, diameter: 0.65}
+  });
+  const segs = 16;
+  const res = ML.buildPlatedBarrelMeshes(p, d, {segments: segs});
+  const barrelPart = res.parts.find(x => x.kind === "barrel");
+  const bdPart = res.parts.find(x => x.kind === "backdrill-bore");
+  const bdFeat = res.features.backdrills[0];
+
+  // Backdrill bore rOuter inset by 0.002 mm inside bd.drill / 2
+  near(bdFeat.rOuter, bdFeat.drill / 2 - 0.002, 1e-6, "backdrill bore rOuter inset by 0.002 mm");
+  assert.ok(bdFeat.rInner < bdFeat.rOuter, "backdrill bore rInner < rOuter");
+
+  // Shared cylinder wall vertices: 8 * segs total (2*segs outer + 2*segs inner + 2*segs top + 2*segs bot)
+  assert.equal(barrelPart.positions.length / 3, 8 * segs, "barrel shares wall ring vertices (8*segs instead of 12*segs)");
+
+  // Verify watertight 2-manifold (every spatial half-edge has an exact opposite twin)
+  const checkWatertight = (mesh, name) => {
+    const P3 = mesh.positions, I3 = mesh.indices;
+    const q = i => Math.round(P3[i * 3] * 1e5) + "," + Math.round(P3[i * 3 + 1] * 1e5) + "," + Math.round(P3[i * 3 + 2] * 1e5);
+    const halfEdges = new Map();
+    for (let t = 0; t < I3.length; t += 3) {
+      const tri = [q(I3[t]), q(I3[t + 1]), q(I3[t + 2])];
+      for (let k = 0; k < 3; k++) {
+        const key = tri[k] + "->" + tri[(k + 1) % 3];
+        halfEdges.set(key, (halfEdges.get(key) || 0) + 1);
+      }
+    }
+    let open = 0;
+    for (const [key, count] of halfEdges) {
+      const [a, b] = key.split("->");
+      if (count !== 1 || halfEdges.get(b + "->" + a) !== 1) open++;
+    }
+    assert.equal(open, 0, `${name} is watertight 2-manifold (0 open/unmatched half-edges)`);
+  };
+  checkWatertight(barrelPart, "plated barrel");
+  checkWatertight(bdPart, "backdrill bore");
+}
+
+// 6.6 [MEDIUM] Zoomed-out STEP AABB snap padding & dense mesh feature extraction budget
+{
+  // Build a 36-segment cylinder (> 256 vertices so it stays lazy in targets.components)
+  const segs = 36, rings = 8; // 36 * 8 = 288 vertices (> 256)
+  const pos = [], nor = [], idx = [];
+  const r = 2, h = 4;
+  for (let ri = 0; ri < rings; ri++) {
+    const z = h * ri / (rings - 1);
+    for (let s = 0; s < segs; s++) {
+      const a = Math.PI * 2 * s / segs;
+      pos.push(Math.cos(a) * r, Math.sin(a) * r, z);
+      nor.push(Math.cos(a), Math.sin(a), 0);
+    }
+  }
+  for (let ri = 0; ri + 1 < rings; ri++) {
+    for (let s = 0; s < segs; s++) {
+      const s1 = (s + 1) % segs;
+      const a = ri * segs + s, b = ri * segs + s1, c = (ri + 1) * segs + s1, d = (ri + 1) * segs + s;
+      idx.push(a, b, c, a, c, d);
+    }
+  }
+  // Cap top & bottom
+  const topC = pos.length / 3; pos.push(0, 0, h); nor.push(0, 0, 1);
+  const botC = pos.length / 3; pos.push(0, 0, 0); nor.push(0, 0, -1);
+  for (let s = 0; s < segs; s++) {
+    const s1 = (s + 1) % segs;
+    idx.push(topC, (rings - 1) * segs + s, (rings - 1) * segs + s1);
+    idx.push(botC, s1, s);
+  }
+  const bigScene = V.buildScene({
+    parts: [{
+      kind: "component", id: "c-far", ref: "C_FAR", side: "Top", color: [0.6, 0.6, 0.6],
+      matrix: Float32Array.from([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 250, -150, 1.6, 1]),
+      positions: new Float32Array(pos), normals: new Float32Array(nor), indices: new Uint32Array(idx)
+    }]
+  });
+  // Crease angle threshold (~16 deg): 10 deg longitudinal seams filtered out, top & bottom 90 deg rims kept (2 * 36 = 72 edges)
+  const cylFeat = ML.extractMeshFeatures(bigScene.parts[0]);
+  assert.equal(cylFeat.edges.length, 2 * segs, "smooth 10 deg cylinder facets filtered out; only 72 rim crease edges kept");
+
+  // Zoomed-out 300 mm board view: cursor 10 px outside AABB (~8 mm in world space > old hardcoded 2 mm)
+  const bigTargets = ML.extractSnapTargets({documents: [], library: []}, {kind: "pcb", items: [], outline: []}, {scene: bigScene, includeBoard: false});
+  assert.equal(bigTargets.components.length, 1, "dense component deferred to lazy AABB-pruned list");
+  const farCam = {target: [150, -100, 0], dist: 650, yaw: -90, pitch: 90, fov: 30};
+  const w = 600, vh = 400;
+  const farMats = M.matrices(farCam, w / vh, {c: [150, -100, 0], r: 220});
+  const rimPt = [252, -150, 5.6]; // rightmost top rim vertex
+  const sRim = M.project(farMats.vp, rimPt, w, vh);
+  const cursor = [sRim[0] + 10, sRim[1]]; // 10 px outside AABB (~8.7 mm in world space!)
+  const farRay = M.ray(farCam, w / vh, cursor[0] / w * 2 - 1, 1 - cursor[1] / vh * 2);
+  const zoomedHit = ML.snapMeasurePoint(bigTargets, {
+    ray: farRay, vp: farMats.vp, viewport: [w, vh], pointer: cursor, snapRadiusPx: 14
+  });
+  assert.equal(zoomedHit.snapped, true, "zoomed-out STEP snap succeeds even > 2 mm outside AABB when within snapRadiusPx");
+  assert.match(zoomedHit.label, /C_FAR/);
+
+  // Dense 50k-triangle mesh hits fast feature budget without stalling
+  const denseN = 50000;
+  const dPos = new Float32Array((denseN + 2) * 3);
+  const dIdx = new Uint32Array(denseN * 3);
+  for (let i = 0; i < denseN + 2; i++) { dPos[i * 3] = (i % 100) * 0.1; dPos[i * 3 + 1] = Math.floor(i / 100) * 0.01; dPos[i * 3 + 2] = (i % 7) * 0.1; }
+  for (let t = 0; t < denseN; t++) { dIdx[t * 3] = t; dIdx[t * 3 + 1] = t + 1; dIdx[t * 3 + 2] = t + 2; }
+  const t0 = Date.now();
+  const denseFeat = ML.extractMeshFeatures({id: "dense", ref: "J_DENSE", matrix: Float32Array.from([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]), batch: {positions: dPos, indices: dIdx}});
+  const elapsed = Date.now() - t0;
+  assert.equal(denseFeat.truncated, true, "50k-triangle mesh triggers feature budget");
+  assert.ok(denseFeat.vertices.length <= 1024 && denseFeat.edges.length <= 1024 && denseFeat.faces.length <= 256, "50k-triangle features capped cleanly");
+  assert.ok(elapsed < 500, `50k-triangle feature extraction stayed fast (${elapsed} ms)`);
+}
+
+// 6.7 & 6.8 [MEDIUM/LOW] Cached inner/barrel rebuilds, yielding, visibility gating, live Q unit toggle, chips focus & stiffener X-ray
+{
+  const restored = new Map(), frames = new Map(), timers = new Map();
+  let seq = 0;
+  const install = (name, value) => {
+    if (!restored.has(name)) restored.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+    globalThis[name] = value;
+  };
+  const consts = new Proxy({}, {get: (_, k) => typeof k === "string" ? k : undefined});
+  const gl = new Proxy({
+    createBuffer: () => ({}), deleteBuffer() {}, createShader: () => ({}), deleteShader() {},
+    createProgram: () => ({}), deleteProgram() {}, getShaderParameter: () => true, getProgramParameter: () => true,
+    isContextLost: () => false, getUniformLocation: () => 1, getParameter: k => k === "STENCIL_BITS" ? 8 : 0,
+    getContextAttributes: () => ({stencil: true}), getExtension: () => ({loseContext() {}}),
+    createVertexArray: () => ({}), deleteVertexArray() {}, bindVertexArray() {},
+    bindBuffer() {}, enableVertexAttribArray() {}, vertexAttribDivisor() {}, vertexAttribPointer() {},
+    bufferData() {}, bufferSubData() {}, drawElementsInstanced() {}
+  }, {get: (t, k) => k in t ? t[k] : typeof k === "string" && /^[A-Z_0-9]+$/.test(k) ? consts[k] : () => {}});
+
+  const elt = (tag = "div") => {
+    const node = {
+      tagName: tag, style: {}, dataset: {}, children: [], attributes: new Map(), className: "", textContent: "",
+      isConnected: true, clientWidth: 600, clientHeight: 400, hidden: false,
+      classList: {toggle() {}, add() {}, remove() {}},
+      get firstChild() { return this.children[0] || null; },
+      get lastChild() { return this.children.at(-1) || null; },
+      append(...c) { this.children.push(...c); },
+      add(opt) { this.children.push(opt); },
+      replaceChildren(...c) { this.children = c; },
+      insertBefore(n) { this.children.unshift(n); },
+      setAttribute(k, v) { this.attributes.set(k, String(v)); },
+      getAttribute(k) { return this.attributes.get(k) ?? null; },
+      hasAttribute(k) { return this.attributes.has(k); },
+      removeAttribute(k) { this.attributes.delete(k); },
+      querySelector(sel) {
+        const find = n => {
+          for (const ch of n.children || []) {
+            if (sel.startsWith(".") && String(ch.className || "").split(/\s+/).includes(sel.slice(1))) return ch;
+            const m = /^\[data-v3d-control="([^"]+)"\]$/.exec(sel);
+            if (m && ch.dataset?.v3dControl === m[1]) return ch;
+            const sub = find(ch);
+            if (sub) return sub;
+          }
+          return null;
+        };
+        return find(node);
+      },
+      addEventListener() {}, removeEventListener() {},
+      remove() { this.isConnected = false; }, focus() {}, contains: () => false,
+      getContext: k => k === "webgl2" ? gl : null
+    };
+    return node;
+  };
+  const run = jobs => { for (let n = 0; n < 400 && jobs.size; n++) for (const [id, fn] of [...jobs]) if (jobs.delete(id)) fn(); };
+
+  install("document", {createElement: elt, createElementNS: (_, t) => elt(t), querySelector: () => null, head: elt(), visibilityState: "visible"});
+  install("Option", class { constructor(text, value) { this.text = text; this.value = value; } });
+  install("requestAnimationFrame", fn => { frames.set(++seq, fn); return seq; });
+  install("cancelAnimationFrame", id => frames.delete(id));
+  install("setTimeout", fn => { timers.set(++seq, fn); return seq; });
+  install("clearTimeout", id => timers.delete(id));
+  install("WafflePower", {visible: () => true, onChange: () => () => {}});
+  install("ResizeObserver", class { observe() {} disconnect() {} });
+
+  try {
+    const {proj, doc} = make4LayerProject();
+    // Add a stiffener via a rigid-flex substack? Or test stiffener batch translucency directly via a rigid-flex board with stiffener.
+    let unit = "mm", rev = 1;
+    const stage = elt();
+    WaffleUndoStore.record(proj);
+    const v = V.open({doc, stage, project: proj, revision: () => rev, units: () => unit});
+    run(timers); run(frames);
+
+    // Cache check: outer-only SMD edit preserves Inner 1, Inner 2 and __barrels__ mesh array identities!
+    const c1 = V.meshFor(proj, doc, rev, true);
+    const in1Before = c1.layerMeshes.get("Inner 1").parts[0].positions;
+    const in2Before = c1.layerMeshes.get("Inner 2").parts[0].positions;
+    const barBefore = c1.layerMeshes.get("__barrels__").parts[0].positions;
+
+    const hist = [], future = [];
+    const applyEdit = (fn, label) => {
+      const mark = WaffleUndoStore.mark(proj);
+      fn();
+      WaffleUndoStore.checkpoint(hist, future, mark, label);
+      WaffleUndoStore.record(proj);
+      rev++;
+    };
+
+    // Move outer-only SMD resistor R1 (no bores, no inner copper)
+    applyEdit(() => {
+      const r1 = doc.items.find(i => i.id === "r1");
+      r1.x += 1;
+    }, "move R1");
+    const c2 = V.meshFor(proj, doc, rev, true);
+    assert.strictEqual(c2.layerMeshes.get("Inner 1").parts[0].positions, in1Before, "outer SMD edit reuses cached Inner 1 mesh");
+    assert.strictEqual(c2.layerMeshes.get("Inner 2").parts[0].positions, in2Before, "outer SMD edit reuses cached Inner 2 mesh");
+    assert.strictEqual(c2.layerMeshes.get("__barrels__").parts[0].positions, barBefore, "outer SMD edit reuses cached plated barrels");
+
+    // Edit Inner 1 track only: Inner 1 rebuilds, Inner 2 and __barrels__ stay cached!
+    applyEdit(() => {
+      const t1 = doc.items.find(i => i.id === "t-in1");
+      t1.points[1][0] += 1;
+    }, "edit Inner 1 track");
+    const c3 = V.meshFor(proj, doc, rev, true);
+    assert.notStrictEqual(c3.layerMeshes.get("Inner 1").parts[0].positions, in1Before, "Inner 1 track edit rebuilds Inner 1");
+    assert.strictEqual(c3.layerMeshes.get("Inner 2").parts[0].positions, in2Before, "Inner 1 edit keeps cached Inner 2");
+    assert.strictEqual(c3.layerMeshes.get("__barrels__").parts[0].positions, barBefore, "Inner 1 edit keeps cached barrels");
+
+    // Yielding check: innerCopperSteps & barrelSteps both honor pause()
+    let innerYields = 0;
+    const ig = ML.innerCopperSteps(proj, doc, {}, () => true);
+    while (!ig.next().done) innerYields++;
+    assert.ok(innerYields > 0, "innerCopperSteps yields when pause() is true");
+    let barrelYields = 0;
+    const bg = ML.barrelSteps(proj, doc, {}, () => true);
+    while (!bg.next().done) barrelYields++;
+    assert.ok(barrelYields >= 2, "barrelSteps yields during backdrill loop when pause() is true");
+
+    // wantLayers gated on opt.copper && opt.innerLayers
+    v.setOption("copper", false);
+    v.setOption("silk", false);
+    v.setOption("barrels", false);
+    v.setOption("innerLayers", true);
+    assert.equal(v.wantLayers(), false, "wantLayers is false when copper=false, silk=false, barrels=false even if innerLayers=true");
+    v.setOption("copper", true);
+    v.setOption("barrels", true);
+    run(timers); run(frames);
+
+    // Hidden board excludes board outline snaps
+    v.command("view3d-top"); v.renderNow();
+    v.setOption("board", false); v.renderNow();
+    const cornerScr = M.project(v.lastMatrices.vp, [0, 0, ML.computeLayerElevations(doc).substrate[1]], 600, 400);
+    const hiddenBoardSnap = v.snapAt(cornerScr[0], cornerScr[1]);
+    assert.notEqual(hiddenBoardSnap.kind, "board-vertex", "hidden board does not snap to board corners");
+    v.setOption("board", true); v.renderNow();
+
+    // Inner-layer chips carry data-v3d-control for focus preservation & Section slider formats in current units
+    v.setClip("x", 20);
+    v.togglePop(true);
+    const pop = v.root.children.find(c => String(c.className).includes("v3d-pop"));
+    assert.ok(pop.querySelector('[data-v3d-control="inner-Inner 1"]'), "Inner 1 chip carries data-v3d-control");
+    assert.ok(pop.querySelector('[data-v3d-control="inner-Inner 2"]'), "Inner 2 chip carries data-v3d-control");
+    const numOutMm = pop.querySelector(".v3d-num");
+    assert.match(numOutMm.textContent, /mm$/, "Section slider formats in mm");
+
+    // Live Q unit toggle redraws BOTH HUD and measurement SVG overlay + Section slider without re-clicking
+    v.setClip(null);
+    v.toggleMeasure(true);
+    const elev = ML.computeLayerElevations(doc, new Map(proj.library.map(d => [d.id, d])));
+    const topZ = elev.copper.get("Top").z1;
+    const sVia = M.project(v.lastMatrices.vp, [18, -10, topZ], 600, 400);
+    const sPad = M.project(v.lastMatrices.vp, [25.25, -10, topZ], 600, 400); // R1 moved +1 in X
+    v.measureClick(sVia[0], sVia[1]);
+    v.measureClick(sPad[0], sPad[1]);
+    v.renderNow();
+    const svg = v.root.children.find(c => c.getAttribute("class") === "v3d-overlay");
+    const hud = v.root.children.find(c => c.className === "v3d-hud");
+    assert.match(hud.textContent, /mm/, "initial HUD in mm");
+    assert.ok(svg.children.some(c => /mm/.test(c.textContent)), "initial SVG overlay in mm");
+    // Toggle unit live (simulating Q key -> Waffle3D.refresh())
+    v.setClip("x", 20);
+    unit = "mil";
+    v.refresh();
+    assert.match(hud.textContent, /mil/, "live unit toggle updates HUD to mil");
+    assert.ok(svg.children.some(c => /mil/.test(c.textContent)), "live unit toggle redraws SVG measurement overlay in mil");
+    assert.match(pop.querySelector(".v3d-num").textContent, /mil$/, "live unit toggle updates open Section slider to mil");
+    v.setClip(null);
+
+    // Stiffener turns translucent in X-ray mode
+    const sc = v.scene();
+    const fakeStiff = {
+      kind: "stiffener", name: "FR4 stiffener", side: "Bottom", color: [0.5, 0.5, 0.4],
+      matrix: Float32Array.from([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]),
+      box: [0, -10, -0.2, 10, 0, 0]
+    };
+    const stiffBatch = {kind: "stiffener", instances: [fakeStiff], positions: new Float32Array(9), normals: new Float32Array(9), indices: new Uint32Array([0, 1, 2]), gl: {count: 0, cap: 0}};
+    sc.batches.push(stiffBatch);
+    v.setOption("xray", false); v.renderNow();
+    assert.equal(stiffBatch.translucent, false, "stiffener opaque when xray=false");
+    v.setOption("xray", true); v.renderNow();
+    assert.equal(stiffBatch.translucent, true, "stiffener becomes translucent when xray=true");
+    assert.ok(fakeStiff.rgba[3] < 0.5, "stiffener alpha uses boardAlpha in X-ray mode");
+
+    v.close();
+    run(timers);
+  } finally {
+    V.close();
+    WaffleUndoStore.reset();
+    for (const [name, desc] of restored) {
+      if (desc) Object.defineProperty(globalThis, name, desc);
+      else delete globalThis[name];
+    }
+  }
+}
+
+console.log("PASS view3d-measure-layers: stackup Z elevations, inner copper layers, plated/blind/buried/backdrilled/slotted barrels, NPTH exclusion, 3D snapping, viewer integration and all PR review regressions.");
