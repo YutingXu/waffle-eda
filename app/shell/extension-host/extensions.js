@@ -2460,6 +2460,7 @@ globalThis.WaffleExtensions = (() => {
     if (kind && events.includes("onDocumentKind:" + kind)) later(() => activate(e.id, "onDocumentKind:" + kind).catch(() => {}));
   }
   const queued = new Map();
+  let whenAsked = false;
   function notify(name, payload) {
     if (!registry) return;
     if (name === "documentChanged") syncProject();
@@ -2467,7 +2468,11 @@ globalThis.WaffleExtensions = (() => {
       const kind = host.project().documents.find(d => d.id === host.documentId())?.kind;
       if (kind !== lastKind) { lastKind = kind; for (const id of kindWatchers) { const e = exts.get(id); if (e?.enabled && e.status === "inactive" && (e.manifest.activationEvents || []).includes("onDocumentKind:" + kind)) activate(id, "onDocumentKind:" + kind).catch(() => {}); } }
     }
-    if (whenNodes && doc && (name === "activeDocumentChanged" || name === "selectionChanged" || name === "documentChanged")) syncWhen();
+    // The `when` clauses are read once for a burst (many edits or selections in one task), when the task ends.
+    if (whenNodes && doc && (name === "activeDocumentChanged" || name === "selectionChanged" || name === "documentChanged") && !whenAsked) {
+      whenAsked = true;
+      Promise.resolve().then(() => { whenAsked = false; if (whenNodes && doc) syncWhen(); });
+    }
     if (!registry.has(name)) return;
     // Coalesce bursts (a drag can change selection many times in one task).
     if (queued.has(name)) { queued.set(name, payload); return; }

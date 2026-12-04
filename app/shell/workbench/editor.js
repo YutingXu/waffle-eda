@@ -238,6 +238,24 @@
   function chromeFlag(node,name,value){if(node[name]!==value)node[name]=value;}
   const actionSelector=actions=>actions.map(action=>'[data-action="'+action+'"]').join(",");
   let toolControls,checkedMenuControls;
+  // The controls a selector names. The document is asked once, and again only after an element carrying one
+  // of the actions has joined or left it: the same list back means the same controls as last time.
+  const controlLists=new Map(),controlActions=new Set();let controlsStale=true,controlWatch=null,controlSeen=null;
+  function controlsOf(selector){
+    if(!controlLists.has(selector))for(const m of selector.matchAll(/data-action="([^"]+)"/g))controlActions.add(m[1]);
+    if(!controlWatch&&typeof MutationObserver!=="undefined"){
+      const carries=nodes=>{for(const n of nodes){if(n.nodeType!==1)continue;if(controlActions.has(n.dataset.action))return true;
+        for(const m of n.querySelectorAll("[data-action]"))if(controlActions.has(m.dataset.action))return true;}return false;};
+      controlSeen=records=>{if(!controlsStale)for(const r of records)if(r.type==="attributes"||carries(r.addedNodes)||carries(r.removedNodes)){controlsStale=true;break;}};
+      controlWatch=new MutationObserver(controlSeen);
+      controlWatch.observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:["data-action"]});
+    }
+    if(controlWatch)controlSeen(controlWatch.takeRecords());else controlsStale=true;
+    if(controlsStale){controlLists.clear();controlsStale=false;}
+    let list=controlLists.get(selector);
+    if(!list)controlLists.set(selector,list=[...document.querySelectorAll(selector)]);
+    return list;
+  }
   function syncSplitTitles(force=false){
     const isSplit=!!panes[1],kind=doc().kind;
     if(!force&&lastSplitTitleKind===kind&&lastSplitTitleState===isSplit)return;
@@ -447,7 +465,13 @@
     }
   }
   function leaveFolder(){fileSession.close?.();setFolderPending(false);setFolderSaving(false);}
-  function dirtyState(v){if(dirty!==v)navEmit("dirty",v);/* doc-tabs: saved state */dirty=v;globalThis.WaffleHost?.setDirty?.(v,starter?null:project.name);document.title=starter?"Waffle":(dirty?"• ":"")+project.name+" — Waffle";
+  // What the window title, the host and the unsaved marker were last told: the same again is not said twice.
+  let dirtyTold=null;
+  function dirtyState(v){if(dirty!==v)navEmit("dirty",v);/* doc-tabs: saved state */dirty=v;
+    const told=(v?"1":"0")+(starter?"s":"p")+current+"\n"+project.name,title=starter?"Waffle":(dirty?"• ":"")+project.name+" — Waffle";
+    if(told===dirtyTold&&document.title===title&&$("unsaved"))return;
+    dirtyTold=told;
+    globalThis.WaffleHost?.setDirty?.(v,starter?null:project.name);document.title=title;
     // Status-bar marker for unsaved changes; click to save.
     let u=document.getElementById("unsaved");
     if(!u){const st=document.getElementById("status");if(st){
@@ -685,8 +709,8 @@
   function syncToolCursor(){canvas.style.cursor=tool==="pan"?"var(--ui-cursor-pan)":tool==="select"?"default":"crosshair";}
   // edited: the call follows an edit that changed only objects (refreshEdited). The controls are then those
   // of the last sync, and they are visited again only when a state they show has moved since.
-  let toolState=null,layerState=null;
-  function syncTools(edited=false){if(!edited)pcbEdit?.sync?.();const h=globalThis.WaffleCollabLive?.historyAvailability?.();
+  let toolState=null,toolNodes=null,layerState=null,checkState=null,checkNodes=null;
+  function syncTools(edited=false){if(chromeAsked)chromeAsked.tools=false;if(!edited)pcbEdit?.sync?.();const h=globalThis.WaffleCollabLive?.historyAvailability?.();
     selectComponent();
     // What the layer control shows: the lists are the same objects for as long as the board uses the same layers.
     const layersNow=()=>pcb()&&globalThis.WafflePCBLayerBar?[currentLayers(),WafflePCBLayerBar.otherLayers(navHost),layer,layerMode,viewportVisible,[...hidden].join("\n")]:null;
@@ -697,9 +721,10 @@
     const board=pcb(), item=active(),classes=document.body.classList;
     const state=[tool,grid,classes.contains("hide-left"),classes.contains("hide-right"),h?h.undo:!!history.length,h?h.redo:!!future.length,
       starter,!!pending,selectedIds.size,item?.kind,!!board,layerMode,doc().kind].join("|");
-    if(edited&&state===toolState)return;
-    toolState=state;
-    for(const n of document.querySelectorAll(toolControls)){
+    const nodes=controlsOf(toolControls),stands=state===toolState&&nodes===toolNodes;
+    if(edited&&stands)return;
+    toolState=state;toolNodes=nodes;
+    if(!stands)for(const n of nodes){
       const a=n.dataset.action;
       if(["select","pan","route","via","label","junction","split-wire","measure","grid","library"].includes(a))chromeAttribute(n,a==="grid"&&n.getAttribute("role")==="menuitemcheckbox"?"aria-checked":"aria-pressed",String(a==="grid"?grid:a==="library"?tool==="place":tool===a));
       if(a==="toggle-left"||a==="toggle-right")chromeAttribute(n,"aria-expanded",String(!document.body.classList.contains(a==="toggle-left"?"hide-left":"hide-right")));
@@ -800,13 +825,27 @@
     parent.append(details);
   }
   function section(parent,title){const s=el("section",null,"inspect-section");s.append(el("h3",title));parent.append(s);return s;}
+  // The options of a list of values, made once for each list and copied for each field that offers it.
+  const optionSets=new Map();
+  function optionsOf(values){
+    const key=JSON.stringify(values);let made=optionSets.get(key);
+    if(!made){
+      made=document.createDocumentFragment();
+      for(const entry of values){const [v,t]=Array.isArray(entry)?entry:[entry,entry];made.append(new Option(t,v));}
+      if(optionSets.size>=256)optionSets.clear();
+      optionSets.set(key,made);
+    }
+    return made.cloneNode(true);
+  }
   // The label names the field; a unit suffix, "X (mm)", moves into the field.
   function field(parent,label,value,update,opt={}) {
     const m=/ \(([^()]{1,4})\)$/.exec(label),u=opt.values?"":opt.length?unit():m?.[1],l=el("label",null,"ui-prop-row"), inp=el(opt.values?"select":"input",null,"ui-field");
-    const c=el("span",m?label.slice(0,m.index):label);c.title=c.textContent;l.append(c);if(opt.values){for(const entry of opt.values){const [v,t]=Array.isArray(entry)?entry:[entry,entry];inp.add(new Option(t,v));}}
+    const c=el("span",m?label.slice(0,m.index):label);c.title=c.textContent;l.append(c);if(opt.values)inp.append(optionsOf(opt.values));
     else if(opt.length){inp.type="text";inp.inputMode="decimal";inp.autocomplete="off";inp.spellcheck=false;inp.dataset.unit=unit();inp.title="Value in "+unit()+". Suffixes such as mil, mm or in are accepted.";value=value==null?"":String(U.value(value,unit()));}
     else {inp.type=opt.number?"number":"text";if(opt.number)inp.step=String(opt.step||"any");if(opt.min!=null)inp.min=String(opt.min);}
     inp.value=value??"";inp.setAttribute("aria-label",label);
+    // A field that shows one property of the object says which, and can be given its new value (showPlaced).
+    if(opt.key){inp._shows=opt.key;inp._show=v=>{value=opt.length?v==null?"":String(U.value(v,unit())):v;inp.value=value??"";};}
     if(opt.length || opt.number || opt.numericUnit) {
       const item=active(),d=doc(),u=opt.length?unit():opt.numericUnit || "";
       const target=opt.key && item ? {scope:"item",documentId:d.id,itemId:item.id,path:[opt.key]} : undefined;
@@ -914,6 +953,7 @@
     const was=backgroundInspect;backgroundInspect=true;try{inspect(reuseOverview,launch);}finally{backgroundInspect=was;}
   }
   function inspect(reuseOverview=false,launch=false){
+    if(chromeAsked)chromeAsked.panel=false;
     inspectorDirty=!inspectorVisible||!viewportVisible&&!launch;if(inspectorDirty)return;
     if(backgroundInspect&&draftInInspector($("inspector"))){holdInspector($("inspector"));return;}
     inspectorHeld=false;
@@ -946,7 +986,35 @@
     const items=selectedItems(),tuned=!!d.lengthTuning?.meanders?.length;
     if(items.some(i=>i.unionId||i.groupId||tuned&&i.kind==="track"))return null;
     const cursor=E.cursor(d,{project,defs});
-    return cursor?.stamp?{doc:d,project,cursor,inputs:selectionInputs()}:null;
+    return cursor?.stamp?{doc:d,project,cursor,inputs:selectionInputs(),items}:null;
+  }
+  // Where an object is: what an edit changed of it when it only moved or turned it. Each has its own field
+  // in Properties and nothing else there reads it, so the fields are given the new values and the panel stays.
+  const PLACED=new Set(["x","y","angle"]);
+  function placedOnly(a,b){
+    const keys=[];
+    for(const k in a)if(!(k in b))return null;
+    for(const k in b){
+      if(!(k in a))return null;
+      const u=a[k],v=b[k];
+      if(u===v)continue;
+      if(PLACED.has(k)&&typeof u==="number"&&typeof v==="number")keys.push(k);
+      else if(!(u&&v&&typeof u==="object"&&typeof v==="object"&&JSON.stringify(u)===JSON.stringify(v)))return null;
+    }
+    return keys;
+  }
+  function showPlaced(panel,item,keys){
+    // A field under the caret, one holding a draft, and fields bound to expressions are built again as before.
+    if(!keys.length)return true;
+    if(project.numericExpressions?.length)return false;
+    const N=globalThis.WaffleNumericFields,inputs=[...panel.querySelectorAll("input")],todo=[];
+    for(const k of keys){
+      const shown=inputs.filter(i=>i._shows===k);
+      if(shown.length!==1||shown[0]===document.activeElement||N?.draft?.(shown[0]))return false;
+      todo.push([shown[0],item[k]]);
+    }
+    for(const [input,value] of todo)input._show(value);
+    return true;
   }
   function selectionStands(panel,d){
     const built=selectionBuilt,E=globalThis.WaffleEditSummary;
@@ -955,7 +1023,17 @@
     if(inputs.length!==built.inputs.length||inputs.some((value,i)=>value!==built.inputs[i]))return false;
     const S=E.of(d,built.cursor,{project,defs});
     if(!S?.outside||S.outside.any||S.outside.pours)return false;
-    for(const id of selectedIds)if(S.objects.has(id))return false;
+    // The fields act on the objects the panel was built for: another object under a selected id is a new panel.
+    const items=selectedItems();
+    if(items.length!==built.items.length||items.some((item,k)=>item!==built.items[k]))return false;
+    let placed=null;
+    for(const id of selectedIds){
+      const x=S.objects.get(id);if(!x)continue;
+      const keys=selectedIds.size===1&&x.was&&x.now&&x.now.item===items[0]?placedOnly(x.was.item,x.now.item):null;
+      if(!keys)return false;
+      placed=keys;
+    }
+    if(placed&&!showPlaced(panel,items[0],placed))return false;
     built.cursor=S.cursor;return true;
   }
   // What a board's collapsed overview shows of its objects. While these stand, an edit leaves the panel as it is.
@@ -1111,8 +1189,24 @@
   }
   function refreshEdited(reuseOverview){
     if(!editedObjectsOnly()){refresh(reuseOverview);return;}
-    renderComponents();inspect(reuseOverview);syncTools(true);draw();
+    renderComponents();chromeLater(reuseOverview);draw();
   }
+  // Properties and the tool controls are views of the selection and the document. A call that changes one
+  // of those asks for the views, and they are brought up to date once, when the task that asked is over
+  // (at once on flushChrome(), and whenever something calls inspect() or syncTools() itself): many edits or
+  // selections in one task draw them once.
+  let chromeAsked=null;
+  function chromeLater(reuseOverview){
+    if(!chromeAsked){chromeAsked={panel:false,tools:false,reuse:true};queueMicrotask(flushChrome);}
+    chromeAsked.reuse=chromeAsked.panel?chromeAsked.reuse&&reuseOverview:reuseOverview;chromeAsked.panel=chromeAsked.tools=true;
+  }
+  function flushChrome(){
+    const asked=chromeAsked;if(!asked)return;chromeAsked=null;
+    if(asked.panel)inspect(asked.reuse);if(asked.tools)syncTools(true);
+  }
+  // An input event ends with the views current. For an event the browser sends this is what the end of its
+  // task does anyway; it makes one sent by a script (a control's click()) behave the same.
+  if(typeof window!=="undefined")for(const type of ["click","dblclick","change","input","keydown","keyup","pointerdown","pointerup","pointercancel","contextmenu"])window.addEventListener(type,flushChrome);
   function placeLinked(def){const part=focusedPart||swapFootprint,board=A.preferredDocument(project,"pcb",current);if(!board){info("Add a board layout first.");return;}selectDocument(board.id);beginPlace(def,part);swapFootprint=null;}
   let schPlacementClicks=null;
   const prepareSchPlacement=()=>globalThis.WaffleSchPlace?null:globalThis.WaffleLazy?.need("WaffleSchPlace");
@@ -1810,11 +1904,15 @@
   function syncChecks(){try{
     const S=globalThis.WaffleSchPlace,auto=S?S.prefs().autoIncrement:globalThis.WafflePref?.get("general.autoIncrement",true)!==false;
     const on={"drag-reroute-toggle":dragPrefs.enabled,"route-corridor":corridorHere(),"smart-guides":smartGuides,"designators-follow":designatorFollow,"sch-hop-overs":!!doc()?.hopOvers,
-      grid,"toggle-left":!document.body.classList.contains("hide-left"),"toggle-right":!document.body.classList.contains("hide-right"),messages:!!globalThis.WaffleMessages?.isOpen?.(),"library-panel":document.body.classList.contains("library-panel-open"),"scripting-console":document.querySelector('[data-action="scripting-console"]')?.getAttribute("aria-pressed")==="true",
+      grid,"toggle-left":!document.body.classList.contains("hide-left"),"toggle-right":!document.body.classList.contains("hide-right"),messages:!!globalThis.WaffleMessages?.isOpen?.(),"library-panel":document.body.classList.contains("library-panel-open"),"scripting-console":controlsOf('[data-action="scripting-console"]')[0]?.getAttribute("aria-pressed")==="true",
       "view-planning":pcb()&&!in3D(activePane)&&!!globalThis.WaffleStackup?.isPlanning?.(),"view-3d":pcb()&&in3D(activePane),"view-2d":pcb()&&!in3D(activePane)&&!globalThis.WaffleStackup?.isPlanning?.(),/* integ-checks */
       hud:!!pcbEdit?.state?.hud,"snap-object":!!pcbEdit?.snapPrefs?.objects,unrouted:showUnrouted,"gerber-overlay":!!globalThis.WaffleGerberOverlay?.state?.()?.active,"sch-auto-increment":auto};
     checkedMenuControls??=".menu-items :is("+actionSelector(Object.keys(on))+")";
-    for(const n of document.querySelectorAll(checkedMenuControls)){chromeAttribute(n,"role","menuitemcheckbox");chromeAttribute(n,"aria-checked",String(!!on[n.dataset.action]));}
+    // The same answers for the same controls: they already show them.
+    const nodes=controlsOf(checkedMenuControls),state=JSON.stringify(on);
+    if(state===checkState&&nodes===checkNodes)return;
+    checkState=state;checkNodes=nodes;
+    for(const n of nodes){chromeAttribute(n,"role","menuitemcheckbox");chromeAttribute(n,"aria-checked",String(!!on[n.dataset.action]));}
   }catch{}}
   function schObjects(a){const S=globalThis.WaffleSchObjects;if(!S){info("This feature is unavailable in this build.");return;}Promise.resolve(S.command(a,schCtx())).catch(e=>info(e.message));}
   // A command that throws is rolled back unless it recorded a step (edit() rolls back its own).
@@ -2850,14 +2948,14 @@
     },
     select(ids,primary=null,{afterMenu=false}={}){
       const owner=doc(),byId=documentItems(owner)?.byId;
-      assignSelection(ids.filter(id=>byId?.has(id)||owner.items.some(i=>i.id===id)),primary);selectComponent();inspect();syncTools();
+      assignSelection(ids.filter(id=>byId?.has(id)||owner.items.some(i=>i.id===id)),primary);selectComponent();chromeLater(false);
       if(!afterMenu){draw();return;}
       // A warm menu is ready to paint. Submit the selection's canvas update on
       // the following frame, provided the same pane and selection still own it.
       const pane=activePane,selection=selectedIds;
       requestAnimationFrame(()=>{if(activePane===pane&&doc()===owner&&selectedIds===selection)draw();});
     },
-    selectDocument:id=>selectDocument(id),showInOther,/* split-follow */openSplit:(o,id,f)=>openSplit(o||"right",id,{focus:false,...f}),
+    flushChrome,selectDocument:id=>selectDocument(id),showInOther,/* split-follow */openSplit:(o,id,f)=>openSplit(o||"right",id,{focus:false,...f}),
     // Start page and Preferences (prefs.js): the untouched starter project, and the PCB toggles Preferences owns.
     isStarter:()=>starter,setPref(k,v){if(k==="pcb.trackWidth"){if(!routeWidthSet&&v>0)routeWidth=+v;return true;}v=!!v;if(k==="schematic.hopOvers"){const d=doc();if(d?.kind==="schematic"&&!!d.hopOvers!==v)edit(()=>{if(v)d.hopOvers=true;else delete d.hopOvers;});return true;}if(k==="pcb.rerouteOnDrag")dragPrefs.enabled=v;else if(k==="pcb.smartGuides")smartGuides=v;else if(k==="pcb.designatorsFollow")designatorFollow=v;else if(k==="pcb.showRatsnest"){if(showUnrouted!==v){showUnrouted=v;inspect();draw();navEmit("unrouted");}}else if(k==="pcb.hud"){if(pcbEdit?.state&&!!pcbEdit.state.hud!==v)pcbEdit.act("hud");}else return false;syncTools();return true;},
     highlight:()=>highlight,highlightMembers:schematicHighlight,highlightSelected:()=>!!highlight&&highlightSelectionVersion===selectionVersion,setHighlight,clearHighlight:()=>clearHighlight(),
