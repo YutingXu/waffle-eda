@@ -78,12 +78,17 @@
   {
     "id": "fabrication", "label": "Fabrication outputs", "import": false, "export": true,
     "adapter": {"export": "manufacturing"},
-    "extensions": [".zip"], "modules": {"export": ["translator-precision", "fab-outputs", "variants", "bom", "rigid-flex", "viastack", "panel"]}
+    "extensions": [".zip"], "modules": {"export": ["translator-precision", "fab-outputs", "ipc356", "variants", "bom", "rigid-flex", "viastack", "panel"]}
   },
   {
-    "id": "ipc2581", "label": "IPC-2581 revision B", "import": false, "export": true,
+    "id": "ipc2581", "label": "IPC-2581 revision C", "import": false, "export": true,
     "adapter": {"export": "manufacturing"},
     "extensions": [".xml"], "modules": {"export": ["ipc2581", "variants", "bom", "rigid-flex", "viastack", "impedance", "panel"]}
+  },
+  {
+    "id": "ipc356", "label": "IPC-D-356A test netlist", "import": false, "export": true,
+    "adapter": {"export": "manufacturing"},
+    "extensions": [".d356", ".ipc"], "modules": {"export": ["ipc356", "variants", "bom", "rigid-flex", "viastack", "panel"]}
   },
   {
     "id": "odb", "label": "ODB++ Design 8.1", "import": false, "export": true,

@@ -425,9 +425,10 @@ function matrix(text) {
     if (layer.start || layer.end) {
       check(["DRILL","ROUT"].includes(layer.type), "Unexpected span on non-drill/rout layer");
       const first = layers.get(layer.start), last = layers.get(layer.end);
-      check(copperTypes.has(first?.type) && copperTypes.has(last?.type) && first.num < last.num, "Invalid drill/rout span " + layer.name);
+      check(copperTypes.has(first?.type) && copperTypes.has(last?.type) && first.num <= last.num, "Invalid drill/rout span " + layer.name);
     }
     if (layer.subtype === "COVERLAY") check(layer.type === "SOLDER_MASK", "Coverlay must be a solder mask subtype");
+    if (layer.subtype === "STIFFENER") check(layer.type === "MASK", "Stiffener must be a mask subtype");
     if (layer.subtype === "BACKDRILL") check(layer.type === "DRILL", "Backdrill must be a drill subtype");
     if (layer.reference != null) check(["SOLDER_MASK","SOLDER_PASTE","SILK_SCREEN","MASK","CONDUCTIVE_PASTE"].includes(layer.type) &&
       copperTypes.has(uid.get(layer.reference)?.type), "Invalid adjacent copper reference " + layer.name);
@@ -436,31 +437,52 @@ function matrix(text) {
 }
 
 function stackup(text, matrix) {
-  const total = number(/<Stackup\b[^>]*\bStackupThickness="([^"]+)" Units="MM">/.exec(text)?.[1]);
   check(/<StackupFile\b[^>]*\bVersion="8\.1"[^>]*\bDefaultUnits="MM">/.test(text) &&
     /<\/StackupFile>\s*$/.test(text), "Invalid ODB++ stackup version or unit");
-  const materials = new Map(), layers = new Map();
+  const materials = new Map();
   for (const [,name,body] of text.matchAll(/<Material MaterialName="([^"]+)">(.*?)<\/Material>/gs)) {
     const thickness = number(/<Default_Thickness Thickness="([^"]+)" Units="MM"\/>/.exec(body)?.[1]);
     check(!materials.has(name) && thickness >= 0, "Unknown or duplicate stack material");
     materials.set(name,thickness);
   }
-  let previous = 0;
-  for (const [,name,type,side,subtype,body] of text.matchAll(/<Layer LayerName="([^"]+)" LayerType="([^"]+)" Side="([^"]+)"(?: LayerSubType="([^"]+)")?>(.*?)<\/Layer>/gs)) {
-    const material = /<Material MaterialName="([^"]+)"\/>/.exec(body)?.[1], registered = matrix.layers.get(name);
-    check(!layers.has(name) && registered?.type === type && (subtype ?? "") === registered.subtype &&
-      materials.has(material) && ["TOP","BOTTOM","INNER"].includes(side),
-      "Invalid layer or material link in stackup: " + name);
-    check(registered.num > previous, "Stackup and matrix layer order differ");
-    previous = registered.num;
-    layers.set(name,{thickness:materials.get(material),material,side});
-  }
+  const blocks = [...text.matchAll(/<Stackup\b([^>]*)>(.*?)<\/Stackup>/gs)];
+  check(blocks.length >= 1, "Missing Stackup element");
+  const parseBlock = (attrs, body) => {
+    const stackName = /\bStackupName="([^"]+)"/.exec(attrs)?.[1] || "";
+    const stackType = /\bStackupType="([^"]+)"/.exec(attrs)?.[1] || null;
+    const total = number(/\bStackupThickness="([^"]+)" Units="MM"/.exec(attrs)?.[1]);
+    const layers = new Map();
+    let previous = 0;
+    for (const [,name,type,side,subtype,lbody] of body.matchAll(/<Layer LayerName="([^"]+)" LayerType="([^"]+)" Side="([^"]+)"(?: LayerSubType="([^"]+)")?>(.*?)<\/Layer>/gs)) {
+      const material = /<Material MaterialName="([^"]+)"\/>/.exec(lbody)?.[1], registered = matrix.layers.get(name);
+      check(!layers.has(name) && registered?.type === type && (subtype ?? "") === registered.subtype &&
+        materials.has(material) && ["TOP","BOTTOM","INNER"].includes(side),
+        "Invalid layer or material link in stackup: " + name);
+      check(registered.num > previous, "Stackup and matrix layer order differ");
+      previous = registered.num;
+      layers.set(name,{thickness:materials.get(material),material,side});
+    }
+    const sum = [...layers.values()].reduce((acc,row) => acc + row.thickness,0);
+    check(Math.abs(total-sum) <= (layers.size + 1) * .00000051, "Stackup total and layer thicknesses disagree");
+    return {name:stackName,type:stackType,total,layers};
+  };
+  const primary = parseBlock(blocks[0][1], blocks[0][2]);
+  const substacks = blocks.slice(1).map(([,a,b]) => parseBlock(a,b));
+  const allLayers = new Map([...primary.layers, ...substacks.flatMap(s => [...s.layers])]);
   const physical = [...matrix.layers.values()].filter(layer => copperTypes.has(layer.type) || layer.type === "DIELECTRIC");
-  check(physical.length > 1 && physical.every(row => layers.has(row.name) && layers.get(row.name).thickness > 0),
+  check(physical.length > 1 && physical.every(row => allLayers.has(row.name) && allLayers.get(row.name).thickness > 0),
     "A copper or dielectric thickness is missing");
-  const sum = [...layers.values()].reduce((acc,row) => acc + row.thickness,0);
-  check(Math.abs(total-sum) <= (layers.size + 1) * .00000051, "Stackup total and layer thicknesses disagree");
-  return {total,layers};
+  const zones = [...text.matchAll(/<Zone\b([^>]*)\/>/g)].map(([,a]) => ({
+    name:/\bZoneName="([^"]+)"/.exec(a)?.[1], stackup:/\bStackupName="([^"]+)"/.exec(a)?.[1],
+    type:/\bType="([^"]+)"/.exec(a)?.[1], thickness:number(/\bThickness="([^"]+)"/.exec(a)?.[1])
+  }));
+  const bends = [...text.matchAll(/<BendArea\b([^>]*)\/>/g)].map(([,a]) => ({
+    name:/\bBendName="([^"]+)"/.exec(a)?.[1], region:/\bRegionName="([^"]+)"/.exec(a)?.[1] || "",
+    angle:number(/\bAngle="([^"]+)"/.exec(a)?.[1]), radius:number(/\bRadius="([^"]+)"/.exec(a)?.[1]),
+    width:number(/\bWidth="([^"]+)"/.exec(a)?.[1]), dynamic:/\bDynamic="true"/.test(a),
+    order:/\bFoldOrder="(\d+)"/.exec(a) ? index(/\bFoldOrder="(\d+)"/.exec(a)[1]) : null
+  }));
+  return {total:primary.total,layers:primary.layers,substacks,zones,bends};
 }
 
 function tools(text) {

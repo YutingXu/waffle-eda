@@ -2,6 +2,7 @@
 if (!globalThis.WafflePCBText && typeof require === "function") require("../pcb-editing/pcb-text.js");
 if (!globalThis.WaffleGeometryMaterial && typeof require === "function") require("../../kernel/geometry/geometry-material.js");
 if (!globalThis.WaffleMaskOpenings && typeof require === "function") require("../../kernel/geometry/mask-openings.js");
+if (!globalThis.WafflePickAndPlace && typeof require === "function") require("./pick-and-place.js");
 
 // Fabrication and assembly outputs modelled on Altium's Output Job: Gerber
 // RS-274X with X2 attributes, Excellon NC drill, pick and place CSV and
@@ -786,7 +787,7 @@ globalThis.WaffleFabOutputs = (() => {
     layers: {GKO: false}, profileWidth: DEFAULT_PROFILE_WIDTH,
     ...M.DEFAULTS,
     drillUnits: "mm", drillFormat: "decimal", drillOrigin: "shared", drillDrawing: true, drillReport: true,
-    pnp: true, pnpUnits: "mm", pnpStyle: "altium", assemblyTop: true, assemblyBottom: true, readme: true
+    pnp: true, pnpUnits: "mm", pnpStyle: "altium", pnpCentroid: "pad-bbox", pnpPadFilter: "electrical", pnpAssembler: "none", pnpProvenance: false, assemblyTop: true, assemblyBottom: true, ipc356: false, readme: true
   });
   // Gerber spec 2026.05 §4.2.2: six decimal digits. The first entry of each
   // list is the default; the lower resolutions are kept for legacy CAM only.
@@ -811,7 +812,12 @@ globalThis.WaffleFabOutputs = (() => {
     if (!ORIGINS.includes(o.origin)) o.origin = "auto";
     if (o.drillOrigin == null || o.drillOrigin === "") o.drillOrigin = "shared";
     if (o.drillOrigin !== "shared" && !ORIGINS.includes(o.drillOrigin)) throw Error("Choose a valid NC drill origin.");
-    if (!["altium", "jlc"].includes(o.pnpStyle)) o.pnpStyle = "altium";
+    if (!["altium", "jlc", "macrofab", "eurocircuits"].includes(o.pnpStyle)) o.pnpStyle = "altium";
+    if (!["pad-bbox", "pad-mean", "pad-area", "origin"].includes(o.pnpCentroid)) o.pnpCentroid = "pad-bbox";
+    if (!["electrical", "smd", "all"].includes(o.pnpPadFilter)) o.pnpPadFilter = "electrical";
+    if (globalThis.WafflePickAndPlace) o.pnpAssembler = WafflePickAndPlace.assembler(o.pnpAssembler).id;
+    else if (typeof o.pnpAssembler !== "string" || !o.pnpAssembler) o.pnpAssembler = "none";
+    o.pnpProvenance = o.pnpProvenance === true;
     o.date = o.date instanceof Date ? o.date : new Date();
     return o;
   }
@@ -1725,11 +1731,17 @@ globalThis.WaffleFabOutputs = (() => {
     .sort((a, b) => a.item.ref.localeCompare(b.item.ref, "en", {numeric: true}));
   function pickPlace(model, o, prepared) {
     const rows = prepared?.placements(model) ?? fittedPlacements(model);
+    const P = globalThis.WafflePickAndPlace;
+    const camOrigin = originFor(model, o);
+    if (P) {
+      const computed = P.computePlacements(model, {...o, originPoint: camOrigin, projectCam: projectCam(camOrigin)}, rows);
+      return P.formatCsv(model, o, computed, {comment, originText: originText(model, o, 1)});
+    }
     const jlc = o.pnpStyle === "jlc", mil = !jlc && o.pnpUnits === "mil", unit = mil ? "mil" : "mm";
-    const locate = projectCam(originFor(model, o), mm => mil ? fixed(mm * (1 / .0254), 2) : fixed(mm, 4) + (jlc ? "mm" : ""));
+    const locate = projectCam(camOrigin, mm => mil ? fixed(mm * (1 / .0254), 2) : fixed(mm, 4) + (jlc ? "mm" : ""));
     const pad = n => String(n).padStart(2, "0"), d = o.date;
     const alternateDescription = !jlc && globalThis.WaffleVariants?.appliedDescription(model.project, model.defs);
-    // The JLC CPL uses the same footprint origin with mm suffixes and a shorter header.
+    // Fallback without WafflePickAndPlace: footprint origin and raw CCW rotation.
     const lines = jlc ? ["Designator,Mid X,Mid Y,Layer,Rotation"] :
       ["Waffle Pick and Place Locations", csvCell(comment(model.doc.name)), "",
         "=".repeat(120), "File Design Information:", "",
@@ -1923,9 +1935,12 @@ globalThis.WaffleFabOutputs = (() => {
     if (model.drills.length && o.drillDrawing) files.push({name: board + ".GD1", kind: "drillmap", title: sourceDrill ? "Drill drawing (source tool symbols)" : "Drill drawing (symbols and drill table)"});
     if (model.drills.length && o.drillReport) files.push({name: board + "-DrillReport.txt", kind: "drillreport", title: "Drill report (tools, layer pairs, aspect ratios)"});
     if (o.pnp) files.push(o.pnpStyle === "jlc" ? {name: "CPL-" + board + ".csv", kind: "pnp", title: "Pick and place (JLCPCB CPL, mm)"}
+      : o.pnpStyle === "macrofab" ? {name: board + "-MacroFab-XYRS.csv", kind: "pnp", title: "Pick and place (MacroFab, " + o.pnpUnits + ")"}
+      : o.pnpStyle === "eurocircuits" ? {name: board + "-Eurocircuits-CPL.csv", kind: "pnp", title: "Pick and place (Eurocircuits CPL, mm)"}
       : {name: "Pick Place for " + board + ".csv", kind: "pnp", title: "Pick and place (" + o.pnpUnits + ")"});
     if (o.assemblyTop) files.push({name: board + "-Assembly-Top.svg", kind: "assembly", side: "Top", title: "Top assembly drawing"});
     if (o.assemblyBottom && model.parts.some(p => p.side === "Bottom")) files.push({name: board + "-Assembly-Bottom.svg", kind: "assembly", side: "Bottom", title: "Bottom assembly drawing"});
+    if (o.ipc356) files.push({name: board + ".d356", kind: "ipc356", title: "IPC-D-356A bare-board test netlist (" + (o.units === "in" ? "in" : "mm") + ")"});
     if (o.readme) files.push({name: board + "-Fabrication-Readme.txt", kind: "readme", title: "File list and settings"});
     const seen = new Set();
     for (const f of files) { const k = f.name.toLowerCase(); if (seen.has(k)) throw Error("Two outputs would both be written as " + f.name + "."); seen.add(k); }
@@ -1941,9 +1956,12 @@ globalThis.WaffleFabOutputs = (() => {
       (shared ? "Coordinates: " : "Gerber and pick-and-place coordinates: ") + originText(model, o, 2) + ", viewed from the top, Y up.",
       ...(shared ? [] : ["NC drill coordinates: " + originText(model, drillFrame(o), 2) + ", viewed from the top, Y up."]),
       "Pick and place rotation: degrees counter-clockwise viewed from the top, for both sides (Altium's convention). Bottom-side parts are mirrored about their Y axis; in IPC-7351B's bottom-view convention a bottom part's rotation is (360 - value) mod 360. X is always the top-view X.",
+      ...((o.pnpAssembler && o.pnpAssembler !== "none") || (o.pnpCentroid && o.pnpCentroid !== "pad-bbox") || (o.pnpRotationOverrides && (Array.isArray(o.pnpRotationOverrides) ? o.pnpRotationOverrides.length : String(o.pnpRotationOverrides).trim()))
+        ? ["Pick and place settings: centroid " + (o.pnpCentroid || "pad-bbox") + ", assembler profile " + (o.pnpAssembler || "none") + (o.pnpBottomConvention ? " (bottom: " + o.pnpBottomConvention + ")" : "") + "."] : []),
       "Gerber: RS-274X with X2 attributes, " + (o.units === "mm" ? "millimetres" : "inches") + ", format " + o.format + (LEGACY_FORMATS.has(o.format) ? " (legacy low resolution; the Gerber specification asks for 6 decimals)" : "") + ", leading zeros omitted, absolute.",
       ...(o.profileWidth !== DEFAULT_PROFILE_WIDTH && p.files.some(f => f.layer?.key === "outline") ? ["Gerber profile stroke width: " + o.profileWidth + " mm."] : []),
       "Drill: Excellon, " + (o.drillUnits === "mm" ? "metric" : "inch") + ", " + (o.drillFormat === "decimal" ? "decimal-point coordinates" : "format " + o.drillFormat + " with all zeros present") + ".",
+      ...(p.files.some(f => f.kind === "ipc356") ? ["Test netlist: IPC-D-356A (" + (o.units === "in" ? "inches, 0.0001 in" : "millimetres, 0.001 mm") + ")."] : []),
       (model.expansionRules && !o.overrideExpansions
         ? "Solder mask and paste expansion: per pad from the design rules and pad overrides. Vias " + (o.tentVias ? "tented" : "opened") + " unless the via sets its own tenting or IPC-4761 type."
         : "Solder mask expansion: " + trim(o.maskExpansion, 4) + " mm" + (model.expansionRules ? " (overrides the design rules)" : "") + ". Vias " + (o.tentVias ? "tented" : "opened") + " unless the via sets its own tenting or IPC-4761 type. Paste expansion: " + trim(o.pasteExpansion, 4) + " mm."),
@@ -1965,6 +1983,11 @@ globalThis.WaffleFabOutputs = (() => {
     if (file.kind === "drillreport") return {content: drillReport(model, p, prepared), stats: {}};
     if (file.kind === "pnp") return pickPlace(model, p.options, prepared);
     if (file.kind === "assembly") return assembly(model, file.side, p.options);
+    if (file.kind === "ipc356") {
+      if (!globalThis.WaffleIPC356) throw Error("IPC-D-356 export (ipc356.js) is not available in this build.");
+      const r = WaffleIPC356.build(model.project, model.doc, {...p.options, model});
+      return {content: r.content, stats: r.stats};
+    }
     if (file.kind === "readme") return {content: readme(model, p), stats: {}};
     throw Error("Unknown output " + file.kind);
   }
@@ -2150,6 +2173,9 @@ globalThis.WaffleFabOutputs = (() => {
       override.onchange = change(t => { options.overrideExpansions = t.checked; });
       if (model.expansionRules) p.append(row("Override rules", override, "Use the values below instead of the Solder Mask and Paste Mask rules. Pad and via overrides still apply."));
       p.append(row("Mask expansion (mm)", mask, model.expansionRules ? "Used where no rule applies, or with Override" : "Common default 0.1016 mm (4 mil)"), row("Tent vias", tent, "No mask openings over vias"), row("Paste expansion (mm)", paste));
+      const ipc356Box = el("input", null, "ui-checkbox"); ipc356Box.type = "checkbox"; ipc356Box.checked = !!options.ipc356; ipc356Box.setAttribute("aria-label", "IPC-D-356 test netlist");
+      ipc356Box.onchange = change(t => { options.ipc356 = t.checked; });
+      p.append(row("IPC-D-356 test netlist", ipc356Box, "Include bare-board electrical test netlist (.d356)"));
       for (const line of copperText(model)) p.append(el("p", line, "fab-hint"));
     }
     function renderDrill() {
@@ -2192,8 +2218,19 @@ globalThis.WaffleFabOutputs = (() => {
       pnp.onchange = change(t => { options.pnp = t.checked; });
       const units = select([["mm", "Millimetres"], ["mil", "Mils"]], options.pnpUnits, "Pick and place units");
       units.onchange = change(t => { options.pnpUnits = t.value; });
-      const style = select([["altium", "Altium-style CSV"], ["jlc", "JLCPCB CPL format (mm)"]], options.pnpStyle || "altium", "Pick and place layout");
+      const style = select([["altium", "Altium-style CSV"], ["jlc", "JLCPCB CPL format (mm)"], ["macrofab", "MacroFab CSV"], ["eurocircuits", "Eurocircuits CPL (mm)"]], options.pnpStyle || "altium", "Pick and place layout");
       style.onchange = change(t => { options.pnpStyle = t.value; });
+      const P = globalThis.WafflePickAndPlace;
+      const centroid = select(P ? P.CENTROID_MODES : [["pad-bbox", "Pad extents (IPC-7351)"], ["origin", "Footprint origin"]], options.pnpCentroid || "pad-bbox", "Pick and place centroid");
+      centroid.onchange = change(t => { options.pnpCentroid = t.value; });
+      const asm = select(P ? P.ASSEMBLER_OPTIONS : [["none", "None (footprint orientation)"]], options.pnpAssembler || "none", "Pick and place assembler");
+      asm.onchange = change(t => { options.pnpAssembler = t.value; });
+      const overridesBtn = P ? button("Overrides & preview…", () => {
+        P.openOverridesDialog(ctx, model, options, next => {
+          Object.assign(options, next);
+          renderAssembly(); renderFiles();
+        });
+      }) : null;
       const top = el("input", null, "ui-checkbox"); top.type = "checkbox"; top.checked = options.assemblyTop; top.setAttribute("aria-label", "Top assembly drawing");
       top.onchange = change(t => { options.assemblyTop = t.checked; });
       const bottom = el("input", null, "ui-checkbox"); bottom.type = "checkbox"; bottom.checked = options.assemblyBottom; bottom.setAttribute("aria-label", "Bottom assembly drawing");
@@ -2201,7 +2238,10 @@ globalThis.WaffleFabOutputs = (() => {
       const readmeBox = el("input", null, "ui-checkbox"); readmeBox.type = "checkbox"; readmeBox.checked = options.readme; readmeBox.setAttribute("aria-label", "Readme");
       readmeBox.onchange = change(t => { options.readme = t.checked; });
       const bottoms = model.parts.filter(x => x.side === "Bottom").length;
-      p.append(row("Pick and place", pnp, "Altium-style CSV columns, rotation counter-clockwise with Y up"), row("Units", units), row("Layout", style),
+      const ruleCount = P ? P.parseOverrides(options.pnpRotationOverrides).length + P.parseOverrides(ctx.project?.pickAndPlace?.overrides).length : 0;
+      p.append(row("Pick and place", pnp, "True pad centroids with per-assembler rotation offsets"), row("Units", units), row("Layout", style),
+        row("Centroid", centroid), row("Assembler", asm),
+        ...(overridesBtn ? [row("Rotation rules", overridesBtn, ruleCount ? ruleCount + " custom override" + (ruleCount === 1 ? "" : "s") + " active" : "Inspect centroid deltas and per-part rotation overrides")] : []),
         row("Top drawing", top, model.parts.length - bottoms + " components"), row("Bottom drawing", bottom, bottoms ? bottoms + " components, mirrored view" : "No bottom-side components"),
         row("Readme", readmeBox, "File list and settings for the fabricator"));
     }

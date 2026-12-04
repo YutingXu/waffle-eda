@@ -57,7 +57,7 @@ globalThis.WaffleMCADStep = (() => {
       T[i] = x; T[i + 1] = y; T[i + 2] = z;
       if (x < b[0]) b[0] = x; if (y < b[1]) b[1] = y; if (z < b[2]) b[2] = z; if (x > b[3]) b[3] = x; if (y > b[4]) b[4] = y; if (z > b[5]) b[5] = z;
     }
-    Object.assign(enc, {offset: off, rz, tris: T, bbox: b, triangles: T.length / 9, grid: null, matrix: [c, s, 0, 0, -s, c, 0, 0, 0, 0, 1, 0, off[0], off[1], off[2], 1]});
+    Object.assign(enc, {offset: off, rz, tris: T, bbox: b, triangles: T.length / 9, grid: null, bvh: null, matrix: [c, s, 0, 0, -s, c, 0, 0, 0, 0, 1, 0, off[0], off[1], off[2], 1]});
     return enc;
   }
   const CELL = 4;
@@ -75,37 +75,14 @@ globalThis.WaffleMCADStep = (() => {
   }
 
   // ---------------------------------------------------------------- clearance
-  // Each component body (generated outline prism or model box, as Component Clearance uses) against
-  // the enclosure's triangles: GJK distance between the body's convex hull and each nearby triangle.
+  // Real STEP component meshes (or triangulated prisms when a component has no STEP model) and,
+  // when folded (o.t > 0) or o.board === true, the folded board mesh against the enclosure's BVH.
   function clearance(project, doc, enc, o = {}) {
     const C = G.WaffleCollision3D || (() => { throw Error("Enclosure clearance needs the 3D collision module (collision-3d.js)."); })();
-    const t0 = now(), gap = Math.max(0, +o.gap || 0), defs = new Map((project.library || []).map(d => [d.id, d]));
-    const B = C.bodies(doc, defs, {project, variant: o.variant}), grid = gridOf(enc), T = enc.tris, findings = [], stats = {bodies: B.list.length, tests: 0, triangles: enc.triangles};
-    for (const b of B.list) {
-      if (b.box[3] + gap < enc.bbox[0] || b.box[0] - gap > enc.bbox[3] || b.box[4] + gap < enc.bbox[1] || b.box[1] - gap > enc.bbox[4] || b.box[5] + gap < enc.bbox[2] || b.box[2] - gap > enc.bbox[5]) continue;
-      const hull = C.hull(b), seen = new Set();
-      let best = Infinity, at = null;
-      const cand = [...(grid.get("big") || [])];
-      for (let x = Math.floor((b.box[0] - gap) / CELL); x <= Math.floor((b.box[3] + gap) / CELL); x++)
-        for (let y = Math.floor((b.box[1] - gap) / CELL); y <= Math.floor((b.box[4] + gap) / CELL); y++)
-          for (let z = Math.floor((b.box[2] - gap) / CELL); z <= Math.floor((b.box[5] + gap) / CELL); z++) for (const t of grid.get(x + "," + y + "," + z) || []) cand.push(t);
-      for (const t of cand) {
-        if (seen.has(t)) continue; seen.add(t);
-        const tx0 = Math.min(T[t], T[t + 3], T[t + 6]), tx1 = Math.max(T[t], T[t + 3], T[t + 6]), ty0 = Math.min(T[t + 1], T[t + 4], T[t + 7]), ty1 = Math.max(T[t + 1], T[t + 4], T[t + 7]);
-        const tz0 = Math.min(T[t + 2], T[t + 5], T[t + 8]), tz1 = Math.max(T[t + 2], T[t + 5], T[t + 8]);
-        if (tx0 > b.box[3] + gap || tx1 < b.box[0] - gap || ty0 > b.box[4] + gap || ty1 < b.box[1] - gap || tz0 > b.box[5] + gap || tz1 < b.box[2] - gap) continue;
-        stats.tests++;
-        const d = C.gjk(hull, [T[t], T[t + 1], T[t + 2], T[t + 3], T[t + 4], T[t + 5], T[t + 6], T[t + 7], T[t + 8]]);
-        if (d < best) { best = d; at = [(T[t] + T[t + 3] + T[t + 6]) / 3, (T[t + 1] + T[t + 4] + T[t + 7]) / 3, (T[t + 2] + T[t + 5] + T[t + 8]) / 3]; if (d <= 1e-9) break; }
-      }
-      // A body wholly inside an enclosure wall (no triangle touches it) is found by a ray test.
-      const centre = [(b.box[0] + b.box[3]) / 2, (b.box[1] + b.box[4]) / 2, (b.box[2] + b.box[5]) / 2];
-      if (best > 1e-9 && insideMesh(enc, centre)) { best = 0; at = centre; }
-      if (best < gap - 1e-9 || best <= 1e-9) findings.push({id: b.id, ref: b.ref, side: b.side, distance: Math.round(best * 1e4) / 1e4, required: gap, kind: best <= 1e-9 ? "collision" : "clearance", at3d: at, xy: b.xy});
-    }
-    findings.sort((a, b) => a.distance - b.distance || (a.ref < b.ref ? -1 : 1));
-    stats.ms = Math.round((now() - t0) * 10) / 10;
-    return {findings, stats, gap};
+    const defs = new Map((project.library || []).map(d => [d.id, d]));
+    return C.enclosureCheck(doc, defs, enc, {
+      project, gap: o.gap, t: o.t, board: o.board, mode: o.mode, variant: o.variant, modelMesh: o.modelMesh
+    });
   }
   // Ray along +X: an odd number of crossings means inside the (closed) enclosure solid.
   function insideMesh(enc, p) {

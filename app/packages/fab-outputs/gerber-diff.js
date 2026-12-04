@@ -33,17 +33,31 @@ globalThis.WaffleGerberDiff = (() => {
   function pairEntries(beforeEntries, afterEntries) {
     const pairs = [];
     const usedB = new Set();
+    const matched = new Array(beforeEntries.length).fill(null);
     const matchFor = (a, predicate) => {
       const idx = afterEntries.findIndex((b, i) => !usedB.has(i) && predicate(a, b));
       if (idx >= 0) { usedB.add(idx); return afterEntries[idx]; }
       return null;
     };
-    const normBase = n => String(n || "").split("/").pop().replace(/\.[^.]+$/, "").toLowerCase();
+    const normName = n => String(n || "").split("/").pop().toLowerCase();
+    const normBase = n => normName(n).replace(/\.[^.]+$/, "");
 
-    for (const a of beforeEntries) {
-      const b = matchFor(a, (x, y) => x.pcbLayer && x.pcbLayer === y.pcbLayer)
-        || matchFor(a, (x, y) => x.layer && x.layer === y.layer)
-        || matchFor(a, (x, y) => normBase(x.name) === normBase(y.name));
+    // Multi-pass pairing so an unmatched layer (e.g. Board.GM1) never steals another layer's match (Board.GTL)
+    const passes = [
+      (x, y) => x.pcbLayer && x.pcbLayer === y.pcbLayer && (!x.group || !y.group || x.group === y.group),
+      (x, y) => x.layer && x.layer === y.layer,
+      (x, y) => normName(x.name) === normName(y.name),
+      (x, y) => x.group && x.group === y.group && normBase(x.name) === normBase(y.name)
+    ];
+    for (const pred of passes) {
+      for (let i = 0; i < beforeEntries.length; i++) {
+        if (matched[i]) continue;
+        matched[i] = matchFor(beforeEntries[i], pred);
+      }
+    }
+
+    for (let i = 0; i < beforeEntries.length; i++) {
+      const a = beforeEntries[i], b = matched[i];
       pairs.push({
         id: layerKey(a) + "::" + (b?.name || "none"),
         title: a.pcbLayer || a.layer || String(a.name).split("/").pop(),
@@ -124,10 +138,34 @@ globalThis.WaffleGerberDiff = (() => {
     return clusters;
   }
 
+  const CAM_ACCEPT = ".gbr,.gtl,.gbl,.gto,.gbo,.gts,.gbs,.gtp,.gbp,.gko,.gm1,.gm2,.gm3,.gm4,.gm5,.gm6,.gm7,.gm8,.gm9,.gml,.gd1,.gd2,.gp1,.g1,.g2,.g3,.g4,.g5,.g6,.g7,.g8,.g9,.drl,.xln,.ncd,.txt,.zip";
+
+  function hasOpenPcb(projectOpt, docOpt) {
+    if (docOpt?.kind === "pcb") return true;
+    const host = G.WaffleNavHost;
+    if (host?.isStarter?.() && !projectOpt) return false;
+    const proj = projectOpt || host?.project?.();
+    const activeDoc = host?.doc?.();
+    if (activeDoc?.kind === "pcb") return true;
+    return !!proj?.documents?.some?.(d => d.kind === "pcb");
+  }
+
+  function syncStandaloneChrome() {
+    if (G.WaffleGerberViewer?.syncStandaloneChrome) {
+      G.WaffleGerberViewer.syncStandaloneChrome();
+      return;
+    }
+    const body = G.document?.body;
+    if (body) body.classList.toggle("gerber-viewer-mode", !!instance?.state?.()?.standalone);
+  }
+
   let instance = null;
+  let closingForReplace = false;
 
   function mount(hostEl, initialOpts = {}) {
     const doc = G.document, kit = K(), parser = P();
+    const standalone = initialOpts.standalone === true
+      || (initialOpts.standalone !== false && !initialOpts.project && !initialOpts.doc && G.WaffleNavHost?.isStarter?.() === true);
 
     const state = {
       beforeEntries: [],
@@ -137,6 +175,7 @@ globalThis.WaffleGerberDiff = (() => {
       pairs: [],
       selectedPairId: null,
       mode: initialOpts.mode || "xor",
+      standalone,
       onion: 0.55,
       swipe: 0.5,
       blinkMs: 550,
@@ -144,8 +183,8 @@ globalThis.WaffleGerberDiff = (() => {
       clusters: [],
       selectedClusterId: null,
       pointer: null,
-      project: initialOpts.project || G.WaffleNavHost?.project?.() || null,
-      pcbDoc: initialOpts.doc || (G.WaffleNavHost?.doc?.()?.kind === "pcb" ? G.WaffleNavHost.doc() : null),
+      project: initialOpts.project || (!standalone ? G.WaffleNavHost?.project?.() : null) || null,
+      pcbDoc: initialOpts.doc || (!standalone && G.WaffleNavHost?.doc?.()?.kind === "pcb" ? G.WaffleNavHost.doc() : null),
       disposed: false,
       raf: 0,
       blinkTimer: null
@@ -157,10 +196,10 @@ globalThis.WaffleGerberDiff = (() => {
 
     const fileInputA = kit.el("input");
     fileInputA.type = "file"; fileInputA.multiple = true; fileInputA.hidden = true;
-    fileInputA.accept = ".gbr,.gtl,.gbl,.gto,.gbo,.gts,.gbs,.gtp,.gbp,.gko,.gm1,.gml,.gd1,.drl,.xln,.ncd,.txt,.zip";
+    fileInputA.accept = CAM_ACCEPT;
     const fileInputB = kit.el("input");
     fileInputB.type = "file"; fileInputB.multiple = true; fileInputB.hidden = true;
-    fileInputB.accept = fileInputA.accept;
+    fileInputB.accept = CAM_ACCEPT;
 
     // Outer root reusing .dv from packages/history-diff-merge/diff-view.css
     const root = kit.el("div", "dv gd-root mode-" + state.mode);
@@ -187,7 +226,10 @@ globalThis.WaffleGerberDiff = (() => {
     const loadABtn = kit.button("Open A…", { size: "sm", run: () => fileInputA.click() });
     const loadBBtn = kit.button("Open B…", { size: "sm", run: () => fileInputB.click() });
     const fitBtn = kit.iconButton("fit", "Fit view (F)", { run: () => fitAll() });
-    actionsWrap.append(loadRefPcbBtn, loadABtn, loadBBtn, fitBtn);
+    const closeDiffBtn = kit.button("Close", { variant: "quiet", size: "sm", run: () => close() });
+    loadRefPcbBtn.hidden = !hasOpenPcb(state.project, state.pcbDoc);
+    closeDiffBtn.hidden = !state.standalone;
+    actionsWrap.append(loadRefPcbBtn, loadABtn, loadBBtn, fitBtn, closeDiffBtn);
 
     const viewbar = kit.el("div", "dv-viewbar");
     const modeSeg = kit.segmented(MODES, {
@@ -735,8 +777,10 @@ globalThis.WaffleGerberDiff = (() => {
 
     function rebuildPairs() {
       state.pairs = pairEntries(state.beforeEntries, state.afterEntries);
-      if (!state.selectedPairId || !state.pairs.some(p => p.id === state.selectedPairId)) {
-        state.selectedPairId = state.pairs[0]?.id || null;
+      const existing = state.selectedPairId && state.pairs.find(p => p.id === state.selectedPairId);
+      if (!existing || (!existing.a || !existing.b)) {
+        const matched = state.pairs.find(p => p.a && p.b);
+        state.selectedPairId = (matched || existing || state.pairs[0])?.id || null;
       }
       state.selectedClusterId = null;
       badgeA.textContent = state.beforeLabel;
@@ -836,6 +880,27 @@ globalThis.WaffleGerberDiff = (() => {
     fileInputA.addEventListener("change", () => void handleInput(fileInputA, "before"));
     fileInputB.addEventListener("change", () => void handleInput(fileInputB, "after"));
 
+    // Drag and drop fabrication files/ZIPs directly onto Baseline A or Target B panes
+    const wireDrop = (target, resolveSide) => {
+      target.addEventListener("dragover", e => { e.preventDefault(); });
+      target.addEventListener("drop", async e => {
+        e.preventDefault();
+        e.stopPropagation();
+        const list = [...(e.dataTransfer?.files || [])];
+        if (!list.length) return;
+        const loaded = await Promise.all(list.map(async f => ({
+          name: f.name,
+          data: new Uint8Array(await f.arrayBuffer())
+        })));
+        if (state.disposed) return;
+        const sideKey = resolveSide();
+        await loadFilesFor(sideKey, loaded, list[0].name + (list.length > 1 ? ` +${list.length - 1}` : ""));
+      });
+    };
+    wireDrop(paneBefore, () => "before");
+    wireDrop(paneAfter, () => state.beforeEntries.length ? "after" : "before");
+    wireDrop(stage, () => state.beforeEntries.length ? "after" : "before");
+
     // Pan/zoom + synchronized view bindings on both canvases using WafflePointerDrag
     const releases = [];
     for (const [c, v] of [[canvasBefore, viewA], [canvasAfter, viewB]]) {
@@ -931,14 +996,19 @@ globalThis.WaffleGerberDiff = (() => {
     renderSidebar();
 
     async function apply(opts = {}) {
-      if (opts.project) state.project = opts.project;
-      if (opts.doc) state.pcbDoc = opts.doc;
+      if (typeof opts.standalone === "boolean") state.standalone = opts.standalone;
+      if (opts.project) { state.project = opts.project; state.standalone = false; }
+      if (opts.doc) { state.pcbDoc = opts.doc; state.standalone = false; }
+      const pcbAvailable = hasOpenPcb(state.project, state.pcbDoc);
+      loadRefPcbBtn.hidden = !pcbAvailable;
+      closeDiffBtn.hidden = !state.standalone;
+      syncStandaloneChrome();
       if (opts.mode) setMode(opts.mode);
       if (opts.beforeEntries?.length) {
         await loadFilesFor("before", opts.beforeEntries, opts.beforeLabel);
       } else if (opts.beforeFiles?.length) {
         await loadFilesFor("before", opts.beforeFiles, opts.beforeLabel);
-      } else if ((opts.vsPcb === true || (opts.vsPcb !== false && !state.beforeEntries.length)) && (state.pcbDoc || G.WaffleNavHost?.doc?.()?.kind === "pcb")) {
+      } else if ((opts.vsPcb === true || (opts.vsPcb !== false && !state.beforeEntries.length)) && pcbAvailable) {
         await loadPcbAs("before", opts);
       }
       if (state.disposed) return;
@@ -972,15 +1042,33 @@ globalThis.WaffleGerberDiff = (() => {
 
   async function open(options = {}) {
     await G.WaffleLazy?.need?.(["WaffleGerberParser", "WaffleWorkerPool", "WaffleDocViews", "WaffleCamera", "WaffleCanvasInput", "WaffleFabOutputs", "WaffleUIKit"]);
+    G.WaffleStartPage?.close?.();
     let p;
     G.WaffleDocViews.open(ID, {
       title: options.title || "Gerber Diff",
       tip: "Compare Gerber & Excellon layers visually",
       icon: "branch",
       mount: box => { instance = mount(box, options); },
-      onClose: () => { instance?.dispose(); instance = null; }
+      onClose: () => {
+        const wasStandalone = !!instance?.state?.()?.standalone;
+        instance?.dispose();
+        instance = null;
+        syncStandaloneChrome();
+        if (wasStandalone && !closingForReplace) {
+          Promise.resolve().then(() => {
+            if (G.WaffleDocViews?.isOpen?.("gerber-viewer")) {
+              G.WaffleDocViews.show("gerber-viewer");
+            } else if (!instance && G.WaffleNavHost?.isStarter?.()) {
+              G.WaffleStartPage?.open?.();
+            }
+          });
+        }
+      }
     });
-    if (instance) p = instance.apply(options);
+    if (instance) {
+      syncStandaloneChrome();
+      p = instance.apply(options);
+    }
     await p;
     return instance;
   }
@@ -990,7 +1078,15 @@ globalThis.WaffleGerberDiff = (() => {
   }
 
   G.WaffleNavCommon?.ready?.(host => {
-    host.registerAction?.("gerber-diff", () => { void open({ vsPcb: true }); });
+    host.on?.("replace", detail => {
+      if (detail?.sameProject) return;
+      closingForReplace = true;
+      Promise.resolve().then(() => { closingForReplace = false; });
+    });
+    host.registerAction?.("gerber-diff", () => {
+      const noProject = host.isStarter?.() === true;
+      void open({ vsPcb: !noProject, standalone: noProject });
+    });
   });
 
   return Object.freeze({

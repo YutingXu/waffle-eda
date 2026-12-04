@@ -173,6 +173,7 @@ globalThis.WaffleTranslatorManufacturing = (() => {
           ref(doc.name, part.item.id + (part.instance == null ? "" : "/instance/" + part.instance)), omitted ? "This assembly variant marks the component as unfitted." : undefined);
       }
       if (f.kind === "drillmap" || f.kind === "drillreport") sink.add(f.kind === "drillmap" ? "Drill drawing" : "Drill report", "kept", ref(doc.name, doc.id + "/drill table"));
+      if (f.kind === "ipc356") sink.add("IPC-D-356A test netlist", "kept", ref(doc.name, f.name));
     }
     out.flush();
     const {plottedFeature, layers, fileStem:stem, ...settled} = plan.options;
@@ -202,6 +203,16 @@ globalThis.WaffleTranslatorManufacturing = (() => {
       assumed ? "The writer used the design extents." : undefined);
     notes(sink, [...result.warnings, ...check.warnings, ...check.notes]);
     return {files:[{name:result.name, text:result.content}], details:{stats:result.stats, warnings:result.warnings, revision:result.revision, check}};
+  }
+  function ipc356(model, opt, sink, prepared) {
+    const date = dateOf(opt.date);
+    const {fm, doc, project, out} = prepare(model, {...opt, date}, sink, prepared);
+    const o = {...opt, date, model:fm, plottedFeature:(f, kept, layer) => out.plot(f, kept, layer)};
+    const result = G.WaffleIPC356.build(project, doc, o), check = G.WaffleIPC356.check(result.content);
+    if (!check.ok) throw Error("The IPC-D-356A format check failed. " + check.errors.slice(0, 3).join(" "));
+    out.flush();
+    notes(sink, [...result.warnings, ...check.warnings]);
+    return {files:[{name:result.name, text:result.content}], details:{stats:result.stats, warnings:result.warnings, format:result.format, units:result.units, check}};
   }
   function odb(model, opt, sink, prepared) {
     const board = opt.panelId == null ? boardModel(model,opt,prepared) : null;
@@ -410,6 +421,7 @@ globalThis.WaffleTranslatorManufacturing = (() => {
   const app = {};
   for (const id of ["gerber","excellon","fabrication"]) app[id] = {export:(m,o,f,p) => fabrication(id,m,o,f,p)};
   app.ipc2581 = {export:ipc};
+  app.ipc356 = {export:ipc356};
   app.odb = {export:odb};
   app.dxf = {import:dxfImport, export:dxfExport};
   app.step = {import:stepImport, export:(m,o,f) => stepExport("step",m,o,f)};

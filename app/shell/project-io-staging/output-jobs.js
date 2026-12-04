@@ -29,7 +29,7 @@
 //             layers, profileWidth, maskExpansion, pasteExpansion, tentVias, overrideExpansions,
 //             drillUnits, drillFormat, drillOrigin) plus profileOnly (false), drill (true), readme (true),
 //             pack ("" or a zip name template, e.g. "{stem}-Gerber.zip")
-//   ipc2581   IPC-2581 rev B: units mm|in, impedance (opt-in Specs)
+//   ipc2581   IPC-2581 rev C (default) / rev B: specRevision C|B, units mm|in, impedance (opt-in Specs)
 //   notes     board-house order notes (panel.js)
 // Assembly
 //   bom       view (saved BOM view), format csv|xlsx|html, style default|jlc|pcbway, source, name
@@ -64,7 +64,7 @@ globalThis.WaffleOutputJobs = (() => {
   const str = v => typeof v === "string";
   const clone = v => JSON.parse(JSON.stringify(v));
   const fail = m => { throw Error(m); };
-  const odbAvailable = opts => opts.odbEnabled === true || globalThis.WafflePrefs?.get("butter.odb") === true;
+  const odbAvailable = opts => opts?.odbEnabled === true || (opts?.odbEnabled !== false && globalThis.WafflePrefs?.get("butter.odb") !== false);
 
   // ---------------------------------------------------------------- catalogue
   // fields: [key, label, type, values|default, hint, input attributes]
@@ -88,8 +88,14 @@ globalThis.WaffleOutputJobs = (() => {
       ["drillOrigin", "NC drill origin", "select", [["shared", "Use shared origin"], ...ORIGINS]], ["readme", "Fabrication readme", "bool", true],
       ["pack", "Zip Gerber and drill as", "text", "", "Empty: separate files. Example: {stem}-Gerber.zip"]]},
     pnp: {label: "Pick and place", folder: "Assembly", fields: [
-      ["style", "Layout", "select", [["altium", "Altium-style CSV"], ["jlc", "JLCPCB CPL format"]]], ["units", "Units", "select", [["mm", "Millimetres"], ["mil", "Mils"]]],
+      ["style", "Layout", "select", [["altium", "Altium-style CSV"], ["jlc", "JLCPCB CPL format"], ["macrofab", "MacroFab CSV"], ["eurocircuits", "Eurocircuits CPL"]]],
+      ["units", "Units", "select", [["mm", "Millimetres"], ["mil", "Mils"]]],
       ["origin", "Origin", "select", ORIGINS],
+      ["centroid", "Centroid", "select", [["pad-bbox", "Pad extents (IPC-7351)"], ["pad-mean", "Pad center mean"], ["pad-area", "Pad area weighted"], ["origin", "Footprint origin"]]],
+      ["padFilter", "Pads used", "select", [["electrical", "Electrical pads (SMD + plated THT)"], ["smd", "Prefer SMD pads"], ["all", "All pads (including mechanical)"]]],
+      ["assembler", "Assembler offsets", "select", [["none", "None (footprint orientation)"], ["jlcpcb", "JLCPCB SMT"], ["pcbway", "PCBWay SMT"], ["macrofab", "MacroFab (IPC-7351B)"], ["eurocircuits", "Eurocircuits (IPC-7351B)"], ["ipc-7351", "Generic IPC-7351B"], ["custom", "Custom"]]],
+      ["rotationOverrides", "Rotation overrides", "text", "", "e.g. U1:+90, SOT-23*:+180, QFN-*:+270"],
+      ["provenance", "Include provenance columns", "bool", false, "Adds centroid delta and rotation offset columns to the CSV"],
       ["name", "File name", "text", "", "Template; empty uses the default name"]]},
     assembly: {label: "Assembly drawings", folder: "Assembly", fields: [["top", "Top drawing", "bool", true], ["bottom", "Bottom drawing", "bool", true]]},
     bom: {label: "Bill of materials", folder: "BOM", fields: [
@@ -100,8 +106,16 @@ globalThis.WaffleOutputJobs = (() => {
       ["format", "Format", "select", [["step", "STEP AP214"], ["glb", "Binary glTF (.glb)"]]], ["components", "Components", "bool", true],
       ["copper", "Copper", "bool", false], ["silkscreen", "Silkscreen", "bool", false], ["vias", "Drill vias", "bool", true]]},
     kicad: {label: "KiCad export", folder: "KiCad", fields: [["sheets", "Schematic sheets", "bool", true]]},
-    ipc2581: {label: "IPC-2581 (rev B)", folder: "IPC-2581", fields: [["units", "Units", "select", [["mm", "Millimetres"], ["in", "Inches"]]],
-      ["impedance", "Impedance specs", "bool", false, "Tags controlled-impedance tracks; least certain part of the schema"]]},
+    ipc2581: {label: "IPC-2581 (rev C)", folder: "IPC-2581", fields: [
+      ["specRevision", "Revision", "select", [["C", "Revision C (IPC-2581C)"], ["B", "Revision B (IPC-2581B)"]]],
+      ["units", "Units", "select", [["mm", "Millimetres"], ["in", "Inches"]]],
+      ["impedance", "Impedance specs", "bool", false, "Tags controlled-impedance tracks with impedance Specs"]]},
+    ipc356: {label: "IPC-D-356A test netlist", folder: "Test", fields: [
+      ["units", "Units", "select", [["mm", "Millimetres (0.001 mm)"], ["in", "Inches (0.0001 in)"]]],
+      ["origin", "Origin", "select", ORIGINS],
+      ["tentVias", "Tent vias", "bool", true],
+      ["includeUnplated", "Include unplated holes (367)", "bool", true],
+      ["name", "File name", "text", "", "Template; empty uses {stem}.d356"]]},
     pdf: {label: "PDF documents", folder: "PDF", needs: "WafflePDF", fields: [
       ["paper", "Paper", "select", [["A4", "A4"], ["A3", "A3"], ["Letter", "Letter"], ["Tabloid", "Tabloid"]]], ["color", "Colour", "select", [["color", "Colour"], ["grey", "Greyscale"], ["mono", "Monochrome"]]],
       ["infiniteLayout", "Infinite sheet layout", "select", [["", "Fit whole drawing on one page"], ["frames", "One page per frame"], ["tile", "Tile at chosen scale"]]],
@@ -127,7 +141,7 @@ globalThis.WaffleOutputJobs = (() => {
   const ORDER = Object.keys(KINDS);
   // Release page groups: where the files are going.
   const GROUPS = Object.freeze([
-    {id: "fabrication", label: "Fabrication", hint: "What the board house makes the bare board from.", kinds: ["gerber", "ipc2581", "odb", "notes"]},
+    {id: "fabrication", label: "Fabrication", hint: "What the board house makes the bare board from.", kinds: ["gerber", "ipc2581", "ipc356", "odb", "notes"]},
     {id: "assembly", label: "Assembly", hint: "What the assembler places parts from.", kinds: ["bom", "pnp", "assembly"]},
     {id: "documentation", label: "Documentation", hint: "For people: schematics, drawings and 3D.", kinds: ["pdf", "drawing", "step", "kicad"]},
     {id: "reports", label: "Reports", hint: "Checks and the paper trail.", kinds: ["drc", "erc", "bomcost", "readme"]}]);
@@ -442,7 +456,22 @@ globalThis.WaffleOutputJobs = (() => {
       });
     }),
     pnp: translatedBy("fabrication", (ctx, opt) => {
-      const o = {pnp:true, pnpUnits:opt.units === "mil" ? "mil" : "mm", pnpStyle:opt.style === "jlc" ? "jlc" : "altium", readme:false, assemblyTop:false, assemblyBottom:false};
+      const style = ["altium", "jlc", "macrofab", "eurocircuits"].includes(opt.style) ? opt.style : "altium";
+      const o = {
+        pnp: true,
+        pnpUnits: opt.units === "mil" ? "mil" : "mm",
+        pnpStyle: style,
+        ...(opt.centroid ? {pnpCentroid: opt.centroid} : {}),
+        ...(opt.padFilter ? {pnpPadFilter: opt.padFilter} : {}),
+        ...(opt.assembler ? {pnpAssembler: opt.assembler} : {}),
+        ...(opt.bottomConvention ? {pnpBottomConvention: opt.bottomConvention} : {}),
+        ...(opt.direction ? {pnpDirection: opt.direction} : {}),
+        ...(opt.angleRange ? {pnpAngleRange: opt.angleRange} : {}),
+        ...(opt.rotationOverrides != null ? {pnpRotationOverrides: opt.rotationOverrides} : {}),
+        ...(opt.provenance === true ? {pnpProvenance: true} : {}),
+        ...(ctx.set?.fabProfile ? {fabProfile: ctx.set.fabProfile} : {}),
+        readme: false, assemblyTop: false, assemblyBottom: false
+      };
       return fabFiles(ctx, {origin:opt.origin}, ["pnp"], o, r => {
         if (opt.name) r.files.forEach(f => { f.name = expand(opt.name, ctx.vars); });
         return {files:r.files, warnings:r.warnings.filter(w => /pick and place|Do-not-populate/i.test(w)), summary:r.parts + " placements"};
@@ -534,7 +563,7 @@ globalThis.WaffleOutputJobs = (() => {
     }),
     ipc2581: translatedBy("ipc2581", (ctx, opt) => {
       const X = need("WaffleIPC2581", "IPC-2581 export (ipc2581.js)");
-      const o = {date:ctx.date.toISOString(), units:opt.units, impedance:opt.impedance === true, revision:ctx.vars.rev};
+      const o = {date:ctx.date.toISOString(), units:opt.units, impedance:opt.impedance === true, specRevision:opt.specRevision === "B" ? "B" : "C", revision:ctx.vars.rev};
       if (ctx.translate) return after(ctx.translate(ctx.project, {...o, documentId:ctx.board.id, panelId:ctx.panel?.id}), r => {
         const {stats, warnings, revision, check} = r.details;
         return {files:jobFiles(r), warnings:[...new Set([...warnings, ...check.warnings])],
@@ -546,6 +575,24 @@ globalThis.WaffleOutputJobs = (() => {
       if (!c.ok) return {files: [{name: r.name, data: r.content}], warnings, status: "error", message: "The IPC-2581 file failed the structural check: " + c.errors.slice(0, 3).join("; "), summary: "structural check failed"};
       return {files: [{name: r.name, data: r.content}], warnings: [...warnings, ...c.warnings],
         summary: "rev " + r.revision + ": " + r.stats.components + " components, " + r.stats.pads + " pads, " + r.stats.holes + " holes, structural check passed"};
+    }),
+    ipc356: translatedBy("ipc356", (ctx, opt) => {
+      const X = need("WaffleIPC356", "IPC-D-356 export (ipc356.js)");
+      const o = {date:ctx.date.toISOString(), units:opt.units === "in" ? "in" : "mm", origin:opt.origin,
+        tentVias:opt.tentVias, includeUnplated:opt.includeUnplated !== false, fileStem:ctx.vars.stem};
+      const named = opt.name ? safe(expand(opt.name, ctx.vars)) : null;
+      const rename = files => named ? files.map(f => ({...f, name: named})) : files;
+      if (ctx.translate) return after(ctx.translate(ctx.project, {...o, documentId:ctx.board.id, panelId:ctx.panel?.id}), r => {
+        const {stats, warnings, check} = r.details;
+        return {files:rename(jobFiles(r)), warnings:[...new Set([...warnings, ...check.warnings])],
+          summary:stats.records + " test points, " + stats.nets + " nets, format check passed"};
+      });
+      const r = X.build(ctx.project, ctx.board, {...o, model:fabModel(ctx), date:ctx.date});
+      const c = X.check(r.content);
+      const warnings = [...new Set(r.warnings)];
+      if (!c.ok) return {files: rename([{name: r.name, data: r.content}]), warnings, status: "error", message: "The IPC-D-356A file failed validation: " + c.errors.slice(0, 3).join("; "), summary: "validation failed"};
+      return {files: rename([{name: r.name, data: r.content}]), warnings: [...warnings, ...c.warnings],
+        summary: r.stats.records + " test points, " + r.stats.nets + " nets, format check passed"};
     }),
     pdf(ctx, opt) {
       // WafflePrint.exportPDF (print.js: schematic sheets and board layer sets
@@ -661,7 +708,7 @@ globalThis.WaffleOutputJobs = (() => {
 
       ...(opts.translate ? {translate:(id, p, o) => opts.translate(id, p, {...o, provenance:opts.provenance})} : {})};
   }
-  const BOARD_KINDS = new Set(["gerber", "pnp", "assembly", "step", "kicad", "ipc2581", "odb", "drc", "notes"]);
+  const BOARD_KINDS = new Set(["gerber", "pnp", "assembly", "step", "kicad", "ipc2581", "ipc356", "odb", "drc", "notes"]);
   // RS-274X without X2: drop the %TF/%TA/%TO/%TD attribute commands, each on its own line (fab-presets).
   function stripX2(data) {
     const s = typeof data === "string" ? data : new TextDecoder().decode(data), out = s.replace(/^%T[FAOD][^\n]*\n/gm, "");
@@ -754,7 +801,7 @@ globalThis.WaffleOutputJobs = (() => {
   function produce(run, step) {
     const {out} = step;
     if (!out.enabled) return {skip: "Disabled."};
-    if (out.kind === "odb" && !run.ctx.odbEnabled) return {skip:"ODB++ output is disabled in Experimental features."};
+    if (out.kind === "odb" && !run.ctx.odbEnabled) return {skip:"ODB++ output is disabled."};
     // The README still runs, so the folder says what failed.
     if (out.kind === "readme") return {readme: true};
     if (run.report.failed.length && run.set.stopOnFailure) return {skip: "Not run: an earlier output failed."};

@@ -35,27 +35,63 @@ globalThis.WaffleODBData = (() => {
   }
 
   function stackup(schema) {
-    const total=schema.materials.reduce((sum,{row})=>sum+(row.thickness||0),0);
-    const material=[], layers=[];
-    for (const {layer,row} of schema.materials) {
-      const name=xml(row.material||row.name||layer.name)+" ("+layer.name+")";
+    const materialMap=new Map(), material=[];
+    const materialEntry=(layer,row)=>{
+      const baseName=xml(row.material||row.name||layer.name)+" ("+layer.name+")";
       const thickness=String(Math.round((row.thickness||0)*1e6)/1e6);
-      const copper=layer.type==="SIGNAL"||layer.type==="POWER_GROUND";
-      const dielectric=row.type==="Solder Mask"?' DielectricType="OTHER" OtherSubType="SOLDER_MASK"':
-        row.type==="Coverlay"?' DielectricType="OTHER" OtherSubType="COVERLAY"':
-          ' DielectricType="'+(row.dielectric?.toUpperCase()||"UNDEFINED")+'"';
-      const spec=copper?'<Conductor ConductorType="COPPER"/>' :
-        row.type==="Surface Finish"?'<Conductor ConductorType="OTHER"/>' : '<Dielectric'+dielectric+'/>';
-      material.push('<Material MaterialName="'+name+'">'+spec+
-        '<Default_Thickness Thickness="'+thickness+'" Units="MM"/></Material>');
+      const name=materialMap.has(baseName)&&materialMap.get(baseName)!==thickness ? baseName+" "+thickness+"mm" : baseName;
+      if (!materialMap.has(name)) {
+        const copper=layer.type==="SIGNAL"||layer.type==="POWER_GROUND";
+        const dielectric=row.type==="Solder Mask"?' DielectricType="OTHER" OtherSubType="SOLDER_MASK"':
+          row.type==="Coverlay"?' DielectricType="OTHER" OtherSubType="COVERLAY"':
+          row.type==="Stiffener"?' DielectricType="OTHER" OtherSubType="STIFFENER"':
+          row.type==="Adhesive"?' DielectricType="ADHESIVE"':
+            ' DielectricType="'+(row.dielectric?.toUpperCase()||"UNDEFINED")+'"';
+        const spec=copper?'<Conductor ConductorType="COPPER"/>' :
+          row.type==="Surface Finish"?'<Conductor ConductorType="OTHER"/>' : '<Dielectric'+dielectric+'/>';
+        materialMap.set(name,thickness);
+        material.push('<Material MaterialName="'+name+'">'+spec+
+          '<Default_Thickness Thickness="'+thickness+'" Units="MM"/></Material>');
+      }
+      return name;
+    };
+    const renderLayers=list=>list.map(({layer,row})=>{
+      const name=materialEntry(layer,row);
       const subtype=layer.subtype?' LayerSubType="'+layer.subtype+'"':"";
-      layers.push('<Layer LayerName="'+layer.name+'" LayerType="'+layer.type+'" Side="'+layer.side+'"'+subtype+
-        '><SpecRef MaterialSpecName="Waffle"><Material MaterialName="'+name+'"/></SpecRef></Layer>');
+      return '<Layer LayerName="'+layer.name+'" LayerType="'+layer.type+'" Side="'+layer.side+'"'+subtype+
+        '><SpecRef MaterialSpecName="Waffle"><Material MaterialName="'+name+'"/></SpecRef></Layer>';
+    });
+    const total=schema.materials.reduce((sum,{row})=>sum+(row.thickness||0),0);
+    const layers=renderLayers(schema.materials);
+    const extra=[];
+    if (schema.rigidFlex) {
+      for (const sub of schema.rigidFlex.substacks) {
+        const subTotal=sub.materials.reduce((sum,{row})=>sum+(row.thickness||0),0);
+        const subLayers=renderLayers(sub.materials);
+        extra.push('<Stackup StackupName="'+xml(sub.name)+'" StackupType="'+(sub.flex?"FLEX":"RIGID")+
+          '" StackupThickness="'+Number(subTotal.toFixed(6))+'" Units="MM"><Group GroupName="'+xml(sub.id)+'">',
+          ...subLayers,'</Group></Stackup>');
+      }
+      if (schema.rigidFlex.zones.length) {
+        extra.push('<Zones>',
+          ...schema.rigidFlex.zones.map(z=>'<Zone ZoneName="'+xml(z.name)+'" StackupName="'+xml(z.stackName)+
+            '" Type="'+(z.flex?"FLEX":"RIGID")+'" Thickness="'+Number((z.thickness||0).toFixed(6))+'" Units="MM"/>'),
+          '</Zones>');
+      }
+      if (schema.rigidFlex.bends.length) {
+        extra.push('<BendAreas>',
+          ...schema.rigidFlex.bends.map(b=>'<BendArea BendName="'+xml(b.name)+'"'+
+            (b.regionName?' RegionName="'+xml(b.regionName)+'"':"")+
+            ' Angle="'+Number((b.angle||0).toFixed(6))+'" Radius="'+Number((b.radius||0).toFixed(6))+
+            '" Width="'+Number((b.width||0).toFixed(6))+'" Dynamic="'+(b.dynamic?"true":"false")+'"'+
+            (b.order!=null?' FoldOrder="'+b.order+'"':"")+' Units="MM"/>'),
+          '</BendAreas>');
+      }
     }
     return text(['<?xml version="1.0" encoding="ASCII"?>','<StackupFile Version="8.1" DefaultUnits="MM">',
       '<EdaData CompanyName="Waffle"><Specs><Spec SpecName="Waffle">',...material,
       '</Spec></Specs><Stackup StackupName="PCB" StackupThickness="'+Number(total.toFixed(6))+'" Units="MM"><Group GroupName="Design">',
-      ...layers,'</Group></Stackup></EdaData></StackupFile>']);
+      ...layers,'</Group></Stackup>',...extra,'</EdaData></StackupFile>']);
   }
 
   function variants(project, requested) {
@@ -256,8 +292,8 @@ globalThis.WaffleODBData = (() => {
     }
     function cadPoint({at,net,type,layer,via,drill}) {
       const radius=drill>0?xy.dimension(drill/2):"0.002";
-      const top=type!=="D"&&maskFilms.T.every(points=>points.has(at));
-      const bottom=type!=="T"&&maskFilms.D.every(points=>points.has(at));
+      const top=type!=="D"&&(maskFilms.T.length ? maskFilms.T.some(points=>points.has(at)) : true);
+      const bottom=type!=="T"&&(maskFilms.D.length ? maskFilms.D.some(points=>points.has(at)) : true);
       const exposure=type==="I"?"e":type==="B"&&top!==bottom?(top?"s":"p"):top||bottom?"e":"c";
       const uid=(type==="B"||type==="I")&&featureIds.get(layer);
       return [net.number,radius,at,type,via?"m":"e",exposure,

@@ -165,7 +165,7 @@ globalThis.WaffleImport = (() => {
       return [{operation: "translate-import", files: members, options: workerOptions(options)}, buffers];
     }, options);
   }
-  const manufacturing = new Set(["gerber","excellon","fabrication","ipc2581","odb"]);
+  const manufacturing = new Set(["gerber","excellon","fabrication","ipc2581","ipc356","odb"]);
   const exportSource = source => Array.isArray(source) && !source.length ? undefined : source;
   // Release keeps each authored snapshot and its retained source stable for the
   // life of a job. Both ends use that lifetime to avoid re-cloning the board.
@@ -209,8 +209,8 @@ globalThis.WaffleImport = (() => {
     const sourceJob = options.panelId ? null : job;
     if (session?.closed) throw Error("The output job has closed.");
     if (id === "odb") {
-      if (globalThis.WafflePrefs?.get("butter.odb") !== true)
-        throw Object.assign(Error("Enable ODB++ output in Experimental features to export this product model."), {code:"butter_disabled"});
+      if (options.odbEnabled === false || (options.odbEnabled !== true && globalThis.WafflePrefs?.get("butter.odb") === false))
+        throw Object.assign(Error("ODB++ output is disabled."), {code:"butter_disabled"});
       options = {...options, odbEnabled:true};
     }
     const host = globalThis.WaffleNavHost;

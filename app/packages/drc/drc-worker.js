@@ -16,7 +16,7 @@ globalThis.WaffleDRCWorker = (() => {
     WaffleSignals.attach(project);
     let state = boards.get(doc);
     if (!state) boards.set(doc, state = {engine:WaffleDRCOnline.create({budget:request.budget}), extras:WaffleDRCFixes.extras()});
-    const {engine, extras} = state, options = {project,checkMode,ordered:true};
+    const {engine, extras} = state, options = {project,checkMode,ordered:true,...(request.enclosure ? {enclosure:request.enclosure} : null)};
     const online = type => WaffleRules.checkSelected(doc,type,onlineMode);
     const hint = {...changes,project,ordered:true,from:request.from,to:version?.seq,outer:request.outer,
       library:version?.library,pours:version?.pours,floor:version?.floor};
@@ -32,7 +32,7 @@ globalThis.WaffleDRCWorker = (() => {
     }
     if (operation === "extra") return {findings:WaffleDRCFixes.checks(doc,defs,[request.extra])};
     const rules = WaffleRules.stored(doc,project) || WaffleRules.defaults();
-    if (operation === "report") return {result:WaffleDRC.batch(doc,defs,rules,{project,types:request.types})};
+    if (operation === "report") return {result:WaffleDRC.batch(doc,defs,rules,{project,types:request.types,...(request.enclosure ? {enclosure:request.enclosure} : null)})};
     if (operation === "online") {
       const result = engine.update(doc,defs,rules,hint);
       const list = Object.keys(WaffleDRCFixes.EXTRA).some(online) ?

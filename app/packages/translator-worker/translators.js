@@ -196,8 +196,8 @@ globalThis.WaffleTranslators = (() => {
   }
 
   function exportFiles(id, model, options = {}, prepared) {
-    if (id === "odb" && options.odbEnabled !== true)
-      throw Object.assign(Error("Enable ODB++ output in Experimental features to export this product model."), {code:"butter_disabled"});
+    if (id === "odb" && options.odbEnabled === false)
+      throw Object.assign(Error("ODB++ output is disabled."), {code:"butter_disabled"});
     const descriptor = format(id, "export");
     if (!model || !Array.isArray(model.documents) || !Array.isArray(model.library)) throw Error("A project snapshot is required for export.");
     const sink = fidelity(descriptor, "export");

@@ -1,5 +1,7 @@
 "use strict";
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
+if (!globalThis.WaffleDrawingFab && typeof require === "function") require("./drawing-fab.js");
+if (!globalThis.WaffleDrawingTemplates && typeof require === "function") require("./drawing-templates.js");
 // WaffleDrawingViews: geometry and painting for drawing documents (drawing.js). DOM-free:
 // the same code paints a sheet on the editor canvas (sheet millimetres in world space) and
 // into WafflePDF's recording context for vector PDF, so the screen and the PDF agree.
@@ -94,26 +96,30 @@ globalThis.WaffleDrawingViews = (() => {
     const extents = model.extents && model.extents.every(fin) ? model.extents.slice() : outline.length ? Ah.bounds(outline) : [0, 0, 50, 40];
     if (!(extents[2] > extents[0])) extents[2] = extents[0] + 1;
     if (!(extents[3] > extents[1])) extents[3] = extents[1] + 1;
-    // Drill hits grouped by finished size and plating, smallest first: group n has symbol n.
-    const groups = new Map();
-    const holes = [];
-    // Vias carry their board item ID (when it is a free via) and net, so anchors can follow a via
-    // that moved and still find one that was re-imported with a new ID at the same place.
-    const viaIds = new Map(), spot = p => p[0].toFixed(3) + "," + p[1].toFixed(3);
-    for (const it of board.items || []) if (it?.kind === "via" && fin(it.x) && fin(it.y) && !viaIds.has(spot([it.x, it.y]))) viaIds.set(spot([it.x, it.y]), String(it.id ?? ""));
-    const seen = new Map();
-    let stacked = 0;
-    for (const h of model.drills) {
-      if (h.backdrill || !(h.d > 0)) continue;
-      const k = keyOfHole(h), at = [h.at[0], h.at[1]], here = k + "@" + spot(at);
-      if (!groups.has(k)) groups.set(k, {d: h.d, plated: !!h.plated, count: 0, vias: 0});
-      const g = groups.get(k); g.count++; if (h.via) g.vias++;
-      if (seen.has(here)) stacked++; else seen.set(here, true);
-      holes.push({at, d: h.d, plated: !!h.plated, via: !!h.via, ref: h.ref || null, pin: h.pin ?? null, key: k, net: String(h.net ?? ""), id: h.via && !h.ref ? viaIds.get(spot(at)) || null : null});
+    let stack = null;
+    try { stack = globalThis.WaffleStackup?.get?.(board, model.defs) || null; } catch { stack = null; }
+    // Drill hits grouped by finished size, plating, layer pair, slots and backdrills.
+    const FAB = globalThis.WaffleDrawingFab;
+    let holes = [], backdrills = [], drill = [], backdrillGroups = [], stacked = 0;
+    if (FAB?.analyzeDrills) {
+      ({holes, backdrills, drill, backdrillGroups, stacked} = FAB.analyzeDrills(model, board, stack));
+    } else {
+      const groups = new Map();
+      const viaIds = new Map(), spot = p => p[0].toFixed(3) + "," + p[1].toFixed(3);
+      for (const it of board.items || []) if (it?.kind === "via" && fin(it.x) && fin(it.y) && !viaIds.has(spot([it.x, it.y]))) viaIds.set(spot([it.x, it.y]), String(it.id ?? ""));
+      const seen = new Map();
+      for (const h of model.drills) {
+        if (h.backdrill || !(h.d > 0)) continue;
+        const k = keyOfHole(h), at = [h.at[0], h.at[1]], here = k + "@" + spot(at);
+        if (!groups.has(k)) groups.set(k, {d: h.d, plated: !!h.plated, count: 0, vias: 0});
+        const g = groups.get(k); g.count++; if (h.via) g.vias++;
+        if (seen.has(here)) stacked++; else seen.set(here, true);
+        holes.push({at, d: h.d, plated: !!h.plated, via: !!h.via, ref: h.ref || null, pin: h.pin ?? null, key: k, net: String(h.net ?? ""), id: h.via && !h.ref ? viaIds.get(spot(at)) || null : null});
+      }
+      drill = [...groups.entries()].sort((a, b) => a[1].d - b[1].d || b[1].plated - a[1].plated).map(([k, g], n) => ({...g, key: k, symbol: n}));
+      const symbolOf = new Map(drill.map(g => [g.key, g.symbol]));
+      for (const h of holes) h.symbol = symbolOf.get(h.key);
     }
-    const drill = [...groups.entries()].sort((a, b) => a[1].d - b[1].d || b[1].plated - a[1].plated).map(([k, g], n) => ({...g, key: k, symbol: n}));
-    const symbolOf = new Map(drill.map(g => [g.key, g.symbol]));
-    for (const h of holes) h.symbol = symbolOf.get(h.key);
     // Components: bodies from mechanical or overlay shapes, pads, designator and value.
     const PCB = globalThis.WafflePCBAppearance, parts = [];
     for (const {item, fp, side} of model.parts) {
@@ -138,9 +144,7 @@ globalThis.WaffleDrawingViews = (() => {
       parts.push({id: item.id, ref: String(item.ref ?? ""), value: String(item.value ?? ""), side, at: [item.x, item.y], angle: item.angle || 0,
         body, circles, pads, box, dnp: !!model.dnp?.has?.(item), outline: !body.length && !circles.length});
     }
-    let stack = null;
-    try { stack = globalThis.WaffleStackup?.get?.(board, model.defs) || null; } catch { stack = null; }
-    return {board, project, model, outline, cutouts, arcs, extents, holes, drill, parts, stack, stacked, thickness: stack ? stack.layers.reduce((s, l) => s + (l.thickness || 0), 0) : null};
+    return {board, project, model, outline, cutouts, arcs, extents, holes, backdrills, drill, backdrillGroups, parts, stack, stacked, thickness: stack ? stack.layers.reduce((s, l) => s + (l.thickness || 0), 0) : null};
   }
 
   // ------------------------------------------------------------------ isometric
@@ -206,7 +210,7 @@ globalThis.WaffleDrawingViews = (() => {
   const LINKED = new Set(["section", "detail"]);
   // Forward compatibility: views, dimensions and anchors of a kind a newer Waffle wrote are kept as
   // they are (drawing.js normalize) and drawn as a labelled placeholder box, never measured.
-  const VIEW_TYPES = new Set(["board", "assembly", "isometric", "drill-table", "layer-stack", "bom", "notes", "revisions", "section", "detail"]);
+  const VIEW_TYPES = new Set(["board", "assembly", "isometric", "drill-table", "layer-stack", "stackup-legend", "impedance-table", "bom", "notes", "revisions", "section", "detail"]);
   const DIM_TYPES = new Set(["linear", "radial", "ordinate"]), ANCHOR_KINDS = new Set(["corner", "vertex", "cutout", "hole", "part", "arc", "point"]);
   const newerView = view => !VIEW_TYPES.has(view?.type);
   const newerAnchor = a => a !== null && typeof a === "object" && !Array.isArray(a) && !ANCHOR_KINDS.has(a.k);
@@ -274,11 +278,19 @@ globalThis.WaffleDrawingViews = (() => {
   function tableOf(view, ctx) {
     const G = ctx.geometry(view), k = view.scale > 0 ? view.scale : 1, out = {title: "", head: [], rows: [], foot: null, symbols: false, note: ""};
     if (view.type === "drill-table") {
-      out.title = "DRILL TABLE"; out.symbols = true;
-      out.head = ["Symbol", "Finished ⌀ (mm)", "Count", "Plating", "Tolerance (mm)"];
-      out.rows = G.drill.map(g => [g.symbol, g.d.toFixed(3), String(g.count), g.plated ? "Plated" : "Non-plated", g.plated ? "±0.08" : "±0.05"]);
-      out.foot = ["", "Total", String(G.drill.reduce((n, g) => n + g.count, 0)), "", ""];
-      if (!out.rows.length) out.note = "The board has no holes.";
+      const FAB = globalThis.WaffleDrawingFab;
+      if (FAB?.drillTableData) Object.assign(out, FAB.drillTableData(G, view.options));
+      else {
+        out.title = "DRILL TABLE"; out.symbols = true;
+        out.head = ["Symbol", "Finished ⌀ (mm)", "Count", "Plating", "Tolerance (mm)"];
+        out.rows = G.drill.map(g => [g.symbol, g.d.toFixed(3), String(g.count), g.plated ? "Plated" : "Non-plated", g.plated ? "±0.08" : "±0.05"]);
+        out.foot = ["", "Total", String(G.drill.reduce((n, g) => n + g.count, 0)), "", ""];
+        if (!out.rows.length) out.note = "The board has no holes.";
+      }
+    } else if (view.type === "impedance-table") {
+      const FAB = globalThis.WaffleDrawingFab;
+      if (FAB?.impedanceTableData) Object.assign(out, FAB.impedanceTableData(G, view.options));
+      else { out.title = "CONTROLLED IMPEDANCE TABLE"; out.note = "Impedance table module is not loaded."; }
     } else if (view.type === "layer-stack") {
       out.title = "LAYER STACK";
       out.head = ["#", "Layer", "Type", "Material", "Thickness (mm)", "Dk"];
@@ -348,6 +360,14 @@ globalThis.WaffleDrawingViews = (() => {
       return [view.x, view.y, view.x + w * k, view.y + h * k + cap];
     }
     if (view.type === "notes") { const n = notes(view, ctx); return [view.x, view.y, view.x + n.w, view.y + n.h]; }
+    if (view.type === "stackup-legend") {
+      const FAB = globalThis.WaffleDrawingFab;
+      if (FAB?.stackupLegendLayout) {
+        const G = ctx.geometry(view);
+        const L = ctx.memo ? ctx.memo(view, "sl|" + view.scale + "|" + (view.board || "") + "|" + (view.title || "") + "|" + JSON.stringify(view.options || {}), () => FAB.stackupLegendLayout(G, view, {textWidth})) : FAB.stackupLegendLayout(G, view, {textWidth});
+        return [view.x, view.y, view.x + L.w, view.y + L.h];
+      }
+    }
     const t = tab(view, ctx);
     return [view.x, view.y, view.x + t.w, view.y + t.h];
   }
@@ -370,7 +390,31 @@ globalThis.WaffleDrawingViews = (() => {
     c.restore();
   }
   // Drill symbols: ten shapes, then the shapes again with a letter (as in print.js).
-  function symbol(c, n, x, y, r) {
+  // Optional meta: {slot, backdrill} adds a capsule outline for slots or dashed reticle for backdrills.
+  function symbol(c, n, x, y, r, meta) {
+    if (meta?.backdrill) {
+      c.save();
+      c.setLineDash?.([r * 0.55, r * 0.35]);
+      c.beginPath(); c.arc(x, y, r * 1.15, 0, TAU); c.stroke();
+      c.setLineDash?.([]);
+      c.beginPath(); c.moveTo(x - r * 0.65, y - r * 0.65); c.lineTo(x + r * 0.65, y + r * 0.65);
+      c.moveTo(x + r * 0.65, y - r * 0.65); c.lineTo(x - r * 0.65, y + r * 0.65); c.stroke();
+      c.font = font(r * 0.9, true); c.textAlign = "center"; c.textBaseline = "middle"; c.fillStyle = c.strokeStyle;
+      c.fillText("B", x, y);
+      c.restore();
+      return;
+    }
+    if (meta?.slot) {
+      c.save();
+      const hw = r * 1.1, hh = r * 0.52;
+      c.beginPath();
+      c.moveTo(x - hw + hh, y - hh); c.lineTo(x + hw - hh, y - hh);
+      c.arc(x + hw - hh, y, hh, -Math.PI / 2, Math.PI / 2);
+      c.lineTo(x - hw + hh, y + hh);
+      c.arc(x - hw + hh, y, hh, Math.PI / 2, Math.PI * 1.5);
+      c.closePath(); c.stroke();
+      c.restore();
+    }
     c.beginPath();
     const polyN = (k, a0) => { for (let i = 0; i < k; i++) { const a = a0 + i * TAU / k; i ? c.lineTo(x + r * Math.cos(a), y + r * Math.sin(a)) : c.moveTo(x + r * Math.cos(a), y + r * Math.sin(a)); } c.closePath(); };
     const cross = (k, a0) => { for (let i = 0; i < k; i++) { const a = a0 + i * TAU / k; c.moveTo(x, y); c.lineTo(x + r * Math.cos(a), y + r * Math.sin(a)); } };
@@ -426,6 +470,23 @@ globalThis.WaffleDrawingViews = (() => {
       date: last?.date || get("Date") || rv.RevisionDate || (ctx.dateText ?? date.toISOString().slice(0,10)), size: sheetSize(sheet).size, scale: main ? ratio(main.scale) : "NTS",
       sheet: (sheetIndex + 1) + " of " + Math.max(1, sheets.length), project: project.name || "", board: board?.name || "", units: "mm"};
   }
+  function paintTitleBlock(c, resolved, x0, y0, env) {
+    const T = globalThis.WaffleDrawingTemplates;
+    const rows = T?.titleBlockRows ? T.titleBlockRows(resolved, TEXT) : [];
+    const tw = resolved.w || TB.w, th = resolved.h || TB.h;
+    c.fillStyle = env.paper; c.fillRect(x0, y0, tw, th);
+    c.strokeStyle = env.ink; c.lineWidth = lw(env, LW.thick); c.strokeRect(x0, y0, tw, th);
+    c.lineWidth = lw(env, LW.thin); c.beginPath();
+    for (const [y, hh, cells] of rows) {
+      if (y) { c.moveTo(x0, y0 + y); c.lineTo(x0 + tw, y0 + y); }
+      for (const [x] of cells) if (x) { c.moveTo(x0 + x, y0 + y); c.lineTo(x0 + x, y0 + y + hh); }
+    }
+    c.stroke();
+    for (const [y, hh, cells] of rows) for (const [x, cw, cap, val, size, bold] of cells) {
+      text(c, env, cap, x0 + x + .8, y0 + y + .6, 1.5, {baseline: "top", ink: env.muted || env.ink});
+      text(c, env, val, x0 + x + 1.2, y0 + y + hh - 1.3, Math.min(size, hh * .5), {bold, max: cw - 2.4});
+    }
+  }
   function frameAndTitle(c, ctx, sheet, sheetIndex, env) {
     const S = sheetSize(sheet), m = S.margin, w = S.w, h = S.h;
     c.fillStyle = env.paper; c.fillRect(0, 0, w, h);
@@ -443,7 +504,15 @@ globalThis.WaffleDrawingViews = (() => {
     for (let i = 0; i < S.zx; i++) { const x = m + (w - 2 * m) * (i + .5) / S.zx; text(c, env, String(i + 1), x, m * .62, zs, {align: "center", baseline: "middle"}); text(c, env, String(i + 1), x, h - m * .62, zs, {align: "center", baseline: "middle"}); }
     for (let i = 0; i < S.zy; i++) { const y = m + (h - 2 * m) * (i + .5) / S.zy, L = "ABCDEFGHJKLMNPQRSTUVWXYZ"[i] || "?"; text(c, env, L, m * .62, y, zs, {align: "center", baseline: "middle"}); text(c, env, L, w - m * .62, y, zs, {align: "center", baseline: "middle"}); }
     if (sheet.titleBlock === false) return;
-    const f = titleFields(ctx, sheetIndex), x0 = w - m - TB.w, y0 = h - m - TB.h;
+    const baseF = titleFields(ctx, sheetIndex);
+    const T = globalThis.WaffleDrawingTemplates;
+    const hasCustomTB = !!ctx?.drawing?.titleBlock || Object.values(baseF).some(v => typeof v === "string" && (v.includes("=") || v.includes("${")));
+    if (T?.resolveTitleBlock && hasCustomTB) {
+      const resolved = T.resolveTitleBlock(ctx, sheetIndex, baseF);
+      paintTitleBlock(c, resolved, w - m - resolved.w, h - m - resolved.h, env);
+      return;
+    }
+    const f = baseF, x0 = w - m - TB.w, y0 = h - m - TB.h;
     c.fillStyle = env.paper; c.fillRect(x0, y0, TB.w, TB.h);
     c.strokeStyle = env.ink; c.lineWidth = lw(env, LW.thick); c.strokeRect(x0, y0, TB.w, TB.h);
     // Rows (mm from the top): 12 | 8 | 8 | 8.
@@ -483,10 +552,41 @@ globalThis.WaffleDrawingViews = (() => {
     if (o.drillSymbols !== false) {
       c.lineWidth = lw(env, LW.thin);
       const r = Math.max(.6, Math.min(1.6, 1.1 * Math.sqrt(s)));
-      for (const h of G.holes) { const p = M(h.at); symbol(c, h.symbol, p[0], p[1], r); }
+      for (const h of G.holes) {
+        if (h.slot && Array.isArray(h.endpoints) && h.endpoints.length === 2) {
+          const p0 = M(h.endpoints[0]), p1 = M(h.endpoints[1]), rad = Math.max(.15, h.d / 2 * s);
+          const ang = Math.atan2(p1[1] - p0[1], p1[0] - p0[0]);
+          c.beginPath();
+          c.arc(p0[0], p0[1], rad, ang + Math.PI / 2, ang + Math.PI * 1.5);
+          c.arc(p1[0], p1[1], rad, ang - Math.PI / 2, ang + Math.PI / 2);
+          c.closePath(); c.stroke();
+        }
+        const p = M(h.at); symbol(c, h.symbol, p[0], p[1], r, h.slot ? {slot: true} : null);
+      }
+      if (G.backdrills?.length) {
+        c.save();
+        c.strokeStyle = env.dnp || env.ink;
+        c.lineWidth = lw(env, LW.thin);
+        for (const bd of G.backdrills) {
+          const p = M(bd.at), rb = Math.max(r * 1.2, bd.d / 2 * s);
+          symbol(c, bd.symbol, p[0], p[1], rb, {backdrill: true});
+        }
+        c.restore();
+      }
     } else {
       c.lineWidth = lw(env, LW.thin);
-      for (const h of G.holes) { const p = M(h.at); c.beginPath(); c.arc(p[0], p[1], Math.max(.15, h.d / 2 * s), 0, TAU); c.stroke(); }
+      for (const h of G.holes) {
+        if (h.slot && Array.isArray(h.endpoints) && h.endpoints.length === 2) {
+          const p0 = M(h.endpoints[0]), p1 = M(h.endpoints[1]), rad = Math.max(.15, h.d / 2 * s);
+          const ang = Math.atan2(p1[1] - p0[1], p1[0] - p0[0]);
+          c.beginPath();
+          c.arc(p0[0], p0[1], rad, ang + Math.PI / 2, ang + Math.PI * 1.5);
+          c.arc(p1[0], p1[1], rad, ang - Math.PI / 2, ang + Math.PI / 2);
+          c.closePath(); c.stroke();
+        } else {
+          const p = M(h.at); c.beginPath(); c.arc(p[0], p[1], Math.max(.15, h.d / 2 * s), 0, TAU); c.stroke();
+        }
+      }
     }
   }
   function assemblyContent(c, G, F, o, env, src) {
@@ -746,14 +846,15 @@ globalThis.WaffleDrawingViews = (() => {
       t.head.forEach((h, i) => text(c, env, h, colX[i] + t.pad, y + t.rowH * .66, t.size * .85, {bold: true, max: colX[i + 1] - colX[i] - t.pad * 1.5}));
       y += t.rowH; c.lineWidth = lw(env, LW.medium); rowLine(y); c.lineWidth = lw(env, LW.thin);
     }
-    for (const r of t.rows) {
+    t.rows.forEach((r, ri) => {
+      const meta = t.symbolMeta?.[ri] || null;
       r.forEach((v, i) => {
-        if (i === 0 && t.symbols) { c.lineWidth = lw(env, LW.thin); symbol(c, +v, colX[0] + (colX[1] - colX[0]) / 2, y + t.rowH / 2, t.size * .5); return; }
-        const right = /^[\d.±+-]+$/.test(v) && i > 0;
+        if (i === 0 && t.symbols) { c.lineWidth = lw(env, LW.thin); symbol(c, +v, colX[0] + (colX[1] - colX[0]) / 2, y + t.rowH / 2, t.size * .5, meta); return; }
+        const right = /^[\d.±+%Ω-]+$/.test(v) && i > 0;
         text(c, env, v, right ? colX[i + 1] - t.pad : colX[i] + t.pad, y + t.rowH * .66, t.size, {align: right ? "right" : "left", max: colX[i + 1] - colX[i] - t.pad * 1.5});
       });
       y += t.rowH; rowLine(y);
-    }
+    });
     if (t.foot) {
       c.lineWidth = lw(env, LW.medium); rowLine(y); c.lineWidth = lw(env, LW.thin);
       t.foot.forEach((v, i) => { const right = /^[\d.]+$/.test(v); text(c, env, v, right ? colX[i + 1] - t.pad : colX[i] + t.pad, y + t.rowH * .66, t.size, {align: right ? "right" : "left", bold: true}); });
@@ -793,6 +894,7 @@ globalThis.WaffleDrawingViews = (() => {
       else if (view.type === "detail") paintDetail(c, view, ctx, env);
       else if (view.type === "section") paintSection(c, view, ctx, env);
       else if (view.type === "notes") paintNotes(c, view, ctx, env);
+      else if (view.type === "stackup-legend" && globalThis.WaffleDrawingFab?.paintStackupLegend) globalThis.WaffleDrawingFab.paintStackupLegend(c, view, ctx, env, {lw, text, arrow, textWidth});
       else paintTable(c, view, ctx, env);
     } catch (e) {
       c.restore(); c.save();
@@ -1045,6 +1147,6 @@ globalThis.WaffleDrawingViews = (() => {
   }
 
   return Object.freeze({SIZES, SCALES, LW, TEXT, SMALL, TB, sheetSize, ratio, fitScale, textWidth, wrap, geometry, isometric, frame, box, tableOf, notesOf,
-    resolve, snaps, measure, calloutGeometry, paintSheet, paintView, paintDimension, paintCallout, frameAndTitle, titleFields, symbol, BOARD_TYPES, font,
+    resolve, snaps, measure, calloutGeometry, paintSheet, paintView, paintDimension, paintCallout, frameAndTitle, paintTitleBlock, titleFields, symbol, BOARD_TYPES, font,
     FRAMED, LINKED, VIEW_TYPES, newerView, newerDimension, newerAnchor, LETTERS, BREAK_GAP, WEIGHTS, DASHES, parentOf, breaksOf, heights, sectionOf, letterAt, textBox, paintText, paintLine, inside});
 })();

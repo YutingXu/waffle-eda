@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 TARGET = ROOT / "tests/e2e/modules.cjs"
 CORE = ("core", "parts", "import-formats", "import-rules", "erc", "connectivity", "stackup", "pcb-appearance",
         "board-shape", "viastack", "via-stubs", "rule-sets", "dfa", "drc", "polygon-pour", "si", "ipc2152",
-        "fab-outputs", "bom", "print", "altium-export", "ipc2581", "step-export", "format-2-model",
+        "fab-outputs", "bom", "print", "altium-export", "ipc2581", "ipc356", "step-export", "format-2-model",
         "format-2-closure", "translator-precision", "folder-project-mcp", "format-2-models")
 
 

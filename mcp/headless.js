@@ -497,7 +497,7 @@ globalThis.WaffleHeadless = (() => {
     const brief = s => ({name: s.name, description: s.description || "", folder: s.folder, zip: s.zip,
       outputs: s.outputs.map(o => ({id: o.id, kind: o.kind, enabled: o.enabled, label: o.label || J.KINDS[o.kind]?.label || o.kind, options: o.options}))});
     return {job_sets: J.list(p).map(s => brief(J.normalise(s))), presets: J.presets(a).map(brief), legacy_presets: (J.presets({legacy: true}) || []).filter(s => s.legacy).map(brief),
-      kinds: Object.fromEntries(J.ORDER.filter(k=>k!=="odb"||a.odbEnabled===true).map(k => [k, {label: J.KINDS[k].label, folder: J.KINDS[k].folder, options: J.KINDS[k].fields.map(f => f[0])}]))};
+      kinds: Object.fromEntries(J.ORDER.filter(k=>k!=="odb"||a.odbEnabled!==false).map(k => [k, {label: J.KINDS[k].label, folder: J.KINDS[k].folder, options: J.KINDS[k].fields.map(f => f[0])}]))};
   }
   function translatedJob(a, body) {
     const J = need("WaffleOutputJobs", "shell/project-io-staging/output-jobs.js"), p = JSON.parse(body);
@@ -505,7 +505,7 @@ globalThis.WaffleHeadless = (() => {
     if (a.board != null) { board(p, a.board); ref = {...J.resolve(p, ref, a), board: a.board}; }
     if (a.panel != null) ref = {...J.resolve(p, ref, a), panel: a.panel};
     const r = J.run(p, ref, {date: dateOf(a.date), revision: a.revision, reportHashes: false, provenance:a.provenance,
-      odbEnabled:a.odbEnabled===true, translate: WaffleTranslators.exportSession()});
+      odbEnabled:a.odbEnabled!==false, translate: WaffleTranslators.exportSession()});
     const files = r.files.map(({name, data}) => data instanceof Uint8Array ? {name, bytes: data} : {name, text: data});
     return translatedSet(files, {report: r.report});
   }
@@ -916,7 +916,7 @@ globalThis.WaffleHeadless = (() => {
     if (["output_job_plan","release_run"].includes(request.op)) {
       const job=WaffleOutputJobs.resolve(p,a.definition ?? a.job ?? fail("Name a job set (job) or pass a definition."),a);
       return {modules:WaffleNotebookOutput.job(p,job.outputs), gerber:job.outputs.some(o => o.enabled !== false &&
-        (o.kind === "gerber" || a.odbEnabled === true && o.kind === "odb")),
+        (o.kind === "gerber" || a.odbEnabled !== false && o.kind === "odb")),
         odb:job.outputs.some(o=>o.enabled!==false&&o.kind==="odb"),
         ...(request.op === "output_job_plan" ? {translators:WaffleOutputJobs.translatorNeeds(job,a)} : {})};
     }

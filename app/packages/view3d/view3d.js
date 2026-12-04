@@ -193,11 +193,11 @@ globalThis.Waffle3D = (() => {
       if (!p.indices?.length) continue;
       let b = byArray.get(p.positions);
       if (!b) {
-        b = {kind: p.kind, side: p.side || null, name: p.name, positions: p.positions, normals: p.normals, indices: p.indices, box: boxOf(p.positions), instances: [], gl: null};
+        b = {kind: p.kind, side: p.side || null, layerKey: p.layerKey || null, name: p.name, positions: p.positions, normals: p.normals, indices: p.indices, box: boxOf(p.positions), instances: [], gl: null};
         byArray.set(p.positions, b); batches.push(b);
         cpuBytes += p.positions.byteLength + p.normals.byteLength + p.indices.byteLength;
       }
-      const M = p.matrix, inst = {kind: p.kind, bodyRecord: p.bodyRecord, id: p.id || null, ref: p.ref || p.name, side: p.side || null, color: p.color, opacity: p.opacity, matrix: M,
+      const M = p.matrix, inst = {kind: p.kind, bodyRecord: p.bodyRecord, id: p.id || null, ref: p.ref || p.name, side: p.side || null, layerKey: p.layerKey || null, color: p.color, opacity: p.opacity, matrix: M,
         inv: invert(M), box: globalThis.WaffleGeometry.affine3D.bounds(M, b.box), batch: b, boundsOnly: !!p.boundsOnly};
       b.instances.push(inst); triangles += p.indices.length / 3;
       if (p.kind === "component" && !p.sub) parts.push(inst);
@@ -435,7 +435,7 @@ void main(){
   // ---------------------------------------------------------------- options
   const STORE = "atrium-3d-v1";
   const MASKS = [["Green", "#0d5426"], ["Black", "#141414"], ["Blue", "#123d8a"], ["Red", "#8a1616"], ["White", "#e6e6e2"], ["Purple", "#4a2270"], ["Yellow", "#b49512"]];
-  const DEFAULTS = {board: true, components: true, copper: true, silk: true, sides: "all", boardOpacity: 1, mask: "#0d5426", edge: true};
+  const DEFAULTS = {board: true, components: true, copper: true, innerLayers: true, barrels: true, silk: true, sides: "all", boardOpacity: 1, xray: false, mask: "#0d5426", edge: true, measureSnap: true, hiddenInnerLayers: []};
   function loadOptions() {
     try { const o = JSON.parse(globalThis.localStorage?.getItem(STORE) || "null"); if (o && typeof o === "object") return {...DEFAULTS, ...o}; } catch { /* default */ }
     return {...DEFAULTS};
@@ -502,8 +502,10 @@ void main(){
   }
   function invalidateLayers(c, keys) {
     const dirty = VIEW_LAYERS.filter(key => keys.includes(key));
-    if (!dirty.length) return;
+    const innerDirty = !!globalThis.WaffleView3DMeasureLayers && keys.some(key => /^Inner \d+$/.test(key));
+    if (!dirty.length && !innerDirty) return;
     for (const key of dirty) c.dirtyLayers.add(key);
+    if (innerDirty) c.dirtyInner = true;
     if (c.layers) c.staleLayers = c.layers;
     c.layers = null; c.layerError = null; c.layerGeneration++; c.layerJob?.cancel();
   }
@@ -597,6 +599,8 @@ void main(){
       c.layerWarnings = old.layerWarnings;
       c.layerMs = old.layerMs;
       c.dirtyLayers = new Set(old.dirtyLayers);
+      c.dirtyInner = !!old.dirtyInner || (!!update.board && !!globalThis.WaffleView3DMeasureLayers);
+      if (c.dirtyInner && c.layers) { c.staleLayers = c.layers; c.layers = null; }
       invalidateLayers(c, update.layers);
     }
     cache.set(doc, c);
@@ -638,7 +642,7 @@ void main(){
     } finally { c.loadingBodies = false; }
   }
   const VIEW_LAYERS = ["Top", "Bottom", "Top mask", "Bottom mask", "Silk", "Bottom silk"];
-  const layersCurrent = c => c.layers && !c.dirtyLayers.size;
+  const layersCurrent = c => c.layers && !c.dirtyLayers.size && !c.dirtyInner && (!globalThis.WaffleView3DMeasureLayers || c.hasMeasureLayers);
   const LAYER_MESH = {tolerance: 0.02, skipInvalidLayerPrisms: true, flatLayerCaps: true};
   // The writer encodes only the current view's dirty films. Tessellation is
   // still sliced, and no work is published until the requested view is current.
@@ -665,14 +669,26 @@ void main(){
         yield {done, total, n, ms: now() - t};
       }
     }
+    const extraParts = [], extraWarnings = [];
+    const ML = globalThis.WaffleView3DMeasureLayers;
+    if (ML) {
+      const innerGen = ML.innerCopperSteps(project, doc, {geometryView: geometry}, pause);
+      let ir;
+      while (!(ir = innerGen.next()).done) yield {done, total, n: 0};
+      extraParts.push(...ir.value.parts); extraWarnings.push(...ir.value.warnings);
+      const barrelGen = ML.barrelSteps(project, doc, {geometryView: geometry, elevations: ir.value.elevations}, pause);
+      let br;
+      while (!(br = barrelGen.next()).done) yield {done, total, n: 0};
+      extraParts.push(...br.value.parts);
+    }
     geometry.assertCurrent();
     const ordered = VIEW_LAYERS.map(key => meshes.get(key)).filter(Boolean);
-    return {meshes, parts: ordered.flatMap(layer => layer.parts),
-      warnings: layerWarnings.concat(ordered.flatMap(layer => layer.warnings)), ms: now() - t0};
+    return {meshes, parts: ordered.flatMap(layer => layer.parts).concat(extraParts),
+      warnings: layerWarnings.concat(ordered.flatMap(layer => layer.warnings), extraWarnings), ms: now() - t0};
   }
   function applyLayers(c, r) {
     c.layers = r.parts; c.staleLayers = null; c.layerWarnings = r.warnings; c.layerMs = r.ms; c.layerError = null;
-    c.layerMeshes = r.meshes; c.dirtyLayers.clear();
+    c.layerMeshes = r.meshes; c.dirtyLayers.clear(); c.dirtyInner = false; c.hasMeasureLayers = !!globalThis.WaffleView3DMeasureLayers;
   }
   function meshLayers(c, project, doc) {
     c.layerJob?.cancel();
@@ -829,7 +845,7 @@ void main(){
     function endOpening(outcome) { openingSpan?.end(outcome); openingSpan = null; }
     const visible = () => !v.closed && globalThis.WafflePower?.visible?.() !== false && document.visibilityState !== "hidden" &&
       stage.isConnected && stage.clientWidth > 0 && stage.clientHeight > 0 && !root.hidden;
-    const wantLayers = () => opt.copper || opt.silk;
+    const wantLayers = () => opt.copper || opt.silk || (!!globalThis.WaffleView3DMeasureLayers && (opt.innerLayers || opt.barrels));
     const completeScene = allowLayerError =>
       (!wantLayers() || scene.hasLayers || allowLayerError && built.mesh?.layerError) &&
       (!opt.components || !built.mesh?.pendingBodies.size && !built.mesh?.pendingModels.length);
@@ -882,6 +898,35 @@ void main(){
     // ---- collisions (collision-3d.js) and the folded STEP preview
     const collBtn = button("Collisions", "Show colliding component bodies (Component Clearance rule)", () => command("view3d-collisions"));
     collBtn.setAttribute("aria-pressed", "false"); bar.insertBefore(collBtn, optBtn);
+    // ---- 3D part editing and STEP face snapping (view3d-edit.js, lazy)
+    const moveBtn = button("Move", "Move, rotate, and flip components in 3D", () => command("view3d-move"));
+    moveBtn.setAttribute("aria-pressed", "false"); bar.insertBefore(moveBtn, optBtn);
+    const snapBtn = button("Snap Face", "Snap a component STEP face to the board or another STEP face", () => command("view3d-snap-face"));
+    snapBtn.setAttribute("aria-pressed", "false"); bar.insertBefore(snapBtn, optBtn);
+    let editCtrl = null, editLoading = null;
+    function attachEdit(E) {
+      if (editCtrl || v.closed || !E?.attach) return editCtrl;
+      editCtrl = E.attach({ctx, canvas, scene: () => scene, camera: () => cam, selected: () => selected,
+        select: ids => { if (ctx.select) ctx.select(ids); else { selected = new Set(ids); } syncSelection(); colorsDirty = true; invalidate(); },
+        pickAt, rayAt, visibleInst, clipObj: () => { const c = clipPlane(); return c ? {n: c.slice(0, 3), d: c[3]} : null; },
+        recolor: () => { colorsDirty = true; invalidate(); }, invalidate, refresh, hudText,
+        onModeChange: m => {
+          moveBtn.setAttribute("aria-pressed", String(m === "move"));
+          snapBtn.setAttribute("aria-pressed", String(m === "snap"));
+        }});
+      return editCtrl;
+    }
+    function ensureEdit() {
+      if (editCtrl) return Promise.resolve(editCtrl);
+      if (globalThis.WaffleView3DEdit) return Promise.resolve(attachEdit(globalThis.WaffleView3DEdit));
+      if (!editLoading) {
+        const L = globalThis.WaffleLazy;
+        editLoading = (L ? L.need("WaffleView3DEdit") : Promise.reject(Error("unavailable")))
+          .then(E => attachEdit(E || globalThis.WaffleView3DEdit), e => { ctx.info?.("3D part editing could not be loaded: " + e.message); return null; })
+          .finally(() => { editLoading = null; });
+      }
+      return editLoading;
+    }
     const coll = {on: false, ids: new Set(), findings: [], timer: 0, text: ""};
     let preview = null, previewRequest = 0, previewPending = null, previewController = null;
     function collisionRules(d, project) {
@@ -899,7 +944,7 @@ void main(){
       coll.findings = res.findings; coll.ids = new Set(res.findings.flatMap(f => [f.a.id, f.b?.id].filter(Boolean)));
       const n = res.findings.length, what = r ? "closer than " + r.gap + " / " + r.vertical + " mm" : "touching";
       coll.text = (n ? n + " collision" + (n === 1 ? "" : "s") + " (" + what + ")" + (res.folded ? " folded " + Math.round(fold.t * 100) + " %" : "") + ": " +
-        res.findings.slice(0, 4).map(f => f.a.ref + " ↔ " + (f.b?.ref || "board") + (f.kind === "collision" || f.kind === "board" ? "" : " " + f.actual.toFixed(2) + " mm")).join(", ") + (n > 4 ? " …" : "")
+        res.findings.slice(0, 4).map(f => f.a.ref + " ↔ " + (f.b?.ref || f.enclosure || "board") + (f.kind === "collision" || f.kind === "board" || f.kind === "enclosure-collision" ? "" : " " + f.actual.toFixed(2) + " mm")).join(", ") + (n > 4 ? " …" : "")
         : "No collisions (" + what + ")" + (res.folded ? " folded " + Math.round(fold.t * 100) + " %" : "")) + " · " + res.stats.ms.toFixed(0) + " ms";
       colorsDirty = true; hudText(); invalidate();
     }
@@ -989,7 +1034,12 @@ void main(){
       if (typeof globalThis.dispatchEvent === "function" && typeof CustomEvent === "function") globalThis.dispatchEvent(new CustomEvent("atrium-command", {detail: "view-2d"}));
       if (!v.closed) close();
     }
-    function setOpt(k, val) { opt[k] = val; saveOptions(opt); colorsDirty = true; if (k === "copper" || k === "silk") ensureLayers(); if (k === "components") rebuild(); invalidate(); }
+    function setOpt(k, val) { opt[k] = val; saveOptions(opt); colorsDirty = true; if (k === "copper" || k === "silk" || k === "innerLayers" || k === "barrels") ensureLayers(); if (k === "components") rebuild(); invalidate(); }
+    function toggleInnerLayer(key) {
+      const hidden = new Set(opt.hiddenInnerLayers || []);
+      if (hidden.has(key)) hidden.delete(key); else hidden.add(key);
+      setOpt("hiddenInnerLayers", [...hidden]);
+    }
     function checkbox(label, checked, change) {
       const l = el("label", "v3d-row"), i = el("input", "ui-checkbox"); i.type = "checkbox"; i.checked = checked;
       i.addEventListener("change", () => change(i.checked)); l.append(i, el("span", null, label)); return l;
@@ -1000,7 +1050,7 @@ void main(){
       pop.replaceChildren();
       const sec = t => el("div", "v3d-sec", t);
       if (hasTouch()) pop.append(sec("Touch"), checkbox("Orbit with one finger", touchOrbit, value => { touchOrbit = value; }));
-      pop.append(sec("Show"), check("board", "Board"), check("components", "Components"), check("copper", "Copper"), check("silk", "Silkscreen"));
+      pop.append(sec("Show"), check("board", "Board"), check("components", "Components"), check("copper", "Copper"), check("innerLayers", "Inner layers"), check("barrels", "Plated barrels"), check("silk", "Silkscreen"));
       const sides = el("div", "v3d-seg ui-segmented"); sides.setAttribute("role", "radiogroup"); sides.setAttribute("aria-label", "Component sides");
       for (const [k, t] of [["all", "Both"], ["Top", "Top"], ["Bottom", "Bottom"]]) {
         const label = el("label", "ui-segment", t), input = el("input");
@@ -1011,7 +1061,27 @@ void main(){
       pop.append(sides, sec("Board"));
       const op = el("input", "ui-slider"); op.type = "range"; op.min = "0.15"; op.max = "1"; op.step = "0.05"; op.value = String(opt.boardOpacity); op.setAttribute("aria-label", "Board opacity");
       op.addEventListener("input", () => setOpt("boardOpacity", +op.value));
-      const opl = el("label", "v3d-row"); opl.append(el("span", null, "Opacity"), op); pop.append(opl);
+      const opl = el("label", "v3d-row"); opl.append(el("span", null, "Opacity"), op); pop.append(opl, check("xray", "X-ray (translucent)"));
+      const ML = globalThis.WaffleView3DMeasureLayers;
+      const innerElev = ML && docOf() ? ML.computeLayerElevations(docOf(), new Map((projectOf()?.library || []).map(x => [x.id, x])), {geometryView: built.mesh?.geometryView}) : null;
+      if (innerElev?.innerKeys?.length) {
+        const chips = el("div", "ui-chips v3d-layer-chips"); chips.setAttribute("role", "group"); chips.setAttribute("aria-label", "Inner copper layers");
+        const hiddenSet = new Set(opt.hiddenInnerLayers || []);
+        const K = globalThis.WaffleUIKit;
+        for (const key of innerElev.innerKeys) {
+          const info = innerElev.copper.get(key), on = !hiddenSet.has(key);
+          const lbl = info?.name && info.name !== key ? key + " · " + info.name : key;
+          const chip = K?.chip
+            ? K.chip(lbl, {pressed: on, onToggle: () => { toggleInnerLayer(key); renderPop(); }})
+            : (() => {
+                const c = button(lbl, "Toggle " + lbl, () => { toggleInnerLayer(key); renderPop(); }, "ui-chip");
+                c.setAttribute("aria-pressed", String(on));
+                return c;
+              })();
+          chips.append(chip);
+        }
+        pop.append(sec("Inner layers"), chips);
+      }
       const mask = el("select", "ui-field"); mask.dataset.size = "sm"; mask.setAttribute("aria-label", "Solder mask colour");
       for (const [n, c] of MASKS) mask.add(new Option(n, c));
       if (!MASKS.some(m => m[1] === opt.mask)) mask.add(new Option("Custom", opt.mask));
@@ -1055,7 +1125,11 @@ void main(){
       measureButton.dataset.size = "sm"; measureButton.dataset.v3dControl = "measure"; measureButton.setAttribute("aria-pressed", String(!!measure));
       const shot = button("Screenshot…", "Save the view as PNG", () => screenshot(), "ui-button"); shot.dataset.size = "sm";
       tools.append(measureButton, shot);
-      pop.append(tools, el("div", "v3d-stats", statsText()));
+      pop.append(tools, check("measureSnap", "Snap to 3D features"));
+      if (editCtrl) editCtrl.renderPop(pop);
+      else if (globalThis.WaffleView3DEdit) { attachEdit(globalThis.WaffleView3DEdit)?.renderPop(pop); }
+      else ensureEdit().then(ctrl => { if (ctrl && !pop.hidden && !v.closed) renderPop(); });
+      pop.append(el("div", "v3d-stats", statsText()));
       if (focusKey) pop.querySelector('[data-v3d-control="' + focusKey + '"]')?.focus({preventScroll: true});
     }
     function statsText() {
@@ -1285,17 +1359,20 @@ void main(){
     function visibleInst(x) {
       if (x.kind === "board" || x.kind === "stiffener") return opt.board;
       if (x.kind === "copper" || x.kind === "opening") return opt.copper;
+      if (x.kind === "inner-copper") return opt.copper && opt.innerLayers && !(opt.hiddenInnerLayers || []).includes(x.layerKey);
+      if (x.kind === "barrel" || x.kind === "backdrill-bore") return opt.barrels;
       if (x.kind === "silk") return opt.silk;
       if (x.kind === "preview" || x.kind === "enclosure") return true;
       return opt.components && (opt.sides === "all" || x.side === opt.sides);
     }
     function colors() {
       const mask = rgb(opt.mask, [0.05, 0.33, 0.15]), covered = coveredCopper(mask), selC = rgb(cssVar("--v3d-selection") || "#3d8bff", [0.24, 0.55, 1]), errC = rgb(cssVar("--error") || "#f0706a", [0.94, 0.44, 0.42]);
+      const boardAlpha = opt.xray ? Math.min(opt.boardOpacity, 0.22) : opt.boardOpacity;
       for (const b of scene.batches) {
         const list = [];
         for (const x of b.instances) {
           if (!visibleInst(x)) continue;
-          let c = x.kind === "board" ? mask : x.kind === "copper" && opt.board ? covered : x.color || [0.5, 0.5, 0.5], a = x.kind === "board" ? opt.boardOpacity : x.kind === "enclosure" ? 0.3 : x.opacity ?? 1;
+          let c = x.kind === "board" ? mask : x.kind === "copper" && opt.board ? covered : x.color || [0.5, 0.5, 0.5], a = x.kind === "board" ? boardAlpha : x.kind === "enclosure" ? 0.3 : x.opacity ?? 1;
           if (x.id && (coll.ids.has(x.id) || globalThis.WaffleMCADPanel?.flagged?.(x.id))) c = c.map((v, i) => v * 0.2 + errC[i] * 0.8);
           if (x.id && selected.has(x.id)) c = c.map((v, i) => v * 0.35 + selC[i] * 0.65);
           if (x === hover) c = c.map(v => v + (1 - v) * 0.28);
@@ -1441,20 +1518,69 @@ void main(){
       if (sig === selSig) return false;
       selSig = sig; selected = new Set(ids); colorsDirty = true; invalidate(); return true;
     }
+    let measureAlt = false, snapCache = null;
+    const displayUnit = () => {
+      const raw = typeof ctx.units === "function" ? ctx.units() : ctx.units ?? projectOf()?.units;
+      return globalThis.Waffle?.units?.normal ? globalThis.Waffle.units.normal(raw) : (raw === "mil" ? "mil" : "mm");
+    };
+    function measureReadout(a, b) {
+      const ML = globalThis.WaffleView3DMeasureLayers;
+      if (ML) return ML.computeMeasurement(a, b, displayUnit());
+      const d = sub(b, a), u = displayUnit(), k = u === "mil" ? 1 / 0.0254 : 1, dp = u === "mil" ? 2 : 3;
+      const shortText = (len(d) * k).toFixed(dp) + " " + u;
+      return {shortText, text: "Distance " + shortText + " · ΔX " + (d[0] * k).toFixed(dp) + " · ΔY " + (d[1] * k).toFixed(dp) + " · ΔZ " + (d[2] * k).toFixed(dp)};
+    }
+    function snapTargets() {
+      const ML = globalThis.WaffleView3DMeasureLayers, d = docOf();
+      if (!ML || !d || !scene) return null;
+      const includeInner = !!(opt.innerLayers && (opt.xray || opt.boardOpacity < 0.99 || clip || !opt.board));
+      const sig = [includeInner, (opt.hiddenInnerLayers || []).join(","), fold.t, opt.sides, opt.components].join("|");
+      if (snapCache && snapCache.scene === scene && snapCache.doc === d && snapCache.sig === sig) return snapCache.targets;
+      const targets = ML.extractSnapTargets(projectOf(), d, {scene, geometryView: built.mesh?.geometryView, includeInner, hiddenInnerLayers: opt.hiddenInnerLayers, visibleInst, foldT: fold.t});
+      snapCache = {scene, doc: d, sig, targets};
+      return targets;
+    }
+    function snapAt(x, y, opts = {}) {
+      const h = pickAt(x, y, true), ML = globalThis.WaffleView3DMeasureLayers;
+      if (!ML || !scene) return {snapped: false, point: h.point, kind: h.point ? "surface" : "none", label: "", target: null};
+      const [w, vh] = size(), m = v.lastMatrices || matrices(cam, w / vh, scene.sphere);
+      const c = clipPlane(), opaque = !opt.xray && opt.boardOpacity >= 0.99;
+      return ML.snapMeasurePoint(snapTargets(), {
+        ray: h.ray, vp: m.vp, viewport: [w, vh], pointer: [x, y],
+        clip: c ? {n: c.slice(0, 3), d: c[3]} : null,
+        fallbackPoint: h.point,
+        fallbackLabel: h.inst?.ref || (h.inst?.kind === "board" ? "Board surface" : "Surface"),
+        enabled: opts.freePick ? false : opt.measureSnap !== false,
+        maxDepth: h.point && opaque ? h.t : Infinity
+      });
+    }
     function updateHover() {
       hoverPending = false;
-      const h = pointer && !drag && !measure ? pickAt(pointer[0], pointer[1], false).inst : null;
+      if (measure) {
+        measure.hover = pointer && !drag ? snapAt(pointer[0], pointer[1], {freePick: measureAlt}) : null;
+        hudText();
+        if (v.lastMatrices) drawOverlay(v.lastMatrices, ...size());
+        return;
+      }
+      const h = pointer && !drag ? pickAt(pointer[0], pointer[1], false).inst : null;
       if (h !== hover) {
         hover = h; colorsDirty = true; invalidate();
         hudText();
       }
     }
     function hudText() {
+      const editHud = editCtrl?.hudText?.();
+      if (editHud) { hud.textContent = editHud; return; }
       if (measure) {
-        const [a, b] = measure.points;
-        if (!a) hud.textContent = "Measure: click the first point. Escape cancels.";
-        else if (!b) hud.textContent = "Measure: click the second point.";
-        else { const d = sub(b, a); hud.textContent = "Distance " + len(d).toFixed(3) + " mm · ΔX " + d[0].toFixed(3) + " · ΔY " + d[1].toFixed(3) + " · ΔZ " + d[2].toFixed(3); }
+        const [a, b] = measure.points, [la, lb] = measure.labels || [], hv = measure.hover;
+        if (!a) hud.textContent = (hv?.snapped ? hv.label + " · " : "") + "Measure: click the first point (Alt for free pick, Escape cancels).";
+        else if (!b) {
+          if (hv?.point) hud.textContent = measureReadout(a, hv.point).text + (hv.snapped ? " · " + hv.label : "");
+          else hud.textContent = "Measure: click the second point" + (la ? " (from " + la + ")" : "") + ".";
+        } else {
+          const end = la || lb ? " · " + (la || "Point 1") + " → " + (lb || "Point 2") : "";
+          hud.textContent = measureReadout(a, b).text + end;
+        }
         return;
       }
       if (hover) { const it = docOf()?.items?.find(i => i.id === hover.id); hud.textContent = [hover.ref, it?.value, hover.side, hover.boundsOnly ? "model box" : "", coll.ids.has(hover.id) ? "collides" : ""].filter(Boolean).join(" · "); return; }
@@ -1499,27 +1625,58 @@ void main(){
 
     // ---- measure
     function toggleMeasure(on = !measure) {
-      measure = on ? {points: []} : null; canvas.classList.toggle("is-measuring", !!measure);
+      measure = on ? {points: [], labels: [], hover: null} : null; canvas.classList.toggle("is-measuring", !!measure);
+      if (measure && !globalThis.WaffleView3DMeasureLayers && globalThis.WaffleLazy) {
+        globalThis.WaffleLazy.need("WaffleView3DMeasureLayers").then(() => { if (!v.closed && measure) invalidate(); }, () => {});
+      }
       hudText(); invalidate();
     }
-    function measureClick(x, y) {
-      const h = pickAt(x, y, true);
-      if (!h.point) return;
-      if (measure.points.length >= 2) measure.points = [];
-      measure.points.push(h.point); hudText(); invalidate();
+    function measureClick(x, y, opts = {}) {
+      const hit = snapAt(x, y, opts);
+      if (!hit.point) return;
+      if (measure.points.length >= 2) { measure.points = []; measure.labels = []; }
+      measure.points.push(hit.point); measure.labels.push(hit.label || ""); hudText(); invalidate();
     }
     function drawOverlay(m, w, h) {
       svg.setAttribute("viewBox", "0 0 " + w + " " + h); svg.setAttribute("width", w); svg.setAttribute("height", h);
-      const pts = measure?.points || [];
-      if (!pts.length) { if (svg.firstChild) svg.replaceChildren(); return; }
-      const NS = "http://www.w3.org/2000/svg", s = pts.map(p => project(m.vp, p, w, h)).filter(Boolean), kids = [];
-      if (s.length === 2) { const l = document.createElementNS(NS, "line"); l.setAttribute("x1", s[0][0]); l.setAttribute("y1", s[0][1]); l.setAttribute("x2", s[1][0]); l.setAttribute("y2", s[1][1]); kids.push(l); }
-      for (const p of s) { const c = document.createElementNS(NS, "circle"); c.setAttribute("cx", p[0]); c.setAttribute("cy", p[1]); c.setAttribute("r", 4); kids.push(c); }
-      if (s.length === 2) {
-        const t = document.createElementNS(NS, "text"); t.setAttribute("x", (s[0][0] + s[1][0]) / 2 + 8); t.setAttribute("y", (s[0][1] + s[1][1]) / 2 - 8);
-        t.textContent = len(sub(pts[1], pts[0])).toFixed(3) + " mm"; kids.push(t);
+      const pts = measure?.points || [], hv = measure?.hover;
+      const kids = [];
+      if (pts.length || hv?.point) {
+        const NS = "http://www.w3.org/2000/svg", mk = (tag, attrs) => { const n = document.createElementNS(NS, tag); for (const [k, val] of Object.entries(attrs)) n.setAttribute(k, val); return n; };
+        const s = pts.map(p => project(m.vp, p, w, h)).filter(Boolean);
+        if (s.length === 2) kids.push(mk("line", {x1: s[0][0], y1: s[0][1], x2: s[1][0], y2: s[1][1]}));
+        const hs = hv?.point ? project(m.vp, hv.point, w, h) : null;
+        if (s.length === 1 && hs) {
+          kids.push(mk("line", {class: "v3d-measure-preview", x1: s[0][0], y1: s[0][1], x2: hs[0], y2: hs[1]}));
+          const t = mk("text", {x: (s[0][0] + hs[0]) / 2 + 8, y: (s[0][1] + hs[1]) / 2 - 8});
+          t.textContent = measureReadout(pts[0], hv.point).shortText; kids.push(t);
+        }
+        for (const p of s) kids.push(mk("circle", {cx: p[0], cy: p[1], r: 4}));
+        if (s.length === 2) {
+          const t = mk("text", {x: (s[0][0] + s[1][0]) / 2 + 8, y: (s[0][1] + s[1][1]) / 2 - 8});
+          t.textContent = measureReadout(pts[0], pts[1]).shortText; kids.push(t);
+        }
+        if (hs && hv.snapped) {
+          const [x, y] = hs, r = 6;
+          if (hv.kind === "board-vertex" || hv.kind === "body-vertex") {
+            kids.push(mk("polygon", {class: "v3d-snap-reticle", points: [x, y - r, x + r, y, x, y + r, x - r, y].join(" ")}));
+          } else if (hv.kind === "body-face") {
+            kids.push(mk("rect", {class: "v3d-snap-reticle", x: x - 5, y: y - 5, width: 10, height: 10}));
+          } else {
+            kids.push(mk("circle", {class: "v3d-snap-reticle", cx: x, cy: y, r}));
+            if (hv.kind === "pad" || hv.kind === "via" || hv.kind === "hole") {
+              kids.push(mk("line", {class: "v3d-snap-reticle", x1: x - 9, y1: y, x2: x + 9, y2: y}));
+              kids.push(mk("line", {class: "v3d-snap-reticle", x1: x, y1: y - 9, x2: x, y2: y + 9}));
+            }
+          }
+          if (hv.label) {
+            const lt = mk("text", {class: "v3d-snap-label", x: x + 10, y: y - 8});
+            lt.textContent = hv.label; kids.push(lt);
+          }
+        }
       }
-      svg.replaceChildren(...kids);
+      if (kids.length || svg.firstChild) svg.replaceChildren(...kids);
+      editCtrl?.drawOverlay?.(svg, m, w, h);
     }
 
     // ---- screenshot
@@ -1571,6 +1728,7 @@ void main(){
       if (drag && !(touch && drag.touch)) return;
       e.preventDefault(); anim = null;
       if (!pop.hidden) togglePop(false);
+      if (!touch && !measure && editCtrl?.onPointerDown?.(e, p)) return;
       try { canvas.setPointerCapture(e.pointerId); } catch { /* synthetic */ }
       if (touch) {
         if (!touchSeen) { touchSeen = true; updateCanvasHelp(); }
@@ -1603,10 +1761,13 @@ void main(){
         if (touches.has(e.pointerId)) { e.preventDefault(); moveTouch(e.pointerId, p); }
         return;
       }
+      if (editCtrl?.onPointerMove?.(e, p)) return;
       if (drag) { if (drag.id === e.pointerId) moveDrag(p); return; }
+      measureAlt = !!e.altKey;
       pointer = p; hoverPending = true; requestFrame();
     });
     function end(e) {
+      if (editCtrl?.onPointerUp?.(e, pos(e))) return;
       const d = drag, touch = touches.has(e.pointerId), up = e.type === "pointerup";
       if (!d || !touch && d.id !== e.pointerId) return;
       if (touch) {
@@ -1615,10 +1776,12 @@ void main(){
         touches.delete(e.pointerId); resetTouchDrag(true);
       } else drag = null;
       if (!drag) finishInput();
-      if (!up || d.moved || !touch && d.button !== 0) return;
+      if (!up || d.moved) return;
+      if (!touch && d.button === 2) { ensureEdit().then(ctrl => ctrl?.onContextMenu?.(e, pos(e))); return; }
+      if (!touch && d.button !== 0) return;
       if (touch) canvas.focus({preventScroll: true});
       const [x, y] = pos(e);
-      if (measure) measureClick(x, y); else clickSelect(x, y, d.additive);
+      if (measure) measureClick(x, y, {freePick: !!e.altKey}); else clickSelect(x, y, d.additive);
     }
     for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) canvas.addEventListener(type, end);
     canvas.addEventListener("pointerleave", () => { if (!drag) { pointer = null; hoverPending = true; requestFrame(); } });
@@ -1670,6 +1833,12 @@ void main(){
     for (const type of ["gesturestart", "gesturechange", "gestureend", "gesturecancel"]) canvas.addEventListener(type, webPinch, {passive: false});
     canvas.addEventListener("keydown", e => {
       if (e.key === "Escape" && measure) { e.stopPropagation(); e.preventDefault(); toggleMeasure(false); return; }
+      if (editCtrl?.onKeyDown?.(e)) return;
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && selected.size && (e.key === "l" || e.key === "L" || e.key === " ")) {
+        e.preventDefault(); e.stopPropagation();
+        command(e.key === " " ? (e.shiftKey ? "rotate-cw" : "rotate-ccw") : "flip-side");
+        return;
+      }
       if (!cam || e.ctrlKey || e.metaKey || e.altKey) return;
       const step = e.shiftKey ? 45 : 15, a = {ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step]}[e.key];
       if (a) { e.preventDefault(); goTo({...cam, yaw: cam.yaw - a[0], pitch: Math.max(-90, Math.min(90, cam.pitch - a[1]))}, true); }
@@ -1729,8 +1898,14 @@ void main(){
     canvas.addEventListener("webglcontextlost", onLost); canvas.addEventListener("webglcontextrestored", onRestored);
 
     // ---- commands (keys routed by the editor while this pane shows 3D)
-    const BLOCKED = /^(route|route-diffpair|via|label|junction|split-wire|move-object|length-tune|length-tune-pair|length-tune-skew|polygon-pour|paste|place-at-pointer|select-at-pointer|cursor-step|layer-mode|layer-controls|view-config|grid|grid-next|grid-picker|grid-custom|tool-properties|pan|library|rotate|rotate-cw|rotate-ccw|nudge|duplicate)$/;
-    function command(a) {
+    const BLOCKED = /^(route|route-diffpair|via|label|junction|split-wire|length-tune|length-tune-pair|length-tune-skew|polygon-pour|paste|place-at-pointer|select-at-pointer|cursor-step|layer-mode|layer-controls|view-config|grid|grid-next|grid-picker|grid-custom|tool-properties|pan|library|nudge|duplicate)$/;
+    function runEditCommand(a, param) {
+      if (editCtrl) return editCtrl.command(a, param);
+      if (globalThis.WaffleView3DEdit) return attachEdit(globalThis.WaffleView3DEdit)?.command(a, param) || false;
+      ensureEdit().then(ctrl => ctrl?.command(a, param));
+      return true;
+    }
+    function command(a, param) {
       if (!scene) return false;
       switch (a) {
         case "view3d-top": goTo(cameraFor(visibleBox(), aspect(), TOP, cam.fov)); return true;
@@ -1742,13 +1917,15 @@ void main(){
           const f = /in/.test(a) ? 0.8 : 1.25, [w, h] = size(), p = /pointer/.test(a) && pointer ? pointer : [w / 2, h / 2]; zoom(f, p[0], p[1]); return true;
         }
         case "measure": toggleMeasure(); return true;
-        case "escape": if (measure) { toggleMeasure(false); return true; } if (!pop.hidden) { togglePop(false); return true; } return false;
+        case "escape": if (editCtrl?.command("escape")) return true; if (measure) { toggleMeasure(false); return true; } if (!pop.hidden) { togglePop(false); return true; } return false;
         case "view-3d": canvas.focus({preventScroll: true}); refresh(); return true;
         case "screenshot-3d": screenshot(); return true;
         case "view3d-options": togglePop(); return true;
         case "view3d-fold": if (foldBtn.hidden) { ctx.info?.("This board has no bend lines to fold."); return true; } if (preview) setPreview(false); setFold(fold.t > 0 ? 0 : 1, true); return true;
         case "view3d-collisions": setCollisions(!coll.on); return true;
         case "view3d-step-preview": setPreview(!preview).catch(e => { preview = null; hud.textContent = "STEP preview failed: " + e.message; }); return true;
+        case "move-object": case "view3d-move": case "view3d-snap-face": case "rotate": case "rotate-ccw": case "rotate-cw": case "view3d-rotate": case "flip-side":
+          return runEditCommand(a, param);
       }
       if (BLOCKED.test(a)) { ctx.info?.("Press 2 to return to the 2D layout for that command."); return true; }
       return false;
@@ -1770,6 +1947,7 @@ void main(){
       const retain = !discard && viewers.get(stage) === v;
       saveCamera();
       v.closed = true;
+      editCtrl?.dispose?.(); editCtrl = null;
       stopDrawing();
       previewPending = null; previewController?.abort();
       ro?.disconnect(); offPower?.(); offTheme?.(); offShortcuts?.();
@@ -1822,8 +2000,9 @@ void main(){
       // Test and automation hooks.
       renderPending: () => !!(rafId || rebuildTimer || journalTimer || refreshQueue.has(built.doc)),
       camera: (c, instant = true) => { if (c) goTo({...cam, ...c}, instant); return cam; }, scene: () => scene, options: () => opt, setOption: setOpt,
-      setClip: (axis, p) => { setClip(axis); if (clip && p != null) clip.pos = p; invalidate(); }, pickAt, toggleMeasure, measureClick, hover: (x, y) => { pointer = [x, y]; updateHover(); return hover; },
+      setClip: (axis, p) => { setClip(axis); if (clip && p != null) clip.pos = p; invalidate(); }, pickAt, toggleMeasure, measureClick, snapAt, measureState: () => measure, hover: (x, y) => { pointer = [x, y]; updateHover(); return hover; },
       clickSelect, togglePop, fold: setFold, foldState: () => fold.t, refold, recolor: () => { colorsDirty = true; invalidate(); },
+      edit: () => editCtrl, ensureEdit,
       collisions: on => on == null ? {on: coll.on, findings: coll.findings, ids: [...coll.ids], text: coll.text} : setCollisions(!!on), stepPreview: on => on == null ? preview : setPreview(!!on)});
     // Count fitted placements on this PCB even if resolved geometry or STEP bodies are still on their way.
     const board = docOf(), excluded = built.mesh?.excluded ?? excludedParts(projectOf(), board);
@@ -1876,9 +2055,9 @@ void main(){
     if (stage === undefined) { for (const v of [...viewers.values()]) v.close(); return; }
     viewers.get(stage)?.close();
   }
-  function command(action, stage) {
+  function command(action, stage, param) {
     const v = stage === undefined ? [...viewers.values()][0] : viewers.get(stage);
-    return !!(v && !v.closed && v.command(action));
+    return !!(v && !v.closed && v.command(action, param));
   }
   function refresh() { for (const v of [...viewers.values()]) v.refresh(); }
   function stats(stage) { const v = stage === undefined ? [...viewers.values()][0] : viewers.get(stage); return v ? v.stats() : null; }

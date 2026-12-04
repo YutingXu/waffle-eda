@@ -1,5 +1,5 @@
 "use strict";
-// IPC-2581 rev B export (app/packages/fab-outputs/ipc2581.js): well-formed XML, the structural
+// IPC-2581 rev C (default) and rev B export (app/packages/fab-outputs/ipc2581.js): well-formed XML, the structural
 // checker, round trip against the Gerber and drill outputs, stack-up,
 // drill spans, arcs, impedance specs and the XML reader's error handling.
 const assert = require("node:assert/strict");
@@ -15,10 +15,10 @@ const project = WaffleParts.example(), doc = project.documents.find(d => d.kind 
 const r = X.build(project, doc, {date});
 assert.equal(JSON.stringify(project), frozen, "export never modifies the design");
 assert.equal(r.name, "Sensor board.ipc2581.xml");
-assert.equal(r.revision, "B");
+assert.equal(r.revision, "C");
 const tree = X.parse(r.content), c = X.check(r.content);
 assert.deepEqual(c.errors, []); assert.ok(c.ok); assert.deepEqual(c.warnings, []);
-assert.equal(tree.name, "IPC-2581"); assert.equal(tree.attrs.revision, "B"); assert.equal(tree.attrs.xmlns, "http://webstds.ipc.org/2581");
+assert.equal(tree.name, "IPC-2581"); assert.equal(tree.attrs.revision, "C"); assert.equal(tree.attrs.xmlns, "http://webstds.ipc.org/2581");
 assert.deepEqual(tree.children.map(n => n.name), ["Content", "LogisticHeader", "HistoryRecord", "Bom", "Ecad"]);
 assert.match(r.content, /^<\?xml version="1.0" encoding="UTF-8"\?>\n<IPC-2581 /);
 assert.equal(X.build(project, doc, {date}).content, r.content, "deterministic for a fixed date");
@@ -381,4 +381,102 @@ assert.match(mutate("<LogisticHeader>", "<LogisticHeader><Bogus/>").errors.join(
     assert.ok(sliverPg.every(n => n.name !== "PolyStepCurve"));
   }
   console.log("PASS ipc2581 polygon/cutout closure checks.");
+}
+
+// ---- IPC-2581C features: Rev B/C selection, dictionaries, heights, BOM details, backdrill specs, rigid-flex ----
+{
+  // Selectable Revision B still produces valid Rev B without Rev C-only elements.
+  const revB = X.build(project, doc, {date, specRevision: "B"});
+  assert.equal(revB.revision, "B");
+  const chkB = X.check(revB.content), treeB = X.parse(revB.content);
+  assert.deepEqual(chkB.errors, []); assert.ok(chkB.ok);
+  assert.equal(treeB.attrs.revision, "B");
+  assert.equal(all(treeB, "DictionaryColor").length, 0);
+  assert.equal(all(treeB, "DictionaryFillDesc").length, 0);
+  assert.throws(() => X.build(project, doc, {date, specRevision: "D"}), /Unsupported IPC-2581 revision/);
+
+  // Rev C dictionaries on the sample board.
+  assert.equal(all(tree, "DictionaryColor").length, 1);
+  assert.ok(all(tree, "EntryColor").length >= 3);
+  assert.equal(all(tree, "DictionaryFillDesc").length, 1);
+  assert.equal(all(tree, "FillDesc")[0].attrs.fillProperty, "FILL");
+
+  // Rigid-flex 4L board with 2L flex substack, coverlay, adhesive, stiffener, zones, bends, backdrill, slot, heights & BOM metadata.
+  const p = A.project("RigidFlexIPC2581C", WaffleParts.catalogue), pcb = p.documents.find(d => d.kind === "pcb");
+  pcb.outline = [[0, 0], [40, 0], [40, 20], [0, 20]];
+  const baseLayers = WaffleStackup.preset("4").layers;
+  const flexLayers = WaffleStackup.flexLayers(["Inner 1", "Inner 2"], baseLayers);
+  flexLayers.push({type: "Stiffener", name: "Bottom Stiffener", material: "FR-4", thickness: 0.3});
+  pcb.stackup = {
+    version: 1,
+    main: {name: "Rigid 4L", flex: false},
+    layers: baseLayers,
+    substacks: [{id: "flex-tail", name: "Flex Tail", flex: true, layers: flexLayers}],
+    regions: [
+      {id: "reg-rigid", name: "Main Rigid", stack: "main", points: [[0, 0], [20, 0], [20, 20], [0, 20]]},
+      {id: "reg-flex", name: "Flex Tail", stack: "flex-tail", points: [[20, 0], [40, 0], [40, 20], [20, 20]]}
+    ],
+    bends: [
+      {id: "bend-1", name: "Fold 1", a: [26, 0], b: [26, 20], angle: 90, radius: 1.5, width: 2.5, dynamic: false, order: 1}
+    ]
+  };
+  const defR = p.library.find(d => d.id === "std-r");
+  defR.height = 0.6;
+  defR.description = "Chip Resistor 0603";
+  pcb.items.push(
+    {id: "r1", kind: "part", def: "std-r", ref: "R1", value: "10k", x: 10, y: 10, angle: 0, layer: "Top",
+      pinNets: {"1": "VIN", "2": "GND"}, parameters: {MPN: "RC0603FR-0710KL", Manufacturer: "Yageo"}},
+    {id: "t1", kind: "track", layer: "Inner 1", width: 0.2, net: "VIN", points: [[10, 10], [32, 10]]},
+    {id: "bd1", kind: "via", x: 14, y: 10, diameter: 0.6, drill: 0.3, net: "VIN",
+      backdrill: {from: "bottom", toLayer: "Inner 1", stubMax: 0.12, diameter: 0.5}},
+    {id: "slot1", kind: "pad", layer: "Multi", x: 6, y: 15, w: 2, h: 1, shape: "rect", drill: 0.6, slotLength: 1.2, plated: false},
+    {id: "fpad", kind: "pad", layer: "Top", x: 34, y: 10, w: 1.2, h: 0.8, shape: "rect", net: "VIN"}
+  );
+  const out = X.build(p, pcb, {date, origin: "absolute"}), chk = X.check(out.content), t = X.parse(out.content);
+  assert.deepEqual(chk.errors, []);
+  assert.ok(chk.ok);
+  assert.equal(out.revision, "C");
+  assert.equal(chk.counts.stackups, 2, "primary rigid stackup + flex substack");
+  assert.equal(chk.counts.zones, 2, "rigid and flex zones");
+  assert.equal(chk.counts.bendAreas, 1, "one bend area");
+
+  const stackupNames = all(t, "Stackup").map(s => s.attrs.name);
+  assert.deepEqual(stackupNames, ["PRIMARY", "STACKUP_FLEX-TAIL"]);
+  const layersByName = new Map(all(t, "Layer").map(l => [l.attrs.name, l.attrs]));
+  assert.equal(layersByName.get("COVERLAY_TOP").layerFunction, "COATINGNONCOND");
+  assert.equal(layersByName.get("COVERLAY_BOTTOM").layerFunction, "COATINGNONCOND");
+  assert.equal(layersByName.get("STIFFENER_BOTTOM").layerFunction, "STIFFENER");
+  assert.ok([...layersByName.values()].some(l => l.layerFunction === "DIELADHV"), "adhesive layer in IPC-2581C stackup");
+
+  const zones = all(t, "Zone");
+  assert.deepEqual(zones.map(z => [z.attrs.name, z.attrs.type, child(z, "StackupRef").attrs.name]),
+    [["Main Rigid", "RIGID", "PRIMARY"], ["Flex Tail", "FLEX", "STACKUP_FLEX-TAIL"]]);
+  const bend = all(t, "BendArea")[0];
+  assert.equal(bend.attrs.name, "Fold 1");
+  assert.equal(bend.attrs.bendAngle, "90");
+  assert.equal(bend.attrs.innerRadius, "1.5");
+  assert.equal(bend.attrs.bendWidth, "2.5");
+  assert.equal(bend.attrs.dynamic, "false");
+  assert.equal(bend.attrs.sequenceNumber, "1");
+  assert.ok(child(bend, "Polygon") && child(bend, "Line"));
+
+  // Backdrill Spec in Rev C.
+  const bdSpec = all(t, "Spec").find(s => /^SPEC_BACKDRILL_/.test(s.attrs.name));
+  assert.ok(bdSpec, "Rev C backdrill Spec present");
+  assert.equal(all(bdSpec, "Backdrill")[0].attrs.type, "MAX_STUB");
+  assert.equal(all(bdSpec, "Backdrill")[0].children[0].attrs.value, "0.12");
+
+  // Component height and BOM characteristics.
+  assert.equal(all(t, "Package")[0].attrs.height, "0.6");
+  assert.equal(all(t, "Component")[0].attrs.height, "0.6");
+  const bomText = Object.fromEntries(all(all(t, "BomItem")[0], "Textual").map(n => [n.attrs.textualCharacteristicName, n.attrs.textualCharacteristicValue]));
+  assert.deepEqual(bomText, {Value: "10k", MPN: "RC0603FR-0710KL", Manufacturer: "Yageo", Description: "Chip Resistor 0603"});
+
+  // SlotCavity emitted for slotted hole.
+  assert.equal(all(t, "SlotCavity").length, 1);
+
+  // Checker catches dangling StackupRef in Zone.
+  const brokenZone = out.content.replace('StackupRef name="STACKUP_FLEX-TAIL"', 'StackupRef name="STACKUP_MISSING"');
+  assert.match(X.check(brokenZone).errors.join("\n"), /unknown stackup "STACKUP_MISSING"/);
+  console.log("PASS ipc2581 Rev C features: Rev B/C selection, dictionaries, rigid-flex substacks/zones/bends, backdrill specs, heights and BOM.");
 }

@@ -84,7 +84,7 @@ globalThis.WaffleDropUI = (() => {
     const D = G.WaffleDrop;
     if (name && D) {
       const ext = name.lastIndexOf(".") > 0 ? name.slice(name.lastIndexOf(".") + 1).toLowerCase() : "";
-      if (ext && D.gerberExtensions?.has(ext)) return {kind:"gerber", reason:D.unsupportedReason(name)};
+      if (ext && D.gerberExtensions?.has(ext)) return {kind:"gerber", reason:null};
       if (ext === "txt") return {kind:"other", reason:null};
       try { return {kind:D.fileMetadata({name, size:1, mime:mime || ""}).kind, reason:null}; }
       catch (error) {
@@ -118,11 +118,12 @@ globalThis.WaffleDropUI = (() => {
     const entries = Array.from({length:offer.count}, (_, i) => classifyItem(offer.mimes?.[i] ?? "", offer.names?.[i] ?? "", offer.directories?.[i] === true));
     const onGerber = !!event.target?.closest?.(".gv-stage");
     const onLogo = !!event.target?.closest?.(".logo-stage");
-    if (onGerber && entries.every(e => e.kind === "gerber" || e.kind === "design" || e.kind === "other"))
+    if ((onGerber || entries.some(e => e.kind === "gerber" || e.kind === "cam"))
+        && entries.every(e => e.kind === "gerber" || e.kind === "cam" || e.kind === "design" || e.kind === "other"))
       return {state:"over", text:"Drop to open in Gerber Viewer"};
     if (onLogo && offer.count === 1 && (entries[0].kind === "image" || /\.(gif|bmp)$/i.test(offer.names?.[0] || "")))
       return {state:"over", text:"Drop to load logo image"};
-    const usable = entries.filter(e => e.kind !== "unsupported" && e.kind !== "gerber");
+    const usable = entries.filter(e => e.kind !== "unsupported");
     if (!usable.length) return {state:"denied", text:entries[0]?.reason || "Waffle cannot accept that type of file here."};
     if (offer.count > 1) {
       const skipped = offer.count - usable.length;
@@ -154,7 +155,7 @@ globalThis.WaffleDropUI = (() => {
   function stageFor(offer, event) {
     const firstKind = offer.files && offer.count === 1 ? fileKind(offer.mimes?.[0] ?? "", offer.names?.[0] ?? "", offer.directories?.[0] === true) : null;
     const onReader = firstKind === "pdf" && G.WafflePrefs?.get("butter.datasheets") === true;
-    const selector = onReader ? ".panel-datasheet, #editor-panes .split-pane" : ".gv-stage, #editor-panes .split-pane";
+    const selector = onReader ? ".panel-datasheet, #editor-panes .split-pane" : ".gv-stage, .sp-dialog, #editor-panes .split-pane";
     return event.target?.closest?.(selector) ?? null;
   }
 

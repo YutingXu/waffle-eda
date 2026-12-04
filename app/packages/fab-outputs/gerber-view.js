@@ -1,6 +1,8 @@
 "use strict";
 // Standalone Gerber & Excellon CAM Viewer hosted inside WaffleDocViews.
-// Reuses WaffleGerberParser (offscreen LPD/LPC buffer + worker pool + hitInspect),
+// Supports both project-free Gerber Viewer Mode (full-viewport standalone workspace)
+// and project-tab mode alongside an open PCB.
+// Reuses WaffleGerberParser (offscreen LPD/LPC + negative-polarity buffer + worker pool + hitInspect),
 // WaffleCamera + WaffleCanvasInput + WafflePointerDrag + WaffleUIKit.
 globalThis.WaffleGerberViewer = (() => {
   const G = globalThis;
@@ -8,16 +10,47 @@ globalThis.WaffleGerberViewer = (() => {
   const P = () => G.WaffleGerberParser;
   const K = () => G.WaffleUIKit;
   const A = () => G.WafflePCBAppearance;
+  const MIL_PER_MM = 1000 / 25.4;
+
+  const CAM_ACCEPT = ".gbr,.gtl,.gbl,.gto,.gbo,.gts,.gbs,.gtp,.gbp,.gko,.gm1,.gm2,.gm3,.gm4,.gm5,.gm6,.gm7,.gm8,.gm9,.gml,.gd1,.gd2,.gp1,.g1,.g2,.g3,.g4,.g5,.g6,.g7,.g8,.g9,.drl,.xln,.ncd,.txt,.zip";
 
   const STACK_ORDER = [
-    "Mechanical", "Profile", "Other", "Bottom paste", "Bottom mask", "Bottom silk", "Bottom",
-    "Inner 6", "Inner 5", "Inner 4", "Inner 3", "Inner 2", "Inner 1",
+    "Mechanical", "Mechanical 1", "Profile", "Other",
+    "Bottom paste", "Bottom mask", "Bottom silk", "Bottom",
+    "Inner 9", "Inner 8", "Inner 7", "Inner 6", "Inner 5", "Inner 4", "Inner 3", "Inner 2", "Inner 1",
     "Top", "Top mask", "Top paste", "Silk", "Keepout", "Drill drawing", "Drill guide"
   ];
   const stackRank = info => {
     const idx = STACK_ORDER.indexOf(info?.pcbLayer);
-    return idx >= 0 ? idx : 10;
+    if (idx >= 0) return idx;
+    if (info?.group === "Profile") return 1;
+    if (info?.group === "Drill") return STACK_ORDER.length - 1;
+    return 10;
   };
+
+  const ROLE_LABELS = {
+    "Top": "Top Copper",
+    "Bottom": "Bottom Copper",
+    "Top mask": "Top Solder Mask",
+    "Bottom mask": "Bottom Solder Mask",
+    "Silk": "Top Silkscreen",
+    "Bottom silk": "Bottom Silkscreen",
+    "Top paste": "Top Paste",
+    "Bottom paste": "Bottom Paste",
+    "Keepout": "Keepout",
+    "Drill guide": "Plated Drill",
+    "Drill drawing": "Non-Plated Drill"
+  };
+
+  function roleLabel(entry) {
+    if (!entry) return "CAM";
+    if (entry.group === "Profile") return "Board Outline";
+    if (entry.group === "Drill") return entry.layer === "NonPlated" ? "Non-Plated Drill" : "Plated Drill";
+    if (entry.pcbLayer && ROLE_LABELS[entry.pcbLayer]) return ROLE_LABELS[entry.pcbLayer];
+    const inr = /^Inner (\d+)$/.exec(entry.pcbLayer || "");
+    if (inr) return "Inner Copper " + inr[1];
+    return entry.pcbLayer || entry.layer || "CAM";
+  }
 
   function tokenColor(prop, el) {
     const node = el || G.document?.documentElement;
@@ -37,16 +70,28 @@ globalThis.WaffleGerberViewer = (() => {
     return "currentColor";
   }
 
-  function formatSizeMm(box) {
+  function formatCoord(mm, unit = "mm", decMm = 3) {
+    if (unit === "mil") return (mm * MIL_PER_MM).toFixed(Math.max(1, decMm - 2));
+    return mm.toFixed(decMm);
+  }
+
+  function formatLen(mm, unit = "mm", decMm = 3) {
+    return formatCoord(mm, unit, decMm) + " " + unit;
+  }
+
+  function formatSize(box, unit = "mm") {
     if (!box) return "Empty";
     const w = Math.max(0, box[2] - box[0]), h = Math.max(0, box[3] - box[1]);
-    return w.toFixed(2) + " × " + h.toFixed(2) + " mm";
+    const dec = unit === "mil" ? 1 : 2;
+    const vw = unit === "mil" ? w * MIL_PER_MM : w;
+    const vh = unit === "mil" ? h * MIL_PER_MM : h;
+    return vw.toFixed(dec) + " × " + vh.toFixed(dec) + " " + unit;
   }
 
   function layerBox(entry) { return entry?.bbox || entry?.contentBox || entry?.parsed?.contentBox || null; }
 
-  function formatDetail(entry) {
-    const b = formatSizeMm(layerBox(entry));
+  function formatDetail(entry, unit = "mm") {
+    const b = formatSize(layerBox(entry), unit);
     if (entry.kind === "excellon") {
       const hits = entry.parsed?.hits?.length || 0;
       const slots = entry.parsed?.slots?.length || 0;
@@ -56,28 +101,56 @@ globalThis.WaffleGerberViewer = (() => {
     return `${f} flashes, ${d} draws, ${r} regions · ${b}`;
   }
 
+  function hasOpenPcb(projectOpt, docOpt) {
+    if (docOpt?.kind === "pcb") return true;
+    const host = G.WaffleNavHost;
+    if (host?.isStarter?.() && !projectOpt) return false;
+    const proj = projectOpt || host?.project?.();
+    const activeDoc = host?.doc?.();
+    if (activeDoc?.kind === "pcb") return true;
+    return !!proj?.documents?.some?.(d => d.kind === "pcb");
+  }
+
+  function syncStandaloneChrome() {
+    const body = G.document?.body;
+    if (!body) return;
+    const viewerStandalone = !!instance?.state?.()?.standalone;
+    const diffStandalone = !!G.WaffleGerberDiff?.current?.()?.state?.()?.standalone;
+    body.classList.toggle("gerber-viewer-mode", viewerStandalone || diffStandalone);
+  }
+
   let instance = null;
+  let closingForReplace = false;
+  let suppressStartReturn = false;
 
   function mount(hostEl, initialOpts = {}) {
     const doc = G.document, kit = K(), parser = P();
     const root = kit.el("div", "gv-root");
     root.tabIndex = -1;
 
+    const standalone = initialOpts.standalone === true
+      || (initialOpts.standalone !== false && !initialOpts.project && !initialOpts.doc && G.WaffleNavHost?.isStarter?.() === true);
+
     const state = {
       layers: [],
       selectedId: null,
       mode: "inspect", // "inspect" | "measure"
+      unit: initialOpts.unit === "mil" ? "mil" : "mm",
+      flipped: !!initialOpts.flipped,
+      standalone,
       inspected: null,
+      hovered: null,
       hoverPt: null,
       measureStart: null,
       measureEnd: null,
       sidebarW: 280,
       sourceLabel: "",
-      project: initialOpts.project || G.WaffleNavHost?.project?.() || null,
-      pcbDoc: initialOpts.doc || (G.WaffleNavHost?.doc?.()?.kind === "pcb" ? G.WaffleNavHost.doc() : null),
-      defs: initialOpts.defs || G.WaffleNavHost?.defs?.() || null,
+      project: initialOpts.project || (!standalone ? G.WaffleNavHost?.project?.() : null) || null,
+      pcbDoc: initialOpts.doc || (!standalone && G.WaffleNavHost?.doc?.()?.kind === "pcb" ? G.WaffleNavHost.doc() : null),
+      defs: initialOpts.defs || (!standalone ? G.WaffleNavHost?.defs?.() : null) || null,
       disposed: false,
-      raf: 0
+      raf: 0,
+      hoverTimer: 0
     };
 
     const offCanvas = doc.createElement("canvas");
@@ -88,7 +161,7 @@ globalThis.WaffleGerberViewer = (() => {
     fileInput.type = "file";
     fileInput.multiple = true;
     fileInput.hidden = true;
-    fileInput.accept = ".gbr,.gtl,.gbl,.gto,.gbo,.gts,.gbs,.gtp,.gbp,.gko,.gm1,.gml,.gd1,.gd2,.gp1,.drl,.xln,.ncd,.txt,.zip";
+    fileInput.accept = CAM_ACCEPT;
 
     const stage = kit.el("div", "gv-stage");
     const canvas = kit.el("canvas", "gv-canvas");
@@ -98,27 +171,43 @@ globalThis.WaffleGerberViewer = (() => {
     const coordsEl = kit.el("span", "gv-readout gv-coords", "X 0.000 mm · Y 0.000 mm");
     const measureEl = kit.el("span", "gv-readout gv-measure-readout");
     measureEl.hidden = true;
+    const hoverEl = kit.el("span", "gv-readout gv-hover-readout");
+    hoverEl.hidden = true;
     const hud = kit.el("div", "gv-hud");
-    hud.append(measureEl, coordsEl);
+    hud.append(measureEl, hoverEl, coordsEl);
 
     const emptyStage = kit.el("div", "gv-stage-empty");
+    const emptyOpenBtn = kit.button(
+      standalone ? "Open Fabrication Files…" : "Open CAM Files…",
+      { variant: "primary", run: () => fileInput.click() }
+    );
+    const emptyLoadPcbBtn = kit.button("Load Open PCB", { run: () => void loadFromPCB() });
+    const emptyDiffBtn = kit.button("Compare Revisions…", { run: () => void openInDiff() });
     const emptyStageCard = kit.empty({
-      title: "Open Gerber or Excellon files",
-      text: "Drop CAM files or a .zip archive anywhere here, or load fabrication outputs from the open PCB.",
-      actions: [
-        kit.button("Open CAM Files…", { variant: "primary", run: () => fileInput.click() }),
-        kit.button("Load Open PCB", { run: () => void loadFromPCB() })
-      ]
+      title: standalone ? "Gerber Viewer" : "Open Gerber or Excellon files",
+      text: standalone
+        ? "Drop Gerber, Excellon drill files, or a fabrication .zip archive anywhere here to inspect layers without a project."
+        : "Drop CAM files or a .zip archive anywhere here, or load fabrication outputs from the open PCB.",
+      actions: [emptyOpenBtn, emptyLoadPcbBtn, emptyDiffBtn]
     });
     emptyStage.append(emptyStageCard);
     stage.append(canvas, hud, emptyStage, fileInput);
 
-    // View controller (Y-up CAM)
-    const view = parser.createCamView(canvas, { onChange: scheduleDraw });
+    // View controller (Y-up CAM, supports horizontal mirror/flip)
+    const view = parser.createCamView(canvas, { onChange: scheduleDraw, flipped: state.flipped });
     const camGpu = G.WaffleCanvasGPU?.createCamSurface?.(canvas, { alpha: false, onChange: scheduleDraw }) || null;
 
     // Toolbar
-    let btnInspect, btnMeasure, btnOverlay, btnDiff, btnFit, btnShowAll, btnHideAll, btnClear;
+    let btnInspect, btnMeasure, btnLoadPcb, btnOverlay, btnDiff, btnExit, btnFit, btnShowAll, btnHideAll, btnClear;
+    let sideSeg, unitSeg, polaritySeg;
+
+    const syncSeg = (seg, values, activeValue) => {
+      if (!seg) return;
+      [...seg.children].forEach((b, i) => {
+        b.setAttribute("aria-pressed", String(values[i] === activeValue));
+      });
+    };
+
     const setMode = m => {
       state.mode = m;
       if (btnInspect) btnInspect.setAttribute("aria-pressed", String(m === "inspect"));
@@ -127,31 +216,96 @@ globalThis.WaffleGerberViewer = (() => {
         state.measureStart = null;
         state.measureEnd = null;
         updateMeasureHud();
-        scheduleDraw();
+      } else {
+        state.hovered = null;
+        updateHoverHud();
       }
+      scheduleDraw();
     };
 
-    btnInspect = kit.iconButton("select", "Inspect objects (click pad, trace, or drill hole)", {
+    const setFlipped = on => {
+      const next = !!on;
+      if (state.flipped === next) return;
+      state.flipped = next;
+      view.setFlipped(next);
+      syncSeg(sideSeg, ["top", "bottom"], next ? "bottom" : "top");
+      updateCoordsHud();
+      scheduleDraw();
+    };
+
+    const setUnit = u => {
+      const next = u === "mil" ? "mil" : "mm";
+      if (state.unit === next) return;
+      state.unit = next;
+      syncSeg(unitSeg, ["mm", "mil"], next);
+      renderSidebar();
+      renderInspector();
+      updateMeasureHud();
+      updateHoverHud();
+      updateCoordsHud();
+    };
+
+    const setLayerPolarity = (layerId, negative) => {
+      const l = state.layers.find(x => x.id === layerId);
+      if (!l) return;
+      l.negative = !!negative;
+      renderSidebar();
+      scheduleDraw();
+    };
+
+    const setLayerVisible = (layerId, visible) => {
+      const l = state.layers.find(x => x.id === layerId);
+      if (!l) return;
+      l.visible = !!visible;
+      renderSidebar();
+      scheduleDraw();
+    };
+
+    const setLayerColor = (layerId, color) => {
+      const l = state.layers.find(x => x.id === layerId);
+      if (!l || !color) return;
+      l.color = color;
+      renderSidebar();
+      scheduleDraw();
+    };
+
+    btnInspect = kit.iconButton("select", "Inspect objects (click or hover pad, trace, or drill hole)", {
       pressed: true, run: () => setMode("inspect")
     });
     btnMeasure = kit.iconButton("measure", "Measure distance (M)", {
       pressed: false, run: () => setMode(state.mode === "measure" ? "inspect" : "measure")
     });
     btnFit = kit.iconButton("fit", "Fit board in view (F)", { run: () => fitAll() });
+    sideSeg = kit.segmented([["top", "Top"], ["bottom", "Bottom"]], {
+      value: state.flipped ? "bottom" : "top",
+      size: "sm",
+      label: "Board viewing side",
+      onChange: side => setFlipped(side === "bottom")
+    });
+    unitSeg = kit.segmented([["mm", "mm"], ["mil", "mil"]], {
+      value: state.unit,
+      size: "sm",
+      label: "Display units",
+      onChange: u => setUnit(u)
+    });
+    btnLoadPcb = kit.button("Load Open PCB", { size: "sm", run: () => void loadFromPCB() });
     btnOverlay = kit.button("Overlay on PCB", { size: "sm", run: () => void sendToOverlay() });
     btnDiff = kit.button("Visual Diff…", { size: "sm", run: () => void openInDiff() });
+    btnExit = kit.button("Close Viewer", { variant: "quiet", size: "sm", run: () => close() });
 
     const toolbar = kit.toolbar([
       kit.button("Open Files…", { variant: "primary", size: "sm", run: () => fileInput.click() }),
-      kit.button("Load Open PCB", { size: "sm", run: () => void loadFromPCB() }),
+      btnLoadPcb,
       "|",
       btnInspect, btnMeasure, btnFit,
+      "|",
+      sideSeg, unitSeg,
       "->",
-      btnOverlay, btnDiff
+      btnOverlay, btnDiff, btnExit
     ], { label: "Gerber viewer tools", wrap: true });
     toolbar.classList.add("gv-head");
 
-    // Sidebar: Layers, active opacity, inspected details
+    // Sidebar: Layers, active opacity & polarity, inspected details
     const side = kit.el("aside", "gv-side");
     const layerList = kit.list([], { label: "CAM layers" });
     layerList.classList.add("gv-layer-list");
@@ -173,10 +327,21 @@ globalThis.WaffleGerberViewer = (() => {
     };
     const opacityRow = kit.propRow("Opacity", opacitySlider);
 
+    polaritySeg = kit.segmented([["pos", "Positive"], ["neg", "Negative"]], {
+      value: "pos",
+      size: "sm",
+      label: "Active layer polarity",
+      onChange: v => {
+        const l = activeLayer();
+        if (l) setLayerPolarity(l.id, v === "neg");
+      }
+    });
+    const polarityRow = kit.propRow("Polarity", polaritySeg);
+
     const inspectBody = kit.el("div");
     const inspectSection = kit.section("Inspected Object", { quiet: true }, inspectBody);
     const sideFoot = kit.el("div", "gv-side-foot");
-    sideFoot.append(opacityRow, inspectSection);
+    sideFoot.append(opacityRow, polarityRow, inspectSection);
 
     side.append(layersSection, sideFoot);
 
@@ -196,6 +361,10 @@ globalThis.WaffleGerberViewer = (() => {
       return state.layers.find(l => l.id === state.selectedId) || state.layers[0] || null;
     }
 
+    function orderedLayers() {
+      return state.flipped ? [...state.layers].reverse() : state.layers;
+    }
+
     function allBox() {
       const visibleBoxes = state.layers.filter(l => l.visible).map(l => layerBox(l.entry)).filter(Boolean);
       const boxes = visibleBoxes.length ? visibleBoxes : state.layers.map(l => layerBox(l.entry)).filter(Boolean);
@@ -205,6 +374,21 @@ globalThis.WaffleGerberViewer = (() => {
         Math.min(...boxes.map(b => b[1])),
         Math.max(...boxes.map(b => b[2])),
         Math.max(...boxes.map(b => b[3]))
+      ];
+    }
+
+    function negativeBoundsFor(layer) {
+      const profile = state.layers.find(l => l.entry?.group === "Profile" && layerBox(l.entry));
+      const base = profile ? layerBox(profile.entry) : allBox();
+      const lb = layerBox(layer?.entry);
+      const boxes = [base, lb].filter(Boolean);
+      if (!boxes.length) return null;
+      const pad = profile ? 0 : 0.5;
+      return [
+        Math.min(...boxes.map(b => b[0])) - pad,
+        Math.min(...boxes.map(b => b[1])) - pad,
+        Math.max(...boxes.map(b => b[2])) + pad,
+        Math.max(...boxes.map(b => b[3])) + pad
       ];
     }
 
@@ -230,24 +414,35 @@ globalThis.WaffleGerberViewer = (() => {
       state.layers = [];
       state.selectedId = null;
       state.inspected = null;
+      state.hovered = null;
       state.measureStart = null;
       state.measureEnd = null;
       renderSidebar();
       renderInspector();
       updateMeasureHud();
+      updateHoverHud();
       scheduleDraw();
     }
 
     function syncToolbar() {
       const has = state.layers.length > 0;
+      const pcbAvailable = hasOpenPcb(state.project, state.pcbDoc);
       emptyStage.hidden = has;
-      btnOverlay.disabled = !has;
-      btnDiff.disabled = !has;
+      btnLoadPcb.hidden = !pcbAvailable;
+      emptyLoadPcbBtn.hidden = !pcbAvailable;
+      emptyDiffBtn.hidden = !state.standalone;
+      btnOverlay.hidden = !pcbAvailable;
+      btnOverlay.disabled = !has || !pcbAvailable;
+      btnDiff.disabled = !has && !state.standalone;
+      btnExit.hidden = !state.standalone;
       btnFit.disabled = !has;
       btnShowAll.disabled = !has;
       btnHideAll.disabled = !has;
       btnClear.disabled = !has;
-      opacitySlider.disabled = !activeLayer();
+      const l = activeLayer();
+      opacitySlider.disabled = !l;
+      for (const b of polaritySeg.children) b.disabled = !l;
+      syncSeg(polaritySeg, ["pos", "neg"], l?.negative ? "neg" : "pos");
     }
 
     function renderSidebar() {
@@ -283,13 +478,14 @@ globalThis.WaffleGerberViewer = (() => {
         const tools = kit.el("span", "gv-row-tools");
         tools.append(well, visLabel);
 
-        const badge = kit.badge(
-          item.entry.kind === "excellon" ? "Drill" : (item.entry.group || "CAM"),
-          item.entry.warnings?.length ? "warning" : undefined
-        );
+        const badgeText = item.negative
+          ? "Neg"
+          : (item.entry.kind === "excellon" ? "Drill" : (item.entry.group || "CAM"));
+        const badgeTone = item.entry.warnings?.length ? "warning" : item.negative ? "info" : undefined;
+        const badge = kit.badge(badgeText, badgeTone);
         const row = kit.row({
           title: item.name,
-          detail: (item.entry.pcbLayer ? item.entry.pcbLayer + " · " : "") + formatDetail(item.entry),
+          detail: roleLabel(item.entry) + " · " + formatDetail(item.entry, state.unit),
           icon: sw,
           meta: badge,
           selected: item.id === state.selectedId,
@@ -316,23 +512,33 @@ globalThis.WaffleGerberViewer = (() => {
         }));
         return;
       }
+      const u = state.unit;
       const rows = [
         kit.propRow("Type", hit.kind),
         kit.propRow("Layer", hit.layer || "—"),
-        kit.propRow("Center", `${hit.x.toFixed(4)}, ${hit.y.toFixed(4)} mm`)
+        kit.propRow("Center", `${formatCoord(hit.x, u, 4)}, ${formatCoord(hit.y, u, 4)} ${u}`)
       ];
       if (hit.polarity) rows.push(kit.propRow("Polarity", hit.polarity));
       if (hit.aperture) rows.push(kit.propRow("Aperture", hit.aperture, { clip: true }));
       if (hit.aperFunction) rows.push(kit.propRow("Function", hit.aperFunction, { clip: true }));
       if (hit.tool) rows.push(kit.propRow("Drill Tool", hit.tool));
-      if (hit.diameter != null) rows.push(kit.propRow("Diameter", hit.diameter.toFixed(4) + " mm"));
-      if (hit.width != null) rows.push(kit.propRow("Width", hit.width.toFixed(4) + " mm"));
-      if (hit.length != null) rows.push(kit.propRow("Length", hit.length.toFixed(4) + " mm"));
+      if (hit.diameter != null) rows.push(kit.propRow("Diameter", formatLen(hit.diameter, u, 4)));
+      if (hit.width != null) rows.push(kit.propRow("Width", formatLen(hit.width, u, 4)));
+      if (hit.length != null) rows.push(kit.propRow("Length", formatLen(hit.length, u, 4)));
       if (hit.plated != null) rows.push(kit.propRow("Plating", hit.plated ? "Plated (PTH)" : "Non-plated (NPTH)"));
       if (hit.net) rows.push(kit.propRow("Net (.N)", hit.net, { clip: true }));
       if (hit.component) rows.push(kit.propRow("Part (.C)", hit.component, { clip: true }));
       if (hit.pin) rows.push(kit.propRow("Pin (.P)", hit.pin, { clip: true }));
       inspectBody.append(...rows);
+    }
+
+    function updateCoordsHud() {
+      const c = view.camera();
+      const pt = state.hoverPt;
+      const sideTag = state.flipped ? " · Bottom" : "";
+      coordsEl.textContent = pt
+        ? `X ${formatCoord(pt[0], state.unit, 3)} ${state.unit} · Y ${formatCoord(pt[1], state.unit, 3)} ${state.unit} · ${c.scale.toFixed(1)} px/mm${sideTag}`
+        : `${c.scale.toFixed(1)} px/mm${sideTag}`;
     }
 
     function updateMeasureHud() {
@@ -344,25 +550,46 @@ globalThis.WaffleGerberViewer = (() => {
       const dy = state.measureEnd[1] - state.measureStart[1];
       const dist = Math.hypot(dx, dy);
       const deg = (Math.atan2(dy, dx) * 180 / Math.PI).toFixed(1);
-      measureEl.textContent = `Dist ${dist.toFixed(3)} mm · ΔX ${dx.toFixed(3)} · ΔY ${dy.toFixed(3)} · ${deg}°`;
+      const u = state.unit;
+      measureEl.textContent = `Dist ${formatLen(dist, u, 3)} · ΔX ${formatCoord(dx, u, 3)} · ΔY ${formatCoord(dy, u, 3)} · ${deg}°`;
       measureEl.hidden = false;
     }
 
-    function inspectAt(worldPt) {
+    function updateHoverHud() {
+      const h = state.hovered;
+      if (!h || state.mode !== "inspect") {
+        hoverEl.hidden = true;
+        return;
+      }
+      const parts = [h.kind];
+      if (h.aperture) parts.push(h.aperture);
+      else if (h.tool) parts.push(h.tool);
+      else if (h.diameter != null) parts.push("Ø" + formatLen(h.diameter, state.unit, 3));
+      else if (h.width != null) parts.push("W " + formatLen(h.width, state.unit, 3));
+      if (h.net) parts.push(h.net);
+      if (h.component) parts.push(h.component);
+      hoverEl.textContent = parts.join(" · ");
+      hoverEl.hidden = false;
+    }
+
+    function hitTestAt(worldPt) {
       const tol = Math.max(0.02, 8 / Math.max(0.5, view.scale()));
-      // Check active layer first if visible, then top-down visible layers
       const active = activeLayer();
-      const ordered = [...state.layers].reverse().filter(l => l.visible);
+      const ordered = [...orderedLayers()].reverse().filter(l => l.visible);
       if (active?.visible) {
         const i = ordered.indexOf(active);
         if (i >= 0) ordered.splice(i, 1);
         ordered.unshift(active);
       }
-      let hit = null, hitLayer = null;
       for (const l of ordered) {
         const h = parser.hitInspect(l.entry, worldPt, tol);
-        if (h) { hit = h; hitLayer = l; break; }
+        if (h) return { hit: h, layer: l };
       }
+      return { hit: null, layer: null };
+    }
+
+    function inspectAt(worldPt) {
+      const { hit, layer: hitLayer } = hitTestAt(worldPt);
       state.inspected = hit;
       if (hitLayer && hitLayer.id !== state.selectedId) {
         state.selectedId = hitLayer.id;
@@ -370,6 +597,15 @@ globalThis.WaffleGerberViewer = (() => {
       }
       renderInspector();
       scheduleDraw();
+      return hit;
+    }
+
+    function hoverAt(worldPt) {
+      const { hit } = hitTestAt(worldPt);
+      const prev = state.hovered;
+      state.hovered = hit;
+      updateHoverHud();
+      if (prev?.box !== hit?.box) scheduleDraw();
       return hit;
     }
 
@@ -401,11 +637,20 @@ globalThis.WaffleGerberViewer = (() => {
     function draw() {
       const ctx = canvas.getContext("2d");
       if (!ctx || !offCtx) return;
-      const { cw, ch, bw, bh, dpr } = resizeCanvas();
+      const { bw, bh, dpr } = resizeCanvas();
       const mat = view.matrix(dpr);
       const viewport = parser.camViewportFor(bw, bh, mat);
       const bg = tokenColor("--canvas-bg", stage) || "#000000";
-      const gpuDrawn = !!camGpu?.render?.(state.layers, { ...view.camera(), dpr }, { bg });
+      const paintLayers = orderedLayers();
+      const gpuLayers = paintLayers.map(layer => ({
+        visible: layer.visible,
+        shapes: layer.entry.shapes,
+        color: layer.color,
+        opacity: layer.opacity,
+        negative: layer.negative,
+        bounds: layer.negative ? negativeBoundsFor(layer) : null
+      }));
+      const gpuDrawn = !!camGpu?.render?.(gpuLayers, { ...view.camera(), dpr }, { bg });
 
       ctx.save();
       ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -429,13 +674,17 @@ globalThis.WaffleGerberViewer = (() => {
       ctx.stroke();
 
       if (!gpuDrawn) {
-        // Composite each visible CAM layer with accurate LPD/LPC polarity offscreen before tinting.
+        // Composite each visible CAM layer with accurate LPD/LPC and negative-film polarity offscreen before tinting.
         ctx.setTransform(1, 0, 0, 1, 0, 0);
-        for (const layer of state.layers) {
-          if (!layer.visible || !layer.entry.shapes?.length) continue;
+        for (const layer of paintLayers) {
+          if (!layer.visible) continue;
+          const negBounds = layer.negative ? negativeBoundsFor(layer) : null;
+          if (!layer.entry.shapes?.length && !(layer.negative && negBounds)) continue;
           const drawn = parser.paintLayerBuffer(offCtx, bw, bh, mat, layer.entry.shapes, {
             viewport,
-            color: layer.color
+            color: layer.color,
+            negative: layer.negative,
+            bounds: negBounds
           });
           if (!drawn) continue;
           ctx.save();
@@ -443,6 +692,17 @@ globalThis.WaffleGerberViewer = (() => {
           ctx.drawImage(offCanvas, 0, 0);
           ctx.restore();
         }
+      }
+
+      // Subtle highlight for hovered feature
+      if (state.hovered?.box && state.hovered.box !== state.inspected?.box) {
+        const b = state.hovered.box;
+        ctx.setTransform(mat.a, mat.b, mat.c, mat.d, mat.e, mat.f);
+        ctx.strokeStyle = tokenColor("--accent-text", stage) || "#89c4ff";
+        ctx.lineWidth = 1.25 * px;
+        ctx.setLineDash([4 * px, 3 * px]);
+        ctx.strokeRect(b[0], b[1], b[2] - b[0], b[3] - b[1]);
+        ctx.setLineDash([]);
       }
 
       // Highlight inspected object box
@@ -475,11 +735,7 @@ globalThis.WaffleGerberViewer = (() => {
       }
       ctx.restore();
 
-      const c = view.camera();
-      const pt = state.hoverPt;
-      coordsEl.textContent = pt
-        ? `X ${pt[0].toFixed(3)} mm · Y ${pt[1].toFixed(3)} mm · ${c.scale.toFixed(1)} px/mm`
-        : `${c.scale.toFixed(1)} px/mm`;
+      updateCoordsHud();
     }
 
     // Load parsed CAM entries cleanly into state.
@@ -491,6 +747,7 @@ globalThis.WaffleGerberViewer = (() => {
         entry,
         color: layerColor(entry, baseIndex + idx),
         opacity: entry.group === "Soldermask" ? 0.55 : 0.85,
+        negative: entry.polarity === "Negative",
         visible: true
       }));
       const combined = append ? [...state.layers, ...mapped] : mapped;
@@ -500,9 +757,11 @@ globalThis.WaffleGerberViewer = (() => {
         state.selectedId = combined[0]?.id || null;
       }
       state.inspected = null;
+      state.hovered = null;
       if (source) state.sourceLabel = source;
       renderSidebar();
       renderInspector();
+      updateHoverHud();
       fitAll();
     }
 
@@ -549,6 +808,10 @@ globalThis.WaffleGerberViewer = (() => {
       const fab = G.WaffleFabOutputs || await G.WaffleLazy?.need?.("WaffleFabOutputs");
       if (state.disposed) return [];
       const host = G.WaffleNavHost;
+      if (!opts.project && !opts.doc && host?.isStarter?.()) {
+        host?.info?.("Open a PCB document first to inspect generated fabrication outputs.");
+        return [];
+      }
       const project = opts.project || host?.project?.() || state.project;
       const hostDoc = host?.doc?.()?.kind === "pcb" ? host.doc() : null;
       const doc = opts.doc || (hostDoc && (!project?.documents || project.documents.includes(hostDoc)) ? hostDoc : null)
@@ -566,6 +829,7 @@ globalThis.WaffleGerberViewer = (() => {
     }
 
     async function sendToOverlay() {
+      if (!hasOpenPcb(state.project, state.pcbDoc)) return;
       const ov = await G.WaffleLazy?.need?.("WaffleGerberOverlay");
       ov?.open?.({
         entries: state.layers.map(l => ({ name: l.name, entry: l.entry, color: l.color, opacity: l.opacity, visible: l.visible })),
@@ -577,12 +841,22 @@ globalThis.WaffleGerberViewer = (() => {
 
     async function openInDiff() {
       const diff = await G.WaffleLazy?.need?.("WaffleGerberDiff");
-      diff?.open?.({
-        afterEntries: state.layers.map(l => l.entry),
-        afterLabel: state.sourceLabel || "Loaded CAM",
-        project: state.project,
-        doc: state.pcbDoc
-      });
+      const pcbAvailable = hasOpenPcb(state.project, state.pcbDoc);
+      if (state.standalone || !pcbAvailable) {
+        await diff?.open?.({
+          beforeEntries: state.layers.map(l => l.entry),
+          beforeLabel: state.sourceLabel || "Revision A",
+          vsPcb: false,
+          standalone: state.standalone
+        });
+      } else {
+        await diff?.open?.({
+          afterEntries: state.layers.map(l => l.entry),
+          afterLabel: state.sourceLabel || "Loaded CAM",
+          project: state.project,
+          doc: state.pcbDoc
+        });
+      }
     }
 
     // Pointer, Wheel, Drag-and-Drop, and WaffleCanvasInput registration
@@ -626,14 +900,24 @@ globalThis.WaffleGerberViewer = (() => {
         updateMeasureHud();
         scheduleDraw();
       } else {
-        const c = view.camera();
-        coordsEl.textContent = `X ${pt[0].toFixed(3)} mm · Y ${pt[1].toFixed(3)} mm · ${c.scale.toFixed(1)} px/mm`;
+        updateCoordsHud();
+        if (state.mode === "inspect" && !e.buttons && state.layers.length && !state.hoverTimer) {
+          state.hoverTimer = G.setTimeout(() => {
+            state.hoverTimer = 0;
+            if (!state.disposed && state.hoverPt && state.mode === "inspect") hoverAt(state.hoverPt);
+          }, 32);
+        }
       }
     });
     canvas.addEventListener("pointerleave", () => {
       state.hoverPt = null;
-      const c = view.camera();
-      coordsEl.textContent = `${c.scale.toFixed(1)} px/mm`;
+      if (state.hoverTimer) { G.clearTimeout(state.hoverTimer); state.hoverTimer = 0; }
+      if (state.hovered) {
+        state.hovered = null;
+        updateHoverHud();
+        scheduleDraw();
+      }
+      updateCoordsHud();
     });
 
     canvas.addEventListener("pointerdown", e => {
@@ -692,21 +976,25 @@ globalThis.WaffleGerberViewer = (() => {
     }, { passive: false });
 
     root.addEventListener("keydown", e => {
+      if (e.target.closest?.("input,textarea,select")) return;
       if (e.key === "f" || e.key === "F" || e.key === "Home") { e.preventDefault(); fitAll(); }
       else if (e.key === "m" || e.key === "M") { e.preventDefault(); setMode(state.mode === "measure" ? "inspect" : "measure"); }
+      else if (e.key === "v" || e.key === "V") { e.preventDefault(); setFlipped(!state.flipped); }
+      else if (e.key === "u" || e.key === "U") { e.preventDefault(); setUnit(state.unit === "mm" ? "mil" : "mm"); }
       else if (e.key === "Escape") {
         if (state.measureStart) { state.measureStart = null; state.measureEnd = null; updateMeasureHud(); scheduleDraw(); }
         else if (state.inspected) { state.inspected = null; renderInspector(); scheduleDraw(); }
       }
     });
 
-    // Drag and drop on stage
+    // Drag and drop on stage (stopPropagation prevents window drop from double-handling)
     const setDrop = on => kit.dropState?.(stage, on ? "over" : null);
     stage.addEventListener("dragenter", e => { e.preventDefault(); setDrop(true); });
     stage.addEventListener("dragover", e => { e.preventDefault(); setDrop(true); });
     stage.addEventListener("dragleave", e => { if (!stage.contains(e.relatedTarget)) setDrop(false); });
     stage.addEventListener("drop", e => {
       e.preventDefault();
+      e.stopPropagation();
       setDrop(false);
       if (e.dataTransfer?.files?.length) void loadFileList(e.dataTransfer.files);
     });
@@ -718,11 +1006,17 @@ globalThis.WaffleGerberViewer = (() => {
     renderSidebar();
     renderInspector();
     syncToolbar();
+    updateCoordsHud();
 
     function apply(opts = {}) {
-      if (opts.project) state.project = opts.project;
-      if (opts.doc) state.pcbDoc = opts.doc;
+      if (typeof opts.standalone === "boolean") state.standalone = opts.standalone;
+      if (opts.project) { state.project = opts.project; state.standalone = false; }
+      if (opts.doc) { state.pcbDoc = opts.doc; state.standalone = false; }
       if (opts.defs) state.defs = opts.defs;
+      if (typeof opts.flipped === "boolean") setFlipped(opts.flipped);
+      if (opts.unit === "mm" || opts.unit === "mil") setUnit(opts.unit);
+      syncToolbar();
+      syncStandaloneChrome();
       if (opts.zip) return loadRawFiles([{ name: opts.name || "package.zip", data: opts.zip }], opts);
       if (opts.files?.length) return loadRawFiles(opts.files, opts);
       if (opts.fromPcb) return loadFromPCB(opts);
@@ -732,6 +1026,7 @@ globalThis.WaffleGerberViewer = (() => {
     function dispose() {
       state.disposed = true;
       if (state.raf) { G.cancelAnimationFrame(state.raf); state.raf = 0; }
+      if (state.hoverTimer) { G.clearTimeout(state.hoverTimer); state.hoverTimer = 0; }
       ro?.disconnect();
       releaseCanvasInput?.();
       camGpu?.dispose?.();
@@ -743,7 +1038,13 @@ globalThis.WaffleGerberViewer = (() => {
       loadFromPCB,
       fit: fitAll,
       inspectAt,
+      hoverAt,
       setMode,
+      setFlipped,
+      setUnit,
+      setLayerPolarity,
+      setLayerVisible,
+      setLayerColor,
       composite: () => {
         if (!state.disposed) draw();
         return (camGpu?.status?.()?.renderer === "gpu" && camGpu.composite?.()) || canvas;
@@ -756,26 +1057,59 @@ globalThis.WaffleGerberViewer = (() => {
 
   async function open(options = {}) {
     await G.WaffleLazy?.need?.(["WaffleGerberParser", "WaffleDocViews", "WaffleCamera", "WaffleCanvasInput", "WaffleUIKit"]);
+    G.WaffleStartPage?.close?.();
     let promise;
     G.WaffleDocViews.open(ID, {
       title: options.title || "Gerber Viewer",
       tip: "Inspect Gerber & Excellon CAM layers",
       icon: "board",
       mount: box => { instance = mount(box, options); },
-      onClose: () => { instance?.dispose(); instance = null; }
+      onClose: () => {
+        const wasStandalone = !!instance?.state?.()?.standalone;
+        const shouldReturn = wasStandalone && !closingForReplace && !suppressStartReturn;
+        instance?.dispose();
+        instance = null;
+        syncStandaloneChrome();
+        if (shouldReturn) {
+          Promise.resolve().then(() => {
+            if (!instance && !G.WaffleDocViews?.isOpen?.("gerber-diff") && G.WaffleNavHost?.isStarter?.()) {
+              G.WaffleStartPage?.open?.();
+            }
+          });
+        }
+      }
     });
-    if (instance) promise = instance.apply(options);
+    if (instance) {
+      syncStandaloneChrome();
+      promise = instance.apply(options);
+    }
     await promise;
     return instance;
   }
 
-  function close() {
-    G.WaffleDocViews?.close?.(ID);
+  function close(opts = {}) {
+    const prev = suppressStartReturn;
+    if (opts?.returnToStart === false) suppressStartReturn = true;
+    try {
+      G.WaffleDocViews?.close?.(ID);
+    } finally {
+      suppressStartReturn = prev;
+    }
   }
 
   G.WaffleNavCommon?.ready?.(host => {
+    host.on?.("replace", detail => {
+      if (detail?.sameProject) return;
+      closingForReplace = true;
+      G.document?.body?.classList?.remove?.("gerber-viewer-mode");
+      Promise.resolve().then(() => { closingForReplace = false; });
+    });
     host.registerAction?.("gerber-viewer", () => {
-      void open({ fromPcb: !instance?.layers?.()?.length && host.doc?.()?.kind === "pcb" });
+      const noProject = host.isStarter?.() === true;
+      void open({
+        standalone: noProject,
+        fromPcb: !noProject && !instance?.layers?.()?.length && host.doc?.()?.kind === "pcb"
+      });
     });
   });
 
@@ -783,6 +1117,9 @@ globalThis.WaffleGerberViewer = (() => {
     open,
     close,
     current: () => instance,
-    layerColor
+    layerColor,
+    roleLabel,
+    syncStandaloneChrome,
+    CAM_ACCEPT
   });
 })();

@@ -1,6 +1,21 @@
 /* Gerber/Excellon Viewer, PCB Gerber Overlay & Visual Diff layout.
    Reuses WaffleUIKit controls and packages/history-diff-merge/diff-view.css tokens strictly. */
 
+/* Standalone Gerber Viewer Mode (no project open): full-viewport CAM workspace */
+body.gerber-viewer-mode #workbench {
+  --sidebar: 0px;
+  --properties: 0px;
+}
+
+body.gerber-viewer-mode #navigator,
+body.gerber-viewer-mode #properties,
+body.gerber-viewer-mode .layer-bar,
+body.gerber-viewer-mode #document-tabs > [data-tab],
+body.gerber-viewer-mode #document-tabs > #doc-name,
+body.gerber-viewer-mode .editor-tabbar > .split-button {
+  display: none;
+}
+
 .gv-root {
   flex: 1 1 auto;
   min-inline-size: 0;
@@ -108,6 +123,13 @@
 
 .gv-measure-readout {
   color: var(--accent-text);
+}
+
+.gv-hover-readout {
+  color: var(--ink);
+  max-inline-size: min(46ch, 50vw);
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .gv-swatch {

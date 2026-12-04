@@ -574,7 +574,7 @@ COVERAGE.update({**{"generic-" + f: (T, "place_generic_part") for f in "resistor
                  "generic-placeholder": (T, "place_generic_part"), "placeholder-resolve": (T, "edit_generic_part")})  # placeholders (app/packages/library/placeholder-parts.js)
 COVERAGE.update(__import__("mcad").COVERAGE)  # ECAD-MCAD: File › Import / Export, the MCAD panel (mcad.py)
 COVERAGE.update({"netlist-view": (T, "read_netlist"), "import-netlist": (T, "import_netlist"), "export-netlist-kicad": (T, "export_netlist"), "export-netlist-protel": (T, "export_netlist"),
-                 "export-netlist-csv": (T, "export_netlist"), "route-multi": (T, "route_bus")})
+                 "export-netlist-csv": (T, "export_netlist"), "export-ipc356": (T, "generate_fabrication"), "route-multi": (T, "route_bus")})
 # Interactive Bus Routing (app/packages/pcb-routing/bus-route.js; mcp/authoring.py route_bus).
 COVERAGE.update({"route-bus": (T, "route_bus"), "bus-tune-group": (C, "length_tune"),
                  "bus-key": I("keys inside a live bus-routing session (neck, via pattern, reverse); route_bus takes order, via_pattern and layer_changes."),

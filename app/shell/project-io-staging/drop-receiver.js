@@ -5,7 +5,7 @@
 // never acts as permission to read a local file.
 globalThis.WaffleDrop = (() => {
   const MiB = 1024 ** 2, maxFiles = 32, maxBatch = 256 * MiB;
-  const limits = Object.freeze({design:maxBatch, library:16 * MiB, image:128 * MiB,
+  const limits = Object.freeze({design:maxBatch, cam:maxBatch, library:16 * MiB, image:128 * MiB,
     pdf:128 * MiB, step:32 * MiB, csv:65536});
   const fileKinds = new Map();
   function files(kind, entries) {
@@ -22,8 +22,11 @@ globalThis.WaffleDrop = (() => {
   files("pdf", [["pdf","application/pdf"]]);
   files("step", [["step","model/step"], ["stp","model/step"]]);
   files("csv", [["csv","text/csv"]]);
-  const gerberExtensions = new Set(["gbr","gtl","gbl","gto","gbo","gts","gbs","gtp","gbp","gko","gm1","gml",
-    "gd1","gd2","gp1","drl","xln","ncd",...Array.from({length:30},(_,i)=>"g"+(i+1))]);
+  const gerberExtensions = new Set(["gbr","gtl","gbl","gto","gbo","gts","gbs","gtp","gbp","gko","gml",
+    "gd1","gd2","gp1","drl","xln","ncd",
+    ...Array.from({length:9},(_,i)=>"gm"+(i+1)),
+    ...Array.from({length:30},(_,i)=>"g"+(i+1))]);
+  files("cam", [...gerberExtensions].map(extension => [extension, "application/octet-stream"]));
   const exportOnlyExtensions = Object.freeze({
     pptx: "Waffle exports PowerPoint (.pptx) slides, but cannot open .pptx files.",
     glb: "Waffle exports .glb 3D models, but cannot open .glb files.",
@@ -33,6 +36,7 @@ globalThis.WaffleDrop = (() => {
 
   const routes = {
     "open-design": {targets:["workspace"], kinds:["design","library"]},
+    "open-cam": {targets:["workspace"], kinds:["cam"]},
     "insert-image": {targets:["sheet"], kinds:["image"]},
     "insert-pdf": {targets:["sheet"], kinds:["pdf"]},
     "open-pdf": {targets:["reader"], kinds:["pdf"]},
@@ -184,7 +188,7 @@ globalThis.WaffleDrop = (() => {
     }
     const route = routeFor(destination, metadata ? metadata.map(file => file.kind) : [reference.kind]);
     if (!route) fail("unsupported_target", "This target does not accept the selected item.");
-    if (metadata?.length > 1 && route !== "open-design")
+    if (metadata?.length > 1 && route !== "open-design" && route !== "open-cam")
       fail("unsupported_target", "Choose one file for this drop target.");
     return {route,target:destination,files:metadata,reference};
   }

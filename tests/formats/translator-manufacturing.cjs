@@ -89,8 +89,8 @@ const profile = T.import([dxFile], {translator:"dxf", mode:"outline", layers:["B
 assert.ok(WaffleBoardShape.fresh(profile.model.documents[0]));
 for (const id of ["gerber","excellon","ipc2581","odb"]) assert.equal(WaffleTranslatorRegistry.get(id).import, false);
 assert.equal(WaffleTranslatorRegistry.get("odb").export, true);
-assert.throws(() => T.export("odb",p,opts),/Enable ODB\+\+ output in Experimental features/);
-const odb = T.export("odb",p,{...opts,odbEnabled:true});
+assert.throws(() => T.export("odb",p,{...opts,odbEnabled:false}),/ODB\+\+ output is disabled/);
+const odb = T.export("odb",p,opts);
 assert.match(odb.files[0].name,/\.tgz$/);
 assert.deepEqual([...odb.files[0].bytes.subarray(0,2)],[0x1f,0x8b]);
 assert.throws(() => T.import([file("bad.step","ISO-10303-21;")]), /DATA/);
@@ -103,7 +103,7 @@ assert.throws(() => T.export("gerber",p,{documentId:"missing"}), /PCB/);
     ["fabrication",{include:["gerber","drill","drillmap","drillreport"]}],
     ["fabrication",{include:["pnp"],pnp:true}],
     ["fabrication",{include:["assembly"],assemblyTop:true}],
-    ["ipc2581",{}],["odb",{odbEnabled:true}]
+    ["ipc2581",{}],["odb",{}]
   ];
   const generate = (send, project = p) => rows.map(([id,options])=>send(id,project,{...opts,...options}));
   const expected = generate(T.export);

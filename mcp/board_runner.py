@@ -121,7 +121,8 @@ MODULES = {
     "pcb-net-labels": _app("shell/canvas-host/pcb-net-labels", "pcb-pours"),
     "stackup": _app("packages/pcb-stackup/stackup", "model"),
     "mask-openings": _app("kernel/geometry/mask-openings", "pcb-appearance", "rules", "viastack"),
-    "fab-outputs": _app("packages/fab-outputs/fab-outputs", "model", "pcb-appearance", "designator-place", "zip", "drc-pours", "board-shape-sources", "resolved-geometry"),
+    "pick-and-place": _app("packages/fab-outputs/pick-and-place", "model", "pcb-appearance"),
+    "fab-outputs": _app("packages/fab-outputs/fab-outputs", "model", "pcb-appearance", "designator-place", "zip", "drc-pours", "board-shape-sources", "resolved-geometry", "pick-and-place"),
     # Poured copper against the Clearance rules (drc-pours.js): outputs verify it before they are made.
     "drc-pours": _app("packages/drc/drc-pours", "rules", "pcb-pours"),
     "bom": _app("packages/bom/bom", "model", "zip"),
@@ -286,9 +287,10 @@ MODULES = {
     "fab-profiles": _app("packages/fab-outputs/fab-profiles", "rules", "fab-presets-jlcpcb", optional=True),  # JLC profiles are the sourced presets
     "panel": _app("packages/panelize/panel", "fab-outputs", "board-shape", "fab-profiles", "stackup", "rules", optional=True),
     "ipc2581": _app("packages/fab-outputs/ipc2581", "mcad-xml", "fab-outputs", "stackup", "board-shape", "rules", optional=True),
+    "ipc356": _app("packages/fab-outputs/ipc356", "fab-outputs", "stackup", "board-shape", "rules", optional=True),
     "odb-eda": _app("packages/fab-outputs/odb-eda"),
     "odb": _app("packages/fab-outputs/odb", "odb-eda", "fab-outputs", "stackup", "board-shape", "variants", "bom", "rigid-flex", "viastack", "panel", "zipjs-deflate"),
-    "output-jobs": _app("shell/project-io-staging/output-jobs", "sha256", "fab-outputs", "ipc2581", "bom", "zip", "stackup", "board-shape", "rigid-flex", "step-export", "kicad-export",
+    "output-jobs": _app("shell/project-io-staging/output-jobs", "sha256", "fab-outputs", "ipc2581", "ipc356", "bom", "zip", "stackup", "board-shape", "rigid-flex", "step-export", "kicad-export",
                         "kicad-schematic", "erc", "drc", "connectivity", "pcb-appearance", "fab-profiles", "panel", "drawing", optional=True),
     "release": _app("shell/project-io-staging/release", "output-jobs", "variants", optional=True),  # output-jobs-v2: release / list_releases
     # fab-presets: Fab Capability Presets (data in app/fab-presets/) and the DFM check
@@ -1066,7 +1068,7 @@ class BoardRunner:
     def translated_job(self, options, body, timeout, memory, output, notebook_modules=(), translator_ids=None):
         # An older plan without translator IDs still loads the full set of permitted exporters.
         selected = None if translator_ids is None else set(translator_ids)
-        odb_needed = options.get("odbEnabled") is True and options.get("odbNeeded") is True
+        odb_needed = options.get("odbEnabled") is not False and options.get("odbNeeded") is True
         entries = [entry for entry in translator_table() if entry["export"]
                    and (selected is None or entry["id"] in selected)
                    and (entry["id"] != "odb" or odb_needed)]

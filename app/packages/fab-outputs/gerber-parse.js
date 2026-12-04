@@ -927,39 +927,52 @@
     function classifyLayer(name, parsed, kind) {
       const base = String(name || "").split("/").pop();
       const ff = parsed?.attributes?.file?.[".FileFunction"];
+      const filePol = parsed?.attributes?.file?.[".FilePolarity"] || null;
       if (ff) {
         const mCu = /^Copper,L(\d+),(Top|Bot|Inr)/.exec(ff);
         if (mCu) {
           const pcbLayer = mCu[2] === "Top" ? "Top" : mCu[2] === "Bot" ? "Bottom" : "Inner " + Math.max(1, +mCu[1] - 1);
-          return {layer: layerOf(base, parsed), pcbLayer, group: "Copper", polarity: parsed.attributes.file[".FilePolarity"] || "Positive"};
+          return {layer: layerOf(base, parsed), pcbLayer, group: "Copper", polarity: filePol || "Positive"};
         }
         const mPl = /^(Plated|NonPlated),\d+,\d+/.exec(ff);
-        if (mPl) return {layer: mPl[1], pcbLayer: mPl[1] === "Plated" ? "Drill guide" : "Drill drawing", group: "Drill", polarity: "Positive"};
+        if (mPl) return {layer: mPl[1], pcbLayer: mPl[1] === "Plated" ? "Drill guide" : "Drill drawing", group: "Drill", polarity: filePol || "Positive"};
+        const mMask = /^Soldermask,(Top|Bot)/.exec(ff);
+        if (mMask) return {layer: "Soldermask," + mMask[1], pcbLayer: mMask[1] === "Top" ? "Top mask" : "Bottom mask", group: "Soldermask", polarity: filePol || "Negative"};
+        const mLeg = /^Legend,(Top|Bot)/.exec(ff);
+        if (mLeg) return {layer: "Legend," + mLeg[1], pcbLayer: mLeg[1] === "Top" ? "Silk" : "Bottom silk", group: "Legend", polarity: filePol || "Positive"};
+        const mPaste = /^Paste,(Top|Bot)/.exec(ff);
+        if (mPaste) return {layer: "Paste," + mPaste[1], pcbLayer: mPaste[1] === "Top" ? "Top paste" : "Bottom paste", group: "Paste", polarity: filePol || "Positive"};
+        if (/^Profile(?:,|$)/.test(ff)) return {layer: "Profile", pcbLayer: "Mechanical 1", group: "Profile", polarity: filePol || "Positive"};
       }
-      if (kind === "excellon" || /\.(?:drl|xln|txt)$/i.test(base)) {
+      if (kind === "excellon" || /\.(?:drl|xln|ncd)$/i.test(base) || (kind !== "gerber" && /\.txt$/i.test(base))) {
         const nonPlated = /non[-_]?plated|npth/i.test(base);
         return {layer: nonPlated ? "NonPlated" : "Plated", pcbLayer: nonPlated ? "Drill drawing" : "Drill guide", group: "Drill", polarity: "Positive"};
       }
       const l = layerOf(base, parsed);
-      if (PCB_LAYER_MAP[l]) return {layer: l, pcbLayer: PCB_LAYER_MAP[l], group: l.split(",")[0], polarity: parsed?.attributes?.file?.[".FilePolarity"] || "Positive"};
-      if (/^Copper,Inner(\d+)$/.test(l)) return {layer: l, pcbLayer: "Inner " + l.slice(12), group: "Copper", polarity: "Positive"};
-      if (/^Mechanical(\d+)$/.test(l)) return {layer: l, pcbLayer: "Mechanical " + l.slice(10), group: "Mechanical", polarity: "Positive"};
-      // KiCad / Altium GerberX2 filename heuristics when FileFunction isn't standard
-      if (/F[_.-]?Cu|Copper_Signal_Top/i.test(base)) return {layer: "Copper,Top", pcbLayer: "Top", group: "Copper", polarity: "Positive"};
-      if (/B[_.-]?Cu|Copper_Signal_Bot/i.test(base)) return {layer: "Copper,Bot", pcbLayer: "Bottom", group: "Copper", polarity: "Positive"};
-      if (/F[_.-]?Silk|Legend_Top/i.test(base)) return {layer: "Legend,Top", pcbLayer: "Silk", group: "Legend", polarity: "Positive"};
-      if (/B[_.-]?Silk|Legend_Bot/i.test(base)) return {layer: "Legend,Bot", pcbLayer: "Bottom silk", group: "Legend", polarity: "Positive"};
-      if (/F[_.-]?Mask|Soldermask_Top/i.test(base)) return {layer: "Soldermask,Top", pcbLayer: "Top mask", group: "Soldermask", polarity: "Negative"};
-      if (/B[_.-]?Mask|Soldermask_Bot/i.test(base)) return {layer: "Soldermask,Bot", pcbLayer: "Bottom mask", group: "Soldermask", polarity: "Negative"};
-      if (/F[_.-]?Paste|Paste_Top/i.test(base)) return {layer: "Paste,Top", pcbLayer: "Top paste", group: "Paste", polarity: "Positive"};
-      if (/B[_.-]?Paste|Paste_Bot/i.test(base)) return {layer: "Paste,Bot", pcbLayer: "Bottom paste", group: "Paste", polarity: "Positive"};
-      if (/Edge[_.-]?Cuts|Profile/i.test(base)) return {layer: "Profile", pcbLayer: "Mechanical 1", group: "Profile", polarity: "Positive"};
-      if (/Keep-out/i.test(base)) return {layer: "Keepout", pcbLayer: "Keepout", group: "Other", polarity: "Positive"};
-      if (/PTH_Drill/i.test(base)) return {layer: "Plated", pcbLayer: "Drill guide", group: "Drill", polarity: "Positive"};
-      if (/NPTH_Drill/i.test(base)) return {layer: "NonPlated", pcbLayer: "Drill drawing", group: "Drill", polarity: "Positive"};
+      if (PCB_LAYER_MAP[l]) return {layer: l, pcbLayer: PCB_LAYER_MAP[l], group: l.split(",")[0], polarity: filePol || (l.startsWith("Soldermask,") ? "Negative" : "Positive")};
+      if (/^Copper,Inner(\d+)$/.test(l)) return {layer: l, pcbLayer: "Inner " + l.slice(12), group: "Copper", polarity: filePol || "Positive"};
+      if (/^Mechanical(\d+)$/.test(l)) return {layer: l, pcbLayer: "Mechanical " + l.slice(10), group: "Mechanical", polarity: filePol || "Positive"};
+      // KiCad / Altium GerberX2 / generic filename heuristics when FileFunction isn't standard
+      if (/F[_.-]?Cu|Copper_Signal_Top|Top[_.-]?Copper/i.test(base)) return {layer: "Copper,Top", pcbLayer: "Top", group: "Copper", polarity: filePol || "Positive"};
+      if (/B[_.-]?Cu|Copper_Signal_Bot|Bottom[_.-]?Copper/i.test(base)) return {layer: "Copper,Bot", pcbLayer: "Bottom", group: "Copper", polarity: filePol || "Positive"};
+      const mInr = /(?:^|[_.-])(?:In(\d+)[_.-]?Cu|Inner[_.-]?(\d+))(?:[_.-]|\.)/i.exec(base);
+      if (mInr) {
+        const num = mInr[1] || mInr[2];
+        return {layer: "Copper,Inner" + num, pcbLayer: "Inner " + num, group: "Copper", polarity: filePol || "Positive"};
+      }
+      if (/F[_.-]?Silk|Legend_Top|Top[_.-]?Silk/i.test(base)) return {layer: "Legend,Top", pcbLayer: "Silk", group: "Legend", polarity: filePol || "Positive"};
+      if (/B[_.-]?Silk|Legend_Bot|Bottom[_.-]?Silk/i.test(base)) return {layer: "Legend,Bot", pcbLayer: "Bottom silk", group: "Legend", polarity: filePol || "Positive"};
+      if (/F[_.-]?Mask|Soldermask_Top|Top[_.-]?Mask/i.test(base)) return {layer: "Soldermask,Top", pcbLayer: "Top mask", group: "Soldermask", polarity: filePol || "Negative"};
+      if (/B[_.-]?Mask|Soldermask_Bot|Bottom[_.-]?Mask/i.test(base)) return {layer: "Soldermask,Bot", pcbLayer: "Bottom mask", group: "Soldermask", polarity: filePol || "Negative"};
+      if (/F[_.-]?Paste|Paste_Top|Top[_.-]?Paste/i.test(base)) return {layer: "Paste,Top", pcbLayer: "Top paste", group: "Paste", polarity: filePol || "Positive"};
+      if (/B[_.-]?Paste|Paste_Bot|Bottom[_.-]?Paste/i.test(base)) return {layer: "Paste,Bot", pcbLayer: "Bottom paste", group: "Paste", polarity: filePol || "Positive"};
+      if (/Edge[_.-]?Cuts|Profile|Board[_.-]?Outline|(?:^|[_.-])Outline(?:[_.-]|\.)/i.test(base)) return {layer: "Profile", pcbLayer: "Mechanical 1", group: "Profile", polarity: filePol || "Positive"};
+      if (/Keep-?out/i.test(base)) return {layer: "Keepout", pcbLayer: "Keepout", group: "Other", polarity: filePol || "Positive"};
+      if (/NPTH[_.-]?Drill|Non[-_]?Plated/i.test(base)) return {layer: "NonPlated", pcbLayer: "Drill drawing", group: "Drill", polarity: "Positive"};
+      if (/PTH[_.-]?Drill|Drill/i.test(base)) return {layer: "Plated", pcbLayer: "Drill guide", group: "Drill", polarity: "Positive"};
       const mech = /Mechanical_?(\d+)/i.exec(base);
-      if (mech) return {layer: "Mechanical" + mech[1], pcbLayer: "Mechanical " + mech[1], group: "Mechanical", polarity: "Positive"};
-      return {layer: l, pcbLayer: "Mechanical 1", group: "Other", polarity: parsed?.attributes?.file?.[".FilePolarity"] || "Positive"};
+      if (mech) return {layer: "Mechanical" + mech[1], pcbLayer: "Mechanical " + mech[1], group: "Mechanical", polarity: filePol || "Positive"};
+      return {layer: l, pcbLayer: "Mechanical 1", group: "Other", polarity: filePol || "Positive"};
     }
 
     // -----------------------------------------------------------------------
@@ -1185,6 +1198,21 @@
       return null;
     }
 
+    function isGerberText(text) {
+      const head = String(text || "").slice(0, 4096);
+      return /^%FS|^%MO(?:MM|IN)\*%|%TF\.FileFunction|%ADD\d+/m.test(head);
+    }
+    function isCamContent(name, content) {
+      if (isCamFilename(name)) return true;
+      const base = String(name || "").split("/").pop();
+      if (!base || base.startsWith(".") || /__MACOSX/.test(name)) return false;
+      if (!/\.txt$/i.test(base)) return false;
+      if (/(?:report|readme|notes|summary|manifest|bom|cpl|pos|pick|license|changelog)/i.test(base)) return false;
+      const sample = content instanceof Uint8Array ? decodeText(content.subarray(0, 4096))
+        : content instanceof ArrayBuffer ? decodeText(new Uint8Array(content, 0, Math.min(4096, content.byteLength)))
+        : String(content || "").slice(0, 4096);
+      return isExcellonText(sample, base) || isGerberText(sample);
+    }
     // -----------------------------------------------------------------------
     // ZIP extraction delegating strictly to WaffleImportFormats.unzip (sexpr.js).
     function extractArchive(bytes) {
@@ -1194,7 +1222,7 @@
       const map = unzip(raw);
       const files = [];
       for (const [name, data] of map) {
-        if (!isCamFilename(name)) continue;
+        if (!isCamContent(name, data)) continue;
         files.push({name, data});
       }
       return files;
@@ -1275,7 +1303,7 @@
     }
 
     // Renders CAM shapes into an offscreen buffer with exact LPD (source-over) / LPC (destination-out)
-    // polarity compositing BEFORE optional tinting via source-in.
+    // polarity compositing BEFORE optional negative-film inversion and tinting via source-in.
     function paintLayerBuffer(offCtx, width, height, baseTransform, shapes, options = {}) {
       if (!offCtx || !(width > 0) || !(height > 0)) return false;
       offCtx.save();
@@ -1283,7 +1311,7 @@
       offCtx.globalCompositeOperation = "source-over";
       offCtx.globalAlpha = 1;
       offCtx.clearRect(0, 0, width, height);
-      if (!shapes?.length) { offCtx.restore(); return false; }
+      if (!shapes?.length && !options.negative) { offCtx.restore(); return false; }
 
       if (baseTransform) {
         if (typeof baseTransform.a === "number") offCtx.setTransform(baseTransform.a, baseTransform.b, baseTransform.c, baseTransform.d, baseTransform.e, baseTransform.f);
@@ -1300,7 +1328,7 @@
       offCtx.lineJoin = "round";
       let drawn = 0;
 
-      for (const sh of shapes) {
+      for (const sh of shapes || []) {
         if (view) {
           const b = shapeBox(sh);
           if (b[2] < view[0] - pad || b[0] > view[2] + pad || b[3] < view[1] - pad || b[1] > view[3] + pad) continue;
@@ -1330,6 +1358,19 @@
         drawn++;
       }
 
+      if (options.negative) {
+        offCtx.globalCompositeOperation = "source-out";
+        offCtx.fillStyle = "#ffffff";
+        if (options.bounds) {
+          const b = options.bounds;
+          offCtx.fillRect(b[0], b[1], b[2] - b[0], b[3] - b[1]);
+        } else {
+          offCtx.setTransform(1, 0, 0, 1, 0, 0);
+          offCtx.fillRect(0, 0, width, height);
+        }
+        drawn = Math.max(drawn, 1);
+      }
+
       if (!options.monochrome && options.color && drawn > 0) {
         offCtx.setTransform(1, 0, 0, 1, 0, 0);
         offCtx.globalCompositeOperation = "source-in";
@@ -1341,29 +1382,37 @@
     }
 
     // Y-up CAM viewport controller compatible with WaffleCamera, WaffleCanvasInput, and WaffleNavCommon.cameraFor.
-    function createCamView(canvas, { onChange = null, minScale = 0.25, maxScale = 4000, referenceScale = 8 } = {}) {
-      const cam = { cx: 0, cy: 0, scale: referenceScale, referenceScale };
+    function createCamView(canvas, { onChange = null, minScale = 0.25, maxScale = 4000, referenceScale = 8, flipped = false } = {}) {
+      const cam = { cx: 0, cy: 0, scale: referenceScale, referenceScale, flipped: !!flipped };
       const cssSize = () => [Math.max(1, canvas?.clientWidth || canvas?.width || 800), Math.max(1, canvas?.clientHeight || canvas?.height || 600)];
       const zoomScale = s => Math.max(minScale, Math.min(maxScale, Number.isFinite(s) ? s : cam.scale));
+      const xSign = () => cam.flipped ? -1 : 1;
       const worldToScreen = p => {
         const [w, h] = cssSize();
-        return [w / 2 + (p[0] - cam.cx) * cam.scale, h / 2 - (p[1] - cam.cy) * cam.scale];
+        return [w / 2 + xSign() * (p[0] - cam.cx) * cam.scale, h / 2 - (p[1] - cam.cy) * cam.scale];
       };
       const screenToWorld = p => {
         const [w, h] = cssSize();
-        return [cam.cx + (p[0] - w / 2) / cam.scale, cam.cy - (p[1] - h / 2) / cam.scale];
+        return [cam.cx + xSign() * (p[0] - w / 2) / cam.scale, cam.cy - (p[1] - h / 2) / cam.scale];
       };
       const matrix = (dpr = 1) => {
-        const [w, h] = cssSize(), k = cam.scale * dpr;
-        return new DOMMatrix([k, 0, 0, -k, (w / 2 - cam.cx * cam.scale) * dpr, (h / 2 + cam.cy * cam.scale) * dpr]);
+        const [w, h] = cssSize(), k = cam.scale * dpr, sx = xSign();
+        return new DOMMatrix([sx * k, 0, 0, -k, (w / 2 - sx * cam.cx * cam.scale) * dpr, (h / 2 + cam.cy * cam.scale) * dpr]);
       };
-      const camera = () => ({ cx: cam.cx, cy: cam.cy, scale: cam.scale, referenceScale: cam.referenceScale });
+      const camera = () => ({ cx: cam.cx, cy: cam.cy, scale: cam.scale, referenceScale: cam.referenceScale, flipped: cam.flipped });
       const restoreCamera = next => {
         if (!next) return;
         if (Number.isFinite(next.cx)) cam.cx = next.cx;
         if (Number.isFinite(next.cy)) cam.cy = next.cy;
         if (Number.isFinite(next.scale)) cam.scale = zoomScale(next.scale);
         if (Number.isFinite(next.referenceScale)) cam.referenceScale = next.referenceScale;
+        if (typeof next.flipped === "boolean") cam.flipped = next.flipped;
+        onChange?.();
+      };
+      const setFlipped = on => {
+        const next = !!on;
+        if (cam.flipped === next) return;
+        cam.flipped = next;
         onChange?.();
       };
       const zoom = (factor, at) => {
@@ -1373,13 +1422,13 @@
         if (nextScale === cam.scale) return false;
         const [wx, wy] = screenToWorld(pt);
         cam.scale = nextScale;
-        cam.cx = wx - (pt[0] - w / 2) / nextScale;
+        cam.cx = wx - xSign() * (pt[0] - w / 2) / nextScale;
         cam.cy = wy + (pt[1] - h / 2) / nextScale;
         onChange?.();
         return true;
       };
       const pan = (dx, dy) => {
-        cam.cx -= dx / cam.scale;
+        cam.cx -= xSign() * dx / cam.scale;
         cam.cy += dy / cam.scale;
         onChange?.();
       };
@@ -1394,14 +1443,14 @@
         cam.referenceScale = scale;
         onChange?.();
       };
-      return { canvas, camera, restoreCamera, zoomScale, zoom, pan, fit, worldToScreen, screenToWorld, matrix, scale: () => cam.scale };
+      return { canvas, camera, restoreCamera, zoomScale, zoom, pan, fit, worldToScreen, screenToWorld, matrix, setFlipped, flipped: () => cam.flipped, scale: () => cam.scale };
     }
 
     return Object.freeze({
       parseGerber, parseExcellon, excellonShapes, parseFile, parseFileAsync, compareAsync,
       vectorDeviation, pathDeviation, drawSegments, regionSegments,
       rasterize, gridFor, compareImages, compareLayer, compareFlashes, compareDrills, compareOutlines,
-      holeShapes, layerOf, classifyLayer, hitInspect, extractArchive, isCamFilename, isExcellonText,
+      holeShapes, layerOf, classifyLayer, hitInspect, extractArchive, isCamFilename, isCamContent, isExcellonText, isGerberText,
       paintLayerBuffer, createCamView, camViewportFor,
       count, evalExpr, bboxOf, shapeBox, MM_PER_IN, _runWorkerTask: runWorkerTask
     });
