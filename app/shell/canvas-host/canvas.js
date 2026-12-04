@@ -574,13 +574,17 @@ globalThis.WaffleCanvas = (() => {
     const scoped=!pcb&&opts.schematicHighlightIds;
     const lit=scoped?scoped.has(i.id):opts.highlight && (i.net || opts.netByWire?.get(i.id) || (i.kind==="netlabel" ? i.text : ""))===opts.highlight;
     const accent=pcb ? PCB.system.selection : SCH?.select||color.select;
-    const schBox=(b)=>SCH?SCH.selection(ctx,b,scale):selectionBox(ctx,b,scale,false);
+    const schBox=(b,gripsOnly=false)=>SCH?SCH.selection(ctx,b,scale,gripsOnly):selectionBox(ctx,b,scale,false);
     const schObj=!pcb&&globalThis.WaffleSchObjects;
     const markup=pcb?null:globalThis.WaffleMarkup;
     if(markup?.kind(i)){
       if(opts.notesDeferred)return;
       markup.draw(ctx,i,doc,defs,{...opts,scale});
-      if(selected && markup.policy(doc,opts).hit({kind:markup.kind(i),id:i.id}))schBox(markup.rect(i));
+      if(selected && markup.policy(doc,opts).hit({kind:markup.kind(i),id:i.id})){
+        const rg=schObj?.grips?.(i) || [];
+        schBox(markup.rect(i),rg.length>0);
+        if(SCH?.grip)for(const g of rg)SCH.grip(ctx,g.at,scale);
+      }
       return;
     }
     if (schObj&&schObj.KINDS.has(i.kind)) {

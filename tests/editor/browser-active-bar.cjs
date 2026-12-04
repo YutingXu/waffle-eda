@@ -756,9 +756,9 @@ async function fullBarWrites(browser) {
   } finally { await page.close(); }
 }
 
-// [P2] At 770 × 500 with Comfortable density the Widgets menu stays inside the window and scrolls.
+// [P2] At 770 × 380 with Comfortable density the Widgets menu stays inside the window and scrolls.
 async function widgetsMenuFits(browser) {
-  const page = await open(browser, {viewport:{width:770, height:500}});
+  const page = await open(browser, {viewport:{width:770, height:380}});
   try {
     await page.evaluate(() => WaffleTheme.set({density:"comfortable"}));
     await settle(page);

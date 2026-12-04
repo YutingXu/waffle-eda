@@ -2,6 +2,15 @@
 // Palette indexing needs only titles and aliases. Load the editors and scene on preview or placement.
 globalThis.WaffleWidgetCatalogue=(()=>{
   const G=globalThis,types=Object.freeze({todo:"To-do list",table:"Table","pin-map":"Pin-map table","power-budget":"Power budget",bode:"Bode plot",calculator:"Calculator",link:"Link card"});
+  const meta=Object.freeze({
+    todo:Object.freeze({icon:"checklist",detail:"Tasks, mentions & review links"}),
+    table:Object.freeze({icon:"dtable",detail:"Editable & live query table"}),
+    "pin-map":Object.freeze({icon:"chip",detail:"Auto-filled component pinout"}),
+    "power-budget":Object.freeze({icon:"bolt",detail:"Rail loads vs. regulator rating"}),
+    bode:Object.freeze({icon:"wave",detail:"Live SPICE AC gain & phase"}),
+    calculator:Object.freeze({icon:"calc",detail:"Divider, LED & RC presets"}),
+    link:Object.freeze({icon:"link",detail:"Datasheet or reference URL"})
+  });
   const todoAliases=Object.freeze(["todo-list","checklist-widget"]);
   if (!G.WaffleWidgetFallback && typeof require === "function") require("../../kernel/records/widget-fallback.js");
   const {chars,withinBytes,fallbackOK}=G.WaffleWidgetFallback;
@@ -79,14 +88,43 @@ globalThis.WaffleWidgetCatalogue=(()=>{
         const entry=async()=>{const mod=G.WaffleSheetWidgetRuntime || await G.WaffleLazy.need("WaffleSheetWidgetRuntime");
           const result=mod.entries(ctx).find(e=>e.key==="widget:"+type);
           if (!result) throw Error("Widget unavailable.");return result;};
-        return {key:"widget:"+type,kind:"insert",label:title,detail:"Sheet widget",group:"Widgets",keywords:"notebook widget "+type,
+        const info=meta[type] || {icon:"widgets",detail:"Extension widget"};
+        return {key:"widget:"+type,kind:"insert",label:title,detail:info.detail,icon:info.icon,group:"Widgets",keywords:"notebook widget "+type,
           ...(type==="todo"?{inline:todoAliases}:{}),preview:async r=>(await entry()).preview(r),run:async r=>(await entry()).run(r)};
       });
     });
   }
+  // Curated Widgets flyout: removes duplicate/legacy variants and SPICE-only plots that stay
+  // reachable via "/" or Place, grouping the remaining canvas tools and live widgets cleanly.
+  const flyoutExcluded=new Set([
+    "insert:heading","insert:checklist","insert:notes-reviewChecklist","insert:sch-text","insert:sch-note",
+    "insert:math","widget:calculator","widget:bode","widget:power-budget"
+  ]);
+  const flyoutSections=Object.freeze([
+    {heading:"Notes & Canvas",ids:["insert:notes-sticky","insert:notes-callout","insert:rich-text","insert:sch-frame","insert:notes-sketch"]},
+    {heading:"Widgets",ids:["widget:todo","widget:table","widget:link","insert:calculation","widget:pin-map"]},
+    {heading:"Media",ids:["insert:media-image","insert:media-pdf","insert:media-clipboard","insert:media-camera"]}
+  ]);
+  async function widgetFlyout() {
+    attach();
+    const raw=await (G.WafflePalette?.toolGroup?.(["Notes","Widgets"]) || []);
+    const byId=new Map();
+    for (const r of raw) if (r?.id && !flyoutExcluded.has(r.id) && !byId.has(r.id)) byId.set(r.id,r);
+    const out=[],used=new Set();
+    function pushSection(heading,rows) {
+      if (!rows.length) return;
+      if (out.length) out.push({sep:true});
+      out.push({heading});
+      for (const r of rows) { used.add(r.id); out.push(r); }
+    }
+    for (const s of flyoutSections) pushSection(s.heading,s.ids.map(id=>byId.get(id)).filter(Boolean));
+    const extras=[...byId.values()].filter(r=>!used.has(r.id));
+    pushSection("Extensions",extras);
+    return out;
+  }
   // Flyouts the notebook provides to the Active Bar, as WaffleDrawing.toolGroups does for drawings:
-  // Widgets is the "/" palette's Notes and Widgets insert rows (sheet widgets and extension widgets).
-  const toolGroups=Object.freeze({widgets:()=>{attach();return G.WafflePalette?.toolGroup?.(["Notes","Widgets"]) || [];}});
+  // Widgets is the curated, grouped insert menu (notes, canvas widgets and extension widgets).
+  const toolGroups=Object.freeze({widgets:widgetFlyout});
   if (typeof window!=="undefined") window.addEventListener("waffle-palette-ready",attach);
-  attach();return Object.freeze({types,limits,todoAliases,keyFor,isWidget,valid,validCell,stateOK,withinBytes,fallbackOK,paint,attach,calculatorPresets,toolGroups});
+  attach();return Object.freeze({types,meta,limits,todoAliases,keyFor,isWidget,valid,validCell,stateOK,withinBytes,fallbackOK,paint,attach,calculatorPresets,toolGroups});
 })();

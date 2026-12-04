@@ -549,7 +549,7 @@ globalThis.WafflePalette = (() => {
       let list = [];
       try {list = p.entries?.(context) || [];} catch (error) {host?.info?.(error.message);}
       for (const e of list) if ((e?.kind || "insert") === "insert" && groups.includes(e.group) && typeof e.run === "function")
-        out.push({id:e.key, label:e.label, icon:e.icon, run:() => e.run({context, values:{}, argument:""})});
+        out.push({id:e.key, label:e.label, detail:e.detail || "", icon:e.icon || "", group:e.group || "", run:() => e.run({context, values:{}, argument:""})});
     }
     return out;
   }

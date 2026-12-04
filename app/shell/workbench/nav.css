@@ -76,6 +76,18 @@
 .nav-menu-item:disabled {color:var(--faint)}
 .nav-menu-item > .ui-shortcut {flex:none}
 .nav-menu hr {border:0;border-top:1px solid var(--line);margin:4px 4px}
+.nav-flyout[data-flyout="widgets"] {min-width:248px;max-width:min(296px,90vw);padding:var(--s-4)}
+.nav-flyout[data-flyout="widgets"] > .nav-menu-head {padding:var(--s-6) var(--s-8) var(--s-2);font-size:var(--fs-11);font-weight:var(--fw-semibold);color:var(--muted)}
+.nav-flyout[data-flyout="widgets"] > .nav-menu-head:first-child {padding-top:var(--s-4)}
+.nav-flyout[data-flyout="widgets"] > .nav-menu-item {justify-content:flex-start;gap:var(--s-8);min-height:calc(36px + var(--d-row));padding:var(--s-4) var(--s-8);border-radius:var(--r-md)}
+.nav-flyout-glyph {flex:none;display:grid;place-items:center;width:28px;height:28px;border-radius:var(--r-md);background:var(--raised);color:var(--ink)}
+.nav-flyout-glyph > .icon {width:16px;height:16px}
+.nav-flyout-text {flex:1 1 auto;min-width:0;display:grid;gap:var(--s-2)}
+.nav-flyout-title {font-size:var(--fs-12);font-weight:var(--fw-medium);line-height:var(--lh-tight);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nav-flyout-detail {font-size:var(--fs-11);line-height:var(--lh-tight);color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nav-menu-item:is(:hover:not(:disabled):where(:focus,:not([role=menu]:focus-within *)),:focus-visible) .nav-flyout-glyph {background:transparent;color:var(--selection-ink)}
+.nav-menu-item:is(:hover:not(:disabled):where(:focus,:not([role=menu]:focus-within *)),:focus-visible) .nav-flyout-detail {color:var(--sel-sub-ink)}
+@media (any-pointer:coarse) {.nav-flyout[data-flyout="widgets"] > .nav-menu-item {min-height:var(--ctl-h-touch)}}
 .active-bar .tool[data-tool-group] {position:relative}
 /* Customisable bars (bars.js): a customised kind waits hidden until drawn; trailing tools that do not
    fit move into the "⋯" flyout. A tool without an icon shows its short title (approved 2026-11-27):
