@@ -133,7 +133,7 @@ globalThis.WaffleSchPatch = (() => {
       record.coordinate("X"+(k+1),tickOf(p[0]));record.coordinate("Y"+(k+1),tickOf(-p[1]));
     }
   }
-  function appendWiring(streams,header,records,context,changes,appended){
+  function appendWiring(streams,header,records,context,changes,appended,oldToNew=null){
     const additions=(context.additions||[]).filter(i=>i.kind!=="part");
     if(!additions.length)return;
     if(header.raw("HEADER")!=="Protel for Windows - Schematic Capture Binary File Version 5.0" ||
@@ -141,7 +141,12 @@ globalThis.WaffleSchPatch = (() => {
         records.some(r=>r.flags) || [...streams.keys()].some(path=>!["fileheader","storage","additional"].includes(path)) ||
         (streams.get("additional")?.length && split(streams.get("additional")).records.length))
       throw Error("This sheet layout cannot append new or unlinked wires or junctions. Use a Waffle or KiCad export.");
-    const styleByRecord=new Map(context.beforeDoc.items.filter(i=>i.schSource).map(i=>[i.schSource.record,i.schPaint]));
+    const styleByRecord=new Map();
+    for(const i of context.beforeDoc.items){
+      if(!i.schSource)continue;
+      const mapped=oldToNew?oldToNew.get(i.schSource.record):i.schSource.record;
+      if(mapped!==undefined)styleByRecord.set(mapped,i.schPaint);
+    }
     const templates={wire:[],junction:[]},uids=new Set();
     if(header.raw("UniqueID"))uids.add(header.raw("UniqueID").toUpperCase());
     let highestIndex=-1;
@@ -203,7 +208,7 @@ globalThis.WaffleSchPatch = (() => {
   function deleteParts(streams,header,records,children,context,changes){
     const removedParts=(context.removals||[]).filter(i=>i.kind==="part");
     const renamed=new Map();
-    if(!removedParts.length)return {records,renamed,removedCount:0};
+    if(!removedParts.length)return {records,renamed,oldToNew:null,removedCount:0};
     if(records.some(r=>r.flags))throw Error("Deleting a component requires all records to use the supported text layout.");
     const additional=streams.get("additional");
     if(additional?.length && split(additional).records.length)throw Error("This sheet has additional object records. Component deletion cannot remap their owner indices.");
@@ -244,7 +249,7 @@ globalThis.WaffleSchPatch = (() => {
       if(ni!==undefined&&ni!==src.record)renamed.set(JSON.stringify([src.record,src.role]),JSON.stringify([ni,src.role]));
     }
     if(header.raw("Weight")!==undefined)header.set("Weight",String(kept.length));
-    return {records:kept,renamed,removedCount:deleted.size};
+    return {records:kept,renamed,oldToNew,removedCount:deleted.size};
   }
   function appendParts(streams,header,records,context,changes,appended){
     const addedParts=(context.additions||[]).filter(i=>i.kind==="part");
@@ -344,7 +349,7 @@ globalThis.WaffleSchPatch = (() => {
         const hot=[pin.x,pin.y];
         const cands=leads.filter(k=>!used.has(k)&&shapes[k].points.some(p=>Waffle.same(p,hot)));
         let body=hot,len=0;
-        if(cands.length>=1){
+        if(!pin.hidden&&cands.length>=1){
           const best=cands.find(k=>{
             const o=Waffle.same(shapes[k].points[0],hot)?shapes[k].points[1]:shapes[k].points[0];
             return Math.abs(o[0]-hot[0])<1e-6||Math.abs(o[1]-hot[1])<1e-6;
@@ -569,20 +574,20 @@ globalThis.WaffleSchPatch = (() => {
             const nextRot=((flip?(oldRot%2===0?(oldRot+2)%4:oldRot):oldRot)+qCCW)%4;
             r.set("PinConglomerate",String((flags&~3)|nextRot));
           }
-        }else if([4,34,41].includes(type)){
+        }else if([4,17,25,34,41].includes(type)){
           movePair("Location.X","Location.Y");
           if(deltaOrient){
             const oldO=r.integer("Orientation"),newO=((oldO-deltaOrient)%4+4)%4;
             if(newO!==oldO)r.set("Orientation",String(newO));
           }
-          if(type===4&&flip){
+          if([4,17,25].includes(type)&&flip){
             const oldJ=r.integer("Justification"),row=Math.floor(oldJ/3),col=oldJ%3;
             const newJ=row*3+(2-col);
             if(newJ!==oldJ)r.set("Justification",String(newJ));
           }
         }else if([8,11,12].includes(type)){
           movePair("Location.X","Location.Y");
-          if((type===8||type===11)&&(qCCW&1)&&r.raw("SecondaryRadius")!==undefined){
+          if((type===8||type===11)&&(qCCW&1)&&(r.raw("SecondaryRadius")!==undefined||r.raw("SecondaryRadius_Frac")!==undefined)){
             const rx=r.ticks("Radius"),ry=r.ticks("SecondaryRadius");
             r.coordinate("Radius",ry);r.coordinate("SecondaryRadius",rx);
           }
@@ -596,7 +601,7 @@ globalThis.WaffleSchPatch = (() => {
               r.set("StartAngle",String(ns));r.set("EndAngle",String(ne));
             }
           }
-        }else if([17,25,29].includes(type)){
+        }else if(type===29){
           movePair("Location.X","Location.Y");
         }else if([10,14].includes(type)){
           const [x1,y1]=pt(r.ticks("Location.X"),r.ticks("Location.Y"));
@@ -671,7 +676,7 @@ globalThis.WaffleSchPatch = (() => {
     const del=deleteParts(streams,header,records,children,context,changes);
     records=del.records;
     const preAppendLength=records.length,appended=new Map();
-    appendWiring(streams,header,records,context,changes,appended);
+    appendWiring(streams,header,records,context,changes,appended,del.oldToNew);
     appendParts(streams,header,records,context,changes,appended);
     const frames=[header,...records],parts=frames.map(r=>r.output()),touched=(appended.size||del.removedCount)?["FileHeader header"]:[];
     for(let i=0;i<records.length;i++){

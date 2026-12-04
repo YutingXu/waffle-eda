@@ -277,8 +277,8 @@ globalThis.WaffleSourceCopy = (() => {
           if(rc){if(!stackCopy)stackCopy={...out.padStack};stackCopy[k]=rc;}
         }
         if(stackCopy)mut().padStack=stackCopy;
-        const curStack=stackCopy||out.padStack;
-        if(peer.w!==peer.padStack.Top?.w||peer.h!==peer.padStack.Top?.h||peer.shape!==peer.padStack.Top?.shape){
+        const nomPeer=["Top","Mid","Bottom"].map(k=>peer.padStack[k]).find(r=>r?.w>0)||peer.padStack.Top;
+        if(peer.w!==nomPeer?.w||peer.h!==nomPeer?.h||peer.shape!==nomPeer?.shape){
           // Nominal pad edits (Waffle.padDimensions) update w/h/shape without mutating a uniform TMB padStack.
           const curShape=copy?.shape??out.shape;
           if(equal(out.w,peer.w,tickTolerance)&&equal(out.h,peer.h,tickTolerance)&&equal(curShape,peer.shape))mut().padStack=peer.padStack;
@@ -445,8 +445,9 @@ globalThis.WaffleSourceCopy = (() => {
     for(const [k,v] of defs)out.set(k,Waffle.clone(v));
     return out;
   }
-  function readSource(name,doc,bytes,{cache = false,digest = null,renamed = null} = {}) {
+  function readSource(name,doc,bytes,{cache = false,digest = null,renamed = null,forceModernArcs = false} = {}) {
     const opts=readOptions(doc), kind=opts.kind;
+    if(forceModernArcs)opts.legacyArcPaths=false;
     let entry=null, cacheKey=null;
     if(cache){
       const keyHash=digest||WaffleSourceFile.sha256(bytes);
@@ -467,6 +468,7 @@ globalThis.WaffleSourceCopy = (() => {
       // Earlier Waffle saves had no imported origin. An absent override leaves
       // the original binary datum in place; a different explicit datum still fails verification.
       if(kind==="pcb"&&!opts.hasOrigin)delete source.origin;
+      if(forceModernArcs&&!Object.hasOwn(doc,"sourceArcVersion"))delete source.sourceArcVersion;
       entry={file, streams, doc:source, defs:refs(result.library)};
       if(cache){
         baseCache.set(cacheKey,entry);
@@ -672,7 +674,25 @@ globalThis.WaffleSourceCopy = (() => {
           throw Error("The "+field+" field changed. It cannot be written to this Altium source format yet.");
         continue;
       }
-      if(allowAddedModels&&(field==="bodyModels"||field==="bodyModelVersion"))continue;
+      if(allowAddedModels&&field==="bodyModelVersion")continue;
+      if(allowAddedModels&&field==="bodyModels"){
+        const aList=modelDescriptors(before.bodyModels,after.bodyModels)||[];
+        const bList=modelDescriptors(after.bodyModels,before.bodyModels)||[];
+        const expectBase=allowAddedModels==="after"?aList:bList;
+        const superset=allowAddedModels==="after"?bList:aList;
+        const supById=new Map(superset.map(m=>[m.id,m]));
+        const rawBase=new Map(((allowAddedModels==="after"?before.bodyModels:after.bodyModels)||[]).map(m=>[m.id,m]));
+        for(const m of expectBase){
+          const found=supById.get(m.id);
+          if(!found)throw Error("The bodyModels field changed. It cannot be written to this Altium source format yet.");
+          if(equal(found,m))continue;
+          const origRaw=rawBase.get(m.id);
+          if(allowAddedModels==="before"&&!m.zlib&&typeof origRaw?.stepText==="string"&&found.zlib&&
+              equal(without(found,new Set(["zlib","checksum"])),without(m,new Set(["zlib","checksum"]))))continue;
+          throw Error("The bodyModels field changed. It cannot be written to this Altium source format yet.");
+        }
+        continue;
+      }
       // A user-supplied companion STEP is a separate project member. The binary
       // board records its id and filename; its bytes do not belong to the PCB.
       const value=(d,other,isBefore)=>field==="pcbDrawing"?sourceDrawing(isBefore?projectAnnotations(d[field],flippedParts,renamed,removedParts):projectAnnotations(d[field],null,null,removedParts),hatch,repoured):field==="bodyModels"?
@@ -714,28 +734,48 @@ globalThis.WaffleSourceCopy = (() => {
     const out = [];
     for (const s of shapes || []) {
       const layer = s.layer || (s.style === "package" ? "Mechanical 13" : side === "Bottom" ? "Bottom silk" : "Silk");
+      const keepout = s.keepout === true || /^keep-?out/i.test(layer);
       if (s.kind === "text" || s.kind === "label") {
         if (s.kind === "text" && !s.text) continue;
-        out.push({kind: "text", x: s.x, y: s.y, text: s.text || "", layer});
+        out.push({kind: "text", x: s.x, y: s.y, text: s.text || "", layer, size: s.size || 1, angle: s.angle || 0, mirrored: s.mirrored ?? /^Bottom/.test(layer)});
         continue;
       }
       if (s.kind === "circle") {
-        if (s.fill) out.push({kind: "fill", layer});
-        else out.push({kind: "arc", c: [s.x, s.y], r: s.r, start: 0, end: 360, layer});
+        if (s.fill) out.push({kind: "fill", layer, cutout: !!s.cutout, keepout, holes: 0, bounds: [s.x - s.r, s.y - s.r, s.x + s.r, s.y + s.r], circleFill: true});
+        else out.push({kind: "arc", c: [s.x, s.y], r: s.r, start: 0, end: 360, full: true, layer, width: s.width || 0.12, keepout});
         continue;
       }
       const arc = Waffle.pathArc(s);
-      if (arc && !s.fill) { out.push({kind: "arc", c: arc.c, r: arc.r, start: arc.ccw ? arc.start : arc.end, end: arc.ccw ? arc.end : arc.start, layer}); continue; }
+      if (arc && !s.fill) {
+        const full = Math.abs(Waffle.arcSweep(arc)) >= 360 - 1e-6;
+        out.push({kind: "arc", c: arc.c, r: arc.r, start: arc.ccw ? arc.start : arc.end, end: arc.ccw ? arc.end : arc.start, full, layer, width: s.width > 0 ? s.width : 0.1, keepout});
+        continue;
+      }
       const pts = s.points || [];
       if (pts.length < 2) continue;
-      if ((s.fill || s.cutout) && pts.length >= 3) { out.push({kind: "fill", layer}); continue; }
+      if ((s.fill || s.cutout) && pts.length >= 3) {
+        const region = globalThis.WaffleBoardShape?.regionOf?.(s);
+        const outerPts = region ? globalThis.WaffleBoardShape.flattenContour(region.contour) : pts;
+        const verts = outerPts.length > 1 && Waffle.same(outerPts[0], outerPts.at(-1)) ? outerPts.slice(0, -1) : outerPts;
+        out.push({kind: "fill", layer, cutout: !!s.cutout, keepout, holes: region ? region.cutouts.length : 0, bounds: Waffle.bounds(outerPts), verts: region ? null : verts});
+        continue;
+      }
       const closed = s.closed && pts.length >= 3 && !Waffle.same(pts[0], pts.at(-1)) ? [...pts, pts[0]] : pts;
       for (let k = 1; k < closed.length; k++) {
         if (Waffle.same(closed[k - 1], closed[k])) continue;
-        out.push({kind: "seg", a: closed[k - 1], b: closed[k], layer});
+        out.push({kind: "seg", a: closed[k - 1], b: closed[k], layer, width: s.width > 0 ? s.width : 0.1, keepout});
       }
     }
     return out;
+  }
+  function sameRingVerts(a, b, tol) {
+    if (!a || !b || a.length !== b.length) return false;
+    const n = a.length;
+    for (let s = 0; s < n; s++) {
+      if (a.every((p, i) => equal(p, b[(i + s) % n], tol))) return true;
+      if (a.every((p, i) => equal(p, b[(s - i + n) % n], tol))) return true;
+    }
+    return false;
   }
   function equalAddedPcbFootprint(expected, observed, side, tol, pinNets=null) {
     if (!expected || !observed) return false;
@@ -749,12 +789,32 @@ globalThis.WaffleSourceCopy = (() => {
     const es = normalizeAddedPcbShapes(expected.shapes, side), os = normalizeAddedPcbShapes(observed.shapes, side);
     if (es.length !== os.length) return false;
     const used = new Array(os.length).fill(false);
+    const normAng = (a, b) => Math.abs(((a - b) % 360 + 540) % 360 - 180);
     const sameShape = (u, v) => {
       if (u.kind !== v.kind || u.layer !== v.layer) return false;
-      if (u.kind === "fill") return true;
-      if (u.kind === "seg") return (equal(u.a, v.a, tol) && equal(u.b, v.b, tol)) || (equal(u.a, v.b, tol) && equal(u.b, v.a, tol));
-      if (u.kind === "text") return u.text === v.text && Math.abs(u.x - v.x) <= tol && Math.abs(u.y - v.y) <= tol;
-      if (u.kind === "arc") return equal(u.c, v.c, tol) && Math.abs(u.r - v.r) <= tol;
+      if (u.kind === "fill") {
+        if (u.cutout !== v.cutout || u.keepout !== v.keepout || u.holes !== v.holes) return false;
+        const bTol = u.circleFill || v.circleFill ? Math.max(tol, 0.01 * Math.max((u.bounds?.[2] ?? 0) - (u.bounds?.[0] ?? 0), 0.1)) : Math.max(tol, 0.002);
+        if (!equal(u.bounds, v.bounds, bTol)) return false;
+        if (u.verts && v.verts && !u.circleFill && !v.circleFill && u.verts.length === v.verts.length) {
+          if (!sameRingVerts(u.verts, v.verts, tol)) return false;
+        }
+        return true;
+      }
+      if (u.kind === "seg") {
+        if (u.keepout !== v.keepout || Math.abs(u.width - v.width) > Math.max(tol, 1e-5)) return false;
+        return (equal(u.a, v.a, tol) && equal(u.b, v.b, tol)) || (equal(u.a, v.b, tol) && equal(u.b, v.a, tol));
+      }
+      if (u.kind === "text") {
+        return u.text === v.text && Math.abs(u.x - v.x) <= tol && Math.abs(u.y - v.y) <= tol &&
+          Math.abs(u.size - v.size) <= Math.max(tol, 1e-5) && normAng(u.angle, v.angle) <= 1e-3 && !!u.mirrored === !!v.mirrored;
+      }
+      if (u.kind === "arc") {
+        if (u.keepout !== v.keepout || Math.abs(u.width - v.width) > Math.max(tol, 1e-5)) return false;
+        if (!equal(u.c, v.c, tol) || Math.abs(u.r - v.r) > tol) return false;
+        if (u.full || v.full) return u.full === v.full;
+        return normAng(u.start, v.start) <= 1e-3 && normAng(u.end, v.end) <= 1e-3;
+      }
       return false;
     };
     for (const u of es) {
@@ -764,18 +824,39 @@ globalThis.WaffleSourceCopy = (() => {
     }
     return true;
   }
-  function equalAddedSchSymbol(expected, observed, tol) {
+  function equalAddedSchSymbol(expected, observed, item, tol) {
     if (!expected?.symbol || !observed?.symbol) return false;
     if ((expected.footprintName || "") !== (observed.footprintName || "")) return false;
-    const ep = expected.symbol.pins || [], op = observed.symbol.pins || [];
+    const expGate = Waffle.gate(expected.symbol, item), obsGate = Waffle.gate(observed.symbol, item);
+    const ep = expGate.pins || [], op = obsGate.pins || [];
     if (ep.length !== op.length) return false;
+    const elecCode = globalThis.WaffleAltiumRecords?.pinElectricalCode || (v => String(v || "passive").toLowerCase());
     for (let k = 0; k < ep.length; k++) {
       const a = ep[k], b = op[k];
       if (String(a.number ?? "") !== String(b.number ?? "") || String(a.name || "") !== String(b.name || "") ||
-          !!a.hidden !== !!b.hidden || Math.abs(a.x - b.x) > tol || Math.abs(a.y - b.y) > tol) return false;
+          !!a.hidden !== !!b.hidden || elecCode(a.electrical) !== elecCode(b.electrical) ||
+          Math.abs(a.x - b.x) > tol || Math.abs(a.y - b.y) > tol) return false;
+    }
+    const expShapes = (expGate.shapes || []).filter(s => !s.schPaint?.pinNameFallback);
+    const obsShapes = (obsGate.shapes || []).filter(s => !s.schPaint?.pinNameFallback);
+    if (expShapes.length && !obsShapes.length) return false;
+    if (expShapes.length) {
+      const eb = Waffle.bounds(Waffle.symbolPoints({...expGate, shapes: expShapes}));
+      const ob = Waffle.bounds(Waffle.symbolPoints({...obsGate, shapes: obsShapes}));
+      if (!eb || !ob || !equal(eb, ob, Math.max(tol, 0.02))) return false;
     }
     return true;
   }
+  const CANONICAL_PCB_SECTIONS = {
+    arcs6: "Arcs6", board6: "Board6", classes6: "Classes6", componentbodies6: "ComponentBodies6",
+    components6: "Components6", dimensions6: "Dimensions6", fills6: "Fills6", lettersgeometry: "LettersGeometry",
+    models: "Models", nets6: "Nets6", pads6: "Pads6", polygons6: "Polygons6",
+    primitiveguids: "PrimitiveGuids", primitiveparameters: "PrimitiveParameters",
+    regions6: "Regions6", rules6: "Rules6", shapebasedcomponentbodies6: "ShapeBasedComponentBodies6",
+    shapebasedregions6: "ShapeBasedRegions6", texts6: "Texts6", tracks6: "Tracks6",
+    uniqueidprimitiveinformation: "UniqueIDPrimitiveInformation", vias6: "Vias6", widestrings6: "WideStrings6"
+  };
+  const CANONICAL_PCB_LEAVES = {data: "Data", header: "Header"};
   function writeStreams(file, replacements) {
     const existing = new Map(), added = [];
     for (const [k, v] of replacements) {
@@ -787,7 +868,51 @@ globalThis.WaffleSourceCopy = (() => {
     const CFB = globalThis.CFB;
     if (!CFB?.read || !CFB?.utils?.cfb_add) throw Error("Compound file writer is unavailable for new streams.");
     const cfb = CFB.read(out, {type: "array"});
-    for (const [k, v] of added) CFB.utils.cfb_add(cfb, "/" + k.replace(/^\/+/, ""), v instanceof Uint8Array ? v : new Uint8Array(v));
+    const storageByLower = new Map(), fullByLower = new Map();
+    for (const fp of cfb.FullPaths || []) {
+      const rel = fp.replace(/^Root Entry\//i, "");
+      if (!rel) continue;
+      if (rel.endsWith("/")) {
+        const clean = rel.slice(0, -1);
+        storageByLower.set(clean.toLowerCase(), clean);
+      } else {
+        fullByLower.set(rel.toLowerCase(), rel);
+        const parts = rel.split("/");
+        for (let d = 1; d < parts.length; d++) {
+          const prefix = parts.slice(0, d).join("/");
+          if (!storageByLower.has(prefix.toLowerCase())) storageByLower.set(prefix.toLowerCase(), prefix);
+        }
+      }
+    }
+    for (const [k, v] of added) {
+      const clean = k.replace(/^\/+/, "");
+      const existingFull = fullByLower.get(clean.toLowerCase());
+      let target;
+      if (existingFull) {
+        target = "/" + existingFull;
+      } else {
+        const parts = clean.split("/"), resolved = [];
+        for (let idx = 0; idx < parts.length; idx++) {
+          const seg = parts[idx], isLeaf = idx === parts.length - 1;
+          if (!isLeaf) {
+            const lowerPrefix = [...resolved, seg].join("/").toLowerCase();
+            if (storageByLower.has(lowerPrefix)) {
+              resolved.length = 0;
+              resolved.push(...storageByLower.get(lowerPrefix).split("/"));
+            } else {
+              const canon = idx === 0 ? (CANONICAL_PCB_SECTIONS[seg.toLowerCase()] || seg) : seg;
+              resolved.push(canon);
+              storageByLower.set(lowerPrefix, resolved.join("/"));
+            }
+          } else {
+            resolved.push(CANONICAL_PCB_LEAVES[seg.toLowerCase()] || seg);
+          }
+        }
+        target = "/" + resolved.join("/");
+        fullByLower.set(clean.toLowerCase(), resolved.join("/"));
+      }
+      CFB.utils.cfb_add(cfb, target, v instanceof Uint8Array ? v : new Uint8Array(v));
+    }
     const written = CFB.write(cfb, {type: "array"});
     return written instanceof Uint8Array ? written : new Uint8Array(written);
   }
@@ -839,7 +964,7 @@ globalThis.WaffleSourceCopy = (() => {
       if (kept.length) docForVerify.bodyModels = kept; else delete docForVerify.bodyModels;
     }
     verifyDocument(reopened.doc, docForVerify, storedRepours, null, null, null, project, {
-      removedRefs, rotatedKeys, addedPartRecords, allowAddedModels: addedPartRecords.size > 0
+      removedRefs, rotatedKeys, addedPartRecords, allowAddedModels: addedPartRecords.size > 0 ? "before" : false
     });
     const keyed=index(reopened.doc);
     if(keyed.size!==doc.items.length)throw Error("Reopening the copy changed the number of projected objects.");
@@ -856,20 +981,50 @@ globalThis.WaffleSourceCopy = (() => {
       if (newRecord && i.kind === "part" && doc.kind === "schematic") {
         for (const f of ["refAt", "valueAt", "showRef", "showValue", "paramShow", "parameters", "altiumSourceId"]) if (!Object.hasOwn(i, f)) ignored.add(f);
         if (!i.mirror) ignored.add("mirror");
+        const expDef = defs.get(i.def);
+        if (expDef?.symbol?.parts > 1) {
+          const wantGate = i.unit || i.part || 1;
+          if (actual?.schPaint?.designatorUnit != null && actual.schPaint.designatorUnit !== wantGate)
+            throw Error("Reopening the copy did not reproduce gate "+wantGate+" of "+describe(i)+". No file was written.");
+          ignored.add("unit"); ignored.add("part");
+        }
       }
       if (newRecord && i.kind === "part" && doc.kind === "pcb") {
         ignored.add("hiddenBoardLabels"); ignored.add("boardLabels"); ignored.add("altiumSourceId");
         for (const f of ["showRef", "showValue", "designator", "refAt", "valueAt"]) if (!Object.hasOwn(i, f)) ignored.add(f);
       }
       let expectedItem = i, actualItem = actual ? sourceItemProjection(actual, i) : null;
-      if (actualItem && i.kind === "part" && Array.isArray(i.bodies3d) && Array.isArray(actualItem.bodies3d) && i.bodies3d.length === actualItem.bodies3d.length) {
-        const flipped = flippedParts?.has(key);
-        if (renamed?.size && !newRecord) expectedItem = {...expectedItem, bodies3d: expectedItem.bodies3d.map(b => projectBody(b, false, renamed))};
-        if (flipped) actualItem = {...actualItem, bodies3d: actualItem.bodies3d.map(b => projectBody(b, true, null))};
-        if (isRotated || newRecord) {
-          if (!equalBodies(expectedItem.bodies3d, actualItem.bodies3d, tol, 0.0011, !!newRecord))
-            throw Error("Reopening the copy did not reproduce 3D bodies of "+describe(i)+". No file was written.");
-          ignored.add("bodies3d");
+      const expectedDef = i.kind === "part" ? defs.get(i.def) : null;
+      if (actualItem && i.kind === "part") {
+        if (newRecord && doc.kind === "pcb") {
+          const expectedBodies = Array.isArray(i.bodies3d) && i.bodies3d.length ? i.bodies3d : expectedDef?.footprint?.bodies3d;
+          if (expectedBodies?.length) {
+            const side = i.layer === "Bottom" ? "Bottom" : "Top";
+            const projectedBodies = expectedBodies.map(b => {
+              const sideFlipped = side !== (b.ownerSide || side);
+              const mirrorX = sideFlipped !== !!i.mirror;
+              let out = b;
+              if (mirrorX) {
+                out = projectBody(out, true, null);
+                if (!sideFlipped) out = {...out, side: b.side || side, ownerSide: side};
+              } else if (sideFlipped) {
+                out = {...out, side: b.side === "Bottom" ? "Top" : "Bottom", ownerSide: side};
+              }
+              return out;
+            });
+            if (!equalBodies(projectedBodies, actualItem.bodies3d, tol, 0.0011, true))
+              throw Error("Reopening the copy did not reproduce 3D bodies of "+describe(i)+". No file was written.");
+            ignored.add("bodies3d");
+          }
+        } else if (Array.isArray(i.bodies3d) && Array.isArray(actualItem.bodies3d) && i.bodies3d.length === actualItem.bodies3d.length) {
+          const flipped = flippedParts?.has(key);
+          if (renamed?.size && !newRecord) expectedItem = {...expectedItem, bodies3d: expectedItem.bodies3d.map(b => projectBody(b, false, renamed))};
+          if (flipped) actualItem = {...actualItem, bodies3d: actualItem.bodies3d.map(b => projectBody(b, true, null))};
+          if (isRotated || newRecord) {
+            if (!equalBodies(expectedItem.bodies3d, actualItem.bodies3d, tol, 0.0011, !!newRecord))
+              throw Error("Reopening the copy did not reproduce 3D bodies of "+describe(i)+". No file was written.");
+            ignored.add("bodies3d");
+          }
         }
       }
       if (actualItem && unions?.has(i.unionId)) {
@@ -889,7 +1044,7 @@ globalThis.WaffleSourceCopy = (() => {
         if (newRecord) {
           const ok = doc.kind === "pcb"
             ? equalAddedPcbFootprint(expected?.footprint, observed?.footprint, i.layer === "Bottom" ? "Bottom" : "Top", tol, i.pinNets)
-            : equalAddedSchSymbol(expected, observed, tol);
+            : equalAddedSchSymbol(expected, observed, i, tol);
           if (!ok) throw Error("Reopening the copy changed the library geometry of "+describe(i)+". No file was written.");
         } else if(!equal(geometry(expected,doc.kind,observed,i.pinNets),geometry(observed,doc.kind,expected,i.pinNets),tol))
           throw Error("Reopening the copy changed the library geometry of "+describe(i)+". No file was written.");
@@ -1223,10 +1378,11 @@ globalThis.WaffleSourceCopy = (() => {
       if (blockers.length) return {ok:false,blockers};
       // An authored polygon edit can invalidate its fill as well. Report the edit
       // that the source adapter cannot represent before its derived copper mismatch.
-      verifyDocument(beforeDoc,activeDoc,storedRepours,flippedParts,null,removedParts,project,{removedRefs,allowAddedModels:addedParts.size>0});
+      verifyDocument(beforeDoc,activeDoc,storedRepours,flippedParts,null,removedParts,project,{removedRefs,allowAddedModels:addedParts.size>0?"after":false});
       const bytes=writeStreams(base.file,plan.replacements);
       if(written){
-        const reopened=readSource(fileName,activeDoc,bytes,{renamed:plan.renamed});
+        const forceModernArcs=activeDoc.kind==="pcb"&&addedParts.size>0&&plan.replacements.has("arcs6/data")&&!base.streams.has("arcs6/data");
+        const reopened=readSource(fileName,activeDoc,bytes,{renamed:plan.renamed,forceModernArcs});
         verifyResult(activeDoc,currentDefs,reopened,plan.appended,new Set([...storedRepours,...refill.owners]),plan.renamed,plan.unions,flippedParts,removedParts,beforeDoc,project,{removedRefs,rotatedParts,addedParts});
         verifyFill(reopened,refill);
         if(activeDoc.kind==="pcb"){

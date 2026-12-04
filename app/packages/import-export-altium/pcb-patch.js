@@ -100,7 +100,7 @@ globalThis.WafflePCBPatch = (() => {
       ]));
       const cur=replacements.get(path)||streams.get(path)||new Uint8Array(0);
       replacements.set(path,R.concatBytes([cur,recBlock]));
-      setHeaderCount(streams,replacements,"nets6",names.length,newIdx+1);
+      setHeaderCount(streams,replacements,"nets6",names.length,newIdx+1,true);
       names.push(netName);
       map.set(netName,newIdx);
       return newIdx;
@@ -212,7 +212,10 @@ globalThis.WafflePCBPatch = (() => {
     if(fieldSet.has("x"))dv.setInt32(13,units(after.x,label),true);
     if(fieldSet.has("y"))dv.setInt32(17,units(-after.y,label),true);
     if(fieldSet.has("angle"))dv.setFloat64(52,R.mod(-(after.angle||0),360),true);
-    if(fieldSet.has("plated"))geom[60]=after.plated===false?0:1;
+    if(fieldSet.has("plated")){
+      if(geom.length<=60)fail(label,"This pad record is too short for the plated flag.");
+      geom[60]=after.plated===false?0:1;
+    }
     if(fieldSet.has("tent")){
       geom[1]=(geom[1]&~96)|(after.tent?.top?32:0)|(after.tent?.bottom?64:0);
     }
@@ -249,8 +252,11 @@ globalThis.WafflePCBPatch = (() => {
     const geomSizeChanged=fieldSet.has("w")||fieldSet.has("h")||fieldSet.has("shape")||fieldSet.has("roundrectRadiusRatio")||
       fieldSet.has("holeOnly")||fieldSet.has("plotLand")||fieldSet.has("stackMode")||fieldSet.has("padStack");
     if(geomSizeChanged){
+      if(origGeom.length>62&&origGeom[62]>1)fail(label,"Editing a pad with a full per-layer pad stack requires editing in Altium.");
       if(after.stackMode==="full")fail(label,"Full per-layer pad stacks cannot be written to this Altium source format yet.");
       const isTmb=after.stackMode==="tmb"&&["Top","Mid","Bottom"].every(k=>after.padStack?.[k]);
+      if((isTmb||fieldSet.has("stackMode")||fieldSet.has("padStack"))&&geom.length<=62)
+        fail(label,"This pad record is too short for pad stack mode changes.");
       if(isTmb){
         geom[62]=1;
         let {Top:topR,Mid:midR,Bottom:botR}=after.padStack;
@@ -282,7 +288,7 @@ globalThis.WafflePCBPatch = (() => {
           setRR(0,topR);for(let k=1;k<=30;k++)setRR(k,midR);setRR(31,botR);
         }
       }else{
-        geom[62]=0;
+        if(geom.length>62)geom[62]=0;
         const pw=after.holeOnly?0:after.w,ph=after.holeOnly?0:after.h;
         if(!after.holeOnly&&(!(pw>0)||!(ph>0)))fail(label,"Pad copper dimensions must be positive.");
         const wt=units(pw,label),ht=units(ph,label);
@@ -1206,12 +1212,16 @@ globalThis.WafflePCBPatch = (() => {
     return {replacements,records,changes,appended,renamed};
   }
   // Indexes into a stream that lost records: drop what named a removed record, renumber the rest.
-  function setHeaderCount(streams,replacements,section,oldLen,newLen){
+  function setHeaderCount(streams,replacements,section,oldLen,newLen,create=false){
     const headerPath=section+"/header",header=replacements.get(headerPath)||streams.get(headerPath);
-    if(header?.length===4&&oldLen!==newLen){
-      const out=new Uint8Array(header),v=new DataView(out.buffer);
-      if(v.getUint32(0,true)!==oldLen)fail(headerPath,"The record count differs from the stream.");
-      v.setUint32(0,newLen,true);replacements.set(headerPath,out);
+    if(header?.length===4){
+      if(oldLen!==newLen){
+        const out=new Uint8Array(header),v=new DataView(out.buffer);
+        if(v.getUint32(0,true)!==oldLen)fail(headerPath,"The record count differs from the stream.");
+        v.setUint32(0,newLen,true);replacements.set(headerPath,out);
+      }
+    }else if(create&&!header&&oldLen===0&&newLen>0){
+      replacements.set(headerPath,R.u32Bytes(newLen));
     }
   }
   function renumberWideStrings(streams,replacements,rows,source,gone,map){
@@ -1706,9 +1716,15 @@ globalThis.WafflePCBPatch = (() => {
       const p=sec+"/data",b=streams.get(p);if(!b?.length)continue;
       const rows=propBlocks(b,p);let touched=false;
       for(const r of rows){
-        const owned=prop(r.raw,"COMPONENT",p);if(owned===undefined)continue;
-        const n=Number(owned);
+        const owned=prop(r.raw,"COMPONENT",p);
+        if(owned===undefined)continue;
+        const trimmed=owned.trim();
+        if(!trimmed||trimmed==="-1")continue;
+        if(!/^-?\d+$/.test(trimmed))fail(p,"A "+sec+" record has an unrecognized component owner.");
+        const n=Number(trimmed);
+        if(n<0||n===NONE)continue;
         if(deletedOwners.has(n))fail(p,"A deleted footprint owns an unsupported "+sec+" record.");
+        if(!ownerMap.has(n))fail(p,"A "+sec+" record references an unknown component owner.");
         if(ownerMap.get(n)!==n){r.output=setProp(r.raw,"COMPONENT",String(ownerMap.get(n)),p);touched=true;}
       }
       if(touched)replacements.set(p,writeProps(b,rows));
@@ -1819,16 +1835,37 @@ globalThis.WafflePCBPatch = (() => {
     if(padGone?.size||viaGone?.size)renumberDrillManager(streams,replacements,padGone,padMap,viaGone,viaMap);
     const ppPath="primitiveparameters/data",ppBytes=streams.get(ppPath);
     if(ppBytes?.length){
+      const secByObj=new Map(Object.entries(objectNames).map(([sec,name])=>[name.toLowerCase(),sec]));
       const rows=propBlocks(ppBytes,ppPath),keep=[];let touched=false,oldHdr=0,keptHdr=0;
       for(let i=0;i<rows.length;){
         const r=rows[i];
-        if(prop(r.raw,"PRIMITIVEID",ppPath)===undefined)fail(ppPath,"Unexpected PrimitiveParameters row framing.");
+        const primId=prop(r.raw,"PRIMITIVEID",ppPath);
+        if(primId===undefined)fail(ppPath,"Unexpected PrimitiveParameters row framing.");
         oldHdr++;
         const count=Number(prop(r.raw,"COUNT",ppPath)||0);
         if(!Number.isInteger(count)||count<0||i+1+count>rows.length)fail(ppPath,"Invalid PrimitiveParameters group count.");
-        const m=/^Component#(\d+)$/i.exec(prop(r.raw,"ID",ppPath)||"");
-        if(m&&goneComps.has(Number(m[1]))){touched=true;i+=1+count;continue;}
-        if(m&&compMap.get(Number(m[1]))!==Number(m[1])){r.output=setProp(r.raw,"ID","Component#"+compMap.get(Number(m[1])),ppPath);touched=true;}
+        const idVal=(prop(r.raw,"ID",ppPath)||"").trim();
+        const m=/^([A-Za-z]+)#(\d+)$/.exec(idVal);
+        if(m){
+          const kindKey=m[1].toLowerCase(),idx=Number(m[2]);
+          if(kindKey==="component"){
+            if(goneComps.has(idx)){touched=true;i+=1+count;continue;}
+            if(!compMap.has(idx))fail(ppPath,"PrimitiveParameters references an unknown component index ("+idVal+").");
+            if(compMap.get(idx)!==idx){r.output=setProp(r.raw,"ID",m[1]+"#"+compMap.get(idx),ppPath);touched=true;}
+          }else if(secByObj.has(kindKey)){
+            const sec=secByObj.get(kindKey);
+            if(sectionGone.get(sec)?.has(idx)){touched=true;i+=1+count;continue;}
+            if(sectionMap.has(sec)){
+              const mapped=sectionMap.get(sec).get(idx);
+              if(mapped===undefined)fail(ppPath,"PrimitiveParameters references an unknown primitive index ("+idVal+").");
+              if(mapped!==idx){r.output=setProp(r.raw,"ID",m[1]+"#"+mapped,ppPath);touched=true;}
+            }
+          }else if(sectionGone.size||goneComps.size){
+            fail(ppPath,"PrimitiveParameters references an unsupported primitive group ("+idVal+").");
+          }
+        }else if(primId.trim().toLowerCase()!=="board"&&(sectionGone.size||goneComps.size)){
+          fail(ppPath,"PrimitiveParameters uses an unrecognized ID ("+idVal+").");
+        }
         keptHdr++;
         for(let k=0;k<=count;k++)keep.push(rows[i+k]);
         i+=1+count;
@@ -2268,14 +2305,14 @@ globalThis.WafflePCBPatch = (() => {
           const bLayer=b.layer||"Mechanical 13";
           const lb=R.pcbLayerToByte(bLayer)||69;
           const ln=R.pcbLayerToName(bLayer)||bLayer;
-          const flipped=side!==(b.ownerSide||side),sign=flipped?-1:1;
-          const bSide=flipped?(b.side==="Bottom"?"Top":"Bottom"):(b.side||side);
-          const worldB=q=>Waffle.world([q[0],sign*q[1]],item);
-          const turnB=v=>sign*v-partAngle;
+          const sideFlipped=side!==(b.ownerSide||side);
+          const mirrorX=sideFlipped!==!!item.mirror;
+          const bSide=sideFlipped?(b.side==="Bottom"?"Top":"Bottom"):(b.side||side);
+          const worldB=q=>Waffle.world(mirrorX?[-q[0],q[1]]:q,frame);
           const rings=(b.rings||[]).map(r=>r.map(worldB));
-          const contourB=b.contour?.length?b.contour.map(g=>g.kind==="line"?{kind:"line",a:worldB(g.a),b:worldB(g.b)}:{...g,c:worldB(g.c),start:turnB(g.start),end:turnB(g.end),ccw:flipped?!g.ccw:g.ccw}):null;
+          const contourB=b.contour?.length?b.contour.map(g=>g.kind==="line"?{kind:"line",a:worldB(g.a),b:worldB(g.b)}:Waffle.transformArc(g,worldB,partAngle,mirrorX)):null;
           const atW=worldB(b.at||[0,0]);
-          const rot2d=R.mod(sign*(b.angle||0)-partAngle,360);
+          const rot2d=R.mod((mirrorX?180-(b.angle||0):(b.angle||0))-partAngle,360);
           const modelType=b.type==="step"?1:b.type==="extruded"?0:(Number(b.modelType)||0);
           const stepInfo=b.type==="step"?ensureStepModel(b,fp,label):null;
           const bFields=[
@@ -2321,32 +2358,32 @@ globalThis.WafflePCBPatch = (() => {
 
     // Flush Components6
     replacements.set(compPath,R.concatBytes([compSrc,...newCompBlocks]));
-    setHeaderCount(streams,replacements,"components6",components.length,components.length+newCompBlocks.length);
+    setHeaderCount(streams,replacements,"components6",components.length,components.length+newCompBlocks.length,true);
     // Flush all primitive streams
     for(const [sec,b] of buckets){
       if(!b.chunks.length)continue;
       const p=sec+"/data",cur=replacements.get(p)||streams.get(p)||new Uint8Array(0);
       replacements.set(p,R.concatBytes([cur,...b.chunks]));
-      setHeaderCount(streams,replacements,sec,b.origCount,b.count);
+      setHeaderCount(streams,replacements,sec,b.origCount,b.count,true);
     }
     if(newModelMeta.length){
       replacements.set("models/data",R.concatBytes([modelSrc,...newModelMeta]));
-      setHeaderCount(streams,replacements,"models",modelRows.length,modelRows.length+newModelMeta.length);
+      setHeaderCount(streams,replacements,"models",modelRows.length,modelRows.length+newModelMeta.length,true);
     }
     if(newGuids.length){
       replacements.set("primitiveguids/data",R.concatBytes([origGuids,...newGuids]));
-      setHeaderCount(streams,replacements,"primitiveguids",origGuids.length/24,origGuids.length/24+newGuids.length);
+      setHeaderCount(streams,replacements,"primitiveguids",origGuids.length/24,origGuids.length/24+newGuids.length,true);
     }
     if(newUidInfos.length){
       const origCount=propBlocks(origUidInfo,"uniqueidprimitiveinformation/data").length;
       replacements.set("uniqueidprimitiveinformation/data",R.concatBytes([origUidInfo,...newUidInfos]));
-      setHeaderCount(streams,replacements,"uniqueidprimitiveinformation",origCount,origCount+newUidInfos.length);
+      setHeaderCount(streams,replacements,"uniqueidprimitiveinformation",origCount,origCount+newUidInfos.length,true);
     }
     if(newParamBlocks.length){
       const origHdr=streams.get("primitiveparameters/header");
       const oldCount=origHdr?.length===4?new DataView(origHdr.buffer,origHdr.byteOffset,origHdr.byteLength).getUint32(0,true):0;
       replacements.set("primitiveparameters/data",R.concatBytes([origPP||new Uint8Array(0),...newParamBlocks]));
-      setHeaderCount(streams,replacements,"primitiveparameters",oldCount,oldCount+newParamHeaders);
+      setHeaderCount(streams,replacements,"primitiveparameters",oldCount,oldCount+newParamHeaders,true);
     }
     return {replacements,records,changes,appended};
   }

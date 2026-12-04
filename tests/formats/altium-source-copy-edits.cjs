@@ -654,4 +654,403 @@ const pairsPcbBytes = fs.readFileSync(pairsPcbPath);
   console.log("PASS PCB arbitrary-angle rotation (37.5° -> 0°) with all primitive kinds (pad/track/arc/fill/text/region+arc+hole/3D body)");
 }
 
+// ============================================================================
+// 9. Reviewer regression tests (Findings 1 through 8)
+// ============================================================================
+{
+  const R = WaffleAltiumRecords;
+  const count4 = n => R.u32Bytes(n);
+  const propRec = s => R.textBlock(s);
+  const mmTicks = v => Math.round(v / R.TICK);
+  const assertNoDuplicateCfbStorages = bytes => {
+    const cfb = CFB.read(bytes, {type: "array"});
+    const seen = new Map();
+    for (let i = 0; i < cfb.FullPaths.length; i++) {
+      if (cfb.FileIndex[i]?.type === 0) continue; // unused OLE directory sector padding slot
+      const fp = cfb.FullPaths[i], low = fp.toLowerCase();
+      assert.ok(!seen.has(low), "Duplicate case-colliding CFB path: " + fp + " vs " + seen.get(low));
+      seen.set(low, fp);
+    }
+    return cfb;
+  };
+
+  // --- Finding 1A: Existing Models/ storage gets canonical /Models/<N> with no duplicate models/ sibling ---
+  {
+    const prj = readPcb("PiDP11IOExpander.PcbDoc", pidpPcbBytes);
+    const doc = prj.documents[0];
+    const beforeModels = streamCount(pidpPcbBytes, "models");
+    const stepText = "ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n";
+    const modelId = R.guid("w5-finding1-step");
+    const zlibBytes = globalThis.WaffleAltiumLibraryExport?.zlibCompress?.(new TextEncoder().encode(stepText))
+      || require("node:zlib").deflateSync(Buffer.from(stepText));
+    const zlibB64 = Buffer.from(zlibBytes).toString("base64");
+    const def = {
+      id: Waffle.id(), name: "W5_STEP_PKG", category: "PCB footprints", prefix: "U", value: "STEP_TEST",
+      footprint: {
+        name: "W5_STEP_PKG",
+        pads: [{kind: "pad", number: "1", x: 0, y: 0, w: 1.0, h: 1.0, shape: "rect", angle: 0, layer: "Top"}],
+        shapes: [],
+        bodyModels: [{id: modelId, file: "w5-test.step", zlib: zlibB64, checksum: 12345}]
+      }
+    };
+    prj.library.push(def);
+    doc.items.push({
+      id: Waffle.id(), kind: "part", def: def.id, ref: "U88", value: "STEP_TEST",
+      x: 50, y: -30, angle: 0, layer: "Top", pinNets: {},
+      bodies3d: [{
+        type: "step", layer: "Mechanical 13", side: "Top", ownerSide: "Top",
+        rings: [[[-1, -1], [1, -1], [1, 1], [-1, 1]]],
+        identifier: "STEP_BODY", modelId,
+        at: [0, 0], angle: 0, rotation: [0, 0, 0], dz: 0, minZ: 0, maxZ: 2.0, color: 0, opacity: 1
+      }]
+    });
+    const out = WaffleSourceCopy.prepare(doc, prj.library, pidpPcbBytes, {project: prj});
+    const cfb = assertNoDuplicateCfbStorages(out.bytes);
+    assert.ok(cfb.FullPaths.includes("Root Entry/Models/" + beforeModels), "STEP stream added under existing Root Entry/Models/");
+    assert.equal(streamCount(out.bytes, "models"), beforeModels + 1);
+  }
+
+  // --- Finding 1B: Minimal board with NO Arcs6/Texts6/WideStrings6/Models creates canonical PascalCase streams + Headers and reopens modern arcs ---
+  {
+    const cfb = CFB.utils.cfb_new();
+    CFB.utils.cfb_add(cfb, "/Board6/Header", count4(1));
+    CFB.utils.cfb_add(cfb, "/Board6/Data", propRec("VX0=0mil|VY0=0mil|VX1=2000mil|VY1=0mil|VX2=2000mil|VY2=2000mil|VX3=0mil|VY3=2000mil"));
+    CFB.utils.cfb_add(cfb, "/Nets6/Header", count4(1));
+    CFB.utils.cfb_add(cfb, "/Nets6/Data", propRec("NAME=GND|UNIQUEID=AAAAAAAA"));
+    CFB.utils.cfb_add(cfb, "/Components6/Header", count4(0));
+    CFB.utils.cfb_add(cfb, "/Components6/Data", new Uint8Array(0));
+    CFB.utils.cfb_add(cfb, "/Pads6/Header", count4(0));
+    CFB.utils.cfb_add(cfb, "/Pads6/Data", new Uint8Array(0));
+    const minBytes = Buffer.from(CFB.write(cfb, {type: "buffer"}));
+
+    const prj = readPcb("MinimalNoArcs.PcbDoc", minBytes);
+    const doc = prj.documents[0];
+    const def = {
+      id: Waffle.id(), name: "MIN_ARC_FP", category: "PCB footprints", prefix: "D", value: "ARC",
+      footprint: {
+        name: "MIN_ARC_FP",
+        pads: [{kind: "pad", number: "1", x: 0, y: 0, w: 1.0, h: 1.0, shape: "rect", angle: 0, layer: "Top"}],
+        shapes: [
+          {kind: "path", points: [[1, 0], [Math.SQRT1_2, -Math.SQRT1_2], [0, -1]], arc: {kind: "arc", c: [0, 0], r: 1, start: 0, end: 90, ccw: true}, closed: false, fill: false, width: 0.15, layer: "Silk", style: "silk"},
+          {kind: "text", x: 0, y: 2, text: "LBL", size: 1.0, width: 0.15, angle: 0, layer: "Silk", style: "silk"}
+        ]
+      }
+    };
+    prj.library.push(def);
+    doc.items.push({id: Waffle.id(), kind: "part", def: def.id, ref: "D1", value: "ARC", x: 10, y: -10, angle: 0, layer: "Top", pinNets: {"1": "GND"}});
+    const out = WaffleSourceCopy.prepare(doc, prj.library, minBytes, {project: prj});
+    const outCfb = assertNoDuplicateCfbStorages(out.bytes);
+    for (const p of ["Root Entry/Arcs6/Data", "Root Entry/Arcs6/Header", "Root Entry/Texts6/Data", "Root Entry/Texts6/Header", "Root Entry/WideStrings6/Data", "Root Entry/WideStrings6/Header"]) {
+      assert.ok(outCfb.FullPaths.includes(p), "Expected canonical CFB entry " + p);
+    }
+    assert.equal(streamCount(out.bytes, "arcs6"), 1);
+    assert.equal(streamCount(out.bytes, "texts6"), 3);
+    assert.equal(streamCount(out.bytes, "widestrings6"), 3);
+    console.log("PASS Finding 1: canonical CFB storage resolution, new section Headers & modern-arc reopen");
+  }
+
+  // --- Finding 2: deleteFootprints preserves COMPONENT=-1 / 65535 in Polygons6 & EmbeddedBoards6 and refuses deleted/unknown owners ---
+  {
+    const mkBoardWithPoly = (polyCompVal, embCompVal) => {
+      const cfb = CFB.utils.cfb_new();
+      CFB.utils.cfb_add(cfb, "/Board6/Header", count4(1));
+      CFB.utils.cfb_add(cfb, "/Board6/Data", propRec("VX0=0mil|VY0=0mil|VX1=2000mil|VY1=0mil|VX2=2000mil|VY2=2000mil|VX3=0mil|VY3=2000mil"));
+      CFB.utils.cfb_add(cfb, "/Nets6/Header", count4(1));
+      CFB.utils.cfb_add(cfb, "/Nets6/Data", propRec("NAME=GND|UNIQUEID=AAAAAAAA"));
+      CFB.utils.cfb_add(cfb, "/Components6/Header", count4(2));
+      CFB.utils.cfb_add(cfb, "/Components6/Data", R.concatBytes([
+        propRec("LAYER=TOP|X=200mil|Y=200mil|ROTATION= 0.00000000000000E+0000|PATTERN=P1|SOURCEDESIGNATOR=U1|COMMENT=A|UNIQUEID=U1AAAAAA"),
+        propRec("LAYER=TOP|X=600mil|Y=200mil|ROTATION= 0.00000000000000E+0000|PATTERN=P2|SOURCEDESIGNATOR=U2|COMMENT=B|UNIQUEID=U2BBBBBB")
+      ]));
+      CFB.utils.cfb_add(cfb, "/Polygons6/Header", count4(1));
+      CFB.utils.cfb_add(cfb, "/Polygons6/Data", propRec("LAYER=TOP|NET=0|COMPONENT=" + polyCompVal + "|SA0=0|SA1=0|SA2=0|SA3=0|VX0=100mil|VY0=100mil|VX1=300mil|VY1=100mil|VX2=300mil|VY2=300mil|VX3=100mil|VY3=300mil|KIND=0|UNIQUEID=POLYAAAA"));
+      if (embCompVal !== undefined) {
+        CFB.utils.cfb_add(cfb, "/EmbeddedBoards6/Header", count4(1));
+        CFB.utils.cfb_add(cfb, "/EmbeddedBoards6/Data", propRec("COMPONENT=" + embCompVal + "|UNIQUEID=EMBDAAAA"));
+      }
+      return Buffer.from(CFB.write(cfb, {type: "buffer"}));
+    };
+    const safeBytes = mkBoardWithPoly("-1", "-1");
+    const sStreams = WaffleIO.streams(safeBytes);
+    const planOk = WafflePCBPatch.plan(sStreams, [], {removals: [{kind: "part", ref: "U1", sourceRecord: "components6/data#0"}]});
+    const outPoly = planOk.replacements.get("polygons6/data") || sStreams.get("polygons6/data");
+    const outEmb = planOk.replacements.get("embeddedboards6/data") || sStreams.get("embeddedboards6/data");
+    assert.ok(Buffer.from(outPoly).toString("latin1").includes("COMPONENT=-1"), "Polygons6 COMPONENT=-1 untouched");
+    assert.ok(!Buffer.from(outPoly).toString("latin1").includes("undefined"), "no COMPONENT=undefined corruption");
+    assert.ok(Buffer.from(outEmb).toString("latin1").includes("COMPONENT=-1"), "EmbeddedBoards6 COMPONENT=-1 untouched");
+
+    const ownedByDeleted = mkBoardWithPoly("0");
+    assert.throws(() => WafflePCBPatch.plan(WaffleIO.streams(ownedByDeleted), [], {removals: [{kind: "part", ref: "U1", sourceRecord: "components6/data#0"}]}), /deleted footprint owns an unsupported polygons6/i);
+    const unknownOwner = mkBoardWithPoly("99");
+    assert.throws(() => WafflePCBPatch.plan(WaffleIO.streams(unknownOwner), [], {removals: [{kind: "part", ref: "U1", sourceRecord: "components6/data#0"}]}), /unknown component owner/i);
+    console.log("PASS Finding 2: Polygons6 & EmbeddedBoards6 COMPONENT=-1 guard and refusal on deleted/unknown owner");
+  }
+
+  // --- Finding 3: patchPadFrame refuses full per-layer pad stack (geom[62]>1) & short geom bounds for plated/stackMode ---
+  {
+    const mkPadStream = (geomLen, stackModeByte) => {
+      const geom = new Uint8Array(geomLen), dv = new DataView(geom.buffer);
+      geom[0] = 74; geom[1] = 4;
+      dv.setUint16(3, 0xffff, true); dv.setUint16(5, 0xffff, true); dv.setUint16(7, 0xffff, true);
+      dv.setUint16(9, 0xffff, true); dv.setUint16(11, 0xffff, true);
+      dv.setInt32(13, mmTicks(5), true); dv.setInt32(17, mmTicks(5), true);
+      const sz = mmTicks(1.5);
+      dv.setInt32(21, sz, true); dv.setInt32(25, sz, true); dv.setInt32(29, sz, true); dv.setInt32(33, sz, true); dv.setInt32(37, sz, true); dv.setInt32(41, sz, true);
+      dv.setInt32(45, mmTicks(0.8), true);
+      geom[49] = 1; geom[50] = 1; geom[51] = 1;
+      if (geomLen > 60) geom[60] = 1;
+      if (geomLen > 62) geom[62] = stackModeByte;
+      const nul = R.shortStringBytes(""), sig = R.shortStringBytes("|&|0");
+      return R.concatBytes([
+        new Uint8Array([2]), R.binaryFrame(R.shortStringBytes("1")),
+        R.binaryFrame(nul), R.binaryFrame(sig), R.binaryFrame(nul),
+        R.binaryFrame(geom), R.binaryFrame(new Uint8Array(0))
+      ]);
+    };
+    const mkPadStreams = (geomLen, stackModeByte) => new Map([
+      ["nets6/data", new Uint8Array(0)], ["nets6/header", count4(0)],
+      ["pads6/data", mkPadStream(geomLen, stackModeByte)], ["pads6/header", count4(1)]
+    ]);
+    const basePad = {kind: "pad", sourceRecord: "pads6/data#0", number: "1", x: 5, y: -5, w: 1.5, h: 1.5, shape: "round", drill: 0.8, angle: 0, layer: "Multi", plated: true, net: ""};
+    assert.throws(() => WafflePCBPatch.plan(mkPadStreams(120, 2), [{before: basePad, after: {...basePad, w: 2.0}}]), /full per-layer pad stack/i);
+    assert.throws(() => WafflePCBPatch.plan(mkPadStreams(60, 0), [{before: basePad, after: {...basePad, plated: false}}]), /too short for the plated flag/i);
+    assert.throws(() => WafflePCBPatch.plan(mkPadStreams(60, 0), [{before: basePad, after: {...basePad, stackMode: "tmb", padStack: {Top: {w: 1.5, h: 1.5, shape: "round"}, Mid: {w: 1.5, h: 1.5, shape: "round"}, Bottom: {w: 1.5, h: 1.5, shape: "round"}}}}]), /too short for pad stack mode/i);
+    console.log("PASS Finding 3: patchPadFrame refuses full per-layer pad stacks & short-geom plated/stackMode edits");
+  }
+
+  // --- Finding 4: PrimitiveParameters drops/remaps non-component groups (Pad#, Track#, etc.) and refuses unknown ID ---
+  {
+    const mkPadOwned = (owner, x) => {
+      const geom = new Uint8Array(120), dv = new DataView(geom.buffer);
+      geom[0] = 1; geom[1] = 4;
+      dv.setUint16(3, 0xffff, true); dv.setUint16(5, 0xffff, true); dv.setUint16(7, owner, true);
+      dv.setUint16(9, 0xffff, true); dv.setUint16(11, 0xffff, true);
+      dv.setInt32(13, mmTicks(x), true); dv.setInt32(17, 0, true);
+      dv.setInt32(21, mmTicks(1), true); dv.setInt32(25, mmTicks(1), true);
+      geom[49] = 2; geom[50] = 2; geom[51] = 2; geom[60] = 1;
+      const nul = R.shortStringBytes(""), sig = R.shortStringBytes("|&|0");
+      return R.concatBytes([new Uint8Array([2]), R.binaryFrame(R.shortStringBytes("1")), R.binaryFrame(nul), R.binaryFrame(sig), R.binaryFrame(nul), R.binaryFrame(geom), R.binaryFrame(new Uint8Array(0))]);
+    };
+    const mkTrackOwned = (owner, x) => {
+      const geom = new Uint8Array(49), dv = new DataView(geom.buffer);
+      geom[0] = 33; geom[1] = 4;
+      dv.setUint16(3, 0xffff, true); dv.setUint16(5, 0xffff, true); dv.setUint16(7, owner, true);
+      dv.setUint16(9, 0xffff, true); dv.setUint16(11, 0xffff, true);
+      dv.setInt32(13, mmTicks(x), true); dv.setInt32(21, mmTicks(x + 1), true);
+      dv.setInt32(29, mmTicks(0.15), true);
+      return R.concatBytes([new Uint8Array([4]), R.binaryFrame(geom)]);
+    };
+    const mkPPStreams = ppRecords => new Map([
+      ["board6/header", count4(1)], ["board6/data", propRec("VX0=0mil|VY0=0mil|VX1=1000mil|VY1=0mil|VX2=1000mil|VY2=1000mil|VX3=0mil|VY3=1000mil")],
+      ["components6/header", count4(2)],
+      ["components6/data", R.concatBytes([
+        propRec("LAYER=TOP|X=100mil|Y=100mil|ROTATION= 0.00000000000000E+0000|PATTERN=P|SOURCEDESIGNATOR=U1|COMMENT=A|UNIQUEID=U1AAAAAA"),
+        propRec("LAYER=TOP|X=500mil|Y=100mil|ROTATION= 0.00000000000000E+0000|PATTERN=P|SOURCEDESIGNATOR=U2|COMMENT=B|UNIQUEID=U2BBBBBB")
+      ])],
+      ["pads6/header", count4(2)], ["pads6/data", R.concatBytes([mkPadOwned(0, 2), mkPadOwned(1, 10)])],
+      ["tracks6/header", count4(2)], ["tracks6/data", R.concatBytes([mkTrackOwned(0, 2), mkTrackOwned(1, 10)])],
+      ["primitiveparameters/header", count4(ppRecords.length / 2)],
+      ["primitiveparameters/data", R.concatBytes(ppRecords.map(propRec))]
+    ]);
+    const ppGood = mkPPStreams([
+      "PRIMITIVEID=Component|ID=Component#0|COUNT=1", "NAME=K|VALUE=V0",
+      "PRIMITIVEID=Component|ID=Component#1|COUNT=1", "NAME=K|VALUE=V1",
+      "PRIMITIVEID=Pad|ID=Pad#0|COUNT=1", "NAME=P|VALUE=P0",
+      "PRIMITIVEID=Pad|ID=Pad#1|COUNT=1", "NAME=P|VALUE=P1",
+      "PRIMITIVEID=Track|ID=Track#0|COUNT=1", "NAME=T|VALUE=T0",
+      "PRIMITIVEID=Track|ID=Track#1|COUNT=1", "NAME=T|VALUE=T1"
+    ]);
+    const ppRes = WafflePCBPatch.plan(ppGood, [], {removals: [{kind: "part", ref: "U1", sourceRecord: "components6/data#0"}]});
+    const ppOutText = Buffer.from(ppRes.replacements.get("primitiveparameters/data")).toString("latin1");
+    assert.ok(ppOutText.includes("ID=Component#0") && ppOutText.includes("VALUE=V1") && !ppOutText.includes("VALUE=V0"));
+    assert.ok(ppOutText.includes("ID=Pad#0") && ppOutText.includes("VALUE=P1") && !ppOutText.includes("VALUE=P0"));
+    assert.ok(ppOutText.includes("ID=Track#0") && ppOutText.includes("VALUE=T1") && !ppOutText.includes("VALUE=T0"));
+    assert.equal(new DataView(ppRes.replacements.get("primitiveparameters/header").buffer).getUint32(0, true), 3);
+
+    const ppBad = mkPPStreams(["PRIMITIVEID=Custom|ID=WeirdPrim#0|COUNT=1", "NAME=X|VALUE=Y"]);
+    assert.throws(() => WafflePCBPatch.plan(ppBad, [], {removals: [{kind: "part", ref: "U1", sourceRecord: "components6/data#0"}]}), /unsupported primitive group/i);
+    console.log("PASS Finding 4: PrimitiveParameters drops/remaps Pad#/Track# groups and refuses unrecognized IDs");
+  }
+
+  // --- Finding 5: Bottom-side added part with asymmetric library fp.bodies3d (X-flip, not Y-flip) ---
+  {
+    const prj = readPcb("PiDP11IOExpander.PcbDoc", pidpPcbBytes);
+    const doc = prj.documents[0];
+    const asymRings = [[[-1.0, -0.5], [2.0, -0.5], [2.0, 1.0], [-1.0, 0.2]]];
+    const botDef = {
+      id: Waffle.id(), name: "W5_BOT_BODY", category: "PCB footprints", prefix: "Q", value: "BOT_Q",
+      footprint: {
+        name: "W5_BOT_BODY",
+        pads: [{kind: "pad", number: "1", x: 0, y: 0, w: 1.0, h: 1.0, shape: "rect", angle: 0, layer: "Bottom"}],
+        shapes: [],
+        bodies3d: [{
+          type: "extruded", layer: "Mechanical 13", side: "Top", ownerSide: "Top",
+          rings: asymRings, identifier: "ASYM_LIB_BODY", modelId: R.guid("w5-bot-asym"),
+          at: [1.2, -0.5], angle: 25, rotation: [0, 0, 0], dz: 0, minZ: 0, maxZ: 1.8, color: 0x224466, opacity: 1
+        }]
+      }
+    };
+    prj.library.push(botDef);
+    doc.items.push({
+      id: Waffle.id(), kind: "part", def: botDef.id, ref: "Q77", value: "BOT_Q",
+      x: 42, y: -22, angle: 30, layer: "Bottom", pinNets: {}
+    });
+    const out = WaffleSourceCopy.prepare(doc, prj.library, pidpPcbBytes, {project: prj});
+    const re = readPcb(out.name, out.bytes);
+    const rQ = re.documents[0].items.find(i => i.kind === "part" && i.ref === "Q77");
+    assert.ok(rQ && rQ.bodies3d?.length === 1);
+    const rb = rQ.bodies3d[0];
+    assert.equal(rb.side, "Bottom");
+    assert.equal(rb.ownerSide, "Bottom");
+    assert.ok(close(rb.at[0], -1.2, 1e-4) && close(rb.at[1], -0.5, 1e-4), "X-reflected at (not Y-reflected)");
+    assert.ok(closeAng(rb.angle, 155, 0.01), "angle reflected to 180 - 25 = 155°");
+    assert.ok(close(rb.rings[0][1][0], -2.0, 1e-4) && close(rb.rings[0][1][1], -0.5, 1e-4), "rings X-reflected");
+    console.log("PASS Finding 5: Bottom-side added part with library fp.bodies3d reflects X cleanly");
+  }
+
+  // --- Finding 6: SchDoc deleteParts + appendWiring in the SAME save preserves style template lookup ---
+  {
+    const prj = readSch("PiDP11IOExpander.SchDoc", pidpSchBytes);
+    const doc = prj.documents[0];
+    // Delete a component whose record precedes surviving wires/junctions, AND append a wire + junction with explicit schPaint
+    const firstPart = doc.items.find(i => i.kind === "part" && i.schSource?.role === "part");
+    const sampleWire = doc.items.find(i => i.kind === "wire" && i.schSource && i.schSource.record > firstPart.schSource.record);
+    const sampleJunc = doc.items.find(i => i.kind === "junction" && i.schSource && i.schSource.record > firstPart.schSource.record);
+    assert.ok(firstPart && sampleWire && sampleJunc, "fixture has wires/junctions after first component");
+    doc.items.splice(doc.items.indexOf(firstPart), 1);
+    doc.items.push(
+      {id: Waffle.id(), kind: "wire", points: [[20, -20], [30, -20]], ...(sampleWire.schPaint ? {schPaint: clone(sampleWire.schPaint)} : {})},
+      {id: Waffle.id(), kind: "junction", x: 25, y: -20, ...(sampleJunc.schPaint ? {schPaint: clone(sampleJunc.schPaint)} : {})}
+    );
+    const out = WaffleSourceCopy.prepare(doc, prj.library, pidpSchBytes, {project: prj});
+    const re = readSch(out.name, out.bytes);
+    assert.equal(re.documents[0].items.find(i => i.kind === "part" && i.ref === firstPart.ref), undefined);
+    assert.ok(re.documents[0].items.some(i => i.kind === "junction" && close(i.x, 25, 1e-3) && close(i.y, -20, 1e-3)));
+    console.log("PASS Finding 6: SchDoc deleteParts + appendWiring in the same save remaps style templates");
+  }
+
+  // --- Finding 7: SchDoc SecondaryRadius_Frac-only ellipse, component-owned RECORD=17/25, and hidden-pin lead guard ---
+  {
+    // 7A: transformOwned with SecondaryRadius_Frac-only RECORD=8 and component-owned RECORD=17 & RECORD=25
+    const packSch = recs => R.concatBytes(recs.map(s => R.textBlock(s)));
+    const fileHdr = packSch([
+      "HEADER=Protel for Windows - Schematic Capture Binary File Version 5.0|WEIGHT=6|MINORVERSION=2|UNIQUEID=HDRAAAAA",
+      "RECORD=31|FONTIDCOUNT=1|SIZE1=10|FONTNAME1=Times New Roman",
+      "RECORD=1|LIBREFERENCE=T|LOCATION.X=100|LOCATION.Y=100|CURRENTPARTID=1|PARTCOUNT=2|DISPLAYMODE=0|ORIENTATION=0|UNIQUEID=COMPAAAA",
+      "RECORD=34|OWNERINDEX=1|OWNERPARTID=1|NAME=Designator|TEXT=U1|LOCATION.X=100|LOCATION.Y=120",
+      "RECORD=8|OWNERINDEX=1|OWNERPARTID=1|LOCATION.X=110|LOCATION.Y=100|RADIUS=5|SECONDARYRADIUS_FRAC=50000|ISSOLID=T",
+      "RECORD=17|OWNERINDEX=1|OWNERPARTID=1|LOCATION.X=100|LOCATION.Y=105|ORIENTATION=0|JUSTIFICATION=0|TEXT=PWR",
+      "RECORD=25|OWNERINDEX=1|OWNERPARTID=1|LOCATION.X=100|LOCATION.Y=95|ORIENTATION=0|JUSTIFICATION=0|TEXT=NET"
+    ]);
+    const beforePart = {kind: "part", ref: "U1", x: 100 * 0.254, y: -100 * 0.254, angle: 0, mirror: false, schSource: {record: 1, role: "part"}};
+    const afterPart = {...beforePart, angle: 90, mirror: true};
+    const plan = WaffleSchPatch.plan(new Map([["fileheader", fileHdr]]), [{before: beforePart, after: afterPart}], {});
+    const patchedText = Buffer.from(plan.replacements.get("fileheader")).toString("latin1");
+    assert.ok(/RECORD=8\|[^\0]*RADIUS_FRAC=50000/i.test(patchedText) && /RECORD=8\|[^\0]*SECONDARYRADIUS=5/i.test(patchedText), "SecondaryRadius_Frac swapped with Radius on 90° turn");
+    assert.ok(/RECORD=17\|[^\0]*ORIENTATION=3[^\0]*JUSTIFICATION=2/i.test(patchedText), "component-owned RECORD=17 updated Orientation & Justification");
+    assert.ok(/RECORD=25\|[^\0]*ORIENTATION=3[^\0]*JUSTIFICATION=2/i.test(patchedText), "component-owned RECORD=25 updated Orientation & Justification");
+
+    // 7B: appendParts does not consume a visible body line segment as a hidden pin's lead
+    const prj = readSch("PiDP11IOExpander.SchDoc", pidpSchBytes);
+    const doc = prj.documents[0];
+    const hidDef = {
+      id: Waffle.id(), name: "W5_HIDDEN_PIN_SYM", category: "Test", prefix: "U", value: "HID",
+      footprintName: "SOIC-8",
+      symbol: {
+        pins: [
+          {number: "1", name: "IN", x: -5.08, y: 0, electrical: "input"},
+          {number: "2", name: "VCC", x: 0, y: -2.54, electrical: "power", hidden: true}
+        ],
+        shapes: [
+          {kind: "path", points: [[-5.08, 0], [-2.54, 0]], closed: false, fill: false},
+          {kind: "path", points: [[0, -2.54], [2.54, -2.54]], closed: false, fill: false},
+          {kind: "path", points: [[-2.54, -2.54], [2.54, -2.54], [2.54, 2.54], [-2.54, 2.54]], closed: true, fill: true}
+        ]
+      }
+    };
+    prj.library.push(hidDef);
+    doc.items.push({id: Waffle.id(), kind: "part", def: hidDef.id, ref: "U905", value: "HID", x: 130, y: -70, angle: 0, pinNets: {}});
+    const out = WaffleSourceCopy.prepare(doc, prj.library, pidpSchBytes, {project: prj});
+    const outText = Buffer.from(WaffleIO.streams(out.bytes).get("fileheader")).toString("latin1");
+    assert.ok(/RECORD=2\|[^\0]*PINLENGTH=0[^\0]*NAME=VCC/i.test(outText), "hidden pin keeps PinLength=0 instead of consuming body segment");
+    console.log("PASS Finding 7: SecondaryRadius_Frac swap, component-owned RECORD=17/25, and hidden-pin lead guard");
+  }
+
+  // --- Finding 8: Multi-part SchDoc added symbol (gate 2 + electrical), bodyModels tampering refusal, TMB Top.w=0 ---
+  {
+    // 8A: Multi-part added schematic component (2 gates, placed as gate 2)
+    const prj = readSch("PiDP11IOExpander.SchDoc", pidpSchBytes);
+    const doc = prj.documents[0];
+    const mpDef = {
+      id: Waffle.id(), name: "W5_DUAL_GATE", category: "Logic", prefix: "U", value: "74HC00",
+      footprintName: "SOIC-14",
+      symbol: {
+        parts: 2,
+        pins: [
+          {number: "1", name: "1A", x: -5.08, y: -2.54, part: 1, electrical: "input"},
+          {number: "3", name: "1Y", x: 5.08, y: 0, part: 1, electrical: "output"},
+          {number: "4", name: "2A", x: -5.08, y: -2.54, part: 2, electrical: "input"},
+          {number: "6", name: "2Y", x: 5.08, y: 0, part: 2, electrical: "output"}
+        ],
+        shapes: [
+          {kind: "path", points: [[-2.54, -2.54], [2.54, -2.54], [2.54, 2.54], [-2.54, 2.54]], closed: true, fill: true, part: 1},
+          {kind: "path", points: [[-2.54, -2.54], [2.54, -2.54], [2.54, 2.54], [-2.54, 2.54]], closed: true, fill: true, part: 2}
+        ]
+      }
+    };
+    prj.library.push(mpDef);
+    doc.items.push({id: Waffle.id(), kind: "part", def: mpDef.id, ref: "U908", value: "74HC00", part: 2, x: 160, y: -70, angle: 0, pinNets: {}});
+    const out = WaffleSourceCopy.prepare(doc, prj.library, pidpSchBytes, {project: prj});
+    const re = readSch(out.name, out.bytes);
+    const rGate = re.documents[0].items.find(i => i.kind === "part" && i.ref === "U908");
+    assert.ok(rGate && rGate.schPaint?.designatorUnit === 2, "multi-part gate 2 preserved as designatorUnit=2");
+    const rGatePins = Waffle.gate(re.library.find(d => d.id === rGate.def).symbol, rGate).pins;
+    assert.deepEqual(rGatePins.map(p => [p.number, R.pinElectricalCode(p.electrical)]), [["4", 0], ["6", 2]]);
+
+    // 8B: verifyDocument still rejects tampering with a pre-existing bodyModels descriptor even when adding a part
+    const pcbPrj = readPcb("PiDP11IOExpander.PcbDoc", pidpPcbBytes);
+    const pcbDoc = pcbPrj.documents[0];
+    assert.ok(pcbDoc.bodyModels?.length > 0);
+    pcbDoc.bodyModels[0].file = "TAMPERED.STEP";
+    const dummyDef = {
+      id: Waffle.id(), name: "W5_DUMMY", category: "PCB footprints", prefix: "TP", value: "TP",
+      footprint: {name: "W5_DUMMY", pads: [{kind: "pad", number: "1", x: 0, y: 0, w: 1, h: 1, shape: "round", angle: 0, layer: "Top"}], shapes: []}
+    };
+    pcbPrj.library.push(dummyDef);
+    pcbDoc.items.push({id: Waffle.id(), kind: "part", def: dummyDef.id, ref: "TP99", value: "TP", x: 5, y: -5, angle: 0, layer: "Top", pinNets: {}});
+    assert.throws(() => WaffleSourceCopy.prepare(pcbDoc, pcbPrj.library, pidpPcbBytes, {project: pcbPrj}), /bodyModels field changed/i);
+
+    // 8C: TMB pad with Top.w = 0 and Bottom.w > 0 edits cleanly through sourcePadProjection
+    const tmbCfb = CFB.utils.cfb_new();
+    CFB.utils.cfb_add(tmbCfb, "/Board6/Header", count4(1));
+    CFB.utils.cfb_add(tmbCfb, "/Board6/Data", propRec("VX0=0mil|VY0=0mil|VX1=1000mil|VY1=0mil|VX2=1000mil|VY2=1000mil|VX3=0mil|VY3=1000mil"));
+    CFB.utils.cfb_add(tmbCfb, "/Nets6/Header", count4(0));
+    CFB.utils.cfb_add(tmbCfb, "/Nets6/Data", new Uint8Array(0));
+    CFB.utils.cfb_add(tmbCfb, "/Components6/Header", count4(0));
+    CFB.utils.cfb_add(tmbCfb, "/Components6/Data", new Uint8Array(0));
+    const g = new Uint8Array(120), dv = new DataView(g.buffer);
+    g[0] = 74; g[1] = 4; dv.setUint16(3, 0xffff, true); dv.setUint16(5, 0xffff, true); dv.setUint16(7, 0xffff, true); dv.setUint16(9, 0xffff, true); dv.setUint16(11, 0xffff, true);
+    dv.setInt32(13, mmTicks(5), true); dv.setInt32(17, mmTicks(5), true);
+    dv.setInt32(21, 0, true); dv.setInt32(25, 0, true); // Top = 0
+    dv.setInt32(29, 0, true); dv.setInt32(33, 0, true); // Mid = 0
+    dv.setInt32(37, mmTicks(1.8), true); dv.setInt32(41, mmTicks(1.8), true); // Bottom = 1.8
+    dv.setInt32(45, mmTicks(0.8), true);
+    g[49] = 1; g[50] = 1; g[51] = 1; g[60] = 1; g[62] = 1;
+    const nul = R.shortStringBytes(""), sig = R.shortStringBytes("|&|0");
+    CFB.utils.cfb_add(tmbCfb, "/Pads6/Header", count4(1));
+    CFB.utils.cfb_add(tmbCfb, "/Pads6/Data", R.concatBytes([new Uint8Array([2]), R.binaryFrame(R.shortStringBytes("1")), R.binaryFrame(nul), R.binaryFrame(sig), R.binaryFrame(nul), R.binaryFrame(g), R.binaryFrame(new Uint8Array(0))]));
+    const tmbBytes = Buffer.from(CFB.write(tmbCfb, {type: "buffer"}));
+    const tmbPrj = readPcb("TmbZeroTop.PcbDoc", tmbBytes);
+    const tmbPad = tmbPrj.documents[0].items.find(i => i.kind === "pad");
+    assert.equal(tmbPad.padStack.Top.w, 0);
+    tmbPad.padStack.Bottom.w = 2.2; tmbPad.padStack.Bottom.h = 2.2; tmbPad.w = 2.2; tmbPad.h = 2.2;
+    const tmbOut = WaffleSourceCopy.prepare(tmbPrj.documents[0], tmbPrj.library, tmbBytes, {project: tmbPrj});
+    const tmbRe = readPcb(tmbOut.name, tmbOut.bytes);
+    const rTmbPad = tmbRe.documents[0].items.find(i => i.kind === "pad");
+    assert.equal(rTmbPad.padStack.Top.w, 0);
+    assert.ok(close(rTmbPad.padStack.Bottom.w, 2.2));
+    console.log("PASS Finding 8: multi-part added SchDoc gate, bodyModels tamper guard, and Top.w=0 TMB pad");
+  }
+}
+
 console.log("ALL W5 ALTIUM BINARY SOURCE-COPY EDIT TESTS PASSED.");
