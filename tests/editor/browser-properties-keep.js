@@ -117,6 +117,33 @@ module.exports = async function propertiesKeep(browser) {
       same(r, "as one built afresh");
     }
 
+    // A part's placement role names the part it serves (support-placement.js keeps the roles from edit to
+    // edit). The served part moves: the panel and the roles stay. It is renamed: both are made again.
+    {
+      const found = await run(async () => {
+        const h = WaffleNavHost, d = h.doc(); try { await WaffleLazy.need("WaffleSupportPlace"); } catch {}
+        for (const p of d.items.filter(i => i.kind === "part")) {
+          h.select([p.id]); await __quiet(); h.select([p.id]); await __quiet();
+          const text = document.querySelector("#inspector .spc-explain")?.textContent || "";
+          const served = d.items.find(i => i.kind === "part" && i !== p && i.ref && new RegExp("\\b" + i.ref + "\\b").test(text));
+          if (served) return {id: p.id, served: served.id, ref: served.ref, text};
+        }
+        return null;
+      });
+      assert.ok(found, "a part of the demo board has a placement role that names the part it serves");
+      let r = await run(([served]) => { const o = WaffleNavHost.doc().items.find(i => i.id === served); return __after(() => { o.x += .75; o.angle = ((o.angle || 0) + 90) % 360; }, [o]); }, [found.served]);
+      assert.equal(r.kept, true, "the served part moved and turned, the panel stayed");
+      same(r, "served part moved, as afresh");
+      r = await run(([served]) => { const o = WaffleNavHost.doc().items.find(i => i.id === served); return __after(() => { o.ref = o.ref + "9"; }, [o]); }, [found.served]);
+      assert.equal(r.kept, false, "the served part was renamed, the panel was built again");
+      same(r, "served part renamed, as afresh");
+      assert.ok(r.shown.includes(found.ref + "9"), "and the role names it by its new designator: " + r.shown.match(/[^|]*serv[^|]*|[^|]*decoupl[^|]*/i)?.[0]);
+      // The board's own override (a field of the document) turns the role off: the roles are worked out again.
+      r = await run(([id]) => { const d = WaffleNavHost.doc(); return __after(() => { d.sync = {...(d.sync || {}), support: {...(d.sync?.support || {}), [id]: {kind: "none"}}}; }, [{doc: d, items: [], fields: ["sync"]}]); }, [found.id]);
+      same(r, "role turned off, as afresh");
+      assert.ok(r.shown.includes("turned off by hand"), "the role is shown as turned off");
+    }
+
     // The filter section: one node while it would be built the same, a new one when a filter changes.
     {
       await run(async ([id]) => { WaffleNavHost.select([id]); await __frames(); }, [kinds[0][0]]);
