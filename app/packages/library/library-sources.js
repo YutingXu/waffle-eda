@@ -66,6 +66,7 @@ globalThis.WaffleLibrarySources = (() => {
     const L = Lib(), params = obj(def.parameters) ? Object.fromEntries(Object.entries(def.parameters).filter(([, v]) => typeof v !== "object").slice(0, 40).map(([k, v]) => [str(k, 64), str(v)])) : {};
     return {t: "def", id: str(def.id, 128), n: str(def.name), rev: Number.isInteger(def.rev) ? def.rev : 1, hash: L ? L.defHash(def) : null,
       ref: str(def.prefix, 16), val: str(def.value), cat: str(def.category, 128), d: str(def.description, 1024), params,
+      ...(typeof def.state === "string" && def.state ? {st: str(def.state, 24)} : {}),
       ...(def.package ? {pkg: str(def.package)} : {}), ...heightFields(def.height), ...heightFields(def.footprint?.height, "fpHeight"),
       ...(def.symbol ? {pins: pinRows(def.symbol.pins), parts: def.symbol.parts || 1, ...(def.symbol.alternate ? {alt: 1} : {})} : {}),
       ...(def.pinMap ? {pinMap: def.pinMap} : {}),
@@ -406,6 +407,7 @@ globalThis.WaffleLibrarySources = (() => {
   }
   function waffleStub(r, path) {
     return {id: r.id, rev: r.rev, name: r.n, prefix: r.ref || "U", value: r.val, category: r.cat, description: r.d, parameters: r.params || {},
+      ...(r.st ? {state: r.st} : {}),
       ...(r.pkg ? {package: r.pkg} : {}), ...heightFields(r.height),
       ...(r.pins ? {symbol: stubSymbol(r.pins, r.parts, r.alt)} : {}), ...(r.pinMap ? {pinMap: r.pinMap} : {}), ...(r.pads ? {footprint: stubFootprint(r.fpn, r.pads, r.m3, r.fpHeight)} : {}),
       stub: {kind: "atrium", entry: r.id, files: [path], hash: r.hash}};

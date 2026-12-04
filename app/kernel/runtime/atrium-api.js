@@ -388,6 +388,11 @@ globalThis.WaffleAPI = (() => {
           if (!ITEM_KINDS.has(item.kind)) throw Error(label + "unknown object kind " + item.kind + ".");
           if (typeof item.id !== "string" || !item.id || where.has(item.id)) throw Error(label + "the id " + item.id + " is missing or already used.");
           const copy = JSON.parse(JSON.stringify(item));
+          if (copy.kind === "part") {
+            const def = defs.get(copy.def);
+            const obsolete = def && (globalThis.WaffleLibraryStore?.isPlaceable ? !WaffleLibraryStore.isPlaceable(def) : String(def.state || "").trim().toLowerCase() === "obsolete");
+            if (obsolete) throw Error(label + (globalThis.WaffleLibraryStore?.obsoleteMessage ? WaffleLibraryStore.obsoleteMessage(def) : (def.name || def.id) + " is marked obsolete and cannot be placed."));
+          }
           checkItem(d, copy, n);
           where.set(copy.id, {d, item: copy, at: d.items.length, owned: true}); d.items.push(copy); added.push(copy.id);
           break;
@@ -440,6 +445,9 @@ globalThis.WaffleAPI = (() => {
           const def = op.def;
           if (!plain(def) || !jsonSafe(def) || defs.has(def.id)) throw Error(label + "the definition is not plain data or its id is used.");
           const copy = JSON.parse(JSON.stringify(def));
+          if (copy.state != null && !["draft", "review", "released", "deprecated", "obsolete"].includes(String(copy.state).trim().toLowerCase())) {
+            throw Error(label + "unknown lifecycle state " + JSON.stringify(copy.state) + ".");
+          }
           try { A.validate({format: "atrium", version: 1, name: "check", library: [copy], documents: [A.sheet("schematic", "check")]}); }
           catch { throw Error(label + "definition " + copy.id + " is not valid."); }
           project.library.push(copy); defs.set(copy.id, copy);

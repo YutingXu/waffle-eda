@@ -127,7 +127,7 @@ globalThis.WaffleLibraryView = (() => {
     const filterBar = el("div", "lib-ws-filters");
     const facetChips = new Map();
     const facetGroup = k.chips([], "Parameter filters");
-    const WS_FACETS = [["package", "Package"], ["value", "Value"], ["mounting", "Mounting"], ["pins", "Pins"], ["tolerance", "Tolerance"], ["voltage", "Voltage"]];
+    const WS_FACETS = [["state", "Lifecycle"], ["package", "Package"], ["value", "Value"], ["mounting", "Mounting"], ["pins", "Pins"], ["tolerance", "Tolerance"], ["voltage", "Voltage"]];
     for (const [fk, label] of WS_FACETS) {
       const btn = el("button", "ui-chip");
       btn.type = "button";
@@ -273,16 +273,20 @@ globalThis.WaffleLibraryView = (() => {
       const cPins = el("td", "is-number", entry.facts.pins ? String(entry.facts.pins) : "—");
       const cPlaced = el("td", "is-number", entry.used ? String(entry.used) : "—");
       const cStatus = el("td");
-      if (entry.issues) cStatus.append(k.badge(entry.issues + (entry.issues === 1 ? " issue" : " issues"), "warning"));
+      const life = ROWS().lifecycleInfo(def);
+      const lifeBadge = k.badge(life.label, life.tone);
+      lifeBadge.title = "Lifecycle: " + life.label + (life.placeable ? "" : " (cannot be placed)");
+      cStatus.append(lifeBadge);
+      if (entry.issues) cStatus.append(" ", k.badge(entry.issues + (entry.issues === 1 ? " issue" : " issues"), "warning"));
       else if (entry.status) {
         // A short label; the state's sentence is the badge's tooltip.
         const badge = k.badge(api.stateLabel(entry.status), api.STATE_TONE[entry.status.state]);
         badge.title = api.stateText(entry.status);
-        cStatus.append(badge);
+        cStatus.append(" ", badge);
       }
-      else if (def.libraryRef && !S.lib) cStatus.append(k.badge("Current", "success"));
-      else if (!S.lib) cStatus.append(k.badge("Local"));
-      else if (entry.inProject) cStatus.append(k.badge("In project", "success"));
+      else if (def.libraryRef && !S.lib) cStatus.append(" ", k.badge("Current", "success"));
+      else if (entry.inProject) cStatus.append(" ", k.badge("In project", "success"));
+      tr.dataset.lifecycle = life.state;
       tr.append(cIcons, cName, cVal, cPkg, cPins, cPlaced, cStatus);
 
       tr.addEventListener("click", () => select(def.id));
@@ -616,6 +620,7 @@ globalThis.WaffleLibraryView = (() => {
         tabbed: true, activeTab: S.inspTab, onTab: t => { S.inspTab = t; renderInspector(); },
         currentKind: kind,
         onReviewUpdate: status?.src && !status.same ? () => reviewUpdates([{def, lib: status.lib, src: status.src}]) : null,
+        onChangeLifecycle: next => setLifecycle(def, next),
         actions: {
           place: knd => place(def, knd),
           editSymbol: () => editSelected(def.id, "schematic"),
@@ -638,6 +643,20 @@ globalThis.WaffleLibraryView = (() => {
     }
 
     function runEdit(fn, msg) { try { ctx.edit(fn); if (msg) ctx.info?.(msg); render(); } catch (e) { ctx.info?.(e.message); } }
+    function setLifecycle(def, next) {
+      const ST = G.WaffleLibraryStore;
+      try {
+        const live = project().library.find(d => d.id === def.id);
+        if (!live) return false;
+        const check = ST?.canTransition ? ST.canTransition(live, next, {project: project()}) : {ok: true, state: next, warnings: []};
+        if (!check.ok) { ctx.info?.(check.errors[0]); return false; }
+        ctx.edit(() => { if (ST?.setLifecycle) ST.setLifecycle(live, next); else live.state = next; });
+        const label = (ST?.LIFECYCLE_LABELS?.[next]) || next;
+        ctx.info?.(live.name + " marked " + label + (check.warnings?.length ? " (" + check.warnings[0] + ")" : ""));
+        render();
+        return true;
+      } catch (e) { ctx.info?.(e.message); return false; }
+    }
     const kindFor = def => currentKind() === "pcb" && def.footprint ? "pcb" : def.symbol ? "schematic" : "pcb";
     function placeEntry(lib, def, kind = kindFor(def)) { if (lib) placeFromSource(lib, def, kind); else place(def, kind); }
     function place(def, kind) { ROWS().place(ctx, def, kind); }
@@ -671,6 +690,10 @@ globalThis.WaffleLibraryView = (() => {
       return exact;
     }
     function placeFromSource(lib, def, kind) {
+      if (!ROWS().lifecycleInfo(def).placeable) {
+        ctx.info?.(ROWS().obsoleteMsg(def));
+        return;
+      }
       if (def.stub) {
         const current = guard(lib, true);
         G.WaffleLibrarySources.load(lib, def.id).then(full => { if (current()) placeFromSource(lib, full, kind); }, e => { if (current()) ctx.info?.(e.message); });

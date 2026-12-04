@@ -63,19 +63,21 @@ globalThis.WaffleAuthorV2 = (() => {
     if (m.pins != null && pinCount(d) !== m.pins) return -1;
     return s;
   }
+  const lifecycleOf = d => globalThis.WaffleLibraryStore?.lifecycleOf ? WaffleLibraryStore.lifecycleOf(d) : (typeof d?.state === "string" && d.state.trim() ? d.state.trim().toLowerCase() : "draft");
+  const isPlaceable = d => lifecycleOf(d) !== "obsolete";
   function search(p, a) {
     const q = words(a.query), m = a.match || {}, sources = new Set(a.sources || ["project", "starter", "builtin"]);
     const hits = [];
     for (const e of pool(p)) {
       if (!sources.has(e.source)) continue;
-      if (a.placeable !== false && !e.d.symbol) continue;
+      if (a.placeable !== false && (!e.d.symbol || !isPlaceable(e.d))) continue;
       const s = score(e, q, m);
       if (s >= 0) hits.push({...e, score: s});
     }
     hits.sort((x, y) => y.score - x.score || RANK[y.source] - RANK[x.source] || String(x.d.name).localeCompare(String(y.d.name)) || String(x.d.id).localeCompare(String(y.d.id)));
     return hits;
   }
-  const row = h => ({def_id: h.d.id, source: h.source, score: h.score, placeable: !!h.d.symbol, has_footprint: !!h.d.footprint, pins: pinCount(h.d),
+  const row = h => ({def_id: h.d.id, source: h.source, score: h.score, state: lifecycleOf(h.d), placeable: !!h.d.symbol && isPlaceable(h.d), has_footprint: !!h.d.footprint, pins: pinCount(h.d),
     pads: (h.d.footprint?.pads || []).filter(x => !x.thermalVia).length, gates: h.d.symbol?.parts || 1,
     untrusted_design_text: {name: h.d.name || "", value: h.d.value || "", prefix: h.d.prefix || "", category: h.d.category || "", footprint: fpName(h.d),
       ...(h.family ? {family: h.family.name, part: h.family.part} : {}),
@@ -91,7 +93,7 @@ globalThis.WaffleAuthorV2 = (() => {
       fail("Choose an exact definition ID for the chip and package: " + matches.slice(0, 8).map(e => e.d.id + " (" + fpName(e.d) + ")").join(", ") + ".");
     }
   }
-  function resolve(p, a) {
+  function resolve(p, a, forPlacement = false) {
     if (a.def != null) {
       const key = up(a.def), all = pool(p);
       let hit = all.find(e => e.d.id === a.def);
@@ -101,6 +103,7 @@ globalThis.WaffleAuthorV2 = (() => {
         hit = named[0];
       }
       if (!hit) return {id: a.def, source: null, alternatives: []};   // sch-author.js reports the miss (and the shared library)
+      if (forPlacement && !isPlaceable(hit.d)) fail(globalThis.WaffleLibraryStore?.obsoleteMessage ? WaffleLibraryStore.obsoleteMessage(hit.d) : (hit.d.name || hit.d.id) + " is marked obsolete and cannot be placed. Replace it with another component or change its lifecycle state.");
       if (hit.source !== "project") p.library.push(A.clone(hit.d));
       return {id: hit.d.id, source: hit.source, alternatives: []};
     }
@@ -128,7 +131,7 @@ globalThis.WaffleAuthorV2 = (() => {
       untrusted_design_text: {name: def?.name || "", value: def?.value || "", footprint: fpName(def)}};
   }
   function placePart(a, ctx) {
-    const p = ctx.mutable(), {query, match, ...rest} = a, r = resolve(p, a);
+    const p = ctx.mutable(), {query, match, ...rest} = a, r = resolve(p, a, true);
     const out = ctx.author.place_part({...rest, def: r.id});
     return {...out, matched: {def_id: r.id, source: r.source, ...(query || match ? {alternatives: r.alternatives, tied: !!r.tied} : {})}};
   }

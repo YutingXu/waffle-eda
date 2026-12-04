@@ -338,7 +338,7 @@ globalThis.WaffleBOM = (() => {
     return "";
   }
   const STATUS_TEXT = {dnp: "DNP", placeholder: "Placeholder", "missing-mpn": "No MPN", unbalanced: "Unbalanced", duplicate: "Duplicate", mismatch: "Board differs",
-    "out-of-stock": "Out of stock", eol: "EOL", nrnd: "NRND", obsolete: "Obsolete"};
+    "out-of-stock": "Out of stock", eol: "EOL", nrnd: "NRND", obsolete: "Obsolete", deprecated: "Deprecated"};
   const sortList = sort => (Array.isArray(sort) ? sort : sort ? [sort] : []).filter(s => s && typeof s.key === "string").map(s => ({key: s.key, dir: s.dir < 0 ? -1 : 1}));
   // Group included parts and compute every column value and status per line.
   function build(collected, settings = {}, all) {
@@ -407,6 +407,11 @@ globalThis.WaffleBOM = (() => {
         const sol = list.map(p => solutionFor(p, settings)).filter(Boolean);
         if (!dnp && sol.some(x => Number.isFinite(x.stock) && x.stock < list.length * boards)) status.push("out-of-stock");
         for (const life of ["eol", "nrnd", "obsolete"]) if (sol.some(x => x.lifecycle === life)) status.push(life);
+      }
+      if (!dnp) {
+        const lifeOf = d => globalThis.WaffleLibraryStore?.lifecycleOf ? WaffleLibraryStore.lifecycleOf(d) : String(d?.state || "").trim().toLowerCase();
+        if (list.some(p => lifeOf(p.def) === "obsolete") && !status.includes("obsolete")) status.push("obsolete");
+        else if (list.some(p => lifeOf(p.def) === "deprecated") && !status.includes("deprecated")) status.push("deprecated");
       }
       values.status = status.map(s => STATUS_TEXT[s]).join(", ");
       rows.push({parts: list, refs, first: refs[0] || "", values, status, dnp});

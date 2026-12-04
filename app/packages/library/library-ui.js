@@ -33,9 +33,25 @@ globalThis.WaffleLibraryRows = (() => {
     return wrap;
   }
 
+  const LIFECYCLE_ORDER = ["draft", "review", "released", "deprecated", "obsolete"];
+  const LIFECYCLE_LABELS = {draft: "Draft", review: "In Review", released: "Released", deprecated: "Deprecated", obsolete: "Obsolete"};
+  const LIFECYCLE_TONES = {draft: "", review: "info", released: "success", deprecated: "warning", obsolete: "danger"};
+  function lifecycleInfo(def) {
+    const S = globalThis.WaffleLibraryStore;
+    const state = S?.lifecycleOf ? S.lifecycleOf(def) : (LIFECYCLE_ORDER.includes(String(def?.state || "").toLowerCase()) ? String(def.state).toLowerCase() : "draft");
+    return {
+      state,
+      label: (S?.LIFECYCLE_LABELS || LIFECYCLE_LABELS)[state] || state,
+      tone: (S?.LIFECYCLE_TONES || LIFECYCLE_TONES)[state] || "",
+      placeable: S?.isPlaceable ? S.isPlaceable(def) : state !== "obsolete"
+    };
+  }
+  const obsoleteMsg = def => globalThis.WaffleLibraryStore?.obsoleteMessage ? WaffleLibraryStore.obsoleteMessage(def) : (def?.name || def?.id || "This component") + " is marked obsolete and cannot be placed. Replace it with another component or change its lifecycle state.";
+
   /** One component row (.ui-row.ui-tree-row.lib-row) with presence icons, title/detail, counts/badges and drag-to-place. */
   function componentRow(o) {
     const k = K(), def = o.def, f = o.facts || {};
+    const life = lifecycleInfo(def);
     const title = o.variant?.label || def.name || def.id;
     const metaText = [f.prefix && f.prefix + "?", f.pkg, f.pins ? f.pins + " pins" : "", !f.pins && f.pads ? f.pads + " pads" : ""].filter(Boolean).join(" · ");
     const detail = o.variant
@@ -47,6 +63,9 @@ globalThis.WaffleLibraryRows = (() => {
       d.title = o.issues + " issue(s)";
       badges.append(d);
     }
+    const lifeBadge = k.badge(life.label, life.tone);
+    lifeBadge.title = "Lifecycle: " + life.label + (life.placeable ? "" : " (cannot be placed)");
+    badges.append(lifeBadge);
     if (o.status && o.statusMark) {
       const b = k.badge(o.statusMark, o.statusTone);
       if (o.statusText) b.title = o.statusText;
@@ -69,6 +88,7 @@ globalThis.WaffleLibraryRows = (() => {
       role: o.role || "treeitem"
     });
     row.classList.add("lib-row");
+    row.dataset.lifecycle = life.state;
     if (row.getAttribute("role") === "treeitem") treeLevel(row, o.depth);
     if (o.extraClass) row.classList.add(o.extraClass);
     row.dataset.def = def.id;
@@ -88,8 +108,14 @@ globalThis.WaffleLibraryRows = (() => {
 
   /** Arm placement of a project def. A document view over the active pane's canvas (the Library tab) steps aside first. */
   function place(ctx, def, kind) {
+    if (!lifecycleInfo(def).placeable) {
+      ctx?.info?.(obsoleteMsg(def));
+      return false;
+    }
     globalThis.WaffleDocViews?.showCanvas?.();
-    if (ctx.placeDef) ctx.placeDef(def, kind); else ctx.info?.("Placement is unavailable in this build.");
+    if (ctx.placeDef) return ctx.placeDef(def, kind);
+    ctx.info?.("Placement is unavailable in this build.");
+    return false;
   }
 
   /** Reveal a part in the dock or the tab: clear the parameter filters of `key`, and find where it lives (the source
@@ -104,6 +130,10 @@ globalThis.WaffleLibraryRows = (() => {
   /** Live pointer-driven drag-to-place onto the design canvas (Space rotates, X/Y mirror, release lands). */
   function startDragPlace(e, {def, lib, row, onSelect, placeEntry, currentKind, info}) {
     if (e.button !== 0 || e.pointerType === "touch") return;
+    if (!lifecycleInfo(def).placeable) {
+      info?.(obsoleteMsg(def));
+      return;
+    }
     const host = globalThis.WaffleNavHost, id = e.pointerId, start = [e.clientX, e.clientY];
     let lifted = false, placing = false, full = null, at = null, added = null;
     const onCanvas = ev => !!host?.canvas?.() && document.elementFromPoint(ev.clientX, ev.clientY) === host.canvas();
@@ -131,7 +161,11 @@ globalThis.WaffleLibraryRows = (() => {
         if (Math.hypot(ev.clientX - start[0], ev.clientY - start[1]) < 4) return;
         lifted = true; onSelect?.(def, row); globalThis.WaffleSpatialMotion?.lift?.(row);
         const ready = lib && def.stub ? globalThis.WaffleLibrarySources.load(lib, def.id) : Promise.resolve(def);
-        ready.then(d => { if (lifted) { full = d; begin(); } }, error => { end(); info?.(error.message); });
+        ready.then(d => {
+          if (!lifted) return;
+          if (!lifecycleInfo(d).placeable) { end(); info?.(obsoleteMsg(d)); return; }
+          full = d; begin();
+        }, error => { end(); info?.(error.message); });
       }
       at = [ev.clientX, ev.clientY];
       if (!placing) begin();
@@ -340,7 +374,7 @@ globalThis.WaffleLibraryRows = (() => {
     return true;
   }
 
-  return Object.freeze({presenceIcons, componentRow, groupRow, categoryTree, componentTree, visibleRows, handleTreeKey, startDragPlace, place, revealSource, splitterValue});
+  return Object.freeze({presenceIcons, componentRow, groupRow, categoryTree, componentTree, visibleRows, handleTreeKey, startDragPlace, place, revealSource, splitterValue, lifecycleInfo, obsoleteMsg});
 })();
 
 // Shared parameter facet popover for the Library docked tab (Design A) and workspace (Design B).
@@ -423,8 +457,9 @@ globalThis.WaffleLibraryFacetsUI = (() => {
       if (!m?.size) continue;
       shown++;
       const sel = st.facets[fk] || (st.facets[fk] = new Map());
+      const STATE_ORDER = ["draft", "review", "released", "deprecated", "obsolete"];
       const values = [...m].sort((a, b) =>
-        (fk === "pins" ? (+a[1].label) - (+b[1].label) : fk === "value" || fk === "package" ? b[1].n - a[1].n : 0) ||
+        (fk === "state" ? STATE_ORDER.indexOf(a[0]) - STATE_ORDER.indexOf(b[0]) : fk === "pins" ? (+a[1].label) - (+b[1].label) : fk === "value" || fk === "package" ? b[1].n - a[1].n : 0) ||
         cat.natural(a[1].label, b[1].label)
       );
       const cap = st.more.has(fk) ? Infinity : 8;
@@ -541,7 +576,7 @@ globalThis.WaffleLibraryInspector = (() => {
     }, {wrapClass: "lib-pins-wrap", tableClass: "ui-table"});
   }
 
-  function buildProperties(def, {facts, used, status, statusText, statusLabel, statusTone, lib, linked, onReviewUpdate}) {
+  function buildProperties(def, {facts, used, status, statusText, statusLabel, statusTone, lib, linked, onReviewUpdate, onChangeLifecycle}) {
     const k = K(), rows = [];
     // Short values (names, ids, counts) stay on one line and end in an ellipsis; a long one is the row's tooltip.
     const add = (caption, value, clip = true) => {
@@ -550,6 +585,25 @@ globalThis.WaffleLibraryInspector = (() => {
       rows.push(row);
       return row;
     };
+    const life = globalThis.WaffleLibraryRows?.lifecycleInfo ? WaffleLibraryRows.lifecycleInfo(def) : {state: def.state || "draft", label: def.state || "Draft", tone: "", placeable: def.state !== "obsolete"};
+    if (!lib && onChangeLifecycle) {
+      const S = globalThis.WaffleLibraryStore;
+      const states = S?.LIFECYCLE_STATES || ["draft", "review", "released", "deprecated", "obsolete"];
+      const labels = S?.LIFECYCLE_LABELS || {draft: "Draft", review: "In Review", released: "Released", deprecated: "Deprecated", obsolete: "Obsolete"};
+      const sel = k.select(states.map(s => [s, labels[s] || s]), {
+        value: life.state,
+        label: "Lifecycle state",
+        onChange: next => {
+          const ok = onChangeLifecycle(next);
+          if (ok === false) sel.value = life.state;
+        }
+      });
+      add("Lifecycle", sel, false);
+    } else {
+      const badge = k.badge(life.label, life.tone);
+      badge.title = "Lifecycle: " + life.label + (life.placeable ? "" : " (cannot be placed)");
+      add("Lifecycle", badge, false);
+    }
     add("Value", def.value || "");
     add("Footprint", facts.pkg || "");
     add("Pins / pads", (facts.pins || "–") + " / " + (facts.pads || "–"));
@@ -580,18 +634,19 @@ globalThis.WaffleLibraryInspector = (() => {
 
   function buildOverflowCommands(spec) {
     const def = spec.def, a = spec.actions || {}, kind = spec.currentKind || "schematic";
+    const placeable = globalThis.WaffleLibraryRows?.lifecycleInfo ? WaffleLibraryRows.lifecycleInfo(def).placeable : def?.state !== "obsolete";
     if (spec.lib) {
       const cmds = [];
-      if (kind === "schematic" && def.footprint) cmds.push({label: "Place footprint on board", run: () => a.place?.("pcb")});
-      if (kind === "pcb" && def.symbol) cmds.push({label: "Place symbol on sheet", run: () => a.place?.("schematic")});
+      if (kind === "schematic" && def.footprint) cmds.push({label: "Place footprint on board", enabled: placeable, run: () => a.place?.("pcb")});
+      if (kind === "pcb" && def.symbol) cmds.push({label: "Place symbol on sheet", enabled: placeable, run: () => a.place?.("schematic")});
       if (spec.linked?.length && spec.sourceDiffCount) {
         cmds.push({label: "Update project (" + spec.sourceDiffCount + ")…", run: () => a.reviewUpdate?.()});
       }
       return cmds;
     }
     const cmds = [];
-    if (kind === "schematic") cmds.push({label: "Place footprint on board", enabled: !!def.footprint, run: () => a.place?.("pcb")});
-    else cmds.push({label: "Place symbol on sheet", enabled: !!def.symbol, run: () => a.place?.("schematic")});
+    if (kind === "schematic") cmds.push({label: "Place footprint on board", enabled: placeable && !!def.footprint, run: () => a.place?.("pcb")});
+    else cmds.push({label: "Place symbol on sheet", enabled: placeable && !!def.symbol, run: () => a.place?.("schematic")});
     cmds.push("-");
     // `action` names the Library list's keymap command (lazy.js LIST_COMMANDS), so the menu shows its key.
     cmds.push({label: def.symbol ? "Edit symbol" : "Create symbol", action: "library-edit-symbol", run: () => a.editSymbol?.()});
@@ -678,14 +733,15 @@ globalThis.WaffleLibraryInspector = (() => {
     const sub = subParts.filter(Boolean).join(" · ");
     if (sub) title.append(k.el("small", null, sub));
 
+    const life = globalThis.WaffleLibraryRows?.lifecycleInfo ? WaffleLibraryRows.lifecycleInfo(def) : {state: def.state || "draft", label: def.state || "Draft", tone: "", placeable: def.state !== "obsolete"};
     const acts = k.el("div", "lib-detail-actions");
     const canPlacePrimary = kind === "pcb" ? !!def.footprint : !!def.symbol;
     const placePrimaryKind = canPlacePrimary ? kind : (def.symbol ? "schematic" : "pcb");
     const placeBtn = k.button("Place", {
       variant: "primary",
       size: spec.tabbed ? undefined : "sm",
-      disabled: !def.symbol && !def.footprint,
-      title: placePrimaryKind === "pcb" ? "Place footprint on board" : "Place symbol on sheet",
+      disabled: !life.placeable || (!def.symbol && !def.footprint),
+      title: !life.placeable ? "Obsolete components cannot be placed." : (placePrimaryKind === "pcb" ? "Place footprint on board" : "Place symbol on sheet"),
       run: () => spec.actions?.place?.(placePrimaryKind)
     });
     if (!spec.tabbed) {
@@ -711,8 +767,8 @@ globalThis.WaffleLibraryInspector = (() => {
     if (spec.tabbed) {
       const placeRow = k.el("div", "lib-detail-place-row");
       placeRow.append(
-        k.button("Place on sheet", {variant: kind === "schematic" ? "primary" : "secondary", disabled: !def.symbol, run: () => spec.actions?.place?.("schematic")}),
-        k.button("Place on board", {variant: kind === "pcb" ? "primary" : "secondary", disabled: !def.footprint, run: () => spec.actions?.place?.("pcb")})
+        k.button("Place on sheet", {variant: kind === "schematic" ? "primary" : "secondary", disabled: !life.placeable || !def.symbol, title: !life.placeable ? "Obsolete components cannot be placed." : undefined, run: () => spec.actions?.place?.("schematic")}),
+        k.button("Place on board", {variant: kind === "pcb" ? "primary" : "secondary", disabled: !life.placeable || !def.footprint, title: !life.placeable ? "Obsolete components cannot be placed." : undefined, run: () => spec.actions?.place?.("pcb")})
       );
       if (spec.lib && spec.actions?.addToProject) {
         placeRow.append(k.button("Add to project", {disabled: !!(spec.linked?.length), run: () => spec.actions.addToProject()}));
@@ -720,12 +776,20 @@ globalThis.WaffleLibraryInspector = (() => {
       body.append(placeRow);
     }
 
-    // Validation notices (errors/warnings via shared K.notice).
+    // Lifecycle & validation notices (errors/warnings via shared K.notice).
+    if (life.state === "obsolete") {
+      body.append(k.notice({tone: "danger", text: "Obsolete: this component cannot be placed. Replace it with another component or change its lifecycle state."}));
+    } else if (life.state === "deprecated") {
+      body.append(k.notice({tone: "warning", text: "Deprecated: prefer a newer replacement for new designs."}));
+    }
     const v = spec.validation;
     if (v?.errors?.length) {
       body.append(k.notice({tone: "danger", text: v.errors[0] + (v.errors.length > 1 ? " (+" + (v.errors.length - 1) + " more)" : "")}));
     } else if (v?.warnings?.length) {
-      body.append(k.notice({tone: "warning", text: v.warnings[0] + (v.warnings.length > 1 ? " (+" + (v.warnings.length - 1) + " more)" : "")}));
+      const otherWarnings = v.warnings.filter(w => !(life.state === "obsolete" && /obsolete/i.test(w)) && !(life.state === "deprecated" && /deprecated/i.test(w)));
+      if (otherWarnings.length) {
+        body.append(k.notice({tone: "warning", text: otherWarnings[0] + (otherWarnings.length > 1 ? " (+" + (otherWarnings.length - 1) + " more)" : "")}));
+      }
     }
 
     if (tab === "overview") {
@@ -1116,9 +1180,10 @@ globalThis.WaffleLibraryDockUI = (() => {
       const version = undo()?.definitionVersion?.(def);
       const state = P.lib ? null : statusOf(def);
       const status = state ? api.stateText(state) : "";
+      const lifecycle = ROWS().lifecycleInfo(def).state;
       const errors = !def.stub && (def.footprint || def.symbol) ? api.cachedValidate(def).errors.length : 0;
       const prior = P.rows.get(def.id);
-      if (prior && prior.def === def && prior.version === version && prior.used === used && prior.status === status && prior.errors === errors && prior.depth === depth) {
+      if (prior && prior.def === def && prior.version === version && prior.used === used && prior.status === status && prior.lifecycle === lifecycle && prior.errors === errors && prior.depth === depth) {
         markSelected(prior.node);
         return prior.node;
       }
@@ -1142,7 +1207,7 @@ globalThis.WaffleLibraryDockUI = (() => {
           placeEntry, currentKind, info: m => P.ctx.info?.(m)
         })
       });
-      P.rows.set(def.id, {node: r, def, version, status, used, errors, variant, depth});
+      P.rows.set(def.id, {node: r, def, version, status, lifecycle, used, errors, variant, depth});
       return r;
     }
 
@@ -1316,6 +1381,7 @@ globalThis.WaffleLibraryDockUI = (() => {
         currentKind: kind,
         pinsOpen: P.pinsOpen, onTogglePins: () => { P.pinsOpen = !P.pinsOpen; renderDetail(); },
         onReviewUpdate: status?.src && !status.same ? () => reviewUpdates([{def, lib: status.lib, src: status.src}]) : null,
+        onChangeLifecycle: next => setLifecycle(def, next),
         actions: {
           place: knd => place(def, knd),
           editSymbol: () => editSelected(def.id, "schematic"),
@@ -1366,6 +1432,20 @@ globalThis.WaffleLibraryDockUI = (() => {
     function reviewUpdates(entries) { return review(P.ctx, api, entries, {current: guard(null), libs, done: () => render()}); }
 
     function run(fn, message) { try { P.ctx.edit(fn); if (message) P.ctx.info?.(message); render(); } catch (e) { P.ctx.info?.(e.message); } }
+    function setLifecycle(def, next) {
+      const S = globalThis.WaffleLibraryStore;
+      try {
+        const live = project().library.find(d => d.id === def.id);
+        if (!live) return false;
+        const check = S?.canTransition ? S.canTransition(live, next, {project: project()}) : {ok: true, state: next, warnings: []};
+        if (!check.ok) { P.ctx.info?.(check.errors[0]); return false; }
+        P.ctx.edit(() => { if (S?.setLifecycle) S.setLifecycle(live, next); else live.state = next; });
+        const label = (S?.LIFECYCLE_LABELS?.[next]) || next;
+        P.ctx.info?.(live.name + " marked " + label + (check.warnings?.length ? " (" + check.warnings[0] + ")" : ""));
+        render();
+        return true;
+      } catch (e) { P.ctx.info?.(e.message); return false; }
+    }
     const kindFor = def => currentKind() === "pcb" && def.footprint ? "pcb" : def.symbol ? "schematic" : "pcb";
     function placeEntry(lib, def, kind = kindFor(def)) { if (lib) placeFromSource(lib, def, kind); else place(def, kind); }
     function currentDefinition(id) {
@@ -1405,6 +1485,10 @@ globalThis.WaffleLibraryDockUI = (() => {
       return exact;
     }
     function placeFromSource(lib, def, kind) {
+      if (!ROWS().lifecycleInfo(def).placeable) {
+        P.ctx.info?.(ROWS().obsoleteMsg(def));
+        return;
+      }
       if (def.stub) {
         const current = guard(lib, true);
         globalThis.WaffleLibrarySources.load(lib, def.id).then(full => { if (current()) placeFromSource(lib, full, kind); }, e => { if (current()) P.ctx.info?.(e.message); });

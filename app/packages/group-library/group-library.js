@@ -11,7 +11,7 @@ globalThis.WaffleGroupLibrary = (() => {
   const insist = (ok, message) => { if (!ok) throw Error(message); };
   const same = (a, b) => Store().canonical(a) === Store().canonical(b);
   const hash = value => Store().sha256(Store().canonical(value));
-  const states = ["draft", "review", "released", "deprecated"];
+  const states = ["draft", "review", "released", "deprecated", "obsolete"];
   const fields = {
     revision: new Set(["key", "group", "kind", "component", "parents", "rev", "author", "at", "note", "hash", "def"]),
     naming: new Set(["key", "group", "kind", "parents", "rev", "author", "at", "note", "hash", "conventions"]),

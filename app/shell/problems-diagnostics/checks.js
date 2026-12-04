@@ -95,11 +95,12 @@ globalThis.WaffleChecks = (() => {
   }
   register({id: "layout.netAntennae", source: "drc", domains: ["layout"], tiers: ["warning"], module: "WaffleDRCFixes", incremental: "area"});
   register({id: "layout.courtyard", source: "drc", domains: ["layout"], tiers: ["warning"], module: "WaffleDRCFixes", incremental: "area"});
+  register({id: "layout.obsoletePart", source: "drc", domains: ["layout"], tiers: ["warning"], module: "WaffleDRCFixes", incremental: "area"});
   // Poured copper against the Clearance rules (drc-pours.js): after a refill, in idle slices, and before outputs.
   register({id: "layout.pourClearance", title: "Pour Clearance", source: "drc", ruleTypes: ["clearance"], domains: ["layout"], tiers: ["error"], module: "WaffleDRCPours", incremental: "pour", cost: "heavy"});
   const DFM_IDS = "acid sliver maskSliver maskWeb maskTrace ring silkPad drillCopper drillEdge holeToHole minHole slot thermal panel text".split(" ");
   for (const id of DFM_IDS) register({id: "layout.fab." + id, source: "dfm", domains: ["layout"], tiers: ["error", "warning"], module: "WaffleDFM", incremental: "doc", cost: "heavy", origin: "fab"});
-  const ERC_IDS = ("duplicateDesignators unannotated missingFootprint floatingInputs unconnectedPins singlePinNets multipleNames netTies duplicateNets floatingLabels " +
+  const ERC_IDS = ("duplicateDesignators unannotated missingFootprint obsoletePart floatingInputs unconnectedPins singlePinNets multipleNames netTies duplicateNets floatingLabels " +
     "floatingPower danglingWires noDriver duplicateGate missingPowerGate boardMismatch missingSheet hierarchyLoop unmatchedEntries busWidth pinMatrix hierarchy calculationAssertion").split(" ");
   // Rule types (project-rules.js): erc<Check> per check, ercPinMatrix for the matrix; "hierarchy" has none.
   const ercRuleType = id => id === "pinMatrix" ? "ercPinMatrix" : id === "hierarchy" ? null : "erc" + id.charAt(0).toUpperCase() + id.slice(1);
