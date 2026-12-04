@@ -71,6 +71,13 @@ async function testToolLiveDesign(browser) {
       H.edit(() => { part.value = part.value + " A"; });
     });
     await openTool("eco", "eco");
+    // Sync Settings rides in the float's tab strip, and is no taller than the strip's own controls.
+    const gear = await page.evaluate(() => {
+      const g = document.querySelector(".eco-gear"), strip = g.closest(".dock-tabs");
+      const tall = n => Math.round(n?.getBoundingClientRect().height || 0);
+      return {inStrip: !!strip, height: tall(g), popOut: tall(strip?.querySelector(".ui-tool-strip-end > .ui-icon-button:not([hidden])"))};
+    });
+    assert.ok(gear.inStrip && gear.popOut > 0 && gear.height === gear.popOut, "Sync Settings is in the tab strip at its control height: " + JSON.stringify(gear));
     const eco = surface("eco"), execute = eco.locator(".ui-tool-foot button").last(), validate = eco.locator(".ui-tool-foot button", {hasText: "Validate"});
     await eco.locator(".eco-row").first().waitFor();
     await assert.doesNotReject(execute.waitFor());

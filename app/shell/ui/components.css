@@ -658,6 +658,9 @@ button.ui-choice[data-size=touch]:focus-visible {outline:2px solid var(--focus);
 :is(.ui-tool-badge) {display:flex;align-items:center;gap:var(--s-4);flex:0 1 auto;min-inline-size:0;overflow:hidden}
 :is(.ui-tool-badge) > :is(.ui-badge) {min-inline-size:0;max-inline-size:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 :is(.ui-tool-head-actions),:is(.ui-tool-controls) {display:flex;align-items:center;gap:var(--s-4);flex:none}
+/* Header actions sit on a title bar (the dock tab strip, or the header row): each is as tall as the strip's other
+   controls whatever it holds. An icon beside its label would otherwise add the button's padding to its height. */
+:is(.ui-tool-head-actions) > :is(.ui-button) {--ui-control-height:var(--ctl-h-sm);padding-block:0}
 :is(.ui-tool-controls) > :is(.ui-tool-close-btn) {
   inline-size:var(--ctl-h-sm);block-size:var(--ctl-h-sm);min-inline-size:var(--ctl-h-sm);min-block-size:var(--ctl-h-sm);
   border-radius:var(--chrome-control-radius);color:var(--ink);
