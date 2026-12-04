@@ -35,6 +35,12 @@ globalThis.WaffleKiCadLibraryExport = (() => {
     const raw = Array.isArray(input) ? input : (input?.library || []);
     return raw.filter(d => d && !d.mirrorOf && d[field]);
   };
+  const fin = v => typeof v === "number" && Number.isFinite(v);
+  const inRange = v => fin(v) && Math.abs(v) <= KR.KICAD_MAX;
+  const okPt = p => Array.isArray(p) && p.length >= 2 && inRange(p[0]) && inRange(p[1]);
+  const finOr = (v, fallback) => fin(v) ? v : fallback;
+  const nonNegOr = (v, fallback) => fin(v) && v >= 0 && Math.abs(v) <= KR.KICAD_MAX ? v : fallback;
+  const posOr = (v, fallback) => fin(v) && v > 0 && Math.abs(v) <= KR.KICAD_MAX ? v : fallback;
   const samePt = (a, b, eps = 1e-4) => Math.abs(a[0] - b[0]) <= eps && Math.abs(a[1] - b[1]) <= eps;
   const rotatePt = (p, deg) => {
     const Atr = A();
@@ -169,18 +175,24 @@ globalThis.WaffleKiCadLibraryExport = (() => {
       const leadIndices = [];
       for (let i = 0; i < shapes.length; i++) {
         const s = shapes[i];
-        if (s.kind === "path" && !s.arc && !s.closed && !s.fill && Array.isArray(s.points) && s.points.length === 2 && !samePt(s.points[0], s.points[1])) {
+        if (s.kind === "path" && !s.arc && !s.closed && !s.fill && Array.isArray(s.points) && s.points.length === 2 &&
+            okPt(s.points[0]) && okPt(s.points[1]) && !samePt(s.points[0], s.points[1])) {
           leadIndices.push(i);
         }
       }
 
       const pinAtKey = p => point4(symP([p.x, p.y])) + "|" + (multiUnit ? (p.part > 0 ? p.part : 0) : 0);
-      const pinCoords = new Set(pins.map(pinAtKey));
+      const pinCoords = new Set(pins.filter(p => inRange(p.x) && inRange(p.y)).map(pinAtKey));
 
       for (const [pinIdx, pin] of pins.entries()) {
         if (pin.number == null || pin.number === "") {
           report("Unnumbered electrical pins were omitted.");
           onFeature?.("Pin", "dropped", (def.id || symName) + "/Pin[" + pinIdx + "]", "Unnumbered pin omitted from KiCad symbol.");
+          continue;
+        }
+        if (!inRange(pin.x) || !inRange(pin.y)) {
+          report("Pins with non-finite or out-of-range coordinates were omitted.");
+          onFeature?.("Pin", "dropped", (def.id || symName) + "/Pin[" + pinIdx + "] " + pin.number, "Pin coordinates are non-finite or out of range.");
           continue;
         }
         const hotW = [pin.x, pin.y];
@@ -205,7 +217,7 @@ globalThis.WaffleKiCadLibraryExport = (() => {
             const otherKey = point4(symP(other)) + "|" + pPart;
             if (pinCoords.has(otherKey)) continue;
             const dist = Math.hypot(other[0] - hotW[0], other[1] - hotW[1]);
-            cands.push({k, other, dist});
+            if (inRange(dist)) cands.push({k, other, dist});
           }
           if (cands.length) {
             cands.sort((a, b) => a.dist - b.dist);
@@ -214,9 +226,9 @@ globalThis.WaffleKiCadLibraryExport = (() => {
             const aK = symP(hotW), bK = symP(best.other);
             length = best.dist;
             kAngle = Math.abs(bK[1] - aK[1]) <= 1e-4 ? (bK[0] > aK[0] ? 0 : 180) : (bK[1] > aK[1] ? 90 : 270);
-          } else if (Number.isFinite(pin.length) && pin.length > 0) {
+          } else if (inRange(pin.length) && pin.length > 0) {
             length = pin.length;
-            kAngle = n360(-(pin.angle || 0));
+            kAngle = n360(-finOr(pin.angle, 0));
           }
         }
 
@@ -224,8 +236,8 @@ globalThis.WaffleKiCadLibraryExport = (() => {
         const pShape = KR.wafflePinStyleToKiCad(pin);
         const hotK = symP(hotW);
         const pinName = pin.name ? String(pin.name) : "~";
-        const nameSize = Number.isFinite(pin.nameSize) && pin.nameSize > 0 ? pin.nameSize : 1.27;
-        const numSize = Number.isFinite(pin.numberSize) && pin.numberSize > 0 ? pin.numberSize : 1.27;
+        const nameSize = posOr(pin.nameSize, 1.27);
+        const numSize = posOr(pin.numberSize, 1.27);
         const hidePin = pin.hidden ? " hide" : "";
         const hideName = pin.showName === false ? " hide" : "";
         const hideNum = pin.showDesignator === false ? " hide" : "";
@@ -246,11 +258,15 @@ globalThis.WaffleKiCadLibraryExport = (() => {
         const s = shapes[i];
         const unit = shapeUnit(s), style = styleOf(s);
         const fillStr = fill(s.fill ? "background" : "none");
-        const strokeStr = stroke(s.width ?? 0, "default", {precision: 4});
+        const strokeStr = stroke(nonNegOr(s.width, 0), "default", {precision: 4});
 
-        if (s.kind === "path" && Array.isArray(s.points) && s.points.length >= 2) {
+        if (s.kind === "path") {
+          if (!Array.isArray(s.points) || s.points.length < 2 || !s.points.every(okPt)) {
+            report("Symbol paths with non-finite or invalid coordinates were omitted.");
+            continue;
+          }
           const bez = C?.bezier?.(s);
-          if (bez && bez.length >= 4 && (bez.length - 1) % 3 === 0) {
+          if (bez && bez.length >= 4 && (bez.length - 1) % 3 === 0 && bez.every(okPt)) {
             for (let k = 0; k + 3 < bez.length; k += 3) {
               putSec(unit, style, "(bezier " + pts(bez.slice(k, k + 4).map(symP), {precision: 4}) + " " + strokeStr + " " + fillStr + ")");
               counts.shapes++;
@@ -261,17 +277,22 @@ globalThis.WaffleKiCadLibraryExport = (() => {
           const sArc = !pArc && C?.arc?.(s);
           if (pArc && Math.abs(Atr.arcSweep(pArc)) < 359.999) {
             const sweep = Atr.arcSweep(pArc);
-            const aK = symP(s.points[0]), mK = symP(Atr.arcPoint(pArc, pArc.start + sweep / 2)), bK = symP(s.points[s.points.length - 1]);
-            putSec(unit, style, "(arc (start " + point4(aK) + ") (mid " + point4(mK) + ") (end " + point4(bK) + ") " + strokeStr + " " + fillStr + ")");
-            counts.shapes++;
-            continue;
+            const midPt = Atr.arcPoint(pArc, pArc.start + sweep / 2);
+            if (okPt(midPt)) {
+              const aK = symP(s.points[0]), mK = symP(midPt), bK = symP(s.points[s.points.length - 1]);
+              putSec(unit, style, "(arc (start " + point4(aK) + ") (mid " + point4(mK) + ") (end " + point4(bK) + ") " + strokeStr + " " + fillStr + ")");
+              counts.shapes++;
+              continue;
+            }
           }
           if (sArc && Math.abs(sArc.end - sArc.start) < 359.999) {
             const ptAt = deg => [sArc.x + sArc.r * Math.cos(deg * Math.PI / 180), sArc.y + sArc.r * Math.sin(deg * Math.PI / 180)];
-            const aK = symP(ptAt(sArc.start)), mK = symP(ptAt((sArc.start + sArc.end) / 2)), bK = symP(ptAt(sArc.end));
-            putSec(unit, style, "(arc (start " + point4(aK) + ") (mid " + point4(mK) + ") (end " + point4(bK) + ") " + strokeStr + " " + fillStr + ")");
-            counts.shapes++;
-            continue;
+            const aW = ptAt(sArc.start), mW = ptAt((sArc.start + sArc.end) / 2), bW = ptAt(sArc.end);
+            if (okPt(aW) && okPt(mW) && okPt(bW)) {
+              putSec(unit, style, "(arc (start " + point4(symP(aW)) + ") (mid " + point4(symP(mW)) + ") (end " + point4(symP(bW)) + ") " + strokeStr + " " + fillStr + ")");
+              counts.shapes++;
+              continue;
+            }
           }
           const kPts = s.points.map(symP);
           const rect = axisAlignedRect(kPts, s.closed || s.fill);
@@ -285,34 +306,43 @@ globalThis.WaffleKiCadLibraryExport = (() => {
           putSec(unit, style, "(polyline " + pts(outPts, {precision: 4}) + " " + strokeStr + " " + fillStr + ")");
           counts.shapes++;
         } else if (s.kind === "circle") {
+          if (!inRange(s.x) || !inRange(s.y) || !inRange(s.r) || !(s.r > 0)) {
+            report("Symbol circles with non-finite or invalid geometry were omitted.");
+            continue;
+          }
           const cK = symP([s.x, s.y]);
           putSec(unit, style, "(circle (center " + point4(cK) + ") (radius " + r4(s.r) + ") " + strokeStr + " " + fillStr + ")");
           counts.shapes++;
         } else if (s.kind === "text" && s.text) {
-          if (s.schPaint?.pinNameFallback) continue;
+          if (s.schPaint?.pinNameFallback || s.kicadPinName) continue;
+          if (!inRange(s.x) || !inRange(s.y)) {
+            report("Symbol text with non-finite or out-of-range coordinates was omitted.");
+            continue;
+          }
           const pK = symP([s.x, s.y]);
-          const deg = n360(-(s.angle || 0));
+          const deg = n360(-finOr(s.angle, 0));
           const align = s.align === "center" ? "" : s.align === "right" ? "right" : "left";
           putSec(unit, style, "(text " + q(s.text) + " " + at(pK, Math.round(deg * 10), {alwaysAngle: true, rawAngle: true, precision: 4}) + " " +
-            effects({size: s.size || 1.27, justify: align, precision: 4}) + ")");
+            effects({size: posOr(s.size, 1.27), justify: align, precision: 4}) + ")");
           counts.shapes++;
         } else if (s.kind) {
           report("Unsupported symbol shape " + s.kind + " omitted.");
         }
       }
 
-      // Bounding box in KiCad Y-up coordinates for Reference/Value placement.
-      const allKPts = [];
-      for (const p of pins) allKPts.push(symP([p.x, p.y]));
+      // Bounding box in KiCad Y-up coordinates for Reference/Value placement (iterative to avoid stack overflow).
+      let minY = Infinity, maxY = -Infinity;
+      const trackY = y => { if (inRange(y)) { if (y < minY) minY = y; if (y > maxY) maxY = y; } };
+      for (const p of pins) if (inRange(p.x) && inRange(p.y)) trackY(-p.y);
       for (const s of shapes) {
-        if (s.points) for (const pt of s.points) allKPts.push(symP(pt));
-        else if (s.kind === "circle") { const c = symP([s.x, s.y]); allKPts.push([c[0] - s.r, c[1] - s.r], [c[0] + s.r, c[1] + s.r]); }
+        if (Array.isArray(s.points)) {
+          for (const pt of s.points) if (okPt(pt)) trackY(-pt[1]);
+        } else if (s.kind === "circle" && inRange(s.x) && inRange(s.y) && inRange(s.r) && s.r > 0) {
+          trackY(-s.y - s.r);
+          trackY(-s.y + s.r);
+        }
       }
-      let minY = -2.54, maxY = 2.54;
-      if (allKPts.length) {
-        minY = Math.min(...allKPts.map(p => p[1]));
-        maxY = Math.max(...allKPts.map(p => p[1]));
-      }
+      if (!Number.isFinite(minY) || !Number.isFinite(maxY)) { minY = -2.54; maxY = 2.54; }
 
       // Footprint property resolution.
       const mappedFp = patternMap?.has(def.id || def) ? patternMap.get(def.id || def) : null;
@@ -409,9 +439,10 @@ globalThis.WaffleKiCadLibraryExport = (() => {
   // ---------------------------------------------------------------- .kicad_mod footprint writer
   function formatPad(o, pattern, idx, report) {
     const Atr = A();
-    const w = o.w, h = o.h, d = o.drill || 0;
-    if (!(w > 0 && h > 0) || d < 0 || d > Math.min(w, h) + 1e-6) {
-      report?.("Pads with inconsistent copper or drill dimensions omitted.");
+    const w = o.w, h = o.h, d = o.drill == null ? 0 : o.drill;
+    if (!inRange(o.x) || !inRange(o.y) || !inRange(w) || !inRange(h) || !(w > 0 && h > 0) ||
+        !inRange(d) || d < 0 || d > Math.min(w, h) + 1e-6) {
+      report?.("Pads with inconsistent, non-finite or out-of-range dimensions omitted.");
       return null;
     }
     const npth = d > 0 && (o.plated === false || o.layer === "Mechanical" || (!o.number && Math.abs(w - d) < 1e-6 && Math.abs(h - d) < 1e-6));
@@ -430,22 +461,25 @@ globalThis.WaffleKiCadLibraryExport = (() => {
       surf ? [l, ...(o.noPaste === true ? [] : [surf + "Paste"]), ...(maskOf(surf === "F." ? "top" : "bottom") ? [surf + "Mask"] : [])] : [l];
 
     const rawShape = String(o.shape || "round").toLowerCase();
-    const slot = d > 0 && o.slotLength > d + 1e-6;
-    const across = slot ? (((o.slotAngle || 0) % 180) + 180) % 180 : 0;
-    let turn = slot && Math.abs(across - 90) > 1e-6 && across > 1e-6 && 180 - across > 1e-6 ? o.slotAngle : 0;
+    const slot = d > 0 && inRange(o.slotLength) && o.slotLength > d + 1e-6;
+    const slotAngle = finOr(o.slotAngle, 0);
+    const padAngle = finOr(o.angle, 0);
+    const across = slot ? (((slotAngle % 180) + 180) % 180) : 0;
+    let turn = slot && Math.abs(across - 90) > 1e-6 && across > 1e-6 && 180 - across > 1e-6 ? slotAngle : 0;
     const spin = v => turn ? rotatePt(v, -turn) : v;
 
     const land = globalThis.WaffleResolvedLand?.shape
       ? globalThis.WaffleResolvedLand.shape(rawShape, w, Math.abs(w - h) < 1e-6 ? w : h, true)
       : (rawShape === "round" || rawShape === "circle" ? (Math.abs(w - h) < 1e-6 ? "circle" : "obround") : rawShape === "oval" ? "obround" : rawShape);
-    const outline = land === "custom" && Array.isArray(o.poly) && o.poly.length > 2 ? o.poly : null;
+    const outline = land === "custom" && Array.isArray(o.poly) && o.poly.length > 2 && o.poly.every(okPt) ? o.poly : null;
     const native = outline && !turn ? parametricPad(outline) : null;
 
     let shape, extra = "", size = [w, h];
     if (land === "rect") shape = "rect";
     else if (land === "roundrect") {
       shape = "roundrect";
-      const ratio = Atr?.padCornerRatio ? Atr.padCornerRatio(o) : Math.min(0.5, Math.max(0, o.roundrectRadiusRatio ?? 0.25));
+      const rawRatio = Atr?.padCornerRatio ? Atr.padCornerRatio(o) : finOr(o.roundrectRadiusRatio, 0.25);
+      const ratio = Math.min(0.5, Math.max(0, finOr(rawRatio, 0.25)));
       extra = " (roundrect_rratio " + n(ratio) + ")";
     } else if (land === "circle") shape = "circle";
     else if (land === "obround" && !turn) shape = "oval";
@@ -453,7 +487,7 @@ globalThis.WaffleKiCadLibraryExport = (() => {
     else if (outline) {
       shape = "custom";
       const a = o.sourceAnchor, round = a?.shape !== "rect";
-      const kept = a && a.w > 0 && a.h > 0 && Math.min(a.w, a.h) >= d && (round || !turn) && (!Atr?.landWithin || Atr.landWithin(round, a.w, a.h, outline));
+      const kept = a && inRange(a.w) && inRange(a.h) && a.w > 0 && a.h > 0 && Math.min(a.w, a.h) >= d && (round || !turn) && (!Atr?.landWithin || Atr.landWithin(round, a.w, a.h, outline));
       const anchor = Math.max(d, 0.01);
       size = kept ? [a.w, a.h] : [anchor, anchor];
       extra = " (options (clearance outline) (anchor " + (kept && !round ? "rect" : "circle") + ")) (primitives (gr_poly " + pts(outline.map(spin)) + " (width 0) (fill yes)))";
@@ -487,11 +521,11 @@ globalThis.WaffleKiCadLibraryExport = (() => {
     const along = !slot || (turn ? true : across < 45 || across > 135);
     const drillStr = !d ? "" : slot ? " (drill oval " + (along ? n(o.slotLength) + " " + n(d) : n(d) + " " + n(o.slotLength)) + ")" : " (drill " + n(d) + ")";
     const margins = [
-      Number.isFinite(o.maskExpansion) ? " (solder_mask_margin " + n(o.maskExpansion) + ")" : "",
-      !o.noPaste && Number.isFinite(o.pasteExpansion) ? " (solder_paste_margin " + n(o.pasteExpansion) + ")" : ""
+      inRange(o.maskExpansion) ? " (solder_mask_margin " + n(o.maskExpansion) + ")" : "",
+      !o.noPaste && inRange(o.pasteExpansion) ? " (solder_paste_margin " + n(o.pasteExpansion) + ")" : ""
     ].join("");
     const padNum = npth ? "" : String(o.number ?? "");
-    return "(pad " + q(padNum) + " " + type + " " + shape + " " + at([o.x, o.y], (o.angle || 0) + turn) +
+    return "(pad " + q(padNum) + " " + type + " " + shape + " " + at([o.x, o.y], padAngle + turn) +
       " (size " + point(size) + ")" + drillStr + " (layers " + layers.map(q).join(" ") + ")" +
       extra + margins + " " + KR.uuid(uid(pattern + "/pad/" + idx)) + ")";
   }
@@ -505,18 +539,22 @@ globalThis.WaffleKiCadLibraryExport = (() => {
       report?.("Footprint graphic on unsupported layer " + String(s.layer) + " omitted.");
       return [];
     }
-    const w = s.width ?? (layer === "F.CrtYd" || layer === "B.CrtYd" ? 0.05 : 0.12);
+    const w = nonNegOr(s.width, layer === "F.CrtYd" || layer === "B.CrtYd" ? 0.05 : 0.12);
     const strokeStr = stroke(w, "solid");
     const layerStr = "(layer " + q(layer) + ")";
     const stamp = suffix => KR.uuid(uid(pattern + "/shape/" + idx + (suffix || "")));
 
     if (s.kind === "text" && s.text) {
+      if (!inRange(s.x) || !inRange(s.y)) {
+        report?.("Footprint text with non-finite or out-of-range coordinates omitted.");
+        return [];
+      }
       let textStr = String(s.text);
       if (/^\.designator$/i.test(textStr)) textStr = "${REFERENCE}";
       else if (/^\.comment$/i.test(textStr)) textStr = "${VALUE}";
-      const h = s.size > 0 ? s.size : 1;
-      const fw = s.fontWidth > 0 ? s.fontWidth : h;
-      const thick = s.width > 0 ? s.width : Math.min(0.15, h / 6);
+      const h = posOr(s.size, 1);
+      const fw = posOr(s.fontWidth, h);
+      const thick = posOr(s.width, Math.min(0.15, h / 6));
       const justParts = [];
       if (s.justify && s.justify !== "center") {
         const parts = String(s.justify).split("-");
@@ -529,23 +567,33 @@ globalThis.WaffleKiCadLibraryExport = (() => {
         size: h, fontWidth: fw, thickness: thick,
         face: s.font === "truetype" && s.family ? s.family : undefined,
         bold: !!s.bold, italic: !!s.italic,
-        lineSpacing: s.lineSpacing ? s.lineSpacing * 3 / 5 : undefined,
+        lineSpacing: fin(s.lineSpacing) && s.lineSpacing > 0 ? s.lineSpacing * 3 / 5 : undefined,
         justify: justParts.join(" ")
       });
-      return ["(fp_text user " + q(textStr) + " " + at([s.x, s.y], s.angle || 0) + (s.upright === false ? " unlocked" : "") +
+      return ["(fp_text user " + q(textStr) + " " + at([s.x, s.y], finOr(s.angle, 0)) + (s.upright === false ? " unlocked" : "") +
         " " + layerStr + " " + eff + " " + stamp() + ")"];
     }
     if (s.kind === "circle") {
+      if (!inRange(s.x) || !inRange(s.y) || !inRange(s.r) || !(s.r > 0) || !inRange(s.x + s.r)) {
+        report?.("Footprint circles with non-finite or invalid geometry omitted.");
+        return [];
+      }
       return ["(fp_circle (center " + point([s.x, s.y]) + ") (end " + point([s.x + s.r, s.y]) + ") " +
         strokeStr + " " + fill(s.fill ? "solid" : "none", {flat: true}) + " " + layerStr + " " + stamp() + ")"];
     }
-    if (s.kind === "path" && Array.isArray(s.points) && s.points.length >= 2) {
+    if (s.kind === "path") {
+      if (!Array.isArray(s.points) || s.points.length < 2 || !s.points.every(okPt)) {
+        report?.("Footprint paths with non-finite or invalid coordinates omitted.");
+        return [];
+      }
       const pArc = Atr?.pathArc?.(s);
       if (pArc && Math.abs(Atr.arcSweep(pArc)) < 359.999) {
         const sweep = Atr.arcSweep(pArc);
         const a = s.points[0], m = Atr.arcPoint(pArc, pArc.start + sweep / 2), b = s.points[s.points.length - 1];
-        return ["(fp_arc (start " + point(a) + ") (mid " + point(m) + ") (end " + point(b) + ") " +
-          strokeStr + " " + layerStr + " " + stamp() + ")"];
+        if (okPt(m)) {
+          return ["(fp_arc (start " + point(a) + ") (mid " + point(m) + ") (end " + point(b) + ") " +
+            strokeStr + " " + layerStr + " " + stamp() + ")"];
+        }
       }
       let ps = s.points;
       const loop = ps.length > 2 && point(ps[0]) === point(ps[ps.length - 1]);
@@ -573,12 +621,12 @@ globalThis.WaffleKiCadLibraryExport = (() => {
     const off = Array.isArray(m3.offset) ? m3.offset : [0, 0, 0];
     const scl = Array.isArray(m3.scale) ? m3.scale : [1, 1, 1];
     const rot = Array.isArray(m3.rotation) ? m3.rotation : [0, 0, 0];
-    const xyz3 = v => "(xyz " + n(v[0] || 0) + " " + n(v[1] || 0) + " " + n(v[2] || 0) + ")";
+    const xyz3 = (v, defVal) => "(xyz " + n(inRange(v?.[0]) ? v[0] : defVal) + " " + n(inRange(v?.[1]) ? v[1] : defVal) + " " + n(inRange(v?.[2]) ? v[2] : defVal) + ")";
     return [
       "  (model " + q(String(m3.file)) + (m3.hidden ? " (hide yes)" : ""),
-      "    (offset " + xyz3(off) + ")",
-      "    (scale " + xyz3(scl) + ")",
-      "    (rotate " + xyz3(rot) + ")",
+      "    (offset " + xyz3(off, 0) + ")",
+      "    (scale " + xyz3(scl, 1) + ")",
+      "    (rotate " + xyz3(rot, 0) + ")",
       "  )"
     ].join("\n");
   }
@@ -592,7 +640,7 @@ globalThis.WaffleKiCadLibraryExport = (() => {
 
     const pads = fp.pads || [];
     const shapes = fp.shapes || [];
-    const hasTht = pads.some(p => (p.drill || 0) > 0 && p.plated !== false);
+    const hasTht = pads.some(p => fin(p.drill) && p.drill > 0 && p.plated !== false);
     const hasCopperPad = pads.some(p => !["Top paste", "Bottom paste", "Top mask", "Bottom mask"].includes(p.layer));
     const attrs = [];
     if (hasTht) attrs.push("through_hole");
@@ -601,15 +649,24 @@ globalThis.WaffleKiCadLibraryExport = (() => {
     if (def.excludeFromBOM || def.componentKind === "standardNoBom") attrs.push("exclude_from_bom");
     if (def.dnp) attrs.push("dnp");
 
-    // Bounding box for default Reference/Value positions.
-    const ptsAll = [];
-    for (const p of pads) ptsAll.push([p.x - p.w / 2, p.y - p.h / 2], [p.x + p.w / 2, p.y + p.h / 2]);
-    for (const s of shapes) {
-      if (s.points) for (const pt of s.points) ptsAll.push(pt);
-      else if (s.kind === "circle") ptsAll.push([s.x - s.r, s.y - s.r], [s.x + s.r, s.y + s.r]);
+    // Bounding box for default Reference/Value positions (iterative to avoid stack overflow).
+    let minY = Infinity, maxY = -Infinity;
+    const trackY = y => { if (inRange(y)) { if (y < minY) minY = y; if (y > maxY) maxY = y; } };
+    for (const p of pads) {
+      if (inRange(p.x) && inRange(p.y) && inRange(p.w) && inRange(p.h) && p.w > 0 && p.h > 0) {
+        trackY(p.y - p.h / 2);
+        trackY(p.y + p.h / 2);
+      }
     }
-    const minY = ptsAll.length ? Math.min(...ptsAll.map(p => p[1])) : -1.5;
-    const maxY = ptsAll.length ? Math.max(...ptsAll.map(p => p[1])) : 1.5;
+    for (const s of shapes) {
+      if (Array.isArray(s.points)) {
+        for (const pt of s.points) if (okPt(pt)) trackY(pt[1]);
+      } else if (s.kind === "circle" && inRange(s.x) && inRange(s.y) && inRange(s.r) && s.r > 0) {
+        trackY(s.y - s.r);
+        trackY(s.y + s.r);
+      }
+    }
+    if (!Number.isFinite(minY) || !Number.isFinite(maxY)) { minY = -1.5; maxY = 1.5; }
 
     const lines = [
       "(footprint " + q(pattern),

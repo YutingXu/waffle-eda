@@ -983,8 +983,14 @@ globalThis.WaffleKiCadImport = (() => {
           continue;
         }
         const pinTag = parts > 1 && unit > 0 ? {part: unit} : {};
-        const kicadType = typeof k[1] === "string" && Object.hasOwn(ELECTRICAL, k[1]) ? k[1] : null;
-        pins.push({x: hx, y: hy, number, name: pinName === "~" ? "" : pinName, hidden: isHidden, electrical: kicadType ? ELECTRICAL[kicadType] : 4, ...(kicadType === "power_out" ? {kicadElectrical: kicadType} : {}), ...pinTag});
+        const {electrical, kicadElectrical} = KR.kicadPinElectricalToWaffle(k[1]);
+        const kicadPinStyle = KR.kicadPinStyleToWaffle(k[2]);
+        pins.push({
+          x: hx, y: hy, number, name: pinName === "~" ? "" : pinName, hidden: isHidden, electrical,
+          ...(kicadElectrical && KR.PIN_ELECTRICAL_TO_KICAD[electrical] !== kicadElectrical ? {kicadElectrical} : {}),
+          ...(kicadPinStyle !== "line" ? {kicadPinStyle} : {}),
+          ...pinTag
+        });
         if (audit) {
           const reason = !Object.hasOwn(ELECTRICAL, k[1]) || ["power_in", "power_out", "free", "no_connect"].includes(k[1]) || k[2] !== "line" ?
             "KiCad pin type or pin-end artwork is simplified in the native symbol." : undefined;
@@ -995,7 +1001,7 @@ globalThis.WaffleKiCadImport = (() => {
         const dx = Math.sign(r4(inner[0] - hx));
         if (!namesHidden && pinName && pinName !== "~" && dx) {
           const size = textSize(one(k, "name")), w = pinName.length * size * .6, gap = offset > 0 ? offset : .4;
-          shapes.push({kind: "text", x: r4(dx > 0 ? inner[0] + gap : inner[0] - gap - w), y: r4(inner[1] + size * .35), text: pinName, size, style: "body", ...pinTag});
+          shapes.push({kind: "text", x: r4(dx > 0 ? inner[0] + gap : inner[0] - gap - w), y: r4(inner[1] + size * .35), text: pinName, size, style: "body", kicadPinName: true, ...pinTag});
         }
       }
       if (audit && head !== "pin") {

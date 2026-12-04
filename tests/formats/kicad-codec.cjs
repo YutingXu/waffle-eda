@@ -30,6 +30,10 @@ const S = globalThis.WaffleSexpr;
   assert.equal(KR.atom("hello world"), '"hello world"');
   assert.equal(KR.atom(""), '""');
   assert.equal(KR.atom(3.5), "3.5");
+  assert.equal(KR.atom("#PWR"), '"#PWR"', "leading # must be quoted");
+  assert.equal(KR.atom("a#b"), '"a#b"', "embedded # must be quoted");
+  assert.equal(KR.atom("a\x01b"), '"a b"', "ASCII control chars must be quoted");
+  assert.equal(KR.atom("\x1f"), '" "', "unit separator control char must be quoted");
 
   assert.equal(KR.node("pad", KR.q("1"), "smd", null, false, "", ["(size 1 2)", undefined]), '(pad "1" smd (size 1 2))');
   assert.equal(KR.xy([1.5, -2.25]), "(xy 1.5 -2.25)");

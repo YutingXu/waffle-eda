@@ -22,7 +22,7 @@ globalThis.WaffleKiCadRecords = (() => {
   function atom(v) {
     if (typeof v === "number") return n(v);
     const s = String(v ?? "");
-    return s && /^[^\s()"\\]+$/.test(s) ? s : q(s);
+    return s && /^[^\s()"\\\x00-\x1f#]+$/.test(s) ? s : q(s);
   }
   function node(head, ...parts) {
     const flat = [];

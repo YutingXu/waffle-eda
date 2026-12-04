@@ -173,7 +173,20 @@ const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol;
   const elecBack = imported.symbols.find(s => s.name === "ALL_PIN_TYPES").def;
   assert.equal(elecBack.symbol.pins.length, 12);
   assert.equal(elecBack.symbol.pins.find(p => p.name === "P_POWER_OUT").kicadElectrical, "power_out");
+  assert.equal(elecBack.symbol.pins.find(p => p.name === "P_FREE").kicadElectrical, "free");
+  assert.equal(elecBack.symbol.pins.find(p => p.name === "P_UNSPECIFIED").kicadElectrical, "unspecified");
+  assert.equal(elecBack.symbol.pins.find(p => p.name === "P_NO_CONNECT").kicadElectrical, "no_connect");
   assert.equal(elecBack.symbol.pins.find(p => p.name === "P_NO_CONNECT").hidden, true);
+  // Second export of imported elecBack: all 12 electrical types and all 9 graphic styles must survive exportSymLib -> readSymbols -> exportSymLib
+  const elecReExport = LE.exportSymLib([elecBack], {name: "ReExportElec"});
+  const elecReTree = S.parse(elecReExport.content);
+  const elecReSub = S.all(S.one(elecReTree, "symbol"), "symbol").find(s => s[1] === "ALL_PIN_TYPES_1_1");
+  const elecRePins = S.all(elecReSub, "pin");
+  assert.equal(elecRePins.length, 12);
+  assert.deepEqual(elecRePins.map(p => p[1]), KR.PIN_ELECTRICAL_TYPES, "all 12 electrical types survive round-trip");
+  for (let i = 0; i < 9; i++) {
+    assert.equal(elecRePins[i][2], KR.PIN_GRAPHIC_STYLES[i], "pin style " + KR.PIN_GRAPHIC_STYLES[i] + " survives round-trip");
+  }
   console.log("PASS synthetic .kicad_sym export + round-trip (multi-unit, De Morgan, 12 electrical types, 9 styles, all graphic primitives)");
 }
 
@@ -382,6 +395,81 @@ const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol;
     }
   }
   console.log("PASS real tests/fixtures/kicad/ round-trip (" + origWithFp.length + " paired components, " + modOut.files.length + " .kicad_mod files, 0 ambiguous)");
+
+  // Double-round-trip idempotence on Lab_Amp.kicad_sym: no pin-name text accumulation
+  const labAmpText = fs.readFileSync(path.join(fixRoot, "Lab_Amp.kicad_sym"), "utf8");
+  const imp1 = LI.readSymbols(labAmpText, {file: "Lab_Amp.kicad_sym"});
+  const exp1 = LE.exportSymLib(imp1.symbols.map(s => s.def), {name: "Lab_Amp"});
+  const imp2 = LI.readSymbols(exp1.content, {file: "Lab_Amp.kicad_sym"});
+  const exp2 = LE.exportSymLib(imp2.symbols.map(s => s.def), {name: "Lab_Amp"});
+  assert.equal(exp1.content, exp2.content, "double round-trip of Lab_Amp.kicad_sym is byte-identical (no duplicate pin-name text)");
+  assert.deepEqual(
+    imp2.symbols.map(s => [s.name, s.def.symbol.shapes.length, s.def.symbol.pins.length]),
+    imp1.symbols.map(s => [s.name, s.def.symbol.shapes.length, s.def.symbol.pins.length]),
+    "shape and pin counts stay stable across round-trips"
+  );
+  console.log("PASS double-round-trip idempotence on Lab_Amp.kicad_sym (0 duplicate pin-name graphics)");
+}
+
+// ------------------------------------------------------------------ 3b. Malformed / non-finite geometry hardening
+{
+  const malformedSym = {
+    id: "def-bad-sym",
+    name: "BAD_SYM",
+    prefix: "U",
+    value: "BAD_SYM",
+    symbol: {
+      pins: [
+        {x: -5.08, y: 0, number: "1", name: "OK", electrical: 0, length: 2.54, angle: NaN, nameSize: NaN, numberSize: -1},
+        {x: NaN, y: 0, number: "2", name: "NAN_PIN", electrical: 0},
+        {x: Infinity, y: 0, number: "3", name: "INF_PIN", electrical: 0},
+        {x: 1e9, y: 0, number: "4", name: "OOR_PIN", electrical: 0}
+      ],
+      shapes: [
+        {kind: "path", width: NaN, points: [[-2.54, -2.54], [2.54, -2.54], [2.54, 2.54], [-2.54, 2.54]], closed: true},
+        {kind: "path", width: 0.2, points: [[NaN, 0], [1, 1]]},
+        {kind: "circle", x: 0, y: 0, r: NaN, width: 0.1},
+        {kind: "circle", x: Infinity, y: 0, r: 1, width: 0.1},
+        {kind: "text", x: 0, y: 0, text: "OK_TXT", size: NaN, angle: NaN},
+        {kind: "text", x: NaN, y: 0, text: "BAD_TXT", size: 1.27}
+      ]
+    }
+  };
+  const symBadOut = LE.exportSymLib([malformedSym], {name: "BadSym"});
+  assert.doesNotMatch(symBadOut.content, /\b(NaN|Infinity|undefined)\b/, "symbol output never contains NaN, Infinity, or undefined");
+  assert.equal(S.parse(symBadOut.content)[0], "kicad_symbol_lib");
+  assert.equal(symBadOut.counts.pins, 1, "only valid pin emitted");
+  assert.ok(symBadOut.counts.shapes >= 2, "valid rect and text emitted");
+  assert.ok(symBadOut.diagnostics.length >= 3, "malformed items reported in diagnostics");
+
+  const malformedFp = {
+    id: "def-bad-fp",
+    name: "BAD_FP",
+    footprint: {
+      name: "BAD_FP",
+      pads: [
+        {number: "1", x: 0, y: 0, w: 1.2, h: 0.8, shape: "roundrect", roundrectRadiusRatio: NaN, angle: NaN, layer: "Top", maskExpansion: NaN, pasteExpansion: Infinity},
+        {number: "2", x: NaN, y: 0, w: 1, h: 1, shape: "rect", layer: "Top"},
+        {number: "3", x: 2, y: 0, w: NaN, h: 1, shape: "rect", layer: "Top"},
+        {number: "4", x: 4, y: 0, w: 1, h: 1, drill: NaN, shape: "round", layer: "Multi"}
+      ],
+      shapes: [
+        {kind: "path", layer: "Silk", width: NaN, points: [[-1, -1], [1, -1]]},
+        {kind: "path", layer: "Silk", width: 0.12, points: [[NaN, 0], [1, 0]]},
+        {kind: "circle", layer: "Silk", x: 0, y: 0, r: NaN, width: 0.12},
+        {kind: "text", layer: "F.Fab", x: 0, y: 0, text: "OK", size: NaN, width: NaN, angle: NaN},
+        {kind: "text", layer: "F.Fab", x: Infinity, y: 0, text: "BAD", size: 1}
+      ],
+      model3d: {file: "part.step", offset: [NaN, 0, Infinity], scale: [NaN, 1, 1], rotation: [0, undefined, NaN]}
+    }
+  };
+  const fpBadOut = LE.exportFootprint(malformedFp);
+  assert.doesNotMatch(fpBadOut.content, /\b(NaN|Infinity|undefined)\b/, "footprint output never contains NaN, Infinity, or undefined");
+  assert.equal(S.parse(fpBadOut.content)[0], "footprint");
+  assert.equal(fpBadOut.counts.pads, 1, "only valid pad emitted");
+  assert.equal(fpBadOut.counts.models, 1, "3D model sanitized without NaN");
+  assert.ok(fpBadOut.diagnostics.length >= 3, "malformed footprint items reported in diagnostics");
+  console.log("PASS malformed/non-finite geometry hardening (0 NaN/Infinity/undefined in .kicad_sym and .kicad_mod)");
 }
 
 // ------------------------------------------------------------------ 4. WaffleTranslators integration (kicad-sym, kicad-mod, libraries)
