@@ -92,6 +92,26 @@ test("a tally kept from edit to edit equals one counted afresh, for a reader at 
     U.sync(T.project);
     assert.ok(every.read(doc, env).kept);
   }
+  // A list of thousands, where objects come and go: the tally still follows without counting again.
+  {
+    const project = Waffle.project("Large"), doc = project.documents.find(d => d.kind === "pcb") || project.documents[0];
+    doc.kind = "pcb"; doc.items = Array.from({length: 3000}, (_, k) => ({id: "v" + k, kind: "via", x: k % 60, y: Math.floor(k / 60), net: "N" + k % 9, layer: "Multi"}));
+    U.reset(); U.touch(project); U.sync(project);
+    const env = {defs, project}, T = E.tally({keys, outside: () => false}), record = () => { U.touch(project); U.sync(project); };
+    T.read(doc, env);
+    const counted = E.stats().tallies, extra = [];
+    for (let k = 0; k < 40; k++) {
+      if (k % 4 === 0) { const t = {id: "t" + k, kind: "track", net: "T" + k, layer: k % 8 ? "Top" : "Inner " + k, width: .2, points: [[0, 0], [1, 1]]}; extra.push(t); doc.items.splice(k % 8 ? doc.items.length : 100 + k, 0, t); }
+      else if (k % 4 === 1) doc.items[k * 50].net = "M" + k;
+      else if (k % 4 === 2) doc.items.splice(doc.items.indexOf(extra[extra.length - 1]), 1);
+      else doc.items = doc.items.filter(i => i.id !== "v" + k);
+      record();
+      const state = T.read(doc, env);
+      assert.deepEqual(plain(state.counts), plain(fresh(doc, keys)), "large list, step " + k);
+      assert.ok(state.kept);
+    }
+    assert.equal(E.stats().tallies, counted, "3,000 objects were never counted again");
+  }
   assert.ok(kept > 300 && moved > 20 && rebuilt > 10, JSON.stringify({kept, moved, rebuilt}));
   console.log("  " + kept + " steps, the key set changed in " + moved + "; the cautious tally counted again " + rebuilt + " times");
 });
