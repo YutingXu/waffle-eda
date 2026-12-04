@@ -79,7 +79,7 @@ globalThis.WaffleLazy = (() => {
     WaffleEditorDemand: {scripts: ["shell/workbench/editor-demand.js"]},
     WaffleConnectivity: {scripts: ["packages/connectivity/connectivity.js"], deps: ["WaffleGeometryCurves"]},
     WaffleNetsPanel: {scripts: ["shell/navigation/nets-panel.js"]},
-    WaffleCrossProbe: {scripts: ["shell/navigation/crossprobe.js"], deps:["WaffleNetsPanel"]},
+    WaffleCrossProbe: {scripts: ["shell/navigation/crossprobe.js"], deps:["WaffleNetsPanel", "WaffleMultichannel"]},
     WaffleContextMenu: {scripts: ["shell/workbench/context-menu.js"], deps:["WaffleLayer"]},
     WaffleWindowedTable: {scripts: ["shell/workbench/windowed-table.js"]},
     WaffleNetsTable: {scripts: ["shell/navigation/nets-table.js"], deps: ["WaffleCrossProbe", "WaffleWindowedTable", "WaffleDesignQueryRecord", "WaffleLiveSchematic"]},
