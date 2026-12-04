@@ -92,7 +92,10 @@ SCRIPT_MODULES = ("model", "parts", "rules", "blocks", "stackup", "connectivity"
 FAB_KINDS = ["gerber", "drill", "drillmap", "drillreport", "pnp", "assembly", "ipc356", "readme"]
 FAB_OPTIONS = {"document_id": "documentId", "file_stem": "fileStem", "profile_width": "profileWidth", "mask_expansion": "maskExpansion",
                "paste_expansion": "pasteExpansion", "tent_vias": "tentVias", "drill_units": "drillUnits", "drill_format": "drillFormat",
-               "drill_origin": "drillOrigin", "pnp_units": "pnpUnits", "pnp_style": "pnpStyle", "assembly_top": "assemblyTop",
+               "drill_origin": "drillOrigin", "pnp_units": "pnpUnits", "pnp_style": "pnpStyle",
+               "pnp_centroid": "pnpCentroid", "pnp_pad_filter": "pnpPadFilter", "pnp_assembler": "pnpAssembler",
+               "pnp_bottom_convention": "pnpBottomConvention", "pnp_rotation_overrides": "pnpRotationOverrides", "pnp_provenance": "pnpProvenance",
+               "assembly_top": "assemblyTop",
                "assembly_bottom": "assemblyBottom", "drill_drawing": "drillDrawing", "drill_report": "drillReport"}
 PROJECT_FORMATS = {"folder": "2.0"}
 TRANSLATOR_ID = {"type": "string", "minLength": 1, "maxLength": 64, "description": "Translator ID from list_translators."}
@@ -503,13 +506,22 @@ class Automation:
              "Files are named like File › Fabrication Outputs: the project name slugified (\"My-sensor.GTL\"), plus the board name when the project has several boards; file_stem overrides it.",
              {"document_id": DOC, "output_dir": OUTPUT, "zip": BOOL, "date": DATE,
               "include": {"type": "array", "items": {"enum": FAB_KINDS}, "minItems": 1, "uniqueItems": True},
-              "units": {"enum": ["mm", "in"]}, "format": {"enum": ["4:6", "3:6", "2:6", "4:4", "4:3", "2:5", "2:4"]}, "origin": {"enum": ["auto", "user", "outline", "absolute"]}, "pnp_style": {"enum": ["altium", "jlc"]},
+              "units": {"enum": ["mm", "in"]}, "format": {"enum": ["4:6", "3:6", "2:6", "4:4", "4:3", "2:5", "2:4"]}, "origin": {"enum": ["auto", "user", "outline", "absolute"]}, "pnp_style": {"enum": ["altium", "jlc", "macrofab", "eurocircuits"]},
               "layers": {"type": "object", "additionalProperties": BOOL, "maxProperties": 64, "description": "Plot flags by Gerber extension, e.g. {\"GKO\": true, \"GTP\": false}."},
               "profile_width": {"type": "number", "exclusiveMinimum": 0, "description": "Gerber board profile stroke width in millimetres, even for inch plots. Defaults to 0.1 mm."},
               "mask_expansion": {"type": "number", "minimum": -2, "maximum": 2}, "paste_expansion": {"type": "number", "minimum": -2, "maximum": 2},
               "tent_vias": BOOL, "drill_units": {"enum": ["mm", "in"]}, "drill_format": {"enum": ["decimal", "3:3", "4:3", "2:4", "2:5"]},
               "drill_origin": {"enum": ["shared", "auto", "user", "outline", "absolute"], "description": "Excellon datum. Defaults to shared, which follows origin."},
-              "pnp": BOOL, "pnp_units": {"enum": ["mm", "mil"]}, "assembly_top": BOOL, "assembly_bottom": BOOL, "ipc356": BOOL, "readme": BOOL,
+              "pnp": BOOL, "pnp_units": {"enum": ["mm", "mil"]},
+              "pnp_centroid": {"enum": ["pad-bbox", "pad-mean", "pad-area", "origin"]},
+              "pnp_pad_filter": {"enum": ["electrical", "smd", "all"]},
+              "pnp_assembler": {"enum": ["none", "jlcpcb", "pcbway", "macrofab", "eurocircuits", "ipc-7351", "custom"]},
+              "pnp_bottom_convention": {"enum": ["top-view", "bottom-view-mirror", "bottom-view-x", "top-view-add180"]},
+              "pnp_rotation_overrides": {"type": ["string", "array"], "maxLength": 2000, "maxItems": 256,
+                                         "items": {"type": ["string", "object"], "maxLength": 200, "maxProperties": 8},
+                                         "description": "Rotation override rules as a comma/semicolon string (e.g. \"U1:+90, SOT-23*:+180\") or array of rule objects."},
+              "pnp_provenance": BOOL,
+              "assembly_top": BOOL, "assembly_bottom": BOOL, "ipc356": BOOL, "readme": BOOL,
               "drill_drawing": BOOL, "drill_report": BOOL,
               "file_stem": {"type": "string", "minLength": 1, "maxLength": 128, "description": "Start of every file name (default: the project name slugified)."},
               "variant": VARIANT}, (), "output")

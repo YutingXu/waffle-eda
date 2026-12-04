@@ -787,8 +787,12 @@ globalThis.WafflePanel = (() => {
       for (const p of m.parts) {
         const at = inst.T([p.item.x, p.item.y]);
         const item = {...p.item, x: at[0], y: at[1], angle: inst.transform.angle(p.item.angle), ref: (p.item.ref || "?") + "_" + inst.index};
-        if (inst.mirror) item.layer = inst.transform.layer(p.item.layer || "Top");
-        parts.push({...p, item, side: inst.transform.layer(p.side), instance: inst.index});
+        let fp = p.fp;
+        if (inst.mirror) {
+          item.layer = inst.transform.layer(p.item.layer || "Top");
+          if (fp) fp = A().pcbMirror.footprint(fp, inst.transform.inner);
+        }
+        parts.push({...p, item, fp, side: inst.transform.layer(p.side), instance: inst.index});
         if (m.dnp?.has(p.item)) dnp.add(item);
       }
       pourRegions += m.pourRegions || 0;

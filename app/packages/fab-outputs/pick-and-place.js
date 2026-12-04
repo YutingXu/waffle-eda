@@ -61,34 +61,38 @@ globalThis.WafflePickAndPlace = (() => {
     R("/^SOT[-_]?223\\b/i", 180, "JLCPCB SOT-223 tab orientation (+180°)"),
     R("/^SOT[-_]?89\\b/i", 180, "JLCPCB SOT-89 orientation (+180°)"),
     R("/^(?:SOT[-_]?323|SC[-_]?70)\\b/i", 180, "JLCPCB SOT-323 / SC-70 orientation (+180°)"),
-    R("/^(?:SOIC|SOP|SSOP|TSSOP|MSOP|TSOP|VSOP|HSOP|HTSSOP)[-_]/i", 270, "JLCPCB gull-wing IC pin 1 bottom-left (+270°)"),
-    R("/^(?:L?QFP|T?QFP|PQFP|MQFP|V?QFP|HQFP)[-_]/i", 270, "JLCPCB QFP pin 1 bottom-left (+270°)"),
-    R("/^(?:[A-Z]?QFN|[A-Z]?DFN|MLF|SON|WSON)[-_]/i", 270, "JLCPCB QFN / DFN pin 1 bottom-left (+270°)"),
-    R("/^(?:[A-Z]?BGA|WLCSP|CSP)[-_]/i", 270, "JLCPCB BGA A1 bottom-left (+270°)"),
-    R("/^(?:D[-_]|SOD[-_]|SMA\\b|SMB\\b|SMC\\b|DO[-_]?214)/i", 180, "JLCPCB diode cathode right (+180°)"),
-    R("/^LED[-_]/i", 180, "JLCPCB LED cathode right (+180°)"),
+    R("/^(?:SOIC|SOP|SSOP|TSSOP|MSOP|TSOP|VSOP|HSOP|HTSSOP)(?:[-_]|\\d)/i", 270, "JLCPCB gull-wing IC pin 1 bottom-left (+270°)"),
+    R("/^(?:L?QFP|T?QFP|PQFP|MQFP|V?QFP|HQFP)(?:[-_]|\\d)/i", 270, "JLCPCB QFP pin 1 bottom-left (+270°)"),
+    R("/^(?:[A-Z]?QFN|[A-Z]?DFN|MLF|SON|WSON)(?:[-_]|\\d)/i", 270, "JLCPCB QFN / DFN pin 1 bottom-left (+270°)"),
+    R("/^(?:[A-Z]?BGA|WLCSP|CSP)(?:[-_]|\\d)/i", 270, "JLCPCB BGA A1 bottom-left (+270°)"),
+    R("/^(?:D[-_]|SOD(?:[-_]|\\d)|DO[-_]?214|SM[ABC](?:$|[-_](?:DO[-_]?214|Diode|Standard|Handsoldering)))/i", 180, "JLCPCB diode cathode right (+180°)"),
+    R("/^LED(?:[-_]|\\d)/i", 180, "JLCPCB LED cathode right (+180°)"),
     R("/^(?:CP[-_]Tantalum|Tant|EIA[-_]?[ABCD]\\b)/i", 180, "JLCPCB tantalum capacitor anode orientation (+180°)"),
     R("/^USB[-_]?C\\b/i", 0, "JLCPCB USB-C receptacle baseline (0°)")
   ]);
 
+  function defaultBottomOffsetSign(bottomConvention) {
+    return (bottomConvention === "bottom-view-mirror" || bottomConvention === "bottom-view-x") ? 1 : -1;
+  }
+
   const ASSEMBLERS = Object.freeze({
     none: Object.freeze({
       id: "none", name: "None (footprint orientation)", vendor: "",
-      direction: "ccw", angleRange: "[0,360)", bottomConvention: "top-view", bottomOffsetSign: 1,
+      direction: "ccw", angleRange: "[0,360)", bottomConvention: "top-view", bottomOffsetSign: -1,
       style: "altium", units: "mm",
       description: "Exports raw footprint orientation (top-view CCW) with no automatic assembler offsets.",
       rules: Object.freeze([])
     }),
     jlcpcb: Object.freeze({
       id: "jlcpcb", name: "JLCPCB SMT", vendor: "JLCPCB",
-      direction: "ccw", angleRange: "[0,360)", bottomConvention: "top-view", bottomOffsetSign: 1,
+      direction: "ccw", angleRange: "[0,360)", bottomConvention: "top-view", bottomOffsetSign: -1,
       style: "jlc", units: "mm",
       description: "JLCPCB / LCSC tape-and-reel rotation offsets (top-view CCW, mm). Always confirm in JLCPCB's placement preview.",
       rules: JLCPCB_RULES
     }),
     pcbway: Object.freeze({
       id: "pcbway", name: "PCBWay SMT", vendor: "PCBWay",
-      direction: "ccw", angleRange: "[0,360)", bottomConvention: "top-view", bottomOffsetSign: 1,
+      direction: "ccw", angleRange: "[0,360)", bottomConvention: "top-view", bottomOffsetSign: -1,
       style: "altium", units: "mm",
       description: "PCBWay Altium / IPC-7351 top-view CCW convention with per-package override support.",
       rules: Object.freeze([])
@@ -116,7 +120,7 @@ globalThis.WafflePickAndPlace = (() => {
     }),
     custom: Object.freeze({
       id: "custom", name: "Custom", vendor: "User",
-      direction: "ccw", angleRange: "[0,360)", bottomConvention: "top-view", bottomOffsetSign: 1,
+      direction: "ccw", angleRange: "[0,360)", bottomConvention: "top-view", bottomOffsetSign: -1,
       style: "altium", units: "mm",
       description: "Custom assembler rotation convention and user-defined package / component offset rules.",
       rules: Object.freeze([])
@@ -128,13 +132,17 @@ globalThis.WafflePickAndPlace = (() => {
   function assembler(id) {
     if (plain(id)) {
       const base = ASSEMBLERS[id.id] || ASSEMBLERS.custom;
+      const bottomConvention = BOTTOM_CONVENTION_IDS.has(id.bottomConvention) ? id.bottomConvention : base.bottomConvention;
+      const bottomOffsetSign = id.bottomOffsetSign === -1 ? -1
+        : (id.bottomOffsetSign === 1 ? 1
+          : (BOTTOM_CONVENTION_IDS.has(id.bottomConvention) ? defaultBottomOffsetSign(bottomConvention) : base.bottomOffsetSign));
       return {
         ...base,
         ...id,
         direction: id.direction === "cw" ? "cw" : base.direction,
         angleRange: ANGLE_RANGES.includes(id.angleRange) ? id.angleRange : base.angleRange,
-        bottomConvention: BOTTOM_CONVENTION_IDS.has(id.bottomConvention) ? id.bottomConvention : base.bottomConvention,
-        bottomOffsetSign: id.bottomOffsetSign === -1 ? -1 : (id.bottomOffsetSign === 1 ? 1 : base.bottomOffsetSign),
+        bottomConvention,
+        bottomOffsetSign,
         rules: Array.isArray(id.rules) ? id.rules.map(cleanRule).filter(Boolean) : base.rules
       };
     }
@@ -193,6 +201,7 @@ globalThis.WafflePickAndPlace = (() => {
   }
 
   function csvCell(v) {
+    if (globalThis.WaffleFabOutputs?.csvCell) return globalThis.WaffleFabOutputs.csvCell(v);
     let s = String(v ?? "");
     if (/^[=+\-@\t\r]/.test(s) && !/^[+-]?\d+(\.\d+)?$/.test(s)) s = "'" + s;
     return "\"" + s.replace(/"/g, "\"\"") + "\"";
@@ -209,6 +218,122 @@ globalThis.WafflePickAndPlace = (() => {
     return s;
   }
 
+  // Linear-time two-pointer glob matcher (* and ?, case-insensitive).
+  function matchGlob(pattern, text) {
+    const p = pattern.toLowerCase(), s = text.toLowerCase();
+    let pi = 0, si = 0, star = -1, mark = 0;
+    while (si < s.length) {
+      if (pi < p.length && (p[pi] === "?" || p[pi] === s[si])) {
+        pi++; si++;
+      } else if (pi < p.length && p[pi] === "*") {
+        star = pi++;
+        mark = si;
+      } else if (star !== -1) {
+        pi = star + 1;
+        si = ++mark;
+      } else {
+        return false;
+      }
+    }
+    while (pi < p.length && p[pi] === "*") pi++;
+    return pi === p.length;
+  }
+
+  // Static ReDoS guard: rejects backreferences, lookarounds, excessive alternation,
+  // large repetition bounds, stacked quantifiers, and quantified groups containing
+  // inner quantifiers or alternations.
+  function isSafeRegex(body) {
+    if (!body || body.length > MAX_PATTERN_LEN) return false;
+    const stack = [{hasRep: false, hasAlt: false}];
+    let inClass = false, altCount = 0, lastWasQuant = false;
+    const readRepetition = idx => {
+      const ch = body[idx];
+      if (ch === "+" || ch === "*") return {end: idx + 1, repeats: true};
+      if (ch === "?") return {end: idx + 1, repeats: false};
+      if (ch === "{") {
+        const m = /^\{(\d+)(?:,(\d*))?\}/.exec(body.slice(idx));
+        if (!m) return null;
+        const lo = Number(m[1]), hi = m[2] === undefined ? lo : (m[2] === "" ? Infinity : Number(m[2]));
+        if (lo > 100 || (Number.isFinite(hi) && hi > 100) || hi < lo) return {invalid: true};
+        return {end: idx + m[0].length, repeats: hi > 1};
+      }
+      return null;
+    };
+
+    for (let i = 0; i < body.length; i++) {
+      const ch = body[i];
+      if (ch === "\\") {
+        if (i + 1 >= body.length) return false;
+        const next = body[i + 1];
+        if (!inClass && ((next >= "1" && next <= "9") || next === "k")) return false;
+        i++;
+        lastWasQuant = false;
+        continue;
+      }
+      if (inClass) {
+        if (ch === "]") inClass = false;
+        continue;
+      }
+      if (ch === "[") {
+        inClass = true;
+        lastWasQuant = false;
+        continue;
+      }
+      if (ch === "(") {
+        if (body[i + 1] === "?") {
+          const t = body[i + 2];
+          if (t === "=" || t === "!" || (t === "<" && (body[i + 3] === "=" || body[i + 3] === "!"))) return false;
+        }
+        stack.push({hasRep: false, hasAlt: false});
+        lastWasQuant = false;
+        continue;
+      }
+      if (ch === ")") {
+        if (stack.length <= 1) return false;
+        const grp = stack.pop();
+        const rep = readRepetition(i + 1);
+        if (rep?.invalid) return false;
+        if (rep?.repeats) {
+          if (grp.hasRep || grp.hasAlt) return false;
+          i = rep.end - 1;
+          if (body[i + 1] === "?") i++;
+          lastWasQuant = true;
+          stack[stack.length - 1].hasRep = true;
+        } else {
+          if (rep) {
+            i = rep.end - 1;
+            if (body[i + 1] === "?") i++;
+            lastWasQuant = true;
+          } else {
+            lastWasQuant = false;
+          }
+          if (grp.hasRep) stack[stack.length - 1].hasRep = true;
+          if (grp.hasAlt) stack[stack.length - 1].hasAlt = true;
+        }
+        continue;
+      }
+      if (ch === "|") {
+        altCount++;
+        if (altCount > 16) return false;
+        stack[stack.length - 1].hasAlt = true;
+        lastWasQuant = false;
+        continue;
+      }
+      const rep = readRepetition(i);
+      if (rep) {
+        if (rep.invalid) return false;
+        if (lastWasQuant) return false;
+        if (rep.repeats) stack[stack.length - 1].hasRep = true;
+        i = rep.end - 1;
+        if (body[i + 1] === "?") i++;
+        lastWasQuant = true;
+        continue;
+      }
+      lastWasQuant = false;
+    }
+    return !inClass && stack.length === 1;
+  }
+
   function compilePattern(pattern) {
     const raw = String(pattern || "").trim();
     if (!raw || raw.length > MAX_PATTERN_LEN) return null;
@@ -216,37 +341,35 @@ globalThis.WafflePickAndPlace = (() => {
       const last = raw.lastIndexOf("/");
       if (last > 0) {
         const body = raw.slice(1, last), flags = raw.slice(last + 1);
-        if (!/^[i]*$/.test(flags)) return null;
-        try { return new RegExp(body, flags.includes("i") ? "i" : "i"); } catch { return null; }
+        if (!/^i?$/.test(flags)) return null;
+        if (!isSafeRegex(body)) return null;
+        try { return {regex: new RegExp(body, flags.includes("i") ? "i" : "")}; } catch { return null; }
       }
     }
     if (raw.includes("*") || raw.includes("?")) {
-      const escaped = raw.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".");
-      try { return new RegExp("^" + escaped + "$", "i"); } catch { return null; }
+      return {glob: raw};
     }
     return {exact: raw.toLowerCase()};
   }
 
-  function matchPattern(pattern, target, kind = "footprint") {
-    const rawTarget = String(target || "").trim();
-    if (!rawTarget) return false;
-    const compiled = compilePattern(pattern);
-    if (!compiled) return false;
-
-    const candidates = [rawTarget];
+  function matchSingle(compiled, target, kind) {
+    const candidates = [target];
     if (kind === "footprint") {
-      const stripped = normalizePackageName(rawTarget);
-      if (stripped && stripped !== rawTarget) candidates.push(stripped);
+      const stripped = normalizePackageName(target);
+      if (stripped && stripped !== target) candidates.push(stripped);
       const dashed = stripped.replace(/[_\s]+/g, "-");
       if (dashed && !candidates.includes(dashed)) candidates.push(dashed);
     }
 
-    if (compiled instanceof RegExp) {
-      return candidates.some(c => compiled.test(c));
+    if (compiled.regex) {
+      return candidates.some(c => compiled.regex.test(c));
+    }
+    if (compiled.glob) {
+      return candidates.some(c => matchGlob(compiled.glob, c));
     }
     if (kind === "ref" && compiled.exact.includes(",")) {
       const list = compiled.exact.split(",").map(s => s.trim()).filter(Boolean);
-      const lower = rawTarget.toLowerCase();
+      const lower = target.toLowerCase();
       return list.includes(lower);
     }
     if (kind === "footprint") {
@@ -259,8 +382,35 @@ globalThis.WafflePickAndPlace = (() => {
     return candidates.some(c => c.toLowerCase() === compiled.exact);
   }
 
+  // Returns 0 (no match), 1 (direct match), or 2 (panel base-refdes fallback match).
+  function matchCompiled(compiled, hasUnderscore, target, kind = "footprint") {
+    const rawTarget = String(target || "").trim();
+    if (!rawTarget || !compiled) return 0;
+    if (matchSingle(compiled, rawTarget, kind)) return 1;
+    if (kind === "ref" && !hasUnderscore) {
+      const baseRef = rawTarget.replace(/_\d+$/, "");
+      if (baseRef && baseRef !== rawTarget && matchSingle(compiled, baseRef, kind)) return 2;
+    }
+    return 0;
+  }
+
+  function matchPattern(pattern, target, kind = "footprint") {
+    const compiled = compilePattern(pattern);
+    if (!compiled) return false;
+    return matchCompiled(compiled, String(pattern || "").includes("_"), target, kind) > 0;
+  }
+
   // ---------------------------------------------------------------------------
   // Rotation rule cleaning, parsing, and formatting
+  function parseOffsetNumber(v) {
+    if (typeof v === "number") return Number.isFinite(v) && Math.abs(v) <= 3600 ? v : NaN;
+    if (typeof v !== "string") return NaN;
+    const cleaned = v.replace(/°|deg/gi, "").trim();
+    if (!cleaned) return NaN;
+    const n = Number(cleaned);
+    return Number.isFinite(n) && Math.abs(n) <= 3600 ? n : NaN;
+  }
+
   function inferMatchKind(pattern) {
     const p = String(pattern || "").trim();
     if (!p) return "footprint";
@@ -282,8 +432,8 @@ globalThis.WafflePickAndPlace = (() => {
     }
     if (!MATCH_KINDS.includes(match) || !pattern || pattern.length > MAX_PATTERN_LEN) return null;
     if (!compilePattern(pattern)) return null;
-    const offset = Number(raw.offset);
-    if (!Number.isFinite(offset) || Math.abs(offset) > 3600) return null;
+    const offset = parseOffsetNumber(raw.offset);
+    if (!Number.isFinite(offset)) return null;
     const out = {
       match,
       pattern,
@@ -291,8 +441,8 @@ globalThis.WafflePickAndPlace = (() => {
       mode: raw.mode === "add" ? "add" : "replace"
     };
     if (raw.bottomOffset != null && raw.bottomOffset !== "") {
-      const bo = Number(raw.bottomOffset);
-      if (Number.isFinite(bo) && Math.abs(bo) <= 3600) out.bottomOffset = Math.round(bo * 1e6) / 1e6;
+      const bo = parseOffsetNumber(raw.bottomOffset);
+      if (Number.isFinite(bo)) out.bottomOffset = Math.round(bo * 1e6) / 1e6;
     }
     if (str(raw.note) && raw.note.trim()) out.note = raw.note.trim().slice(0, 160);
     else if (str(raw.reason) && raw.reason.trim()) out.note = raw.reason.trim().slice(0, 160);
@@ -335,16 +485,37 @@ globalThis.WafflePickAndPlace = (() => {
       return out;
     }
     if (str(input)) {
-      // Split by semicolons, newlines, or commas not inside /regex/.
-      let cur = "", inRegex = false;
+      // Split by semicolons, newlines, or commas not inside /regex/ or comma-containing patterns.
+      const isRegexStart = s => {
+        const t = s.trim();
+        return !t || /^(?:ref|refdes|designator|fp|footprint|pkg|package|mpn|val|value)\s*:$/i.test(t);
+      };
+      const isRefListPrefix = s => /^(?:(?:ref|refdes|designator)\s*:\s*)?[A-Z]{1,4}\d+(?:_\d+)?(?:\s*,\s*[A-Z]{1,4}\d+(?:_\d+)?)*$/i.test(s.trim());
+      const hasSemiOrNewline = /[;\n\r]/.test(input);
+      let cur = "", inRegex = false, inClass = false;
       const parts = [];
       for (let i = 0; i < input.length; i++) {
         const ch = input[i];
-        if (ch === "/" && (i === 0 || input[i - 1] !== "\\")) inRegex = !inRegex;
-        if (!inRegex && (ch === ";" || ch === "\n" || ch === "\r" || ch === ",")) {
+        let bs = 0;
+        for (let j = i - 1; j >= 0 && input[j] === "\\"; j--) bs++;
+        const escaped = (bs % 2) === 1;
+        if (!escaped) {
+          if (!inRegex && ch === "/" && isRegexStart(cur)) { inRegex = true; inClass = false; }
+          else if (inRegex) {
+            if (ch === "[" && !inClass) inClass = true;
+            else if (ch === "]" && inClass) inClass = false;
+            else if (ch === "/" && !inClass) inRegex = false;
+          }
+        }
+        if (!inRegex && (ch === ";" || ch === "\n" || ch === "\r")) {
           if (cur.trim()) parts.push(cur.trim());
           cur = "";
-        } else cur += ch;
+        } else if (!inRegex && ch === "," && (parseOverrideEntry(cur) || (!hasSemiOrNewline && !isRefListPrefix(cur)))) {
+          if (cur.trim()) parts.push(cur.trim());
+          cur = "";
+        } else {
+          cur += ch;
+        }
       }
       if (cur.trim()) parts.push(cur.trim());
       for (const part of parts) {
@@ -373,6 +544,7 @@ globalThis.WafflePickAndPlace = (() => {
 
   function formatOverrides(rules) {
     const list = parseOverrides(rules);
+    const sep = list.some(r => r.pattern.includes(",")) ? "; " : ", ";
     return list.map(r => {
       const prefix = r.match === "footprint" && inferMatchKind(r.pattern) === "footprint" ? ""
         : r.match === "ref" && inferMatchKind(r.pattern) === "ref" ? ""
@@ -380,7 +552,7 @@ globalThis.WafflePickAndPlace = (() => {
       const op = r.mode === "add" ? "+=" : ":";
       const sign = r.offset > 0 ? "+" : "";
       return prefix + r.pattern + op + sign + trim(r.offset, 4);
-    }).join(", ");
+    }).join(sep);
   }
 
   function cleanSettings(raw) {
@@ -421,6 +593,7 @@ globalThis.WafflePickAndPlace = (() => {
     const L = globalThis.WaffleResolvedLand;
     const layer = PCB?.padLayer ? PCB.padLayer(item, p) : (p.layer || (p.drill > 0 ? "Multi" : side || "Top"));
     const d = p.drill > 0 ? p.drill : 0;
+    const eff = L?.effective ? L.effective(p, side) : null;
     const land = L?.geometry ? (L.geometry(p, side) || L.geometry(p, layer)) : null;
     const w = land?.w > 0 ? land.w : (p.w > 0 ? p.w : d);
     const h = land?.h > 0 ? land.h : (p.h > 0 ? p.h : d);
@@ -428,7 +601,8 @@ globalThis.WafflePickAndPlace = (() => {
 
     const copper = isCopperLayer(layer);
     const plated = d > 0 ? (PCB?.padPlated ? PCB.padPlated(p, item, layer) : p.plated !== false) : true;
-    const holeOnly = land?.holeOnly === true || (d > 0 && !(p.w > 0 && p.h > 0));
+    const holeOnly = p.holeOnly === true || eff?.holeOnly === true || land?.holeOnly === true
+      || (d > 0 && (!(p.w > 0 && p.h > 0) || d >= Math.min(w, h) - 1e-5));
     const hasPin = (p.number != null && String(p.number).trim() !== "") || !!(PCB?.padNet ? PCB.padNet(p, item) : (item?.pinNets?.[p.number] ?? p.net));
     const mechanical = p.mechanical === true || p.kind === "hole" || !copper || (d > 0 && !plated) || (holeOnly && !hasPin);
 
@@ -472,10 +646,10 @@ globalThis.WafflePickAndPlace = (() => {
 
   function padLocalMetrics(entry) {
     const {pad: p, land, w, h, d} = entry;
-    const px = finite(p.x) ? p.x : 0;
-    const py = finite(p.y) ? p.y : 0;
+    const px = finite(land?.x) ? land.x : (finite(p.x) ? p.x : 0);
+    const py = finite(land?.y) ? land.y : (finite(p.y) ? p.y : 0);
     const angle = finite(land?.angle) ? land.angle : (finite(p.angle) ? p.angle : 0);
-    const shape = land?.shape || (p.shape === "round" ? (Math.abs(w - h) < EPS ? "circle" : "oval") : (p.shape || "rect"));
+    const shape = land?.shape || (p.shape === "round" ? (Math.abs(w - h) < EPS ? "circle" : "obround") : (p.shape || "rect"));
 
     if (shape === "custom" && Array.isArray(land?.poly || p.poly) && (land?.poly || p.poly).length >= 3) {
       return polygonMetrics(land?.poly || p.poly, px, py, angle);
@@ -496,7 +670,7 @@ globalThis.WafflePickAndPlace = (() => {
       return {bounds: [px - hx, py - hy, px + hx, py + hy], center: [px, py], area: Math.PI * hw * hh};
     }
 
-    if (shape === "oval" || shape === "oblong") {
+    if (shape === "obround" || shape === "oval" || shape === "oblong") {
       const r = Math.min(hw, hh);
       const halfSpan = Math.abs(hw - hh);
       const hx = (hw >= hh ? halfSpan * cos : halfSpan * sin) + r;
@@ -506,7 +680,10 @@ globalThis.WafflePickAndPlace = (() => {
     }
 
     if (shape === "roundrect") {
-      const r = finite(land?.r) ? land.r : Math.min(hw, hh) * (finite(p.roundRectRatio) ? Math.max(0, Math.min(.5, p.roundRectRatio)) : .25);
+      const ratio = globalThis.Waffle?.padCornerRatio
+        ? globalThis.Waffle.padCornerRatio(p)
+        : (finite(p.roundrectRadiusRatio) ? Math.max(0, Math.min(0.5, p.roundrectRadiusRatio)) : 0.18);
+      const r = finite(land?.r) ? land.r : Math.min(w, h) * ratio;
       const a = Math.max(0, hw - r), b = Math.max(0, hh - r);
       const hx = a * cos + b * sin + r;
       const hy = a * sin + b * cos + r;
@@ -515,7 +692,7 @@ globalThis.WafflePickAndPlace = (() => {
     }
 
     if (shape === "octagon") {
-      const t = finite(land?.t) ? land.t : Math.min(w, h) * (1 - 1 / Math.SQRT2) / 2;
+      const t = finite(land?.t) ? land.t : 0.25 * Math.min(w, h);
       const poly = [[-hw + t, -hh], [hw - t, -hh], [hw, -hh + t], [hw, hh - t], [hw - t, hh], [-hw + t, hh], [-hw, hh - t], [-hw, -hh + t]];
       return polygonMetrics(poly, px, py, angle);
     }
@@ -656,8 +833,8 @@ globalThis.WafflePickAndPlace = (() => {
       if (!plain(params)) continue;
       for (const [k, v] of Object.entries(params)) {
         if (/^(?:pnp|cpl)?\s*rotation\s*offset$/i.test(k.trim())) {
-          const n = Number(String(v).replace(/°|deg/gi, "").trim());
-          if (Number.isFinite(n) && Math.abs(n) <= 3600) {
+          const n = parseOffsetNumber(v);
+          if (Number.isFinite(n)) {
             return {offset: n, source, match: "ref", pattern: item?.ref || "", mode: "replace", note: "Parameter " + k.trim()};
           }
         }
@@ -666,21 +843,55 @@ globalThis.WafflePickAndPlace = (() => {
     return null;
   }
 
+  const compiledCache = new WeakMap();
+  function compileRules(rules) {
+    if (!Array.isArray(rules) || !rules.length) return [];
+    const cached = compiledCache.get(rules);
+    if (cached) return cached;
+    const out = [];
+    for (const r of rules) {
+      const c = r._compiled || compilePattern(r.pattern);
+      if (!c) continue;
+      out.push(r._compiled ? r : {...r, _compiled: c, _hasUnderscore: String(r.pattern).includes("_")});
+    }
+    if (Object.isFrozen(rules)) compiledCache.set(rules, out);
+    return out;
+  }
+
+  function buildTiers(opts, profile) {
+    return [
+      ["job-override", compileRules(parseOverrides(opts.rotationOverrides ?? opts.pnpRotationOverrides))],
+      ["project-override", compileRules(parseOverrides(opts.projectOverrides))],
+      ["profile-override", compileRules(parseOverrides(opts.profileOverrides))],
+      ["assembler:" + profile.id, compileRules(profile.rules || [])]
+    ];
+  }
+
+  function stripCompiled(rule) {
+    const {_compiled, _hasUnderscore, ...rest} = rule;
+    void _compiled; void _hasUnderscore;
+    return rest;
+  }
+
   function matchRuleTier(rules, targets, tierName, assemblerId) {
     if (!rules || !rules.length) return null;
-    // Order by specificity (ref > mpn > value > footprint), preserving user order within each kind.
+    // Order by specificity (direct ref > panel base-ref > mpn > value > footprint),
+    // preserving user order within each specificity level.
     let best = null, bestPrio = Infinity;
     for (const r of rules) {
-      const prio = MATCH_PRIORITY[r.match] ?? 99;
-      if (prio >= bestPrio) continue;
+      const basePrio = MATCH_PRIORITY[r.match] ?? 99;
+      if (basePrio >= bestPrio) continue;
       const target = targets[r.match];
-      if (matchPattern(r.pattern, target, r.match)) {
+      const hitKind = matchCompiled(r._compiled || compilePattern(r.pattern), r._hasUnderscore ?? String(r.pattern).includes("_"), target, r.match);
+      if (!hitKind) continue;
+      const prio = (r.match === "ref" && hitKind === 2) ? 0.5 : basePrio;
+      if (prio < bestPrio) {
         best = r;
         bestPrio = prio;
         if (prio === 0) break;
       }
     }
-    return best ? {...best, source: tierName, assembler: assemblerId} : null;
+    return best ? {...stripCompiled(best), source: tierName, assembler: assemblerId} : null;
   }
 
   function effectiveOffset(rule, side, bottomOffsetSign) {
@@ -696,7 +907,9 @@ globalThis.WafflePickAndPlace = (() => {
     const bottomConvention = BOTTOM_CONVENTION_IDS.has(opts.bottomConvention) ? opts.bottomConvention : profile.bottomConvention;
     const direction = (opts.direction === "cw" || opts.direction === "ccw") ? opts.direction : profile.direction;
     const angleRange = ANGLE_RANGES.includes(opts.angleRange) ? opts.angleRange : profile.angleRange;
-    const bottomOffsetSign = (opts.bottomOffsetSign === -1 || opts.bottomOffsetSign === 1) ? opts.bottomOffsetSign : profile.bottomOffsetSign;
+    const bottomOffsetSign = (opts.bottomOffsetSign === -1 || opts.bottomOffsetSign === 1)
+      ? opts.bottomOffsetSign
+      : (BOTTOM_CONVENTION_IDS.has(opts.bottomConvention) ? defaultBottomOffsetSign(bottomConvention) : profile.bottomOffsetSign);
 
     // Raw Waffle component angle is clockwise in Y-down; standard CAM/Altium is CCW in Y-up.
     const baseRotation = normalizeAngle(-(item?.angle || 0), "[0,360)");
@@ -717,12 +930,7 @@ globalThis.WafflePickAndPlace = (() => {
     };
 
     // Tier precedence: component param > call-site overrides > project overrides > fab-profile overrides > assembler built-in table.
-    const tiers = [
-      ["job-override", parseOverrides(opts.rotationOverrides ?? opts.pnpRotationOverrides)],
-      ["project-override", parseOverrides(opts.projectOverrides)],
-      ["profile-override", parseOverrides(opts.profileOverrides)],
-      ["assembler:" + profile.id, profile.rules || []]
-    ];
+    const tiers = opts._compiledTiers || buildTiers(opts, profile);
 
     let totalOffset = 0;
     let winningRule = null;
@@ -745,11 +953,13 @@ globalThis.WafflePickAndPlace = (() => {
       }
     }
 
-    const finalRotation = normalizeAngle(sideRotation + totalOffset, angleRange);
+    const signedOffset = direction === "cw" ? -totalOffset : totalOffset;
+    const finalRotation = normalizeAngle(sideRotation + signedOffset, angleRange);
+    const cleanOffset = Math.round(signedOffset * 1e6) / 1e6;
     return {
       baseRotation,
       sideRotation,
-      offset: Math.round(totalOffset * 1e6) / 1e6,
+      offset: cleanOffset === 0 ? 0 : cleanOffset,
       rotation: finalRotation,
       rule: winningRule,
       rules: appliedRules,
@@ -768,8 +978,10 @@ globalThis.WafflePickAndPlace = (() => {
     const projCfg = cleanSettings(project?.pickAndPlace) || {};
     const docCfg = cleanSettings(doc?.pickAndPlace) || {};
     const FP = globalThis.WaffleFabProfiles;
-    const rawProfile = options.fabProfile ?? doc?.fabProfile?.id ?? project?.fabProfile?.id ?? null;
-    const fabProfile = rawProfile && FP?.get ? FP.get(rawProfile) : (plain(rawProfile) ? rawProfile : null);
+    const rawProfile = options.fabProfile ?? doc?.fabProfile ?? project?.fabProfile ?? null;
+    const fabProfile = plain(rawProfile)
+      ? (rawProfile.pickAndPlace ? rawProfile : (str(rawProfile.id) && FP?.get ? (FP.get(rawProfile.id) || rawProfile) : rawProfile))
+      : (str(rawProfile) && FP?.get ? FP.get(rawProfile) : null);
     const profCfg = cleanSettings(fabProfile?.pickAndPlace) || {};
 
     const centroidMode = CENTROID_MODE_IDS.has(options.pnpCentroid ?? options.centroidMode ?? options.centroid)
@@ -797,13 +1009,16 @@ globalThis.WafflePickAndPlace = (() => {
       ? (options.pnpAngleRange ?? options.angleRange)
       : (docCfg.angleRange || projCfg.angleRange || profCfg.angleRange || profile.angleRange);
 
-    const bottomOffsetSign = (options.pnpBottomOffsetSign ?? options.bottomOffsetSign) === -1 || (options.pnpBottomOffsetSign ?? options.bottomOffsetSign) === 1
-      ? (options.pnpBottomOffsetSign ?? options.bottomOffsetSign)
-      : (docCfg.bottomOffsetSign ?? projCfg.bottomOffsetSign ?? profCfg.bottomOffsetSign ?? profile.bottomOffsetSign);
+    const explicitSign = options.pnpBottomOffsetSign ?? options.bottomOffsetSign;
+    const bottomOffsetSign = (explicitSign === -1 || explicitSign === 1)
+      ? explicitSign
+      : (docCfg.bottomOffsetSign ?? projCfg.bottomOffsetSign ?? profCfg.bottomOffsetSign ?? defaultBottomOffsetSign(bottomConvention));
 
     const provenance = typeof (options.pnpProvenance ?? options.provenance) === "boolean"
       ? !!(options.pnpProvenance ?? options.provenance)
       : !!(docCfg.provenance ?? projCfg.provenance ?? profCfg.provenance ?? false);
+
+    const replaceProject = options.pnpReplaceProjectOverrides === true || options.replaceProjectOverrides === true;
 
     return {
       centroidMode,
@@ -815,7 +1030,7 @@ globalThis.WafflePickAndPlace = (() => {
       bottomOffsetSign,
       provenance,
       rotationOverrides: parseOverrides(options.pnpRotationOverrides ?? options.rotationOverrides),
-      projectOverrides: [...(docCfg.overrides || []), ...(projCfg.overrides || [])],
+      projectOverrides: replaceProject ? [] : [...(docCfg.overrides || []), ...(projCfg.overrides || [])],
       profileOverrides: profCfg.overrides || []
     };
   }
@@ -830,6 +1045,8 @@ globalThis.WafflePickAndPlace = (() => {
   function computePlacements(model, options = {}, rows) {
     const list = rows || fittedPlacements(model);
     const cfg = resolveProjectSettings(model, options);
+    const profile = assembler(cfg.assembler);
+    const rotOpts = {...cfg, _compiledTiers: buildTiers(cfg, profile)};
     const F = globalThis.WaffleFabOutputs;
     const camOrigin = options.originPoint || (F?.originFor ? F.originFor(model, options) : [0, 0]);
     const projectPoint = options.projectCam || (F?.projectCam ? F.projectCam(camOrigin) : (pt => [pt[0] - camOrigin[0], camOrigin[1] - pt[1]]));
@@ -842,7 +1059,7 @@ globalThis.WafflePickAndPlace = (() => {
       const {item, def, fp, side} = part;
       const layer = side === "Bottom" ? "Bottom" : "Top";
       const centroidInfo = padCentroid(item, fp, layer, {centroidMode: cfg.centroidMode, padFilter: cfg.padFilter});
-      const rotInfo = resolveRotation({item, def, fp, side: layer}, cfg);
+      const rotInfo = resolveRotation({...part, side: layer}, rotOpts);
       const cam = projectPoint(centroidInfo.at);
       const originCam = projectPoint(centroidInfo.origin);
       const dCamX = cam[0] - originCam[0], dCamY = cam[1] - originCam[1];
@@ -876,6 +1093,7 @@ globalThis.WafflePickAndPlace = (() => {
         rotationOffset: rotInfo.offset,
         rotation: rotInfo.rotation,
         rotationRule: rotInfo.rule,
+        rotationRules: rotInfo.rules,
         assembler: rotInfo.assembler,
         bottomConvention: rotInfo.bottomConvention
       });
@@ -904,6 +1122,11 @@ globalThis.WafflePickAndPlace = (() => {
     return label;
   }
 
+  function rulesSummary(rules) {
+    if (!Array.isArray(rules) || !rules.length) return "";
+    return rules.map(ruleSummary).filter(Boolean).join(" + ");
+  }
+
   function formatCsv(model, o, computed, helpers = {}) {
     const style = o.pnpStyle || "altium";
     const jlc = style === "jlc";
@@ -926,7 +1149,7 @@ globalThis.WafflePickAndPlace = (() => {
       fmtDelta(r.centroidDelta[1]),
       trim(r.baseRotation, 2),
       trim(r.rotationOffset, 2),
-      ruleSummary(r.rotationRule)
+      r.rotationRules?.length ? rulesSummary(r.rotationRules) : ruleSummary(r.rotationRule)
     ] : [];
 
     const lines = [];
@@ -997,25 +1220,31 @@ globalThis.WafflePickAndPlace = (() => {
 
   // ---------------------------------------------------------------------------
   // Interactive Overrides & Placement Preview Dialog (WaffleUIKit)
-  async function openOverridesDialog(ctx, model, options, onApply) {
-    const doc = ctx?.doc?.() || globalThis.document;
+  async function openOverridesDialog(ctx, model, options = {}, onApply) {
+    const domDoc = ctx?.container?.ownerDocument || globalThis.document;
     const K = await globalThis.WaffleLazy?.need?.("WaffleUIKit") || globalThis.WaffleUIKit;
-    if (!doc || !K || !globalThis.WaffleShell?.dialog) return;
+    if (!domDoc || !K || !globalThis.WaffleShell?.dialog) return;
 
     const cfg = resolveProjectSettings(model, options);
+    const hasExplicitOverrides = options.pnpRotationOverrides !== undefined || options.rotationOverrides !== undefined;
+    const initialOverrides = hasExplicitOverrides
+      ? (options.pnpReplaceProjectOverrides || options.replaceProjectOverrides
+        ? parseOverrides(options.pnpRotationOverrides ?? options.rotationOverrides)
+        : [...parseOverrides(options.pnpRotationOverrides ?? options.rotationOverrides), ...cfg.projectOverrides])
+      : cfg.projectOverrides;
     const state = {
       centroidMode: cfg.centroidMode,
       padFilter: cfg.padFilter,
       assembler: cfg.assembler,
       bottomConvention: cfg.bottomConvention,
       provenance: cfg.provenance,
-      overrides: parseOverrides(options.pnpRotationOverrides ?? options.rotationOverrides ?? cfg.projectOverrides)
+      overrides: initialOverrides.map(r => ({...r}))
     };
 
-    const body = doc.createElement("div");
-    const settingsBox = doc.createElement("div");
-    const rulesBox = doc.createElement("div");
-    const previewBox = doc.createElement("div");
+    const body = domDoc.createElement("div");
+    const settingsBox = domDoc.createElement("div");
+    const rulesBox = domDoc.createElement("div");
+    const previewBox = domDoc.createElement("div");
 
     let bottomRow = null;
 
@@ -1027,7 +1256,8 @@ globalThis.WafflePickAndPlace = (() => {
         pnpAssembler: state.assembler,
         pnpBottomConvention: state.bottomConvention,
         pnpProvenance: state.provenance,
-        pnpRotationOverrides: state.overrides.map(r => ({...r}))
+        pnpRotationOverrides: state.overrides.map(r => ({...r})),
+        pnpReplaceProjectOverrides: true
       };
     }
 
@@ -1041,7 +1271,7 @@ globalThis.WafflePickAndPlace = (() => {
           renderPreview();
         }
       });
-      const list = doc.createElement("div");
+      const list = domDoc.createElement("div");
       if (!state.overrides.length) {
         list.append(K.empty({title: "No custom rotation overrides", text: "Add a rule to override a refdes, footprint, MPN, or value."}));
       } else {
@@ -1053,12 +1283,17 @@ globalThis.WafflePickAndPlace = (() => {
             onChange: v => { rule.match = v; renderPreview(); }
           });
           const patField = K.field({
-            value: rule.pattern, placeholder: rule.match === "ref" ? "U1" : "SOT-23*", label: "Match pattern",
+            value: rule.pattern, placeholder: rule.match === "ref" ? "U1" : "SOT-23*", label: "Match pattern", doc: domDoc,
             onInput: v => { rule.pattern = v; renderPreview(); }
           });
           const offField = K.field({
-            type: "number", value: String(rule.offset), unit: "°", label: "Rotation offset",
-            onInput: v => { const n = Number(v); if (Number.isFinite(n)) { rule.offset = n; renderPreview(); } }
+            type: "number", value: String(rule.offset), unit: "°", label: "Rotation offset", doc: domDoc,
+            onInput: v => {
+              const trimmed = String(v).trim();
+              if (!trimmed) return;
+              const n = Number(trimmed);
+              if (Number.isFinite(n)) { rule.offset = n; renderPreview(); }
+            }
           });
           const modeSel = K.select([
             ["replace", "Set"], ["add", "Add"]
@@ -1066,11 +1301,11 @@ globalThis.WafflePickAndPlace = (() => {
             value: rule.mode || "replace", label: "Rule mode",
             onChange: v => { rule.mode = v; renderPreview(); }
           });
-          const delBtn = K.iconButton("trash", "Remove rule", {
-            size: "sm", doc,
+          const delBtn = K.iconButton("delete", "Remove rule", {
+            size: "sm", doc: domDoc,
             run: () => { state.overrides.splice(idx, 1); renderRules(); renderPreview(); }
           });
-          list.append(K.toolbar([matchSel, patField, offField, modeSel, delBtn], {label: "Rotation rule " + (idx + 1)}));
+          list.append(K.toolbar([matchSel, patField, offField, modeSel, delBtn], {label: "Rotation rule " + (idx + 1), wrap: true}));
         });
       }
       rulesBox.append(K.section("Rotation overrides", {actions: [addBtn], note: "Specificity: RefDes > MPN > Value > Footprint. Supports * wildcards and /regex/."}, list));
@@ -1080,19 +1315,23 @@ globalThis.WafflePickAndPlace = (() => {
       previewBox.replaceChildren();
       const computed = computePlacements(model, currentOptions());
       const s = computed.stats;
+      const PREVIEW_LIMIT = 100;
+      const truncated = computed.placements.length > PREVIEW_LIMIT;
       const summaryText = s.components + " fitted" +
         (s.centroidShifted ? " · " + s.centroidShifted + " shifted from origin (max " + trim(s.maxCentroidDeltaMm, 3) + " mm)" : "") +
-        (s.rotationAdjusted ? " · " + s.rotationAdjusted + " rotation-adjusted" : "");
+        (s.rotationAdjusted ? " · " + s.rotationAdjusted + " rotation-adjusted" : "") +
+        (truncated ? " · showing first " + PREVIEW_LIMIT + " of " + computed.placements.length : "");
 
       const table = K.analysisTable(
         ["Ref", "Footprint", "Side", "X (mm)", "Y (mm)", "ΔCentroid", "Rotation", "Rule"],
-        computed.placements.slice(0, 100),
+        computed.placements.slice(0, PREVIEW_LIMIT),
         r => {
+          const tr = domDoc.createElement("tr");
           const dStr = r.centroidShifted ? trim(r.centroidDelta[0], 3) + ", " + trim(r.centroidDelta[1], 3) : "0";
           const rotStr = r.rotationOffset
             ? trim(r.baseRotation, 1) + "° → " + trim(r.rotation, 1) + "° (" + (r.rotationOffset > 0 ? "+" : "") + trim(r.rotationOffset, 1) + "°)"
             : trim(r.rotation, 1) + "°";
-          return [
+          const cells = [
             r.ref,
             r.footprint,
             r.layer,
@@ -1100,12 +1339,25 @@ globalThis.WafflePickAndPlace = (() => {
             fixed(r.cam[1], 3),
             r.centroidShifted ? K.badge(dStr, "info") : "—",
             r.rotationOffset ? K.badge(rotStr, "accent") : rotStr,
-            r.rotationRule ? ruleSummary(r.rotationRule) : "—"
+            r.rotationRules?.length ? rulesSummary(r.rotationRules) : (r.rotationRule ? ruleSummary(r.rotationRule) : "—")
           ];
+          for (let i = 0; i < cells.length; i++) {
+            const td = domDoc.createElement("td");
+            if (i === 3 || i === 4) td.className = "is-number";
+            const cell = cells[i];
+            if (typeof cell === "string") td.textContent = cell;
+            else if (cell) td.append(cell);
+            tr.append(td);
+          }
+          return tr;
         },
-        {empty: "No fitted components on this board.", doc}
+        {tableClass: "ui-table", empty: "No fitted components on this board.", doc: domDoc}
       );
-      previewBox.append(K.section("Placement preview", {note: summaryText}, table));
+      const previewContent = [table];
+      if (truncated && K.statusLine) {
+        previewContent.push(K.statusLine("Showing first " + PREVIEW_LIMIT + " of " + computed.placements.length + " fitted components. Export CSV to inspect all rows."));
+      }
+      previewBox.append(K.section("Placement preview", {note: summaryText}, ...previewContent));
     }
 
     const centroidSel = K.select(CENTROID_MODES, {
@@ -1152,26 +1404,36 @@ globalThis.WafflePickAndPlace = (() => {
     const saveToProject = () => {
       if (!ctx?.project) return;
       const valid = state.overrides.map(cleanRule).filter(Boolean);
-      setProjectSettings(ctx.project, {
+      const next = {
         centroidMode: state.centroidMode,
         padFilter: state.padFilter,
         assembler: state.assembler,
         bottomConvention: state.bottomConvention,
         provenance: state.provenance,
         overrides: valid
-      });
-      ctx.dirty?.();
+      };
+      if (typeof ctx.edit === "function") {
+        ctx.edit(() => setProjectSettings(ctx.project, next), "Update pick-and-place settings");
+      } else {
+        setProjectSettings(ctx.project, next);
+      }
       ctx.info?.("Saved pick-and-place settings to project.");
     };
 
     const actions = [];
     if (ctx?.project) {
-      actions.push(K.button("Save to project", {variant: "quiet", run: () => { saveToProject(); }}));
+      actions.push({
+        label: "Save to project",
+        variant: "quiet",
+        run: () => { saveToProject(); return false; }
+      });
     }
     actions.push(
-      K.button("Cancel", {run: () => dlg.close()}),
-      K.button("Apply", {
+      {label: "Cancel"},
+      {
+        label: "Apply",
         variant: "primary",
+        primary: true,
         run: () => {
           const valid = state.overrides.map(cleanRule).filter(Boolean);
           onApply?.({
@@ -1180,18 +1442,18 @@ globalThis.WafflePickAndPlace = (() => {
             pnpAssembler: state.assembler,
             pnpBottomConvention: state.bottomConvention,
             pnpProvenance: state.provenance,
-            pnpRotationOverrides: valid
+            pnpRotationOverrides: valid,
+            pnpReplaceProjectOverrides: true
           });
-          dlg.close();
         }
-      })
+      }
     );
 
     const dlg = globalThis.WaffleShell.dialog({
       title: "Pick-and-place centroids & rotation offsets",
-      body,
+      body: [body],
       actions,
-      doc
+      doc: domDoc
     });
     return dlg;
   }

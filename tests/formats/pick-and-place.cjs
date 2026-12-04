@@ -140,7 +140,7 @@ const parseCsv = raw => raw.trim().split(/\r?\n/).map(line =>
     name: "SHAPES",
     pads: [
       {number: "1", x: 0, y: 0, w: 2, h: 1, angle: 45, shape: "oval", layer: "Top"},
-      {number: "2", x: 4, y: 0, w: 2, h: 1, angle: 45, shape: "roundrect", roundRectRatio: 0.25, layer: "Top"},
+      {number: "2", x: 4, y: 0, w: 2, h: 1, angle: 45, shape: "roundrect", roundrectRadiusRatio: 0.25, layer: "Top"},
       {number: "3", x: 0, y: 4, w: 2, h: 1, angle: 30, shape: "ellipse", layer: "Top"},
       {number: "4", x: 4, y: 4, w: 2, h: 1, angle: 0, shape: "octagon", layer: "Top"},
       {number: "5", x: 2, y: 2, w: 2, h: 2, angle: 0, shape: "custom", poly: [[-1, -1], [1, -1], [1, 1], [-1, 1]], layer: "Top"}
@@ -451,4 +451,463 @@ const parseCsv = raw => raw.trim().split(/\r?\n/).map(line =>
   assert.ok(workerNames.indexOf("WafflePickAndPlace") < workerNames.indexOf("WaffleFabOutputs"), "loaded before WaffleFabOutputs");
 }
 
-console.log("PASS pick-and-place: pad centroids (bbox/mean/area/origin), rotated & mirrored parts, SMD/THT/mechanical filtering, per-assembler offsets, precedence, variants, provenance, output jobs & worker");
+// ---- 8. Regression tests: exact pad geometry, padStack offsets & holeOnly -----
+{
+  const item = {x: 0, y: 0, angle: 0, layer: "Top"};
+
+  // 8a. Obround / oval pad rotated 45°: exact half-extent and area (NOT rectangle math).
+  // 4x2 obround at 45°: r = 1, halfSpan = 1, hx = 1*cos(45°) + 1 = 1 + sqrt(2)/2 ≈ 1.707107
+  // Paired with a tiny 0.001x0.001 reference pad at (-10, 0) to measure maxX directly via pad-bbox,
+  // and paired with a 1x1 unit-area pad at (10, 0) to measure exact area via pad-area!
+  const obroundFp = {
+    name: "OBROUND_TEST",
+    pads: [
+      {number: "1", x: 0, y: 0, w: 4, h: 2, angle: 45, shape: "oval", layer: "Top"},
+      {number: "2", x: -10, y: 0, w: 2, h: 2, angle: 0, shape: "rect", layer: "Top"}
+    ]
+  };
+  const obBbox = P.padCentroid(item, obroundFp, "Top", {mode: "pad-bbox"});
+  // minX = -11, maxX = 1 + Math.SQRT1_2 -> cx = (-11 + 1 + Math.SQRT1_2) / 2
+  near(obBbox.local[0], (-11 + (1 + Math.SQRT1_2)) / 2, 1e-5, "obround 45° exact bbox extent (not rect)");
+  const obAreaExpected = Math.PI * 1 * 1 + 2 * 1 * (4 - 2); // pi + 4
+  const obArea = P.padCentroid(item, obroundFp, "Top", {mode: "pad-area"});
+  // area1 = pi+4 at x=0, area2 = 4 at x=-10 -> cx = -40 / (obAreaExpected + 4)
+  near(obArea.local[0], -40 / (obAreaExpected + 4), 1e-5, "obround exact copper area");
+
+  // 8b. Roundrect pad: uses roundrectRadiusRatio * Math.min(w, h) (and default 0.18 when omitted).
+  const rrFp = {
+    name: "RR_TEST",
+    pads: [
+      {number: "1", x: 0, y: 0, w: 4, h: 2, angle: 45, shape: "roundrect", roundrectRadiusRatio: 0.25, layer: "Top"},
+      {number: "2", x: -10, y: 0, w: 2, h: 2, angle: 0, shape: "rect", layer: "Top"}
+    ]
+  };
+  // r = 0.25 * min(4, 2) = 0.5; a = 2 - 0.5 = 1.5, b = 1 - 0.5 = 0.5
+  // hx = (1.5 + 0.5) * cos(45°) + 0.5 = sqrt(2) + 0.5
+  const rrBbox = P.padCentroid(item, rrFp, "Top", {mode: "pad-bbox"});
+  near(rrBbox.local[0], (-11 + (Math.SQRT2 + 0.5)) / 2, 1e-5, "roundrect 45° exact bbox with roundrectRadiusRatio*min(w,h)");
+  const rrAreaExpected = 4 * 2 - (4 - Math.PI) * 0.5 * 0.5;
+  const rrArea = P.padCentroid(item, rrFp, "Top", {mode: "pad-area"});
+  near(rrArea.local[0], -40 / (rrAreaExpected + 4), 1e-5, "roundrect exact area");
+
+  // Default roundrect ratio = 0.18 (Waffle.padCornerRatio)
+  const rrDefFp = {
+    name: "RR_DEF",
+    pads: [
+      {number: "1", x: 0, y: 0, w: 4, h: 2, angle: 0, shape: "roundrect", layer: "Top"},
+      {number: "2", x: -10, y: 0, w: 2, h: 2, angle: 0, shape: "rect", layer: "Top"}
+    ]
+  };
+  const rrDefR = 0.18 * 2;
+  const rrDefArea = 4 * 2 - (4 - Math.PI) * rrDefR * rrDefR;
+  near(P.padCentroid(item, rrDefFp, "Top", {mode: "pad-area"}).local[0], -40 / (rrDefArea + 4), 1e-5, "roundrect default 0.18 corner ratio");
+
+  // 8c. Octagon pad: chamfer = 0.25 * Math.min(w, h) matching pcb-appearance.js
+  const octFp = {
+    name: "OCT_TEST",
+    pads: [
+      {number: "1", x: 0, y: 0, w: 4, h: 2, angle: 0, shape: "octagon", layer: "Top"},
+      {number: "2", x: -10, y: 0, w: 2, h: 2, angle: 0, shape: "rect", layer: "Top"}
+    ]
+  };
+  // t = 0.25 * 2 = 0.5 -> 4 cut corners of 0.5*0.5/2 = 0.125 each -> area = 8 - 0.5 = 7.5
+  const octArea = P.padCentroid(item, octFp, "Top", {mode: "pad-area"});
+  near(octArea.local[0], -40 / (7.5 + 4), 1e-5, "octagon exact area with 0.25*min(w,h) chamfer");
+
+  // 8d. Custom polygon pad: asymmetric right triangle (0,0)-(6,0)-(0,3) -> area 9, centroid (2,1), bbox center (3, 1.5)
+  const triFp = {
+    name: "TRI_TEST",
+    pads: [
+      {number: "1", x: 1, y: 2, w: 6, h: 3, angle: 0, shape: "custom", poly: [[0, 0], [6, 0], [0, 3]], layer: "Top"}
+    ]
+  };
+  nearPt(P.padCentroid(item, triFp, "Top", {mode: "pad-bbox"}).local, [4, 3.5], 1e-6, "custom triangle bbox center");
+  nearPt(P.padCentroid(item, triFp, "Top", {mode: "pad-area"}).local, [3, 3], 1e-6, "custom triangle area centroid");
+
+  // 8e. Per-layer padStack x/y offset
+  const stackFp = {
+    name: "PADSTACK_OFFSET",
+    pads: [
+      {number: "1", x: 0, y: 0, w: 1, h: 1, drill: 0.4, shape: "rect", layer: "Multi",
+        stackMode: "top-mid-bottom",
+        padStack: {Top: {x: 3, y: 1, w: 1, h: 1, shape: "rect"}, Bottom: {x: -3, y: -1, w: 1, h: 1, shape: "rect"}}}
+    ]
+  };
+  nearPt(P.padCentroid(item, stackFp, "Top").local, [3, 1], 1e-6, "padStack Top x/y offset honored");
+  nearPt(P.padCentroid({...item, layer: "Bottom"}, stackFp, "Bottom").local, [-3, -1], 1e-6, "padStack Bottom x/y offset honored");
+
+  // 8f. Unnumbered plated holeOnly pad with w > 0 && h > 0 is classified mechanical, not electrical THT
+  const holeOnlyFp = {
+    name: "HOLE_ONLY_PLATED",
+    pads: [
+      {number: "1", x: -1, y: 0, w: 0.8, h: 0.8, shape: "rect", layer: "Top"},
+      {number: "2", x: 1, y: 0, w: 0.8, h: 0.8, shape: "rect", layer: "Top"},
+      {number: "", x: 12, y: 8, w: 2.0, h: 2.0, drill: 1.5, plated: true, holeOnly: true, shape: "round", layer: "Multi"}
+    ]
+  };
+  const hoRes = P.padCentroid(item, holeOnlyFp, "Top", {padFilter: "electrical"});
+  nearPt(hoRes.local, [0, 0], 1e-6, "unnumbered plated holeOnly pad ignored as mechanical");
+  assert.equal(hoRes.padCount, 2);
+  assert.equal(hoRes.ignoredPadCount, 1);
+}
+
+// ---- 9. Regression tests: bottom-side & CW asymmetric rotation offsets ---------
+{
+  const part = (ref, fpName, angle, side = "Top") => ({
+    item: {ref, angle, layer: side, value: "", parameters: {}},
+    def: {name: fpName, footprintName: fpName, parameters: {}},
+    fp: {name: fpName, pads: []},
+    side
+  });
+
+  // JLCPCB (top-view, bottomOffsetSign = -1): +270° on Bottom applies as -270° = +90°
+  const jlcBot0 = P.resolveRotation(part("U1", "SOIC-8", 0, "Bottom"), {assembler: "jlcpcb"});
+  assert.equal(jlcBot0.rotation, 90, "JLCPCB Bottom SOIC-8 at 0° -> 90° (top-view CCW)");
+  assert.equal(jlcBot0.offset, -270);
+
+  const jlcBot90 = P.resolveRotation(part("U1", "SOIC-8", -90, "Bottom"), {assembler: "jlcpcb"});
+  assert.equal(jlcBot90.baseRotation, 90);
+  assert.equal(jlcBot90.rotation, 180, "JLCPCB Bottom SOIC-8 at 90° CCW -> 90 - 270 = 180°");
+
+  // PCBWay (top-view) Bottom +90° override -> -90° = 270°
+  assert.equal(
+    P.resolveRotation(part("U1", "QFN-32", 0, "Bottom"), {assembler: "pcbway", rotationOverrides: "QFN-*:+90"}).rotation,
+    270, "PCBWay Bottom +90° override applies with -1 sign"
+  );
+
+  // top-view-add180 Bottom +90° override -> 180 - 90 = 90°
+  assert.equal(
+    P.resolveRotation(part("U1", "QFN-32", 0, "Bottom"), {assembler: "custom", bottomConvention: "top-view-add180", rotationOverrides: "QFN-*:+90"}).rotation,
+    90, "top-view-add180 Bottom +90° override applies with -1 sign"
+  );
+
+  // MacroFab / Eurocircuits (bottom-view-mirror, bottomOffsetSign = +1): +270° applies with +1 sign
+  const mfBot = P.resolveRotation(part("U1", "SOIC-8", -30, "Bottom"), {assembler: "macrofab", rotationOverrides: "SOIC-*:+270"});
+  // base = 30 -> bottom-view-mirror = 330 -> 330 + 270 = 600 ≡ 240°
+  assert.equal(mfBot.rotation, 240, "MacroFab bottom-view-mirror +270° applies with +1 sign");
+
+  // CW assembler direction: negates CCW offset on both Top and Bottom
+  // Top: base 30° CCW -> sideRotation 330° CW; +90° CCW offset -> -90° CW -> 240° CW (== 120° CCW)
+  const cwTop = P.resolveRotation(part("U1", "QFN-32", -30, "Top"), {assembler: "custom", direction: "cw", rotationOverrides: "QFN-*:+90"});
+  assert.equal(cwTop.rotation, 240, "CW Top +90° CCW offset -> 330 - 90 = 240° CW");
+
+  // Bottom top-view CW: base 30° CCW -> sideRotation 330° CW; top-view bottom offset = -90° CCW -> +90° CW -> 60° CW
+  const cwBotTop = P.resolveRotation(part("U1", "QFN-32", -30, "Bottom"), {assembler: "custom", direction: "cw", bottomConvention: "top-view", rotationOverrides: "QFN-*:+90"});
+  assert.equal(cwBotTop.rotation, 60, "CW Bottom top-view +90° CCW offset -> 60° CW");
+
+  // Bottom bottom-view-mirror CW: base 30° -> mirror 330° -> CW 30°; bottom-view offset = +90° CCW -> -90° CW -> 300° CW
+  const cwBotMir = P.resolveRotation(part("U1", "QFN-32", -30, "Bottom"), {assembler: "custom", direction: "cw", bottomConvention: "bottom-view-mirror", rotationOverrides: "QFN-*:+90"});
+  assert.equal(cwBotMir.rotation, 300, "CW Bottom bottom-view-mirror +90° CCW offset -> 300° CW");
+}
+
+// ---- 10. Regression tests: mirrored panel cells & base-refdes matching --------
+{
+  const proj = A.project("MirroredPanelPnP", []), board = proj.documents.find(d => d.kind === "pcb");
+  board.outline = [[0, 0], [30, 0], [30, 20], [0, 20]];
+  proj.library.push({
+    id: "hdr", name: "Pin1Header", prefix: "J",
+    symbol: {pins: [], shapes: []},
+    footprint: {
+      name: "HDR_1x4",
+      pads: [0, 1, 2, 3].map(i => ({number: String(i + 1), x: i * 2.54, y: 0, w: 1.4, h: 1.4, shape: "rect", layer: "Top"})),
+      shapes: []
+    }
+  });
+  board.items.push({id: "j1", kind: "part", def: "hdr", ref: "J1", value: "HDR4", x: 5, y: 6, angle: 0, layer: "Top", pinNets: {}});
+
+  const panelDoc = WafflePanel.create(proj, {
+    board: board.id, rows: 1, cols: 2, spacing: 2,
+    cells: {"0,1": {mirror: true}}
+  });
+  proj.documents.push(panelDoc);
+
+  const panelModel = WafflePanel.analyse(proj, panelDoc);
+  const comp = P.computePlacements(panelModel, {origin: "absolute", rotationOverrides: "J1:+90, J1_2:+180"});
+  const j1_1 = comp.placements.find(r => r.ref === "J1_1");
+  const j1_2 = comp.placements.find(r => r.ref === "J1_2");
+  assert.ok(j1_1 && j1_2, "both panel instances present");
+  assert.equal(j1_1.layer, "Top");
+  assert.equal(j1_2.layer, "Bottom");
+
+  // Verify J1_2 centroid matches the EXACT center of the plotted Bottom SMD pads on the panel!
+  const botFlashes = (panelModel.layers.get("Bottom") || []).filter(f => f.t === "flash" && f.fn !== "FiducialPad,Global");
+  assert.equal(botFlashes.length, 4, "mirrored cell plotted 4 Bottom pads");
+  const botPadXs = botFlashes.map(f => f.at[0]), botPadYs = botFlashes.map(f => f.at[1]);
+  const expectedCenter = [
+    (Math.min(...botPadXs) + Math.max(...botPadXs)) / 2,
+    (Math.min(...botPadYs) + Math.max(...botPadYs)) / 2
+  ];
+  nearPt(j1_2.centroid, expectedCenter, 1e-4, "mirrored panel J1_2 centroid matches plotted Bottom pads");
+
+  // Verify panel base-refdes matching + exact instance precedence (J1 listed before J1_2!)
+  assert.equal(j1_1.rotation, 90, "base rule J1:+90 matches panel instance J1_1");
+  assert.equal(j1_2.rotation, 180, "exact rule J1_2:+180 beats base rule J1:+90 even when J1 is listed first");
+  assert.equal(P.matchPattern("J1_1", "J1_2", "ref"), false, "instance-specific rule J1_1 does not match J1_2");
+}
+
+// ---- 11. Regression tests: F.build inheriting project.pickAndPlace & README ---
+{
+  const proj = A.project("InheritPnP", []), doc = proj.documents.find(d => d.kind === "pcb");
+  doc.outline = [[0, 0], [40, 0], [40, 30], [0, 30]];
+  proj.library.push({
+    id: "ic", name: "AsymIC", prefix: "U",
+    symbol: {pins: [], shapes: []},
+    footprint: {
+      name: "SOIC-8",
+      pads: [
+        {number: "1", x: 0, y: 0, w: 2, h: 1, shape: "rect", layer: "Top"},
+        {number: "2", x: 6, y: 0, w: 1, h: 1, shape: "rect", layer: "Top"},
+        {number: "3", x: 6, y: 2, w: 1, h: 1, shape: "rect", layer: "Top"}
+      ],
+      shapes: []
+    }
+  });
+  doc.items.push({id: "u1", kind: "part", def: "ic", ref: "U1", value: "IC", x: 10, y: 10, angle: 0, layer: "Top", pinNets: {}});
+
+  // Save project settings and build WITHOUT passing pnpCentroid/pnpAssembler/pnpProvenance
+  P.setProjectSettings(proj, {centroidMode: "pad-mean", padFilter: "smd", assembler: "jlcpcb", provenance: true});
+  const built = F.build(proj, doc, {date: DATE});
+  const cpl = built.files.find(f => f.kind === "pnp");
+  assert.equal(cpl.stats.centroidMode, "pad-mean", "F.build inherits project.pickAndPlace.centroidMode");
+  assert.equal(cpl.stats.padFilter, "smd", "F.build inherits project.pickAndPlace.padFilter");
+  assert.equal(cpl.stats.assembler, "jlcpcb", "F.build inherits project.pickAndPlace.assembler");
+  assert.equal(cpl.placements[0].rotation, 270, "JLCPCB SOIC-8 offset applied via inherited project settings");
+  assert.match(cpl.content, /Centroid Source/, "F.build inherits project.pickAndPlace.provenance");
+  const readme = built.files.find(f => f.kind === "readme").content;
+  assert.match(readme, /Pick and place settings: centroid pad-mean \(smd pads\), assembler profile jlcpcb \(bottom: top-view\)\./);
+
+  // Switch to MacroFab (bottom-view-mirror) on board doc.pickAndPlace (beats project.pickAndPlace)
+  doc.pickAndPlace = {assembler: "macrofab", centroidMode: "pad-bbox"};
+  const mfBuilt = F.build(proj, doc, {date: DATE});
+  assert.equal(mfBuilt.files.find(f => f.kind === "pnp").stats.assembler, "macrofab", "doc.pickAndPlace overrides project.pickAndPlace");
+  const mfReadme = mfBuilt.files.find(f => f.kind === "readme").content;
+  assert.match(mfReadme, /mirrored as viewed from the bottom/, "README reflects active bottom-view-mirror convention");
+  assert.match(mfReadme, /assembler profile macrofab \(bottom: bottom-view-mirror\)/);
+}
+
+// ---- 12. Regression tests: empty param trap, parsing, ReDoS, SMA & stacked rules
+{
+  const mkPart = (ref, fpName, params = {}) => ({
+    item: {ref, angle: 0, layer: "Top", value: "", parameters: params},
+    def: {name: fpName, footprintName: fpName, parameters: {}},
+    fp: {name: fpName, pads: []},
+    side: "Top"
+  });
+
+  // Empty/whitespace/null/boolean component params must NOT coerce to 0° replace override
+  for (const bad of ["", "   ", "°", null, false, true]) {
+    assert.equal(P.cleanRule({ref: "U1", offset: bad}), null, "cleanRule rejects offset=" + JSON.stringify(bad));
+    assert.equal(
+      P.resolveRotation(mkPart("U1", "SOIC-8", {"PNP Rotation Offset": bad}), {assembler: "jlcpcb"}).rotation,
+      270, "empty/non-numeric PNP Rotation Offset does not clobber JLCPCB +270°"
+    );
+  }
+
+  // Value containing "/" parses cleanly without tripping regex scanner
+  const slashRules = P.parseOverrides("val:100nF/50V:+90, U1:+180");
+  assert.deepEqual(slashRules.map(r => [r.match, r.pattern, r.offset]), [
+    ["value", "100nF/50V", 90],
+    ["ref", "U1", 180]
+  ], "val:100nF/50V:+90, U1:+180 parses cleanly");
+
+  // Patterns containing commas format with ";" and round-trip cleanly
+  const commaRules = [{match: "ref", pattern: "U1,U2", offset: 90, mode: "replace"}, {match: "ref", pattern: "U3", offset: 180, mode: "replace"}];
+  const commaFmt = P.formatOverrides(commaRules);
+  assert.ok(commaFmt.includes(";"), "formatOverrides uses semicolon when a rule pattern contains comma");
+  assert.deepEqual(P.parseOverrides(commaFmt), commaRules, "comma-pattern rules round-trip cleanly");
+
+  // ReDoS rejection & case-sensitive regex flag
+  for (const evil of [
+    "/(a+)+$/:+90",
+    "/([a-z]+)*$/:+90",
+    "/(a|aa)+$/:+90",
+    "/(a)\\1/:+90",
+    "/(?=a)a/:+90",
+    "/(?<=a)a/:+90",
+    "/(a|b|c|d|e|f|g|h|i|j|k|l|m|n|o|p|q|r)/:+90",
+    "/a{1,200}/:+90",
+    "/SOIC-8/ii:+90"
+  ]) {
+    assert.deepEqual(P.parseOverrides(evil), [], "rejects unsafe/invalid regex " + evil);
+  }
+  assert.equal(P.matchPattern("/SOIC-8/", "SOIC-8", "footprint"), true, "case-sensitive regex matches exact case");
+  assert.equal(P.matchPattern("/SOIC-8/", "soic-8", "footprint"), false, "case-sensitive regex rejects wrong case");
+  assert.equal(P.matchPattern("/SOIC-8/i", "soic-8", "footprint"), true, "case-insensitive /i regex matches");
+  // Linear-time glob does not hang on repeated wildcards
+  const t0 = Date.now();
+  assert.equal(P.matchPattern("a*a*a*a*a*a*a*a*a*b", "a".repeat(60) + "c", "footprint"), false);
+  assert.ok(Date.now() - t0 < 50, "linear-time glob finishes immediately");
+
+  // JLCPCB SMA RF connectors must NOT be rotated as diodes; diodes & separator-free ICs DO match
+  for (const rf of ["SMA_Amphenol", "SMA-EDGE", "SMB_Jack", "SMC_Plug", "SMA_Vertical"]) {
+    assert.equal(P.resolveRotation(mkPart("J1", rf), {assembler: "jlcpcb"}).rotation, 0, rf + " RF connector not rotated as diode");
+  }
+  for (const diode of ["SMA", "SMB", "SMC", "D_SMA", "DO-214AC", "SOD123", "LED0603"]) {
+    assert.equal(P.resolveRotation(mkPart("D1", diode), {assembler: "jlcpcb"}).rotation, 180, diode + " rotated +180°");
+  }
+  for (const ic of ["SOIC8", "TSSOP16", "LQFP48", "QFN32", "BGA256"]) {
+    assert.equal(P.resolveRotation(mkPart("U1", ic), {assembler: "jlcpcb"}).rotation, 270, ic + " separator-free IC rotated +270°");
+  }
+
+  // Stacked additive rules summarize ALL rules in provenance CSV
+  const stackProj = A.project("StackedProv", []), stackDoc = stackProj.documents.find(d => d.kind === "pcb");
+  stackDoc.outline = [[0, 0], [20, 0], [20, 20], [0, 20]];
+  stackProj.library.push({id: "s8", name: "SOIC8", prefix: "U", symbol: {pins: [], shapes: []}, footprint: {name: "SOIC-8", pads: [{number: "1", x: 0, y: 0, w: 1, h: 1, shape: "rect", layer: "Top"}], shapes: []}});
+  stackDoc.items.push({id: "u1", kind: "part", def: "s8", ref: "U1", value: "IC", x: 5, y: 5, angle: 0, layer: "Top", pinNets: {}});
+  const stackBuilt = F.build(stackProj, stackDoc, {date: DATE, pnpStyle: "jlc", pnpAssembler: "jlcpcb", pnpRotationOverrides: "U1+=90", pnpProvenance: true});
+  const stackRows = parseCsv(stackBuilt.files.find(f => f.kind === "pnp").content);
+  const ruleCol = stackRows.find(r => r[0] === "U1")[10];
+  assert.match(ruleCol, /job-override:ref=U1/, "provenance includes additive job override");
+  assert.match(ruleCol, /JLCPCB gull-wing/, "provenance includes underlying JLCPCB rule");
+}
+
+// ---- 13. Regression test: Output Jobs ctx.fabProfile forwarding & bottomConvention field
+{
+  assert.ok(J.KINDS.pnp.fields.some(f => f[0] === "bottomConvention"), "KINDS.pnp.fields exposes bottomConvention");
+  const proj = A.project("JobFabProfilePnP", []), doc = proj.documents.find(d => d.kind === "pcb");
+  doc.outline = [[0, 0], [30, 0], [30, 20], [0, 20]];
+  proj.library.push({
+    id: "ic", name: "SOIC8", prefix: "U",
+    symbol: {pins: [], shapes: []},
+    footprint: {name: "SOIC-8", pads: [{number: "1", x: 0, y: 0, w: 1, h: 1, shape: "rect", layer: "Top"}], shapes: []}
+  });
+  doc.items.push({id: "u1", kind: "part", def: "ic", ref: "U1", value: "IC", x: 10, y: 10, angle: 0, layer: "Top", pinNets: {}});
+
+  // Register a temporary user fabProfile via WaffleFabProfiles (using an in-memory localStorage mock if needed)
+  const prevStorage = globalThis.localStorage;
+  const store = new Map();
+  globalThis.localStorage = {
+    getItem: k => store.has(k) ? store.get(k) : null,
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: k => store.delete(k)
+  };
+  try {
+    const prof = WaffleFabProfiles.saveUser({
+      id: "user-test-pnp-cm", name: "Test CM", vendor: "TestCM",
+      track: 0.12, space: 0.12, viaDrill: 0.25, viaDiameter: 0.5, annularRing: 0.12,
+      pickAndPlace: {assembler: "custom", bottomConvention: "bottom-view-mirror", overrides: [{footprint: "SOIC-*", offset: 120}]}
+    });
+    const out = J.run(proj, {
+      name: "Profile Job", folder: "", fabProfile: prof.id,
+      outputs: [{kind: "pnp", id: "p1", folder: "", options: {style: "jlc", name: "CPL.csv"}}]
+    }, {date: DATE});
+    assert.equal(out.report.ok, true, JSON.stringify(out.report.outputs));
+    const cplRows = parseCsv(text(out.files.find(f => f.name === "CPL.csv").data));
+    assert.equal(cplRows.find(r => r[0] === "U1")[4], "120", "Output Job forwards ctx.fabProfile to pick-and-place");
+  } finally {
+    if (prevStorage === undefined) delete globalThis.localStorage;
+    else globalThis.localStorage = prevStorage;
+  }
+}
+
+// ---- 14. Regression test: openOverridesDialog smoke check (UI contract) --------
+(async () => {
+  const mkEl = tag => {
+    const node = {
+      tagName: tag.toUpperCase(),
+      children: [],
+      attrs: {},
+      className: "",
+      textContent: "",
+      dataset: {},
+      hidden: false,
+      value: "",
+      append(...items) { this.children.push(...items); },
+      replaceChildren(...items) { this.children = [...items]; },
+      setAttribute(k, v) { this.attrs[k] = String(v); },
+      addEventListener() {}
+    };
+    return node;
+  };
+  const mockDoc = {createElement: mkEl};
+  const iconCalls = [], toolbarCalls = [], tableCalls = [];
+  let dialogArgs = null;
+  const mockKit = {
+    button: (label, opts) => ({kind: "button", label, opts}),
+    empty: opts => ({kind: "empty", opts}),
+    select: (options, opts) => ({kind: "select", options, opts, value: opts?.value || ""}),
+    field: opts => ({kind: "field", opts}),
+    iconButton: (name, label, opts) => { iconCalls.push({name, label, opts}); return {kind: "iconButton", name, label, opts}; },
+    toolbar: (items, opts) => { toolbarCalls.push({items, opts}); return {kind: "toolbar", items, opts}; },
+    section: (title, opts, ...content) => ({kind: "section", title, opts, content}),
+    propRow: (label, control) => ({kind: "propRow", label, control, hidden: false}),
+    checkbox: (label, opts) => ({kind: "checkbox", label, opts}),
+    badge: (text, tone) => ({kind: "badge", text, tone}),
+    statusLine: text => ({kind: "statusLine", text}),
+    analysisTable: (cols, rows, renderRow, opts) => {
+      const rendered = rows.map(renderRow);
+      tableCalls.push({cols, rows, rendered, opts});
+      return {kind: "analysisTable", cols, rendered, opts};
+    }
+  };
+  const prevDoc = globalThis.document, prevKit = globalThis.WaffleUIKit, prevShell = globalThis.WaffleShell;
+  globalThis.document = mockDoc;
+  globalThis.WaffleUIKit = mockKit;
+  globalThis.WaffleShell = {
+    dialog(args) { dialogArgs = args; return {open: true, close() { this.open = false; }}; }
+  };
+
+  try {
+    const proj = A.project("DialogSmoke", []), pcbDoc = proj.documents.find(d => d.kind === "pcb");
+    pcbDoc.outline = [[0, 0], [100, 0], [100, 50], [0, 50]];
+    proj.library.push({id: "r", name: "R0603", prefix: "R", symbol: {pins: [], shapes: []}, footprint: {name: "R_0603", pads: [{number: "1", x: -0.8, y: 0, w: 0.8, h: 0.8, shape: "rect", layer: "Top"}, {number: "2", x: 0.8, y: 0, w: 0.8, h: 0.8, shape: "rect", layer: "Top"}], shapes: []}});
+    for (let i = 1; i <= 105; i++) {
+      pcbDoc.items.push({id: "r" + i, kind: "part", def: "r", ref: "R" + i, value: "10k", x: (i % 10) * 5, y: Math.floor(i / 10) * 4, angle: 0, layer: "Top", pinNets: {}});
+    }
+    P.setProjectSettings(proj, {overrides: [{ref: "R1", offset: 90}]});
+    const model = F.analyse(proj, pcbDoc);
+
+    let editCalled = 0, infoMsg = "", applied = null;
+    // workflowContext shape: ctx.doc is a PCB document OBJECT (NOT a function!)
+    const ctx = {
+      project: proj,
+      doc: pcbDoc,
+      edit(fn, label) { editCalled++; assert.equal(typeof label, "string"); fn(); },
+      info(m) { infoMsg = m; }
+    };
+
+    await P.openOverridesDialog(ctx, model, {}, next => { applied = next; });
+    assert.ok(dialogArgs, "WaffleShell.dialog was invoked");
+    assert.equal(Array.isArray(dialogArgs.body), true, "body passed as Array");
+    assert.equal(dialogArgs.doc, mockDoc, "domDoc passed (did not call ctx.doc())");
+    assert.ok(dialogArgs.actions.every(a => typeof a.label === "string" && !a.kind), "actions are descriptor objects, not DOM buttons");
+    assert.ok(iconCalls.length > 0 && iconCalls.every(c => c.name === "delete"), "uses #i-delete icon, never trash");
+    assert.ok(toolbarCalls.length > 0 && toolbarCalls.every(c => c.opts?.wrap === true), "rule toolbar sets wrap: true");
+
+    const lastTable = tableCalls.at(-1);
+    assert.equal(lastTable.opts.tableClass, "ui-table", "analysisTable passes tableClass: ui-table");
+    assert.equal(lastTable.rendered.length, 100, "preview capped at 100 rows");
+    assert.equal(lastTable.rendered[0].tagName, "TR", "renderRow returns real <tr>");
+    assert.equal(lastTable.rendered[0].children.length, 8, "<tr> contains 8 <td> cells");
+    assert.ok(lastTable.rendered[0].children.every(c => c.tagName === "TD"), "all row children are <td>");
+
+    // Verify truncation notice is present for 105 > 100 components
+    const previewSection = dialogArgs.body[0].children[2].children[0];
+    assert.match(previewSection.opts.note, /showing first 100 of 105/, "truncation noted in section summary");
+    assert.ok(previewSection.content.some(c => c.kind === "statusLine" && /100 of 105/.test(c.text)), "truncation statusLine rendered");
+
+    // Verify "Save to project" uses ctx.edit and returns false (keeps dialog open)
+    const saveAct = dialogArgs.actions.find(a => a.label === "Save to project");
+    assert.equal(saveAct.run(), false, "Save to project keeps dialog open");
+    assert.equal(editCalled, 1, "Save to project runs inside ctx.edit");
+    assert.match(infoMsg, /Saved pick-and-place/);
+
+    // Delete the rule and click Apply: must NOT silently fall back to project overrides!
+    iconCalls[0].opts.run();
+    const applyAct = dialogArgs.actions.find(a => a.label === "Apply");
+    assert.equal(applyAct.primary, true, "Apply action is primary");
+    applyAct.run();
+    assert.ok(applied, "onApply called");
+    assert.deepEqual(applied.pnpRotationOverrides, [], "deleted rule yields empty override array");
+    assert.equal(applied.pnpReplaceProjectOverrides, true, "flags replacing project overrides");
+    const resolvedAfterDelete = P.resolveProjectSettings(model, applied);
+    assert.deepEqual(resolvedAfterDelete.rotationOverrides, []);
+    assert.deepEqual(resolvedAfterDelete.projectOverrides, [], "deleted project override does not resurrect");
+  } finally {
+    if (prevDoc === undefined) delete globalThis.document; else globalThis.document = prevDoc;
+    if (prevKit === undefined) delete globalThis.WaffleUIKit; else globalThis.WaffleUIKit = prevKit;
+    if (prevShell === undefined) delete globalThis.WaffleShell; else globalThis.WaffleShell = prevShell;
+  }
+
+  console.log("PASS pick-and-place: pad centroids (bbox/mean/area/origin), rotated & mirrored parts, SMD/THT/mechanical filtering, per-assembler offsets, precedence, variants, provenance, output jobs, panel mirror, ReDoS, dialog & worker");
+})().catch(err => { console.error(err); process.exitCode = 1; });

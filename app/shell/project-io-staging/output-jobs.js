@@ -96,6 +96,7 @@ globalThis.WaffleOutputJobs = (() => {
       ["centroid", "Centroid", "select", [["pad-bbox", "Pad extents (IPC-7351)"], ["pad-mean", "Pad center mean"], ["pad-area", "Pad area weighted"], ["origin", "Footprint origin"]]],
       ["padFilter", "Pads used", "select", [["electrical", "Electrical pads (SMD + plated THT)"], ["smd", "Prefer SMD pads"], ["all", "All pads (including mechanical)"]]],
       ["assembler", "Assembler offsets", "select", [["none", "None (footprint orientation)"], ["jlcpcb", "JLCPCB SMT"], ["pcbway", "PCBWay SMT"], ["macrofab", "MacroFab (IPC-7351B)"], ["eurocircuits", "Eurocircuits (IPC-7351B)"], ["ipc-7351", "Generic IPC-7351B"], ["custom", "Custom"]]],
+      ["bottomConvention", "Bottom-side rotation", "select", [["", "From assembler profile"], ["top-view", "Top-view CCW (Altium / JLCPCB / PCBWay)"], ["bottom-view-mirror", "Bottom-view CCW mirrored (IPC-7351B / Eurocircuits / MacroFab)"], ["bottom-view-x", "Bottom-view X-mirror (180° − top CCW)"], ["top-view-add180", "Top-view + 180°"]]],
       ["rotationOverrides", "Rotation overrides", "text", "", "e.g. U1:+90, SOT-23*:+180, QFN-*:+270"],
       ["provenance", "Include provenance columns", "bool", false, "Adds centroid delta and rotation offset columns to the CSV"],
       ["name", "File name", "text", "", "Template; empty uses the default name"]]},
@@ -472,7 +473,7 @@ globalThis.WaffleOutputJobs = (() => {
         ...(opt.angleRange ? {pnpAngleRange: opt.angleRange} : {}),
         ...(opt.rotationOverrides != null ? {pnpRotationOverrides: opt.rotationOverrides} : {}),
         ...(opt.provenance === true ? {pnpProvenance: true} : {}),
-        ...(ctx.set?.fabProfile ? {fabProfile: ctx.set.fabProfile} : {}),
+        ...(ctx.fabProfile ? {fabProfile: ctx.fabProfile} : {}),
         readme: false, assemblyTop: false, assemblyBottom: false
       };
       return fabFiles(ctx, {origin:opt.origin}, ["pnp"], o, r => {
