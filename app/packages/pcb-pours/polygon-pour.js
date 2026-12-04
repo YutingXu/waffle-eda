@@ -4023,6 +4023,463 @@ globalThis.WafflePolygonPour=(()=>{
   const difference=(a,b)=>booleanMm([a,b],w=>w[0]!==0&&w[1]===0);
   const intersection=(a,b)=>booleanMm([a,b],w=>w[0]!==0&&w[1]!==0);
 
+  // ----------------------------------------- polygon slice / combine / subtract
+  const r6=v=>Math.round(v*1e6)/1e6+0;
+  const roundPt=p=>[r6(p[0]),r6(p[1])];
+  const newPolyId=()=>globalThis.Waffle?.id?.()||("p"+Date.now().toString(36)+Math.random().toString(36).slice(2,8));
+  function cleanPolylinePts(pts){
+    const raw=Array.isArray(pts?.[0])?pts:(()=>{const o=[];if(Array.isArray(pts))for(let i=0;i+1<pts.length;i+=2)o.push([+pts[i],+pts[i+1]]);return o;})();
+    const out=[];
+    for(const p of raw){
+      if(!Array.isArray(p)||p.length<2||!finite(+p[0])||!finite(+p[1]))continue;
+      const x=+p[0],y=+p[1],prev=out[out.length-1];
+      if(prev&&Math.hypot(x-prev[0],y-prev[1])<1e-9)continue;
+      out.push([x,y]);
+    }
+    return out;
+  }
+  function cleanRingPts(pts){
+    const out=cleanPolylinePts(pts);
+    while(out.length>1&&Math.hypot(out[0][0]-out[out.length-1][0],out[0][1]-out[out.length-1][1])<1e-9)out.pop();
+    return out;
+  }
+  function ringArea2(pts){
+    let s=0;const n=pts.length;
+    for(let i=0,j=n-1;i<n;j=i++)s+=pts[j][0]*pts[i][1]-pts[i][0]*pts[j][1];
+    return s;
+  }
+  // Normalize outer polygon ring to positive signed area (required before booleanMm,
+  // which passes sign:1 without re-orienting so opposite-winding rings would cancel).
+  function orientPositive(ring){
+    const pts=cleanRingPts(ring);
+    if(pts.length<3)return pts;
+    return ringArea2(pts)<0?pts.slice().reverse():pts;
+  }
+  function islandArea(isl){
+    let a=Math.abs(ringArea2(isl.outline||[]))/2;
+    for(const h of isl.holes||[])a-=Math.abs(ringArea2(h))/2;
+    return a;
+  }
+  function cleanIsland(isl){
+    const outline=orientPositive(isl.outline||[]).map(roundPt);
+    if(outline.length<3||Math.abs(ringArea2(outline))<1e-6)return null;
+    const holes=(isl.holes||[]).map(h=>cleanRingPts(h).map(roundPt)).filter(h=>h.length>=3&&Math.abs(ringArea2(h))>=1e-6);
+    const out={outline,holes};
+    return islandArea(out)>=1e-6?out:null;
+  }
+  // 1 strictly inside, 0 on boundary (within 1e-7 mm), -1 outside.
+  function pointInPoly(px,py,ring){
+    const G=globalThis.WaffleGeometry;
+    let inside=false;const n=ring.length;
+    for(let i=0,j=n-1;i<n;j=i++){
+      const x1=ring[j][0],y1=ring[j][1],x2=ring[i][0],y2=ring[i][1];
+      if(G.pointSegmentDistanceSquared(px,py,x1,y1,x2,y2)<=1e-14)return 0;
+      if((y1>py)!==(y2>py)&&px<x1+(py-y1)*(x2-x1)/(y2-y1))inside=!inside;
+    }
+    return inside?1:-1;
+  }
+  function segCrossParams(a,b,c,d){
+    const ux=b[0]-a[0],uy=b[1]-a[1],vx=d[0]-c[0],vy=d[1]-c[1];
+    const wx=c[0]-a[0],wy=c[1]-a[1],den=ux*vy-uy*vx;
+    const lenA=Math.hypot(ux,uy),lenC=Math.hypot(vx,vy);
+    if(lenA<1e-12||lenC<1e-12)return null;
+    if(Math.abs(den)>1e-12*lenA*lenC){
+      const t=(wx*vy-wy*vx)/den,u=(wx*uy-wy*ux)/den;
+      if(t>=-1e-9&&t<=1+1e-9&&u>=-1e-9&&u<=1+1e-9)return [Math.max(0,Math.min(1,t))];
+      return null;
+    }
+    // Collinear check.
+    if(Math.abs(wx*uy-wy*ux)>1e-9*lenA)return null;
+    const dotA=ux*ux+uy*uy;
+    const t0=((c[0]-a[0])*ux+(c[1]-a[1])*uy)/dotA,t1=((d[0]-a[0])*ux+(d[1]-a[1])*uy)/dotA;
+    const lo=Math.max(0,Math.min(t0,t1)),hi=Math.min(1,Math.max(t0,t1));
+    if(hi<lo-1e-9)return null;
+    return Math.abs(hi-lo)<1e-9?[Math.max(0,Math.min(1,(lo+hi)/2))]:[lo,hi];
+  }
+  function polylineSelfIntersects(pts){
+    const m=pts.length-1;
+    if(m<2)return false;
+    for(let i=0;i<m;i++){
+      if(i+1<m){
+        const ax=pts[i+1][0]-pts[i][0],ay=pts[i+1][1]-pts[i][1];
+        const bx=pts[i+2][0]-pts[i+1][0],by=pts[i+2][1]-pts[i+1][1];
+        const la=Math.hypot(ax,ay),lb=Math.hypot(bx,by);
+        if(la>1e-12&&lb>1e-12&&Math.abs(ax*by-ay*bx)<=1e-9*la*lb&&ax*bx+ay*by<0)return true;
+      }
+      for(let j=i+2;j<m;j++){
+        if(segCrossParams(pts[i],pts[i+1],pts[j],pts[j+1]))return true;
+      }
+    }
+    return false;
+  }
+  function lineEntersPoly(poly,line){
+    for(let k=1;k<line.length-1;k++)if(pointInPoly(line[k][0],line[k][1],poly)===1)return true;
+    const n=poly.length;
+    for(let k=0;k<line.length-1;k++){
+      const a=line[k],b=line[k+1],ts=[0,1];
+      for(let i=0,j=n-1;i<n;j=i++){
+        const hit=segCrossParams(a,b,poly[j],poly[i]);
+        if(hit)for(const t of hit)ts.push(t);
+      }
+      ts.sort((x,y)=>x-y);
+      for(let i=0;i<ts.length-1;i++){
+        if(ts[i+1]-ts[i]<1e-9)continue;
+        const tm=(ts[i]+ts[i+1])/2;
+        if(pointInPoly(a[0]+(b[0]-a[0])*tm,a[1]+(b[1]-a[1])*tm,poly)===1)return true;
+      }
+    }
+    return false;
+  }
+  function lineNearPoly(poly,line,r){
+    if(lineEntersPoly(poly,line))return true;
+    for(const p of line)if(pointInPoly(p[0],p[1],poly)>=0)return true;
+    const G=globalThis.WaffleGeometry,lim=(r+1e-7)*(r+1e-7),n=poly.length;
+    for(let k=0;k<line.length-1;k++){
+      const a=line[k],b=line[k+1];
+      for(let i=0,j=n-1;i<n;j=i++){
+        if(G.segmentDistanceSquared(a[0],a[1],b[0],b[1],poly[j][0],poly[j][1],poly[i][0],poly[i][1])<=lim)return true;
+      }
+    }
+    return false;
+  }
+  function rayBoxHit(origin,dir,bx0,by0,bx1,by1){
+    const tx=dir[0]>1e-12?(bx1-origin[0])/dir[0]:dir[0]<-1e-12?(bx0-origin[0])/dir[0]:Infinity;
+    const ty=dir[1]>1e-12?(by1-origin[1])/dir[1]:dir[1]<-1e-12?(by0-origin[1])/dir[1]:Infinity;
+    const t=Math.min(tx,ty);
+    return [origin[0]+dir[0]*t,origin[1]+dir[1]*t];
+  }
+  function sliceRing(polyRing,cutLine,gap=0){
+    const poly=orientPositive(polyRing);
+    if(poly.length<3||Math.abs(ringArea2(poly))<1e-9)return {pieces:[],status:"invalid"};
+    const line=cleanPolylinePts(cutLine);
+    if(line.length<2||polylineSelfIntersects(line))return {pieces:[],status:"invalid"};
+    const g=finite(+gap)&&+gap>0?+gap:0;
+    if(g>0){
+      const r=g/2;
+      if(!lineNearPoly(poly,line,r))return {pieces:[],status:"missed"};
+      const work=line.map(p=>[p[0],p[1]]),m=work.length-1,ext=Math.max(g*2,1);
+      if(pointInPoly(work[0][0],work[0][1],poly)===0){
+        const dx=work[0][0]-work[1][0],dy=work[0][1]-work[1][1],l=Math.hypot(dx,dy);
+        if(l>1e-12)work[0]=[work[0][0]+dx/l*ext,work[0][1]+dy/l*ext];
+      }
+      if(pointInPoly(work[m][0],work[m][1],poly)===0){
+        const dx=work[m][0]-work[m-1][0],dy=work[m][1]-work[m-1][1],l=Math.hypot(dx,dy);
+        if(l>1e-12)work[m]=[work[m][0]+dx/l*ext,work[m][1]+dy/l*ext];
+      }
+      const bandShapes=[];
+      for(let k=0;k<m;k++){
+        const a=work[k],b=work[k+1],dx=b[0]-a[0],dy=b[1]-a[1],l=Math.hypot(dx,dy);
+        if(l<1e-12)continue;
+        const nx=-dy/l*r,ny=dx/l*r;
+        bandShapes.push(orientPositive([[a[0]-nx,a[1]-ny],[b[0]-nx,b[1]-ny],[b[0]+nx,b[1]+ny],[a[0]+nx,a[1]+ny]]));
+      }
+      const SEGS=16;
+      for(let k=1;k<m;k++){
+        const c=work[k],disc=[];
+        for(let s=0;s<SEGS;s++){const a=TAU*s/SEGS;disc.push([c[0]+Math.cos(a)*r,c[1]+Math.sin(a)*r]);}
+        bandShapes.push(orientPositive(disc));
+      }
+      if(!bandShapes.length)return {pieces:[],status:"missed"};
+      const res=difference([poly],bandShapes);
+      const pieces=res.map(cleanIsland).filter(Boolean);
+      if(!pieces.length)return {pieces:[],status:"empty"};
+      const origArea=Math.abs(ringArea2(poly))/2,newArea=pieces.reduce((s,p)=>s+islandArea(p),0);
+      if(pieces.length===1&&pieces[0].holes.length===0&&Math.abs(newArea-origArea)<1e-6)return {pieces:[],status:"missed"};
+      return {pieces,status:"sliced"};
+    }
+    // Zero-gap slice: extend first & last segments past padded bbox, split into two half-planes.
+    if(!lineEntersPoly(poly,line))return {pieces:[],status:"missed"};
+    if(pointInPoly(line[0][0],line[0][1],poly)===1||pointInPoly(line[line.length-1][0],line[line.length-1][1],poly)===1)return {pieces:[],status:"missed"};
+    let minX=Infinity,minY=Infinity,maxX=-Infinity,maxY=-Infinity;
+    for(const p of poly){if(p[0]<minX)minX=p[0];if(p[0]>maxX)maxX=p[0];if(p[1]<minY)minY=p[1];if(p[1]>maxY)maxY=p[1];}
+    for(const p of line){if(p[0]<minX)minX=p[0];if(p[0]>maxX)maxX=p[0];if(p[1]<minY)minY=p[1];if(p[1]>maxY)maxY=p[1];}
+    const pad=Math.max(maxX-minX,maxY-minY,10)*2+10;
+    const bx0=minX-pad,by0=minY-pad,bx1=maxX+pad,by1=maxY+pad;
+    const m=line.length-1;
+    const d0x=line[0][0]-line[1][0],d0y=line[0][1]-line[1][1],l0=Math.hypot(d0x,d0y);
+    const d1x=line[m][0]-line[m-1][0],d1y=line[m][1]-line[m-1][1],l1=Math.hypot(d1x,d1y);
+    if(l0<1e-12||l1<1e-12)return {pieces:[],status:"invalid"};
+    const pStart=rayBoxHit(line[0],[d0x/l0,d0y/l0],bx0,by0,bx1,by1);
+    const pEnd=rayBoxHit(line[m],[d1x/l1,d1y/l1],bx0,by0,bx1,by1);
+    const extLine=cleanPolylinePts([pStart,...line,pEnd]);
+    if(extLine.length<2||polylineSelfIntersects(extLine)||Math.hypot(pStart[0]-pEnd[0],pStart[1]-pEnd[1])<1e-6)return {pieces:[],status:"invalid"};
+    const w=bx1-bx0,h=by1-by0,eps=1e-5;
+    const perim=p=>{
+      if(Math.abs(p[1]-by0)<=eps)return Math.max(0,Math.min(1,(p[0]-bx0)/w));
+      if(Math.abs(p[0]-bx1)<=eps)return 1+Math.max(0,Math.min(1,(p[1]-by0)/h));
+      if(Math.abs(p[1]-by1)<=eps)return 2+Math.max(0,Math.min(1,(bx1-p[0])/w));
+      return 3+Math.max(0,Math.min(1,(by1-p[1])/h));
+    };
+    const corners=[[bx0,by0],[bx1,by0],[bx1,by1],[bx0,by1]];
+    const walkCorners=(fromS,toS)=>{
+      const out=[],span=(toS-fromS+4)%4;
+      for(let step=1;step<=4;step++){
+        const idx=(Math.floor(fromS)+step)%4,d=(idx-fromS+4)%4;
+        if(d>1e-9&&d<span-1e-9)out.push(corners[idx]);
+      }
+      return out;
+    };
+    const sStart=perim(pStart),sEnd=perim(pEnd);
+    const sideA=orientPositive([...extLine,...walkCorners(sEnd,sStart)]);
+    const sideB=orientPositive([...extLine.slice().reverse(),...walkCorners(sStart,sEnd)]);
+    if(sideA.length<3||sideB.length<3)return {pieces:[],status:"invalid"};
+    const pieces=[...intersection([poly],[sideA]),...intersection([poly],[sideB])].map(cleanIsland).filter(Boolean);
+    if(pieces.length<2)return {pieces:[],status:"missed"};
+    return {pieces,status:"sliced"};
+  }
+  function slicePolygonPoints(polyRing,cutLine,gap=0){
+    return sliceRing(polyRing,cutLine,gap).pieces;
+  }
+  function usedPolygonNames(doc){
+    const set=new Set();
+    for(const i of doc?.items||[])if(i.kind==="polygon"&&i.name)set.add(i.name);
+    return set;
+  }
+  function nextPieceName(baseName,usedNames){
+    if(!baseName)return "";
+    let n=2;
+    while(usedNames.has(baseName+"_"+n))n++;
+    const name=baseName+"_"+n;
+    usedNames.add(name);
+    return name;
+  }
+  function clonePolygonPiece(source,outline,usedNames){
+    const copy={...source};
+    copy.id=newPolyId();
+    copy.points=orientPositive(outline).map(roundPt);
+    copy.closed=true;
+    delete copy.outline;
+    delete copy.copperBasis;
+    delete copy.sourceRecord;
+    delete copy.sourcePour;
+    if(source.connectOverrides)copy.connectOverrides={...source.connectOverrides};
+    if(source.powerPlane){
+      copy.powerPlane={...source.powerPlane};
+      if(source.powerPlane.pad)copy.powerPlane.pad={...source.powerPlane.pad};
+      if(source.powerPlane.via)copy.powerPlane.via={...source.powerPlane.via};
+    }
+    const nm=nextPieceName(source.name,usedNames);
+    if(nm)copy.name=nm;else delete copy.name;
+    copy.pourIndex=pourIndexOf(source);
+    return validate(copy);
+  }
+  function makeHoleCutout(layer,holeRing){
+    const pts=orientPositive(holeRing).map(roundPt);
+    if(pts.length<3||Math.abs(ringArea2(pts))<1e-6)return null;
+    return validate({id:newPolyId(),kind:"polygon",cutout:true,layer,points:pts,closed:true,width:0});
+  }
+  function repourTouched(doc,defs,ids,opts){
+    if(opts?.repour===false||!ids.length)return [];
+    const existing=new Set((doc.items||[]).filter(i=>i.kind==="polygon"&&!i.cutout&&!i.shelved).map(i=>i.id));
+    const list=[...new Set(ids)].filter(id=>existing.has(id));
+    if(!list.length)return [];
+    apply(doc,defs,{project:opts?.project,rules:opts?.rules,only:list,reuse:false});
+    return list;
+  }
+  function slicePolygons(doc,defs,line,opts={}){
+    const empty=(reason,message,extra={})=>({ok:false,sliced:[],created:[],cutouts:[],resultIds:[],skippedLocked:[],lockedIds:[],repoured:[],reason,message,...extra});
+    if(doc?.kind!=="pcb")return empty("not-pcb","Open a board layout first.");
+    const pts=cleanPolylinePts(line);
+    if(pts.length<2)return empty("line-too-short","Draw a slice line with at least two points.");
+    if(polylineSelfIntersects(pts))return empty("self-intersecting","The slice line crosses itself.");
+    const gap=finite(+opts.gap)&&+opts.gap>0?+opts.gap:0;
+    const byId=new Map((doc.items||[]).map(i=>[i.id,i]));
+    let candidates=[];
+    const explicitIds=opts.ids?Array.from(opts.ids):[];
+    if(explicitIds.length){
+      const seen=new Set();
+      for(const id of explicitIds){
+        if(seen.has(id))continue;seen.add(id);
+        const it=byId.get(id);
+        if(it&&it.kind==="polygon"&&!it.cutout)candidates.push(it);
+      }
+      if(!candidates.length)return empty("no-target","Select a polygon pour to slice.");
+    }else{
+      const allowLayers=opts.layers?new Set(opts.layers):null;
+      const hidden=opts.hiddenLayers?new Set(opts.hiddenLayers):null;
+      candidates=(doc.items||[]).filter(i=>i.kind==="polygon"&&!i.cutout&&(!allowLayers||allowLayers.has(i.layer))&&(!hidden||!hidden.has(i.layer)));
+      if(!candidates.length)return empty("no-target","No visible polygon pours to slice.");
+    }
+    const plans=[],skippedLocked=[],emptied=[];
+    for(const poly of candidates){
+      const res=sliceRing(outlineOf(poly),pts,gap);
+      if(res.status==="missed"||res.status==="invalid")continue;
+      if(poly.locked){skippedLocked.push(poly.id);continue;}
+      if(res.status==="empty"){emptied.push(poly.id);continue;}
+      plans.push({poly,pieces:res.pieces.slice().sort((a,b)=>islandArea(b)-islandArea(a))});
+    }
+    if(!plans.length){
+      if(skippedLocked.length){
+        const msg=skippedLocked.length===1?"That polygon pour is locked — unlock it in Inspector first.":skippedLocked.length+" crossed polygon pours are locked — unlock them in Inspector first.";
+        return empty("locked",msg,{skippedLocked,lockedIds:skippedLocked.slice()});
+      }
+      if(emptied.length)return empty("empty","The slice gap is wider than the polygon.");
+      return empty("missed","The slice line did not cross any unlocked polygon pour.");
+    }
+    if(opts.dryRun){
+      return {ok:true,sliced:plans.map(p=>p.poly.id),created:[],cutouts:[],resultIds:plans.map(p=>p.poly.id),skippedLocked,lockedIds:skippedLocked.slice(),repoured:[],message:""};
+    }
+    const unshelvedBefore=plans.filter(p=>!p.poly.shelved).map(p=>p.poly.id);
+    const preAffected=unshelvedBefore.length?affected(doc,unshelvedBefore,defs,opts):[];
+    const usedNames=usedPolygonNames(doc);
+    const sliced=[],created=[],cutouts=[],shelvedTouched=[],unshelvedTouched=[];
+    for(const {poly,pieces} of plans){
+      const primary=pieces[0];
+      poly.points=orientPositive(primary.outline).map(roundPt);
+      poly.closed=true;
+      delete poly.outline;
+      delete poly.copperBasis;
+      validate(poly);
+      sliced.push(poly.id);
+      const clones=[];
+      for(let k=1;k<pieces.length;k++){
+        const c=clonePolygonPiece(poly,pieces[k].outline,usedNames);
+        clones.push(c);
+        created.push(c.id);
+      }
+      if(clones.length){
+        const idx=doc.items.indexOf(poly);
+        doc.items.splice(idx+1,0,...clones);
+      }
+      if(poly.shelved){
+        shelvedTouched.push(poly.id,...clones.map(c=>c.id));
+      }else{
+        unshelvedTouched.push(poly.id,...clones.map(c=>c.id));
+      }
+      for(const piece of pieces){
+        for(const h of piece.holes||[]){
+          const cut=makeHoleCutout(poly.layer,h);
+          if(cut){doc.items.push(cut);cutouts.push(cut.id);}
+        }
+      }
+    }
+    if(shelvedTouched.length)strip(doc,shelvedTouched);
+    const postIds=[...unshelvedTouched,...cutouts];
+    const postAffected=postIds.length?affected(doc,postIds,defs,opts):[];
+    const repoured=repourTouched(doc,defs,[...preAffected,...postAffected],opts);
+    const totalPieces=sliced.length+created.length;
+    const msg="Sliced "+sliced.length+" polygon pour"+(sliced.length===1?"":"s")+" into "+totalPieces+" piece"+(totalPieces===1?"":"s")+
+      (cutouts.length?" · "+cutouts.length+" cutout"+(cutouts.length===1?"":"s"):"")+
+      (skippedLocked.length?" · skipped "+skippedLocked.length+" locked":"")+
+      (repoured.length?" · repoured "+repoured.length+" pour"+(repoured.length===1?"":"s"):"")+".";
+    return {ok:true,sliced,created,cutouts,resultIds:[...sliced,...created],skippedLocked,lockedIds:skippedLocked.slice(),repoured,message:msg};
+  }
+  function combinePolygons(doc,defs,ids,opts={}){
+    const empty=(reason,message,extra={})=>({ok:false,primaryId:null,removedIds:[],cutouts:[],resultIds:[],lockedIds:[],repoured:[],reason,message,...extra});
+    if(doc?.kind!=="pcb")return empty("not-pcb","Open a board layout first.");
+    const byId=new Map((doc.items||[]).map(i=>[i.id,i]));
+    const pours=[],seen=new Set();
+    for(const id of ids||[]){
+      if(seen.has(id))continue;seen.add(id);
+      const it=byId.get(id);
+      if(it&&it.kind==="polygon"&&!it.cutout)pours.push(it);
+    }
+    if(pours.length<2)return empty("need-two","Select at least two polygon pours to combine.");
+    const lockedIds=pours.filter(p=>p.locked).map(p=>p.id);
+    if(lockedIds.length){
+      const msg=lockedIds.length===1?"A selected polygon pour is locked — unlock it in Inspector first.":lockedIds.length+" selected polygon pours are locked — unlock them in Inspector first.";
+      return empty("locked",msg,{lockedIds});
+    }
+    const primary=(opts.primaryId&&pours.find(p=>p.id===opts.primaryId))||pours[0];
+    const layer=primary.layer,net=typeof primary.net==="string"?primary.net:"";
+    if(pours.some(p=>p.layer!==layer))return empty("layer-mismatch","Polygons to combine must be on the same copper layer.");
+    if(pours.some(p=>(typeof p.net==="string"?p.net:"")!==net))return empty("net-mismatch","Polygons to combine must belong to the same net.");
+    const rings=pours.map(p=>orientPositive(outlineOf(p)));
+    if(rings.some(r=>r.length<3||Math.abs(ringArea2(r))<1e-9))return empty("invalid","One of the selected polygons has an invalid outline.");
+    const islands=union(rings).map(cleanIsland).filter(Boolean);
+    if(!islands.length)return empty("empty","Selected polygons produced no valid outline.");
+    if(islands.length>1)return empty("disjoint","Selected polygons do not overlap or touch.");
+    const merged=islands[0];
+    const removedIds=pours.filter(p=>p.id!==primary.id).map(p=>p.id);
+    if(opts.dryRun){
+      return {ok:true,primaryId:primary.id,removedIds,cutouts:[],resultIds:[primary.id],lockedIds:[],repoured:[],message:""};
+    }
+    const preAffected=affected(doc,pours.map(p=>p.id),defs,opts);
+    strip(doc,removedIds);
+    const removedSet=new Set(removedIds);
+    doc.items=doc.items.filter(i=>!removedSet.has(i.id)&&!(i.sourcePour!=null&&removedSet.has(i.sourcePour)));
+    primary.points=orientPositive(merged.outline).map(roundPt);
+    primary.closed=true;
+    delete primary.outline;
+    delete primary.copperBasis;
+    validate(primary);
+    const cutouts=[];
+    for(const h of merged.holes||[]){
+      const cut=makeHoleCutout(layer,h);
+      if(cut){doc.items.push(cut);cutouts.push(cut.id);}
+    }
+    if(primary.shelved)strip(doc,[primary.id]);
+    const postIds=primary.shelved?cutouts:[primary.id,...cutouts];
+    const postAffected=postIds.length?affected(doc,postIds,defs,opts):[];
+    const repoured=repourTouched(doc,defs,[...preAffected,...postAffected].filter(id=>!removedSet.has(id)),opts);
+    const msg="Combined "+pours.length+" polygon pours"+
+      (cutouts.length?" · "+cutouts.length+" cutout"+(cutouts.length===1?"":"s"):"")+
+      (repoured.length?" · repoured "+repoured.length+" pour"+(repoured.length===1?"":"s"):"")+".";
+    return {ok:true,primaryId:primary.id,removedIds,cutouts,resultIds:[primary.id],lockedIds:[],repoured,message:msg};
+  }
+  function subtractPolygons(doc,defs,targetId,cutterIds,opts={}){
+    const empty=(reason,message,extra={})=>({ok:false,targetId:null,created:[],cutouts:[],resultIds:[],lockedIds:[],repoured:[],reason,message,...extra});
+    if(doc?.kind!=="pcb")return empty("not-pcb","Open a board layout first.");
+    const byId=new Map((doc.items||[]).map(i=>[i.id,i]));
+    const target=byId.get(targetId);
+    if(!target||target.kind!=="polygon"||target.cutout)return empty("no-target","Select a target polygon pour.");
+    if(target.locked)return empty("locked","Target polygon pour is locked — unlock it in Inspector first.",{lockedIds:[target.id]});
+    const cutters=[],seen=new Set([target.id]);
+    for(const id of cutterIds||[]){
+      if(seen.has(id))continue;seen.add(id);
+      const it=byId.get(id);
+      if(it&&it.kind==="polygon"&&!it.cutout)cutters.push(it);
+    }
+    if(!cutters.length)return empty("no-cutter","Select or click a cutter polygon pour on the same layer.");
+    if(cutters.some(c=>c.layer!==target.layer))return empty("layer-mismatch","Polygons to subtract must be on the same copper layer.");
+    const targetRing=orientPositive(outlineOf(target));
+    const cutterRings=cutters.map(c=>orientPositive(outlineOf(c)));
+    if(targetRing.length<3||Math.abs(ringArea2(targetRing))<1e-9||cutterRings.some(r=>r.length<3||Math.abs(ringArea2(r))<1e-9)){
+      return empty("invalid","One of the polygons has an invalid outline.");
+    }
+    const overlap=intersection([targetRing],cutterRings).map(cleanIsland).filter(Boolean);
+    const overlapArea=overlap.reduce((s,isl)=>s+islandArea(isl),0);
+    if(overlapArea<1e-6)return empty("no-overlap","The cutter polygon does not overlap the target polygon.");
+    const pieces=difference([targetRing],cutterRings).map(cleanIsland).filter(Boolean).sort((a,b)=>islandArea(b)-islandArea(a));
+    if(!pieces.length)return empty("empty","Subtracting the cutter would remove the entire target polygon.");
+    if(opts.dryRun){
+      return {ok:true,targetId:target.id,created:[],cutouts:[],resultIds:[target.id],lockedIds:[],repoured:[],message:""};
+    }
+    const preAffected=target.shelved?[]:affected(doc,[target.id],defs,opts);
+    const usedNames=usedPolygonNames(doc);
+    target.points=orientPositive(pieces[0].outline).map(roundPt);
+    target.closed=true;
+    delete target.outline;
+    delete target.copperBasis;
+    validate(target);
+    const clones=[],created=[];
+    for(let k=1;k<pieces.length;k++){
+      const c=clonePolygonPiece(target,pieces[k].outline,usedNames);
+      clones.push(c);
+      created.push(c.id);
+    }
+    if(clones.length){
+      const idx=doc.items.indexOf(target);
+      doc.items.splice(idx+1,0,...clones);
+    }
+    const cutouts=[];
+    for(const piece of pieces){
+      for(const h of piece.holes||[]){
+        const cut=makeHoleCutout(target.layer,h);
+        if(cut){doc.items.push(cut);cutouts.push(cut.id);}
+      }
+    }
+    if(target.shelved)strip(doc,[target.id,...created]);
+    const postIds=target.shelved?cutouts:[target.id,...created,...cutouts];
+    const postAffected=postIds.length?affected(doc,postIds,defs,opts):[];
+    const repoured=repourTouched(doc,defs,[...preAffected,...postAffected],opts);
+    const msg="Subtracted "+cutters.length+" polygon"+(cutters.length===1?"":"s")+
+      (created.length?" into "+(1+created.length)+" pieces":"")+
+      (cutouts.length?" · "+cutouts.length+" cutout"+(cutouts.length===1?"":"s"):"")+
+      (repoured.length?" · repoured "+repoured.length+" pour"+(repoured.length===1?"":"s"):"")+".";
+    return {ok:true,targetId:target.id,created,cutouts,resultIds:[target.id,...created],lockedIds:[],repoured,message:msg};
+  }
+
   // ----------------------------------------------- repour, order, staleness
   function polygons(doc){
     return (doc.items||[]).filter(i=>i.kind==="polygon"&&!i.cutout&&!i.shelved)
@@ -8000,5 +8457,6 @@ globalThis.WafflePolygonPour=(()=>{
     signature: (doc,defs,project,rules) => WafflePCBPours.signature(doc,defs,project,false,rules),
     copperBases,adoptSourceCopper,adoptRuleTransition,needsScopeTrace,polygonSignatureSteps,polygonSignatures,rings,encode,protectStoredLands,svgPath,fromAltium,polygons,adopt,adoptAsync,pendingPlanes,linkStored,repourOne,
     boolean:booleanMm,union,difference,intersection,open,defaultNet,
+    orientPositive,slicePolygonPoints,slicePolygons,combinePolygons,subtractPolygons,
     mainSolve,_internal:{forwardMarkPrerequisites,MAIN,interacting,liveWorkerSteps,yieldTurn,scopedWorkerSnapshot,itemBox,pool:solvePool,discTemplate,morphOf,rounded,overlayInt,pointInRing,area2,core:CORE,prepare,prepareSteps,finish,finishSteps,PourCore,PourTiles,offsetRing,jobWords,clipRing,stage2Steps,finalize,solveStages,CLIP_MM}});
 })();

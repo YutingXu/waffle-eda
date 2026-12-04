@@ -110,7 +110,7 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 
 ## Altium-style (default)
 
-325 of 501 commands have a default key.
+328 of 504 commands have a default key.
 
 ### File
 
@@ -530,6 +530,9 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 | Previous design insight | `Alt+Shift+F8` | Always |
 | Design rule check… | `T` `D` | Always |
 | Repour all polygons | `T` `G` `A` | On boards |
+| Slice polygon pour | `T` `G` `S` | On boards |
+| Combine selected polygons | `T` `G` `C` | On boards |
+| Subtract polygons from selected | `T` `G` `U` | On boards |
 | Annotate schematics… | `T` `A` `A` | On schematics |
 | Annotate schematics quietly | `T` `A` `Q` | On schematics |
 | Force annotate all schematics | `T` `A` `F` | On schematics |
@@ -575,7 +578,7 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 
 ## Waffle Classic
 
-Only the commands this preset changes are listed (173). Everything else is as in the default preset. An empty key cell means the preset removes the default key.
+Only the commands this preset changes are listed (176). Everything else is as in the default preset. An empty key cell means the preset removes the default key.
 
 ### File (Waffle Classic)
 
@@ -783,6 +786,9 @@ Only the commands this preset changes are listed (173). Everything else is as in
 | Previous violation | — | |
 | Next design insight | — | |
 | Previous design insight | — | |
+| Slice polygon pour | — | |
+| Combine selected polygons | — | |
+| Subtract polygons from selected | — | |
 | Annotate schematics quietly | — | |
 | Force annotate all schematics | — | |
 | Reset schematic designators | — | |
@@ -812,7 +818,7 @@ Only the commands this preset changes are listed (173). Everything else is as in
 
 ## KiCad-like
 
-Only the commands this preset changes are listed (187). Everything else is as in the default preset. An empty key cell means the preset removes the default key.
+Only the commands this preset changes are listed (190). Everything else is as in the default preset. An empty key cell means the preset removes the default key.
 
 ### File (KiCad-like)
 
@@ -1044,6 +1050,9 @@ Only the commands this preset changes are listed (187). Everything else is as in
 | Previous violation | — | |
 | Next design insight | — | |
 | Previous design insight | — | |
+| Slice polygon pour | — | |
+| Combine selected polygons | — | |
+| Subtract polygons from selected | — | |
 | Annotate schematics quietly | — | |
 | Force annotate all schematics | — | |
 | Reset schematic designators | — | |
@@ -1220,7 +1229,7 @@ Only the commands this preset changes are listed (20). Everything else is as in 
 
 ## Modern (Mac)
 
-Only the commands this preset changes are listed (259). Everything else is as in the default preset. An empty key cell means the preset removes the default key.
+Only the commands this preset changes are listed (262). Everything else is as in the default preset. An empty key cell means the preset removes the default key.
 
 ### File (Modern (Mac))
 
@@ -1526,6 +1535,9 @@ Only the commands this preset changes are listed (259). Everything else is as in
 | Previous design insight | — | |
 | Design rule check… | `Mod+K` `Mod+D` | Always |
 | Repour all polygons | — | |
+| Slice polygon pour | — | |
+| Combine selected polygons | — | |
+| Subtract polygons from selected | — | |
 | Annotate schematics… | `Mod+K` `Mod+A` | On schematics |
 | Annotate schematics quietly | — | |
 | Force annotate all schematics | — | |

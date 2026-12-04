@@ -900,12 +900,15 @@ globalThis.WafflePCBEdit = (() => {
       if (key === "objects") {syncSnapButton(); ctx.syncChecks?.();}
     };
     syncSnapButton();
+    installedGuardLocked = guardLocked;
     return {act, snap, pointerMove, pointerDown, guardLocked, renderDefs, commitGhost, reset, inspectItem, inspectMulti, filterBar, settle: settleNow, beforeOutput, mates,
       selectable: i => ctx.pcb() ? allows(i, filters.pcb, "pcb") : allows(i, filters.schematic, "schematic"), sync: syncSnapButton, paint: paintOverlay, state: st, snapPrefs};
   }
+  let installedGuardLocked = null;
+  const guardLocked = ids => installedGuardLocked ? installedGuardLocked(ids) : true;
 
   return Object.freeze({mirrorLayer, mirrorFootprint, mirrorPad, mirrorShape, counterpart, refreshMirrors, innerCount, previewDef, flipPlan, applyFlip, flip, settle,
-    isLocked, lockedIn, lockPlan, applyLock, unionPlan, applyUnion, isUnion, unionOf, mates,
+    isLocked, lockedIn, lockPlan, applyLock, guardLocked, unionPlan, applyUnion, isUnion, unionOf, mates,
     KINDS, SCH_KINDS, kindOf, filter, filters, setFilter, allows, VARIES, FIELDS, sharedFields, applyField, ruleCheck,
     similarProps, findSimilar, snapPrefs, setSnap, objectSnap, hudLines, nearestViolation, install});
 })();

@@ -1,0 +1,378 @@
+"use strict";
+
+// Polygon Slice, Combine and Subtract unit tests (Issue #239 Task 5).
+// Covers winding normalization (CW+CCW without XOR cancellation), slice (straight,
+// concave multi-piece, multi-segment polyline, non-zero gap, missed, self-crossing,
+// powerPlane, locked, shelved), combine (overlapping, edge-touching, C-shape hole->cutout,
+// disjoint, layer/net mismatch, stripped old copper), subtract (notch, bisect, interior
+// hole->cutout, full-cover refused, different-net allowed, cutter preserved, non-overlapping,
+// locked/shelved), and Waffle.validate(project) on every mutated board.
+const assert = require("node:assert/strict");
+const {appFile} = require("../support/app-source-paths.cjs");
+for (const m of ["model", "spatial", "pcb-appearance", "pcb-pours", "pcb-import", "rules", "polygon-pour"]) {
+  require(appFile(m + ".js"));
+}
+if (!globalThis.performance) globalThis.performance = require("node:perf_hooks").performance;
+
+const PP = WafflePolygonPour;
+const ok = (c, msg) => assert.ok(c, msg);
+
+function near(a, b, eps, msg) {
+  ok(Math.abs(a - b) <= eps, `${msg} (got ${a}, want ${b} ±${eps})`);
+}
+function ringArea(pts) {
+  let s = 0;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) s += pts[j][0] * pts[i][1] - pts[i][0] * pts[j][1];
+  return s / 2;
+}
+function flatRingArea(r) {
+  let s = 0;
+  const n = r.length >> 1;
+  for (let i = 0, j = n - 1; i < n; j = i++) s += r[2 * j] * r[2 * i + 1] - r[2 * i] * r[2 * j + 1];
+  return s / 2;
+}
+function regionArea(reg) {
+  const rs = PP.rings(reg);
+  return Math.abs(flatRingArea(rs[0])) - rs.slice(1).reduce((s, r) => s + Math.abs(flatRingArea(r)), 0);
+}
+const totalCopper = (doc, id) => (doc.pcbDrawing?.pours || [])
+  .filter(r => id == null || r.polygon === id)
+  .reduce((s, r) => s + regionArea(r), 0);
+
+const rect = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+const rectCW = (x0, y0, x1, y1) => [[x0, y0], [x0, y1], [x1, y1], [x1, y0]];
+const via = (id, x, y, net) => ({id, kind: "via", x, y, diameter: .8, drill: .4, layer: "Multi", net});
+
+function makeProject(items, extra = {}) {
+  const proj = Waffle.project("PolygonBooleanTest");
+  const doc = proj.documents.find(d => d.kind === "pcb") || Waffle.pcb("Board");
+  if (!proj.documents.includes(doc)) proj.documents.push(doc);
+  doc.grid = 1;
+  doc.outline = rect(0, 0, 80, 60);
+  doc.items = items;
+  Object.assign(doc, extra);
+  return proj;
+}
+const getBoard = proj => proj.documents.find(d => d.kind === "pcb");
+function validateProject(project) {
+  Waffle.validate(project);
+}
+
+// ------------------------------------------------------------ 1. orientPositive
+{
+  const ccw = rect(0, 0, 10, 10);
+  const cw = rectCW(0, 0, 10, 10);
+  ok(ringArea(ccw) > 0, "rect helper has positive signed area");
+  ok(ringArea(cw) < 0, "rectCW helper has negative signed area");
+  ok(ringArea(PP.orientPositive(ccw)) > 0, "orientPositive keeps positive ring");
+  ok(ringArea(PP.orientPositive(cw)) > 0, "orientPositive flips negative ring");
+  near(ringArea(PP.orientPositive(cw)), 100, 1e-6, "orientPositive preserves area");
+  // Flat array & closing duplicate point
+  const flatDup = [0, 0, 0, 10, 10, 10, 10, 0, 0, 0];
+  const norm = PP.orientPositive(flatDup);
+  assert.equal(norm.length, 4, "orientPositive cleans closing duplicate");
+  near(ringArea(norm), 100, 1e-6, "orientPositive handles flat CW input");
+}
+
+// ----------------------------------- 2. Opposite-winding CW + CCW Combine & Subtract
+{
+  // Without winding normalization, CW + CCW in booleanMm cancels to 0 (XOR hole in overlap)!
+  const pA = PP.make(rect(5, 5, 25, 25), {id: "pA", name: "GND_A", net: "GND", layer: "Top", pourIndex: 0});
+  const pB = PP.make(rectCW(15, 5, 35, 25), {id: "pB", name: "GND_B", net: "GND", layer: "Top", pourIndex: 1});
+  ok(ringArea(pA.points) > 0 && ringArea(pB.points) < 0, "setup has opposite windings");
+  const proj = makeProject([via("v1", 10, 15, "GND"), pA, pB]);
+  const doc = getBoard(proj);
+  PP.apply(doc, new Map(), {project: proj});
+
+  const res = PP.combinePolygons(doc, new Map(), ["pA", "pB"], {project: proj});
+  assert.equal(res.ok, true, "CW + CCW combine succeeds");
+  assert.equal(res.primaryId, "pA");
+  assert.deepEqual(res.removedIds, ["pB"]);
+  assert.equal(res.cutouts.length, 0, "no spurious XOR hole from opposite windings");
+  const merged = doc.items.find(i => i.id === "pA");
+  ok(merged && !doc.items.some(i => i.id === "pB"), "primary kept, secondary removed");
+  near(Math.abs(ringArea(merged.points)), 600, 1e-3, "combined area is 30x20 = 600 mm² (no XOR cancellation)");
+  ok(!(doc.pcbDrawing?.pours || []).some(r => r.polygon === "pB"), "old copper for removed pB stripped");
+  near(totalCopper(doc, "pA"), 600, 1e-2, "repoured copper covers full 600 mm²");
+  validateProject(proj);
+}
+{
+  // Opposite-winding Subtract: CW target minus CCW cutter
+  const target = PP.make(rectCW(5, 5, 35, 25), {id: "t1", name: "GND", net: "GND", layer: "Top", pourIndex: 0});
+  const cutter = PP.make(rect(20, 10, 40, 20), {id: "c1", name: "VCC", net: "+3V3", layer: "Top", pourIndex: 1});
+  const proj = makeProject([via("v1", 10, 15, "GND"), via("v2", 30, 15, "+3V3"), target, cutter]);
+  const doc = getBoard(proj);
+  PP.apply(doc, new Map(), {project: proj});
+
+  const res = PP.subtractPolygons(doc, new Map(), "t1", ["c1"], {project: proj});
+  assert.equal(res.ok, true, "CW target minus CCW cutter succeeds");
+  near(Math.abs(ringArea(target.points)), 600 - 150, 1e-3, "subtracted area is 600 - 150 = 450 mm²");
+  ok(doc.items.some(i => i.id === "c1"), "cutter preserved");
+  validateProject(proj);
+}
+
+// ------------------------------------------------------------ 3. Slice tests
+// 3a. Straight slice (outside-to-outside & edge-to-edge)
+{
+  const p = PP.make(rect(10, 10, 30, 30), {id: "s1", name: "GND", net: "GND", layer: "Top", pourIndex: 0, connectOverrides: {"v1": "direct"}});
+  const proj = makeProject([via("v1", 15, 20, "GND"), via("v2", 25, 20, "GND"), p]);
+  const doc = getBoard(proj);
+  PP.apply(doc, new Map(), {project: proj});
+
+  // Cut at x = 18 -> left piece width 8 (area 160), right piece width 12 (area 240, larger -> keeps s1)
+  const res = PP.slicePolygons(doc, new Map(), [[18, 5], [18, 35]], {project: proj});
+  assert.equal(res.ok, true, "straight slice succeeds");
+  assert.deepEqual(res.sliced, ["s1"]);
+  assert.equal(res.created.length, 1);
+  const orig = doc.items.find(i => i.id === "s1");
+  const clone = doc.items.find(i => i.id === res.created[0]);
+  near(Math.abs(ringArea(orig.points)), 240, 1e-3, "largest piece updates original in place");
+  near(Math.abs(ringArea(clone.points)), 160, 1e-3, "smaller piece is cloned");
+  assert.equal(orig.name, "GND", "original keeps name");
+  assert.equal(clone.name, "GND_2", "clone gets suffixed name");
+  assert.equal(clone.net, "GND", "clone keeps net");
+  assert.equal(clone.pourIndex, orig.pourIndex, "clone gets adjacent pourIndex");
+  assert.deepEqual(clone.connectOverrides, {v1: "direct"}, "clone copies connectOverrides");
+  ok(clone.connectOverrides !== orig.connectOverrides, "connectOverrides cloned by value");
+  ok(totalCopper(doc, orig.id) > 200 && totalCopper(doc, clone.id) > 120, "both pieces repoured");
+  validateProject(proj);
+}
+// 3b. Edge-to-edge cut (endpoints sitting directly on polygon boundary)
+{
+  const pieces = PP.slicePolygonPoints(rect(0, 0, 20, 10), [[10, 0], [10, 10]], 0);
+  assert.equal(pieces.length, 2, "edge-to-edge cut splits cleanly");
+  near(Math.abs(ringArea(pieces[0].outline)) + Math.abs(ringArea(pieces[1].outline)), 200, 1e-3, "edge-to-edge preserves total area");
+}
+// 3c. Concave U-shape multi-piece slice (1 straight line cuts into 3 pieces)
+{
+  const uShape = [[0, 0], [30, 0], [30, 20], [20, 20], [20, 8], [10, 8], [10, 20], [0, 20]];
+  // Total area = 30*20 - 10*12 = 600 - 120 = 480
+  // Horizontal line y = 14 cuts both legs -> 1 top arch (area 30*14 - 10*6 = 360) + 2 bottom leg tips (10*6 = 60 each)
+  const pieces = PP.slicePolygonPoints(uShape, [[-5, 14], [35, 14]], 0);
+  assert.equal(pieces.length, 3, "concave U-shape splits into 3 pieces");
+  const areas = pieces.map(p => Math.abs(ringArea(p.outline))).sort((a, b) => b - a);
+  near(areas[0], 360, 1e-2, "top arch area");
+  near(areas[1], 60, 1e-2, "leg tip 1 area");
+  near(areas[2], 60, 1e-2, "leg tip 2 area");
+}
+// 3d. Multi-segment L-shaped polyline slice
+{
+  const pieces = PP.slicePolygonPoints(rect(0, 0, 20, 20), [[10, -5], [10, 10], [25, 10]], 0);
+  assert.equal(pieces.length, 2, "L-shaped polyline splits square into 2");
+  const areas = pieces.map(p => Math.abs(ringArea(p.outline))).sort((a, b) => b - a);
+  near(areas[0], 300, 1e-2, "L-shaped larger piece = 300 mm²");
+  near(areas[1], 100, 1e-2, "corner square = 100 mm²");
+}
+// 3e. Non-zero gap slice (kerf width = 2 mm) & gap wider than polygon refused
+{
+  const p = PP.make(rect(10, 10, 30, 30), {id: "g1", net: "GND", layer: "Top", pourIndex: 0});
+  const proj = makeProject([via("v1", 13, 20, "GND"), via("v2", 27, 20, "GND"), p]);
+  const doc = getBoard(proj);
+  const res = PP.slicePolygons(doc, new Map(), [[20, 5], [20, 35]], {gap: 2, project: proj});
+  assert.equal(res.ok, true, "non-zero gap slice succeeds");
+  assert.equal(res.created.length, 1);
+  const a1 = Math.abs(ringArea(doc.items.find(i => i.id === "g1").points));
+  const a2 = Math.abs(ringArea(doc.items.find(i => i.id === res.created[0]).points));
+  near(a1, 180, 1e-2, "half 1 = 9x20 = 180 mm²");
+  near(a2, 180, 1e-2, "half 2 = 9x20 = 180 mm²");
+  validateProject(proj);
+
+  // Gap wider than polygon (gap = 50 mm on 9 mm wide half) -> refused cleanly, nothing deleted
+  const before = JSON.stringify(doc.items);
+  const tooWide = PP.slicePolygons(doc, new Map(), [[15, 5], [15, 35]], {ids: ["g1"], gap: 50, project: proj});
+  assert.equal(tooWide.ok, false, "gap wider than polygon refused");
+  assert.equal(tooWide.reason, "empty");
+  assert.equal(JSON.stringify(doc.items), before, "doc untouched when gap consumes polygon");
+}
+// 3f. Missed cut & self-intersecting cut line
+{
+  const p = PP.make(rect(10, 10, 30, 30), {id: "m1", net: "GND", layer: "Top"});
+  const proj = makeProject([p]);
+  const doc = getBoard(proj);
+  const snap = JSON.stringify(doc);
+  // Line completely outside (even though its infinite extension WOULD pass through y=20!)
+  const missed = PP.slicePolygons(doc, new Map(), [[40, 20], [50, 20]], {project: proj});
+  assert.equal(missed.ok, false);
+  assert.equal(missed.reason, "missed");
+  assert.equal(JSON.stringify(doc), snap, "missed cut makes no edits");
+
+  // Line stopping strictly inside polygon (zero gap) -> no split
+  const halfIn = PP.slicePolygons(doc, new Map(), [[5, 20], [20, 20]], {project: proj});
+  assert.equal(halfIn.ok, false);
+  assert.equal(halfIn.reason, "missed");
+
+  // Self-intersecting cut line
+  const selfX = PP.slicePolygons(doc, new Map(), [[5, 15], [35, 25], [35, 15], [5, 25]], {project: proj});
+  assert.equal(selfX.ok, false);
+  assert.equal(selfX.reason, "self-intersecting");
+}
+// 3g. Power plane split preserves powerPlane metadata
+{
+  const plane = PP.make(rect(5, 5, 45, 35), {
+    id: "pl1", name: "GND_PLANE", net: "GND", layer: "Inner 1", pourIndex: 0,
+    powerPlane: {sourceLayer: "PLANE1", pad: {expansion: .5, airGap: .3, width: .25, entries: 4}}
+  });
+  const proj = makeProject([via("v1", 15, 20, "GND"), via("v2", 35, 20, "GND"), plane], {
+    stackup: {layers: [{key: "Top", type: "Signal"}, {key: "Inner 1", type: "Plane"}, {key: "Bottom", type: "Signal"}]}
+  });
+  const doc = getBoard(proj);
+  const res = PP.slicePolygons(doc, new Map(), [[25, 0], [25, 40]], {project: proj});
+  assert.equal(res.ok, true, "powerPlane slice succeeds");
+  const c = doc.items.find(i => i.id === res.created[0]);
+  assert.deepEqual(c.powerPlane, plane.powerPlane, "powerPlane preserved on split piece");
+  ok(c.powerPlane !== plane.powerPlane, "powerPlane cloned by value");
+  validateProject(proj);
+}
+// 3h. Locked & shelved slice guards
+{
+  const lockedPoly = PP.make(rect(5, 5, 25, 25), {id: "lk1", net: "GND", layer: "Top", locked: true});
+  const shelvedPoly = PP.make(rect(35, 5, 55, 25), {id: "sh1", net: "GND", layer: "Top", shelved: true});
+  const proj = makeProject([via("v1", 40, 15, "GND"), lockedPoly, shelvedPoly]);
+  const doc = getBoard(proj);
+
+  const lkRes = PP.slicePolygons(doc, new Map(), [[15, 0], [15, 30]], {project: proj});
+  assert.equal(lkRes.ok, false);
+  assert.equal(lkRes.reason, "locked");
+  assert.deepEqual(lkRes.skippedLocked, ["lk1"]);
+
+  const shRes = PP.slicePolygons(doc, new Map(), [[45, 0], [45, 30]], {project: proj});
+  assert.equal(shRes.ok, true, "shelved pour can be sliced");
+  const shClone = doc.items.find(i => i.id === shRes.created[0]);
+  assert.equal(shelvedPoly.shelved, true, "original stays shelved");
+  assert.equal(shClone.shelved, true, "clone stays shelved");
+  assert.equal(shRes.repoured.length, 0, "shelved pours are NOT repoured");
+  assert.equal(doc.pcbDrawing?.pours, undefined, "no copper generated for shelved pours");
+  validateProject(proj);
+}
+
+// ------------------------------------------------------------ 4. Combine tests
+// 4a. Edge-touching polygons combine into 1
+{
+  const a = PP.make(rect(5, 5, 20, 20), {id: "e1", net: "GND", layer: "Top", pourIndex: 0});
+  const b = PP.make(rect(20, 5, 35, 20), {id: "e2", net: "GND", layer: "Top", pourIndex: 1});
+  const proj = makeProject([via("v1", 10, 10, "GND"), a, b]);
+  const doc = getBoard(proj);
+  PP.apply(doc, new Map(), {project: proj});
+
+  const res = PP.combinePolygons(doc, new Map(), ["e1", "e2"], {primaryId: "e2", project: proj});
+  assert.equal(res.ok, true, "edge-touching combine succeeds");
+  assert.equal(res.primaryId, "e2", "explicit primaryId inherited");
+  assert.deepEqual(res.removedIds, ["e1"]);
+  near(Math.abs(ringArea(doc.items.find(i => i.id === "e2").points)), 450, 1e-2, "edge-touching area = 30x15 = 450");
+  ok(!(doc.pcbDrawing?.pours || []).some(r => r.polygon === "e1"), "removed pour copper stripped");
+  validateProject(proj);
+}
+// 4b. C-shape + closing bar -> interior hole emitted as cutout: true
+{
+  const cShape = PP.make([[5, 5], [25, 5], [25, 10], [10, 10], [10, 20], [25, 20], [25, 25], [5, 25]], {id: "c1", net: "GND", layer: "Top", pourIndex: 0});
+  const bar = PP.make(rect(20, 5, 25, 25), {id: "bar", net: "GND", layer: "Top", pourIndex: 1});
+  const proj = makeProject([via("v1", 7, 7, "GND"), cShape, bar]);
+  const doc = getBoard(proj);
+  PP.apply(doc, new Map(), {project: proj});
+
+  const res = PP.combinePolygons(doc, new Map(), ["c1", "bar"], {project: proj});
+  assert.equal(res.ok, true, "C-shape + bar combine succeeds");
+  assert.equal(res.cutouts.length, 1, "interior hole emitted as cutout");
+  const cut = doc.items.find(i => i.id === res.cutouts[0]);
+  assert.equal(cut.kind, "polygon");
+  assert.equal(cut.cutout, true);
+  assert.equal(cut.layer, "Top");
+  assert.equal(cut.closed, true);
+  assert.equal(cut.width, 0);
+  near(Math.abs(ringArea(cut.points)), 100, 1e-2, "hole cutout is 10x10 = 100 mm²");
+  // Outer ring is 20x20 = 400; with 10x10 cutout, poured copper is ~300 mm²
+  near(totalCopper(doc, "c1"), 300, 1, "repoured copper excludes emitted hole cutout");
+  validateProject(proj);
+}
+// 4c. Combine guards: disjoint, layer mismatch, net mismatch, locked
+{
+  const a = PP.make(rect(5, 5, 15, 15), {id: "a", net: "GND", layer: "Top"});
+  const bDisjoint = PP.make(rect(30, 5, 40, 15), {id: "b", net: "GND", layer: "Top"});
+  const cLayer = PP.make(rect(10, 5, 20, 15), {id: "c", net: "GND", layer: "Bottom"});
+  const dNet = PP.make(rect(10, 5, 20, 15), {id: "d", net: "+3V3", layer: "Top"});
+  const eLocked = PP.make(rect(10, 5, 20, 15), {id: "e", net: "GND", layer: "Top", locked: true});
+  const proj = makeProject([a, bDisjoint, cLayer, dNet, eLocked]);
+  const doc = getBoard(proj);
+  const snap = JSON.stringify(doc.items);
+
+  assert.equal(PP.combinePolygons(doc, new Map(), ["a", "b"], {project: proj}).reason, "disjoint");
+  assert.equal(PP.combinePolygons(doc, new Map(), ["a", "c"], {project: proj}).reason, "layer-mismatch");
+  assert.equal(PP.combinePolygons(doc, new Map(), ["a", "d"], {project: proj}).reason, "net-mismatch");
+  assert.equal(PP.combinePolygons(doc, new Map(), ["a", "e"], {project: proj}).reason, "locked");
+  assert.equal(JSON.stringify(doc.items), snap, "failed combines leave document untouched");
+}
+
+// ------------------------------------------------------------ 5. Subtract tests
+// 5a. Notch & different-net allowed & cutter preserved
+{
+  const target = PP.make(rect(5, 5, 35, 35), {id: "gnd", name: "GND", net: "GND", layer: "Top", pourIndex: 0});
+  const cutter = PP.make(rect(25, 15, 45, 25), {id: "pwr", name: "3V3", net: "+3V3", layer: "Top", pourIndex: 1, locked: true});
+  const proj = makeProject([via("v1", 10, 10, "GND"), via("v2", 38, 20, "+3V3"), target, cutter]);
+  const doc = getBoard(proj);
+  PP.apply(doc, new Map(), {project: proj});
+
+  const res = PP.subtractPolygons(doc, new Map(), "gnd", ["pwr"], {project: proj});
+  assert.equal(res.ok, true, "different-net subtract with locked cutter succeeds");
+  assert.equal(res.created.length, 0);
+  assert.equal(res.cutouts.length, 0);
+  near(Math.abs(ringArea(target.points)), 900 - 100, 1e-2, "notch removes 10x10 = 100 mm²");
+  assert.deepEqual(cutter.points, rect(25, 15, 45, 25), "cutter outline untouched");
+  validateProject(proj);
+}
+// 5b. Bisect (cutter splits target into 2 pieces)
+{
+  const target = PP.make(rect(5, 5, 45, 25), {id: "t", name: "GND", net: "GND", layer: "Top", pourIndex: 0});
+  const cutter = PP.make(rect(20, 0, 26, 30), {id: "cut", net: "+5V", layer: "Top", pourIndex: 1});
+  const proj = makeProject([via("v1", 10, 15, "GND"), via("v2", 38, 15, "GND"), target, cutter]);
+  const doc = getBoard(proj);
+  PP.apply(doc, new Map(), {project: proj});
+
+  const res = PP.subtractPolygons(doc, new Map(), "t", ["cut"], {project: proj});
+  assert.equal(res.ok, true, "bisecting subtract succeeds");
+  assert.equal(res.created.length, 1, "creates second polygon piece");
+  const clone = doc.items.find(i => i.id === res.created[0]);
+  // Right half x: 26..45 -> width 19, area 380 (larger -> keeps id "t"); left half x: 5..20 -> width 15, area 300
+  near(Math.abs(ringArea(target.points)), 380, 1e-2, "larger half keeps target id");
+  near(Math.abs(ringArea(clone.points)), 300, 1e-2, "smaller half cloned");
+  assert.equal(clone.name, "GND_2");
+  ok(doc.items.some(i => i.id === "cut"), "cutter preserved");
+  validateProject(proj);
+}
+// 5c. Interior hole -> cutout: true
+{
+  const target = PP.make(rect(5, 5, 45, 45), {id: "outer", net: "GND", layer: "Top", pourIndex: 0});
+  const cutter = PP.make(rect(15, 15, 25, 25), {id: "inner", net: "+3V3", layer: "Top", pourIndex: 1});
+  const proj = makeProject([via("v1", 8, 8, "GND"), target, cutter]);
+  const doc = getBoard(proj);
+  PP.apply(doc, new Map(), {project: proj});
+
+  const res = PP.subtractPolygons(doc, new Map(), "outer", ["inner"], {project: proj});
+  assert.equal(res.ok, true, "interior hole subtract succeeds");
+  assert.equal(res.cutouts.length, 1, "emits 1 cutout item");
+  const cut = doc.items.find(i => i.id === res.cutouts[0]);
+  assert.equal(cut.kind, "polygon");
+  assert.equal(cut.cutout, true);
+  assert.equal(cut.layer, "Top");
+  near(Math.abs(ringArea(cut.points)), 100, 1e-2, "cutout matches inner 10x10 hole");
+  ok(doc.items.some(i => i.id === "inner"), "cutter preserved");
+  validateProject(proj);
+}
+// 5d. Subtract guards: full-cover refused, non-overlapping, layer mismatch, locked target
+{
+  const small = PP.make(rect(10, 10, 20, 20), {id: "sm", net: "GND", layer: "Top"});
+  const cover = PP.make(rect(5, 5, 25, 25), {id: "cov", net: "+3V3", layer: "Top"});
+  const far = PP.make(rect(50, 10, 60, 20), {id: "far", net: "+3V3", layer: "Top"});
+  const bot = PP.make(rect(10, 10, 25, 25), {id: "bot", net: "+3V3", layer: "Bottom"});
+  const locked = PP.make(rect(10, 10, 25, 25), {id: "lk", net: "GND", layer: "Top", locked: true});
+  const proj = makeProject([small, cover, far, bot, locked]);
+  const doc = getBoard(proj);
+  const snap = JSON.stringify(doc.items);
+
+  assert.equal(PP.subtractPolygons(doc, new Map(), "sm", ["cov"], {project: proj}).reason, "empty");
+  assert.equal(PP.subtractPolygons(doc, new Map(), "sm", ["far"], {project: proj}).reason, "no-overlap");
+  assert.equal(PP.subtractPolygons(doc, new Map(), "sm", ["bot"], {project: proj}).reason, "layer-mismatch");
+  assert.equal(PP.subtractPolygons(doc, new Map(), "lk", ["cov"], {project: proj}).reason, "locked");
+  assert.equal(JSON.stringify(doc.items), snap, "failed subtracts leave document untouched");
+}
+
+console.log("PASS polygon-boolean-actions: orientPositive, CW+CCW, slice, combine, subtract, validation");

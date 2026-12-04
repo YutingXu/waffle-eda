@@ -234,13 +234,14 @@ const board = () => { const p = WaffleParts.example(); return {p, d: p.documents
   const want = {"P P": "pcb-pad", "P F": "pcb-fill", "P R": "pcb-region", "P L": "pcb-line", "P A": "pcb-arc-center", "P E": "pcb-arc-edge", "P N": "pcb-arc-3pt",
     "P K T": "pcb-keepout-track", "P K A": "pcb-keepout-arc", "P K F": "pcb-keepout-fill", "P K R": "pcb-keepout-region",
     "P D L": "pcb-dim-linear", "P D G": "pcb-dim-aligned", "P D R": "pcb-dim-radial", "P D A": "pcb-dim-angular", "Ctrl+Shift+M": "measure-primitives",
-    "D S E": "board-edit-vertices", "P G": "polygon-pour", "P Y": "pcb-pour-cutout"};
+    "D S E": "board-edit-vertices", "P G": "polygon-pour", "P Y": "pcb-pour-cutout",
+    "T G S": "polygon-slice", "T G C": "polygon-combine", "T G U": "polygon-subtract"};
   for (const [k, a] of Object.entries(want)) assert.equal(KM.resolve(k, pcb), a, k);
   assert.equal(KM.resolve("P P", sch), "library", "schematic P P still places a component");
   assert.equal(KM.resolve("P D L", sch), "sch-line"); assert.equal(KM.resolve("R", pcb), "prefix", "R is the Altium Reports prefix (rotation is on Space)");
   assert.deepEqual(KM.conflicts(), []);
   for (const a of D.ACTIONS) {
-    const needed = a === "board-edit-vertices" ? ["WafflePCBDraw","WaffleBoardShapeEditing"] : /^room-/.test(a) ? ["WafflePCBDraw","WaffleRooms"] : a === "pcb-pour-cutout" ? ["WafflePCBDraw","WafflePolygonPour"] : ["WafflePCBDraw"];
+    const needed = a === "board-edit-vertices" ? ["WafflePCBDraw","WaffleBoardShapeEditing"] : /^room-/.test(a) ? ["WafflePCBDraw","WaffleRooms"] : a === "pcb-pour-cutout" ? ["WafflePCBDraw","WafflePolygonPour"] : /^polygon-(slice|combine|subtract)$/.test(a) ? ["WafflePCBDraw","WafflePolygonPour","WafflePCBEdit","WaffleRules"] : ["WafflePCBDraw"];
     assert.deepEqual(WaffleLazy.forAction(a, "pcb"), needed, a + " loads its modules");
   }
   assert.deepEqual(WaffleLazy.forAction("pcb-pad", "schematic"), ["WafflePCBDraw"], "a schematic action switches to the board after loading");

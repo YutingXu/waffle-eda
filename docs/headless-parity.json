@@ -6495,6 +6495,25 @@
    "target": "propose_planes"
   },
   {
+   "action": "polygon-combine",
+   "commands": [
+    "polygon-combine"
+   ],
+   "labels": [
+    "Combine Selected Polygons",
+    "Combine selected polygons"
+   ],
+   "menus": [
+    "tools"
+   ],
+   "reason": "interactive selection boolean merge; headless polygon outlines are edited with edit_items / delete_items and repoured with pour_polygons.",
+   "sources": [
+    "index.html",
+    "shell/commands-keymap/keymap.js"
+   ],
+   "status": "interactive"
+  },
+  {
    "action": "polygon-pour",
    "commands": [
     "polygon-pour"
@@ -6508,6 +6527,44 @@
     "toolbar"
    ],
    "reason": "pointer placement tool; covered by run_command add_items (and place_part, add_wire, add_net_label, add_power_port). Pour with pour_polygons.",
+   "sources": [
+    "index.html",
+    "shell/commands-keymap/keymap.js"
+   ],
+   "status": "interactive"
+  },
+  {
+   "action": "polygon-slice",
+   "commands": [
+    "polygon-slice"
+   ],
+   "labels": [
+    "Slice Polygon Pour",
+    "Slice polygon pour"
+   ],
+   "menus": [
+    "tools"
+   ],
+   "reason": "interactive canvas polyline slice tool; headless polygon outlines are edited with edit_items / add_items and repoured with pour_polygons.",
+   "sources": [
+    "index.html",
+    "shell/commands-keymap/keymap.js"
+   ],
+   "status": "interactive"
+  },
+  {
+   "action": "polygon-subtract",
+   "commands": [
+    "polygon-subtract"
+   ],
+   "labels": [
+    "Subtract Polygons from Selected",
+    "Subtract polygons from selected"
+   ],
+   "menus": [
+    "tools"
+   ],
+   "reason": "interactive selection boolean subtraction; headless polygon outlines or cutouts are edited with edit_items / add_items and repoured with pour_polygons.",
    "sources": [
     "index.html",
     "shell/commands-keymap/keymap.js"
@@ -10891,9 +10948,9 @@
  "summary": {
   "command": 128,
   "headless": 294,
-  "interactive": 322,
+  "interactive": 325,
   "missing": 0,
   "tool": 166,
-  "total": 616
+  "total": 619
  }
 }

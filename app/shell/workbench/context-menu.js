@@ -139,6 +139,10 @@ globalThis.WaffleContextMenu = (() => {
       ["Edit Outline", "board-edit-vertices", {kind:"pcb", label:() => "Edit Outline", run:editOutline}],
       ["Pour Properties…", "polygon-pour", {kind:"pcb", when:ctx => !ctx.item?.cutout, run:pourProperties}],
       SEP,
+      ["Slice Polygon Pour", "polygon-slice", {kind:"pcb", when:ctx => ctx.item?.kind === "polygon" && !ctx.item?.cutout, run:runPourOp}],
+      ["Combine Selected Polygons", "polygon-combine", {kind:"pcb", when:ctx => ctx.item?.kind === "polygon" && !ctx.item?.cutout, enabled:canCombinePours, run:runPourOp}],
+      ["Subtract Polygons from Selected", "polygon-subtract", {kind:"pcb", when:ctx => ctx.item?.kind === "polygon" && !ctx.item?.cutout, enabled:canSubtractPours, run:runPourOp}],
+      SEP,
       ["Polygon Pour Manager", "pour-manager", {kind:"pcb"}],
       ["Live Pours", "pour-live", {kind:"pcb", check:checked, when:hasAction}],
       ...NET.map(([label, action, opts]) => [label, action, {...opts, when:ctx => !ctx.item?.cutout && (!opts?.when || opts.when(ctx))}]),
@@ -218,6 +222,28 @@ globalThis.WaffleContextMenu = (() => {
     const P = globalThis.WafflePolygonPour, h = ctx.host;
     if (!P?.open) {h.act("polygon-pour"); return;}
     P.open({doc:h.doc(), defs:h.defs(), unit:h.units(), edit:h.edit, info:h.info, layer:ctx.item.layer || h.activeLayer?.() || "Top", options:{project:h.project()}, polygon:ctx.item});
+  }
+  function selectedPours(ctx) {
+    const byId = new Map((ctx.doc?.items || []).map(i => [i.id, i]));
+    return (ctx.sel || []).map(id => byId.get(id)).filter(i => i?.kind === "polygon" && !i.cutout);
+  }
+  function canCombinePours(ctx) {
+    const list = selectedPours(ctx);
+    return list.length >= 2 && list.every(p => p.layer === list[0].layer);
+  }
+  function canSubtractPours(ctx) {
+    return selectedPours(ctx).length >= 1;
+  }
+  function runPourOp(ctx, action) {
+    const doc = ctx.doc, targetId = ctx.item?.id || null;
+    const go = () => {
+      if (ctx.host.doc() !== doc) return;
+      globalThis.WafflePCBDraw?.setContextTarget?.(targetId);
+      ctx.host.act(action);
+    };
+    const L = globalThis.WaffleLazy, mods = L?.forAction?.(action, ctx.kind);
+    if (mods && !L.has(mods)) L.need(mods).then(go, err => ctx.host.info(err.message));
+    else go();
   }
   // The signal the net under the pointer belongs to, and a name-matched pair it could declare (signals.js).
   function signalOf(ctx) {
