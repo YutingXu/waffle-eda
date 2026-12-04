@@ -160,8 +160,11 @@ globalThis.WaffleEditSummary = (() => {
     let v;
     try { v = store.documentVersions?.(doc, project, true); } catch { v = null; }
     if (!v) return null;
-    let others = "";
-    for (const d of project?.documents || []) {
+    // What the other documents hold: the journal counts their changes together (a folder project keeps
+    // the other documents unread, and a position must not read them). A journal that does not (a worker's
+    // mirror) is asked for each.
+    let others = v.others ?? "";
+    if (v.others === undefined) for (const d of project?.documents || []) {
       if (d === doc) continue;
       let o;
       try { o = store.documentVersions(d, project, true); } catch { o = null; }

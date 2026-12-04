@@ -914,10 +914,14 @@ globalThis.WaffleUndoStore = (() => {
     if (path === "lengthTuning") return r.key === "meanders";
     return path === "" && r.key === "lengthTuning" && [r.before, r.after].every(v => v === undefined || emptyTuning(v));
   }
+  let everyItems = 0, everyOuter = 0;
   function bumpDocument(doc, key, top) {
     let v = docVersions.get(doc);
     if (!v) { v = {items: 0, outer: 0, pours: 0, meanders: 0, sourceFill: 0, keys: null}; docVersions.set(doc, v); }
     v[key]++;
+    // Across every document: a reader of one document sees by the difference that another one changed,
+    // without asking each of them (a folder project holds the others unread).
+    if (key === "items") everyItems++; else if (key === "outer") everyOuter++;
     // Which of the document's own fields the outer records changed (rules, stackup, rooms, outline …):
     // a reader that depends on some of them alone compares these (documentKeyVersions).
     if (top != null) (v.keys ??= Object.create(null))[top] = (v.keys[top] || 0) + 1;
@@ -967,6 +971,8 @@ globalThis.WaffleUndoStore = (() => {
     const v = docVersions.get(doc);
     return {seq: jend(), floor, items: v?.items ?? 0, outer: v?.outer ?? 0, pours: v?.pours ?? 0, meanders: v?.meanders ?? 0,
       sourceFill: v?.sourceFill ?? 0,
+      // others: the item and field changes of every other document, counted together.
+      others: (everyItems - (v?.items ?? 0)) + "," + (everyOuter - (v?.outer ?? 0)),
       project: projectVersion, parameters: parameterVersion, library: libraryVersion, assembly: assemblyVersion};
   }
   // Scope non-item dependencies without scanning a project. A prior sequence below
