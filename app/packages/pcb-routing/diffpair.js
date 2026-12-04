@@ -757,7 +757,16 @@ globalThis.WaffleDiffPair = (() => {
           const dirs = C.staggerDirs(u, st.corner);
           const pList = spanP.staggered ? dirs.map(d => C.placeSpan(W, rules, idP, P, v, vP, spanP, u, {...pOpts, dirs:[d]})) : [C.placeSpan(W, rules, idP, P, v, vP, spanP, u, pOpts)];
           const nList = spanN.staggered ? dirs.map(d => C.placeSpan(W, rules, idN, N, v, vN, spanN, u, {...pOpts, dirs:[d]})) : [C.placeSpan(W, rules, idN, N, v, vN, spanN, u, pOpts)];
-          const pairFits = (pp, pn) => pp?.ok && pn?.ok && C.spansClear(rules, [{net:P, span:spanP, placed:pp}, {net:N, span:spanN, placed:pn}], v, {ignore:st.mode === "ignore"});
+          const bridgeGapOK = (pp, pn) => {
+            if (st.mode === "ignore" || !(st.minGap > 0)) return true;
+            for (const l1 of pp.links || []) for (const l2 of pn.links || []) {
+              if (l1.layer !== l2.layer) continue;
+              const d = Math.sqrt(C.segSeg2(l1.points[0][0], l1.points[0][1], l1.points[1][0], l1.points[1][1], l2.points[0][0], l2.points[0][1], l2.points[1][0], l2.points[1][1]));
+              if (d < (l1.width + l2.width) / 2 + st.minGap - 2e-6) return false;
+            }
+            return true;
+          };
+          const pairFits = (pp, pn) => pp?.ok && pn?.ok && C.spansClear(rules, [{net:P, span:spanP, placed:pp}, {net:N, span:spanN, placed:pn}], v, {ignore:st.mode === "ignore"}) && bridgeGapOK(pp, pn);
           // Prefer placing both staggered vias in the same direction (zero skew, symmetric geometry).
           if (spanP.staggered && spanN.staggered) {
             for (let i = 0; i < dirs.length && !placedP; i++) if (pairFits(pList[i], nList[i])) { placedP = pList[i]; placedN = nList[i]; }
@@ -780,7 +789,7 @@ globalThis.WaffleDiffPair = (() => {
           }
         } else {
           placedP = C.placeSpan(W, rules, idP, P, v, vP, spanP, u, pOpts);
-          const viaP = placedP.ok ? [{x:placedP.pos[0], y:placedP.pos[1], diameter:v.diameter, drill:v.drill, lo:spanP.lo, hi:spanP.hi, ...(placedP.parts ? {parts:placedP.parts} : {})}] : [];
+          const viaP = placedP.ok ? [{x:placedP.pos[0], y:placedP.pos[1], diameter:C.spanDia(spanP, v.diameter), drill:C.spanDrill(spanP, v.drill), lo:spanP.lo, hi:spanP.hi, ...(placedP.parts ? {parts:placedP.parts} : {}), ...(spanP.extra ? {extra:spanP.extra} : {})}] : [];
           placedN = C.placeSpan(W, rules, idN, N, v, vN, spanN, u, {...pOpts, existingVias:[...st.vias, ...viaP]});
           if (!placedP.ok || !placedN.ok || !C.spansClear(rules, [{net:P, span:spanP, placed:placedP}, {net:N, span:spanN, placed:placedN}], v, {ignore:st.mode === "ignore"})) {
             if (st.undo.length > undoBefore) api.back();

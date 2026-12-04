@@ -515,6 +515,12 @@ test("staggered HDI diff-pair switchLayer resolves staggered microvias, bridge t
     sp.move([15, 10]); assert.ok(sp.click().anchored);
     const swp = sp.switchLayer("Bottom");
     assert.ok(swp.ok, "45-deg non-HDI diff-pair switchLayer succeeds: " + swp.message);
+
+    // Single-microvia Top -> Inner 1 switch with mechanical via style (0.6/0.3) uses span.extra (0.25/0.1) in spansClear & viaP.
+    const sMicro1 = DP.begin(board, new Map(), {net: "USB_P", layer: "Top", start: [5, 4.6], gap: .2, width: .12, viaStyle: {diameter: .6, drill: .3}, project: p});
+    sMicro1.move([12, 5]); assert.ok(sMicro1.click().anchored);
+    const swM1 = sMicro1.switchLayer("Inner 1");
+    assert.ok(swM1.ok, "single-microvia Top -> Inner 1 switch succeeds with mechanical viaStyle: " + swM1.message);
   }
 });
 

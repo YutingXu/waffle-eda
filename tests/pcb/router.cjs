@@ -1188,6 +1188,36 @@ test("staggered HDI switchLayer avoids existing route vias, checks linkLayer rul
   const swStack = sStack.switchLayer("Inner 2");
   assert.ok(swStack.ok, "stacked microvia onto touching same-net board microvia succeeds: " + swStack.message);
 
+  // Staggered HDI board refuses stacking onto a pre-existing touching same-net board microvia (even when holeToHole.allowStackedMicrovias is default true).
+  const bStagNoStack = makeBoard([{id:"h2h", name:"H2H", type:"holeToHole", enabled:true, scope:WaffleDesignQueryRecord.selector("all"), gap:0.254}]);
+  bStagNoStack.items = [
+    {id:"p0", kind:"pad", x:5, y:10, w:.5, h:.5, shape:"round", layer:"Inner 1", net:"SIG"},
+    {id:"v-top", kind:"via", x:8, y:10, diameter:.25, drill:.1, fromLayer:"Top", toLayer:"Inner 1", microvia:true, ipc4761:"VII", layer:"Multi", net:"SIG"}
+  ];
+  const sStagNo = R.begin(bStagNoStack, new Map(), {net:"SIG", layer:"Inner 1", start:[5, 10], mode:"walkaround"});
+  sStagNo.move([8, 10]); sStagNo.click();
+  const swStagNo = sStagNo.switchLayer("Inner 2");
+  assert.ok(swStagNo.ok && Math.hypot(swStagNo.via.x - 8, swStagNo.via.y - 10) >= 0.354 - 1e-4, "staggered HDI backs off from touching board microvia instead of stacking");
+
+  // Stacked HDI placeSpan attaches x/y to returned parts so viaTooClose catches toggle-back / proximity instead of NaN.
+  const bStackBack = makeBoard([{id:"h2h", name:"H2H", type:"holeToHole", enabled:true, scope:WaffleDesignQueryRecord.selector("all"), gap:0.254}]);
+  bStackBack.hdi.stacking = "stacked";
+  bStackBack.items = [
+    {id:"p0", kind:"pad", x:5, y:10, w:.5, h:.5, shape:"round", layer:"Top", net:"SIG"},
+    {id:"obs", kind:"pad", x:8.7, y:10, w:.3, h:.3, shape:"round", layer:"Top", net:"OTHER"}
+  ];
+  const sSB = R.begin(bStackBack, new Map(), {net:"SIG", layer:"Top", start:[5, 10], mode:"walkaround"});
+  sSB.move([8, 10]); sSB.click();
+  assert.ok(sSB.switchLayer("Inner 2").ok);
+  sSB.move([8.7, 10]); sSB.click();
+  const swSB = sSB.switchLayer("Top");
+  assert.ok(swSB.ok, "stacked toggle-back/backoff succeeds cleanly without NaN");
+  if (!swSB.removed) {
+    const sbAfter = {...bStackBack, items:[...bStackBack.items, ...sSB.commit().add]};
+    const sbDrc = WaffleRules.drc(sbAfter, new Map(), WaffleRules.effective(sbAfter), {types:["holeToHole"]});
+    assert.deepEqual(sbDrc.violations, [], "stacked backoff produces 0 holeToHole violations");
+  }
+
   // Grid search gates layer changes on viaFitsSpan rather than mechanical via.legal so microvia-only HDI boards can grid-route.
   const bGridHDI = makeBoard([
     {id:"v-mech", name:"MechVia", type:"viaStyle", enabled:true, priority:2, scope:WaffleDesignQueryRecord.selector("all"), holeMin:0.5, holePreferred:0.5, holeMax:0.8, diameterMin:0.9, diameterPreferred:0.9, diameterMax:1.2},

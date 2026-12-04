@@ -373,12 +373,13 @@ globalThis.WaffleRouteSuggestEngine = (() => {
       const sp = C.viaSpan(board, layers[a], layers[b], hints);
       const inSpan = layers.map(l => { const li = C.layerIndex(l); return li >= sp.lo && li <= sp.hi; });
       const n = inSpan.filter(Boolean).length;
-      const v = {sp, inSpan, n};
+      const legal = C.viaFitsSpan(rules, net, via, q.from, sp) && (!q.pair || C.viaFitsSpan(rules, q.pair.partner, via, q.from, sp));
+      const v = {sp, inSpan, n, legal};
       spanOf.set(k, v); return v;
     };
     const viaOK = (a, b, cell) => {
       const s = spanFor(a, b), N = G.N;
-      if (!viaRule.legal && (!C.viaFitsSpan(rules, net, via, q.from, s.sp) || (q.pair && !C.viaFitsSpan(rules, q.pair.partner, via, q.from, s.sp)))) return false;
+      if (!s.legal) return false;
       for (let l = 0; l < G.L; l++) if (s.inSpan[l] && !G.viaFree[l * N + cell]) return false;
       return true;
     };
@@ -428,10 +429,14 @@ globalThis.WaffleRouteSuggestEngine = (() => {
             vout.push({x: placed.pos[0], y: placed.pos[1], diameter: via.diameter, drill: via.drill, ...(sp.fromLayer ? {fromLayer: sp.fromLayer, toLayer: sp.toLayer} : {}),
               ...(placed.parts ? {parts: placed.parts} : sp.parts ? {parts: sp.parts} : {}), ...(sp.extra ? {extra: sp.extra} : {})});
             for (const lk of placed.links) legs.push({layer: lk.layer, width: lk.width, points: lk.points, bridge: true});
-            cur = {l, points: [placed.end]};
+            cur = {l, points: [placed.end], ...(sp.staggered && dist(placed.end, at) > 1e-6 ? {staggerFrom: at, staggerDist: dist(placed.end, at)} : {})};
           }
           else cur = {l, points: [p]};
           legs.push(cur); continue;
+        }
+        if (cur.staggerFrom && cur.points.length === 1 && si + 1 < res.states.length && ((res.states[si + 1] / N) | 0) === l) {
+          const dp = dist(p, cur.staggerFrom);
+          if (dp < cur.staggerDist - 1e-6 || dp < pitch - 1e-6) continue;
         }
         cur.points.push(p);
       }
@@ -683,7 +688,8 @@ globalThis.WaffleRouteSuggestEngine = (() => {
     legs.push({...cut, points: cut.points.slice(0, s.vertex + 1)});
     let afterIdx = idx + 1;
     if (s.via) while (afterIdx < alt.legs.length && alt.legs[afterIdx].bridge) legs.push({...alt.legs[afterIdx++]});
-    const vias = alt.vias.slice(0, s.leg + (s.via ? 1 : 0));
+    const leadVias = Math.max(0, alt.vias.length - Math.max(0, own.length - 1));
+    const vias = alt.vias.slice(0, leadVias + s.leg + (s.via ? 1 : 0));
     const restLegs = [];
     if (!s.via) restLegs.push({...cut, points: cut.points.slice(s.vertex)});
     restLegs.push(...alt.legs.slice(afterIdx).filter(l => !l.net).map(l => ({...l})));
