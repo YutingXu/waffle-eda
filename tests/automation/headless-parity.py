@@ -452,6 +452,8 @@ class Smoke(unittest.TestCase):
             out = json.loads(r.stdout)
             names = [Path(f["path"]).suffix.lower() for f in out.get("files", [])]
             self.assertEqual(sorted(names), sorted(exts), f"scope={scope}: {out}")
+            for f in out.get("files", []):
+                self.assertEqual((self.dir / f["path"]).read_bytes()[:8], b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", f["path"])
 
 
 if __name__ == "__main__":

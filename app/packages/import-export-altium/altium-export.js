@@ -609,7 +609,7 @@ globalThis.WaffleAltiumExport = (() => {
     }
     for (const l of copper) mark(l.key);
     for (const dp of stack?.drillPairs || []) { mark(dp?.from); mark(dp?.to); }
-    const chain = ["Top", ...[...inner].sort((a, b) => a - b).filter(k => k <= 30).map(k => "Inner " + k), "Bottom"];
+    const chain = ["Top", ...[...inner].sort((a, b) => a - b).filter(k => k >= 1 && k <= 30).map(k => "Inner " + k), "Bottom"];
     if ([...inner].some(k => k > 30)) report("Inner layers beyond 30 have no Altium mid layer and were left out.");
     const planes = new Map(), usedPlaneIds = new Set();
     let planeOverflow = 0;
@@ -715,7 +715,7 @@ globalThis.WaffleAltiumExport = (() => {
       board.push(["BACKDRILLPAIRCOUNT", backdrillPairs.length]);
       backdrillPairs.forEach((bp, idx) => {
         board.push(["BACKDRILLPAIR" + idx + "FROM", bp.from], ["BACKDRILLPAIR" + idx + "TOLAYER", bp.to]);
-        if (Number.isFinite(bp.stubMax)) board.push(["BACKDRILLPAIR" + idx + "STUBMAX", mil(bp.stubMax)]);
+        if (Number.isFinite(bp.stubMax) && bp.stubMax >= 0) board.push(["BACKDRILLPAIR" + idx + "STUBMAX", mil(bp.stubMax)]);
         if (Number.isFinite(bp.diameter) && bp.diameter > 0) board.push(["BACKDRILLPAIR" + idx + "DIAMETER", mil(bp.diameter)]);
       });
     }

@@ -166,7 +166,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
     }
     return stripInstanceNoise(s);
   }
-  function canonicalBody(b) {
+  function canonicalBody(b, bodyModels) {
     if (!b || typeof b !== "object") return stripInstanceNoise(b);
     const copy = {...b};
     delete copy.ownerSide;
@@ -178,6 +178,12 @@ globalThis.WaffleAltiumLibraryExport = (() => {
         const sign = copy.side === "Bottom" ? -1 : 1;
         copy.rotation = [0, 0, mod((copy.angle || 0) + sign * (rot[2] || 0), 360)];
         copy.angle = 0;
+      }
+      if (bodyModels && copy.modelId) {
+        const rawAsset = bodyModels.get(copy.modelId);
+        const actual = rawAsset?.assetId ? bodyModels.get(rawAsset.assetId) : rawAsset;
+        const payload = actual?.zlib || actual?.stepText;
+        if (typeof payload === "string") copy._payloadDigest = uniqueId(payload) + ":" + payload.length;
       }
     }
     return stripInstanceNoise(copy);
@@ -196,14 +202,6 @@ globalThis.WaffleAltiumLibraryExport = (() => {
       angle: mod(180 - (b.angle || 0), 360)
     };
   }
-  function footprintSide(def) {
-    const fp = def?.footprint;
-    const smd = (fp?.pads || []).filter(p => p.kind !== "via" && !(p.drill > 0) && (p.layer === "Top" || p.layer === "Bottom"));
-    if (smd.length) return smd.every(p => p.layer === "Bottom") ? "Bottom" : "Top";
-    const silk = (fp?.shapes || []).filter(s => s.layer === "Silk" || s.layer === "Bottom silk");
-    if (silk.length) return silk.every(s => s.layer === "Bottom silk") ? "Bottom" : "Top";
-    return "Top";
-  }
   function collectBoardFootprintExtras(project) {
     const byDef = new Map();
     if (!project?.documents) return byDef;
@@ -216,15 +214,18 @@ globalThis.WaffleAltiumLibraryExport = (() => {
         const rawDef = defsById.get(item.def);
         const isMirrored = !!rawDef?.mirrorOf;
         const canonId = rawDef?.mirrorOf || item.def;
-        const canonDef = defsById.get(canonId) || rawDef;
-        const canonSide = footprintSide(canonDef);
+        const itemSide = item.layer === "Bottom" ? "Bottom" : "Top";
         const existing = byDef.get(canonId);
         const hasPayload = Boolean(item.bodies3d?.length || item.model3d);
         if (existing && (existing._hasPayload && (!existing._fromMirror || isMirrored || !hasPayload))) continue;
         if (item.bodies3d?.length) {
-          // Reflect only bodies whose ownerSide disagrees with the canonical footprint's side
-          // (WafflePCBEdit.flip keeps item.bodies3d in the original ownerSide frame).
-          const bodies3d = item.bodies3d.map(b => b.ownerSide && b.ownerSide !== canonSide ? reflectBodyX(b) : b);
+          // Reflect a body iff its coordinate frame disagrees with the canonical definition's frame:
+          // mirrorOf parts have X-reflected pads relative to canonId, while WafflePCBEdit.flip leaves
+          // item.bodies3d in its pre-flip ownerSide frame (so bodyFlippedFromItem cancels isMirrored).
+          const bodies3d = item.bodies3d.map(b => {
+            const bodyFlippedFromItem = Boolean(b.ownerSide && b.ownerSide !== itemSide);
+            return isMirrored !== bodyFlippedFromItem ? reflectBodyX(b) : b;
+          });
           byDef.set(canonId, {bodies3d, bodyModels: docModels, height: item.height ?? existing?.height, _fromMirror: isMirrored, _hasPayload: true});
         } else if (item.model3d) {
           byDef.set(canonId, {model3d: item.model3d, height: item.height ?? existing?.height, _fromMirror: isMirrored, _hasPayload: true});
@@ -245,6 +246,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
       const fp = def.footprint;
       const extra = boardExtras.get(def.id);
       const bodies = fp.bodies3d?.length ? fp.bodies3d : extra?.bodies3d || [];
+      const bodyModels = bodies.length ? new Map([...(extra?.bodyModels?.entries() || []), ...(fp.bodyModels || []).map(a => [a.id, a])]) : null;
       const m3 = def.model3d || fp.model3d || extra?.model3d || null;
       const height = Number(fp.height) || Number(def.height) || Number(extra?.height) || 0;
       const base = clean(fp.name || def.name || "Footprint_" + (idx + 1)).trim() || "Footprint_" + (idx + 1);
@@ -258,7 +260,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
       const sig = JSON.stringify([
         canonSet(fp.pads),
         canonSet(fp.shapes, canonicalShape),
-        canonSet(bodies, canonicalBody),
+        canonSet(bodies, b => canonicalBody(b, bodyModels)),
         m3 ? [m3Digest, m3.file || "", stripInstanceNoise(m3.offset || null), stripInstanceNoise(m3.rotation || null), m3.flip || ""] : "",
         round4(height)
       ]);
@@ -1046,11 +1048,16 @@ globalThis.WaffleAltiumLibraryExport = (() => {
         }
       };
 
+      const hasValidRing = rings => Array.isArray(rings) && rings.some(r => {
+        if (!Array.isArray(r) || r.length < 3) return false;
+        const trimmed = r.length > 3 && Math.hypot(r[0][0] - r.at(-1)[0], r[0][1] - r.at(-1)[1]) < 1e-8 ? r.length - 1 : r.length;
+        return trimmed >= 3;
+      });
       const fpBodies = fp.bodies3d?.length ? fp.bodies3d : extra?.bodies3d || [];
       if (fpBodies.length) {
         for (const [bi, b] of fpBodies.entries()) {
           let embedded = null;
-          if (b.type === "step") {
+          if (b.type === "step" && hasValidRing(b.rings)) {
             const rawAsset = byModelId.get(b.modelId);
             const actual = rawAsset?.assetId ? byModelId.get(rawAsset.assetId) : rawAsset;
             const payloadKey = actual?.zlib || actual?.stepText;

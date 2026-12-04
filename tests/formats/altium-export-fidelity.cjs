@@ -803,5 +803,30 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
   const hidRead = WaffleIO.read("hid.SchLib", X.exportSchLib([hidSym]).bytes);
   assert.equal(hidRead.library[0].symbol.shapes.filter(s => s.kind === "path").length, 1, "visible pin retains its lead when overlapping hidden pin precedes it");
 
-  console.log("PASS deep regressions + round-2 fixes + round-2 reviewer checks");
+  // Round-3 polish checks: Bottom-side TH (no Bottom silk) keeps body unflipped, same-named footprints with colliding b.modelId + distinct bodyModels do not false-dedup, empty-ring STEP does not embed orphan stream
+  const p7 = A.project("Round3Edge");
+  p7.library.push(
+    {id: "bot-th", name: "BotTH", prefix: "J", value: "TH", footprint: {name: "BotTH", pads: [{number: "1", x: 2.54, y: 0, w: 1.8, h: 1.8, drill: 1.0, layer: "Multi"}], shapes: []}},
+    {id: "same-a", name: "SAME_FP", prefix: "U", value: "A", footprint: {name: "SAME_FP", pads: [{number: "1", x: 0, y: 0, w: 1, h: 1, layer: "Top"}], shapes: [],
+      bodies3d: [{type: "step", side: "Top", at: [0, 0], angle: 0, rotation: [0, 0, 0], dz: 0, minZ: 0, maxZ: 1, modelId: dupGuid, rings: ring1}],
+      bodyModels: [{id: dupGuid, file: "a.step", stepText: sampleStep + "\n/* SAME A */"}]}},
+    {id: "same-b", name: "SAME_FP", prefix: "U", value: "B", footprint: {name: "SAME_FP", pads: [{number: "1", x: 0, y: 0, w: 1, h: 1, layer: "Top"}], shapes: [],
+      bodies3d: [{type: "step", side: "Top", at: [0, 0], angle: 0, rotation: [0, 0, 0], dz: 0, minZ: 0, maxZ: 1, modelId: dupGuid, rings: ring1}],
+      bodyModels: [{id: dupGuid, file: "b.step", stepText: sampleStep + "\n/* SAME B */"}]}},
+    {id: "empty-ring", name: "EmptyRingFP", prefix: "U", value: "E", footprint: {name: "EmptyRingFP", pads: [{number: "1", x: 0, y: 0, w: 1, h: 1, layer: "Top"}], shapes: [],
+      bodies3d: [{type: "step", side: "Top", at: [0, 0], angle: 0, rotation: [0, 0, 0], dz: 0, minZ: 0, maxZ: 1, modelId: "{33333333-3333-3333-3333-333333333333}", rings: []}],
+      bodyModels: [{id: "{33333333-3333-3333-3333-333333333333}", file: "orphan.step", stepText: sampleStep + "\n/* ORPHAN */"}]}}
+  );
+  const b7 = p7.documents.find(d => d.kind === "pcb");
+  b7.items = [{id: "i-bot-th", kind: "part", def: "bot-th", ref: "J1", value: "TH", x: 10, y: 10, angle: 0, layer: "Bottom", pinNets: {},
+    bodies3d: [{type: "extruded", layer: "Mechanical 13", side: "Bottom", ownerSide: "Bottom", at: [2.54, 0], angle: 0, minZ: 0, maxZ: 2, rings: ring1}]}];
+  const pcb7 = X.exportPcbLib(p7, {name: "Round3Lib"});
+  assert.equal(pcb7.counts.footprints, 4, "same-named footprints with colliding b.modelId + distinct bodyModels do not false-dedup");
+  assert.equal(pcb7.counts.models, 2, "empty-ring STEP body does not embed an orphan model stream");
+  const back7 = WaffleIO.read(pcb7.name, pcb7.bytes);
+  const botThBack = back7.library.find(d => d.footprint.name === "BotTH").footprint;
+  assert.equal(botThBack.bodies3d[0].side, "Bottom", "Bottom-side TH footprint without Bottom silk keeps 3D body on Bottom");
+  assert.ok(nearP(botThBack.bodies3d[0].at, [2.54, 0], 1e-2), "Bottom-side TH footprint does not X-reflect 3D body away from its pins");
+
+  console.log("PASS deep regressions + round-2 fixes + round-2/3 reviewer checks");
 }
