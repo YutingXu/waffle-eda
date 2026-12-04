@@ -579,6 +579,52 @@ if (integrated) assert.throws(() => A.validate({...world.p, documents:world.p.do
     X.attach(hHost);
     assert.equal(X.highlightHit({doc:cb, item:cb.items[0]}), true);
     assert.ok(litScope && litScope.has(cb.id) && !litScope.has(ca.id), "highlightHit on ChildB highlights ChildB's compiled net, not ChildA's colliding name");
+
+    // split-follow counterpartFor: exact part.link (+3) beats ref-only mismatch (+2) and bare channel ref (+1).
+    require(require("../support/app-source-paths.cjs").appFile("split-follow.js"));
+    const flat2 = A.project("FlatLink", [A.clone(WaffleParts.catalogue.find(d => d.id === "std-r"))]);
+    const [shA, pb2] = flat2.documents, dId = flat2.library[0].id;
+    const shB = {id:"sh-b", kind:"schematic", name:"SheetB", items:[{id:"sb-r1", kind:"part", def:dId, ref:"R1", link:"real-link", x:0, y:0}]};
+    shA.items.push({id:"sa-r1", kind:"part", def:dId, ref:"R1", link:"other-link", x:0, y:0});
+    pb2.items.push({id:"pb-r1", kind:"part", def:dId, ref:"R1", link:"real-link", x:0, y:0});
+    flat2.documents = [shB, shA, pb2];
+    const f2defs = new Map(flat2.library.map(d => [d.id, d]));
+    assert.equal(WaffleSplitFollow.counterpartFor(flat2, f2defs, pb2.id, ["pb-r1"]), shB.id, "exact part.link beats ref-only mismatch");
+
+    // Index naming PCB->schematic resolve() extracts @instanceId and uses inst.designator(part), even on GND pins; highlightHit syncs split-view schematic occurrence.
+    const {p: idxP, child: idxChild, board: idxBoard, defs: idxDefs} = fourChannels();
+    idxP.multichannel = {naming: "index"};
+    M.applySync(idxP, M.syncPlan(idxP, idxBoard.id, idxDefs));
+    const idxInsts = H.instances(idxP).instances.filter(i => i.doc.id === idxChild.id);
+    const ch3 = idxInsts[2];
+    const bp3 = idxBoard.items.find(i => i.kind === "part" && i.link && i.link.endsWith("@" + ch3.id));
+    assert.ok(bp3, "index-named CH3 board part exists");
+    const rPart = X.resolve(idxP, idxDefs, idxBoard.id, X.targetAt(idxBoard, idxDefs, bp3, null));
+    assert.equal(rPart?.instanceId, ch3.id, "resolve() computes CH3 instanceId for index-named linked PCB part");
+    const rUnlinked = X.resolve(idxP, idxDefs, idxBoard.id, {...X.targetAt(idxBoard, idxDefs, bp3, null), link: ""});
+    assert.equal(rUnlinked?.instanceId, ch3.id, "resolve() computes CH3 instanceId via inst.designator(part) for unlinked index-named PCB part");
+    const gndPad = A.pins(bp3, idxDefs.get(bp3.def), "pcb").find(p => bp3.pinNets?.[String(p.number)] === "GND");
+    if (gndPad) {
+      const rGnd = X.resolve(idxP, idxDefs, idxBoard.id, X.targetAt(idxBoard, idxDefs, bp3, gndPad.at));
+      assert.equal(rGnd?.instanceId, ch3.id, "GND pad on CH3 part resolves CH3 instanceId, not CH1");
+    }
+    const ch3Net = Object.values(bp3.pinNets || {}).find(n => n && n !== "GND" && X.compiledHighlightScope(idxP, idxDefs, n)?.get(idxChild.id)?.size === 1);
+    assert.ok(ch3Net, "CH3 has a per-channel net");
+    const ch3Track = {id:"tr-ch3", kind:"track", net:ch3Net, layer:"Top", width:0.2, points:[[0,0],[5,0]]};
+    idxBoard.items.push(ch3Track);
+    let activated = null;
+    const prevCP = globalThis.WaffleConnectionPreview;
+    globalThis.WaffleConnectionPreview = {location: () => ({occurrence: {doc: {id: idxChild.id}, id: idxInsts[0].id}}), activeInstance: id => id === idxChild.id ? idxInsts[0].id : null, activateInstance: (docId, instId) => { activated = [docId, instId]; }};
+    try {
+      const spHost = {project:() => idxP, doc:() => idxBoard, docById:id => idxP.documents.find(d => d.id === id), defs:() => idxDefs,
+        panes:() => [{docId:idxBoard.id, active:true}, {docId:idxChild.id, active:false}], highlight:() => "",
+        setHighlight() {}, clearHighlight:() => false, info() {}, on() {}, registerAction() {}, addRenderer() {}};
+      X.attach(spHost);
+      assert.equal(X.highlightHit({doc:idxBoard, item:ch3Track}), true);
+      assert.deepEqual(activated, [idxChild.id, ch3.id], "highlightHit on PCB per-channel net activates CH3 on visible schematic pane");
+    } finally {
+      globalThis.WaffleConnectionPreview = prevCP;
+    }
   }
 }
 

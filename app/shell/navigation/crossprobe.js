@@ -53,9 +53,10 @@ globalThis.WaffleCrossProbe = (() => {
     return instanceId ? byInst.get(instanceId) || null : byInst;
   }
   function compiledNetsForLocal(compiled, project, doc, defs, localNet, instanceId) {
-    const occs = instanceId
+    const matched = instanceId
       ? [compiled.byInstance?.get(instanceId)?.instance].filter(inst => inst?.doc?.id === doc.id)
-      : compiled.instances?.filter(inst => inst.doc.id === doc.id);
+      : null;
+    const occs = matched?.length ? matched : compiled.instances?.filter(inst => inst.doc.id === doc.id);
     if (!occs?.length) return [localNet];
     const occSet = new Set(occs.map(inst => inst.id));
     let local = null;
@@ -218,7 +219,10 @@ globalThis.WaffleCrossProbe = (() => {
       const r = cleanRef(inst.designator ? inst.designator(part) : ref + inst.suffix);
       if (r) out.add(r);
     }
-    if (part?.instanceRefs) for (const v of Object.values(part.instanceRefs)) {const r = cleanRef(v); if (r) out.add(r);}
+    if (part?.instanceRefs) {
+      if (preferredInstanceId && part.instanceRefs[preferredInstanceId]) {const r = cleanRef(part.instanceRefs[preferredInstanceId]); if (r) out.add(r);}
+      for (const v of Object.values(part.instanceRefs)) {const r = cleanRef(v); if (r) out.add(r);}
+    }
     return [...out];
   }
   function findPart(project, from, t) {
@@ -464,15 +468,22 @@ globalThis.WaffleCrossProbe = (() => {
         if (t.instanceId) instanceId = t.instanceId;
         else if (from.kind === "pcb") {
           const ch = projectChannels(project).byDoc.get(doc.id);
+          const atIdx = typeof t.link === "string" ? t.link.lastIndexOf("@") : -1;
+          const linkInst = atIdx > 0 ? t.link.slice(atIdx + 1) : "";
+          if (linkInst && ch?.some(inst => inst.id === linkInst)) instanceId = linkInst;
           const refKey = cleanRef(t.ref);
-          if (ch?.length && refKey) {
+          if (!instanceId && ch?.length && refKey) {
+            const pRef = cleanRef(part.ref);
             const matched = ch.find(inst => {
-              const pRef = cleanRef(part.ref);
-              return pRef && (part.instanceRefs?.[inst.id] && cleanRef(part.instanceRefs[inst.id]) === refKey || (inst.suffix && pRef + upper(inst.suffix) === refKey));
+              const dRef = inst.designator ? cleanRef(inst.designator(part)) : (pRef && inst.suffix ? pRef + upper(inst.suffix) : "");
+              return (part.instanceRefs?.[inst.id] && cleanRef(part.instanceRefs[inst.id]) === refKey) || (dRef && dRef === refKey);
             });
             if (matched) instanceId = matched.id;
           }
-          if (!instanceId && net) instanceId = compiledHighlightScope(project, defs, net)?.get(doc.id)?.keys().next().value || null;
+          if (!instanceId && net) {
+            const occs = compiledHighlightScope(project, defs, net)?.get(doc.id);
+            if (occs?.size === 1) instanceId = occs.keys().next().value;
+          }
         }
       }
       return {docId:doc.id, ids:[part.id], net, box, label, kind:t.kind, ...(instanceId ? {instanceId} : {})};
@@ -485,7 +496,7 @@ globalThis.WaffleCrossProbe = (() => {
           const found = batch.get(net);
           if (found?.box) {
             const occs = doc.kind === "schematic" ? compiledHighlightScope(project, defs, net)?.get(doc.id) : null;
-            const instanceId = occs?.size ? occs.keys().next().value : null;
+            const instanceId = occs?.size === 1 ? occs.keys().next().value : null;
             return {docId:doc.id, ids:found.ids, net, box:found.box, label:"net " + net, kind:"net", ...(instanceId ? {instanceId} : {})};
           }
         }
@@ -660,6 +671,18 @@ globalThis.WaffleCrossProbe = (() => {
     const compiled = name ? projectNets.nets?.find(n => n.name === name) : null;
     return compiled ? {net:compiled.name, scope:compiledNetMembers(compiled)} : null;
   }
+  function activateOccurrence(docId, instId) {
+    if (!instId) return;
+    const cp = globalThis.WaffleConnectionPreview;
+    if (cp?.activateInstance) {cp.activateInstance(docId, instId); return;}
+    const p = host?.project?.(), target = host?.docById?.(docId);
+    globalThis.WaffleLazy?.need?.("WaffleConnectionPreview")?.then(api => {
+      if (host?.project?.() === p && host?.docById?.(docId) === target) {
+        api.activateInstance?.(docId, instId);
+        host?.redraw?.();
+      }
+    }, () => {});
+  }
   // Carry out a resolved probe. Never steals focus from the active pane in split view.
   function go(res, keyboard = keyboardProbe()) {
     if (!host || !res) return false;
@@ -672,7 +695,7 @@ globalThis.WaffleCrossProbe = (() => {
       const occs = scope?.get(res.docId);
       const curInst = C?.paletteInstance?.(host, res.docId) || null;
       const nextInst = res.instanceId || (occs && (!curInst || !occs.has(curInst)) ? occs.keys().next().value : null);
-      if (nextInst) globalThis.WaffleConnectionPreview?.activateInstance?.(res.docId, nextInst);
+      if (nextInst) activateOccurrence(res.docId, nextInst);
     };
     if (active && active.docId === res.docId) {
       activateTargetInstance();
@@ -754,6 +777,15 @@ globalThis.WaffleCrossProbe = (() => {
     if (!localNet) {host.info((t?.ref || "This object") + (t?.kind === "pin" ? "-" + t.pin : "") + " is not on a net."); return false;}
     const resolved = compiledNetForHit(host.project(), host.defs(), hit, t);
     const net = resolved?.net || localNet;
+    if (resolved?.scope && hit.doc.kind === "pcb") {
+      for (const pane of host.panes?.() || []) {
+        if (host.docById?.(pane.docId)?.kind !== "schematic") continue;
+        const occs = resolved.scope.get(pane.docId);
+        if (!occs?.size) continue;
+        const curInst = C?.paletteInstance?.(host, pane.docId) || null;
+        if (!curInst || !occs.has(curInst)) activateOccurrence(pane.docId, occs.keys().next().value);
+      }
+    }
     host.setHighlight(net, resolved?.scope || null);
     const clear = globalThis.WaffleKeymap?.hintFor("query-clear", hit.doc.kind);
     host.info("Net " + net + " highlighted. " + (clear ? clear + " or a click" : "A click") + " on empty canvas clears it.");

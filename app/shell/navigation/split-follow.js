@@ -67,7 +67,7 @@ globalThis.WaffleSplitFollow = (() => {
     for (const i of doc.items) {
       if (i.kind !== "part") continue;
       const lk = partLink(i);
-      if (lk && keys.links.has(lk)) {n++; continue;}
+      if (lk && keys.links.has(lk)) {n += 3; continue;}
       if (!i.ref || !keys.refs.size) continue;
       const r = upper(i.ref);
       if (isSchChannel && XP?.channelRefsFor) {
@@ -141,7 +141,7 @@ globalThis.WaffleSplitFollow = (() => {
         if (res) {
           const inPref = pref && docOf(pref, res.ids);
           const r = inPref ? {...res, docId: pref.id} : res;
-          return {docId: r.docId, ids: r.ids, box: r.box, label: r.label, kind: "pin", net: r.net || ""};
+          return {docId: r.docId, ids: r.ids, box: r.box, label: r.label, kind: "pin", net: r.net || "", ...(r.instanceId ? {instanceId: r.instanceId} : {})};
         }
       }
     }
@@ -311,6 +311,15 @@ globalThis.WaffleSplitFollow = (() => {
     const other = panes().find(p => !p.active);
     if (!other) return false;
     const kind = host.docById(t.docId)?.kind || "pcb";
+    if (kind === "schematic") {
+      let nextInst = t.instanceId || null;
+      if (!nextInst && t.net) {
+        const occs = X()?.compiledHighlightScope?.(host.project(), host.defs(), t.net)?.get(t.docId);
+        const curInst = N()?.paletteInstance?.(host, t.docId) || null;
+        if (occs?.size && (!curInst || !occs.has(curInst))) nextInst = occs.keys().next().value;
+      }
+      if (nextInst) G.WaffleConnectionPreview?.activateInstance?.(t.docId, nextInst);
+    }
     glide(other, t.box, {kind, level:keyboard ? "off" : null, done: how => {if (!keyboard) pulse(other, t.box, how);}});
     return true;
   }
