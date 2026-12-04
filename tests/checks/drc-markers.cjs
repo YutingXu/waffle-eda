@@ -424,6 +424,57 @@ test("dense cells require an exact member bound even when their joint box reache
   } finally { U.reset(); }
 });
 
+test("a pan step searches only the dense cells that have an anchor near the view", () => {
+  const U = WaffleUndoStore, x = track("x","A",[[0,0],[110,1]]), doc = board([x]), canvas = {}, publication = {};
+  // One world cell (8 mm at this scale): its representative at the origin, 280 more members beside it.
+  const list = [{id:x.id,type:"width",at:[0,0]}, ...Array.from({length:280}, () => ({type:"width",at:[7,1],warning:true}))];
+  const host = {doc:()=>doc,defs:()=>defs,revision:()=>1}, scale=6, width=24, height=24;
+  let projected = 0;
+  const frame = (left, top) => ({canvas,width,height,scale,
+    worldToScreen: ([x,y]) => { projected++; return [scale*(x-left),scale*(y-top)]; },
+    worldViewport: (a, p=0) => { const [l,t,r,b] = a || [0,0,width,height]; return [left+(l-p)/scale,top+(t-p)/scale,left+(r+p)/scale,top+(b+p)/scale]; }});
+  const damage = (left, top, dx, dy) => M.renderFor(host,doc,list,{publication}).overlay.panDamage(frame(left,top),dx,dy);
+  U.reset(); U.record({library:[],documents:[doc]});
+  try {
+    // The long track brings the cell into this plan, but every anchor is far to the left of the view.
+    assert.deepEqual(damage(70,0,-4,0),[],"a cell with no anchor near the view has no pan damage");
+    assert.ok(projected < 20,"and none of its " + list.length + " members is projected (" + projected + " projections)");
+    projected = 0;
+    assert.deepEqual(damage(71,0,6,0),[],"at the next camera too");
+    assert.ok(projected < 20,"a new camera does not search it either (" + projected + " projections)");
+    // The screen edge cuts the cell: the representative has just left, the members at x = 7 are in view.
+    assert.equal(damage(3.5,0,-24,0).length,2,"a cut cell still changes to its visible member, and repairs both anchors");
+    assert.equal(damage(-1,-1,2,0).length,0,"a cell whose representative stays on screen needs no repair");
+  } finally { U.reset(); }
+});
+
+test("a strip repaint submits the glyphs anchored in it, and every outline that crosses it", () => {
+  const U = WaffleUndoStore, x = track("x","A",[[0,0],[110,0]]), lone = track("lone","B",[[1,2],[110,2]]);
+  const doc = board([x,lone]), canvas = {}, publication = {}, host = {doc:()=>doc,defs:()=>defs,revision:()=>1};
+  const cluster = [{id:x.id,type:"width",at:[0,0]}, ...Array.from({length:280}, () => ({type:"width",at:[7,1],warning:true}))];
+  const single = [{id:lone.id,type:"width",at:[1,2]}, ...Array.from({length:280}, () => ({type:"width",at:[900,900],warning:true}))];
+  const paint = (list, area=null) => {
+    const scale=6, width=240, height=24, left=-1, top=-1, rec=WafflePDF.recorder(width,height);
+    const worldToScreen = ([x,y]) => [scale*(x-left),scale*(y-top)];
+    const worldViewport = (a, p=0) => { const [l,t,r,b] = a || [0,0,width,height]; return [left+(l-p)/scale,top+(t-p)/scale,left+(r+p)/scale,top+(b+p)/scale]; };
+    rec.ctx.setTransform(scale,0,0,scale,-left*scale,-top*scale);
+    M.renderFor(host,doc,list,{publication}).overlay(rec.ctx,{canvas,width,height,scale,area,worldToScreen,worldViewport});
+    return rec.list;
+  };
+  const near = [0,0,40,24], far = [200,0,240,24];
+  U.reset(); U.record({library:[],documents:[doc]});
+  try {
+    // Both tracks run through the far strip; both glyphs are anchored at the left of the view.
+    const whole = paint(cluster);
+    assert.equal(whole.length,3,"the cell is one glyph: halo, border and interior");
+    assert.deepEqual(paint(cluster,near),whole,"the strip that holds the anchor draws the glyph");
+    assert.equal(paint(cluster,far).length,0,"a strip that only the member's track crosses draws no glyph");
+    const alone = paint(single), crossing = paint(single,far);
+    assert.deepEqual(paint(single,near),alone,"an isolated finding draws whole in the strip that holds its anchor");
+    assert.ok(crossing.length > 0 && crossing.length < alone.length,"its outline crosses the far strip, its glyph does not");
+  } finally { U.reset(); }
+});
+
 test("each pane paints and picks using its own hidden layers", () => {
   const top = track("t", "A", [[0, 0], [2, 0]]);
   const b = board([top]), v = {type: "width", id: top.id, at: [1, 0]}, list = [v];
