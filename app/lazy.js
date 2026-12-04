@@ -252,7 +252,7 @@ globalThis.WaffleLazy = (() => {
     WaffleQueryService: {scripts:["packages/query/query-service.js"],deps:["WaffleDesignQuery","WaffleFormat2Closure","WaffleMultichannel","WaffleQueryPresentation"]},
     WaffleQueryFieldUI: {scripts:["packages/query/query-field-ui.js"],css:["packages/query/query-field-ui.css"],deps:["WaffleQueryFields"]},
     WaffleQueryExchange: {scripts:["packages/query/query-exchange.js"], deps:["WaffleDesignQueryRecord"]},
-    WaffleQuery: {scripts: ["packages/query/query.js"], css: ["packages/query/query.css"], deps: ["WaffleGeometry", "WaffleDesignQuery", "WaffleQueryExchange"]},
+    WaffleQuery: {scripts: ["packages/query/query-complete.js", "packages/query/query.js"], css: ["packages/query/query.css"], deps: ["WaffleGeometry", "WaffleDesignQuery", "WaffleQueryExchange"]},
     WaffleNavigatorPanel: {scripts: ["shell/navigation/navigator-panel.js"], css: ["packages/query/query.css"], deps: ["WaffleQuery", "WaffleCrossProbe", "WaffleLiveSchematic"]},
     WafflePCBLayerBar: {scripts: ["packages/pcb-editing/pcb-layer-bar.js"]},
     WaffleLayerSets: {scripts: ["packages/pcb-editing/layer-sets.js"], css: ["packages/query/query.css"], deps: ["WaffleStackup"]},

@@ -2839,7 +2839,8 @@ globalThis.WaffleRules = (() => {
     const isBatchExcluded=t=>checkSel.batch.has(t);
     const isOnlineExcluded=t=>!BATCH_ONLY.has(t)&&checkSel.online.has(t);
     const excludedCheckCount=()=>{let n=0;for(const t of ALL_CHECK_TYPES)if(isBatchExcluded(t)||isOnlineExcluded(t))n++;return n;};
-    const fieldDrafts=new Map();
+    const fieldDrafts=new Map(),scopeControllers=[];
+    const disposeScopes=()=>{while(scopeControllers.length){try{scopeControllers.pop()?.dispose?.();}catch{}}};
     // Rules a newer Waffle wrote (setAside): shown read-only, written back unchanged on save (compat.js).
     const newer=(project?.atriumCompat?.rules?.[""]?.rules||[]).map(([,r])=>r).filter(r=>plain(r)&&!P?.isErc(r.type)&&(!P||P.appliesToBoard(r,doc.id)));
     const sourceView=()=>{const s=P?.sourceDocument(doc)||doc;return doc.sourceRuleLayers&&s!==doc?Object.assign(Object.create(s),{sourceRuleLayers:doc.sourceRuleLayers}):s;};
@@ -3017,6 +3018,7 @@ globalThis.WaffleRules = (() => {
     };
 
     function paintPane(){
+      disposeScopes();
       pane.replaceChildren();units.paint();
       sub.textContent=doc.name+" · "+working.list.length+" rules";
       if(sel.kind==="rule"&&!byId(sel.id))sel={kind:"root"};
@@ -3273,7 +3275,23 @@ globalThis.WaffleRules = (() => {
         feedback.textContent="";fill();preview.textContent=scopeQuery(r[key]);
       };
       value.onchange=()=>{r[key]=records.selector(kind.value,value.value);preview.textContent=scopeQuery(r[key]);};
-      fill();const row=el("div",null,"rules-scope-row");row.append(kind,value);globalThis.WaffleQuery?.scopeField?.({row,kind,value,preview,rule:r,key,scopeQuery,project,doc,defs:ctx.defs});fs.append(row,el("span","Query","rules-field-label"),preview);return fs;
+      fill();const row=el("div",null,"rules-scope-row");row.append(kind,value);
+      const scopeEntities=()=>({
+        nets:netList(),
+        netClasses:builtin("All Nets",Object.keys(working.netClasses||{})),
+        diffPairs:(working.diffPairs||[]).map(p=>p.name),
+        diffPairClasses:builtin("All Differential Pairs",Object.keys(working.diffPairClasses||{})),
+        layers:[...copperLayers,...otherLayers],
+        components,
+        componentClasses:builtin("All Components",componentClassNames),
+        signals:signalNames.signals,
+        tags:signalNames.tags,
+        rooms:(doc.rooms||[]).map(x=>x.name).filter(Boolean),
+        polygons:[...new Set((doc.items||[]).filter(i=>i.kind==="polygon"&&i.name).map(i=>i.name))]
+      });
+      const ctrl=globalThis.WaffleQuery?.scopeField?.({row,kind,value,preview,rule:r,key,scopeQuery,project,doc,defs:ctx.defs,working,entities:scopeEntities,host:globalThis.WaffleNavHost,legend});
+      if(ctrl)scopeControllers.push(ctrl);
+      fs.append(row,el("span","Query","rules-field-label"),preview);return fs;
     }
     function numberField(input, r, path, options) {
       const target={scope:"rule",documentId:doc.id,ruleId:r.id,path};
@@ -3714,6 +3732,7 @@ globalThis.WaffleRules = (() => {
     async function store(){
       const ui=globalThis.WaffleNumericFields;
       if(ui?.pending(d) && !await ui.flush(d))return false;
+      for(const ctrl of scopeControllers)if(ctrl?.flush)await ctrl.flush();
       // Accepting the source rules re-signs the stored copper under them: their scopes need the compiler.
       if(sourceAdoption&&!globalThis.WaffleDesignQuery&&globalThis.WaffleLazy?.need)await WaffleLazy.need("WaffleDesignQuery");
       const invalidScope=d.querySelector(".rules-query-input:not([hidden]):invalid");
@@ -3892,6 +3911,7 @@ globalThis.WaffleRules = (() => {
     d.addEventListener("keydown",e=>{if(e.key==="Escape"){e.preventDefault();if(tabbed)V.hide("rules");else d.close();}});
     d.append(head,body,feedback,status,footer);
     d.addEventListener("close",()=>{
+      disposeScopes();
       d.remove();
       if(openEditor!==d)return;
       openEditor=null;

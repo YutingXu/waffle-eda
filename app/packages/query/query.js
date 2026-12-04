@@ -4,6 +4,7 @@ if (typeof module!=="undefined" && typeof require==="function") {
   if (!globalThis.WaffleGeometry) require("../../shared/geometry-graphics/geometry.js");
   if (!globalThis.WaffleQueryExchange) require("./query-exchange.js");
   if (!globalThis.WaffleDesignQuery) require("./design-query.js");
+  if (!globalThis.WaffleQueryComplete) require("./query-complete.js");
 }
 // Query language and the Filter panel (Panels › Filter, F12), in the spirit of Altium's
 // query expressions. A hand-written tokenizer and recursive-descent parser build a small
@@ -1025,42 +1026,524 @@ globalThis.WaffleQuery = (() => {
     // Rules dialog: a "Custom query" scope kind (rules.js scopeEditor hook).
     scopeField});
 
-  // The rules dialog's scope editor gains a "Custom query" kind with a text box.
-  function scopeField({row, kind, value, preview, rule, key, scopeQuery, project, doc, defs}) {
-    if (!row || !kind || typeof document === "undefined") return;
+  function workingMatchesCommitted(project, doc, working) {
+    if (!working || !doc) return true;
+    const committed = globalThis.WaffleRules?.stored?.(doc, project) || {};
+    const normMap = m => {
+      const out = {};
+      for (const k of Object.keys(m || {}).sort()) out[k] = (Array.isArray(m[k]) ? m[k] : []).slice().sort();
+      return out;
+    };
+    const normPairs = list => (Array.isArray(list) ? list : [])
+      .map(p => [p?.name || "", p?.positive || "", p?.negative || ""])
+      .sort((a, b) => a[0].localeCompare(b[0]));
+    return JSON.stringify([normMap(working.netClasses), normPairs(working.diffPairs), normMap(working.diffPairClasses)]) ===
+      JSON.stringify([normMap(committed.netClasses), normPairs(committed.diffPairs), normMap(committed.diffPairClasses)]);
+  }
+
+  function workingOverlayRelation(project, doc, defs, working) {
+    if (!working) return undefined;
+    const own = (o, k) => o != null && Object.prototype.hasOwnProperty.call(o, k);
+    const committed = globalThis.WaffleRules?.stored?.(doc, project) || {};
+    const pairs = Array.isArray(working.diffPairs) ? working.diffPairs : [];
+    const pairOfNet = net => {
+      if (!net) return null;
+      const hit = pairs.find(x => x.positive === net || x.negative === net);
+      return hit?.name || null;
+    };
+    return (row, role, target) => {
+      const name = target.name;
+      const net = D.raw(row, "net.name", doc, defs) || "";
+      if (role === "netclass") {
+        if (own(working.netClasses, name)) return !!net && Array.isArray(working.netClasses[name]) && working.netClasses[name].includes(net);
+        if (name === "All Nets") return !!net;
+        if (own(committed.netClasses, name)) return false;
+        return undefined;
+      }
+      if (role === "diffpair") {
+        const hit = pairs.find(p => p.name === name);
+        if (hit) return !!net && (hit.positive === net || hit.negative === net);
+        if ((committed.diffPairs || []).some(p => p.name === name)) return false;
+        return undefined;
+      }
+      if (role === "diffpairclass") {
+        const pair = pairOfNet(net);
+        if (own(working.diffPairClasses, name)) return !!pair && Array.isArray(working.diffPairClasses[name]) && working.diffPairClasses[name].includes(pair);
+        if (name === "All Differential Pairs") return !!pair;
+        if (own(committed.diffPairClasses, name)) return false;
+        return undefined;
+      }
+      return undefined;
+    };
+  }
+
+  // The rules dialog's scope editor gains a "Custom query" kind with dual-syntax autocomplete,
+  // unit/case field hints and a live scope preview with clickable canvas cross-probing.
+  function scopeField({row, kind, value, preview, rule, key, scopeQuery, project, doc, defs, working, entities, host: passedHost, legend}) {
+    if (!row || !kind || typeof document === "undefined") return null;
+    const d = row.ownerDocument || document;
+    const editorHost = passedHost || globalThis.WaffleNavHost;
+    const PREVIEW_LIMIT = 8;
+    const PREVIEW_FIELDS = ["designator", "name", "text", "layer", "net.name"];
+    const DEBOUNCE_MS = 160;
+
     kind.add(new Option("Custom query", "query"));
-    const box = document.createElement("input"); box.type = "text"; box.className = "rules-query-input ui-field"; box.maxLength = MAX_LENGTH; box.spellcheck = false;
-    box.setAttribute("aria-label", "Scope query"); box.placeholder = "InNetClass('Power') Or InNet('VBUS')";
-    const status = document.createElement("small"); status.className = "rules-query-status"; status.setAttribute("role", "status");
-    row.append(box, status);
-    const native=()=>rule[key]?.languageVersion!=null;
-    const custom=()=>native() ? !globalThis.WaffleDesignQueryRecord?.toSelector(rule[key]) : rule[key]?.kind==="query";
-    const source=()=>native() ? rule[key].source : rule[key]?.value || "";
-    const sync=()=>{const show=kind.value==="query";box.hidden=!show;status.hidden=!show;if(show){value.hidden=true;box.value=source();}};
-    if (custom()) kind.value="query";
-    const original=kind.onchange;
-    kind.onchange=e=>{
-      epoch++;box.setCustomValidity("");box.removeAttribute("aria-invalid");
-      if(kind.value==="query"){sync();box.value=native()?rule[key].source:custom()?source():scopeQuery(rule[key]);box.focus();return;}
-      original?.call(kind,e);sync();
+    const fieldWrap = d.createElement("div");
+    fieldWrap.className = "rules-query-box";
+    const box = d.createElement("input");
+    box.type = "text";
+    box.className = "rules-query-input ui-field";
+    box.maxLength = MAX_LENGTH;
+    box.spellcheck = false;
+    box.autocomplete = "off";
+    box.setAttribute("aria-label", "Scope query");
+    box.placeholder = "InNetClass('Power') Or InNet('VBUS')";
+    fieldWrap.append(box);
+
+    const status = d.createElement("small");
+    status.className = "rules-query-status";
+    status.setAttribute("role", "status");
+
+    const previewBox = d.createElement("div");
+    previewBox.className = "rules-query-preview";
+    previewBox.hidden = true;
+    const previewHead = d.createElement("div");
+    previewHead.className = "rules-query-preview-head";
+    const previewLine = d.createElement("div");
+    previewLine.className = "ui-status-line";
+    previewLine.setAttribute("role", "status");
+    previewLine.setAttribute("aria-live", "polite");
+    const countBadge = d.createElement("span");
+    countBadge.className = "ui-badge rules-query-count";
+    countBadge.hidden = true;
+    const previewText = d.createElement("span");
+    previewText.className = "ui-status-text";
+    previewLine.append(countBadge, previewText);
+
+    const inspectBtn = d.createElement("button");
+    inspectBtn.type = "button";
+    inspectBtn.className = "ui-button rules-query-inspect";
+    inspectBtn.dataset.variant = "quiet";
+    inspectBtn.dataset.size = "sm";
+    inspectBtn.textContent = "Inspect in Query…";
+    inspectBtn.hidden = true;
+    let lastLoweredSource = "";
+    inspectBtn.addEventListener("click", async () => {
+      if (globalThis.WaffleLabs?.butterEnabled?.("query") !== true) return;
+      const src = lastLoweredSource || box.value.trim();
+      if (!src) return;
+      const ui = globalThis.WaffleIntelUI ?? await globalThis.WaffleLazy?.need?.("WaffleIntelUI").catch(() => null);
+      await ui?.open?.("query", {source: src, scope: doc?.id ? {documentId: doc.id} : {}});
+    });
+    previewHead.append(previewLine, inspectBtn);
+
+    const sampleList = d.createElement("div");
+    sampleList.className = "ui-list rules-query-samples";
+    sampleList.setAttribute("role", "group");
+    sampleList.setAttribute("aria-label", (legend ? legend + ": " : "") + "Matched objects");
+    sampleList.hidden = true;
+    previewBox.append(previewHead, sampleList);
+
+    row.append(fieldWrap, status, previewBox);
+
+    let disposed = false, epoch = 0, debounceTimer = 0, previewAC = null, pendingRun = null;
+    let fieldHints = null, fieldHintsLoading = false, latestHints = null, latestHintCtx = null;
+
+    const completer = globalThis.WaffleQueryComplete?.attach?.(box, {
+      container: fieldWrap,
+      project: () => project,
+      working: () => working,
+      entities,
+      label: (legend ? legend + ": " : "") + "Query suggestions"
+    }) || null;
+
+    function ensureFieldHints() {
+      if (disposed || fieldHints || !box.isConnected) return;
+      if (globalThis.WaffleQueryFieldUI) {
+        fieldHints = globalThis.WaffleQueryFieldUI.attach(box, {
+          project: () => project,
+          host: editorHost,
+          changed: () => scheduleValidate(0),
+          context: () => latestHintCtx || {kind: "object", definitions: project?.library},
+          result: () => latestHints || {hints: []}
+        });
+        if (latestHints) fieldHints.update(latestHints, latestHintCtx);
+      } else if (!fieldHintsLoading && globalThis.WaffleLazy?.need) {
+        fieldHintsLoading = true;
+        globalThis.WaffleLazy.need("WaffleQueryFieldUI").then(() => {
+          fieldHintsLoading = false;
+          ensureFieldHints();
+        }, () => { fieldHintsLoading = false; });
+      }
+    }
+
+    function updateFieldHints(translated, planKind) {
+      latestHints = translated || {hints: []};
+      latestHintCtx = {kind: planKind || "object", definitions: project?.library};
+      if (latestHints.hints?.length) ensureFieldHints();
+      fieldHints?.update(latestHints, latestHintCtx);
+    }
+
+    function setError(message) {
+      status.textContent = message;
+      if (message) {
+        status.dataset.tone = "danger";
+        box.setAttribute("aria-invalid", "true");
+      } else {
+        delete status.dataset.tone;
+        box.removeAttribute("aria-invalid");
+      }
+      box.setCustomValidity(message);
+    }
+
+    function setBusy(message) {
+      status.textContent = message;
+      delete status.dataset.tone;
+      box.setCustomValidity("");
+      box.removeAttribute("aria-invalid");
+    }
+
+    function clearStatus() {
+      status.textContent = "";
+      delete status.dataset.tone;
+      box.setCustomValidity("");
+      box.removeAttribute("aria-invalid");
+    }
+
+    function clearPreview() {
+      previewAC?.abort();
+      previewAC = null;
+      previewBox.hidden = true;
+      countBadge.hidden = true;
+      countBadge.textContent = "";
+      delete countBadge.dataset.tone;
+      previewText.textContent = "";
+      inspectBtn.hidden = true;
+      sampleList.replaceChildren();
+      sampleList.hidden = true;
+    }
+
+    async function probeSample(sampleRow) {
+      const h = editorHost || globalThis.WaffleNavHost;
+      if (!h || !doc || !sampleRow) return;
+      const item = sampleRow.kind !== "net" && doc.items?.find(i => i.id === (sampleRow.ownerId ?? sampleRow.id));
+      const target = {
+        documentId: doc.id,
+        docId: doc.id,
+        id: sampleRow.id,
+        ownerId: sampleRow.ownerId,
+        kind: sampleRow.kind,
+        pin: sampleRow.pin,
+        padIndex: sampleRow.padIndex,
+        padId: sampleRow.padId,
+        instanceId: sampleRow.instanceId,
+        net: sampleRow.net ?? sampleRow.fields?.["net.name"] ?? item?.net,
+        fields: sampleRow.fields
+      };
+      if (globalThis.WaffleIntelUI?.probe) {
+        await globalThis.WaffleIntelUI.probe(target, {focus: false});
+        return;
+      }
+      const cp = globalThis.WaffleCrossProbe ?? await globalThis.WaffleLazy?.need?.("WaffleCrossProbe").catch(() => null);
+      if (!cp?.resolveLocal) return;
+      if (h.currentId?.() !== doc.id && h.selectDocument) await h.selectDocument(doc.id);
+      const hit = cp.resolveLocal(doc, defs || h.defs?.(), target);
+      if (!hit) { h.info?.("This object is no longer in " + (doc.name || "this board") + "."); return; }
+      if (hit.ids?.length) h.select?.(hit.ids);
+      if (hit.net) h.setHighlight?.(hit.net);
+      if (hit.box) h.zoomTo?.(hit.box);
+      h.info?.("Showing " + hit.label + " in " + (doc.name || "this board"));
+    }
+
+    function paintPreviewResult(res) {
+      previewBox.hidden = false;
+      const rows = Array.isArray(res.rows) ? res.rows.slice(0, PREVIEW_LIMIT) : [];
+      const docName = doc?.name || "this board";
+      if (res.status === "complete" || res.complete) {
+        const count = res.count ?? rows.length;
+        countBadge.textContent = count === 1 ? "1 match" : count + " matches";
+        if (count === 0) countBadge.dataset.tone = "warning";
+        else delete countBadge.dataset.tone;
+        countBadge.hidden = false;
+        previewText.textContent = count === 0
+          ? "No objects on " + docName
+          : rows.length < count
+            ? "Showing " + rows.length + " of " + count + " on " + docName
+            : "on " + docName;
+      } else {
+        const bound = res.lowerBound ?? res.count ?? rows.length;
+        countBadge.textContent = "At least " + bound + " · partial";
+        countBadge.dataset.tone = "warning";
+        countBadge.hidden = false;
+        previewText.textContent = res.diagnostic?.message || "Partial preview";
+      }
+      inspectBtn.hidden = globalThis.WaffleLabs?.butterEnabled?.("query") !== true;
+
+      sampleList.replaceChildren();
+      if (!rows.length) {
+        sampleList.hidden = true;
+        return;
+      }
+      for (const sample of rows) {
+        const item = sample.kind !== "net" && doc?.items?.find(i => i.id === (sample.ownerId ?? sample.id));
+        const desc = sample.presentation || globalThis.WaffleQueryPresentation?.describe?.(sample, doc, item) || {label: sample.id, kind: sample.kind || "Object"};
+        const f = sample.fields || {};
+        const btn = d.createElement("button");
+        btn.type = "button";
+        btn.className = "ui-row rules-query-sample";
+        const textWrap = d.createElement("span");
+        textWrap.className = "ui-row-text";
+        const title = d.createElement("span");
+        title.className = "ui-row-title";
+        title.textContent = String(desc.label || sample.id || "Object");
+        textWrap.append(title);
+        const detailParts = [
+          desc.kind && !String(desc.label || "").startsWith(desc.kind) ? desc.kind : null,
+          sample.kind !== "net" && sample.kind !== "part" ? (f["net.name"] || item?.net) : null
+        ].filter(Boolean);
+        if (detailParts.length) {
+          const detail = d.createElement("span");
+          detail.className = "ui-row-detail";
+          detail.textContent = detailParts.join(" · ");
+          textWrap.append(detail);
+        }
+        const meta = d.createElement("span");
+        meta.className = "ui-row-meta";
+        meta.textContent = String(f.layer || desc.layer || desc.kind || "");
+        btn.append(textWrap, meta);
+        btn.addEventListener("click", () => { void probeSample(sample); });
+        sampleList.append(btn);
+      }
+      sampleList.hidden = false;
+    }
+
+    async function runPreview(raw, lowered, prepared, translated, requested) {
+      previewAC?.abort();
+      if (!doc || !prepared?.plan || disposed) return;
+      const ac = previewAC = new AbortController();
+      const {signal} = ac;
+      const isCurrent = () => !disposed && !signal.aborted && requested === epoch && kind.value === "query" && box.isConnected;
+      previewBox.hidden = false;
+      countBadge.hidden = true;
+      previewText.textContent = "Counting matches…";
+      inspectBtn.hidden = true;
+
+      const matchesCommitted = workingMatchesCommitted(project, doc, working);
+      let result = null;
+      if (matchesCommitted && editorHost && editorHost.project?.() === project && globalThis.WaffleDesignWorker) {
+        try {
+          const wr = await globalThis.WaffleDesignWorker.run(editorHost, "query-search", {
+            query: lowered.scope,
+            documentId: doc.id,
+            limit: PREVIEW_LIMIT,
+            fields: PREVIEW_FIELDS,
+            preview: false
+          }, {signal, isCurrent});
+          if (!isCurrent()) return;
+          if (wr && (wr.status === "complete" || wr.status === "partial" || wr.status === "budget")) {
+            result = wr;
+          }
+        } catch {
+          if (!isCurrent()) return;
+        }
+      }
+
+      const needsCaseCheck = result && (result.status === "complete" || result.complete) && (result.count ?? 0) === 0 &&
+        prepared.plan.comparisons?.some(c => ["text", "polymorphic", "undeclared"].includes(c.fieldType) && c.op === "=");
+
+      if (!result || needsCaseCheck) {
+        const overlay = matchesCommitted ? undefined : workingOverlayRelation(project, doc, defs, working);
+        const previewCtx = D.context(project, doc, {defs, revision: editorHost?.revision?.(), signal, ...(overlay ? {relation: overlay} : {})});
+        const localPrepared = await Q.prepare(lowered.scope, previewCtx);
+        if (!isCurrent() || !localPrepared?.ok) return;
+        const localRes = await I.runDocument(localPrepared.plan, previewCtx, {
+          project,
+          doc,
+          revision: editorHost?.revision?.(),
+          signal,
+          limit: result ? 0 : PREVIEW_LIMIT,
+          fields: PREVIEW_FIELDS,
+          presentation: true,
+          suggestions: true,
+          isCurrent
+        });
+        if (!isCurrent()) return;
+        if (!result) {
+          result = localRes;
+        }
+        if (localRes?.suggestions?.length) {
+          const caseHints = suggestionsOf(raw, lowered.map, localRes.suggestions);
+          updateFieldHints({...translated, hints: [...(translated.hints || []), ...caseHints]}, prepared.plan.kind);
+        }
+      }
+
+      if (!isCurrent() || !result) return;
+      paintPreviewResult(result);
+    }
+
+    async function runValidation(requested, raw, {commit = true} = {}) {
+      const published = () => !disposed && requested === epoch && raw === box.value && kind.value === "query" && box.isConnected;
+      if (!raw.trim()) {
+        clearPreview();
+        updateFieldHints({hints: []}, "object");
+        setError("Enter a rule scope query.");
+        return;
+      }
+      const lowered = X.fromClassic(raw, {layer: layerKey});
+      if (!lowered.ok) {
+        clearPreview();
+        updateFieldHints({hints: []}, "object");
+        setError(lowered.diagnostics[0].message);
+        return;
+      }
+      lastLoweredSource = lowered.scope.source;
+      const original = rule[key];
+      const sameSource = lowered.scope.source === original?.source;
+      if (!sameSource) setBusy("Checking…");
+      const overlay = workingMatchesCommitted(project, doc, working) ? undefined : workingOverlayRelation(project, doc, defs, working);
+      const baseCtx = doc ? context(project, doc, {defs}) : null;
+      const ctx = overlay && doc
+        ? D.context(project, doc, {defs, revision: editorHost?.revision?.(), relation: overlay})
+        : queryContext(raw, baseCtx);
+      const prepared = await Q.prepare(lowered.scope, ctx);
+      if (!published()) return;
+      const translated = X.translateResult(prepared, lowered.map);
+      if (!prepared.ok) {
+        clearPreview();
+        updateFieldHints(translated, "object");
+        setError(translated.diagnostics[0]?.message || Q.unavailable());
+        return;
+      }
+      if (commit && !sameSource) {
+        const bound = Q.bind?.(lowered.scope, ctx);
+        if (!bound?.ok) {
+          clearPreview();
+          const boundTranslated = bound ? X.translateResult(bound, lowered.map) : translated;
+          updateFieldHints(boundTranslated, prepared.plan?.kind);
+          setError(boundTranslated.diagnostics?.[0]?.message || "The rule scope could not be bound.");
+          return;
+        }
+        // Only an accepted text edit may replace its original source and stable target IDs.
+        rule[key] = bound.record;
+        preview.textContent = bound.record.source;
+        const EventCtor = d.defaultView?.Event || Event;
+        box.dispatchEvent(new EventCtor("change", {bubbles: true}));
+      }
+      clearStatus();
+      updateFieldHints(translated, prepared.plan?.kind);
+      void runPreview(raw, lowered, prepared, translated, requested);
+    }
+
+    function scheduleValidate(delay = DEBOUNCE_MS, opts = {}) {
+      clearTimeout(debounceTimer);
+      debounceTimer = 0;
+      previewAC?.abort();
+      previewAC = null;
+      const requested = ++epoch;
+      const raw = box.value;
+      if (delay <= 0) {
+        const p = runValidation(requested, raw, opts);
+        pendingRun = p;
+        p.finally(() => { if (pendingRun === p) pendingRun = null; });
+        return p;
+      }
+      if (!raw.trim()) {
+        clearPreview();
+        updateFieldHints({hints: []}, "object");
+        setError("Enter a rule scope query.");
+        return Promise.resolve();
+      }
+      setBusy("Checking…");
+      countBadge.hidden = true;
+      const p = new Promise(resolve => {
+        debounceTimer = setTimeout(() => {
+          debounceTimer = 0;
+          if (disposed || requested !== epoch || kind.value !== "query") { resolve(); return; }
+          runValidation(requested, box.value, opts).finally(resolve);
+        }, delay);
+      });
+      pendingRun = p;
+      p.finally(() => { if (pendingRun === p) pendingRun = null; });
+      return p;
+    }
+
+    async function flush() {
+      if (disposed || kind.value !== "query" || box.hidden) return;
+      if (debounceTimer) {
+        clearTimeout(debounceTimer);
+        debounceTimer = 0;
+        const requested = ++epoch;
+        const p = runValidation(requested, box.value, {commit: true});
+        pendingRun = p;
+        try { await p; } finally { if (pendingRun === p) pendingRun = null; }
+        return;
+      }
+      if (pendingRun) await pendingRun;
+    }
+
+    const native = () => rule[key]?.languageVersion != null;
+    const custom = () => native() ? !globalThis.WaffleDesignQueryRecord?.toSelector(rule[key]) : rule[key]?.kind === "query";
+    const source = () => native() ? rule[key].source : rule[key]?.value || "";
+    const sync = () => {
+      const show = kind.value === "query";
+      fieldWrap.hidden = !show;
+      box.hidden = !show;
+      status.hidden = !show;
+      if (!show) {
+        clearTimeout(debounceTimer);
+        debounceTimer = 0;
+        epoch++;
+        completer?.dismiss();
+        clearStatus();
+        clearPreview();
+        updateFieldHints({hints: []}, "object");
+        return;
+      }
+      value.hidden = true;
+      box.value = source();
+      ensureFieldHints();
+      if (box.value.trim()) void scheduleValidate(0, {commit: false});
+      else clearPreview();
     };
-    let epoch=0;
-    function validity(message) {status.textContent=message;box.setCustomValidity(message);box.toggleAttribute("aria-invalid",!!message);}
-    box.oninput=async()=>{
-      const requested=++epoch, original=rule[key], raw=box.value, published=()=>requested===epoch && raw===box.value && kind.value==="query" && box.isConnected;
-      const lowered=globalThis.WaffleQueryExchange.fromClassic(raw,{layer:layerKey});
-      if(!lowered.ok){validity(lowered.diagnostics[0].message);return;}
-      if(lowered.scope.source===original?.source){validity("");return;}
-      validity("Checking the rule scope…");
-      const ctx=queryContext(raw,doc ? context(project,doc,{defs}) : null), design=globalThis.WaffleDesignQuery;
-      const prepared=await design.prepare(lowered.scope,ctx);
-      if(!published())return;
-      if(!prepared.ok){validity(prepared.diagnostics[0]?.message || Q.unavailable());return;}
-      const bound=design.bind?.(lowered.scope,ctx);
-      if(!bound?.ok){validity(bound?.diagnostics?.[0]?.message || "The rule scope could not be bound.");return;}
-      // Only an accepted text edit may replace its original source and stable target IDs.
-      rule[key]=bound.record;preview.textContent=bound.record.source;validity("");
+    if (custom()) kind.value = "query";
+    const original = kind.onchange;
+    kind.onchange = e => {
+      clearTimeout(debounceTimer);
+      debounceTimer = 0;
+      epoch++;
+      completer?.dismiss();
+      clearStatus();
+      clearPreview();
+      if (kind.value === "query") {
+        fieldWrap.hidden = false;
+        box.hidden = false;
+        status.hidden = false;
+        value.hidden = true;
+        box.value = native() ? rule[key].source : custom() ? source() : scopeQuery(rule[key]);
+        ensureFieldHints();
+        if (box.value.trim()) void scheduleValidate(0, {commit: false});
+        box.focus();
+        return;
+      }
+      original?.call(kind, e);
+      sync();
     };
+    box.oninput = () => { void scheduleValidate(DEBOUNCE_MS, {commit: true}); };
     sync();
+
+    function dispose() {
+      if (disposed) return;
+      disposed = true;
+      clearTimeout(debounceTimer);
+      debounceTimer = 0;
+      epoch++;
+      previewAC?.abort();
+      previewAC = null;
+      completer?.dispose();
+      fieldHints?.dispose();
+      fieldHints = null;
+    }
+
+    return Object.freeze({flush, dispose, input: box, preview: previewBox, completer});
   }
 })();
