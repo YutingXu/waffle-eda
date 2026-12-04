@@ -277,7 +277,9 @@ globalThis.WaffleDRCOnline = (() => {
       const deps = dependencies(doc, defs, rules, hint), geometry = hint?.geometry;
       let bounds;
       const physical = () => bounds === undefined ? (bounds = boundsOf(doc,defs,hint?.project,geometry)) : bounds;
-      const rebuild = why => full(doc, defs, rules, rulesSig, t0, why, at, deps, hint, physical());
+      // A whole-board pass ends in a new state. The old one (its findings, item extents, the spatial index
+      // over them and the certificate store) is let go first, so the pass never holds two boards' worth.
+      const rebuild = why => {const extents = physical(); state = null; return full(doc, defs, rules, rulesSig, t0, why, at, deps, hint, extents);};
       const known = !!hint?.ids && hint.from != null && state?.at === hint.from;
       // A first check made before the journal knew the project (a board just opened) signed the board's
       // content; when the content is still the same, the journal's versions take over (the first edit
@@ -431,8 +433,16 @@ globalThis.WaffleDRCOnline = (() => {
         state = null;return local;
       }
       const compiled = batchOptions?.compiled ?? R().compiled(doc,{rules,defs,project});
-      const index = indexBoard(doc, boundsOf(doc,defs,project,geometry), !!geometry || batchOptions?.ordered);
-      state = {rulesSig:JSON.stringify(rules), rulesObj:rules, lib:defs, compiled, ...dependencies(doc, defs, rules, {outer,library,pours,project}),
+      const deps = dependencies(doc, defs, rules, {outer,library,pours,project});
+      // An engine that already follows this board at this journal position holds its item extents, and
+      // the spatial index over them: a Manual DRC of a checked board keeps both instead of resolving
+      // every object again. Poured polygons follow their copper (repoured), as after a refill.
+      const held = state && !geometry && batchOptions?.ordered && state.doc === doc && state.boxes && !state.sigs && !state.revision &&
+        at != null && state.at === at && state.floor === floor && state.geometry === deps.geometry && state.defs === deps.defs &&
+        !state.pending?.length ? state.boxes : null;
+      if (held) repoured(doc, held);
+      const index = held ? {sigs:null, boxes:held} : indexBoard(doc, boundsOf(doc,defs,project,geometry), !!geometry || batchOptions?.ordered);
+      state = {rulesSig:JSON.stringify(rules), rulesObj:rules, lib:defs, compiled, ...deps,
         ...index, violations:local, at, revision:geometry?.revision, floor, certs:null, print:outerPrint(doc,project), planeSig:planeState(doc, defs)};
       return state.violations;
     }

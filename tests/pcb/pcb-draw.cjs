@@ -178,6 +178,41 @@ const board = () => { const p = WaffleParts.example(); return {p, d: p.documents
   assert.ok(!ringIn(toA(10), toA(10)), "no copper inside the keep-out");
 }
 
+// Poured copper with many edges is measured through the edges near each keep-out. The rows and their
+// witness points are those of measuring every edge of the copper against the keep-out.
+{
+  const defs = new Map(), d = {kind:"pcb", id:"big-pour", items:[], outline:[[0,0],[60,0],[60,60],[0,60]], grid:.25};
+  for (let x = 4; x < 60; x += 4) for (let y = 4; y < 60; y += 4) d.items.push({id:"v" + x + "-" + y, kind:"via", x, y, diameter:1, drill:.5, net:"SIG"});
+  const poly = PP.make([[1,1],[59,1],[59,59],[1,59]], {id:"plane", layer:"Top", net:""});
+  d.items.push(poly);
+  PP.apply(d, defs, {reuse:false});
+  const fill = (id, a, b) => ({...D.keepoutItem({type:"fill", a, b}, {layer:"all"}), id});
+  const keeps = [
+    fill("in-copper", [5.6,5.6], [6.4,6.4]),      // no copper edge nearby: inside the copper
+    fill("on-void", [4.4,3.8], [5.4,4.2]),        // crosses the edge of a via's clearance void
+    fill("in-void", [8.2,7.95], [8.4,8.05]),      // inside a void: no copper
+    fill("outside", [70,70], [72,72]),
+    fill("corner", [58.5,58.5], [61,61]),         // over the copper's outer corner
+    {id:"across", kind:"track", layer:"Top", net:"", width:.2, keepout:true, points:[[0,30.3],[2.5,30.3]]},
+    {id:"beside", kind:"track", layer:"Top", net:"", width:.1, keepout:true, points:[[10.2,9.9],[10.2,10.1]]},
+  ];
+  d.items.push(...keeps);
+  const copper = D.itemFeatures(poly, defs, d).filter(f => f.poured);
+  const edges = copper.reduce((n, f) => n + f.pts.length + (f.holes || []).reduce((m, h) => m + h.length, 0), 0);
+  assert.ok(copper.length && edges > 2000, "the poured copper has thousands of edges: " + edges);
+  const want = [];
+  for (const k of keeps) {
+    const [kf] = D.itemFeatures(k, defs);
+    for (const f of copper) {const g = D.featureGap(f, kf); if (g.d <= 1e-6) {want.push({otherId:k.id, at:g.pa, otherAt:g.pb}); break;}}
+  }
+  const got = D.keepoutViolations(d, defs, {limit:Infinity}).filter(v => v.id === poly.id);
+  assert.deepEqual(got.map(v => v.otherId), want.map(v => v.otherId));
+  assert.deepEqual(got.map(v => v.otherId), ["in-copper", "on-void", "corner", "across", "beside"]);
+  got.forEach((v, k) => {
+    for (const [a, b] of [[v.at, want[k].at], [v.otherAt, want[k].otherAt]]) { close(a[0], b[0], v.otherId + " witness x"); close(a[1], b[1], v.otherId + " witness y"); }
+  });
+}
+
 // A narrow query retains authored keep-out order, an inclusive box contact,
 // layer restrictions and exact witness points even when most keep-outs are distant.
 {

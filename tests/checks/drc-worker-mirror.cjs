@@ -134,6 +134,8 @@ function differential() {
   const runs = [
     [{UNDODEL:"1", STRICT:"1"}, "1"], [{SCH:"1", STRICT:"1"}, "1"], [{SCH:"1", STRICT:"1", SCOPED:"1"}, "2"],
     [{EXTRA:"1", ORDER:"1"}, "1", "40"], [{EXTRA:"1", SCOPED:"1"}, "101", "30"],
+    // As the editor: partial replies filled from held findings, and a Manual DRC after every third step.
+    [{MANUAL:"1", EXTRA:"1", ORDER:"1"}, "3", "40"], [{MANUAL:"1", UNDODEL:"1", STRICT:"1"}, "1"], [{MANUAL:"1", BOARD:"bench", EXTRA:"1", ORDER:"1"}, "7", "30"],
   ];
   for (const [env, seed, steps = "30"] of runs) {
     const label = JSON.stringify(env) + " seed " + seed;

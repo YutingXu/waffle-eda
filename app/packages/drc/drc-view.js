@@ -145,8 +145,26 @@ globalThis.WaffleDRCView = (() => {
       byNumber.set(numbers[k], kept);
       return kept;
     }));
-    identities.set(d, {worker:checked.worker, byNumber});
+    identities.set(d, {worker:checked.worker, mark:checked.mark, byNumber});
     return out;
+  }
+  // An online reply leaves out the findings of the reply the request named (have), which the editor
+  // still holds by number: put them back, so every reader sees whole lists. Null when they are not
+  // the ones held (the caller then asks for every finding).
+  function whole(d, checked, have) {
+    if (!checked.partial) return checked;
+    const held = identities.get(d);
+    if (!held || have == null || held.mark !== have || held.worker !== checked.worker) return null;
+    let complete = true;
+    const fill = (fresh, numbers) => {
+      if (!fresh || !numbers) return fresh;
+      let k = 0;
+      const list = Array.from(numbers, n => held.byNumber.get(n) ?? fresh[k++]);
+      if (k !== fresh.length || list.includes(undefined)) complete = false;
+      return list;
+    };
+    const violations = fill(checked.violations, checked.serials), pours = fill(checked.pours, checked.pourSerials);
+    return complete ? {...checked, violations, pours, partial:false} : null;
   }
   function clearPublished(id) {
     for (const source of ["drc", "drc-waived", "drc-net"]) globalThis.WaffleChecks?.clear?.(id, source);
@@ -227,8 +245,10 @@ globalThis.WaffleDRCView = (() => {
         ...(d.drcWaivers?.length ? ["WaffleDRCWaivers"] : [])].filter(name => !globalThis[name]);
       if (modules.length) await WaffleLazy.need(modules);
       const version = boardVersion(d), session = sessionFor(d);
-      return WaffleLivePourClient.check(d,host.defs(),project,still,
-        {operation,version,outer:boardOuter(version,key),budget,keep:session.keep,...options},session);
+      const ask = have => WaffleLivePourClient.check(d,host.defs(),project,still,
+        {operation,version,outer:boardOuter(version,key),budget,keep:session.keep,have,...options},session);
+      const have = operation === "online" ? identities.get(d)?.mark : undefined, checked = await ask(have);
+      return whole(d, checked, have) ?? ask();
     };
     return job.promise = run().finally(() => {if (state.job === job) state.job = null;});
   }
@@ -263,10 +283,14 @@ globalThis.WaffleDRCView = (() => {
   }
   const boardVersion = d => globalThis.WaffleUndoStore?.documentVersions?.(d, host.project(), true) ??
     globalThis.WaffleUndoStore?.verifiedDocumentVersions?.(d, host.project());
-  const boardOuter = (v, fallback) => v ? [v.floor, v.outer, v.project, v.parameters, v.library].join("/") : fallback;
+  // The journal's outer count moves with every change outside a board's items. Where the journal also
+  // counts the records that only changed stored length-tuning meanders (meanders), those are left out:
+  // only the tuning tool reads meander records, no rule does, so they do not repeat a whole-board pass.
+  const outerOf = v => v.outer - (v.meanders || 0);
+  const boardOuter = (v, fallback) => v ? [v.floor, outerOf(v), v.project, v.parameters, v.library].join("/") : fallback;
   function stamp(d) {
     const v = boardVersion(d);
-    return v ? [v.floor, v.items, v.outer, v.project, v.parameters, v.library, v.pours].join("/") : host?.revision?.() ?? 0;
+    return v ? [v.floor, v.items, outerOf(v), v.project, v.parameters, v.library, v.pours].join("/") : host?.revision?.() ?? 0;
   }
   const current = d => !!d && checks.get(d)?.readyAt === stamp(d);
   const holdsBatch = (state, key) => !!state?.heldBatch && state.readyAt === key;
@@ -340,7 +364,7 @@ globalThis.WaffleDRCView = (() => {
     if (hosted()) return s.onlineAt !== key && !(manual?.doc === d && manual.stays()) && !(s.job?.operation === "online" && s.job.key === key);
     const a = s.version, b = boardVersion(d);
     // A batch that omitted an online check leaves the engine unseeded at the same document version.
-    return s.engine.at() == null || !a || !b || a.seq < b.floor || a.seq > b.seq || a.items !== b.items || a.outer !== b.outer ||
+    return s.engine.at() == null || !a || !b || a.seq < b.floor || a.seq > b.seq || a.items !== b.items || outerOf(a) !== outerOf(b) ||
       a.project !== b.project || a.parameters !== b.parameters || a.library !== b.library || a.pours !== b.pours || s.engine.pending() ||
       s.extra?.F !== extrasFor(d) || s.waivers !== globalThis.WaffleDRCWaivers ||
       s.polygons !== globalThis.WafflePolygonPour || s.paths !== globalThis.WaffleReturnPath;
@@ -584,7 +608,7 @@ globalThis.WaffleDRCView = (() => {
   }
   function certsStamp(d) {
     const v = boardVersion(d);
-    return v ? [v.floor, v.items, v.outer, v.project, v.library].join("/") : null;
+    return v ? [v.floor, v.items, outerOf(v), v.project, v.library].join("/") : null;
   }
   let poursLoad = null;
   // Diagnostics are owned by the online check. The marker renderer can remain cold, even if the

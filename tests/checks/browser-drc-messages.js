@@ -155,6 +155,7 @@ async function warmWorker(page) {
         const reply = e => {
           if (e.data.type !== "result" || e.data.id !== data.id) return;
           call.mode = e.data.result?.mode;
+          call.partial = e.data.result?.partial; call.sent = e.data.result?.violations?.length; call.all = e.data.result?.serials?.length;
           this.removeEventListener("message", reply);
         };
         this.addEventListener("message", reply);
@@ -239,7 +240,84 @@ async function warmWorker(page) {
     assert.ok(online.length >= 8 && online.every(c => c.incremental), "every online check used the mirror");
     assert.ok(online.every(c => c.mode == null || c.mode === "incremental" || c.mode === "none"),
       "every completed online check was incremental: " + JSON.stringify(online));
+    // A reply leaves out the findings the editor holds from the reply it named.
+    const partial = online.filter(c => c.partial);
+    assert.ok(partial.length >= 4 && partial.some(c => c.all > 0 && c.sent < c.all), "online replies carry only new findings: " + JSON.stringify(online));
   } finally {await page.evaluate(() => warm.restore());}
+}
+
+// A record that only changes stored length-tuning meanders does not repeat the whole-board pass: the
+// journal counts such records (documentVersions().meanders). Any other change outside the items does.
+async function meanderRecords(page) {
+  await page.evaluate(async () => {
+    const h = WaffleNavHost, A = Waffle, U = WaffleUndoStore, p = A.project("Meanders", []);
+    const track = (id, net, y) => ({id,kind:"track",layer:"Top",net,width:.2,points:[[0,y],[10,y]]});
+    p.documents = [{...A.sheet("pcb","Meander board"),id:"meander-board",outline:[[-2,-2],[12,-2],[12,12],[-2,12]],
+      items:[track("a","A",0),track("b","B",.05),track("c","C",9)]}];
+    const log = window.meander = {modes:[]};
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (data, ...rest) {
+      if (data?.type === "drc" && data.operation === "online") {
+        const reply = e => {
+          if (e.data.type !== "result" || e.data.id !== data.id) return;
+          log.modes.push(e.data.result?.mode);
+          this.removeEventListener("message", reply);
+        };
+        this.addEventListener("message", reply);
+      }
+      return post.call(this, data, ...rest);
+    };
+    log.restore = () => {Worker.prototype.postMessage = post;};
+    await h.replaceProject(p,{force:true,dirty:false});
+    U.sync(h.project());
+    await WaffleDRCView.run();
+  });
+  const settled = () => page.waitForFunction(() => WaffleDRCView.status() === null);
+  const step = async edit => {
+    const before = await page.evaluate(() => meander.modes.length);
+    await page.evaluate(edit);
+    await page.waitForFunction(n => meander.modes.length > n, before);
+    await settled();
+    return page.evaluate(n => meander.modes.slice(n), before);
+  };
+  const counts = () => page.evaluate(() => {const v = WaffleUndoStore.documentVersions(WaffleNavHost.doc()); return {outer:v.outer, meanders:v.meanders};});
+  try {
+    await settled();
+    const start = await counts();
+    // A tuning commit: the meander record and the retuned track, in one edit.
+    const tuned = await step(() => {
+      const h = WaffleNavHost, board = h.doc();
+      h.edit(() => {
+        board.lengthTuning = {version:1, groups:[], targets:{}, meanders:[{id:"m1", kind:"single", net:"C", source:{trackId:"c"}}]};
+        board.items.find(i => i.id === "c").points = [[0,9],[5,9.4],[10,9]];
+      });
+    });
+    const first = await counts();
+    assert.ok(first.outer > start.outer && first.outer - start.outer === first.meanders - start.meanders, "the journal counts the commit's record outside the items as a meander record: " + JSON.stringify([start, first]));
+    assert.ok(tuned.length && tuned.every(mode => mode === "incremental" || mode === "none"), "a tuning commit is checked incrementally: " + JSON.stringify(tuned));
+    // A later commit on the same store: another meander record and the track again.
+    const again = await step(() => {
+      const h = WaffleNavHost, board = h.doc();
+      h.edit(() => {board.lengthTuning.meanders.push({id:"m2", kind:"single", net:"C", source:{trackId:"c"}});
+        board.items.find(i => i.id === "c").points = [[0,9],[10,9]];});
+    });
+    const second = await counts();
+    assert.ok(second.outer > first.outer && second.outer - first.outer === second.meanders - first.meanders, "a later meander record is counted too: " + JSON.stringify([first, second]));
+    assert.ok(again.length && again.every(mode => mode === "incremental" || mode === "none"), "a later tuning commit is checked incrementally: " + JSON.stringify(again));
+    // Changes outside the items that rules do read: a tuning target and the outline both check the whole board.
+    const target = await step(() => {
+      const h = WaffleNavHost, board = h.doc();
+      h.edit(() => {board.lengthTuning.targets = {C:{length:12, tolerance:.1}};});
+    });
+    assert.equal((await counts()).meanders, second.meanders, "a tuning target is not a meander record");
+    assert.ok(target.includes("full"), "a tuning target repeats the whole-board pass: " + JSON.stringify(target));
+    const outline = await step(() => {
+      const h = WaffleNavHost, board = h.doc();
+      h.edit(() => {board.outline = [[-2,-2],[12,-2],[12,12.5],[-2,12.5]];});
+    });
+    assert.ok(outline.includes("full"), "an outline edit repeats the whole-board pass: " + JSON.stringify(outline));
+    assert.ok(await page.evaluate(() => WaffleDRCView.violations("meander-board").some(v => v.type === "clearance")), "the findings are still published");
+  } finally {await page.evaluate(() => meander.restore());}
 }
 
 // The first Manual DRC after opening a board, before anything recorded the journal.
@@ -543,6 +621,7 @@ async function run(browser) {
     await supersedeRunningBatch(page);
     await incrementalWorker(page);
     await warmWorker(page);
+    await meanderRecords(page);
     await freshManual(page);
     await hudAfterManual(page);
     await supersededManualOffline(page);

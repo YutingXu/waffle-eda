@@ -5,7 +5,9 @@
 // Env: BOARD=bench (dense board), SCOPED=1 (component-scoped rules), EXTRA=1 (schematic, in-place rule,
 // outline and undone-delete edits, and checks superseded by the next edit), UNDODEL=1 / SCH=1 (scripted
 // list-order and other-document edits), STRICT=1 (a scripted step must not reset the mirror),
-// ORDER=1 (pour findings in the same order), NOPC=1 (leave out Polygon Connect), STACK=1, DBG=1, WHY=1.
+// ORDER=1 (pour findings in the same order), NOPC=1 (leave out Polygon Connect), STACK=1, DBG=1, WHY=1,
+// MANUAL=1 (the persistent client works as the editor does: it names the reply whose findings it holds
+// and fills a partial reply from them, and a Manual DRC re-seeds the engine after every third step).
 const assert = require("node:assert/strict");
 const {Worker} = require("node:worker_threads");
 const {readFileSync} = require("node:fs");
@@ -89,10 +91,30 @@ const edit = fn => {U.checkpoint(H, F, U.mark(p)); fn(); U.record(p);};
 const key = v => JSON.stringify(Object.keys(v).sort().filter(k => !["detail"].includes(k)).map(k => [k, v[k]]));
 const list = l => (l || []).filter(v => v.type !== "short").map(key).sort();
 const persistent = WaffleLivePourClient.create(port);
-async function run(client) {
+const editor = process.env.MANUAL ? {held: null, partial: 0, kept: 0, manual: 0} : null;
+async function run(client, operation = "online") {
   const version = U.documentVersions(doc, p, true);
   const outer = [version.floor, version.outer, version.project, version.parameters, version.library].join("/");
-  return client.check(doc, defs, p, U, () => true, {operation: "online", version, outer, preferences: {}, checkPours: true, budget: 30});
+  const mine = editor && client === persistent, have = mine && operation === "online" ? editor.held?.mark : undefined;
+  let r = await client.check(doc, defs, p, U, () => true, {operation, version, outer, preferences: {}, checkPours: true, seedOnline: true, budget: 30, have});
+  if (!mine) {assert.ok(!r.partial, "a request that names no reply gets every finding"); return r;}
+  if (r.partial) {
+    // As drc-view.js whole(): the findings left out are the held ones, by number.
+    const fill = (fresh, numbers) => {
+      if (!fresh || !numbers) return fresh;
+      let k = 0;
+      const list = Array.from(numbers, n => editor.held.byNumber.get(n) ?? fresh[k++]);
+      assert.ok(k === fresh.length && !list.includes(undefined), "a partial reply leaves out exactly the held findings");
+      editor.kept += list.length - fresh.length;
+      return list;
+    };
+    r = {...r, violations: fill(r.violations, r.serials), pours: fill(r.pours, r.pourSerials)};
+    editor.partial++;
+  }
+  const byNumber = new Map();
+  for (const [list, numbers] of [[r.violations ?? r.list, r.serials], [r.pours, r.pourSerials]]) if (list && numbers) list.forEach((v, k) => byNumber.set(numbers[k], v));
+  editor.held = {mark: r.mark, byNumber};
+  return r;
 }
 const modes = {};
 function compare(label, inc, full) {
@@ -116,6 +138,12 @@ function compare(label, inc, full) {
      if (process.env.DBG) console.log("initial", first.mode, list(first.violations).length);}
     const log = globalThis.historyLog = [];
     // Each step: the persistent worker's incremental result against a fresh worker's full check.
+    // A Manual DRC of the board just checked keeps the engine's item extents; the next steps' checks use them.
+    const manual = async () => {
+      if (!editor || ++editor.manual % 3) return;
+      const m = await run(persistent, "batch");
+      assert.ok(m.seeded && !m.partial, "a Manual DRC seeds the engine and carries every finding");
+    };
     const checked = async label => {
       sent.length = 0;
       const r = await run(persistent), wire = sent.includes("reset") ? "snapshot" : "delta";
@@ -125,6 +153,7 @@ function compare(label, inc, full) {
       compare(label, r, full);
       console.log(label, r.mode, wire, "pour:" + (r.pourMode || "-"));
       if (process.env.STRICT && wire !== "delta") throw Error(label + ": the mirror was reset");
+      await manual();
       return r;
     };
     if (process.env.SCH) {
@@ -200,8 +229,11 @@ function compare(label, inc, full) {
       let full;
       try {full = await run(fresh);} finally {fresh.close();}
       compare("step " + n + " (" + what + ", mode " + inc.mode + ")\n  history: " + log.slice(-6).join(", "), inc, full);
+      await manual();
     }
-    console.log("ok seed " + SEED + " " + JSON.stringify(Object.entries(modes).sort(), null, 0) + " pours=" + (doc.pcbDrawing.pours || []).length);
+    if (editor) assert.ok(editor.partial > 0 && editor.kept > 0, "online replies left out the findings the editor held: " + JSON.stringify({partial: editor.partial, kept: editor.kept}));
+    console.log("ok seed " + SEED + " " + JSON.stringify(Object.entries(modes).sort(), null, 0) + " pours=" + (doc.pcbDrawing.pours || []).length +
+      (editor ? " partial replies=" + editor.partial + " kept findings=" + editor.kept : ""));
   } catch (e) {
     console.log("FAIL seed " + SEED + ": " + e.message + "\n  history: " + (globalThis.historyLog || []).slice(-8).join(", ") + "\n" + e.stack);
     process.exitCode = 1;
