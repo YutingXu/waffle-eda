@@ -1,0 +1,64 @@
+"use strict";
+// The design worker's mirror (app/shell/loader-workers/design-worker.js): a board's fields replaced in
+// place, with the poured regions the sender did not send again taken from the ones held here.
+// Node: node tests/workers/design-worker-mirror.cjs
+const assert=require("node:assert/strict");
+const posted=[];
+globalThis.postMessage=message=>posted.push(message);
+globalThis.importScripts=()=>{};
+require("../../app/shell/loader-workers/design-worker.js");
+const send=data=>globalThis.onmessage({data});
+const settle=()=>new Promise(resolve=>setTimeout(resolve,0));
+const region=net=>({net,data:"copper of "+net});
+
+(async()=>{
+  const U=WaffleUndoStore;
+  send({type:"begin",generation:1,reset:true,revision:1,ids:["b"],fields:{name:"Mirror"},library:true,assembly:1});
+  send({type:"definitions",rows:[]});
+  send({type:"document",index:0,pours:2,fields:{id:"b",kind:"pcb",grid:1,
+    pcbDrawing:{pours:[region("a"),region("b"),region("c")],pourSignatures:{p:"s1"}}}});
+  send({type:"items",index:0,rows:Array.from({length:5},(_,i)=>({id:"i"+i,kind:"track",width:.2}))});
+  send({type:"commit",generation:1});
+  await settle();
+  const doc=U.root().documents[0], objects=doc.items, positions=U.itemPositions(doc), [a,,c]=doc.pcbDrawing.pours;
+  assert.deepEqual({...U.documentVersions(doc)},{seq:1,floor:1,items:1,outer:1,pours:2,project:1,library:1,parameters:1,assembly:1});
+
+  // A refill: new fields, one new region, two kept by their place, one dropped. No object is sent.
+  send({type:"begin",generation:2,revision:2,ids:["b"],assembly:1});
+  send({type:"fields",index:0,pours:3,fields:{id:"b",kind:"pcb",pcbDrawing:{pours:null,pourSignatures:{p:"s2"}}},
+    regions:{keep:Int32Array.of(2,-1,0),fresh:[region("b2")]}});
+  send({type:"commit",generation:2});
+  await settle();
+  assert.equal(U.root().documents[0],doc,"the document is kept");
+  assert.equal(doc.items,objects);
+  assert.equal(U.itemPositions(doc),positions,"with its objects and their index");
+  assert.equal(doc.pcbDrawing.pours.length,3);
+  assert.equal(doc.pcbDrawing.pours[0],c,"a kept region is the one the worker holds");
+  assert.equal(doc.pcbDrawing.pours[2],a);
+  assert.deepEqual(doc.pcbDrawing.pours[1],region("b2"));
+  assert.deepEqual(doc.pcbDrawing.pourSignatures,{p:"s2"});
+  assert.equal(Object.hasOwn(doc,"grid"),false,"a field the board no longer has is removed");
+  const v=U.documentVersions(doc);
+  assert.deepEqual([v.seq,v.items,v.outer,v.pours],[2,1,2,3],"readers see new fields and the same objects");
+  assert.equal(U.recordedChanges(doc,1).ids.size,0);
+
+  // Fields and an object edit in one stream.
+  send({type:"begin",generation:3,revision:3,ids:["b"],assembly:1});
+  send({type:"fields",index:0,pours:4,fields:{id:"b",kind:"pcb",grid:.5,pcbDrawing:{pours:null}},regions:{keep:Int32Array.of(1),fresh:[]}});
+  send({type:"updates",index:0,rows:[["i2",{id:"i2",kind:"track",width:.3}]]});
+  send({type:"commit",generation:3});
+  await settle();
+  assert.equal(doc.grid,.5);
+  assert.deepEqual(doc.pcbDrawing.pours,[region("b2")]);
+  assert.equal(doc.items[2].width,.3);
+  assert.deepEqual([...U.recordedChanges(doc,2).ids],["i2"]);
+  assert.deepEqual(posted,[],"no stream failed");
+
+  // A place the worker does not hold fails the stream instead of installing a hole.
+  send({type:"begin",generation:4,revision:4,ids:["b"],assembly:1});
+  send({type:"fields",index:0,pours:5,fields:{id:"b",kind:"pcb",pcbDrawing:{pours:null}},regions:{keep:Int32Array.of(7),fresh:[]}});
+  send({type:"commit",generation:4});
+  await settle();
+  assert.equal(posted[0]?.type,"sync-error");
+  console.log("PASS design worker mirror keeps a board's objects and held regions when only its fields change");
+})().catch(error=>{console.error(error);process.exitCode=1;});
