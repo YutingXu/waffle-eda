@@ -26,7 +26,7 @@ globalThis.WaffleLibraryImportKiCad = (() => {
   const obj = v => v !== null && typeof v === "object" && !Array.isArray(v);
   const isL = Array.isArray;
   const clone = v => JSON.parse(JSON.stringify(v));
-  const LIMITS = Object.freeze({symbolFile: 64 * 1024 * 1024, footprintFile: 8 * 1024 * 1024, symbols: 50000, extendsDepth: 8, properties: 200, text: 4096});
+  const LIMITS = Object.freeze({symbolFile: 64 * 1024 * 1024, footprintFile: 8 * 1024 * 1024, symbols: 50000, extendsDepth: 8, properties: 200, text: 4096, fpFilters: 64, fpFilterLength: 256});
   const isSym = n => /\.kicad_sym$/i.test(n), isMod = n => /\.kicad_mod$/i.test(n);
   const handles = n => isSym(n) || isMod(n);
   const baseName = p => String(p || "").split(/[\\/]/).pop();
@@ -103,7 +103,7 @@ globalThis.WaffleLibraryImportKiCad = (() => {
     F()?.resetBudget?.();
     const geo = K().symbolGeometry(chain[chain.length - 1].node, bodyAudit);
     const footprint = str(props.Footprint).trim(), parameters = searchParameters(props);
-    const fpFilters = str(props.ki_fp_filters).trim().split(/\s+/).filter(Boolean);
+    const fpFilters = str(props.ki_fp_filters).trim().split(/\s+/).filter(Boolean).slice(0, LIMITS.fpFilters);
     const def = {id: id(), name: entry.name, description: str(props.Description || props.ki_description), category: categoryOf(library),
       prefix: str(props.Reference || "U").replace(/[?\d]+$/, "").replace(/[^A-Za-z#_]/g, "") || "U", value: str(props.Value || entry.name), symbol: geo.symbol,
       ...(footprint ? {footprintName: footprint.split(":").pop()} : {}), parameters,
@@ -228,13 +228,42 @@ globalThis.WaffleLibraryImportKiCad = (() => {
   const r3 = v => Math.round(Number(v || 0) * 1000);
   const geometry = fp => JSON.stringify((fp?.pads || []).map(p => [String(p.number ?? ""), r3(p.x), r3(p.y), r3(p.w), r3(p.h), p.shape || "",
     r3(p.drill), r3(p.angle), r3(p.slotLength), r3(p.slotAngle), p.plated !== false, p.layer || "", !!p.noPaste, !!p.tent?.top, !!p.tent?.bottom]).sort());
-  const globToRegex = pattern => {
-    const escaped = String(pattern || "").replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".");
-    return new RegExp("^" + escaped + "$", "i");
-  };
+  // Iterative two-pointer '*'/'?' glob matcher (case-insensitive, O(n*m) worst-case, zero regex backtracking).
+  function globMatch(pattern, text) {
+    const p = String(pattern || "").toLowerCase();
+    const s = String(text || "").toLowerCase();
+    let pi = 0, si = 0, star = -1, match = 0;
+    const plen = p.length, slen = s.length;
+    while (si < slen) {
+      if (pi < plen && (p[pi] === "?" || p[pi] === s[si])) {
+        pi++;
+        si++;
+      } else if (pi < plen && p[pi] === "*") {
+        while (pi + 1 < plen && p[pi + 1] === "*") pi++;
+        star = pi;
+        match = si;
+        pi++;
+      } else if (star !== -1) {
+        pi = star + 1;
+        match++;
+        si = match;
+      } else {
+        return false;
+      }
+    }
+    while (pi < plen && p[pi] === "*") pi++;
+    return pi === plen;
+  }
   function matchFpFilters(filters, footprints, excludeName) {
     if (!Array.isArray(filters) || !filters.length || !footprints.length) return [];
-    const regs = filters.map(f => ({hasColon: f.includes(":"), re: globToRegex(f)}));
+    const patterns = [];
+    for (const raw of filters) {
+      if (patterns.length >= LIMITS.fpFilters) break;
+      const pat = String(raw || "").trim();
+      if (!pat || pat.length > LIMITS.fpFilterLength) continue;
+      patterns.push({hasColon: pat.includes(":"), pat});
+    }
+    if (!patterns.length) return [];
     const excl = String(excludeName || "").trim().toUpperCase();
     const out = [], seen = new Set(excl ? [excl] : []);
     for (const f of footprints) {
@@ -243,7 +272,7 @@ globalThis.WaffleLibraryImportKiCad = (() => {
       const up = name.toUpperCase();
       if (seen.has(up)) continue;
       const full = f.library ? f.library + ":" + name : name;
-      if (regs.some(({hasColon, re}) => re.test(hasColon ? full : name))) {
+      if (patterns.some(({hasColon, pat}) => globMatch(pat, hasColon ? full : name))) {
         seen.add(up);
         out.push(f);
       }
@@ -411,5 +440,5 @@ globalThis.WaffleLibraryImportKiCad = (() => {
     const {library, report} = pair(input, {existing: options.existing, libraryOrigins: options.libraryOrigins});
     mine.forEach(([r], k) => { delete r.kicadLibrary; r.library = k ? [] : library; r.notes = k ? [] : report.notes.slice(); if (!k) r.pairing = report; });
   }
-  return Object.freeze({LIMITS, handles, properties, searchParameters, footprintLibrary, symbolLibrary, parseSymbols, chainOf, buildSymbol, buildLibraries, readSymbols, readFootprint, model3d, join, pair, read, link, geometry});
+  return Object.freeze({LIMITS, handles, properties, searchParameters, footprintLibrary, symbolLibrary, parseSymbols, chainOf, buildSymbol, buildLibraries, readSymbols, readFootprint, model3d, globMatch, join, pair, read, link, geometry});
 })();
