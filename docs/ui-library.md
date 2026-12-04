@@ -241,7 +241,7 @@ The `.ui-choice` label paints checked borders or halos around its native radio. 
 - **Use** a badge for a state label (Draft, Stale, Offline), a count beside a label or tab, and a dot for a live or connection state beside text.
 - **Markup** `<span class="ui-badge" data-tone="warning">Stale</span>`, `<span class="ui-count">12</span>` (`data-tone="danger" data-strong` gives the solid red count), `<span class="ui-dot" data-tone="success" data-pulse>` (`data-pulse` adds a still halo for a live state; `data-tone="insight"` is the Design Insights violet for hint-tier problems). `K.badge(text, tone)`, `K.count(n, {tone, strong})`, `K.dot(tone, {pulse, label})`.
 - **Tokens** status ink on its tint (`--success` on `--tint-success`, and so on), `--r-pill`, `--fs-11` (`--fs-10` for counts).
-- **Outline** `.ui-badge[data-outline]` is the compact outline label for fabrication profiles. In a selected row it follows the row's selection ink.
+- **Outline** `.ui-badge[data-outline]` is the compact outline label for fabrication profiles. In a selected row it follows the row's selection ink, and filled `.ui-badge` and non-strong `.ui-count` pills switch to a transparent, selection-ink outlined face so they stay readable over `--selection`.
 - **Don't** use a badge as a button.
 
 <a id="avatar"></a>
@@ -252,7 +252,7 @@ The `.ui-choice` label paints checked borders or halos around its native radio. 
 - **Use** for a person's initials in collaboration presence and for an extension's monogram. An avatar is an identity, not a status: use a badge or a dot for state.
 - **Markup** `<span class="ui-avatar" data-hue="2" role="img" aria-label="Ada has this open">A</span>`, or `K.avatar(text, {hue, size, shape, state, label})`. `data-hue` 0–4 gives ink on its tint (accent, info, success, insight, danger); pick it from a stable hash of the person's or extension's id. Without a hue the avatar is neutral (`--raised`).
 - **Sizes** 24 px by default, `data-size=sm` 14 px (beside a document row), `data-size=lg` 32 px (an extension card). Round with a hairline `--line-strong` ring; `data-shape=square` is a monogram with `--r-md` corners and no ring.
-- **States** `data-state=active` rings it in its own ink (editing), `away` fades it (viewing), `stale` fades and strikes it (a lock left behind).
+- **States** `data-state=active` rings it in its own ink (editing), `away` softens it to a dashed ring without fill (viewing, keeps full text contrast), `stale` fades and strikes it (a lock left behind).
 - **Tokens** `--raised`, `--line-strong`, `--tint-*`, `--r-pill`, `--r-md`, `--fw-semibold`.
 
 <a id="overlay-label"></a>

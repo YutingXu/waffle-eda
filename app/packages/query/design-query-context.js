@@ -147,7 +147,7 @@ globalThis.WaffleDesignQueryContext = (() => {
       return;
     }
     const row = subject(doc, item, ctx);
-    if (accept.parent) yield row;
+    if (accept.parent && !G.Waffle?.isImplicitWire?.(item)) yield row;
     if (accept.terminals && row.kind === "part") yield* terminalSubjects(row);
   }
   function family(row,defs) {

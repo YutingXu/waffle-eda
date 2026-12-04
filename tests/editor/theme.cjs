@@ -60,6 +60,129 @@ for(const id of ["light","hc","classic"]){
   assert.ok(C.contrast(t.accent,t.panel)>=3,id+" accent on panel");
 }
 
+// Composited tinted badges, counts, avatars and notices meet WCAG AA (4.5:1) over panel, chrome and
+// panel-head across all 12 built-in themes (4 CSS presets + 8 library themes) and all built-in accents.
+// Tint percentages are parsed from the authored CSS and verified against WaffleThemes.TINT_ALPHA.
+{
+  require("../../app/shell/prefs-theme-i18n/theme-library.js");
+  const L=globalThis.WaffleThemes;
+  const controlsCss=read("controls.css");
+  const parsePct=(block,token)=>{
+    const m=new RegExp("--"+token+":color-mix\\(in srgb,[^,]+?\\s(\\d+(?:\\.\\d+)?)%,\\s*transparent\\)").exec(block);
+    assert.ok(m,"CSS defines color-mix percentage for --"+token);
+    return Number(m[1])/100;
+  };
+  const lightTintStart=themeCss.indexOf(":root:is([data-theme=light],[data-theme=classic]) {");
+  assert.ok(lightTintStart>=0,"theme.css defines light/classic tint override");
+  const lightTintBlock=themeCss.slice(lightTintStart,themeCss.indexOf("}",lightTintStart));
+  for(const [fam,block] of [["dark",rootBlock],["light",lightTintBlock]]){
+    for(const [tok,role] of [["tint-danger","status"],["tint-warning","status"],["tint-success","status"],["tint-info","status"],["tint-insight","status"],["tint-accent","accent"]]){
+      assert.equal(parsePct(block,tok),L.TINT_ALPHA[fam][role],`${fam} --${tok} matches TINT_ALPHA.${fam}.${role}`);
+    }
+  }
+  const btnStart=controlsCss.indexOf(":root:not([data-theme=hc],[data-theme-id=hc-light],[data-hc]) {");
+  assert.ok(btnStart>=0,"controls.css defines --button-face excluding HC themes");
+  const btnPct=parsePct(controlsCss.slice(btnStart,controlsCss.indexOf("}",btnStart)),"button-face");
+  assert.equal(btnPct,L.TINT_ALPHA.dark.neutral,"--button-face matches dark neutral alpha");
+  assert.equal(btnPct,L.TINT_ALPHA.light.neutral,"--button-face matches light neutral alpha");
+
+  const INSIGHT={};
+  for(const id of T.PRESET_IDS){
+    const block=id==="dark"?rootBlock:themeCss.slice(themeCss.indexOf(":root[data-theme="+id+"] {"),themeCss.indexOf("}",themeCss.indexOf(":root[data-theme="+id+"] {")));
+    const pick=k=>{const m=new RegExp("--"+k+":([^;]+);").exec(block);assert.ok(m,id+" defines --"+k);return m[1].trim();};
+    INSIGHT[id]={insight:pick("insight"),"insight-ink":pick("insight-ink")};
+  }
+  const checkAllTones=(id,tokens,base,family,hc)=>{
+    const alpha=L.TINT_ALPHA[family];
+    const t={...tokens,...INSIGHT[base]};
+    const tones=[
+      ["neutral",t.muted,hc?{solid:t.soft}:{tint:t.ink,a:alpha.neutral}],
+      ["success",t["ok-ink"],{tint:t["ok-ink"],a:alpha.status}],
+      ["warning",t.warning,{tint:t.warning,a:alpha.status}],
+      ["danger",t.danger,{tint:t.danger,a:alpha.status}],
+      ["info",t.info,{tint:t.info,a:alpha.status}],
+      ["accent",t["accent-text"],{tint:t.accent,a:alpha.accent}],
+      ["insight",t["insight-ink"],{tint:t.insight,a:alpha.status}],
+      ["notice-neutral",t.ink,hc?{solid:t.soft}:{tint:t.ink,a:alpha.neutral}],
+      ["notice-success",t.ink,{tint:t["ok-ink"],a:alpha.status}],
+      ["notice-warning",t.ink,{tint:t.warning,a:alpha.status}],
+      ["notice-danger",t.ink,{tint:t.danger,a:alpha.status}],
+      ["notice-info",t.ink,{tint:t.info,a:alpha.status}],
+      ["notice-accent",t.ink,{tint:t.accent,a:alpha.accent}],
+      ["avatar-neutral",t.ink,{solid:t.raised}],
+      ["count-danger-strong",t["on-danger"],{solid:t["danger-fill"]}],
+      ["selected-row-badge",t["selection-ink"],{solid:t.selection}]
+    ];
+    for(const [name,fg,spec] of tones)for(const surf of L.TINT_SURFACES){
+      const fill=spec.solid?C.hex(spec.solid):C.mix(t[surf],spec.tint,spec.a);
+      const r=C.contrast(fg,fill);
+      assert.ok(r>=4.5,`${id} ${name} on ${surf}: ${r.toFixed(2)}:1 (fg=${fg} fill=${fill})`);
+    }
+  };
+  for(const id of T.PRESET_IDS)checkAllTones(id,T.tokensFor({...T.DEFAULTS,preset:id,followSystem:false}),id,T.PRESETS[id].family,id==="hc");
+  for(const id of L.BUILTIN_IDS){
+    const r=L.resolved(id);
+    checkAllTones(id,r.tokens,r.base,r.family,r.type==="hc-dark"||r.type==="hc-light");
+  }
+  for(const id of T.PRESET_IDS){
+    const aa=L.TINT_ALPHA[T.PRESETS[id].family].accent;
+    for(const a of T.ACCENTS){
+      const t=T.tokensFor({...T.DEFAULTS,preset:id,accent:a.hex,followSystem:false});
+      assert.ok(C.contrast(t["selection-ink"],t.selection)>=4.5,`${id} accent ${a.id} selected-row badge`);
+      for(const surf of L.TINT_SURFACES){
+        const fill=C.mix(t[surf],t.accent,aa),r=C.contrast(t["accent-text"],fill);
+        assert.ok(r>=4.5,`${id} accent ${a.id} on tint-accent/${surf}: ${r.toFixed(2)}:1`);
+      }
+    }
+  }
+  // accentRoles composites translucent surfaces over panel (does not strip alpha) and follows explicit theme polarity.
+  {
+    const baseDarkAccent=T.accentRoles(T.PRESETS.dark.tokens,"dark")["accent-text"];
+    const darkPalette={...T.PRESETS.dark.tokens,hover:"#ffffff44",accent:"#0a84ff"};
+    const darkRoles=T.accentRoles(darkPalette,"dark");
+    assert.notEqual(darkRoles["accent-text"],baseDarkAccent,"translucent hover lighter than pressed nudges accent-text");
+    assert.ok(C.contrast(darkRoles["accent-text"],C.over("#ffffff44",darkPalette.panel))>=4.5,"translucent hover composited over panel");
+    // Explicit family controls the accent tint strength (14% dark vs 12% light) and polarity.
+    const borderlineDark={...T.PRESETS.dark.tokens,panel:"#303030",chrome:"#2b2b2b","panel-head":"#3b3b3b",
+      hover:"#303030",raised:"#303030","button-hover":"#303030",pressed:"#303030","layer-on":"#303030","menu-bg":"#303030",field:"#222222",
+      accent:"#7bb7ff"};
+    const asDark=T.accentRoles(borderlineDark,"dark")["accent-text"];
+    const asLight=T.accentRoles(borderlineDark,"light")["accent-text"];
+    assert.notEqual(asDark,asLight,"explicit family changes accent-text derivation");
+    assert.ok(C.contrast(asDark,C.mix(borderlineDark["panel-head"],borderlineDark.accent,.14))>=4.5,"dark 14% accent tint clears 4.5:1");
+  }
+  // Pre-paint cache invalidation: stale unversioned or older-version entries are ignored and purged,
+  // and a custom user:* light theme with an unversioned v1 cache does not clobber systemDark on upgrade.
+  {
+    const staleEntry={name:"Haze",base:"light",family:"light",scheme:"light",tokens:{panel:"#efece7",danger:"#b3261e"},syntax:{},pcb:{},sch:{}};
+    const prevResolver=L.entryFor;
+    T.useResolver(null);
+    store.set(T.CACHE,JSON.stringify({haze:staleEntry,"user:old":{...staleEntry,v:1}}));
+    store.set(T.STORE,JSON.stringify({preset:"haze"}));
+    T.useStorage(storage);
+    assert.equal(T.entry("haze"),null,"unversioned stale cache entry is ignored");
+    assert.equal(T.entry("user:old"),null,"v1 stale cache entry is ignored");
+    assert.equal(store.has(T.CACHE),false,"stale cache key is purged when no current-version entries remain");
+    // Upgrade simulation: saved custom light theme whose v1 cache entry was just purged before theme-library loads.
+    store.set(T.CACHE,JSON.stringify({"user:custom-light":staleEntry}));
+    store.set(T.STORE,JSON.stringify({preset:"user:custom-light",followSystem:false,systemLight:"user:custom-light",systemDark:"dark"}));
+    T.useStorage(storage);
+    assert.equal(T.get().preset,"user:custom-light");
+    assert.equal(T.get().systemDark,"dark","unknown-family user light theme does not clobber systemDark");
+    T.useResolver(prevResolver);
+    const customLightId=L.saveUser({"atrium-theme":1,name:"Custom Light",type:"light"},"user:custom-light");
+    assert.equal(customLightId,"user:custom-light");
+    assert.doesNotThrow(()=>T.set({fontSize:13}),"subsequent set() succeeds after v1 cache purge");
+    assert.doesNotThrow(()=>T.toggle(),"subsequent toggle() succeeds after v1 cache purge");
+    assert.equal(T.effectivePreset(),"dark","toggle switches from custom light to systemDark");
+    T.toggle();
+    assert.equal(T.effectivePreset(),"user:custom-light","toggle switches back to custom light");
+    L.removeUser(customLightId);
+    store.delete(T.STORE);
+    T.useStorage(storage);
+  }
+}
+
 // Validation: known keys only, hex colours only.
 assert.equal(T.validate({}).ok,true);
 assert.equal(T.validate([]).ok,false);

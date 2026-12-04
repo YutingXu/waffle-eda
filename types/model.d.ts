@@ -109,6 +109,7 @@ interface PcbPadFabrication {
   pasteExpansion?: number;
 }
 interface PcbPlaneRelief { expansion: number; airGap: number; width: number; entries: 2 | 4; }
+/** An internal plane. sourceLayer: its internal plane number (PLANE1-16), one per layer, set by the Altium import or by Waffle when it makes the plane. */
 interface PcbPowerPlane { sourceLayer: string; pad?: PcbPlaneRelief; via?: PcbPlaneRelief; }
 type PcbSourceTextJustification = "top-left" | "middle-left" | "bottom-left" | "top-center" | "center"
   | "bottom-center" | "top-right" | "middle-right" | "bottom-right";
@@ -176,6 +177,8 @@ interface ItemCommon {
   locked?: boolean;
   /** A graphic or track that belongs to a teardrop. */
   teardrop?: boolean;
+  /** The settings a teardrop was made with; WafflePCBEdit.settle rebuilds it with them when it goes stale. */
+  teardropStyle?: {style: "curved" | "straight"; length: number; width: number; clearance?: boolean};
   /** Schematic appearance restored from an Altium import (sch-appearance.js). */
   schPaint?: SchPaint;
   /** Fields that other modules add (import provenance, editor state...). */
@@ -211,7 +214,7 @@ interface PartItem extends ItemCommon {
   boardLabels?: PcbBoardLabel[];
   hiddenBoardLabels?: PcbBoardLabel[];
 }
-interface WireItem extends ItemCommon { kind: "wire"; points: Point[]; }
+interface WireItem extends ItemCommon { kind: "wire"; points: Point[]; implicitNet?: boolean; }
 interface BusItem extends ItemCommon { kind: "bus"; points: Point[]; }
 /** Circular geometry in model millimetres with counter-clockwise angles in degrees. Equal angles make a full circle. */
 interface CircularArc { kind: "arc"; c: Point; r: number; start: number; end: number; ccw: boolean; }

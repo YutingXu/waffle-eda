@@ -862,6 +862,11 @@ globalThis.WaffleUndoStore = (() => {
   // (lengthTuning.meanders: which tracks a tuning pattern owns, read by length tuning alone; the
   // copper is in the items). outer still counts them. A reader they cannot reach subtracts them,
   // so a meander commit costs the tracks it changed and not a whole-board pass.
+  // sourceFill counts the outer records that only set or clear a board's imported-copper flag
+  // (pcbDrawing.sourceFill: whether the stored copper is the source file's own fill, read with the
+  // poured regions). outer still counts them. A reader that reaches the flag through the board's
+  // copper alone counts them as a copper change, so the first Repour All of an imported board (it
+  // clears the flag) costs that reader the copper and not every object.
   let jlog = [], jbase = 0, floor = 0, quiet = false, outer = 0, libraryVersion = 0;
   let cleanFolder = null;
   // parameterVersion: project parameters alone (sheet fields, title blocks, board strings read them; rules,
@@ -910,7 +915,7 @@ globalThis.WaffleUndoStore = (() => {
   }
   function bumpDocument(doc, key) {
     let v = docVersions.get(doc);
-    if (!v) { v = {items: 0, outer: 0, pours: 0, meanders: 0}; docVersions.set(doc, v); }
+    if (!v) { v = {items: 0, outer: 0, pours: 0, meanders: 0, sourceFill: 0}; docVersions.set(doc, v); }
     v[key]++;
   }
   function journal(r, dir) {
@@ -933,6 +938,7 @@ globalThis.WaffleUndoStore = (() => {
       if (d) {
         bumpDocument(d, pour ? "pours" : "outer");
         if (!pour && meanderRecord(r)) bumpDocument(d, "meanders");
+        if (!pour && r.t === "k" && n.path === "pcbDrawing" && r.key === "sourceFill") bumpDocument(d, "sourceFill");
       }
       else if (n.path === "library") {
         libraryVersion++;
@@ -956,6 +962,7 @@ globalThis.WaffleUndoStore = (() => {
   function versionsOf(doc) {
     const v = docVersions.get(doc);
     return {seq: jend(), floor, items: v?.items ?? 0, outer: v?.outer ?? 0, pours: v?.pours ?? 0, meanders: v?.meanders ?? 0,
+      sourceFill: v?.sourceFill ?? 0,
       project: projectVersion, parameters: parameterVersion, library: libraryVersion, assembly: assemblyVersion};
   }
   // Scope non-item dependencies without scanning a project. A prior sequence below

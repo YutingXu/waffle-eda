@@ -154,6 +154,14 @@ interface SchematicAttachmentSession {
   apply(targetFor: (point: Point) => Point | null | undefined): Item[] | null;
   finish(): boolean;
 }
+interface WaffleBoardTransform {
+  at(p: readonly number[]): Point;
+  turn: number;
+  mirror: boolean;
+  layer(name: string): string;
+  angle(degrees?: number): number;
+  inner: number;
+}
 interface WaffleModelAPI {
   /** An authored notebook item, including its compatibility representation in the editor. */
   notebookItemKind(item: {kind?: string} | null | undefined): string | null;
@@ -242,6 +250,10 @@ interface WaffleModelAPI {
   arcSweep(arc: {start:number; end:number; ccw:boolean}): number;
   arcProjection(arc: Omit<CircularArc, "kind"|"c"> & {c:readonly number[]}, step?: number): Point[];
   transformArc(arc: CircularArc, place: (p:Point) => readonly number[], rotation?: number, mirrorX?: boolean): CircularArc;
+  /** A rigid board placement: X mirrored about `from`, turned by `turn` degrees (part angle sense), `from` moved to `to`. */
+  boardTransform(from: readonly number[], to: readonly number[], turn?: number, mirror?: boolean, inner?: number): WaffleBoardTransform;
+  /** A board item placed by a boardTransform (points, arcs, region outlines, x/y, angle; layers and spans when mirrored). */
+  transformItem<T extends object>(item: T, transform: WaffleBoardTransform, boardLayer?: (item: any) => string | null | undefined): T;
   pathArc(item: object): CircularArc | null;
   pathLength(item: object): number;
   readonly keepoutBits: Readonly<{via: number; track: number; copper: number; smdPad: number; throughPad: number}>;
@@ -290,15 +302,23 @@ interface WaffleModelAPI {
   restoreWireStretch(wire: WireItem, state?: WireStretchState): void;
   schematicAttachments(doc: WaffleDocument | DocumentBase, defs: Map<string, Definition>, terminals: Point[], selected: Set<string>, options?: SchematicAttachmentOptions): SchematicAttachmentSession;
   /** `wires` may also list pin tags (pinTags) to carry with their pins. avoidPinShorts defaults to true. */
-  transformPart(doc: WaffleDocument | DocumentBase, item: PartItem, def: Definition | undefined, change: Partial<PartItem>, wires?: (WireItem | PowerItem | PortItem | OffSheetItem | NetLabelItem)[], options?: {defs?: Map<string, Definition>; query?: (box: Box) => Item[]; junctionCopies?: Map<string, JunctionItem>; avoidPinShorts?: boolean}): (PartItem | WireItem | JunctionItem | PowerItem | PortItem | OffSheetItem | NetLabelItem)[];
+  transformPart(doc: WaffleDocument | DocumentBase, item: PartItem, def: Definition | undefined, change: Partial<PartItem>, wires?: (WireItem | PowerItem | PortItem | OffSheetItem | NetLabelItem)[], options?: {defs?: Map<string, Definition>; query?: (box: Box) => Item[]; junctionCopies?: Map<string, JunctionItem>; avoidPinShorts?: boolean; selected?: Iterable<string>}): (PartItem | WireItem | JunctionItem | PowerItem | PortItem | OffSheetItem | NetLabelItem)[];
   /** Power ports, ports, off sheet connectors and net labels placed on one of a part's pins alone. */
   pinTags(doc: WaffleDocument | DocumentBase, defs: Map<string, Definition>, item: PartItem, selected?: Set<string>, query?: (box: Box) => Item[]): (PowerItem | PortItem | OffSheetItem | NetLabelItem)[];
   /** Each schematic pin ("part id/number") mapped to the first pin of its net. */
   pinGroups(items: Item[], defs: Map<string, Definition>): Map<string, string>;
   /** True when two pinGroups results put the same pins together (a missing pin stands alone). */
   sameGroups(a: Map<string, string>, b: Map<string, string>): boolean;
+  /** Number of non-zero wire arms meeting at `p` along `points`. */
+  wireArms(p: Point, points: Point[]): number;
   /** Points along a wire, other than its ends, where objects not in `moving` touch it. */
   wireTaps(items: Item[], defs: Map<string, Definition>, wire: {id: string; points: Point[]}, moving: Set<string>): Point[];
+  /** True for a zero-length wire carrying an implicit power join (implicitNet: true). */
+  isImplicitWire(item: Item | null | undefined): boolean;
+  /** True when an implicit power join at `at` has no stationary non-junction contact and at most `maxArms` wire arms. */
+  implicitExclusive(doc: WaffleDocument | DocumentBase, defs: Map<string, Definition>, at: Point, selected: Set<string>, query?: ((box: Box) => Item[]) | null, maxArms?: number): boolean;
+  /** Zero-length implicitNet wires sitting on pins of `targets` (items or IDs). */
+  implicitPinWires(doc: WaffleDocument | DocumentBase, defs: Map<string, Definition>, targets: Iterable<Item | string>, options?: {selected?: Set<string>; lone?: boolean; query?: ((box: Box) => Item[]) | null}): WireItem[];
   validOutline(pts: unknown): boolean;
   /**
    * Throws Error("This file is not a supported Waffle project.") or a module's own message.

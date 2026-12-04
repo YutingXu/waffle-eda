@@ -20,7 +20,8 @@
 //              pours; 6+ layers repeat ground on the inner layer next to Bottom. Outer layers
 //              get a ground flood only with outerGround: true.
 // apply(doc, defs, plan, {select}) adds the chosen polygons and pours them with
-// WafflePolygonPour (public API: make, apply). Existing pours of the same net and layer are kept.
+// WafflePolygonPour (public API: make, apply); on a Plane-type inner layer (kind "plane") each is a
+// plane pour (powerPlane). Existing pours of the same net and layer are kept.
 globalThis.WafflePlanePlanner = (() => {
   const fail = m => { throw Error(m); };
   const round = (v, d = 3) => (Number.isFinite(v) ? Math.round(v * 10 ** d) / 10 ** d + 0 : v);
@@ -191,7 +192,14 @@ globalThis.WafflePlanePlanner = (() => {
     const pick = o.select ? new Set(o.select) : null, ids = [];
     for (const a of planned.assignments) {
       if (a.exists || (pick && !pick.has(a.index))) continue;
-      const item = PP.make(a.points.map(p => p.slice()), {layer: a.layer, net: a.net, name: (a.region === "local" ? "Split " : "Plane ") + a.net + " " + a.layer, pourIndex: a.pourIndex});
+      // On a Plane-type layer the pour is an internal plane (antipads and thermals from the drill),
+      // numbered by the pour engine for its layer.
+      let plane = {};
+      if (a.kind === "plane" && /^Inner /.test(a.layer)) {
+        const source = PP.planeSource(doc, a.layer) || fail("All 16 internal plane numbers are used by other layers, so " + a.layer + " cannot hold an internal plane.");
+        plane = {powerPlane: {sourceLayer: source}};
+      }
+      const item = PP.make(a.points.map(p => p.slice()), {layer: a.layer, net: a.net, name: (a.region === "local" ? "Split " : "Plane ") + a.net + " " + a.layer, pourIndex: a.pourIndex, ...plane});
       doc.items.push(item);
       ids.push(item.id);
     }

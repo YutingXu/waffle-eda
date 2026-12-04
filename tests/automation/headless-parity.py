@@ -174,6 +174,9 @@ class Smoke(unittest.TestCase):
                                     "items": [{"id": "smoke-port", "kind": "port", "text": "SDA", "io": "input", "x": 10, "y": 10}]})
         design["documents"].append({"id": "smoke-extra", "kind": "schematic", "name": "Extra", "grid": 1.27, "outline": [], "notes": [], "items": []})
         sheet["items"].append({"id": "smoke-sheet", "kind": "sheetsymbol", "x": 20, "y": 20, "w": 20, "h": 15, "name": "Child", "sheet": "smoke-child", "entries": []})
+        # A room around R1 and C1, so room arrange has work.
+        board = next(d for d in design["documents"] if d["kind"] == "pcb")
+        board["rooms"] = [{"id": "smoke-room", "name": "Smoke", "points": [[6, 4], [16, 4], [16, 18], [6, 18]], "members": ["b-R1", "b-C1"]}]
         template = tempfile.TemporaryDirectory(prefix="waffle-headless-parity-")
         cls.addClassCleanup(template.cleanup)
         cls.template = Path(template.name)
@@ -198,7 +201,7 @@ class Smoke(unittest.TestCase):
         return r
 
     def test_cli_omits_editor_session_actions(self):
-        listing = self.cli("list_commands", {})
+        listing = self.cli("list_commands", {"detail": "full"})
         self.assertEqual(listing.returncode, 0, listing.stderr)
         editor_actions = {"collab-live", "collab-ask", "collab-release", "collab-status", "show-problems",
                           "components-panel", "input-diagnostics", "frame-monitor"}
@@ -250,9 +253,14 @@ class Smoke(unittest.TestCase):
             ("length_tune", {"document_id": P, "phase": True}, "plan", True),
             ("diffpair_gloss", {"document_id": P, "ids": T[:1]}, "plan", False),  # no differential pairs in the sample
             ("diffpair_retrace", {"document_id": P, "ids": T[:1]}, "plan", False),
+            ("route_gloss", {"document_id": P, "ids": T[:1]}, "plan", True),
+            ("route_retrace", {"document_id": P, "ids": T[:1], "mode": "push"}, "plan", True),
+            ("slide_track", {"document_id": P, "track": T[0], "segment": 0, "offset": 0.1}, "plan", True),
             ("route_tabs", {"document_id": P, "ids": T[:1]}, "plan", False),
             ("rooms_fit", {"document_id": P}, "plan", True),
-            ("rooms_lock", {"document_id": P, "locked": True}, "plan", False),  # no rooms in the sample
+            ("rooms_lock", {"document_id": P, "locked": True}, "plan", True),
+            ("room", {"document_id": P, "action": "add", "name": "Sense", "points": [[0, 0], [30, 0], [30, 20], [0, 20]]}, "plan", True),
+            ("room", {"document_id": P, "action": "arrange", "room_id": "Smoke"}, "plan", True),
             ("swap_components", {"document_id": P, "designators": ["R1", "R2"]}, "plan", True),
             ("swap_footprint", {"document_id": P, "designators": ["R1"]}, "plan", True),
             ("export_dxf", {"document_id": P, "layers": ["Silk"]}, None, True),
@@ -275,8 +283,26 @@ class Smoke(unittest.TestCase):
             # aliases of existing tools
             ("repour", {}, "proposal", True), ("annotate", {"action": "update"}, "plan", True), ("drc", {"rules": ["width"]}, None, True),
             ("erc", {"limit": 5}, None, True), ("bom", {"formats": ["csv"], "output_dir": "smoke"}, None, True),
-            ("via_stubs", {}, None, True), ("delete", {"designators": ["R2"], "document_id": S}, "proposal", True),
+            ("via_stubs", {}, None, True), ("drc", {"rules": ["width"]}, "read", True), ("erc", {"limit": 5}, "plan", True),
+            ("via_stubs", {}, "read", True), ("delete", {"designators": ["R2"], "document_id": S}, "proposal", True),
         ]
+
+    def test_replicate_layout_turns_channel_rooms(self):
+        # The sample's schematic repeated twice: sync adds the second channel and both rooms, and the copy to CH2 takes the
+        # turn given for it (or none, as CH2's outline matches no turn of CH1's).
+        design = read_design(self.path)
+        sheet = next(d for d in design["documents"] if d["kind"] == "schematic")
+        design["documents"].insert(0, {"id": "mc-top", "kind": "schematic", "name": "Channels", "grid": 1.27, "outline": [], "notes": [], "items": [
+            {"id": "mc-sym", "kind": "sheetsymbol", "x": 0, "y": 0, "w": 20, "h": 15, "name": "Repeat(CH,1,2)", "sheet": sheet["id"], "entries": []}]})
+        self.path = self.dir / "channels" / "Channels.waffle"
+        write_design(self.path, design)
+        base = {"document_id": self.pcb, "sync": True, "reference": "CH1"}
+        for given, want in (({"CH2": {"rotation": 90}}, [90, False, "given"]), ({"CH2": {"rotation": 180, "mirror": True}}, [180, True, "given"]), (None, [0, False, "none"])):
+            r = self.cli("replicate_layout", dict(base, transforms=given) if given else base)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            room = json.loads(r.stdout)["rooms"][0]
+            self.assertEqual([room["room"], room["rotation"], room["mirror"], room["turn"], room["skipped"]], ["CH2", *want, None])
+            self.assertGreater(room["placed"], 0)
 
     def test_every_command_runs_through_the_cli(self):
         cases = self.cases()
@@ -339,6 +365,14 @@ class Smoke(unittest.TestCase):
         self.assertNotIn(result["ref"], {item.get("ref") for item in board["items"]})
         self.assertNotIn(result["id"], {item["id"] for item in board["items"]})
         self.assertEqual(authored_files(self.dir), self.fixture)
+
+    def test_room_arrange_packs_the_room(self):
+        r = self.cli("run_command", {"command": "room", "mode": "plan", "args": {"document_id": self.pcb, "action": "arrange", "room_id": "Smoke"}})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        result = json.loads(r.stdout)
+        self.assertEqual(result["moved"], 2, result)
+        for move in result["untrusted_design_text"]["moves"]:  # design-derived text is fenced by the server
+            self.assertTrue(6 <= move["to"][0] <= 16 and 4 <= move["to"][1] <= 18, move)
 
     def test_write_needs_allow_write_and_is_atomic(self):
         args = {"command": "set_grid", "mode": "write", "args": {"document_id": self.pcb, "grid": 0.5}}

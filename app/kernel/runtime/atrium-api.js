@@ -448,7 +448,14 @@ globalThis.WaffleAPI = (() => {
         default: throw Error(label + "unknown operation.");
       }
     });
-    for (const [d, ids] of removed) d.items = d.items.filter(i => !ids.has(i.id));
+    for (const [d, ids] of removed) {
+      const drop = new Set(ids);
+      if (d.kind === "schematic" && A.implicitPinWires) {
+        const gone = d.items.filter(i => ids.has(i.id));
+        for (const w of A.implicitPinWires(d, defs, gone, {selected: ids})) drop.add(w.id);
+      }
+      d.items = d.items.filter(i => !drop.has(i.id));
+    }
     try { if (!copyOnWrite) A.validate(project); }
     catch (e) { throw Error("The edit would leave the project invalid: " + e.message); }
     return {added, removed: [...removed.values()].reduce((n, s) => n + s.size, 0)};

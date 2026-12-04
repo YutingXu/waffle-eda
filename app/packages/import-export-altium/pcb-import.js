@@ -953,7 +953,8 @@ globalThis.WafflePCB = (() => {
   // each copper layer in LAYER<id>DIELTYPE/DIELCONST/DIELHEIGHT/DIELMATERIAL.
   // Ids 1 and 32 are the outer layers, 2-31 mid layers, 39-54 internal planes.
   // Waffle keys copper by stack position, so `keys` maps each imported mid
-  // layer name to the key of its position when they differ.
+  // layer name to the key of its position when they differ. PLANE<n>PULLBACK
+  // is internal plane n's pullback from the board edge (`pullback`, mm).
   function layerStack(p) {
     if(!p || p.LAYER1NAME==null || p.LAYER32NAME==null)return null;
     const chain=[],seen=new Set();
@@ -963,7 +964,7 @@ globalThis.WafflePCB = (() => {
       if(id===32)break;
     }
     if(chain.at(-1)!==32 || chain.length<2 || chain.length>32)return null;
-    const n=chain.length,layers=[],keys={},planes={},ruleLayers={},positive=v=>Number.isFinite(v)&&v>0;
+    const n=chain.length,layers=[],keys={},planes={},pullback={},ruleLayers={},positive=v=>Number.isFinite(v)&&v>0;
     const key=i=>i===0?"Top":i===n-1?"Bottom":"Inner "+i;
     const number=(v,fallback)=>{const x=Number(v);return Number.isFinite(x)&&x>0?x:fallback;};
     function surface(side){
@@ -975,15 +976,16 @@ globalThis.WafflePCB = (() => {
       const f=s=>p["LAYER"+id+s],copper=f("COPTHICK")!=null?mm(f("COPTHICK")):.03556;
       const entry={type:id>=39?"Plane":"Signal",name:String(f("NAME")).slice(0,80)||key(i),material:"Copper",thickness:positive(copper)&&copper<10?copper:.03556,key:key(i)};
       if(id>=39){
-        const planeIdx=id-38;
-        const pbRaw=f("PULLBACKDISTANCE")??f("PULLBACK")??p["V9_CACHE_LAYER"+(50+planeIdx)+"_PULLBACKDISTANCE"];
-        if(pbRaw!=null){try{const pb=mm(pbRaw);if(Number.isFinite(pb)&&pb>=0&&pb<100)entry.pullback=pb;}catch{/* ignore */}}
+        const planeIdx=id-38, name="PLANE"+planeIdx;
+        planes[name]=key(i);
+        const pbRaw=p[name+"PULLBACK"]??f("PULLBACKDISTANCE")??f("PULLBACK")??p["V9_CACHE_LAYER"+(50+planeIdx)+"_PULLBACKDISTANCE"];
+        if(pbRaw!=null&&pbRaw!==""){
+          try{const pb=mm(pbRaw);if(Number.isFinite(pb)&&pb>=0&&pb<100){entry.pullback=pb;if(pb<10)pullback[name]=pb;}}catch{/* an unreadable pullback is left out */}
+        }
         const pn=String(p["PLANE"+planeIdx+"NETNAME"]||"").trim();
         if(pn && !/^\(no net\)$/i.test(pn))entry.planeNet=pn;
-      }
+      }else if(layer(id)!==key(i))keys[layer(id)]=key(i);
       layers.push(entry);
-      if(id>=39)planes["PLANE"+(id-38)]=key(i);
-      else if(layer(id)!==key(i))keys[layer(id)]=key(i);
       if(id>=39||layer(id)!==key(i))ruleLayers[key(i)]=null;
       if(i===n-1)return;
       const height=f("DIELHEIGHT")!=null?mm(f("DIELHEIGHT")):1.524,material=f("DIELMATERIAL")||"FR-4",type=Number(f("DIELTYPE"));
@@ -1022,7 +1024,7 @@ globalThis.WafflePCB = (() => {
     const drillPairs=hasNonThrough?rawPairs:[];
     // A source mid-layer number can now identify a different physical layer or an internal plane.
     Object.assign(ruleLayers,keys);
-    return {stackup:{version:1,source:"Altium",layers,drillPairs},keys,planes,ruleLayers};
+    return {stackup:{version:1,source:"Altium",layers,drillPairs},keys,planes,pullback,ruleLayers};
   }
   function renumber(doc,library,keys,negative){
     if(!Object.keys(keys).length)return;
@@ -1316,7 +1318,10 @@ globalThis.WafflePCB = (() => {
   }
   // Internal plane antipads and thermal reliefs start at the drilled barrel. Preserve
   // the global source plane settings independently of positive-polygon design rules.
-  function planeSettings(doc,notes){
+  // A layer's pullback becomes its planes' edge clearance (boardClearance) in place of the
+  // Board Outline Clearance rule. The source outline already stands that far inside the
+  // board edge, so the clearance cuts nothing more there; it keeps the value for export.
+  function planeSettings(doc,notes,pullback){
     const planes=doc.items.filter(i=>i.powerPlane);if(!planes.length)return;
     const rules=(doc.sourceRules||[]).map(props).filter(r=>!/^(false|f|0)$/i.test(r.ENABLED||""));
     const global=r=>r&&[r.SCOPE1EXPRESSION,r.SCOPE2EXPRESSION].every(s=>/^all$/i.test((s||"All").trim()));
@@ -1335,6 +1340,7 @@ globalThis.WafflePCB = (() => {
     const style=s=>({direct:"direct",relief:"relief",noconnect:"none","no connect":"none",none:"none"})[String(s||"").toLowerCase()];
     for(const p of planes){
       const g=p.powerPlane;
+      if(pullback&&Object.hasOwn(pullback,g.sourceLayer))p.boardClearance=pullback[g.sourceLayer];
       if(clear)p.clearance=dimension(clear.CLEARANCE,p.clearance);
       if(connect)for(const name of ["pad","via"]){
         const field=k=>connect[name.toUpperCase()+"."+k]??connect[k];
@@ -2368,7 +2374,7 @@ globalThis.WafflePCB = (() => {
         }
       }else edgeClearance(doc,doc.sourceRules);
     }
-    if(!isLib)planeSettings(doc,notes);
+    if(!isLib)planeSettings(doc,notes,stack?.pullback);
     if(stack){
       const keys={...stack.keys,...stack.planes};
       for(const [plane,physical] of Object.entries(stack.planes))keys["Layer "+(38+Number(plane.slice(5)))]=physical;

@@ -611,29 +611,46 @@ globalThis.WaffleAltiumExport = (() => {
     for (const dp of stack?.drillPairs || []) { mark(dp?.from); mark(dp?.to); }
     const chain = ["Top", ...[...inner].sort((a, b) => a - b).filter(k => k >= 1 && k <= 30).map(k => "Inner " + k), "Bottom"];
     if ([...inner].some(k => k > 30)) report("Inner layers beyond 30 have no Altium mid layer and were left out.");
-    const planes = new Map(), usedPlaneIds = new Set();
-    let planeOverflow = 0;
-    const allocPlane = (key, preferred) => {
-      if (planes.has(key) || key === "Top" || key === "Bottom") return;
-      const m = /^PLANE([1-9]|1[0-6])$/i.exec(preferred || "");
-      const prefNum = m ? Number(m[1]) : 0;
-      if (prefNum >= 1 && prefNum <= 16 && !usedPlaneIds.has(prefNum)) {
-        usedPlaneIds.add(prefNum); planes.set(key, "PLANE" + prefNum); return;
-      }
-      let nextPlane = 1;
-      while (usedPlaneIds.has(nextPlane) && nextPlane <= 16) nextPlane++;
-      if (nextPlane <= 16) { usedPlaneIds.add(nextPlane); planes.set(key, "PLANE" + nextPlane); }
-      else planeOverflow++;
-    };
+    // A layer with plane pours (or stackup type "Plane") is an internal plane, numbered by its
+    // pours' PLANE<n>. In stack order a layer keeps its number unless an earlier layer has it;
+    // that layer, and one with no usable number, takes the next free one.
     const chainSet = new Set(chain);
-    for (const i of doc.items) if (i.kind === "polygon" && i.powerPlane?.sourceLayer && chainSet.has(i.layer)) allocPlane(i.layer, i.powerPlane.sourceLayer);
+    const planePours = doc.items.filter(i => i.kind === "polygon" && i.powerPlane && chainSet.has(i.layer));
+    const depth = l => +(/^Inner (\d+)$/.exec(l || "")?.[1] || 0);
+    const planes = new Map(), used = new Set(), later = [], unplaced = [];
+    for (const l of [...new Set(planePours.map(i => i.layer))].sort((a, b) => depth(a) - depth(b))) {
+      if (l === "Top" || l === "Bottom") continue;
+      const n = planePours.find(i => i.layer === l && /^PLANE(?:[1-9]|1[0-6])$/.test(i.powerPlane.sourceLayer || ""))?.powerPlane.sourceLayer;
+      if (n && !used.has(n)) { planes.set(l, n); used.add(n); } else later.push([l, n]);
+    }
+    for (const [l, n] of later) {
+      const free = Array.from({length: 16}, (_, k) => "PLANE" + (k + 1)).find(x => !used.has(x));
+      if (!free) { unplaced.push(l); continue; }
+      planes.set(l, free); used.add(free);
+      if (n) report("Internal plane " + n + " is set on more than one layer: " + l + " exports as " + free + ".");
+    }
+    let planeOverflow = unplaced.length;
     for (const key of chain) {
       if (planes.has(key) || key === "Top" || key === "Bottom") continue;
       const layer = copper.find(l => l.key === key);
       if (layer?.type !== "Plane") continue;
-      allocPlane(key, null);
+      const free = Array.from({length: 16}, (_, k) => "PLANE" + (k + 1)).find(x => !used.has(x));
+      if (free) { planes.set(key, free); used.add(free); }
+      else planeOverflow++;
     }
     if (planeOverflow) report("Internal planes beyond 16 export as signal (mid) layers; Altium supports at most 16 internal planes.");
+    // The pullback is the board edge clearance the layer's plane pours set (the largest), or
+    // stackup layer.pullback, left out when none sets one. Altium has no signal copper on a plane layer.
+    const pullback = new Map();
+    for (const l of planes.keys()) {
+      const pours = planePours.filter(i => i.layer === l), values = [...new Set(pours.map(i => +i.boardClearance || 0))].sort((a, b) => a - b);
+      const stackLayer = copper.find(c => c.key === l);
+      if (pours.some(i => typeof i.boardClearance === "number" && Number.isFinite(i.boardClearance))) pullback.set(l, values.at(-1));
+      else if (Number.isFinite(stackLayer?.pullback) && stackLayer.pullback >= 0) pullback.set(l, stackLayer.pullback);
+      if (pullback.has(l) && values.length > 1) report("The plane pours on " + l + " have different board edge clearances (" + values.map(v => +v.toFixed(4) + " mm").join(", ") + "); its pullback is the largest.");
+      const signal = doc.items.filter(i => i.layer === l && (i.kind === "track" || (i.kind === "graphic" && !i.planeVoid) || i.kind === "polygon" && !i.powerPlane && !i.cutout && stackLayer?.type !== "Plane")).length;
+      if (signal) report(l + " is internal plane " + planes.get(l) + " but also holds " + signal + " track(s), shape(s) or positive pour(s); they are written to " + layerOf(l) + ", which is not in the layer stack.");
+    }
     const copperLayerOf = l => planes.has(l) ? planes.get(l) : layerOf(l);
     const idOf = key => planes.has(key) ? 38 + Number(planes.get(key).slice(5)) : key === "Top" ? 1 : key === "Bottom" ? 32 : +key.slice(6) + 1;
     const planePolys = new Map();
@@ -649,9 +666,8 @@ globalThis.WaffleAltiumExport = (() => {
       board.push(["LAYER" + id + "NAME", text(layer?.name || defaultName)], ["LAYER" + id + "NEXT", next],
         ["LAYER" + id + "PREV", k ? idOf(chain[k - 1]) : 0], ["LAYER" + id + "MECHENABLED", "TRUE"], ["LAYER" + id + "COPTHICK", mil(layer?.thickness || .035)]);
       if (planeNum) {
+        if (pullback.has(key)) board.push([planes.get(key) + "PULLBACK", mil(pullback.get(key))], ["LAYER" + id + "PULLBACKDISTANCE", mil(pullback.get(key))]);
         const list = planePolys.get(key) || [];
-        const pullback = Number.isFinite(layer?.pullback) ? layer.pullback : list.find(z => Number.isFinite(z.boardClearance))?.boardClearance;
-        if (Number.isFinite(pullback) && pullback >= 0) board.push(["LAYER" + id + "PULLBACKDISTANCE", mil(pullback)]);
         const planeNet = layer?.planeNet || layer?.net || (list.length === 1 && list[0].net) || "";
         if (planeNet) planeNetByKey.set(key, planeNet);
         board.push(["PLANE" + planeNum + "NETNAME", text(planeNet || "(No Net)")]);

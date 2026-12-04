@@ -477,3 +477,39 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   assert.ok(zeroOut.content.split("\r\n").filter(l => /^\|RECORD=2\|/.test(l)).every(l => !l.includes("SWAPIDPIN=")), "re-export of SWAPIDPIN=0 omits SWAPIDPIN");
   console.log("PASS Altium SWAPIDPIN export and swapGroup import round trip");
 }
+
+// ------------------------------------------------------------------ plane pours made in Waffle
+// Each layer with plane pours exports as an internal plane. Two layers that carry one number (a copied
+// pour, a layer change) are told apart in stack order, with a note; the board edge clearance the
+// layer's plane pours set is the plane's pullback, left out when none sets one; notes name a plane
+// layer that also holds signal copper and plane pours whose clearances differ.
+{
+  const project = WaffleParts.example(), board = project.documents.find(d => d.kind === "pcb"), PP = WafflePolygonPour;
+  const plane = (id, layer, net, extra) => PP.make(board.outline.map(p => [...p]), {id, net, layer, powerPlane: {sourceLayer: "PLANE1"}, ...extra});
+  board.items.push(plane("upper", "Inner 1", "GND", {boardClearance: .508}), plane("upper2", "Inner 1", "GND", {boardClearance: .3, pourIndex: 1}),
+    plane("lower", "Inner 2", "VDD"), {id: "inner-track", kind: "track", layer: "Inner 2", net: "VDD", width: .2, points: [[5, 5], [8, 5]]});
+  A.validate(project);
+  const out = X.exportBoard(project, board), fields = out.content.split("\r\n").find(l => l.startsWith("|RECORD=Board|"));
+  assert.match(fields, /\|LAYER39NAME=[^|]*\|LAYER39NEXT=40\|LAYER39PREV=1\|/, "Inner 1, first in the stack, keeps PLANE1");
+  assert.match(fields, /\|LAYER40NAME=[^|]*\|LAYER40NEXT=32\|LAYER40PREV=39\|/, "Inner 2 takes the free PLANE2");
+  assert.match(fields, /\|PLANE1PULLBACK=20mil\|/, "the largest edge clearance its pours set is the pullback");
+  assert.doesNotMatch(fields, /PLANE2PULLBACK/, "no pullback where no pour sets an edge clearance");
+  const polys = out.content.split("\r\n").filter(l => l.startsWith("|RECORD=Polygon|"));
+  assert.equal(polys.filter(l => /\|LAYER=PLANE1\|POLYGONTYPE=Split Plane\|/.test(l)).length, 2);
+  assert.equal(polys.filter(l => /\|LAYER=PLANE2\|POLYGONTYPE=Split Plane\|/.test(l)).length, 1);
+  const notes = out.diagnostics.join("\n");
+  assert.match(notes, /Internal plane PLANE1 is set on more than one layer: Inner 2 exports as PLANE2\./);
+  assert.match(notes, /The plane pours on Inner 1 have different board edge clearances \(0\.3 mm, 0\.508 mm\)/);
+  assert.match(notes, /Inner 2 is internal plane PLANE2 but also holds 1 track/);
+  assert.doesNotMatch(notes, /Inner 1 is internal plane/);
+  const {project: p2} = reimport(X.exportProject(project)), b2 = p2.documents.find(d => d.kind === "pcb");
+  const planes = b2.items.filter(i => i.powerPlane).map(i => [i.layer, i.net, i.powerPlane.sourceLayer, i.boardClearance ?? null]).sort();
+  assert.deepEqual(planes, [["Inner 1", "GND", "PLANE1", .508], ["Inner 1", "GND", "PLANE1", .508], ["Inner 2", "VDD", "PLANE2", null]], "numbers and pullback come back");
+  assert.deepEqual(b2.stackup.layers.filter(l => /Signal|Plane/.test(l.type)).map(l => l.type), ["Signal", "Plane", "Plane", "Signal"]);
+  // A board imported before pullbacks were read (no boardClearance on its planes) re-exports without one.
+  const qfn = WafflePCB.read("PlanesQfn.PcbDoc", null, fs.readFileSync(path.join(__dirname, "../fixtures/altium/planes-qfn/PlanesQfn.PcbDoc"), "utf8"));
+  const qp = A.project("Planes"); qp.documents = qfn.documents; qp.library = qfn.library || [];
+  assert.ok(qfn.documents[0].items.some(i => i.powerPlane && i.boardClearance === undefined));
+  assert.doesNotMatch(X.exportBoard(qp, qfn.documents[0]).content, /PULLBACK/, "no pullback field without an edge clearance");
+  console.log("PASS Altium export of plane pours: plane numbers, pullback and notes");
+}

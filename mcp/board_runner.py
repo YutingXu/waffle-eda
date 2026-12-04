@@ -145,6 +145,7 @@ MODULES = {
     "geometry-curves": _app("kernel/geometry/resolved-geometry-curves"),
     "board-shape-core": _app("kernel/geometry/board-shape-core", "model", "geometry-curves"),
     "board-shape": _app("packages/pcb-editing/board-shape", "board-shape-core", optional=True),
+    "board-shape-editing": _app("packages/pcb-editing/board-shape-editing", "board-shape", optional=True),
     "board-shape-sources": _app("packages/translator-worker/board-shape-sources", "board-shape"),
     "rigid-flex": _app("packages/pcb-stackup/rigid-flex", "geometry", "land-contours", "stackup", optional=True),
     "step-import": _app("packages/mcad-dxf/step-import", optional=True),

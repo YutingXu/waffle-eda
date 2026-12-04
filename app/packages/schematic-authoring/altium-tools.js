@@ -152,17 +152,12 @@ globalThis.WaffleAltiumTools = (() => {
   }
 
   // ------------------------------------------------------------------ rooms, corner modes, layer cycle
+  // Rooms belong to WaffleRooms (rooms.js): contents and roomFor, loaded before these run.
   function roomParts(doc, defs, room) {
-    const ids = new Set();
-    for (const p of globalThis.WaffleRooms?.members?.(doc, room) || []) ids.add(p.id);
-    for (const i of doc.items) if (i.kind === "part" && inPoly([i.x, i.y], room.points)) ids.add(i.id);
-    return [...ids];
+    return (globalThis.WaffleRooms?.contents?.(doc, room) || []).map(p => p.id);
   }
   function roomAt(doc, defs, ids, point) {
-    const rooms = Array.isArray(doc.rooms) ? doc.rooms.filter(r => Array.isArray(r.points) && r.points.length > 2) : [];
-    if (point) return rooms.find(r => inPoly(point, r.points)) || null;
-    for (const i of doc.items) if (ids.includes(i.id)) {const r = rooms.find(r => inPoly([i.x ?? i.points?.[0]?.[0], i.y ?? i.points?.[0]?.[1]], r.points)); if (r) return r;}
-    return null;
+    return globalThis.WaffleRooms?.roomFor?.(doc, point ? {point} : {selection:ids}) || null;
   }
   const CORNERS = [null, "90", "45"], CORNER_NAMES = {null:"Any angle", 90:"90° (horizontal or vertical)", 45:"45°"};
   function constrain(mode, o, p) {
@@ -278,11 +273,12 @@ globalThis.WaffleAltiumTools = (() => {
   async function autorouteRoom() {
     const d = host.doc();
     if (d.kind !== "pcb") {info("Auto Route Room works on a board layout."); return;}
-    if (!(d.rooms || []).length) {info("This board has no rooms. Add one with Design › Rooms, or use Auto Route › Component…."); return;}
+    if (!(d.rooms || []).length) {info("This board has no rooms. Place one with Design › Rooms › Place Rectangular Room, or use Auto Route › Component…."); return;}
+    const L = globalThis.WaffleLazy; if (!globalThis.WaffleRooms && L) await L.need("WaffleRooms").catch(() => {});
+    if (host.doc() !== d) return;
     let room = roomAt(d, host.defs(), host.selection(), null);
     if (!room) {const p = await host.pickPoint("Auto Route Room: click inside a room. Escape cancels."); if (!p) return; room = roomAt(host.doc(), host.defs(), [], raw(p));}
     if (!room) {info("Click inside a room."); return;}
-    const L = globalThis.WaffleLazy; if (!globalThis.WaffleRooms && L) await L.need("WaffleRooms").catch(() => {});
     const parts = roomParts(host.doc(), host.defs(), room);
     if (!parts.length) {info("Room " + (room.name || "") + " has no components."); return;}
     host.select(parts);
