@@ -561,10 +561,26 @@ async function menuCheckboxes(browser,url) {
   page.on("console", message=>{if (message.type()==="error") errors.push(message.text());});
   try {
     await page.goto(url);
+    // Cold-start hud preference fallback before WafflePCBEdit loads.
+    await page.waitForFunction(()=>!!globalThis.WaffleNavHost?.syncChecks && !!globalThis.WafflePref);
+    const coldHud = await page.evaluate(()=>{
+      const unloaded = !globalThis.WafflePCBEdit;
+      const n = document.querySelector('.menubar [data-action="hud"]');
+      WafflePref.set("pcb.hud", true);
+      WaffleNavHost.syncChecks();
+      const onState = [n.getAttribute("aria-checked"), n.getAttribute("data-checked")];
+      WafflePref.set("pcb.hud", false);
+      WaffleNavHost.syncChecks();
+      const offState = [n.getAttribute("aria-checked"), n.getAttribute("data-checked")];
+      return {unloaded, onState, offState};
+    });
+    assert.deepEqual(coldHud, {unloaded:true, onState:["true","true"], offState:["false","false"]},
+      "syncChecks honors pcb.hud preference before WafflePCBEdit installs");
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
     await page.waitForFunction(()=>WaffleNavHost.doc()?.kind==="pcb");
     const cold = await page.evaluate(()=>{
       const items = [...document.querySelectorAll(".menubar .menu-items [data-checkable]")];
+      const plainItems = [...document.querySelectorAll('.menubar .menu-items [role="menuitem"]')];
       const stateOf = action => {
         const n = document.querySelector(`.menubar [data-action="${action}"]`);
         return n ? [n.getAttribute("role"), n.getAttribute("aria-checked"), n.getAttribute("data-checked")] : null;
@@ -574,8 +590,10 @@ async function menuCheckboxes(browser,url) {
         count: items.length,
         badRole: items.filter(n=>n.getAttribute("role")!=="menuitemcheckbox").map(n=>n.dataset.action),
         badChecked: items.filter(n=>!["true","false"].includes(n.getAttribute("aria-checked"))).map(n=>n.dataset.action),
+        badDataChecked: items.filter(n=>n.getAttribute("data-checked")!==n.getAttribute("aria-checked")).map(n=>[n.dataset.action,n.getAttribute("aria-checked"),n.getAttribute("data-checked")]),
         badLabel: items.filter(n=>/\((?:on|off)\)$/.test(n.getAttribute("aria-label")||"")).map(n=>[n.dataset.action,n.getAttribute("aria-label")]),
         badAria: items.filter(n=>n.hasAttribute("aria-pressed")||n.hasAttribute("aria-expanded")).map(n=>n.dataset.action),
+        badPlainPressed: plainItems.filter(n=>n.hasAttribute("aria-pressed")).map(n=>n.dataset.action),
         stubs: {
           insights: stateOf("insights-markers"),
           drcOnline: stateOf("drc-online"),
@@ -599,8 +617,10 @@ async function menuCheckboxes(browser,url) {
     assert.ok(cold.count >= 40, "expected all static and stubbed checkable menu items on cold start");
     assert.deepEqual(cold.badRole, [], "every checkable menu item has role=menuitemcheckbox on cold start");
     assert.deepEqual(cold.badChecked, [], "every checkable menu item has aria-checked true/false on cold start");
+    assert.deepEqual(cold.badDataChecked, [], "every checkable menu item keeps data-checked aligned with aria-checked on cold start");
     assert.deepEqual(cold.badLabel, [], "checkable menu items do not append (on)/(off) to aria-label");
     assert.deepEqual(cold.badAria, [], "checkable menu items do not carry stray aria-pressed or aria-expanded");
+    assert.deepEqual(cold.badPlainPressed, [], "plain role=menuitem items in .menu-items never receive aria-pressed");
     assert.deepEqual(cold.stubs, {
       insights: ["menuitemcheckbox", "true", "true"],
       drcOnline: ["menuitemcheckbox", "true", "true"],
@@ -755,6 +775,14 @@ async function menuCheckboxes(browser,url) {
     assert.deepEqual(dockSync, {rightHidden:false, propsOpen:false, compOpen:true, ariaChecked:"false", dataChecked:"false"},
       "syncChecks delegates [data-dock-target] items to WaffleDock without overwriting closed Properties");
 
+    // Tools › Calculators and Window › Panels › Calculators share data-dock-target="calculators"
+    // so opening Calculators checks both and collapsing the sidebar unchecks both consistently.
+    await page.evaluate(()=>WaffleNavHost.act("calculators"));
+    await page.waitForFunction(()=>{
+      const both = [...document.querySelectorAll('.menubar [data-action="calculators"]')];
+      return both.length === 2 && both.every(n=>n.dataset.dockTarget === "calculators" && n.getAttribute("aria-checked") === "true" && n.getAttribute("data-checked") === "true");
+    });
+
     // No aria-expanded on menuitemcheckbox after dock sidebar collapse or narrow viewport (max-width: 620px).
     await page.evaluate(()=>{
       if (WaffleDock.panels().find(p=>p.id==="projects")?.open) WaffleDock.toggle("projects");
@@ -765,14 +793,16 @@ async function menuCheckboxes(browser,url) {
       const badExpanded = [...document.querySelectorAll(".menubar .menu-items [role=menuitemcheckbox]")].filter(n=>n.hasAttribute("aria-expanded")).map(n=>n.dataset.action);
       const left = document.querySelector('.menubar [data-action="toggle-left"]');
       const right = document.querySelector('.menubar [data-action="toggle-right"]');
+      const calcs = [...document.querySelectorAll('.menubar [data-action="calculators"]')].map(n=>[n.getAttribute("aria-checked"), n.getAttribute("data-checked")]);
       return {
         badExpanded,
         left: [left.getAttribute("aria-checked"), left.getAttribute("data-checked")],
-        right: [right.getAttribute("aria-checked"), right.getAttribute("data-checked")]
+        right: [right.getAttribute("aria-checked"), right.getAttribute("data-checked")],
+        calcs
       };
     });
-    assert.deepEqual(narrowCheck, {badExpanded:[], left:["false","false"], right:["false","false"]},
-      "dock collapse and narrow viewport never stamp aria-expanded on menuitemcheckboxes and keep state synced");
+    assert.deepEqual(narrowCheck, {badExpanded:[], left:["false","false"], right:["false","false"], calcs:[["false","false"],["false","false"]]},
+      "dock collapse and narrow viewport never stamp aria-expanded on menuitemcheckboxes and uncheck both Calculators entries");
     assert.deepEqual(errors, [], "no page errors during checkable menu verification");
   } finally {
     await page.close();

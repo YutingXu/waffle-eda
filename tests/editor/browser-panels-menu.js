@@ -340,7 +340,7 @@ module.exports = async function panelsMenu(browser) {
     const rows = () => menu.locator(":scope > :is(hr, [role^=menuitem])").evaluateAll(nodes => nodes.map(n => n.localName === "hr" ? "-" :
       n.textContent.trim() + (n.getAttribute("aria-checked") === "true" ? " ✓" : "")));
     const panelList = () => page.evaluate(() => {
-      const ids = [...new Set(["projects", ...[...document.querySelectorAll(".menubar [data-dock-target]")].map(b => b.dataset.dockTarget)])];
+      const ids = [...new Set(["projects", ...[...document.querySelectorAll("#sub-window-panels [data-dock-target]")].map(b => b.dataset.dockTarget)])];
       return ids.map(id => {const p = WaffleDock.panels().find(p => p.id === id); return p.title + (p.open ? " ✓" : "");});
     });
     // The counted overflow button lists the hidden tabs; ⋯ lists only the panels.

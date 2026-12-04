@@ -512,7 +512,7 @@ globalThis.WaffleRouteSuggest = (() => {
   function dismiss() { if (!S.key) return false; S.dismissed = S.query ? connKey(S.query) : S.key; clear(); return true; }
   function toggle() {
     const v = !enabled();
-    try { globalThis.WafflePrefs?.set?.(PREFS.on, v); } catch { /* prefs optional */ }
+    try { (globalThis.WafflePref || globalThis.WafflePrefs)?.set?.(PREFS.on, v); } catch { /* prefs optional */ }
     if (!v) clear();
     syncMenu();
     host()?.info?.(v ? "Route suggestions on" : "Route suggestions off"); return v;

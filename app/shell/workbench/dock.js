@@ -396,7 +396,7 @@ globalThis.WaffleDock = (() => {
   }
   // Window › Panels' order with Projects first, then any other panel that can open (extensions).
   function panelChoices() {
-    const ids = ["projects", ...[...D.querySelectorAll(".menubar [data-dock-target]:not([hidden])")].map(b => b.dataset.dockTarget)];
+    const ids = ["projects", ...[...D.querySelectorAll("#sub-window-panels [data-dock-target]:not([hidden])")].map(b => b.dataset.dockTarget)];
     for (const [id, p] of reg) if (!ids.includes(id) && (isOpen(p) || p.action)) ids.push(id);
     return [...new Set(ids)].filter(id => (reg.get(id) || known(id)) && (id !== "design-query" || globalThis.WafflePrefs?.get?.("butter.query") !== false));
   }

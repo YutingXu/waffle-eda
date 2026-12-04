@@ -682,7 +682,11 @@
     const board=pcb(), item=active();
     for(const n of document.querySelectorAll(toolControls)){
       const a=n.dataset.action;
-      if(["select","pan","route","via","label","junction","split-wire","measure","grid","library"].includes(a))chromeAttribute(n,a==="grid"&&n.getAttribute("role")==="menuitemcheckbox"?"aria-checked":"aria-pressed",String(a==="grid"?grid:a==="library"?tool==="place":tool===a));
+      if(["select","pan","route","via","label","junction","split-wire","measure","grid","library"].includes(a)){
+        const inMenu=!!n.closest(".menu-items")||/^menuitem/.test(n.getAttribute("role")||"");
+        if(a==="grid"&&n.getAttribute("role")==="menuitemcheckbox")chromeAttribute(n,"aria-checked",String(grid));
+        else if(!inMenu)chromeAttribute(n,"aria-pressed",String(a==="grid"?grid:a==="library"?tool==="place":tool===a));
+      }
       if((a==="toggle-left"||a==="toggle-right")&&n.getAttribute("role")!=="menuitemcheckbox")chromeAttribute(n,"aria-expanded",String(!document.body.classList.contains(a==="toggle-left"?"hide-left":"hide-right")));
       if(a==="undo")chromeFlag(n,"disabled",!(h?h.undo:history.length));if(a==="redo")chromeFlag(n,"disabled",!(h?h.redo:future.length));
       if(a==="close-project")chromeFlag(n,"disabled",starter);
@@ -1713,11 +1717,12 @@
   function syncChecks(){try{
     const S=globalThis.WaffleSchPlace,auto=S?S.prefs().autoIncrement:globalThis.WafflePref?.get("general.autoIncrement",true)!==false;
     const snapObj=pcbEdit?!!pcbEdit.snapPrefs?.objects:globalThis.WafflePref?.get("pcb.snapObjects",true)!==false;
+    const hudOn=pcbEdit?!!pcbEdit.state?.hud:globalThis.WafflePref?.get("pcb.hud",false)===true;
     const dockActive=!!globalThis.WaffleDock?.current?.();
     const on={"drag-reroute-toggle":dragPrefs.enabled,"route-corridor":corridorHere(),"smart-guides":smartGuides,"designators-follow":designatorFollow,"sch-hop-overs":!!doc()?.hopOvers,
       grid,"toggle-left":!document.body.classList.contains("hide-left"),"toggle-right":!document.body.classList.contains("hide-right"),messages:!!globalThis.WaffleMessages?.isOpen?.(),"library-panel":document.body.classList.contains("library-panel-open"),"scripting-console":document.body.classList.contains("script-console-open"),
       "view-planning":pcb()&&!in3D(activePane)&&!!globalThis.WaffleStackup?.isPlanning?.(),"view-3d":pcb()&&in3D(activePane),"view-2d":pcb()&&!in3D(activePane)&&!globalThis.WaffleStackup?.isPlanning?.(),/* integ-checks */
-      hud:!!pcbEdit?.state?.hud,"snap-object":snapObj,unrouted:showUnrouted,"gerber-overlay":!!globalThis.WaffleGerberOverlay?.state?.()?.active,"sch-auto-increment":auto};
+      hud:hudOn,"snap-object":snapObj,unrouted:showUnrouted,"gerber-overlay":!!globalThis.WaffleGerberOverlay?.state?.()?.active,"sch-auto-increment":auto};
     checkedMenuControls??=".menu-items :is("+actionSelector(Object.keys(on))+")";
     for(const n of document.querySelectorAll(checkedMenuControls)){
       if(dockActive&&n.hasAttribute("data-dock-target"))continue;
