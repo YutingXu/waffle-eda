@@ -123,7 +123,7 @@ h1,h2,h3,h4,p {margin:0}
 .work-menu > summary::-webkit-details-marker {display:none}
 .menu-items {position:absolute;z-index:6;top:calc(100% + 2px);inset-inline-start:0;width:max-content;min-width:190px;max-width:min(300px,85vw);max-height:calc(100vh - 60px);overflow:auto;padding:4px;border:1px solid var(--line-strong);border-radius:var(--r-lg);background:var(--menu-bg);box-shadow:var(--elev-2)}
 .menu-items button {display:flex;align-items:center;justify-content:space-between;gap:22px;width:100%;min-height:var(--ctl-h);padding:3px 10px 3px 22px;text-align:left;font-size:var(--fs-12);position:relative}
-.menu-items [data-action=grid][aria-pressed=true]::before,.menu-items [role=menuitemcheckbox][aria-checked=true]::before {content:"✓";position:absolute;left:7px;font-size:var(--fs-11);color:currentColor}
+.menu-items :is([role=menuitemcheckbox],[role=menuitemradio])[aria-checked=true]::before {content:"✓";content:"✓" / "";position:absolute;left:7px;font-size:var(--fs-11);color:currentColor}
 .menu-items button > .ui-shortcut {flex:none;margin-inline-start:var(--s-8)}
 .menu-items hr {border:0;border-top:1px solid var(--line);margin:4px 4px}
 
