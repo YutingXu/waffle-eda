@@ -324,7 +324,7 @@ async function main() {
     // journal, the rules kit and each item's box at the last pass. Its signatures are the ones a
     // pass from nothing gives. (Every pour here spans the board, so each pass reads them all, row by
     // row; tests/pcb/repour-incremental.cjs has pours an edit does not reach.)
-    let keptPasses = 0;
+    let keptPasses = 0, mended = 0;
     const check = text => {
       const kept = P._internal.signedKept(board,defs,project);
       assert.ok(kept,"the editor's signing keeps what it signed, " + text);
@@ -332,6 +332,8 @@ async function main() {
       keptPasses = kept.stats.narrowed;
       assert.deepEqual(P.stale(board,defs,{project}),[],"signatures " + text);
       assert.deepEqual(board.pcbDrawing.pours.map(r => r.data),P.repourAll(board,defs,{project,reuse:false}).regions.map(r => r.data),"copper " + text);
+      // How the mirror prepared each pour it refilled: from the changed rows alone (mended), or not at all.
+      for (const st of Object.values(P.live.last.polygons || {})) if (st.preparedItems?.mended) mended++;
     };
     check("with more vias");
     const moves = [[0,29,12],[4,13,12],[2,20.4,11.2],[0,12.5,10.5],[5,21,13],[6,11,9],[3,23.3,15.1],[4,28,10]];
@@ -341,6 +343,9 @@ async function main() {
       assert.equal(P.live.last.transport.mode,"scoped-journal");
       check("after via " + k + " moved to " + x + ", " + y);
     }
+    // A moved via gives each pour as many shapes as before: the mirror prepares that row alone and
+    // writes it over what the row gave (polygon-pour.js prepareSteps; tests/pcb/pour-mend.cjs).
+    assert.ok(mended >= 3 * moves.length - 3,"the mirror mended its pours' preparations: " + mended + " in " + moves.length + " moves");
     // The same with Remove Necks on every pour: island shaping is solved in full each time, and the
     // refill finishes only the copper that changed (the rings the last solution already had come back
     // as the arrays it had). The regions, their true arcs included, must still be a full repour's.
@@ -358,7 +363,44 @@ async function main() {
     place(() => { board.items.splice(board.items.indexOf(more[1]),1); more[3].net = "GND"; });
     await settle("a via is deleted and another changes net");
     check("after a deletion and a net change");
-    place(() => { for (const v of more) if (board.items.includes(v)) board.items.splice(board.items.indexOf(v),1); });
+    // One job deletes a via and adds another: as many rows as before, most of them at another place
+    // in the list. The table of rows the mirror keeps for signing goes by the order of the rows, not
+    // their number, so the next edit (a via whose place shifted) is still read as itself. Then a pour
+    // becomes a cutout and a pour again: a row that leaves that table and enters it.
+    const swap = {id:"swap-via",kind:"via",layer:"Multi",net:"GND",x:25,y:12,diameter:.65,drill:.3};
+    place(() => { board.items.splice(board.items.indexOf(more[0]),1); board.items.push(swap); });
+    await settle("a via is deleted and another added in one edit");
+    check("after a deletion and an addition in one edit");
+    place(() => { more[4].x = 27; more[4].y = 11.5; });
+    await settle("a via whose place in the list shifted moves");
+    check("after a via whose place in the list shifted moved");
+    // A deleted via comes back by Undo while another is deleted, in one refill: the row returns to
+    // its place in the list, so the rows after it shift and the list is as long as before. (Undo
+    // brings the earlier copper back too, so the mirror takes the board anew.)
+    place(() => { board.items.splice(board.items.indexOf(more[3]),1); });
+    await settle("a via is deleted");
+    check("after a via was deleted");
+    host.undo();
+    place(() => { board.items.splice(board.items.indexOf(more[6]),1); });
+    await settle("the via returns by Undo and another is deleted");
+    check("after Undo of a deletion with another deletion");
+    place(() => { more[4].x = 26.2; more[4].y = 12.2; });
+    await settle("a via moves after the list shifted");
+    check("after a via moved in the shifted list");
+    const turned = board.items.find(i => i.kind === "polygon" && !i.cutout && i.id !== "top");
+    place(() => { turned.cutout = true; });
+    await settle("a pour becomes a cutout");
+    check("with a pour turned into a cutout");
+    place(() => { more[5].x = 12; more[5].y = 14; });
+    await settle("a via moves beside the cutout");
+    check("after a via moved beside the cutout");
+    place(() => { delete turned.cutout; });
+    await settle("the cutout becomes a pour again");
+    check("with the pour back");
+    place(() => { more[5].x = 10.5; more[5].y = 9.5; });
+    await settle("a via moves in the pour that came back");
+    check("after a via moved in the pour that came back");
+    place(() => { for (const v of [...more,swap]) if (board.items.includes(v)) board.items.splice(board.items.indexOf(v),1); });
     await settle("the vias are deleted");
     check("without the vias");
     assert.ok(keptPasses > 8,"the editor's signing went by the journal: " + keptPasses + " passes");

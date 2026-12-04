@@ -99,9 +99,11 @@ globalThis.WafflePCBPours=(()=>{
   // regionLike's answer when the caller knows the rings are those of `region` (the area patch left
   // the island as it was): that region, removed from `prior`, if `prior` still holds it and its other
   // fields equal extra's; else null, and the caller encodes. No ring is converted, hashed or compared.
-  function regionAgain(prior,region,extra){
+  // known ({field: true}): fields of extra the caller knows are the region's (the very values it
+  // was made or found with before), which are then neither read from the region nor compared.
+  function regionAgain(prior,region,extra,known){
     const i=prior&&region?prior.indexOf(region):-1;
-    if(i<0||!sameFields(region,extra))return null;
+    if(i<0||!sameFields(region,extra,known))return null;
     prior.splice(i,1);
     return region;
   }
@@ -109,10 +111,10 @@ globalThis.WafflePCBPours=(()=>{
   const BASE_FIELDS=new Set(["layer","net","bounds","count","data"]);
   const sameValue=(a,b)=>a===b||Array.isArray(a)&&Array.isArray(b)&&a.length===b.length&&(a.every(x=>typeof x==="number")&&b.every(x=>typeof x==="number")?a.every((x,i)=>x===b[i]):JSON.stringify(a)===JSON.stringify(b))||
     !Array.isArray(a)&&!Array.isArray(b)&&JSON.stringify(a)===JSON.stringify(b);
-  function sameFields(p,extra){
-    const keys=Object.keys(p).filter(k=>!BASE_FIELDS.has(k)&&p[k]!==undefined),more=Object.keys(extra||{}).filter(k=>extra[k]!==undefined);
+  function sameFields(p,extra,known){
+    const keys=Object.keys(p).filter(k=>!BASE_FIELDS.has(k)&&(known?.[k]===true||p[k]!==undefined)),more=Object.keys(extra||{}).filter(k=>extra[k]!==undefined);
     if(keys.length!==more.length)return false;
-    for(const k of keys)if(!(k in extra)||!sameValue(p[k],extra[k]))return false;
+    for(const k of keys)if(!(k in extra)||!(known?.[k]===true||sameValue(p[k],extra[k])))return false;
     return true;
   }
   // A region's arcs split by the runs of table t (each relative to its run's first ring), or null when

@@ -3,7 +3,7 @@
 // has been checked and committed. A dropped reply can never become the next job's stored copper.
 (() => {
   const G = globalThis, queue = [], cancelled = new Set();
-  let project, board, defs, positions, area, carried, components = new Map(), scopes = null, pending, lastRow, previousCopper, incoming, mirrorSignatures, boardText, busy = false, running = 0, ready = false, engineTried = false;
+  let project, board, defs, positions, area, carried, jobs = 0, order = 0, components = new Map(), scopes = null, pending, lastRow, previousCopper, incoming, mirrorSignatures, boardText, busy = false, running = 0, ready = false, engineTried = false;
   // DRC: the journal position where the board edits not yet read by the online engine begin.
   let changesFrom = null;
   function load() {
@@ -14,7 +14,7 @@
   }
   function reset(message) {
     project = {...message.fields, documents:[], library:[]};
-    board = message.board; defs = new Map(); positions = null; pending = previousCopper = incoming = null; mirrorSignatures = boardText = null;
+    board = message.board; defs = new Map(); positions = null; order++; pending = previousCopper = incoming = null; mirrorSignatures = boardText = null;
     // A board sent whole again keeps its pours' sessions for the refill that follows (refill).
     carried = area?.sessions;
     area = {sessions:new Map(), dirtyBoxes:[], changedItems:new Set()};
@@ -43,7 +43,7 @@
       const keys = new Set(message.keys);
       let kept = 0;
       for (const row of items) if (keys.has(row.id)) edited(row); else items[kept++] = row;
-      if (kept !== items.length) {items.length = kept; positions = null;}
+      if (kept !== items.length) {items.length = kept; positions = null; order++;}
       return;
     }
     if (type === "insert") {
@@ -51,7 +51,7 @@
       if (message.index > items.length) throw Error("The live pour mirror lost its item order.");
       for (const row of rows) edited(null, row);
       items.splice(message.index, 0, ...rows);
-      positions = null; lastRow = rows.at(-1);
+      positions = null; order++; lastRow = rows.at(-1);
       return;
     }
     const byId = index(items);
@@ -59,7 +59,7 @@
       const pos = byId.get(row.id);
       if (type === "append") {
         edited(null, row);
-        byId.set(row.id, items.length); items.push(row);
+        byId.set(row.id, items.length); items.push(row); order++;
       } else if (pos != null) {
         edited(items[pos], row);
         items[pos] = row;
@@ -178,27 +178,51 @@
     // and every other row keeps its prepared shapes even under scoped clearance rules (narrowed).
     // A board sent whole, or a change the kit cannot narrow, prepares every row again.
     scopes ??= P._internal.scopeTable?.() || null;
+    // The board's rule set, compiled once for this job: the scope table, the signing and the run read it.
+    const {ruleSet} = P._internal.heldRules(doc, {project});
     if (scopes) {
       const ids = incremental && useArea.changedItems instanceof Set ? useArea.changedItems : null, items = new Map();
       if (ids) for (const id of ids) { const at = index(doc.items).get(id); if (at != null) items.set(id, doc.items[at]); }
-      const touched = P._internal.scopeTouched(scopes, doc, defs, project, ids ? {ids, items} : null);
+      const touched = P._internal.scopeTouched(scopes, doc, defs, project, ids ? {ids, items} : null, {project, ruleSet});
       if (touched) { for (const id of touched) ids.add(id); useArea.narrowed = true; }
     }
-    // The changed rows as they are now, each with its box (the edited ones and the ones the kit
-    // named): what a pour asks to learn that no changed row gives it anything (prepareSteps).
-    if (useArea.narrowed) {
-      const at = index(doc.items), rows = [], boxes = [];
-      for (const id of useArea.changedItems) { const k = at.get(id); if (k != null) { rows.push(doc.items[k]); boxes.push(P._internal.itemBox(doc.items[k], defs)); } }
-      useArea.changedRows = rows; useArea.changedBoxes = boxes;
+    // The jobs' changed rows (the edited ones and the ones the kit named), kept while every job
+    // names its own: a pour prepared some jobs ago asks what changed since (since(seq): the ids, and
+    // the rows still on the board as they are now, each with its box), to learn that no changed row
+    // gives it anything or to prepare only the changed ones again (prepareSteps). A job that does not
+    // list its changes, or one after anything else reached the mirror (definitions, fields, the
+    // project), starts the log again after itself: nothing prepared before it is vouched for.
+    const seq = ++jobs, listed = !!useArea.narrowed && !area.unlisted && !!area.log;
+    if (listed) { area.log.push({seq, ids:useArea.changedItems}); if (area.log.length > 32) area.log.shift(); }
+    else area.log = [];
+    area.unlisted = false;
+    useArea.seq = seq;
+    // (The design rule worker reads the changed rows for its own checks: its lists are not a refill's.)
+    if (useArea.narrowed && !G.WaffleDRCWorker) {
+      const log = area.log, memo = new Map();
+      useArea.since = from => {
+        if (from == null || from >= seq || !log.length || log[0].seq > from + 1) return null;
+        let answer = memo.get(from);
+        if (answer) return answer;
+        let ids = useArea.changedItems;
+        if (from < seq - 1) { ids = new Set(); for (const e of log) if (e.seq > from) for (const id of e.ids) ids.add(id); }
+        const at = index(doc.items), rows = [], boxes = [];
+        for (const id of ids) { const k = at.get(id); if (k != null) { rows.push(doc.items[k]); boxes.push(P._internal.itemBox(doc.items[k], defs)); } }
+        memo.set(from, answer = {ids, rows, boxes});
+        return answer;
+      };
     }
     useArea.basis = area.basis ??= new Map();
+    // For the table of rows the signing keeps with it (polygonBasisSteps): a stamp that changes when
+    // the list gains, loses or moves a row, and each row's place in the list.
+    if (!G.WaffleDRCWorker) { useArea.order = order; useArea.position = id => index(doc.items).get(id); }
     // Every edited row's box, before and after, is in dirtyBoxes (edited; not in the design rule worker).
     useArea.rowBoxes = !G.WaffleDRCWorker && Array.isArray(useArea.dirtyBoxes);
     // A cancelled solve still advances the mirror's items. An incomplete area solve cannot
     // establish which sessions were updated, so the next job must use a full solve.
     area.dirtyBoxes = []; area.changedItems = new Set(); pending = null;
     const pool = solverPool(P);
-    const g = P._internal.liveWorkerSteps(doc, defs, {project, known, failed, area:useArea,
+    const g = P._internal.liveWorkerSteps(doc, defs, {project, known, failed, area:useArea, ruleSet,
       mirrorSignatures:mirrorSignatures ??= new WeakMap(), boardText:boardText ??= {}, parallel:!!pool});
     // How many changed components were solved only around the change, and how many in full after trying.
     const windowed = {};
@@ -305,6 +329,8 @@
           const {fields, drawing} = m;
           incoming = null;
           project.documents[m.index] = {...fields, items:[], ...(drawing ? {pcbDrawing:drawing} : {})};
+          positions = null; order++;
+          if (area) area.unlisted = true;
         } else if (m.type === "drawing") {
           const d = project.documents[m.index];
           previousCopper = d.pcbDrawing?.pours; incoming = null;
@@ -333,17 +359,17 @@
               if (!region) throw Error("The live pour mirror lost its copper.");
               rows.push(region);
             }
-          } else rows.push(...m.rows);
+          } else { rows.push(...m.rows); positions = null; order++; }
           lastRow = rows[rows.length-1];
         } else if (m.type === "definitions") {
           mirrorSignatures = boardText = null; // Footprint geometry also contributes to a part's signature.
-          area?.basis?.clear();
+          area?.basis?.clear(); if (area) area.unlisted = true;
           for (const row of m.rows) { defs.set(row.id, row); project.library.push(row); }
           lastRow = m.rows.at(-1);
         } else if (m.type === "field") {
           // Sliced data is the one path that appends to a row already in the mirror.
           mirrorSignatures = boardText = null;
-          area?.basis?.clear();
+          area?.basis?.clear(); if (area) area.unlisted = true;
           const p = lastRow[m.field];
           if (p == null) lastRow[m.field] = m.value;
           else if (Array.isArray(p)) p.push(...m.value);
@@ -355,13 +381,13 @@
         } else if (m.type === "project") {
           // Project fields (rules, classes, parameters). The documents and the library keep their identity.
           project = {...m.fields, documents:project.documents, library:project.library};
-          area?.basis?.clear();
+          area?.basis?.clear(); if (area) area.unlisted = true;
         } else if (m.type === "fields") {
           // The board's own fields change in place: its online engine is keyed by the document.
           const d = project.documents[m.index];
           for (const key of Object.keys(d)) if (key !== "items" && key !== "pcbDrawing" && !Object.hasOwn(m.fields, key)) delete d[key];
           Object.assign(d, m.fields);
-          area?.basis?.clear();
+          area?.basis?.clear(); if (area) area.unlisted = true;
         } else if (m.type === "drc") {
           const doc = project.documents[board], ids = area.changedItems;
           previousCopper = incoming = null;
