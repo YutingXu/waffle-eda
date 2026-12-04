@@ -954,18 +954,20 @@ globalThis.WaffleBusRoute = (() => {
         const checkAt = L0.spine[L0.spine.length - 1] || members[0].at;
         if (!nets.every((net, k) => C.viaFitsSpan(rules, net, viaStyle, checkAt, spans[k])))
           return {ok: false, message: "No shared via of this diameter and drill meets the member nets' design rules."};
+        const undoBefore = st.undo.length;
         if (st.last && st.last.spine && st.last.spine.length > 1) api.click();
         const L = leg();
-        if (!L.frozen || !L.lines) return {ok: false, message: "Route the bus away from its start before changing layer."};
+        if (!L.frozen || !L.lines) { if (st.undo.length > undoBefore) api.back(); return {ok: false, message: "Route the bus away from its start before changing layer."}; }
         restoreScene();
         const v = viaStyle;
-        const spanDia = sp => sp.parts ? Math.max(...sp.parts.map(p => p.extra?.diameter ?? v.diameter)) : (sp.extra?.diameter ?? v.diameter);
         const startDia = sp => sp.parts?.[0]?.extra?.diameter ?? sp.extra?.diameter ?? v.diameter;
         const endDia = sp => sp.parts?.at(-1)?.extra?.diameter ?? sp.extra?.diameter ?? v.diameter;
-        const vd = Math.max(...spans.map(spanDia));
+        const vd = Math.max(...spans.map(sp => C.spanDia(sp, v.diameter)));
+        const vDrill = Math.max(...spans.map(sp => C.spanDrill(sp, v.drill)));
+        const h2h = Math.max(...nets.map(net => C.holeGapFor(rules, net)));
         const u = octant(...dirOf(L.spine)), nrm = [-u[1], u[0]], E = L.spine[L.spine.length - 1], cfg = L.cfg, order = cfg.order, n = order.length;
         const vgap = Math.max(...nets.map((a, i) => Math.max(...nets.map((b, j) => i === j ? 0 : rules.clearance(a, b, L.layer))))), wmax = Math.max(...cfg.widths);
-        const pv = vd + vgap, anyStaggered = spans.some(sp => sp.staggered);
+        const pv = Math.max(vd + vgap, h2h > 0 ? vDrill + h2h : 0), anyStaggered = spans.some(sp => sp.staggered);
         // Via positions per slot (across, along) relative to the ribbon end.
         const pos = new Array(nets.length);
         if (st.pattern === "staggered") {
@@ -1016,7 +1018,7 @@ globalThis.WaffleBusRoute = (() => {
           }
           placed = {t, tails, mp};
         }
-        if (!placed) return {ok: false, message: "No room for a " + (st.pattern === "staggered" ? "staggered" : "in-line") + " via array here."};
+        if (!placed) { if (st.undo.length > undoBefore) api.back(); return {ok: false, message: "No room for a " + (st.pattern === "staggered" ? "staggered" : "in-line") + " via array here."}; }
         st.undo.push(snapshot());
         L.tails = placed.tails;
         L.lines = L.lines.map(m => ({...m, pts: C.simplify([...m.pts, ...placed.tails[m.k].slice(1)])}));
@@ -1037,7 +1039,8 @@ globalThis.WaffleBusRoute = (() => {
         st.legs.push(nl); st.last = null; ctxCache.clear();
         st.clicks.push({kind: "layer", layer: next, pattern: st.pattern});
         if (st.cursor) st.last = compute(st.cursor);
-        return {ok: true, layer: next, vias: placed.t.starts.length, pattern: st.pattern, message: PATTERN_NAMES[st.pattern] + " · " + placed.t.starts.length + " vias · " + next};
+        const placedViaCount = placed.mp.reduce((s, p) => s + (p.parts?.length || 1), 0);
+        return {ok: true, layer: next, vias: placedViaCount, pattern: st.pattern, message: PATTERN_NAMES[st.pattern] + " · " + placedViaCount + " vias · " + next};
       },
       addVia() { return {ok: false, message: "Change layer (L or + / −) to drop a via array under the bus."}; },
       // Ctrl+click: connect the ribbon to the destination pads nearest p, spreading to them; swaps pins to remove crossings.
@@ -1157,8 +1160,9 @@ globalThis.WaffleBusRoute = (() => {
         unswapWorld();
         const rows = readout(null);
         const longest = Math.max(...rows.map(x => x.length));
+        const totalViaCount = st.vias.reduce((s, v) => s + (v.parts?.length || 1), 0);
         const plan = {add, remove: [], modify, length: longest, swaps: st.swaps.slice(), nets: nets.slice(), done: st.done, hops: hops.filter(Boolean), loads: st.visited.map(id => inventory.byId.get(id)?.ref).filter(Boolean),
-          message: add.length ? "Bus placed: " + nets.length + " nets" + (st.vias.length ? ", " + st.vias.length + " vias" : "") + (st.swaps.length ? ", " + st.swaps.length + " pin swaps" : "") + (st.done ? "" : " (unfinished)") + ". Route › Tune Bus Group matches the lengths." : ""};
+          message: add.length ? "Bus placed: " + nets.length + " nets" + (totalViaCount ? ", " + totalViaCount + " vias" : "") + (st.swaps.length ? ", " + st.swaps.length + " pin swaps" : "") + (st.done ? "" : " (unfinished)") + ". Route › Tune Bus Group matches the lengths." : ""};
         // The editor applies pin swaps (pin-swap.js, with back-annotation) in the same undo step, before the copper.
         if (st.swaps.length) plan.beforeApply = (project, doc, defs2) => { const PS = globalThis.WafflePinSwap; if (PS?.applyPlans) PS.applyPlans(project, doc, defs2, st.swaps); else applySwapsToBoard(doc, st.swaps); };
         return plan;

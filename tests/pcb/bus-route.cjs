@@ -407,6 +407,19 @@ test("staggered HDI bus routing: resolves staggered microvias, Inner 1 bridge tr
     const conn = WaffleConnectivity.inspect(after, new Map());
     assert.equal(conn.airwires.length, 0); assert.equal(conn.shorts.length, 0);
   }
+
+  // Tight clearance (0.10 mm) where vd + clearance (0.35) < drill + holeToHole (0.354): inline via array still includes holeToHole in pitch.
+  {
+    const set = Waffle.clone(WaffleRules.effective(board, p));
+    const clr = set.list.find(r => r.type === "clearance");
+    if (clr) clr.gap = 0.1;
+    WaffleRules.store(board, p, set);
+    const s = B.begin(board, new Map(), {nets, near: [5, 14.8], layer: "Top", viaPattern: "inline", project: p});
+    s.move([12, 14.8]); s.click();
+    const sw = s.switchLayer("Inner 2");
+    assert.ok(sw.ok, "inline bus honors holeToHole pitch when vd + clr < drill + h2h: " + sw.message);
+    assert.equal(sw.vias, 6, "switchLayer reports expanded microvia count");
+  }
 });
 
 let failed = 0;

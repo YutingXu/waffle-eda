@@ -384,6 +384,20 @@ test("staggered HDI route suggestions emit staggered microvias + Inner 1 bridge 
   assert.deepEqual(drc.violations, [], JSON.stringify(drc.violations));
   const conn = WaffleConnectivity.inspect(after, new Map());
   assert.equal(conn.airwires.length, 0); assert.equal(conn.shorts.length, 0);
+
+  // Length-target tuning when staggered Inner 1 bridge leg is the longest leg (and Inner 1 is not in layers) does not crash.
+  {
+    const set = Waffle.clone(WaffleRules.effective(d, p));
+    const hv = set.list.find(r => r.type === "hdiVias");
+    if (hv) hv.minStagger = 0.8;
+    WaffleRules.store(d, p, set);
+    const dShort = {...d, items: [
+      {id: "pa", kind: "pad", x: 5, y: 10, w: .5, h: .5, shape: "round", layer: "Top", net: "HSIG"},
+      {id: "pb", kind: "pad", x: 5.9, y: 10, w: .5, h: .5, shape: "round", layer: "Inner 2", net: "HSIG"}
+    ]};
+    const rLen = E.suggest(dShort, new Map(), {net: "HSIG", from: [5, 10], to: [5.9, 10], fromLayer: "Top", toLayer: "Inner 2", fromFree: true, layers: ["Top", "Inner 2"], length: {min: 2, max: 3, offset: 0, final: true}}, {project: p});
+    assert.ok(rLen && typeof rLen.ok === "boolean", "length-target tuning skips bridge legs without throwing");
+  }
 });
 
 test("pair suggestions reject via transitions that violate partner-net via rules", () => {

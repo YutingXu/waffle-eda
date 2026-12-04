@@ -746,14 +746,12 @@ globalThis.WaffleDiffPair = (() => {
         const len = dist(a, b), u = [(a[0] - b[0]) / len, (a[1] - b[1]) / len], n = [-u[1], u[0]];
         const spanP = C.viaSpan(board, l.layer, next, C.hdiRuleHints(rules, P, defs, o));
         const spanN = C.viaSpan(board, l.layer, next, C.hdiRuleHints(rules, N, defs, o));
-        const spanDia = sp => sp.parts ? Math.max(...sp.parts.map(p => p.extra?.diameter ?? v.diameter)) : (sp.extra?.diameter ?? v.diameter);
-        const spanDrill = sp => sp.parts ? Math.max(...sp.parts.map(p => p.extra?.drill ?? v.drill)) : (sp.extra?.drill ?? v.drill);
-        const h2h = Math.max(rules.ask?.(["holeToHole"], {net:P})?.gap || 0, rules.ask?.(["holeToHole"], {net:N})?.gap || 0);
-        const vDia = Math.max(spanDia(spanP), spanDia(spanN)), vDrill = Math.max(spanDrill(spanP), spanDrill(spanN));
+        const h2h = Math.max(C.holeGapFor(rules, P), C.holeGapFor(rules, N));
+        const vDia = Math.max(C.spanDia(spanP, v.diameter), C.spanDia(spanN, v.diameter)), vDrill = Math.max(C.spanDrill(spanP, v.drill), C.spanDrill(spanN, v.drill));
         const pitch = Math.max(st.gap + st.width, vDia + clrPN(l.layer), h2h > 0 ? vDrill + h2h : 0);
         const q = [a[0] + u[0] * Math.max(0, pitch / 2 - half()), a[1] + u[1] * Math.max(0, pitch / 2 - half())];
         const vP = [q[0] + n[0] * l.side * pitch / 2, q[1] + n[1] * l.side * pitch / 2], vN = [q[0] - n[0] * l.side * pitch / 2, q[1] - n[1] * l.side * pitch / 2];
-        const pOpts = {ignore:st.mode === "ignore", width:st.width, corner:st.corner, existingVias:st.vias, nextLayer:next};
+        const pOpts = {ignore:st.mode === "ignore", width:st.width, widthOverride:true, corner:st.corner, existingVias:st.vias, nextLayer:next};
         let placedP, placedN;
         if (spanP.staggered || spanN.staggered) {
           const dirs = C.staggerDirs(u, st.corner);

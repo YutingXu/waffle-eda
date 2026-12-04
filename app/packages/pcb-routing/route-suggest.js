@@ -384,7 +384,8 @@ globalThis.WaffleRouteSuggest = (() => {
         g.globalAlpha = .9; g.strokeStyle = col; g.lineWidth = 1.2 * px; g.setLineDash([5 * px, 4 * px]);
         g.beginPath(); l.points.forEach((p, k) => k ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.stroke(); g.setLineDash([]);
       }
-      for (const v of alt.vias) {
+      const pv = globalThis.WaffleRouter?.core?.previewVias ? globalThis.WaffleRouter.core.previewVias(alt.vias) : alt.vias;
+      for (const v of pv) {
         g.globalAlpha = .4; g.fillStyle = env.copper ? env.copper("Multi") : "#c0c0c0";
         g.beginPath(); g.arc(v.x, v.y, v.diameter / 2, 0, Math.PI * 2); g.fill();
         g.globalAlpha = .9; g.strokeStyle = ink; g.lineWidth = 1.2 * px; g.beginPath(); g.arc(v.x, v.y, v.drill / 2, 0, Math.PI * 2); g.stroke();
@@ -477,7 +478,7 @@ globalThis.WaffleRouteSuggest = (() => {
     const keys = [stepKey && K.display(stepKey) + " for the next segment", finishKey && K.display(finishKey) + " for the rest"].filter(Boolean);
     H.info?.((rest ? "Accepted up to the " + (atVia ? "via" : "bend") + (keys.length ? " (" + keys.join(", ") + ")" : "") : "Suggestion accepted") + " · " + (H.len ? H.len(accLen) : accLen.toFixed(2) + " mm"));
     if (rest && rest.legs.some(l => l.points.length > 1)) {
-      rest.length = rest.legs.reduce((a, l) => a + E().pathLength(l.points), 0); rest.viaCount = rest.vias.length;
+      rest.length = rest.legs.reduce((a, l) => a + E().pathLength(l.points), 0); rest.viaCount = rest.vias.reduce((n, v) => n + (v.parts?.length || 1), 0);
       S.result = {...result, alternatives: [rest]}; S.index = 0; S.pinned = true; S.key = "p|" + q0.key;
       S.query = {...q0, ...boardStamp(), session: false};
     } else {

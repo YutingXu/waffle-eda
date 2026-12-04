@@ -482,6 +482,40 @@ test("staggered HDI diff-pair switchLayer resolves staggered microvias, bridge t
   const obsAfter = {...bObs, items: [...bObs.items, ...obsPlan.add]};
   const obsDrc = WaffleRules.drc(obsAfter, new Map(), WaffleRules.effective(obsAfter, p), {project: p, types: ["layerPairs", "hdiVias", "holeToHole", "clearance"]});
   assert.deepEqual(obsDrc.violations, [], JSON.stringify(obsDrc.violations));
+
+  // 45-degree diff-pair layer switch on empty non-HDI and staggered HDI boards (round6 quantization vs clearance)
+  // AND staggered bridge tracks inherit diff-pair width (widthOverride: true) instead of single-ended width.
+  {
+    const set = Waffle.clone(WaffleRules.effective(board, p));
+    const dpRule = set.list.find(r => r.type === "diffPairsRouting");
+    if (dpRule) { dpRule.widthMin = 0.1; dpRule.widthPreferred = 0.12; dpRule.widthMax = 0.15; }
+    WaffleRules.store(board, p, set);
+    const s45 = DP.begin(board, new Map(), {net: "USB_P", layer: "Top", start: [5, 4.6], gap: .2, width: .12, project: p});
+    s45.move([10, 5]); assert.ok(s45.click().anchored);
+    s45.move([15, 10]); assert.ok(s45.click().anchored);
+    const sw45 = s45.switchLayer("Inner 2");
+    assert.ok(sw45.ok, "45-deg staggered HDI diff-pair switchLayer succeeds: " + sw45.message);
+    const p45 = s45.commit();
+    const b45 = p45.add.filter(i => i.kind === "track" && i.layer === "Inner 1");
+    assert.equal(b45.length, 2);
+    assert.ok(b45.every(t => Math.abs(t.width - 0.12) < 1e-6), "bridge tracks use diff-pair width 0.12: " + JSON.stringify(b45.map(t => t.width)));
+    const a45 = {...board, items: [...board.items, ...p45.add]};
+    const d45 = WaffleRules.drc(a45, new Map(), WaffleRules.effective(a45, p), {project: p, types: ["diffPairsRouting", "holeToHole", "clearance", "hdiVias"]});
+    assert.deepEqual(d45.violations, [], "45-deg HDI diff-pair DRC clean: " + JSON.stringify(d45.violations));
+
+    const pPlain = Waffle.project("DP45Plain", WaffleParts.catalogue), bPlain = pPlain.documents.find(d => d.kind === "pcb");
+    bPlain.outline = [[0, -10], [40, -10], [40, 30], [0, 30]];
+    bPlain.diffPairs = [{name: "D", positive: "D_P", negative: "D_N"}];
+    bPlain.items.push(
+      {id: "pp", kind: "pad", x: 5, y: 4.6, w: .4, h: .4, shape: "round", layer: "Top", net: "D_P"},
+      {id: "pn", kind: "pad", x: 5, y: 5.4, w: .4, h: .4, shape: "round", layer: "Top", net: "D_N"}
+    );
+    const sp = DP.begin(bPlain, new Map(), {net: "D_P", layer: "Top", start: [5, 4.6], gap: .15, width: .15, clearance: .15, via: {diameter: .6, drill: .3}, project: pPlain});
+    sp.move([10, 5]); assert.ok(sp.click().anchored);
+    sp.move([15, 10]); assert.ok(sp.click().anchored);
+    const swp = sp.switchLayer("Bottom");
+    assert.ok(swp.ok, "45-deg non-HDI diff-pair switchLayer succeeds: " + swp.message);
+  }
 });
 
 let failed = 0;

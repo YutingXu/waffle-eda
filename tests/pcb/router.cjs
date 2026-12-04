@@ -1166,6 +1166,39 @@ test("staggered HDI switchLayer avoids existing route vias, checks linkLayer rul
   const sw4 = s4.switchLayer("Inner 1");
   assert.equal(sw4.ok, false, "non-HDI board refuses via too close to previous route via");
   assert.match(sw4.message, /Too close to another via/);
+
+  // spansClear checks Z-span overlap before enforcing holeToHole (non-overlapping spans Top..Inner 1 vs Inner 2..Inner 3 pass).
+  const C = R.core;
+  const rH2H = C.rulesFor(bH2H, new Map(), {});
+  const okZ = C.spansClear(rH2H, [
+    {net:"N1", span:{lo:0, hi:1}, placed:{pos:[10, 10], parts:[{x:10, y:10, fromLayer:"Top", toLayer:"Inner 1", extra:{diameter:.25, drill:.1}}], links:[]}},
+    {net:"N2", span:{lo:2, hi:3}, placed:{pos:[10.1, 10], parts:[{x:10.1, y:10, fromLayer:"Inner 2", toLayer:"Inner 3", extra:{diameter:.25, drill:.1}}], links:[]}}
+  ], {diameter:.25, drill:.1});
+  assert.equal(okZ, true, "spansClear allows non-overlapping drill spans within holeToHole");
+
+  // Stacked HDI board: switchLayer onto a pre-existing touching same-net microvia (Top..Inner 1 + Inner 1..Inner 2) is legal.
+  const bStack = makeBoard([{id:"h2h", name:"H2H", type:"holeToHole", enabled:true, scope:WaffleDesignQueryRecord.selector("all"), gap:0.254, allowStackedMicrovias:true}]);
+  bStack.hdi.stacking = "stacked";
+  bStack.items = [
+    {id:"p0", kind:"pad", x:5, y:10, w:.5, h:.5, shape:"round", layer:"Inner 1", net:"SIG"},
+    {id:"v-top", kind:"via", x:8, y:10, diameter:.25, drill:.1, fromLayer:"Top", toLayer:"Inner 1", microvia:true, ipc4761:"VII", layer:"Multi", net:"SIG"}
+  ];
+  const sStack = R.begin(bStack, new Map(), {net:"SIG", layer:"Inner 1", start:[5, 10], mode:"walkaround"});
+  sStack.move([8, 10]); sStack.click();
+  const swStack = sStack.switchLayer("Inner 2");
+  assert.ok(swStack.ok, "stacked microvia onto touching same-net board microvia succeeds: " + swStack.message);
+
+  // Grid search gates layer changes on viaFitsSpan rather than mechanical via.legal so microvia-only HDI boards can grid-route.
+  const bGridHDI = makeBoard([
+    {id:"v-mech", name:"MechVia", type:"viaStyle", enabled:true, priority:2, scope:WaffleDesignQueryRecord.selector("all"), holeMin:0.5, holePreferred:0.5, holeMax:0.8, diameterMin:0.9, diameterPreferred:0.9, diameterMax:1.2},
+    {id:"v-micro", name:"MicroVia", type:"viaStyle", enabled:true, priority:1, scope:WaffleDesignQueryRecord.create("via where holeDiameter <= 0.1 mm"), holeMin:0.08, holePreferred:0.1, holeMax:0.15, diameterMin:0.2, diameterPreferred:0.25, diameterMax:0.35}
+  ]);
+  bGridHDI.items = [
+    {id:"p1", kind:"pad", x:5, y:5, w:.4, h:.4, shape:"round", layer:"Top", net:"SIG"},
+    {id:"p2", kind:"pad", x:18, y:5, w:.4, h:.4, shape:"round", layer:"Inner 2", net:"SIG"}
+  ];
+  const gRes = R.route(bGridHDI, new Map(), {method:"grid", net:"SIG", from:[5, 5], to:[18, 5], fromLayer:"Top", toLayer:"Inner 2", layers:["Top", "Inner 2"], viaStyle:{diameter:0.6, drill:0.3}});
+  assert.ok(gRes.ok, "grid search routes via microvias even when mechanical viaStyle is illegal: " + gRes.status);
 });
 
 let failed = 0;

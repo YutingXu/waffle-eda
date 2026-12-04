@@ -546,12 +546,14 @@ globalThis.WaffleRouteSuggestEngine = (() => {
       for (const a of alts) {
         let total = a.length + off;
         if (total < min && q.length.final !== false && !a.modify.length) {
-          // Tune the longest leg with meanders.
-          const legI = a.legs.reduce((bi, l, i) => pathLength(l.points) > pathLength(a.legs[bi].points) ? i : bi, 0), leg = a.legs[legI];
-          const ctx = G.ctxs[layers.indexOf(leg.layer)];
-          ctx.deadline = now() + 10;
-          const t = tune(ctx, W, G, leg.points, min - total + Math.min(0.3, (max - min) / 2), leg.width / 2);
-          if (t) { leg.points = t; describe(a); a.tuned = true; total = a.length + off; }
+          // Tune the longest non-bridge leg on a routable layer with meanders.
+          const legI = a.legs.reduce((bi, l, i) => !l.bridge && layers.indexOf(l.layer) >= 0 && (bi < 0 || pathLength(l.points) > pathLength(a.legs[bi].points)) ? i : bi, -1);
+          if (legI >= 0) {
+            const leg = a.legs[legI], ctx = G.ctxs[layers.indexOf(leg.layer)];
+            ctx.deadline = now() + 10;
+            const t = tune(ctx, W, G, leg.points, min - total + Math.min(0.3, (max - min) / 2), leg.width / 2);
+            if (t) { leg.points = t; describe(a); a.tuned = true; total = a.length + off; }
+          }
         }
         if (total > max + 1e-6) { notes.push(a.label + " is over the length target"); continue; }
         if (total < min - 1e-6 && q.length.final !== false) { notes.push(a.label + " is short of the length target"); continue; }
