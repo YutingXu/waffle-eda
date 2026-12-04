@@ -77,7 +77,7 @@ globalThis.WafflePCBList = (() => {
       if (want && !want.has(i.id)) continue;
       const k = itemKind(doc, i);
       if (ks && !ks.has(k)) continue;
-      if (!kindsOf(doc)[k]) continue;
+      if (!kindsOf(doc)[k] || A().isImplicitWire?.(i)) continue;
       const cells = {};
       for (const f of FIELDS) cells[f.key] = f.read(i, doc);
       out.push({id:i.id, kind:k, item:i, cells});

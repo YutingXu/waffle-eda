@@ -369,15 +369,15 @@ module.exports = async function datasheetsUI(browser) {
       await dsRow.getByRole("button", {name:/LMV321/}).waitFor();
     }
 
-    // 12. Drop PDF onto .panel-datasheet and onto editable schematic references & opens it.
-    await page.evaluate(() => WafflePrefs.set("butter.drop", true));
+    // 12. Drop PDF onto .panel-datasheet, schematic, and PCB out of the box (butter.drop is graduated).
     await page.waitForFunction(() => globalThis.WaffleDropEditor);
     const cdp = await page.context().newCDPSession(page);
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "waffle-drop-pdf-"));
     try {
-      const pdfA = path.join(tmpDir, "DroppedReader.pdf"), pdfB = path.join(tmpDir, "DroppedSheet.pdf");
+      const pdfA = path.join(tmpDir, "DroppedReader.pdf"), pdfB = path.join(tmpDir, "DroppedSheet.pdf"), pdfC = path.join(tmpDir, "DroppedBoard.pdf");
       fs.writeFileSync(pdfA, fixture(4));
       fs.writeFileSync(pdfB, fixture(5));
+      fs.writeFileSync(pdfC, fixture(3));
       const dropAt = async (box, file, checkHover) => {
         const pt = {x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2)};
         await cdp.send("Input.dispatchDragEvent", {type: "dragEnter", ...pt, data: {items: [], files: [file], dragOperationsMask: 1}});
@@ -400,10 +400,20 @@ module.exports = async function datasheetsUI(browser) {
         document.querySelector("#datasheet-heading")?.textContent === "DroppedSheet");
       await page.waitForFunction(() => document.querySelector(".panel-datasheet .docs-find .ui-search-count")?.textContent === "1 / 4", null, {timeout: 5000})
         .catch(async e => { throw Error("find did not re-run on the dropped sheet: " + await findCount() + "\n" + e.message); });
+      // Also works when viewing a PCB layout.
+      const prevDocId = await page.evaluate(async () => {
+        const H = WaffleNavHost, prev = H.currentId();
+        const pcb = H.project().documents.find(d => d.kind === "pcb");
+        if (pcb) await H.selectDocument(pcb.id);
+        return prev;
+      });
+      await dropAt(await page.locator("#canvas").boundingBox(), pdfC);
+      await page.waitForFunction(() => WaffleDatasheetReader.current()?.pages === 3 &&
+        document.querySelector("#datasheet-heading")?.textContent === "DroppedBoard");
+      await page.evaluate(id => WaffleNavHost.selectDocument(id), prevDocId);
       await panel.getByRole("button", {name:"Find in datasheet"}).click();
       await panel.locator(".docs-find").waitFor({state: "hidden"});
     } finally { fs.rmSync(tmpDir, {recursive: true, force: true}); }
-    await page.evaluate(() => WafflePrefs.set("butter.drop", false));
 
     // 13. Project list & missing source.
     await page.evaluate(() => WaffleNavHost.project().datasheets.push({id:"018cc251-f400-7000-8000-0000000000ee", sha256:"0".repeat(63) + "1",

@@ -21,8 +21,10 @@ globalThis.WaffleSelectionClipboard=(()=>{
     return true;
   }
   function summarize(kind,items){
-    const names=items.slice(0,4).map(i=>String(i.ref||i.text||i.net||i.kind).replace(/[\r\n]+/g," ").slice(0,48));
-    return "Waffle "+(kind==="pcb"?"PCB":"schematic")+" · "+items.length+" "+(items.length===1?"object":"objects")+" · "+names.join(", ")+(items.length>4?"…":"");
+    const shown=items.filter(i=>!globalThis.Waffle?.isImplicitWire?.(i));
+    const list=shown.length?shown:items;
+    const names=list.slice(0,4).map(i=>String(i.ref||i.text||i.net||i.kind).replace(/[\r\n]+/g," ").slice(0,48));
+    return "Waffle "+(kind==="pcb"?"PCB":"schematic")+" · "+list.length+" "+(list.length===1?"object":"objects")+" · "+names.join(", ")+(list.length>4?"…":"");
   }
   function encode(clip,token){
     const {kind,origin,items,library,blobs,calculationProject,calculationDoc}=clip;
@@ -54,7 +56,8 @@ globalThis.WaffleSelectionClipboard=(()=>{
   }
   function validTarget(target){
     // A dialog blocks the canvas clipboard; an editor tab's dialog (in a .doc-view) only while it has the focus.
-    if(document.querySelector("dialog[open]:not(.doc-view dialog)")||target?.closest?.(".doc-view"))return false;
+    // A tool surface is not modal, so it blocks the canvas clipboard only for keys typed inside it.
+    if(document.querySelector("dialog[open]:not(.doc-view dialog)")||target?.closest?.(".doc-view, .ui-tool-surface, .ui-tool-strip-lead, .ui-tool-strip-end"))return false;
     if(target?.isContentEditable||target?.closest?.("input,textarea,select,[contenteditable]:not([contenteditable=false]),[role=textbox],.ui-select-list,[role=listbox]"))return false;
     return !globalThis.window?.getSelection?.()?.toString();
   }

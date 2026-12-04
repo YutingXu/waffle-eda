@@ -6,17 +6,25 @@
 // Dialogs stay with WaffleShell.dialog, dropdowns with a native <select> (WaffleSelectPopup opens
 // it), menus with WaffleContextMenu, shortcuts with WaffleShortcut and toasts with WaffleToast.
 globalThis.WaffleUIKit = (() => {
-  const doc = globalThis.document;
+  const G = globalThis, doc = G.document;
+  const docOf = n => G.WaffleHostDocuments?.docOf ? G.WaffleHostDocuments.docOf(n) : (n?.ownerDocument || (n?.nodeType === 9 ? n : doc) || null);
+  const winOf = n => G.WaffleHostDocuments?.winOf ? G.WaffleHostDocuments.winOf(n) : (docOf(n)?.defaultView || G.window || G);
+  const isEl = n => G.WaffleHostDocuments?.isElement ? G.WaffleHostDocuments.isElement(n) : (!!n && n.nodeType === 1);
+  const onDoc = fn => {
+    if (G.WaffleHostDocuments?.onDocument) return G.WaffleHostDocuments.onDocument(fn);
+    if (doc) fn({type: "attach", doc, win: G.window || G});
+    return () => {};
+  };
   /** @param {string} tag @param {string} [cls] @param {string|null} [text] */
-  function el(tag, cls, text) {
-    const n = doc.createElement(tag);
+  function el(tag, cls, text, targetDoc = doc) {
+    const n = targetDoc.createElement(tag);
     if (cls) n.className = cls;
     if (text != null) n.textContent = text;
     return n;
   }
   /** @param {string} name the icon-bank id without "i-" */
-  function icon(name) {
-    const ns = "http://www.w3.org/2000/svg", svg = doc.createElementNS(ns, "svg"), use = doc.createElementNS(ns, "use");
+  function icon(name, targetDoc = doc) {
+    const ns = "http://www.w3.org/2000/svg", svg = targetDoc.createElementNS(ns, "svg"), use = targetDoc.createElementNS(ns, "use");
     svg.setAttribute("class", "icon"); svg.setAttribute("aria-hidden", "true");
     use.setAttribute("href", "#i-" + name); svg.append(use);
     return svg;
@@ -29,13 +37,26 @@ globalThis.WaffleUIKit = (() => {
     return globalThis.WaffleUI.nativeButton(label, null, null, title, {variant, size, run, pressed, disabled});
   }
   /** A square icon-only button. The label is its accessible name and tooltip. */
-  function iconButton(name, label, {size, run, pressed, disabled} = {}) {
-    const b = /** @type {HTMLButtonElement} */ (el("button", "ui-icon-button"));
-    b.type = "button"; b.setAttribute("aria-label", label); b.title = label; b.append(icon(name));
+  function iconButton(name, label, {size, run, pressed, disabled, doc: targetDoc = doc} = {}) {
+    const d = targetDoc || doc;
+    const b = /** @type {HTMLButtonElement} */ (el("button", "ui-icon-button", null, d));
+    b.type = "button"; b.setAttribute("aria-label", label); b.title = label; b.append(icon(name, d));
     if (size) b.dataset.size = size;
     if (pressed != null) b.setAttribute("aria-pressed", String(!!pressed));
     if (disabled) b.disabled = true;
     if (run) b.addEventListener("click", run);
+    return b;
+  }
+  /** A counted overflow button: the » icon and how many tabs a strip has no room for. run(button) opens their list
+   *  (WaffleContextMenu.dropdown); a count of 0 hides it. The node carries .setCount(n). */
+  function overflowButton(count = 0, {run, noun = "tab", size = "sm"} = {}) {
+    const b = /** @type {HTMLButtonElement & {setCount?: (n: number) => void}} */ (el("button", "ui-icon-button ui-overflow-button"));
+    const n = el("span", "ui-overflow-n");
+    b.type = "button"; b.dataset.size = size; b.setAttribute("aria-haspopup", "menu"); b.setAttribute("aria-expanded", "false");
+    b.append(icon("chevrons"), n);
+    b.setCount = c => { n.textContent = String(c); b.hidden = !c; const l = c + " more " + noun + (c === 1 ? "" : "s"); b.setAttribute("aria-label", l); b.title = l; };
+    b.setCount(count);
+    if (run) b.addEventListener("click", () => run(b));
     return b;
   }
   /** The dialog and panel close button: the shared close icon, "Close" for assistive technology. */
@@ -79,8 +100,8 @@ globalThis.WaffleUIKit = (() => {
     return c;
   }
   /** A status dot; pulse adds a still halo for a live state (recording, connecting). */
-  function dot(toneName, {pulse, label} = {}) {
-    const d = tone(el("span", "ui-dot"), toneName);
+  function dot(toneName, {pulse, label, doc: targetDoc = doc} = {}) {
+    const d = tone(el("span", "ui-dot", null, targetDoc || doc), toneName);
     if (pulse) d.dataset.pulse = "";
     if (label) { d.setAttribute("role", "img"); d.setAttribute("aria-label", label); } else d.setAttribute("aria-hidden", "true");
     return d;
@@ -99,8 +120,9 @@ globalThis.WaffleUIKit = (() => {
   /** A short label over artwork; put it inside the positioned artwork box. */
   const overlayLabel = text => el("span", "ui-overlay-label", text);
   /** A text field. type "number" gets the number width; unit adds the unit after it. */
-  function field({type = "text", value = "", placeholder, label, unit, invalid, disabled, readOnly, onInput} = {}) {
-    const input = /** @type {HTMLInputElement} */ (el("input", "ui-field"));
+  function field({type = "text", value = "", placeholder, label, unit, invalid, disabled, readOnly, onInput, doc: targetDoc = doc} = {}) {
+    const d = targetDoc || doc;
+    const input = /** @type {HTMLInputElement} */ (el("input", "ui-field", null, d));
     input.type = type; input.value = String(value);
     if (placeholder) input.placeholder = placeholder;
     if (label) input.setAttribute("aria-label", label);
@@ -109,8 +131,8 @@ globalThis.WaffleUIKit = (() => {
     if (readOnly) input.readOnly = true;
     if (onInput) input.addEventListener("input", () => onInput(input.value, input));
     if (!unit) return input;
-    const row = el("span", "ui-field-measure");
-    row.append(input, el("span", "ui-field-unit", unit));
+    const row = el("span", "ui-field-measure", null, d);
+    row.append(input, el("span", "ui-field-unit", unit, d));
     return row;
   }
   let stepperUnits = 0;
@@ -121,7 +143,8 @@ globalThis.WaffleUIKit = (() => {
       N.commitField(input).then(ok => { if (ok && input.isConnected) stepNumeric(input, direction); });
       return;
     }
-    const native = editing ? Object.assign(doc.createElement("input"), {
+    const d = docOf(input) || doc, w = winOf(d);
+    const native = editing ? Object.assign(d.createElement("input"), {
       type: "number", min: input.min, max: input.max, step: input.step, value: input.value
     }) : input;
     const current = native.valueAsNumber, fallback = Number(input.dataset.defaultValue ?? 0);
@@ -159,6 +182,7 @@ globalThis.WaffleUIKit = (() => {
   }
   /** Wrap an existing numeric input in .ui-stepper with optional unit and − / + buttons. */
   function adoptStepper(input, {unit, label, boxClass = "", valueClass = "", buttonClass = ""} = {}) {
+    const d = docOf(input) || doc, w = winOf(d);
     const nativeLabel = () => {
       const labeled = input.labels?.[0]?.cloneNode(true);
       if (!labeled) return "";
@@ -166,12 +190,12 @@ globalThis.WaffleUIKit = (() => {
       return labeled.textContent.trim();
     };
     const name = label || input.getAttribute("aria-label") || nativeLabel();
-    const box = el("span", ("ui-stepper " + boxClass).trim());
-    const value = el("span", ("ui-stepper-value " + valueClass).trim());
+    const box = el("span", ("ui-stepper " + boxClass).trim(), null, d);
+    const value = el("span", ("ui-stepper-value " + valueClass).trim(), null, d);
     if (input.parentNode) input.replaceWith(box);
     value.append(input);
     if (unit) {
-      const unitNode = typeof unit === "string" ? el("span", "ui-field-unit", unit) : unit;
+      const unitNode = typeof unit === "string" ? el("span", "ui-field-unit", unit, d) : unit;
       unitNode.classList.add("ui-field-unit");
       if (!unitNode.id) unitNode.id = input.id ? input.id + "-unit" : "ui-stepper-unit-" + ++stepperUnits;
       const described = (input.getAttribute("aria-describedby") || "").split(/\s+/).filter(Boolean);
@@ -180,13 +204,14 @@ globalThis.WaffleUIKit = (() => {
     }
     box.append(value);
     const buttons = [[-1, "minus", "Decrease"], [1, "plus", "Increase"]].map(([direction, iconName, action]) => {
-      const b = globalThis.WaffleUI.nativeButton(null, () => stepNumeric(input, direction),
+      const b = G.WaffleUI.nativeButton(null, () => stepNumeric(input, direction),
         ("ui-stepper-button " + buttonClass).trim(), null, {
           variant: "quiet",
           ariaLabel: name ? action + " " + name : action,
-          disabled: input.disabled || input.readOnly
+          disabled: input.disabled || input.readOnly,
+          doc: d
         });
-      b.append(icon(String(iconName)));
+      b.append(icon(String(iconName), d));
       box.append(b);
       return b;
     });
@@ -195,7 +220,7 @@ globalThis.WaffleUIKit = (() => {
       for (const b of buttons) b.disabled = locked;
     };
     for (const prop of ["disabled", "readOnly"]) {
-      const desc = Object.getOwnPropertyDescriptor(globalThis.HTMLInputElement?.prototype || {}, prop);
+      const desc = Object.getOwnPropertyDescriptor(w.HTMLInputElement?.prototype || G.HTMLInputElement?.prototype || {}, prop);
       if (desc?.get && desc?.set) {
         Object.defineProperty(input, prop, {
           configurable: true,
@@ -204,12 +229,12 @@ globalThis.WaffleUIKit = (() => {
         });
       }
     }
-    if (typeof MutationObserver === "function") {
-      new MutationObserver(syncDisabled).observe(input, {attributes: true, attributeFilter: ["disabled", "readonly"]});
-    }
+    // The observer is referenced only from the node it observes, so it is collected with it, and it
+    // keeps observing after adoptNode moves the field into a torn-off window's document.
+    if (typeof G.MutationObserver === "function") new G.MutationObserver(syncDisabled).observe(input, {attributes: true, attributeFilter: ["disabled", "readonly"]});
     input.addEventListener("keydown", event => {
       if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing || input.disabled || input.readOnly) return;
-      if (event.key === "Enter") { input.dispatchEvent(new Event("change", {bubbles: true})); return; }
+      if (event.key === "Enter") { input.dispatchEvent(new (winOf(input)?.Event || Event)("change", {bubbles: true})); return; }
       const direction = ({"+": 1, "-": -1, ArrowUp: 1, ArrowDown: -1})[event.key];
       const operator = event.key === "+" || event.key === "-";
       const allowsNegative = input.min === "" || Number(input.min) < 0;
@@ -220,8 +245,8 @@ globalThis.WaffleUIKit = (() => {
     return Object.assign(box, {input, decrease: buttons[0], increase: buttons[1]});
   }
   /** Nullable engineering number. Blank stays null, explicit zero stays 0, and the callback runs from onchange. */
-  function nullableNumber(value, onValue, {label, unit, min, placeholder} = {}) {
-    const input = field({type: "number", value: value == null ? "" : value, placeholder, label});
+  function nullableNumber(value, onValue, {label, unit, min, placeholder, doc: targetDoc} = {}) {
+    const input = field({type: "number", value: value == null ? "" : value, placeholder, label, doc: targetDoc});
     input.step = "any";
     if (min != null) input.min = min;
     if (unit) input.dataset.numericUnit = unit;
@@ -229,12 +254,13 @@ globalThis.WaffleUIKit = (() => {
     return input;
   }
   /** Tool-panel (.ui-tool-*) label and visible unit. A preset numericUnit is left in place. */
-  function analysisField(label, input, unit, cls) {
-    const row = el("label", "ui-tool-field" + (cls ? " " + cls : ""));
-    row.append(el("span", "ui-tool-label", label), input);
+  function analysisField(label, input, unit, cls, {doc: targetDoc} = {}) {
+    const d = targetDoc || docOf(input) || doc;
+    const row = el("label", "ui-tool-field" + (cls ? " " + cls : ""), null, d);
+    row.append(el("span", "ui-tool-label", label, d), input);
     if (input.type === "number" && unit && input.dataset.numericUnit == null)
       input.dataset.numericUnit = ({"W/m²K":"W/m²/K","W/m·K":"W/m/K","°C rise":"Δ°C","k":"","M":""})[unit] ?? unit;
-    if (unit) row.append(el("span", "ui-tool-unit", unit));
+    if (unit) row.append(el("span", "ui-tool-unit", unit, d));
     return row;
   }
   /** A dropdown: a native single-line <select>; WaffleSelectPopup opens its list. */
@@ -360,17 +386,18 @@ globalThis.WaffleUIKit = (() => {
    *  .ui-search (or keeps its .ui-search parent) and gains the magnifier, the clear button and, with
    *  count, a match count. Idempotent. Escape clears the text first and only then reaches the surface. */
   function adoptSearch(input, {label, onInput, count: matches} = {}) {
+    const d = docOf(input) || doc;
     let wrap = /** @type {HTMLElement & {input?:HTMLInputElement, setCount?:(text:any)=>void}} */ (input.parentElement);
     if (wrap?.matches?.(".ui-search") && wrap.setCount) { if (matches != null) wrap.setCount(matches); return wrap; }
-    if (!wrap?.matches?.(".ui-search")) { const w = el("div", "ui-search"); input.replaceWith(w); w.append(input); wrap = w; }
+    if (!wrap?.matches?.(".ui-search")) { const w = el("div", "ui-search", null, d); input.replaceWith(w); w.append(input); wrap = w; }
     input.classList.add("ui-field"); input.type = "search";
     if (label && !input.hasAttribute("aria-label") && !input.labels?.length) input.setAttribute("aria-label", label);
-    if (!wrap.querySelector(":scope > .icon")) wrap.prepend(icon("search"));
+    if (!wrap.querySelector(":scope > .icon")) wrap.prepend(icon("search", d));
     // Static markup may already hold the count; the clear button is always the kit's (it needs the handler).
-    const out = wrap.querySelector(":scope > .ui-search-count") || el("span", "ui-search-count");
+    const out = wrap.querySelector(":scope > .ui-search-count") || el("span", "ui-search-count", null, d);
     out.setAttribute("aria-live", "polite");
-    const clear = iconButton("close", "Clear search", {size: "sm", run: () => {
-      input.value = ""; input.dispatchEvent(new Event("input", {bubbles: true})); input.focus();
+    const clear = iconButton("close", "Clear search", {size: "sm", doc: d, run: () => {
+      input.value = ""; input.dispatchEvent(new (winOf(input).Event || Event)("input", {bubbles: true})); input.focus();
     }});
     clear.classList.add("ui-search-clear");
     wrap.querySelector(":scope > .ui-search-clear")?.remove();
@@ -399,7 +426,7 @@ globalThis.WaffleUIKit = (() => {
    *  full text as the row's tooltip. A field (with or without its unit) makes the row its label. */
   function propRow(caption, value, {error, stacked, clip} = {}) {
     const control = typeof value === "string" ? el("span", "ui-prop-value ui-selectable", value) : value;
-    const row = el(control instanceof HTMLElement && control.matches("input,select,textarea,.ui-field-measure") ? "label" : "div", "ui-prop-row");
+    const row = el(isEl(control) && control.matches("input,select,textarea,.ui-field-measure") ? "label" : "div", "ui-prop-row");
     if (stacked) row.dataset.stacked = "";
     if (clip) row.dataset.clip = "";
     if (typeof value === "string") row.title = value;
@@ -479,16 +506,17 @@ globalThis.WaffleUIKit = (() => {
   }
   /** Engineering result table. renderRow returns each data row. An empty list is one cell spanning
    *  every column. Null rows leave the body empty so the caller can fill it. */
-  function analysisTable(cols, rows, renderRow, {wrapClass, tableClass, empty = "Nothing to report.", emptyClass} = {}) {
-    const host = el("div", wrapClass), table = el("table", tableClass), head = el("thead"), hr = el("tr"), body = el("tbody");
+  function analysisTable(cols, rows, renderRow, {wrapClass, tableClass, empty = "Nothing to report.", emptyClass, doc: targetDoc = doc} = {}) {
+    const d = targetDoc || doc;
+    const host = el("div", wrapClass, null, d), table = el("table", tableClass, null, d), head = el("thead", null, null, d), hr = el("tr", null, null, d), body = el("tbody", null, null, d);
     for (const label of cols) {
-      const th = el("th", null, label);
+      const th = el("th", null, label, d);
       th.setAttribute("scope", "col");
       hr.append(th);
     }
     head.append(hr); table.append(head, body); host.append(table);
     if (rows != null && !rows.length) {
-      const tr = el("tr"), td = el("td", emptyClass, empty);
+      const tr = el("tr", null, null, d), td = el("td", emptyClass, empty, d);
       td.setAttribute("colspan", String(cols.length));
       tr.append(td); body.append(tr);
     } else if (rows != null) {
@@ -505,16 +533,17 @@ globalThis.WaffleUIKit = (() => {
     return t;
   }
   /** An inline notice. tone: info, success, warning, danger or none. */
-  function notice({tone: toneName, title, text, actions = [], live, floating} = {}) {
-    const n = tone(el("div", "ui-notice"), toneName);
+  function notice({tone: toneName, title, text, actions = [], live, floating, doc: targetDoc = doc} = {}) {
+    const d = targetDoc || doc;
+    const n = tone(el("div", "ui-notice", null, d), toneName);
     if (floating) n.dataset.floating = ""; // a banner over the canvas: solid surface under the tint, --elev-2
     if (live) n.setAttribute("role", toneName === "danger" ? "alert" : "status");
-    n.append(dot(toneName));
-    const body = el("div", "ui-notice-text");
-    if (title) body.append(el("span", "ui-notice-title", title), text ? doc.createTextNode(" ") : "");
+    n.append(dot(toneName, {doc: d}));
+    const body = el("div", "ui-notice-text", null, d);
+    if (title) body.append(el("span", "ui-notice-title", title, d), text ? d.createTextNode(" ") : "");
     if (text) body.append(text);
     n.append(body);
-    if (actions.length) { const a = el("div", "ui-notice-actions"); a.append(...actions); n.append(a); }
+    if (actions.length) { const a = el("div", "ui-notice-actions", null, d); a.append(...actions); n.append(a); }
     return n;
   }
   /** An empty state: what is missing, why, and the action that fills it. */
@@ -625,7 +654,7 @@ globalThis.WaffleUIKit = (() => {
         input.max = n > 0 ? String(n) : "1";
         input.disabled = !n;
         p.style.setProperty("--ui-pager-digits", Math.max(2, String(n || 1).length) + "ch");
-        if (doc.activeElement !== input) {
+        if ((docOf(input) || doc).activeElement !== input) {
           input.value = n ? String(i + 1) : "";
           input.removeAttribute("aria-invalid");
         }
@@ -640,7 +669,7 @@ globalThis.WaffleUIKit = (() => {
       if (input && event.target === input) return;
       const d = {ArrowLeft: -1, ArrowRight: 1, PageUp: -1, PageDown: 1, Home: -Infinity, End: Infinity}[event.key];
       if (!d || event.altKey || event.metaKey || event.ctrlKey) return;
-      event.preventDefault(); onStep?.(globalThis.getComputedStyle?.(p).direction === "rtl" && Math.abs(d) === 1 && event.key.startsWith("Arrow") ? -d : d);
+      event.preventDefault(); onStep?.((winOf(p).getComputedStyle || G.getComputedStyle)?.(p).direction === "rtl" && Math.abs(d) === 1 && event.key.startsWith("Arrow") ? -d : d);
     });
     set(index, count);
     return Object.assign(p, {set, prev, next, position: out, ...(input ? {input} : {})});
@@ -672,9 +701,16 @@ globalThis.WaffleUIKit = (() => {
       if (event.button) return;
       event.preventDefault(); s.classList.add("is-dragging");
       let last = event[along];
+      const w = winOf(s);
+      let stop;
+      const onWinEnd = ev => { if (ev.pointerId === event.pointerId) stop?.(); };
+      if (w && w !== G) for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) w.addEventListener(type, onWinEnd, true);
       // The drag ends with its capture (released, cancelled or taken), never on a later hover.
-      globalThis.WafflePointerDrag.follow(s, event, {move: e => { const d = e[along] - last; last = e[along]; if (d) onResize?.(d); },
-        end: () => s.classList.remove("is-dragging")});
+      stop = G.WafflePointerDrag.follow(s, event, {move: e => { const d = e[along] - last; last = e[along]; if (d) onResize?.(d); },
+        end: () => {
+          if (w && w !== G) for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) w.removeEventListener(type, onWinEnd, true);
+          s.classList.remove("is-dragging");
+        }});
     });
     s.addEventListener("keydown", event => {
       const keys = orientation === "vertical" ? {ArrowLeft: -1, ArrowRight: 1} : {ArrowUp: -1, ArrowDown: 1};
@@ -684,7 +720,7 @@ globalThis.WaffleUIKit = (() => {
     return s;
   }
   /** A drag handle (six dots, arrow cursor). */
-  const dragHandle = (label = "Drag to reorder") => { const h = el("span", "ui-drag-handle"); h.setAttribute("aria-hidden", "true"); h.title = label; return h; };
+  const dragHandle = (label = "Drag to reorder", targetDoc = doc) => { const h = el("span", "ui-drag-handle", null, targetDoc || doc); h.setAttribute("aria-hidden", "true"); h.title = label; return h; };
   /** Mark a node as a drop target. state: ready, over, denied, busy, or null to clear. */
   function dropState(node, state) {
     node.classList.add("ui-drop-target");
@@ -702,15 +738,16 @@ globalThis.WaffleUIKit = (() => {
     // onMove may return where the moved row is after the list redraws (rows can change around it); focus goes there.
     const focusAt = (at, i) => queueMicrotask(() => { const all = rows(), r = all[Math.min(Number.isInteger(at) && at >= 0 ? at : i, all.length - 1)]; if (r) { roving(r); r.focus(); } });
     const prepare = () => {
+      const curDoc = docOf(list) || doc;
       const all = rows();
       for (const r of all) {
         r.setAttribute("aria-keyshortcuts", "Alt+ArrowUp Alt+ArrowDown");
-        if (!r.querySelector(":scope > .ui-drag-handle")) r.prepend(dragHandle());
+        if (!r.querySelector(":scope > .ui-drag-handle")) r.prepend(dragHandle(undefined, curDoc));
       }
       if (all.length && !all.some(r => r.tabIndex === 0)) roving(all[0]);
     };
     prepare();
-    new MutationObserver(prepare).observe(list, {childList: true});
+    if (typeof G.MutationObserver === "function") new G.MutationObserver(prepare).observe(list, {childList: true});
     list.addEventListener("focusin", e => { const r = /** @type {Element} */ (e.target).closest?.(".ui-row"); if (r?.parentElement === list) roving(r); });
     list.addEventListener("keydown", e => {
       const row = /** @type {HTMLElement} */ (e.target);
@@ -730,7 +767,8 @@ globalThis.WaffleUIKit = (() => {
       const handle = /** @type {HTMLElement} */ (e.target).closest?.(".ui-drag-handle"), row = handle?.closest(".ui-row");
       if (!row || row.parentElement !== list || e.button !== 0) return;
       e.preventDefault();
-      const all = rows(), from = all.indexOf(row), line = el("div", "ui-drop-line");
+      const curDoc = docOf(list) || doc;
+      const all = rows(), from = all.indexOf(row), line = el("div", "ui-drop-line", null, curDoc);
       let to = from, ok = true, denied = null;
       row.classList.add("ui-drag-lift");
       const move = ev => {
@@ -742,15 +780,16 @@ globalThis.WaffleUIKit = (() => {
         denied = ok ? null : dropState(all[Math.min(at, all.length - 1)], "denied");
         if (!ok || to === from) line.remove(); else list.insertBefore(line, all[at] || null);
       };
+      let stop;
       // The drag ends however its capture ends (a release, a cancel, the list removed mid-drag); only a release commits.
       const end = ev => {
-        doc.removeEventListener("keydown", escape, true);
+        curDoc.removeEventListener("keydown", escape, true);
         row.classList.remove("ui-drag-lift"); line.remove(); if (denied) dropState(denied, null);
         if (ev?.type === "pointerup" && ok && to !== from) focusAt(onMove(from, to), to);
       };
-      const stop = globalThis.WafflePointerDrag.follow(handle, e, {move, end});
+      stop = G.WafflePointerDrag.follow(handle, e, {move, end});
       const escape = ev => { if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); stop(); } };
-      doc.addEventListener("keydown", escape, true);
+      curDoc.addEventListener("keydown", escape, true);
     });
     return list;
   }
@@ -785,8 +824,6 @@ globalThis.WaffleUIKit = (() => {
   // Static markup (.ui-search > input) gains the clear button, the count and Escape when first focused.
   // lazy.js prefetches the kit at idle, so a field focused later is already adopted when typing starts.
   const adoptFocused = (/** @type {any} */ t) => { if (t?.matches?.(".ui-search > input")) adoptSearch(t); };
-  doc?.addEventListener?.("focusin", event => adoptFocused(event.target), true);
-  adoptFocused(doc?.activeElement); // focused before the kit arrived
 
   // Segmented controls slide the raised face from the old choice to the new one, for every .ui-segmented
   // (built here or in feature markup). The pointer or key that starts a change records the old choice; the
@@ -796,7 +833,7 @@ globalThis.WaffleUIKit = (() => {
   const SEGMENT_ON = ".ui-segment:is([aria-pressed=true],[aria-checked=true],:has(input:checked))";
   const segmentOn = g => [...g.children].find(n => n.matches?.(SEGMENT_ON)) || null;
   const segmentFrom = new WeakMap();
-  const segFill = n => globalThis.getComputedStyle(n).getPropertyValue("--ui-seg-fill").trim();
+  const segFill = n => (winOf(n).getComputedStyle || G.getComputedStyle)(n).getPropertyValue("--ui-seg-fill").trim();
   const segmentPrime = event => {
     const g = event.target?.closest?.(".ui-segmented");
     const from = g && segmentOn(g);
@@ -808,9 +845,9 @@ globalThis.WaffleUIKit = (() => {
     const {el: from, bg: fromBg} = segmentFrom.get(g), to = segmentOn(g);
     if (to === from) return; // a label's click comes before its radio's change
     segmentFrom.delete(g);
-    const root = doc.documentElement;
-    if (!from || !to || !from.isConnected || root.matches("[data-theme=hc],[data-theme-id=hc-light]") ||
-      !globalThis.WaffleMotionUI?.moves?.(event)) return;
+    const d = docOf(g) || doc, w = winOf(d), root = d.documentElement;
+    if (!from || !to || !from.isConnected || root.matches("[data-theme=hc],[data-theme-id=hc-light],[data-hc]") ||
+      !G.WaffleMotionUI?.moves?.(event)) return;
     const toBg = segFill(to);
     const box = g.getBoundingClientRect(), a = from.getBoundingClientRect(), b = to.getBoundingClientRect();
     const place = r => { g.style.setProperty("--ui-thumb-x", (r.left - box.left - g.clientLeft) + "px"); g.style.setProperty("--ui-thumb-w", r.width + "px"); };
@@ -820,17 +857,37 @@ globalThis.WaffleUIKit = (() => {
     void g.offsetWidth; // the thumb starts on the old choice
     place(b); if (toBg) g.style.setProperty("--ui-thumb-bg", toBg); g.dataset.sliding = "go";
     const done = () => { delete g.dataset.sliding; g.style.removeProperty("--ui-thumb-x"); g.style.removeProperty("--ui-thumb-w"); g.style.removeProperty("--ui-thumb-bg"); };
-    const ms = parseFloat(globalThis.getComputedStyle(root).getPropertyValue("--motion-toggle")) || 0;
+    const ms = parseFloat((w.getComputedStyle || G.getComputedStyle)(root).getPropertyValue("--motion-toggle")) || 0;
     segmentTimers.set(g, setTimeout(done, ms + 40));
   }
   const segmentTimers = new WeakMap();
-  doc?.addEventListener?.("pointerdown", segmentPrime, true);
-  doc?.addEventListener?.("keydown", segmentPrime, true);
-  doc?.addEventListener?.("click", segmentSlide);
-  doc?.addEventListener?.("change", segmentSlide);
-  globalThis.WaffleLazy?.need?.("WaffleMotionUI")?.catch?.(() => {});
+  const docCleanups = new WeakMap();
+  onDoc(({type, doc: d}) => {
+    if (!d?.addEventListener) return;
+    if (type === "detach") {
+      docCleanups.get(d)?.();
+      docCleanups.delete(d);
+      return;
+    }
+    if (docCleanups.has(d)) return;
+    const onFocusIn = event => adoptFocused(event.target);
+    d.addEventListener("focusin", onFocusIn, true);
+    d.addEventListener("pointerdown", segmentPrime, true);
+    d.addEventListener("keydown", segmentPrime, true);
+    d.addEventListener("click", segmentSlide);
+    d.addEventListener("change", segmentSlide);
+    adoptFocused(d.activeElement);
+    docCleanups.set(d, () => {
+      d.removeEventListener("focusin", onFocusIn, true);
+      d.removeEventListener("pointerdown", segmentPrime, true);
+      d.removeEventListener("keydown", segmentPrime, true);
+      d.removeEventListener("click", segmentSlide);
+      d.removeEventListener("change", segmentSlide);
+    });
+  });
+  G.WaffleLazy?.need?.("WaffleMotionUI")?.catch?.(() => {});
 
-  return {el, icon, button, iconButton, closeButton, chip, chips, badge, count, dot, field, stepper, adoptStepper, nullableNumber, analysisField, select, switchRow, checkbox, slider, colorWell, radioGroup,
+  return {el, icon, button, iconButton, overflowButton, closeButton, chip, chips, badge, count, dot, field, stepper, adoptStepper, nullableNumber, analysisField, select, switchRow, checkbox, slider, colorWell, radioGroup,
     segmented, tabs, search, adoptSearch, section, propRow, settingGroup, settingRow, row, list, analysisTable, toolbar, notice, empty, progress, spinner, statusLine, thumb, pager, steps, diff,
     avatar, overlayLabel,
     splitter, dragHandle, dropState, reorderable, turn, cite, recording, panel};

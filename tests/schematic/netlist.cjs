@@ -145,4 +145,38 @@ assert.throws(() => N.importInto(p, kp, {board: "nope"}), /No board/);
   assert.deepEqual([...protelGroups(bodyOnly).get("GND")].sort(), ["BAT.-", "J1.-1", "R1.1", "U1-A.1"]);
 }
 
+// KiCad .net export/import preserves power_out pins via kicadElectrical (#222 sibling).
+{
+  const p = Waffle.project("RegNetlist"), s = p.documents[0];
+  p.library.push({
+    id: "ldo-def", name: "LDO", prefix: "U", value: "AMS1117", footprintName: "SOT-223",
+    symbol: {shapes: [], pins: [
+      {number: "1", name: "IN", x: -5.08, y: 0, electrical: 7},
+      {number: "2", name: "OUT", x: 5.08, y: 0, electrical: 7, kicadElectrical: "power_out"},
+      {number: "3", name: "ADJ", x: 0, y: 5.08, electrical: 2, kicadElectrical: "power_out"}
+    ]}
+  });
+  s.items.push(
+    {id: "u1", kind: "part", def: "ldo-def", ref: "U1", value: "AMS1117", x: 20, y: 20, angle: 0},
+    {id: "w-in", kind: "wire", net: "VIN", points: [[14.92, 20], [10, 20]]},
+    {id: "w-out", kind: "wire", net: "V3V3", points: [[25.08, 20], [30, 20]]}
+  );
+  const net = WaffleNetlist.extract(p, {source: "schematic"});
+  const u1 = net.components.find(c => c.ref === "U1");
+  assert.deepEqual(Object.fromEntries(u1.pins.map(pin => [pin.number, pin.type])),
+    {"1": "power_in", "2": "power_out", "3": "output"}, "extract emits power_out only when electrical is 7");
+  const kicadText = WaffleNetlist.kicad(net, {name: "RegNetlist"});
+  assert.match(kicadText, /\(pin \(num "2"\) \(name "OUT"\) \(type "power_out"\)\)/);
+  assert.match(kicadText, /\(pin \(num "1"\) \(name "IN"\) \(type "power_in"\)\)/);
+  const parsed = WaffleNetlist.parse(kicadText, {format: "kicad"});
+  const imported = Waffle.project("RegImport");
+  WaffleNetlist.importInto(imported, parsed, {});
+  const importedDef = imported.library.find(d => d.symbol?.pins?.length === 3);
+  assert.equal(importedDef.symbol.pins.find(pin => pin.number === "2").electrical, 7);
+  assert.equal(importedDef.symbol.pins.find(pin => pin.number === "2").kicadElectrical, "power_out");
+  assert.equal(importedDef.symbol.pins.find(pin => pin.number === "1").kicadElectrical, undefined);
+  const reExport = WaffleNetlist.kicad(WaffleNetlist.extract(imported, {source: "schematic"}), {name: "RegImport"});
+  assert.match(reExport, /\(pin \(num "2"\) \(name "OUT"\) \(type "power_out"\)\)/, "power_out survives .net import -> export round trip");
+}
+
 console.log("SHIM-OK netlist");

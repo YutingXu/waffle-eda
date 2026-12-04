@@ -1,6 +1,7 @@
 "use strict";
 const assert=require("node:assert/strict"),fs=require("node:fs/promises"),path=require("node:path"),{pathToFileURL}=require("node:url");
 const {openProjectZIP,saveFirstProjectZIP,readProjectZIP}=require("../support/browser-native-project.cjs");
+const {openDocument}=require("../support/open-document.cjs");
 
 // Independent printed ink extents in board coordinates (mm, Y down), measured from the
 // release's unmodified PiDP11IOExpander.GTO circular apertures and centreline endpoints.
@@ -153,7 +154,7 @@ async function reopenedSourceCopy(browser,page,source){
     await reopened.goto(page.url());
     await openProjectZIP(reopened,saved);
     await reopened.waitForFunction(()=>WaffleNavHost.folderProject()?.temporary);
-    await reopened.locator('#document-tabs [data-kind="pcb"]').first().click();
+    await openDocument(reopened,{kind:"pcb"});
     await reopened.evaluate(async original=>{
       await WaffleLazy.need("WaffleTranslatorClient");
       const h=WaffleNavHost;

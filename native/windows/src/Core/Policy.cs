@@ -143,7 +143,7 @@ namespace Waffle.Windows
             try { rows = Json.Parse(json); }
             catch (JsonException) { return registry; }
             if (!(rows is List<object> entries)) return registry;
-            registry.types.UnionWith(new[] { "waffle", "zip" }); // Native folder archive, dispatched before translation.
+            registry.types.UnionWith(new[] { "waffle", "zip", "stackup", "rul" }); // Native folder archive and Altium stackup/rules files.
             foreach (var entry in entries)
             {
                 var row = entry as Dictionary<string, object>;

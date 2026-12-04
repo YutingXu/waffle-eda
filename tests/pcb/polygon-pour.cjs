@@ -506,4 +506,47 @@ ok(!st.brokenRings&&!st.unresolved,"dense: clean arrangement");
     ok(edges.some(e=>e.every((v,i)=>v===expected[i])),"snap rounding preserves the exposed clearance segment");
   }
 }
+// A plane pour made in Waffle fills exactly as an imported one with the same settings (antipads
+// from the drill, thermals from the barrel with the plane's own reliefs), whatever its number.
+{
+  const relief={expansion:.2,airGap:.25,width:.3,entries:4};
+  const fill=powerPlane=>{
+    const p=PP.make(rect(0,0,30,20),{id:"plane",net:"GND",layer:"Inner 1",clearance:.3,connectStyle:"relief",viaConnectStyle:"relief",powerPlane});
+    PP.validate(p);
+    return PP.pour(board([via(10,10,"GND",.8),via(20,10,"SIG",.8),p],rect(0,0,30,20)),null,p,{});
+  };
+  const native=fill({sourceLayer:PP.planeSource(board([]),"Inner 1"),pad:relief,via:relief}),imported=fill({sourceLayer:"PLANE3",pad:relief,via:relief});
+  assert.deepEqual(native.map(r=>PP.rings(r).map(x=>Array.from(x))),imported.map(r=>PP.rings(r).map(x=>Array.from(x))),"a native plane fills as an imported one");
+  const pos=PP.make(rect(0,0,30,20),{net:"GND",layer:"Inner 1",clearance:.3,removeDeadCopper:false});
+  const positive=PP.pour(board([via(20,10,"SIG",.8),pos],rect(0,0,30,20)),null,pos,{});
+  ok(inRegions(20.5,10,native)&&!inRegions(20.4,10,native),"plane antipad: drill radius .15 + clearance .3 from the barrel");
+  ok(positive.length&&!inRegions(20.5,10,positive)&&inRegions(20.8,10,positive),"a positive pour clears the land instead");
+  ok(!inRegions(10.5,10,native),"plane thermal air gap round the barrel and its expansion");
+  assert.throws(()=>PP.validate(PP.make(rect(0,0,5,5),{layer:"Inner 2",powerPlane:{}})),/power plane/,"a plane pour carries its plane number");
+  assert.throws(()=>PP.validate(PP.make(rect(0,0,5,5),{layer:"Top",powerPlane:{sourceLayer:"PLANE1"}})),/power plane/,"a plane pour sits on an inner layer");
+  assert.throws(()=>PP.validate(PP.make(rect(0,0,5,5),{layer:"Inner 1",powerPlane:{sourceLayer:"MID1"}})),/power plane/,"a plane number is PLANE1-16");
+}
+// Plane numbers: one per layer, the lowest free for a new plane layer, none past 16. Plane layers
+// are the stack's Plane-type inner layers; a plane pour moved to another layer is renumbered there,
+// and off a plane layer it is a positive pour.
+{
+  const plane=(id,layer,n)=>PP.make(rect(0,0,5,5),{id,layer,net:"GND",powerPlane:{sourceLayer:n}});
+  const copper=types=>types.map((type,i)=>({type,key:i===0?"Top":i===types.length-1?"Bottom":"Inner "+i}));
+  const d=board([plane("a","Inner 1","PLANE2"),plane("b","Inner 3","PLANE1")],undefined,{stackup:{layers:copper(["Signal","Plane","Signal","Plane","Plane","Signal"])}});
+  assert.equal(PP.planeSource(d,"Inner 1"),"PLANE2","the layer's own number");
+  assert.equal(PP.planeSource(d,"Inner 4"),"PLANE3","the lowest number no other layer uses");
+  assert.equal(PP.planeSource(d,"Inner 1","a"),"PLANE2","leaving a layer's only pour out frees its number");
+  assert.equal(PP.planeSource(d,"Inner 4","b"),"PLANE1");
+  const full=board(Array.from({length:16},(_,k)=>plane("p"+k,"Inner "+(k+1),"PLANE"+(k+1))));
+  assert.equal(PP.planeSource(full,"Inner 17"),null,"all 16 numbers taken");
+  assert.equal(PP.planeSource(full,"Inner 3"),"PLANE3");
+  assert.deepEqual(["Top","Inner 1","Inner 2","Inner 3","Inner 4","Bottom"].map(l=>PP.planeLayer(d,l)),[false,true,false,true,true,false],"Plane-type inner layers");
+  assert.equal(PP.planeLayer(board([]),"Inner 1"),false,"a board without a stack has no plane layers");
+  assert.equal(PP.planeOnLayer(d,d.items[0],"Inner 1"),d.items[0].powerPlane,"same layer: unchanged");
+  assert.deepEqual(PP.planeOnLayer(d,d.items[0],"Inner 4"),{sourceLayer:"PLANE2"},"the only pour of a plane keeps its number on a new layer");
+  assert.deepEqual(PP.planeOnLayer(d,d.items[0],"Inner 3"),{sourceLayer:"PLANE1"},"onto another plane layer: that layer's number");
+  assert.equal(PP.planeOnLayer(d,d.items[0],"Inner 2"),undefined,"off a plane layer: a positive pour");
+  assert.equal(PP.planeOnLayer(d,d.items[0],"Top"),undefined);
+  assert.throws(()=>PP.planeOnLayer({...full,stackup:{layers:copper(["Signal",...Array(17).fill("Plane"),"Signal"])}},plane("x","Inner 18","PLANE1"),"Inner 17"),/All 16 internal plane numbers/);
+}
 console.log("polygon-pour: ok");

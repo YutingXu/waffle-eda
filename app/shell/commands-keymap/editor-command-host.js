@@ -38,7 +38,7 @@
       const items = G.document?.querySelector("#sub-window-panels .submenu-items");
       if (items && !items.querySelector('[data-dock-target="datasheet"]')) {
         const btn = G.WaffleNavCommon.elWithAttributes("button", "Datasheet", null, {
-          type:"button", role:"menuitem", "data-action":"butter.datasheets.reader", "data-dock-target":"datasheet", "data-checkable":"true"
+          type:"button", role:"menuitemcheckbox", "aria-checked":"false", "data-action":"butter.datasheets.reader", "data-dock-target":"datasheet", "data-checkable":"true", "data-checked":"false"
         });
         items.append(btn);
       }

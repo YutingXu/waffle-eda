@@ -1,11 +1,6 @@
-/* Board Shape dialog and inspector section. Uses shared .ui-split-dialog / .ui-split-workspace primitives. */
-.bsh-dialog.ui-dialog {
-  --ui-dialog-width:min(820px,calc(100vw - 32px));
-  --ui-dialog-max-height:min(86vh,720px);
-  --ui-workspace-side:328px;
-  --ui-dock-width:440px;
-}
-.bsh-doc {color:var(--muted);font-size:var(--fs-11);overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+/* Board Shape tool and inspector section. Uses shared .ui-tool-surface / .ui-split-workspace primitives. */
+.bsh-dialog {--ui-workspace-side:328px}
+.bsh-root {display:flex;flex-direction:column;flex:1 1 auto;min-block-size:0;min-inline-size:0;overflow:hidden}
 .bsh-panel {padding:0;overflow:hidden;min-height:0;min-width:0;flex:1 1 auto;display:flex;flex-direction:column}
 .bsh-panel[hidden] {display:none}
 .bsh-form {gap:var(--s-8)}
@@ -63,7 +58,7 @@
 .bsh-layer-list {display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:0 var(--s-12);max-height:180px;overflow:auto}
 .bsh-message {min-height:0;padding:0;display:flex;align-items:center;min-inline-size:0}
 .bsh-message:empty {display:none}
-.bsh-foot button[hidden] {display:none}
+.bsh-primary[hidden] {display:none}
 /* Inspector section (labels are flex rows there: name left, control right) */
 #inspector .bsh-section .bsh-grid {grid-template-columns:1fr;gap:0;margin:0 0 var(--s-4)}
 #inspector .bsh-section .bsh-field {display:flex;align-items:center;gap:var(--s-6)}
@@ -75,9 +70,12 @@
 #inspector .bsh-section .bsh-corner .bsh-num {width:52px}
 #inspector .bsh-section .bsh-row {gap:var(--s-4);margin:var(--s-4) 0 var(--s-6)}
 #inspector .bsh-section .bsh-sub {margin:var(--s-8) 0 var(--s-4)}
-.bsh-dialog[data-docked=true] .bsh-preview {min-height:180px}
-.bsh-dialog[data-docked=true] .bsh-svg {max-height:24vh}
-@media (max-width:720px) {
+@container ui-tool (max-width:719px) {
   .bsh-preview {min-height:180px}
+  .bsh-svg {max-height:24vh}
   .bsh-corner {grid-template-columns:1fr}
+}
+@container ui-tool (max-width:419px) {
+  .bsh-def-rows .ui-prop-row {grid-template-columns:1fr}
+  .bsh-row .bsh-field {width:100%}
 }

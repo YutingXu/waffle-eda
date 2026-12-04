@@ -17,7 +17,8 @@ async function editorChrome(browser) {
       const inactive = tabs.getByRole("tab", {name:"Analog front end", exact:true});
       await active.waitFor();
       const projects = await page.evaluate(() => {
-        const header = document.querySelector(".panel-projects > .pane-heading");
+        // Projects is titled by its dock tab (every docked panel is a tab, 2026-12-01).
+        const header = document.querySelector('[data-dock-tab="projects"]').closest(".dock-tabs");
         const rect = node => node.getBoundingClientRect(), centre = box => [box.x + box.width / 2, box.y + box.height / 2];
         const title = rect(document.querySelector(".project-tree > summary"));
         return {
@@ -55,16 +56,16 @@ async function editorChrome(browser) {
       await inactive.waitFor({state:"hidden"});
       assert.equal(await active.getAttribute("aria-selected"),"true");
       if (theme === "light" && !touch) {
-        const heading = await page.locator("#projects-heading").boundingBox();
-        const pane = await page.locator(".panel-projects > .pane-heading").boundingBox();
-        const x = (heading.x + heading.width + pane.x + pane.width) / 2, y = heading.y + heading.height / 2;
+        // Projects is dragged by its tab, as every docked panel is.
+        const heading = await page.locator('[data-dock-tab="projects"]').boundingBox();
+        const x = heading.x + heading.width / 2, y = heading.y + heading.height / 2;
         await page.mouse.move(x,y);
         await page.mouse.down();
         await page.mouse.move(x + 70,y + 30,{steps:4});
         await page.locator(".dock-ghost").filter({hasText:"Projects"}).waitFor();
         await page.keyboard.press("Escape");
         await page.mouse.up();
-        assert.equal(await page.locator("#navigator #projects-heading").isVisible(),true);
+        assert.equal(await page.locator('#navigator [data-dock-tab="projects"]').isVisible(),true);
       }
     } finally {
       await page.close();
@@ -86,7 +87,7 @@ async function touchProjects(browser) {
     await page.locator('[data-menu="window"] > summary').tap();
     await page.locator("#sub-window-panels > button").tap();
     await page.locator('#sub-window-panels [data-action="toggle-left"]').tap();
-    const heading = panel.locator(".panel-projects > .pane-heading");
+    const heading = panel.locator('.dock-tabs:has([data-dock-tab="projects"])');
     await heading.waitFor();
     assert.equal((await heading.boundingBox()).height,32);
     const row = panel.getByRole("treeitem", {name:"Sensor board", exact:true});
@@ -439,8 +440,10 @@ module.exports = async function workbenchTree(browser) {
       const active = explorer.querySelector("[aria-current=true]"), selected = getComputedStyle(active);
       check(rect(active).left - rect(explorer).left === 6 && rect(explorer).right - rect(active).right === 6 &&
         selected.borderStartStartRadius === "6px", "the active document fill has a 6px inset and radius");
-      const header = get(".panel-projects > .pane-heading"), heading = getComputedStyle(header.querySelector("h2"));
-      check(rect(header).height === 32 && heading.fontSize === "12px" && heading.fontWeight === "600", "the Projects header is 32px with a 12px semibold title");
+      // Projects is titled by its dock tab, like every docked panel (2026-12-01): a 32px strip, a 12px medium tab label.
+      const projectsTab = get('[data-dock-tab="projects"]'), header = projectsTab.closest(".dock-tabs"), heading = getComputedStyle(projectsTab);
+      check(rect(header).height === 32 && heading.fontSize === "12px" && heading.fontWeight === "500", "the Projects tab strip is 32px with a 12px medium title");
+      check(getComputedStyle(get(".panel-projects > .pane-heading")).display === "none", "the Projects heading that repeats the tab is hidden");
       check(get("#unsaved").hidden, "the opened project is clean");
 
       let treeReads = 0, cachedMs = 0;

@@ -1,14 +1,14 @@
-/* Engineering change order (Update PCB / Update Schematics, Sync Settings). Uses shared .ui-split-dialog shell.
-   Loaded with eco.js (lazy.js). Docked to the right by default so the canvas stays visible for linked preview. */
+/* Engineering change order (Update PCB / Update Schematics, Sync Settings).
+   Hosted on WaffleToolSurface (float / docked / torn-off window); Sync Settings keeps modal .eco-dialog.ui-dialog. */
 .eco-dialog.ui-dialog {
   --ui-dialog-width:min(880px,var(--dialog-avail-w));
   --ui-dialog-max-height:min(760px,var(--dialog-avail-h));
-  --ui-dock-width:min(880px,var(--dialog-avail-w));
 }
-.eco-dialog.ui-dialog[data-docked=true] {translate:none}
 .eco-dialog .is-hidden {display:none}
-.eco-sub {max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.eco-sub {flex:0 1 auto;min-inline-size:0;max-inline-size:min(28ch,100%);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .eco-gear {flex:none;display:inline-flex;align-items:center;gap:var(--s-6)}
+.eco-stale {margin:var(--s-8) var(--s-16) 0;flex:0 0 auto}
+.eco-stale[hidden] {display:none}
 
 /* Compact control strip */
 .eco-controls {display:flex;flex-direction:column;gap:var(--s-8);padding:var(--s-12) var(--s-16);border-bottom:1px solid var(--line);background:var(--soft);flex:0 0 auto}
@@ -82,6 +82,8 @@
 .eco-detail[hidden] {display:none}
 .eco-detail strong {font-family:var(--mono)}
 .eco-why {margin:var(--s-4) 0 0;color:var(--muted);line-height:var(--lh)}
+.eco-detail-narrow {display:none}
+.eco-detail-msg {margin:0;flex:1 1 12em;color:var(--muted);overflow-wrap:anywhere}
 .eco-warn {margin:var(--s-8) var(--s-16) 0;max-height:22vh;overflow:auto;flex-direction:column;align-items:stretch;flex:0 0 auto}
 .eco-report {margin:var(--s-8) var(--s-16) 0;max-height:22vh;overflow:auto;flex-direction:column;align-items:stretch;flex:0 0 auto}
 .eco-warn[hidden],.eco-report[hidden],.eco-diff[hidden],.eco-notes[hidden] {display:none}
@@ -112,8 +114,36 @@
 .eco-rules li:last-child {border-bottom:0}
 .eco-rules li span {flex:1;font-family:var(--mono);overflow-wrap:anywhere}
 
-@media (max-width:700px) {
-  .eco-table .eco-doc,.eco-table th:nth-child(3) {display:none}
-  .eco-route select {max-width:140px}
-  .eco-dialog {margin:var(--s-16) auto}
+@container ui-tool (max-width: 599px) {
+  .eco-controls {padding:var(--s-8) var(--s-12);gap:var(--s-6)}
+  .eco-route {flex-wrap:wrap}
+  .eco-route select {max-width:100%;flex:1 1 110px}
+  .eco-tools > .ui-search {flex:1 1 100%;min-width:0;max-width:none}
+  .eco-matches > summary {padding:var(--s-6) var(--s-12)}
+  .eco-changes-table .eco-doc,.eco-changes-table th:nth-child(3),
+  .eco-changes-table .eco-msg,.eco-changes-table th:nth-child(6),
+  .eco-changes-table .eco-row-tools,.eco-changes-table th:last-child {display:none}
+  .eco-changes-table .eco-what {min-width:0}
+  .eco-stale,.eco-warn,.eco-report {margin:var(--s-6) var(--s-12) 0}
+  .eco-detail,.eco-diff,.eco-notes {padding-inline:var(--s-12)}
+  /* The Message and Never Sync columns are hidden at this width: the detail strip shows them. */
+  .eco-detail-narrow {display:flex;flex-wrap:wrap;align-items:center;gap:var(--s-8);margin-top:var(--s-6)}
+  .eco-settings {padding:var(--s-12)}
+  .eco-dialog > .ui-tool-foot {flex-wrap:wrap}
+  .eco-dialog > .ui-tool-foot > .ui-split-foot-start {flex-wrap:wrap}
+}
+
+@container ui-tool (max-width: 419px) {
+  .eco-sub {max-inline-size:min(14ch,100%)}
+  .eco-gear span {display:none}
+  .eco-bar {gap:var(--s-6)}
+  .eco-bar > select {flex:1 1 100%;min-width:0}
+  .eco-changes-table {table-layout:fixed}
+  .eco-changes-table th,.eco-changes-table td {padding:var(--s-4) var(--s-6)}
+  .eco-changes-table .eco-enable {width:28px;padding-inline:var(--s-4)}
+  .eco-changes-table .eco-state {width:40px;padding-inline:var(--s-4)}
+  .eco-group-help {margin-left:0}
+  .eco-empty-wrap {padding:var(--s-12)}
+  .eco-empty {max-inline-size:100%;white-space:normal;overflow-wrap:anywhere}
+  .eco-stale {flex-wrap:wrap}
 }

@@ -425,6 +425,30 @@ globalThis.WaffleProjectWindowClient = (() => {
         if (changed) await session.flushDrafts({required:true});
         return true;
       }
+      if (kind === "tool-action") {
+        if (!record?.current?.windows.some(row => row.id === packet.from)) {
+          throw Error("Unregistered project window.");
+        }
+        const allowedToolActions = new Set(["eco", "eco-reverse", "sync-settings", "panelize"]);
+        if (!data || typeof data.action !== "string" || !allowedToolActions.has(data.action)) {
+          throw Error("Invalid tool action.");
+        }
+        await session.requireClosure({purpose: "project"});
+        await applyNative(record.current, identity.window);
+        G.window?.focus?.();
+        const opts = data.args && typeof data.args === "object" ? {...data.args} : {};
+        if (data.action === "panelize") {
+          const P = await G.WaffleLazy?.need?.("WafflePanel");
+          await P?.open?.(editor, opts);
+        } else {
+          await G.WaffleLazy?.need?.("WaffleECO");
+          if (opts.docId && record.current.windows.find(row => row.id === identity.window)?.tabs?.includes(opts.docId)) {
+            await editor.selectDocument?.(opts.docId);
+          }
+          await editor.act?.(data.action);
+        }
+        return {ok: true};
+      }
       throw Error("This operation is unavailable in a detached project window.");
     });
   }

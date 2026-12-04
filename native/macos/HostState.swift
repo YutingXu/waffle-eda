@@ -134,7 +134,7 @@ struct TranslatorFiles {
     init(_ url: URL?) {
         guard let url = url, let bytes = try? Data(contentsOf: url),
               let rows = (try? JSONSerialization.jsonObject(with: bytes)) as? [[String: Any]] else { return }
-        types.formUnion(["waffle","zip"]) // A native project archive is opened by the folder reader.
+        types.formUnion(["waffle","zip","stackup","rul"]) // Native project archives and Altium stackup/rules files.
         types.formUnion(ProjectFileType.documentKinds.keys)
         for row in rows where row["import"] as? Bool == true && row["id"] as? String != "legacy" {
             let extensions = Set((row["extensions"] as? [String] ?? []).compactMap(Self.extensionType))

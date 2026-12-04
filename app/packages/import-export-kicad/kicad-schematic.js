@@ -55,7 +55,9 @@ globalThis.WaffleKiCadSchematic = (() => {
       }
       if (seenNumbers.has(pin.number) && !gated) report("Repeated pin numbers in a symbol require review of stacked pins or multiple units.");
       seenNumbers.add(pin.number);
-      const type = passive?.has(index) ? "passive" : electrical[pin.electrical] || "unspecified";
+      const type = passive?.has(index) ? "passive"
+        : pin.electrical === 7 && pin.kicadElectrical === "power_out" ? "power_out"
+        : electrical[pin.electrical] || "unspecified";
       if (type === "unspecified") report("Pins without an unambiguous electrical type use KiCad unspecified. Review their ERC types.");
       put(sec(pin), "(pin " + type + " line " + pos(p, lead?.angle || 0) + " (length " + rounded(lead?.length || 0) +
         ")" + (pin.hidden ? " hide" : "") + " (name " + q(pin.name || "~") + " " + effects() + ") (number " + q(pin.number) + " " + effects() + "))");
@@ -224,7 +226,7 @@ globalThis.WaffleKiCadSchematic = (() => {
         // KiCad joins a hidden power_in pin to the global net named after the pin. Waffle does not:
         // a hidden pin keeps the net it is wired to. Such a pin stays power_in only where the two agree.
         const passive=new Set();
-        for(const [j,p] of def.symbol.pins.entries())if(p.hidden&&p.electrical===7&&inView(def,i,unit,p)&&pinNet(i,p)!==p.name)passive.add(j);
+        for(const [j,p] of def.symbol.pins.entries())if(p.hidden&&p.electrical===7&&p.kicadElectrical!=="power_out"&&inView(def,i,unit,p)&&pinNet(i,p)!==p.name)passive.add(j);
         if(passive.size)report("Hidden power pins not on the net named after the pin were written as KiCad passive pins, so KiCad does not join them to that global net.");
         const key=JSON.stringify([def.id,bake,pinPoints,!!i.mirror,...(passive.size?[[...passive]]:[])]);
         let entry=entries.get(key);

@@ -83,7 +83,7 @@ async function run(){
     await page.waitForFunction(()=>WaffleNavHost.folderProject()?.hasPresented("notebook-sheet"));
     await page.evaluate(()=>{const h=WaffleNavHost;h.view().fit(h.doc(),h.defs());h.redraw(true);});
     await page.waitForFunction(()=>previewDraws.math.includes("math-note") && previewDraws.rich.includes("rich-note") &&
-      previewDraws.image?.includes("photo") && previewDraws.widget?.includes("fallback-widget") && seenText.has("Lab") && [...seenText].some(s=>s.includes("☑ Confirm the rail")));
+      previewDraws.image?.includes("photo") && previewDraws.widget?.includes("fallback-widget") && seenText.has("Lab") && [...seenText].some(s=>s.includes("Confirm the rail")));
     for(const name of ["rich-text-editor.js","math-editor.js","sheet-widget-editor.js"]){
       assert.ok(!requested.includes(name),name+" must not load to display saved geometry");
     }

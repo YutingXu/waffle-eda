@@ -75,6 +75,42 @@ assert.ok(child.report.warnings.some(w => /--muted on --panel/.test(w)), "and re
 assert.equal(child.tokens["icon-ink"], "#ff8800");
 assert.ok(L.resolve(ok({extends:"missing-theme"}).doc).report.warnings.length, "missing base theme is reported");
 
+// ---- composited tint-on-surface contrast validation: derived/palette tokens nudge to 4.5:1; explicit ones warn.
+{
+  // #f0706a passes on solid #303030 (~4.5:1) but misses 4.5:1 on its 12% tint over panel-head (#3b3b3b).
+  const derivedTint = L.resolve(ok({palette:{surface:"#303030", error:"#f0706a", warning:"#c89220"}}).doc);
+  assert.notEqual(derivedTint.tokens.danger, "#f0706a", "derived danger nudges for tinted badges");
+  assert.equal(derivedTint.tokens["error-ink"], derivedTint.tokens.danger, "derived error-ink stays synced with nudged danger");
+  assert.equal(derivedTint.tokens["warn-ink"], derivedTint.tokens.warning, "derived warn-ink stays synced with nudged warning");
+  for (const c of derivedTint.report.contrast) assert.ok(c.ratio >= c.min - 1e-9, "derived tint --" + c.token + " on " + c.on + " (" + c.tint + ") " + c.ratio);
+  const explicitTint = L.resolve(ok({palette:{surface:"#303030"}, colors:{danger:"#f0706a"}}).doc);
+  assert.equal(explicitTint.tokens.danger, "#f0706a", "explicit danger is kept");
+  assert.ok(explicitTint.report.warnings.some(w => /--danger on --tint-danger over --panel-head/.test(w)), "explicit failing tinted badge is reported");
+  assert.ok(explicitTint.report.contrast.some(c => c.token === "danger" && c.tint === "tint-danger" && c.on === "panel-head" && c.ratio < 4.5));
+  // Mixed-polarity custom theme (light panel + explicit dark chrome/panel-head): shared inks stay legible on --panel.
+  const mixed = L.resolve(L.validate({"atrium-theme":1, name:"Mixed", type:"light",
+    palette:{surface:"#f5f5f5", error:"#c4281c", warning:"#8a5a00", success:"#1f6e35", info:"#225e9c"},
+    colors:{chrome:"#1e1e1e", "panel-head":"#222222"}}).doc);
+  for (const [fg, tint, a] of [["ink", "ink", .09], ["muted", "ink", .09], ["danger", "danger", .10], ["warning", "warning", .10], ["ok-ink", "ok-ink", .10], ["info", "info", .10], ["accent-text", "accent", .12]]) {
+    const fill = C.mix(mixed.tokens.panel, mixed.tokens[tint], a);
+    assert.ok(C.contrast(mixed.tokens[fg], mixed.tokens.panel) >= 4.5, "mixed-polarity --" + fg + " on solid --panel");
+    assert.ok(C.contrast(mixed.tokens[fg], fill) >= 4.5, "mixed-polarity --" + fg + " on tinted --panel");
+  }
+  assert.ok(C.contrast(mixed.tokens["chrome-ink"], mixed.tokens.chrome) >= 4.5, "mixed-polarity --chrome-ink adapts to dark --chrome");
+  assert.ok(C.contrast(mixed.tokens["head-ink"], mixed.tokens["panel-head"]) >= 4.5, "mixed-polarity --head-ink adapts to dark --panel-head");
+  // HC --soft neutral contrast warnings and rows are deduplicated (1 entry, not 3 per surface).
+  const hcWarn = L.resolve(L.validate({"atrium-theme":1, name:"BadHC", type:"hc-light", colors:{soft:"#ffffff", muted:"#cccccc"}}).doc);
+  const softWarns = hcWarn.report.warnings.filter(w => /--muted on --soft/.test(w));
+  assert.equal(softWarns.length, 1, "HC --soft emits one warning, not three");
+  const softRows = hcWarn.report.contrast.filter(c => c.token === "muted" && c.on === "soft");
+  assert.equal(softRows.length, 1, "HC --soft emits one contrast row, not three");
+  // Custom hc-light theme flags hc: true so controls.css applies high-contrast faces.
+  const customHcId = L.saveUser({"atrium-theme":1, name:"Custom HC Light", type:"hc-light"});
+  assert.equal(L.entryFor(customHcId).hc, true, "custom hc-light entry carries hc:true");
+  assert.equal(T.isHighContrast(customHcId), true, "WaffleTheme.isHighContrast recognizes custom hc-light");
+  L.removeUser(customHcId);
+}
+
 // ---- selecting a library theme: inline tokens, base CSS block, canvas palettes, cache.
 L.select("ember");
 assert.equal(T.effectivePreset(), "ember");
@@ -99,7 +135,7 @@ assert.equal(PCB.color("Top"), "#ff0000");
 assert.equal(store.has(T.CACHE), false, "nothing cached for a CSS preset");
 
 // Pre-paint: a cached theme the library has never seen applies from storage alone (fresh start).
-const fake = {name:"Cached", base:"light", family:"light", scheme:"light", tokens:{panel:"#fafafa", ink:"#101010", "evil":"#000000", app:"url(x)"}, syntax:{}, pcb:{board:"#111111", layers:{Top:"#00aa00"}}, sch:{paper:"#ffffff"}};
+const fake = {v:T.CACHE_VERSION, name:"Cached", base:"light", family:"light", scheme:"light", tokens:{panel:"#fafafa", ink:"#101010", "evil":"#000000", app:"url(x)"}, syntax:{}, pcb:{board:"#111111", layers:{Top:"#00aa00"}}, sch:{paper:"#ffffff"}};
 store.set(T.CACHE, JSON.stringify({"user:cached":fake}));
 store.set(T.STORE, JSON.stringify({preset:"user:cached"}));
 T.useStorage(storage);

@@ -1,7 +1,15 @@
 "use strict";
 
 globalThis.WaffleWorkbench = (() => {
-  globalThis.WaffleI18n?.define({"status.grid": "Grid {value}", "status.switch_to_mm": "Switch to mm", "status.switch_to_mil": "Switch to mil", "project.connection_scope": "Connections: {value}", "project.add_to": "Add to {name}", "project.actions_for": "Project actions for {name}"}); // i18n
+  const G = globalThis;
+  G.WaffleI18n?.define({"status.grid": "Grid {value}", "status.switch_to_mm": "Switch to mm", "status.switch_to_mil": "Switch to mil", "project.connection_scope": "Connections: {value}", "project.add_to": "Add to {name}", "project.actions_for": "Project actions for {name}"}); // i18n
+  const docOf = n => G.WaffleHostDocuments?.docOf ? G.WaffleHostDocuments.docOf(n) : (n?.ownerDocument || (n?.nodeType === 9 ? n : G.document) || null);
+  const winOf = n => G.WaffleHostDocuments?.winOf ? G.WaffleHostDocuments.winOf(n) : (docOf(n)?.defaultView || G.window || G);
+  const onDoc = fn => {
+    if (G.WaffleHostDocuments?.onDocument) return G.WaffleHostDocuments.onDocument(fn);
+    if (G.document) fn({type: "attach", doc: G.document, win: G.window || G});
+    return () => {};
+  };
   const tablist=document.getElementById("document-tabs"),stage=document.getElementById("canvas-stage"),explorer=document.getElementById("documents"),explorerPane=document.getElementById("navigator");
   const projectEntry=explorer?.closest(".project-entry"), projectOwners=new WeakMap();
   const projectMenus=projectEntry?.querySelectorAll("[data-project-menu]") || [];
@@ -13,18 +21,18 @@ globalThis.WaffleWorkbench = (() => {
   const tabs=new Map();
   let currentId=null, selectDocument=null, activeMenu=null;
   // WebKit forwards a label's click with detail 0; after a press it is still a pointer action.
-  let pointerAt=-Infinity;
-  function motionInput(event){
+  const pointerAt=new WeakMap();
+  function motionInput(event, targetDoc = document){
     // Input that waited for a number field to commit is replayed (lazy.js) and still came from the person.
     if(!event.isTrusted&&event.type!=="keydown"&&!globalThis.WaffleLazy?.isReplay?.(event))return;
-    const state=document.documentElement.dataset;
-    if(event.type==="pointerdown")pointerAt=event.timeStamp;
-    if(event.type==="keydown" || event.detail===0&&event.type==="click"&&event.timeStamp-pointerAt>1000){
+    const state=targetDoc.documentElement.dataset;
+    const now=(winOf(event.target||targetDoc)?.performance||performance).now();
+    if(event.type==="pointerdown")pointerAt.set(targetDoc,now);
+    const last=pointerAt.get(targetDoc)??-Infinity;
+    if(event.type==="keydown" || event.detail===0&&event.type==="click"&&now-last>1000){
       if(state.motionInput!=="keyboard")state.motionInput="keyboard";
     }else if(event.type!=="click"&&state.motionInput)delete state.motionInput;
   }
-  // Classify the input before the editor handles canvas events at window capture.
-  for(const type of ["keydown","click","pointerdown","wheel"])globalThis.addEventListener?.(type,motionInput,{capture:true,passive:true});
   if (window.opener && /^#open-project=[0-9a-f]{32}$/.test(window.location.hash)) {
     window.__waffleOpeningProject = true;
     const token = window.location.hash.slice("#open-project=".length);
@@ -41,7 +49,8 @@ globalThis.WaffleWorkbench = (() => {
   document.addEventListener("click", e => {
     const button = e.target.closest?.("[data-dock-target]");
     if (!button) return;
-    if (!globalThis.WaffleDock?.current?.() && button.dataset.action === "toggle-right") return;
+    // Before the dock loads, Projects and Properties are the side bars themselves.
+    if (!globalThis.WaffleDock?.current?.() && /^toggle-(left|right)$/.test(button.dataset.action)) return;
     e.preventDefault();
     e.stopImmediatePropagation();
     globalThis.WaffleWorkbench?.dismiss();
@@ -53,7 +62,11 @@ globalThis.WaffleWorkbench = (() => {
   function explorerTarget(e) {
     return e.target.closest?.("#documents [data-doc], #document-tabs [data-tab], .pane-tabs [data-tab], .project-tree summary, .panel-projects") ||
       (e.target === explorerPane ? explorerPane.firstElementChild : null) || // the empty left pane, as in Altium
-      emptyProjectsDock(e.target);
+      emptyProjectsDock(e.target) || projectsTab(e.target);
+  }
+  // The Projects tab titles the panel, as its header did: it opens the same menu as the panel background.
+  function projectsTab(node) {
+    return node?.closest?.('[data-dock-tab="projects"]') ? document.querySelector(".panel-projects") : null;
   }
   // The space below the Projects tree belongs to its dock group: a right-click there is on the tree background.
   function emptyProjectsDock(node) {
@@ -93,40 +106,62 @@ globalThis.WaffleWorkbench = (() => {
   let textMenuRequest;
   function textMenu(e, keyboard) {
     const node = e.target.closest ? e.target : e.target.parentElement;
-    const field = node?.closest(textField), selection = getSelection();
+    const d = docOf(node) || document, w = winOf(d);
+    const field = node?.closest(textField), selection = w.getSelection?.() || getSelection();
     if (!field && !(selection?.toString().trim() && selection.containsNode(node, true))) return false;
     e.preventDefault();
-    const target = field || node, box = target.getBoundingClientRect(), focus = document.activeElement;
+    const target = field || node, box = target.getBoundingClientRect(), focus = d.activeElement;
     textMenuRequest?.abort();
     const request = textMenuRequest = new AbortController(), stop = () => request.abort();
     // A cold menu must not interrupt typing or an IME composition that began while it loaded.
     for (const type of ["beforeinput", "compositionstart"]) target.addEventListener(type, stop, {signal:request.signal});
     globalThis.WaffleLazy.need("WaffleContextMenu").then(menu => {
-      if (!request.signal.aborted && target.isConnected && document.activeElement === focus)
+      if (!request.signal.aborted && target.isConnected && d.activeElement === focus)
         menu.editing(target, field, keyboard ? box.left : e.clientX, keyboard ? box.bottom : e.clientY, !keyboard);
     }, err => globalThis.WaffleNavHost?.info(err.message)).finally(() => {
       stop(); if (textMenuRequest === request) textMenuRequest = null;
     });
     return true;
   }
-  window.addEventListener("contextmenu", e => {
-    if (!e.defaultPrevented && !e.target.closest?.("canvas, .panel-projects, .nav-menu")) textMenu(e, false);
-    e.preventDefault();
-  });
-  document.addEventListener("keydown", e => {
-    if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
-    if (!e.isComposing && (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10"))) {
-      const target = explorerTarget(e);
-      if (target) explorerMenu(e, target, true);
-      else if (textMenu(e, true)) return;
+  const docCleanups = new WeakMap();
+  onDoc(({type, doc: d, win: w}) => {
+    if (!d?.addEventListener) return;
+    const win = w || d.defaultView || G;
+    if (type === "detach") {
+      docCleanups.get(d)?.();
+      docCleanups.delete(d);
+      return;
     }
-    // WebKit search fields can consume Escape before the default dialog dismissal.
-    // Preserve a nested editor's Escape handler and each dialog's cancel/discard guard.
-    if (e.key !== "Escape" || e.repeat || e.isComposing || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
-    const dialog = e.target.closest?.("dialog[open]");
-    if (!dialog || e.target.matches?.("select")) return;
-    e.preventDefault();
-    if (dialog.dispatchEvent(new Event("cancel", {cancelable:true})) && dialog.open) dialog.close();
+    if (docCleanups.has(d)) return;
+    const onMotion = event => motionInput(event, d);
+    // Classify the input before the editor handles canvas events at window capture.
+    for (const ev of ["keydown", "click", "pointerdown", "wheel"]) win.addEventListener?.(ev, onMotion, {capture:true, passive:true});
+    const onWinContext = e => {
+      if (!e.defaultPrevented && !e.target.closest?.("canvas, .panel-projects, .nav-menu")) textMenu(e, false);
+      e.preventDefault();
+    };
+    const onDocKey = e => {
+      if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
+      if (!e.isComposing && (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10"))) {
+        const target = d === document ? explorerTarget(e) : null;
+        if (target) explorerMenu(e, target, true);
+        else if (textMenu(e, true)) return;
+      }
+      // WebKit search fields can consume Escape before the default dialog dismissal.
+      // Preserve a nested editor's Escape handler and each dialog's cancel/discard guard.
+      if (e.key !== "Escape" || e.repeat || e.isComposing || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
+      const dialog = e.target.closest?.("dialog[open]");
+      if (!dialog || e.target.matches?.("select")) return;
+      e.preventDefault();
+      if (dialog.dispatchEvent(new (win.Event || Event)("cancel", {cancelable:true})) && dialog.open) dialog.close();
+    };
+    win.addEventListener?.("contextmenu", onWinContext);
+    d.addEventListener("keydown", onDocKey);
+    docCleanups.set(d, () => {
+      for (const ev of ["keydown", "click", "pointerdown", "wheel"]) win.removeEventListener?.(ev, onMotion, {capture:true});
+      win.removeEventListener?.("contextmenu", onWinContext);
+      d.removeEventListener("keydown", onDocKey);
+    });
   });
   function menuState(menu,open,instant){
     if(!globalThis.WaffleSurfaceMotion?.menu(menu,open,instant))menu.open=open;
@@ -245,15 +280,20 @@ globalThis.WaffleWorkbench = (() => {
   const narrow=matchMedia("(max-width:620px)");
   let desktopPanels={left:false,right:false};
   function viewportChanged(event){
+    const dockActive=!!globalThis.WaffleDock?.current?.();
     for(const side of ["left","right"]){
       const hidden="hide-"+side;
       if(event.matches){
         desktopPanels[side]=document.body.classList.contains(hidden);
         document.body.classList.add(hidden);
       }else document.body.classList.toggle(hidden,desktopPanels[side]);
-      const expanded=String(!document.body.classList.contains(hidden));
-      for(const toggle of document.querySelectorAll('[data-action="toggle-'+side+'"]'))toggle.setAttribute("aria-expanded",expanded);
+      const open=!document.body.classList.contains(hidden),expanded=String(open);
+      for(const toggle of document.querySelectorAll('[data-action="toggle-'+side+'"]')){
+        if(toggle.getAttribute("role")!=="menuitemcheckbox"&&!toggle.hasAttribute("data-checkable"))toggle.setAttribute("aria-expanded",expanded);
+      }
+      if(!dockActive)globalThis.WaffleNavCommon?.setChecked?.("toggle-"+side,open);
     }
+    if(dockActive)globalThis.WaffleDock.syncMenus?.();
   }
   if(narrow.addEventListener)narrow.addEventListener("change",viewportChanged);
   else narrow.addListener?.(viewportChanged);
@@ -470,5 +510,16 @@ globalThis.WaffleWorkbench = (() => {
     if(readout.textContent!==label)readout.textContent=label;
   }
   // dismiss(): close the open menu (dock.js closes Window › Layouts after a saved layout is chosen).
-  return {sync,syncExplorer,wholePixels,fitMenu:fit,reviewScope:(...args)=>globalThis.WaffleProjectTree?.reviewScope(...args),dismiss:()=>dismiss(),onOpen:f=>{opened.add(f);return ()=>opened.delete(f);}};
+  // Show a panel for a command that needs it (the Properties menu item, F2 rename, the DRC inspector, Focus Projects): one
+  // helper, so a closed panel opens, a folded side bar unfolds and the panel's tab comes to the front (dock.js reveal).
+  // Before the dock loads, Projects and Properties are their side bars and cannot be closed: their side unfolds.
+  // {front:false} keeps the group's front tab (the DRC inspector beside Messages).
+  function revealPanel(id, options) {
+    const dock = globalThis.WaffleDock;
+    if (dock?.current?.()) return dock.reveal(id, options);
+    const side = {projects:"left", properties:"right"}[id];
+    if (side && document.body.classList.contains("hide-" + side)) globalThis.WaffleNavHost?.act?.("toggle-" + side);
+    return !!side;
+  }
+  return {sync,syncExplorer,wholePixels,fitMenu:fit,revealPanel,reviewScope:(...args)=>globalThis.WaffleProjectTree?.reviewScope(...args),dismiss:()=>dismiss(),onOpen:f=>{opened.add(f);return ()=>opened.delete(f);}};
 })();

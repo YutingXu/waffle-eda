@@ -28,8 +28,11 @@ namespace Waffle.Windows
         readonly WinFs fs = new WinFs();
         readonly Host host;
         readonly Timer launchFallback = new Timer { Interval = 2000 };
+        CoreWebView2Environment webViewEnvironment;
         CoreWebView2Controller controller;
         CoreWebView2 core;
+        readonly ToolWindowGate toolWindowGate = new ToolWindowGate();
+        readonly Dictionary<string, ToolWindowForm> toolWindows = new Dictionary<string, ToolWindowForm>(StringComparer.Ordinal);
         bool dark;
         bool showingProcessFailure;
         bool launchFailed;
@@ -91,6 +94,215 @@ namespace Waffle.Windows
             ["display"]=Screen.FromControl(this).DeviceName, ["left"]=Bounds.Left, ["top"]=Bounds.Top,
             ["width"]=Bounds.Width, ["height"]=Bounds.Height };
 
+        // ------------------------------------------------------------------ tool windows
+
+        void HandleToolWindowMessage(Dictionary<string, object> request, Action<object, string> reply)
+        {
+            var spec = ToolWindowGate.ParseRequest(request, out var operation);
+            switch (operation)
+            {
+                case "authorize":
+                    toolWindowGate.Authorize(spec, DateTime.UtcNow);
+                    reply(true, null);
+                    break;
+                case "update":
+                    if (toolWindows.TryGetValue(spec.PanelId, out var existing))
+                    {
+                        existing.ApplySpec(spec);
+                        reply(true, null);
+                    }
+                    else reply(false, null);
+                    break;
+                case "focus":
+                    if (toolWindows.TryGetValue(spec.PanelId, out var target))
+                    {
+                        target.FocusWindow();
+                        reply(true, null);
+                    }
+                    else reply(false, null);
+                    break;
+                case "close":
+                    // The page abandons a window it armed (the tool closed, window.open was refused):
+                    // the slot must not stay live for the next window.open to take.
+                    toolWindowGate.Disarm(spec.PanelId);
+                    if (toolWindows.TryGetValue(spec.PanelId, out var toClose))
+                    {
+                        toolWindows.Remove(spec.PanelId);
+                        toClose.CloseProgrammatically();
+                        reply(true, null);
+                    }
+                    else reply(false, null);
+                    break;
+            }
+        }
+
+        static bool IsMainFrameOrigin(CoreWebView2NewWindowRequestedEventArgs args)
+        {
+            CoreWebView2FrameInfo src;
+            try
+            {
+                src = args.OriginalSourceFrameInfo;
+            }
+            catch (Exception) { return false; }
+            if (src == null || !Policy.AllowMainFrame(src.Source)) return false;
+            try
+            {
+                return src.FrameKind == CoreWebView2FrameKind.MainFrame;
+            }
+            catch (Exception ex) when (ex is NotImplementedException || ex is InvalidCastException)
+            {
+                try { return src.ParentFrameInfo == null; }
+                catch (Exception) { return false; }
+            }
+            catch (Exception) { return false; }
+        }
+
+        void OnNewWindowRequested(object sender, CoreWebView2NewWindowRequestedEventArgs args)
+        {
+            args.Handled = true;
+            var spec = toolWindowGate.TryConsume(IsMainFrameOrigin(args), args.Uri, DateTime.UtcNow);
+            if (spec == null || IsDisposed || webViewEnvironment == null) return;
+            var deferral = args.GetDeferral();
+            _ = CreateToolWindowAsync(spec, args, deferral);
+        }
+
+        async Task CreateToolWindowAsync(ToolWindowSpec spec, CoreWebView2NewWindowRequestedEventArgs args, CoreWebView2Deferral deferral)
+        {
+            try
+            {
+                if (IsDisposed || webViewEnvironment == null) return;
+                if (toolWindows.TryGetValue(spec.PanelId, out var existing))
+                {
+                    toolWindows.Remove(spec.PanelId);
+                    existing.CloseProgrammatically();
+                }
+                var form = new ToolWindowForm(this, spec, dark, Path.Combine(root, "app"));
+                toolWindows[spec.PanelId] = form;
+                await form.AttachWebViewAsync(webViewEnvironment);
+                if (IsDisposed || form.IsDisposed || form.Core == null)
+                {
+                    if (toolWindows.TryGetValue(spec.PanelId, out var current) && current == form)
+                        toolWindows.Remove(spec.PanelId);
+                    form.CloseProgrammatically();
+                    return;
+                }
+                args.NewWindow = form.Core;
+                form.ShowInitial();
+            }
+            catch (Exception)
+            {
+                if (toolWindows.TryGetValue(spec.PanelId, out var failed))
+                {
+                    toolWindows.Remove(spec.PanelId);
+                    failed.CloseProgrammatically();
+                }
+            }
+            finally
+            {
+                deferral.Complete();
+            }
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct NativePoint { public int X, Y; }
+
+        [DllImport("user32.dll")]
+        static extern IntPtr MonitorFromPoint(NativePoint pt, uint flags);
+
+        [DllImport("shcore.dll")]
+        static extern int GetDpiForMonitor(IntPtr hmonitor, int dpiType, out uint dpiX, out uint dpiY);
+
+        double ScreenScale(Screen screen, double fallbackScale)
+        {
+            try
+            {
+                var pt = new NativePoint
+                {
+                    X = screen.Bounds.X + screen.Bounds.Width / 2,
+                    Y = screen.Bounds.Y + screen.Bounds.Height / 2
+                };
+                var monitor = MonitorFromPoint(pt, Native.MONITOR_DEFAULTTONEAREST);
+                if (monitor != IntPtr.Zero && GetDpiForMonitor(monitor, 0, out var dpiX, out _) == 0 && dpiX > 0)
+                    return dpiX / 96.0;
+            }
+            catch (Exception) { }
+            return fallbackScale > 0 ? fallbackScale : 1.0;
+        }
+
+        void CollectScreenMetrics(double fallbackScale, out List<Rect> physBounds, out List<double> scales, out double primaryScale)
+        {
+            var screens = Screen.AllScreens;
+            physBounds = new List<Rect>(screens.Length);
+            scales = new List<double>(screens.Length);
+            primaryScale = fallbackScale > 0 ? fallbackScale : 1.0;
+            var primary = Screen.PrimaryScreen;
+            foreach (var screen in screens)
+            {
+                var b = screen.Bounds;
+                double s = ScreenScale(screen, fallbackScale);
+                physBounds.Add(new Rect(b.X, b.Y, b.Width, b.Height));
+                scales.Add(s);
+                if (primary != null && screen.DeviceName == primary.DeviceName)
+                    primaryScale = s;
+            }
+        }
+
+        internal Rect DipToPhysicalBounds(Rect dip, double fallbackScale)
+        {
+            CollectScreenMetrics(fallbackScale, out var physBounds, out var scales, out var primaryScale);
+            return ToolWindowGate.DipToPhysical(dip, physBounds, scales, primaryScale, fallbackScale);
+        }
+
+        internal void EmitToolWindowMoved(string panelId, string kind, Rectangle bounds, int toolDpi)
+        {
+            if (IsDisposed || !Visible || WindowState == FormWindowState.Minimized) return;
+            var pt = PointToClient(Cursor.Position);
+            double ownerScale = ToolWindowGate.SafeScale(DeviceDpi);
+            double toolScale = ToolWindowGate.SafeScale(toolDpi);
+            CollectScreenMetrics(toolScale, out var physBounds, out var scales, out var primaryScale);
+            ToolWindowGate.PhysicalToDip(
+                new Rect(bounds.X, bounds.Y, bounds.Width, bounds.Height),
+                physBounds, scales, primaryScale, toolScale,
+                out var dipX, out var dipY, out var dipW, out var dipH);
+            SendToolWindowEvent(new Dictionary<string, object>
+            {
+                ["kind"] = kind,
+                ["panelId"] = panelId,
+                ["clientX"] = Math.Round(pt.X / ownerScale, 2),
+                ["clientY"] = Math.Round(pt.Y / ownerScale, 2),
+                ["bounds"] = new Dictionary<string, object>
+                {
+                    ["x"] = Math.Round(dipX, 2),
+                    ["y"] = Math.Round(dipY, 2),
+                    ["w"] = Math.Round(dipW, 2),
+                    ["h"] = Math.Round(dipH, 2),
+                }
+            });
+        }
+
+        internal void OnToolWindowFormClosed(string panelId, ToolWindowForm form, bool emitClosed)
+        {
+            if (toolWindows.TryGetValue(panelId, out var current) && current == form)
+                toolWindows.Remove(panelId);
+            if (emitClosed && !IsDisposed)
+                SendToolWindowEvent(new Dictionary<string, object> { ["kind"] = "closed", ["panelId"] = panelId });
+        }
+
+        void SendToolWindowEvent(Dictionary<string, object> payload)
+        {
+            if (IsDisposed || core == null || !Policy.AllowMainFrame(core.Source)) return;
+            Post(Json.Write(new Dictionary<string, object> { ["type"] = "toolWindow", ["event"] = payload }));
+        }
+
+        void CloseAllToolWindows()
+        {
+            toolWindowGate.Clear();
+            if (toolWindows.Count == 0) return;
+            var forms = new List<ToolWindowForm>(toolWindows.Values);
+            toolWindows.Clear();
+            foreach (var form in forms) form.CloseProgrammatically();
+        }
+
         public MainWindow(string root, string support, IList<string> startup, Action<IList<string>> openProjectWindow, TranslatorFiles translators, RecentProjects recent, string startupLink = null, bool qualification = false)
         {
             this.root = root;
@@ -103,6 +315,7 @@ namespace Waffle.Windows
             host = new Host(fs, this, new GitRunner(root), support, translators, recent, supportArchitecture: Native.SupportArchitecture);
             host.ExternalUi = this;
             host.Lan = new LanRelay(new DnsSdDiscovery(), () => LanNetworks.Inventory(Native.HardwareInterface));
+            host.ToolWindowMessage = HandleToolWindowMessage;
             try { captionScript = File.ReadAllText(Path.Combine(root, "window-caption.js"), Encoding.UTF8); } catch (Exception) { captionScript = null; }
             Text = "Waffle";
             Opacity = 0;
@@ -115,12 +328,12 @@ namespace Waffle.Windows
             AllowDrop = true;
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch (Exception) { }
             StartPosition = FormStartPosition.Manual;
-            double scale = DeviceDpi / 96.0;
+            double scale = ToolWindowGate.SafeScale(DeviceDpi);
             MinimumSize = new Size((int)(770 * scale), (int)(500 * scale));
             RestoreFrame(scale);
             ApplyTheme();
             if (openingAtStartup) host.OpenAtStartup(startup);
-            DpiChanged += (s, e) => { double k = e.DeviceDpiNew / 96.0; MinimumSize = new Size((int)(770 * k), (int)(500 * k)); };
+            DpiChanged += (s, e) => { double k = ToolWindowGate.SafeScale(e.DeviceDpiNew); MinimumSize = new Size((int)(770 * k), (int)(500 * k)); };
         }
 
         // ------------------------------------------------------------------ window frame
@@ -253,6 +466,7 @@ namespace Waffle.Windows
             };
             var userData = Path.Combine(support, "WebView2");
             var environment = await CoreWebView2Environment.CreateAsync(null, userData, options);
+            webViewEnvironment = environment;
             var window = Handle;
             controller = await WindowedInputController.Create(() =>
             {
@@ -295,6 +509,7 @@ namespace Waffle.Windows
             core.NavigationStarting += (o, a) =>
             {
                 if (!Policy.AllowMainFrame(a.Uri)) { a.Cancel = true; return; }
+                CloseAllToolWindows();
                 host.PageGone();
             };
             core.FrameNavigationStarting += (o, a) => { if (!Policy.AllowSubframe(a.Uri)) a.Cancel = true; };
@@ -303,7 +518,7 @@ namespace Waffle.Windows
                 a.Frame.NavigationStarting += (f, n) => { if (!Policy.AllowSubframe(n.Uri)) n.Cancel = true; };
                 Try(() => a.Frame.PermissionRequested += (f, p) => { p.State = CoreWebView2PermissionState.Deny; });
             });
-            core.NewWindowRequested += (o, a) => { a.Handled = true; }; // no NewWindow: the request is blocked
+            core.NewWindowRequested += OnNewWindowRequested;
             core.DownloadStarting += (o, a) => { a.Cancel = true; a.Handled = true; };
             core.PermissionRequested += (o, a) => { a.State = CoreWebView2PermissionState.Deny; };
             Try(() => core.LaunchingExternalUriScheme += (o, a) => { a.Cancel = true; });
@@ -440,6 +655,7 @@ namespace Waffle.Windows
                     if (wait) { showingProcessFailure = false; return; }
                     host.EditorFailed();
                     workspace?.RendererFailed(this);
+                    CloseAllToolWindows();
                     try { controller?.Close(); } catch (Exception) { }
                     controller = null; core = null;
                     Close();
@@ -452,6 +668,7 @@ namespace Waffle.Windows
             if (!OpeningDetached) Reveal();
             host.EditorFailed();
             workspace?.RendererFailed(this);
+            CloseAllToolWindows();
             MessageBox.Show(this, "Waffle's editor closed unexpectedly. Reopen Waffle and choose File › Recover to review your autosaved work.",
                             "Waffle", MessageBoxButtons.OK, MessageBoxIcon.Error);
             try { controller?.Close(); } catch (Exception) { }
@@ -730,7 +947,7 @@ namespace Waffle.Windows
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
             if (!showingProcessFailure && e.CloseReason == CloseReason.UserClosing && workspace?.KeepWriter(this) == true)
-            { Hide(); e.Cancel = true; return; }
+            { CloseAllToolWindows(); Hide(); e.Cancel = true; return; }
             // Unsaved changes: Save / Don't Save / Cancel. After Save the window closes once the page reports it saved.
             if (core != null && !host.OkayToClose(() => Dialogs.AskToSave(this, host.ProjectName),
                     () => BeginInvoke((Action)(() => { if (!IsDisposed) Close(); }))))
@@ -745,6 +962,7 @@ namespace Waffle.Windows
             launchFallback.Dispose();
             foreach (var notification in powerNotifications) Native.UnregisterPowerSettingNotification(notification);
             powerNotifications.Clear();
+            CloseAllToolWindows();
             workspace?.Close(this);
             try { controller?.Close(); } catch (Exception) { }
             base.OnFormClosed(e);
@@ -891,17 +1109,71 @@ namespace Waffle.Windows
             return host.OfferTypedDrop(null,cancel=>DropData(source,content,NotebookInput.MaxBytes,length,cancel),x,y,name,length);
         }
 
+        List<object> DragHoverMetadata(DragEventArgs e)
+        {
+            var list = new List<object>();
+            var paths = e.Data?.GetData(DataFormats.FileDrop, false) as string[];
+            if (paths != null && paths.Length > 0)
+            {
+                int limit = Math.Min(paths.Length, 32);
+                for (int i = 0; i < limit; i++)
+                {
+                    var p = paths[i];
+                    bool isDir = Directory.Exists(p);
+                    var mime = isDir ? "" : (host.TypedDropMime(p) ?? "");
+                    list.Add(new Dictionary<string, object> { ["name"] = Path.GetFileName(p), ["mime"] = mime, ["directory"] = isDir });
+                }
+                return list;
+            }
+            if (PdfFormat(e) != null)
+                list.Add(new Dictionary<string, object> { ["name"] = "Dropped.pdf", ["mime"] = "application/pdf", ["directory"] = false });
+            return list;
+        }
+
+        // The dragged items stay the same for one drag: read their metadata once on enter, then post only moves.
+        List<object> hoverMeta;
+        Point hoverPoint;
+        void PostDragHover(string phase, DragEventArgs e)
+        {
+            if (!host.ButterDropEnabled) return;
+            var point = PointToClient(new Point(e.X, e.Y));
+            if (phase == "enter" || hoverMeta == null) hoverMeta = DragHoverMetadata(e);
+            else if (point == hoverPoint) return;
+            hoverPoint = point;
+            var meta = hoverMeta;
+            if (meta.Count == 0) return;
+            double x = point.X / (double)Math.Max(1, ClientSize.Width), y = point.Y / (double)Math.Max(1, ClientSize.Height);
+            host.NotifyDropHover(phase, x, y, meta);
+        }
+
         protected override void OnDragEnter(DragEventArgs e)
         {
             base.OnDragEnter(e);
+            PostDragHover("enter", e);
             e.Effect = (e.AllowedEffect & DragDropEffects.Copy) != 0 && (NotebookDropPath(e) != null || DroppedFiles(e).Count > 0 ||
                 host.ButterDropEnabled && (TypedDropPath(e) != null || PdfFormat(e) != null || HasOLEFormat(e,PromiseFormat()))) ? DragDropEffects.Copy : DragDropEffects.None;
+        }
+
+        protected override void OnDragOver(DragEventArgs e)
+        {
+            base.OnDragOver(e);
+            PostDragHover("over", e);
+        }
+
+        protected override void OnDragLeave(EventArgs e)
+        {
+            base.OnDragLeave(e);
+            hoverMeta = null;
+            host.NotifyDropHover("leave", 0, 0, new List<object>());
         }
 
         protected override void OnDragDrop(DragEventArgs e)
         {
             base.OnDragDrop(e);
+            hoverMeta = null;
+            host.NotifyDropHover("leave", 0, 0, new List<object>());
             if ((e.AllowedEffect & DragDropEffects.Copy) == 0) return;
+            var allPaths = e.Data?.GetData(DataFormats.FileDrop, false) as string[];
             var path = NotebookDropPath(e);
             var files = DroppedFiles(e);
             var point = PointToClient(new Point(e.X,e.Y));
@@ -912,6 +1184,14 @@ namespace Waffle.Windows
                 {
                     Activate();
                     if (host.OfferNotebookDrop(path,x,y)) return;
+                }
+                if (allPaths != null && allPaths.Length > files.Count)
+                {
+                    var accepted = new HashSet<string>(files, StringComparer.OrdinalIgnoreCase);
+                    var unsupported = new List<object>();
+                    // A typed file (image, PDF, STEP, CSV…) the renderer declined here is usable elsewhere, so it is not reported.
+                    foreach (var p in allPaths) if (!accepted.Contains(p) && host.TypedDropMime(p) == null) unsupported.Add(Path.GetFileName(p));
+                    host.NotifyUnsupportedDrop(unsupported, files.Count);
                 }
                 host.DropDesignFiles(files);
             }

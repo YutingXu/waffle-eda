@@ -105,6 +105,7 @@ Object.defineProperty(globalThis,"navigator",{configurable:true,value:{clipboard
   await lazyFolderLinks();
   await graphLifecycle();
   await datasheetPages();
+  await disabledSubFeatures();
   console.log("Desktop links passed: picker consent, recents, clipboard, partial hydration, duplicate identity, part zoom, disk conflict, Git refresh, missing slide source and datasheet pages.");
 })().catch(error => {console.error(error); process.exitCode = 1;});
 
@@ -354,4 +355,34 @@ async function datasheetPages() {
   } finally {
     delete globalThis.WaffleDatasheetReader;
   }
+}
+
+// With butter.links on and savedViews/slides off, follow/open/receive still resolve and open
+// the target's document without falsely reporting that Waffle links are turned off.
+async function disabledSubFeatures() {
+  const design = A.project("Disabled subfeatures", []), [sheet] = design.documents;
+  const view = {id:A.id(), name:"Power overview", documentId:sheet.id, camera:{center:[0, 0], scale:1, referenceScale:1, flipped:false, rotationRadians:0}};
+  const slide = {id:A.id(), name:"Deck slide", aspect:"16:9", notes:"", source:{kind:"document", documentId:sheet.id}};
+  design.savedViews = [view];
+  design.slides = [slide];
+  const viewUrl = L.format({projectId:design.id, objectId:view.id});
+  const slideUrl = L.format({projectId:design.id, objectId:slide.id});
+  const selectedDocs = [], messages = [];
+  let active = null;
+  globalThis.WaffleNavHost = {
+    project:() => design, folderProject:() => null, currentId:() => active,
+    selectDocument:async id => { active = id; selectedDocs.push(id); },
+    doc:() => design.documents.find(d => d.id === active) ?? sheet,
+    defs:() => new Map(), select(){}, zoomTo(){}, canvas:() => ({focus(){}}),
+    info:text => messages.push(text)
+  };
+  globalThis.WafflePrefs.get = key => key === "butter.links";
+  assert.equal((await D.follow(L.parse(viewUrl))).status, "found");
+  assert.equal((await D.open(viewUrl)).status, "found");
+  assert.equal(await D.receive(viewUrl), true);
+  assert.equal((await D.follow(L.parse(slideUrl))).status, "found");
+  assert.equal((await D.open(slideUrl)).status, "found");
+  assert.equal(await D.receive(slideUrl), true);
+  assert.ok(selectedDocs.includes(sheet.id), "savedView link still opens its document when savedViews is off");
+  assert.ok(!messages.some(m => /turned off/i.test(m)), "must not report Waffle links as turned off");
 }
