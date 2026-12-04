@@ -207,7 +207,7 @@ globalThis.WaffleSchObjects = (() => {
   function frameContents(doc, frame, defs, candidates = doc.items) {
     const rect = frameBounds(frame), eps = 1e-6;
     return candidates.filter(i => {
-      if (i === frame || i.id === frame.id) return false;
+      if (i === frame || i.id === frame.id || A.isImplicitWire?.(i)) return false;
       let b;
       if (SIZED.has(i.kind)) b = i.kind === "sheetsymbol" ? frameBounds(i) : box(i);
       else if (i.kind === "busentry") b = A.bounds(hotspots(i));

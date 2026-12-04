@@ -656,7 +656,7 @@ globalThis.WaffleGenericParts = (() => {
     const byDoc = new Map();
     for (const [d, i] of members) { if (!byDoc.has(d)) byDoc.set(d, []); byDoc.get(d).push(i); }
     for (const [d, list] of byDoc) {
-      const moved = new Map(), froms = new Map(), touched = new Set(), stationary = new Set(), movedPins = [];
+      const moved = new Map(), froms = new Map(), touched = new Set(), stationary = new Set(), movedPins = [], droppedPins = [];
       const sch = d.kind === "schematic", connBefore = sch ? A().connectivity(d, beforeDefs) : null, netBefore = connBefore?.byPin || null;
       const wiresBefore = sch ? d.items.filter(i => i.kind === "wire").map(w => [w, w.points.map(q => q.slice())]) : [];
       const dotsBefore = sch ? d.items.filter(i => i.kind === "junction").map(j => [j, j.x, j.y]) : [];
@@ -671,6 +671,7 @@ globalThis.WaffleGenericParts = (() => {
             const next = after.get(String(p.number));
             if (next && !A().same(p.at, next)) { moved.set(A().pointKey(p.at), next); froms.set(A().pointKey(p.at), p.at); movedPins.push([i, p, next]); }
             else if (next) stationary.add(A().pointKey(p.at));
+            else droppedPins.push(p.at);
           }
         } else i.def = def.id;
         if (i.pinNets) for (const k of Object.keys(i.pinNets)) if (!pads.has(k)) { delete i.pinNets[k]; report.dropped++; }
@@ -681,17 +682,40 @@ globalThis.WaffleGenericParts = (() => {
         if (A().implicitPinWires) for (const w of A().implicitPinWires(d, beforeDefs, removedGates, {selected: drop})) drop.add(w.id);
         d.items = d.items.filter(i => !drop.has(i.id));
       }
+      if (droppedPins.length && A().isImplicitWire && A().implicitExclusive) {
+        const dropAt = new Map();
+        for (const at of droppedPins) {
+          const k = A().pointKey(at);
+          if (!stationary.has(k) && !moved.has(k)) dropAt.set(k, at);
+        }
+        if (dropAt.size) {
+          const dropWires = new Set();
+          for (const o of d.items) {
+            if (!A().isImplicitWire(o)) continue;
+            const k = A().pointKey(o.points[0]);
+            if (dropAt.has(k) && A().implicitExclusive(d, beforeDefs, o.points[0], touched, null, 0)) dropWires.add(o.id);
+          }
+          if (dropWires.size) d.items = d.items.filter(i => !dropWires.has(i.id));
+        }
+      }
       if (moved.size && Lib?.rewire) {
         const r = Lib.rewire(d, moved, {froms, skip: touched, stationary, defs: beforeDefs, detail: true});
+        const afterDefs = new Map(project.library.map(x => [x.id, x]));
         // Rerouted wire ends can run over other pins (a pin that moved to the other side). When any
         // net of the part changed, undo the reroute and join each moved pin by net label instead.
-        if (sameNets(netBefore, A().connectivity(d, new Map(project.library.map(x => [x.id, x]))).byPin, list)) { report.rewired += r.wires; report.stubs += r.stubs; }
+        if (sameNets(netBefore, A().connectivity(d, afterDefs).byPin, list)) { report.rewired += r.wires; report.stubs += r.stubs; }
         else {
           const kept = new Set(wiresBefore.map(([w]) => w));
           d.items = d.items.filter(i => i.kind !== "wire" || kept.has(i));
-          for (const [w, pts] of wiresBefore) w.points = pts;
+          const movedImplicitFrom = new Set();
+          for (const [w, pts] of wiresBefore) {
+            if (A().isImplicitWire?.(w)) {
+              if (!A().same(w.points[0], pts[0])) movedImplicitFrom.add(A().pointKey(pts[0]));
+            } else w.points = pts;
+          }
           for (const [j, x, y] of dotsBefore) { j.x = x; j.y = y; }
-          report.labelled = (report.labelled || 0) + labelMoved(d, movedPins, connBefore, def);
+          const labelPins = movedPins.filter(([, p]) => !movedImplicitFrom.has(A().pointKey(p.at)) || !A().implicitExclusive(d, afterDefs, p.at, touched, null, 0));
+          report.labelled = (report.labelled || 0) + labelMoved(d, labelPins, connBefore, def);
         }
       }
     }

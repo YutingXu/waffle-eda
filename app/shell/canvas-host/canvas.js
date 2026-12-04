@@ -23,7 +23,7 @@ globalThis.WaffleCanvas = (() => {
   const bounded = (x, low, high) => Math.max(low, Math.min(high, x));
   const getDef = (defs, item, doc) => doc?.kind==="pcb" ? PCB.readDefinition(defs,item.def,doc) : defs.get(item.def);
   const layerOf = PCB.padLayer;
-  const visible = (item, hidden) => item.kind === "part" || !hidden?.has(item.layer || "");
+  const visible = (item, hidden) => item.kind === "part" || (!A.isImplicitWire?.(item) && !hidden?.has(item.layer || ""));
   const silkLayer = PCB.overlay, shapeLayer=PCB.shapeLayer, copperIndex=PCB.index;
   const chosen=(item,opts)=>item.id===opts.selected || opts.selectedIds?.has(item.id);
   const {boardLayer,layerRank}=PCB;

@@ -383,7 +383,7 @@ globalThis.WafflePinSwap = (() => {
       const peersOf = (g, k) => { const n = g.byPin.get(k); if (n == null) return ""; const o = [...g.byPin].filter(([q, m]) => m === n && q !== kx && q !== ky).map(([q]) => q).sort(); return (A().isAutoNetName(n, g) ? "" : n) + "|" + o.join(","); };
       const before = A().connectivity(sheet, env.lib), bx = peersOf(before, kx), by = peersOf(before, ky);
       const saved = sheet.items;
-      const moved = rewire(sheet, part, px, py);
+      const moved = rewire(sheet, part, px, py, env.lib);
       const after = A().connectivity(sheet, env.lib);
       const ok = moved > 0 && peersOf(after, ky) === bx && peersOf(after, kx) === by;
       if (!ok) { sheet.items = saved; fail("Pins " + x + " and " + y + " of " + part.ref + " could not be re-wired automatically; swap their wires by hand."); }
@@ -392,7 +392,7 @@ globalThis.WafflePinSwap = (() => {
   };
   // Moves what connects at pin end px to py and back: wire ends (with an orthogonal dogleg
   // when the wire leaves straight), net labels, power ports, ports and junctions.
-  function rewire(sheet, part, px, py) {
+  function rewire(sheet, part, px, py, defs) {
     const eq = (p, q) => Math.abs(p[0] - q[0]) < 1e-4 && Math.abs(p[1] - q[1]) < 1e-4;
     const grid = sheet.grid || 1.27;
     let n = 0;
@@ -413,6 +413,15 @@ globalThis.WafflePinSwap = (() => {
       if (i === part) return i;
       if (i.kind === "wire" && i.points?.length > 1) {
         const pts = i.points;
+        if (A().isImplicitWire?.(i)) {
+          for (const [p, q] of [[px, py], [py, px]]) {
+            if (eq(pts[0], p) && (!defs || A().implicitExclusive(sheet, defs, p, new Set([part.id]), null, 1))) {
+              n++; return {...i, points: [q.slice(), q.slice()]};
+            }
+          }
+          return i;
+        }
+        if (pts.every(pt => eq(pt, pts[0]))) return i;
         for (const [p, q] of [[px, py], [py, px]]) {
           if (eq(pts[0], p)) { n++; return {...i, points: repath(pts, q)}; }
           if (eq(pts.at(-1), p)) { n++; return {...i, points: repath(pts.slice().reverse(), q).reverse()}; }

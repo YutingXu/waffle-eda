@@ -5,16 +5,31 @@
 const assert = require("node:assert/strict");
 const {appFile} = require("../support/app-source-paths.cjs");
 for (const name of [
-  "model", "parts", "sch-objects", "spatial", "placement",
-  "paste-plan", "edit-selection", "sch-place", "smart-guides",
-  "component-swap", "atrium-api"
+  "model", "connectivity", "parts", "sch-objects", "spatial", "placement",
+  "undo-store", "pcb-appearance", "sch-appearance", "canvas",
+  "paste-plan", "edit-selection", "paste-special", "selection-clipboard",
+  "sch-place", "wire-edit", "sch-author",
+  "smart-guides", "pcb-list",
+  "component-swap", "footprint-wizard", "library-panel", "generic-parts",
+  "rules", "pcb-edit", "eco", "pin-swap",
+  "atrium-api"
 ]) require(appFile(name + ".js"));
 
 const A = Waffle;
+const U = WaffleUndoStore;
 const ES = WaffleEditSelection;
+const PS = WafflePasteSpecial;
+const SC = WaffleSelectionClipboard;
 const SP = WaffleSchPlace;
+const WE = WaffleWireEdit;
+const SA = WaffleSchAuthor;
 const G = WaffleGuides;
+const PL = WafflePCBList;
 const SW = WaffleSwap;
+const Lib = WaffleLibrary;
+const GP = WaffleGenericParts;
+const ECO = WaffleECO;
+const PinSwap = WafflePinSwap;
 
 function makeSensorDef() {
   // Mirrors the EAGLE census U1 layout: visible signal pin, single hidden/unwired
@@ -292,6 +307,733 @@ function makeFixture() {
   assert.ok(doc.items.includes(wEp), "shared implicit wire preserved for remaining wire");
   assert.equal(A.connectivity(doc, defs).byWire.get(stayWire.id), "GND");
   A.validate(project);
+}
+
+// 10. Canvas hit-testing, marquee selection, snapping, and frameContents ignore invisible implicitNet wires.
+{
+  const hiddenDef = {
+    id: "def-hidden-pwr",
+    name: "HiddenPwr",
+    prefix: "U",
+    value: "HPWR",
+    symbol: {
+      shapes: [{kind: "path", points: [[-2.54, -2.54], [2.54, -2.54], [2.54, 2.54], [-2.54, 2.54]], closed: true}],
+      pins: [
+        {number: "1", name: "IN", x: -5.08, y: 0, electrical: 0},
+        {number: "2", name: "GND", x: 10.16, y: 10.16, electrical: 7, hidden: true}
+      ]
+    }
+  };
+  const project = A.project("CanvasImplicit", [hiddenDef]);
+  const doc = project.documents[0], defs = new Map([[hiddenDef.id, hiddenDef]]);
+  const part = A.instantiate(project, hiddenDef, [25.4, 25.4]);
+  const gndPin = A.pins(part, hiddenDef, "schematic").find(p => p.number === "2").at;
+  const wGnd = {id: A.id(), kind: "wire", points: [gndPin.slice(), gndPin.slice()], net: "GND", implicitNet: true};
+  const frame = {id: A.id(), kind: "textframe", role: "frame", text: "Block", x: 10, y: 10, w: 40, h: 40};
+  doc.items.push(part, wGnd, frame);
+
+  const ctx = new Proxy({save() {}, restore() {}, measureText: t => ({width: String(t).length * 6})}, {get: (o, k) => o[k] ?? (() => {})});
+  const view = WaffleCanvas.create({getContext: () => ctx, getBoundingClientRect: () => ({width: 800, height: 600})});
+  view.fit(doc, defs);
+
+  assert.equal(view.selectable(wGnd, doc, {}, defs), false, "implicitNet wire is not selectable");
+  assert.equal(view.selectable(part, doc, {}, defs), true);
+  assert.equal(view.hit(doc, defs, gndPin, {}), null, "hit() ignores invisible implicitNet wire");
+  assert.deepEqual(view.hits(doc, defs, gndPin, {}), [], "hits() ignores invisible implicitNet wire");
+  const probe = [gndPin[0] + 0.2, gndPin[1] + 0.2];
+  const snapped = view.snapPoint(doc, defs, probe, {grid: false});
+  assert.ok(A.same(snapped, probe), "snapPoint() does not snap to invisible implicitNet wire");
+  const box = [0, 0, 60, 60];
+  const inside = view.enclosed(doc, defs, box, {});
+  assert.ok(inside.includes(part), "enclosed() includes visible part");
+  assert.ok(!inside.includes(wGnd), "enclosed() excludes invisible implicitNet wire");
+
+  const contents = WaffleSchObjects.frameContents(doc, frame, defs);
+  assert.ok(contents.includes(part), "frameContents() includes visible part");
+  assert.ok(!contents.includes(wGnd), "frameContents() excludes invisible implicitNet wire");
+}
+
+// 11. smart-guides: selection() ignores implicitNet wires and applyPlan() never double-moves them.
+{
+  const {project, doc, defs, def, part, wEp, w7, pinAt, netOf} = makeFixture();
+  const u2 = A.instantiate(project, def, [60.96, 25.4]);
+  doc.items.push(u2);
+  // Including wEp in align/distribute IDs must neither distort bounds nor produce a move for wEp.
+  const alignPlan = G.align(doc, defs, [part.id, wEp.id, u2.id], "top");
+  assert.ok(!alignPlan.moves.some(m => m.id === wEp.id), "align() skips implicitNet wire");
+  const gridPlan = G.alignToGrid(doc, defs, [part.id, wEp.id], 5.08);
+  assert.ok(!gridPlan.moves.some(m => m.id === wEp.id), "alignToGrid() skips implicitNet wire");
+
+  // Even if a plan explicitly lists both part and its implicitNet wire, applyPlan must not double-move wEp.
+  const touched = new Set();
+  G.applyPlan(doc, defs, {moves: [{id: part.id, dx: 2.54, dy: 0}, {id: wEp.id, dx: 2.54, dy: 0}, {id: w7.id, dx: 2.54, dy: 0}]}, null, touched);
+  assert.ok(A.same(wEp.points[0], pinAt("EP")), "applyPlan moves wEp once with part (no double-move)");
+  assert.ok(A.same(w7.points[0], pinAt("7")), "applyPlan moves w7 once with part (no double-move)");
+  assert.ok(touched.has(wEp) && touched.has(w7));
+  assert.deepEqual([netOf(part, "EP"), netOf(part, "7")], ["GND", "GND"]);
+  A.validate(project);
+}
+
+// 12. Explicit-wires mode (transformPart) with 2+ outgoing wires, netlabel, mid-span crossing, and options.selected.
+{
+  const {project, doc, defs, def, part, wEp, pinAt, netOf} = makeFixture();
+  const ep = pinAt("EP");
+  // Two outgoing wires both ending on EP.
+  const wOut1 = {id: A.id(), kind: "wire", points: [ep.slice(), [ep[0], ep[1] + 5.08]]};
+  const wOut2 = {id: A.id(), kind: "wire", points: [ep.slice(), [ep[0] - 5.08, ep[1]]]};
+  const nl = {id: A.id(), kind: "netlabel", text: "GND", x: ep[0], y: ep[1]};
+  doc.items.push(wOut1, wOut2, nl);
+
+  const moved = A.transformPart(doc, part, def, {x: part.x + 2.54, y: part.y}, [wEp, wOut1, wOut2, nl], {defs});
+  assert.ok(moved.includes(wEp), "explicit-wires mode moves implicitNet wire when 2 outgoing wires + netlabel also move off the pin");
+  assert.ok(A.same(wEp.points[0], pinAt("EP")));
+  assert.ok(A.same([nl.x, nl.y], pinAt("EP")));
+  assert.equal(netOf(part, "EP"), "GND");
+
+  // Mid-span crossing wire at EP (wireArms === 2) must still block moving wEp.
+  const ep2 = pinAt("EP");
+  const wCross = {id: A.id(), kind: "wire", points: [[ep2[0] - 5.08, ep2[1]], [ep2[0] + 5.08, ep2[1]]]};
+  doc.items.push(wCross);
+  const moved2 = A.transformPart(doc, part, def, {x: part.x + 2.54, y: part.y}, [wEp, wOut1, wOut2, nl, wCross], {defs});
+  assert.ok(!moved2.includes(wEp), "mid-span crossing wire (2 arms) blocks stealing implicitNet wire");
+  assert.ok(A.same(wEp.points[0], ep2), "wEp stays at mid-span crossing");
+
+  // options.selected excludes sibling moving objects from blocking w7.
+  const fSel = makeFixture();
+  const p7 = fSel.pinAt("7");
+  const rDef = WaffleParts.catalogue.find(d => d.id === "std-r");
+  fSel.project.library.push(rDef); fSel.defs.set(rDef.id, rDef);
+  const sibling = A.instantiate(fSel.project, rDef, [p7[0] - rDef.symbol.pins[0].x, p7[1] - rDef.symbol.pins[0].y]);
+  fSel.doc.items.push(sibling);
+  const moved3 = A.transformPart(fSel.doc, fSel.part, fSel.def, {x: fSel.part.x + 2.54, y: fSel.part.y}, [fSel.w7], {defs: fSel.defs, selected: new Set([fSel.part.id, sibling.id])});
+  assert.ok(moved3.includes(fSel.w7), "options.selected allows moving implicit wire shared only with sibling selected part");
+  assert.ok(A.same(fSel.w7.points[0], fSel.pinAt("7")));
+  A.validate(fSel.project);
+  A.validate(project);
+}
+
+// 13. Multi-part mirrorItems: sequential transform must NOT strand implicit wires, double-move them, or short mirrored pins.
+{
+  const symDef = {
+    id: "def-mirror-pair",
+    name: "MirrorPair",
+    prefix: "U",
+    value: "MP",
+    symbol: {
+      shapes: [{kind: "path", points: [[-2.54, -2.54], [2.54, -2.54], [2.54, 2.54], [-2.54, 2.54]], closed: true}],
+      pins: [
+        {number: "1", name: "IN", x: -5.08, y: 0, electrical: 0},
+        {number: "2", name: "PWR", x: 5.08, y: 0, electrical: 7, hidden: true}
+      ]
+    }
+  };
+  const project = A.project("MirrorMulti", [symDef]);
+  const doc = project.documents[0], defs = new Map([[symDef.id, symDef]]);
+  const u1 = A.instantiate(project, symDef, [0, 0]);
+  const u2 = A.instantiate(project, symDef, [20.32, 0]);
+  const wA = {id: A.id(), kind: "wire", points: [[5.08, 0], [5.08, 0]], net: "VCC_A", implicitNet: true};
+  const wB = {id: A.id(), kind: "wire", points: [[25.4, 0], [25.4, 0]], net: "VCC_B", implicitNet: true};
+  doc.items.push(u1, u2, wA, wB);
+
+  const touched = new Set();
+  SP.mirrorItems(doc, defs, new Set([u1.id, u2.id]), "x", [10.16, 0], touched);
+  assert.ok(touched.has(wA) && touched.has(wB), "multi-part mirror reports both moved implicit wires");
+  const u1Pins = A.pins(u1, symDef, "schematic"), u2Pins = A.pins(u2, symDef, "schematic");
+  assert.ok(A.same(wA.points[0], u1Pins[1].at), "wA follows U1/2 without being double-moved by U2");
+  assert.ok(A.same(wB.points[0], u2Pins[1].at), "wB follows U2/2 without being blocked by moved U1");
+  const conn = A.connectivity(doc, defs);
+  assert.equal(conn.byPin.get(u1.id + "/1"), undefined, "U1/1 is not shorted to VCC_B");
+  assert.equal(conn.byPin.get(u1.id + "/2"), "VCC_A", "U1/2 keeps VCC_A");
+  assert.equal(conn.byPin.get(u2.id + "/1"), undefined, "U2/1 is not shorted to VCC_A");
+  assert.equal(conn.byPin.get(u2.id + "/2"), "VCC_B", "U2/2 keeps VCC_B");
+  A.validate(project);
+
+  // Also test mirrorItems when two mirrored parts share an implicit wire at the same pin coordinate.
+  const p2 = A.project("MirrorShared", [symDef]);
+  const d2 = p2.documents[0], defs2 = new Map([[symDef.id, symDef]]);
+  const a1 = A.instantiate(p2, symDef, [0, 0]);
+  const a2 = A.instantiate(p2, symDef, [10.16, 0]);
+  a2.mirror = true; // a2 pin 2 is also at [5.08, 0]
+  const wShared = {id: A.id(), kind: "wire", points: [[5.08, 0], [5.08, 0]], net: "VDD", implicitNet: true};
+  d2.items.push(a1, a2, wShared);
+  assert.ok(A.same(A.pins(a1, symDef, "schematic")[1].at, [5.08, 0]));
+  assert.ok(A.same(A.pins(a2, symDef, "schematic")[1].at, [5.08, 0]));
+  SP.mirrorItems(d2, defs2, new Set([a1.id, a2.id]), "x", [10.16, 0]);
+  assert.ok(A.same(wShared.points[0], [15.24, 0]), "shared implicit wire moves once with both mirrored parts");
+  assert.equal(A.connectivity(d2, defs2).byPin.get(a1.id + "/2"), "VDD");
+  assert.equal(A.connectivity(d2, defs2).byPin.get(a2.id + "/2"), "VDD");
+  A.validate(p2);
+}
+
+// 14. avoidPinShorts fallback & mirror detour alongside an implicit power pin + pin tag on an implicit pin.
+{
+  const detDef = {
+    id: "def-detour",
+    name: "DetourIC",
+    prefix: "U",
+    value: "DET",
+    symbol: {
+      shapes: [{kind: "path", points: [[-5.08, -5.08], [5.08, -5.08], [5.08, 5.08], [-5.08, 5.08]], closed: true}],
+      pins: [
+        {number: "1", name: "A", x: -7.62, y: 0, electrical: 0},
+        {number: "2", name: "B", x: 7.62, y: 0, electrical: 2},
+        {number: "3", name: "VDD", x: -2.54, y: -7.62, electrical: 7, hidden: true}
+      ]
+    }
+  };
+  const project = A.project("DetourImplicit", [detDef]);
+  const doc = project.documents[0], defs = new Map([[detDef.id, detDef]]);
+  const u1 = A.instantiate(project, detDef, [25.4, 25.4]);
+  const pinAt = n => A.pins(u1, detDef, "schematic").find(p => p.number === String(n)).at;
+  const p1 = pinAt("1"), p2 = pinAt("2"), p3 = pinAt("3");
+  const wA = {id: A.id(), kind: "wire", points: [[p1[0] - 5.08, p1[1]], p1.slice()], net: "SIG_A"};
+  const wB = {id: A.id(), kind: "wire", points: [p2.slice(), [p2[0] + 5.08, p2[1]]], net: "SIG_B"};
+  const wVdd = {id: A.id(), kind: "wire", points: [p3.slice(), p3.slice()], net: "VDD", implicitNet: true};
+  const nlVdd = {id: A.id(), kind: "netlabel", text: "VDD", x: p3[0], y: p3[1]};
+  doc.items.push(u1, wA, wB, wVdd, nlVdd);
+
+  SP.mirrorItems(doc, defs, new Set([u1.id]), "x");
+  const c = A.connectivity(doc, defs);
+  assert.equal(c.byPin.get(u1.id + "/1"), "SIG_A", "detour preserves SIG_A");
+  assert.equal(c.byPin.get(u1.id + "/2"), "SIG_B", "detour preserves SIG_B");
+  assert.equal(c.byPin.get(u1.id + "/3"), "VDD", "implicit VDD and its pinTag follow through detour");
+  assert.ok(A.same(wVdd.points[0], pinAt("3")));
+  assert.ok(A.same([nlVdd.x, nlVdd.y], pinAt("3")));
+  assert.ok(c.nets.every(n => !n.conflict));
+  A.validate(project);
+}
+
+// 15. Component swap: 2+ outgoing wires, planLibrary with netlabel, distinct nets with wiring "follow" vs "keep".
+{
+  const {project, doc, defs, def, part, wEp, w7, pinAt, netOf} = makeFixture();
+  const u2 = A.instantiate(project, def, [60.96, 50.8]);
+  const u2PinAt = n => A.pins(u2, def, "schematic").find(p => p.number === String(n)).at;
+  const ep1 = pinAt("EP"), ep2 = u2PinAt("EP");
+  // Two outgoing wires on U1/EP and a distinct implicit net VCC_B on U2/EP.
+  const wOutA = {id: A.id(), kind: "wire", points: [ep1.slice(), [ep1[0], ep1[1] + 5.08]]};
+  const wOutB = {id: A.id(), kind: "wire", points: [ep1.slice(), [ep1[0] - 5.08, ep1[1]]]};
+  const wU2Ep = {id: A.id(), kind: "wire", points: [ep2.slice(), ep2.slice()], net: "VCC_B", implicitNet: true};
+  doc.items.push(u2, wOutA, wOutB, wU2Ep);
+
+  // Swap with wiring: "follow" keeps each part's own distinct implicit net even with 2 outgoing wires.
+  const followPlan = SW.planSwap(doc, defs, [part.id, u2.id], {anchor: "origin", wiring: "follow"});
+  assert.ok(followPlan.ok, followPlan.message);
+  assert.equal(followPlan.netsExchanged, false);
+  const pFollow = A.clone(project);
+  SW.apply(pFollow, followPlan);
+  const dFollow = pFollow.documents[0];
+  const fU1 = dFollow.items.find(i => i.id === part.id), fU2 = dFollow.items.find(i => i.id === u2.id);
+  const fWEp = dFollow.items.find(i => i.id === wEp.id), fWU2Ep = dFollow.items.find(i => i.id === wU2Ep.id);
+  assert.ok(A.isImplicitWire(fWEp) && A.isImplicitWire(fWU2Ep));
+  assert.equal(A.connectivity(dFollow, defs).byPin.get(fU1.id + "/EP"), "GND", "U1 keeps GND across swap with 2 outgoing wires");
+  assert.equal(A.connectivity(dFollow, defs).byPin.get(fU2.id + "/EP"), "VCC_B", "U2 keeps VCC_B across swap");
+  A.validate(pFollow);
+
+  // Swap with wiring: "keep" leaves wires in place so parts exchange nets.
+  const keepPlan = SW.planSwap(doc, defs, [part.id, u2.id], {anchor: "origin", wiring: "keep"});
+  assert.ok(keepPlan.ok);
+  assert.equal(keepPlan.netsExchanged, true);
+  assert.equal(keepPlan.wires.length, 0);
+  const pKeep = A.clone(project);
+  SW.apply(pKeep, keepPlan);
+  const dKeep = pKeep.documents[0];
+  assert.equal(A.connectivity(dKeep, defs).byPin.get(part.id + "/EP"), "VCC_B", "wiring:keep exchanges implicit net onto U1");
+  assert.equal(A.connectivity(dKeep, defs).byPin.get(u2.id + "/EP"), "GND", "wiring:keep exchanges implicit net onto U2");
+  A.validate(pKeep);
+
+  // planLibrary with a netlabel sitting on an implicit pin moves both netlabel and implicit wire.
+  const altDef = A.clone(def);
+  altDef.id = "def-sensor-alt";
+  altDef.name = "Sensor Alt";
+  altDef.symbol.pins.find(p => p.number === "EP").y = 10.16;
+  const pLib = A.project("SwapLib", [def, altDef]);
+  const dLib = pLib.documents[0], defsLib = new Map([[def.id, def], [altDef.id, altDef]]);
+  const uLib = A.instantiate(pLib, def, [25.4, 25.4]);
+  const epLib = A.pins(uLib, def, "schematic").find(p => p.number === "EP").at;
+  const wLib = {id: A.id(), kind: "wire", points: [epLib.slice(), epLib.slice()], net: "GND", implicitNet: true};
+  const nlLib = {id: A.id(), kind: "netlabel", text: "GND", x: epLib[0], y: epLib[1]};
+  dLib.items.push(uLib, wLib, nlLib);
+  const libPlan = SW.planLibrary(dLib, defsLib, uLib.id, altDef.id);
+  assert.ok(libPlan.ok, libPlan.message);
+  SW.apply(pLib, libPlan);
+  const epAfter = A.pins(uLib, altDef, "schematic").find(p => p.number === "EP").at;
+  assert.ok(A.isImplicitWire(wLib) && A.same(wLib.points[0], epAfter), "planLibrary moves implicit wire alongside netlabel");
+  assert.ok(A.same([nlLib.x, nlLib.y], epAfter));
+  assert.equal(A.connectivity(dLib, defsLib).byPin.get(uLib.id + "/EP"), "GND");
+  A.validate(pLib);
+}
+
+// 16. WaffleWireEdit must not target or stretch implicitNet wires as followers.
+{
+  const {doc, defs, wEp, pinAt} = makeFixture();
+  const ep = pinAt("EP");
+  const wReg = {id: A.id(), kind: "wire", points: [ep.slice(), [ep[0], ep[1] + 5.08]]};
+  doc.items.push(wReg);
+  assert.equal(WE.endpointAt(wEp, ep, 1), null, "endpointAt ignores implicitNet wire");
+  assert.equal(WE.begin(doc, wEp, defs, ep, null, {tolerance: 1}), null, "begin ignores implicitNet wire");
+  const session = WE.begin(doc, wReg, defs, ep, null, {tolerance: 1});
+  assert.ok(session, "regular wire endpoint drag begins");
+  assert.ok(!session.followers.some(f => f.wire === wEp), "implicitNet wire is never attached as a wire-edit follower");
+}
+
+// 17. WaffleSchAuthor.deleteItems cleans up lone implicitNet wires and preserves shared ones.
+{
+  const {project, doc, defs, part, wEp, w7, pinAt} = makeFixture();
+  const ep = pinAt("EP");
+  const stayWire = {id: A.id(), kind: "wire", points: [ep.slice(), [ep[0], ep[1] + 5.08]]};
+  doc.items.push(stayWire);
+  const res = SA.deleteItems(project, {document: doc.id, ids: [part.id]});
+  assert.equal(res.removed.length, 1);
+  assert.ok(!doc.items.includes(part));
+  assert.ok(!doc.items.includes(w7), "deleteItems removes lone implicitNet wire");
+  assert.ok(doc.items.includes(wEp), "deleteItems preserves shared implicitNet wire");
+  assert.equal(A.connectivity(doc, defs).byWire.get(stayWire.id), "GND");
+  A.validate(project);
+}
+
+// 18. WafflePasteSpecial excludes implicitNet wires from post-paste selection and omits them when keepNets:false.
+{
+  const {project, doc, defs, part, netOf, implicitWires} = makeFixture();
+  const clip = ES.capture(doc, defs, new Set([part.id]), false);
+  const keepPlan = PS.build(project, doc, clip, defs, {keepNets: true, count: 1});
+  const keepSel = keepPlan.commit([part.x + 30.48, part.y]);
+  assert.equal(keepSel.length, 1, "Paste Special commit returns only visible part ID, not implicitNet wires");
+  const copyKeep = doc.items.find(i => i.id === keepSel[0]);
+  assert.equal(copyKeep.kind, "part");
+  assert.deepEqual([netOf(copyKeep, "EP"), netOf(copyKeep, "7")], ["GND", "GND"]);
+  assert.equal(implicitWires().length, 4);
+
+  const stripPlan = PS.build(project, doc, clip, defs, {keepNets: false, count: 1});
+  assert.ok(!stripPlan.items.some(i => A.isImplicitWire(i)), "keepNets:false omits implicitNet wires from plan");
+  const stripSel = stripPlan.commit([part.x + 60.96, part.y]);
+  assert.equal(stripSel.length, 1);
+  const copyStrip = doc.items.find(i => i.id === stripSel[0]);
+  assert.equal(netOf(copyStrip, "EP"), undefined, "keepNets:false pasted part has no implicit net");
+  assert.equal(implicitWires().length, 4, "keepNets:false leaves no blank-net zero-length wires");
+  assert.ok(!doc.items.some(i => i.kind === "wire" && i.implicitNet && i.net === ""));
+  A.validate(project);
+}
+
+// 19. generic-parts.js retarget: normal move, sameNets rollback (with & without regular wire), dropped pin, removed gate.
+{
+  // 19a. Normal retarget moves implicit wire, and dropped pin deletes lone implicit wire (keeping shared & stacked).
+  const oldDef = {
+    id: "gp-old",
+    name: "Old",
+    prefix: "U",
+    value: "OLD",
+    symbol: {
+      shapes: [{kind: "path", points: [[-5.08, -5.08], [5.08, -5.08], [5.08, 5.08], [-5.08, 5.08]], closed: true}],
+      pins: [
+        {number: "1", name: "IN", x: -7.62, y: 0, electrical: 0},
+        {number: "2", name: "GND", x: 0, y: 7.62, electrical: 7, hidden: true},
+        {number: "3", name: "AUX", x: 7.62, y: 0, electrical: 7, hidden: true},
+        {number: "4", name: "SHD", x: 7.62, y: 2.54, electrical: 7, hidden: true},
+        {number: "5", name: "STK1", x: 0, y: -7.62, electrical: 7, hidden: true},
+        {number: "6", name: "STK2", x: 0, y: -7.62, electrical: 7, hidden: true}
+      ]
+    }
+  };
+  const newDef = {
+    id: "gp-new",
+    name: "New",
+    prefix: "U",
+    value: "NEW",
+    symbol: {
+      shapes: [{kind: "path", points: [[-5.08, -5.08], [5.08, -5.08], [5.08, 5.08], [-5.08, 5.08]], closed: true}],
+      pins: [
+        {number: "1", name: "IN", x: -7.62, y: 0, electrical: 0},
+        {number: "2", name: "GND", x: 0, y: 10.16, electrical: 7, hidden: true}, // moved
+        // pins 3 & 4 dropped; pin 6 dropped while stacked pin 5 survives
+        {number: "5", name: "STK1", x: 0, y: -7.62, electrical: 7, hidden: true}
+      ]
+    }
+  };
+  const project = A.project("GPRetarget", [oldDef]);
+  const doc = project.documents[0];
+  const u1 = A.instantiate(project, oldDef, [25.4, 25.4]);
+  const atOf = (d, n) => A.pins(u1, d, "schematic").find(p => p.number === String(n)).at;
+  const p2 = atOf(oldDef, "2"), p3 = atOf(oldDef, "3"), p4 = atOf(oldDef, "4"), p5 = atOf(oldDef, "5");
+  const wMove = {id: A.id(), kind: "wire", points: [p2.slice(), p2.slice()], net: "GND", implicitNet: true};
+  const wDropLone = {id: A.id(), kind: "wire", points: [p3.slice(), p3.slice()], net: "AUX", implicitNet: true};
+  const wDropShared = {id: A.id(), kind: "wire", points: [p4.slice(), p4.slice()], net: "SHD", implicitNet: true};
+  const wStay = {id: A.id(), kind: "wire", points: [p4.slice(), [p4[0] + 5.08, p4[1]]]};
+  const wStacked = {id: A.id(), kind: "wire", points: [p5.slice(), p5.slice()], net: "VDD", implicitNet: true};
+  doc.items.push(u1, wMove, wDropLone, wDropShared, wStay, wStacked);
+
+  GP.retarget(project, u1, newDef);
+  const defs = new Map(project.library.map(d => [d.id, d]));
+  assert.ok(A.same(wMove.points[0], atOf(newDef, "2")), "retarget moves implicit wire on moved pin");
+  assert.ok(!doc.items.includes(wDropLone), "retarget removes lone implicit wire on dropped pin");
+  assert.ok(doc.items.includes(wDropShared), "retarget preserves shared implicit wire on dropped pin");
+  assert.ok(doc.items.includes(wStacked), "retarget preserves implicit wire when stacked pin survives");
+  assert.equal(A.connectivity(doc, defs).byPin.get(u1.id + "/2"), "GND");
+  assert.equal(A.connectivity(doc, defs).byPin.get(u1.id + "/5"), "VDD");
+  A.validate(project);
+
+  // 19b. sameNets rollback: signal pins swap sides (shorting regular wires) so retarget rolls back
+  // regular wires and labels them — moved exclusive implicit wire must NOT be stranded back at old pin.
+  const rbOld = {
+    id: "rb-old",
+    name: "RbOld",
+    prefix: "U",
+    value: "RB",
+    symbol: {
+      shapes: [{kind: "path", points: [[-5.08, -5.08], [5.08, -5.08], [5.08, 5.08], [-5.08, 5.08]], closed: true}],
+      pins: [
+        {number: "1", name: "A", x: -7.62, y: 0, electrical: 0, orientation: "left"},
+        {number: "2", name: "B", x: 7.62, y: 0, electrical: 0, orientation: "right"},
+        {number: "3", name: "GND", x: 0, y: 7.62, electrical: 7, hidden: true, orientation: "down"},
+        {number: "4", name: "VCC", x: 0, y: -7.62, electrical: 7, orientation: "up"}
+      ]
+    }
+  };
+  const rbNew = {
+    id: "rb-new",
+    name: "RbNew",
+    prefix: "U",
+    value: "RB",
+    symbol: {
+      shapes: [{kind: "path", points: [[-5.08, -5.08], [5.08, -5.08], [5.08, 5.08], [-5.08, 5.08]], closed: true}],
+      pins: [
+        {number: "1", name: "A", x: 7.62, y: 2.54, electrical: 0, orientation: "right"},
+        {number: "2", name: "B", x: -7.62, y: 2.54, electrical: 0, orientation: "left"},
+        {number: "3", name: "GND", x: 0, y: 12.7, electrical: 7, hidden: true, orientation: "down"},
+        {number: "4", name: "VCC", x: 0, y: -12.7, electrical: 7, orientation: "up"}
+      ]
+    }
+  };
+  const pRb = A.project("GPRollback", [rbOld]);
+  const dRb = pRb.documents[0];
+  const uRb = A.instantiate(pRb, rbOld, [25.4, 25.4]);
+  const rbAt = (d, n) => A.pins(uRb, d, "schematic").find(p => p.number === String(n)).at;
+  const r1 = rbAt(rbOld, "1"), r2 = rbAt(rbOld, "2"), r3 = rbAt(rbOld, "3"), r4 = rbAt(rbOld, "4");
+  const wSigA = {id: A.id(), kind: "wire", points: [[r1[0] - 5.08, r1[1]], r1.slice()], net: "SIG_A"};
+  const wSigB = {id: A.id(), kind: "wire", points: [r2.slice(), [r2[0] + 5.08, r2[1]]], net: "SIG_B"};
+  const wImpGnd = {id: A.id(), kind: "wire", points: [r3.slice(), r3.slice()], net: "GND", implicitNet: true};
+  const wImpVcc = {id: A.id(), kind: "wire", points: [r4.slice(), r4.slice()], net: "VCC", implicitNet: true};
+  const wRegVcc = {id: A.id(), kind: "wire", points: [r4.slice(), [r4[0], r4[1] - 5.08]]};
+  dRb.items.push(uRb, wSigA, wSigB, wImpGnd, wImpVcc, wRegVcc);
+
+  const rep = GP.retarget(pRb, uRb, rbNew);
+  assert.ok(rep.labelled > 0, "sameNets rollback triggered labelMoved");
+  const rbDefs = new Map(pRb.library.map(d => [d.id, d]));
+  assert.ok(A.same(wImpGnd.points[0], rbAt(rbNew, "3")), "rollback does not strand exclusive implicit wire at old pin");
+  assert.ok(!dRb.items.some(i => i.kind === "netlabel" && A.same([i.x, i.y], r3)), "no stray netlabel left at implicit-only old pin");
+  assert.ok(A.same(wImpVcc.points[0], rbAt(rbNew, "4")), "moved implicit wire on pin with regular wire also stays at new pin");
+  const rbConn = A.connectivity(dRb, rbDefs);
+  assert.equal(rbConn.byPin.get(uRb.id + "/1"), "SIG_A");
+  assert.equal(rbConn.byPin.get(uRb.id + "/2"), "SIG_B");
+  assert.equal(rbConn.byPin.get(uRb.id + "/3"), "GND");
+  assert.equal(rbConn.byPin.get(uRb.id + "/4"), "VCC");
+  assert.equal(rbConn.byWire.get(wRegVcc.id), "VCC", "restored regular wire keeps VCC via rollback label");
+  A.validate(pRb);
+
+  // 19c. Gate removal deletes lone implicit wire on removed gate and preserves shared one.
+  const dualDef = {
+    id: "gp-dual",
+    name: "Dual",
+    prefix: "U",
+    value: "DUAL",
+    symbol: {
+      parts: 2,
+      shapes: [{kind: "path", points: [[-2.54, -2.54], [2.54, -2.54], [2.54, 2.54], [-2.54, 2.54]], closed: true}],
+      pins: [
+        {number: "1", name: "A1", x: -5.08, y: 0, part: 1, electrical: 0},
+        {number: "2", name: "A2", x: -5.08, y: 0, part: 2, electrical: 0},
+        {number: "3", name: "GND2", x: 5.08, y: 0, part: 2, electrical: 7, hidden: true}
+      ]
+    }
+  };
+  const singleDef = {
+    id: "gp-single",
+    name: "Single",
+    prefix: "U",
+    value: "SINGLE",
+    symbol: {
+      parts: 1,
+      shapes: [{kind: "path", points: [[-2.54, -2.54], [2.54, -2.54], [2.54, 2.54], [-2.54, 2.54]], closed: true}],
+      pins: [{number: "1", name: "A1", x: -5.08, y: 0, electrical: 0}]
+    }
+  };
+  const pGate = A.project("GPGate", [dualDef]);
+  const dGate = pGate.documents[0];
+  const gA = A.instantiate(pGate, dualDef, [10.16, 10.16]); gA.unit = 1; gA.ref = "U1";
+  const gB = A.instantiate(pGate, dualDef, [40.64, 10.16]); gB.unit = 2; gB.ref = "U1";
+  const gBAt = A.pins(gB, dualDef, "schematic").find(p => p.number === "3").at;
+  const wGateImp = {id: A.id(), kind: "wire", points: [gBAt.slice(), gBAt.slice()], net: "GND", implicitNet: true};
+  dGate.items.push(gA, gB, wGateImp);
+  const gRep = GP.retarget(pGate, gA, singleDef);
+  assert.equal(gRep.removedGates, 1);
+  assert.ok(!dGate.items.includes(gB), "removed gate deleted");
+  assert.ok(!dGate.items.includes(wGateImp), "lone implicit wire on removed gate deleted");
+  A.validate(pGate);
+}
+
+// 20. library-panel.js updateParts: report.rewired does not count implicitNet wires; dropped pin removes lone implicit wire.
+{
+  const defBefore = {
+    id: "lib-upd",
+    name: "LibUpd",
+    prefix: "U",
+    value: "LU",
+    symbol: {
+      shapes: [{kind: "path", points: [[-5.08, -5.08], [5.08, -5.08], [5.08, 5.08], [-5.08, 5.08]], closed: true}],
+      pins: [
+        {number: "1", name: "IN", x: -7.62, y: 0, electrical: 0},
+        {number: "2", name: "GND", x: 0, y: 7.62, electrical: 7, hidden: true},
+        {number: "3", name: "DROP", x: 7.62, y: 0, electrical: 7, hidden: true}
+      ]
+    }
+  };
+  const defAfter = A.clone(defBefore);
+  defAfter.symbol.pins = [
+    {number: "1", name: "IN", x: -10.16, y: 0, electrical: 0},
+    {number: "2", name: "GND", x: 0, y: 10.16, electrical: 7, hidden: true}
+  ];
+  const project = A.project("LibUpdate", [defBefore]);
+  const doc = project.documents[0];
+  const u1 = A.instantiate(project, defBefore, [25.4, 25.4]);
+  const p1 = A.pins(u1, defBefore, "schematic").find(p => p.number === "1").at;
+  const p2 = A.pins(u1, defBefore, "schematic").find(p => p.number === "2").at;
+  const p3 = A.pins(u1, defBefore, "schematic").find(p => p.number === "3").at;
+  const wIn = {id: A.id(), kind: "wire", points: [[p1[0] - 5.08, p1[1]], p1.slice()], net: "SIG"};
+  const wGnd = {id: A.id(), kind: "wire", points: [p2.slice(), p2.slice()], net: "GND", implicitNet: true};
+  const wDrop = {id: A.id(), kind: "wire", points: [p3.slice(), p3.slice()], net: "OLD_PWR", implicitNet: true};
+  doc.items.push(u1, wIn, wGnd, wDrop);
+
+  project.library[0] = defAfter;
+  const report = Lib.updateParts(project, defAfter, {oldDef: defBefore});
+  assert.equal(report.rewired, 1, "report.rewired counts only the 1 visible wire end, not the implicitNet wire");
+  assert.ok(A.same(wGnd.points[0], A.pins(u1, defAfter, "schematic").find(p => p.number === "2").at));
+  assert.ok(!doc.items.includes(wDrop), "updateParts removes lone implicit wire on dropped pin");
+  A.validate(project);
+}
+
+// 21. pin-swap.js: reverse ECO pinSwap moves exclusive implicitNet wires intact (never stretching into visible segments).
+{
+  const swapDef = {
+    id: "def-pinswap",
+    name: "SwapPart",
+    prefix: "U",
+    value: "SWP",
+    symbol: {
+      shapes: [{kind: "path", points: [[-5.08, -5.08], [5.08, -5.08], [5.08, 5.08], [-5.08, 5.08]], closed: true}],
+      pins: [
+        {number: "1", name: "P1", x: -7.62, y: -2.54, electrical: 4, swapGroup: "IO"},
+        {number: "2", name: "P2", x: -7.62, y: 2.54, electrical: 4, swapGroup: "IO"}
+      ]
+    },
+    footprint: {
+      shapes: [],
+      pads: [
+        {number: "1", x: -2, y: 0, w: 1, h: 1, layer: "Top"},
+        {number: "2", x: 2, y: 0, w: 1, h: 1, layer: "Top"}
+      ]
+    }
+  };
+  const p = A.project("PinSwapImplicit", [swapDef]);
+  const [sch, pcb] = p.documents;
+  pcb.outline = [[0, 0], [40, 0], [40, 40], [0, 40]];
+  const u1 = A.instantiate(p, swapDef, [25.4, 25.4]);
+  const [pin1, pin2] = A.pins(u1, swapDef, "schematic").map(q => q.at);
+  const w1 = {id: A.id(), kind: "wire", points: [pin1.slice(), pin1.slice()], net: "NET_A", implicitNet: true};
+  const w2 = {id: A.id(), kind: "wire", points: [pin2.slice(), pin2.slice()], net: "NET_B", implicitNet: true};
+  sch.items.push(u1, w1, w2);
+  ECO.update(p, {direction: "pcb", board: pcb.id});
+  const bp = pcb.items.find(i => i.kind === "part" && i.ref === u1.ref);
+  assert.equal(bp.pinNets["1"], "NET_A");
+  assert.equal(bp.pinNets["2"], "NET_B");
+
+  // Swap pins on the board, then back-annotate to schematic via ECO.
+  const plan = PinSwap.planPin(pcb, new Map(p.library.map(d => [d.id, d])), bp.id, "1", "2");
+  PinSwap.applyBoard(pcb, new Map(p.library.map(d => [d.id, d])), plan);
+  const back = PinSwap.backAnnotate(p, pcb);
+  assert.equal(back.applied, 1, "reverse ECO pinSwap succeeds");
+  assert.equal(back.failed, 0);
+  const afterW1 = sch.items.find(i => i.id === w1.id);
+  const afterW2 = sch.items.find(i => i.id === w2.id);
+  assert.ok(A.isImplicitWire(afterW1) && A.isImplicitWire(afterW2), "implicitNet wires stay zero-length (never stretched)");
+  assert.ok(A.same(afterW1.points[0], pin2) && A.same(afterW2.points[0], pin1));
+  const defs = new Map(p.library.map(d => [d.id, d]));
+  assert.equal(A.connectivity(sch, defs).byPin.get(u1.id + "/1"), "NET_B");
+  assert.equal(A.connectivity(sch, defs).byPin.get(u1.id + "/2"), "NET_A");
+
+  // Shared implicit wire at pin1 must neither be stretched nor stolen by PinSwap.rewire.
+  const rDef = WaffleParts.catalogue.find(d => d.id === "std-r");
+  p.library.push(rDef); defs.set(rDef.id, rDef);
+  const rStat = A.instantiate(p, rDef, [pin1[0] - rDef.symbol.pins[0].x, pin1[1] - rDef.symbol.pins[0].y]);
+  sch.items.push(rStat);
+  PinSwap.rewire(sch, u1, pin1, pin2, defs);
+  const sharedAfter = sch.items.find(i => i.id === w2.id);
+  assert.ok(A.isImplicitWire(sharedAfter) && A.same(sharedAfter.points[0], pin1), "shared implicit wire stays zero-length at stationary pin");
+  A.validate(p);
+}
+
+// 22. Cleanups: selection-clipboard summary, pcb-list rows, model.js validate() on implicitNet.
+{
+  const {project, doc, defs, part, wEp, w7, wIn} = makeFixture();
+  const clip = ES.capture(doc, defs, new Set([part.id]), false);
+  const encoded = SC.encode(clip, "tok-1");
+  assert.match(encoded.summary, /· 1 object · U1/, "clipboard summary excludes invisible implicitNet wires");
+
+  const wireRows = PL.rows(doc, defs, {kinds: ["wire"]});
+  assert.deepEqual(wireRows.map(r => r.id), [wIn.id], "pcb-list excludes implicitNet wires from Wire rows");
+
+  for (const bad of ["true", 1, null, {}]) {
+    const badProj = A.clone(project);
+    badProj.documents[0].items.find(i => i.id === wEp.id).implicitNet = bad;
+    assert.throws(() => A.validate(badProj), "validate() rejects non-boolean implicitNet: " + JSON.stringify(bad));
+  }
+  const falseProj = A.clone(project);
+  falseProj.documents[0].items.find(i => i.id === w7.id).implicitNet = false;
+  A.validate(falseProj);
+}
+
+// 23. Real WaffleUndoStore with ATRIUM_UNDO_VERIFY = "throw" across move, mirror, drag, and delete + undo/redo.
+{
+  const prevVerify = globalThis.ATRIUM_UNDO_VERIFY;
+  globalThis.ATRIUM_UNDO_VERIFY = "throw";
+  try {
+    const {project, doc, defs, def, part, wEp, w7, pinAt, netOf} = makeFixture();
+    const initial = A.clone(project);
+    const history = [], future = [];
+    const commit = (fn, items) => {
+      const before = U.mark(project);
+      const hint = fn();
+      U.record(project, items === null ? undefined : {doc, items: hint || items});
+      U.checkpoint(history, future, before);
+    };
+    const jump = delta => {
+      const next = U.jump(history, future, U.mark(project), delta);
+      assert.ok(next, "undo/redo jump succeeded");
+    };
+
+    // Move
+    commit(() => A.transformPart(doc, part, def, {x: part.x + 5.08, y: part.y}, undefined, {defs}));
+    const afterMove = A.clone(doc.items);
+    assert.ok(A.same(wEp.points[0], pinAt("EP")));
+
+    // Mirror
+    commit(() => {
+      const t = new Set();
+      SP.mirrorItems(doc, defs, new Set([part.id]), "x", undefined, t);
+      return [...t];
+    });
+    const afterMirror = A.clone(doc.items);
+    assert.ok(A.same(wEp.points[0], pinAt("EP")));
+
+    // Live drag
+    commit(() => {
+      const drag = ES.translation(doc, defs, [part]);
+      drag.apply(2.54, -2.54);
+      drag.finish();
+      return drag.affected;
+    });
+    const afterDrag = A.clone(doc.items);
+    assert.ok(A.same(wEp.points[0], pinAt("EP")));
+
+    // Delete (structural change)
+    commit(() => {
+      const drop = new Set([part.id]);
+      for (const w of A.implicitPinWires(doc, defs, [part], {selected: drop})) drop.add(w.id);
+      doc.items = doc.items.filter(i => !drop.has(i.id));
+    }, null);
+    assert.ok(!doc.items.some(i => i.id === part.id || i.id === wEp.id || i.id === w7.id));
+
+    // Undo all 4 steps and redo all 4 steps
+    jump(-1); assert.deepEqual(doc.items, afterDrag, "undo delete restores part + implicit wires");
+    jump(-1); assert.deepEqual(doc.items, afterMirror, "undo drag restores mirror state");
+    jump(-1); assert.deepEqual(doc.items, afterMove, "undo mirror restores move state");
+    jump(-1); assert.deepEqual(doc.items, initial.documents[0].items, "undo move restores initial state");
+    jump(1); assert.deepEqual(doc.items, afterMove, "redo move");
+    jump(1); assert.deepEqual(doc.items, afterMirror, "redo mirror");
+    jump(1); assert.deepEqual(doc.items, afterDrag, "redo drag");
+    jump(1); assert.ok(!doc.items.some(i => i.id === part.id || i.id === wEp.id), "redo delete");
+    assert.equal(U.stats().mismatch, 0, "zero undo verification mismatches");
+    assert.equal(netOf(part, "EP"), undefined);
+  } finally {
+    globalThis.ATRIUM_UNDO_VERIFY = prevVerify;
+  }
+}
+
+// 24. atrium-api move, transform, and copyOnWrite; shared cut+paste; multi-part drag; 2-arm T-junction; non-implicit zero-length wire.
+{
+  // 24a. atrium-api move, transform, and copyOnWrite.
+  const {project, doc, defs, def, part, wEp, w7, pinAt} = makeFixture();
+  const origEp = pinAt("EP").slice();
+  const draft = {...project, documents: project.documents.map(d => ({...d, items: d.items.slice()}))};
+  WaffleAPI.applyOps(draft, [{op: "move", id: part.id, dx: 5.08, dy: 2.54}], doc.id, true);
+  assert.ok(A.same(wEp.points[0], origEp), "copyOnWrite does not mutate original implicit wire object");
+  const cowDoc = draft.documents[0];
+  const cowPart = cowDoc.items.find(i => i.id === part.id);
+  const cowEp = cowDoc.items.find(i => i.id === wEp.id);
+  assert.notEqual(cowEp, wEp, "copyOnWrite replaces implicit wire with a fresh object");
+  const cowPinEp = A.pins(cowPart, def, "schematic").find(p => p.number === "EP").at;
+  assert.ok(A.same(cowEp.points[0], cowPinEp), "copyOnWrite move updates implicit wire in draft project");
+
+  WaffleAPI.applyOps(project, [{op: "move", id: part.id, dx: 2.54, dy: 0}, {op: "transform", id: part.id, angle: 90}], doc.id);
+  assert.ok(A.same(wEp.points[0], pinAt("EP")), "atrium-api move + transform moves & rotates implicit wire with part");
+  assert.ok(A.same(w7.points[0], pinAt("7")));
+  A.validate(project);
+
+  // 24b. Shared cut+paste keeps original implicit wire on stationary part and creates a fresh copy for pasted part.
+  const fShared = makeFixture();
+  const rDef = WaffleParts.catalogue.find(d => d.id === "std-r");
+  fShared.project.library.push(rDef); fShared.defs.set(rDef.id, rDef);
+  const epS = fShared.pinAt("EP");
+  const rStat = A.instantiate(fShared.project, rDef, [epS[0] - rDef.symbol.pins[0].x, epS[1] - rDef.symbol.pins[0].y]);
+  fShared.doc.items.push(rStat);
+  const cutClip = ES.capture(fShared.doc, fShared.defs, new Set([fShared.part.id]), true);
+  const drop = new Set([fShared.part.id]);
+  for (const w of A.implicitPinWires(fShared.doc, fShared.defs, [fShared.part], {selected: drop})) drop.add(w.id);
+  fShared.doc.items = fShared.doc.items.filter(i => !drop.has(i.id));
+  assert.ok(fShared.doc.items.includes(fShared.wEp), "shared implicit wire stays for stationary R1 after cut");
+  assert.ok(!fShared.doc.items.includes(fShared.w7), "lone implicit wire deleted on cut");
+  const pastePlan = ES.prepare(fShared.project, fShared.doc, cutClip, fShared.defs);
+  const pastedIds = pastePlan.commit([fShared.part.x + 30.48, fShared.part.y]);
+  const pastedPart = fShared.doc.items.find(i => i.id === pastedIds[0]);
+  assert.equal(fShared.netOf(rStat, "1"), "GND", "stationary R1 keeps GND");
+  assert.equal(fShared.netOf(pastedPart, "EP"), "GND", "pasted part gets its own GND implicit wire");
+  assert.equal(fShared.netOf(pastedPart, "7"), "GND");
+  A.validate(fShared.project);
+
+  // 24c. Multi-part drag moves exclusive and mutually-shared implicit wires together.
+  const fMulti = makeFixture();
+  const u2 = A.instantiate(fMulti.project, fMulti.def, [fMulti.part.x + 25.4, fMulti.part.y]);
+  const u2Ep = A.pins(u2, fMulti.def, "schematic").find(p => p.number === "EP").at;
+  const wU2 = {id: A.id(), kind: "wire", points: [u2Ep.slice(), u2Ep.slice()], net: "GND", implicitNet: true};
+  fMulti.doc.items.push(u2, wU2);
+  const mDrag = ES.translation(fMulti.doc, fMulti.defs, [fMulti.part, u2]);
+  mDrag.apply(5.08, 2.54);
+  mDrag.finish();
+  assert.ok(A.same(fMulti.wEp.points[0], fMulti.pinAt("EP")));
+  assert.ok(A.same(wU2.points[0], A.pins(u2, fMulti.def, "schematic").find(p => p.number === "EP").at));
+  A.validate(fMulti.project);
+
+  // 24d. 2-arm T-junction on an implicit pin: dragging leaves implicit wire at T-junction and creates branch spur.
+  const fT = makeFixture();
+  const epT = fT.pinAt("EP");
+  const tWire = {id: A.id(), kind: "wire", points: [[epT[0] - 5.08, epT[1]], [epT[0] + 5.08, epT[1]]]};
+  fT.doc.items.push(tWire);
+  const tDrag = ES.translation(fT.doc, fT.defs, [fT.part]);
+  tDrag.apply(0, 5.08);
+  tDrag.finish();
+  assert.ok(A.same(fT.wEp.points[0], epT), "implicit wire stays at 2-arm T-junction");
+  assert.equal(fT.netOf(fT.part, "EP"), "GND", "moved part remains connected to GND via branch spur");
+  assert.equal(A.connectivity(fT.doc, fT.defs).byWire.get(tWire.id), "GND", "T-junction wire keeps GND");
+  A.validate(fT.project);
+
+  // 24e. Non-implicit zero-length wire on a moving pin stays stationary, keeps 2 points, and is never deleted.
+  const fNonImp = makeFixture();
+  const epN = fNonImp.pinAt("EP");
+  const zNonImp = {id: A.id(), kind: "wire", points: [epN.slice(), epN.slice()], net: "STATIC"};
+  fNonImp.doc.items.push(zNonImp);
+  assert.deepEqual(A.implicitPinWires(fNonImp.doc, fNonImp.defs, [fNonImp.part]), [fNonImp.w7], "non-implicit zero-length wire blocks deleting co-located implicit wire and is never deleted itself");
+  A.transformPart(fNonImp.doc, fNonImp.part, fNonImp.def, {x: fNonImp.part.x + 2.54}, [zNonImp, fNonImp.wEp], {defs: fNonImp.defs});
+  assert.ok(A.same(zNonImp.points[0], epN) && zNonImp.points.length === 2, "non-implicit zero-length wire stays stationary with 2 points");
+  assert.ok(A.same(fNonImp.wEp.points[0], epN), "co-located implicit wire is not stolen away from non-implicit zero-length wire");
+  A.validate(fNonImp.project);
 }
 
 console.log("PASS implicit power join wires follow part move, rotate, mirror, drag, swap, copy/paste and delete cleanly");

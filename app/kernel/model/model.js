@@ -1006,7 +1006,7 @@ globalThis.Waffle = (() => {
     for (const {at} of pins(item, defs.get(item.def), "schematic")) {
       const near = query ? query([at[0] - ε, at[1] - ε, at[0] + ε, at[1] + ε]) : doc.items;
       const on = o => o.kind === "wire" ? onWirePath(at, o.points) : terminalContacts(o, defs).some(p => same(p, at));
-      for (const t of near) if (tagKinds.has(t.kind) && !t.locked && !selected.has(t.id) && !out.includes(t) && on(t) && !near.some(o => o !== t && o !== item && on(o))) out.push(t);
+      for (const t of near) if (tagKinds.has(t.kind) && !t.locked && !selected.has(t.id) && !out.includes(t) && on(t) && !near.some(o => o !== t && o !== item && !isImplicitWire(o) && on(o))) out.push(t);
     }
     return out;
   }
@@ -1037,19 +1037,20 @@ globalThis.Waffle = (() => {
   // avoidPinShorts keeps pin nets through a turn: leads avoid other pins, pin tags follow
   // (callers passing `wires` list the tags there), and when the routed wires would still join
   // or split nets, the plain stretch is used if it keeps them.
-  /** @param {{defs?: Map<string, Definition>, query?: (box: Box) => Item[], junctionCopies?: Map<string, JunctionItem>, avoidPinShorts?: boolean}} [options] */
+  /** @param {{defs?: Map<string, Definition>, query?: (box: Box) => Item[], junctionCopies?: Map<string, JunctionItem>, avoidPinShorts?: boolean, selected?: Iterable<string>}} [options] */
   function transformPart(doc, item, def, change, wires, options = {}) {
-    const {defs = new Map([[item.def, def]]), query, junctionCopies, avoidPinShorts = true} = options;
+    const {defs = new Map([[item.def, def]]), query, junctionCopies, avoidPinShorts = true, selected} = options;
     const before = pins(item, def, doc.kind);
     if (doc.kind !== "schematic") {Object.assign(item, change); return [item];}
     const angle = item.angle || 0, mirror = !!item.mirror;
     const turns = avoidPinShorts && ("mirror" in change && !!change.mirror !== mirror || "angle" in change && (change.angle || 0) !== angle);
+    const chosen = selected ? new Set([item.id, ...selected]) : new Set([item.id]);
     // Without the whole library a tag on a pin of another part looks alone.
-    const tags = turns && options.defs && !wires ? pinTags(doc, defs, item, undefined, query) : [];
+    const tags = turns && options.defs && !wires ? pinTags(doc, defs, item, chosen, query) : [];
     const dotted = junctionCopies && new Set([...junctionCopies.values()].map(dot => pointKey([dot.x, dot.y])));
     const terminals = before.map(p => p.at).filter(at => !dotted || dotted.has(pointKey(at)));
     const edges = !wires || dotted?.size
-      ? schematicAttachments(doc, defs, terminals, new Set([item.id, ...tags.map(t => t.id)]), {query, existingOnly:!!wires, junctionCopies})
+      ? schematicAttachments(doc, defs, terminals, new Set([...chosen, ...tags.map(t => t.id)]), {query, existingOnly:!!wires, junctionCopies})
       : null;
     Object.assign(item, change);
     const after = pins(item, def, doc.kind);
@@ -1060,18 +1061,25 @@ globalThis.Waffle = (() => {
     // operation that transforms the selection's own wires separately. Those wires keep
     // their taps (contacts along them) as the attached ones do.
     const target = p => {const to = moved.get(pointKey(p)); return to && !same(to, p) ? to : null;};
-    const moving = new Set([item.id, ...(wires || []).filter(w => tagKinds.has(w.kind)).map(t => t.id)]);
-    const sessions = [], implicitMoves = [];
+    const moving = new Set([...chosen, ...(wires || []).filter(w => tagKinds.has(w.kind)).map(t => t.id)]);
+    const sessions = [], implicitCandidates = [], implicitMoves = [];
     for (const wire of wires || []) if (wire.kind === "wire") {
       if (isZeroLengthWire(wire)) {
         if (isImplicitWire(wire)) {
           const to = target(wire.points[0]);
-          if (to && implicitExclusive(doc, defs, wire.points[0], moving, query, 1)) implicitMoves.push({wire, to});
+          if (to) implicitCandidates.push({wire, at:wire.points[0], to});
         }
         continue;
       }
       const start = target(wire.points[0]), end = target(wire.points.at(-1));
       if (start || end) sessions.push({wire, old:wire.points, start, end});
+    }
+    for (const c of implicitCandidates) {
+      const movingAt = new Set(moving);
+      for (const s of sessions) {
+        if ((s.start && same(s.old[0], c.at) || s.end && same(s.old.at(-1), c.at)) && wireArms(c.at, s.old) === 1) movingAt.add(s.wire.id);
+      }
+      if (implicitExclusive(doc, defs, c.at, movingAt, query, 0)) implicitMoves.push(c);
     }
     // Pin nets before the turn (copies stand for the objects they replace, unchanged so far).
     const groups = turns && (tags.length || edges?.linked || sessions.length || implicitMoves.length) ? pinGroups(doc.items, defs) : null;
@@ -1545,7 +1553,7 @@ globalThis.Waffle = (() => {
         if(i.kind==="part"&&(i.channel!=null&&!str(i.channel)||i.sourceLink!=null&&!str(i.sourceLink)))invalid();
         if(i.kind==="textframe"&&i.math===true&&d.kind!=="schematic")invalid();
         if(globalThis.WaffleSchObjects)WaffleSchObjects.validateItem(i,invalid,lenient);
-        if(i.locked!=null&&typeof i.locked!=="boolean"||i.teardrop!=null&&typeof i.teardrop!=="boolean")invalid();
+        if(i.locked!=null&&typeof i.locked!=="boolean"||i.teardrop!=null&&typeof i.teardrop!=="boolean"||i.implicitNet!==undefined&&typeof i.implicitNet!=="boolean")invalid();
         if(i.teardropStyle!=null){const s=i.teardropStyle;if(!obj(s)||!(["curved","straight"].includes(s.style)||lenient&&str(s.style)&&s.style.length<=64)||!xy(s.length)||!xy(s.width)||s.length<=0||s.width<=0||s.clearance!=null&&typeof s.clearance!=="boolean")invalid();}
         if(i.kind==="pad")pad(i);
         if(i.kind==="via"){if(!xy(i.diameter)||i.diameter<=0)invalid();padOrVia(i);}
@@ -1571,5 +1579,5 @@ globalThis.Waffle = (() => {
     do{step=steps.next();}while(!step.done);
     return step.value;
   }
-  return {gate,gateLabel,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,padCornerRatio,padNumericSpec,padDimensions,partParameters,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,transformArc,pathArc,pathLength,pinArt,nearSegment,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,preferredDocument,pristineImportPlaceholder,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,pcbMirror,footprintPadKeys,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireTaps,isImplicitWire,implicitExclusive,implicitPinWires,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,AUTO_NET_NAME,isAutoNetName};
+  return {gate,gateLabel,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,padCornerRatio,padNumericSpec,padDimensions,partParameters,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,transformArc,pathArc,pathLength,pinArt,nearSegment,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,preferredDocument,pristineImportPlaceholder,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,pcbMirror,footprintPadKeys,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireArms,wireTaps,isImplicitWire,implicitExclusive,implicitPinWires,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,AUTO_NET_NAME,isAutoNetName};
 })();
