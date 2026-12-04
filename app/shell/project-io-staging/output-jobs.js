@@ -88,8 +88,14 @@ globalThis.WaffleOutputJobs = (() => {
       ["drillOrigin", "NC drill origin", "select", [["shared", "Use shared origin"], ...ORIGINS]], ["readme", "Fabrication readme", "bool", true],
       ["pack", "Zip Gerber and drill as", "text", "", "Empty: separate files. Example: {stem}-Gerber.zip"]]},
     pnp: {label: "Pick and place", folder: "Assembly", fields: [
-      ["style", "Layout", "select", [["altium", "Altium-style CSV"], ["jlc", "JLCPCB CPL format"]]], ["units", "Units", "select", [["mm", "Millimetres"], ["mil", "Mils"]]],
+      ["style", "Layout", "select", [["altium", "Altium-style CSV"], ["jlc", "JLCPCB CPL format"], ["macrofab", "MacroFab CSV"], ["eurocircuits", "Eurocircuits CPL"]]],
+      ["units", "Units", "select", [["mm", "Millimetres"], ["mil", "Mils"]]],
       ["origin", "Origin", "select", ORIGINS],
+      ["centroid", "Centroid", "select", [["pad-bbox", "Pad extents (IPC-7351)"], ["pad-mean", "Pad center mean"], ["pad-area", "Pad area weighted"], ["origin", "Footprint origin"]]],
+      ["padFilter", "Pads used", "select", [["electrical", "Electrical pads (SMD + plated THT)"], ["smd", "Prefer SMD pads"], ["all", "All pads (including mechanical)"]]],
+      ["assembler", "Assembler offsets", "select", [["none", "None (footprint orientation)"], ["jlcpcb", "JLCPCB SMT"], ["pcbway", "PCBWay SMT"], ["macrofab", "MacroFab (IPC-7351B)"], ["eurocircuits", "Eurocircuits (IPC-7351B)"], ["ipc-7351", "Generic IPC-7351B"], ["custom", "Custom"]]],
+      ["rotationOverrides", "Rotation overrides", "text", "", "e.g. U1:+90, SOT-23*:+180, QFN-*:+270"],
+      ["provenance", "Include provenance columns", "bool", false, "Adds centroid delta and rotation offset columns to the CSV"],
       ["name", "File name", "text", "", "Template; empty uses the default name"]]},
     assembly: {label: "Assembly drawings", folder: "Assembly", fields: [["top", "Top drawing", "bool", true], ["bottom", "Bottom drawing", "bool", true]]},
     bom: {label: "Bill of materials", folder: "BOM", fields: [
@@ -448,7 +454,22 @@ globalThis.WaffleOutputJobs = (() => {
       });
     }),
     pnp: translatedBy("fabrication", (ctx, opt) => {
-      const o = {pnp:true, pnpUnits:opt.units === "mil" ? "mil" : "mm", pnpStyle:opt.style === "jlc" ? "jlc" : "altium", readme:false, assemblyTop:false, assemblyBottom:false};
+      const style = ["altium", "jlc", "macrofab", "eurocircuits"].includes(opt.style) ? opt.style : "altium";
+      const o = {
+        pnp: true,
+        pnpUnits: opt.units === "mil" ? "mil" : "mm",
+        pnpStyle: style,
+        ...(opt.centroid ? {pnpCentroid: opt.centroid} : {}),
+        ...(opt.padFilter ? {pnpPadFilter: opt.padFilter} : {}),
+        ...(opt.assembler ? {pnpAssembler: opt.assembler} : {}),
+        ...(opt.bottomConvention ? {pnpBottomConvention: opt.bottomConvention} : {}),
+        ...(opt.direction ? {pnpDirection: opt.direction} : {}),
+        ...(opt.angleRange ? {pnpAngleRange: opt.angleRange} : {}),
+        ...(opt.rotationOverrides != null ? {pnpRotationOverrides: opt.rotationOverrides} : {}),
+        ...(opt.provenance === true ? {pnpProvenance: true} : {}),
+        ...(ctx.set?.fabProfile ? {fabProfile: ctx.set.fabProfile} : {}),
+        readme: false, assemblyTop: false, assemblyBottom: false
+      };
       return fabFiles(ctx, {origin:opt.origin}, ["pnp"], o, r => {
         if (opt.name) r.files.forEach(f => { f.name = expand(opt.name, ctx.vars); });
         return {files:r.files, warnings:r.warnings.filter(w => /pick and place|Do-not-populate/i.test(w)), summary:r.parts + " placements"};

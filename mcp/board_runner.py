@@ -121,7 +121,8 @@ MODULES = {
     "pcb-net-labels": _app("shell/canvas-host/pcb-net-labels", "pcb-pours"),
     "stackup": _app("packages/pcb-stackup/stackup", "model"),
     "mask-openings": _app("kernel/geometry/mask-openings", "pcb-appearance", "rules", "viastack"),
-    "fab-outputs": _app("packages/fab-outputs/fab-outputs", "model", "pcb-appearance", "designator-place", "zip", "drc-pours", "board-shape-sources", "resolved-geometry"),
+    "pick-and-place": _app("packages/fab-outputs/pick-and-place", "model", "pcb-appearance"),
+    "fab-outputs": _app("packages/fab-outputs/fab-outputs", "model", "pcb-appearance", "designator-place", "zip", "drc-pours", "board-shape-sources", "resolved-geometry", "pick-and-place"),
     # Poured copper against the Clearance rules (drc-pours.js): outputs verify it before they are made.
     "drc-pours": _app("packages/drc/drc-pours", "rules", "pcb-pours"),
     "bom": _app("packages/bom/bom", "model", "zip"),
