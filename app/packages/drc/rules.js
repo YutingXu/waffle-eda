@@ -1038,11 +1038,34 @@ globalThis.WaffleRules = (() => {
     if(pair&&!net)net=R.pairs.get(pair)?.positive||"";
     return {...o,net,pair,span:o.span ?? (o.layer!=null?sideSpan(o.layer):undefined)};
   }
-  // A board's stored rules compile to the same thing until the journal moves (edit-summary.js
-  // gives its position), so every query between two edits shares one compile. A rule set the caller
-  // passes is compiled each time, and so are the stored ones while the journal cannot be read or
-  // a drag is moving objects it has not recorded.
+  // A board's stored rules are compiled once and the compile is kept for as long as nothing it read has
+  // changed. The journal's position says so between two edits. Past an edit, the change summary
+  // (edit-summary.js) names what changed, and the compile stands while that is none of: a field outside
+  // the items (the rules, the classes, the stack-up, the library ...), the signal model and the component
+  // classes it was compiled with, a part's designator, nets or parameters when a scope tests parts by a
+  // named set, an object one of its scopes is bound to or names, and any object at all when a scope reads
+  // a net's length (recheckBoardItems lists what the scopes read). A rule set the caller passes is compiled
+  // each time, and so are the stored ones while the journal cannot be read or a drag is moving objects it
+  // has not recorded.
   const compiledAt=new WeakMap();
+  const signalsOf=(board,project)=>{try{return globalThis.WaffleSignals?.scopeEnv?.(board,project)||null;}catch{return null;}};
+  const classesOf=(board,project)=>{try{return globalThis.WaffleComponentClasses?.map?.(board,project)||null;}catch{return null;}};
+  const partFacts=p=>p?.kind==="part"?JSON.stringify([p.ref,p.pinNets,p.parameters,p.def,p.link]):"";
+  function compileStands(old,S,board,project){
+    if(!S?.outside||S.outside.any)return false;
+    const R=old.compiled,read=R.recheckBoardItems;
+    if(read.length&&S.objects.size)return false;
+    if(signalsOf(board,project)!==(R.signals||null))return false;
+    if(read.usesParts){
+      if(classesOf(board,project)!==old.classes)return false;
+      for(const x of S.objects.values())
+        if((x.was?.kind==="part"||x.now?.kind==="part")&&partFacts(x.was?.item)!==partFacts(x.now?.item))return false;
+    }
+    if(read.bound)for(const x of S.objects.values())for(const side of [x.was,x.now]){
+      if(side&&(read.anchors.has(side.id)||read.names.has(side.id)||read.names.has(side.item.ref)||read.names.has(side.item.name)))return false;
+    }
+    return true;
+  }
   function compiledRules(board,options={}){
     const source=stored(board,options.project),rules=options.rules??source;
     const fresh=()=>compile(migrate(rules),{doc:board,defs:options.defs,project:options.project,explicit:rules!==source});
@@ -1052,9 +1075,15 @@ globalThis.WaffleRules = (() => {
     try{at=E.cursor(board,{project:options.project});}catch{at=null;}
     if(!at?.stamp)return fresh();
     const old=compiledAt.get(board);
-    if(old&&old.seq===at.seq&&old.stamp===at.stamp.text&&old.defs===options.defs&&old.project===options.project)return old.compiled;
+    if(old&&old.defs===options.defs&&old.project===options.project){
+      if(old.seq===at.seq&&old.stamp===at.stamp.text)return old.compiled;
+      let S=null;
+      try{S=E.of(board,old.cursor,{project:options.project});}catch{S=null;}
+      if(compileStands(old,S,board,options.project)){old.seq=at.seq;old.stamp=at.stamp.text;old.cursor=S.cursor;return old.compiled;}
+    }
     const compiled=fresh();
-    compiledAt.set(board,{seq:at.seq,stamp:at.stamp.text,defs:options.defs,project:options.project,compiled});
+    compiledAt.set(board,{seq:at.seq,stamp:at.stamp.text,cursor:at,defs:options.defs,project:options.project,compiled,
+      classes:compiled.recheckBoardItems.usesParts?classesOf(board,options.project):null});
     return compiled;
   }
   // The optional modules that check a rule type: without one, drc() notes "… need the … module".

@@ -1240,7 +1240,7 @@ globalThis.WaffleUndoStore = (() => {
         for (const id of delta.change.ids) if (entry.byId.has(id)) updateProjection(entry, id, delta.change.items.get(id));
         for (const item of delta.append) updateProjection(entry, item.id, item);
       } else {
-        entry = {project, source: doc.items, byId: new Map(), kinds: new Map(), counts: new Map(), parts: new Map(), components: null};
+        entry = {project, source: doc.items, byId: new Map(), kinds: new Map(), counts: new Map(), parts: new Map(), components: null, named: new Map(), labels: new Map()};
         for (const item of doc.items) updateProjection(entry, item.id, item);
         itemProjections.set(doc, entry);
       }
@@ -1257,6 +1257,12 @@ globalThis.WaffleUndoStore = (() => {
     }
     if (item) { entry.byId.set(id, item); entry.kinds.set(id, after); }
     else { entry.byId.delete(id); entry.kinds.delete(id); }
+    // named: the ids of the items that bear a designator or a name, by it (a rule scope that names a
+    // component is bound through it and not by reading the list).
+    const was = entry.labels.get(id), now = item ? [item.ref, item.name].filter(v => typeof v === "string" && v) : [];
+    if (was) for (const k of was) { const s = entry.named.get(k); if (s && s.delete(id) && !s.size) entry.named.delete(k); }
+    if (now.length) { entry.labels.set(id, now); for (const k of now) { let s = entry.named.get(k); if (!s) entry.named.set(k, s = new Set()); s.add(id); } }
+    else if (was) entry.labels.delete(id);
     if (after === "part") { entry.parts.set(id, item); entry.components = null; }
     else if (entry.parts.delete(id)) entry.components = null;
   }

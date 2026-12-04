@@ -221,20 +221,23 @@ globalThis.WaffleSignals = (() => {
   }
   function index(board, project, o = {}) {
     const vk = versionKey(board, project, o), prev = indexes.get(board);
-    if (prev && vk.key && prev.key === vk.key && prev.items === board.items) return prev;
-    if (prev && prev.items === board.items) {
-      // Journal patch (the editor): only the parts the edits touched, and only when their pins' nets,
-      // designator, definition or SeriesPins changed.
-      if (vk.seq != null && prev.seq != null && prev.seq >= vk.floor) {
-        let ch = null;
-        try { ch = G.WaffleUndoStore.changed(board, prev.seq); } catch { ch = null; }
-        if (ch?.ids) {
-          let changed = false;
-          for (const id of ch.ids) if (patchPart(prev, id, ch.items.get(id))) changed = true;
-          prev.key = vk.key; prev.seq = ch.seq ?? vk.seq; if (changed) prev.gen++;
-          return prev;
-        }
+    // With a journal position the journal says what changed, a replaced item list included (a delete
+    // filters the list): the list's identity is compared only where there is no journal to ask.
+    const journal = vk.seq != null;
+    if (prev && vk.key && prev.key === vk.key && (journal || prev.items === board.items)) { prev.items = board.items; prev.journal = journal; return prev; }
+    // Journal patch (the editor): only the parts the edits touched, and only when their pins' nets,
+    // designator, definition or SeriesPins changed.
+    if (prev && journal && prev.seq != null && prev.seq >= vk.floor) {
+      let ch = null;
+      try { ch = G.WaffleUndoStore.changed(board, prev.seq); } catch { ch = null; }
+      if (ch?.ids) {
+        let changed = false;
+        for (const id of ch.ids) if (patchPart(prev, id, ch.items.get(id))) changed = true;
+        prev.key = vk.key; prev.seq = ch.seq ?? vk.seq; prev.items = board.items; prev.journal = true; if (changed) prev.gen++;
+        return prev;
       }
+    }
+    if (prev && prev.items === board.items) {
       // Without a journal (MCP, workers, tests): compare each part's contribution; patch the ones that differ.
       if (vk.seq == null && !vk.key) {
         let changed = false;
@@ -245,7 +248,7 @@ globalThis.WaffleSignals = (() => {
         return prev;
       }
     }
-    const I = {items: board.items, key: vk.key, seq: vk.seq, gen: (prev?.gen || 0) + 1, parts: new Map(), pinsOf: new Map(), netsOf: new Map(), sigOf: new Map(), idOf: new Map()};
+    const I = {items: board.items, journal, key: vk.key, seq: vk.seq, gen: (prev?.gen || 0) + 1, parts: new Map(), pinsOf: new Map(), netsOf: new Map(), sigOf: new Map(), idOf: new Map()};
     for (const p of board.items || []) addPart(I, p);
     indexes.set(board, I);
     return I;
@@ -389,7 +392,8 @@ globalThis.WaffleSignals = (() => {
   // The whole project's legacy data as a store (not written; adoption writes it).
   const legacyMemo = new WeakMap();
   function fromLegacy(project) {
-    const ids = boardsOf(project).flatMap(b => [...legacyIdentity({...project, documents: [b]}), b.items, index(b, project).gen]), memo = project && legacyMemo.get(project);
+    // (An index the journal keeps says by its generation when a part changed; without a journal the list's identity does.)
+    const ids = boardsOf(project).flatMap(b => { const I = index(b, project); return [...legacyIdentity({...project, documents: [b]}), I.journal ? I : b.items, I.gen]; }), memo = project && legacyMemo.get(project);
     if (memo && sameList(memo.ids, ids)) return memo.store;
     const store = fromLegacyOf(project);
     if (project) legacyMemo.set(project, {ids, store});
