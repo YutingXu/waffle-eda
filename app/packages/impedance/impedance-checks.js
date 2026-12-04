@@ -288,8 +288,9 @@ globalThis.WaffleImpedanceChecks = (() => {
       const stack = S.get(doc, defs), copper = stack.layers.filter(S.isCopper);
       const layerOf = new Map(copper.map(l => [l.key, l])), typeOf = new Map(copper.map(l => [l.key, l.type])), idx = new Map(), local = new Set();
       let boardNets = null;
-      const getBoardNets = () => (boardNets ??= S.boardNets(env.boardNetsDoc || doc));
-      const layerIdx = k => { if (!idx.has(k)) idx.set(k, SI.copperIndex(doc, defs, k, typeOf.get(k), local, {layer: layerOf.get(k), getBoardNets})); return idx.get(k); };
+      const planeDoc = env.boardNetsDoc || doc;
+      const getBoardNets = () => (boardNets ??= S.boardNets(planeDoc));
+      const layerIdx = k => { if (!idx.has(k)) idx.set(k, SI.copperIndex(doc, defs, k, typeOf.get(k), local, {layer: layerOf.get(k), getBoardNets, planeDoc})); return idx.get(k); };
       const copperAt = (k, x, y) => layerIdx(k).at(x, y) >= 0, refNet = (k, p) => { const L = layerIdx(k), r = L.at(p[0], p[1]); return r >= 0 ? L.net(r) : null; };
       const keys = stack.layers.filter(S.isCopper).map(l => l.key), order = new Map(keys.map((k, i) => [k, i]));
       const spanOf = v => { const a = v.item.fromLayer, b = v.item.toLayer; if (!a && !b) return [0, keys.length - 1]; const i = order.get(a || keys[0]), j = order.get(b || keys.at(-1)); return i == null || j == null ? [0, keys.length - 1] : [Math.min(i, j), Math.max(i, j)]; };

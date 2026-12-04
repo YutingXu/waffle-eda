@@ -803,8 +803,8 @@ globalThis.WaffleViaFence = (() => {
       list.push(r);
       if (r.polygon != null) pouredPolys.add(r.polygon);
     }
-    const planePolyNets = new Map();
-    for (const i of board.items || []) {
+    const planePolyNets = new Map(), netDoc = boardNetsDoc || board;
+    for (const i of netDoc.items || []) {
       if (i.kind !== "polygon" || !i.layer || i.cutout || i.shelved || i.keepout || !i.net || pouredPolys.has(i.id)) continue;
       if (layerByKey.get(i.layer)?.type !== "Plane") continue;
       let s = planePolyNets.get(i.layer);
@@ -812,7 +812,6 @@ globalThis.WaffleViaFence = (() => {
       s.add(i.net);
     }
     let boardNetSet = null;
-    const netDoc = boardNetsDoc || board;
     const getBoardNets = () => (boardNetSet ??= S?.boardNets ? S.boardNets(netDoc) : new Set(boardNets(netDoc, defs)));
     const planeNetsOf = k => {
       const pours = poursByLayer.get(k) || [], polyNets = planePolyNets.get(k);
@@ -820,7 +819,7 @@ globalThis.WaffleViaFence = (() => {
       for (const r of pours) if (r.net) out.add(r.net);
       if (polyNets) for (const n of polyNets) out.add(n);
       if (!out.size && layerByKey.get(k)?.type === "Plane") {
-        const net = S?.planeNet?.(board, defs, k, layerByKey.get(k), {getBoardNets, pours});
+        const net = S?.planeNet?.(netDoc, defs, k, layerByKey.get(k), {getBoardNets, pours});
         if (S?.isReferenceNet?.(net)) out.add(net);
       }
       return out;
@@ -883,9 +882,13 @@ globalThis.WaffleViaFence = (() => {
       // a refNets stitching via cannot bridge that transition (needs a stitching capacitor or that net's via).
       if (L.some(k => !(ref.get(k) || []).length && (otherNet.get(k) || []).length && (otherNet.get(k) || []).length === (plane.get(k) || []).length)) continue;
       const refLayers = [...new Set(L.flatMap(k => ref.get(k) || []))];
-      const needIdx = (refLayers.length ? refLayers : (planeSets.every(s => s.length) ? [...new Set(planeSets.flat())] : L)).map(idxOf).filter(i => i >= 0);
-      const lo = needIdx.length ? Math.min(...needIdx) : fullSpan[0], hi = needIdx.length ? Math.max(...needIdx) : fullSpan[1];
-      const near = refVias.nearest(v.x, v.y, Math.max(o.distance || 1, 0) + 5, e => e.span[0] <= lo && e.span[1] >= hi);
+      const perLayer = L.map(k => {
+        const rs = ref.get(k), ps = plane.get(k);
+        const src = rs?.length ? rs : ps?.length ? ps : [k];
+        return src.map(idxOf).filter(i => i >= 0);
+      });
+      const spansTransition = e => perLayer.every(ts => ts.length ? ts.some(i => e.span[0] <= i && i <= e.span[1]) : e.span[0] <= fullSpan[0] && e.span[1] >= fullSpan[1]);
+      const near = refVias.nearest(v.x, v.y, Math.max(o.distance || 1, 0) + 5, spansTransition);
       out.push({via:v, layers:L, refLayers, nearest:near ? r6(near.d) : null, nearestId:near?.e.id || null, refNets:[...refNets]});
     }
     return out;
@@ -956,7 +959,11 @@ globalThis.WaffleViaFence = (() => {
       h.value(poly ? [poly.points, poly.layer, poly.net] : src.outline || board.outline || null);
       for (const r of board.pcbDrawing?.pours || []) if (r.net === def.net) { h.text(r.layer); h.text(r.data || ""); }
     } else if (def.kind === "return") {
-      for (const i of board.items || []) if ((i.kind === "via" && fenceOfItem(i) !== def.id) || (i.kind === "track" && i.net !== def.net)) { h.value([i.kind, i.x, i.y, i.net, i.layer, i.points]); }
+      h.value([board.stackup || null, board.layerNames || null]);
+      for (const i of board.items || []) {
+        if ((i.kind === "via" && fenceOfItem(i) !== def.id) || (i.kind === "track" && i.net !== def.net)) h.value([i.kind, i.x, i.y, i.net, i.layer, i.fromLayer || null, i.toLayer || null, i.points]);
+        else if (i.kind === "polygon" && !i.cutout && !i.shelved && !i.keepout && i.net) h.value([i.kind, i.layer, i.net]);
+      }
     }
     return h.hex();
   }

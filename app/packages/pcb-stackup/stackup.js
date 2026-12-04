@@ -319,15 +319,15 @@ globalThis.WaffleStackup = (() => {
     if (!name || GENERIC_PLANE_RE.test(name)) return null;
     const nets = getBoardNets();
     if (nets.has(name)) return name;
-    const m = /\(([^)]+)\)/.exec(name);
-    const inner = m ? m[1].trim() : "";
+    const inners = [];
+    for (const m of name.matchAll(/\(([^)]+)\)/g)) { const s = m[1].trim(); if (s) inners.push(s); }
     const stripped = name
       .replace(/^plane(?:[_\s]+|-(?!\d))/i, "")
       .replace(/[_\-\s]+plane$/i, "")
       .replace(/([_\s]+)plane(?=[_\s]+)/ig, "$1")
       .trim()
       .replace(/\s+/g, " ");
-    for (const c of [inner, stripped]) if (c && nets.has(c)) return c;
+    for (const c of [...inners, stripped]) if (c && nets.has(c)) return c;
     return null;
   }
   // Net assigned to a negative Plane layer: matched from its stackup/board label against

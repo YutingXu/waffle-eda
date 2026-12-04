@@ -80,10 +80,20 @@ globalThis.WaffleDRCOnline = (() => {
     }
     return out;
   }
+  function polyBounds(pts) {
+    if (!Array.isArray(pts) || !pts.length) return null;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const p of pts) {
+      if (!Array.isArray(p) || !Number.isFinite(p[0]) || !Number.isFinite(p[1])) continue;
+      if (p[0] < x0) x0 = p[0]; if (p[1] < y0) y0 = p[1];
+      if (p[0] > x1) x1 = p[0]; if (p[1] > y1) y1 = p[1];
+    }
+    return x0 <= x1 ? [x0, y0, x1, y1] : null;
+  }
   function withPours(doc, bounds) {
     if (!bounds) return bounds;
     let poured = null;
-    return item => bounds(item) ?? (item.kind === "polygon" ? (poured ??= pouredExtents(doc)).get(item.id) ?? null : null);
+    return item => bounds(item) ?? (item.kind === "polygon" ? (poured ??= pouredExtents(doc)).get(item.id) ?? polyBounds(item.points) : null);
   }
   // After a refill, move each polygon's box to its new copper (the spatial index follows).
   function repoured(doc, boxes) {
@@ -91,7 +101,7 @@ globalThis.WaffleDRCOnline = (() => {
     const poured = pouredExtents(doc), index = spatialPicks.get(boxes);
     for (const item of doc.items) {
       if (item.kind !== "polygon" || !boxes.has(item.id)) continue;
-      const old = boxes.get(item.id), next = poured.get(item.id) ?? old;
+      const old = boxes.get(item.id), next = poured.get(item.id) ?? polyBounds(item.points) ?? old;
       if (old === next || old && next && old.every((v, k) => v === next[k])) continue;
       boxes.set(item.id, next);
       if (index) {index.remove(item.id); index.insert(item.id, 0);}

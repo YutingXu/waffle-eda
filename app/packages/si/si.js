@@ -120,7 +120,8 @@ globalThis.WaffleSI = (() => {
       } catch { /* unreadable region */ }
     }
     let assumed = 0;
-    for (const i of doc.items || []) {
+    const itemDoc = type === "Plane" && extra?.planeDoc ? extra.planeDoc : doc;
+    for (const i of itemDoc.items || []) {
       if (i.layer !== key || !Array.isArray(i.points) || i.points.length < 3) continue;
       if (i.kind === "polygon") {
         if (i.cutout) { if (!i.shelved) cutouts.push(flat(i.points)); continue; }
@@ -283,8 +284,9 @@ globalThis.WaffleSI = (() => {
     }
     const copper = new Map();
     let boardNets = null;
-    const getBoardNets = () => (boardNets ??= St.boardNets(options.boardNetsDoc || doc));
-    const layer = key => { if (!copper.has(key)) copper.set(key, copperIndex(doc, defs, key, typeOf.get(key), notes, {layer: layerOf.get(key), getBoardNets})); return copper.get(key); };
+    const planeDoc = options.boardNetsDoc || doc;
+    const getBoardNets = () => (boardNets ??= St.boardNets(planeDoc));
+    const layer = key => { if (!copper.has(key)) copper.set(key, copperIndex(doc, defs, key, typeOf.get(key), notes, {layer: layerOf.get(key), getBoardNets, planeDoc})); return copper.get(key); };
     // A Supply Nets rule explicitly declares a voltage for SI. Never infer a board power rail from it.
     const hasSupplies = globalThis.WaffleRules?.stored(doc,options.project)?.list?.some(r=>r.type==="supplyNets"&&r.enabled);
     const supply = net => hasSupplies ? memo(ctx,"supply/"+net,()=>q?.("supplyNets",{net})??null) : null;

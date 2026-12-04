@@ -262,6 +262,35 @@ test("return-path check and fixer", () => {
   bPartialSplit.stackup = WaffleStackup.build(["Signal", "Plane", "Plane", "Signal"], [, "Plane 1", "GND"]);
   bPartialSplit.pcbDrawing = {pours: [{layer:"Inner 1", net:"VCC", polygon:"spVcc", count:0, data:"", bounds:[0, 0, 20, 40]}]};
   assert.deepEqual(F.returnPaths(bPartialSplit, defs, {net:"GND"}).map(x => x.refLayers), [["Inner 1", "Inner 2"]], "partially poured split plane preserves unpoured GND split");
+  // Single-plane blind/buried return via must NOT falsely satisfy a transition whose other side lacks a matched ref layer.
+  const bHalfUnassigned = board([track([[10, 20], [30, 20]], "SIG", .2, "Top"), track([[30, 20], [50, 20]], "SIG", .2, "Bottom"), via(30, 20, "SIG"),
+    {...via(30.4, 20, "GND"), fromLayer:"Top", toLayer:"Inner 1"}]);
+  bHalfUnassigned.stackup = WaffleStackup.build(["Signal", "Plane", "Plane", "Signal"], [, "GND", "Plane 2"]);
+  assert.deepEqual(F.returnPaths(bHalfUnassigned, defs, {net:"GND", distance:1}).map(x => [x.ok, x.nearest]), [[false, null]], "Top..Inner 1 blind via does not satisfy Top->Bottom when Inner 2 is unassigned");
+  bHalfUnassigned.items.push(via(30.5, 20, "GND"));
+  assert.deepEqual(F.returnPaths(bHalfUnassigned, defs, {net:"GND", distance:1}).map(x => [x.ok, x.nearest]), [[true, 0.5]], "through-hole GND via satisfies Top->Bottom");
+
+  const bHalfPoured = board([track([[10, 20], [30, 20]], "SIG", .2, "Top"), track([[30, 20], [50, 20]], "SIG", .2, "Bottom"), via(30, 20, "SIG"),
+    {...via(30.4, 20, "GND"), fromLayer:"Top", toLayer:"Inner 1"}]);
+  bHalfPoured.stackup = WaffleStackup.build(["Signal", "Signal", "Signal", "Signal"]);
+  bHalfPoured.pcbDrawing = {pours: [{layer:"Inner 1", net:"GND", count:0, data:"", bounds:[0, 0, 60, 40]}]};
+  assert.deepEqual(F.returnPaths(bHalfPoured, defs, {net:"GND", distance:1}).map(x => [x.ok, x.nearest]), [[false, null]], "Top..Inner 1 blind via does not satisfy Top->Bottom when Inner 2 has no pour");
+
+  const b6L = board([track([[10, 20], [30, 20]], "SIG", .2, "Inner 2"), track([[30, 20], [50, 20]], "SIG", .2, "Bottom"), via(30, 20, "SIG"),
+    {...via(30.4, 20, "GND"), fromLayer:"Inner 1", toLayer:"Inner 3"}]);
+  b6L.stackup = WaffleStackup.build(["Signal", "Plane", "Signal", "Plane", "Plane", "Signal"], [, "GND", , "GND", "Plane 4"]);
+  assert.deepEqual(F.returnPaths(b6L, defs, {net:"GND", distance:1}).map(x => [x.ok, x.nearest]), [[false, null]], "Inner 1..Inner 3 buried via does not satisfy Inner 2->Bottom when Inner 4 is unassigned");
+  b6L.items.push({...via(30.5, 20, "GND"), fromLayer:"Inner 3", toLayer:"Inner 4"});
+  assert.deepEqual(F.returnPaths(b6L, defs, {net:"GND", distance:1}).map(x => [x.ok, x.nearest]), [[true, 0.5]], "Inner 3..Inner 4 buried via bridges Inner 2 and Bottom planes");
+
+  // Multi-parenthesized plane names resolve against board nets, and return-path signature detects layerNames / via span edits.
+  const bMultiParen = board([track([[10, 20], [30, 20]], "SIG", .2, "Top"), track([[30, 20], [50, 20]], "SIG", .2, "Bottom"), via(30, 20, "SIG"), pad(5, 5, .8, .8, "GND")]);
+  bMultiParen.stackup = WaffleStackup.build(["Signal", "Plane", "Plane", "Signal"], [, "Inner 1 (L2) (GND)", "Inner 2 (L3) (GND)"]);
+  assert.deepEqual(F.returnPaths(bMultiParen, defs, {net:"GND", distance:1}).map(x => x.refLayers), [["Inner 1", "Inner 2"]], "multi-parenthesized plane labels resolve GND");
+  F.applyPlan(bMultiParen, F.plan(bMultiParen, defs, {kind:"return", params:{net:"GND", distance:1}}));
+  assert.equal(F.status(bMultiParen, defs)[0].stale, false);
+  bMultiParen.layerNames = {"Inner 1": "VCC"};
+  assert.equal(F.status(bMultiParen, defs)[0].stale, true, "layerNames change marks return fence stale");
 });
 
 test("DRC: Return Path Vias rule (when rules.js carries the patch)", () => {

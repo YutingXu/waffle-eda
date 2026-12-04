@@ -338,6 +338,19 @@ const defs = new Map();
   const cutVoid = n.events.find(e => e.kind === "void" && e.ref === "Inner 1");
   assert.ok(cutVoid, "cutout on unpoured negative Plane layer produces a void");
   close(cutVoid.length, 3, 1e-6);
+
+  // Incremental sub-doc (missing Plane cutouts or far-away split polygons) preserves Plane geometry via boardNetsDoc.
+  const subNoCutout = {...cutoutDoc, items: [track("t1", "SIG", "Top", .2, [[5, 5], [20, 5]])]};
+  const subCutRes = SI.analyzeNet(SI.context(subNoCutout, defs, {boardNetsDoc: cutoutDoc}), "SIG");
+  const subCutVoid = subCutRes.events.find(e => e.kind === "void" && e.ref === "Inner 1");
+  assert.ok(subCutVoid, "boardNetsDoc preserves Plane cutout in incremental sub-doc");
+  close(subCutVoid.length, 3, 1e-6);
+
+  const farSplitFull = board([poly("p3v3", "3V3", "Inner 1", 0, 0, 10, 10), track("t1", "SIG", "Top", .2, [[40, 20], [55, 20]])]);
+  farSplitFull.stackup = {version: 1, layers: S.build(["Signal", "Plane", "Plane", "Signal"], [, "GND", "GND"]).layers};
+  const farSplitSub = {...farSplitFull, items: [track("t1", "SIG", "Top", .2, [[40, 20], [55, 20]])]};
+  const farSplitRes = SI.analyzeNet(SI.context(farSplitSub, defs, {boardNetsDoc: farSplitFull}), "SIG");
+  assert.ok(farSplitRes.events.some(e => e.kind === "void"), "far-away split polygon prevents false solid-plane assumption in sub-doc");
 }
 
 // ---- 4. crosstalk against the formula -----------------------------------------------------
