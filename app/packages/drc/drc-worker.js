@@ -7,6 +7,27 @@ globalThis.WaffleDRCWorker = (() => {
   let numbered = 0;
   const serials = list => list && Float64Array.from(list, v => numbers.get(v) ?? (numbers.set(v, ++numbered), numbered));
   const pause = () => new Promise(resolve => setTimeout(resolve, 0));
+  function enclosureFor(state, raw) {
+    if (!raw || typeof raw !== "object") return raw || null;
+    const off = Array.isArray(raw.offset) ? raw.offset.map(v => +v || 0) : [0, 0, 0];
+    const rz = Number.isFinite(+raw.rz) ? +raw.rz : 0;
+    const id = raw.digest || ((raw.name || "") + ":" + (raw.bbox ? raw.bbox.join(",") : ""));
+    const key = raw.key || (id + "|" + off.join(",") + "|" + rz);
+    const held = state.enclosure;
+    if (raw.cached) {
+      if (held && held.key === key) return {...held.enc, name: raw.name || held.enc.name, gap: raw.gap};
+      return null;
+    }
+    if (raw.tris?.length) {
+      if (held && held.key === key && held.enc.tris?.length === raw.tris.length) {
+        return {...held.enc, name: raw.name || held.enc.name, gap: raw.gap};
+      }
+      const enc = {...raw, offset: off, rz};
+      state.enclosure = {key, enc};
+      return enc;
+    }
+    return raw;
+  }
   // stopped(): the editor cancelled this request. Only the certificate store, which is idle work
   // with no partial state, stops early; a rule pass always completes so the mirror stays consistent.
   async function check(project, doc, defs, request, changes, stopped = () => false) {
@@ -15,8 +36,9 @@ globalThis.WaffleDRCWorker = (() => {
     // Project fields and other documents can be replaced between checks.
     WaffleSignals.attach(project);
     let state = boards.get(doc);
-    if (!state) boards.set(doc, state = {engine:WaffleDRCOnline.create({budget:request.budget}), extras:WaffleDRCFixes.extras()});
-    const {engine, extras} = state, options = {project,checkMode,ordered:true,...(request.enclosure ? {enclosure:request.enclosure} : null)};
+    if (!state) boards.set(doc, state = {engine:WaffleDRCOnline.create({budget:request.budget}), extras:WaffleDRCFixes.extras(), enclosure:null});
+    const enc = request.enclosure ? enclosureFor(state, request.enclosure) : null;
+    const {engine, extras} = state, options = {project,checkMode,ordered:true,...(enc ? {enclosure:enc} : null)};
     const online = type => WaffleRules.checkSelected(doc,type,onlineMode);
     const hint = {...changes,project,ordered:true,from:request.from,to:version?.seq,outer:request.outer,
       library:version?.library,pours:version?.pours,floor:version?.floor};
@@ -32,7 +54,7 @@ globalThis.WaffleDRCWorker = (() => {
     }
     if (operation === "extra") return {findings:WaffleDRCFixes.checks(doc,defs,[request.extra])};
     const rules = WaffleRules.stored(doc,project) || WaffleRules.defaults();
-    if (operation === "report") return {result:WaffleDRC.batch(doc,defs,rules,{project,types:request.types,...(request.enclosure ? {enclosure:request.enclosure} : null)})};
+    if (operation === "report") return {result:WaffleDRC.batch(doc,defs,rules,{project,types:request.types,...(enc ? {enclosure:enc} : null)})};
     if (operation === "online") {
       const result = engine.update(doc,defs,rules,hint);
       const list = Object.keys(WaffleDRCFixes.EXTRA).some(online) ?

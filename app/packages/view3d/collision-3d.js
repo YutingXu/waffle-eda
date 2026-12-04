@@ -195,6 +195,7 @@ globalThis.WaffleCollision3D = (() => {
 
     // Plane separation fast-out on both triangle planes.
     let separated = false;
+    const planeLimSq = Math.max(maxDistSq, 1e-18);
     const e1x = a1x - a0x, e1y = a1y - a0y, e1z = a1z - a0z;
     const e2x = a2x - a0x, e2y = a2y - a0y, e2z = a2z - a0z;
     const n1x = e1y * e2z - e1z * e2y, n1y = e1z * e2x - e1x * e2z, n1z = e1x * e2y - e1y * e2x;
@@ -204,13 +205,13 @@ globalThis.WaffleCollision3D = (() => {
       const s1 = (b1x - a0x) * n1x + (b1y - a0y) * n1y + (b1z - a0z) * n1z;
       const s2 = (b2x - a0x) * n1x + (b2y - a0y) * n1y + (b2z - a0z) * n1z;
       if (s0 > 0 && s1 > 0 && s2 > 0) {
-        separated = true;
         const m = Math.min(s0, s1, s2);
-        if (m * m > maxDistSq * l1Sq) return null;
+        if (m * m > planeLimSq * l1Sq) return null;
+        if (m * m > 1e-18 * l1Sq) separated = true;
       } else if (s0 < 0 && s1 < 0 && s2 < 0) {
-        separated = true;
         const m = Math.max(s0, s1, s2);
-        if (m * m > maxDistSq * l1Sq) return null;
+        if (m * m > planeLimSq * l1Sq) return null;
+        if (m * m > 1e-18 * l1Sq) separated = true;
       }
     }
     const f1x = b1x - b0x, f1y = b1y - b0y, f1z = b1z - b0z;
@@ -222,13 +223,13 @@ globalThis.WaffleCollision3D = (() => {
       const s1 = (a1x - b0x) * n2x + (a1y - b0y) * n2y + (a1z - b0z) * n2z;
       const s2 = (a2x - b0x) * n2x + (a2y - b0y) * n2y + (a2z - b0z) * n2z;
       if (s0 > 0 && s1 > 0 && s2 > 0) {
-        separated = true;
         const m = Math.min(s0, s1, s2);
-        if (m * m > maxDistSq * l2Sq) return null;
+        if (m * m > planeLimSq * l2Sq) return null;
+        if (m * m > 1e-18 * l2Sq) separated = true;
       } else if (s0 < 0 && s1 < 0 && s2 < 0) {
-        separated = true;
         const m = Math.max(s0, s1, s2);
-        if (m * m > maxDistSq * l2Sq) return null;
+        if (m * m > planeLimSq * l2Sq) return null;
+        if (m * m > 1e-18 * l2Sq) separated = true;
       }
     }
 
@@ -257,35 +258,29 @@ globalThis.WaffleCollision3D = (() => {
       for (let j = 0; j < 3; j++) {
         const jN = (j + 1) % 3;
         const r = segSegClosest(ax[i], ay[i], az[i], ax[iN], ay[iN], az[iN], bx[j], by[j], bz[j], bx[jN], by[jN], bz[jN]);
-        if (r.dSq < bestSq) {
-          bestSq = r.dSq; pA = r.pA; pB = r.pB;
-          if (bestSq <= 1e-20) return {dSq: 0, pA, pB, hit: true};
-        }
+        if (r.dSq <= 1e-20) return {dSq: 0, pA: r.pA, pB: r.pB, hit: true};
+        if (r.dSq < bestSq) { bestSq = r.dSq; pA = r.pA; pB = r.pB; }
       }
     }
     for (let i = 0; i < 3; i++) {
       const q = pointTriClosest(ax[i], ay[i], az[i], b0x, b0y, b0z, b1x, b1y, b1z, b2x, b2y, b2z);
       const dSq = (ax[i] - q[0]) ** 2 + (ay[i] - q[1]) ** 2 + (az[i] - q[2]) ** 2;
-      if (dSq < bestSq) {
-        bestSq = dSq; pA = [ax[i], ay[i], az[i]]; pB = q;
-        if (bestSq <= 1e-20) return {dSq: 0, pA, pB, hit: true};
-      }
+      if (dSq <= 1e-20) return {dSq: 0, pA: [ax[i], ay[i], az[i]], pB: q, hit: true};
+      if (dSq < bestSq) { bestSq = dSq; pA = [ax[i], ay[i], az[i]]; pB = q; }
     }
     for (let j = 0; j < 3; j++) {
       const q = pointTriClosest(bx[j], by[j], bz[j], a0x, a0y, a0z, a1x, a1y, a1z, a2x, a2y, a2z);
       const dSq = (bx[j] - q[0]) ** 2 + (by[j] - q[1]) ** 2 + (bz[j] - q[2]) ** 2;
-      if (dSq < bestSq) {
-        bestSq = dSq; pA = q; pB = [bx[j], by[j], bz[j]];
-        if (bestSq <= 1e-20) return {dSq: 0, pA, pB, hit: true};
-      }
+      if (dSq <= 1e-20) return {dSq: 0, pA: q, pB: [bx[j], by[j], bz[j]], hit: true};
+      if (dSq < bestSq) { bestSq = dSq; pA = q; pB = [bx[j], by[j], bz[j]]; }
     }
     return pA ? {dSq: bestSq, pA, pB, hit: false} : null;
   }
 
   // ---------------------------------------------------------------- per-mesh BVH
-  function buildBVH(tris, samples = null) {
+  function buildBVH(tris) {
     const N = (tris?.length || 0) / 9;
-    if (N <= 0) return {tris: new Float64Array(0), triBox: new Float64Array(0), order: new Int32Array(0), nodes: [], box: [0, 0, 0, 0, 0, 0], count: 0, samples: []};
+    if (N <= 0) return {tris: new Float64Array(0), triBox: new Float64Array(0), order: new Int32Array(0), nodes: [], box: [0, 0, 0, 0, 0, 0], count: 0};
     const triBox = new Float64Array(N * 6), cent = new Float64Array(N * 3), order = new Int32Array(N);
     for (let t = 0; t < N; t++) {
       const k = t * 9, b = t * 6, c = t * 3;
@@ -329,45 +324,139 @@ globalThis.WaffleCollision3D = (() => {
       return ni;
     }
     build(0, N);
-    const defaultSamples = samples && samples.length ? samples : [[tris[0], tris[1], tris[2]]];
-    return {tris, triBox, order, nodes, box: nodes[0].b, count: N, samples: defaultSamples};
+    return {tris, triBox, order, nodes, box: nodes[0].b, count: N};
   }
 
-  // Dual-ray (+X and -X) closed-solid containment test accelerated by BVH.
-  // Both +X and -X must cross the closed boundary an odd number of times.
+  // Watertight 3-axis (+X, +Y, +Z) closed-solid containment test accelerated by BVH.
+  // Uses top-left half-open edge tie-breaking and distinct irrational ray perturbations
+  // with 2-of-3 majority vote (short-circuiting when +X and +Y agree).
   function pointInsideBVH(bvh, p) {
     if (!bvh.count) return false;
     const b0 = bvh.box;
     if (p[0] <= b0[0] || p[0] >= b0[3] || p[1] <= b0[1] || p[1] >= b0[4] || p[2] <= b0[2] || p[2] >= b0[5]) return false;
     const T = bvh.tris, nodes = bvh.nodes, order = bvh.order;
-    const px = p[0], y = p[1] + 1.234567e-7, z = p[2] + 2.345678e-7;
-    function rayCount(dirPos) {
+    function rayOdd(a0, c0, c1, c2) {
+      const a1 = (a0 + 1) % 3, a2 = (a0 + 2) % 3;
       let crossings = 0;
       const stack = [0];
       while (stack.length) {
         const nd = nodes[stack.pop()], bb = nd.b;
-        if (y < bb[1] || y > bb[4] || z < bb[2] || z > bb[5]) continue;
-        if (dirPos ? bb[3] < px : bb[0] > px) continue;
+        if (c1 < bb[a1] || c1 > bb[a1 + 3] || c2 < bb[a2] || c2 > bb[a2 + 3] || bb[a0 + 3] < c0) continue;
         if (nd.left < 0) {
           for (let i = nd.start, e = nd.start + nd.count; i < e; i++) {
             const t = order[i] * 9;
-            const ay = T[t + 1], by = T[t + 4], cy = T[t + 7], az = T[t + 2], bz = T[t + 5], cz = T[t + 8];
-            if ((ay > y && by > y && cy > y) || (ay < y && by < y && cy < y) || (az > z && bz > z && cz > z) || (az < z && bz < z && cz < z)) continue;
-            const det = (by - ay) * (cz - az) - (cy - ay) * (bz - az);
-            if (Math.abs(det) < 1e-14) continue;
-            const u = ((y - ay) * (cz - az) - (cy - ay) * (z - az)) / det;
-            const v = ((by - ay) * (z - az) - (y - ay) * (bz - az)) / det;
-            if (u < 0 || v < 0 || u + v > 1) continue;
-            const x = T[t] + u * (T[t + 3] - T[t]) + v * (T[t + 6] - T[t]);
-            if (dirPos ? x > px : x < px) crossings++;
+            const u0 = T[t + a1], u1 = T[t + 3 + a1], u2 = T[t + 6 + a1];
+            const v0 = T[t + a2], v1 = T[t + 3 + a2], v2 = T[t + 6 + a2];
+            if ((u0 > c1 && u1 > c1 && u2 > c1) || (u0 < c1 && u1 < c1 && u2 < c1) ||
+                (v0 > c2 && v1 > c2 && v2 > c2) || (v0 < c2 && v1 < c2 && v2 < c2)) continue;
+            const det = (u1 - u0) * (v2 - v0) - (u2 - u0) * (v1 - v0);
+            if (Math.abs(det) < 1e-18) continue;
+            const au = u0, av = v0, aw = T[t + a0];
+            let bu = u1, bv = v1, bw = T[t + 3 + a0], cu = u2, cv = v2, cw = T[t + 6 + a0], absDet = det;
+            if (det < 0) {
+              bu = u2; bv = v2; bw = T[t + 6 + a0];
+              cu = u1; cv = v1; cw = T[t + 3 + a0];
+              absDet = -det;
+            }
+            const e0 = (bu - au) * (c2 - av) - (bv - av) * (c1 - au);
+            if (e0 < 0) continue;
+            const e1 = (cu - bu) * (c2 - bv) - (cv - bv) * (c1 - bu);
+            if (e1 < 0) continue;
+            const e2 = (au - cu) * (c2 - cv) - (av - cv) * (c1 - cu);
+            if (e2 < 0) continue;
+            // Watertight half-open top-left edge tie-breaking prevents shared-edge double counting.
+            if (e0 === 0 && !(bv > av || (bv === av && bu < au))) continue;
+            if (e1 === 0 && !(cv > bv || (cv === bv && cu < bu))) continue;
+            if (e2 === 0 && !(av > cv || (av === cv && au < cu))) continue;
+            const w = (e1 * aw + e2 * bw + e0 * cw) / absDet;
+            if (w > c0) crossings++;
           }
         } else {
           stack.push(nd.left, nd.right);
         }
       }
-      return crossings;
+      return (crossings & 1) === 1;
     }
-    return (rayCount(true) & 1) === 1 && (rayCount(false) & 1) === 1;
+    const r0 = rayOdd(0, p[0], p[1] + 1.41421356e-9, p[2] + 3.14159265e-9);
+    const r1 = rayOdd(1, p[1], p[2] + 1.73205081e-9, p[0] + 2.71828183e-9);
+    if (r0 === r1) return r0;
+    return rayOdd(2, p[2], p[0] + 1.61803399e-9, p[1] + 2.23606798e-9);
+  }
+
+  // Collect triangle indices of `bvh` whose triBox overlaps `box` (O(log N + k)).
+  function collectOverlappingTris(bvh, box) {
+    if (!bvh.count) return [];
+    const out = [], nodes = bvh.nodes, order = bvh.order, tb = bvh.triBox;
+    const x0 = box[0] - EPS, y0 = box[1] - EPS, z0 = box[2] - EPS;
+    const x1 = box[3] + EPS, y1 = box[4] + EPS, z1 = box[5] + EPS;
+    const stack = [0];
+    while (stack.length) {
+      const nd = nodes[stack.pop()], bb = nd.b;
+      if (bb[3] < x0 || bb[0] > x1 || bb[4] < y0 || bb[1] > y1 || bb[5] < z0 || bb[2] > z1) continue;
+      if (nd.left < 0) {
+        for (let i = nd.start, e = nd.start + nd.count; i < e; i++) {
+          const t = order[i], b = t * 6;
+          if (tb[b + 3] < x0 || tb[b] > x1 || tb[b + 4] < y0 || tb[b + 1] > y1 || tb[b + 5] < z0 || tb[b + 2] > z1) continue;
+          out.push(t);
+        }
+      } else {
+        stack.push(nd.left, nd.right);
+      }
+    }
+    return out;
+  }
+
+  // Find a verified interior point of `srcBvh` that lies strictly inside `dstBvh`, using only
+  // triangles of `srcBvh` overlapping `dstBvh.box` (spatially bucketed to cover multi-solid parts
+  // without false positives on concave cavities).
+  function findContainedPoint(srcBvh, dstBvh) {
+    const tris = collectOverlappingTris(srcBvh, dstBvh.box);
+    if (!tris.length) return null;
+    const T = srcBvh.tris, db = dstBvh.box;
+    let candidates = tris;
+    if (tris.length > 128) {
+      const ox0 = Math.max(srcBvh.box[0], db[0]), oy0 = Math.max(srcBvh.box[1], db[1]), oz0 = Math.max(srcBvh.box[2], db[2]);
+      const ox1 = Math.min(srcBvh.box[3], db[3]), oy1 = Math.min(srcBvh.box[4], db[4]), oz1 = Math.min(srcBvh.box[5], db[5]);
+      const sx = ox1 > ox0 ? 6 / (ox1 - ox0) : 0, sy = oy1 > oy0 ? 6 / (oy1 - oy0) : 0, sz = oz1 > oz0 ? 6 / (oz1 - oz0) : 0;
+      const buckets = new Map(), chosen = new Set();
+      candidates = [];
+      const add = t => { if (!chosen.has(t)) { chosen.add(t); candidates.push(t); } };
+      for (let i = 0; i < tris.length; i++) {
+        const t = tris[i], k = t * 9;
+        const cx = (T[k] + T[k + 3] + T[k + 6]) / 3, cy = (T[k + 1] + T[k + 4] + T[k + 7]) / 3, cz = (T[k + 2] + T[k + 5] + T[k + 8]) / 3;
+        if (cx <= db[0] || cx >= db[3] || cy <= db[1] || cy >= db[4] || cz <= db[2] || cz >= db[5]) continue;
+        const gx = Math.max(0, Math.min(5, ((cx - ox0) * sx) | 0));
+        const gy = Math.max(0, Math.min(5, ((cy - oy0) * sy) | 0));
+        const gz = Math.max(0, Math.min(5, ((cz - oz0) * sz) | 0));
+        const key = (gx * 6 + gy) * 6 + gz;
+        if (!buckets.has(key)) { buckets.set(key, t); add(t); }
+      }
+      const stride = Math.max(1, Math.floor(tris.length / 64));
+      for (let i = 0; i < tris.length; i += stride) add(tris[i]);
+    }
+    for (let i = 0; i < candidates.length; i++) {
+      const k = candidates[i] * 9;
+      const a0x = T[k], a0y = T[k + 1], a0z = T[k + 2];
+      const a1x = T[k + 3], a1y = T[k + 4], a1z = T[k + 5];
+      const a2x = T[k + 6], a2y = T[k + 7], a2z = T[k + 8];
+      const cx = (a0x + a1x + a2x) / 3, cy = (a0y + a1y + a2y) / 3, cz = (a0z + a1z + a2z) / 3;
+      if (cx <= db[0] - 1e-3 || cx >= db[3] + 1e-3 || cy <= db[1] - 1e-3 || cy >= db[4] + 1e-3 || cz <= db[2] - 1e-3 || cz >= db[5] + 1e-3) continue;
+      const e1x = a1x - a0x, e1y = a1y - a0y, e1z = a1z - a0z;
+      const e2x = a2x - a0x, e2y = a2y - a0y, e2z = a2z - a0z;
+      const nx = e1y * e2z - e1z * e2y, ny = e1z * e2x - e1x * e2z, nz = e1x * e2y - e1y * e2x;
+      const nl = Math.hypot(nx, ny, nz);
+      if (nl <= 1e-16) continue;
+      const step = Math.min(1e-4, Math.max(1e-6, Math.sqrt(nl) * 1e-2));
+      const dx = (nx / nl) * step, dy = (ny / nl) * step, dz = (nz / nl) * step;
+      const pIn = [cx - dx, cy - dy, cz - dz];
+      if (pointInsideBVH(srcBvh, pIn)) {
+        if (pointInsideBVH(dstBvh, pIn)) return pIn;
+        continue;
+      }
+      const pAlt = [cx + dx, cy + dy, cz + dz];
+      if (pointInsideBVH(srcBvh, pAlt) && pointInsideBVH(dstBvh, pAlt)) return pAlt;
+    }
+    return null;
   }
 
   // Exact minimum distance from point p to the surface of a BVH mesh.
@@ -397,42 +486,50 @@ globalThis.WaffleCollision3D = (() => {
   }
 
   // Estimate penetration depth and deepest contact point when two meshes overlap.
-  function computePenetration(bvhA, bvhB, hits, contained) {
+  function computePenetration(bvhA, bvhB, hits) {
     let maxDepth = 0, bestPt = null;
-    const probe = (p, otherBvh) => {
-      if (!pointInsideBVH(otherBvh, p)) return;
+    const seenA = new Set(), seenB = new Set();
+    const probe = (p, otherBvh, seen) => {
+      const pk = Math.round(p[0] * 1e4) + "," + Math.round(p[1] * 1e4) + "," + Math.round(p[2] * 1e4);
+      if (seen.has(pk)) return false;
+      seen.add(pk);
+      if (!pointInsideBVH(otherBvh, p)) return true;
       const r = pointBVHDistance(otherBvh, p);
       if (r.d > maxDepth) { maxDepth = r.d; bestPt = p; }
+      return true;
     };
     const inBox = (x, y, z, b) => x >= b[0] - EPS && x <= b[3] + EPS && y >= b[1] - EPS && y <= b[4] + EPS && z >= b[2] - EPS && z <= b[5] + EPS;
     const testedA = new Set(), testedB = new Set();
-    const probeTri = (T, idx, otherBvh, tested) => {
-      if (tested.has(idx)) return;
+    const probeTri = (T, idx, otherBvh, tested, seen) => {
+      if (tested.has(idx)) return 0;
       tested.add(idx);
       const k = idx * 9, ob = otherBvh.box;
+      let n = 0;
       const cx = (T[k] + T[k + 3] + T[k + 6]) / 3, cy = (T[k + 1] + T[k + 4] + T[k + 7]) / 3, cz = (T[k + 2] + T[k + 5] + T[k + 8]) / 3;
-      if (inBox(cx, cy, cz, ob)) probe([cx, cy, cz], otherBvh);
-      for (let v = 0; v < 9; v += 3) if (inBox(T[k + v], T[k + v + 1], T[k + v + 2], ob)) probe([T[k + v], T[k + v + 1], T[k + v + 2]], otherBvh);
+      if (inBox(cx, cy, cz, ob) && probe([cx, cy, cz], otherBvh, seen)) n++;
+      for (let v = 0; v < 9; v += 3) {
+        if (inBox(T[k + v], T[k + v + 1], T[k + v + 2], ob) && probe([T[k + v], T[k + v + 1], T[k + v + 2]], otherBvh, seen)) n++;
+      }
+      return n;
     };
     for (const h of hits) {
-      probeTri(bvhA.tris, h.ta, bvhB, testedA);
-      probeTri(bvhB.tris, h.tb, bvhA, testedB);
+      probeTri(bvhA.tris, h.ta, bvhB, testedA, seenA);
+      probeTri(bvhB.tris, h.tb, bvhA, testedB, seenB);
     }
-    // Also probe vertices of A inside B's box and vertices of B inside A's box (handles containment and deep overlap).
-    const scanMesh = (src, dst, maxProbes) => {
-      const T = src.tris, ob = dst.box, step = Math.max(1, Math.floor(src.count / maxProbes));
-      let count = 0;
-      for (let t = 0; t < src.count && count < maxProbes; t += step) {
-        const k = t * 9;
-        const cx = (T[k] + T[k + 3] + T[k + 6]) / 3, cy = (T[k + 1] + T[k + 4] + T[k + 7]) / 3, cz = (T[k + 2] + T[k + 5] + T[k + 8]) / 3;
-        if (inBox(cx, cy, cz, ob)) { probe([cx, cy, cz], dst); count++; }
-        for (let v = 0; v < 9 && count < maxProbes; v += 3) {
-          if (inBox(T[k + v], T[k + v + 1], T[k + v + 2], ob)) { probe([T[k + v], T[k + v + 1], T[k + v + 2]], dst); count++; }
-        }
+    // Unconditionally traverse the BVH overlap region and probe a well-distributed budget
+    // of vertices/centroids so deep overlaps on finely tessellated meshes are never underestimated.
+    const scanOverlap = (src, dst, tested, seen, budget) => {
+      const tris = collectOverlappingTris(src, dst.box);
+      if (!tris.length) return;
+      const T = src.tris;
+      const step = tris.length <= budget ? 1 : tris.length / budget;
+      let probes = 0;
+      for (let fi = 0; fi < tris.length && probes < budget; fi += step) {
+        probes += probeTri(T, tris[fi | 0], dst, tested, seen);
       }
     };
-    if (contained === "a-in-b" || maxDepth <= EPS) scanMesh(bvhA, bvhB, 64);
-    if (contained === "b-in-a" || maxDepth <= EPS) scanMesh(bvhB, bvhA, 64);
+    scanOverlap(bvhA, bvhB, testedA, seenA, 256);
+    scanOverlap(bvhB, bvhA, testedB, seenB, 256);
     // Crossed-bars fallback (no triangle vertices/centroids inside the other solid):
     // project the hit-region centre onto each intersecting triangle's face and test containment.
     if (hits.length && maxDepth <= EPS) {
@@ -442,9 +539,9 @@ globalThis.WaffleCollision3D = (() => {
       for (let i = 0; i < Math.min(16, hits.length); i++) {
         const h = hits[i], ka = h.ta * 9, kb = h.tb * 9, TA = bvhA.tris, TB = bvhB.tris;
         const qa = pointTriClosest(hx, hy, hz, TA[ka], TA[ka + 1], TA[ka + 2], TA[ka + 3], TA[ka + 4], TA[ka + 5], TA[ka + 6], TA[ka + 7], TA[ka + 8]);
-        probe(qa, bvhB);
+        probe(qa, bvhB, seenA);
         const qb = pointTriClosest(hx, hy, hz, TB[kb], TB[kb + 1], TB[kb + 2], TB[kb + 3], TB[kb + 4], TB[kb + 5], TB[kb + 6], TB[kb + 7], TB[kb + 8]);
-        probe(qb, bvhA);
+        probe(qb, bvhA, seenB);
       }
     }
     return {penetration: maxDepth, pt: bestPt};
@@ -485,7 +582,7 @@ globalThis.WaffleCollision3D = (() => {
     const limit = Number.isFinite(maxDist) ? maxDist + EPS : Infinity;
     let bestSq = Number.isFinite(limit) ? limit * limit : Infinity;
     const rootSq = boxBoxDistSq(bvhA.box, bvhB.box);
-    if (rootSq > bestSq) return null;
+    if (rootSq > Math.max(bestSq, 1e-18)) return null;
 
     const nodesA = bvhA.nodes, nodesB = bvhB.nodes, TA = bvhA.tris, TB = bvhB.tris;
     const boxA = bvhA.triBox, boxB = bvhB.triBox, ordA = bvhA.order, ordB = bvhB.order;
@@ -496,7 +593,8 @@ globalThis.WaffleCollision3D = (() => {
     const heap = [{a: 0, b: 0, dSq: rootSq}];
     while (heap.length) {
       const cur = heapPop(heap);
-      if (cur.dSq > bestSq) break;
+      const boxLim = Math.max(bestSq, 1e-18);
+      if (cur.dSq > boxLim) break;
       if (hit && (!collectHits || hits.length >= maxHits)) break;
       const nA = nodesA[cur.a], nB = nodesB[cur.b];
       if (nA.left < 0 && nB.left < 0) {
@@ -509,7 +607,7 @@ globalThis.WaffleCollision3D = (() => {
             if (ax1 < boxB[bb]) dx = boxB[bb] - ax1; else if (boxB[bb + 3] < ax0) dx = ax0 - boxB[bb + 3];
             if (ay1 < boxB[bb + 1]) dy = boxB[bb + 1] - ay1; else if (boxB[bb + 4] < ay0) dy = ay0 - boxB[bb + 4];
             if (az1 < boxB[bb + 2]) dz = boxB[bb + 2] - az1; else if (boxB[bb + 5] < az0) dz = az0 - boxB[bb + 5];
-            if (dx * dx + dy * dy + dz * dz > bestSq) continue;
+            if (dx * dx + dy * dy + dz * dz > Math.max(bestSq, 1e-18)) continue;
             tests++;
             const r = triTriDistance(TA, ta * 9, TB, tb * 9, bestSq);
             if (!r) continue;
@@ -529,27 +627,25 @@ globalThis.WaffleCollision3D = (() => {
         }
       } else if (nB.left < 0 || (nA.left >= 0 && boxArea(nA.b) >= boxArea(nB.b))) {
         const dL = boxBoxDistSq(nodesA[nA.left].b, nB.b);
-        if (dL <= bestSq) heapPush(heap, {a: nA.left, b: cur.b, dSq: dL});
+        if (dL <= boxLim) heapPush(heap, {a: nA.left, b: cur.b, dSq: dL});
         const dR = boxBoxDistSq(nodesA[nA.right].b, nB.b);
-        if (dR <= bestSq) heapPush(heap, {a: nA.right, b: cur.b, dSq: dR});
+        if (dR <= boxLim) heapPush(heap, {a: nA.right, b: cur.b, dSq: dR});
       } else {
         const dL = boxBoxDistSq(nA.b, nodesB[nB.left].b);
-        if (dL <= bestSq) heapPush(heap, {a: cur.a, b: nB.left, dSq: dL});
+        if (dL <= boxLim) heapPush(heap, {a: cur.a, b: nB.left, dSq: dL});
         const dR = boxBoxDistSq(nA.b, nodesB[nB.right].b);
-        if (dR <= bestSq) heapPush(heap, {a: cur.a, b: nB.right, dSq: dR});
+        if (dR <= boxLim) heapPush(heap, {a: cur.a, b: nB.right, dSq: dR});
       }
     }
 
     // Closed-solid containment check when surfaces do not intersect but AABBs overlap.
     let contained = null;
     if (!hit && rootSq <= EPS * EPS && opts.containment !== false) {
-      for (const s of bvhA.samples) {
-        if (pointInsideBVH(bvhB, s)) { hit = true; contained = "a-in-b"; bestSq = 0; bestPA = s; bestPB = s; break; }
-      }
-      if (!hit) {
-        for (const s of bvhB.samples) {
-          if (pointInsideBVH(bvhA, s)) { hit = true; contained = "b-in-a"; bestSq = 0; bestPA = s; bestPB = s; break; }
-        }
+      const pAB = findContainedPoint(bvhA, bvhB);
+      if (pAB) { hit = true; contained = "a-in-b"; bestSq = 0; bestPA = pAB; bestPB = pAB; }
+      else {
+        const pBA = findContainedPoint(bvhB, bvhA);
+        if (pBA) { hit = true; contained = "b-in-a"; bestSq = 0; bestPA = pBA; bestPB = pBA; }
       }
     }
 
@@ -562,7 +658,7 @@ globalThis.WaffleCollision3D = (() => {
       }
       let penetration = 0;
       if (opts.penetration !== false) {
-        const pen = computePenetration(bvhA, bvhB, hits, contained);
+        const pen = computePenetration(bvhA, bvhB, hits);
         penetration = pen.penetration;
         if (contained && pen.pt) contact = pen.pt;
       }
@@ -572,8 +668,192 @@ globalThis.WaffleCollision3D = (() => {
     return {d: Math.sqrt(bestSq), pA: bestPA, pB: bestPB, hit: false, penetration: 0, contained: null, tests};
   }
 
-  // ---------------------------------------------------------------- polygon triangulation (ear-clipping)
-  // Triangulates a simple 2D polygon (convex or concave) into index triples (CCW).
+  // Anisotropic dual-BVH search for parallel-axis pairs with asymmetric horizontal (h) and
+  // vertical (v) clearance: minimizes max(dh / h, dv / v) over [0, 1] so a non-violating
+  // horizontal pair can never shadow a violating vertical or diagonal pair.
+  function bvhMeshDistanceAniso(bvhA, bvhB, fa, h, v, opts = {}) {
+    if (!bvhA.count || !bvhB.count) return null;
+    const flat = fa.flat, E1 = fa.E1, E2 = fa.E2, ax = fa.axis;
+    const hasH = h > EPS, hasV = v > EPS;
+    const invH = hasH ? 1 / h : 0, invV = hasV ? 1 / v : 0;
+    const projGap = (a, b, u) => {
+      const ux = Math.abs(u[0]), uy = Math.abs(u[1]), uz = Math.abs(u[2]);
+      const ca = ((a[0] + a[3]) * u[0] + (a[1] + a[4]) * u[1] + (a[2] + a[5]) * u[2]) * 0.5;
+      const ra = ((a[3] - a[0]) * ux + (a[4] - a[1]) * uy + (a[5] - a[2]) * uz) * 0.5;
+      const cb = ((b[0] + b[3]) * u[0] + (b[1] + b[4]) * u[1] + (b[2] + b[5]) * u[2]) * 0.5;
+      const rb = ((b[3] - b[0]) * ux + (b[4] - b[1]) * uy + (b[5] - b[2]) * uz) * 0.5;
+      return Math.max(0, Math.abs(ca - cb) - (ra + rb));
+    };
+    const metric = (dh, dv) => {
+      const mh = hasH ? dh * invH : (dh > EPS ? Infinity : 0);
+      const mv = hasV ? dv * invV : (dv > EPS ? Infinity : 0);
+      return mh > mv ? mh : mv;
+    };
+    const boxAniso = (a, b) => {
+      let dh, dv;
+      if (flat) {
+        let dx = 0, dy = 0, dz = 0;
+        if (a[3] < b[0]) dx = b[0] - a[3]; else if (b[3] < a[0]) dx = a[0] - b[3];
+        if (a[4] < b[1]) dy = b[1] - a[4]; else if (b[4] < a[1]) dy = a[1] - b[4];
+        if (a[5] < b[2]) dz = b[2] - a[5]; else if (b[5] < a[2]) dz = a[2] - b[5];
+        dh = Math.hypot(dx, dy); dv = dz;
+      } else {
+        dh = Math.hypot(projGap(a, b, E1), projGap(a, b, E2));
+        dv = projGap(a, b, ax);
+      }
+      return metric(dh, dv);
+    };
+    const triBoxAniso = (bA, oA, bB, oB) => {
+      if (flat) {
+        let dx = 0, dy = 0, dz = 0;
+        if (bA[oA + 3] < bB[oB]) dx = bB[oB] - bA[oA + 3]; else if (bB[oB + 3] < bA[oA]) dx = bA[oA] - bB[oB + 3];
+        if (bA[oA + 4] < bB[oB + 1]) dy = bB[oB + 1] - bA[oA + 4]; else if (bB[oB + 4] < bA[oA + 1]) dy = bA[oA + 1] - bB[oB + 4];
+        if (bA[oA + 5] < bB[oB + 2]) dz = bB[oB + 2] - bA[oA + 5]; else if (bB[oB + 5] < bA[oA + 2]) dz = bA[oA + 2] - bB[oB + 5];
+        return metric(Math.hypot(dx, dy), dz);
+      }
+      return boxAniso(
+        [bA[oA], bA[oA + 1], bA[oA + 2], bA[oA + 3], bA[oA + 4], bA[oA + 5]],
+        [bB[oB], bB[oB + 1], bB[oB + 2], bB[oB + 3], bB[oB + 4], bB[oB + 5]]
+      );
+    };
+
+    let bestM = 1 + EPS;
+    const rootM = boxAniso(bvhA.box, bvhB.box);
+    if (rootM > bestM) return null;
+    const rootSq = boxBoxDistSq(bvhA.box, bvhB.box);
+
+    const nodesA = bvhA.nodes, nodesB = bvhB.nodes, TA = bvhA.tris, TB = bvhB.tris;
+    const boxA = bvhA.triBox, boxB = bvhB.triBox, ordA = bvhA.order, ordB = bvhB.order;
+    const collectHits = opts.collectHits !== false, maxHits = opts.maxHits || 48;
+    const hits = [];
+    let bestPA = null, bestPB = null, bestDH = Infinity, bestDV = Infinity, hit = false, tests = 0;
+    const sh = hasH ? invH : 1e6, sv = hasV ? invV : 1e6;
+    const S1 = new Float64Array(9), S2 = new Float64Array(9);
+    const toScaled = (src, off, dst, sx, sz) => {
+      if (flat) {
+        for (let k = 0; k < 9; k += 3) { dst[k] = src[off + k] * sx; dst[k + 1] = src[off + k + 1] * sx; dst[k + 2] = src[off + k + 2] * sz; }
+      } else {
+        for (let k = 0; k < 9; k += 3) {
+          const x = src[off + k], y = src[off + k + 1], z = src[off + k + 2];
+          dst[k] = (x * E1[0] + y * E1[1] + z * E1[2]) * sx;
+          dst[k + 1] = (x * E2[0] + y * E2[1] + z * E2[2]) * sx;
+          dst[k + 2] = (x * ax[0] + y * ax[1] + z * ax[2]) * sz;
+        }
+      }
+    };
+    const toWorld = (p, sx, sz) => {
+      const u = p[0] / sx, w = p[1] / sx, z = p[2] / sz;
+      if (flat) return [u, w, z];
+      return [
+        E1[0] * u + E2[0] * w + ax[0] * z,
+        E1[1] * u + E2[1] * w + ax[1] * z,
+        E1[2] * u + E2[2] * w + ax[2] * z
+      ];
+    };
+
+    const heap = [{a: 0, b: 0, dSq: rootM}];
+    while (heap.length) {
+      const cur = heapPop(heap);
+      const lim = Math.max(bestM, 1e-9);
+      if (cur.dSq > lim) break;
+      if (hit && (!collectHits || hits.length >= maxHits)) break;
+      const nA = nodesA[cur.a], nB = nodesB[cur.b];
+      if (nA.left < 0 && nB.left < 0) {
+        for (let i = nA.start, eA = nA.start + nA.count; i < eA; i++) {
+          const ta = ordA[i], ba = ta * 6;
+          for (let j = nB.start, eB = nB.start + nB.count; j < eB; j++) {
+            const tb = ordB[j], bb = tb * 6;
+            if (triBoxAniso(boxA, ba, boxB, bb) > Math.max(bestM, 1e-9)) continue;
+            tests++;
+            toScaled(TA, ta * 9, S1, sh, sv);
+            toScaled(TB, tb * 9, S2, sh, sv);
+            const limSq = hit ? 0 : 2 * bestM * bestM + 1e-18;
+            const r = triTriDistance(S1, 0, S2, 0, limSq);
+            if (!r) continue;
+            if (r.hit || r.dSq <= 1e-18) {
+              const wA = toWorld(r.pA, sh, sv), wB = toWorld(r.pB, sh, sv);
+              hit = true; bestM = 0; bestPA = wA; bestPB = wB; bestDH = 0; bestDV = 0;
+              if (collectHits) {
+                hits.push({ta, tb, pt: wA});
+                if (hits.length >= maxHits) break;
+              } else {
+                break;
+              }
+            } else {
+              const dh = Math.hypot(r.pA[0] - r.pB[0], r.pA[1] - r.pB[1]) / sh;
+              const dv = Math.abs(r.pA[2] - r.pB[2]) / sv;
+              let m = metric(dh, dv);
+              if (m < bestM) {
+                bestM = m; bestPA = toWorld(r.pA, sh, sv); bestPB = toWorld(r.pB, sh, sv); bestDH = dh; bestDV = dv;
+              } else if (hasH && hasV && r.dSq < 2 * bestM * bestM) {
+                // Sloped-triangle refinement: blend between L2-scaled pair and the dominant-axis pair.
+                const sx2 = dh * invH >= dv * invV ? sh * 4 : sh * 0.25;
+                const sz2 = dh * invH >= dv * invV ? sv * 0.25 : sv * 4;
+                toScaled(TA, ta * 9, S1, sx2, sz2);
+                toScaled(TB, tb * 9, S2, sx2, sz2);
+                const r2 = triTriDistance(S1, 0, S2, 0, (sx2 * h) ** 2 * bestM * bestM + (sz2 * v) ** 2 * bestM * bestM + 1e-18);
+                if (r2 && !r2.hit) {
+                  const pA1 = toWorld(r.pA, sh, sv), pB1 = toWorld(r.pB, sh, sv);
+                  const pA2 = toWorld(r2.pA, sx2, sz2), pB2 = toWorld(r2.pB, sx2, sz2);
+                  for (let step = 1; step <= 8; step++) {
+                    const t = step / 8, it = 1 - t;
+                    const qA = [pA1[0] * it + pA2[0] * t, pA1[1] * it + pA2[1] * t, pA1[2] * it + pA2[2] * t];
+                    const qB = [pB1[0] * it + pB2[0] * t, pB1[1] * it + pB2[1] * t, pB1[2] * it + pB2[2] * t];
+                    const dp = sub(qA, qB);
+                    const qh = flat ? Math.hypot(dp[0], dp[1]) : Math.hypot(dot(dp, E1), dot(dp, E2));
+                    const qv = flat ? Math.abs(dp[2]) : Math.abs(dot(dp, ax));
+                    const qm = metric(qh, qv);
+                    if (qm < bestM) { bestM = qm; bestPA = qA; bestPB = qB; bestDH = qh; bestDV = qv; }
+                  }
+                }
+              }
+            }
+          }
+          if (hit && (!collectHits || hits.length >= maxHits)) break;
+        }
+      } else if (nB.left < 0 || (nA.left >= 0 && boxArea(nA.b) >= boxArea(nB.b))) {
+        const dL = boxAniso(nodesA[nA.left].b, nB.b);
+        if (dL <= lim) heapPush(heap, {a: nA.left, b: cur.b, dSq: dL});
+        const dR = boxAniso(nodesA[nA.right].b, nB.b);
+        if (dR <= lim) heapPush(heap, {a: nA.right, b: cur.b, dSq: dR});
+      } else {
+        const dL = boxAniso(nA.b, nodesB[nB.left].b);
+        if (dL <= lim) heapPush(heap, {a: cur.a, b: nB.left, dSq: dL});
+        const dR = boxAniso(nA.b, nodesB[nB.right].b);
+        if (dR <= lim) heapPush(heap, {a: cur.a, b: nB.right, dSq: dR});
+      }
+    }
+
+    let contained = null;
+    if (!hit && rootSq <= EPS * EPS && opts.containment !== false) {
+      const pAB = findContainedPoint(bvhA, bvhB);
+      if (pAB) { hit = true; contained = "a-in-b"; bestM = 0; bestPA = pAB; bestPB = pAB; }
+      else {
+        const pBA = findContainedPoint(bvhB, bvhA);
+        if (pBA) { hit = true; contained = "b-in-a"; bestM = 0; bestPA = pBA; bestPB = pBA; }
+      }
+    }
+
+    if (hit) {
+      let contact = bestPA;
+      if (hits.length) {
+        let cx = 0, cy = 0, cz = 0;
+        for (const h of hits) { cx += h.pt[0]; cy += h.pt[1]; cz += h.pt[2]; }
+        contact = [cx / hits.length, cy / hits.length, cz / hits.length];
+      }
+      let penetration = 0;
+      if (opts.penetration !== false) {
+        const pen = computePenetration(bvhA, bvhB, hits);
+        penetration = pen.penetration;
+        if (contained && pen.pt) contact = pen.pt;
+      }
+      return {d: 0, dh: 0, dv: 0, pA: contact, pB: contact, hit: true, penetration, contained, tests};
+    }
+    if (!bestPA || bestM >= 1 - EPS) return null;
+    return {d: Math.hypot(bestDH, bestDV), dh: bestDH, dv: bestDV, pA: bestPA, pB: bestPB, hit: false, penetration: 0, contained: null, tests};
+  }
+
+  // ---------------------------------------------------------------- polygon helpers & triangulation
   function signedArea2(P) {
     let a = 0;
     for (let i = 0, j = P.length - 1; i < P.length; j = i++) a += P[j][0] * P[i][1] - P[i][0] * P[j][1];
@@ -593,40 +873,33 @@ globalThis.WaffleCollision3D = (() => {
     }
     return true;
   }
-  function pointInTri2(px, py, ax, ay, bx, by, cx, cy) {
-    const c1 = (bx - ax) * (py - ay) - (by - ay) * (px - ax);
-    const c2 = (cx - bx) * (py - by) - (cy - by) * (px - bx);
-    const c3 = (ax - cx) * (py - cy) - (ay - cy) * (px - cx);
-    return c1 >= -1e-12 && c2 >= -1e-12 && c3 >= -1e-12;
-  }
-  function earClip(P) {
-    const n = P.length;
-    if (n < 3) return [];
-    const idx = [];
-    for (let i = 0; i < n; i++) idx.push(i);
-    const out = [];
-    let guard = n * n + 8;
-    while (idx.length > 3 && guard-- > 0) {
-      let clipped = false;
-      for (let i = 0; i < idx.length; i++) {
-        const ip = idx[(i + idx.length - 1) % idx.length], ic = idx[i], inx = idx[(i + 1) % idx.length];
-        const a = P[ip], b = P[ic], c = P[inx];
-        if ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]) <= 1e-12) continue;
-        let ok = true;
-        for (let j = 0; j < idx.length; j++) {
-          const k = idx[j];
-          if (k === ip || k === ic || k === inx) continue;
-          if (pointInTri2(P[k][0], P[k][1], a[0], a[1], b[0], b[1], c[0], c[1])) { ok = false; break; }
-        }
-        if (ok) { out.push(ip, ic, inx); idx.splice(i, 1); clipped = true; break; }
-      }
-      if (!clipped) break;
+  let cachedTriangulate = null;
+  function triangulateRings(rings) {
+    if (!cachedTriangulate) {
+      cachedTriangulate = globalThis.WaffleSTEPImport?.core?.()?.triangulate || globalThis.WaffleSTEP?.triangulate || null;
     }
-    if (idx.length === 3) out.push(idx[0], idx[1], idx[2]);
+    if (cachedTriangulate) {
+      try { return cachedTriangulate(rings); } catch {
+        if (rings.length > 1) { try { return cachedTriangulate([rings[0]]); } catch { /* fall through */ } }
+      }
+    }
+    const n = (rings[0]?.length || 0) >> 1, out = [];
+    for (let k = 1; k + 1 < n; k++) out.push(0, k, k + 1);
     return out;
   }
+  function cleanRing2(raw, ccw) {
+    const out = [];
+    for (let i = 0; i < raw.length; i++) {
+      const p = raw[i], q = raw[(i + 1) % raw.length];
+      if (Math.hypot(p[0] - q[0], p[1] - q[1]) > 1e-9) out.push(p);
+    }
+    if (out.length < 3) return null;
+    const area = signedArea2(out);
+    if (Math.abs(area) <= 1e-12) return null;
+    return (ccw ? area < 0 : area > 0) ? out.slice().reverse() : out;
+  }
 
-  // Triangulate a prism body {pts, z0, z1, M} into a closed world-space triangle array + BVH.
+  // Triangulate a prism body {pts, holes, z0, z1, M} into a closed world-space triangle array + BVH.
   function prismBVH(b, lift = false) {
     let z0 = b.z0, z1 = b.z1;
     if (lift) {
@@ -634,18 +907,33 @@ globalThis.WaffleCollision3D = (() => {
       else if (z1 <= 0 && z1 > -SEAT) z1 = Math.max(z0, -SEAT);
       if (!(z1 > z0)) return null;
     }
-    const clean = [];
-    for (let i = 0; i < b.pts.length; i++) {
-      const p = b.pts[i], q = b.pts[(i + 1) % b.pts.length];
-      if (Math.hypot(p[0] - q[0], p[1] - q[1]) > 1e-9) clean.push(p);
+    const outer = cleanRing2(b.pts, true);
+    if (!outer) return null;
+    const rings = [outer];
+    if (b.holes?.length) {
+      for (const h of b.holes) {
+        const ch = cleanRing2(h, false);
+        if (ch) rings.push(ch);
+      }
     }
-    if (clean.length < 3) return null;
-    const pts = signedArea2(clean) < 0 ? clean.slice().reverse() : clean;
-    const cap = earClip(pts), n = pts.length;
+    const flatRings = rings.map(r => {
+      const f = new Float64Array(r.length * 2);
+      for (let i = 0; i < r.length; i++) { f[i * 2] = r[i][0]; f[i * 2 + 1] = r[i][1]; }
+      return f;
+    });
+    const cap = triangulateRings(flatRings);
     const {point} = globalThis.WaffleGeometry.affine3D;
-    const bot = pts.map(q => point(b.M, [q[0], q[1], z0]));
-    const top = pts.map(q => point(b.M, [q[0], q[1], z1]));
-    const numTris = (cap.length / 3) * 2 + n * 2;
+    const bot = [], top = [], ringStarts = [];
+    let wallCount = 0;
+    for (const r of rings) {
+      ringStarts.push([bot.length, r.length]);
+      wallCount += r.length;
+      for (const q of r) {
+        bot.push(point(b.M, [q[0], q[1], z0]));
+        top.push(point(b.M, [q[0], q[1], z1]));
+      }
+    }
+    const numTris = (cap.length / 3) * 2 + wallCount * 2;
     const T = new Float64Array(numTris * 9);
     let o = 0;
     const emit = (u, v, w) => { T[o++] = u[0]; T[o++] = u[1]; T[o++] = u[2]; T[o++] = v[0]; T[o++] = v[1]; T[o++] = v[2]; T[o++] = w[0]; T[o++] = w[1]; T[o++] = w[2]; };
@@ -653,21 +941,20 @@ globalThis.WaffleCollision3D = (() => {
       emit(top[cap[i]], top[cap[i + 1]], top[cap[i + 2]]);
       emit(bot[cap[i]], bot[cap[i + 2]], bot[cap[i + 1]]);
     }
-    for (let i = 0; i < n; i++) {
-      const j = (i + 1) % n;
-      emit(bot[i], bot[j], top[j]);
-      emit(bot[i], top[j], top[i]);
+    for (const [s, n] of ringStarts) {
+      for (let i = 0; i < n; i++) {
+        const j = (i + 1) % n;
+        emit(bot[s + i], bot[s + j], top[s + j]);
+        emit(bot[s + i], top[s + j], top[s + i]);
+      }
     }
-    // Interior sample point (centroid of first cap triangle, mid-height) for containment tests.
-    let sample = [(bot[0][0] + top[0][0]) * 0.5, (bot[0][1] + top[0][1]) * 0.5, (bot[0][2] + top[0][2]) * 0.5];
-    if (cap.length >= 3) {
-      const a = pts[cap[0]], c = pts[cap[1]], d = pts[cap[2]];
-      sample = point(b.M, [(a[0] + c[0] + d[0]) / 3, (a[1] + c[1] + d[1]) / 3, (z0 + z1) * 0.5]);
-    }
-    return buildBVH(T, [sample]);
+    return buildBVH(T);
   }
 
   // Transform tessellated STEP parts into a world-space triangle array + BVH.
+  // When `lift` is true (folded-board check), clip/exclude triangles below z_local <= SEAT
+  // in the part's local mounting frame instead of shifting the whole STEP mesh upward,
+  // so through-hole leads and seating faces never false-positive against their own board.
   function stepBVH(b, lift = false) {
     const parts = b.stepResult?.parts;
     if (!parts?.length) return null;
@@ -675,27 +962,61 @@ globalThis.WaffleCollision3D = (() => {
     for (const g of parts) totalTris += (g.indices?.length || 0) / 3;
     if (totalTris <= 0) return null;
     const W = b.stepMatrix;
-    const lx = lift ? b.M[8] * SEAT : 0, ly = lift ? b.M[9] * SEAT : 0, lz = lift ? b.M[10] * SEAT : 0;
-    const T = new Float64Array(totalTris * 9);
-    const samples = [];
     const m0 = W[0], m1 = W[1], m2 = W[2], m4 = W[4], m5 = W[5], m6 = W[6], m8 = W[8], m9 = W[9], m10 = W[10];
-    const m12 = W[12] + lx, m13 = W[13] + ly, m14 = W[14] + lz;
-    let o = 0;
+    const m12 = W[12], m13 = W[13], m14 = W[14];
+    if (!lift) {
+      const T = new Float64Array(totalTris * 9);
+      let o = 0;
+      for (const g of parts) {
+        const P = g.positions, I = g.indices;
+        if (!I?.length) continue;
+        for (let i = 0; i < I.length; i++) {
+          const v = I[i] * 3, px = P[v], py = P[v + 1], pz = P[v + 2];
+          T[o++] = m0 * px + m4 * py + m8 * pz + m12;
+          T[o++] = m1 * px + m5 * py + m9 * pz + m13;
+          T[o++] = m2 * px + m6 * py + m10 * pz + m14;
+        }
+      }
+      return buildBVH(T);
+    }
+    const ox = b.M[12], oy = b.M[13], oz = b.M[14];
+    const nx = b.M[8], ny = b.M[9], nz = b.M[10];
+    const out = [];
+    const lerp = (a, bPt, da, db) => {
+      const t = da / (da - db);
+      return [a[0] + (bPt[0] - a[0]) * t, a[1] + (bPt[1] - a[1]) * t, a[2] + (bPt[2] - a[2]) * t];
+    };
+    const pushTri = (a, bPt, c) => {
+      out.push(a[0], a[1], a[2], bPt[0], bPt[1], bPt[2], c[0], c[1], c[2]);
+    };
     for (const g of parts) {
       const P = g.positions, I = g.indices;
       if (!I?.length) continue;
-      let sx = 0, sy = 0, sz = 0, sc = 0;
-      for (let i = 0; i < I.length; i++) {
-        const v = I[i] * 3, px = P[v], py = P[v + 1], pz = P[v + 2];
-        const wx = m0 * px + m4 * py + m8 * pz + m12;
-        const wy = m1 * px + m5 * py + m9 * pz + m13;
-        const wz = m2 * px + m6 * py + m10 * pz + m14;
-        T[o++] = wx; T[o++] = wy; T[o++] = wz;
-        if (sc < 12) { sx += wx; sy += wy; sz += wz; sc++; }
+      for (let i = 0; i < I.length; i += 3) {
+        const v0 = I[i] * 3, v1 = I[i + 1] * 3, v2 = I[i + 2] * 3;
+        const p0 = [m0 * P[v0] + m4 * P[v0 + 1] + m8 * P[v0 + 2] + m12, m1 * P[v0] + m5 * P[v0 + 1] + m9 * P[v0 + 2] + m13, m2 * P[v0] + m6 * P[v0 + 1] + m10 * P[v0 + 2] + m14];
+        const p1 = [m0 * P[v1] + m4 * P[v1 + 1] + m8 * P[v1 + 2] + m12, m1 * P[v1] + m5 * P[v1 + 1] + m9 * P[v1 + 2] + m13, m2 * P[v1] + m6 * P[v1 + 1] + m10 * P[v1 + 2] + m14];
+        const p2 = [m0 * P[v2] + m4 * P[v2 + 1] + m8 * P[v2 + 2] + m12, m1 * P[v2] + m5 * P[v2 + 1] + m9 * P[v2 + 2] + m13, m2 * P[v2] + m6 * P[v2 + 1] + m10 * P[v2 + 2] + m14];
+        const d0 = (p0[0] - ox) * nx + (p0[1] - oy) * ny + (p0[2] - oz) * nz - SEAT;
+        const d1 = (p1[0] - ox) * nx + (p1[1] - oy) * ny + (p1[2] - oz) * nz - SEAT;
+        const d2 = (p2[0] - ox) * nx + (p2[1] - oy) * ny + (p2[2] - oz) * nz - SEAT;
+        const in0 = d0 > 0, in1 = d1 > 0, in2 = d2 > 0;
+        const cnt = (in0 ? 1 : 0) + (in1 ? 1 : 0) + (in2 ? 1 : 0);
+        if (cnt === 0) continue;
+        if (cnt === 3) { pushTri(p0, p1, p2); continue; }
+        // Sutherland-Hodgman clip against z_local >= SEAT preserving triangle winding.
+        if (cnt === 1) {
+          if (in0) pushTri(p0, lerp(p0, p1, d0, d1), lerp(p0, p2, d0, d2));
+          else if (in1) pushTri(p1, lerp(p1, p2, d1, d2), lerp(p1, p0, d1, d0));
+          else pushTri(p2, lerp(p2, p0, d2, d0), lerp(p2, p1, d2, d1));
+        } else {
+          if (!in0) { const q1 = lerp(p1, p0, d1, d0), q2 = lerp(p2, p0, d2, d0); pushTri(p1, p2, q2); pushTri(p1, q2, q1); }
+          else if (!in1) { const q2 = lerp(p2, p1, d2, d1), q0 = lerp(p0, p1, d0, d1); pushTri(p2, p0, q0); pushTri(p2, q0, q2); }
+          else { const q0 = lerp(p0, p2, d0, d2), q1 = lerp(p1, p2, d1, d2); pushTri(p0, p1, q1); pushTri(p0, q1, q0); }
+        }
       }
-      if (sc > 0) samples.push([sx / sc, sy / sc, sz / sc]);
     }
-    return buildBVH(T, samples);
+    return out.length ? buildBVH(new Float64Array(out)) : null;
   }
 
   function bvhOf(b, lift = false) {
@@ -714,10 +1035,10 @@ globalThis.WaffleCollision3D = (() => {
     const S = globalThis.WaffleSTEP, A = globalThis.WaffleGeometry.affine3D, t0 = now();
     if (!S) throw Error("Component clearance needs the 3D geometry module (step-export.js).");
     const t = o.t > 0 ? Math.min(1, o.t) : 0, folded = t > 0 && !!globalThis.WaffleFlexFold?.hasBends?.(doc);
-    const m = S.model(projectOf(doc, defs, o.project), doc, {holes: false, vias: false, copper: false, silk: false, bodyEnvelopes: true, fold: folded ? t : 0, variant: o.variant});
+    const m = S.model(projectOf(doc, defs, o.project), doc, {holes: folded, vias: false, copper: false, silk: false, bodyEnvelopes: o.mode === "authored", fold: folded ? t : 0, variant: o.variant});
     const list = [], items = new Map((doc.items || []).map(i => [i.id, i]));
     for (const p of m.parts) {
-      let pts, z0, z1, stepResult = null, stepMatrix = null, hasStepMesh = false;
+      let pts, holes = null, z0, z1, stepResult = null, stepMatrix = null, hasStepMesh = false;
       if (p.source === "model") {
         // Real tessellated STEP geometry when available (and not in explicit box mode).
         const tm = typeof o.modelMesh === "function" ? o.modelMesh(p.model.asset || p.model.text, p.model.text)
@@ -733,14 +1054,20 @@ globalThis.WaffleCollision3D = (() => {
           hasStepMesh = true;
         }
       } else {
-        const f = S.flattenLoop(p.body.loops[0], 0.02); pts = [];
-        for (let i = 0; i < f.length; i += 2) pts.push([f[i], f[i + 1]]);
+        const flatLoops = p.body.loops.map(lp => {
+          const f = S.flattenLoop(lp, 0.02), r = [];
+          for (let i = 0; i < f.length; i += 2) r.push([f[i], f[i + 1]]);
+          return r;
+        }).filter(r => r.length >= 3);
+        pts = flatLoops[0] || [];
+        holes = flatLoops.length > 1 ? flatLoops.slice(1) : null;
         z0 = p.body.z0; z1 = p.body.z1;
       }
       if (o.mode === "boxes") {
         let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
         for (const q of pts) { x0 = Math.min(x0, q[0]); y0 = Math.min(y0, q[1]); x1 = Math.max(x1, q[0]); y1 = Math.max(y1, q[1]); }
         pts = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+        holes = null;
       }
       if (pts.length < 3 || !(z1 > z0)) continue;
       const M = Array.from(p.matrix);
@@ -775,8 +1102,8 @@ globalThis.WaffleCollision3D = (() => {
       const geometry = hasStepMesh ? "step" : o.mode === "boxes" ? "box" : "prism";
       list.push({
         id: p.id, item: it, ref: p.ref, side: p.side, source: p.source, component: it?.kind === "part",
-        authoredSolid, M, pts, z0, z1, box, index: list.length, xy: it ? [it.x, it.y] : [M[12], -M[13]],
-        hasStepMesh, stepResult, stepMatrix, geometry, convex: !hasStepMesh && isConvexPoly(pts)
+        authoredSolid, M, pts, holes, z0, z1, box, index: list.length, xy: it ? [it.x, it.y] : [M[12], -M[13]],
+        hasStepMesh, stepResult, stepMatrix, geometry, convex: !hasStepMesh && !holes?.length && isConvexPoly(pts)
       });
     }
     return {list, model: m, folded, t: folded ? t : 0, ms: now() - t0};
@@ -900,27 +1227,27 @@ globalThis.WaffleCollision3D = (() => {
   }
 
   // ---------------------------------------------------------------- board & enclosure BVHs
+  const DEFAULT_ENCLOSURE_GAP = 1;
+  const enclosureGapOf = (explicitGap, doc, enc, fallback = DEFAULT_ENCLOSURE_GAP) =>
+    Math.max(0, +(explicitGap ?? doc?.mcad?.enclosure?.gap ?? enc?.gap ?? fallback));
+
   function boardBVH(model) {
     const S = globalThis.WaffleSTEP;
     const mesh = S.mesh({...model, parts: [], layers: []}, {tolerance: 0.05});
     let total = 0;
     for (const p of mesh.parts) if (p.kind === "board" || p.kind === "stiffener") total += p.indices.length / 3;
-    const T = new Float64Array(total * 9), samples = [];
+    const T = new Float64Array(total * 9);
     let o = 0;
     for (const p of mesh.parts) {
       if (p.kind !== "board" && p.kind !== "stiffener") continue;
       const P = p.positions, I = p.indices;
       if (!I.length) continue;
-      let sx = 0, sy = 0, sz = 0, sc = 0;
       for (let i = 0; i < I.length; i++) {
         const v = I[i] * 3;
-        const x = P[v], y = P[v + 1], z = P[v + 2];
-        T[o++] = x; T[o++] = y; T[o++] = z;
-        if (sc < 12) { sx += x; sy += y; sz += z; sc++; }
+        T[o++] = P[v]; T[o++] = P[v + 1]; T[o++] = P[v + 2];
       }
-      if (sc > 0) samples.push([sx / sc, sy / sc, sz / sc]);
     }
-    return buildBVH(T, samples);
+    return buildBVH(T);
   }
 
   const embeddedEncCache = new Map();
@@ -929,7 +1256,9 @@ globalThis.WaffleCollision3D = (() => {
     const rz = Number.isFinite(+meta.rz) ? +meta.rz : 0;
     const key = text.length + "|" + off.join(",") + "|" + rz + "|" + text.slice(0, 64) + "|" + text.slice(-64);
     const hit = embeddedEncCache.get(key);
-    if (hit && hit.text === text) return hit.enc;
+    if (hit && hit.text === text) {
+      return {...hit.enc, name: String(meta.name || "Enclosure"), gap: meta.gap};
+    }
     const SI = globalThis.WaffleSTEPImport;
     if (!SI?.ensure) return null;
     const res = SI.ensure(text);
@@ -937,22 +1266,19 @@ globalThis.WaffleCollision3D = (() => {
     let total = 0;
     for (const p of res.parts) total += p.indices.length / 3;
     const T = new Float64Array(total * 9), b = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
-    const c = Math.cos(rz * D2R), s = Math.sin(rz * D2R), samples = [];
+    const c = Math.cos(rz * D2R), s = Math.sin(rz * D2R);
     let o = 0;
     for (const p of res.parts) {
       const P = p.positions, I = p.indices;
-      let sx = 0, sy = 0, sz = 0, sc = 0;
       for (let i = 0; i < I.length; i++) {
         const v = I[i] * 3;
         const x = P[v] * c - P[v + 1] * s + off[0], y = P[v] * s + P[v + 1] * c + off[1], z = P[v + 2] + off[2];
         T[o++] = x; T[o++] = y; T[o++] = z;
         if (x < b[0]) b[0] = x; if (y < b[1]) b[1] = y; if (z < b[2]) b[2] = z;
         if (x > b[3]) b[3] = x; if (y > b[4]) b[4] = y; if (z > b[5]) b[5] = z;
-        if (sc < 12) { sx += x; sy += y; sz += z; sc++; }
       }
-      if (sc > 0) samples.push([sx / sc, sy / sc, sz / sc]);
     }
-    const enc = {name: String(meta.name || "Enclosure"), tris: T, bbox: b, triangles: total, offset: off, rz, gap: meta.gap, bvh: buildBVH(T, samples)};
+    const enc = {name: String(meta.name || "Enclosure"), tris: T, bbox: b, triangles: total, offset: off, rz, gap: meta.gap, bvh: buildBVH(T)};
     if (embeddedEncCache.size > 16) embeddedEncCache.delete(embeddedEncCache.keys().next().value);
     embeddedEncCache.set(key, {text, enc});
     return enc;
@@ -962,19 +1288,23 @@ globalThis.WaffleCollision3D = (() => {
     if (!enc) return null;
     if (enc.bvh && enc.bvh.tris === enc.tris) return enc.bvh;
     if (enc.tris?.length) {
-      const samples = [];
-      if (enc.parts?.length && enc.matrix) {
-        const M = enc.matrix;
-        for (const p of enc.parts) {
-          if (!p.positions?.length) continue;
-          const px = p.positions[0], py = p.positions[1], pz = p.positions[2];
-          samples.push([M[0] * px + M[4] * py + M[8] * pz + M[12], M[1] * px + M[5] * py + M[9] * pz + M[13], M[2] * px + M[6] * py + M[10] * pz + M[14]]);
-        }
-      }
-      enc.bvh = buildBVH(enc.tris, samples);
+      enc.bvh = buildBVH(enc.tris);
       return enc.bvh;
     }
     return null;
+  }
+
+  // Keep a session-attached live enclosure synchronized with doc.mcad.enclosure after Undo/Redo.
+  function syncLiveEnclosure(doc, live) {
+    const stored = doc?.mcad?.enclosure;
+    if (!stored || !live?.raw?.length || !globalThis.WaffleMCADStep?.place) return;
+    if (stored.digest && live.digest && stored.digest !== live.digest) return;
+    const off = Array.isArray(stored.offset) ? stored.offset.map(v => +v || 0) : [0, 0, 0];
+    const rz = Number.isFinite(+stored.rz) ? +stored.rz : 0;
+    const lOff = live.offset || [0, 0, 0], lRz = live.rz || 0;
+    if (lOff[0] !== off[0] || lOff[1] !== off[1] || lOff[2] !== off[2] || lRz !== rz) {
+      globalThis.WaffleMCADStep.place(live, {offset: off, rz});
+    }
   }
 
   // Resolve an enclosure from opts.enclosure, WaffleMCADStep.current(doc), or doc.mcad.enclosure.text.
@@ -997,6 +1327,7 @@ globalThis.WaffleCollision3D = (() => {
     }
     const live = globalThis.WaffleMCADStep?.current?.(doc);
     if (live?.tris?.length) {
+      syncLiveEnclosure(doc, live);
       enclosureBVH(live);
       return {enc: live, missing: null};
     }
@@ -1022,7 +1353,7 @@ globalThis.WaffleCollision3D = (() => {
   function runEnclosurePass(doc, B, scoped, enc, opts = {}) {
     const encBvh = enclosureBVH(enc);
     if (!encBvh || !encBvh.count) return {findings: [], tests: 0};
-    const gapOf = opts.gapOf || (() => Math.max(0, +(opts.gap ?? doc?.mcad?.enclosure?.gap ?? 0)));
+    const gapOf = opts.gapOf || (() => enclosureGapOf(opts.gap, doc, enc));
     const ruleOf = opts.ruleOf || (() => null);
     const findings = [];
     let tests = 0;
@@ -1066,7 +1397,7 @@ globalThis.WaffleCollision3D = (() => {
           if (hit || (checkBoard !== "collision" && res.d < boardGap - EPS)) {
             const at = [res.pA[0], -res.pA[1]];
             findings.push({
-              a: {id: doc.id, ref: "Board", side: "Board", board: true, xy: at}, b: null,
+              a: {id: null, ref: "Board", side: "Board", board: true, xy: at}, b: null,
               rule: opts.boardRule || null, enclosure: enc.name || "Enclosure", board: true,
               kind: hit ? "enclosure-collision" : "enclosure",
               actual: hit ? 0 : res.d, required: boardGap, penetration: hit ? round4(res.penetration) : 0,
@@ -1084,7 +1415,7 @@ globalThis.WaffleCollision3D = (() => {
     const t0 = now();
     const resolved = enc ? resolveEnclosure(doc, {enclosure: enc}) : resolveEnclosure(doc, o);
     const target = resolved.enc;
-    const gap = Math.max(0, +(o.gap ?? doc?.mcad?.enclosure?.gap ?? 0));
+    const gap = enclosureGapOf(o.gap, doc, target);
     const tVal = o.t === "folded" ? 1 : o.t === "flat" ? 0 : (o.t > 0 ? Math.min(1, +o.t) : 0);
     const B = bodies(doc, defs, {t: tVal, mode: o.mode, project: o.project, variant: o.variant, modelMesh: o.modelMesh});
     if (!target) {
@@ -1157,8 +1488,10 @@ globalThis.WaffleCollision3D = (() => {
         stats.mesh++;
         const bvhA = bvhOf(a, false), bvhB = bvhOf(b, false);
         if (bvhA?.count && bvhB?.count) {
-          const maxR = parallel ? Math.max(h, v) : h;
-          const res = bvhMeshDistance(bvhA, bvhB, maxR, {collectHits: true, penetration: true});
+          const aniso = parallel && Math.abs(h - v) > EPS;
+          const res = aniso
+            ? bvhMeshDistanceAniso(bvhA, bvhB, fa, h, v, {collectHits: true, penetration: true})
+            : bvhMeshDistance(bvhA, bvhB, h, {collectHits: true, penetration: true});
           if (!res) return;
           const hit = res.hit || res.d <= EPS;
           if (hit) {
@@ -1181,8 +1514,8 @@ globalThis.WaffleCollision3D = (() => {
             return;
           }
           const dp = sub(res.pA, res.pB);
-          const dh = Math.hypot(dot(dp, fa.E1), dot(dp, fa.E2));
-          const dv = Math.abs(dot(dp, fa.axis));
+          const dh = res.dh ?? Math.hypot(dot(dp, fa.E1), dot(dp, fa.E2));
+          const dv = res.dv ?? Math.abs(dot(dp, fa.axis));
           let kind = null, actual = res.d, required = h;
           if (dv <= EPS) {
             if (dh >= h - EPS) return;
@@ -1190,7 +1523,7 @@ globalThis.WaffleCollision3D = (() => {
           } else if (dh <= EPS) {
             if (dv >= v - EPS) return;
             kind = "vertical"; actual = dv; required = v;
-          } else if (Math.abs(h - v) <= EPS) {
+          } else if (!aniso) {
             if (res.d >= h - EPS) return;
             kind = "3d"; actual = res.d; required = h;
           } else {
@@ -1239,7 +1572,7 @@ globalThis.WaffleCollision3D = (() => {
           if (boxBoxDistSq(b.box, bBvh.box) > EPS * EPS) continue;
           const bodyBvh = bvhOf(b, true);
           if (!bodyBvh?.count) continue;
-          const res = bvhMeshDistance(bodyBvh, bBvh, 0, {collectHits: true, penetration: true, containment: false});
+          const res = bvhMeshDistance(bodyBvh, bBvh, 0, {collectHits: true, penetration: true, containment: true});
           stats.board += res?.tests || 1;
           if (res && (res.hit || res.d <= EPS)) {
             findings.push({
@@ -1257,12 +1590,7 @@ globalThis.WaffleCollision3D = (() => {
     if (enc) {
       const wantEnc = !rules || rules.some(r => r.enclosure !== false && (!B.folded ? r.fold !== "folded" : r.fold !== "flat"));
       if (wantEnc) {
-        const encGapFor = r => {
-          if (opts.enclosureGap != null) return +opts.enclosureGap;
-          if (r?.enclosureGap != null) return +r.enclosureGap;
-          if (doc?.mcad?.enclosure?.gap != null) return +doc.mcad.enclosure.gap;
-          return r ? H(r) : (opts.gap ?? 0);
-        };
+        const encGapFor = r => enclosureGapOf(opts.enclosureGap ?? r?.enclosureGap, doc, enc, r ? H(r) : (opts.gap ?? DEFAULT_ENCLOSURE_GAP));
         const encRuleFor = b => rules ? rules.find((x, k) => k < 30 && ((b.m1 | b.m2) >> k & 1) && x.enclosure !== false) : null;
         const boardRule = rules ? rules.find(x => x.enclosure !== false && x.board !== false) : null;
         const checkBoard = opts.enclosureBoard === false ? false
@@ -1312,8 +1640,20 @@ globalThis.WaffleCollision3D = (() => {
         (isCollision ? penText : ": " + fmt(f.actual) + ", minimum " + fmt(f.required)) +
         geomTag +
         (f.kind === "horizontal" && f.vertical > EPS ? "; vertical gap " + fmt(f.vertical) : "");
+      const subject = (f.enclosure || f.board || !f.b || passT) ? {
+        ...(f.enclosure ? {enclosure: f.enclosure} : null),
+        ...(f.board ? {board: true} : !f.b ? {target: "board"} : null),
+        ...(passT ? {folded: true} : null),
+        clearanceKey: [
+          f.board ? "board" : "",
+          f.enclosure ? "enc:" + f.enclosure : (!f.b ? "board" : ""),
+          passT ? "folded" : "flat"
+        ].filter(Boolean).join("|")
+      } : null;
       flag(overrideRule || f.rule, {
-        id: f.a.id, otherId: f.b?.id || f.a.id, title, what, detail,
+        id: f.board ? null : f.a.id,
+        otherId: f.board ? null : (f.b?.id || null),
+        title, what, detail,
         actual: f.actual, required: f.required, limit: "min",
         ...(isCollision && f.penetration != null ? {penetration: f.penetration} : null),
         at: f.at, otherAt: f.otherAt, at3d: f.at3d, otherAt3d: f.otherAt3d,
@@ -1321,6 +1661,7 @@ globalThis.WaffleCollision3D = (() => {
         ...(f.enclosure ? {enclosure: f.enclosure} : null),
         ...(f.board ? {board: true} : null),
         ...(f.geometry ? {geometry: f.geometry} : null),
+        ...(subject ? {subject} : null),
         refs: [f.a.ref, rhs]
       });
     }
@@ -1334,11 +1675,12 @@ globalThis.WaffleCollision3D = (() => {
     const passes = [{t: 0, rules: rules.filter(r => r.fold !== "folded" || !hasBends)}];
     if (hasBends) passes.push({t: foldedT, rules: rules.filter(r => r.fold !== "flat")});
     const seen = new Map();
+    const modeOf = r => r.mode === "boxes" ? "boxes" : r.mode === "authored" ? "authored" : "bodies";
     let models = 0, missingEnc = null;
     for (const pass of passes) {
       if (!pass.rules.length) continue;
-      for (const mode of [...new Set(pass.rules.map(r => r.mode === "boxes" ? "boxes" : "bodies"))]) {
-        const rs = pass.rules.filter(r => (r.mode === "boxes" ? "boxes" : "bodies") === mode);
+      for (const mode of [...new Set(pass.rules.map(modeOf))]) {
+        const rs = pass.rules.filter(r => modeOf(r) === mode);
         const res = check(doc, defs, {t: pass.t, rules: rs, mode, project, enclosure, enclosureGap});
         if (stats) {
           stats.candidates += res.stats.pairs + (res.stats.enclosure || 0);
@@ -1364,7 +1706,7 @@ globalThis.WaffleCollision3D = (() => {
       if (missing) notes?.push?.("Enclosure \"" + missing + "\" is referenced but not loaded; reload it in the MCAD panel to check enclosure clearance.");
       return null;
     }
-    const gap = Math.max(0, +(enclosureGap ?? doc?.mcad?.enclosure?.gap ?? enc.gap ?? 1));
+    const gap = enclosureGapOf(enclosureGap, doc, enc);
     const hasBends = !!globalThis.WaffleFlexFold?.hasBends?.(doc);
     const foldedT = foldProgress > 0 ? Math.min(1, +foldProgress) : 1;
     const rule = {id: "enclosure-clearance", type: "componentClearance", name: "EnclosureClearance", label: "Enclosure Clearance"};

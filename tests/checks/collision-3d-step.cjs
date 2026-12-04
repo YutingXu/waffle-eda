@@ -11,6 +11,7 @@ for (const m of [
   "component-classes", "query", "rules", "stackup", "board-shape", "rigid-flex",
   "zip", "fab-outputs", "step-export", "flex-fold", "step-import", "collision-3d",
   "pcb-edit", "mcad-xml", "mcad", "mcad-idx", "mcad-step",
+  "nav-common", "checks", "waivers", "drc-waivers", "problem-marks", "drc-markers", "drc-inspector",
   "drc", "drc-fixes", "drc-online", "drc-worker"
 ]) require(appFile(m + ".js"));
 
@@ -442,16 +443,351 @@ function makeRigidFlexBoard(angle, items, lib, bendX = 50, radius = 2) {
   assert.equal(plainRes.violations.length, 0);
   assert.equal(plainRes.rules.length, 0, "no synthetic enclosure rule when board has no enclosure");
 
-  // (f) DRC Worker batch path (WaffleDRCWorker.check):
+  // (f) DRC Worker batch path (WaffleDRCWorker.check) + enclosure BVH cache:
   doc.rules = set;
   Promise.resolve(WaffleDRCWorker.check(project, doc, defs, {
     operation: "report", types: ["componentClearance"], preferences: {}, version: {seq: 1}
-  }, {})).then(out => {
+  }, {})).then(async out => {
     const wViols = out.result.violations.filter(v => v.type === "componentClearance" && v.enclosure === "housing.step" && v.folded);
     assert.ok(wViols.length >= 1, "WaffleDRCWorker batch report returns folded STEP enclosure violations");
+
+    // Verify worker caches enclosure BVH across repeated calls (including cached:true payload without tris).
+    const liveWorkerEnc = MCST.enclosure(LID_ENC_STEP, {name: "cached-housing.step", offset: [0, 0, 0], rz: 0});
+    const noTextDoc = {...doc, mcad: {version: 1, enclosure: {name: "cached-housing.step", digest: liveWorkerEnc.digest, offset: [0, 0, 0], rz: 0, gap: 0.5}}};
+    const noTextProj = {...project, documents: [noTextDoc]};
+    const encKey = liveWorkerEnc.digest + "|0,0,0|0|" + liveWorkerEnc.tris.length;
+    const w1 = await WaffleDRCWorker.check(noTextProj, noTextDoc, defs, {
+      operation: "report", types: ["componentClearance"], preferences: {}, version: {seq: 1},
+      enclosure: {name: liveWorkerEnc.name, digest: liveWorkerEnc.digest, offset: [0, 0, 0], rz: 0, key: encKey, tris: liveWorkerEnc.tris, bbox: liveWorkerEnc.bbox, gap: 0.5}
+    }, {});
+    assert.ok(w1.result.violations.some(v => v.enclosure === "cached-housing.step" && v.folded), "first worker check with live enclosure finds violation");
+    const w2 = await WaffleDRCWorker.check(noTextProj, noTextDoc, defs, {
+      operation: "report", types: ["componentClearance"], preferences: {}, version: {seq: 2},
+      enclosure: {cached: true, key: encKey, name: "renamed-housing.step", digest: liveWorkerEnc.digest, offset: [0, 0, 0], rz: 0, gap: 0.5}
+    }, {});
+    assert.ok(w2.result.violations.some(v => v.enclosure === "renamed-housing.step" && v.folded), "second worker check reuses cached enclosure BVH without tris");
+
     console.log("collision-3d-step ok");
   }).catch(err => {
     console.error(err);
     process.exit(1);
   });
+}
+
+// ============================================================================
+// 7. Regression tests for PR #321 code review findings
+// ============================================================================
+
+// 7.1 Finding #1a: Concave C-bracket with a pin cleanly inside the cavity (0.5 mm air gap) -> 0 false positives!
+{
+  // C-bracket outer [-6..6, -6..6], inner cavity opening on +X: X in [-3..6], Y in [-3..3], Z in [0..5].
+  // Averaging the first 12 vertices lands right inside the empty cavity!
+  const C_BRACKET_STEP = makeStepSolids("CBracket", [{
+    name: "CBody",
+    loops: [loopFromPts([[-6, -6], [6, -6], [6, -3], [-3, -3], [-3, 3], [6, 3], [6, 6], [-6, 6]])],
+    z0: 0, z1: 5
+  }]);
+  // Pin 2x2x3 centered at local (0, 0) -> X in [-1..1], Y in [-1..1], inside the cavity with 2.0 mm clearance on -X, -Y, +Y.
+  // Shift pin to local (-1.5, 0) -> X in [-2.5..-0.5], Y in [-1..1]: exact 0.5 mm air gap to inner back wall X = -3!
+  const lib = [
+    stepDef("cBracket", C_BRACKET_STEP),
+    stepDef("pin", cubeStep(2, 2, 3, "Pin"))
+  ];
+  const {doc, defs, project} = makeFlatBoard([
+    {def: "cBracket", ref: "J1", x: 30, y: 30},
+    {def: "pin", ref: "U1", x: 28.5, y: 30}
+  ], lib);
+  const clear = C.check(doc, defs, {gap: 0.25, vertical: 0.25, project});
+  assert.equal(clear.findings.length, 0, "concave C-bracket with pin in cavity (0.5 mm air gap) reports 0 collisions");
+  const tight = C.check(doc, defs, {gap: 0.6, vertical: 0.6, project});
+  assert.equal(tight.findings.length, 1, "tighter clearance detects exact 0.5 mm air gap inside C-bracket cavity");
+  near(tight.findings[0].actual, 0.5, 1e-3, "C-bracket cavity gap");
+}
+
+// 7.2 Finding #1b: Multi-solid same-color STEP model where solid #2 is completely inside another solid -> 1 collision!
+{
+  // Two disconnected posts in ONE same-color STEP part:
+  // Post1 at X in [-10..-8], Y in [-1..1], Z in [0..3] (outside);
+  // Post2 at X in [4..6], Y in [-1..1], Z in [1..2] (completely contained inside Block!).
+  const TWO_POSTS_STEP = makeStepSolids("TwoPosts", [
+    {name: "Post1", loops: [rectLoop(-10, -1, -8, 1)], z0: 0, z1: 3},
+    {name: "Post2", loops: [rectLoop(4, -1, 6, 1)], z0: 1, z1: 2}
+  ]);
+  const BLOCK_STEP = makeStepSolids("Block", [
+    {name: "Block", loops: [rectLoop(2, -4, 8, 4)], z0: 0, z1: 5}
+  ]);
+  const lib = [stepDef("posts", TWO_POSTS_STEP), stepDef("block", BLOCK_STEP)];
+  const {doc, defs, project} = makeFlatBoard([
+    {def: "posts", ref: "U1", x: 30, y: 30},
+    {def: "block", ref: "U2", x: 30, y: 30}
+  ], lib);
+  const res = C.check(doc, defs, {gap: 0.25, vertical: 0.25, project});
+  assert.equal(res.findings.length, 1, "multi-solid STEP model with post #2 completely inside block reports 1 collision");
+  assert.equal(res.findings[0].kind, "collision");
+  assert.ok(res.findings[0].penetration >= 1 - 1e-3, "contained post #2 reports penetration depth: " + res.findings[0].penetration);
+}
+
+// 7.3 Finding #2: Altium-imported footprint.bodies3d STEP models use real STEP geometry (not 2D envelope)!
+{
+  const altiumStepDef = {
+    id: "altL", name: "altL", prefix: "U",
+    footprint: {
+      name: "altL",
+      pads: [{number: "1", x: 0, y: 0, w: 0.8, h: 0.8}],
+      bodyModels: [{id: "stepL", stepText: L_BRACKET_STEP}],
+      bodies3d: [{
+        type: "step", side: "Top", ownerSide: "Top", modelId: "stepL",
+        at: [0, 0], angle: 0, dz: 0, rotation: [0, 0, 0],
+        minZ: 0, maxZ: 4,
+        rings: [[[-5, -5], [5, -5], [5, 5], [-5, 5]]]
+      }]
+    }
+  };
+  const lib = [altiumStepDef, stepDef("cube4", cubeStep(4, 4, 3, "Cube4"))];
+  const {doc, defs, project} = makeFlatBoard([
+    {def: "altL", ref: "U1", x: 30, y: 30},
+    {def: "cube4", ref: "U2", x: 32, y: 28}
+  ], lib);
+  const B = C.bodies(doc, defs, {project});
+  const altBody = B.list.find(b => b.ref === "U1");
+  assert.equal(altBody.source, "model", "Altium bodies3d STEP emits source:'model' in bodies mode");
+  assert.equal(altBody.hasStepMesh, true, "Altium bodies3d STEP builds real STEP mesh");
+  assert.equal(altBody.geometry, "step");
+  // Inside L-notch with 1.0 mm clearance -> 0 collisions (an envelope would falsely collide!).
+  assert.equal(C.check(doc, defs, {gap: 0.5, vertical: 0.5, project}).findings.length, 0,
+    "Altium bodies3d STEP uses real L-bracket geometry, not bounding envelope");
+  // Mode 'authored' preserves bodyEnvelopes: true semantics.
+  const BAuth = C.bodies(doc, defs, {mode: "authored", project});
+  assert.equal(BAuth.list.find(b => b.ref === "U1").source, "envelope", "mode:'authored' still emits envelope");
+}
+
+// 7.4 Finding #3: Online DRC skips componentClearance and drcEnclosure (runs strictly in Batch DRC)!
+{
+  const LID_ENC = makeStepSolids("OnlineEnc", [
+    {name: "Lid", loops: [rectLoop(-5, -35, 105, 5)], z0: 2, z1: 4}
+  ]);
+  const lib = [stepDef("tall", cubeStep(6, 6, 5, "Tall"))];
+  const {doc, defs, project} = makeFlatBoard([{def: "tall", ref: "U1", x: 30, y: 20}], lib);
+  doc.mcad = {version: 1, enclosure: {name: "low-lid.step", digest: "d1", bytes: LID_ENC.length, offset: [0, 0, 0], rz: 0, gap: 0.5, text: LID_ENC}};
+  const set = R.create();
+  set.list.push({
+    id: "cc-on", type: "componentClearance", name: "ComponentClearance", comment: "", enabled: true, priority: 1,
+    scope: WaffleDesignQueryRecord.selector("all"), scope2: WaffleDesignQueryRecord.selector("all"),
+    gap: 0.25, vertical: 0.25, mode: "bodies", fold: "both", board: true, enclosure: true, enclosureGap: 0.5
+  });
+  R.validate(set);
+  assert.equal(WaffleDRCOnline.NET_WIDE.has("componentClearance"), true, "componentClearance is in NET_WIDE");
+  const engine = WaffleDRCOnline.create();
+  const onlineRes = engine.update(doc, defs, set, {project});
+  assert.equal(onlineRes.violations.filter(v => v.type === "componentClearance").length, 0,
+    "online DRC never runs heavy componentClearance or drcEnclosure during live editing");
+  const onlineDefault = engine.update(doc, defs, R.create(), {project});
+  assert.equal(onlineDefault.violations.filter(v => v.type === "componentClearance").length, 0,
+    "online DRC with default rules skips standalone drcEnclosure");
+  // Batch DRC still finds the enclosure collision!
+  const batchRes = DRC.batch(doc, defs, R.create(), {project});
+  assert.ok(batchRes.violations.some(v => v.type === "componentClearance" && v.enclosure === "low-lid.step"),
+    "batch DRC still runs drcEnclosure");
+}
+
+// 7.5 Finding #4: Asymmetric h !== v (h=0.5, v=3.0) on bridge overhang and diagonal STEP pair!
+{
+  // Bridge posts at X in [-6..-4] and [4..6], top deck at Z in [4..6].
+  // Place a wide low part (6.6 x 3 x 3) centered at (40, 30):
+  //   - Horizontal gap to posts: (8 - 6.6)/2 = 0.7 mm >= h (0.5 mm) -> NON-VIOLATING horizontal!
+  //   - Vertical gap to top deck: 4.0 - 3.0 = 1.0 mm < v (3.0 mm) -> VIOLATING vertical!
+  const lib = [
+    stepDef("bridge", BRIDGE_STEP),
+    stepDef("wideLow", cubeStep(6.6, 3, 3, "WideLow")),
+    stepDef("c2", cubeStep(2, 2, 2, "C2"))
+  ];
+  const {doc, defs, project} = makeFlatBoard([
+    {def: "bridge", ref: "J1", x: 40, y: 30},
+    {def: "wideLow", ref: "U2", x: 40, y: 30}
+  ], lib);
+  const res = C.check(doc, defs, {gap: 0.5, vertical: 3.0, project});
+  assert.equal(res.findings.length, 1, "asymmetric h=0.5, v=3.0 detects vertical overhang violation despite closer 0.7 mm horizontal post");
+  assert.equal(res.findings[0].kind, "vertical");
+  near(res.findings[0].actual, 1.0, 1e-3, "vertical overhang distance");
+  assert.equal(res.findings[0].required, 3.0);
+
+  // Diagonal pair: dh = 1.8 < h=2.0 and dv = 2.6 < v=3.0, where Euclidean d = hypot(1.8, 2.6) = 3.162 > max(h, v) = 3.0!
+  const diagLib = [
+    stepDef("lo", cubeStep(2, 2, 2, "Lo")),
+    stepDef("hi", cubeStep(2, 2, 2, "Hi"), [0, 0, 4.6]) // Z in [4.6..6.6], dv = 2.6 above Lo [0..2]
+  ];
+  // Lo at x=20 (X [19..21]), Hi at x=23.8 (X [22.8..24.8]) -> dh = 1.8, dv = 2.6!
+  const diag = makeFlatBoard([
+    {def: "lo", ref: "U1", x: 20, y: 20},
+    {def: "hi", ref: "U2", x: 23.8, y: 20}
+  ], diagLib);
+  const diagRes = C.check(diag.doc, diag.defs, {gap: 2.0, vertical: 3.0, project: diag.project});
+  assert.equal(diagRes.findings.length, 1, "diagonal pair with dh=1.8<2.0, dv=2.6<3.0 (d=3.16>max(h,v)) is NOT pruned");
+  near(diagRes.findings[0].horizontal, 1.8, 1e-3, "diagonal dh");
+  near(diagRes.findings[0].vertical, 2.6, 1e-3, "diagonal dv");
+}
+
+// 7.6 Finding #5: Coplanar/touching triTriDistance(..., 0) & bvhMeshDistance(..., 0)!
+{
+  const T1 = new Float64Array([0, 0, 0, 4, 0, 0, 0, 4, 0]);
+  const T2 = new Float64Array([1, 1, 0, 5, 1, 0, 1, 5, 0]);
+  const T2Eps = new Float64Array([1, 1, 1e-16, 5, 1, 1e-16, 1, 5, 1e-16]);
+  const rExact = C.triTriDistance(T1, 0, T2, 0, 0);
+  assert.ok(rExact && rExact.hit && rExact.dSq === 0, "coplanar overlapping triangles hit with maxDistSq === 0");
+  const rNoise = C.triTriDistance(T1, 0, T2Eps, 0, 0);
+  assert.ok(rNoise && rNoise.hit && rNoise.dSq === 0, "coplanar triangles with 1e-16 plane noise hit with maxDistSq === 0");
+  // Touching boxes sharing face X = 4 with maxDist = 0:
+  const bA = C.buildBVH(MCST.enclosure(cubeStep(4, 4, 4, "A"), {offset: [2, 2, 0]}).tris);
+  const bB = C.buildBVH(MCST.enclosure(cubeStep(4, 4, 4, "B"), {offset: [6, 2, 0]}).tris);
+  const touch = C.bvhMeshDistance(bA, bB, 0);
+  assert.ok(touch && touch.hit && touch.d === 0, "face-touching boxes hit with maxDist === 0");
+}
+
+// 7.7 Finding #6: Deep finely tessellated cylinder penetration depth!
+{
+  const CYL_STEP = makeStepSolids("Cyl", [{
+    name: "Cyl", loops: [S.circleLoop([0, 0], 2, true)], z0: 0, z1: 8
+  }]);
+  const BLK_STEP = makeStepSolids("Blk", [{
+    name: "Blk", loops: [rectLoop(-10, -10, 10, 10)], z0: 0, z1: 10
+  }]);
+  // Cylinder spans Z [7..15], penetrating 3.0 mm into Block Z [0..10] (center at X=0, Y=0, far from block side walls).
+  const cylBvh = C.buildBVH(MCST.enclosure(CYL_STEP, {offset: [0, 0, 7]}).tris);
+  const blkBvh = C.buildBVH(MCST.enclosure(BLK_STEP, {offset: [0, 0, 0]}).tris);
+  assert.ok(cylBvh.count >= 40, "finely tessellated cylinder has many triangles: " + cylBvh.count);
+  const penRes = C.bvhMeshDistance(cylBvh, blkBvh, 1);
+  assert.ok(penRes && penRes.hit, "cylinder penetrates block");
+  assert.ok(penRes.penetration >= 2.9 && penRes.penetration <= 3.05,
+    "deep cylinder penetration depth is ~3.0 mm, not underestimated: " + penRes.penetration);
+}
+
+// 7.8 Finding #7: Board-vs-Enclosure waiver safety, distinct waiver keys, and drc-inspector objects!
+{
+  const LID_ENC = makeStepSolids("WaiverEnc", [
+    {name: "Lid", loops: [rectLoop(-5, -35, 105, 5)], z0: 12, z1: 13}
+  ]);
+  const lib = [stepDef("sPart", cubeStep(6, 6, 2, "SPart"))];
+  const {doc, defs, project} = makeRigidFlexBoard(90, [{def: "sPart", ref: "U3", x: 60, y: 15}], lib);
+  doc.mcad = {version: 1, enclosure: {name: "waiver-housing.step", digest: "w1", bytes: LID_ENC.length, offset: [0, 0, 0], rz: 0, gap: 0.5, text: LID_ENC}};
+  const res = DRC.batch(doc, defs, R.create(), {types: ["componentClearance"], project});
+  const boardViol = res.violations.find(v => v.board === true && v.enclosure === "waiver-housing.step");
+  const u3Viol = res.violations.find(v => !v.board && v.enclosure === "waiver-housing.step");
+  assert.ok(boardViol && u3Viol, "both Board and U3 enclosure violations present");
+  assert.equal(boardViol.id, null, "Board-vs-Enclosure emits id: null");
+  assert.equal(boardViol.otherId, null, "Board-vs-Enclosure emits otherId: null");
+  assert.equal(WaffleWaivers.canWaive(boardViol), false, "Board-vs-Enclosure is not waivable");
+  assert.equal(WaffleDRCWaivers.canWaive(boardViol), false, "DRCWaivers agrees Board-vs-Enclosure is not waivable");
+  assert.throws(() => WaffleWaivers.waive(project, boardViol, {doc}), /names no object/,
+    "waiving Board-vs-Enclosure does not crash with 'no longer on the board'");
+
+  // Distinct keys for flat vs folded vs board vs enclosure violations on the same component U3!
+  const kFoldEnc = WaffleChecks.fromDRC(u3Viol, doc.id).key;
+  const kFlatEnc = WaffleChecks.fromDRC({...u3Viol, folded: false, subject: {enclosure: "waiver-housing.step", clearanceKey: "enc:waiver-housing.step|flat"}}, doc.id).key;
+  const kFoldBoard = WaffleChecks.fromDRC({...u3Viol, enclosure: undefined, subject: {target: "board", folded: true, clearanceKey: "board|folded"}}, doc.id).key;
+  const kOtherEnc = WaffleChecks.fromDRC({...u3Viol, enclosure: "other.step", subject: {enclosure: "other.step", folded: true, clearanceKey: "enc:other.step|folded"}}, doc.id).key;
+  assert.equal(new Set([kFoldEnc, kFlatEnc, kFoldBoard, kOtherEnc]).size, 4,
+    "flat/folded/board/enclosure violations on the same component produce 4 distinct waiver keys");
+
+  // Waiving U3 vs waiver-housing.step (folded) must NOT waive U3 vs folded board!
+  WaffleWaivers.waive(project, u3Viol, {doc, note: "checked"});
+  const boardFake = {...u3Viol, enclosure: undefined, title: "U3 ↔ board (folded)", subject: {target: "board", folded: true, clearanceKey: "board|folded"}};
+  const matched = WaffleWaivers.match(project, [u3Viol, boardFake], {doc});
+  assert.equal(matched.waived.length, 1, "only the waived enclosure finding is waived");
+  assert.equal(matched.active.length, 1, "component-vs-folded-board stays active");
+  // WaffleChecks.merge must keep component-vs-enclosure and component-vs-folded-board separate!
+  const merged = WaffleChecks.merge([WaffleChecks.fromDRC(u3Viol, doc.id), WaffleChecks.fromDRC(boardFake, doc.id)]);
+  assert.equal(merged.length, 2, "WaffleChecks.merge keeps distinct 3D clearance findings on the same component separate");
+
+  // drc-inspector displays BOTH U3 and enclosure name!
+  const inspObjs = WaffleDRCInspector.objects(u3Viol);
+  assert.equal(inspObjs.length, 2, "inspector lists both component and enclosure");
+  assert.equal(inspObjs[0].id, u3Viol.id);
+  assert.match(inspObjs[1].text, /waiver-housing\.step/);
+  assert.equal(inspObjs[1].id, null);
+}
+
+// 7.9 Finding #8: Through-hole STEP pin on 90° folded board -> 0 false-positive board collisions!
+{
+  // THT connector: housing at Z [0..4], through-hole pin extending down to Z [-2.5..0] through the 1.6 mm board!
+  const THT_STEP = makeStepSolids("THTConn", [
+    {name: "Housing", loops: [rectLoop(-3, -2, 3, 2)], z0: 0, z1: 4},
+    {name: "Pin1", loops: [S.circleLoop([-1, 0], 0.3, true)], z0: -2.5, z1: 0},
+    {name: "Pin2", loops: [S.circleLoop([1, 0], 0.3, true)], z0: -2.5, z1: 0}
+  ]);
+  const thtDef = {
+    id: "tht", name: "tht", prefix: "J",
+    footprint: {
+      name: "tht",
+      pads: [
+        {number: "1", x: -1, y: 0, w: 1.6, h: 1.6, drill: 1.0, shape: "round", layer: "Multi", plated: true},
+        {number: "2", x: 1, y: 0, w: 1.6, h: 1.6, drill: 1.0, shape: "round", layer: "Multi", plated: true}
+      ],
+      model3d: {stepText: THT_STEP, offset: [0, 0, 0], rotation: [0, 0, 0]}
+    }
+  };
+  const {doc, defs, project} = makeRigidFlexBoard(90, [
+    {def: "tht", ref: "J1", x: 15, y: 15},
+    {def: "tht", ref: "J2", x: 85, y: 15}
+  ], [thtDef]);
+  const thtRes = C.check(doc, defs, {gap: 0.25, vertical: 0.25, t: 1, project});
+  assert.equal(thtRes.findings.filter(f => f.kind === "board").length, 0,
+    "through-hole STEP parts on 90° folded board do NOT false-positive collide with their own board: " + JSON.stringify(thtRes.findings));
+}
+
+// 7.10 Finding #9: Shared-edge pointInsideBVH, mcad-step.insideMesh, embeddedEncCache stale meta, Undo resync, and prism with hole!
+{
+  // Shared-edge pointInsideBVH on a cube [0..4]^3 (including points along face diagonals y === z and x === y).
+  const cubeEnc = MCST.enclosure(cubeStep(4, 4, 4, "UnitCube"), {offset: [2, 2, 0]});
+  const cubeBvh = C.buildBVH(cubeEnc.tris);
+  for (const pt of [[2, 2, 2], [1, 2, 2], [2, 1, 1], [3, 3, 3], [2, 2 - 1.41421356e-9, 2 - 3.14159265e-9]]) {
+    assert.equal(C.pointInsideBVH(cubeBvh, pt), true, "pointInsideBVH robust on shared edges: " + JSON.stringify(pt));
+    assert.equal(MCST.insideMesh(cubeEnc, pt), true, "MCST.insideMesh delegates to pointInsideBVH: " + JSON.stringify(pt));
+  }
+  assert.equal(MCST.insideMesh(cubeEnc, [5, 2, 2]), false, "MCST.insideMesh outside returns false");
+
+  // embeddedEncCache does not serve stale name or gap when metadata changes for the same STEP text.
+  const encText = cubeStep(10, 10, 10, "CacheEnc");
+  const d1 = makeFlatBoard([], []).doc;
+  d1.mcad = {version: 1, enclosure: {name: "first.step", offset: [0, 0, 0], rz: 0, gap: 0.5, text: encText}};
+  const r1 = C.resolveEnclosure(d1).enc;
+  assert.equal(r1.name, "first.step");
+  assert.equal(r1.gap, 0.5);
+  d1.mcad.enclosure = {name: "second.step", offset: [0, 0, 0], rz: 0, gap: 2.0, text: encText};
+  const r2 = C.resolveEnclosure(d1).enc;
+  assert.equal(r2.name, "second.step", "embeddedEncCache returns updated name");
+  assert.equal(r2.gap, 2.0, "embeddedEncCache returns updated gap");
+  assert.equal(r2.bvh, r1.bvh, "embeddedEncCache still shares the cached BVH");
+
+  // Undo resync: live session enclosure placed at [20,0,0] resyncs to doc.mcad.enclosure offset [0,0,0].
+  const dUndo = makeFlatBoard([], []).doc;
+  const liveEnc = MCST.enclosure(encText, {name: "undo.step", offset: [20, 0, 0], rz: 45});
+  MCST.attach(dUndo, liveEnc);
+  dUndo.mcad = {version: 1, enclosure: {name: "undo.step", digest: liveEnc.digest, offset: [0, 0, 0], rz: 0, gap: 1}};
+  try {
+    const synced = C.resolveEnclosure(dUndo).enc;
+    assert.deepEqual(synced.offset, [0, 0, 0], "live enclosure offset resynced after Undo");
+    assert.equal(synced.rz, 0, "live enclosure rz resynced after Undo");
+  } finally {
+    MCST.attach(dUndo, null);
+  }
+
+  // Extruded prism with hole (p.body.loops with inner hole) triangulated cleanly via WaffleSTEPImport.core().triangulate:
+  // Frame outer [-6..6, -6..6] with inner hole [-3..3, -3..3], Z [0..4], and a 2x2x3 STEP pin centered inside the hole!
+  const frameDef = {
+    id: "frame", name: "frame", prefix: "U",
+    footprint: {
+      name: "frame",
+      pads: [{number: "1", x: 0, y: 0, w: 0.5, h: 0.5}],
+      bodies3d: [{
+        type: "extruded", side: "Top", ownerSide: "Top", minZ: 0, maxZ: 4,
+        rings: [[[-6, -6], [6, -6], [6, 6], [-6, 6]], [[-3, -3], [-3, 3], [3, 3], [3, -3]]]
+      }]
+    }
+  };
+  const holeBoard = makeFlatBoard([
+    {def: "frame", ref: "U1", x: 30, y: 30},
+    {def: "pin", ref: "U2", x: 30, y: 30}
+  ], [frameDef, stepDef("pin", cubeStep(2, 2, 3, "Pin"))]);
+  assert.equal(C.check(holeBoard.doc, holeBoard.defs, {gap: 0.5, vertical: 0.5, project: holeBoard.project}).findings.length, 0,
+    "STEP pin passing cleanly through an extruded prism's inner hole reports 0 collisions");
 }

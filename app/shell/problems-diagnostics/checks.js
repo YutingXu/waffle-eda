@@ -175,7 +175,8 @@ globalThis.WaffleChecks = (() => {
     // Net-wide checks (length, delay, unrouted) report on a representative track: their identity is the net.
     const net = x.net || (NET_KEYED.has(x.type) ? /^Net (\S+)/.exec(x.title || "")?.[1] : null);
     const subject = net ? {...x.subject, net} : x.subject, pad = check === ANNULAR_RING ? subject?.padKey : null;
-    const primitive = subject?.legendPrimitive, sig = pad ?? (primitive ? "legend:" + primitive : "");
+    const primitive = subject?.legendPrimitive, clearance = subject?.clearanceKey;
+    const sig = pad ?? (primitive ? "legend:" + primitive : clearance ? "3d:" + clearance : "");
     const key = NET_KEYED.has(x.type) && net ? keyOf(check, x.ruleName || "", [], "net:" + net) : keyOf(check, x.ruleName || "", ids, sig);
     // Legacy component-wide ring waivers retain their original scope. New waivers use the pad key.
     const keys = pad ? padAliases(check, x.ruleName || "", ids, subject) : null;
@@ -240,6 +241,7 @@ globalThis.WaffleChecks = (() => {
     // Stacked lands with different measured rings, and separate footprint drills, keep their own rows.
     if (check === ANNULAR_RING) return JSON.stringify([check, v.doc, ids, v.subject?.padIndex, v.subject?.ring]);
     if (v.subject?.legendPrimitive) return JSON.stringify([check, v.doc, ids, v.subject.legendPrimitive]);
+    if (v.subject?.clearanceKey) return JSON.stringify([check, v.doc, ids, v.subject.clearanceKey]);
     const at = v.domain === "schematic" ? v.at[0]?.point?.map(x => Math.round(x * 100)).join(",") ?? "" : "";
     return check + "|" + (v.doc ?? "") + "|" + ids + "|" + at;
   }

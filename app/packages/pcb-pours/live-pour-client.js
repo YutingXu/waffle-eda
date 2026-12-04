@@ -274,9 +274,22 @@ globalThis.WaffleLivePourClient = (() => {
         yield* batches("append", append, null, stats);
       }
       const messages = edits ? changes() : snapshot(project, doc, defs, stats, ids);
+      // Avoid re-cloning multi-MB enclosure triangle arrays when the warm worker already cached the same placement.
+      let outgoing = command, encKey = previous?.encKey || null;
+      if (command.enclosure?.tris?.length) {
+        const e = command.enclosure, off = Array.isArray(e.offset) ? e.offset.map(v => +v || 0) : [0, 0, 0], rz = Number.isFinite(+e.rz) ? +e.rz : 0;
+        const id = e.digest || ((e.name || "") + ":" + (e.bbox ? e.bbox.join(",") : ""));
+        const nextKey = id + "|" + off.join(",") + "|" + rz + "|" + e.tris.length;
+        outgoing = edits && previous?.encKey === nextKey
+          ? {...command, enclosure:{cached:true, key:nextKey, name:e.name, digest:e.digest || "", offset:off, rz, gap:e.gap}}
+          : {...command, enclosure:{...e, key:nextKey, offset:off, rz}};
+        encKey = nextKey;
+      } else if (!edits) {
+        encKey = null;
+      }
       // Invalidate a partial mirror until every message has been sent.
       mirror = null;
-      const result = await ask({...command, incremental:!!edits, from:edits ? previous.seq : null,
+      const result = await ask({...outgoing, incremental:!!edits, from:edits ? previous.seq : null,
         variant:globalThis.WaffleEngine?.variant, length:!!globalThis.WaffleLength}, still, async id => {
         let item;
         do {
@@ -299,7 +312,7 @@ globalThis.WaffleLivePourClient = (() => {
           for (const id of edits.change.ids) if (!edits.change.items.has(id)) ids.delete(id);
           for (const row of edits.insert ?? edits.append) ids.add(row.id);
         }
-        mirror = {doc,defs,project,ids,versions,seq:v?.seq,pours,pourRows:pours?.slice(),pourVersion:v?.pours,signatures,unverified,stamp:doc.sourcePourSignature};
+        mirror = {doc,defs,project,ids,versions,seq:v?.seq,pours,pourRows:pours?.slice(),pourVersion:v?.pours,signatures,unverified,stamp:doc.sourcePourSignature,encKey};
       });
       return {...result, transport:{...stats, receive:result.receive}};
     }

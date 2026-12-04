@@ -951,8 +951,12 @@ void main(){
       try { res = C.check(d, new Map((project.library || []).map(x => [x.id, x])), {project, rules, t: fold.t, gap: r ? r.gap : 0, vertical: r ? r.vertical : 0, mode: r?.mode, skipMissingBody: r?.skipMissingBody, board: r ? r.board !== false : true}); }
       catch (e) { coll.text = "Collision check failed: " + e.message; hudText(); return; }
       coll.findings = res.findings; coll.ids = new Set(res.findings.flatMap(f => [f.a.id, f.b?.id].filter(Boolean)));
-      const n = res.findings.length, what = r ? "closer than " + r.gap + " / " + r.vertical + " mm" : "touching";
-      coll.text = (n ? n + " collision" + (n === 1 ? "" : "s") + " (" + what + ")" + (res.folded ? " folded " + Math.round(fold.t * 100) + " %" : "") + ": " +
+      const n = res.findings.length;
+      const hasClearance = res.findings.some(f => f.kind !== "collision" && f.kind !== "board" && f.kind !== "enclosure-collision");
+      const encGap = C.hasEnclosure?.(d) ? (d.mcad?.enclosure?.gap ?? 1) : 0;
+      const what = r ? "closer than " + r.gap + " / " + r.vertical + " mm" : encGap > 0 ? "touching / " + encGap + " mm enclosure" : "touching";
+      const noun = hasClearance ? (n === 1 ? "clearance issue" : "clearance issues") : (n === 1 ? "collision" : "collisions");
+      coll.text = (n ? n + " " + noun + " (" + what + ")" + (res.folded ? " folded " + Math.round(fold.t * 100) + " %" : "") + ": " +
         res.findings.slice(0, 4).map(f => f.a.ref + " ↔ " + (f.b?.ref || f.enclosure || "board") + (f.kind === "collision" || f.kind === "board" || f.kind === "enclosure-collision" ? "" : " " + f.actual.toFixed(2) + " mm")).join(", ") + (n > 4 ? " …" : "")
         : "No collisions (" + what + ")" + (res.folded ? " folded " + Math.round(fold.t * 100) + " %" : "")) + " · " + res.stats.ms.toFixed(0) + " ms";
       colorsDirty = true; hudText(); invalidate();

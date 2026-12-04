@@ -5,7 +5,7 @@ globalThis.WaffleDRCOnline = (() => {
   const R = () => globalThis.WaffleRules;
   const onlineMode = {checkMode:"online"};
   // Net-wide checks stay in batch DRC; unrouted connections show as ratsnest, not markers.
-  const NET_WIDE = new Set(["unrouted", "modifiedPolygon", "length", "matchedLengths", "delay", "matchedDelays"]);
+  const NET_WIDE = new Set(["unrouted", "modifiedPolygon", "length", "matchedLengths", "delay", "matchedDelays", "componentClearance"]);
   // Checks that read poured copper (pcbDrawing.pours): a refill re-runs only these. Creepage Distance
   // (creepage.js regionFeatures) measures poured regions too, so a pour that refills closer to a mains net
   // shows its marker without another edit.
@@ -180,7 +180,7 @@ globalThis.WaffleDRCOnline = (() => {
     const connections = (doc, defs, hint) => hint?.journal && globalThis.WaffleConnectivityLive && globalThis.WaffleConnectivity ? () => WaffleConnectivity.inspect(doc, defs, hint.journal) : undefined;
     function full(doc, defs, rules, rulesSig, t0, why, at, deps, hint, bounds) {
       const compiled = hint?.compiled ?? R().compiled(doc,{rules,defs,project:hint?.project});
-      const c = hint?.connections ?? connections(doc, defs, hint), r = R().drc(doc, defs, rules, {compiled,project:hint?.project,types:types(doc), limit:5000, ...(c ? {connections:c} : null)});
+      const c = hint?.connections ?? connections(doc, defs, hint), r = R().drc(doc, defs, rules, {compiled,project:hint?.project,types:types(doc),checkMode:"online", limit:5000, ...(c ? {connections:c} : null)});
       const geometry = hint?.geometry;
       state = {rulesSig, rulesObj:rules, lib:defs, ...deps, compiled, ...indexBoard(doc, bounds, !!geometry || hint?.ordered), revision:geometry?.revision, floor:hint?.floor,
         violations:r.violations, at, certs:null, print:hint ? outerPrint(doc, hint.project) : null,
@@ -221,7 +221,7 @@ globalThis.WaffleDRCOnline = (() => {
         if (kept) {fromStore = store.violations().concat(kept); run.delete("clearance");} else state.certs = store = null;
       }
       if (run.size) {
-        const r = R().drc(doc, defs, rules, {compiled,project,types:[...run], limit:5000});
+        const r = R().drc(doc, defs, rules, {compiled,project,types:[...run],checkMode:"online", limit:5000});
         list = list.filter(v => !run.has(v.type)).concat(r.violations);
       }
       if (fromStore) list = list.filter(v => v.type !== "clearance").concat(fromStore);
@@ -284,7 +284,7 @@ globalThis.WaffleDRCOnline = (() => {
         // Polygon Connect and Return Path read the copper and the items themselves, not the extracted
         // board features (only Creepage Distance does): an empty extraction spares a pass over the board.
         const geo = T.includes("creepage") && state.compiled.byType.creepage?.length || !R().kit?.extract ? null : {geo:R().kit.extract({...doc, items:[]}, defs)};
-        const r = T.length ? R().drc(doc, defs, rules, {compiled:state.compiled,project:hint?.project,types:T, limit:5000, ...geo}) : {violations:[]};
+        const r = T.length ? R().drc(doc, defs, rules, {compiled:state.compiled,project:hint?.project,types:T,checkMode:"online", limit:5000, ...geo}) : {violations:[]};
         repoured(doc, state.boxes);
         return pourKeepouts(violations.filter(v => !COPPER_TYPES.has(v.type)).concat(r.violations));
       };
@@ -301,7 +301,7 @@ globalThis.WaffleDRCOnline = (() => {
         const mine = v => v.type === "clearance" && v.what === "Keep-out" && polygons.has(v.id) && owners.has(v.otherId);
         const kept = violations.filter(v => !mine(v));
         if (!polygons.size || !owners.size) return kept;
-        const r = R().drc({...doc, items}, defs, rules, {compiled:state.compiled,scopeDoc:doc,project:hint?.project,types:["clearance"], limit:5000});
+        const r = R().drc({...doc, items}, defs, rules, {compiled:state.compiled,scopeDoc:doc,project:hint?.project,types:["clearance"],checkMode:"online", limit:5000});
         return kept.concat(r.violations.filter(mine));
       };
       const changes = indexedChanges(doc,hint,delta,known,physical);
@@ -363,7 +363,7 @@ globalThis.WaffleDRCOnline = (() => {
         const sub = {...doc, items};
         // With the store, Clearance runs here only for what the store does not cover (keep-outs, teardrops).
         const skip = !!store && !items.some(i => isKeepout(i) || i.kind === "graphic" && i.teardrop === true);
-        const r = R().drc(sub, defs, rules, {compiled:state.compiled,scopeDoc:doc,project:hint?.project,types:skip ? noClear : local, limit:5000});
+        const r = R().drc(sub, defs, rules, {compiled:state.compiled,scopeDoc:doc,project:hint?.project,types:skip ? noClear : local,checkMode:"online", limit:5000});
         const touches = v => part.has(v.id) || part.has(v.otherId) || inDrop(v.at) || inDrop(v.otherAt);
         violations = violations.filter(v => !touches(v) || (copperChanged && COPPER_TYPES.has(v.type)) ||
           (skip && v.type === "clearance")).concat(r.violations.filter(touches));

@@ -62,7 +62,8 @@ globalThis.WaffleWaivers = (() => {
     // As checks.js fromDRC: net-wide checks are keyed on their net.
     const net = /^(?:length|matchedLengths|delay|matchedDelays|unrouted)$/.test(v.type) ? v.net || /^Net (\S+)/.exec(v.title || "")?.[1] : null;
     const pad = v.type === "annularRing" ? v.subject?.padKey : null;
-    const primitive = v.subject?.legendPrimitive, sig = pad ?? (primitive ? "legend:" + primitive : "");
+    const primitive = v.subject?.legendPrimitive, clearance = v.subject?.clearanceKey;
+    const sig = pad ?? (primitive ? "legend:" + primitive : clearance ? "3d:" + clearance : "");
     const out = {key: net ? keyOf(check, v.ruleName || "", [], "net:" + net) : keyOf(check, v.ruleName || "", ids, sig), check, source: "drc", domain: "layout", doc: d, objects: ids.map(id => ({doc: d, id})), text: String(v.title || ""),
       measure: v.actual != null ? {actual: v.actual, required: v.required ?? null, limit: v.limit || "min", unit: "mm"} : null};
     if (pad) {
