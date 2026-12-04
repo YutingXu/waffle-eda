@@ -164,6 +164,10 @@ globalThis.WaffleQuery = (() => {
       if (i.kind === "track" && i.arc) return "arc";
       return i.kind;
     }
+    if (i.kind === "textframe" && globalThis.Waffle?.isRichTextFrame?.(i)) {
+      const nk = globalThis.Waffle.notebookItemKind?.(i);
+      return nk === "widget" ? "widget" : nk === "calculation" ? "calculation" : "note";
+    }
     return i.kind;
   }
   const KIND_TESTS = {
@@ -364,7 +368,7 @@ globalThis.WaffleQuery = (() => {
     const pairName = o => env.pairName ? env.pairName(o) : o.pair;
     const pred = name => {
       if (name === "All") return () => true;
-      if (KIND_TESTS[name]) {const t = KIND_TESTS[name]; return o => !o.kind || t(o.kind);}
+      if (KIND_TESTS[name]) {const t = KIND_TESTS[name]; return o => !o.kind || t(o.kind, o);}
       if (name === "IsSMD" || name === "IsSMDPad") return o => !o.kind || o.kind === "pad" && !(o.drill > 0);
       if (name === "IsTHPad" || name === "IsThruHole") return o => !o.kind || (o.kind === "pad" || name === "IsThruHole" && o.kind === "via") && o.drill > 0;
       if (name === "IsTeardrop") return o => o.teardrop === true;
@@ -579,7 +583,7 @@ globalThis.WaffleQuery = (() => {
   function fromItem(doc, item, o = {}) {
     if (!item) return "";
     const c = context(o.project || null, doc, o), k = kindOf(item, doc.kind), parts = [];
-    const pred = Object.entries(KIND_TESTS).find(([, t]) => t(k))?.[0];
+    const pred = Object.entries(KIND_TESTS).find(([, t]) => t(k, item))?.[0];
     if (pred) parts.push(pred);
     if (k === "part" && item.ref) parts.push("InComponent(" + quote(item.ref) + ")");
     const net = netOf(c, item);

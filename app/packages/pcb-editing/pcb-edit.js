@@ -283,18 +283,23 @@ globalThis.WafflePCBEdit = (() => {
     if (key === "size") return i.size ?? (doc?.kind === "schematic" ? 2 : .75);
     return i[key];
   }
-  const bucketKind = (doc, i) => doc?.kind === "schematic" && i.kind === "textframe" && (i.note || i.sticky != null || i.callout != null || i.ink != null) ? "note" : i.kind;
+  const bucketKind = (doc, i) => doc?.kind === "schematic" && A()?.isNoteTextFrame?.(i) ? "note" : i.kind;
   /** Kinds in the selection and, when they share one kind, the shared fields (VARIES when mixed). */
   function sharedFields(doc, ids) {
-    const s = ids instanceof Set ? ids : new Set(ids), items = doc.items.filter(i => s.has(i.id)), kinds = new Map();
-    for (const i of items) { const k = bucketKind(doc, i); kinds.set(k, (kinds.get(k) || 0) + 1); }
-    if (kinds.size !== 1) return {kinds, kind: null, items, fields: []};
+    const s = ids instanceof Set ? ids : new Set(ids), items = doc.items.filter(i => s.has(i.id)), kinds = new Map(), byKind = new Map();
+    for (const i of items) {
+      const k = bucketKind(doc, i);
+      kinds.set(k, (kinds.get(k) || 0) + 1);
+      if (!byKind.has(k)) byKind.set(k, []);
+      byKind.get(k).push(i);
+    }
+    if (kinds.size !== 1) return {kinds, byKind, kind: null, items, fields: []};
     const kind = [...kinds.keys()][0], table = doc?.kind === "schematic" ? SCH_FIELDS : FIELDS;
     const fields = (table[kind] || [["locked", "Locked", "bool"]]).map(([key, label, type]) => {
       const first = read(items[0], key, doc), same = items.every(i => { const v = read(i, key, doc); return v === first || typeof v === "number" && Math.abs(v - first) < 1e-9; });
       return {key, label, type, value: same ? first : VARIES};
     });
-    return {kinds, kind, items, fields};
+    return {kinds, byKind, kind, items, fields};
   }
   /**
    * Design rules a multi-edit would break (WaffleRules.resolver): track width against the

@@ -85,6 +85,11 @@ globalThis.WaffleDesignQueryContext = (() => {
     return result === undefined ? fallback() : result;
   };
   function kind(row) {
+    const src = row.item || row;
+    if (src?.kind === "textframe" && G.Waffle?.isRichTextFrame?.(src)) {
+      const nk = G.Waffle.notebookItemKind?.(src);
+      return nk === "widget" ? "widget" : nk === "calculation" ? "calculation" : "note";
+    }
     const v = folded(row.kind || row.item?.kind);
     if (row.sub && !v) return row.docKind === "schematic" ? "pin" : "pad";
     return kindAliases[v] || v;

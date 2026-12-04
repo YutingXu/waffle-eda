@@ -808,7 +808,7 @@ globalThis.WaffleSearchIndex = (() => {
             key = "lbl:" + d.id + ":" + i.id; fp = i.kind + SEP + text;
             seen.add(key);
             if (ds.fp.get(key) === fp) continue;
-            ix.put({key, kind: "port", label: text, kw: i.kind, detail: LABEL_KINDS[i.kind] + " · " + d.name, target: {type: "item", docId: d.id, id: i.id}, docId: d.id});
+            ix.put({key, kind: "port", label: text, kw: i.kind, detail: (i.kind === "textframe" && i.note ? "Note" : LABEL_KINDS[i.kind]) + " · " + d.name, target: {type: "item", docId: d.id, id: i.id}, docId: d.id});
           } else continue;
           ds.fp.set(key, fp); stats.added++;
         }

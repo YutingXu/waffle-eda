@@ -182,7 +182,7 @@ globalThis.WafflePCBSelectionInspector = (() => {
       if (info.kinds.size > 1) {
         // Kind chips: narrow the selection to one kind, as Altium's selection filter chips.
         const chips = el("div", null, "ui-chips pcb-edit-chips"); chips.setAttribute("role", "group"); chips.setAttribute("aria-label", "Narrow selection to one kind");
-        for (const [kind, n] of info.kinds) chips.append(button(kindLabel(kind) + " (" + n + ")", () => ctx.select(info.items.filter(i => i.kind === kind).map(i => i.id)), "ui-chip pcb-edit-chip"));
+        for (const [kind, n] of info.kinds) chips.append(button(kindLabel(kind) + " (" + n + ")", () => ctx.select((info.byKind?.get(kind) || info.items.filter(i => i.kind === kind)).map(i => i.id)), "ui-chip pcb-edit-chip"));
         section.append(chips);
         lockToggle(section, info.items);
         return true;

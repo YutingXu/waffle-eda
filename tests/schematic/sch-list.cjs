@@ -278,4 +278,17 @@ assert.deepEqual(L.columns("imageMarkup").map(f => f.key), ["kind", "name", "val
 L.attach({doc: () => pcb, registerAction() {}, on() {}});
 assert.ok(L.columns().some(f => f.pcb), "PCB host shows board-only columns");
 
+// 8. Selection inspector byKind bucketing and IsText / fromItem rich-textframe exclusion.
+{
+  for (const mod of ["design-query-record", "design-query-parser", "query-fields", "query-exchange", "design-query-context", "design-query-index", "design-query", "query", "pcb-edit"]) require(appFile(mod + ".js"));
+  const sf = WafflePCBEdit.sharedFields(sch, [textFrame.id, note.id, penStroke.id]);
+  assert.deepEqual(sf.byKind.get("textframe").map(i => i.id), [textFrame.id]);
+  assert.deepEqual(sf.byKind.get("note").map(i => i.id).sort(), [note.id, penStroke.id].sort());
+  const isTextIds = new Set(WaffleQuery.run(project, sch, "IsText").ids);
+  assert.ok(isTextIds.has(textStr.id) && isTextIds.has(textFrame.id) && isTextIds.has(note.id));
+  assert.ok(!isTextIds.has(richNote.id) && !isTextIds.has(penStroke.id) && !isTextIds.has(highlightStroke.id), "IsText excludes rich textframes");
+  assert.equal(WaffleQuery.fromItem(sch, textFrame, {project}), "IsText");
+  assert.equal(WaffleQuery.fromItem(sch, richNote, {project}), "All");
+}
+
 console.log("PASS sch-list: schematic text strings, text frames, notes, bus entries and No-ERC markers");

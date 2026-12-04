@@ -23,7 +23,7 @@ globalThis.WafflePCBList = (() => {
   const itemKind = (doc, i) => {
     const k = i?.kind;
     if (doc?.kind !== "schematic") return k;
-    if (k === "textframe") return i.note || i.sticky != null || i.callout != null || i.ink != null ? "note" : "textframe";
+    if (k === "textframe") return A()?.isNoteTextFrame?.(i) ? "note" : "textframe";
     if (k === "text") return "label";
     return k;
   };
