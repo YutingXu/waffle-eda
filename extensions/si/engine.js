@@ -125,7 +125,7 @@
         if (ib) {
           let ibis = (ib.file && input.library?.(ib.file)) || (ib.model && input.library?.(ib.model)) || null;
           if (!ibis && ib.text) {
-            const key = ib.file || ib.component || ib.text.slice(0, 64);
+            const key = ib.text;
             if (!parsedInline.has(key)) {
               try { parsedInline.set(key, IB.parse(ib.text, ib.file || ib.component || "library.ibs")); }
               catch (err) { parsedInline.set(key, null); warnings.push(e.ref + ": library IBIS model " + (ib.file || ib.component || "") + ": " + err.message); }
@@ -162,7 +162,10 @@
             if (!pm) warnings.push(e.ref + "." + e.pin + " is not in library IBIS component " + compName + "; a generic model is used.");
             else if (pm.special) { e.special = pm.special; }
             else if (!pm.model) warnings.push(e.ref + "." + e.pin + ": library IBIS model " + pm.pin.model + " is missing; a generic model is used.");
-            else { e.ibis = ibis; e.model = pm.model; e.pinModel = pm; e.component = compName; e.file = ib.file || compName || ib.model; e.source = "ibis"; e.modelSource = "library"; }
+            else {
+              const compObj = compName ? IB.component(ibis, compName) : null;
+              e.ibis = ibis; e.model = pm.model; e.pinModel = pm; e.component = compObj?.name || ""; e.file = ib.file || e.component || ib.model; e.source = "ibis"; e.modelSource = "library";
+            }
           }
         }
       }
@@ -313,7 +316,7 @@
       let pad = node[e.node];
       if (e === p.driver && o.seriesR > 0) { const q = c.node("series-R"); c.R(q, pad, o.seriesR, "what-if series R"); pad = q; }
       if (e !== p.driver && o.parallel && o.parallel.r > 0 && (!o.parallel.ref || o.parallel.ref === e.ref)) c.V(node[e.node], o.parallel.r, () => o.parallel.v ?? 0, "what-if parallel R");
-      const pkg = e.pinModel?.pkg || {R: 0, L: 0, C: 0}, pkgc = e.ibis && o.corner !== "typ" ? (IB.pinModel(e.ibis, e.component, e.pinModel.pin.pin, {corner: o.corner, choice: e.pinModel.choice})?.pkg || pkg) : pkg;
+      const pkg = e.pinModel?.pkg || {R: 0, L: 0, C: 0}, pkgc = e.ibis && e.component && e.pinModel?.pin?.pin && o.corner !== "typ" ? (IB.pinModel(e.ibis, e.component, e.pinModel.pin.pin, {corner: o.corner, choice: e.pinModel.choice})?.pkg || pkg) : pkg;
       let die = pad;
       if (pkgc.C > 0) c.C(pad, GND, pkgc.C, "C_pkg");
       if (pkgc.R > 0 || pkgc.L > 0) {

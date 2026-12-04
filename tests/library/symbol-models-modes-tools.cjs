@@ -5,7 +5,7 @@ const {appFile} = require("../support/app-source-paths.cjs");
 globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const m of [
   "model", "geometry", "sha256", "library-pairing", "library-store", "library-panel",
-  "symbol-editor", "sch-curves", "altium-records", "sch-import", "io", "altium-library-export"
+  "symbol-editor", "sch-curves", "altium-records", "sch-import", "io", "altium-library-export", "eco"
 ]) {
   require(appFile(m));
 }
@@ -172,11 +172,78 @@ function makeDef(pins, shapes) {
   });
   assert.equal(mosExp.elements.find(e => e.ref === "Q1").line, "MQ1 DRAIN GATE 0 0 MY_NMOS", "MOSFET pinMap reorders D G S B properly");
 
+  // Numeric .SUBCKT port names (.SUBCKT AMP 3 2 1) must match exact port names before positional fallback
+  const numSubDef = {
+    id: "def-num-sub",
+    name: "NUM_AMP",
+    prefix: "U",
+    value: "NUM_AMP",
+    symbol: {
+      pins: [
+        {number: "1", name: "P1", x: -5.08, y: -2.54, orientation: "left", length: 2.54},
+        {number: "2", name: "P2", x: -5.08, y: 2.54, orientation: "left", length: 2.54},
+        {number: "3", name: "P3", x: 5.08, y: 0, orientation: "right", length: 2.54}
+      ],
+      shapes: []
+    }
+  };
+  S.setSpiceModel(numSubDef, {
+    name: "AMP",
+    kind: "subckt",
+    subckt: "AMP",
+    modelText: ".SUBCKT AMP 3 2 1\nR1 3 2 1k\nR2 2 1 1k\n.ENDS AMP",
+    pinMap: {"1": "1", "2": "2", "3": "3"}
+  });
+  const numSubExp = SpiceExport.exportNetlist({
+    title: "Numeric Subckt Ports Test",
+    netlist: {
+      components: [
+        {id: "u2", ref: "U2", value: "NUM_AMP", pins: [{number: "1", net: "NET1"}, {number: "2", net: "NET2"}, {number: "3", net: "NET3"}]}
+      ]
+    },
+    parts: [{id: "u2", ref: "U2", value: "NUM_AMP", def: numSubDef.id}],
+    defs: [numSubDef]
+  });
+  assert.equal(numSubExp.elements.find(e => e.ref === "U2").line, "XU2 NET3 NET2 NET1 AMP", "numeric .SUBCKT ports 3 2 1 resolve by exact port name");
+
+  // JFET .MODEL binding requires 3 pins (D G S)
+  const jfetDef = {
+    id: "def-jfet",
+    name: "J2N3819",
+    prefix: "J",
+    value: "J2N3819",
+    symbol: {
+      pins: [
+        {number: "1", name: "D", x: 5.08, y: -2.54, orientation: "right", length: 2.54},
+        {number: "2", name: "S", x: 5.08, y: 2.54, orientation: "right", length: 2.54},
+        {number: "3", name: "G", x: -5.08, y: 0, orientation: "left", length: 2.54}
+      ],
+      shapes: []
+    }
+  };
+  S.setSpiceModel(jfetDef, {
+    name: "J2N3819",
+    kind: "model",
+    modelText: ".MODEL J2N3819 NJF(VTO=-3 BETA=1m)",
+    pinMap: {"1": "D", "3": "G", "2": "S"}
+  });
+  const jfetExp = SpiceExport.exportNetlist({
+    title: "JFET Model Test",
+    netlist: {
+      components: [
+        {id: "j1", ref: "J1", value: "J2N3819", pins: [{number: "1", net: "DRAIN"}, {number: "2", net: "SOURCE"}, {number: "3", net: "GATE"}]}
+      ]
+    },
+    parts: [{id: "j1", ref: "J1", value: "J2N3819", def: jfetDef.id}],
+    defs: [jfetDef]
+  });
+  assert.equal(jfetExp.elements.find(e => e.ref === "J1").line, "J1 DRAIN GATE SOURCE J2N3819", "JFET .MODEL uses 3 pins D G S");
+
   // Clear SPICE model removes both spiceModel and SIM entry
   S.setSpiceModel(def, null);
   assert.equal(def.spiceModel, undefined);
   assert.equal(def.models, undefined);
-  console.log("PASS 1: Library SPICE bindings, pin mapping, sync, netlist & OP simulation");
+  console.log("PASS 1: Library SPICE bindings, numeric .SUBCKT ports, JFET, pin mapping, sync, netlist & OP simulation");
 }
 
 // =========================================================================
@@ -295,23 +362,64 @@ function makeDef(pins, shapes) {
   assert.equal(plan.receivers[0].source, "ibis");
   assert.equal(plan.receivers[0].model.name, "RCV_STD");
 
-  // Also test Altium SchLib export -> import round-trip for SIM + SI models
+  // Also test Altium SchLib export -> import round-trip for SIM + SI models (including multi-line & pipe preservation!)
+  const pipeIbisText = "| Leading pipe comment\n" + IBIS_TEXT;
+  S.setIbisModel(drvDef, {
+    file: "demo_buf.ibs",
+    component: "DEMO_IC",
+    model: "DRV_FAST",
+    text: pipeIbisText,
+    pinMap: autoIbis
+  });
   S.setSpiceModel(drvDef, {
     name: "DEMO_SUB",
     kind: "subckt",
     subckt: "DEMO_SUB",
-    modelText: ".SUBCKT DEMO_SUB TX RX\nR1 TX RX 50\n.ENDS",
+    modelText: "* comment with | pipe\n.SUBCKT DEMO_SUB TX RX\nR1 TX RX 50\n.ENDS DEMO_SUB",
     file: "demo.ckt",
     pinMap: {"10": "TX", "11": "RX"}
   });
   const schLib = WaffleAltiumLibraryExport.exportSchLib({library: [drvDef]}, {name: "ModelsLib"});
   const reimp = WaffleIO.read(schLib.name, schLib.bytes);
   const rDef = reimp.library[0];
-  assert.equal(S.readSpiceModel(rDef).name, "DEMO_SUB");
-  assert.deepEqual(S.readSpiceModel(rDef).pinMap, {"10": "TX", "11": "RX"});
-  assert.equal(S.readIbisModel(rDef).component, "DEMO_IC");
-  assert.deepEqual(S.readIbisModel(rDef).pinMap, {"10": "1", "11": "2"});
-  console.log("PASS 2: Library IBIS bindings, SI engine auto-resolution & Altium SIM/SI round-trip");
+  const rSp = S.readSpiceModel(rDef);
+  assert.equal(rSp.name, "DEMO_SUB");
+  assert.deepEqual(rSp.pinMap, {"10": "TX", "11": "RX"});
+  assert.ok(rSp.modelText.includes("\n") && rSp.modelText.includes("| pipe"), "SPICE modelText survives Altium SchLib round-trip losslessly");
+  const rSpParsed = S.parseSpiceText(rSp.modelText);
+  assert.equal(rSpParsed.firstSubckt.name, "DEMO_SUB");
+  assert.deepEqual(rSpParsed.firstSubckt.ports, ["TX", "RX"]);
+
+  const rIb = S.readIbisModel(rDef);
+  assert.equal(rIb.component, "DEMO_IC");
+  assert.deepEqual(rIb.pinMap, {"10": "1", "11": "2"});
+  assert.ok(rIb.text.includes("\n") && rIb.text.startsWith("| Leading pipe comment"), "IBIS text survives Altium SchLib round-trip losslessly");
+  assert.deepEqual(S.parseIbisText(rIb.text).models, ["DRV_FAST", "RCV_STD"]);
+  const rIbFull = Ibis.parse(rIb.text, "demo_buf.ibs");
+  assert.ok(rIbFull.models.has("drv_fast") && rIbFull.models.has("rcv_std"), "round-tripped IBIS text parses cleanly in WaffleIBIS.parse");
+
+  // Inline IBIS cache must not collide across two defs sharing the same file name, and direct-model fallback must simulate across typ/min/max
+  const IBIS_ALT = IBIS_TEXT.replace(/DRV_FAST/g, "DRV_SLOW").replace(/0\.30n/g, "1.20n");
+  const defSlow = {id: "def-slow", name: "SLOW_IC", prefix: "U", symbol: {pins: [{number: "10", name: "TX_OUT", x: 0, y: 0}], shapes: []}};
+  const defDirect = {id: "def-direct", name: "DIRECT_IC", prefix: "U", symbol: {pins: [{number: "11", name: "RX_IN", x: 0, y: 0}], shapes: []}};
+  S.setIbisModel(defSlow, {file: "shared.ibs", component: "DEMO_IC", text: IBIS_ALT, pinMap: {"10": "1"}});
+  // Direct [Model] fallback with non-matching component name (tests empty e.component & multi-corner guard!)
+  S.setIbisModel(defDirect, {file: "shared.ibs", component: "MISSING_COMP", model: "RCV_STD", text: IBIS_TEXT});
+  const ch2 = {
+    ...channelRec,
+    parts: [
+      {id: "p1", ref: "U1", value: "SLOW_IC", def: defSlow.id, pins: [{pin: "10", name: "TX_OUT", net: "DATA0", x: 0, y: 0, layer: "Top"}]},
+      {id: "p2", ref: "U2", value: "DIRECT_IC", def: defDirect.id, pins: [{pin: "11", name: "RX_IN", net: "DATA0", x: 40, y: 0, layer: "Top"}]}
+    ]
+  };
+  const plan2 = SiEngine.plan({nets: [ch2], defs: [defSlow, defDirect], assign: {}});
+  assert.equal(plan2.driver.model.name, "DRV_SLOW", "inline IBIS cache keyed by text avoids shared-filename collision");
+  assert.equal(plan2.receivers[0].model.name, "RCV_STD", "direct [Model] fallback resolves cleanly");
+  assert.equal(plan2.receivers[0].component, "", "missing component leaves e.component empty");
+  const solvedMap = new Map(SiEngine.solveList(plan2, {corners: ["typ", "min", "max"]}).map(j => [j.key, {ok: true, z0: 50, delay: 6}]));
+  const sim3Corners = SiEngine.simulate(plan2, solvedMap, {corners: ["typ", "min", "max"], loss: false, tstop: 2e-9});
+  assert.deepEqual(sim3Corners.corners, ["typ", "min", "max"], "multi-corner simulation succeeds on direct-model IBIS fallback");
+  console.log("PASS 2: Library IBIS bindings, SI engine auto-resolution, multi-corner fallback & lossless Altium SIM/SI round-trip");
 }
 
 // =========================================================================
@@ -371,13 +479,28 @@ function makeDef(pins, shapes) {
   assert.equal(SE.filterGate(def.symbol, 1, 2).pins.find(p => p.number === "2").name, "Y_IEEE");
   assert.equal(SE.filterGate(def.symbol, 1, true).pins.find(p => p.number === "2").inverted, true);
 
-  // Validate full project with placed part in displayMode 2
-  const proj = A.project("ModesProj", [def]);
-  const placed = A.instantiate(proj, def, [0, 0]);
+  // Validate full project + ECO with placed 3-mode part in displayMode 2
+  const defWithFp = {
+    ...def,
+    footprint: {
+      name: "SOIC-2",
+      pads: [
+        {number: "1", x: -1.27, y: 0, w: 1, h: 1, drill: 0, shape: "rect", angle: 0},
+        {number: "2", x: 1.27, y: 0, w: 1, h: 1, drill: 0, shape: "rect", angle: 0}
+      ],
+      shapes: []
+    }
+  };
+  const proj = A.project("ModesProj", [defWithFp]);
+  const placed = A.instantiate(proj, defWithFp, [0, 0]);
   placed.displayMode = 2;
   proj.documents[0].items.push(placed);
   assert.ok(A.validate(JSON.parse(JSON.stringify(proj))));
-  assert.equal(A.pins(placed, def, "schematic").find(p => p.number === "2").name, "Y_IEEE");
+  assert.equal(A.pins(placed, defWithFp, "schematic").find(p => p.number === "2").name, "Y_IEEE");
+  const ecoPlan = WaffleECO.plan(proj, {direction: "pcb", board: proj.documents[1].id});
+  assert.equal(ecoPlan.issues.length, 0, "3-mode symbol produces zero ECO issues: " + JSON.stringify(ecoPlan.issues));
+  WaffleECO.update(proj, {plan: ecoPlan});
+  assert.equal(proj.documents[1].items.filter(i => i.kind === "part").length, 1, "ECO transfers 3-mode part to PCB cleanly");
 
   // Rename & remove mode
   assert.equal(SE.renameDisplayMode(model, 2, "IEC"), true);
@@ -442,14 +565,60 @@ function makeDef(pins, shapes) {
   assert.equal(parsedRows[0].swapGroup, "1");
   assert.equal(parsedRows[0].partSwapGroup, "A");
 
-  // Altium SchLib round-trip preserves SWAPIDPIN and SWAPIDPART
-  const swDef = {id: "def-swap", name: "SwapGate", prefix: "U", symbol: built.symbol};
+  // Altium SchLib round-trip preserves SWAPIDPIN and SWAPIDPART on BOTH binary pins and fractional text RECORD=2 pins
+  const swDef = {
+    id: "def-swap",
+    name: "SwapGate",
+    prefix: "U",
+    symbol: {
+      ...built.symbol,
+      pins: [
+        ...built.symbol.pins,
+        // Fractional coordinate (0.1234 mm) forces text RECORD=2 where AR.cleanField turns |&| into ¦&¦
+        {number: "7", name: "FRAC", x: 0.1234, y: -5.08, electrical: 0, length: 2.54, orientation: "left", part: 1, swapGroup: "9", partSwapGroup: "B", partSwapSeq: "3"}
+      ]
+    }
+  };
   const swLib = WaffleAltiumLibraryExport.exportSchLib({library: [swDef]}, {name: "SwapLib"});
   const swImp = WaffleIO.read(swLib.name, swLib.bytes);
   const ip0 = swImp.library[0].symbol.pins.find(p => p.number === "1");
   assert.equal(ip0.swapGroup, "1");
   assert.equal(ip0.partSwapGroup, "A");
   assert.equal(ip0.partSwapSeq, "1");
+  const ipFrac = swImp.library[0].symbol.pins.find(p => p.number === "7");
+  assert.equal(ipFrac.swapGroup, "9", "text-pin SWAPIDPIN survives round-trip");
+  assert.equal(ipFrac.partSwapGroup, "B", "text-pin SWAPIDPART group survives ¦&¦ cleaning");
+  assert.equal(ipFrac.partSwapSeq, "3", "text-pin SWAPIDPART seq survives ¦&¦ cleaning");
+
+  // "0" and "0|&|0" swap group normalization across assignSwapGroup, pinsFromTable, buildSymbol, and sch-import
+  const zeroPins = A.clone(pins);
+  SE.assignSwapGroup(zeroPins, [0], {pinSwapGroup: "0", partSwapGroup: "0", partSwapSeq: "0"});
+  assert.equal(zeroPins[0].swapGroup, undefined, "assignSwapGroup clears '0'");
+  assert.equal(zeroPins[0].partSwapGroup, undefined);
+  assert.equal(zeroPins[0].partSwapSeq, undefined);
+  const zeroRows = L.pinsFromTable("Number\tName\tType\tPin Swap\tPart Swap\tPart Swap Seq\n1\tA\tInput\t0\t0\t0\n2\tB\tInput\t1\tG1\t0");
+  assert.equal(zeroRows[0].swapGroup, undefined);
+  assert.equal(zeroRows[0].partSwapGroup, undefined);
+  assert.equal(zeroRows[1].swapGroup, "1");
+  assert.equal(zeroRows[1].partSwapGroup, "G1");
+  assert.equal(zeroRows[1].partSwapSeq, undefined, "pinsFromTable ignores '0' seq");
+  const zeroBuilt = L.buildSymbol({pins: [{number: "1", name: "A", x: 0, y: 0, swapGroup: "0", partSwapGroup: "0", partSwapSeq: "5"}], shapes: [], parts: 1, alternate: false});
+  assert.equal(zeroBuilt.symbol.pins[0].swapGroup, undefined);
+  assert.equal(zeroBuilt.symbol.pins[0].partSwapGroup, undefined);
+  assert.equal(zeroBuilt.symbol.pins[0].partSwapSeq, undefined, "buildSymbol drops orphan partSwapSeq when partSwapGroup is '0'");
+  const asciiSch = [
+    "|HEADER=Protel for Windows - Schematic Capture Ascii File Version 5.0|",
+    "|RECORD=1|LIBREFERENCE=ZeroSwap|PARTCOUNT=2|CURRENTPARTID=1|LOCATION.X=0|LOCATION.Y=0|",
+    "|RECORD=2|OWNERINDEX=0|OWNERPARTID=1|DESIGNATOR=1|NAME=P1|ELECTRICAL=4|PINCONGLOMERATE=24|PINLENGTH=10|LOCATION.X=0|LOCATION.Y=0|SWAPIDPIN=0|SWAPIDPART=0|&|0|",
+    "|RECORD=2|OWNERINDEX=0|OWNERPARTID=1|DESIGNATOR=2|NAME=P2|ELECTRICAL=4|PINCONGLOMERATE=24|PINLENGTH=10|LOCATION.X=0|LOCATION.Y=10|SWAPIDPART=G2\u00a6&\u00a60|"
+  ].join("\r\n");
+  const zeroImp = WaffleIO.read("zeroswap.SchDoc", WaffleAltiumRecords.encodeCp1252(asciiSch));
+  const zPins = zeroImp.library[0].symbol.pins;
+  assert.equal(zPins[0].swapGroup, undefined);
+  assert.equal(zPins[0].partSwapGroup, undefined);
+  assert.equal(zPins[0].partSwapSeq, undefined);
+  assert.equal(zPins[1].partSwapGroup, "G2");
+  assert.equal(zPins[1].partSwapSeq, undefined, "SWAPIDPART G2¦&¦0 ignores zero seq");
 
   // Selective clear
   SE.clearSwapGroups(pins, [0, 1], {pin: true, part: false});

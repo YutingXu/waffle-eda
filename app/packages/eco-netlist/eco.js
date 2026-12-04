@@ -167,10 +167,14 @@ globalThis.WaffleECO = (() => {
   }
   const padsFor=(def,pinNum)=>A.padsForPin?A.padsForPin(def,pinNum):[String(pinNum??"")];
   function pinTable(sd){
-    const m=new Map(),list=sd?.symbol?.pins||[];
+    const m=new Map(),list=sd?.symbol?.pins||[],seen=new Set();
+    const modeOf=p=>A.itemDisplayMode?A.itemDisplayMode(p):(Number.isInteger(p.displayMode)&&p.displayMode>=0?p.displayMode:(p.alt===true?1:p.alt===false?0:null));
     for(const p of list){
       if(p.number===""||p.number==null)continue;
-      if(p.alt===true&&list.some(q=>q!==p&&!q.alt&&String(q.number)===String(p.number)&&(q.part||0)===(p.part||0)))continue;
+      const dm=modeOf(p),k=(p.part||0)+"\0"+String(p.number);
+      if(dm!=null&&dm>0&&list.some(q=>{if(q===p||String(q.number)!==String(p.number)||(q.part||0)!==(p.part||0))return false;const qm=modeOf(q);return qm==null||qm<dm;}))continue;
+      if(dm!=null&&dm>0&&seen.has(k))continue;
+      seen.add(k);
       groupInto(m,String(p.number),p);
     }
     return m;

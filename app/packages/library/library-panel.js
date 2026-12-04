@@ -134,15 +134,18 @@ globalThis.WaffleLibrary = (() => {
       const side = /^(l|left|w|west)/.test(sideText) ? "left" : /^(r|right|e|east)/.test(sideText) ? "right" : /^(t|top|n|north|up)/.test(sideText) ? "top" : /^(b|bottom|s|south|down)/.test(sideText) ? "bottom" : undefined;
       const part = cols.part != null ? (/^[A-Z]$/i.test(get("part")) ? get("part").toUpperCase().charCodeAt(0) - 64 : parseInt(get("part"), 10)) : undefined;
       const sg = get("swapGroup"), psg = get("partSwapGroup"), pss = get("partSwapSeq");
+      const cleanSg = sg && sg !== "0" ? sg : "";
+      const cleanPsg = psg && psg !== "0" ? psg : "";
+      const cleanPss = cleanPsg && pss && pss !== "0" ? pss : "";
       for (const number of numbers) {
         const row = {number, name, electrical: electricalCode(typeText, name)};
         if (side) row.side = side;
         if (Number.isInteger(part) && part >= 0) row.part = part;
         if (/^(y|yes|true|1|x)$/i.test(get("hidden"))) row.hidden = true;
         const len = Number(get("length")); if (len > 0) row.length = len;
-        if (sg) row.swapGroup = sg;
-        if (psg) row.partSwapGroup = psg;
-        if (pss) row.partSwapSeq = pss;
+        if (cleanSg) row.swapGroup = cleanSg;
+        if (cleanPsg) row.partSwapGroup = cleanPsg;
+        if (cleanPss) row.partSwapSeq = cleanPss;
         out.push(row);
         auto = (parseInt(number, 10) || auto) + 1;
       }
@@ -277,10 +280,11 @@ globalThis.WaffleLibrary = (() => {
       const pin = {...(p.extra && typeof p.extra === "object" ? p.extra : {}), number: String(p.number), name: String(p.name ?? ""), x: tip[0], y: tip[1], electrical: p.electrical ?? 4, length: r6(length), orientation: orientationOf(dir), ...tag};
       for (const k of ["id", "nativeId", "nativeIdOwner"]) if (p[k] != null) pin[k] = p[k];
       for (const k of ["hidden", "inverted", "clock", "hideName", "hideNumber"]) if (p[k]) pin[k] = true;
-      for (const k of ["swapGroup", "partSwapGroup", "partSwapSeq"]) {
-        if (p[k] != null && String(p[k]).trim() !== "") pin[k] = String(p[k]).trim();
-        else delete pin[k];
-      }
+      const cleanSwap = v => { const s = String(v ?? "").trim(); return s && s !== "0" ? s : ""; };
+      const sg = cleanSwap(p.swapGroup), psg = cleanSwap(p.partSwapGroup), pss = psg ? cleanSwap(p.partSwapSeq) : "";
+      if (sg) pin.swapGroup = sg; else delete pin.swapGroup;
+      if (psg) pin.partSwapGroup = psg; else delete pin.partSwapGroup;
+      if (pss) pin.partSwapSeq = pss; else delete pin.partSwapSeq;
       pins.push(pin);
       if (p.hidden) continue;
       art.push(...A.pinArt(p, dir, length, tag));

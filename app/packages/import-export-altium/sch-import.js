@@ -395,7 +395,7 @@ globalThis.WaffleSCH = (() => {
           if(t===41 && ownerRecord===48 && /^Available Preview Images$/i.test(r.NAME||"")){inapplicable("Altium's list of preview images for this model.");continue;}
           const implModel=t===41 && ownerRecord===48 ? modelListsByRecord.get(owner) : null;
           if(implModel){
-            if(r.NAME){implModel.params[r.NAME]=r.TEXT??"";kept(implModel.params);}
+            if(r.NAME){implModel.params[r.NAME]=R.decodeParamText?R.decodeParamText(r.TEXT??""):(r.TEXT??"");kept(implModel.params);}
             else inapplicable("Unnamed model parameter.");
             continue;
           }
@@ -434,8 +434,14 @@ globalThis.WaffleSCH = (() => {
           const swap=r.SWAPIDPIN!=null?String(r.SWAPIDPIN).trim():"";
           const swapPartRaw=r.SWAPIDPART!=null?String(r.SWAPIDPART).trim():"";
           let partSwapGroup="",partSwapSeq="";
-          if(swapPartRaw&&swapPartRaw!=="0"){const spParts=swapPartRaw.split("|&|");partSwapGroup=(spParts[0]||"").trim();partSwapSeq=(spParts[1]||"").trim();}
-          c.symbol.pins.push({...xy(end),number,name:pinName,hidden,electrical:numeric(r.ELECTRICAL,4),...(swap&&swap!=="0"?{swapGroup:swap}:{}),...(partSwapGroup&&partSwapGroup!=="0"?{partSwapGroup}:{}),...(partSwapSeq?{partSwapSeq}:{}),...(flags&8?{}:{showName:false}),...(flags&16?{}:{showDesignator:false})});
+          if(swapPartRaw&&swapPartRaw!=="0"){
+            const spParts=swapPartRaw.split(/[|\u00a6\u017d]&[|\u00a6\u017d]/);
+            partSwapGroup=(spParts[0]||"").trim();
+            if(partSwapGroup==="0")partSwapGroup="";
+            const seq=(spParts[1]||"").trim();
+            if(partSwapGroup&&seq&&seq!=="0")partSwapSeq=seq;
+          }
+          c.symbol.pins.push({...xy(end),number,name:pinName,hidden,electrical:numeric(r.ELECTRICAL,4),...(swap&&swap!=="0"?{swapGroup:swap}:{}),...(partSwapGroup?{partSwapGroup}:{}),...(partSwapSeq?{partSwapSeq}:{}),...(flags&8?{}:{showName:false}),...(flags&16?{}:{showDesignator:false})});
           kept(c.symbol.pins.at(-1));if(hidden)approximated("Implicit hidden-pin net assignment requires review.");
           if(!hidden){
             // A pin record has no width. Altium draws the pin line with the Small pen, the same as a Small wire.

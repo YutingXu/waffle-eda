@@ -446,12 +446,51 @@ globalThis.WaffleAltiumRecords = (() => {
     return null;
   }
 
+  const MODEL_TEXT_PREFIX = "waffle-b64:";
+  const B64_ABC = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  function bytesToB64(bytes) {
+    let out = "";
+    for (let i = 0; i < bytes.length; i += 3) {
+      const a = bytes[i], b = i + 1 < bytes.length ? bytes[i + 1] : 0, c = i + 2 < bytes.length ? bytes[i + 2] : 0;
+      const n = (a << 16) | (b << 8) | c;
+      out += B64_ABC[(n >>> 18) & 63] + B64_ABC[(n >>> 12) & 63]
+        + (i + 1 < bytes.length ? B64_ABC[(n >>> 6) & 63] : "=")
+        + (i + 2 < bytes.length ? B64_ABC[n & 63] : "=");
+    }
+    return out;
+  }
+  function b64ToBytes(str) {
+    const clean = str.replace(/[^A-Za-z0-9+/=]/g, "");
+    const out = [];
+    for (let i = 0; i < clean.length; i += 4) {
+      const c0 = B64_ABC.indexOf(clean[i]), c1 = B64_ABC.indexOf(clean[i + 1]);
+      const c2 = clean[i + 2] === "=" ? -1 : B64_ABC.indexOf(clean[i + 2]);
+      const c3 = clean[i + 3] === "=" ? -1 : B64_ABC.indexOf(clean[i + 3]);
+      if (c0 < 0 || c1 < 0) return null;
+      out.push((c0 << 2) | (c1 >>> 4));
+      if (c2 >= 0) out.push(((c1 & 15) << 4) | (c2 >>> 2));
+      if (c3 >= 0) out.push(((c2 & 3) << 6) | c3);
+    }
+    return new Uint8Array(out);
+  }
+  function encodeParamText(value) {
+    const s = String(value ?? "");
+    if (!/[\r\n|]/.test(s) && !s.startsWith(MODEL_TEXT_PREFIX)) return s;
+    return MODEL_TEXT_PREFIX + bytesToB64(utf8Enc.encode(s));
+  }
+  function decodeParamText(value) {
+    const s = String(value ?? "");
+    if (!s.startsWith(MODEL_TEXT_PREFIX)) return s;
+    const bytes = b64ToBytes(s.slice(MODEL_TEXT_PREFIX.length));
+    return bytes ? utf8.decode(bytes) : s;
+  }
+
   return Object.freeze({
     MIL, DXP, TICK,
     isCp1252Char, decodeCp1252, encodeCp1252, decodeUtf8Field,
     mod, n4, tickMM, ticks, mil, T, TRUE, dxp, dxpTicks, delphiFloat,
     frame, properties, propertyRecord, asciiPropertyRecord, decodeAsciiUtf8Line, textLine,
-    cleanField, record, encodeWideText, decodeWideText,
+    cleanField, record, encodeWideText, decodeWideText, encodeParamText, decodeParamText,
     concatBytes, u32Bytes, binaryFrame, textBlock, shortStringBytes, shortStringBlock, readShortString,
     schLibSectionKeys, pcbLibSectionKeys, readBinaryPin, writeBinaryPin,
     uniqueId, guid,

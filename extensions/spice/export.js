@@ -56,6 +56,7 @@
     V: [["+", "P", "POS", "PLUS", "1"], ["-", "N", "NEG", "MINUS", "2"]], I: [["+", "P", "POS", "1"], ["-", "N", "NEG", "2"]],
     D: [["A", "ANODE", "+"], ["K", "C", "CATHODE", "-"]], Q: [["C", "COLLECTOR"], ["B", "BASE"], ["E", "EMITTER"]],
     M: [["D", "DRAIN"], ["G", "GATE"], ["S", "SOURCE"], ["B", "BULK", "SUB", "SUBSTRATE"]],
+    J: [["D", "DRAIN"], ["G", "GATE"], ["S", "SOURCE"]],
     OPAMP: [["IN+", "+IN", "INP", "NONINV", "NON-INV", "+", "V+IN"], ["IN-", "-IN", "INN", "INV", "-", "V-IN"], ["OUT", "OUTPUT", "VOUT", "O"]]
   };
   const GROUND = /^(0|gnd|agnd|dgnd|pgnd|sgnd|ground|earth)$/i;
@@ -236,7 +237,13 @@
           if (!ports || !ports.length) { skip("library SPICE model has no .subckt " + (subCand || "(empty)")); return; }
           let nodes = null;
           if (mapEntries.length) {
-            const fromMap = ports.map((port, idx) => pinForNode([port, String(idx + 1)]));
+            const portNorms = new Set(ports.map(normal));
+            const fromMap = ports.map((port, idx) => {
+              const exact = pinForNode([port]);
+              if (exact) return exact;
+              const pos = String(idx + 1);
+              return !portNorms.has(pos) ? pinForNode([pos]) : null;
+            });
             if (fromMap.every(Boolean)) {
               const seen = new Set();
               for (const p of fromMap) {
@@ -269,11 +276,11 @@
         let letter = mType === "D" ? "D" : /^(NPN|PNP)$/.test(mType) ? "Q" : /^(NMOS|PMOS)$/.test(mType) ? "M" : /^(NJF|PJF)$/.test(mType) ? "J" : "";
         if (!letter) letter = alpha === "LED" ? "D" : /^(ZD|DZ)$/.test(alpha) ? "D" : "DQM".includes(alpha) ? alpha : "RCLVI".includes(alpha) ? alpha : "";
         if (!letter) { skip("cannot determine SPICE element type for library model " + (modCand || "(empty)")); return; }
-        const need = letter === "Q" ? 3 : letter === "M" ? 3 : 2;
+        const need = (letter === "Q" || letter === "M" || letter === "J") ? 3 : 2;
         let nodes = null;
         if (mapEntries.length) {
           const roleList = ROLE_NAMES[letter] || [["1"], ["2"], ["3"], ["4"]];
-          const fromMap = roleList.map((alts, idx) => pinForNode([...alts, String(idx + 1)]));
+          const fromMap = roleList.map((alts, idx) => pinForNode(alts) || pinForNode([String(idx + 1)]));
           if (fromMap.slice(0, need).every(Boolean)) {
             nodes = fromMap.filter(Boolean);
             if (letter === "M" && nodes.length === 3) nodes = [...nodes, nodes[2]];

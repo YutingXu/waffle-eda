@@ -177,9 +177,9 @@ globalThis.WaffleSymbolEditor = (() => {
       };
       if (opts.part > 0) pin.part = opts.part;
       if (opts.displayMode != null) setItemDisplayMode(pin, opts.displayMode);
-      if (opts.swapGroup) pin.swapGroup = String(opts.swapGroup).trim();
-      if (opts.partSwapGroup) pin.partSwapGroup = String(opts.partSwapGroup).trim();
-      if (opts.partSwapSeq) pin.partSwapSeq = String(opts.partSwapSeq).trim();
+      if (opts.swapGroup && cleanSwap(opts.swapGroup)) pin.swapGroup = cleanSwap(opts.swapGroup);
+      if (opts.partSwapGroup && cleanSwap(opts.partSwapGroup)) pin.partSwapGroup = cleanSwap(opts.partSwapGroup);
+      if (pin.partSwapGroup && opts.partSwapSeq && cleanSwap(opts.partSwapSeq)) pin.partSwapSeq = cleanSwap(opts.partSwapSeq);
       if (opts.hidden) pin.hidden = true;
       if (opts.inverted) pin.inverted = true;
       if (opts.clock) pin.clock = true;
@@ -265,8 +265,9 @@ globalThis.WaffleSymbolEditor = (() => {
   }
 
   // ------------------------------------------------------------------ swap group helpers
+  const cleanSwap = v => { const s = String(v ?? "").trim(); return s && s !== "0" ? s : ""; };
   function nextSwapGroupId(pins, field = "swapGroup") {
-    const used = new Set((pins || []).map(p => String(p?.[field] ?? "").trim()).filter(Boolean));
+    const used = new Set((pins || []).map(p => cleanSwap(p?.[field])).filter(Boolean));
     let n = 1;
     while (used.has(String(n))) n++;
     return String(n);
@@ -277,16 +278,16 @@ globalThis.WaffleSymbolEditor = (() => {
     for (const i of idxList) {
       const p = pins[i];
       if (pinSwapGroup !== undefined) {
-        const v = String(pinSwapGroup ?? "").trim();
+        const v = cleanSwap(pinSwapGroup);
         if (v) p.swapGroup = v; else delete p.swapGroup;
       }
       if (partSwapGroup !== undefined) {
-        const v = String(partSwapGroup ?? "").trim();
-        if (v) p.partSwapGroup = v; else delete p.partSwapGroup;
+        const v = cleanSwap(partSwapGroup);
+        if (v) p.partSwapGroup = v; else { delete p.partSwapGroup; delete p.partSwapSeq; }
       }
       if (partSwapSeq !== undefined) {
-        const v = String(partSwapSeq ?? "").trim();
-        if (v) p.partSwapSeq = v; else delete p.partSwapSeq;
+        const v = cleanSwap(partSwapSeq);
+        if (v && cleanSwap(p.partSwapGroup)) p.partSwapSeq = v; else delete p.partSwapSeq;
       }
     }
     return idxList.length;
@@ -756,9 +757,9 @@ globalThis.WaffleSymbolEditor = (() => {
       }
       // Swap groups (pin swap + part/gate swap + optional seq)
       const sw = el("div", null, "fe-pair"); s.append(sw);
-      field(sw, "Pin swap", same("swapGroup") ?? "", v => set("swapGroup", String(v).trim() || undefined), {title: "Pin swap group (interchangeable pins within the same gate)"});
-      field(sw, "Part swap", same("partSwapGroup") ?? "", v => set("partSwapGroup", String(v).trim() || undefined), {title: "Part/gate swap group (equivalent pins across swappable gates)"});
-      field(s, "Swap seq", same("partSwapSeq") ?? "", v => set("partSwapSeq", String(v).trim() || undefined), {title: "Optional part swap sequence identifier"});
+      field(sw, "Pin swap", same("swapGroup") ?? "", v => set("swapGroup", cleanSwap(v) || undefined), {title: "Pin swap group (interchangeable pins within the same gate)"});
+      field(sw, "Part swap", same("partSwapGroup") ?? "", v => apply(p => { const c = cleanSwap(v); if (c) p.partSwapGroup = c; else { delete p.partSwapGroup; delete p.partSwapSeq; } }), {title: "Part/gate swap group (equivalent pins across swappable gates)"});
+      field(s, "Swap seq", same("partSwapSeq") ?? "", v => apply(p => { const c = cleanSwap(v); if (c && cleanSwap(p.partSwapGroup)) p.partSwapSeq = c; else delete p.partSwapSeq; }), {title: "Optional part swap sequence identifier"});
       if (indices && indices.length) {
         const bulk = el("div", null, "se-table-actions");
         bulk.append(
@@ -1154,7 +1155,8 @@ globalThis.WaffleSymbolEditor = (() => {
             inp.onchange = () => change(() => {
               if (k === "length") { const v = Number(inp.value); if (v >= 0) p.length = v; }
               else if (k === "part") { const v = parseInt(inp.value, 10); if (v >= 0) p.part = v; }
-              else if (k === "swapGroup" || k === "partSwapGroup") { const v = inp.value.trim(); if (v) p[k] = v; else delete p[k]; }
+              else if (k === "swapGroup") { const v = cleanSwap(inp.value); if (v) p.swapGroup = v; else delete p.swapGroup; }
+              else if (k === "partSwapGroup") { const v = cleanSwap(inp.value); if (v) p.partSwapGroup = v; else { delete p.partSwapGroup; delete p.partSwapSeq; } }
               else p[k] = inp.value;
             });
             inp.onkeydown = e => { if (e.key === "Enter" || e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); inp.onchange(); const next = table.querySelector('input[data-row="' + (i + (e.key === "ArrowUp" ? -1 : 1)) + '"][data-col="' + k + '"]'); next?.focus(); next?.select(); } };

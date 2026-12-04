@@ -426,7 +426,8 @@ globalThis.WaffleAltiumLibraryExport = (() => {
         const swapIdPin = swapId && swapId !== "0" ? swapId : "";
         const pSwapRaw = pin.partSwapGroup != null ? clean(pin.partSwapGroup).trim() : "";
         const pSeqRaw = pin.partSwapSeq != null ? clean(pin.partSwapSeq).trim() : "";
-        const swapIdPart = pSwapRaw && pSwapRaw !== "0" ? (pSeqRaw ? pSwapRaw + "|&|" + pSeqRaw : pSwapRaw) : "";
+        const pSeqClean = pSeqRaw && pSeqRaw !== "0" ? pSeqRaw : "";
+        const swapIdPart = pSwapRaw && pSwapRaw !== "0" ? (pSeqClean ? pSwapRaw + "|&|" + pSeqClean : pSwapRaw) : "";
         const nameStr = clean(pin.name || ""), desigStr = clean(pin.number || "");
         const asciiSimple = Array.from(nameStr + desigStr + swapIdPin + swapIdPart).every(ch => AR.isCp1252Char(ch.codePointAt(0))) &&
           nameStr.length <= 255 && desigStr.length <= 255 && swapIdPin.length <= 255 && swapIdPart.length <= 255;
@@ -539,7 +540,8 @@ globalThis.WaffleAltiumLibraryExport = (() => {
           if (!entriesParam.length) return;
           const paramListIdx = pushText([["RECORD", 48], ["OWNERINDEX", implIdx], ["OWNERPARTID", -1]]);
           for (const [pk, pv] of entriesParam) {
-            pushText([["RECORD", 41], ["OWNERINDEX", paramListIdx], ["OWNERPARTID", -1], ["NAME", clean(pk)], ["TEXT", clean(pv)]]);
+            const encoded = AR.encodeParamText ? AR.encodeParamText(pv) : pv;
+            pushText([["RECORD", 41], ["OWNERINDEX", paramListIdx], ["OWNERPARTID", -1], ["NAME", clean(pk)], ["TEXT", clean(encoded)]]);
           }
         };
         fpNames.forEach((fpName, fi) => {

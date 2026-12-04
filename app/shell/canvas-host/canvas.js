@@ -529,7 +529,9 @@ globalThis.WaffleCanvas = (() => {
       }
       if(!pcb&&SCH&&!def?.sourceSymbolShapes)for(const pin of def?.schDrawing?.pins||[]){
         if(pin.part>0&&pin.part!==(i.unit||i.part||1))continue;
-        if(pin.alt!=null&&!!pin.alt!==!!i.alt)continue;
+        const pm=A.itemDisplayMode?A.itemDisplayMode(pin):(Number.isInteger(pin.displayMode)&&pin.displayMode>=0?pin.displayMode:(pin.alt==null?null:pin.alt?1:0));
+        const im=A.partDisplayMode?A.partDisplayMode(i):(Number.isInteger(i.displayMode)&&i.displayMode>=0?i.displayMode:(i.alt?1:0));
+        if(pm!=null&&pm!==im)continue;
         const start=A.world(pin.start,i),end=A.world(pin.end,i),mid=[(start[0]+end[0])/2,(start[1]+end[1])/2];
         const font=def.schDrawing.pinFont;
         if(pin.name)b=union(b,discBox(...start,(font?Math.abs(pin.nameMargin??1.778):.6)+textHalo(pin.name,pin.nameFont?.size||font?.size||SCH.fontSize)));
