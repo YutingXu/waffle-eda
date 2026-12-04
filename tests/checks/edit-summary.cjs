@@ -222,6 +222,25 @@ await test("the board's copper layers are read again when the stack-up changes",
   assert.ok(three.outside.keys.has("stackup"));
 });
 
+await test("on a list of thousands, an object added, edited and removed is still covered", () => {
+  // (The store looks positions up differently in lists of 512 elements and more.)
+  const project = A.project("Large"), doc = project.documents.find(d => d.kind === "pcb") || project.documents[0];
+  doc.kind = "pcb"; doc.items = Array.from({length: 2000}, (_, k) => ({id: "v" + k, kind: "via", x: k % 50, y: Math.floor(k / 50), net: "N" + k % 7, layer: "Multi", diameter: .6, drill: .3}));
+  U.reset(); U.touch(project); U.sync(project);
+  const env = {defs, project}, record = () => { U.touch(project); U.sync(project); };
+  let cursor = E.cursor(doc, env), snap = snapshot(doc);
+  const step = (label, change) => { change(); record(); const S = E.of(doc, cursor, env), now = snapshot(doc); assert.ok(S, label + ": the journal covers it"); same(label, S, snap, now); cursor = S.cursor; snap = now; return S; };
+  for (let k = 0; k < 6; k++) step("warm " + k, () => { doc.items[k * 300].x += 1; });
+  const added = {id: "added", kind: "via", x: 3, y: 3, net: "N1", layer: "Multi", diameter: .6, drill: .3}, mid = {id: "mid", kind: "via", x: 4, y: 4, net: "N2", layer: "Multi", diameter: .6, drill: .3};
+  assert.equal(step("append", () => { doc.items.push(added); }).objects.get("added").was, null);
+  step("edit the added object", () => { added.x = 9; doc.items[10].x += 1; });
+  step("insert in the middle", () => { doc.items.splice(700, 0, mid); });
+  step("edit after an insertion", () => { mid.net = "N3"; doc.items[1500].x += 1; doc.items[5].x += 1; });
+  assert.equal(step("remove", () => { doc.items.splice(doc.items.indexOf(added), 1); doc.items.splice(3, 1); }).objects.get("added").now, null);
+  step("edit after a removal", () => { doc.items[900].x += 1; mid.x += 1; });
+  step("replace the list", () => { doc.items = doc.items.filter(i => i !== mid); doc.items[40].x += 1; });
+});
+
 await test("the journal says when it cannot tell", () => {
   const T = setup(42), {doc, project, env} = T, c = E.cursor(doc, env);
   const track = doc.items.find(i => i.kind === "track");

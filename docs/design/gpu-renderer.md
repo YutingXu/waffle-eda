@@ -692,6 +692,13 @@ Every case is within its budget in both, two runs in a row; robustness checks pa
   high performance. Home and Preferences can show the setting before a board needs any GPU work. Hidden windows
   pause editor frames and cancel pending GPU preparation. A restored WebGL context rebuilds its shaders and
   uploads buffers when its pane draws again in the foreground.
+- **Starting without idle time.** The 2D renderer draws until the GPU renderer has been prepared, and preparation
+  waits for an idle interval so that it does not land in the middle of input. Some pages never offer one: WebKit
+  has no `requestIdleCallback`, and the stand-in in `idle.js` counts every animation frame as busy, so an animation
+  that keeps drawing holds it off; a saturated headless Chrome gave 11 expired idle callbacks and none idle in
+  20 s. The wait is therefore bounded. Six seconds after preparation was first asked for, the next expired idle
+  callback prepares the renderer, unless a camera gesture frame was drawn in the last 300 ms or a drag is in
+  progress, in which case it waits for the callback after that.
 - **Software renderers.** `canvas-gpu-pref.js` probes each requested power hint with `failIfMajorPerformanceCaveat`
   and `WEBGL_debug_renderer_info`. Automatic uses the 2D renderer when the context needs the caveat or the renderer
   says SwiftShader, llvmpipe, softpipe, lavapipe, Mesa OffScreen, GDI Generic, Microsoft Basic Render Driver or
@@ -745,4 +752,5 @@ Every case is within its budget in both, two runs in a row; robustness checks pa
 - **Cross-platform live copper.** Current Chrome and WKWebView runs both exercise a live tile patch while dragging a component. Native Windows and Linux hardware still need equivalent runs.
 - **Pour edges out of view.** Every edge of a visible region is submitted each frame and clipped by the GPU. On the Marble board (about 17 MB of pour buffers) the area passes add about 1 ms of GPU time to a frame. Submitting edges by page of the view, as the instance buffers do, would remove most of it.
 - **Pours under a live edit.** A pour with a live tile patch and a pour in the Repour All reveal fill through the stencil, so their edges take the framebuffer's multisampling until the edit ends.
+- **Repour All frames.** On AFC v4 (71,760 objects, 802 poured regions; Chromium 156 on an NVIDIA GB10) a Repour All draws about 670 reveal frames of 2.3 to 2.7 ms each, about 2 s of a 14.5 s run. Every frame draws the board again and repaints the settled connection lines on the top layer (about 0.7 ms of the frame), though only the reveal moved. Keeping the connection lines in a copy between such frames would remove that part. The first repour of an imported board used to add one 2 s frame: clearing `pcbDrawing.sourceFill` counted as a whole-board change, so every object was resolved and uploaded again. The Undo store now counts that flag apart (as it does meander records), the committed geometry treats it as a copper change, and the publish frame takes 170 to 290 ms.
 - **WebGPU** later, as a second backend behind the same scene arrays, once WebKitGTK ships it (§1).

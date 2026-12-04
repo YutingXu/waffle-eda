@@ -740,10 +740,10 @@ globalThis.WaffleHeadless = (() => {
       sync = {added: s.add.length, updated: s.update.length, rooms: s.rooms.length, issues: s.issues.slice(0, 50)};
     }
     const plan = M.replicatePlan(p, doc.id, defs, {reference: a.reference, targets: a.targets, routing: a.routing, replaceRouting: a.replace_routing,
-      skipLocked: a.skip_locked, copyShape: a.copy_shape});
+      skipLocked: a.skip_locked, copyShape: a.copy_shape, transforms: a.transforms});
     if (apply) { M.applyReplicate(p, plan, defs); touched(); } else if (sync) touched();
     return {document_id: doc.id, reference: plan.referenceName, summary: M.replicateSummary(plan), totals: plan.totals, issues: M.replicateIssues(plan), sync,
-      rooms: plan.rooms.map(r => ({room: r.name, placed: r.placed, tracks: r.tracks, vias: r.vias, polygons: r.polygons, replaced: r.removed,
+      rooms: plan.rooms.map(r => ({room: r.name, rotation: r.rotation, mirror: r.mirror, turn: r.turn, ambiguous: r.ambiguous, placed: r.placed, tracks: r.tracks, vias: r.vias, polygons: r.polygons, replaced: r.removed,
         unmatched: r.unmatched, locked: r.locked, different_footprint: r.footprints, not_in_reference: r.extra, unmapped_nets: r.unmappedNets,
         net_conflicts: r.conflicts, skipped: r.skipped}))};
   }
@@ -781,6 +781,13 @@ globalThis.WaffleHeadless = (() => {
     const net = a.net ?? (from.net || to.net), layer = a.layer || from.layer || to.layer || "Top";
     const o = {from: from.at, to: to.at, net, layer, budgetMs: a.time_limit_ms ?? 2000};
     if (a.width != null) o.width = a.width;
+    // Route corridor (Route in Corridor): a polygon, or a room's shape (rooms live on doc.rooms, rooms.js).
+    if (a.room != null && a.corridor != null) fail("Give either room or corridor, not both.");
+    if (a.room != null) {
+      const rooms = Array.isArray(doc.rooms) ? doc.rooms : [], room = rooms.find(r => r.id === a.room) || rooms.find(r => r.name === a.room);
+      if (!room) fail("This board has no room " + a.room + ".");
+      o.corridor = room.points;
+    } else if (a.corridor != null) o.corridor = a.corridor;
     const r = R.route(doc, defs, o);
     if (!r.ok) fail("No route was found (" + (r.status || "blocked") + ").");
     const counts = applyPlan(doc, r.plan);

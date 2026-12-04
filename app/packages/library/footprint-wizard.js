@@ -2,7 +2,8 @@
 // IPC-7351B land-pattern wizard. The core is DOM-free:
 //
 //   WaffleFootprintWizard.generate(spec)  -> library def {name, prefix, footprint, symbol?}
-//   WaffleFootprintWizard.defaults(family, preset?) -> a ready spec
+//   WaffleFootprintWizard.defaults(family, preset?) -> a ready spec (an unknown preset gives the family's first)
+//   WaffleFootprintWizard.checkPreset(family, preset?) -> throws when a given preset is not the family's
 //   WaffleFootprintWizard.lands(dims, goal, opts)  -> {Z, G, X, ...} for one pair of land rows
 //   WaffleFootprintWizard.name(spec)       -> IPC-7351B name, e.g. SOIC127P600X175-8N
 //
@@ -315,6 +316,33 @@ globalThis.WaffleFootprintWizard = (() => {
     throw Error("Unknown package family " + family + ".");
   }
   function structuredCopy(v) { return JSON.parse(JSON.stringify(v)); }
+  // defaults() falls back to the family's first preset, which the dialog relies on. A preset that a
+  // caller names (MCP, the API, a batch row) must be one of the family's, or the fallback would make a
+  // different package with no warning. checkPreset throws a message that names the family the preset
+  // belongs to, if any, and the family's closest presets; no preset ("" or none) is the family default.
+  const squash = t => String(t).toLowerCase().replace(/[\s×_\-–/().,]+/g, "");
+  function distance(a, b) {
+    let row = Array.from({length: b.length + 1}, (_, j) => j);
+    for (let i = 1; i <= a.length; i++) {
+      const next = [i];
+      for (let j = 1; j <= b.length; j++) next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      row = next;
+    }
+    return row[b.length];
+  }
+  function checkPreset(family, preset) {
+    if (preset == null || preset === "") return;
+    const f = FAMILIES.find(x => x.id === family), p = String(preset);
+    if (!f || defaults(family, p).preset === p) return; // defaults() reports an unknown family
+    const want = squash(p), quote = JSON.stringify(p.slice(0, 64));
+    const owners = FAMILIES.filter(x => x.id !== family).map(x => [x, x.presets.find(q => q === p) || x.presets.find(q => squash(q) === want)]).filter(([, q]) => q).slice(0, 3);
+    const close = f.presets.map((q, i) => [q, distance(want, squash(q)), i]).sort((a, b) => a[1] - b[1] || a[2] - b[2]).slice(0, 8).map(([q]) => q);
+    const more = f.presets.length - close.length;
+    throw Error("Unknown preset " + quote + " for family " + family + "." +
+      (owners.length ? " " + owners.map(([x, q]) => (q === p ? quote : JSON.stringify(q)) + " is a " + x.id + " preset").join("; ") + ": use family " + owners.map(([x]) => x.id).join(" or ") + "." : "") +
+      (close.length ? " " + family + " presets" + (more > 0 ? ", closest first" : "") + ": " + close.join(", ") + (more > 0 ? " (" + more + " more)." : ".") : "") +
+      " Leave preset out for the family default.");
+  }
 
   // BGA land: nominal ball diameter reduced per IPC-7351B Table 3-17 (collapsing balls).
   // FLAG: reductions recalled as 25 % (≥0.55 mm), 20 % (0.40–0.55 mm), 15 % (<0.40 mm).
@@ -706,7 +734,6 @@ globalThis.WaffleFootprintWizard = (() => {
     for (const [k, v] of [["role", "combobox"], ["aria-label", "Package family"], ["aria-controls", listId], ["aria-expanded", "false"], ["aria-autocomplete", "list"]]) famIn.setAttribute(k, v);
     famBox.append(WaffleUI.searchField(famIn), famList);
     const GROUPS = [["SMD", "Surface mount"], ["THT", "Through-hole"], ["Mechanical", "Mechanical"]];
-    const squash = t => String(t).toLowerCase().replace(/[\s×_\-–/().,]+/g, "");
     let options = [], active = -1, typed = false;
     function fillList() {
       const words = typed ? famIn.value.toLowerCase().split(/\s+/).filter(Boolean) : [];
@@ -1015,6 +1042,7 @@ globalThis.WaffleFootprintWizard = (() => {
     return rows.map(({row, spec}) => {
       try {
         if (!spec.family) throw Error("No family.");
+        checkPreset(spec.family, spec.preset);
         const def = generate({...(o.roundOff != null ? {roundOff: o.roundOff} : {}), ...spec, symbol: o.symbol !== false && spec.symbol !== false});
         return {row, ok: true, def, name: def.footprint.name};
       } catch (e) { return {row, ok: false, error: e.message, spec}; }
@@ -1036,9 +1064,11 @@ globalThis.WaffleFootprintWizard = (() => {
     if (action === "list") return {families: FAMILIES.filter(f => !a.group || f.group === a.group).map(f => ({id: f.id, title: f.title, group: f.group, presets: f.presets}))};
     if (action === "describe") {
       const f = FAMILIES.find(x => x.id === a.family) || (() => { throw Error("Unknown package family " + String(a.family).slice(0, 40) + ". footprint_wizard action list names them."); })();
+      checkPreset(f.id, a.preset);
       return {family: f.id, title: f.title, group: f.group, presets: f.presets, spec: defaults(f.id, a.preset), fields: (FIELDS[f.id] || []).map(([k, label, kind]) => ({key: k, label, kind: Array.isArray(kind) ? kind.map(c => c[0]) : kind}))};
     }
     if (action === "generate") {
+      checkPreset(a.family, a.preset);
       const def = generate({family: a.family, ...(a.preset ? {preset: a.preset} : {}), density: a.density || "B", ...(a.dims || {}), ...(a.round_off != null ? {roundOff: a.round_off} : {}), symbol: false});
       return summary(def, a);
     }
@@ -1070,6 +1100,6 @@ globalThis.WaffleFootprintWizard = (() => {
     }
   }
   install(globalThis.WaffleFootprintPackages);
-  return Object.freeze({GOALS, FAMILIES, CHIPS, GULL, NOLEAD, SILK_W, ROUND_OFFS, roundTo, goal, tol, lands, generate, name, defaults, depopulated, rowName, bgaLand, silkOutline, clipSegment, thtLand, install, open,
+  return Object.freeze({GOALS, FAMILIES, CHIPS, GULL, NOLEAD, SILK_W, ROUND_OFFS, roundTo, goal, tol, lands, generate, name, defaults, checkPreset, depopulated, rowName, bgaLand, silkOutline, clipSegment, thtLand, install, open,
     family: id => FAMILIES.find(f => f.id === id) || null, batch: (...a) => batch(...a), parseBatch: (...a) => parseBatch(...a), headless: (...a) => headless(...a)});
 })();

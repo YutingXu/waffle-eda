@@ -231,9 +231,15 @@ globalThis.WaffleResolvedGeometry = (() => {
     return Object.freeze(Object.fromEntries(filmFields.filter(k => values[k] !== undefined).map(k => [k, values[k]])));
   }
   // Board fields outside the items that geometry can read. Stored meander records are counted
-  // apart by the Undo store and shape no ink, bore or placement.
-  const outside = v => v.outer - (v.meanders || 0);
-  const versionKey = v => [v.floor, v.items, outside(v), v.pours, v.project, v.parameters, v.library];
+  // apart by the Undo store and shape no ink, bore or placement. The imported-copper flag
+  // (pcbDrawing.sourceFill) is counted apart too. Geometry reads it with the board's copper alone,
+  // so a record that sets or clears it is a copper change: the first Repour All of an imported
+  // board resolves the board row again, not every object.
+  const outside = v => v.outer - (v.meanders || 0) - (v.sourceFill || 0);
+  // Both counts only grow, so their sum changes when either does. A version without the flag's
+  // count (a worker's mirror) compares its pours as before.
+  const copperVersion = v => v && (v.sourceFill ? v.pours + v.sourceFill : v.pours);
+  const versionKey = v => [v.floor, v.items, outside(v), copperVersion(v), v.project, v.parameters, v.library];
   function stamp(project, doc, sources) {
     const U = G.WaffleUndoStore;
     if (!U) return null;
@@ -498,7 +504,7 @@ globalThis.WaffleResolvedGeometry = (() => {
       const mayChangeLayers = delta && [...delta.change.ids].some(id => {
         const a = rows.get(id)?.item, b = delta.change.items.get(id);
         return ["kind", "layer", "fromLayer", "toLayer", "def"].some(key => a?.[key] !== b?.[key]);
-      }) || v?.pours !== old?.pours || definitionChanges?.size && [...definitionChanges].some(id => group.byDefinition.has(id));
+      }) || copperVersion(v) !== copperVersion(old) || definitionChanges?.size && [...definitionChanges].some(id => group.byDefinition.has(id));
       if (mayChangeLayers && JSON.stringify(material().layers(input.doc, binding.project)) !== JSON.stringify(group.geometry.layers)) {
         const old = binding.groups;
         cold(binding, plan);
@@ -509,7 +515,7 @@ globalThis.WaffleResolvedGeometry = (() => {
     const changed = new Map();
     for (const {group, delta} of deltas) {
       const {doc, rows, input} = group, old = previous.versions.get(doc), v = next.versions.get(doc);
-      if (v?.pours !== old?.pours || !input.panelProfile && (v?.items !== old?.items || definitionChanges?.size) &&
+      if (copperVersion(v) !== copperVersion(old) || !input.panelProfile && (v?.items !== old?.items || definitionChanges?.size) &&
           (input.doc.pcbDrawing?.pours?.length || group.geometry.copper || group.geometry.copperProblem)) {
         const {doc: authored, instancePath, transform, panelProfile} = input;
         const nextBoard = rowFor(sourceBoard(binding.project, authored, binding, transform, instancePath, panelProfile), null);
