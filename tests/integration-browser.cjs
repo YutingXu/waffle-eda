@@ -676,7 +676,7 @@ async function main(){
       !!globalThis.WaffleSchObjectInspector,!!globalThis.WaffleSheetInspector]),[false,false,false,false]);
     const pcbText=await page.evaluate(async()=>{
       const host=WaffleNavHost,[first,second]=host.doc().items.filter(i=>i.kind==="label");
-      host.select([first.id]);
+      host.select([first.id]);host.flushChrome(); // Properties is drawn when the task ends, or on request
       const stale=document.querySelector("#inspector .pcbtext-inspector");
       const requested=["WafflePCBTextInspector","WafflePCBSelectionInspector"].every(n=>WaffleLazy.pending(n));
       const clipboard=new DataTransfer();

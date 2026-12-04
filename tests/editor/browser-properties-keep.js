@@ -40,6 +40,7 @@ module.exports = async function propertiesKeep(browser) {
       globalThis.__after = async (fn, touched) => {
         const first = panel.querySelector(":scope > .inspect-section:not(.pcb-edit-filter-section)"), filter = panel.querySelector(".pcb-edit-filter-section");
         h.edit(fn, "Test edit", touched);
+        h.flushChrome(); // Properties is drawn when the task ends, or on request
         const kept = panel.querySelector(":scope > .inspect-section:not(.pcb-edit-filter-section)") === first, same = panel.querySelector(".pcb-edit-filter-section") === filter;
         const shown = await __quiet();
         h.select(h.selection());
@@ -67,10 +68,32 @@ module.exports = async function propertiesKeep(browser) {
       r = await run(() => { const d = WaffleNavHost.doc(), v = d.items.find(i => i.id === "keep-probe"); return __after(() => { d.items.splice(d.items.indexOf(v), 1); }, [v]); });
       assert.equal(r.kept, true, label + ": an object removed");
       same(r, label + ": removed, as afresh");
-      // The selected object itself: built again, with the new value.
-      r = await run(([chosen]) => { const o = WaffleNavHost.doc().items.find(i => i.id === chosen); return __after(() => { if (o.points) o.width = (o.width || .2) + .05; else o.x += 1.25; }, [o]); }, [chosen]);
+      // The selected object moved or turned: its position fields are given the new values and the panel stays.
+      if (label !== "track") {
+        r = await run(([chosen]) => { const o = WaffleNavHost.doc().items.find(i => i.id === chosen); return __after(() => { o.x += 1.25; o.y -= .375; if (o.kind === "part") o.angle = ((o.angle || 0) + 90) % 360; }, [o]); }, [chosen]);
+        assert.equal(r.kept, true, label + ": the selected object moved, the panel stayed");
+        same(r, label + ": moved, as afresh");
+        const shown = await run(([chosen]) => { const o = WaffleNavHost.doc().items.find(i => i.id === chosen), f = k => [...document.querySelectorAll("#inspector input")].find(i => i._shows === k)?.value;
+          return {x: f("x"), y: f("y"), want: [o.x, o.y].map(v => String(Waffle.units.value(v, Waffle.units.normal(WaffleNavHost.project().units))))}; }, [chosen]);
+        assert.deepEqual([shown.x, shown.y], shown.want, label + ": X and Y show where it is now");
+        // An entry that is no length goes back to the value shown now, not to the one the panel was built with.
+        const back = await run(async () => { const input = [...document.querySelectorAll("#inspector input")].find(i => i._shows === "x");
+          input.value = "no length"; input.dispatchEvent(new Event("change", {bubbles: true})); await __quiet(); return input.value; });
+        assert.equal(back, shown.want[0], label + ": a rejected entry returns to the present X");
+        // A field the panel was built with still acts on the object: X typed in moves it, and undo brings it back.
+        const typed = await run(async ([chosen]) => { const h = WaffleNavHost, o = h.doc().items.find(i => i.id === chosen), was = o.x, input = [...document.querySelectorAll("#inspector input")].find(i => i._shows === "x");
+          input.value = String(Waffle.units.value(was + 2, Waffle.units.normal(h.project().units))); input.dispatchEvent(new Event("change", {bubbles: true})); await __quiet();
+          const moved = Math.abs(o.x - (was + 2)) < 1e-6; h.act("undo"); await __quiet(); return {moved, back: Math.abs(o.x - was) < 1e-6 || Math.abs(h.doc().items.find(i => i.id === chosen).x - was) < 1e-6}; }, [chosen]);
+        assert.deepEqual(typed, {moved: true, back: true}, label + ": the X field still moves the object");
+      }
+      // Another property of the selected object: built again, with the new value.
+      r = await run(([chosen]) => { const o = WaffleNavHost.doc().items.find(i => i.id === chosen); return __after(() => { if (o.points) o.width = (o.width || .2) + .05; else if (o.kind === "via") o.diameter += .1; else o.value = (o.value || "") + "x"; }, [o]); }, [chosen]);
       assert.equal(r.kept, false, label + ": the selected object changed, the panel was built again");
       same(r, label + ": changed, as afresh");
+      // Another object under the selected id, reading the same: the panel's fields act on the old one, so it is built again.
+      r = await run(([chosen]) => { const d = WaffleNavHost.doc(), at = d.items.findIndex(i => i.id === chosen), old = d.items[at], twin = structuredClone(old); return __after(() => { d.items[at] = twin; }, [old, twin]); }, [chosen]);
+      assert.equal(r.kept, false, label + ": the selected object was replaced, the panel was built again");
+      same(r, label + ": replaced, as afresh");
       // A field of the board (its outline): built again.
       r = await run(() => { const d = WaffleNavHost.doc(); return __after(() => { d.outline = d.outline.map(p => [p[0], p[1] + .001]); }, [{doc: d, items: [], fields: ["outline"]}]); });
       assert.equal(r.kept, false, label + ": a field of the board changed");
@@ -90,7 +113,7 @@ module.exports = async function propertiesKeep(browser) {
       assert.equal(r.kept, true, "two selected, another object moved");
       same(r, "as one built afresh");
       r = await run(([b]) => { const o = WaffleNavHost.doc().items.find(i => i.id === b); return __after(() => { o.x += .5; }, [o]); }, [b]);
-      assert.equal(r.kept, false, "two selected, one of them moved");
+      assert.equal(r.kept, false, "two selected, one of them moved: built again");
       same(r, "as one built afresh");
     }
 
