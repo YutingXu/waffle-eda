@@ -391,6 +391,10 @@ globalThis.WaffleFrameMonitor = (() => {
       nav.on("replace", sampler.clearWheel)
     ];
     const menu = doc.querySelector('[data-action="frame-monitor"]');
+    const setMenuChecked = on => {
+      if (G.WaffleNavCommon?.setChecked) G.WaffleNavCommon.setChecked("frame-monitor", on);
+      else menu?.setAttribute("aria-checked", String(on));
+    };
     function end() {
       if (G.__waffleFrameTrace === sampler.trace) delete G.__waffleFrameTrace;
       for (const off of unsubscribe) off();
@@ -398,12 +402,12 @@ globalThis.WaffleFrameMonitor = (() => {
       sampler.setVisible(false);
       const focused = panel.contains(doc.activeElement);
       panel.remove(); remove = null;
-      menu?.setAttribute("aria-checked", "false");
+      setMenuChecked(false);
       if (focused) G.WaffleShell?.focusEditor?.();
     }
     publish({state: "paused"});
     doc.body.append(panel);
-    menu?.setAttribute("aria-checked", "true");
+    setMenuChecked(true);
     close.focus({preventScroll: true});
     visibility();
     return end;

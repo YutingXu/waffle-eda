@@ -234,6 +234,7 @@ globalThis.WafflePCBEdit = (() => {
       case "part": return "parts"; case "wire": return "wires"; case "bus": case "busentry": return "buses";
       case "netlabel": return "labels"; case "port": case "offsheet": return "ports"; case "power": return "power";
       case "sheetsymbol": case "sheetentry": return "sheets"; case "text": case "note": case "label": return "text";
+      case "textframe": return globalThis.Waffle?.isRichTextFrame?.(i) ? "other" : "text";
       case "graphic": case "line": case "rect": case "arc": case "polygon": case "image": return "graphics";
       default: return "other";
     }
@@ -268,25 +269,37 @@ globalThis.WafflePCBEdit = (() => {
     graphic: [["layer", "Layer", "anylayer"], ["width", "Width", "length"], ["net", "Net", "text"], ["locked", "Locked", "bool"]],
     polygon: [["layer", "Layer", "layer"], ["net", "Net", "text"], ["locked", "Locked", "bool"]]
   };
-  function read(i, key) {
+  const SCH_FIELDS = {
+    part: [["value", "Comment", "text"], ["angle", "Rotation (°)", "number"], ["locked", "Locked", "bool"]],
+    label: [["size", "Text height", "length"], ["locked", "Locked", "bool"]],
+    graphic: [["width", "Width", "length"], ["locked", "Locked", "bool"]]
+  };
+  function read(i, key, doc) {
     if (key === "side") return isBottom(i) ? "Bottom" : "Top";
     if (key === "locked") return isLocked(i);
     if (key === "angle") return norm(i.angle || 0);
     if (key === "net") return i.net || "";
     if (key === "layer") return i.layer || (i.kind === "label" ? "Silk" : "Top");
-    if (key === "size") return i.size ?? .75;
+    if (key === "size") return i.size ?? (doc?.kind === "schematic" ? 2 : .75);
     return i[key];
   }
+  const bucketKind = (doc, i) => doc?.kind === "schematic" && A()?.isNoteTextFrame?.(i) ? "note" : i.kind;
   /** Kinds in the selection and, when they share one kind, the shared fields (VARIES when mixed). */
   function sharedFields(doc, ids) {
-    const s = ids instanceof Set ? ids : new Set(ids), items = doc.items.filter(i => s.has(i.id)), kinds = new Map();
-    for (const i of items) kinds.set(i.kind, (kinds.get(i.kind) || 0) + 1);
-    if (kinds.size !== 1) return {kinds, kind: null, items, fields: []};
-    const kind = items[0].kind, fields = (FIELDS[kind] || [["locked", "Locked", "bool"]]).map(([key, label, type]) => {
-      const first = read(items[0], key), same = items.every(i => { const v = read(i, key); return v === first || typeof v === "number" && Math.abs(v - first) < 1e-9; });
+    const s = ids instanceof Set ? ids : new Set(ids), items = doc.items.filter(i => s.has(i.id)), kinds = new Map(), byKind = new Map();
+    for (const i of items) {
+      const k = bucketKind(doc, i);
+      kinds.set(k, (kinds.get(k) || 0) + 1);
+      if (!byKind.has(k)) byKind.set(k, []);
+      byKind.get(k).push(i);
+    }
+    if (kinds.size !== 1) return {kinds, byKind, kind: null, items, fields: []};
+    const kind = [...kinds.keys()][0], table = doc?.kind === "schematic" ? SCH_FIELDS : FIELDS;
+    const fields = (table[kind] || [["locked", "Locked", "bool"]]).map(([key, label, type]) => {
+      const first = read(items[0], key, doc), same = items.every(i => { const v = read(i, key, doc); return v === first || typeof v === "number" && Math.abs(v - first) < 1e-9; });
       return {key, label, type, value: same ? first : VARIES};
     });
-    return {kinds, kind, items, fields};
+    return {kinds, byKind, kind, items, fields};
   }
   /**
    * Design rules a multi-edit would break (WaffleRules.resolver): track width against the
@@ -338,9 +351,18 @@ globalThis.WafflePCBEdit = (() => {
     for (const i of items) {
       value = o.values?.has(i.id) ? o.values.get(i.id) : base;
       if (key === "locked") { if (value) i.locked = true; else delete i.locked; n++; continue; }
-      if (key === "angle" && i.kind === "part") { const moved = A().transformPart(doc, i, defs.get(i.def), {angle: norm(value)}, undefined, {defs}); if (o.touched) for (const obj of moved) o.touched.add(obj); n++; continue; }
+      if (key === "angle" && i.kind === "part") {
+        const deg = doc?.kind === "schematic" ? norm(Math.round(value / 90) * 90) : norm(value);
+        const moved = A().transformPart(doc, i, defs.get(i.def), {angle: deg}, undefined, {defs});
+        if (o.touched) for (const obj of moved) o.touched.add(obj);
+        n++; continue;
+      }
+      if (doc?.kind === "schematic" && key === "net" && i.kind === "graphic") continue;
       if ((key === "diameter" && !(value > (i.drill || 0))) || (key === "drill" && !(value < i.diameter))) continue;
       if (key === "net" && !value) { delete i.net; n++; continue; }
+      // A plane pour takes its new layer's internal plane number, or turns positive off a plane layer.
+      const PP = key === "layer" && i.kind === "polygon" && i.powerPlane ? globalThis.WafflePolygonPour : null;
+      if (PP) { const plane = PP.planeOnLayer(doc, i, value, defs); if (plane) i.powerPlane = plane; else delete i.powerPlane; }
       i[key] = value; n++;
     }
     return n;
@@ -477,18 +499,25 @@ globalThis.WafflePCBEdit = (() => {
   /**
    * Run after an edit, inside the same undo step: regenerate mirrored definitions whose
    * original changed, and remove unlocked teardrops left stale by the edit (their track,
-   * pad or via was deleted, moved, flipped or changed net or layer). DRC reports locked
-   * stale teardrops. Returns {mirrors:[defs], teardrops:[ids]}.
+   * pad or via was deleted, moved, flipped or changed net or layer). A removed teardrop that
+   * remembers its settings (teardropStyle) is made again for the same track and anchor, with
+   * the same id, when WaffleTeardrops is loaded (WaffleTeardrops.rebuild). DRC reports locked
+   * stale teardrops. Returns {mirrors:[defs], teardrops:[ids removed or rebuilt], rebuilt:[ids]}.
    */
   function settle(doc, project, defs) {
-    const out = {mirrors: [], teardrops: []};
+    const out = {mirrors: [], teardrops: [], rebuilt: []};
     if (!project?.library) return out;
     const pcb = doc?.kind === "pcb";
     out.mirrors = refreshMirrors(project, pcb ? {inner: innerCount(doc, defs)} : {});
     if (pcb && globalThis.WaffleRules?.staleTeardrops) {
       const lookup = out.mirrors.length || !defs ? new Map(project.library.map(d => [d.id, d])) : defs;
-      const gone = new Set(WaffleRules.staleTeardrops(doc, lookup).filter(t => !t.locked).map(t => t.id));
-      if (gone.size) { doc.items = doc.items.filter(i => !gone.has(i.id)); out.teardrops = [...gone]; }
+      const gone = new Set(WaffleRules.staleTeardrops(doc, lookup).filter(t => !t.locked).map(t => t.id)), drops = [];
+      if (gone.size) { doc.items = doc.items.filter(i => !gone.has(i.id) || (i.teardropStyle && drops.push(i), false)); out.teardrops = [...gone]; }
+      const T = globalThis.WaffleTeardrops;
+      let add = [];
+      // A rebuild that fails leaves them removed, as before teardrops remembered their settings.
+      if (drops.length && T?.rebuild) try { add = T.rebuild(doc, lookup, drops, {project}).add; } catch { add = []; }
+      if (add.length) { doc.items.push(...add); out.rebuilt = add.map(i => i.id); }
     }
     return out;
   }
@@ -496,7 +525,8 @@ globalThis.WafflePCBEdit = (() => {
   function settleText(r) {
     const notes = [];
     if (r.mirrors.length) notes.push(plural(r.mirrors.length, "bottom-side footprint") + " updated to match the library (" + [...new Set(r.mirrors.map(d => d.footprint?.name || d.name))].slice(0, 4).join(", ") + ")");
-    if (r.teardrops.length) notes.push(plural(r.teardrops.length, "stale teardrop") + " removed");
+    const removed = r.teardrops.length - (r.rebuilt?.length || 0);
+    if (removed > 0) notes.push(plural(removed, "stale teardrop") + " removed");
     return notes.join("; ");
   }
   // A stand-in drag re-route session that leaves every track where it is.

@@ -18,6 +18,7 @@ async function assertCaps(shortcut, binding, height = 20, variant = "keycap") {
       stepGaps:steps.slice(1).map((step, i)=>gap(steps[i],step)),
       chordGaps:groups.flatMap(caps=>caps.slice(1).map((cap, i)=>gap(caps[i],cap))),
       sizes:groups.flatMap(caps=>caps.map(cap=>rect(cap).height)),
+      squares:groups.flat().filter(cap=>Array.from(cap.querySelector(".ui-shortcut-visual").textContent).length===1).map(cap=>[rect(cap).width,rect(cap).height]),
       raw:[...node.childNodes].filter(child=>child.nodeType===Node.TEXT_NODE).map(child=>child.textContent).join("").trim(),
       spoken:node.querySelector(".shortcut-spoken")?.textContent,
       expectedSpoken:WaffleKeymap.display(binding,true),
@@ -26,7 +27,9 @@ async function assertCaps(shortcut, binding, height = 20, variant = "keycap") {
   assert.equal(badge.variant,variant,"the real surface draws shared outlined keycaps");
   assert.deepEqual(badge.order,badge.visual,"each physical key keeps the platform order");
   assert.ok(badge.sizes.length >= 1 && badge.sizes.every(size=>size===height), "every cap has the specified height");
-  assert.ok(badge.stepGaps.every(gap=>gap===8), "steps are 8 px apart");
+  assert.ok(badge.squares.every(([width, tall])=>width===height && tall===height), `a one-glyph cap is a ${height} px square whatever the glyph's width: ${JSON.stringify(badge.squares)}`);
+  const chorded=badge.order.some(keys=>keys.length>1);
+  assert.ok(badge.stepGaps.every(gap=>gap===(chorded?8:4)), chorded?"steps of a sequence with a chord are 8 px apart":"steps of single keys are 4 px apart, as chord caps are");
   assert.ok(badge.chordGaps.every(gap=>gap===4), "chord caps are 4 px apart");
   assert.equal(badge.raw,"","no handwritten shortcut appears next to the caps");
   assert.equal(badge.spoken,badge.expectedSpoken);
@@ -189,6 +192,22 @@ module.exports = async function shortcutLabels(browser) {
       releasePalette();
       const palette = page.locator("dialog.nav-palette[open]"), input = palette.locator("input");
       await palette.waitFor();
+      // End-aligned shortcuts form a column: two-key sequences such as P W (wide W) and P P, and a chord
+      // such as ⌃W, start at the same x.
+      for (const query of [">place", ">wire"]) {
+      await input.fill(query);
+      await palette.locator(".nav-palette-item .ui-shortcut-cap").first().waitFor();
+      const columns = await palette.evaluate(dialog => {
+        const byCount = {};
+        for (const row of dialog.querySelectorAll(".nav-palette-item")) {
+          const caps = [...row.querySelectorAll(".ui-shortcut-cap")];
+          if (caps.length) (byCount[caps.length] ??= new Set()).add(caps.map(cap => cap.getBoundingClientRect().left.toFixed(1)).join(" "));
+        }
+        return Object.fromEntries(Object.entries(byCount).map(([count, lefts]) => [count, [...lefts]]));
+      });
+      assert.ok(Object.keys(columns).length, "the palette lists commands with keycaps");
+      for (const [count, lefts] of Object.entries(columns)) assert.equal(lefts.length, 1, `${query}: ${count}-cap shortcuts line up whatever their glyphs: ${lefts.join(" | ")}`);
+      }
       await input.fill(">save");
       const saveRow = palette.locator('.nav-palette-item').filter({has: page.locator('.nav-palette-label', {hasText: /^Save Project$/})});
       await assertCaps(saveRow.locator(".ui-shortcut"), "Mod+Alt+F7");

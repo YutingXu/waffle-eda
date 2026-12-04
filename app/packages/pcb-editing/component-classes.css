@@ -1,11 +1,5 @@
 /* Component classes (component-classes.js) and dynamic connector pins (dynamic-symbol.js). */
-.cc-dialog.ui-dialog {
-  --ui-dialog-width:min(820px,calc(100vw - 32px));
-  --ui-dialog-max-height:min(86vh,680px);
-  --ui-manager-side:240px;
-  --ui-dock-width:440px;
-  z-index:var(--z-popover);
-}
+.cc-dialog {--ui-manager-side:240px}
 .cc-row {display:flex;align-items:center;gap:var(--s-6);min-inline-size:0}
 .cc-row-name {flex:1 1 auto;min-inline-size:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:var(--fw-medium)}
 .cc-row .ui-badge,.cc-row .ui-row-meta {flex:none}
@@ -27,9 +21,20 @@
 .cc-mono {font-family:var(--mono);font-size:var(--fs-11)}
 .cc-muted {color:var(--muted)}
 .cc-table tr[aria-selected=true] td {background:color-mix(in srgb,var(--selection) 42%,var(--field));color:var(--ink)}
-.cc-status {font-size:var(--fs-11);color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.cc-dialog[data-docked=true] .cc-map-band {display:none}
-.cc-dialog[data-docked=true] .ui-manager-side {max-block-size:180px}
+.cc-status {font-size:var(--fs-11);color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-inline-size:0}
+@container ui-tool (max-width:719px) {
+  .cc-dialog .ui-manager-side {max-block-size:180px}
+  .cc-map-band {padding:var(--s-8) var(--s-12) 0}
+  .cc-canvas {block-size:96px}
+}
+@container ui-tool (max-width:599px) {
+  .cc-dialog > .ui-tool-foot > .ui-split-foot-start {flex-wrap:wrap}
+}
+@container ui-tool (max-width:419px) {
+  .cc-map-band {display:none}
+  .cc-search {flex:1 1 100%}
+  .cc-table {font-size:var(--fs-11)}
+}
 
 /* Dynamic connector pins (dynamic-symbol.js). */
 .ds-help {margin:0 0 8px;color:var(--muted);font-size:var(--fs-12)}

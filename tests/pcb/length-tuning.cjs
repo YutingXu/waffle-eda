@@ -127,6 +127,224 @@ test("xSignal through a series resistor spans both nets", () => {
   A.validate(p);
 });
 
+test("xSignal through a multi-pad resistor network or SeriesPins part routes only paired pins", () => {
+  // 4-resistor / 8-pad DIP/SOIC network: pads 1-4 on left (x=-1), pads 8-5 on right (x=+1); pairs 1-8, 2-7, 3-6, 4-5.
+  const rn8 = {id: "rn8", name: "RN8", prefix: "RN", footprint: {shapes: [], pads: [
+    {number: "1", x: -1, y: -1.5, w: .6, h: .5, shape: "rect"},
+    {number: "2", x: -1, y: -0.5, w: .6, h: .5, shape: "rect"},
+    {number: "3", x: -1, y: 0.5, w: .6, h: .5, shape: "rect"},
+    {number: "4", x: -1, y: 1.5, w: .6, h: .5, shape: "rect"},
+    {number: "5", x: 1, y: 1.5, w: .6, h: .5, shape: "rect"},
+    {number: "6", x: 1, y: 0.5, w: .6, h: .5, shape: "rect"},
+    {number: "7", x: 1, y: -0.5, w: .6, h: .5, shape: "rect"},
+    {number: "8", x: 1, y: -1.5, w: .6, h: .5, shape: "rect"},
+  ]}};
+  const cmc4 = {id: "cmc4", name: "CMC4", prefix: "L", footprint: {shapes: [], pads: [
+    {number: "1", x: -1, y: -0.5, w: .6, h: .5, shape: "rect"},
+    {number: "2", x: 1, y: -0.5, w: .6, h: .5, shape: "rect"},
+    {number: "3", x: -1, y: 0.5, w: .6, h: .5, shape: "rect"},
+    {number: "4", x: 1, y: 0.5, w: .6, h: .5, shape: "rect"},
+  ]}};
+  const lib = new Map([...defs, [rn8.id, rn8], [cmc4.id, cmc4]]);
+  const b = board([
+    part("U1", "pad1", -9, -1.5, {"1": "A1"}),
+    part("U2", "pad1", 13, -1.5, {"1": "B1"}),
+    part("U3", "pad1", -9, -0.5, {"1": "A2"}),
+    part("U4", "pad1", 13, -0.5, {"1": "B2"}),
+    part("RN1", "rn8", 0, 0, {"1": "A1", "2": "A2", "3": "A3", "4": "A4", "5": "B4", "6": "B3", "7": "B2", "8": "B1"}),
+    track("A1", "Top", [[-9, -1.5], [-1, -1.5]]),
+    track("B1", "Top", [[1, -1.5], [13, -1.5]]),
+    track("A2", "Top", [[-9, -0.5], [-1, -0.5]]),
+    track("B2", "Top", [[1, -0.5], [13, -0.5]]),
+  ]);
+  // Signal enters pad 1 and exits pad 8 (paired 1 <-> 8): 8 mm + 2 mm (RN1 body) + 12 mm = 22 mm.
+  for (const xs of [
+    {name: "XS_RN_AUTO", from: {ref: "U1", pin: "1"}, to: {ref: "U2", pin: "1"}},
+    {name: "XS_RN_EXPLICIT", from: {ref: "U1", pin: "1"}, to: {ref: "U2", pin: "1"}, through: ["RN1"]},
+  ]) {
+    const r = L.xSignalLength(b, lib, xs);
+    assert.equal(r.unrouted, false, xs.name + ": " + r.reason);
+    close(r.track, 20, 1e-9, xs.name + " track");
+    close(r.series, 2, 1e-9, xs.name + " RN1 pad-to-pad");
+    close(r.length, 22, 1e-9, xs.name + " total");
+    assert.deepEqual(r.nets, ["A1", "B1"]);
+    assert.deepEqual(r.through, ["RN1"]);
+  }
+  // Second resistor in the same package (pad 2 <-> pad 7) also resolves cleanly.
+  const r27 = L.xSignalLength(b, lib, {name: "XS_RN_2_7", from: {ref: "U3", pin: "1"}, to: {ref: "U4", pin: "1"}, through: ["RN1"]});
+  assert.equal(r27.unrouted, false);
+  close(r27.length, 22, 1e-9, "2 <-> 7 total");
+  // matchLength and discoverXSignals also resolve through RN1.
+  const ml = L.matchLength(b, lib, "A1");
+  assert.equal(ml.unrouted, false);
+  close(ml.length, 22, 1e-9, "matchLength through RN1");
+  assert.deepEqual(ml.through, ["RN1"]);
+  assert.equal(L.discoverXSignals(b, lib, "U1", "U2").length, 1);
+  assert.equal(L.discoverXSignals(b, lib, "U1", "U4").length, 0, "unrelated RN1 pins not discovered");
+
+  // Unrelated pins on RN1 (pad 1 -> pad 7) are NOT connected, even with explicit through.
+  for (const xs of [
+    {name: "BAD_AUTO", from: {ref: "U1", pin: "1"}, to: {ref: "U4", pin: "1"}},
+    {name: "BAD_THROUGH", from: {ref: "U1", pin: "1"}, to: {ref: "U4", pin: "1"}, through: ["RN1"]},
+  ]) {
+    const bad = L.xSignalLength(b, lib, xs);
+    assert.equal(bad.unrouted, true, xs.name + " must not cross unrelated RN1 pins");
+    assert.equal(bad.reason, "No routed path");
+  }
+
+  // Sparse 8-pad network with only pins 1 and 2 wired: must not fall back to 2-pin shortcut.
+  const sparse = board([
+    part("U1", "pad1", -9, -1.5, {"1": "S1"}),
+    part("U2", "pad1", -9, -0.5, {"1": "S2"}),
+    part("RN1", "rn8", 0, 0, {"1": "S1", "2": "S2"}),
+    track("S1", "Top", [[-9, -1.5], [-1, -1.5]]),
+    track("S2", "Top", [[-9, -0.5], [-1, -0.5]]),
+  ]);
+  const sparseBad = L.xSignalLength(sparse, lib, {name: "SPARSE", from: {ref: "U1", pin: "1"}, to: {ref: "U2", pin: "1"}, through: ["RN1"]});
+  assert.equal(sparseBad.unrouted, true, "8-pad RN1 must not short pin 1 to pin 2 when only 2 pins have nets");
+
+  // Bussed resistor network (pin 1 on GND): never crosses.
+  const bussed = board([
+    part("U1", "pad1", -9, -0.5, {"1": "S1"}),
+    part("U2", "pad1", 13, -0.5, {"1": "S2"}),
+    part("RN2", "rn8", 0, 0, {"1": "GND", "2": "S1", "7": "S2", "8": "S3"}),
+    track("S1", "Top", [[-9, -0.5], [-1, -0.5]]),
+    track("S2", "Top", [[1, -0.5], [13, -0.5]]),
+  ]);
+  assert.equal(L.xSignalLength(bussed, lib, {name: "BUSSED", from: {ref: "U1", pin: "1"}, to: {ref: "U2", pin: "1"}, through: ["RN2"]}).unrouted, true);
+
+  // 4-pin choke with SeriesPins "1-2,3-4": pairs 1-2 and 3-4 only, never 1-4.
+  const choke = board([
+    part("U1", "pad1", -6, -0.5, {"1": "P1"}),
+    part("U2", "pad1", 6, -0.5, {"1": "P2"}),
+    part("U3", "pad1", 6, 0.5, {"1": "N2"}),
+    part("L1", "cmc4", 0, 0, {"1": "P1", "2": "P2", "3": "N1", "4": "N2"}, {parameters: {SeriesPins: "1-2,3-4"}}),
+    track("P1", "Top", [[-6, -0.5], [-1, -0.5]]),
+    track("P2", "Top", [[1, -0.5], [6, -0.5]]),
+    track("N2", "Top", [[1, 0.5], [6, 0.5]]),
+  ]);
+  const chOk = L.xSignalLength(choke, lib, {name: "CMC_OK", from: {ref: "U1", pin: "1"}, to: {ref: "U2", pin: "1"}});
+  assert.equal(chOk.unrouted, false);
+  close(chOk.length, 5 + 2 + 5, 1e-9, "4-pin SeriesPins choke");
+  assert.equal(L.xSignalLength(choke, lib, {name: "CMC_BAD", from: {ref: "U1", pin: "1"}, to: {ref: "U3", pin: "1"}, through: ["L1"]}).unrouted, true);
+});
+
+test("series parts handle mechanical/thermal pads, partial RN, missing defs/WaffleSignals, and through guards", () => {
+  const rn8Mech = {id: "rn8m", name: "RN8M", prefix: "RN", footprint: {shapes: [], pads: [
+    {number: "1", x: -1, y: -1.5, w: .6, h: .5, shape: "rect"},
+    {number: "2", x: -1, y: -0.5, w: .6, h: .5, shape: "rect"},
+    {number: "3", x: -1, y: 0.5, w: .6, h: .5, shape: "rect"},
+    {number: "4", x: -1, y: 1.5, w: .6, h: .5, shape: "rect"},
+    {number: "5", x: 1, y: 1.5, w: .6, h: .5, shape: "rect"},
+    {number: "6", x: 1, y: 0.5, w: .6, h: .5, shape: "rect"},
+    {number: "7", x: 1, y: -0.5, w: .6, h: .5, shape: "rect"},
+    {number: "8", x: 1, y: -1.5, w: .6, h: .5, shape: "rect"},
+    {number: "", x: 0, y: 0, w: 1, h: 1, shape: "rect"},
+    {number: "MP1", x: 0, y: 2, w: .8, h: .8, shape: "round"},
+    {number: "EP", x: 0, y: -2, w: 1.2, h: .8, shape: "rect"},
+    {number: "9", x: 0, y: 3, w: .8, h: .8, shape: "round", holeOnly: true},
+  ]}};
+  const cmc4 = {id: "cmc4", name: "CMC4", prefix: "L", footprint: {shapes: [], pads: [
+    {number: "1", x: -1, y: -0.5, w: .6, h: .5, shape: "rect"},
+    {number: "2", x: 1, y: -0.5, w: .6, h: .5, shape: "rect"},
+    {number: "3", x: -1, y: 0.5, w: .6, h: .5, shape: "rect"},
+    {number: "4", x: 1, y: 0.5, w: .6, h: .5, shape: "rect"},
+  ]}};
+  const lib = new Map([...defs, [rn8Mech.id, rn8Mech], [cmc4.id, cmc4]]);
+
+  // Partially-wired 4-of-8 RN (pins 2,3,6,7 wired; pins 1,8 unwired) + extra thermal/mechanical pads.
+  const partialBoard = board([
+    part("U1", "pad1", -9, -0.5, {"1": "A2"}),
+    part("U2", "pad1", 13, -0.5, {"1": "B2"}),
+    part("RN1", "rn8m", 0, 0, {"2": "A2", "3": "A3", "6": "B3", "7": "B2"}),
+    track("A2", "Top", [[-9, -0.5], [-1, -0.5]]),
+    track("B2", "Top", [[1, -0.5], [13, -0.5]]),
+  ]);
+  const xsPartial = L.seriesXSignal(partialBoard, "A2", {defs: lib});
+  assert.ok(xsPartial, "4-of-8 RN pairs 2 <-> 7 even with thermal/mechanical pads");
+  assert.deepEqual(xsPartial.nets, ["A2", "B2"]);
+  assert.deepEqual(xsPartial.through, ["RN1"]);
+  close(L.xSignalLength(partialBoard, lib, xsPartial).length, 22, 1e-9);
+
+  // One-side 4-of-8 RN (pins 1-4 only) must not pair 1 <-> 4.
+  const oneSide = board([
+    part("U1", "pad1", -9, -1.5, {"1": "A1"}),
+    part("U2", "pad1", -9, 1.5, {"1": "A4"}),
+    part("RN1", "rn8m", 0, 0, {"1": "A1", "2": "A2", "3": "A3", "4": "A4"}),
+  ]);
+  assert.equal(L.seriesXSignal(oneSide, "A1", {defs: lib}), null);
+
+  // Sparse 8-pad RN with defs does not short pin 1 to pin 2; two-pad RN1 / RP1 crosses as a two-pin part.
+  const rn2 = {id: "rn2", name: "RN2", prefix: "RN", footprint: {shapes: [], pads: [
+    {number: "1", x: -1, y: 0, w: .6, h: .5, shape: "rect"},
+    {number: "2", x: 1, y: 0, w: .6, h: .5, shape: "rect"},
+  ]}};
+  const jp3 = {id: "jp3", name: "JP3", prefix: "JP", footprint: {shapes: [], pads: [
+    {number: "1", x: -1, y: 0, w: .6, h: .5, shape: "rect"},
+    {number: "2", x: 1, y: 0, w: .6, h: .5, shape: "rect"},
+    {number: "3", x: 0, y: 2, w: .6, h: .5, shape: "rect"},
+  ]}};
+  const lib2 = new Map([...lib, [rn2.id, rn2], [jp3.id, jp3]]);
+  const sparseRn = board([
+    part("U1", "pad1", -9, -1.5, {"1": "S1"}),
+    part("U2", "pad1", -9, -0.5, {"1": "S2"}),
+    part("RN1", "rn8m", 0, 0, {"1": "S1", "2": "S2"}),
+    track("S1", "Top", [[-9, -1.5], [-1, -1.5]]),
+    track("S2", "Top", [[-9, -0.5], [-1, -0.5]]),
+  ]);
+  assert.equal(L.seriesXSignal(sparseRn, "S1", {defs: lib2}), null, "sparse 8-pad RN with defs does not short 1-2");
+  const twoPadRn = board([
+    part("U1", "pad1", -9, 0, {"1": "A"}),
+    part("U2", "pad1", 13, 0, {"1": "B"}),
+    part("RN1", "rn2", 0, 0, {"1": "A", "2": "B"}),
+    track("A", "Top", [[-9, 0], [-1, 0]]),
+    track("B", "Top", [[1, 0], [13, 0]]),
+  ]);
+  assert.deepEqual(L.seriesXSignal(twoPadRn, "A", {defs: lib2}).nets, ["A", "B"], "two-pad RN1 crosses automatically");
+  close(L.xSignalLength(twoPadRn, lib2, {name: "RN2_EX", from: {ref: "U1", pin: "1"}, to: {ref: "U2", pin: "1"}, through: ["RN1"]}).length, 22, 1e-9);
+  const jumperBoard = board([
+    part("U1", "pad1", -9, 0, {"1": "A"}),
+    part("U2", "pad1", 13, 0, {"1": "B"}),
+    part("JP1", "jp3", 0, 0, {"1": "A", "2": "B"}),
+    track("A", "Top", [[-9, 0], [-1, 0]]),
+    track("B", "Top", [[1, 0], [13, 0]]),
+  ]);
+  assert.deepEqual(L.seriesXSignal(jumperBoard, "A", {defs: lib2}).nets, ["A", "B"], "3-pad solder jumper wired 1-2 crosses automatically");
+  close(L.xSignalLength(jumperBoard, lib2, {name: "JP3_EX", from: {ref: "U1", pin: "1"}, to: {ref: "U2", pin: "1"}, through: ["JP1"]}).length, 22, 1e-9);
+
+  // Sparse 2-pin choke L1 with SeriesPins + through must not short 1 <-> 2.
+  const chokeSeriesPins = board([
+    part("U1", "pad1", -6, -0.5, {"1": "P1"}),
+    part("U2", "pad1", 6, -0.5, {"1": "P2"}),
+    part("L1", "cmc4", 0, 0, {"1": "P1", "2": "P2"}, {parameters: {SeriesPins: "3-4"}}),
+    track("P1", "Top", [[-6, -0.5], [-1, -0.5]]),
+    track("P2", "Top", [[1, -0.5], [6, -0.5]]),
+  ]);
+  assert.equal(L.xSignalLength(chokeSeriesPins, lib, {name: "SP_THROUGH", from: {ref: "U1", pin: "1"}, to: {ref: "U2", pin: "1"}, through: ["L1"]}).unrouted, true);
+
+  // Sparse 2-pin choke L1 with store.series pair array + through must not short 1 <-> 2.
+  const lStore = part("L1", "cmc4", 0, 0, {"1": "P1", "2": "P2"});
+  const chokeStore = board([
+    part("U1", "pad1", -6, -0.5, {"1": "P1"}),
+    part("U2", "pad1", 6, -0.5, {"1": "P2"}),
+    lStore,
+    track("P1", "Top", [[-6, -0.5], [-1, -0.5]]),
+    track("P2", "Top", [[1, -0.5], [6, -0.5]]),
+  ]);
+  const projStore = {format: "atrium", version: 1, name: "P", library: [], documents: [chokeStore], signals: {version: 1, signals: [], tags: [], nets: {}, series: {[lStore.id]: [["3", "4"]]}}};
+  assert.equal(L.xSignalLength(chokeStore, lib, {name: "OV_THROUGH", from: {ref: "U1", pin: "1"}, to: {ref: "U2", pin: "1"}, through: ["L1"]}, {project: projStore}).unrouted, true);
+
+  // 4-pad choke with 4 connected pins without SeriesPins or store.series + through must not short 1 <-> 2.
+  const chokeNoMap = board([
+    part("U1", "pad1", -6, -0.5, {"1": "P1"}),
+    part("U2", "pad1", 6, -0.5, {"1": "P2"}),
+    part("L1", "cmc4", 0, 0, {"1": "P1", "2": "P2", "3": "P3", "4": "P4"}),
+    track("P1", "Top", [[-6, -0.5], [-1, -0.5]]),
+    track("P2", "Top", [[1, -0.5], [6, -0.5]]),
+  ]);
+  assert.equal(L.xSignalLength(chokeNoMap, lib, {name: "4P_THROUGH", from: {ref: "U1", pin: "1"}, to: {ref: "U2", pin: "1"}, through: ["L1"]}).unrouted, true);
+});
+
 test("results are cached per net and invalidated by that net's copper only", () => {
   const b = board([part("U1", "pad1", 0, 0, {"1": "A"}), part("U2", "pad1", 10, 0, {"1": "A"}), track("A", "Top", [[0, 0], [10, 0]]),
     part("V1", "pad1", 0, 5, {"1": "B"}), part("V2", "pad1", 10, 5, {"1": "B"}), track("B", "Top", [[0, 5], [10, 5]])]);

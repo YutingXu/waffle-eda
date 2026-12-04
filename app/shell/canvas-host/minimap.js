@@ -48,7 +48,7 @@ globalThis.WaffleMinimap = (() => {
     return true;
   }
   const shownItem = (i,pcb,hidden) => !(pcb && i.layer && hidden.has(i.layer));
-  const lineItem = i => i.points?.length > 1 && (i.kind === "track" || i.kind === "wire" || i.kind === "graphic");
+  const lineItem = i => i.points?.length > 1 && (i.kind === "track" || i.kind === "wire" && !globalThis.Waffle?.isImplicitWire?.(i) || i.kind === "graphic");
   const lineWidth = (i,m) => Math.max(.6, (i.width || .2) * m.k);
   const dotSize = i => i.kind === "part" ? 2.2 : 1.4;
   function background(ctx, d, m, dpr, pcb) {

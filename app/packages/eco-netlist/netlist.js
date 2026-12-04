@@ -34,7 +34,10 @@ globalThis.WaffleNetlist = (() => {
   const MAX_TEXT = 32 << 20, MAX_COMPONENTS = 20000, MAX_NODES = 400000;
 
   // ---------------------------------------------------------------- extract
-  const electricalName = p => TYPES[globalThis.WaffleERC?.pinType?.(p) ?? p?.electrical] || "passive";
+  const electricalName = p => {
+    const type = globalThis.WaffleERC?.pinType?.(p) ?? p?.electrical;
+    return type === 7 && p?.kicadElectrical === "power_out" ? "power_out" : TYPES[type] || "passive";
+  };
   const footprintName = d => String(d?.footprint?.name || d?.footprintName || "").trim();
   function extract(p, o = {}) {
     const defs = o.defs || new Map(p.library.map(d => [d.id, d])), issues = [];
@@ -363,7 +366,8 @@ globalThis.WaffleNetlist = (() => {
     const out = {pins: [], shapes: [{kind: "path", style: "body", closed: true, fill: true, points: [[-w / 2, y0 - G / 2], [w / 2, y0 - G / 2], [w / 2, y0 - G / 2 + h], [-w / 2, y0 - G / 2 + h]].map(p => p.map(r4))}]};
     const add = (pin, y, side) => {
       const tip = side === "left" ? -w / 2 - G : w / 2 + G;
-      out.pins.push({number: String(pin.number), name: pin.name || String(pin.number), x: r4(tip), y: r4(y), electrical: ELECTRICAL_OF[pin.type] ?? 4});
+      out.pins.push({number: String(pin.number), name: pin.name || String(pin.number), x: r4(tip), y: r4(y), electrical: ELECTRICAL_OF[pin.type] ?? 4,
+        ...(pin.type === "power_out" ? {kicadElectrical: "power_out"} : {})});
       out.shapes.push({kind: "path", style: "pin", points: [[r4(tip), r4(y)], [r4(side === "left" ? -w / 2 : w / 2), r4(y)]]});
     };
     left.forEach((p, k) => add(p, y0 + k * G, "left"));

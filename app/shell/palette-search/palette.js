@@ -41,6 +41,9 @@ globalThis.WafflePalette = (() => {
     "palette.meta_pads":"Pads",
     "palette.meta_pins":"Pins",
     "palette.meta_library":"Library",
+    "palette.meta_components":"Components",
+    "palette.meta_nets":"Nets",
+    "palette.meta_source":"Source",
     "palette.goto_item":"Go to {name}",
     "palette.show_in_schematic":"Show in Schematic",
     "palette.show_on_board":"Show on Board",
@@ -368,8 +371,8 @@ globalThis.WafflePalette = (() => {
   function documentEntries() {
     if (!host) return [];
     const cur = host.currentId();
-    return host.project().documents.map(d => ({key:"doc:" + d.id, kind:"document", label:d.name, detail:(d.kind === "pcb" ? "Board layout" : d.kind === "drawing" ? "Drawing" : "Schematic") + (d.id === cur ? " · open" : "") + (d.sourceName ? " · " + d.sourceName : ""),
-      run:() => host.selectDocument(d.id)}));
+    return host.project().documents.map(d => withPreview({key:"doc:" + d.id, kind:"document", label:d.name, detail:(d.kind === "pcb" ? "Board layout" : d.kind === "drawing" ? "Drawing" : "Schematic") + (d.id === cur ? " · open" : "") + (d.sourceName ? " · " + d.sourceName : ""),
+      target:{type:"doc", docId:d.id}, run:() => host.selectDocument(d.id)}));
   }
   // Recent projects: the native host's recent files (WaffleHost.recentFiles(), a cached list of
   // {name, path, openedAt}; openRecent(entry) -> Promise<File[]> opened like File › Open) and the
@@ -457,7 +460,7 @@ globalThis.WafflePalette = (() => {
     if (mode === ">") return commandEntries();
     if (mode === "@") return host ? objectEntries(host.project(), host.defs(), host.currentId(), q).map(e => {
       e.run = () => gotoObject(e.target);
-      e.preview = () => buildObjectPreview(e);
+      withPreview(e);
       const d = host.project()?.documents?.find(x => x.id === e.target?.docId);
       if (d?.kind === "pcb") {e.badge = t("palette.badge_board"); e.badgeTone = "accent";} else if (d?.kind === "schematic") e.badge = t("palette.badge_schematic");
       return e;
@@ -546,7 +549,7 @@ globalThis.WafflePalette = (() => {
       let list = [];
       try {list = p.entries?.(context) || [];} catch (error) {host?.info?.(error.message);}
       for (const e of list) if ((e?.kind || "insert") === "insert" && groups.includes(e.group) && typeof e.run === "function")
-        out.push({id:e.key, label:e.label, icon:e.icon, run:() => e.run({context, values:{}, argument:""})});
+        out.push({id:e.key, label:e.label, detail:e.detail || "", icon:e.icon || "", group:e.group || "", run:() => e.run({context, values:{}, argument:""})});
     }
     return out;
   }
@@ -620,6 +623,13 @@ globalThis.WafflePalette = (() => {
   function definition(rec) {
     return rec.def?.stub && rec.library ? globalThis.WaffleLibrarySources?.load(rec.library, rec.def.id) : rec.def;
   }
+  // Every project result (an object, a net, a net class or a whole document) previews through
+  // buildObjectPreview; each way of building a result attaches it here, so none shows a bare title.
+  const PREVIEW_KINDS = new Set(["component","pin","port","net","object","netclass","document"]);
+  function withPreview(e) {
+    if (e?.target && PREVIEW_KINDS.has(e.kind)) e.preview = () => buildObjectPreview(e);
+    return e;
+  }
   function buildObjectPreview(entry) {
     const target = entry?.target;
     if (!target || !host) return null;
@@ -633,7 +643,7 @@ globalThis.WafflePalette = (() => {
     const doc = project.documents.find(d => d.id === docId);
     if (!doc) return null;
     const isPcb = doc.kind === "pcb", isSch = doc.kind === "schematic";
-    const ownerId = target.ownerId || target.id;
+    const ownerId = target.type === "doc" || target.type === "netclass" ? null : target.ownerId || target.id;
     const item = ownerId ? doc.items?.find(i => i.id === ownerId) : null;
     const def = item?.kind === "part" ? defs.get(item.def) : null;
     const rows = [];
@@ -680,6 +690,19 @@ globalThis.WafflePalette = (() => {
       rows.push({label:t("palette.meta_net"), value:target.net, swatch:netColor(target.net), dot:true});
       rows.push({label:t("palette.meta_document"), value:doc.name});
       if (found?.ids?.length) rows.push({label:t("palette.meta_objects"), value:String(found.ids.length)});
+    } else if (target.type === "doc") {
+      badge = ""; // the result's own detail already names the kind
+      const parts = (doc.items || []).filter(i => i.kind === "part").length;
+      let nets = 0;
+      for (const docs of IX?.state.netDocs.values() || []) if (docs.has(doc.id)) nets++;
+      if (isPcb || isSch) rows.push({label:t("palette.meta_components"), value:String(parts)});
+      if (nets) rows.push({label:t("palette.meta_nets"), value:String(nets)});
+      if (doc.sourceName) rows.push({label:t("palette.meta_source"), value:doc.sourceName});
+    } else if (target.type === "netclass") {
+      const nets = Array.isArray(target.nets) ? target.nets : [];
+      rows.push({label:t("palette.meta_nets"), value:String(nets.length)});
+      for (const net of nets.slice(0, 5)) rows.push({label:t("palette.meta_net"), value:net, swatch:netColor(net), dot:true});
+      rows.push({label:t("palette.meta_document"), value:doc.name});
     } else if (item) {
       if (Number.isFinite(item.x) && Number.isFinite(item.y) && U)
         rows.push({label:t("palette.meta_position"), value:U.format(item.x, unit) + ", " + U.format(item.y, unit)});
@@ -689,13 +712,13 @@ globalThis.WafflePalette = (() => {
       return null;
     }
     const actions = [];
-    if (entry.run) actions.push({label:t("palette.goto_item", {name:entry.label}), primary:true, run:() => runEntry(entry)});
+    if (entry.run) actions.push({label:t(target.type === "doc" ? "palette.open_item" : "palette.goto_item", {name:entry.label}), primary:true, run:() => runEntry(entry)});
     const X = globalThis.WaffleCrossProbe;
     const cpTarget = item ? X?.targetAt?.(doc, defs, item) : target.type === "net" ? {kind:"net", net:target.net, docId:doc.id} : null;
     if (cpTarget && X?.resolve?.(project, defs, doc.id, cpTarget)) {
       actions.push({label:t(isPcb ? "palette.show_in_schematic" : "palette.show_on_board"), run:() => {close(false); X.probe(cpTarget);}});
     }
-    const hasScene = (isPcb || isSch) && (item || target.type === "net");
+    const hasScene = (isPcb || isSch) && (item || target.type === "net" || target.type === "doc");
     return {
       kind:hasScene ? (isPcb ? "scene-pcb" : "scene-schematic") : "text",
       title:entry.label,
@@ -743,7 +766,7 @@ globalThis.WafflePalette = (() => {
       };
     } else {
       e.run = () => gotoObject(rec.target);
-      if (["component","pin","port","net","object"].includes(rec.kind)) e.preview = () => buildObjectPreview(e);
+      withPreview(e);
     }
     return rec.entry = e;
   }
@@ -851,7 +874,7 @@ globalThis.WafflePalette = (() => {
     const rows = [], seen = new Map();
     for (const h of hits) {
       let e = entryOf(h.rec);
-      const duplicate = h.rec.kind === "port" ? h.rec.ln + "\u0001" + h.rec.docId : e.kind === "command" ? "command:" + e.label + "\u0001" + e.detail : null;
+      const duplicate = h.rec.kind === "port" ? (h.rec.kw || "") + "\u0001" + h.rec.ln + "\u0001" + h.rec.docId : e.kind === "command" ? "command:" + e.label + "\u0001" + e.detail : null;
       if (duplicate && seen.has(duplicate)) {seen.get(duplicate).n++; continue;}
       let s = h.score;
       if (e.key === inlineKey) {

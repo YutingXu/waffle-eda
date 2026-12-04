@@ -1,11 +1,18 @@
 "use strict";
 
 // Shell behaviour that sits outside the editor: collapsible Properties sections
-// and dock panels (remembered per title), and a brief cue when the status text
-// changes. Everything here is presentation-only; the editor never depends on it.
+// (remembered per title), and a brief cue when the status text changes. Dock panels
+// do not collapse: each is a dock tab (dock.js), and its header row no longer titles it. Everything here is presentation-only; the editor never depends on it.
 globalThis.WaffleShell = (() => {
-  const doc = globalThis.document;
+  const G = globalThis, doc = G.document;
   if (!doc?.getElementById) return {};
+  const docOf = n => G.WaffleHostDocuments?.docOf ? G.WaffleHostDocuments.docOf(n) : (n?.ownerDocument || (n?.nodeType === 9 ? n : doc) || null);
+  const winOf = n => G.WaffleHostDocuments?.winOf ? G.WaffleHostDocuments.winOf(n) : (docOf(n)?.defaultView || G.window || G);
+  const onDoc = fn => {
+    if (G.WaffleHostDocuments?.onDocument) return G.WaffleHostDocuments.onDocument(fn);
+    if (doc) fn({type: "attach", doc, win: G.window || G});
+    return () => {};
+  };
   const child = (parent, test) => Array.from(parent?.children || []).filter(test);
   try {
   const store = {
@@ -17,9 +24,8 @@ globalThis.WaffleShell = (() => {
     },
     write(key, values) { try { globalThis.localStorage?.setItem(key, JSON.stringify([...values])); } catch {} }
   };
-  const SECTION_KEY = "atrium.collapsed-sections", PANEL_KEY = "atrium.collapsed-panels";
+  const SECTION_KEY = "atrium.collapsed-sections";
   const collapsedSections = new Set(store.read(SECTION_KEY, ["Selection Filter"]));
-  const collapsedPanels = new Set(store.read(PANEL_KEY));
   function collapseBody(container, heading) {
     const wrapper = doc.createElement("div"), content = doc.createElement("div");
     const focused = container.contains(doc.activeElement) && doc.activeElement;
@@ -118,46 +124,7 @@ globalThis.WaffleShell = (() => {
     decorateInspector();
   }
 
-  // Dock panels (Projects, Components) collapse from their title bars.
-  for (const panel of doc.querySelectorAll(".side-pane .panel")) {
-    const header = child(panel, n => n.classList?.contains("pane-heading"))[0];
-    const title = header?.querySelector("h2")?.textContent.trim();
-    if (!header || !title) continue;
-    const collapsed = collapsedPanels.has(title);
-    panel.classList.toggle("collapsed", collapsed);
-    const body = collapseBody(panel, header);
-    makeToggle(header.querySelector("h2"), title, collapsed, button => {
-      const now = !panel.classList.contains("collapsed");
-      panel.classList.toggle("collapsed", now);
-      body.inert = now;
-      button.setAttribute("aria-expanded", String(!now));
-      if (now) collapsedPanels.add(title); else collapsedPanels.delete(title);
-      store.write(PANEL_KEY, collapsedPanels);
-    });
-  }
   const animatedDetails = ".project-tree,.tree-folder,.inspector-disclosure";
-  doc.addEventListener("toggle", event => {
-    const details = event.target;
-    if (!details.matches?.(animatedDetails)) return;
-    const body = details.querySelector(":scope > .ui-collapse");
-    if (body) body.inert = !details.open || details.classList.contains("ui-detail-closing");
-  }, true);
-  doc.addEventListener("click", event => {
-    const summary = event.target.closest?.(`:is(${animatedDetails}) > summary`);
-    if (!summary || event.defaultPrevented) return;
-    const details = summary.parentElement, body = details.querySelector(":scope > .ui-collapse");
-    if (!body) return;
-    event.preventDefault();
-    const motion = globalThis.WaffleMotionUI;
-    if (motion?.disclosure) {
-      motion.disclosure(details, summary, body, event);
-      return;
-    }
-    details.open = !details.open;
-    details.classList.remove("ui-detail-closing");
-    summary.removeAttribute("aria-expanded");
-    body.inert = !details.open;
-  });
 
   const {FIELD, visible, available, focusableFromMarkup, dialog, confirm, adoptDialog, openDialog, setupDialogs} = WaffleUI;
   function focusEditor() {
@@ -190,82 +157,14 @@ globalThis.WaffleShell = (() => {
   }
   const projectsBody = doc.querySelector(".panel-projects .panel-body");
   if (projectsBody) { projectsBody.id ||= "projects-tree"; doc.getElementById("documents")?.setAttribute("role", "tree"); }
-  const roveGroups = () => [...doc.querySelectorAll("[role=toolbar]"), projectsBody].filter(Boolean);
-  doc.addEventListener("keydown", event => {
-    const group = event.target.closest?.("[role=toolbar],#projects-tree");
-    if (!group || event.altKey || event.ctrlKey || event.metaKey || event.target.matches?.(FIELD + ",textarea")) return;
-    const items = roveItems(group), at = items.indexOf(event.target);
-    if (at < 0) return;
-    const tree = group.id === "projects-tree", key = event.key;
-    const next = tree ? { ArrowDown: 1, ArrowUp: -1 }[key] : { ArrowRight: 1, ArrowLeft: -1, ArrowDown: group.getAttribute("aria-orientation") === "vertical" ? 1 : 0, ArrowUp: group.getAttribute("aria-orientation") === "vertical" ? -1 : 0 }[key];
-    let dest = null;
-    if (next) dest = items[(at + next + items.length) % items.length];
-    else if (key === "Home") dest = items[0];
-    else if (key === "End") dest = items.at(-1);
-    else if (tree && (key === "ArrowLeft" || key === "ArrowRight")) {
-      const t = event.target, details = t.tagName === "SUMMARY" ? t.parentElement : null;
-      const open = details?.open && !details.classList.contains("ui-detail-closing");
-      const depth = Number(t.dataset.depth || 0);
-      if (key === "ArrowRight") {
-        if (details && !open) t.click();
-        else if (details?.contains(items[at + 1]) || Number(items[at + 1]?.dataset.depth || 0) > depth) dest = items[at + 1];
-      } else if (open) t.click();
-      else if (depth) dest = items.slice(0, at).findLast(row => Number(row.dataset.depth || 0) === depth - 1);
-      else {
-        const parent = (details ? details.parentElement : t).closest("details");
-        dest = parent?.querySelector(":scope > summary") || null;
-      }
-      event.preventDefault();
-    } else return;
-    event.preventDefault();
-    if (dest) roveTo(group, dest);
-  });
-  doc.addEventListener("focusin", event => {
-    const group = event.target.closest?.("[role=toolbar],#projects-tree");
-    if (group && roveItems(group).includes(event.target)) roveTo(group, event.target);
-  });
-  if (typeof MutationObserver !== "undefined") {
-    const resync = new MutationObserver(records => { const seen = new Set(); for (const r of records) { const g = r.target.closest?.("[role=toolbar],#projects-tree"); if (g && !seen.has(g)) { seen.add(g); roveSync(g); } } });
-    for (const g of roveGroups()) {
-      // The authored groups already carry their initial hidden and disabled state.
-      // Real visibility is still used for later updates and keyboard navigation.
-      roveSync(g, g.hasAttribute("data-initial-roving"));
-      resync.observe(g, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden", "disabled", "aria-current", "open"] });
-    }
-  }
 
   // ------------------------------------------------- Native behaviour (docs/design-system.md)
   // Waffle is an app, not a page: one policy per browser behaviour, for the whole window.
-  const root = doc.documentElement, G = globalThis;
   const TEXT_FIELD = "input:not([type=checkbox],[type=radio],[type=range],[type=color],[type=button],[type=submit],[type=reset],[type=file],[type=image]),textarea,[contenteditable]:not([contenteditable=false])";
   const editable = node => !!node?.closest?.(TEXT_FIELD);
 
-  // Focus rings follow keyboard navigation, like macOS with keyboard navigation turned on.
-  // Navigating with the keyboard sets html[data-focus-nav=keys]: Tab, arrows, Home, End and Page
-  // keys on a control, and Enter or Space on one. A shortcut clears it (any key with Command,
-  // Control or Alt, and letters, digits or function keys outside a field), as does a pointer
-  // press; typing in a field and Escape leave it as it was. Browsers treat any focus() after a
-  // key press as :focus-visible, so polish.css shows rings only under this marker: a shortcut, or
-  // a dialog closed after one, never rings the control that gets focus back, while a keyboard
-  // user who opened that dialog with Enter sees where focus returned. Text fields keep their rings.
   const NAV_KEYS = new Set(["Tab", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown", "Enter", " "]);
   const UNCHANGED = new Set(["Shift", "Control", "Alt", "Meta", "CapsLock", "Fn", "Escape", "Dead", "Process", "Unidentified"]);
-  const navigating = on => { if (on) root.dataset.focusNav = "keys"; else delete root.dataset.focusNav; };
-  doc.addEventListener("keydown", event => {
-    if (UNCHANGED.has(event.key) || event.isComposing) return;
-    const plain = !event.ctrlKey && !event.metaKey && !event.altKey, target = event.target;
-    const field = editable(target);
-    if (!plain) { navigating(false); return; }
-    if (event.key === "Tab") { navigating(true); return; }
-    if (field) return;
-    const control = target?.closest && target !== doc.body && target !== root && !target.matches("canvas");
-    navigating(!!control && NAV_KEYS.has(event.key));
-  }, true);
-  doc.addEventListener("pointerdown", () => navigating(false), true);
-  // Touch leaves no hover behind: a touch press sets html[data-pointer=touch] until a mouse or pen moves
-  // again, and canvas chrome writes its :hover fills under :where(:root:not([data-pointer=touch])).
-  doc.addEventListener("pointerdown", e => { if (e.pointerType === "touch") root.dataset.pointer = "touch"; }, true);
-  doc.addEventListener("pointermove", e => { if (e.pointerType !== "touch" && !e.buttons && (e.movementX || e.movementY)) delete root.dataset.pointer; }, true);
 
   // Browser shortcuts never reach the browser: reload, find, history, print, save, address bar,
   // bookmarks, view source, developer tools, caret browsing and page zoom. The keymap runs first
@@ -287,34 +186,6 @@ globalThis.WaffleShell = (() => {
     if (field) return false;
     return key === "Backspace" && !event.altKey || event.altKey && !mac && (key === "ArrowLeft" || key === "ArrowRight");
   }
-  G.addEventListener?.("keydown", event => {
-    if (!event.defaultPrevented && event.isTrusted && !event.isComposing && browserShortcut(event)) event.preventDefault();
-  });
-
-  // Fields: identifiers, numbers, net names, queries and paths are not prose, so single-line
-  // fields never check spelling, autocorrect or autocapitalise unless they opt in with
-  // spellcheck="true". Multi-line text and rich text are prose and keep the checks unless they
-  // say spellcheck="false" (code, CSV, JSON).
-  // Browser form autofill never offers saved entries either.
-  doc.addEventListener("focusin", event => {
-    const field = event.target;
-    if (!field?.matches?.("input")) return;
-    if (!field.hasAttribute("autocomplete")) field.setAttribute("autocomplete", "off");
-    if (field.hasAttribute("spellcheck")) return;
-    field.spellcheck = false;
-    field.setAttribute("autocorrect", "off");
-    field.setAttribute("autocapitalize", "off");
-  }, true);
-
-  // Drags: only the app's own draggable="true" sources start a drag. Images, icons, links and
-  // chrome never lift a ghost image; selected text in fields and selectable content still drags.
-  doc.addEventListener("dragstart", event => {
-    const node = event.target?.nodeType === 3 ? event.target.parentElement : event.target;
-    if (!node?.closest || node.closest("[draggable=true]")) return;
-    const selection = G.getSelection?.();
-    if (editable(node) || selection && !selection.isCollapsed && selection.containsNode?.(node, true) && G.getComputedStyle(node).userSelect !== "none") return;
-    event.preventDefault();
-  }, true);
 
   // Links: an external http(s) link opens in the system browser; the window never navigates.
   function openExternal(event) {
@@ -326,17 +197,156 @@ globalThis.WaffleShell = (() => {
     event.preventDefault();
     if (url.username || url.password) return;
     if (G.WaffleHost?.openURL) G.WaffleHost.openURL(url.href)?.catch?.(() => {});
-    else if (!G.WaffleHost) G.open?.(url.href, "_blank", "noopener,noreferrer");
+    else if (!G.WaffleHost) (winOf(link)?.open || G.open)?.(url.href, "_blank", "noopener,noreferrer");
   }
-  doc.addEventListener("click", openExternal);
-  doc.addEventListener("auxclick", openExternal);
 
-  // The window itself never scrolls: focus() and scrollIntoView() can still scroll an
-  // overflow:hidden root, which would shift the whole app.
-  doc.addEventListener("scroll", event => {
-    const node = event.target === doc ? doc.scrollingElement : event.target;
-    if ((node === root || node === doc.body) && (node.scrollTop || node.scrollLeft)) node.scrollTop = node.scrollLeft = 0;
-  }, {capture:true, passive:true});
+  const docCleanups = new WeakMap();
+  onDoc(({type, doc: d, win: w}) => {
+    if (!d?.addEventListener) return;
+    const win = w || d.defaultView || G;
+    if (type === "detach") {
+      docCleanups.get(d)?.();
+      docCleanups.delete(d);
+      return;
+    }
+    if (docCleanups.has(d)) return;
+    const root = d.documentElement;
+    const navigating = on => { if (on) root.dataset.focusNav = "keys"; else delete root.dataset.focusNav; };
+    const onDetailsToggle = event => {
+      const details = event.target;
+      if (!details.matches?.(animatedDetails)) return;
+      const body = details.querySelector(":scope > .ui-collapse");
+      if (body) body.inert = !details.open || details.classList.contains("ui-detail-closing");
+    };
+    const onDetailsClick = event => {
+      const summary = event.target.closest?.(`:is(${animatedDetails}) > summary`);
+      if (!summary || event.defaultPrevented) return;
+      const details = summary.parentElement, body = details.querySelector(":scope > .ui-collapse");
+      if (!body) return;
+      event.preventDefault();
+      const motion = G.WaffleMotionUI;
+      if (motion?.disclosure) {
+        motion.disclosure(details, summary, body, event);
+        return;
+      }
+      details.open = !details.open;
+      details.classList.remove("ui-detail-closing");
+      summary.removeAttribute("aria-expanded");
+      body.inert = !details.open;
+    };
+    const onRoveKey = event => {
+      const group = event.target.closest?.("[role=toolbar],#projects-tree");
+      if (!group || event.altKey || event.ctrlKey || event.metaKey || event.target.matches?.(FIELD + ",textarea")) return;
+      const items = roveItems(group), at = items.indexOf(event.target);
+      if (at < 0) return;
+      const tree = group.id === "projects-tree", key = event.key;
+      const next = tree ? { ArrowDown: 1, ArrowUp: -1 }[key] : { ArrowRight: 1, ArrowLeft: -1, ArrowDown: group.getAttribute("aria-orientation") === "vertical" ? 1 : 0, ArrowUp: group.getAttribute("aria-orientation") === "vertical" ? -1 : 0 }[key];
+      let dest = null;
+      if (next) dest = items[(at + next + items.length) % items.length];
+      else if (key === "Home") dest = items[0];
+      else if (key === "End") dest = items.at(-1);
+      else if (tree && (key === "ArrowLeft" || key === "ArrowRight")) {
+        const t = event.target, details = t.tagName === "SUMMARY" ? t.parentElement : null;
+        const open = details?.open && !details.classList.contains("ui-detail-closing");
+        const depth = Number(t.dataset.depth || 0);
+        if (key === "ArrowRight") {
+          if (details && !open) t.click();
+          else if (details?.contains(items[at + 1]) || Number(items[at + 1]?.dataset.depth || 0) > depth) dest = items[at + 1];
+        } else if (open) t.click();
+        else if (depth) dest = items.slice(0, at).findLast(row => Number(row.dataset.depth || 0) === depth - 1);
+        else {
+          const parent = (details ? details.parentElement : t).closest("details");
+          dest = parent?.querySelector(":scope > summary") || null;
+        }
+        event.preventDefault();
+      } else return;
+      event.preventDefault();
+      if (dest) roveTo(group, dest);
+    };
+    const onRoveFocusIn = event => {
+      const group = event.target.closest?.("[role=toolbar],#projects-tree");
+      if (group && roveItems(group).includes(event.target)) roveTo(group, event.target);
+    };
+    const onNavKey = event => {
+      if (UNCHANGED.has(event.key) || event.isComposing) return;
+      const plain = !event.ctrlKey && !event.metaKey && !event.altKey, target = event.target;
+      const field = editable(target);
+      if (!plain) { navigating(false); return; }
+      if (event.key === "Tab") { navigating(true); return; }
+      if (field) return;
+      const control = target?.closest && target !== d.body && target !== root && !target.matches("canvas");
+      navigating(!!control && NAV_KEYS.has(event.key));
+    };
+    const onPointerDownNav = e => {
+      navigating(false);
+      if (e.pointerType === "touch") root.dataset.pointer = "touch";
+    };
+    const onPointerMoveNav = e => {
+      if (e.pointerType !== "touch" && !e.buttons && (e.movementX || e.movementY)) delete root.dataset.pointer;
+    };
+    const onWinKey = event => {
+      if (!event.defaultPrevented && event.isTrusted && !event.isComposing && browserShortcut(event)) event.preventDefault();
+    };
+    const onFieldFocus = event => {
+      const field = event.target;
+      if (!field?.matches?.("input")) return;
+      if (!field.hasAttribute("autocomplete")) field.setAttribute("autocomplete", "off");
+      if (field.hasAttribute("spellcheck")) return;
+      field.spellcheck = false;
+      field.setAttribute("autocorrect", "off");
+      field.setAttribute("autocapitalize", "off");
+    };
+    const onDragStart = event => {
+      const node = event.target?.nodeType === 3 ? event.target.parentElement : event.target;
+      if (!node?.closest || node.closest("[draggable=true]")) return;
+      const selection = win.getSelection?.();
+      if (editable(node) || selection && !selection.isCollapsed && selection.containsNode?.(node, true) && (win.getComputedStyle || G.getComputedStyle)(node).userSelect !== "none") return;
+      event.preventDefault();
+    };
+    const onRootScroll = event => {
+      const node = event.target === d ? d.scrollingElement : event.target;
+      if ((node === root || node === d.body) && (node.scrollTop || node.scrollLeft)) node.scrollTop = node.scrollLeft = 0;
+    };
+    d.addEventListener("toggle", onDetailsToggle, true);
+    d.addEventListener("click", onDetailsClick);
+    d.addEventListener("keydown", onRoveKey);
+    d.addEventListener("focusin", onRoveFocusIn);
+    d.addEventListener("keydown", onNavKey, true);
+    d.addEventListener("pointerdown", onPointerDownNav, true);
+    d.addEventListener("pointermove", onPointerMoveNav, true);
+    win.addEventListener?.("keydown", onWinKey);
+    d.addEventListener("focusin", onFieldFocus, true);
+    d.addEventListener("dragstart", onDragStart, true);
+    d.addEventListener("click", openExternal);
+    d.addEventListener("auxclick", openExternal);
+    d.addEventListener("scroll", onRootScroll, {capture:true, passive:true});
+    const MO = win.MutationObserver || G.MutationObserver;
+    let resync = null;
+    if (typeof MO === "function") {
+      const roveGroups = () => [...d.querySelectorAll("[role=toolbar]"), ...(d === doc && projectsBody ? [projectsBody] : [])];
+      resync = new MO(records => { const seen = new Set(); for (const r of records) { const g = r.target.closest?.("[role=toolbar],#projects-tree"); if (g && !seen.has(g)) { seen.add(g); roveSync(g); } } });
+      for (const g of roveGroups()) {
+        roveSync(g, g.hasAttribute("data-initial-roving"));
+        resync.observe(g, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden", "disabled", "aria-current", "open"] });
+      }
+    }
+    docCleanups.set(d, () => {
+      d.removeEventListener("toggle", onDetailsToggle, true);
+      d.removeEventListener("click", onDetailsClick);
+      d.removeEventListener("keydown", onRoveKey);
+      d.removeEventListener("focusin", onRoveFocusIn);
+      d.removeEventListener("keydown", onNavKey, true);
+      d.removeEventListener("pointerdown", onPointerDownNav, true);
+      d.removeEventListener("pointermove", onPointerMoveNav, true);
+      win.removeEventListener?.("keydown", onWinKey);
+      d.removeEventListener("focusin", onFieldFocus, true);
+      d.removeEventListener("dragstart", onDragStart, true);
+      d.removeEventListener("click", openExternal);
+      d.removeEventListener("auxclick", openExternal);
+      d.removeEventListener("scroll", onRootScroll, true);
+      resync?.disconnect();
+    });
+  });
 
   // polish.css overrides module styles, so it stays the last stylesheet: stylesheets that
   // lazily loaded modules add later are moved in front of it (they are still loading).
@@ -349,6 +359,12 @@ globalThis.WaffleShell = (() => {
     }
   }).observe(head, { childList: true });
 
-  return { decorateInspector, dialog, confirm, adoptDialog, openDialog, focusEditor, browserShortcut };
+  function openTool(spec) {
+    const L = globalThis.WaffleLazy;
+    if (!L?.need) return Promise.reject(Error("WaffleLazy unavailable."));
+    return Promise.all([L.need("WaffleDock"), L.need("WaffleToolSurface")]).then(([, T]) => T.open(spec));
+  }
+
+  return { decorateInspector, dialog, confirm, adoptDialog, openDialog, openTool, focusEditor, browserShortcut };
   } catch (error) { globalThis.console?.warn?.("Waffle shell enhancements unavailable", error); return {}; }
 })();

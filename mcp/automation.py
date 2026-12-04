@@ -191,7 +191,10 @@ def validate(schema, value, where="arguments", *, butter=False):
             if key in props:
                 validate(props[key], item, where + "." + key, butter=butter)
             elif extra is False:
-                raise ToolError(where + " has the unknown field " + key + ".", "invalid_arguments")
+                known = sorted(props)
+                raise ToolError(where + " has the unknown field " + key + "." + (
+                    " It takes " + ", ".join(known[:40]) + ("" if len(known) <= 40 else ", …") + "." if known else " It takes no fields."),
+                    "invalid_arguments")
             elif isinstance(extra, dict) or butter:
                 validate(extra if isinstance(extra, dict) else {}, item, where + "." + key, butter=butter)
 
@@ -252,6 +255,27 @@ class Automation:
 
         def tool(name, description, props, required=(), kind="read"):
             T.append((name, description, props, list(required), kind))
+        search = self.butter_catalog().get("butter.query.search")
+        if search:
+            # The Design Query read commands (butter.query.search and count) under their own tool name, with the
+            # argument names the other tools use. Agents choose tools by name; a sub-command of run_command is not found.
+            search = search[1]["properties"]  # the descriptor owns the limits
+            tool("query", "Find and read design objects with one query instead of listing everything and filtering it yourself. "
+                 "Examples: track where width < 0.2 mm; part where value = \"10k\"; resistor where value < 1k; via in net GND; "
+                 "pad on layer Top near U3 within 2 mm; net where name = \"CLK\"; part where designator like \"C*\". "
+                 "Form: a kind (object, part, resistor, capacitor, inductor, led, track, arc, via, pad, pin, hole, net, wire, polygon, …), then "
+                 "where field tests and in / on layer / near relations, joined by and, or, not. A bare number takes the field's unit. "
+                 "Each match has its document, id and kind, plus the fields you name (designator, value, width, length, net.name, "
+                 "layer.name, …; a quantity comes as magnitude and unit). count_only returns only the count. "
+                 "Edit commands (run_command, delete_items) take the same expression as where, with a document_id. "
+                 "(The run_command command also named query is the editor's Filter: it takes expression and returns ids only.)" + UNTRUSTED_NOTE,
+                 dict(query=dict(search["source"], description="The query, for example track where width < 0.2 mm."),
+                      document_id={"type": "string", "minLength": 1, "maxLength": 256,
+                                   "description": "Document ID or name to search in (see project_summary). Defaults to every document."},
+                      fields=dict(search["fields"], description="Fields to return for each match, for example [\"designator\", \"value\"] or [\"name\", \"length\"]."),
+                      limit=dict(search["limit"], description="Matches per page (default 25)."),
+                      cursor=dict(search["cursor"], description="The cursor of the previous page, to continue it."),
+                      count_only={"type": "boolean", "description": "Return only how many objects match. Not with fields, limit or cursor."}), ["query"])
         tool("list_notebook", "Read notebook notes, resolved design fields and broken references for this project. Each row identifies its document and object.",
              dict(document_id={"type": "string", "minLength": 1, "maxLength": 256, "description": "Optional document ID (schematic or PCB) to filter by. Defaults to all documents in the project."}, item_id=STRING, **page))
         tool("apply_proposal", "Inspect the exact edits in a saved .waffle-ai file beside this project. Plan returns one page and both SHA-256 digests. "
@@ -260,10 +284,10 @@ class Automation:
               "mode": {"enum":["plan", "write"] if self.allow_write else ["plan"]},
               "proposal_sha256": dict(SHA, description="SHA-256 of the exact proposal file reviewed."),
               "source_sha256": SHA, **page}, ["file"], "edit")
-        tool("run_erc", "Compile the schematics and run the electrical rules check. Messages are grouped by class (Fatal, Error, Warning, Info) with counts per check.",
+        tool("run_erc", "Compile the schematics and run the electrical rules check. Messages are grouped by class (Fatal, Error, Warning, Info) with counts per check." + UNTRUSTED_NOTE,
              {"document_id": DOC, "classes": {"type": "array", "items": {"enum": ERC_CLASSES}, "minItems": 1, "uniqueItems": True},
               "checks": NAMES, "limit": {"type": "integer", "minimum": 0, "maximum": 500, "description": "Messages listed per class (default 50)."}})
-        tool("run_drc", "Run the design rule check on a PCB. Page violations with locations in mm. Filter by rule type, rule name or rule ID.",
+        tool("run_drc", "Run the design rule check on a PCB. Page violations with locations in mm. Filter by rule type, rule name or rule ID." + UNTRUSTED_NOTE,
              dict(document_id=DOC, rules={"type": "array", "items": STRING, "minItems": 1, "maxItems": 100},
                   all_checks={"type": "boolean", "description": "Run every enabled native check, ignoring an adopted Altium batch selection. Explicit rule filters also bypass the selection."},
                   max_per_rule={"type": "integer", "minimum": 1, "maximum": 100000},
@@ -273,7 +297,7 @@ class Automation:
              "marked waived and leaves them out of total and the rule counts.",
              dict(document_id=DOC, **page))
         tool("via_stub_report", "Via stubs from the layer stack: per via, the copper layers it connects to, the unused barrel above and below them in mm, "
-             "back-drill settings and whether a back-drill is recommended (Max Via Stub Length rule, else max_stub, default 0.25 mm).",
+             "back-drill settings and whether a back-drill is recommended (Max Via Stub Length rule, else max_stub, default 0.25 mm)." + UNTRUSTED_NOTE,
              dict(document_id=DOC, max_stub={"type": "number", "minimum": 0, "maximum": 10}, only_flagged=BOOL, nets=NAMES, **page))
         tool("pdn_analyze", "PDN Analyzer (Tools > PDN Analyzer): DC voltage drop and current density of power nets. A 2D sheet model: each copper layer is R = rho(T)/t from the stack-up, an adaptive quadtree grid of bilinear elements, tracks under three cells wide as exact 1D resistors, via barrels rho*dz/(pi*(d+t)*t); source pins held at the net voltage, loads draw their current, the return net solved the same way. Per load: supply and return voltage and the drop against max_drop_pct; peak current density per layer with its location; via currents against via_current or IPC-2221. Uses the setups saved with the board (doc.pdn) unless setups is given; net alone guesses a setup (source connector or regulator, other ICs 0.1 A). Read-only.",
              dict(document_id=DOC, net=STRING, setups={"type": "array", "minItems": 1, "maxItems": 8, "items": {"type": "object", "additionalProperties": False, "required": ["net"], "properties": {
@@ -557,6 +581,9 @@ class Automation:
                   pitch={"type": "number", "minimum": 0.1, "maximum": 10}, hole_offset={"type": "number", "minimum": -2, "maximum": 2},
                   fiducials=BOOL, tooling=BOOL, text=BOOL, revision={"type": "string", "maxLength": 40},
                   cells={"type": "object", "maxProperties": 900, "description": "Per-cell overrides keyed \"row,col\" (0-based): {board, rotation, skip}."},
+                  cuts={"type": "object", "maxProperties": 64, "additionalProperties": {"enum": ["vscore", "mousebite"]},
+                        "description": "Separation of single gaps keyed \"x:n\" (between columns n and n+1, 0-based), \"y:n\" (rows) or \"rail:top|bottom|left|right\"; "
+                                       "other gaps use separation. V-score gaps beside routed ones are 0 wide."},
                   fab_profile={"type": "string", "maxLength": 80, "description": "Fab profile ID for the panel check (default: the board's, else jlcpcb-2l)."},
                   generate=BOOL, output_dir=OUTPUT, date=DATE,
                   mode=dict(plan_mode, description="plan (default) reports the panel without writing anything. " + mode["description"]),
@@ -607,7 +634,7 @@ class Automation:
                   paper={"enum": ["A4", "A3", "A2", "Letter", "Tabloid"]}, color={"enum": ["color", "mono"]},
                   variant=VARIANT, output_dir=OUTPUT, date=DATE), (), "output")
         tool("replicate_layout", "Copy Room Formats for a multichannel design: apply a reference room's component placement and routing "
-             "(tracks, vias, polygon pours, relative to the room origin) to the other channel rooms. Locked rooms, components and copper are skipped; "
+             "(tracks, vias, polygon pours) to the other channel rooms, turned and mirrored as each room's outline shows or as transforms gives. Locked rooms, components and copper are skipped; "
              "the result lists what could not be mapped. plan (default) changes nothing.",
              dict(document_id=DOC, reference={"type": "string", "maxLength": 256, "description": "Reference room name or ID. Defaults to the room with the most copper."},
                   targets={"type": "array", "items": STRING, "minItems": 1, "maxItems": 1024, "uniqueItems": True,
@@ -616,6 +643,11 @@ class Automation:
                   replace_routing={"type": "boolean", "description": "Remove the target rooms' existing copper first (default true)."},
                   skip_locked={"type": "boolean", "description": "Leave locked rooms, components and copper alone (default true)."},
                   copy_shape={"type": "boolean", "description": "Give the target rooms the reference room's shape (default true)."},
+                  transforms={"type": "object", "maxProperties": 1024, "description": "Turn per target room (name or ID): rotation in degrees in a part angle's sense "
+                              "(90 takes +X to +Y, clockwise on screen) and mirror (flip X first, onto the other side), about the reference room's centre placed on the target's. "
+                              "A room left out is turned as its outline shows (identity when it matches no turn). Each room in the result reports rotation, mirror, turn (given, outline or none) and ambiguous (other turns fit its outline too).",
+                              "additionalProperties": {"type": "object", "additionalProperties": False, "properties": {
+                                  "rotation": {"enum": [0, 90, 180, 270]}, "mirror": {"type": "boolean"}}}},
                   sync={"type": "boolean", "description": "First update the board from the schematic channels: add missing channel footprints and rooms."},
                   mode=dict(plan_mode, description="plan (default) reports the changes without writing anything. " + mode["description"]),
                   source_sha256=SHA), (), "edit")
@@ -623,6 +655,9 @@ class Automation:
              "Proposes the new tracks and vias.",
              dict(document_id=DOC, net={"type": "string", "maxLength": 512}, **{"from": POINT, "to": POINT},
                   layer={"type": "string", "maxLength": 64}, width={"type": "number", "minimum": 0.01, "maximum": 50},
+                  corridor={"type": "array", "minItems": 3, "maxItems": 4096, "items": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"}},
+                            "description": "Keep the route's centreline inside this closed polygon of [x, y] points in mm (a route corridor). Both ends must lie inside it. Not with room."},
+                  room={"type": "string", "maxLength": 512, "description": "Keep the route inside the room with this name (or id), as Route in Corridor does. Not with corridor."},
                   time_limit_ms={"type": "integer", "minimum": 10, "maximum": 60000}, **edit), ["from", "to"], "edit")
         tool("suggest_route", "Suggest how to route one connection (Route Suggestions): the best legal completion between two pads (or points) and up to three alternatives "
              "(fewer vias, shorter, another layer, push aside), each with length, vias, layers, the reasons it looks that way, and its edit plan as a proposal. "
@@ -740,7 +775,7 @@ class Automation:
                  "Only generated files are saved." + UNTRUSTED_NOTE,
                  {"translator": TRANSLATOR_ID, "document_id": {"type": "string", "maxLength": 256}, "output_dir": OUTPUT,
                   "source_path": {"type": "string", "minLength": 1, "maxLength": 1024, "description": "Original file for a source-copy translator, inside the project folder."},
-                  "options": {"type": "object", "maxProperties": 32, "description": "Options accepted by the selected translator, such as date or variant."},
+                  "options": {"type": "object", "maxProperties": 32, "description": "Options accepted by the selected translator, such as scope (project, document, schlib, pcblib, libraries), date, or variant."},
                   "source_sha256": SHA}, ["translator"], "output")
         tool("export_kicad", "Export PCB layouts to .kicad_pcb (with .kicad_pro net classes and .kicad_dru design rules) and schematic sheets to .kicad_sch (all documents, or one).",
              {"document_id": {"type": "string", "maxLength": 256}, "output_dir": OUTPUT}, (), "output")
@@ -818,12 +853,20 @@ class Automation:
             "r": {"type": "number", "exclusiveMinimum": 0}, "start": NUMBER, "end": NUMBER, "ccw": BOOL}}
         contour_schema = {"type": "array", "items": seg_item, "minItems": 1, "maxItems": 5000}
         tool("set_board_outline", "Set a board's outline and optional cutouts: outer outline as rect [x0, y0, x1, y1], polygon points [[x, y], ...], or exact line/arc contour; "
-             "cutouts as a list of polygons [[x, y], ...], {rect: [x0, y0, x1, y1]}, or line/arc contours (pass cutouts alone to keep the current outer outline).",
+             "cutouts as a list of polygons [[x, y], ...], {rect: [x0, y0, x1, y1]}, or line/arc contours (pass cutouts alone to keep the current outer outline); "
+             "corners rounds or chamfers corners where two straight edges meet (pass corners alone to keep the current shape).",
              dict(document_id=DOC, rect={"type": "array", "items": NUMBER, "minItems": 4, "maxItems": 4},
                   points={"type": "array", "items": XY, "minItems": 3, "maxItems": 5000},
                   contour=contour_schema,
                   cutouts={"type": "array", "maxItems": 200, "items": {"type": ["array", "object"], "maxProperties": 2, "maxItems": 5000}},
-                  replace_cutouts={"type": "boolean", "description": "Allow replacing an exact board shape that has cutouts."}, **author), (), "edit")
+                  replace_cutouts={"type": "boolean", "description": "Allow replacing an exact board shape that has cutouts."},
+                  corners={"type": "array", "minItems": 1, "maxItems": 200, "description": "Applied in order after the outline is set. Each names one corner by at, "
+                           "or by contour and vertex (index of the segment starting there, outline counter-clockwise and cutouts clockwise on screen), "
+                           "a whole contour by contour alone, or every corner of the outline and cutouts when neither is given. Arc corners are skipped with a reason.",
+                           "items": {"type": "object", "additionalProperties": False, "required": ["style"], "properties": {
+                               "style": {"enum": ["radius", "chamfer", "sharp"]}, "size": {"type": "number", "exclusiveMinimum": 0, "maximum": 1000, "description": "Radius or chamfer set-back in mm."},
+                               "at": XY, "contour": {"type": "integer", "minimum": -1, "maximum": 199, "description": "-1 the outline, else the cutout index."},
+                               "vertex": {"type": "integer", "minimum": 0, "maximum": 4999}}}}, **author), (), "edit")
         tool("update_pcb", "Engineering change order (Update PCB Document): add footprints for new schematic parts beside the board edge (grouped by sheet), "
              "change designators, comments, footprints and parameters, add, rename and remove nets, update pad nets, and create net classes and differential pairs "
              "from directives. Removing footprints without schematic parts is opt-in (remove_extras) and never touches locked ones. "
@@ -841,12 +884,14 @@ class Automation:
         tool("move_component", "Move or rotate a board footprint: x and y in mm (absolute) or dx and dy, rotation in degrees. Locked footprints are refused." + UNTRUSTED_NOTE,
              dict(document_id=DOC, component={"type": "string", "minLength": 1, "maxLength": 256, "description": "Designator or ID."},
                   x=NUMBER, y=NUMBER, dx=NUMBER, dy=NUMBER, rotation=NUMBER, **author), ["component"], "edit")
-        tool("delete_items", "Delete objects by ID, or components by designator. Designators need document_id, or all_documents to delete the schematic "
-             "symbol and the board footprint alike. Locked objects are refused." + UNTRUSTED_NOTE,
+        tool("delete_items", "Delete objects by ID, components by designator, or the objects a where query selects in document_id. Designators need "
+             "document_id, or all_documents to delete the schematic symbol and the board footprint alike. Locked objects are refused. "
+             "Mode plan lists what would be removed without writing anything." + UNTRUSTED_NOTE,
              dict(document_id={"type": "string", "maxLength": 256, "description": "Document ID or name. Defaults to every document."},
                   ids={"type": "array", "items": {"type": "string", "maxLength": 256}, "minItems": 1, "maxItems": 5000, "uniqueItems": True},
                   designators={"type": "array", "items": {"type": "string", "maxLength": 64}, "minItems": 1, "maxItems": 5000, "uniqueItems": True},
-                  all_documents=BOOL, **author), (), "edit")
+                  where=__import__("commands").WHERE, expect_count=__import__("commands").EXPECT, all_documents=BOOL,
+                  **dict(author, mode=plan_mode)), (), "edit")
         variants_arg = {"oneOf": [{"enum": ["active", "base", "all"]}, {"type": "array", "items": {"type": "string", "maxLength": 80}, "minItems": 1, "maxItems": 64, "uniqueItems": True}],
                         "description": "active (default: the project's active variant), base, all (one package per variant), or variant names."}
         tool("release", "Make a versioned release package from an output job set (File > Release... in Waffle): pre-flight checks (DRC with waivers, ERC, BOM "
@@ -893,7 +938,7 @@ class Automation:
              "batch takes CSV/TSV text (header row: family, preset, density, name, then dimension columns; ranges 5.8..6.2 or 6±0.2) and adds every good row. "
              "Returns the IPC name, the Z/G/X lands, courtyard, height and live footprint checks. Set replace_def_id to regenerate an existing definition.",
              dict(family={"enum": FP_FAMILIES}, batch={"type": "string", "minLength": 1, "maxLength": 200000}, round_off=ROUND_OFF,
-                  preset={"type": "string", "maxLength": 64, "description": "e.g. 0603, SOIC-8, QFN-32 5×5, BGA-256 1.0, 2×5 2.54, DIP-8."},
+                  preset={"type": "string", "maxLength": 64, "description": "One of the family's presets (footprint_wizard action list), e.g. chip 0603, gullwing SOIC-8, nolead QFN-32 5×5, bga BGA-256 1.0, header 2×5 2.54, dip DIP-8. Another family's preset is an error; leave it out for the family default."},
                   density={"enum": ["A", "B", "C"], "description": "IPC-7351B density level: A most, B nominal (default), C least."},
                   dims={"type": "object", "maxProperties": 40, "additionalProperties": dim},
                   footprint={"type": "object", "maxProperties": 16, "description": "Raw footprint instead of a family: {pads:[{number,x,y,w,h,shape,drill}], shapes, height}."},
@@ -1086,8 +1131,8 @@ class Automation:
             cmd = args.get("command")
             if isinstance(cmd, str) and cmd.startswith("butter."):
                 return True
-            from commands import PURE_READ_COMMANDS
-            return cmd in PURE_READ_COMMANDS and args.get("mode", "read") in ("read", "plan") and "source_sha256" not in args
+            from commands import read_commands
+            return cmd in read_commands(self) and args.get("mode", "read") in ("read", "plan") and "source_sha256" not in args
         if name == "run_extension_command":
             return args.get("mode", "read") in ("read", "plan") and "source_sha256" not in args
         spec = self.READ_ONLY_ACTIONS.get(name)
@@ -1101,8 +1146,8 @@ class Automation:
         description, props, required, kind = self.tools[name]
         if name == "run_command":
             if self.server.read_only:
-                from commands import PURE_READ_COMMANDS
-                names = [*PURE_READ_COMMANDS, *(self.butter_read_commands() if self.butter_enabled else [])]
+                from commands import read_commands
+                names = [*read_commands(self), *(self.butter_read_commands() if self.butter_enabled else [])]
                 props = {k: v for k, v in props.items() if k != "source_sha256"}
                 props["command"] = {"enum": names}
                 props["mode"] = {"enum": ["read", "plan"]}
@@ -1208,6 +1253,10 @@ class Automation:
             raise ToolError("Unknown tool or invalid arguments.", "unknown_tool")
         if not isinstance(args, dict):
             raise ToolError("Unknown tool or invalid arguments.", "invalid_arguments")
+        if name == "query":
+            validate(self.schema(name), args)
+            command = self.query_command(args)
+            return self.query_result(self.call("run_command", command), command["args"].get("documentId"))
         if args.get("mode") == "write" and not self.allow_write:
             raise ToolError("Writing the project needs the server to run with --allow-write.", "write_not_allowed")
         butter = name == "run_command" and isinstance(args.get("command"), str) and args["command"].startswith("butter.")
@@ -1241,6 +1290,37 @@ class Automation:
             if self.pipeline is None and runner.alive():
                 runner.headless("reset")
                 self.settle()
+
+    def query_command(self, a):
+        """The query tool's arguments as the Design Query read command they stand for."""
+        args = {"source": a["query"]}
+        if a.get("count_only") and any(k in a for k in ("fields", "limit", "cursor")):
+            raise ToolError("count_only returns only the count: leave out fields, limit and cursor.", "invalid_arguments")
+        if "document_id" in a:
+            folder = self.server.folder
+            if folder:
+                try:
+                    args["documentId"] = self.server._pick_doc(folder.list_documents()["documents"], a["document_id"])["id"]
+                except KeyError:
+                    raise ToolError("The project has no document " + a["document_id"] + ".", "not_found") from None
+            else:
+                args["documentId"] = a["document_id"]
+        if a.get("count_only"):
+            return {"command": "butter.query.count", "args": args, "mode": "read"}
+        return {"command": "butter.query.search", "mode": "read", "args": dict(args, **{k: a[k] for k in ("fields", "limit", "cursor") if k in a})}
+
+    @staticmethod
+    def query_result(result, document_id=None):
+        """A quantity as its magnitude in the field's own unit; butter.query.search keeps the SI value and dimensions."""
+        if document_id:  # the document a name resolved to: a count has no rows to show it
+            result = dict(result, document_id=document_id)
+        text = result.get("untrusted_design_text")
+        for row in (text.get("rows") or []) if isinstance(text, dict) else []:
+            fields = row.get("fields")
+            if isinstance(fields, dict):
+                row["fields"] = {k: {"magnitude": float("%.12g" % v["magnitude"]), "unit": v.get("unit", "")}
+                                 if isinstance(v, dict) and isinstance(v.get("magnitude"), (int, float)) else v for k, v in fields.items()}
+        return result
 
     def call_step(self, name, args):
         result = getattr(self, "tool_" + name)(args)
@@ -1584,13 +1664,13 @@ class Automation:
     # ------------------------------------------------------------ read tools
     def tool_run_erc(self, a):
         # query: scoped ERC rules of the project rule book (InComponentClass(...), InNet(...)).
-        return dict(self.js("erc", a, modules=("erc", "query", "component-classes"))[0], file_revision=self.server.digest)
+        return dict(self.js("erc", a, modules=("erc", "query", "component-classes"))[0], file_revision=self.server.digest, untrusted_design_text=True)
 
     DRC_MODULES = ("connectivity", "stackup", "pcb-appearance", "board-shape", "viastack", "via-stubs", "rule-sets",
                    "dfa", "drc", "drc-pours", "polygon-pour", "si", "ipc2152")
 
     def tool_run_drc(self, a):
-        return dict(self.js("drc", a, modules=(*self.DRC_MODULES, "drc-waivers", "drc-fixes"))[0], file_revision=self.server.digest)
+        return dict(self.js("drc", a, modules=(*self.DRC_MODULES, "drc-waivers", "drc-fixes"))[0], file_revision=self.server.digest, untrusted_design_text=True)
 
     def tool_drc_waivers(self, a):
         result = self.js("drc_waivers", a, modules=("drc-waivers",))[0]
@@ -1600,7 +1680,7 @@ class Automation:
         return dict(result, untrusted_design_text={"waivers": marked}, file_revision=self.server.digest)
 
     def tool_via_stub_report(self, a):
-        return dict(self.js("via_stubs", a, modules=("stackup", "viastack", "rules", "via-stubs"))[0], file_revision=self.server.digest)
+        return dict(self.js("via_stubs", a, modules=("stackup", "viastack", "rules", "via-stubs"))[0], file_revision=self.server.digest, untrusted_design_text=True)
 
     def tool_pdn_analyze(self, a):
         return dict(self.js("pdn_analyze", a, modules=("stackup", "pcb-pours", "pdn"))[0], file_revision=self.server.digest)
@@ -1686,7 +1766,7 @@ class Automation:
         return self.edited("apply_fab_preset", dict(a, mode=mode), result)
 
     def tool_dfm_check(self, a):
-        return dict(self.js("dfm_check", a, modules=("dfm",))[0], file_revision=self.server.digest)
+        return dict(self.js("dfm_check", a, modules=("dfm", "panel"))[0], file_revision=self.server.digest)
 
     # Design Insights (app/insights*.js): read-only advice; messages and names come from the design.
     def tool_list_notebook(self, a):
@@ -1831,7 +1911,7 @@ class Automation:
         return dict(result, untrusted_design_text=True, file_revision=self.server.digest)
 
     # Unified checks (app/shell/problems-diagnostics/checks.js): check (read), waive and waivers (edits: a proposal or a write).
-    CHECK_MODULES = (*DRC_MODULES, "drc-fixes", "erc", "dfm", "insights", "insights-intent", "checks", "checks-cross")
+    CHECK_MODULES = (*DRC_MODULES, "drc-fixes", "erc", "dfm", "panel", "insights", "insights-intent", "checks", "checks-cross")
 
     def tool_check(self, a):
         result = self.js("check", a, modules=self.CHECK_MODULES)[0]
@@ -1877,7 +1957,8 @@ class Automation:
         notebook_modules = ()
         translator_ids = None
         manufacturing = translator in ("gerber", "fabrication", "odb")
-        if translator is None or translator in ("kicad", "altium"):
+        is_altium_lib = translator == "altium" and options.get("scope") in ("schlib", "pcblib", "libraries")
+        if (translator is None or translator in ("kicad", "altium")) and not is_altium_lib:
             op = translator or "output_job_plan"
             probe = ("notebook-output",) if translator else ("notebook-output", "output-jobs")
             result, _ = self.js("notebook_output_modules", {"op": op, "args": options}, modules=probe)
@@ -2413,7 +2494,7 @@ class Automation:
 
     def tool_replicate_layout(self, a):
         mode = a.get("mode", "plan")
-        result = self.js("replicate_layout", dict(self.args(a), mode=mode), modules=("multichannel", "rooms", "polygon-pour"))[0]
+        result = self.js("replicate_layout", dict(self.args(a), mode=mode), modules=("multichannel", "rooms", "polygon-pour", "pcb-edit", "stackup", "board-shape-core"))[0]
         if mode == "plan":
             return dict(result, file_revision=self.server.digest)
         return self.edited("replicate_layout", dict(a, mode=mode), result)
@@ -2545,7 +2626,12 @@ class Automation:
         mode = self.author_mode(a)
         if mode == "write":
             self.check_source(dict(a, mode=mode))
-        modules = ("sch-author", "board-shape") if name == "set_board_outline" else ("sch-author",)
+        modules = ("sch-author", "board-shape", "board-shape-editing") if name == "set_board_outline" else ("sch-author",)
+        if "where" in a:
+            modules += __import__("commands").WHERE_MODULES
+        if mode == "plan":  # delete_items: what would be removed, on a copy; nothing is kept
+            self.revision_gate(name, a)
+            return dict(self.js(op, dict(self.args(a), plan=True), modules=modules)[0], mode="plan", file_revision=self.server.digest)
         result = self.js(op, self.args(a), modules=modules)[0]
         return self.edited(name, dict(a, mode=mode), result)
 
@@ -2605,8 +2691,8 @@ class Automation:
         outer_specs = ("rect" in a) + ("points" in a) + ("contour" in a)
         if outer_specs > 1:
             raise ValueError("Give at most one of rect, points or contour.")
-        if outer_specs == 0 and "cutouts" not in a:
-            raise ValueError("Give rect, points, contour or cutouts.")
+        if outer_specs == 0 and "cutouts" not in a and "corners" not in a:
+            raise ValueError("Give rect, points, contour, cutouts or corners.")
         return self.authored("set_board_outline", "set_board_outline", a)
 
     def tool_update_pcb(self, a):
@@ -2616,8 +2702,8 @@ class Automation:
         return self.authored("move_component", "move_component", a)
 
     def tool_delete_items(self, a):
-        if "ids" not in a and "designators" not in a:
-            raise ValueError("Give ids or designators.")
+        if "ids" not in a and "designators" not in a and "where" not in a:
+            raise ValueError("Give ids, designators or where.")
         return self.authored("delete_items", "delete_items", a)
 
     @staticmethod

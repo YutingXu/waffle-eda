@@ -251,7 +251,10 @@ globalThis.WafflePaletteView = (() => {
     canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
     art.prepare?.();
     let focusBox = null;
-    if (item) {
+    // A document result frames the whole document, as Fit Design does.
+    if (target?.type === "doc") {
+      focusBox = globalThis.Waffle?.docBounds?.(doc, defs) || null;
+    } else if (item) {
       focusBox = art.box(item, doc, defs) || C.itemBox(doc, defs, item);
     } else if (target?.type === "net" && target.net) {
       const found = globalThis.WaffleCrossProbe?.netObjects?.(doc, defs, target.net);
@@ -268,7 +271,7 @@ globalThis.WafflePaletteView = (() => {
     const bw = Math.max(doc.kind === "pcb" ? 3 : 10, focusBox[2] - focusBox[0]);
     const bh = Math.max(doc.kind === "pcb" ? 2 : 8, focusBox[3] - focusBox[1]);
     const cx = (focusBox[0] + focusBox[2]) / 2, cy = (focusBox[1] + focusBox[3]) / 2;
-    const padFactor = target?.type === "net" ? 1.35 : 2.35;
+    const padFactor = target?.type === "doc" ? 1.1 : target?.type === "net" ? 1.35 : 2.35;
     const scale = Math.max(0.05, Math.min(w / (bw * padFactor), h / (bh * padFactor)));
     const halfW = w / (2 * scale), halfH = h / (2 * scale);
     const crop = [cx - halfW, cy - halfH, cx + halfW, cy + halfH];
@@ -654,7 +657,7 @@ globalThis.WafflePaletteView = (() => {
         painter=()=>{if (!node.isConnected) return;const ratio=globalThis.devicePixelRatio || 1, width=node.clientWidth || 180;
           node.width=Math.ceil(width*ratio);node.height=Math.ceil(node.width*value.scene.height/value.scene.width);
           const c=node.getContext("2d"), k=node.width/value.scene.width;c.setTransform(k,0,0,k,0,0);
-          WaffleSheetWidgets.draw(c,value.scene,{theme:globalThis.WaffleSheetWidgetRuntime?.theme()});};
+          WaffleSheetWidgets.draw(c,value.scene,{theme:globalThis.WaffleSheetWidgetRuntime?.theme({surface:"ui"})});};
       } else if (kind === "image") {
         node = picture(value.url, value.alt || name);
       } else if (kind === "equation" && typeof value.tex === "string" && typeof globalThis.WaffleMathEditor?.preview === "function") {
@@ -769,8 +772,10 @@ globalThis.WafflePaletteView = (() => {
       for (const action of descriptions.slice(0, 40)) {
         const label = text(action?.label);
         if (!label) continue;
-        const item = button(label, () => {leave(); action.run?.();}, null, " nav-palette-action-item");
-        item.dataset.variant = "quiet";
+        // The library's menu row (nav.css, components.css), so the menu shares every menu's one active item.
+        const item = C.el("button", label, "nav-menu-item nav-palette-action-item");
+        item.type = "button";
+        item.addEventListener("click", () => {leave(); action.run?.();});
         item.setAttribute("role", "menuitem");
         item.tabIndex = -1;
         if (action.hint) item.append(shortcutBadge(action.hint));

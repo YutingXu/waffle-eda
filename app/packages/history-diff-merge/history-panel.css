@@ -1,5 +1,5 @@
 /* History panel (history-panel.js): undo steps, alternate branches and the local history timeline. Tokens only. */
-.hist-tabs {display:flex;gap:var(--s-2);margin-left:auto}
+.hist-tabs {display:flex;gap:var(--s-2)}
 .hist-branches[hidden] {display:none}
 .hist-row {position:relative;display:flex;align-items:center;gap:var(--s-8);min-height:var(--ctl-h-lg);padding:var(--s-2) var(--s-8) var(--s-2) var(--s-12);cursor:default;user-select:none;-webkit-user-select:none}
 .hist-row:hover {background:var(--hover)}

@@ -658,7 +658,7 @@ globalThis.WaffleInsightsUI = (() => {
       }});
     P.on?.("insights.", ({key, value}) => {
       if (key === "insights.enabled") setEnabled(value !== false, {quiet: true});
-      else if (key === "insights.markers") { markers = value !== false; host?.invalidate?.(); }
+      else if (key === "insights.markers") { markers = value !== false; C()?.setChecked?.("insights-markers", markers); if (!markers) closeCard(); host?.invalidate?.(); }
       else { shown.clear(); schedule({now: true}); }
     });
   }

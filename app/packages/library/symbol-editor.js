@@ -307,7 +307,7 @@ globalThis.WaffleSymbolEditor = (() => {
       const same = k => pins.every(p => JSON.stringify(p[k]) === JSON.stringify(pins[0][k])) ? pins[0][k] : undefined;
       const set = (k, v) => apply(p => { if (v === undefined || v === false) delete p[k]; else p[k] = v; });
       if (pins.length === 1) { const pr = el("div", null, "fe-pair"); s.append(pr); field(pr, "Number", pins[0].number, v => set("number", String(v).trim())); field(pr, "Name", pins[0].name, v => set("name", String(v))); }
-      field(s, "Electrical type", same("electrical") != null ? String(same("electrical")) : "", v => v !== "" && set("electrical", +v), {values: [["", "—"], ...ELEC]});
+      field(s, "Electrical type", same("electrical") != null ? String(same("electrical")) : "", v => v !== "" && apply(p => L.setPinElectrical(p, +v)), {values: [["", "—"], ...ELEC]});
       const pr = el("div", null, "fe-pair"); s.append(pr);
       field(pr, "Length", same("length") ?? "", v => set("length", v), {number: true, min: 0});
       field(pr, "Orientation", same("orientation") || "", v => v && set("orientation", v), {values: [["", "—"], ["left", "← Left"], ["right", "→ Right"], ["up", "↑ Up"], ["down", "↓ Down"]]});
@@ -397,7 +397,7 @@ globalThis.WaffleSymbolEditor = (() => {
             if (!b.getAttribute("aria-label")) b.setAttribute("aria-label", "Delete pin " + p.number);
             td.append(b);
           }
-          else if (k === "electrical") { const sel = el("select"); for (const [v, t] of ELEC) sel.add(new Option(t, v)); sel.value = String(p.electrical ?? 4); sel.onchange = () => change(() => { p.electrical = +sel.value; }); sel.setAttribute("aria-label", "Type of pin " + p.number); td.append(sel); }
+          else if (k === "electrical") { const sel = el("select"); for (const [v, t] of ELEC) sel.add(new Option(t, v)); sel.value = String(p.electrical ?? 4); sel.onchange = () => change(() => { L.setPinElectrical(p, +sel.value); }); sel.setAttribute("aria-label", "Type of pin " + p.number); td.append(sel); }
           else if (k === "orientation") { const sel = el("select"); for (const [v, t] of [["left", "Left"], ["right", "Right"], ["up", "Top"], ["down", "Bottom"]]) sel.add(new Option(t, v)); sel.value = p.orientation; sel.onchange = () => change(() => { p.orientation = sel.value; }); sel.setAttribute("aria-label", "Side of pin " + p.number); td.append(sel); }
           else if (k === "hidden") { const c = el("input"); c.type = "checkbox"; c.checked = !!p.hidden; c.onchange = () => change(() => { if (c.checked) p.hidden = true; else delete p.hidden; }); c.setAttribute("aria-label", "Hide pin " + p.number); td.append(c); }
           else { const inp = el("input"); inp.value = p[k] ?? ""; inp.setAttribute("aria-label", (k === "number" ? "Number" : k === "name" ? "Name" : k) + " of pin " + (i + 1)); inp.dataset.row = i; inp.dataset.col = k;
@@ -438,12 +438,12 @@ globalThis.WaffleSymbolEditor = (() => {
       if (byNumber) {
         const map = new Map(model.pins.map(p => [String(p.number), p]));
         let y = Math.max(0, ...model.pins.map(p => p.y)) + G;
-        for (const r of rows) { const p = map.get(String(r.number)); if (p) { p.name = r.name; p.electrical = r.electrical; if (r.hidden) p.hidden = true; } else { model.pins.push({nativeId:A.id(), nativeIdOwner:source.id, number: r.number, name: r.name, electrical: r.electrical, length: 2 * G, orientation: "left", x: -5.08 - 2 * G, y: r6(y)}); y += G; } }
+        for (const r of rows) { const p = map.get(String(r.number)); if (p) { p.name = r.name; L.setPinElectrical(p, r.electrical); if (r.hidden) p.hidden = true; } else { model.pins.push({nativeId:A.id(), nativeIdOwner:source.id, number: r.number, name: r.name, electrical: r.electrical, length: 2 * G, orientation: "left", x: -5.08 - 2 * G, y: r6(y)}); y += G; } }
         return;
       }
       rows.forEach((r, k) => {
         const p = model.pins[at + k];
-        if (p) Object.assign(p, {number: r.number, name: r.name, electrical: r.electrical}, r.hidden ? {hidden: true} : {});
+        if (p) { Object.assign(p, {number: r.number, name: r.name}, r.hidden ? {hidden: true} : {}); L.setPinElectrical(p, r.electrical); }
         else { const last = model.pins.at(-1); model.pins.push({nativeId:A.id(), nativeIdOwner:source.id, number: r.number, name: r.name, electrical: r.electrical, length: last?.length ?? 2 * G, orientation: last?.orientation || "left", x: last?.x ?? -5.08 - 2 * G, y: r6((last?.y ?? -G) + G)}); }
       });
     }

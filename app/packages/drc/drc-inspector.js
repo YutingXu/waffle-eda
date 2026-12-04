@@ -78,7 +78,10 @@ globalThis.WaffleDRCInspector = (() => {
       const head = p.querySelector(".pane-heading");
       if (head) head.after(state.el); else p.prepend(state.el);
     }
-    if (document.body.classList.contains("hide-right")) { host.act?.("toggle-right"); state.hidRight = true; }
+    // Properties shows (reopened, its side unfolded) behind the Messages tab the violation came from; a side bar it
+    // unfolds folds again on close.
+    if (document.body.classList.contains("hide-right")) state.hidRight = true;
+    globalThis.WaffleWorkbench?.revealPanel?.("properties", {front: false});
     return state.el;
   }
   function hint(action) { try { return globalThis.WaffleKeymap?.hintFor?.(action, "pcb") || ""; } catch { return ""; } }

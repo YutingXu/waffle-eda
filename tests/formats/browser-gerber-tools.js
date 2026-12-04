@@ -302,20 +302,32 @@ module.exports = async function gerberTools(browser) {
     await page.evaluate(() => WaffleGerberViewer.close());
 
     // 3. Live Gerber-over-PCB Overlay (GPU + 2D, datum alignment, Mismatch XOR + nudge)
-    await page.evaluate(async () => {
-      const ov = await WaffleLazy.need("WaffleGerberOverlay");
-      await ov.open({fromPcb: true});
+    // Exercise the cold first toggle via the menu action so lazy load + async open sync aria-checked.
+    const menuItemState = () => page.evaluate(() => {
+      const el = document.querySelector('[data-action="gerber-overlay"]');
+      return {
+        role: el?.getAttribute("role"),
+        ariaChecked: el?.getAttribute("aria-checked"),
+        menuChecked: el?.dataset.checked
+      };
     });
+    assert.equal((await menuItemState()).ariaChecked, "false", "Gerber Overlay starts unchecked");
+    await page.evaluate(() => WaffleNavHost.act("gerber-overlay"));
     await page.locator(".go-panel").waitFor();
+    await page.waitForFunction(() => globalThis.WaffleGerberOverlay?.state?.()?.active === true);
     await page.waitForTimeout(120);
 
     const ovState = await page.evaluate(() => ({
       active: WaffleGerberOverlay.state().active,
       layers: WaffleGerberOverlay.state().layers.length,
+      role: document.querySelector('[data-action="gerber-overlay"]')?.getAttribute("role"),
+      ariaChecked: document.querySelector('[data-action="gerber-overlay"]')?.getAttribute("aria-checked"),
       menuChecked: document.querySelector('[data-action="gerber-overlay"]')?.dataset.checked
     }));
     assert.equal(ovState.active, true, "overlay activated");
     assert.ok(ovState.layers >= 3, "PCB CAM layers loaded into overlay");
+    assert.equal(ovState.role, "menuitemcheckbox", "View > Overlays > Gerber Overlay is a menuitemcheckbox");
+    assert.equal(ovState.ariaChecked, "true", "View > Overlays > Gerber Overlay aria-checked updates after async first toggle");
     assert.equal(ovState.menuChecked, "true", "View > Overlays menu checkmark reflects overlay state");
 
     const sampleOverlayStage = () => page.evaluate(() => new Promise(resolve => {
@@ -381,7 +393,8 @@ module.exports = async function gerberTools(browser) {
     assert.ok(overlayRendered.nonZeroAlpha, "PCB canvas renders Gerber overlay artwork");
     const panelExcluded = await page.evaluate(() => WaffleCanvasGPU.hasActiveCamOverlay({id: "panel-1:view", kind: "pcb", panelView: "panel-1"}));
     assert.equal(panelExcluded, false, "projected panel documents do not receive GPU Gerber Overlay");
-    await page.locator(".go-panel button.ui-close").click();
+    await page.evaluate(() => WaffleNavHost.act("gerber-overlay"));
+    assert.deepEqual(await menuItemState(), {role: "menuitemcheckbox", ariaChecked: "false", menuChecked: "false"}, "toggling Gerber Overlay off clears aria-checked");
 
     // 4. Release / Output Jobs "Inspect in Viewer..." action
     await page.evaluate(() => WaffleNavHost.act("output-jobs"));

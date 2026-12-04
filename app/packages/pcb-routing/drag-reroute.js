@@ -124,15 +124,7 @@ globalThis.WaffleDragReroute = (() => {
       movingSet.add(k); moving.push(k);
     }
     // Same-net copper touching p on layer li, other than `self`: owner indices.
-    function contacts(p, li, net, self) {
-      const out = [], m = C.candidates(W, p[0], p[1], p[0], p[1], 1e-3, li, li), list = Array.from(W.qb.subarray(0, m));
-      for (const g of list) {
-        const to = W.own[g];
-        if (to < 0 || to === self || W.net[g] !== net || out.includes(to)) continue;
-        if (C.fdist(W, g, p[0], p[1], p[0], p[1]) <= TOL) out.push(to);
-      }
-      return out;
-    }
+    const contacts = (p, li, net, self) => C.touching(W, p, 0, li, li, net, self);
     // Tracks with an end on a moving pad or via of their own net.
     const touched = new Map();
     for (const mo of moving) {
@@ -910,7 +902,7 @@ globalThis.WaffleDragReroute = (() => {
     h.on?.("move-intent", drag => {
       stop();
       const d = h.doc?.(), rev = h.revision?.();
-      if (!active() || d?.kind !== "pcb" || !["part","pad","via"].includes(drag.item.kind)) return;
+      if (!active() || d?.kind !== "pcb" || !["part","pad","via","track"].includes(drag.item.kind)) return;
       const run = () => {
         ticket = null;
         if (active() && h.doc?.() === d && h.revision?.() === rev && h.drag?.() === drag && !drag.before)

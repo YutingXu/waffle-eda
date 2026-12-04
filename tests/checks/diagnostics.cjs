@@ -251,32 +251,32 @@ function performanceRecorder(D) {
 
     const ordinary = D.startPerformance(null), renderer = D.performance;
     assert.equal(renderer.rendererStages, false);
-    const textStages = [["full-text", 11], ["full-text-caption-occlusion", 4], ["full-text-upload", 9],
-      ["full-text-readback", 0], ["stationary-text-rows", 21], ["wide-text-rows", 5], ["stationary-text-dispatch", 13],
-      ["stationary-band-paint", 10], ["stationary-text-upload", 7], ["stationary-text-readback", 3]];
-    for (const [name, elapsed] of textStages) assert.equal(renderer.renderStage(name, elapsed), false);
+    const stageSamples = [["retained-pan-overlay", 11], ["retained-pan-draw", 4], ["retained-zoom-draw", 9],
+      ["full-scope", 0],
+      ["full-overlay", 10], ["full-airwires", 21], ["full-draw", 7], ["stationary-dispatch", 3]];
+    for (const [name, elapsed] of stageSamples) assert.equal(renderer.renderStage(name, elapsed), false);
     renderer.begin("pcb", "draw").end("visible");
     const publicBefore = D.performanceSnapshot({shareable:true});
     const stagesClockReads = clockReads, detailed = D.startPerformance({rendererStages:true});
     assert.equal(D.performance, renderer, "the detailed lease augments the ordinary recording");
     assert.equal(renderer.rendererStages, true);
     assert.equal(renderer.renderStage("private-board-stage", 11), false, "renderer stage names are closed");
-    for (const [name, elapsed] of textStages) assert.equal(renderer.renderStage(name, elapsed), true);
+    for (const [name, elapsed] of stageSamples) assert.equal(renderer.renderStage(name, elapsed), true);
     const [drawRow, ...stages] = D.performanceSnapshot().rows;
     assert.equal(drawRow.operation, "draw");
     assert.deepEqual(stages.map(row => [row.operation, row.runP95, row.counts.completed]),
-      textStages.map(([name, elapsed]) => [name, elapsed, 1]));
+      stageSamples.map(([name, elapsed]) => [name, elapsed, 1]));
     assert.deepEqual(D.performanceSnapshot({shareable:true}), publicBefore);
     assert.equal(detailed.stop(), true);
     assert.equal(D.performance, renderer, "the remaining ordinary lease stays active");
     assert.equal(renderer.rendererStages, false);
-    assert.equal(renderer.renderStage("full-text", 12), false, "stage collection stops immediately");
+    assert.equal(renderer.renderStage("full-scope", 12), false, "stage collection stops immediately");
     assert.equal(D.performanceSnapshot().rows[1].counts.completed, 1, "the final exact sample remains readable");
     assert.equal(clockReads, stagesClockReads, "renderer stage publication and projection need no recorder clocks");
     ordinary.stop();
     const later = D.startPerformance({rendererStages:true});
     assert.equal(renderer.rendererStages, false, "a stale recorder does not see the later lease");
-    assert.equal(renderer.renderStage("full-text", 20), false);
+    assert.equal(renderer.renderStage("full-scope", 20), false);
     assert.deepEqual(D.performanceSnapshot().rows, []);
     later.stop();
   } finally {

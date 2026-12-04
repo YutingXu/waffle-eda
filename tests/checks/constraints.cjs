@@ -167,6 +167,28 @@ K.headless({action: "set", changes: [{tab: "dfa", name: "0402", other: "0402", v
 assert.equal(K.headless({action: "list", tab: "dfa"}, H).rule.matrix.find(e => e.a === "0402" && e.b === "0402").gap, .3);
 assert.throws(() => K.headless({action: "set", tab: "nets", name: "NOPE", key: "widthMin", value: 1}, H), /No nets row/);
 
+// ---- xsignals tab passes defs to seriesXSignal -------------------------------------------------------
+{
+  const rn8 = {id: "rn8", name: "RN8", prefix: "RN", footprint: {shapes: [], pads: [
+    ...[1, 2, 3, 4, 5, 6, 7, 8].map(n => ({number: String(n), x: n <= 4 ? -1 : 1, y: 0, w: .5, h: .5, shape: "rect"})),
+    {number: "MP1", x: 0, y: 2, w: .8, h: .8, shape: "round"},
+  ]}};
+  const pad1 = {id: "pad1", name: "Pad", footprint: {shapes: [], pads: [{number: "1", x: 0, y: 0, w: .5, h: .5, shape: "rect"}]}};
+  const xsDefs = new Map([["rn8", rn8], ["pad1", pad1]]);
+  const xsDoc = {kind: "pcb", id: "bxs", name: "XS", outline: [[0, 0], [40, 0], [40, 20], [0, 20]], stackup: {version: 1, layers: S.preset("4").layers}, items: [
+    {id: "u1", kind: "part", ref: "U1", def: "pad1", x: 0, y: 0, pinNets: {"1": "A2", "2": "S1"}},
+    {id: "u2", kind: "part", ref: "U2", def: "pad1", x: 20, y: 0, pinNets: {"1": "B2", "2": "S2"}},
+    {id: "rn1", kind: "part", ref: "RN1", def: "rn8", x: 10, y: 0, pinNets: {"2": "A2", "3": "A3", "6": "B3", "7": "B2"}},
+    {id: "rn2", kind: "part", ref: "RN2", def: "rn8", x: 10, y: 5, pinNets: {"1": "S1", "2": "S2"}},
+    track("xs1", "A2", "Top", .2, [[0, 0], [9, 0]]),
+    track("xs2", "B2", "Top", .2, [[11, 0], [20, 0]]),
+  ]};
+  const xsProj = {name: "PX", library: [rn8, pad1], documents: [xsDoc]};
+  const xsM = K.model(xsProj, xsDoc, xsDefs);
+  const xsRows = xsM.rows("xsignals");
+  assert.deepEqual(xsRows.map(r => [r.source, r.nets]), [["Series (auto)", "A2 → B2"]], "constraints xsignals tab passes defs for partially-wired RN and rejects sparse 2-pin RN");
+}
+
 // ---- speed: 25 600 objects, 3 000 nets ------------------------------------------------------------
 require("../pcb/dense-board.js");
 const bench = makeWaffleBenchmarkBoard(160);
