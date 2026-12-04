@@ -1223,7 +1223,8 @@ globalThis.WaffleUndoStore = (() => {
   function documentItems(doc, project, version = documentVersions(doc, project, true)) {
     if (!version) return null;
     let entry = itemProjections.get(doc);
-    if (!entry || entry.project !== project || entry.source !== doc.items || entry.version.floor !== version.floor || entry.version.seq > version.seq)
+    // (A replaced item list is in the journal like any other change: a filter reads as removals.)
+    if (!entry || entry.project !== project || entry.version.floor !== version.floor || entry.version.seq > version.seq)
       entry = null;
     if (entry?.version.items !== version.items) {
       const delta = entry && orderedItemChanges(doc, entry.version.seq, id => entry.byId.has(id));
@@ -1238,7 +1239,7 @@ globalThis.WaffleUndoStore = (() => {
         itemProjections.set(doc, entry);
       }
     }
-    entry.version = version;
+    entry.version = version; entry.source = doc.items;
     entry.components ??= [...entry.parts.values()];
     return entry;
   }

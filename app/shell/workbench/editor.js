@@ -329,8 +329,10 @@
   const useRouter=()=>pcb()&&routing()&&!!globalThis.WaffleRouter;
   let movingObject=null,keyboardPoint=false,routeStops=[],routeMode="",reverseBend=false,shortcutStatus="",wireAtCursor=false;
   const doc=()=>docById(current)||project.documents[0];
-  const active=()=>selected==null?undefined:doc().items.find(i=>i.id===selected);
   const documentItems=d=>globalThis.WaffleUndoStore?.documentItems?.(d,project);
+  // The selected object, from the journal's index of the document when it has one (it is withheld
+  // while an edit is unrecorded); else by reading the list.
+  const active=()=>{if(selected==null)return undefined;const d=doc();return documentItems(d)?.byId.get(selected)??d.items.find(i=>i.id===selected);};
   const pcb=()=>doc().kind==="pcb";
   const screen=(e,c=canvas)=>{const b=c.getBoundingClientRect();return [e.clientX-b.left,e.clientY-b.top];};
   const round=n=>Number(n.toFixed(4));

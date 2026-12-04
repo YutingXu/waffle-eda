@@ -198,4 +198,27 @@ test("a board without an associative dimension is not read to sync them; one wit
   assert.equal(reads(() => assert.equal(D.syncDimensions(doc, env), 0)), 0, "and not once it is gone");
 });
 
+test("a board's stored rules are compiled once between two edits", () => {
+  const R = WaffleRules, T = setup(61), {doc, project} = T, o = {defs, project};
+  const record = () => { U.touch(project); U.sync(project); }, via = doc.items.find(i => i.kind === "via");
+  const first = R.compiled(doc, o);
+  assert.equal(R.compiled(doc, o), first, "the same compile until the journal moves");
+  assert.equal(R.query(doc, "clearance", {net: "N1"}, o)?.id, WaffleRules.query(doc, "clearance", {net: "N1"}, {...o, compiled: R.compiled(doc, {...o, rules: R.stored(doc, project)})})?.id, "and it answers as a fresh one does");
+  via.x += 1; record();
+  const second = R.compiled(doc, o);
+  assert.notEqual(second, first, "an edit of the board: compiled again");
+  assert.equal(R.compiled(doc, o), second);
+  doc.rules = {...doc.rules, list: doc.rules.list.slice()}; record();
+  assert.notEqual(R.compiled(doc, o), second, "a change of the rules: compiled again");
+  // Not kept: a rule set the caller passes, an edit the journal has not recorded, a drag in progress.
+  assert.notEqual(R.compiled(doc, {...o, rules: doc.rules}), R.compiled(doc, {...o, rules: doc.rules}));
+  via.x += 1; U.touch(project);
+  assert.notEqual(R.compiled(doc, o), R.compiled(doc, o), "unrecorded");
+  U.sync(project);
+  const settled = R.compiled(doc, o);
+  globalThis.WaffleNavHost = {drag: () => ({kind: "move"})};
+  try { assert.notEqual(R.compiled(doc, o), settled, "while a drag moves objects"); } finally { delete globalThis.WaffleNavHost; }
+  assert.equal(R.compiled(doc, o), settled);
+});
+
 console.log(passed + " tests passed");

@@ -1038,9 +1038,24 @@ globalThis.WaffleRules = (() => {
     if(pair&&!net)net=R.pairs.get(pair)?.positive||"";
     return {...o,net,pair,span:o.span ?? (o.layer!=null?sideSpan(o.layer):undefined)};
   }
+  // A board's stored rules compile to the same thing until the journal moves (edit-summary.js
+  // gives its position), so every query between two edits shares one compile. A rule set the caller
+  // passes is compiled each time, and so are the stored ones while the journal cannot be read or
+  // a drag is moving objects it has not recorded.
+  const compiledAt=new WeakMap();
   function compiledRules(board,options={}){
     const source=stored(board,options.project),rules=options.rules??source;
-    return compile(migrate(rules),{doc:board,defs:options.defs,project:options.project,explicit:rules!==source});
+    const fresh=()=>compile(migrate(rules),{doc:board,defs:options.defs,project:options.project,explicit:rules!==source});
+    const E=rules===source&&options.project&&globalThis.WaffleEditSummary;
+    if(!E||globalThis.WaffleNavHost?.drag?.())return fresh();
+    let at=null;
+    try{at=E.cursor(board,{project:options.project});}catch{at=null;}
+    if(!at?.stamp)return fresh();
+    const old=compiledAt.get(board);
+    if(old&&old.seq===at.seq&&old.stamp===at.stamp.text&&old.defs===options.defs&&old.project===options.project)return old.compiled;
+    const compiled=fresh();
+    compiledAt.set(board,{seq:at.seq,stamp:at.stamp.text,defs:options.defs,project:options.project,compiled});
+    return compiled;
   }
   // The optional modules that check a rule type: without one, drc() notes "… need the … module".
   // An editor-thread caller loads the ones its rules use (WaffleDRC.prepare); the worker has them all.
