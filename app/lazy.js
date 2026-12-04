@@ -428,7 +428,7 @@ globalThis.WaffleLazy = (() => {
   // Design › HDI Via Setup… (hdi.js; the HDI model and checks are in viastack.js). hdi-ui
   register("WaffleHDI", {scripts: ["packages/pcb-stackup/hdi.js"], css: ["packages/pcb-stackup/hdi.css"], deps: ["WaffleViaStack", "WaffleRules"]}, ["hdi-setup"]);
   // SI-lite and component stress (si.js, stress.js): Tools menu, loaded on first use.
-  register("WaffleSI", {scripts: ["packages/si/si.js"], css: ["shell/ui/analysis-panels.css", "packages/si/si.css"], deps: ["WaffleRules", "WaffleImpedance", "WaffleRigidFlex", "WaffleUIKit"]}, ["si-analysis"]);
+  register("WaffleSI", {scripts: ["packages/si/si.js"], css: ["shell/ui/analysis-panels.css", "packages/si/si.css"], deps: ["WaffleRules", "WaffleNetIntent", "WaffleImpedance", "WaffleRigidFlex", "WaffleUIKit"]}, ["si-analysis"]);
   // High-speed suite (docs/high-speed.md); DRC loads the checks.
   register("WaffleXSignals", {scripts: ["packages/pcb-routing/xsignals.js"], css: ["packages/pcb-routing/xsignals.css"], deps: ["WaffleRules"]}, ["xsignal-wizard"]);
   register("WaffleSignalsPanel", {scripts: ["packages/editor-tools/signals-panel.js"], css: ["packages/editor-tools/signals-panel.css"], deps: ["WaffleRules", "WaffleCrossProbe"]}, ["signals-panel"]);

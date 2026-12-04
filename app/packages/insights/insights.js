@@ -445,7 +445,7 @@ globalThis.WaffleInsights = (() => {
       const t0 = paced = now(), kind = doc.kind;
       if (!KINDS.includes(kind)) return {insights: [], mode: "none", ms: 0};
       const active = enabledChecks(kind, opts);
-      const rulesSig = kind === "pcb" ? JSON.stringify([G.WaffleRules?.stored?.(doc, project) ?? null, doc.layerStack ?? doc.stackup ?? null]) : "";
+      const rulesSig = kind === "pcb" ? JSON.stringify([G.WaffleRules?.stored?.(doc, project) ?? null, doc.layerStack ?? doc.stackup ?? null, doc.layerNames ?? null]) : "";
       // skipHeavy is not part of it: what a pass skips is owed (below), so the cache stays valid.
       const optsSig = JSON.stringify([opts.sensitivity, opts.settings, opts.checks, opts.allSignals, active.map(c => c.id).join(","),
         active.map(c => JSON.stringify(settingsFor(c, opts))).join("|")]);
