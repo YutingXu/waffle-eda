@@ -700,8 +700,8 @@ globalThis.WaffleLength = (() => {
     return t;
   }
   // xSignals are the signal model's (signals.js); this is the board's view of them (shared, read only).
-  const xsList = board => globalThis.WaffleSignals?.xsView?.(board).xSignals || [];
-  function xSignals(board) { return xsList(board).map(x => ({...x})); }
+  const xsList = (board, project) => globalThis.WaffleSignals?.xsView?.(board, project).xSignals || [];
+  function xSignals(board, project) { return xsList(board, project).map(x => ({...x})); }
   function partsByRef(board) {
     const m = new Map(); for (const i of board.items || []) if (i.kind === "part" && i.ref) m.set(i.ref, i); return m;
   }
@@ -710,9 +710,9 @@ globalThis.WaffleLength = (() => {
     const lib = proj?.library;
     if (!Array.isArray(lib) || !lib.length) return null;
     const c = libDefsCache.get(lib);
-    if (c && c.n === lib.length && c.last === lib[lib.length - 1]) return c.map;
+    if (c && c.snap.length === lib.length && c.snap.every((d, i) => d === lib[i])) return c.map;
     const map = new Map(lib.map(d => [d.id, d]));
-    libDefsCache.set(lib, {n: lib.length, last: lib[lib.length - 1], map});
+    libDefsCache.set(lib, {snap: lib.slice(), map});
     return map;
   }
   // Pad-to-pad path that may cross series parts (two pads on different nets, or paired pins on a multi-pad network/choke).
@@ -851,8 +851,8 @@ globalThis.WaffleLength = (() => {
     return {name: nets[0], from: {ref: src.ref, pin: src.pin}, to: {ref: dst.ref, pin: dst.pin}, through: [...new Set(through)], nets, auto: true};
   }
   // The stored xSignal that runs through `net` (its stored nets, else its end pins' nets).
-  function storedXSignalOf(board, net, index) {
-    const list = xsList(board);
+  function storedXSignalOf(board, net, index, project) {
+    const list = xsList(board, project);
     if (!list.length) return null;
     const parts = index?.parts || partsByRef(board);
     for (const x of list) {
@@ -866,7 +866,7 @@ globalThis.WaffleLength = (() => {
   // check (Length Manager, Constraint Manager, matched DRC, timing, tuning targets).
   // Returns netLength's fields plus {xSignal, auto, nets, through, series}.
   function matchLength(board, defs, net, o = {}, base = null) {
-    const xs = (o.xSignals !== false && (storedXSignalOf(board, net, o.routingIndex) || seriesXSignal(board, net, o.defs ? o : {...o, defs}))) || null;
+    const xs = (o.xSignals !== false && (storedXSignalOf(board, net, o.routingIndex, o.project) || seriesXSignal(board, net, o.defs ? o : {...o, defs}))) || null;
     base ||= netLength(board, defs, net, o);
     if (!xs) return base;
     const r = xSignalLength(board, defs, xs, o);
@@ -2387,7 +2387,7 @@ globalThis.WaffleLength = (() => {
   // Groups shown by the manager: Matched Lengths rule groups, diff-pair groups, net
   // classes and user groups (which may include xSignals by name).
   function groups(board, defs, opts = {}) {
-    const out = [], stored = store(board), targets = stored?.targets || {}, xsAll = xsList(board), xs = new Map(xsAll.map(x => [x.name, x]));
+    const out = [], stored = store(board), targets = stored?.targets || {}, xsAll = xsList(board, opts.project), xs = new Map(xsAll.map(x => [x.name, x]));
     const pairs = diffPairList(board), pairOf = new Map();
     for (const p of pairs) { pairOf.set(p.positive, p); pairOf.set(p.negative, p); }
     // A net through a series part is matched as its automatic xSignal (source → part → load).
@@ -2439,7 +2439,7 @@ globalThis.WaffleLength = (() => {
       g.members = g.members.filter(m => m.auto ? autos.has(m) : !covered.has(m.nets[0]));
     }
     // Matched Lengths / Delays rules scoped to xSignals (xsignals.js): one group per rule, measured per xSignal.
-    try { const X = globalThis.WaffleXSignals, RC = globalThis.WaffleRules?.compiled; if (X && RC && xsAll.length) out.push(...X.ruleGroups(board, RC(board,{project:opts.project}), opts.routingIndex?.parts)); } catch { /* no rules */ }
+    try { const X = globalThis.WaffleXSignals, RC = globalThis.WaffleRules?.compiled; if (X && RC && xsAll.length) out.push(...X.ruleGroups(board, RC(board,{project:opts.project}), opts.routingIndex?.parts, opts.project)); } catch { /* no rules */ }
     return out;
   }
   function measure(board, defs, m, o) {

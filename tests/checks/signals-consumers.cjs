@@ -86,6 +86,39 @@ function setup() {
   assert.equal(L.seriesXSignal(bUn, "S1", {project: pUn}), null, "seriesXSignal derives defs from project.library and rejects sparse 8-pad RN");
   assert.deepEqual(L.seriesXSignal(bUn, "A2", {project: pUn})?.through, ["RN2"], "seriesXSignal derives defs from project.library for partial 8-pad RN");
 
+  assert.deepEqual(X.discover(bUn, null, "U1", ["U2"], {project: pUn}).map(x => [x.from.pin, x.to.pin, x.through.join()]), [
+    ["3", "3", "RN2"],
+    ["1", "1", "L1"],
+  ], "discover() derives defs from opts.project.library when defs is null");
+
+  // Unattached stored xSignals flow through X.list/classes/measure and L.matchLength/groups when {project} is passed.
+  const bStored = {id: "b-st", kind: "pcb", name: "Stored", grid: 1, outline: [], notes: [], items: [
+    ic("U1", ["A2"]),
+    part("RN2", {"2": "A2", "7": "B2"}, {def: "rn8m"}),
+    ic("U2", ["B2"]),
+  ]};
+  const pStored = {format: "atrium", version: 1, name: "Stored", library: [rn8Mech], documents: [bStored], signals: {
+    version: 1,
+    signals: [{id: "sig-a2", name: "A2", kind: "single", legs: [{nets: ["A2", "B2"]}], paths: [{id: "path-1", name: "XS_A2", from: {ref: "U1", pin: "1"}, to: {ref: "U2", pin: "1"}, through: ["RN2"], nets: ["A2", "B2"], tags: ["MEM_CLS"]}]}],
+    tags: [{name: "MEM_CLS", as: {xsignal: "MEM_CLS"}}],
+    nets: {},
+  }};
+  assert.deepEqual(X.list(bStored, null, pStored).map(x => [x.name, x.classes]), [["XS_A2", ["MEM_CLS"]]]);
+  assert.deepEqual(X.classes(bStored, pStored), {MEM_CLS: ["XS_A2"]});
+  assert.deepEqual(X.measure(bStored, null, {project: pStored}).map(x => x.name), ["XS_A2"]);
+  assert.equal(L.matchLength(bStored, null, "A2", {project: pStored}).xSignal, "XS_A2");
+  assert.ok(L.groups(bStored, null, {project: pStored}).some(g => g.members.some(m => m.name === "XS_A2")));
+
+  // Mechanical symbol pin is ignored even with a numbered footprint pad; co-numbered thermal+signal pad keeps the signal pin.
+  const rnMechSym = {id: "rn-ms", symbol: {pins: [
+    ...[1, 2, 3, 4].map(n => ({number: String(n), name: String(n)})),
+    {number: "5", name: "SHIELD_PIN", electrical: "mechanical"},
+  ]}, footprint: {pads: [
+    ...[1, 2, 3, 4, 5].map(n => ({number: String(n)})),
+    {number: "1", thermal: true},
+  ]}};
+  assert.deepEqual(S.series(part("RN9", {"1": "N1", "4": "N4"}, {def: "rn-ms"}), rnMechSym), [["1", "4"]]);
+
   // Signal traversing two independent elements of the same RN package succeeds in discover() and seriesXSignal().
   const bMulti = {id: "b-multi", kind: "pcb", name: "MultiRN", grid: 1, outline: [], notes: [], items: [
     ic("U1", ["N1"]),

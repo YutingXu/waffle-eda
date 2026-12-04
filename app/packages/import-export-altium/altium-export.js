@@ -575,6 +575,7 @@ globalThis.WaffleAltiumExport = (() => {
         if (endNet && cur.net === endNet && cur.hops.length) {
           if (!bestReach || cur.refs.size > bestReach.refs.size) bestReach = cur;
           if (cur.refs.size === allowed.length) break;
+          continue;
         }
         if (cur.hops.length >= maxHops) continue;
         for (const ref of allowed) {

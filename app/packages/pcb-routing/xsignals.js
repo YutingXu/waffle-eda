@@ -39,9 +39,9 @@ globalThis.WaffleXSignals = (() => {
   // xSignals and their classes are the signal model's (signals.js: paths and xSignal-class tags). Reads take the
   // board's view; writes change a copy of it and hand it back to the model (one edit).
   const S = () => globalThis.WaffleSignals || fail("Signals are not loaded.");
-  const view = board => S().xsView(board);
+  const view = (board, project) => S().xsView(board, project);
   function write(board, project, fn) {
-    const v = {xSignals: clone(view(board).xSignals), xSignalClasses: clone(view(board).xSignalClasses)}, out = fn(v);
+    const cur = view(board, project), v = {xSignals: clone(cur.xSignals), xSignalClasses: clone(cur.xSignalClasses)}, out = fn(v);
     S().applyClasses(project || S().projectOf(board) || fail("Open the board in a project to change its xSignals."), board, v);
     globalThis.WaffleLength?.invalidate?.(board);
     return out;
@@ -58,15 +58,15 @@ globalThis.WaffleXSignals = (() => {
     if (a) out.push(a); if (b && b !== a) out.push(b);
     return out;
   }
-  function classes(board) {
+  function classes(board, project) {
     const out = {};
-    for (const [k, v] of Object.entries(view(board).xSignalClasses)) out[k] = [...v];
+    for (const [k, v] of Object.entries(view(board, project).xSignalClasses)) out[k] = [...v];
     return out;
   }
-  function list(board, indexedParts) {
-    const all = view(board).xSignals;
+  function list(board, indexedParts, project) {
+    const all = view(board, project).xSignals;
     if (!all.length) return [];
-    const parts = indexedParts || partsByRef(board), cls = classes(board), of = new Map();
+    const parts = indexedParts || partsByRef(board), cls = classes(board, project), of = new Map();
     for (const [c, names] of Object.entries(cls)) for (const n of names) { if (!of.has(n)) of.set(n, []); of.get(n).push(c); }
     return all.map(x => ({...clone(x), nets: netsOf(board, x, parts), classes: of.get(x.name) || []}));
   }
@@ -125,7 +125,9 @@ globalThis.WaffleXSignals = (() => {
     if (!src) fail("No component " + fromRef + " on the board.");
     const targets = new Set((Array.isArray(toRefs) ? toRefs : [toRefs]).filter(Boolean));
     for (const r of targets) if (!parts.has(r)) fail("No component " + r + " on the board.");
-    const pins = pinIndex(board), depth = o.depth ?? 2, out = [], sigStore = (o.project || globalThis.WaffleSignals?.projectOf?.(board))?.signals || null;
+    const proj = o.project || globalThis.WaffleSignals?.projectOf?.(board) || null;
+    if (!defs && Array.isArray(proj?.library) && proj.library.length) defs = new Map(proj.library.map(d => [d.id, d]));
+    const pins = pinIndex(board), depth = o.depth ?? 2, out = [], sigStore = proj?.signals || null;
     for (const [pin, net0] of Object.entries(src.pinNets || {}).sort((a, b) => natural(a[0], b[0]))) {
       if (!net0 || (!o.includePower && POWER.test(net0))) continue;
       // Breadth-first over nets; a state is (net, nets so far, parts crossed, used pins, hop count).
@@ -285,8 +287,8 @@ globalThis.WaffleXSignals = (() => {
     return out;
   }
   // Groups for the Length Manager and DRC: one per xSignal-scoped Matched Lengths / Delays rule.
-  function ruleGroups(board, R, indexedParts) {
-    const out = [], stored = view(board);
+  function ruleGroups(board, R, indexedParts, project) {
+    const out = [], stored = view(board, project);
     if (!R || !stored.xSignals.length) return out;
     const parts = indexedParts || partsByRef(board);
     const pairsOf = list => {
@@ -328,7 +330,7 @@ globalThis.WaffleXSignals = (() => {
     for (const type of ["length", "delay"]) {
       if (!types.includes(type)) continue;
       const rules = R.byType[type].filter(isXsRule), ps = type === "delay";
-      for (const x of view(doc).xSignals) {
+      for (const x of view(doc, project).xSignals) {
         const nets = netsOf(doc, x, parts), r = rules.find(q => q.m1({kind:"signal",name:x.name,net:nets[0] || "",xSignal:x.name})); if (!r) continue;
         const m = run(x); if (m.unrouted) continue;
         const v = ps ? m.delay : m.length, min = r.min ?? 0, max = r.max ?? null, low = v + 1e-6 < min, high = max != null && v - 1e-6 > max;
@@ -339,7 +341,7 @@ globalThis.WaffleXSignals = (() => {
         else flag(r, {...base, actual: v, required: low ? min : max, limit: low ? "min" : "max"});
       }
     }
-    for (const g of ruleGroups(doc, R, parts)) {
+    for (const g of ruleGroups(doc, R, parts, project)) {
       if (!types.includes(g.ruleType)) continue;
       const r = R.byType[g.ruleType].find(x => x.id === g.ruleId), ev = E.evaluateGroup(doc, defs, g, options);
       const ps = g.ruleType === "matchedDelays";
@@ -396,7 +398,7 @@ globalThis.WaffleXSignals = (() => {
   // ------------------------------------------------------------------ evaluation (Constraint Manager, MCP)
   function measure(board, defs, o = {}) {
     const E = L(), out = [];
-    for (const x of list(board)) {
+    for (const x of list(board, null, o.project)) {
       let r = null;
       try { r = E?.xSignalLength?.(board, defs, x, o) || null; } catch (e) { r = {unrouted: true, reason: e.message}; }
       out.push({name: x.name, from: x.from.ref + "." + x.from.pin, to: x.to.ref + "." + x.to.pin, through: x.through || [], nets: x.nets, classes: x.classes,
@@ -409,12 +411,12 @@ globalThis.WaffleXSignals = (() => {
   const r4 = v => typeof v === "number" && Number.isFinite(v) ? Math.round(v * 1e4) / 1e4 + 0 : v;
   function headless(a, H) {
     const action = a.action || "list";
-    const p = action === "list" || action === "plan" ? H.project() : H.mutable(), doc = H.board(p, a.document_id), defs = H.defsOf(p);
+    const p = action === "list" || action === "plan" || action === "discover" ? H.project() : H.mutable(), doc = H.board(p, a.document_id), defs = H.defsOf(p);
     if (action === "list") {
-      const rows = (a.measure === false ? list(doc).map(x => ({name: x.name, from: x.from.ref + "." + x.from.pin, to: x.to.ref + "." + x.to.pin, through: x.through || [], nets: x.nets, classes: x.classes})) : measure(doc, defs, {project: p}))
+      const rows = (a.measure === false ? list(doc, null, p).map(x => ({name: x.name, from: x.from.ref + "." + x.from.pin, to: x.to.ref + "." + x.to.pin, through: x.through || [], nets: x.nets, classes: x.classes})) : measure(doc, defs, {project: p}))
         .map(x => ({...x, length: r4(x.length), delay: r4(x.delay)}));
       const f = String(a.filter || "").toLowerCase(), cls = a.class;
-      return {document_id: doc.id, units: {length: "mm", delay: "ps"}, classes: classes(doc), ...H.page(rows.filter(x => (!f || x.name.toLowerCase().includes(f)) && (!cls || x.classes.includes(cls))), a)};
+      return {document_id: doc.id, units: {length: "mm", delay: "ps"}, classes: classes(doc, p), ...H.page(rows.filter(x => (!f || x.name.toLowerCase().includes(f)) && (!cls || x.classes.includes(cls))), a)};
     }
     if (action === "plan" || action === "wizard") {
       const pl = plan(doc, defs, {from: a.from, to: a.to, preset: a.preset, classPrefix: a.class_prefix, prefix: a.prefix, depth: a.depth, perLoad: a.per_load, project: p});
@@ -611,7 +613,7 @@ globalThis.WaffleXSignals = (() => {
       topoBox.replaceChildren(topologySvg(from.value, sel, p));
       rulesSummary.hidden = true; rulesSummary.replaceChildren();
       try {
-        current = plan(board, defs, {preset: preset.value, from: from.value, to: sel, classPrefix: prefix.value || undefined});
+        current = plan(board, defs, {preset: preset.value, from: from.value, to: sel, classPrefix: prefix.value || undefined, project});
         const clsCount = Object.keys(current.classes).length;
         xsBadge.textContent = current.xSignals.length + " xSignal" + (current.xSignals.length === 1 ? "" : "s");
         if (current.xSignals.length) xsBadge.dataset.tone = "accent";
