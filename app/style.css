@@ -390,7 +390,7 @@ body > .statusbar {order:2}
 #inspector dl {display:grid;grid-template-columns:minmax(0, 40%) minmax(0, 1fr);gap:6px 12px;align-items:baseline;margin:6px 0}
 #inspector dt,#inspector small {color:var(--muted)}
 #inspector dd {min-width:0;margin:0;text-align:right;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
-#inspector label:where(:not(.ui-prop-row,.ui-switch-row)) {display:flex;align-items:center;justify-content:space-between;gap:var(--s-8);min-height:calc(26px + var(--d-row));margin:1px 0;font-size:var(--fs-12);color:var(--muted)}
+#inspector label:where(:not(.ui-prop-row,.ui-switch-row,.ui-checkbox-row)) {display:flex;align-items:center;justify-content:space-between;gap:var(--s-8);min-height:calc(26px + var(--d-row));margin:1px 0;font-size:var(--fs-12);color:var(--muted)}
 #inspector :is(input:not([type="checkbox"]),select,textarea):where(:not(.ui-prop-row *)) {display:block;min-inline-size:0;inline-size:58%}
 #inspector input[type="number"],#inspector input[data-unit] {font-variant-numeric:tabular-nums}
 #inspector input[type="checkbox"] {accent-color:var(--accent)}

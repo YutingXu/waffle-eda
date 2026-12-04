@@ -749,6 +749,44 @@ globalThis.WaffleFootprintEditor = (() => {
           n.append(ui.button("Number left→right, top→bottom", () => change(() => { const order = [...selection.pads].sort((i, j) => fp().pads[i].y - fp().pads[j].y || fp().pads[i].x - fp().pads[j].x); renumber(fp().pads, order, {start: fp().pads[order[0]].number}); }), "lib-mini"));
         }
       }
+      const isKeepoutShape = sh => !!sh && (sh.keepout === true || /^keep-?out/i.test(sh.layer || ""));
+      const renderKeepoutRestrictions = (parent, list) => {
+        const onToggle = (key, on) => change(() => {
+          const bit = A.keepoutBits[key];
+          for (const it of list) {
+            const cur = Number.isInteger(it.keepoutRestrictions) && it.keepoutRestrictions >= 0 && it.keepoutRestrictions <= 31 ? it.keepoutRestrictions : 31;
+            const next = on ? (cur | bit) : (cur & ~bit);
+            if (next === 31) delete it.keepoutRestrictions;
+            else it.keepoutRestrictions = next;
+          }
+        });
+        if (globalThis.WafflePCBDraw?.renderKeepoutRestrictions) {
+          const res = globalThis.WafflePCBDraw.renderKeepoutRestrictions(parent, list, onToggle, {doc: parent.ownerDocument});
+          res.row.classList.add("fe-field");
+          return;
+        }
+        const d = parent.ownerDocument || document;
+        const row = el("div", null, "ui-prop-row fe-field");
+        row.dataset.stacked = "";
+        const cap = el("span", "Restrictions"); cap.title = "Restrictions";
+        const box = el("div", null, "pcbdraw-ko-list");
+        box.setAttribute("role", "group"); box.setAttribute("aria-label", "Keep-out restrictions");
+        for (const [key, label] of [["track", "Tracks"], ["via", "Vias"], ["copper", "Copper pours"], ["smdPad", "SMD pads"], ["throughPad", "Through-hole pads"]]) {
+          const all = list.every(it => A.keepoutBlocks(it, key)), any = list.some(it => A.keepoutBlocks(it, key));
+          const lab = el("label", null, "ui-checkbox-row"), inp = el("input", null, "ui-checkbox");
+          inp.type = "checkbox"; inp.checked = all; inp.indeterminate = any && !all; inp.dataset.keepoutRestriction = key;
+          inp.onchange = () => {
+            const scope = parent.closest?.(".fe-props, dialog") || parent.parentNode || d;
+            const focused = d.activeElement === inp;
+            onToggle(key, inp.checked);
+            if (focused && !inp.isConnected) scope.querySelector?.(`[data-keepout-restriction="${key}"]`)?.focus?.({preventScroll: true});
+          };
+          lab.append(inp, el("span", label));
+          box.append(lab);
+        }
+        row.append(cap, box);
+        parent.append(row);
+      };
       if (shapes.length === 1) {
         const sh = shapes[0], s = section(props, {path: sh.closed ? "Polygon" : "Line", circle: "Circle", text: "Text"}[sh.kind] || "Shape");
         field(s, "Layer", layerKey(sh), v => change(() => { const keep = {kind: sh.kind}; for (const k of ["style", "layer", "width"]) delete sh[k]; Object.assign(sh, layerShape(v), keep); if (sh.kind === "text" && v === "silk") sh.layer = "Silk"; }),
@@ -764,9 +802,11 @@ globalThis.WaffleFootprintEditor = (() => {
           field(pr, "Height", sh.size ?? .8, v => change(() => { sh.size = v; }), {number: true, min: .05}); field(pr, "Rotation °", sh.angle ?? 0, v => change(() => { sh.angle = v; }), {number:true,unit:"deg"});
           field(s, "Align", sh.align || "left", v => change(() => { sh.align = v; }), {values: ["left", "center", "right"]});
         }
+        if (isKeepoutShape(sh)) renderKeepoutRestrictions(s, [sh]);
       } else if (shapes.length > 1) {
         const s = section(props, shapes.length + " shapes");
         field(s, "Layer", "", v => v && change(() => shapes.forEach(sh => { for (const k of ["style", "layer", "width"]) delete sh[k]; Object.assign(sh, layerShape(v)); })), {values: [["", "—"], ...Object.entries(LAYERS).map(([k, l]) => [k, l.title])]});
+        if (shapes.every(isKeepoutShape)) renderKeepoutRestrictions(s, shapes);
       }
       if (!pads.length && !shapes.length) footprintProps();
       else if (!pads.length) quickAddSection();

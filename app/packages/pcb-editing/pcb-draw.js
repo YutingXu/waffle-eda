@@ -141,6 +141,31 @@ globalThis.WafflePCBDraw = (() => {
     return shapeItem(A().arcProjection(arc, 5), o, {width:o.width ?? .2, arc});
   }
   // Keep-out: o.layer "Keepout" (or "all") = every layer; a copper layer = that layer only.
+  const KEEPOUT_ALL = 31;
+  const KEEPOUT_RESTRICTIONS = Object.freeze([
+    ["track", "Tracks"],
+    ["via", "Vias"],
+    ["copper", "Copper pours"],
+    ["smdPad", "SMD pads"],
+    ["throughPad", "Through-hole pads"]
+  ]);
+  const keepoutBit = key => A().keepoutBits[key];
+  const keepoutMask = item => {
+    const v = item?.keepoutRestrictions;
+    return Number.isInteger(v) && v >= 0 && v <= KEEPOUT_ALL ? v : KEEPOUT_ALL;
+  };
+  function setKeepoutMask(item, mask) {
+    const clean = Number.isInteger(mask) ? Math.max(0, Math.min(KEEPOUT_ALL, mask)) : KEEPOUT_ALL;
+    if (clean === KEEPOUT_ALL) delete item.keepoutRestrictions;
+    else item.keepoutRestrictions = clean;
+  }
+  function toggleKeepoutBit(items, key, on) {
+    const bit = keepoutBit(key);
+    for (const it of items) {
+      const cur = keepoutMask(it);
+      setKeepoutMask(it, on ? (cur | bit) : (cur & ~bit));
+    }
+  }
   function keepoutItem(shape, o = {}) {
     const all = !o.layer || o.layer === "all" || o.layer === KEEPOUT, layer = all ? KEEPOUT : o.layer;
     if (!all && !isCopper(layer)) throw Error("A keep-out goes on all layers or on one copper layer.");
@@ -155,6 +180,11 @@ globalThis.WafflePCBDraw = (() => {
     }
     delete it.net;
     if (!all) it.keepout = true;
+    if (o.keepoutRestrictions != null) {
+      const v = o.keepoutRestrictions;
+      if (!Number.isInteger(v) || v < 0 || v > KEEPOUT_ALL) throw Error("Keep-out restrictions must be an integer from 0 to 31.");
+      if (v !== KEEPOUT_ALL) it.keepoutRestrictions = v;
+    }
     return it;
   }
   const isKeepout = i => !!i && (i.keepout === true || i.layer === KEEPOUT || /^keep-?out/i.test(i.layer || "")) && i.kind !== "part";
@@ -754,7 +784,7 @@ globalThis.WafflePCBDraw = (() => {
   const displayUnits = () => { try { return H?.units?.() === "mil" ? "mil" : "mm"; } catch { return "mm"; } };
   const prefs = {
     pad: {number: "1", shape: "round", w: 1.5, h: 1.5, drill: .8, slotLength: 0, slotAngle: 0, layer: "Multi", plated: true, net: "", angle: 0},
-    copper: {layer: null, net: ""}, keepout: {layer: KEEPOUT, width: .25},
+    copper: {layer: null, net: ""}, keepout: {layer: KEEPOUT, width: .25, restrictions: KEEPOUT_ALL},
     line: {layer: null, width: .2}, dimension: {layer: "Mechanical 2", width: .1, textHeight: 1, units: "auto", precision: null, export: true},
     room: {bind: ""}, corner: "45"
   };
@@ -931,7 +961,7 @@ globalThis.WafflePCBDraw = (() => {
     }
     return "";
   }
-  const keepOpts = () => ({layer: prefs.keepout.layer || KEEPOUT, width: prefs.keepout.width});
+  const keepOpts = () => ({layer: prefs.keepout.layer || KEEPOUT, width: prefs.keepout.width, keepoutRestrictions: prefs.keepout.restrictions ?? KEEPOUT_ALL});
   const lineOpts = () => ({layer: lineLayer(), width: prefs.line.width});
   const dimOpts = () => ({...prefs.dimension, precision: prefs.dimension.precision ?? undefined});
   function arcSpec(s, q) {
@@ -1656,11 +1686,73 @@ globalThis.WafflePCBDraw = (() => {
     if (s.def.kind === "poly" || s.def.kind === "line") out.push({label: "Corner mode", value: prefs.corner, set: v => prefs.corner = v, type: "select", values: CORNERS.map(c => [c, CORNER_NAMES[c]])});
     return out;
   }
+  function renderKeepoutRestrictions(parent, itemsOrRead, onToggle, opts = {}) {
+    const d = opts.doc || parent.ownerDocument || document;
+    const mk = (tag, text, cls) => {
+      const n = d.createElement(tag);
+      if (cls) n.className = cls;
+      if (text != null) n.textContent = text;
+      return n;
+    };
+    const row = mk("div", null, "ui-prop-row");
+    row.dataset.stacked = "";
+    const caption = mk("span", "Restrictions");
+    caption.title = "Restrictions";
+    const list = mk("div", null, "pcbdraw-ko-list");
+    list.setAttribute("role", "group");
+    list.setAttribute("aria-label", "Keep-out restrictions");
+    const bits = A().keepoutBits;
+    const read = key => {
+      if (Array.isArray(itemsOrRead)) {
+        const all = itemsOrRead.every(it => A().keepoutBlocks(it, key));
+        const any = itemsOrRead.some(it => A().keepoutBlocks(it, key));
+        return {checked: all, indeterminate: any && !all};
+      }
+      if (typeof itemsOrRead === "function") {
+        const v = itemsOrRead(key);
+        return v === "mixed" ? {checked: false, indeterminate: true} : {checked: !!v, indeterminate: false};
+      }
+      const m = Number.isInteger(itemsOrRead) ? itemsOrRead : KEEPOUT_ALL;
+      return {checked: !!(m & bits[key]), indeterminate: false};
+    };
+    const inputs = {};
+    for (const [key, label] of KEEPOUT_RESTRICTIONS) {
+      const state = read(key);
+      const lab = mk("label", null, "ui-checkbox-row");
+      const inp = mk("input", null, "ui-checkbox");
+      inp.type = "checkbox";
+      inp.checked = state.checked;
+      inp.indeterminate = state.indeterminate;
+      inp.dataset.keepoutRestriction = key;
+      inp.onchange = () => {
+        const scope = parent.closest?.("#inspector, .pcbdraw-props, .fe-props, dialog") || parent.parentNode || d;
+        const wasFocused = d.activeElement === inp;
+        onToggle(key, inp.checked, inp);
+        if (wasFocused && !inp.isConnected) {
+          scope.querySelector?.(`[data-keepout-restriction="${key}"]`)?.focus?.({preventScroll: true});
+        }
+      };
+      lab.append(inp, mk("span", label));
+      list.append(lab);
+      inputs[key] = inp;
+    }
+    row.append(caption, list);
+    parent.append(row);
+    return {row, list, inputs};
+  }
   /** Properties panel while a draw tool runs (editor inspect() hook). Returns true when shown. */
   function inspectTool(panel) {
     const s = active(); if (!s) return false;
     const sec = el("section", null, "inspect-section pcbdraw-tool"); sec.append(el("h3", s.def.title.replace(/^Place /, "")));
     for (const f of toolFields(s)) field(sec, f);
+    if (s.def.group === "keepout") {
+      renderKeepoutRestrictions(sec, prefs.keepout.restrictions ?? KEEPOUT_ALL, (key, on) => {
+        const bit = keepoutBit(key), cur = prefs.keepout.restrictions ?? KEEPOUT_ALL;
+        prefs.keepout.restrictions = on ? (cur | bit) : (cur & ~bit);
+        if (dialog?.open && dialog._refresh) dialog._refresh();
+        H.redraw();
+      }, {doc: sec.ownerDocument});
+    }
     if (s.def.group === "pour") {
       const b = el("button", "Pour the board outline…"); b.type = "button";
       globalThis.WaffleUI?.button(b, "secondary");
@@ -1680,7 +1772,16 @@ globalThis.WafflePCBDraw = (() => {
       body.replaceChildren();
       const list = toolFields(s); let first = null;
       for (const f of list) { const i = field(body, f); first ??= i; }
-      if (!list.length) body.append(el("p", "This tool has no properties."));
+      if (s.def.group === "keepout") {
+        const res = renderKeepoutRestrictions(body, prefs.keepout.restrictions ?? KEEPOUT_ALL, (key, on) => {
+          const bit = keepoutBit(key), cur = prefs.keepout.restrictions ?? KEEPOUT_ALL;
+          prefs.keepout.restrictions = on ? (cur | bit) : (cur & ~bit);
+          H.inspect?.();
+          H.redraw();
+        }, {doc: body.ownerDocument});
+        first ??= res.inputs.track;
+      }
+      if (!list.length && s.def.group !== "keepout") body.append(el("p", "This tool has no properties."));
       return first;
     };
     const first = fillBody();
@@ -1753,6 +1854,14 @@ globalThis.WafflePCBDraw = (() => {
       add({label:"End angle (°)", value:mod(arc.end,360), set:v=>regen(()=>({end:v})), type:"number",unit:"deg"});
       add({label:"Direction", value:arc.ccw?"ccw":"cw", set:v=>regen(()=>({ccw:v==="ccw"})), type:"select", values:[["ccw","Counter-clockwise"],["cw","Clockwise"]]});
     }
+    if (isKeepout(item)) {
+      const layerVal = isCopper(item.layer) ? item.layer : KEEPOUT;
+      add({label: "Keep-out layer", value: layerVal, set: v => edit(() => { item.layer = v; if (v === KEEPOUT) delete item.keepout; else item.keepout = true; delete item.net; }), type: "select", values: [[KEEPOUT, "All layers"], ...layerChoices(copperLayers())]});
+      if (!item.fill) add({label: "Width", value: item.width || 0, set: v => edit(() => item.width = v), type: "length"});
+      renderKeepoutRestrictions(sec, [item], (key, on) => edit(() => toggleKeepoutBit([item], key, on)), {doc: sec.ownerDocument});
+      if (editable(item)) sec.append(el("p", "Drag vertex handles on the canvas to reshape.", "pcbdraw-hint"));
+      return;
+    }
     if (item.kind !== "graphic") return;
     if (item.dimension) {
       const dim = item.dimension, g = dimensionGeometry(item, {units: displayUnits()});
@@ -1768,12 +1877,8 @@ globalThis.WafflePCBDraw = (() => {
       if (dim.refs || dim.circle) WaffleNavCommon.appendPropertyRow(sec, "Associative", "follows its objects");
       return;
     }
-    if (isKeepout(item)) {
-      add({label: "Keep-out layer", value: item.layer, set: v => edit(() => { item.layer = v; if (v === KEEPOUT) delete item.keepout; else item.keepout = true; }), type: "select", values: [[KEEPOUT, "All layers"], ...layerChoices(copperLayers())]});
-    } else {
-      add({label: "Layer", value: item.layer, set: v => edit(() => { item.layer = v; if (!isCopper(v)) delete item.net; }), type: "select", values: layerChoices([...new Set([item.layer, ...allDrawLayers().filter(l => l !== KEEPOUT)])])});
-      if (isCopper(item.layer)) add({label: "Net", value: item.net || "", set: v => edit(() => { if (v) item.net = v; else delete item.net; }), type: "net"});
-    }
+    add({label: "Layer", value: item.layer, set: v => edit(() => { item.layer = v; if (!isCopper(v)) delete item.net; }), type: "select", values: layerChoices([...new Set([item.layer, ...allDrawLayers().filter(l => l !== KEEPOUT)])])});
+    if (isCopper(item.layer)) add({label: "Net", value: item.net || "", set: v => edit(() => { if (v) item.net = v; else delete item.net; }), type: "net"});
     if (!item.fill) add({label: "Width", value: item.width || 0, set: v => edit(() => item.width = v), type: "length"});
     if (editable(item)) sec.append(el("p", "Drag vertex handles on the canvas to reshape.", "pcbdraw-hint"));
   }
@@ -1844,7 +1949,7 @@ globalThis.WafflePCBDraw = (() => {
     // geometry and plans (DOM-free)
     arcPoints: projectedArc, arcFromCenter, arcFromEdge, arcThrough, arcFit, altiumAngles, fromAltium,
     padItem, fillItem, regionItem, lineItem, arcItem, keepoutItem, dimensionItem, rectPoints, create, place,
-    isKeepout, keepoutLayers, keepoutViolations,
+    isKeepout, keepoutLayers, keepoutViolations, KEEPOUT_RESTRICTIONS, keepoutMask, toggleKeepoutBit, renderKeepoutRestrictions,
     dimensionGeometry, dimensionPoints, dimensionHit, dimensionOffset, linearDir, drawDimension, dimensionPrimitives, forExport, syncDimensions, resolveDimension, circleOf,
     itemFeatures, featureGap, measure, measureSelected,
     editable, handles, outlineProblem, modifyOutline, cleanPoints, selfIntersects, affectedPours, keepoutOutlines, drawKeepout, pourFeatures, moveVertex, insertVertex, deleteVertex, moveEdge, arcEdge,
@@ -1858,7 +1963,7 @@ globalThis.WafflePCBDraw = (() => {
       click(at, null, at);
       if (net && session) session.net = net;
       H.redraw();
-    }, inspectTool, inspectItem, touchGrips, get session() { return session; }, get result() { return result; }
+    }, inspectTool, inspectItem, openProperties, touchGrips, get session() { return session; }, get result() { return result; }
   };
   globalThis.WaffleNavCommon?.ready?.(install);
   return api;

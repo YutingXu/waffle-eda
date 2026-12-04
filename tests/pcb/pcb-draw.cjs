@@ -600,5 +600,197 @@ if (pending.length) console.log("PENDING shared-file patches (draw-review-fixes.
     assert.equal(listPad.plated, undefined); assert.equal(listPad.layer, "Top");
     assert.doesNotThrow(() => A.validate(JSON.parse(JSON.stringify(p))));
   }
+  // Keepout restriction checkboxes: keepoutItem, inspectTool, openProperties, inspectItem, legacy track keepouts, undo/redo, and DRC.
+  {
+    // keepoutItem: 0 is preserved, partial masks preserved, 31/undefined omitted, out-of-range throws.
+    const kAll = D.keepoutItem({type: "fill", a: [0, 0], b: [2, 2]}, {keepoutRestrictions: 31});
+    assert.equal("keepoutRestrictions" in kAll, false, "mask 31 omits keepoutRestrictions");
+    assert.equal(D.keepoutMask(kAll), 31);
+    const kZero = D.keepoutItem({type: "fill", a: [0, 0], b: [2, 2]}, {keepoutRestrictions: 0});
+    assert.equal(kZero.keepoutRestrictions, 0, "mask 0 is preserved (never coerced to 31)");
+    assert.equal(D.keepoutMask(kZero), 0);
+    const kPart = D.keepoutItem({type: "region", points: [[0, 0], [3, 0], [3, 3]]}, {layer: "Top", keepoutRestrictions: A.keepoutBits.via | A.keepoutBits.track});
+    assert.equal(kPart.keepoutRestrictions, 3);
+    assert.equal(kPart.keepout, true);
+    assert.throws(() => D.keepoutItem({type: "fill", a: [0, 0], b: [1, 1]}, {keepoutRestrictions: -1}), /0 to 31/);
+    assert.throws(() => D.keepoutItem({type: "fill", a: [0, 0], b: [1, 1]}, {keepoutRestrictions: 32}), /0 to 31/);
+    assert.throws(() => D.keepoutItem({type: "fill", a: [0, 0], b: [1, 1]}, {keepoutRestrictions: 1.5}), /0 to 31/);
+    const {p, d, defs} = board();
+    d.items.push(D.create({type: "keepout", shape: "fill", a: [10, 10], b: [12, 12], keepoutRestrictions: 0}));
+    d.items.push(D.create({type: "keepout", shape: "fill", a: [14, 10], b: [16, 12], keepoutRestrictions: 5}));
+    assert.doesNotThrow(() => A.validate(JSON.parse(JSON.stringify(p))));
+
+    // DRC keepoutViolations reacts to each of the 5 bits individually.
+    const drcBoard = {kind: "pcb", outline: [[0, 0], [20, 0], [20, 20], [0, 20]], items: []};
+    const ko = D.keepoutItem({type: "fill", a: [2, 2], b: [12, 12]}, {id: "ko-drc", layer: "Top"});
+    const tr = {id: "tr-1", kind: "track", layer: "Top", width: .25, points: [[3, 3], [5, 3]]};
+    const via = {id: "via-1", kind: "via", x: 6, y: 6, diameter: .6, drill: .3};
+    const smd = {id: "smd-1", kind: "pad", x: 8, y: 4, w: 1, h: 1, shape: "rect", layer: "Top"};
+    const th = {id: "th-1", kind: "pad", x: 10, y: 4, w: 1.4, h: 1.4, drill: .7, shape: "round", layer: "Multi"};
+    const cu = {id: "cu-1", kind: "graphic", layer: "Top", fill: true, closed: true, width: 0, points: [[3, 8], [5, 8], [5, 10], [3, 10]]};
+    drcBoard.items = [ko, tr, via, smd, th, cu];
+    const hitIds = () => D.keepoutViolations(drcBoard, new Map()).map(v => v.id).sort();
+    assert.deepEqual(hitIds(), ["cu-1", "smd-1", "th-1", "tr-1", "via-1"], "unrestricted keepout flags all 5 kinds");
+    D.toggleKeepoutBit([ko], "track", false);
+    assert.equal(ko.keepoutRestrictions, 29);
+    assert.deepEqual(hitIds(), ["cu-1", "smd-1", "th-1", "via-1"], "clearing track bit clears track violation only");
+    D.toggleKeepoutBit([ko], "via", false);
+    assert.deepEqual(hitIds(), ["cu-1", "smd-1", "th-1"]);
+    D.toggleKeepoutBit([ko], "copper", false);
+    assert.deepEqual(hitIds(), ["smd-1", "th-1"]);
+    D.toggleKeepoutBit([ko], "smdPad", false);
+    assert.deepEqual(hitIds(), ["th-1"]);
+    D.toggleKeepoutBit([ko], "throughPad", false);
+    assert.equal(ko.keepoutRestrictions, 0);
+    assert.deepEqual(hitIds(), [], "mask 0 allows every kind");
+    for (const [k] of D.KEEPOUT_RESTRICTIONS) D.toggleKeepoutBit([ko], k, true);
+    assert.equal("keepoutRestrictions" in ko, false, "re-enabling all 5 bits deletes keepoutRestrictions");
+    assert.deepEqual(hitIds(), ["cu-1", "smd-1", "th-1", "tr-1", "via-1"]);
+
+    // Mock DOM tests for inspectTool, openProperties, inspectItem (graphic + legacy track), and undo/redo.
+    const makeDom = () => {
+      const listeners = {};
+      class MockEl {
+        constructor(tag, doc) {
+          this.tagName = tag.toUpperCase(); this.ownerDocument = doc; this.children = []; this.attrs = {}; this.dataset = {};
+          this.className = ""; this.textContent = ""; this.value = ""; this.type = ""; this.checked = false; this.indeterminate = false;
+          this.parentNode = null; this.open = false; this._listeners = {};
+          this.classList = {add: (...cs) => { this.className = [...new Set([...this.className.split(/\s+/).filter(Boolean), ...cs])].join(" "); }};
+        }
+        get isConnected() { let n = this; while (n) { if (n === this.ownerDocument.body) return true; n = n.parentNode; } return false; }
+        append(...xs) { for (const x of xs) if (x) { x.parentNode = this; this.children.push(x); } }
+        replaceChildren(...xs) { for (const c of this.children) c.parentNode = null; this.children = []; this.append(...xs); }
+        add(opt) { this.children.push(opt); }
+        setAttribute(k, v) { this.attrs[k] = String(v); }
+        getAttribute(k) { return this.attrs[k] ?? null; }
+        addEventListener(t, fn) { (this._listeners[t] ||= []).push(fn); }
+        remove() { if (this.parentNode) { this.parentNode.children = this.parentNode.children.filter(c => c !== this); this.parentNode = null; } }
+        showModal() { this.open = true; }
+        close() { this.open = false; for (const fn of this._listeners.close || []) fn(); }
+        focus() { this.ownerDocument.activeElement = this; }
+        matches(sel) { return sel.split(",").some(s => { s = s.trim(); return s.startsWith(".") ? this.className.split(/\s+/).includes(s.slice(1)) : s.startsWith("#") ? this.id === s.slice(1) : this.tagName === s.toUpperCase(); }); }
+        closest(sel) { let n = this; while (n) { if (n.matches(sel)) return n; n = n.parentNode; } return null; }
+        querySelectorAll(sel) {
+          const out = [];
+          const walk = n => {
+            for (const c of n.children || []) {
+              if (sel === 'input[data-keepout-restriction]' && c.tagName === "INPUT" && c.dataset?.keepoutRestriction) out.push(c);
+              else if (sel.startsWith('[data-keepout-restriction="') && c.dataset?.keepoutRestriction === sel.slice(27, -2)) out.push(c);
+              else if (c.matches?.(sel)) out.push(c);
+              walk(c);
+            }
+          };
+          walk(this); return out;
+        }
+        querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+      }
+      const doc = {
+        activeElement: null,
+        createElement(tag) { return new MockEl(tag, doc); },
+        getElementById() { return null; },
+        querySelector() { return null; }
+      };
+      doc.body = new MockEl("body", doc);
+      doc.documentElement = doc.body;
+      return {doc, listeners, MockEl};
+    };
+    const {doc: mockDoc} = makeDom();
+    const saved = {window: globalThis.window, document: globalThis.document, Option: globalThis.Option, D: globalThis.WafflePCBDraw};
+    try {
+      globalThis.window = {addEventListener() {}};
+      globalThis.document = mockDoc;
+      globalThis.Option = function (text, value) { return {text, value: value ?? text}; };
+      delete require.cache[require.resolve(require("../support/app-source-paths.cjs").appFile("pcb-draw.js"))];
+      require(require("../support/app-source-paths.cjs").appFile("pcb-draw.js"));
+      const RD = globalThis.WafflePCBDraw;
+      const proj = A.project("Keepout UI"), bdoc = proj.documents.find(x => x.kind === "pcb");
+      const undoStack = [], redoStack = [];
+      let tool = "select";
+      const inspector = mockDoc.createElement("div"); inspector.id = "inspector"; mockDoc.body.append(inspector);
+      let currentItem = null;
+      const rebuildInspector = () => {
+        inspector.replaceChildren();
+        if (RD.inspectTool(inspector)) return;
+        if (currentItem) { const sec = mockDoc.createElement("section"); inspector.append(sec); RD.inspectItem(sec, currentItem); }
+      };
+      const host = {
+        project: () => proj, doc: () => bdoc, defs: () => new Map(), selection: () => [],
+        activeLayer: () => "Top", copperLayers: () => ["Top", "Bottom"], hiddenLayers: () => new Set(),
+        tool: () => tool, setTool: t => { tool = t; }, pointer: () => null, snapAt: q => q, units: () => "mm",
+        info() {}, redraw() {}, inspect: rebuildInspector, canvas: () => ({focus() {}, getBoundingClientRect: () => ({left: 0, top: 0})}),
+        view: () => ({scale: () => 10, worldToScreen: q => [q[0] * 10, q[1] * 10], screenToWorld: q => [q[0] / 10, q[1] / 10]}),
+        edit: fn => { undoStack.push(JSON.stringify(bdoc.items)); redoStack.length = 0; fn(); rebuildInspector(); },
+        registerAction() {}, addRenderer() {}, on() {}
+      };
+      const undo = () => { redoStack.push(JSON.stringify(bdoc.items)); bdoc.items = JSON.parse(undoStack.pop()); currentItem = bdoc.items.find(i => i.id === currentItem?.id) || null; rebuildInspector(); };
+      const redo = () => { undoStack.push(JSON.stringify(bdoc.items)); bdoc.items = JSON.parse(redoStack.pop()); currentItem = bdoc.items.find(i => i.id === currentItem?.id) || null; rebuildInspector(); };
+
+      RD.install(host);
+      // 1. Placement tool properties (inspectTool) and Tab dialog (openProperties).
+      RD.startAt("pcb-keepout-fill", [0, 0]);
+      rebuildInspector();
+      const toolBoxes = inspector.querySelectorAll("input[data-keepout-restriction]");
+      assert.equal(toolBoxes.length, 5, "inspectTool renders all 5 keepout restriction checkboxes");
+      assert.ok(toolBoxes.every(b => b.checked && !b.indeterminate), "all 5 checked by default");
+      // Toggle Tracks off in inspectTool
+      const trackToolBox = inspector.querySelector('[data-keepout-restriction="track"]');
+      trackToolBox.checked = false; trackToolBox.onchange();
+      assert.equal(RD.prefs.keepout.restrictions, 29);
+      // Open Tab dialog and verify it reflects 29, then toggle all remaining off to 0
+      RD.openProperties();
+      const dlg = mockDoc.body.children.find(c => c.tagName === "DIALOG");
+      assert.ok(dlg && dlg.open, "Tab properties dialog opens");
+      assert.equal(dlg.querySelector('[data-keepout-restriction="track"]').checked, false);
+      for (const k of ["via", "copper", "smdPad", "throughPad"]) {
+        const b = dlg.querySelector(`[data-keepout-restriction="${k}"]`);
+        b.checked = false; b.onchange();
+      }
+      assert.equal(RD.prefs.keepout.restrictions, 0, "unchecking all 5 sets prefs.keepout.restrictions to 0");
+      dlg.close();
+      // Finish placing the fill -> item gets keepoutRestrictions: 0
+      RD.startAt("pcb-keepout-fill", [0, 0]);
+      // Complete second corner via keepoutItem/prefs check
+      const placedZero = RD.keepoutItem({type: "fill", a: [0, 0], b: [4, 4]}, {layer: RD.prefs.keepout.layer, keepoutRestrictions: RD.prefs.keepout.restrictions});
+      assert.equal(placedZero.keepoutRestrictions, 0);
+      RD.prefs.keepout.restrictions = 31;
+      tool = "select";
+
+      // 2. Single-select inspectItem: legacy undefined, partial, 0, and legacy kind:"track" keepout + undo/redo + focus restore.
+      const kLegacy = {id: "k-undef", kind: "graphic", layer: "Keepout", fill: true, closed: true, width: 0, points: [[0, 0], [2, 0], [2, 2], [0, 2]]};
+      const kLegacyTrack = {id: "k-trk", kind: "track", layer: "Top", keepout: true, width: .3, points: [[0, 5], [5, 5]], keepoutRestrictions: 5};
+      bdoc.items = [kLegacy, kLegacyTrack];
+
+      currentItem = kLegacy; rebuildInspector();
+      assert.equal(inspector.querySelectorAll("input[data-keepout-restriction]").length, 5);
+      assert.ok(inspector.querySelectorAll("input[data-keepout-restriction]").every(b => b.checked));
+      // Focus and toggle copper off -> focus restored after rebuild, undo/redo works
+      const cuBox = inspector.querySelector('[data-keepout-restriction="copper"]');
+      cuBox.focus(); cuBox.checked = false; cuBox.onchange();
+      assert.equal(kLegacy.keepoutRestrictions, 27);
+      assert.equal(mockDoc.activeElement?.dataset?.keepoutRestriction, "copper", "keyboard focus restored after inspector rebuild");
+      undo();
+      assert.equal("keepoutRestrictions" in bdoc.items[0], false, "undo restores omitted keepoutRestrictions");
+      redo();
+      assert.equal(bdoc.items[0].keepoutRestrictions, 27, "redo re-applies partial mask");
+
+      // Legacy kind:"track" keepout renders layer, width, and partial checkboxes (5 = via | copper)
+      currentItem = bdoc.items[1]; rebuildInspector();
+      assert.equal(inspector.querySelector('[data-keepout-restriction="via"]').checked, true);
+      assert.equal(inspector.querySelector('[data-keepout-restriction="copper"]').checked, true);
+      assert.equal(inspector.querySelector('[data-keepout-restriction="track"]').checked, false);
+      assert.equal(inspector.querySelector('[data-keepout-restriction="smdPad"]').checked, false);
+      assert.equal(inspector.querySelector('[data-keepout-restriction="throughPad"]').checked, false);
+      // Clear both remaining bits -> 0
+      for (const k of ["via", "copper"]) {
+        const b = inspector.querySelector(`[data-keepout-restriction="${k}"]`);
+        b.checked = false; b.onchange();
+      }
+      assert.equal(bdoc.items[1].keepoutRestrictions, 0);
+      assert.ok(inspector.querySelectorAll("input[data-keepout-restriction]").every(b => !b.checked));
+    } finally {
+      for (const k of ["window", "document", "Option"]) if (saved[k] === undefined) delete globalThis[k]; else globalThis[k] = saved[k];
+      globalThis.WafflePCBDraw = saved.D;
+    }
+  }
   console.log("PASS pcb-draw: plans, arcs, dimensions, measurement, keep-outs, vertex edits, rooms, keys");
 })().catch(e => { console.error(e); process.exit(1); });

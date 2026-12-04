@@ -6976,7 +6976,7 @@ globalThis.WafflePolygonPour=(()=>{
   }
   // The fields prepare() reads, per kind (any other kind compares them all).
   const KIND_FIELDS={
-    track:["kind","points","width","layer","net","fill","closed","keepout","sourcePour"],
+    track:["kind","points","width","layer","net","fill","closed","keepout","keepoutRestrictions","sourcePour"],
     via:["kind","x","y","diameter","drill","layer","fromLayer","toLayer","net","plated","stackMode","padStack","backdrill","tent","ipc4761"],
     pad:["kind","x","y","w","h","diameter","angle","shape","drill","layer","fromLayer","toLayer","net","plated","stackMode","padStack","backdrill"],
     part:["kind","x","y","angle","def","pinNets","layer","ref","value"],

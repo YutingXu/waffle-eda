@@ -899,4 +899,119 @@ for (const [end, from] of [[[9.7, 10], [5, 10]], [[10, 10.3], [5, 10.3]]]) {
   assert.equal(p2.slotLength, undefined); assert.equal(p2.slotAngle, undefined);
   assert.doesNotThrow(() => A.validate(JSON.parse(JSON.stringify(proj))));
 }
+// ---------------------------------------------------------------- multi-select keepouts & restriction checkboxes
+{
+  const proj = A.project("Keepout multi-edit"), d = board(proj), defs = defsOf(proj);
+  const k1 = {id: "k1", kind: "graphic", layer: "Keepout", fill: true, closed: true, width: 0, points: [[0, 0], [3, 0], [3, 3], [0, 3]], keepoutRestrictions: 3}; // via | track
+  const k2 = {id: "k2", kind: "graphic", layer: "Top", keepout: true, fill: true, closed: true, width: 0, points: [[5, 0], [8, 0], [8, 3], [5, 3]], keepoutRestrictions: 5}; // via | copper
+  const k3 = {id: "k3", kind: "track", layer: "Top", keepout: true, width: .3, points: [[0, 6], [6, 6]]}; // legacy track keepout, all 5 (undefined)
+  d.items = [k1, k2, k3];
+
+  // Pure-keepout filled graphic selection: no Net, no Width, Layer is keepout type (<varies>).
+  const filledInfo = E.sharedFields(d, ["k1", "k2"]);
+  assert.equal(filledInfo.keepout, true);
+  assert.deepEqual(filledInfo.fields.map(f => f.key), ["layer", "locked"], "pure filled keepouts omit Net and Width");
+  assert.equal(filledInfo.fields.find(f => f.key === "layer").type, "keepout");
+  assert.equal(filledInfo.fields.find(f => f.key === "layer").value, E.VARIES);
+
+  // Mixed graphic + legacy track keepout selection: still treated as pure-keepout, includes Width scoped to non-fill, omits Net.
+  const mixedKo = E.sharedFields(d, ["k1", "k3"]);
+  assert.equal(mixedKo.keepout, true);
+  assert.equal(mixedKo.kinds.size, 2);
+  assert.deepEqual(mixedKo.fields.map(f => f.key), ["layer", "width", "locked"]);
+  assert.equal(mixedKo.fields.find(f => f.key === "width").value, .3, "width scoped to non-fill keepouts");
+
+  // applyField Layer keeps item.keepout in sync when switching between "Keepout" and a copper layer.
+  E.applyField(d, proj, ["k1", "k2", "k3"], "layer", "Bottom", defs);
+  assert.deepEqual([k1.layer, k1.keepout, k2.layer, k2.keepout, k3.layer, k3.keepout], ["Bottom", true, "Bottom", true, "Bottom", true]);
+  E.applyField(d, proj, ["k1", "k2", "k3"], "layer", "Keepout", defs);
+  assert.deepEqual([k1.layer, k1.keepout, k2.layer, k2.keepout, k3.layer, k3.keepout], ["Keepout", undefined, "Keepout", undefined, "Keepout", undefined]);
+
+  // applyField Width updates non-fill keepout tracks without modifying filled keepout regions.
+  E.applyField(d, proj, ["k1", "k3"], "width", .45, defs);
+  assert.equal(k1.width, 0, "filled keepout keeps width 0");
+  assert.equal(k3.width, .45, "track keepout width updated");
+
+  // ruleCheck does not treat legacy kind:"track" keepouts as copper tracks.
+  assert.deepEqual(E.ruleCheck(d, proj, ["k3"], "width", .01).issues, []);
+
+  // Multi-select inspector: indeterminate states, per-bit non-destructive toggle in one edit, no Net, legacy track guarded in inspectItem.
+  const appFile = require("../support/app-source-paths.cjs").appFile;
+  require(appFile("nav-common.js"));
+  require(appFile("pcb-selection-inspector.js"));
+  class MiniEl {
+    constructor(tag, doc) {
+      this.tagName = tag.toUpperCase(); this.ownerDocument = doc; this.children = []; this.attrs = {}; this.dataset = {};
+      this.className = ""; this.textContent = ""; this.value = ""; this.type = ""; this.checked = false; this.indeterminate = false;
+      this.parentNode = null;
+      this.classList = {add: (...cs) => { this.className = [...new Set([...this.className.split(/\s+/).filter(Boolean), ...cs])].join(" "); }};
+    }
+    append(...xs) { for (const x of xs) if (x) { x.parentNode = this; this.children.push(x); } }
+    add(opt) { this.children.push(opt); }
+    setAttribute(k, v) { this.attrs[k] = String(v); }
+    getAttribute(k) { return this.attrs[k] ?? null; }
+    all(pred) { const out = []; const w = n => { for (const c of n.children || []) { if (pred(c)) out.push(c); w(c); } }; w(this); return out; }
+  }
+  const savedDom = {document: globalThis.document, Option: globalThis.Option, WaffleNavHost: globalThis.WaffleNavHost};
+  try {
+    const docDom = {activeElement: null, createElement(tag) { return new MiniEl(tag, docDom); }};
+    globalThis.document = docDom;
+    globalThis.Option = function (text, value) { return {text, value: value ?? text}; };
+    globalThis.WaffleNavHost = {ui: {
+      section(p, title) { const s = docDom.createElement("section"); s.title = title; p.append(s); return s; },
+      row(p, k, v) { const r = docDom.createElement("div"); r.textContent = k + ":" + v; p.append(r); return r; },
+      field(p, label) { const i = docDom.createElement("input"); i.setAttribute("aria-label", label); p.append(i); return i; }
+    }};
+    let editCalls = 0, lastTouched = null, sel = new Set(["k1", "k2"]);
+    const inspector = WafflePCBSelectionInspector.install({
+      pcb: () => true, doc: () => d, project: () => proj, defs: () => defs, selection: () => sel,
+      layers: () => ["Top", "Bottom"], unit: () => "mm", inspect() {}, info() {}, len: v => v + "mm",
+      edit(fn, _l, touched) { editCalls++; lastTouched = touched; fn(); }
+    }, {
+      el: (t, txt, cls) => { const n = docDom.createElement(t); if (txt != null) n.textContent = txt; if (cls) n.className = cls; return n; },
+      button: (t, fn, cls) => { const b = docDom.createElement("button"); b.textContent = t; b.className = cls || ""; b.onclick = fn; return b; },
+      isBottom: () => false, LABELS: {graphic: "Graphics", track: "Tracks"}, plural: n => String(n), guardLocked: () => true, changeSnap() {}
+    });
+
+    // k1 = 3 (via|track), k2 = 5 (via|copper): via=checked, track=indeterminate, copper=indeterminate, smdPad=off, throughPad=off
+    const panel = docDom.createElement("div"), summary = docDom.createElement("section");
+    inspector.inspectMulti(panel, summary);
+    const boxes = Object.fromEntries(panel.all(n => n.tagName === "INPUT" && n.dataset.keepoutRestriction).map(n => [n.dataset.keepoutRestriction, n]));
+    assert.deepEqual([boxes.via.checked, boxes.via.indeterminate], [true, false]);
+    assert.deepEqual([boxes.track.checked, boxes.track.indeterminate], [false, true]);
+    assert.deepEqual([boxes.copper.checked, boxes.copper.indeterminate], [false, true]);
+    assert.deepEqual([boxes.smdPad.checked, boxes.smdPad.indeterminate], [false, false]);
+    assert.deepEqual([boxes.throughPad.checked, boxes.throughPad.indeterminate], [false, false]);
+    assert.equal(panel.all(n => n.getAttribute?.("aria-label") === "Net").length, 0, "Net field is hidden for pure-keepout multi-select");
+
+    // Toggle track ON -> k1 stays 3 (via|track), k2 becomes 7 (via|track|copper) without disturbing k2's copper bit!
+    boxes.track.checked = true; boxes.track.onchange();
+    assert.equal(editCalls, 1, "one ctx.edit for multi-select bit toggle");
+    assert.equal(lastTouched.length, 2);
+    assert.equal(k1.keepoutRestrictions, 3, "k1 preserved other bits");
+    assert.equal(k2.keepoutRestrictions, 7, "k2 gained track bit while preserving copper & via");
+
+    // Mixed graphic (k1=3) + legacy track (k3=undefined/31): toggle via OFF -> k1=2, k3=30 in one edit.
+    sel = new Set(["k1", "k3"]);
+    const panel2 = docDom.createElement("div");
+    inspector.inspectMulti(panel2, docDom.createElement("section"));
+    const boxes2 = Object.fromEntries(panel2.all(n => n.tagName === "INPUT" && n.dataset.keepoutRestriction).map(n => [n.dataset.keepoutRestriction, n]));
+    assert.deepEqual([boxes2.via.checked, boxes2.via.indeterminate], [true, false]);
+    assert.deepEqual([boxes2.smdPad.checked, boxes2.smdPad.indeterminate], [false, true]);
+    boxes2.via.checked = false; boxes2.via.onchange();
+    assert.equal(k1.keepoutRestrictions, 2);
+    assert.equal(k3.keepoutRestrictions, 30);
+
+    // Single-select inspectItem on legacy kind:"track" keepout does NOT render copper Net/Mask fields, DOES render Locked.
+    const singleSec = docDom.createElement("section");
+    let maskGroupRequested = false;
+    inspector.inspectItem(singleSec, k3, key => { if (key === "Mask expansion") maskGroupRequested = true; return singleSec; });
+    assert.equal(maskGroupRequested, false, "legacy track keepout does not open copper Mask expansion group");
+    assert.equal(singleSec.all(n => n.getAttribute?.("aria-label") === "Net").length, 0, "legacy track keepout has no Net field");
+    assert.equal(singleSec.all(n => n.getAttribute?.("aria-label") === "Locked").length, 1, "legacy track keepout keeps Locked switch");
+  } finally {
+    for (const k of ["document", "Option", "WaffleNavHost"]) if (savedDom[k] === undefined) delete globalThis[k]; else globalThis[k] = savedDom[k];
+  }
+  assert.doesNotThrow(() => A.validate(JSON.parse(JSON.stringify(proj))));
+}
 console.log("PASS pcb-edit");

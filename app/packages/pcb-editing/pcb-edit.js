@@ -229,6 +229,7 @@ globalThis.WafflePCBEdit = (() => {
   const SCH_KINDS = [["parts", "Components"], ["wires", "Wires"], ["buses", "Buses"], ["labels", "Net Labels"], ["ports", "Ports"],
     ["power", "Power Ports"], ["sheets", "Sheet Symbols"], ["text", "Texts"], ["graphics", "Drawing"], ["other", "Other"]];
   const copperName = l => l === "Top" || l === "Bottom" || /^Inner \d+$/.test(l || "");
+  const isKeepout = i => !!i && (i.keepout === true || i.layer === "Keepout" || /^keep-?out/i.test(i.layer || "")) && i.kind !== "part";
   function kindOf(i, docKind = "pcb") {
     if (docKind === "schematic") switch (i?.kind) {
       case "part": return "parts"; case "wire": return "wires"; case "bus": case "busentry": return "buses";
@@ -276,7 +277,7 @@ globalThis.WafflePCBEdit = (() => {
     if (key === "slotAngle") return i.drill > 0 && i.slotLength > i.drill ? norm(i.slotAngle || 0) : 0;
     if (key === "angle") return norm(i.angle || 0);
     if (key === "net") return i.net || "";
-    if (key === "layer") return i.layer || (i.kind === "label" ? "Silk" : "Top");
+    if (key === "layer") return isKeepout(i) && /^keep-?out/i.test(i.layer || "") ? "Keepout" : i.layer || (i.kind === "label" ? "Silk" : "Top");
     if (key === "size") return i.size ?? .75;
     return i[key];
   }
@@ -290,20 +291,29 @@ globalThis.WafflePCBEdit = (() => {
     out.push(["locked", "Locked", "bool"]);
     return out;
   }
+  function keepoutSharedDefs(items) {
+    const out = [["layer", "Layer", "keepout"]];
+    if (items.some(i => !i.fill)) out.push(["width", "Width", "length"]);
+    out.push(["locked", "Locked", "bool"]);
+    return out;
+  }
   /** Kinds in the selection and, when they share one kind, the shared fields (VARIES when mixed). */
   function sharedFields(doc, ids) {
     const s = ids instanceof Set ? ids : new Set(ids), items = doc.items.filter(i => s.has(i.id)), kinds = new Map();
     for (const i of items) kinds.set(i.kind, (kinds.get(i.kind) || 0) + 1);
-    if (kinds.size !== 1) return {kinds, kind: null, items, fields: []};
-    const kind = items[0].kind, defs = kind === "pad" ? padSharedDefs(items) : (FIELDS[kind] || [["locked", "Locked", "bool"]]);
+    const allKeepout = doc?.kind !== "schematic" && items.length > 0 && items.every(isKeepout);
+    if (kinds.size !== 1 && !allKeepout) return {kinds, kind: null, items, fields: []};
+    const kind = kinds.size === 1 ? items[0].kind : "keepout";
+    const defs = allKeepout ? keepoutSharedDefs(items) : kind === "pad" ? padSharedDefs(items) : (FIELDS[kind] || [["locked", "Locked", "bool"]]);
     const fields = defs.map(([key, label, type]) => {
-      const scope = kind === "pad" && (key === "plated" || key === "slotLength") ? items.filter(i => i.drill > 0)
+      const scope = allKeepout && key === "width" ? items.filter(i => !i.fill)
+        : kind === "pad" && (key === "plated" || key === "slotLength") ? items.filter(i => i.drill > 0)
         : kind === "pad" && key === "slotAngle" ? items.filter(i => i.drill > 0 && i.slotLength > i.drill)
         : items;
       const first = read(scope[0], key), same = scope.every(i => { const v = read(i, key); return v === first || typeof v === "number" && Math.abs(v - first) < 1e-9; });
       return {key, label, type, value: same ? first : VARIES};
     });
-    return {kinds, kind, items, fields};
+    return {kinds, kind, ...(allKeepout ? {keepout: true} : {}), items, fields};
   }
   /**
    * Design rules a multi-edit would break (WaffleRules.resolver): track width against the
@@ -320,7 +330,7 @@ globalThis.WafflePCBEdit = (() => {
     for (const i of doc.items) {
       if (!s.has(i.id)) continue;
       const net = i.net || "";
-      if (key === "width" && i.kind === "track") {
+      if (key === "width" && i.kind === "track" && !isKeepout(i)) {
         const r = q("width", {net, layer: i.layer || "Top"}); if (!r) continue;
         if (r.min != null && value < r.min - EPS) flag(i, "Width", r.min, "min", r.ruleName, r.min);
         else if (r.max != null && value > r.max + EPS) flag(i, "Width", r.max, "max", r.ruleName, r.max);
@@ -366,6 +376,14 @@ globalThis.WafflePCBEdit = (() => {
       }
       if (key === "angle" && i.kind === "part") { const moved = A().transformPart(doc, i, defs.get(i.def), {angle: norm(value)}, undefined, {defs}); if (o.touched) for (const obj of moved) o.touched.add(obj); n++; continue; }
       if ((key === "diameter" && !(value > (i.drill || 0))) || (key === "drill" && !(value < i.diameter))) continue;
+      if (key === "layer" && isKeepout(i)) {
+        const all = !value || value === "all" || value === "Keepout" || /^keep-?out/i.test(value);
+        i.layer = all ? "Keepout" : value;
+        if (all) delete i.keepout; else i.keepout = true;
+        delete i.net;
+        n++; continue;
+      }
+      if (key === "width" && isKeepout(i) && i.fill) continue;
       if (key === "net" && !value) { delete i.net; n++; continue; }
       // A plane pour takes its new layer's internal plane number, or turns positive off a plane layer.
       const PP = key === "layer" && i.kind === "polygon" && i.powerPlane ? globalThis.WafflePolygonPour : null;
