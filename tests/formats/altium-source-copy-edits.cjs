@@ -1,0 +1,657 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
+const {appFile} = require("../support/app-source-paths.cjs");
+for (const mod of [
+  "model", "parts", "board-shape", "source-file", "altium-rules",
+  "sch-import", "pcb-pours", "pcb-import", "pcb-edit",
+  "sch-patch", "pcb-patch", "source-copy", "io"
+]) require(appFile(mod));
+
+const clone = structuredClone;
+const close = (a, b, tol = 2e-5) => Math.abs(a - b) <= tol;
+const closeAng = (a, b, tol = 1e-4) => Math.abs(((a - b) % 360 + 540) % 360 - 180) <= tol;
+
+function readPcb(name, bytes) {
+  const parsed = WaffleIO.read(name, bytes);
+  const project = Waffle.project(name, parsed.library);
+  project.documents = parsed.documents;
+  return project;
+}
+function readSch(name, bytes) {
+  const parsed = WaffleIO.read(name, bytes);
+  const project = Waffle.project(name, parsed.library);
+  project.documents = parsed.documents;
+  return project;
+}
+function streamCount(bytes, section) {
+  const hdr = WaffleIO.streams(bytes).get(section + "/header");
+  assert.ok(hdr && hdr.length === 4, "missing header for " + section);
+  return new DataView(hdr.buffer, hdr.byteOffset, hdr.byteLength).getUint32(0, true);
+}
+
+const pidpPcbPath = path.join(__dirname, "../fixtures/altium/pidp11-io-expander/PiDP11IOExpander.PcbDoc");
+const pidpSchPath = path.join(__dirname, "../fixtures/altium/pidp11-io-expander/PiDP11IOExpander.SchDoc");
+const pairsPcbPath = path.join(__dirname, "../fixtures/altium/pairs-xsignals/PairsXSignals.PcbDoc");
+
+const pidpPcbBytes = fs.readFileSync(pidpPcbPath);
+const pidpSchBytes = fs.readFileSync(pidpSchPath);
+const pairsPcbBytes = fs.readFileSync(pairsPcbPath);
+
+// ============================================================================
+// 1. PCB: Arbitrary-angle part rotations (30°, 45°, 135°, 217.5°) + synthetic full-primitive coverage
+// ============================================================================
+{
+  const base = readPcb("PiDP11IOExpander.PcbDoc", pidpPcbBytes);
+  for (const deg of [30, 45, 135, 217.5]) {
+    const prj = clone(base), doc = prj.documents[0];
+    const u1 = doc.items.find(i => i.kind === "part" && i.ref === "U1");
+    const c2 = doc.items.find(i => i.kind === "part" && i.ref === "C2");
+    const u1OrigAngle = u1.angle || 0, c2OrigAngle = c2.angle || 0;
+    u1.angle = (u1OrigAngle + deg) % 360;
+    u1.x += 0.5; u1.y -= 0.25;
+    c2.angle = (c2OrigAngle + deg) % 360;
+    const out = WaffleSourceCopy.prepare(doc, prj.library, pidpPcbBytes, {project: prj});
+    const re = readPcb(out.name, out.bytes);
+    const rU1 = re.documents[0].items.find(i => i.sourceRecord === u1.sourceRecord);
+    const rC2 = re.documents[0].items.find(i => i.sourceRecord === c2.sourceRecord);
+    assert.ok(closeAng(rU1.angle, u1.angle), "U1 angle " + deg);
+    assert.ok(close(rU1.x, u1.x, 1e-5) && close(rU1.y, u1.y, 1e-5), "U1 xy " + deg);
+    assert.ok(closeAng(rC2.angle, c2.angle), "C2 angle " + deg);
+    // Verify pads and 3D bodies kept local footprint geometry accurately.
+    const u1DefOrig = base.library.find(d => d.id === base.documents[0].items.find(i => i.ref === "U1").def);
+    const u1DefAfter = re.library.find(d => d.id === rU1.def);
+    assert.equal(u1DefAfter.footprint.pads.length, u1DefOrig.footprint.pads.length);
+    for (let k = 0; k < u1DefOrig.footprint.pads.length; k++) {
+      const a = u1DefOrig.footprint.pads[k], b = u1DefAfter.footprint.pads[k];
+      assert.ok(close(a.x, b.x, 1e-5) && close(a.y, b.y, 1e-5), "U1 pad " + k + " local xy at " + deg);
+      assert.ok(closeAng(a.angle || 0, b.angle || 0, 1e-4), "U1 pad " + k + " angle at " + deg);
+    }
+    assert.equal(rU1.bodies3d.length, u1.bodies3d.length);
+    for (let k = 0; k < u1.bodies3d.length; k++) {
+      assert.ok(close(rU1.bodies3d[k].at[0], u1.bodies3d[k].at[0], 1e-5));
+      assert.ok(close(rU1.bodies3d[k].at[1], u1.bodies3d[k].at[1], 1e-5));
+      assert.ok(closeAng(rU1.bodies3d[k].angle, u1.bodies3d[k].angle, 2e-3));
+    }
+    // Follow-up no-op save on rotated board produces byte-identical output.
+    const noop = WaffleSourceCopy.prepare(re.documents[0], re.library, out.bytes, {project: re});
+    assert.deepEqual(Buffer.from(noop.bytes), Buffer.from(out.bytes));
+  }
+  console.log("PASS PCB arbitrary-angle rotations (30°, 45°, 135°, 217.5°) on PiDP11IOExpander.PcbDoc");
+}
+
+// ============================================================================
+// 2. PCB: Edited pads (standalone + component-owned, all fields & padDetails)
+// ============================================================================
+{
+  // 2A: Standalone pad edits (synthetic CFB with standalone pad, covering all pad fields)
+  const R = WaffleAltiumRecords;
+  const count = n => R.u32Bytes(n);
+  const propRec = s => R.textBlock("|" + s);
+  const mkPad = (num, owner, xMm, yMm, wMm, hMm, drillMm) => {
+    const geom = new Uint8Array(120), dv = new DataView(geom.buffer);
+    geom[0] = drillMm > 0 ? 74 : 1;
+    geom[1] = 4; // unlocked
+    dv.setUint16(3, 0, true); // net 0
+    dv.setUint16(5, 0xffff, true);
+    dv.setUint16(7, owner, true);
+    dv.setUint16(9, 0xffff, true);
+    dv.setUint16(11, 0xffff, true);
+    dv.setInt32(13, R.ticks(xMm), true);
+    dv.setInt32(17, R.ticks(-yMm), true);
+    dv.setInt32(21, R.ticks(wMm), true); dv.setInt32(25, R.ticks(hMm), true);
+    dv.setInt32(29, R.ticks(wMm), true); dv.setInt32(33, R.ticks(hMm), true);
+    dv.setInt32(37, R.ticks(wMm), true); dv.setInt32(41, R.ticks(hMm), true);
+    dv.setInt32(45, R.ticks(drillMm), true);
+    geom[49] = 2; geom[50] = 2; geom[51] = 2; // rect
+    geom[60] = 1; // plated
+    dv.setUint32(114, R.v7LayerId(geom[0]), true);
+    const nul = R.shortStringBytes(""), sig = R.shortStringBytes("|&|0");
+    return R.concatBytes([
+      new Uint8Array([2]),
+      R.binaryFrame(R.shortStringBytes(num)),
+      R.binaryFrame(nul), R.binaryFrame(sig), R.binaryFrame(nul),
+      R.binaryFrame(geom), R.binaryFrame(new Uint8Array(0))
+    ]);
+  };
+  const cfb = CFB.utils.cfb_new();
+  CFB.utils.cfb_add(cfb, "/Board6/Header", count(1));
+  CFB.utils.cfb_add(cfb, "/Board6/Data", propRec("VX0=0mil|VY0=0mil|VX1=1000mil|VY1=0mil|VX2=1000mil|VY2=1000mil|VX3=0mil|VY3=1000mil"));
+  CFB.utils.cfb_add(cfb, "/Nets6/Header", count(2));
+  CFB.utils.cfb_add(cfb, "/Nets6/Data", R.concatBytes([propRec("NAME=SIG_A|UNIQUEID=AAAAAAAA"), propRec("NAME=GND|UNIQUEID=BBBBBBBB")]));
+  CFB.utils.cfb_add(cfb, "/Components6/Header", count(0));
+  CFB.utils.cfb_add(cfb, "/Components6/Data", new Uint8Array(0));
+  CFB.utils.cfb_add(cfb, "/Pads6/Header", count(2));
+  CFB.utils.cfb_add(cfb, "/Pads6/Data", R.concatBytes([
+    mkPad("1", 0xffff, 5, -5, 1.2, 0.8, 0),
+    mkPad("2", 0xffff, 10, -5, 2.0, 2.0, 0.8)
+  ]));
+  const padBoardBytes = Buffer.from(CFB.write(cfb, {type: "buffer"}));
+
+  const prj = readPcb("StandalonePads.PcbDoc", padBoardBytes);
+  const doc = prj.documents[0];
+  const p0 = doc.items.find(i => i.sourceRecord === "pads6/data#0");
+  const p1 = doc.items.find(i => i.sourceRecord === "pads6/data#1");
+  // Edit p0: move, resize, roundrect + ratio, rotate 37.5°, Bottom layer, paste+mask expansion, tent, rename, assign brand-new net
+  Object.assign(p0, {
+    x: 6.25, y: -7.5, w: 1.6, h: 1.1, shape: "roundrect", roundrectRadiusRatio: 0.3,
+    angle: 37.5, layer: "Bottom", number: "P101", net: "BRAND_NEW_NET",
+    maskExpansion: 0.12, pasteExpansion: -0.05, tent: {top: false, bottom: true}
+  });
+  // Edit p1: slotted hole, slotAngle 35°, non-plated, TMB padStack with Bottom roundrect, clear net
+  Object.assign(p1, {
+    x: 12.0, y: -6.0, drill: 0.9, slotLength: 2.2, slotAngle: 35, plated: false,
+    net: "", stackMode: "tmb",
+    padStack: {
+      Top: {w: 2.4, h: 1.8, shape: "oval"},
+      Mid: {w: 2.0, h: 1.6, shape: "circle"},
+      Bottom: {w: 2.6, h: 2.0, shape: "roundrect", roundrectRadiusRatio: 0.25}
+    },
+    w: 2.4, h: 1.8, shape: "oval", maskExpansion: 0.08
+  });
+
+  const out = WaffleSourceCopy.prepare(doc, prj.library, padBoardBytes, {project: prj});
+  assert.equal(streamCount(out.bytes, "nets6"), 3, "new net appended to Nets6");
+  const re = readPcb(out.name, out.bytes);
+  const rp0 = re.documents[0].items.find(i => i.sourceRecord === "pads6/data#0");
+  const rp1 = re.documents[0].items.find(i => i.sourceRecord === "pads6/data#1");
+  assert.equal(rp0.number, "P101");
+  assert.equal(rp0.layer, "Bottom");
+  assert.equal(rp0.shape, "roundrect");
+  assert.ok(close(rp0.roundrectRadiusRatio, 0.3, 0.005));
+  assert.ok(close(rp0.x, 6.25) && close(rp0.y, -7.5) && close(rp0.w, 1.6) && close(rp0.h, 1.1));
+  assert.ok(closeAng(rp0.angle, 37.5));
+  assert.equal(rp0.net, "BRAND_NEW_NET");
+  assert.ok(close(rp0.maskExpansion, 0.12) && close(rp0.pasteExpansion, -0.05));
+  assert.deepEqual(rp0.tent, {top: false, bottom: true});
+
+  assert.ok(close(rp1.drill, 0.9) && close(rp1.slotLength, 2.2) && closeAng(rp1.slotAngle, 35));
+  assert.equal(rp1.plated, false);
+  assert.equal(rp1.net, "");
+  assert.equal(rp1.stackMode, "tmb");
+  assert.equal(rp1.padStack.Top.shape, "round");
+  assert.equal(rp1.padStack.Bottom.shape, "roundrect");
+  assert.ok(close(rp1.padStack.Bottom.w, 2.6) && close(rp1.padStack.Bottom.roundrectRadiusRatio, 0.25, 0.005));
+  assert.ok(close(rp1.maskExpansion, 0.08));
+
+  // Second edit on reopened board: convert p0 from SMD roundrect -> TH circle, and clear p1's slot back to round hole
+  const prj2 = clone(re), d2 = prj2.documents[0];
+  const p0b = d2.items.find(i => i.sourceRecord === "pads6/data#0");
+  const p1b = d2.items.find(i => i.sourceRecord === "pads6/data#1");
+  Object.assign(p0b, {shape: "circle", drill: 0.6, layer: "Multi", pasteExpansion: undefined});
+  delete p0b.roundrectRadiusRatio; delete p0b.pasteExpansion;
+  delete p1b.slotLength; delete p1b.slotAngle; p1b.plated = true; p1b.stackMode = "simple"; delete p1b.padStack; p1b.shape = "rect";
+  const out2 = WaffleSourceCopy.prepare(d2, prj2.library, out.bytes, {project: prj2});
+  const re2 = readPcb(out2.name, out2.bytes);
+  const rp0b = re2.documents[0].items.find(i => i.sourceRecord === "pads6/data#0");
+  const rp1b = re2.documents[0].items.find(i => i.sourceRecord === "pads6/data#1");
+  assert.equal(rp0b.shape, "round"); assert.equal(rp0b.layer, "Multi"); assert.ok(close(rp0b.drill, 0.6));
+  assert.equal(rp0b.pasteExpansion, undefined);
+  assert.equal(rp1b.slotLength, undefined); assert.equal(rp1b.plated, undefined); assert.equal(rp1b.shape, "rect"); assert.equal(rp1b.stackMode, undefined);
+
+  // 2B: Component-owned / footprint-edited pads on real PiDP11IOExpander.PcbDoc
+  const realPrj = readPcb("PiDP11IOExpander.PcbDoc", pidpPcbBytes);
+  const rDoc = realPrj.documents[0];
+  const u1 = rDoc.items.find(i => i.kind === "part" && i.ref === "U1");
+  const u1Def = realPrj.library.find(d => d.id === u1.def);
+  const j4 = rDoc.items.find(i => i.kind === "part" && i.ref === "J4");
+  const j4Def = realPrj.library.find(d => d.id === j4.def);
+
+  // Edit U1 pad 0 (SMD): resize, roundrect, shift local position, mask/paste overrides, rename pad, new net
+  const u1p0 = u1Def.footprint.pads[0];
+  const oldNum = u1p0.number;
+  u1p0.w += 0.15; u1p0.h += 0.1; u1p0.shape = "roundrect"; u1p0.roundrectRadiusRatio = 0.25;
+  u1p0.x += 0.05; u1p0.maskExpansion = 0.075; u1p0.pasteExpansion = -0.025;
+  u1p0.number = "A1"; u1p0.net = "CUSTOM_U1_NET";
+  delete u1.pinNets[oldNum]; u1.pinNets["A1"] = "CUSTOM_U1_NET";
+
+  // Edit J4 pad 0 (TMB TH): slot, non-plated, Bottom padStack change, mask override
+  const j4p0 = j4Def.footprint.pads[0];
+  j4p0.drill = 1.0; j4p0.slotLength = 1.8; j4p0.slotAngle = 90; j4p0.plated = false;
+  j4p0.padStack.Bottom.w = 2.1; j4p0.padStack.Bottom.h = 1.9; j4p0.padStack.Bottom.shape = "rect";
+  j4p0.maskExpansion = 0.1;
+
+  // Also rotate U1 by 45° in the SAME save as editing U1's pad!
+  u1.angle = ((u1.angle || 0) + 45) % 360;
+
+  const realOut = WaffleSourceCopy.prepare(rDoc, realPrj.library, pidpPcbBytes, {project: realPrj});
+  const realRe = readPcb(realOut.name, realOut.bytes);
+  const reU1 = realRe.documents[0].items.find(i => i.sourceRecord === u1.sourceRecord);
+  const reU1Pad0 = realRe.library.find(d => d.id === reU1.def).footprint.pads[0];
+  const reJ4 = realRe.documents[0].items.find(i => i.sourceRecord === j4.sourceRecord);
+  const reJ4Pad0 = realRe.library.find(d => d.id === reJ4.def).footprint.pads[0];
+
+  assert.ok(closeAng(reU1.angle, u1.angle));
+  assert.equal(reU1Pad0.number, "A1");
+  assert.equal(reU1Pad0.net, "CUSTOM_U1_NET");
+  assert.equal(reU1.pinNets["A1"], "CUSTOM_U1_NET");
+  assert.equal(reU1Pad0.shape, "roundrect");
+  assert.ok(close(reU1Pad0.w, u1p0.w) && close(reU1Pad0.h, u1p0.h));
+  assert.ok(close(reU1Pad0.x, u1p0.x, 1e-5) && close(reU1Pad0.y, u1p0.y, 1e-5));
+  assert.ok(close(reU1Pad0.maskExpansion, 0.075) && close(reU1Pad0.pasteExpansion, -0.025));
+
+  assert.ok(close(reJ4Pad0.drill, 1.0) && close(reJ4Pad0.slotLength, 1.8) && closeAng(reJ4Pad0.slotAngle, 90));
+  assert.equal(reJ4Pad0.plated, false);
+  assert.equal(reJ4Pad0.padStack.Bottom.shape, "rect");
+  assert.ok(close(reJ4Pad0.padStack.Bottom.w, 2.1) && close(reJ4Pad0.padStack.Bottom.h, 1.9));
+  assert.ok(close(reJ4Pad0.maskExpansion, 0.1));
+  console.log("PASS PCB standalone & component-owned pad edits (all fields + padDetails + combined 45° rotation)");
+}
+
+// ============================================================================
+// 3. PCB: Added parts (brand-new library footprint with all primitive types + new net, AND PairsXSignals with PrimitiveGuids)
+// ============================================================================
+{
+  const prj = readPcb("PiDP11IOExpander.PcbDoc", pidpPcbBytes);
+  const doc = prj.documents[0];
+  const beforeComps = streamCount(pidpPcbBytes, "components6");
+  const beforeNets = streamCount(pidpPcbBytes, "nets6");
+  const beforePads = streamCount(pidpPcbBytes, "pads6");
+  const beforeTexts = streamCount(pidpPcbBytes, "texts6");
+  const beforeWs = streamCount(pidpPcbBytes, "widestrings6");
+
+  // Fresh custom library definition with SMD + TH slotted + roundrect pads, polyline, arc, circle, fill, region, text, extruded 3D body
+  const newDef = {
+    id: Waffle.id(),
+    name: "W5_TEST_PKG",
+    category: "PCB footprints",
+    prefix: "J",
+    value: "W5_CONN",
+    parameters: {MPN: "W5-1234", Manufacturer: "WaffleTest"},
+    footprint: {
+      name: "W5_TEST_PKG",
+      pads: [
+        {kind: "pad", number: "1", x: -2.0, y: 0, w: 1.4, h: 0.9, shape: "roundrect", roundrectRadiusRatio: 0.25, angle: 0, layer: "Top", maskExpansion: 0.05},
+        {kind: "pad", number: "2", x: 2.0, y: 0, w: 1.8, h: 1.8, shape: "round", drill: 0.8, slotLength: 1.4, slotAngle: 0, angle: 0, layer: "Multi", plated: true}
+      ],
+      shapes: [
+        {kind: "path", points: [[-3, -1.5], [3, -1.5], [3, 1.5], [-3, 1.5]], closed: true, fill: false, width: 0.15, layer: "Silk", style: "silk"},
+        {kind: "circle", x: -2.5, y: -1.0, r: 0.25, width: 0.12, layer: "Silk", style: "silk"},
+        {kind: "path", points: [[0, -0.5], [0.8, -0.5], [0.8, 0.5], [0, 0.5]], closed: true, fill: true, fillRect: true, width: 0.05, layer: "Top", style: "body"},
+        {kind: "path", points: [[-1.0, 0.8], [0, 1.3], [1.0, 0.8]], closed: true, fill: true, width: 0, layer: "Silk", style: "silk"},
+        {kind: "text", x: 0, y: 2.2, text: "PIN1", size: 0.8, width: 0.12, angle: 0, layer: "Silk", style: "silk"}
+      ]
+    }
+  };
+  prj.library.push(newDef);
+  const newPart = {
+    id: Waffle.id(),
+    kind: "part",
+    def: newDef.id,
+    ref: "J99",
+    value: "W5_CONN",
+    x: 40, y: -20, angle: 30, layer: "Top",
+    pinNets: {"1": "W5_NEW_NET_1", "2": "GND"},
+    bodies3d: [{
+      type: "extruded", layer: "Mechanical 13", side: "Top", ownerSide: "Top",
+      rings: [[[-3, -1.5], [3, -1.5], [3, 1.5], [-3, 1.5]]],
+      identifier: "W5_BODY", modelId: WaffleAltiumRecords.guid("w5-body"),
+      at: [0, 0], angle: 0, rotation: [0, 0, 0], dz: 0, minZ: 0, maxZ: 2.5, color: 0x336699, opacity: 1
+    }]
+  };
+  doc.items.push(newPart);
+
+  const out = WaffleSourceCopy.prepare(doc, prj.library, pidpPcbBytes, {project: prj});
+  assert.equal(streamCount(out.bytes, "components6"), beforeComps + 1);
+  assert.equal(streamCount(out.bytes, "nets6"), beforeNets + 1);
+  assert.equal(streamCount(out.bytes, "pads6"), beforePads + 2);
+  assert.equal(streamCount(out.bytes, "texts6"), beforeTexts + 3); // designator + comment + "PIN1"
+  assert.equal(streamCount(out.bytes, "widestrings6"), beforeWs + 3);
+
+  const re = readPcb(out.name, out.bytes);
+  const rJ99 = re.documents[0].items.find(i => i.kind === "part" && i.ref === "J99");
+  assert.ok(rJ99);
+  assert.ok(close(rJ99.x, 40, 1e-5) && close(rJ99.y, -20, 1e-5) && closeAng(rJ99.angle, 30));
+  assert.deepEqual(rJ99.pinNets, {"1": "W5_NEW_NET_1", "2": "GND"});
+  const rDef = re.library.find(d => d.id === rJ99.def);
+  assert.equal(rDef.footprint.pads.length, 2);
+  assert.equal(rDef.footprint.pads[0].shape, "roundrect");
+  assert.ok(close(rDef.footprint.pads[1].slotLength, 1.4));
+  assert.equal(rJ99.bodies3d.length, 1);
+  assert.ok(close(rJ99.bodies3d[0].maxZ, 2.5));
+  assert.deepEqual(rDef.parameters, {MPN: "W5-1234", Manufacturer: "WaffleTest"});
+
+  // Adding a part on PairsXSignals.PcbDoc (which has PrimitiveGuids & UniqueIDPrimitiveInformation)
+  const px = readPcb("PairsXSignals.PcbDoc", pairsPcbBytes);
+  const pxDoc = px.documents[0], pxOrig = pxDoc.items.find(i => i.kind === "part");
+  const pxCopy = {...clone(pxOrig), id: Waffle.id(), ref: "C99", x: pxOrig.x + 5, y: pxOrig.y - 3};
+  delete pxCopy.sourceRecord;
+  pxDoc.items.push(pxCopy);
+  const pxOut = WaffleSourceCopy.prepare(pxDoc, px.library, pairsPcbBytes, {project: px});
+  const pxRe = readPcb(pxOut.name, pxOut.bytes);
+  assert.equal(pxRe.documents[0].items.filter(i => i.kind === "part").length, pxDoc.items.filter(i => i.kind === "part").length);
+  assert.ok(pxRe.documents[0].items.find(i => i.kind === "part" && i.ref === "C99"));
+  console.log("PASS PCB added parts (fresh multi-primitive footprint + new net + 3D body + PairsXSignals)");
+}
+
+// ============================================================================
+// 4. PCB: Deleted parts (Classes6 member cleanup + Dimensions6 safe renumber/refuse)
+// ============================================================================
+{
+  const prj = readPcb("PiDP11IOExpander.PcbDoc", pidpPcbBytes);
+  const doc = prj.documents[0];
+  const delRefs = ["U1", "C2"];
+  for (const r of delRefs) {
+    const idx = doc.items.findIndex(i => i.kind === "part" && i.ref === r);
+    assert.ok(idx >= 0);
+    doc.items.splice(idx, 1);
+  }
+  const out = WaffleSourceCopy.prepare(doc, prj.library, pidpPcbBytes, {project: prj});
+  const re = readPcb(out.name, out.bytes);
+  for (const r of delRefs) {
+    assert.equal(re.documents[0].items.find(i => i.kind === "part" && i.ref === r), undefined);
+    // Verify Classes6 KIND=1 component classes no longer list deleted refs!
+    for (const members of Object.values(re.documents[0].componentClasses || {})) {
+      assert.ok(!members.includes(r), "deleted ref " + r + " cleaned from Classes6");
+    }
+  }
+  // No-op save on reopened board after deletion is byte-identical.
+  const noop = WaffleSourceCopy.prepare(re.documents[0], re.library, out.bytes, {project: re});
+  assert.deepEqual(Buffer.from(noop.bytes), Buffer.from(out.bytes));
+
+  // Dimensions6: unrelated dimension survives deletion and renumbers its primitive reference; referencing deleted part refuses.
+  const R = WaffleAltiumRecords;
+  const makeDim = text => {
+    const b = Buffer.from(text + "\0", "latin1"), h = Buffer.alloc(6);
+    h.writeUInt16LE(1, 0); h.writeUInt32LE(b.length, 2);
+    return Buffer.concat([h, b]);
+  };
+  const cf = WaffleSourceFile.open(pidpPcbBytes);
+  // Find a standalone track index that shifts when U1 is deleted.
+  const origPcb = readPcb("PiDP11IOExpander.PcbDoc", pidpPcbBytes);
+  const trks = origPcb.documents[0].items.filter(i => i.kind === "track" && i.sourceRecord?.startsWith("tracks6/data#"));
+  const lastTrkIdx = Math.max(...trks.map(t => Number(t.sourceRecord.split("#")[1])));
+  const dimBytes = cf.write(new Map([
+    ["dimensions6/data", makeDim("|DIMENSIONKIND=1|REFERENCES_COUNT=1|REFERENCE0OBJECTID=4|REFERENCE0PRIM=" + lastTrkIdx + "|")],
+    ["dimensions6/header", R.u32Bytes(1)]
+  ]));
+  const dPrj = readPcb("PiDP11IOExpander.PcbDoc", dimBytes), dDoc = dPrj.documents[0];
+  const u1Idx = dDoc.items.findIndex(i => i.kind === "part" && i.ref === "U1");
+  dDoc.items.splice(u1Idx, 1);
+  const dimOut = WaffleSourceCopy.prepare(dDoc, dPrj.library, dimBytes, {project: dPrj});
+  const outDimStr = Buffer.from(WaffleIO.streams(dimOut.bytes).get("dimensions6/data")).toString("latin1");
+  assert.match(outDimStr, /REFERENCE0PRIM=\d+/);
+  // Dimension referencing deleted component itself MUST refuse safely.
+  const u1CompIdx = Number(origPcb.documents[0].items.find(i => i.kind === "part" && i.ref === "U1").sourceRecord.split("#")[1]);
+  const badDimBytes = cf.write(new Map([
+    ["dimensions6/data", makeDim("|COMPONENT=" + u1CompIdx + "|DIMENSIONKIND=1|REFERENCES_COUNT=0|")],
+    ["dimensions6/header", R.u32Bytes(1)]
+  ]));
+  const bdPrj = readPcb("PiDP11IOExpander.PcbDoc", badDimBytes), bdDoc = bdPrj.documents[0];
+  bdDoc.items.splice(bdDoc.items.findIndex(i => i.kind === "part" && i.ref === "U1"), 1);
+  assert.throws(() => WaffleSourceCopy.prepare(bdDoc, bdPrj.library, badDimBytes, {project: bdPrj}), /dimension references a deleted footprint/);
+  console.log("PASS PCB deleted parts (multi-delete, Classes6 cleanup, Dimensions6 safe renumber & refusal)");
+}
+
+// ============================================================================
+// 5. PCB: Multi-edit combined sequence (add + delete + 45° rotate + edit pad + edit track) + second round save
+// ============================================================================
+{
+  const prj = readPcb("PiDP11IOExpander.PcbDoc", pidpPcbBytes);
+  const doc = prj.documents[0];
+  // 1) Delete C2
+  const c2 = doc.items.find(i => i.kind === "part" && i.ref === "C2");
+  doc.items.splice(doc.items.indexOf(c2), 1);
+  // 2) Rotate U1 by 45° and move it
+  const u1 = doc.items.find(i => i.kind === "part" && i.ref === "U1");
+  u1.angle = ((u1.angle || 0) + 45) % 360; u1.x += 1.0;
+  // 3) Edit J4 pad 0 (drill + slot + padStack.Bottom)
+  const j4 = doc.items.find(i => i.kind === "part" && i.ref === "J4");
+  const j4p0 = prj.library.find(d => d.id === j4.def).footprint.pads[0];
+  j4p0.drill = 1.05; j4p0.slotLength = 1.75; j4p0.slotAngle = 45;
+  j4p0.padStack.Bottom.w = 2.0; j4p0.padStack.Bottom.shape = "roundrect"; j4p0.padStack.Bottom.roundrectRadiusRatio = 0.2;
+  // 4) Edit standalone track width
+  const trk = doc.items.find(i => i.kind === "track" && !i.sourcePour && !i.locked && i.sourceRecord?.startsWith("tracks6/data#"));
+  trk.width += 0.0508;
+  // 5) Add a new footprint (duplicated from U1's original def with new ref U50 & new net)
+  const origU1Def = clone(prj.library.find(d => d.id === u1.def));
+  origU1Def.id = Waffle.id();
+  prj.library.push(origU1Def);
+  const u50 = {
+    id: Waffle.id(), kind: "part", def: origU1Def.id, ref: "U50", value: "MCP23017-NEW",
+    x: 55, y: -35, angle: 135, layer: "Top", pinNets: {"1": "MULTI_SEQ_NET"}
+  };
+  doc.items.push(u50);
+
+  const out1 = WaffleSourceCopy.prepare(doc, prj.library, pidpPcbBytes, {project: prj});
+  const re1 = readPcb(out1.name, out1.bytes);
+  const d1 = re1.documents[0];
+  assert.equal(d1.items.find(i => i.kind === "part" && i.ref === "C2"), undefined);
+  const rU1 = d1.items.find(i => i.kind === "part" && i.ref === "U1");
+  assert.ok(closeAng(rU1.angle, u1.angle) && close(rU1.x, u1.x, 1e-5));
+  const rJ4 = d1.items.find(i => i.kind === "part" && i.ref === "J4");
+  const rJ4p0 = re1.library.find(d => d.id === rJ4.def).footprint.pads[0];
+  assert.ok(close(rJ4p0.slotLength, 1.75) && closeAng(rJ4p0.slotAngle, 45) && rJ4p0.padStack.Bottom.shape === "roundrect");
+  const rU50 = d1.items.find(i => i.kind === "part" && i.ref === "U50");
+  assert.ok(rU50 && close(rU50.x, 55, 1e-5) && closeAng(rU50.angle, 135) && rU50.pinNets["1"] === "MULTI_SEQ_NET");
+
+  // Second save on reopened board: move & rotate the newly added U50 by another 30°, and delete it or keep it!
+  rU50.x += 2.5; rU50.angle = (rU50.angle + 30) % 360;
+  const out2 = WaffleSourceCopy.prepare(d1, re1.library, out1.bytes, {project: re1});
+  const re2 = readPcb(out2.name, out2.bytes);
+  const rU50b = re2.documents[0].items.find(i => i.kind === "part" && i.ref === "U50");
+  assert.ok(close(rU50b.x, 57.5, 1e-5) && closeAng(rU50b.angle, 165));
+  console.log("PASS PCB combined multi-edit sequence + second round-trip save");
+}
+
+// ============================================================================
+// 6. Schematic: Rotate & mirror, Delete, Add, and Combined multi-edit on real PiDP11IOExpander.SchDoc
+// ============================================================================
+{
+  const base = readSch("PiDP11IOExpander.SchDoc", pidpSchBytes);
+
+  // 6A: Rotate & mirror existing components (90°, 180°, 270°, mirror=true, combined rotate+mirror)
+  for (const {dAngle, flipMirror} of [
+    {dAngle: 90, flipMirror: false},
+    {dAngle: 180, flipMirror: false},
+    {dAngle: 270, flipMirror: false},
+    {dAngle: 0, flipMirror: true},
+    {dAngle: 90, flipMirror: true},
+    {dAngle: 270, flipMirror: true}
+  ]) {
+    const prj = clone(base), doc = prj.documents[0];
+    const part = doc.items.find(i => i.kind === "part" && i.ref === "C2");
+    const origAngle = part.angle || 0, origMirror = !!part.mirror;
+    const def = prj.library.find(d => d.id === part.def);
+    part.angle = (origAngle + dAngle) % 360;
+    if (flipMirror) part.mirror = !origMirror;
+    else if (!part.mirror) delete part.mirror;
+    const expectedPins = Waffle.pins(part, def, "schematic").map(p => [p.number, p.at[0], p.at[1]]);
+
+    const out = WaffleSourceCopy.prepare(doc, prj.library, pidpSchBytes, {project: prj});
+    const re = readSch(out.name, out.bytes);
+    const rPart = re.documents[0].items.find(i => i.schSource?.record === part.schSource.record);
+    assert.ok(closeAng(rPart.angle || 0, part.angle));
+    assert.equal(!!rPart.mirror, !!part.mirror);
+    const rDef = re.library.find(d => d.id === rPart.def);
+    const actualPins = Waffle.pins(rPart, rDef, "schematic").map(p => [p.number, p.at[0], p.at[1]]);
+    assert.equal(actualPins.length, expectedPins.length);
+    for (let k = 0; k < expectedPins.length; k++) {
+      assert.equal(actualPins[k][0], expectedPins[k][0]);
+      assert.ok(close(actualPins[k][1], expectedPins[k][1], 1e-5) && close(actualPins[k][2], expectedPins[k][2], 1e-5));
+    }
+    // Follow-up no-op save is byte-identical.
+    const noop = WaffleSourceCopy.prepare(re.documents[0], re.library, out.bytes, {project: re});
+    assert.deepEqual(Buffer.from(noop.bytes), Buffer.from(out.bytes));
+  }
+  console.log("PASS SchDoc rotate (90/180/270) & mirror & combined transforms on PiDP11IOExpander.SchDoc");
+
+  // 6B: Delete schematic components (single + multiple) with OWNERINDEX remapping & Weight update
+  {
+    const prj = clone(base), doc = prj.documents[0];
+    const beforeCount = doc.items.filter(i => i.kind === "part").length;
+    const targets = ["C2", "R1"].filter(ref => doc.items.some(i => i.kind === "part" && i.ref === ref));
+    assert.ok(targets.length >= 2);
+    for (const ref of targets) {
+      const idx = doc.items.findIndex(i => i.kind === "part" && i.ref === ref);
+      doc.items.splice(idx, 1);
+    }
+    const out = WaffleSourceCopy.prepare(doc, prj.library, pidpSchBytes, {project: prj});
+    const re = readSch(out.name, out.bytes);
+    assert.equal(re.documents[0].items.filter(i => i.kind === "part").length, beforeCount - targets.length);
+    for (const ref of targets) assert.equal(re.documents[0].items.find(i => i.kind === "part" && i.ref === ref), undefined);
+    // Verify FileHeader Weight matches exact record count!
+    const fh = WaffleIO.streams(out.bytes).get("fileheader");
+    let frames = 0, pos = 0, weight = null;
+    while (pos < fh.length) {
+      const f = WaffleAltiumRecords.frame(fh, pos, 4, ["a", "b"]); pos = f.end;
+      if (frames === 0) weight = Number(WaffleAltiumRecords.propertyRecord(f.payload, true, true).WEIGHT);
+      frames++;
+    }
+    assert.equal(weight, frames - 1, "FileHeader WEIGHT matches exact record count after deletion");
+    const noop = WaffleSourceCopy.prepare(re.documents[0], re.library, out.bytes, {project: re});
+    assert.deepEqual(Buffer.from(noop.bytes), Buffer.from(out.bytes));
+    console.log("PASS SchDoc component deletion & OWNERINDEX remapping & WEIGHT update");
+  }
+
+  // 6C: Add new schematic components (fresh library resistor + duplicated part, rotated & mirrored, Unicode value)
+  {
+    const prj = clone(base), doc = prj.documents[0];
+    const beforeParts = doc.items.filter(i => i.kind === "part").length;
+    const resDef = clone(WaffleParts.catalogue.find(d => d.prefix === "R"));
+    resDef.id = Waffle.id();
+    resDef.footprintName = "R_0603";
+    resDef.parameters = {MPN: "RC0603FR-074K7L"};
+    prj.library.push(resDef);
+    const addedRes = {
+      id: Waffle.id(), kind: "part", def: resDef.id,
+      ref: "R901", value: "4.7 kΩ", x: 120, y: -80, angle: 90, mirror: true, pinNets: {}
+    };
+    const c2Orig = doc.items.find(i => i.kind === "part" && i.ref === "C2");
+    const addedCap = {...clone(c2Orig), id: Waffle.id(), ref: "C901", value: "100 nF", x: 140, y: -80, angle: 180};
+    delete addedCap.schSource; delete addedCap.altiumSourceId;
+    doc.items.push(addedRes, addedCap);
+
+    const out = WaffleSourceCopy.prepare(doc, prj.library, pidpSchBytes, {project: prj});
+    const re = readSch(out.name, out.bytes);
+    assert.equal(re.documents[0].items.filter(i => i.kind === "part").length, beforeParts + 2);
+    const rRes = re.documents[0].items.find(i => i.kind === "part" && i.ref === "R901");
+    const rCap = re.documents[0].items.find(i => i.kind === "part" && i.ref === "C901");
+    assert.ok(rRes && rRes.value === "4.7 kΩ" && closeAng(rRes.angle, 90) && rRes.mirror === true);
+    assert.equal(re.library.find(d => d.id === rRes.def).footprintName, "R_0603");
+    assert.ok(rCap && rCap.value === "100 nF" && closeAng(rCap.angle, 180));
+    const noop = WaffleSourceCopy.prepare(re.documents[0], re.library, out.bytes, {project: re});
+    assert.deepEqual(Buffer.from(noop.bytes), Buffer.from(out.bytes));
+    console.log("PASS SchDoc added components (fresh library + duplicated + Unicode + rotate/mirror)");
+  }
+
+  // 6D: Combined SchDoc multi-edit sequence (delete + rotate/mirror + rename + add in one save)
+  {
+    const prj = clone(base), doc = prj.documents[0];
+    const r1 = doc.items.find(i => i.kind === "part" && i.ref === "R1");
+    doc.items.splice(doc.items.indexOf(r1), 1);
+    const c2 = doc.items.find(i => i.kind === "part" && i.ref === "C2");
+    c2.angle = ((c2.angle || 0) + 90) % 360; c2.mirror = !c2.mirror; c2.ref = "C202"; c2.value = "2.2 µF";
+    const capDef = clone(WaffleParts.catalogue.find(d => d.prefix === "C"));
+    capDef.id = Waffle.id();
+    capDef.footprintName = "C_0402";
+    prj.library.push(capDef);
+    doc.items.push({id: Waffle.id(), kind: "part", def: capDef.id, ref: "C999", value: "10 µF", x: 150, y: -90, angle: 270, pinNets: {}});
+
+    const out = WaffleSourceCopy.prepare(doc, prj.library, pidpSchBytes, {project: prj});
+    const re = readSch(out.name, out.bytes);
+    const rd = re.documents[0];
+    assert.equal(rd.items.find(i => i.kind === "part" && i.ref === "R1"), undefined);
+    const rC202 = rd.items.find(i => i.kind === "part" && i.ref === "C202");
+    assert.ok(rC202 && rC202.value === "2.2 µF" && closeAng(rC202.angle, c2.angle) && !!rC202.mirror === !!c2.mirror);
+    const rC999 = rd.items.find(i => i.kind === "part" && i.ref === "C999");
+    assert.ok(rC999 && rC999.value === "10 µF" && closeAng(rC999.angle, 270));
+    const noop = WaffleSourceCopy.prepare(rd, re.library, out.bytes, {project: re});
+    assert.deepEqual(Buffer.from(noop.bytes), Buffer.from(out.bytes));
+    console.log("PASS SchDoc combined multi-edit sequence (delete + rotate/mirror + rename + add)");
+  }
+}
+
+// ============================================================================
+// 7. PCB: Pin-net-only edit (part.pinNets updated without mutating def.footprint.pads)
+// ============================================================================
+{
+  const prj = readPcb("PiDP11IOExpander.PcbDoc", pidpPcbBytes);
+  const doc = prj.documents[0];
+  const u1 = doc.items.find(i => i.kind === "part" && i.ref === "U1");
+  u1.pinNets = {...u1.pinNets, "1": "PINNET_ONLY_NEW"};
+  const out = WaffleSourceCopy.prepare(doc, prj.library, pidpPcbBytes, {project: prj});
+  const re = readPcb(out.name, out.bytes);
+  const rU1 = re.documents[0].items.find(i => i.kind === "part" && i.ref === "U1");
+  assert.equal(rU1.pinNets["1"], "PINNET_ONLY_NEW");
+  console.log("PASS PCB pin-net-only edit (part.pinNets without footprint pad mutation)");
+}
+
+// ============================================================================
+// 8. PCB: Arbitrary-angle rotation (37.5° -> 0°) covering ALL owned primitive kinds
+// ============================================================================
+{
+  const prj = readPcb("PiDP11IOExpander.PcbDoc", pidpPcbBytes);
+  const doc = prj.documents[0];
+  const richDef = {
+    id: Waffle.id(), name: "W5_ALL_PRIMS", category: "PCB footprints", prefix: "M", value: "ALLPRIMS",
+    footprint: {
+      name: "W5_ALL_PRIMS",
+      pads: [
+        {kind: "pad", number: "1", x: -2.0, y: 0, w: 1.5, h: 1.0, shape: "roundrect", roundrectRadiusRatio: 0.25, angle: 15, layer: "Top"},
+        {kind: "pad", number: "2", x: 2.0, y: 0, w: 2.0, h: 1.6, shape: "round", drill: 0.8, slotLength: 1.4, slotAngle: 20, angle: 0, layer: "Multi", plated: true}
+      ],
+      shapes: [
+        {kind: "path", points: [[-3, -2], [3, -2], [3, 2], [-3, 2]], closed: true, fill: false, width: 0.15, layer: "Silk", style: "silk"},
+        {kind: "path", points: [[1, 0], [Math.SQRT1_2, -Math.SQRT1_2], [0, -1]], arc: {kind: "arc", c: [0, 0], r: 1, start: 0, end: 90, ccw: true}, closed: false, fill: false, width: 0.15, layer: "Silk", style: "silk"},
+        {kind: "path", points: [[-0.6, -0.4], [0.6, -0.4], [0.6, 0.4], [-0.6, 0.4]], closed: true, fill: true, fillRect: true, width: 0.05, layer: "Top", style: "body"},
+        (() => {
+          const contour = [
+            {kind: "line", a: [-1.5, 0.6], b: [1.5, 0.6]},
+            {kind: "arc", c: [1.5, 1.2], r: 0.6, start: 90, end: 270, ccw: false},
+            {kind: "line", a: [1.5, 1.8], b: [-1.5, 1.8]},
+            {kind: "line", a: [-1.5, 1.8], b: [-1.5, 0.6]}
+          ];
+          const cutouts = [[
+            {kind: "line", a: [-0.4, 0.9], b: [0.4, 0.9]},
+            {kind: "line", a: [0.4, 0.9], b: [0.4, 1.5]},
+            {kind: "line", a: [0.4, 1.5], b: [-0.4, 1.5]},
+            {kind: "line", a: [-0.4, 1.5], b: [-0.4, 0.9]}
+          ]];
+          return {kind: "path", points: WaffleBoardShape.flattenContour(contour), closed: true, fill: true, width: 0, layer: "Top", style: "body",
+            regionShape: {version: 1, contour, cutouts}};
+        })(),
+        {kind: "text", x: 0, y: -2.6, text: "RICH", size: 0.9, width: 0.12, angle: 0, layer: "Silk", style: "silk"}
+      ]
+    }
+  };
+  prj.library.push(richDef);
+  doc.items.push({
+    id: Waffle.id(), kind: "part", def: richDef.id, ref: "M1", value: "ALLPRIMS",
+    x: 45, y: -25, angle: 0, layer: "Top", pinNets: {"1": "GND"},
+    bodies3d: [{
+      type: "extruded", layer: "Mechanical 13", side: "Top", ownerSide: "Top",
+      rings: [[[-3, -2], [3, -2], [3, 2], [-3, 2]]],
+      identifier: "RICH_BODY", modelId: WaffleAltiumRecords.guid("rich-body"),
+      at: [0, 0], angle: 0, rotation: [0, 0, 0], dz: 0, minZ: 0, maxZ: 3.0, color: 0x445566, opacity: 1
+    }]
+  });
+  const baseOut = WaffleSourceCopy.prepare(doc, prj.library, pidpPcbBytes, {project: prj});
+  const step1Prj = readPcb(baseOut.name, baseOut.bytes);
+  const m1 = step1Prj.documents[0].items.find(i => i.kind === "part" && i.ref === "M1");
+  m1.angle = 37.5; m1.x += 1.25; m1.y -= 0.75;
+  const rotOut = WaffleSourceCopy.prepare(step1Prj.documents[0], step1Prj.library, baseOut.bytes, {project: step1Prj});
+  const step2Prj = readPcb(rotOut.name, rotOut.bytes);
+  const m1Rot = step2Prj.documents[0].items.find(i => i.kind === "part" && i.ref === "M1");
+  assert.ok(closeAng(m1Rot.angle, 37.5) && close(m1Rot.x, 46.25, 1e-5) && close(m1Rot.y, -25.75, 1e-5));
+  const m1Def = step2Prj.library.find(d => d.id === m1Rot.def);
+  assert.equal(m1Def.footprint.pads.length, 2);
+  assert.ok(m1Def.footprint.shapes.some(s => s.fill && s.points?.length === 5), "fill preserved");
+  assert.ok(m1Def.footprint.shapes.some(s => s.arc?.kind === "arc"), "arc preserved");
+  assert.ok(m1Def.footprint.shapes.some(s => s.regionShape?.cutouts?.length === 1), "region with arc edge + hole preserved");
+  assert.ok(m1Def.footprint.shapes.some(s => s.kind === "text" && s.text === "RICH"), "text preserved");
+  assert.equal(m1Rot.bodies3d.length, 1);
+
+  // Rotate M1 back to 0°!
+  m1Rot.angle = 0;
+  const backOut = WaffleSourceCopy.prepare(step2Prj.documents[0], step2Prj.library, rotOut.bytes, {project: step2Prj});
+  const step3Prj = readPcb(backOut.name, backOut.bytes);
+  const m1Back = step3Prj.documents[0].items.find(i => i.kind === "part" && i.ref === "M1");
+  assert.ok(closeAng(m1Back.angle, 0));
+  console.log("PASS PCB arbitrary-angle rotation (37.5° -> 0°) with all primitive kinds (pad/track/arc/fill/text/region+arc+hole/3D body)");
+}
+
+console.log("ALL W5 ALTIUM BINARY SOURCE-COPY EDIT TESTS PASSED.");

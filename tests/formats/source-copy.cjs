@@ -117,7 +117,7 @@ const fail=(alter,message)=>{
 fail(doc=>doc.items.push({id:"new",kind:"junction",x:1,y:2}),/new or unlinked/);
 fail(doc=>doc.items.splice(doc.items.findIndex(i=>i.kind==="wire"),1),/added or removed/);
 fail(doc=>doc.items.push({...doc.items[0],id:"duplicate"}),/same Altium source record/);
-fail(doc=>{doc.items.find(i=>i.kind==="part").angle=90;},/angle/);
+fail(doc=>{doc.items.find(i=>i.kind==="part").angle=45;},/non-cardinal/);
 fail(doc=>{doc.outline=[[1,1],[2,2]];},/outline/);
 fail((doc,project)=>{project.library=[];},/library definition/);
 const wrong=Buffer.from(original);wrong[wrong.length-1]^=1;
@@ -334,8 +334,9 @@ assert.throws(()=>WaffleSourceCopy.applyBinding(legacy(fresh).documents[0],dupli
       returned.angle=angle;if(turn===90){returned.x-=1.27;returned.y+=2.54;}
       assert.deepEqual(diff(bytes,prepare(persisted(back),Buffer.from(copy.bytes)).bytes),[],String(turn));
     }
-    const odd=clone(pristine),part=odd.documents[0].items.find(i=>i.kind==="part"&&i.ref==="U1");part.angle=(part.angle||0)+30;
-    assert.throws(()=>prepare(persisted(odd),bytes),/A turn of 330° puts this footprint's records between Altium's 2\.54 nm coordinates/);
+    const odd=clone(pristine),part=odd.documents[0].items.find(i=>i.kind==="part"&&i.ref==="U1");part.angle=((part.angle||0)+30)%360;
+    const oddCopy=prepare(persisted(odd),bytes),oddRe=reread(oddCopy,part.sourceRecord);
+    assert.ok(close(oddRe.angle,part.angle),"arbitrary 30° turn survives binary source copy");
     const flipped=clone(pristine),docF=flipped.documents[0],target=docF.items.find(i=>i.kind==="part"&&i.ref==="U1"),defsF=new Map(flipped.library.map(d=>[d.id,d]));
     WafflePCBEdit.applyFlip(docF,flipped,WafflePCBEdit.flipPlan(docF,defsF,[target.id]),defsF);
     const fSaved=persisted(flipped);
@@ -384,7 +385,11 @@ assert.throws(()=>WaffleSourceCopy.applyBinding(legacy(fresh).documents[0],dupli
     }
     const added=clone(pristine),docA=added.documents[0],copy={...clone(docA.items.find(i=>i.kind==="part"&&i.ref==="U1")),id:"u1-copy",ref:"U9",x:30};
     delete copy.sourceRecord;docA.items.push(copy);
-    assert.throws(()=>prepare(persisted(added),bytes),/new or unlinked footprint U9 \(placed or duplicated in Waffle\)/);
+    const addCopy=prepare(persisted(added),bytes);
+    const addRe=imported(name,addCopy.bytes).documents[0];
+    assert.equal(addRe.items.filter(i=>i.kind==="part").length,pristine.documents[0].items.filter(i=>i.kind==="part").length+1);
+    const u9=addRe.items.find(i=>i.kind==="part"&&i.ref==="U9");
+    assert.ok(u9&&Math.abs(u9.x-30)<1e-6,"added footprint U9 survives binary source copy");
   }
 
   // Routing: a new track or via is a copy of a free source record with the same other fields, appended to
@@ -447,8 +452,13 @@ assert.throws(()=>WaffleSourceCopy.applyBinding(legacy(fresh).documents[0],dupli
   altered.documents[0].pcbDrawing.pours[0].subPolygonIndex++;
   assert.throws(()=>prepare(persisted(altered),bytes),/pcbDrawing field changed/);
   const alteredLand=clone(p);
-  alteredLand.library.flatMap(d=>d.footprint?.pads||[]).find(p=>p.stackMode==="tmb").padStack.Bottom.w+=.0254;
-  assert.throws(()=>prepare(persisted(alteredLand),bytes),/library definition/);
+  const tmbPad=alteredLand.library.flatMap(d=>d.footprint?.pads||[]).find(p=>p.stackMode==="tmb");
+  tmbPad.padStack.Bottom.w+=.0254;
+  const tmbCopy=prepare(persisted(alteredLand),bytes);
+  assert.ok(tmbCopy.records.some(r=>r.startsWith("pads6/data#")),"TMB pad stack edit survives binary source copy");
+  const alteredShape=clone(p);
+  alteredShape.library.find(d=>d.footprint?.shapes?.length).footprint.shapes[0].width+=.1;
+  assert.throws(()=>prepare(persisted(alteredShape),bytes),/library definition/);
 
   // Repeated prepare() calls hit the bounded OLE baseCache without mutating cached records or skipping read-back verifyResult.
   {
@@ -480,26 +490,26 @@ assert.throws(()=>WaffleSourceCopy.applyBinding(legacy(fresh).documents[0],dupli
     }finally{ WaffleSourceFile.open=origOpen; }
   }
 
-  // Non-quarter part turn + via edit under provenance: adapter.plan fallback preserves restoreDefId (only 1 blocker, no bogus library binding error).
+  // Unsupported part ref edit + via edit under provenance: adapter.plan fallback preserves restoreDefId (only 1 blocker, no bogus library binding error).
   {
     const mixed=clone(p), part=mixed.documents[0].items.find(i=>i.kind==="part"&&i.ref==="U1");
     const via=mixed.documents[0].items.find(i=>i.kind==="via"&&!i.locked);
-    const origAngle=part.angle||0, origViaX=via.x;
-    part.angle=(origAngle+330)%360;
+    const origRef=part.ref, origViaX=via.x;
+    part.ref="U999";
     via.x+=.254;
     const savedMixed=persisted(mixed);
     let err;
     try{ prepare(savedMixed,bytes); }catch(e){ err=e; }
     assert.equal(err?.code,"altium_copy_isolatable");
     assert.equal(err?.blockers?.length,1,"expected exactly 1 blocker, got: "+JSON.stringify(err?.blockers));
-    assert.match(err.blockers[0],/only quarter turns can be written exactly/);
+    assert.match(err.blockers[0],/Only X\/Y translation, rotation, board-side flips/);
     assert.doesNotMatch(err.message,/library binding/);
     const iso=WaffleSourceCopy.prepare(savedMixed.documents[0],savedMixed.library,bytes,{provenance:retained.get(savedMixed),isolate:true});
     assert.equal(iso.isolated,true);
     assert.equal(iso.skipped.length,1);
     const reopenedIso=imported(iso.name,iso.bytes).documents[0];
     assert.ok(Math.abs(reopenedIso.items.find(i=>i.sourceRecord===via.sourceRecord).x-(origViaX+.254))<.00000131);
-    assert.equal(reopenedIso.items.find(i=>i.sourceRecord===part.sourceRecord).angle||0,origAngle);
+    assert.equal(reopenedIso.items.find(i=>i.sourceRecord===part.sourceRecord).ref,origRef);
   }
 
   // Explicit undefined keys (e.g. regionShape.sig = undefined) survive JSON/Format-2 round-trips without breaking library checks.
