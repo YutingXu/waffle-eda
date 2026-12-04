@@ -398,7 +398,7 @@ module.exports = async function panelsMenu(browser) {
     const barRows = await sub.locator("[data-dock-target], [data-action=toggle-left]").evaluateAll(nodes => nodes.filter(n => n.getClientRects().length).map(n => {
       const range = document.createRange(); range.selectNodeContents(n.firstChild?.nodeType === 3 ? n : n.querySelector("span") || n);
       const r = range.getClientRects()[0];
-      return {checked:n.getAttribute("aria-checked") === "true" || n.dataset.checked === "true", x:Math.round(r.left - n.getBoundingClientRect().left)};
+      return {checked:n.getAttribute("aria-checked") === "true", x:Math.round(r.left - n.getBoundingClientRect().left)};
     }));
     await page.keyboard.press("Escape"); await page.keyboard.press("Escape");
     assert.ok(barRows.some(r => r.checked) && barRows.some(r => !r.checked), "Window › Panels has checked and unchecked rows");

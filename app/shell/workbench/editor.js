@@ -1703,17 +1703,21 @@
   const prefOut=(k,v)=>{if(k)globalThis.WafflePref?.set(k,v);}; // menu toggles -> Preferences
   function syncChecks(){try{
     const S=globalThis.WaffleSchPlace,auto=S?S.prefs().autoIncrement:globalThis.WafflePref?.get("general.autoIncrement",true)!==false;
+    const snapObj=pcbEdit?!!pcbEdit.snapPrefs?.objects:globalThis.WafflePref?.get("pcb.snapObjects",true)!==false;
+    const dockActive=!!globalThis.WaffleDock?.current?.();
     const on={"drag-reroute-toggle":dragPrefs.enabled,"smart-guides":smartGuides,"designators-follow":designatorFollow,"sch-hop-overs":!!doc()?.hopOvers,
       grid,"toggle-left":!document.body.classList.contains("hide-left"),"toggle-right":!document.body.classList.contains("hide-right"),messages:!!globalThis.WaffleMessages?.isOpen?.(),"library-panel":document.body.classList.contains("library-panel-open"),"scripting-console":document.body.classList.contains("script-console-open"),
       "view-planning":pcb()&&!in3D(activePane)&&!!globalThis.WaffleStackup?.isPlanning?.(),"view-3d":pcb()&&in3D(activePane),"view-2d":pcb()&&!in3D(activePane)&&!globalThis.WaffleStackup?.isPlanning?.(),/* integ-checks */
-      hud:!!pcbEdit?.state?.hud,"snap-object":!!pcbEdit?.snapPrefs?.objects,unrouted:showUnrouted,"gerber-overlay":!!globalThis.WaffleGerberOverlay?.state?.()?.active,"sch-auto-increment":auto};
+      hud:!!pcbEdit?.state?.hud,"snap-object":snapObj,unrouted:showUnrouted,"gerber-overlay":!!globalThis.WaffleGerberOverlay?.state?.()?.active,"sch-auto-increment":auto};
     checkedMenuControls??=".menu-items :is("+actionSelector(Object.keys(on))+")";
     for(const n of document.querySelectorAll(checkedMenuControls)){
+      if(dockActive&&n.hasAttribute("data-dock-target"))continue;
       const checked=String(!!on[n.dataset.action]);
       chromeAttribute(n,"role","menuitemcheckbox");
       chromeAttribute(n,"aria-checked",checked);
       if(n.hasAttribute("data-checkable"))chromeAttribute(n,"data-checked",checked);
     }
+    if(dockActive)globalThis.WaffleDock.syncMenus?.();
   }catch{}}
   function schObjects(a){const S=globalThis.WaffleSchObjects;if(!S){info("This feature is unavailable in this build.");return;}Promise.resolve(S.command(a,schCtx())).catch(e=>info(e.message));}
   // A command that throws is rolled back unless it recorded a step (edit() rolls back its own).
@@ -2608,6 +2612,7 @@
   function installPCBEdit(){
     if(pcbEdit || !globalThis.WafflePCBEdit)return;
     pcbEdit=WafflePCBEdit.install(pcbEditContext);
+    syncChecks();
     inspectInBackground();
   }
   // Navigation host for palette.js, crossprobe.js, drc-view.js, nets-panel.js and pcb-list.js.

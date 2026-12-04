@@ -619,7 +619,10 @@ globalThis.WaffleDock = (() => {
   }
   function collapse(side, hide) {
     D.body.classList.toggle("hide-" + side, hide);
-    for (const t of D.querySelectorAll('[data-action="toggle-' + side + '"]')) t.setAttribute("aria-expanded", String(!hide));
+    for (const t of D.querySelectorAll('[data-action="toggle-' + side + '"]')) {
+      if (t.getAttribute("role") !== "menuitemcheckbox" && !t.hasAttribute("data-checkable")) t.setAttribute("aria-expanded", String(!hide));
+    }
+    if (L) syncMenus();
     try {globalThis.dispatchEvent(new Event("resize"));} catch {}
   }
 
@@ -1277,7 +1280,7 @@ globalThis.WaffleDock = (() => {
   init();
 
   return {BUILTINS, KNOWN, MIN, builtin, normalize, locate, remove, move, place, activate, isCustom,
-    register, adopt, apply, applyBuiltin, applyNamed, moveTo, focusPart, toggle, reveal, zen, render,
+    register, adopt, apply, applyBuiltin, applyNamed, moveTo, focusPart, toggle, reveal, zen, render, syncMenus,
     reopen, current: () => L && clone(L), panels: () => [...reg.values()].map(p => ({id: p.id, title: title(p), open: isOpen(p), startup: !!p.startup, where: locate(L, p.id)?.where || null})),
     hitTest: (x, y) => {const was = drag; drag = drag || {id: ""}; try {return hitTest(x, y);} finally {drag = was;}}};
 })();

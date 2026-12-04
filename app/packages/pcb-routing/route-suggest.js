@@ -551,15 +551,18 @@ globalThis.WaffleRouteSuggest = (() => {
     add({id: "route-suggest-toggle", title: "Toggle route suggestions", category: "Routing", when: "pcb"});
     add({id: "route-habits", title: "Routing habits…", category: "Routing", when: "pcb"});
   }
-  function syncMenu() { const b = globalThis.document?.querySelector?.('[data-action="route-suggest-toggle"]'); if (b) b.setAttribute("aria-checked", String(enabled())); }
+  function syncMenu() { globalThis.WaffleNavCommon?.setChecked?.("route-suggest-toggle", enabled()); }
   function install() {
     const H = host(); if (S.installed || !H) return;
     S.installed = true;
     registerCommands();
     const N = globalThis.WaffleNavCommon;
-    N?.menuItem?.("route", "route-suggest-toggle", "Route Suggestions", {after: "drag-reroute-toggle", scope: "pcb", checkable: true});
+    N?.menuItem?.("route", "route-suggest-toggle", "Route Suggestions", {after: "drag-reroute-toggle", scope: "pcb", checkable: true, checked: enabled()});
     N?.menuItem?.("route", "route-habits", "Routing Habits…", {after: "route-suggest-toggle", scope: "pcb"});
     syncMenu();
+    const watchPrefs = P => P?.on?.("routing.suggest", ({key}) => { if (key === PREFS.on) { syncMenu(); if (!enabled()) clear(); } });
+    if (globalThis.WafflePrefs) watchPrefs(globalThis.WafflePrefs);
+    else globalThis.WaffleLazy?.need?.("WafflePrefs")?.then?.(watchPrefs, () => {});
     // Clicks and keys change a live route's anchor without moving the pointer.
     const later = e => {
       if (e.target === host()?.canvas?.()) setTimeout(() => probe(S.lastPointer), 0);

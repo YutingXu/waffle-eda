@@ -250,15 +250,20 @@ globalThis.WaffleWorkbench = (() => {
   const narrow=matchMedia("(max-width:620px)");
   let desktopPanels={left:false,right:false};
   function viewportChanged(event){
+    const dockActive=!!globalThis.WaffleDock?.current?.();
     for(const side of ["left","right"]){
       const hidden="hide-"+side;
       if(event.matches){
         desktopPanels[side]=document.body.classList.contains(hidden);
         document.body.classList.add(hidden);
       }else document.body.classList.toggle(hidden,desktopPanels[side]);
-      const expanded=String(!document.body.classList.contains(hidden));
-      for(const toggle of document.querySelectorAll('[data-action="toggle-'+side+'"]'))toggle.setAttribute("aria-expanded",expanded);
+      const open=!document.body.classList.contains(hidden),expanded=String(open);
+      for(const toggle of document.querySelectorAll('[data-action="toggle-'+side+'"]')){
+        if(toggle.getAttribute("role")!=="menuitemcheckbox"&&!toggle.hasAttribute("data-checkable"))toggle.setAttribute("aria-expanded",expanded);
+      }
+      if(!dockActive)globalThis.WaffleNavCommon?.setChecked?.("toggle-"+side,open);
     }
+    if(dockActive)globalThis.WaffleDock.syncMenus?.();
   }
   if(narrow.addEventListener)narrow.addEventListener("change",viewportChanged);
   else narrow.addListener?.(viewportChanged);

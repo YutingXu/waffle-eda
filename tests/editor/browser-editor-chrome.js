@@ -565,6 +565,10 @@ async function menuCheckboxes(browser,url) {
     await page.waitForFunction(()=>WaffleNavHost.doc()?.kind==="pcb");
     const cold = await page.evaluate(()=>{
       const items = [...document.querySelectorAll(".menubar .menu-items [data-checkable]")];
+      const stateOf = action => {
+        const n = document.querySelector(`.menubar [data-action="${action}"]`);
+        return n ? [n.getAttribute("role"), n.getAttribute("aria-checked"), n.getAttribute("data-checked")] : null;
+      };
       return {
         syncChecks: typeof WaffleNavHost.syncChecks === "function",
         count: items.length,
@@ -572,11 +576,22 @@ async function menuCheckboxes(browser,url) {
         badChecked: items.filter(n=>!["true","false"].includes(n.getAttribute("aria-checked"))).map(n=>n.dataset.action),
         badLabel: items.filter(n=>/\((?:on|off)\)$/.test(n.getAttribute("aria-label")||"")).map(n=>[n.dataset.action,n.getAttribute("aria-label")]),
         badAria: items.filter(n=>n.hasAttribute("aria-pressed")||n.hasAttribute("aria-expanded")).map(n=>n.dataset.action),
+        stubs: {
+          insights: stateOf("insights-markers"),
+          drcOnline: stateOf("drc-online"),
+          rooms: stateOf("rooms-show"),
+          snapObject: stateOf("snap-object"),
+          splitFollow: stateOf("split-follow")
+        },
         unloaded: {
           nets: !globalThis.WaffleNetsPanel,
           drcMarkers: !globalThis.WaffleDRCMarkers,
           timing: !globalThis.WaffleTimingVision,
-          gerber: !globalThis.WaffleGerberOverlay
+          gerber: !globalThis.WaffleGerberOverlay,
+          splitFollow: !globalThis.WaffleSplitFollow,
+          insights: !globalThis.WaffleInsightsUI,
+          drcView: !globalThis.WaffleDRCView,
+          workflows: !globalThis.WaffleEditorWorkflows
         }
       };
     });
@@ -586,7 +601,16 @@ async function menuCheckboxes(browser,url) {
     assert.deepEqual(cold.badChecked, [], "every checkable menu item has aria-checked true/false on cold start");
     assert.deepEqual(cold.badLabel, [], "checkable menu items do not append (on)/(off) to aria-label");
     assert.deepEqual(cold.badAria, [], "checkable menu items do not carry stray aria-pressed or aria-expanded");
-    assert.deepEqual(cold.unloaded, {nets:true,drcMarkers:true,timing:true,gerber:true}, "overlay modules start unloaded");
+    assert.deepEqual(cold.stubs, {
+      insights: ["menuitemcheckbox", "true", "true"],
+      drcOnline: ["menuitemcheckbox", "true", "true"],
+      rooms: ["menuitemcheckbox", "true", "true"],
+      snapObject: ["menuitemcheckbox", "true", "true"],
+      splitFollow: ["menuitemcheckbox", "true", "true"]
+    }, "default-on lazy stubs and static toggles initialize checked on cold start");
+    assert.deepEqual(cold.unloaded, {
+      nets:true, drcMarkers:true, timing:true, gerber:true, splitFollow:true, insights:true, drcView:true, workflows:true
+    }, "lazy modules start unloaded");
 
     const openOverlays = async () => {
       const view = page.locator('.menubar .work-menu[data-menu="view"]');
@@ -634,18 +658,121 @@ async function menuCheckboxes(browser,url) {
       await page.keyboard.press("Escape");
     };
 
+    // Exercise unrouted BEFORE WaffleNetsPanel loads so editor.js:syncChecks() alone is verified.
+    assert.equal(await page.evaluate(()=>!!globalThis.WaffleNetsPanel), false, "WaffleNetsPanel stays cold before unrouted toggle");
+    await verifyToggle("unrouted", "false", "true");
+    assert.equal(await page.evaluate(()=>!!globalThis.WaffleNetsPanel), false, "toggling unrouted does not load WaffleNetsPanel");
+
+    // Cold split-follow click: starts checked ("true"), first click loads WaffleSplitFollow and toggles to "false".
+    const winMenu = page.locator('.menubar .work-menu[data-menu="window"]');
+    await winMenu.locator(":scope > summary").click();
+    await winMenu.locator('[data-action="split-follow"]').click();
+    await page.waitForFunction(()=>{
+      const n = document.querySelector('.menubar [data-action="split-follow"]');
+      return !!globalThis.WaffleSplitFollow && n?.getAttribute("aria-checked") === "false" && n?.getAttribute("data-checked") === "false";
+    });
+    await winMenu.locator(":scope > summary").click();
+    await winMenu.locator('[data-action="split-follow"]').click();
+    await page.waitForFunction(()=>{
+      const n = document.querySelector('.menubar [data-action="split-follow"]');
+      return n?.getAttribute("aria-checked") === "true" && n?.getAttribute("data-checked") === "true";
+    });
+
     await verifyToggle("net-colours", "false", "true");
     await verifyToggle("drc-markers", "false", "true");
     await verifyToggle("timing-vision", "true", "false");
-    const liveItem = await page.evaluate(()=>{
-      const n = document.querySelector('#sub-view-overlays [data-action="timing-vision-live"]');
-      return n ? [n.getAttribute("role"), n.getAttribute("aria-checked"), n.getAttribute("data-checked"), n.getAttribute("aria-label")] : null;
-    });
-    assert.deepEqual(liveItem, ["menuitemcheckbox", "true", "true", null], "dynamically added checkable overlay item exposes checkbox ARIA state");
+    // Dynamically installed timing-vision-live exposes checkbox ARIA state and toggles cleanly.
+    await verifyToggle("timing-vision-live", "false", "true");
     await verifyToggle("gerber-overlay", "true", "false");
 
-    // Verify syncChecks keeps aria-checked and data-checked aligned without drift.
-    await verifyToggle("unrouted", "false", "true");
+    // lazyRetry(): messages hits workflow() -> lazyRetry("messages", "WaffleEditorWorkflows") and syncs checkboxes.
+    assert.equal(await page.evaluate(()=>!!globalThis.WaffleEditorWorkflows), false, "WaffleEditorWorkflows starts cold");
+    await page.evaluate(()=>WaffleNavHost.act("messages"));
+    await page.waitForFunction(()=>{
+      const n = document.querySelector('.menubar [data-action="messages"]');
+      return !!globalThis.WaffleEditorWorkflows && n?.getAttribute("aria-checked") === "true" && n?.getAttribute("data-checked") === "true";
+    });
+    await page.evaluate(()=>WaffleNavHost.act("messages"));
+    await page.waitForFunction(()=>{
+      const n = document.querySelector('.menubar [data-action="messages"]');
+      return n?.getAttribute("aria-checked") === "false" && n?.getAttribute("data-checked") === "false";
+    });
+
+    // scripting-console uses menuitemcheckbox without stray aria-pressed.
+    await page.evaluate(()=>WaffleNavHost.act("scripting-console"));
+    await page.waitForFunction(()=>{
+      const n = document.querySelector('.menubar [data-action="scripting-console"]');
+      return n?.getAttribute("aria-checked") === "true" && n?.getAttribute("data-checked") === "true" && !n.hasAttribute("aria-pressed");
+    });
+    await page.evaluate(()=>WaffleNavHost.act("scripting-console"));
+    await page.waitForFunction(()=>{
+      const n = document.querySelector('.menubar [data-action="scripting-console"]');
+      return n?.getAttribute("aria-checked") === "false" && n?.getAttribute("data-checked") === "false" && !n.hasAttribute("aria-pressed");
+    });
+
+    // Dynamic Datasheet item from editor-command-host.js initializes as menuitemcheckbox.
+    await page.evaluate(async ()=>{
+      const P = await WaffleLazy.need("WafflePrefs");
+      P.set("butter.datasheets", true);
+    });
+    await page.waitForFunction(()=>!!document.querySelector('#sub-window-panels [data-dock-target="datasheet"]'));
+    const datasheetState = await page.evaluate(()=>{
+      const n = document.querySelector('#sub-window-panels [data-dock-target="datasheet"]');
+      return [n.getAttribute("role"), n.getAttribute("aria-checked"), n.getAttribute("data-checked")];
+    });
+    assert.deepEqual(datasheetState, ["menuitemcheckbox", "false", "false"], "dynamic Datasheet item exposes checkbox ARIA state");
+    await page.evaluate(()=>WafflePrefs.set("butter.datasheets", false));
+
+    // route-suggest-toggle keeps aria-checked and data-checked aligned across action and Preferences changes.
+    await page.evaluate(async ()=>{ await WaffleLazy.need("WaffleRouteSuggest"); });
+    await page.waitForFunction(()=>!!document.querySelector('.menubar [data-action="route-suggest-toggle"]'));
+    const routeSuggestState = () => page.evaluate(()=>{
+      const n = document.querySelector('.menubar [data-action="route-suggest-toggle"]');
+      return [n.getAttribute("role"), n.getAttribute("aria-checked"), n.getAttribute("data-checked")];
+    });
+    assert.deepEqual(await routeSuggestState(), ["menuitemcheckbox", "true", "true"], "route-suggest-toggle starts checked");
+    await page.evaluate(()=>WaffleNavHost.act("route-suggest-toggle"));
+    assert.deepEqual(await routeSuggestState(), ["menuitemcheckbox", "false", "false"], "route-suggest-toggle action syncs both attributes");
+    await page.evaluate(()=>WafflePrefs.set("routing.suggest", true));
+    assert.deepEqual(await routeSuggestState(), ["menuitemcheckbox", "true", "true"], "routing.suggest preference change syncs menu checkbox");
+
+    // Dock-owned [data-dock-target] items: closing Properties while Components stays open in right dock
+    // must keep toggle-right unchecked even after editor.js:syncChecks() runs.
+    await page.waitForFunction(()=>!!globalThis.WaffleDock?.current?.());
+    const dockSync = await page.evaluate(()=>{
+      if (!WaffleDock.panels().find(p=>p.id==="components")?.open) WaffleDock.toggle("components");
+      if (WaffleDock.panels().find(p=>p.id==="properties")?.open) WaffleDock.toggle("properties");
+      WaffleNavHost.syncChecks();
+      const right = document.querySelector('.menubar [data-action="toggle-right"]');
+      return {
+        rightHidden: document.body.classList.contains("hide-right"),
+        propsOpen: !!WaffleDock.panels().find(p=>p.id==="properties")?.open,
+        compOpen: !!WaffleDock.panels().find(p=>p.id==="components")?.open,
+        ariaChecked: right.getAttribute("aria-checked"),
+        dataChecked: right.getAttribute("data-checked")
+      };
+    });
+    assert.deepEqual(dockSync, {rightHidden:false, propsOpen:false, compOpen:true, ariaChecked:"false", dataChecked:"false"},
+      "syncChecks delegates [data-dock-target] items to WaffleDock without overwriting closed Properties");
+
+    // No aria-expanded on menuitemcheckbox after dock sidebar collapse or narrow viewport (max-width: 620px).
+    await page.evaluate(()=>{
+      if (WaffleDock.panels().find(p=>p.id==="projects")?.open) WaffleDock.toggle("projects");
+    });
+    await page.setViewportSize({width:600, height:800});
+    await page.waitForFunction(()=>document.body.classList.contains("hide-left") && document.body.classList.contains("hide-right"));
+    const narrowCheck = await page.evaluate(()=>{
+      const badExpanded = [...document.querySelectorAll(".menubar .menu-items [role=menuitemcheckbox]")].filter(n=>n.hasAttribute("aria-expanded")).map(n=>n.dataset.action);
+      const left = document.querySelector('.menubar [data-action="toggle-left"]');
+      const right = document.querySelector('.menubar [data-action="toggle-right"]');
+      return {
+        badExpanded,
+        left: [left.getAttribute("aria-checked"), left.getAttribute("data-checked")],
+        right: [right.getAttribute("aria-checked"), right.getAttribute("data-checked")]
+      };
+    });
+    assert.deepEqual(narrowCheck, {badExpanded:[], left:["false","false"], right:["false","false"]},
+      "dock collapse and narrow viewport never stamp aria-expanded on menuitemcheckboxes and keep state synced");
     assert.deepEqual(errors, [], "no page errors during checkable menu verification");
   } finally {
     await page.close();
