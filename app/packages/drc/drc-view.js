@@ -227,8 +227,10 @@ globalThis.WaffleDRCView = (() => {
         ...(d.drcWaivers?.length ? ["WaffleDRCWaivers"] : [])].filter(name => !globalThis[name]);
       if (modules.length) await WaffleLazy.need(modules);
       const version = boardVersion(d), session = sessionFor(d);
+      const liveEnc = (operation === "batch" || operation === "report") && !d.mcad?.enclosure?.text ? globalThis.WaffleMCADStep?.current?.(d) : null;
+      const encPayload = liveEnc?.tris?.length ? {name:liveEnc.name, tris:liveEnc.tris, bbox:liveEnc.bbox, gap:d.mcad?.enclosure?.gap} : null;
       return WaffleLivePourClient.check(d,host.defs(),project,still,
-        {operation,version,outer:boardOuter(version,key),budget,keep:session.keep,...options},session);
+        {operation,version,outer:boardOuter(version,key),budget,keep:session.keep,...(encPayload ? {enclosure:encPayload} : null),...options},session);
     };
     return job.promise = run().finally(() => {if (state.job === job) state.job = null;});
   }
@@ -415,7 +417,7 @@ globalThis.WaffleDRCView = (() => {
           return modules.length ? later(L.need(modules), complete) : complete();
         });
       }
-      const rules = rulesOf(d, project), api = globalThis.WaffleDRC, prepared = api.prepare(rules);
+      const rules = rulesOf(d, project), api = globalThis.WaffleDRC, prepared = api.prepare(rules, d);
       if (prepared) return later(prepared, complete);
       const entry = U?.changed?.(d), defs = owner.defs();
       try {
