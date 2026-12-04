@@ -485,11 +485,21 @@ globalThis.WafflePCBEdit = (() => {
    * the same id, when WaffleTeardrops is loaded (WaffleTeardrops.rebuild). DRC reports locked
    * stale teardrops. Returns {mirrors:[defs], teardrops:[ids removed or rebuilt], rebuilt:[ids]}.
    */
+  const mirrorsAt = new WeakMap();
   function settle(doc, project, defs, o) {
     const out = {mirrors: [], teardrops: [], rebuilt: []};
     if (!project?.library) return out;
     const pcb = doc?.kind === "pcb";
-    out.mirrors = refreshMirrors(project, pcb ? {inner: innerCount(doc, defs)} : {});
+    // A mirrored footprint follows its original in the library and the board's count of inner layers. An
+    // edit that names objects alone changes neither, on a board whose layers come from its stackup
+    // (without one, the count is read from the objects): the mirrors stand as the last settle left them.
+    const named = pcb && o && namedBy(o.touched, doc), M = pcb && mirrorsAt.get(doc);
+    if (!(named && !named.wide && M && M.project === project && M.library === project.library && M.stackup === doc.stackup)) {
+      let fixed = false;
+      if (pcb) try { fixed = !!globalThis.WaffleStackup?.stored?.(doc); } catch {}
+      out.mirrors = refreshMirrors(project, pcb ? {inner: innerCount(doc, defs)} : {});
+      if (fixed) mirrorsAt.set(doc, {project, library: project.library, stackup: doc.stackup}); else if (pcb) mirrorsAt.delete(doc);
+    }
     if (pcb && globalThis.WaffleRules?.staleTeardrops) {
       const lookup = out.mirrors.length || !defs ? new Map(project.library.map(d => [d.id, d])) : defs;
       const gone = new Set(staleDrops(doc, project, lookup, o, out.mirrors.length > 0).filter(t => !t.locked).map(t => t.id)), drops = [];

@@ -219,4 +219,58 @@ test("the journal says what an edit that names its objects did to the list, befo
   console.log("  " + said + " edits read from their names, " + silent + " refused");
 });
 
+test("mirrored footprints stand over an edit that names its objects, as a settle that checks every one leaves them", () => {
+  require(appFile("stackup.js"));
+  const S = WaffleStackup, seen = {stood: 0, checked: 0}, kinds = {};
+  let regenerated = 0;
+  for (let seed = 1; seed <= (quick ? 4 : 16); seed++) {
+    const r = rng(seed * 31), project = WaffleParts.example(), doc = boardOf(project), stored = seed % 4 !== 0;
+    // Four parts on the other side (their footprints get mirrors), one footprint with inner-layer copper,
+    // and on most boards a stored stackup (without one the inner layers are counted from the objects).
+    const parts = doc.items.filter(i => i.kind === "part").slice(0, 4), first = project.library.find(d => d.id === parts[0].def);
+    first.footprint.shapes = [...(first.footprint.shapes || []), {kind: "line", layer: "Inner 1", points: [[0, 0], [1, 0]], width: .1}];
+    doc.items.push({id: "deep", kind: "track", layer: "Inner 2", points: [[1, 1], [2, 1]], width: .2, net: ""});
+    PE.applyFlip(doc, project, PE.flipPlan(doc, defsOf(project), parts.map(p => p.id), {about: "each"}), defsOf(project));
+    const stack = n => { const t = S.derive({...doc, items: [{layer: "Inner " + n}]}, defsOf(project)); delete t.derived; return t; };
+    if (stored) doc.stackup = stack(2);
+    assert.equal(!!S.stored(doc), stored, "seed " + seed + ": the stackup is stored");
+    assert.ok(project.library.filter(d => d.mirrorOf).length >= 1, "seed " + seed + ": the library has mirrored footprints");
+    PE.settle(doc, project, defsOf(project));
+    const originals = () => project.library.filter(d => !d.mirrorOf && project.library.some(m => m.mirrorOf === d.id));
+    const edits = [
+      () => { const i = pick(r, doc.items.filter(x => x.kind === "part" || x.kind === "via")), dx = r(); return ["move an object", d => { d.items.find(x => x.id === i.id).x += dx; }, [i.id]]; },
+      () => { const i = pick(r, doc.items.filter(x => x.kind === "track")), layer = pick(r, ["Top", "Inner 1", "Inner 3", "Inner 4"]); return ["put a track on another layer", d => { d.items.find(x => x.id === i.id).layer = layer; }, [i.id]]; },
+      () => { const id = "new" + seed + "_" + Math.floor(r() * 1e9), layer = pick(r, ["Top", "Inner 5"]); return ["add a track", d => { d.items.push({id, kind: "track", layer, points: [[3, 3], [4, 3]], width: .2, net: ""}); }, [id]]; },
+      () => { const def = pick(r, originals()).id, dx = r(), way = pick(r, ["library", "nothing", "field", "unsaid"]);
+        return ["change a mirrored footprint's original, naming " + way, (d, p) => { p.library.find(x => x.id === def).footprint.pads[0].x += dx; }, way === "unsaid" ? null : [], way]; },
+      () => { if (!stored) return null; const n = 1 + Math.floor(r() * 4); return ["change the stored layer count", d => { d.stackup = stack(n); }, [], "field"]; },
+    ];
+    for (let k = 0; k < (quick ? 40 : 90); k++) {
+      const made = pick(r, edits)();
+      if (!made) continue;
+      const [name, apply, ids, mode] = made, label = "seed " + seed + " step " + k + " (" + name + ")";
+      kinds[name] = (kinds[name] || 0) + 1;
+      const copy = JSON.parse(JSON.stringify(project)), copyDoc = boardOf(copy);
+      apply(copyDoc, copy);
+      const want = PE.settle(copyDoc, copy, defsOf(copy));
+      apply(doc, project);
+      const items = ids && ids.map(id => doc.items.find(i => i.id === id)).filter(Boolean);
+      const touched = !ids ? undefined : mode === "library" ? [{doc, items}, {library: true}] : mode === "field" ? [{doc, items, fields: ["stackup"]}] : items;
+      // Whether settle went through the library for its mirrors.
+      let looked = 0;
+      project.library.filter = function (f) { looked++; return Array.prototype.filter.call(this, f); };
+      const got = PE.settle(doc, project, defsOf(project), {touched});
+      delete project.library.filter;
+      regenerated += got.mirrors.length;
+      assert.deepEqual(got.mirrors.map(d => d.id), want.mirrors.map(d => d.id), label + ": the mirrors made again");
+      assert.equal(JSON.stringify(project.library), JSON.stringify(copy.library), label + ": the library");
+      const objects = !!ids && ids.length > 0 && !mode;
+      if (objects && stored) { assert.equal(looked, 0, label + ": the library was not gone through"); seen.stood++; }
+      else { assert.ok(looked > 0, label + ": every mirror was checked"); seen.checked++; }
+    }
+  }
+  assert.ok(seen.stood > 200 && seen.checked > 200 && regenerated > 50, "both ways ran, and mirrors were made again: " + JSON.stringify(seen) + ", " + regenerated);
+  console.log("  " + seen.stood + " edits left the mirrors standing, " + seen.checked + " had every mirror checked, " + regenerated + " mirrors made again");
+});
+
 console.log(passed + " tests passed");
