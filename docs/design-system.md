@@ -41,12 +41,12 @@ built-in theme.
 | Accent | `--accent`, `--accent-hover`, `--on-accent` | derived from the user's accent |
 | Primary action | `--primary`, `--on-primary`, `--primary-line` | default dialog button |
 | Success | `--success` (= `--ok-ink`) | |
-| Warning | `--warning` | new in Dark; Light and Classic darkened to reach AA |
-| Error | `--error` (= `--danger`) | new in Dark (#f0706a, 4.5:1 on panel) |
+| Warning | `--warning` | new in Dark; Light and Classic darkened to reach AA on tinted fills |
+| Error | `--error` (= `--danger`) | `#ffa29e` in Dark, `#b42318` in Light, `#911f18` in Classic (4.5:1 on tinted fills over panel, chrome and panel-head) |
 | Info | `--info` | **new** |
 | Destructive fill | `--danger-fill` + `--on-danger` | **new**; solid red buttons and counts |
 | Selection | `--selection`, `--selection-ink`, `--sel-bar` | list selection plus an accent bar |
-| Tints | `--tint-danger`, `--tint-warning`, `--tint-success`, `--tint-info`, `--tint-accent`, `--tint-insight` | `color-mix` fills behind status text: 10 % (accent 12 %) in Light and the light-family themes (Haze, Vellum, High Contrast Light, user light themes), 16 % (18 %) in Dark, High Contrast and Classic |
+| Tints | `--tint-danger`, `--tint-warning`, `--tint-success`, `--tint-info`, `--tint-accent`, `--tint-insight` | 12 % (14 % accent) `color-mix` fills in dark themes, 10 % (12 % accent) in light and Classic themes, behind status text |
 | Focus | `--focus`, `--focus-w`, `--focus-ring` | 2 px ring, inset where space is tight. The design canvas never gets a ring: Tab focus shows a 2 px rule along the pane's top edge. Rings show only after keyboard navigation (`html[data-focus-nav=keys]`, set by `shell.js`), not after a click or a shortcut that moves focus; see [Native behaviour](#native-behaviour) |
 
 ### Scales

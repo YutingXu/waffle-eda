@@ -118,7 +118,7 @@ globalThis.WaffleDynamicSymbol = (() => {
     const parts = doc.items.filter(i => i.kind === "part" && dynDefs.has(i.def));
     if (!parts.length) return 0;
     const ends = [];
-    for (const w of doc.items) if (w.kind === "wire" && w.points?.length >= 2) ends.push(w.points[0], w.points.at(-1));
+    for (const w of doc.items) if (w.kind === "wire" && w.points?.length >= 2 && !A()?.isImplicitWire?.(w)) ends.push(w.points[0], w.points.at(-1));
     const touched = new Set();
     let changes = 0;
     for (const part of parts) {

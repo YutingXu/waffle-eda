@@ -418,9 +418,18 @@ globalThis.WaffleSchAuthor = (() => {
     for (const d of docs) for (const i of d.items) if (ids.has(i.id)) { found.add(i.id); if (i.locked) fail((i.ref || i.kind) + " is locked. Unlock it first."); }
     for (const id of ids) if (!found.has(id)) missing.push(id);
     if (missing.length) fail("Not found: " + missing.slice(0, 20).join(", ") + ".");
+    const defs = new Map((p.library || []).map(def => [def.id, def]));
     for (const d of docs) {
+      const drop = new Set(ids);
+      if (d.kind === "schematic" && A.implicitPinWires) {
+        const parts = d.items.filter(i => i.kind === "part" && ids.has(i.id));
+        if (parts.length) for (const w of A.implicitPinWires(d, defs, parts, {selected: ids})) drop.add(w.id);
+      }
       const keep = [];
-      for (const i of d.items) if (ids.has(i.id)) removed.push({id: i.id, kind: i.kind, document_id: d.id, ...(i.ref ? {ref: i.ref} : {})}); else keep.push(i);
+      for (const i of d.items) {
+        if (ids.has(i.id)) removed.push({id: i.id, kind: i.kind, document_id: d.id, ...(i.ref ? {ref: i.ref} : {})});
+        else if (!drop.has(i.id)) keep.push(i);
+      }
       d.items = keep;
     }
     return {removed, ...(hit ? Q.resolved([hit]) : {})};

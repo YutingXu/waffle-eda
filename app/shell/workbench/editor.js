@@ -682,8 +682,12 @@
     const board=pcb(), item=active();
     for(const n of document.querySelectorAll(toolControls)){
       const a=n.dataset.action;
-      if(["select","pan","route","via","label","junction","split-wire","measure","grid","library"].includes(a))chromeAttribute(n,a==="grid"&&n.getAttribute("role")==="menuitemcheckbox"?"aria-checked":"aria-pressed",String(a==="grid"?grid:a==="library"?tool==="place":tool===a));
-      if(a==="toggle-left"||a==="toggle-right")chromeAttribute(n,"aria-expanded",String(!document.body.classList.contains(a==="toggle-left"?"hide-left":"hide-right")));
+      if(["select","pan","route","via","label","junction","split-wire","measure","grid","library"].includes(a)){
+        const inMenu=!!n.closest(".menu-items")||/^menuitem/.test(n.getAttribute("role")||"");
+        if(a==="grid"&&n.getAttribute("role")==="menuitemcheckbox")chromeAttribute(n,"aria-checked",String(grid));
+        else if(!inMenu)chromeAttribute(n,"aria-pressed",String(a==="grid"?grid:a==="library"?tool==="place":tool===a));
+      }
+      if((a==="toggle-left"||a==="toggle-right")&&n.getAttribute("role")!=="menuitemcheckbox")chromeAttribute(n,"aria-expanded",String(!document.body.classList.contains(a==="toggle-left"?"hide-left":"hide-right")));
       if(a==="undo")chromeFlag(n,"disabled",!(h?h.undo:history.length));if(a==="redo")chromeFlag(n,"disabled",!(h?h.redo:future.length));
       if(a==="close-project")chromeFlag(n,"disabled",starter);
       if(a==="rotate")chromeFlag(n,"disabled",!pending&&(selectedIds.size!==1||item?.kind!=="part"));if(a==="delete")chromeFlag(n,"disabled",!item);
@@ -1179,17 +1183,19 @@
   function deleteSelection(){
     if(!selectedIds.size)return;
     if(pcbEdit&&!pcbEdit.guardLocked(selectedIds,"Delete",()=>deleteSelection()))return;
-    const targets=doc().items.filter(i=>selectedIds.has(i.id));
+    const d=doc(),targets=d.items.filter(i=>selectedIds.has(i.id));
     const ids=new Set(targets.map(i=>i.id)),left=[...selectedIds].filter(id=>!ids.has(id));
+    for(const w of A.implicitPinWires(d,defs,targets,{selected:ids,query:b=>view.query(d,defs,b)}))ids.add(w.id);
     const removedAssertions=targets.some(i=>i.calculation?.primaryAssertionId||i.calculation?.assertions?.length);
     edit(()=>{doc().items=doc().items.filter(i=>!ids.has(i.id));if(removedAssertions)globalThis.WaffleCalculations?.syncRules(project);assignSelection(left);},undefined,[]);
   }
   function storeSelection(copy,cut){
     if(!copy)return;
-    if(cut && (copy.doc!==current || doc().items.filter(i=>selectedIds.has(i.id)).length!==copy.items.length || copy.items.some(item=>!selectedIds.has(item.id))))
+    const explicit=copy.items.filter(item=>!A.isImplicitWire?.(item)||selectedIds.has(item.id));
+    if(cut && (copy.doc!==current || doc().items.filter(i=>selectedIds.has(i.id)).length!==explicit.length || explicit.some(item=>!selectedIds.has(item.id))))
       throw Error("Selection changed. Cut again to remove the selected objects.");
     clipboard=copy;if(cut)deleteSelection();syncTools();
-    info(copy.items.length+(copy.items.length===1?" object":" objects")+(cut?" cut":" copied"));return copy;
+    info(explicit.length+(explicit.length===1?" object":" objects")+(cut?" cut":" copied"));return copy;
   }
   function placePlan(plan){
     if(!plan)return;
@@ -1209,7 +1215,8 @@
       if(pending){await pending;if(doc()!==target)return;}
       const plan=WaffleEditSelection.prepare(project,target,clip,defs);
       placePlan(plan);
-      info("Click to place "+plan.items.length+(plan.items.length===1?" object.":" objects."));
+      const count=plan.items.filter(i=>!A.isImplicitWire?.(i)).length||plan.items.length;
+      info("Click to place "+count+(count===1?" object.":" objects."));
     }catch(error){info(error.message);}
   }
   function currentLayers(){return layerCache??=WaffleCanvas.routingLayers(doc(),defs);}
@@ -1300,7 +1307,7 @@
       if(board&&!WaffleCanvas.canContact(i,null,opts))continue;
       if(["pad","via","junction","netlabel"].includes(i.kind)&&A.same([i.x,i.y],p))return {hit:true,net:i.net||i.text||""};
       if(!board&&i.kind!=="bus"&&globalThis.WaffleSchObjects?.KINDS.has(i.kind)&&WaffleSchObjects.hotspots(i).some(q=>A.same(q,p)))return {hit:true,net:i.text||""};
-      if(["wire","track"].includes(i.kind)&&i.points.some((q,n)=>n&&A.nearSegment(p,i.points[n-1],q)<.00011))return {hit:true,net:i.net||""};}
+      if((i.kind==="track"||i.kind==="wire"&&!A.isImplicitWire?.(i))&&i.points.some((q,n)=>n&&A.nearSegment(p,i.points[n-1],q)<.00011))return {hit:true,net:i.net||""};}
     return {hit:false,net:""};
   }
   function commitRoute(){
@@ -1345,9 +1352,9 @@
     if(tool==="paste"&&paste){
       const placed=paste;
       if(!edit(()=>{const ids=placed.commit(p);resetTools();assignSelection(ids);},undefined,[]))return;
-      const again=placed.again?.();
-      if(again){paste=again;pointer=p;tool="paste";syncTools();draw();info("Stamped "+placed.items.length+(placed.items.length===1?" object":" objects")+". Click for another; Escape or right-click ends.");return;}
-      info(placed.items.length+" placed");return;
+      const again=placed.again?.(),count=placed.items.filter(i=>!A.isImplicitWire?.(i)).length||placed.items.length;
+      if(again){paste=again;pointer=p;tool="paste";syncTools();draw();info("Stamped "+count+(count===1?" object":" objects")+". Click for another; Escape or right-click ends.");return;}
+      info(count+" placed");return;
     }
     if(tool==="split-wire"||tool==="junction"){
       const plan=WaffleWireEdit.place(doc(),tool,p,5/view.scale(),bounds=>view.query(doc(),defs,bounds));
@@ -1667,7 +1674,7 @@
   function lazyRetry(a,name,run){
     const L=globalThis.WaffleLazy;if(!name||!L||globalThis[name]!=null||!L.modules?.().includes(name))return false;
     if(lazyWaiting.has(a))return true;lazyWaiting.set(a,null);info("Loading…");
-    L.need(name).then(()=>{lazyWaiting.delete(a);if(loadingStatus())info("Ready");attachExtensions();run();},e=>{lazyWaiting.delete(a);info(e.message);});
+    L.need(name).then(()=>{lazyWaiting.delete(a);if(loadingStatus())info("Ready");attachExtensions();run();syncChecks();},e=>{lazyWaiting.delete(a);info(e.message);});
     return true;
   }
   // The fab preset for new projects (Get set up › Fab house, "start.fabPreset"), applied as the start page applies it to a blank project.
@@ -1691,7 +1698,8 @@
       if(lazyWaiting.get(a)!==token)return;
       lazyWaiting.delete(a);if(loadingStatus())info(was||"Ready");attachExtensions();
       if(a==="view-3d"){const open=opening3D?.pane===activePane&&opening3D?.board===doc()&&viewportVisible;cancel3DIntent();if(!open)return;}
-      run(a);syncChecks();
+      run(a);
+      syncChecks();
     },e=>{if(lazyWaiting.get(a)!==token)return;lazyWaiting.delete(a);if(a==="view-3d")cancel3DIntent();info(e.message);});
     return true;
   }
@@ -1711,12 +1719,22 @@
   const prefOut=(k,v)=>{if(k)globalThis.WafflePref?.set(k,v);}; // menu toggles -> Preferences
   function syncChecks(){try{
     const S=globalThis.WaffleSchPlace,auto=S?S.prefs().autoIncrement:globalThis.WafflePref?.get("general.autoIncrement",true)!==false;
+    const snapObj=pcbEdit?!!pcbEdit.snapPrefs?.objects:globalThis.WafflePref?.get("pcb.snapObjects",true)!==false;
+    const hudOn=pcbEdit?!!pcbEdit.state?.hud:globalThis.WafflePref?.get("pcb.hud",false)===true;
+    const dockActive=!!globalThis.WaffleDock?.current?.();
     const on={"drag-reroute-toggle":dragPrefs.enabled,"route-corridor":corridorHere(),"smart-guides":smartGuides,"designators-follow":designatorFollow,"sch-hop-overs":!!doc()?.hopOvers,
-      grid,"toggle-left":!document.body.classList.contains("hide-left"),"toggle-right":!document.body.classList.contains("hide-right"),messages:!!globalThis.WaffleMessages?.isOpen?.(),"library-panel":document.body.classList.contains("library-panel-open"),"scripting-console":document.querySelector('[data-action="scripting-console"]')?.getAttribute("aria-pressed")==="true",
+      grid,"toggle-left":!document.body.classList.contains("hide-left"),"toggle-right":!document.body.classList.contains("hide-right"),messages:!!globalThis.WaffleMessages?.isOpen?.(),"library-panel":document.body.classList.contains("library-panel-open"),"scripting-console":document.body.classList.contains("script-console-open"),
       "view-planning":pcb()&&!in3D(activePane)&&!!globalThis.WaffleStackup?.isPlanning?.(),"view-3d":pcb()&&in3D(activePane),"view-2d":pcb()&&!in3D(activePane)&&!globalThis.WaffleStackup?.isPlanning?.(),/* integ-checks */
-      hud:!!pcbEdit?.state?.hud,"snap-object":!!pcbEdit?.snapPrefs?.objects,unrouted:showUnrouted,"gerber-overlay":!!globalThis.WaffleGerberOverlay?.state?.()?.active,"sch-auto-increment":auto};
+      hud:hudOn,"snap-object":snapObj,unrouted:showUnrouted,"gerber-overlay":!!globalThis.WaffleGerberOverlay?.state?.()?.active,"sch-auto-increment":auto};
     checkedMenuControls??=".menu-items :is("+actionSelector(Object.keys(on))+")";
-    for(const n of document.querySelectorAll(checkedMenuControls)){chromeAttribute(n,"role","menuitemcheckbox");chromeAttribute(n,"aria-checked",String(!!on[n.dataset.action]));}
+    for(const n of document.querySelectorAll(checkedMenuControls)){
+      if(dockActive&&n.hasAttribute("data-dock-target"))continue;
+      const checked=String(!!on[n.dataset.action]);
+      chromeAttribute(n,"role","menuitemcheckbox");
+      chromeAttribute(n,"aria-checked",checked);
+      if(n.hasAttribute("data-checkable"))chromeAttribute(n,"data-checked",checked);
+    }
+    if(dockActive)globalThis.WaffleDock.syncMenus?.();
   }catch{}}
   function schObjects(a){const S=globalThis.WaffleSchObjects;if(!S){info("This feature is unavailable in this build.");return;}Promise.resolve(S.command(a,schCtx())).catch(e=>info(e.message));}
   // A command that throws is rolled back unless it recorded a step (edit() rolls back its own).
@@ -2638,6 +2656,7 @@
   function installPCBEdit(){
     if(pcbEdit || !globalThis.WafflePCBEdit)return;
     pcbEdit=WafflePCBEdit.install(pcbEditContext);
+    syncChecks();
     inspectInBackground();
   }
   // Navigation host for palette.js, crossprobe.js, drc-view.js, nets-panel.js and pcb-list.js.
@@ -2701,7 +2720,7 @@
     requireProjectClosure:o=>folder()?.requireClosure(o)||Promise.resolve(project),
     selection:()=>[...selectedIds],fieldFocus,tool:()=>tool,
     // The tool buttons' pressed, disabled, hidden and named states, as after an action (bars.js redraws the Active Bar).
-    syncTools:()=>{syncToolTitles(true);syncTools();},syncChecks:()=>syncChecks(),units:unit,info,edit,act,executeKey,revealInspector,prepareWorkbench,
+    syncTools:()=>{syncToolTitles(true);syncTools();},syncChecks,units:unit,info,edit,act,executeKey,revealInspector,prepareWorkbench,
     // A transparent native window is occluded until its first frame is ready.
     async prepareLaunch(){
       await prepareWorkbench();

@@ -821,7 +821,7 @@ globalThis.WaffleUIKit = (() => {
     if (to === from) return; // a label's click comes before its radio's change
     segmentFrom.delete(g);
     const root = doc.documentElement;
-    if (!from || !to || !from.isConnected || root.matches("[data-theme=hc],[data-theme-id=hc-light]") ||
+    if (!from || !to || !from.isConnected || root.matches("[data-theme=hc],[data-theme-id=hc-light],[data-hc]") ||
       !globalThis.WaffleMotionUI?.moves?.(event)) return;
     const toBg = segFill(to);
     const box = g.getBoundingClientRect(), a = from.getBoundingClientRect(), b = to.getBoundingClientRect();

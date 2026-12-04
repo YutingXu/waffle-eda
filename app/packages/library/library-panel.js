@@ -558,7 +558,7 @@ globalThis.WaffleLibrary = (() => {
     const edges = terminals.length ? A.schematicAttachments(doc, defs, terminals, skip) : null;
     const before = new Set(doc.items), endsBefore = new Map();
     if (edges) {
-      for (const item of edges.affected) if (item.kind === "wire") endsBefore.set(item, [item.points[0].slice(), item.points.at(-1).slice()]);
+      for (const item of edges.affected) if (item.kind === "wire" && !A.isImplicitWire?.(item)) endsBefore.set(item, [item.points[0].slice(), item.points.at(-1).slice()]);
       edges.apply(at => { const p = moved.get(A.pointKey(at)); return p && !A.same(p, at) ? p : null; });
       edges.finish();
     }
@@ -608,7 +608,7 @@ globalThis.WaffleLibrary = (() => {
     const beforeDefs = new Map(byId);
     if (oldDef) beforeDefs.set(def.id, oldDef);
     for (const d of project.documents) {
-      const moved = new Map(), froms = new Map(), touched = new Set(), stationary = new Set(), branches = new Map();
+      const moved = new Map(), froms = new Map(), touched = new Set(), stationary = new Set(), branches = new Map(), droppedPins = [];
       const targets = d.items.some(i => i.kind === "part" && (i.def === def.id || sources.has(i.def)));
       const before = targets && d.kind === "schematic" ? A.connectivity(d, beforeDefs) : null;
       for (const item of d.items) {
@@ -629,7 +629,7 @@ globalThis.WaffleLibrary = (() => {
             const number = String(p.number), at = A.world([p.x, p.y], item);
             const next = byIdentity.get(identity(p)) ?? byGate.get(gateKey(p)) ??
               (oldNumbers.get(number) === p ? byNumber.get(number)?.at : undefined);
-            if (!next) continue;
+            if (!next) { droppedPins.push(at); continue; }
             const key = A.pointKey(at);
             if (A.same(at, next)) { stationary.add(key); continue; }
             if (moved.has(key) && !A.same(moved.get(key), next)) branches.set(key + "/" + A.pointKey(next), [moved.get(key), next]);
@@ -638,6 +638,22 @@ globalThis.WaffleLibrary = (() => {
         }
         if (item.pinNets && def.footprint) for (const k of Object.keys(item.pinNets)) if (!pads.has(k)) { delete item.pinNets[k]; report.dropped++; }
         if (before && before.value != null && item.value === before.value && def.value != null && def.value !== before.value) { item.value = def.value; report.values++; }
+      }
+      if (droppedPins.length && A.isImplicitWire && A.implicitExclusive) {
+        const dropAt = new Map();
+        for (const at of droppedPins) {
+          const k = A.pointKey(at);
+          if (!stationary.has(k) && !moved.has(k)) dropAt.set(k, at);
+        }
+        if (dropAt.size) {
+          const dropWires = new Set();
+          for (const o of d.items) {
+            if (!A.isImplicitWire(o)) continue;
+            const k = A.pointKey(o.points[0]);
+            if (dropAt.has(k) && A.implicitExclusive(d, beforeDefs, o.points[0], touched, null, 0)) dropWires.add(o.id);
+          }
+          if (dropWires.size) d.items = d.items.filter(i => !dropWires.has(i.id));
+        }
       }
       if (moved.size) {
         const r = rewire(d, moved, {froms, skip: touched, stationary, defs: beforeDefs, detail: true});

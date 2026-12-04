@@ -53,7 +53,7 @@
 .ui-shortcut-chip > .ui-chip-remove {block-size:var(--s-16)}
 .ui-shortcut-chip[data-invalid=true] .ui-shortcut {--shortcut-ink:var(--error)}
 .ui-shortcut-recorder {display:inline-flex;flex-wrap:wrap;align-items:center;gap:var(--s-2) var(--s-6);padding-block:var(--s-2);min-block-size:var(--ctl-h-sm);padding-inline:var(--s-8);
-  border:1px solid var(--focus);border-radius:var(--chrome-control-radius);background:var(--tint-accent);color:var(--ink);outline:none}
+  border:1px solid var(--focus);border-radius:var(--chrome-control-radius);background:var(--ui-recorder-fill,var(--tint-accent));color:var(--ink);outline:none}
 .ui-shortcut-recorder > span:empty {display:none}
 .ui-shortcut-recorder > small {display:inline-flex;align-items:center;flex-wrap:wrap;gap:var(--s-4);color:var(--muted);font-size:var(--fs-11);line-height:var(--lh-tight)}
 .ui-shortcut-none {color:var(--faint)}

@@ -54,6 +54,15 @@ globalThis.WaffleThemes = (() => {
     if (contrast(out, bg) < min) out = C.bestInk(bg);
     return out;
   }
+  // Raise contrast over a translucent tint composited onto `bg`. When `tint` is omitted the ink
+  // supplies its own tint (status badges), so the fill moves slightly alongside the ink.
+  function legibleOnTint(fg, bg, alpha, min, tint, toward = isDark(bg) ? W : B) {
+    let out = C.hex(fg);
+    const ratio = c => contrast(c, mix(bg, tint || c, alpha));
+    for (let t = .02; t <= 1.0001 && ratio(out) < min; t += .02) out = mix(fg, toward, t);
+    if (ratio(out) < min) out = C.bestInk(bg);
+    return out;
+  }
   // CIE L*a*b* (D65) and the CIE76 colour difference.
   const lin = v => { v /= 255; return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; };
   const gam = v => 255 * (v <= .0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - .055);
@@ -191,8 +200,8 @@ globalThis.WaffleThemes = (() => {
     t["icon-ink"] = mix(ink, panel, .14); t["dim-ink"] = mix(ink, t.chrome, .16); t["caption-ink"] = mix(ink, panel, .18);
     t["tab-ink"] = mix(ink, t["tab-bg"], .2); t["split-ink"] = mix(ink, panel, .26);
     t["on-accent"] = t["on-accent-2"] = t["accent-btn-ink"] = C.bestInk(accent, "#141414", W);
-    const error = p.error || (dark ? "#f0706a" : "#b42318"), warning = p.warning || (dark ? "#f0c46a" : "#7f5200");
-    const success = p.success || (dark ? "#7fd18f" : "#156b2a"), info = p.info || (dark ? "#75beff" : "#0a5da8");
+    const error = p.error || (dark ? "#ffa29e" : "#b42318"), warning = p.warning || (dark ? "#f0c46a" : "#7f5200");
+    const success = p.success || (dark ? "#7fd18f" : "#156b2a"), info = p.info || (dark ? "#7cc2ff" : "#0a5da8");
     for (const icon of ["icon-folder", "icon-sch", "icon-pcb"]) t[icon] = defaults[icon];
     t["error-ink"] = error; t["diff-changed"] = info; t["diff-added"] = success; t["diff-removed"] = mix(error, warning, .35);
     t["ok-ink"] = success; t["ok-line"] = mix(success, panel, .55); t["warn-line"] = mix(warning, panel, .55);
@@ -240,6 +249,28 @@ globalThis.WaffleThemes = (() => {
     ...["panel", "panel-head", "chrome", "menu-bg", "raised"].map(b => ["primary-line", b, 3])
   ]);
   const CONTRAST = Object.freeze([...TEXT, ...UI]);
+  // Tinted badge, count, avatar and notice fills (style.css / theme.css): [ink, tint source, role, min ratio].
+  // Checked composited over panel, chrome and panel-head so every theme keeps WCAG AA (4.5:1) on tints.
+  const TINT_SURFACES = Object.freeze(["panel", "chrome", "panel-head"]);
+  const TINT_ALPHA = Object.freeze({
+    dark: Object.freeze({status: .12, accent: .14, neutral: .09}),
+    light: Object.freeze({status: .10, accent: .12, neutral: .09})
+  });
+  const TINT_PAIRS = Object.freeze([
+    ["ok-ink", "ok-ink", "status", 4.5],
+    ["warning", "warning", "status", 4.5],
+    ["danger", "danger", "status", 4.5],
+    ["info", "info", "status", 4.5],
+    ["accent-text", "accent", "accent", 4.5],
+    ["muted", "ink", "neutral", 4.5],
+    ["ink", "ok-ink", "status", 4.5],
+    ["ink", "warning", "status", 4.5],
+    ["ink", "danger", "status", 4.5],
+    ["ink", "info", "status", 4.5],
+    ["ink", "accent", "accent", 4.5],
+    ["ink", "ink", "neutral", 4.5]
+  ]);
+  const PANEL_INKS = new Set(["ink", "muted", "faint", "ok-ink", "warn-ink", "error-ink", "danger", "warning", "info"]);
   const SURFACES = Object.freeze(["app", "chrome", "panel", "panel-head", "raised", "hover", "pressed", "field", "menu-bg", "tab-bg", "tab-hover", "button", "button-hover", "layer-on", "ls-bg"]);
   const opaque = (v, under) => { const a = C.rgba(v); return a && a[3] < 1 ? C.over(v, under) : C.hex(v); };
 
@@ -275,29 +306,86 @@ globalThis.WaffleThemes = (() => {
     // Tokens a theme leaves to its accent follow it.
     if (doc.colors?.accent && !explicit.has("on-accent")) tokens["on-accent"] = tokens["on-accent-2"] = tokens["accent-btn-ink"] = C.bestInk(tokens.accent, "#141414", W);
     // Surfaces the theme did not set move away from its ink until text of the theme's kind can sit on
-    // them (a mid-grey base colour would otherwise leave no legible ink at all).
-    const away = type === "dark" || type === "hc-dark" ? B : W, inkEnd = away === B ? W : B;
+    // them (a mid-grey base colour would otherwise leave no legible ink at all, especially under tints).
+    const dark = type === "dark" || type === "hc-dark", hc = type === "hc-dark" || type === "hc-light";
+    const alphas = TINT_ALPHA[dark ? "dark" : "light"];
+    const away = dark ? B : W, inkEnd = away === B ? W : B;
     for (const bg of SURFACES) {
-      if (explicit.has(bg) || !tokens[bg] || parent || (doc.palette && ((bg === "panel" && doc.palette.surface) || (bg === "app" && doc.palette.background)))) continue;
+      if (explicit.has(bg) || !tokens[bg] || parent) continue;
+      const tinted = TINT_SURFACES.includes(bg);
+      if (!tinted && doc.palette && bg === "app" && doc.palette.background) continue;
       let c = opaque(tokens[bg], tokens.panel);
-      for (let i = 0; i < 30 && contrast(inkEnd, c) < 4.8; i++) c = mix(c, away, .06);
+      const ok = col => contrast(inkEnd, col) >= 4.8 && (!tinted || contrast(inkEnd, mix(col, inkEnd, alphas.accent)) >= 4.8);
+      if (doc.palette && bg === "panel" && doc.palette.surface && ok(c)) continue;
+      for (let i = 0; i < 30 && !ok(c); i++) c = mix(c, away, .06);
       if (c !== opaque(tokens[bg], tokens.panel)) { report.adjusted.push({token: bg, from: tokens[bg], to: c}); tokens[bg] = c; }
     }
-    for (let pass = 0; pass < 2; pass++) for (const [fg, bg, min] of CONTRAST) {
-      if (fg === "accent-text") continue;
-      const f = tokens[fg], b = tokens[bg];
-      if (!f || !b) continue;
-      const back = opaque(b, tokens.panel), ink = opaque(f, back), r = contrast(ink, back);
-      if (r >= min - 1e-9) continue;
-      if (explicit.has(fg)) { if (pass === 0) report.warnings.push("--" + fg + " on --" + bg + " is " + r.toFixed(2) + ":1 (needs " + min + ":1)."); continue; }
-      tokens[fg] = legible(ink, back, min); report.adjusted.push({token: fg, on: bg, from: f, to: tokens[fg]});
+    const tintBg = (bg, tint, role) => {
+      if (role === "neutral" && hc) return opaque(tokens.soft, tokens.panel);
+      const back = opaque(tokens[bg], tokens.panel);
+      return mix(back, opaque(tokens[tint], back), alphas[role]);
+    };
+    const tintLabel = (tint, role) => role === "neutral" ? (hc ? "soft" : "button-face") : "tint-" + (tint === "ok-ink" ? "success" : tint);
+    const syncError = !explicit.has("error-ink") && tokens["error-ink"] === tokens.danger;
+    const syncWarn = !explicit.has("warn-ink") && tokens["warn-ink"] === tokens.warning;
+    for (let pass = 0; pass < 2; pass++) {
+      for (const [fg, bg, min] of CONTRAST) {
+        if (fg === "accent-text") continue;
+        const f = tokens[fg], b = tokens[bg];
+        if (!f || !b) continue;
+        const back = opaque(b, tokens.panel), ink = opaque(f, back), r = contrast(ink, back);
+        if (r >= min - 1e-9) continue;
+        if (explicit.has(fg)) { if (pass === 0) report.warnings.push("--" + fg + " on --" + bg + " is " + r.toFixed(2) + ":1 (needs " + min + ":1)."); continue; }
+        // On a mixed-polarity theme (e.g. light panel with an explicit dark chrome), do not flip
+        // shared panel inks toward the opposite-polarity surface and destroy contrast on --panel.
+        if (PANEL_INKS.has(fg) && bg !== "panel" && isDark(back) !== dark) continue;
+        tokens[fg] = legible(ink, back, min); report.adjusted.push({token: fg, on: bg, from: f, to: tokens[fg]});
+      }
+      for (const [fg, tint, role, min] of TINT_PAIRS) {
+        if (fg === "accent-text") continue;
+        const hcSolid = role === "neutral" && hc;
+        for (const bg of hcSolid ? ["soft"] : TINT_SURFACES) {
+          const f = tokens[fg], b = tokens[bg], t = tokens[tint];
+          if (!f || !b || (!hcSolid && !t)) continue;
+          const fill = tintBg(bg, tint, role), ink = opaque(f, fill), r = contrast(ink, fill);
+          if (r >= min - 1e-9) continue;
+          const tname = tintLabel(tint, role);
+          if (explicit.has(fg)) {
+            if (pass === 0) report.warnings.push(hcSolid
+              ? "--" + fg + " on --soft is " + r.toFixed(2) + ":1 (needs " + min + ":1)."
+              : "--" + fg + " on --" + tname + " over --" + bg + " is " + r.toFixed(2) + ":1 (needs " + min + ":1).");
+            continue;
+          }
+          const back = opaque(b, tokens.panel);
+          if (bg !== "panel" && isDark(back) !== dark) continue;
+          const next = hcSolid
+            ? legible(ink, fill, min)
+            : legibleOnTint(ink, back, alphas[role], min, fg === tint ? null : opaque(t, back), isDark(back) ? W : B);
+          tokens[fg] = next;
+          // Keep derived status aliases in step with their nudged semantic token.
+          if (fg === "danger" && syncError) tokens["error-ink"] = next;
+          if (fg === "warning" && syncWarn) tokens["warn-ink"] = next;
+          report.adjusted.push(hcSolid ? {token: fg, on: "soft", from: f, to: next} : {token: fg, on: bg, tint: tname, from: f, to: next});
+        }
+      }
     }
-    Object.assign(tokens, T.accentRoles(tokens));
+    Object.assign(tokens, T.accentRoles(tokens, dark ? "dark" : "light"));
     for (const [fg, bg, min] of CONTRAST) if (tokens[fg] && tokens[bg]) {
       const back = opaque(tokens[bg], tokens.panel);
       const ratio = contrast(opaque(tokens[fg], back), back);
       if (fg === "accent-text" && ratio < min) report.warnings.push("--" + fg + " on --" + bg + " is " + ratio.toFixed(2) + ":1 (needs " + min + ":1).");
       report.contrast.push({token: fg, on: bg, ratio: +ratio.toFixed(2), min});
+    }
+    for (const [fg, tint, role, min] of TINT_PAIRS) {
+      const hcSolid = role === "neutral" && hc;
+      for (const bg of hcSolid ? ["soft"] : TINT_SURFACES) if (tokens[fg] && tokens[bg] && (hcSolid || tokens[tint])) {
+        const fill = tintBg(bg, tint, role), tname = tintLabel(tint, role);
+        const ratio = contrast(opaque(tokens[fg], fill), fill);
+        if (fg === "accent-text" && ratio < min) report.warnings.push("--" + fg + " on --" + tname + " over --" + bg + " is " + ratio.toFixed(2) + ":1 (needs " + min + ":1).");
+        report.contrast.push(hcSolid
+          ? {token: fg, on: "soft", ratio: +ratio.toFixed(2), min}
+          : {token: fg, on: bg, tint: tname, fill, ratio: +ratio.toFixed(2), min});
+      }
     }
     const cv = doc.canvas || {};
     Object.assign(canvas.pcb.system, cv.pcb?.system || {}); Object.assign(canvas.pcb.layers, cv.pcb?.layers || {});
@@ -330,7 +418,7 @@ globalThis.WaffleThemes = (() => {
   const BUILTIN = [
     {id: "ember", name: "Ember", type: "dark", description: "Warm charcoal with an amber accent, for long evening sessions.",
       palette: {background: "#1a1613", surface: "#2a231e", foreground: "#ece2d6", accent: "#f2a65a", primary: "#a8521c", selection: "#5a3b22", focus: "#e8a15c",
-        error: "#ff8a75", warning: "#f2c46d", success: "#9fd38f", info: "#8cc4f0"},
+        error: "#ff8d79", warning: "#f2c46d", success: "#9fd38f", info: "#8cc4f0"},
       colors: {"canvas-bg": "#100d0b"},
       canvas: {pcb: {system: {workspace: "#241e1a", board: "#0d0a08", boardGrid: "#1f1915", boardGridCoarse: "#33291f", edge: "#c9a77f", connection: "#d6c3ad", dim: "#4d4239"},
         layers: {Top: "#ff5a3c", Bottom: "#4f8dff", "Inner 1": "#e8b100", "Inner 2": "#5fd6c4", "Inner 3": "#a5e05a", "Inner 4": "#c58bff", "Inner 5": "#ff9ecb", "Inner 6": "#9f6a3a", Silk: "#fff2c4", "Bottom silk": "#a39062"}},
@@ -338,7 +426,7 @@ globalThis.WaffleThemes = (() => {
       syntax: {keyword: "#f2a65a", string: "#d7c27a", number: "#e8a0a0", comment: "#9a8b7c", function: "#f0d080", type: "#8fd0b8", variable: "#ece2d6", constant: "#ffb38a"}},
     {id: "fjord", name: "Fjord", type: "dark", description: "Cool blue slate with a glacial cyan accent.",
       palette: {background: "#11161d", surface: "#1b232e", foreground: "#dbe5f0", accent: "#4fd1e0", primary: "#2b6cb0", selection: "#24476b", focus: "#5ab0ff",
-        error: "#ff8080", warning: "#f5c76a", success: "#7ad7a0", info: "#7cc4ff"},
+        error: "#ff8585", warning: "#f5c76a", success: "#7ad7a0", info: "#7cc4ff"},
       colors: {"canvas-bg": "#0a0e13"},
       canvas: {pcb: {system: {workspace: "#18202a", board: "#070a0e", boardGrid: "#141b24", boardGridCoarse: "#222c38", edge: "#8fb0cc", connection: "#b8c8d8", dim: "#3b4652"},
         layers: {Top: "#ff6b5e", Bottom: "#3b8bff", "Inner 1": "#ffc94a", "Inner 2": "#4fe0c8", "Inner 3": "#b4e85c", "Inner 4": "#b18cff", "Inner 5": "#ff8fd0", "Inner 6": "#7a8aa0", Silk: "#f2f6ff", "Bottom silk": "#8a96a8"}},
@@ -356,7 +444,7 @@ globalThis.WaffleThemes = (() => {
       syntax: {keyword: "#c4a0ff", string: "#9fe0a0", number: "#ffb070", comment: "#8a8a8a", function: "#ffe08a", type: "#7fd8e8", variable: "#e6e6e6", constant: "#ff9eb0"}},
     {id: "haze", name: "Haze", type: "light", description: "A soft, low-glare light theme: warm grey surfaces instead of white.",
       palette: {background: "#e4e1dc", surface: "#efece7", foreground: "#2b2a28", accent: "#9a4f16", primary: "#3d6aa8", selection: "#d6dfe9", focus: "#2f6fbf",
-        error: "#b3261e", warning: "#7a5200", success: "#1f6e35", info: "#225e9c"},
+        error: "#a6231b", warning: "#785000", success: "#1c6530", info: "#205994"},
       colors: {field: "#f7f5f1", "menu-bg": "#f5f3ef", "canvas-bg": "#2a2826"},
       canvas: {pcb: {system: {workspace: "#3a3835", board: "#14130f"}}, sch: {workspace: "#b9b4ab", paper: "#fbf8f2", grid: "#e6e0d4"}},
       syntax: {keyword: "#8a2f8a", string: "#8a4a12", number: "#1d6e48", comment: "#6a675f", function: "#6a4a00", type: "#1f5f73", variable: "#2b2a28", constant: "#2a4f9a"}},
@@ -372,7 +460,7 @@ globalThis.WaffleThemes = (() => {
       syntax: {keyword: "#a3241b", string: "#6e4a00", number: "#245f2e", comment: "#6b665b", function: "#1f4f8a", type: "#5d3a8a", variable: "#1b1a17", constant: "#8a3a00"}},
     {id: "clearview", name: "Clearview", type: "dark", description: "Colour-vision friendly: copper layers chosen to stay apart with deuteranopia (and protanopia).",
       palette: {background: "#16181c", surface: "#23262c", foreground: "#e4e6ea", accent: "#e69f00", primary: "#0b6aa8", selection: "#2b4a66", focus: "#56b4e9",
-        error: "#ff9b6b", warning: "#f0e442", success: "#5fc4a8", info: "#56b4e9"},
+        error: "#ff9b6b", warning: "#f0e442", success: "#5fc4a8", info: "#5eb8eb"},
       colors: {"canvas-bg": "#0b0c0e"},
       canvas: {pcb: {system: {workspace: "#2a2d33", board: "#000000", edge: "#bfbfbf", dim: "#4a4d52"},
         // Orange and blue (Okabe–Ito) outer layers; inner layers chosen for the largest ΔE under simulated deuteranopia.
@@ -390,7 +478,7 @@ globalThis.WaffleThemes = (() => {
       syntax: {keyword: "#7a1b8a", string: "#7a2a00", number: "#0b5a1e", comment: "#3d3d3d", function: "#5c3d00", type: "#0b4a6a", variable: "#000000", constant: "#0b3a8a"}},
     {id: "soldermask", name: "Soldermask", type: "dark", description: "Just for fun: a green solder-mask workbench with gold copper and white silk.",
       palette: {background: "#06291a", surface: "#0c3b25", foreground: "#e8f3e9", accent: "#f2c14e", primary: "#1f7a4a", selection: "#1d5c3a", focus: "#f2c14e",
-        error: "#ff8f80", warning: "#f6d36b", success: "#9be3a6", info: "#8fd0ff"},
+        error: "#ffaba0", warning: "#f6d36b", success: "#9be3a6", info: "#8fd0ff"},
       colors: {"canvas-bg": "#03170e"},
       canvas: {pcb: {system: {workspace: "#0a3320", workspaceGrid: "#0e3a25", workspaceGridCoarse: "#13442c", board: "#0b5d2e", boardGrid: "#0e6533", boardGridCoarse: "#137040",
           edge: "#e8f3e9", hole: "#c9b27a", padHole: "#2c2c2c", drillEdge: "#b8c8b8", dim: "#2f6a47", connection: "#d8f0dc", origin: "#ffffff"},
@@ -415,7 +503,7 @@ globalThis.WaffleThemes = (() => {
     if (T.PRESETS[id]) return null;
     const r = resolvedOf(id); if (!r) return null;
     const pcb = {...r.canvas.pcb.system, layers: {...r.canvas.pcb.layers}};
-    return {name: r.name, base: r.base, family: r.family, scheme: r.scheme, tokens: {...r.tokens}, syntax: {...r.syntax}, pcb, sch: {...r.canvas.sch}};
+    return {name: r.name, base: r.base, family: r.family, scheme: r.scheme, hc: r.type === "hc-dark" || r.type === "hc-light", tokens: {...r.tokens}, syntax: {...r.syntax}, pcb, sch: {...r.canvas.sch}};
   }
   function list({family} = {}) {
     const out = [];
@@ -574,7 +662,7 @@ globalThis.WaffleThemes = (() => {
   // Themes the settings name are registered with WaffleTheme (and cached for the next start).
   try { const s = T.get(); for (const id of new Set([T.effectivePreset(), s.preset, s.systemLight, s.systemDark])) { const e = entryFor(id); if (e) T.register(id, e); } T.apply(); } catch {}
 
-  return Object.freeze({FORMAT, TYPES, PALETTE, SYNTAX, SYSTEM, NAMED_LAYERS, COPPER, TEXT: CONTRAST, BUILTIN_IDS, validate, derive, resolve, layerReport, deltaE, deuteranopia, lab,
+  return Object.freeze({FORMAT, TYPES, PALETTE, SYNTAX, SYSTEM, NAMED_LAYERS, COPPER, TEXT: CONTRAST, TINTS: TINT_PAIRS, TINT_SURFACES, TINT_ALPHA, BUILTIN_IDS, validate, derive, resolve, layerReport, deltaE, deuteranopia, lab,
     list, has: id => registry.has(id), get: id => registry.get(id) || null, document: themeDocument, resolved: resolvedOf, entryFor, familyOf, exportJSON, importText, select,
     flatten, preview, PREVIEW_ID, saveUser, removeUser, registerExtension, unregisterExtension, builtin: () => BUILTIN.slice(), legacyDoc});
 })();

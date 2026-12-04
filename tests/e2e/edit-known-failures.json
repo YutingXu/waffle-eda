@@ -147,14 +147,6 @@
     "sch_edit.eagle.sch.untouched.pins",
     "sch_edit.eagle.sch.model.pins"
    ]
-  },
-  {
-   "project": "census-eagle-edit",
-   "bug": "The sch_edit stage moves U1 by 2.54 mm. The import joins U1's unwired pwr pins GND@1 (pad EP) and GND@2 (pads 7, B1) to GND with zero-length named wires on the pins (app/packages/import-export-eagle-easyeda/import-eagle.js, implicitNet); a zero-length wire has no arm, so the move (app/kernel/model/model.js transformPart, schematicAttachments) leaves both wires behind and EP and B1 are off GND in the moved model. The export then writes GND and GND@2 as passive pins (export-eagle.js passiveFor): U1.EP and U1.B1 read as power in the source and the model and passive in the saved file, two more wrong pin electricals at sch_edit",
-   "checks": [
-    "sch_edit.eagle.sch.untouched.pins",
-    "sch_edit.eagle.sch.model.pins"
-   ]
   }
  ],
  "limits": {
@@ -548,7 +540,7 @@
     "missing": 1,
     "extra": 0,
     "wrongName": 5,
-    "wrongElectrical": 3,
+    "wrongElectrical": 1,
     "wrongSwapGroup": 0,
     "wrongHidden": 0,
     "wrongPos": 0
@@ -561,7 +553,7 @@
     "missing": 1,
     "extra": 0,
     "wrongName": 5,
-    "wrongElectrical": 3,
+    "wrongElectrical": 1,
     "wrongSwapGroup": 0,
     "wrongHidden": 0,
     "wrongPos": 0
