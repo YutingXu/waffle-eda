@@ -315,7 +315,10 @@ function run(label, project, {seed, steps, worker = false, resend = false, held 
 let passed = 0;
 // ONLY_TEST=text runs the tests whose name holds it (and skips the summary's own check).
 const only = process.env.ONLY_TEST || "";
-const test = (name, fn) => { if (only && !name.includes(only)) return; fn(); passed++; console.log("ok - " + name); };
+// The tests run as two suites, each within a suite's time limit: this file's own, and
+// tests/pcb/pour-area-kept.cjs for the two that go through a holder kept as the refill worker keeps one.
+const part = process.env.POUR_AREA_PART === "kept" ? "kept" : "area";
+const test = (name, fn, group = "area") => { if (group !== part || only && !name.includes(only)) return; fn(); passed++; console.log("ok - " + name); };
 // SEEDS=n extra seeds per board, from 100, 200, ... plus SEED_BASE.
 const more = (from, n = +(process.env.SEEDS || 0)) => Array.from({length: n}, (_, i) => from + (+process.env.SEED_BASE || 0) + i);
 test("netted board with ten pours (1,600 objects): every refill equals a full repour", () => {
@@ -342,7 +345,7 @@ test("a holder that lists each job's changed rows: pours stand or are mended, an
   for (const seed of [121, ...(quick ? [] : [122]), ...more(1300)]) run("via grid, listed moves", viaGrid(), {seed, steps: +process.env.STEPS || (quick ? 16 : 40), held: true, kinds: moves});
   console.log("  preparations: " + JSON.stringify(prepared));
   assert.ok(prepared.mended > 20 && prepared.full > 5 && prepared.stands > 20, "the changed rows of a pour were mended, and prepared in full where they could not be: " + JSON.stringify(prepared));
-});
+}, "kept");
 test("the worker's jobs on a mirror kept as the worker keeps it (rows replaced in place, the log, the signing's table of rows)", () => {
   const before = {...prepared};
   for (const seed of process.env.ONLY_SEED ? [+process.env.ONLY_SEED] : [131, 132, ...(quick ? [] : [133, 134]), ...more(1400)]) run("board 40, kept mirror", bench(40), {seed, steps: +process.env.STEPS || (quick ? 12 : 25), worker: true, kept: true});
@@ -351,7 +354,7 @@ test("the worker's jobs on a mirror kept as the worker keeps it (rows replaced i
   for (const seed of [151, ...(quick ? [] : [152]), ...more(1600)]) run("board 40, kept mirror, moves", bench(40), {seed, steps: quick ? 16 : 40, worker: true, kept: true, kinds: moves});
   console.log("  preparations: " + JSON.stringify(Object.fromEntries(Object.entries(prepared).map(([k, n]) => [k, n - (before[k] || 0)]))));
   assert.ok(prepared.mended - before.mended > 10 && prepared.stands - before.stands > 10, "the worker's jobs mended and kept preparations");
-});
+}, "kept");
 test("larger board (6,400 objects)", () => {
   for (const seed of [21, ...(quick ? [] : [22]), ...more(200)]) run("board 80", bench(80), {seed, steps: quick ? 5 : 10});
 });
@@ -361,7 +364,7 @@ if (large) test("benchmark board with pours (25,600 objects)", () => {
 // The arc scan of an island the area patch changed tests the runs near the rings that changed and keeps
 // the verdicts of the others (polygon-pour.js trueArcSteps): the arcs above equal a full repour's.
 console.log("arc runs tested again: " + arcRuns.tested + " of " + arcRuns.found);
-if (!only) assert.ok(arcRuns.found > 0 && arcRuns.tested < arcRuns.found, "a local refill keeps arc verdicts");
+if (!only && part === "area") assert.ok(arcRuns.found > 0 && arcRuns.tested < arcRuns.found, "a local refill keeps arc verdicts");
 console.log("how each kind of edit reached the solver (stage: modes):");
 for (const [kind, h] of [...how].sort()) console.log("  " + kind.padEnd(40) + JSON.stringify(h));
 console.log(passed + " pour-area-random tests passed");
