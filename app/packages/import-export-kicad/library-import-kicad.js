@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKiCadRecords) { if (typeof importScripts === "function" && !globalThis.WaffleEmbeddedTranslatorScripts) importScripts("../../shared/parsers/kicad-records.js"); else if (typeof require === "function") require("../../shared/parsers/kicad-records.js"); }
 if (!globalThis.WaffleLibraryPairing && typeof require === "function") require("../library/library-pairing.js");
 // KiCad libraries into complete components (docs/design/library-management.md §11): .kicad_sym symbol
 // libraries and .pretty/*.kicad_mod footprints, read from the publicly documented S-expression format
@@ -21,6 +22,7 @@ if (!globalThis.WaffleLibraryPairing && typeof require === "function") require("
 // S-expression parser's depth and object limits, and the importers' geometry budget, reset per file.
 globalThis.WaffleLibraryImportKiCad = (() => {
   const S = () => globalThis.WaffleSexpr, K = () => globalThis.WaffleKiCadImport, F = () => globalThis.WaffleImportFormats;
+  const KR = globalThis.WaffleKiCadRecords;
   const obj = v => v !== null && typeof v === "object" && !Array.isArray(v);
   const isL = Array.isArray;
   const clone = v => JSON.parse(JSON.stringify(v));
@@ -32,8 +34,8 @@ globalThis.WaffleLibraryImportKiCad = (() => {
   const libraryOf = name => baseName(name).replace(/\.kicad_sym$/i, "");
   const today = () => { try { return new Date().toISOString().slice(0, 10); } catch { return ""; } };
   const str = v => String(v ?? "").slice(0, LIMITS.text);
-  const plain = s => (K()?.plain || (x => String(x ?? "")))(str(s));
-  const r4 = v => Math.round(v * 1e4) / 1e4 + 0;
+  const plain = s => KR.plain(str(s));
+  const r4 = KR.r4;
   const sourceOf = (kind, file, entry) => ({kind, file: baseName(file.path || file.name), ...(file.sha256 ? {sha256: file.sha256} : {}), entry: String(entry || "")});
   const same = (a, b) => !!a && !!b && a.kind === b.kind && !!a.sha256 && a.sha256 === b.sha256 && a.entry === b.entry;
   const id = () => globalThis.Waffle?.id ? Waffle.id() : "k" + Math.random().toString(36).slice(2, 12);

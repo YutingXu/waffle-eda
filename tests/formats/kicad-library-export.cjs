@@ -1,0 +1,415 @@
+"use strict";
+// KiCad .kicad_sym and .kicad_mod library export & round-trip fidelity tests.
+// Covers synthetic multi-unit / De Morgan symbols, all 12 electrical pin types & 9 pin styles,
+// rich footprint pad shapes/slots/margins/3D models, real tests/fixtures/kicad/ round-trips,
+// and WaffleTranslators integration. Runs under Node and JSC (scripts/test-jsc.sh).
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const {appFile} = require("../support/app-source-paths.cjs");
+
+for (const f of [
+  "model", "parts", "sch-objects", "sch-curves", "hierarchy",
+  "board-shape", "board-shape-sources", "pcb-appearance", "pcb-pours",
+  "sha256", "source-file", "library-pairing", "library-store", "component-families",
+  "zip", "sexpr", "kicad-records", "import-kicad", "library-import-kicad",
+  "kicad-export", "kicad-schematic", "kicad-library-export",
+  "translator-table", "translator-registry", "translator-provenance", "translator-exports", "translators"
+]) {
+  require(appFile(f + ".js"));
+}
+
+const A = globalThis.Waffle;
+const S = globalThis.WaffleSexpr;
+const KR = globalThis.WaffleKiCadRecords;
+const LE = globalThis.WaffleKiCadLibraryExport;
+const LI = globalThis.WaffleLibraryImportKiCad;
+const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol;
+
+// ------------------------------------------------------------------ 1. Rich synthetic .kicad_sym export + round-trip
+{
+  const allElecPins = KR.PIN_ELECTRICAL_TYPES.map((kType, i) => {
+    const {electrical} = KR.kicadPinElectricalToWaffle(kType);
+    const style = KR.PIN_GRAPHIC_STYLES[i % KR.PIN_GRAPHIC_STYLES.length];
+    return {
+      x: -7.62, y: -12.7 + i * 2.54, number: String(i + 1), name: "P_" + kType.toUpperCase(),
+      electrical, kicadElectrical: kType, kicadPinStyle: style,
+      ...(kType === "no_connect" ? {hidden: true} : {})
+    };
+  });
+  // Add cardinal lead segments for each non-hidden pin
+  const elecLeads = allElecPins.filter(p => !p.hidden).map(p => ({
+    kind: "path", style: "body", points: [[p.x, p.y], [-5.08, p.y]], closed: false, fill: false, width: 0
+  }));
+
+  const multiUnitDef = {
+    id: "def-multi",
+    name: "DUAL_LOGIC",
+    prefix: "U",
+    value: "74LVC2G00",
+    description: "Dual 2-input NAND gate with De Morgan alternate",
+    footprintName: "SOIC-8",
+    parameters: {
+      DATASHEET: "https://example.org/74lvc2g00.pdf",
+      Keywords: "nand gate dual",
+      "Footprint filters": "SOIC*8*",
+      MPN: "SN74LVC2G00DCTR",
+      Manufacturer: "TI"
+    },
+    symbol: {
+      parts: 2,
+      alternate: true,
+      pins: [
+        // Unit 1 pins (shared across De Morgan body styles: alt omitted)
+        {x: -7.62, y: -2.54, number: "1", name: "A", electrical: 0, part: 1},
+        {x: -7.62, y: 2.54, number: "2", name: "B", electrical: 0, part: 1, kicadPinStyle: "clock"},
+        {x: 7.62, y: 0, number: "3", name: "Y", electrical: 2, part: 1, kicadPinStyle: "inverted"},
+        // Unit 2 pins
+        {x: -7.62, y: -2.54, number: "5", name: "A", electrical: 0, part: 2},
+        {x: -7.62, y: 2.54, number: "6", name: "B", electrical: 0, part: 2},
+        {x: 7.62, y: 0, number: "7", name: "Y", electrical: 2, part: 2},
+        // Shared power pins (part 0)
+        {x: 0, y: -7.62, number: "8", name: "VCC", electrical: 7, part: 0},
+        {x: 0, y: 7.62, number: "4", name: "GND", electrical: 7, part: 0}
+      ],
+      shapes: [
+        // Pin leads
+        {kind: "path", style: "body", points: [[-7.62, -2.54], [-5.08, -2.54]], width: 0, part: 1},
+        {kind: "path", style: "body", points: [[-7.62, 2.54], [-5.08, 2.54]], width: 0, part: 1},
+        {kind: "path", style: "body", points: [[7.62, 0], [5.08, 0]], width: 0, part: 1},
+        {kind: "path", style: "body", points: [[0, -7.62], [0, -5.08]], width: 0, part: 0},
+        {kind: "path", style: "body", points: [[0, 7.62], [0, 5.08]], width: 0, part: 0},
+        // Unit 1 normal body (rectangle + circle + arc + bezier + text)
+        {kind: "path", style: "body", points: [[-5.08, -5.08], [5.08, -5.08], [5.08, 5.08], [-5.08, 5.08]], closed: true, fill: true, width: 0.254, part: 1, alt: false},
+        {kind: "circle", style: "body", x: 5.588, y: 0, r: 0.508, width: 0.254, part: 1, alt: false},
+        {kind: "path", style: "body", points: [[0, -2.54], [2.54, 0], [0, 2.54]], arc: {kind: "arc", c: [0, 0], r: 2.54, start: 90, end: -90, ccw: false}, width: 0.2, part: 1, alt: false},
+        {kind: "path", style: "body", points: [[-2, 0], [0, -1.5], [2, 0]], bezier: {controlPoints: [[0, 0], [1, -2], [3, -2], [4, 0]]}, width: 0.15, part: 1, alt: false},
+        {kind: "text", style: "body", x: 0, y: 0, text: "&", size: 1.5, part: 1, alt: false},
+        // Unit 1 De Morgan alternate body (polyline triangle)
+        {kind: "path", style: "body", points: [[-5.08, -5.08], [5.08, 0], [-5.08, 5.08]], closed: true, fill: false, width: 0.254, part: 1, alt: true},
+        // Unit 2 body
+        {kind: "path", style: "body", points: [[-5.08, -5.08], [5.08, -5.08], [5.08, 5.08], [-5.08, 5.08]], closed: true, fill: true, width: 0.254, part: 2, alt: false}
+      ]
+    }
+  };
+
+  const elecTestDef = {
+    id: "def-elec",
+    name: "ALL_PIN_TYPES",
+    prefix: "IC",
+    value: "ALL_PIN_TYPES",
+    symbol: {
+      pins: allElecPins,
+      shapes: [
+        ...elecLeads,
+        {kind: "path", style: "body", points: [[-5.08, -15.24], [5.08, -15.24], [5.08, 17.78], [-5.08, 17.78]], closed: true, fill: true, width: 0.254}
+      ]
+    }
+  };
+
+  // Duplicate name test
+  const dupDef = {
+    id: "def-dup",
+    name: "ALL_PIN_TYPES",
+    prefix: "U",
+    value: "DUP",
+    symbol: {pins: [{x: 0, y: 0, number: "1", name: "A", electrical: 4}], shapes: []}
+  };
+
+  const snap = JSON.stringify([multiUnitDef, elecTestDef, dupDef]);
+  const res = LE.exportSymLib([multiUnitDef, elecTestDef, dupDef], {name: "TestSyms"});
+  assert.equal(JSON.stringify([multiUnitDef, elecTestDef, dupDef]), snap, "exportSymLib does not mutate inputs");
+  assert.equal(res.name, "TestSyms.kicad_sym");
+  assert.equal(res.counts.symbols, 3);
+  assert.equal(res.counts.pins, 8 + 12 + 1);
+  assert.equal(res.content, LE.exportSymLib([multiUnitDef, elecTestDef, dupDef], {name: "TestSyms"}).content, "deterministic .kicad_sym");
+
+  // Verify S-expr structure directly
+  const tree = S.parse(res.content);
+  assert.equal(tree[0], "kicad_symbol_lib");
+  assert.equal(S.val(tree, "version"), "20231120");
+  assert.equal(S.val(tree, "generator"), "waffle");
+  const syms = S.all(tree, "symbol");
+  assert.deepEqual(syms.map(s => s[1]), ["DUAL_LOGIC", "ALL_PIN_TYPES", "ALL_PIN_TYPES_2"]);
+
+  // Verify primitives inside DUAL_LOGIC
+  const dualNode = syms[0];
+  const dualSubs = S.all(dualNode, "symbol").map(s => s[1]);
+  assert.ok(dualSubs.includes("DUAL_LOGIC_1_1"), "normal body unit 1");
+  assert.ok(dualSubs.includes("DUAL_LOGIC_1_2"), "De Morgan alternate body unit 1");
+  assert.ok(dualSubs.includes("DUAL_LOGIC_1_0"), "shared pins unit 1 across both styles");
+  assert.ok(dualSubs.includes("DUAL_LOGIC_0_0"), "shared power pins unit 0");
+  const u1Normal = S.all(dualNode, "symbol").find(s => s[1] === "DUAL_LOGIC_1_1");
+  assert.ok(S.one(u1Normal, "rectangle"), "axis-aligned rect exported as (rectangle ...)");
+  assert.ok(S.one(u1Normal, "circle"), "circle exported as (circle ...)");
+  assert.ok(S.one(u1Normal, "arc"), "arc exported as (arc ...)");
+  assert.ok(S.one(u1Normal, "bezier"), "bezier exported as (bezier ...)");
+  assert.ok(S.one(u1Normal, "text"), "text exported as (text ...)");
+
+  // Verify all 12 electrical types and 9 graphic styles in ALL_PIN_TYPES
+  const elecSub = S.all(syms[1], "symbol").find(s => s[1] === "ALL_PIN_TYPES_1_1");
+  const pinNodes = S.all(elecSub, "pin");
+  assert.equal(pinNodes.length, 12);
+  assert.deepEqual(pinNodes.map(p => p[1]), KR.PIN_ELECTRICAL_TYPES);
+  for (let i = 0; i < 9; i++) {
+    assert.equal(pinNodes[i][2], KR.PIN_GRAPHIC_STYLES[i], "pin style " + KR.PIN_GRAPHIC_STYLES[i]);
+  }
+  assert.ok(S.flag(pinNodes[11], "hide"), "hidden flag preserved on no_connect pin");
+  assert.equal(S.num(S.val(pinNodes[0], "length")), 2.54, "cardinal pin lead trimmed and length preserved");
+
+  // Round-trip through WaffleLibraryImportKiCad.readSymbols
+  const imported = LI.readSymbols(res.content, {file: res.name});
+  assert.equal(imported.symbols.length, 3);
+  const dualBack = imported.symbols.find(s => s.name === "DUAL_LOGIC").def;
+  assert.equal(dualBack.symbol.parts, 2);
+  assert.equal(dualBack.symbol.alternate, true);
+  assert.equal(dualBack.symbol.pins.length, 8);
+  assert.equal(dualBack.description, multiUnitDef.description);
+  assert.equal(dualBack.parameters.DATASHEET, "https://example.org/74lvc2g00.pdf");
+  assert.equal(dualBack.parameters.MPN, "SN74LVC2G00DCTR");
+  assert.equal(dualBack.parameters.Manufacturer, "TI");
+  assert.equal(dualBack.parameters.Keywords, "nand gate dual");
+  assert.equal(dualBack.parameters["Footprint filters"], "SOIC*8*");
+  const elecBack = imported.symbols.find(s => s.name === "ALL_PIN_TYPES").def;
+  assert.equal(elecBack.symbol.pins.length, 12);
+  assert.equal(elecBack.symbol.pins.find(p => p.name === "P_POWER_OUT").kicadElectrical, "power_out");
+  assert.equal(elecBack.symbol.pins.find(p => p.name === "P_NO_CONNECT").hidden, true);
+  console.log("PASS synthetic .kicad_sym export + round-trip (multi-unit, De Morgan, 12 electrical types, 9 styles, all graphic primitives)");
+}
+
+// ------------------------------------------------------------------ 2. Rich synthetic .kicad_mod export + round-trip
+{
+  const fpDef = {
+    id: "def-fp-rich",
+    name: "RICH_PKG",
+    description: "Rich footprint covering all pad types, shapes, slots, graphics and 3D model",
+    parameters: {Keywords: "qfn slot custom"},
+    footprint: {
+      name: "RICH_PKG",
+      pads: [
+        // SMD rect, circle, oval, roundrect
+        {number: "1", x: -4, y: -2, w: 1.4, h: 0.6, shape: "rect", layer: "Top", maskExpansion: 0.05, pasteExpansion: -0.02},
+        {number: "2", x: -4, y: 0, w: 1.0, h: 1.0, shape: "round", layer: "Top"},
+        {number: "3", x: -4, y: 2, w: 1.8, h: 0.8, shape: "oval", layer: "Top", angle: 15},
+        {number: "4", x: -1.5, y: -2, w: 1.5, h: 0.7, shape: "roundrect", roundrectRadiusRatio: 0.25, layer: "Top", noPaste: true, tent: {top: true}},
+        // THT plated round, THT horizontal slot, THT vertical slot
+        {number: "5", x: 1.5, y: -2, w: 1.8, h: 1.8, drill: 0.9, shape: "round", plated: true, layer: "Multi"},
+        {number: "6", x: 1.5, y: 0.5, w: 2.8, h: 1.6, drill: 0.8, slotLength: 1.8, slotAngle: 0, shape: "oval", plated: true, layer: "Multi"},
+        {number: "7", x: 1.5, y: 3.5, w: 1.6, h: 2.8, drill: 0.8, slotLength: 1.8, slotAngle: 90, shape: "oval", plated: true, layer: "Multi"},
+        // NPTH mounting hole
+        {number: "", x: 5, y: -2, w: 2.2, h: 2.2, drill: 2.2, shape: "round", plated: false, layer: "Multi"},
+        // Custom non-parametric L-shaped polygon pad (anchor strictly inside the concave body)
+        {number: "8", x: 5, y: 2, w: 2, h: 2, shape: "custom", layer: "Top",
+          poly: [[-1, -1], [1, -1], [1, 0.4], [0.4, 0.4], [0.4, 1], [-1, 1]], sourceAnchor: {shape: "rect", w: 0.5, h: 0.5}},
+        // Trapezoid custom poly pad -> parametric trapezoid
+        {number: "9", x: -1.5, y: 2, w: 2, h: 1.4, shape: "custom", layer: "Top",
+          poly: [[-1, 0.7], [1, 0.3], [1, -0.3], [-1, -0.7]]},
+        // Film-only stencil aperture
+        {number: "", x: 0, y: 0, w: 1.2, h: 1.2, shape: "rect", layer: "Top paste"}
+      ],
+      shapes: [
+        // Silk line
+        {kind: "path", layer: "Silk", width: 0.12, points: [[-5, -3.5], [6.5, -3.5]]},
+        // Courtyard rectangle
+        {kind: "path", layer: "Mechanical 15", width: 0.05, closed: true, points: [[-5.5, -4], [7, -4], [7, 5], [-5.5, 5]]},
+        // Fab polygon (pentagon)
+        {kind: "path", layer: "Mechanical 13", width: 0.1, closed: true, fill: false, points: [[-2, -2.5], [2, -2.5], [2, 2.5], [-2.5, 2.5], [-2.5, -1.5]]},
+        // Silk circle (pin 1 dot)
+        {kind: "circle", layer: "Silk", x: -5.2, y: -2, r: 0.25, width: 0.12, fill: true},
+        // Silk arc
+        {kind: "path", layer: "Silk", width: 0.12, points: [[0, -3.5], [0.5, -3], [1, -3.5]],
+          arc: {kind: "arc", c: [0.5, -3.5], r: 0.5, start: 180, end: 0, ccw: true}},
+        // Fab user text (.Designator -> ${REFERENCE})
+        {kind: "text", layer: "Mechanical 13", x: 0, y: 0, text: ".Designator", size: 0.9, width: 0.15}
+      ],
+      model3d: {
+        file: "${KICAD8_3DMODEL_DIR}/Package_QFP.3dshapes/RICH_PKG.step",
+        offset: [0.1, -0.2, 0.05],
+        scale: [1, 1, 1],
+        rotation: [0, 0, 90]
+      }
+    }
+  };
+
+  const out = LE.exportFootprint(fpDef);
+  assert.equal(out.name, "RICH_PKG.kicad_mod");
+  assert.equal(out.counts.pads, 11);
+  assert.equal(out.counts.models, 1);
+  assert.equal(out.content, LE.exportFootprint(fpDef).content, "deterministic .kicad_mod");
+
+  const tree = S.parse(out.content);
+  assert.equal(tree[0], "footprint");
+  assert.equal(tree[1], "RICH_PKG");
+  assert.equal(S.val(tree, "version"), "20240108");
+  assert.equal(S.val(tree, "generator"), "waffle");
+  assert.ok(S.one(tree, "fp_line"), "fp_line emitted");
+  assert.ok(S.one(tree, "fp_rect"), "fp_rect emitted for courtyard rectangle");
+  assert.ok(S.one(tree, "fp_poly"), "fp_poly emitted for fab pentagon");
+  assert.ok(S.one(tree, "fp_circle"), "fp_circle emitted");
+  assert.ok(S.one(tree, "fp_arc"), "fp_arc emitted");
+  assert.equal(S.one(tree, "fp_text")[2], "${REFERENCE}", ".Designator translated to ${REFERENCE}");
+  assert.ok(S.one(tree, "model"), "3D model block emitted");
+
+  const padNodes = S.all(tree, "pad");
+  assert.equal(padNodes.length, 11);
+  assert.equal(padNodes[0][2], "smd"); assert.equal(padNodes[0][3], "rect");
+  assert.equal(padNodes[1][3], "circle");
+  assert.equal(padNodes[2][3], "oval");
+  assert.equal(padNodes[3][3], "roundrect");
+  assert.equal(padNodes[4][2], "thru_hole");
+  assert.equal(padNodes[7][2], "np_thru_hole");
+  assert.equal(padNodes[8][3], "custom");
+  assert.equal(padNodes[9][3], "trapezoid");
+
+  // Round-trip through WaffleLibraryImportKiCad.readFootprint
+  const back = LI.readFootprint(out.content, {file: "RICH_PKG.kicad_mod", library: "Custom"});
+  const bfp = back.def.footprint;
+  assert.equal(bfp.name, "RICH_PKG");
+  assert.equal(bfp.pads.length, 11);
+  assert.equal(back.def.description, fpDef.description);
+  assert.equal(back.def.parameters.Keywords, "qfn slot custom");
+
+  const byNum = num => bfp.pads.find(p => p.number === num);
+  assert.equal(byNum("1").shape, "rect");
+  assert.ok(near(byNum("1").maskExpansion, 0.05));
+  assert.ok(near(byNum("1").pasteExpansion, -0.02));
+  assert.equal(byNum("2").shape, "round");
+  assert.equal(byNum("3").shape, "oval");
+  assert.ok(near(byNum("3").angle, 15));
+  assert.equal(byNum("4").shape, "roundrect");
+  assert.ok(near(byNum("4").roundrectRadiusRatio, 0.25));
+  assert.equal(byNum("4").noPaste, true);
+  assert.equal(byNum("4").tent?.top, true);
+  assert.equal(byNum("5").layer, "Multi");
+  assert.ok(near(byNum("5").drill, 0.9));
+  assert.ok(near(byNum("6").slotLength, 1.8));
+  assert.ok(near(byNum("7").slotLength, 1.8));
+  assert.equal(byNum("7").slotAngle, 90);
+  const npth = bfp.pads.find(p => p.plated === false);
+  assert.ok(npth && near(npth.drill, 2.2), "NPTH hole survived round-trip");
+  assert.equal(byNum("8").shape, "custom");
+  assert.equal(byNum("8").poly.length, 6);
+  assert.equal(byNum("9").shape, "custom", "trapezoid re-imported as exact custom poly");
+  assert.equal(byNum("9").poly.length, 4);
+  const stencil = bfp.pads.find(p => p.layer === "Top paste");
+  assert.ok(stencil && near(stencil.w, 1.2), "paste-only aperture survived round-trip");
+
+  assert.ok(bfp.model3d, "3D model survived round-trip");
+  assert.equal(bfp.model3d.file, fpDef.footprint.model3d.file);
+  assert.deepEqual(bfp.model3d.offset, [0.1, -0.2, 0.05]);
+  assert.deepEqual(bfp.model3d.rotation, [0, 0, 90]);
+
+  // Multi-footprint exportModLib deduplication + disambiguation + ZIP
+  const dupIdentical = {...fpDef, id: "def-fp-same"};
+  const dupDistinct = {
+    id: "def-fp-diff", name: "RICH_PKG",
+    footprint: {name: "RICH_PKG", pads: [{number: "1", x: 0, y: 0, w: 2, h: 2, shape: "rect", layer: "Top"}], shapes: []}
+  };
+  const modLib = LE.exportModLib([fpDef, dupIdentical, dupDistinct], {name: "MyPkg"});
+  assert.equal(modLib.files.length, 2, "identical footprint deduplicated, distinct footprint disambiguated");
+  assert.equal(modLib.patternMap.get("def-fp-rich"), "RICH_PKG");
+  assert.equal(modLib.patternMap.get("def-fp-same"), "RICH_PKG");
+  assert.equal(modLib.patternMap.get("def-fp-diff"), "RICH_PKG_2");
+  assert.equal(modLib.files[0].name, "MyPkg.pretty/RICH_PKG.kicad_mod");
+  assert.equal(modLib.files[1].name, "MyPkg.pretty/RICH_PKG_2.kicad_mod");
+  assert.ok(modLib.bytes instanceof Uint8Array && modLib.bytes.length > 0, "multi-footprint .pretty.zip created");
+  console.log("PASS synthetic .kicad_mod export + round-trip (all pad shapes/slots/NPTH/custom/margins, graphics, 3D model, deduplication)");
+}
+
+// ------------------------------------------------------------------ 3. Real tests/fixtures/kicad/ round-trip
+{
+  const fixRoot = path.join(__dirname, "../fixtures/kicad");
+  const fixtureRelPaths = [
+    "Lab_Amp.kicad_sym",
+    "Lab_Logic.kicad_symdir/BUF_Test.kicad_sym",
+    "Lab_Logic.kicad_symdir/BUF_Test_Alt.kicad_sym",
+    "Lab_Package.pretty/R_0603_Test.kicad_mod",
+    "Lab_Package.pretty/SOIC-8_Test.kicad_mod",
+    "Lab_Package.pretty/SOT-223_Test.kicad_mod",
+    "Lab_Package.pretty/TestPad_Test.kicad_mod",
+    "Legacy.pretty/DIP-4_Legacy.kicad_mod"
+  ];
+  const fixtureFiles = fixtureRelPaths.map(rel => ({
+    name: path.basename(rel),
+    path: rel,
+    text: fs.readFileSync(path.join(fixRoot, rel), "utf8")
+  }));
+  assert.ok(fixtureFiles.length >= 6, "loaded real KiCad library fixtures");
+
+  const imported = LI.pair(fixtureFiles);
+  assert.ok(imported.library.length >= 5, "imported real KiCad symbols and footprints");
+  const origPaired = imported.report.paired;
+  assert.ok(origPaired >= 4, "real fixtures paired symbols with footprints");
+
+  // Export all symbols and footprints from the imported library
+  const modOut = LE.exportModLib(imported.library, {name: "RoundTripLab", prettyDir: true});
+  const symOut = LE.exportSymLib(imported.library, {
+    name: "RoundTripLab",
+    patternMap: modOut.patternMap,
+    footprintLibrary: modOut.libraryName
+  });
+
+  // Re-import the exported .kicad_sym + .pretty/*.kicad_mod via WaffleLibraryImportKiCad.pair
+  const reImportFiles = [
+    {name: symOut.name, path: symOut.name, text: symOut.content},
+    ...modOut.files.map(f => ({name: f.fileName, path: f.name, text: f.content}))
+  ];
+  const roundTripped = LI.pair(reImportFiles);
+
+  // Every symbol that originally had a paired footprint must re-pair cleanly!
+  assert.equal(roundTripped.report.ambiguous.length, 0, "zero ambiguous footprints on round-trip");
+  const origWithFp = imported.library.filter(d => d.symbol && d.footprint);
+  for (const orig of origWithFp) {
+    const back = roundTripped.library.find(d => d.name === orig.name);
+    assert.ok(back, "symbol survived round-trip: " + orig.name);
+    assert.ok(back.symbol && back.footprint, "paired symbol+footprint survived: " + orig.name);
+    assert.equal(back.symbol.pins.length, orig.symbol.pins.length, orig.name + " pin count");
+    assert.deepEqual(
+      back.symbol.pins.map(p => [p.number, p.name, p.electrical]).sort(),
+      orig.symbol.pins.map(p => [p.number, p.name, p.electrical]).sort(),
+      orig.name + " pins preserved"
+    );
+    assert.equal(back.footprint.pads.length, orig.footprint.pads.length, orig.name + " pad count");
+    for (const op of orig.footprint.pads) {
+      const bp = back.footprint.pads.find(p => p.number === op.number && near(p.x, op.x, 1e-2) && near(p.y, op.y, 1e-2));
+      assert.ok(bp, orig.name + " pad " + op.number + " at (" + op.x + "," + op.y + ")");
+      assert.ok(near(bp.w, op.w, 1e-2) && near(bp.h, op.h, 1e-2), orig.name + " pad " + op.number + " size");
+      assert.ok(near(bp.drill || 0, op.drill || 0, 1e-2), orig.name + " pad " + op.number + " drill");
+    }
+    if (orig.footprint.model3d) {
+      assert.ok(back.footprint.model3d, orig.name + " 3D model preserved");
+      assert.equal(back.footprint.model3d.file, orig.footprint.model3d.file, orig.name + " 3D model path");
+    }
+  }
+  console.log("PASS real tests/fixtures/kicad/ round-trip (" + origWithFp.length + " paired components, " + modOut.files.length + " .kicad_mod files, 0 ambiguous)");
+}
+
+// ------------------------------------------------------------------ 4. WaffleTranslators integration (kicad-sym, kicad-mod, libraries)
+{
+  const example = WaffleParts.example();
+  const symRes = WaffleTranslators.export("kicad", example, {scope: "kicad-sym", name: "ExampleLib"});
+  assert.equal(symRes.files.length, 1);
+  assert.equal(symRes.files[0].name, "ExampleLib.kicad_sym");
+  assert.ok(symRes.files[0].text.startsWith("(kicad_symbol_lib"));
+  assert.ok(symRes.details.counts.symbols > 0);
+  assert.ok(symRes.report.kinds.some(k => k.kind === "Library symbol" && k.kept > 0));
+
+  const modRes = WaffleTranslators.export("kicad", example, {scope: "kicad-mod", name: "ExampleLib"});
+  assert.ok(modRes.files.length >= 1);
+  assert.ok(modRes.files.every(f => f.name.endsWith(".kicad_mod") && f.text.startsWith("(footprint ")));
+  assert.ok(modRes.report.kinds.some(k => k.kind === "Library footprint" && k.kept > 0));
+
+  const bothRes = WaffleTranslators.export("kicad", example, {scope: "libraries", name: "ExampleLib"});
+  assert.ok(bothRes.files.some(f => f.name === "ExampleLib.kicad_sym"));
+  assert.ok(bothRes.files.some(f => f.name.startsWith("ExampleLib.pretty/") && f.name.endsWith(".kicad_mod")));
+
+  // Re-import the WaffleTranslators libraries output directly!
+  const paired = LI.pair(bothRes.files.map(f => ({name: f.name.split("/").pop(), path: f.name, text: f.text})));
+  assert.ok(paired.report.paired > 0, "WaffleTranslators libraries output pairs cleanly");
+  assert.equal(paired.report.unmatched.length, 0, "zero unmatched footprints in WaffleTranslators libraries output");
+
+  // Convenience delegation via WaffleKiCad.exportSymLib / exportModLib
+  assert.equal(WaffleKiCad.exportSymLib(example, {name: "ExampleLib"}).content, symRes.files[0].text);
+  assert.equal(WaffleKiCad.exportModLib(example, {name: "ExampleLib"}).files.length, modRes.files.length);
+  console.log("PASS WaffleTranslators KiCad library export (kicad-sym, kicad-mod, libraries) + re-import pairing");
+}

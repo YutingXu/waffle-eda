@@ -1,23 +1,16 @@
 "use strict";
+if (!globalThis.WaffleKiCadRecords) { if (typeof importScripts === "function" && !globalThis.WaffleEmbeddedTranslatorScripts) importScripts("../../shared/parsers/kicad-records.js"); else if (typeof require === "function") require("../../shared/parsers/kicad-records.js"); }
 globalThis.WaffleKiCadSchematic = (() => {
-  const A = Waffle, K = WaffleKiCad, q = K.quote;
-  // KiCad's Datasheet field, from a Datasheet or Datasheet URL parameter in any spelling (KiCad imports store
-  // DATASHEET; Altium and Eagle imports keep "Datasheet" as written).
-  const datasheet = def => {
-    for (const [k, v] of Object.entries(def?.parameters || {})) if (/^data[\s_]*sheet(?:[\s_]*url)?$/i.test(k.trim()) && typeof v === "string" && v) return v;
-    return "";
-  };
-  const rounded = value => Math.round(value * 10000) / 10000;
-  const positiveAngle = angle => ((angle % 360) + 360) % 360;
-  const point = p => p.map(rounded).join(" ");
-  const pos = (p, angle = 0) => "(at " + point(p) + " " + angle + ")";
-  const pts = points => "(pts " + points.map(p => "(xy " + point(p) + ")").join(" ") + ")";
-  const stroke = width => "(stroke (width " + rounded(width ?? 0) + ") (type default))";
-  const effects = (size = 1.27, align = "", hide = false) => "(effects (font (size " +
-    rounded(size) + " " + rounded(size) + "))" + (align ? " (justify " + align + ")" : "") + (hide ? " hide" : "") + ")";
-  const property = (name, value, location, angle, size, hide, align = "") =>
-    "(property " + q(name) + " " + q(value || "") + " " + pos(location, angle) + " " + effects(size, align, hide) + ")";
-  const electrical = ["input", "bidirectional", "output", "open_collector", "passive", "tri_state", "open_emitter", "power_in"];
+  const A = Waffle, KR = globalThis.WaffleKiCadRecords, q = KR.q;
+  const datasheet = KR.datasheetOf;
+  const rounded = KR.r4;
+  const positiveAngle = KR.n360;
+  const point = KR.point4;
+  const pos = (p, angle = 0) => KR.at(p, angle, {alwaysAngle: true, rawAngle: true, precision: 4});
+  const pts = points => KR.pts(points, {precision: 4});
+  const stroke = width => KR.stroke(width, "default", {precision: 4});
+  const effects = (size = 1.27, align = "", hide = false) => KR.effects({size, justify: align, hide, precision: 4});
+  const property = (name, value, location, angle, size, hide, align = "") => KR.property(name, value, location, angle, size, hide, align);
   const same = (a,b) => point(a) === point(b);
 
   // passive: indices of hidden power pins written as passive (see the part export below).
@@ -55,11 +48,10 @@ globalThis.WaffleKiCadSchematic = (() => {
       }
       if (seenNumbers.has(pin.number) && !gated) report("Repeated pin numbers in a symbol require review of stacked pins or multiple units.");
       seenNumbers.add(pin.number);
-      const type = passive?.has(index) ? "passive"
-        : pin.electrical === 7 && pin.kicadElectrical === "power_out" ? "power_out"
-        : electrical[pin.electrical] || "unspecified";
+      const type = passive?.has(index) ? "passive" : KR.wafflePinElectricalToKiCad(pin);
       if (type === "unspecified") report("Pins without an unambiguous electrical type use KiCad unspecified. Review their ERC types.");
-      put(sec(pin), "(pin " + type + " line " + pos(p, lead?.angle || 0) + " (length " + rounded(lead?.length || 0) +
+      const style = KR.wafflePinStyleToKiCad(pin);
+      put(sec(pin), "(pin " + type + " " + style + " " + pos(p, lead?.angle || 0) + " (length " + rounded(lead?.length || 0) +
         ")" + (pin.hidden ? " hide" : "") + " (name " + q(pin.name || "~") + " " + effects() + ") (number " + q(pin.number) + " " + effects() + "))");
     }
     for (const [index,s] of symbol.shapes.entries()) {
@@ -77,7 +69,7 @@ globalThis.WaffleKiCadSchematic = (() => {
         put(sec(s), "(text " + q(s.text) + " " + pos(p,angle*10) + " " + effects(s.size || 1.27, s.align==="center"?"bottom":s.align==="right"?"right bottom":"left bottom") + ")");
       } else report("Unsupported library shape " + s.kind + " omitted.");
     }
-    const props = [["Reference",def.prefix||"U"],["Value",def.value||def.name],["Footprint",def.footprint?.name?K.footprintId(def.footprint.name):""],["Datasheet",datasheet(def)]];
+    const props = [["Reference",def.prefix||"U"],["Value",def.value||def.name],["Footprint",def.footprint?.name?KR.footprintId(def.footprint.name):""],["Datasheet",datasheet(def)]];
     return ["(symbol "+q("Waffle:"+entry),"(pin_names (offset 0) hide) (pin_numbers hide) (in_bom yes) (on_board yes)",
       ...props.map(([key,value],i)=>property(key,value,[0,0],0,1.27,i>1)),
       ...[...sections].sort(([a],[b])=>a<b?-1:a>b?1:0).flatMap(([k,body])=>["(symbol "+q(entry+"_"+k),...body,")"]),...lines,...pinLines,")"].join("\n      ");
@@ -154,8 +146,8 @@ globalThis.WaffleKiCadSchematic = (() => {
       paper = format ? q(format[0]) : '"User" '+Math.min(3048,width)+' '+Math.min(3048,height);
       if (width>3048||height>3048) report("The drawing extends beyond KiCad’s maximum custom paper size. Its full geometry is exported.");
     }
-    const root = K.uid(doc.id+"/sheet"), stamp = key=>"(uuid "+K.uid(doc.id+"\u001f"+key)+")";
-    const baseName = observer?.fileStem?.(doc) || K.nameFor(doc.name,""), labels = new Set(), anchors = new Map(), joints = new Map(), degree = new Map(), pinsAt = new Map();
+    const root = KR.uid(doc.id+"/sheet"), stamp = key=>KR.uuid(KR.uid(doc.id+"\u001f"+key));
+    const baseName = observer?.fileStem?.(doc) || KR.nameFor(doc.name,""), labels = new Set(), anchors = new Map(), joints = new Map(), degree = new Map(), pinsAt = new Map();
     const instances = (ref,unit) => "(instances (project "+q(hierarchy?.name || baseName)+" "+
       (hierarchy?.paths || ["/"+root]).map(path=>"(path "+q(path)+" (reference "+q(ref)+") (unit "+unit+"))").join(" ")+"))";
     const anchor = p=>{anchors.set(point(p),p);return p;};
@@ -231,7 +223,7 @@ globalThis.WaffleKiCadSchematic = (() => {
         const key=JSON.stringify([def.id,bake,pinPoints,!!i.mirror,...(passive.size?[[...passive]]:[])]);
         let entry=entries.get(key);
         if(!entry){
-          entry=String(def.name||"Symbol").replace(/[\x00-\x20:\/\\"]/g,"_")+"_"+K.uid(key).slice(0,8);
+          entry=String(def.name||"Symbol").replace(/[\x00-\x20:\/\\"]/g,"_")+"_"+KR.uid(key).slice(0,8);
           entries.set(key,entry);lib.set(entry,makeLibrary(def,entry,local,pinPoints,report,passive));
         }
         const bounds=A.bounds(A.itemPoints(i,def,"schematic"))||[i.x,i.y,i.x,i.y],vertical=angle%180===90;
@@ -242,8 +234,8 @@ globalThis.WaffleKiCadSchematic = (() => {
         const propAngle=cardinal%180;
         const fields=[property("Reference",i.ref,textAt(i.refAt,0),propAngle,1.72,i.showRef===false,i.refAt||vertical?"left":""),
           property("Value",i.value,textAt(i.valueAt,1),propAngle,1.45,i.showValue===false,i.valueAt||vertical?"left":""),
-          property("Footprint",footprint?K.footprintId(footprint):"",origin,0,1.27,true),property("Datasheet",datasheet(def),origin,0,1.27,true)];
-        const uuid=K.symbolUuid(doc,i);
+          property("Footprint",footprint?KR.footprintId(footprint):"",origin,0,1.27,true),property("Datasheet",datasheet(def),origin,0,1.27,true)];
+        const uuid=KR.symbolUuid(doc,i);
         const pinIds=def.symbol.pins.flatMap((p,j)=>p.number&&inView(def,i,unit,p)?["(pin "+q(p.number)+" "+stamp(i.id+"/pin/"+p.number+"/"+j)+")"]:[]);
         objects.push(["(symbol (lib_id "+q("Waffle:"+entry)+") "+pos(origin,positiveAngle(-cardinal))+" (unit "+unit+")"+(def.symbol.alternate&&i.alt?" (convert 2)":"")+" (in_bom yes) (on_board yes) (uuid "+uuid+")",
           ...fields,...pinIds,instances(i.ref,unit)+")"].join("\n    "));
@@ -267,7 +259,7 @@ globalThis.WaffleKiCadSchematic = (() => {
         counts.labels++;
       }else if(i.kind==="sheetsymbol"){
         const at=page([i.x,i.y]),child=project.documents.find(d=>d.id===i.sheet);
-        const file=(child?(observer?.fileStem?.(child)||K.nameFor(child.name,"")):String(i.file||"sheet").replace(/\.[^.]*$/,""))+".kicad_sch";
+        const file=(child?(observer?.fileStem?.(child)||KR.nameFor(child.name,"")):String(i.file||"sheet").replace(/\.[^.]*$/,""))+".kicad_sch";
         const pins=(i.entries||[]).map(e=>{
           const pt=anchor(page(globalThis.WaffleSchObjects?WaffleSchObjects.entryPoint(i,e):[i.x,i.y+e.offset]));
           const angle={left:180,right:0,top:90,bottom:270}[e.side]??180;
