@@ -280,6 +280,21 @@ await test("what changed outside the items is named", () => {
   assert.deepEqual(after(() => { project.parameters = {...project.parameters, Extra: {id: "p-x", value: "1"}}; }), {...quiet, parameters: true, any: true});
   assert.deepEqual(after(() => { project.library[0].name += " "; }), {...quiet, library: true, any: true});
   assert.deepEqual(after(() => { sheet.items[0].points = [[0, 0], [2, 0]]; }), {...quiet, documents: true, any: true});
+  assert.deepEqual(after(() => { sheet.name = "Renamed"; }), {...quiet, documents: true, any: true}, "a field of another document");
+  // A position reads the journal's count for the other documents, not the documents: a folder project
+  // holds them unread, and reading one would load it.
+  {
+    const at = project.documents.indexOf(sheet), slot = Object.getOwnPropertyDescriptor(project.documents, at);
+    assert.ok(at > project.documents.indexOf(doc));
+    doc.items.find(i => i.kind === "track").width = .34; U.touch(project); U.sync(project);
+    Object.defineProperty(project.documents, at, {configurable: true, get() { throw Error("a position read another document"); }});
+    try {
+      assert.ok(E.cursor(doc, env)?.stamp);
+      const S = E.of(doc, c, env); assert.ok(S); c = S.cursor;
+      assert.equal(S.outside.documents, false);
+      assert.equal(S.objects.size, 1);
+    } finally { Object.defineProperty(project.documents, at, slot); }
+  }
   assert.deepEqual(after(() => { doc.pcbDrawing = {pours: []}; }), {...quiet, keys: ["pcbDrawing"], any: true});
   assert.deepEqual(after(() => { doc.pcbDrawing.pours = [{id: "r1", polygon: "x", layer: "Top", net: "N0", data: "0"}]; }), {...quiet, pours: true}, "a refill alone is not an outside change");
   // A bare journal position cannot say.

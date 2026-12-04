@@ -796,8 +796,14 @@ globalThis.WafflePCBEdit = (() => {
       addProperties(panel, (ui, target) => ui.inspectMulti(target, section));
       return true;
     }
+    // The section is the same node for as long as it would be built the same: Properties is rebuilt after
+    // an edit of the selection and on every selection, and the class list alone can be hundreds of options.
+    let filterBuilt = null;
     function filterBar(panel) {
       const docKind = ctx.pcb() ? "pcb" : "schematic", kinds = docKind === "pcb" ? KINDS : SCH_KINDS, f = filters[docKind];
+      const CC = docKind === "pcb" ? globalThis.WaffleComponentClasses : null;
+      const key = JSON.stringify([docKind, f, CC ? [CC.filterValue?.(), CC.names?.(ctx.doc(), ctx.project())] : null, globalThis.WaffleI18n?.locale?.() ?? null]);
+      if (filterBuilt?.key === key && filterBuilt.ctx === ctx.doc()) { panel.append(filterBuilt.section); return; }
       const changed = () => {
         ctx.pruneSelection?.();
         ctx.inspect();
@@ -832,6 +838,7 @@ globalThis.WafflePCBEdit = (() => {
       section.append(header, bar);
       if (docKind === "pcb") globalThis.WaffleComponentClasses?.filterControl?.(ctx, section, changed);
       panel.append(section);
+      filterBuilt = {key, ctx: ctx.doc(), section};
     }
 
     // After every editor edit (editor.js calls this inside the same undo step).

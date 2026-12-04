@@ -1103,10 +1103,14 @@ globalThis.WaffleUndoStore = (() => {
     if (path === "lengthTuning") return r.key === "meanders";
     return path === "" && r.key === "lengthTuning" && [r.before, r.after].every(v => v === undefined || emptyTuning(v));
   }
+  let everyItems = 0, everyOuter = 0;
   function bumpDocument(doc, key, top) {
     let v = docVersions.get(doc);
     if (!v) { v = {items: 0, outer: 0, pours: 0, meanders: 0, sourceFill: 0, keys: null}; docVersions.set(doc, v); }
     v[key]++;
+    // Across every document: a reader of one document sees by the difference that another one changed,
+    // without asking each of them (a folder project holds the others unread).
+    if (key === "items") everyItems++; else if (key === "outer") everyOuter++;
     // Which of the document's own fields the outer records changed (rules, stackup, rooms, outline …):
     // a reader that depends on some of them alone compares these (documentKeyVersions).
     if (top != null) (v.keys ??= Object.create(null))[top] = (v.keys[top] || 0) + 1;
@@ -1156,6 +1160,8 @@ globalThis.WaffleUndoStore = (() => {
     const v = docVersions.get(doc);
     return {seq: jend(), floor, items: v?.items ?? 0, outer: v?.outer ?? 0, pours: v?.pours ?? 0, meanders: v?.meanders ?? 0,
       sourceFill: v?.sourceFill ?? 0,
+      // others: the item and field changes of every other document, counted together.
+      others: (everyItems - (v?.items ?? 0)) + "," + (everyOuter - (v?.outer ?? 0)),
       project: projectVersion, parameters: parameterVersion, library: libraryVersion, assembly: assemblyVersion};
   }
   // Scope non-item dependencies without scanning a project. A prior sequence below
@@ -1423,7 +1429,7 @@ globalThis.WaffleUndoStore = (() => {
         for (const id of delta.change.ids) if (entry.byId.has(id)) updateProjection(entry, id, delta.change.items.get(id));
         for (const item of delta.append) updateProjection(entry, item.id, item);
       } else {
-        entry = {project, source: doc.items, byId: new Map(), kinds: new Map(), counts: new Map(), parts: new Map(), components: null};
+        entry = {project, source: doc.items, byId: new Map(), kinds: new Map(), counts: new Map(), parts: new Map(), components: null, named: new Map(), labels: new Map()};
         for (const item of doc.items) updateProjection(entry, item.id, item);
         itemProjections.set(doc, entry);
       }
@@ -1440,6 +1446,12 @@ globalThis.WaffleUndoStore = (() => {
     }
     if (item) { entry.byId.set(id, item); entry.kinds.set(id, after); }
     else { entry.byId.delete(id); entry.kinds.delete(id); }
+    // named: the ids of the items that bear a designator or a name, by it (a rule scope that names a
+    // component is bound through it and not by reading the list).
+    const was = entry.labels.get(id), now = item ? [item.ref, item.name].filter(v => typeof v === "string" && v) : [];
+    if (was) for (const k of was) { const s = entry.named.get(k); if (s && s.delete(id) && !s.size) entry.named.delete(k); }
+    if (now.length) { entry.labels.set(id, now); for (const k of now) { let s = entry.named.get(k); if (!s) entry.named.set(k, s = new Set()); s.add(id); } }
+    else if (was) entry.labels.delete(id);
     if (after === "part") { entry.parts.set(id, item); entry.components = null; }
     else if (entry.parts.delete(id)) entry.components = null;
   }

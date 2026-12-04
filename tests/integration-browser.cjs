@@ -589,6 +589,7 @@ async function main(){
     if(zoomCase){await require("./canvas/browser-zoom-geometry.js")([zoomCase]);return;}
     if(process.argv.includes("--gpu-pour-lod-only")){await require("./canvas/browser-gpu-pour-lod.cjs")({requireHardware:process.argv.includes("--require-hardware")});return;}
     if(process.argv.includes("--dense-edit-only")){await require("./canvas/browser-dense-edit-refresh.js")(browser);return;}
+    if(process.argv.includes("--properties-keep-only")){await require("./editor/browser-properties-keep.js")(browser);return;}
     if(process.argv.includes("--fields-only")){await require("./schematic/browser-sch-fields.js")(browser);return;}
     if(process.argv.includes("--links-only")){await require("./schematic/browser-part-links.js")(browser);return;}
     if(process.argv.includes("--notebook-only")){await require("./notebook/browser-notebook-integration.js")(browser);return;}
@@ -891,6 +892,7 @@ async function main(){
     await require("./pcb/browser-bus-reroute.cjs")(browser);
     await require("./pcb/browser-route-corridor.js")(browser);
     await require("./canvas/browser-dense-edit-refresh.js")(browser);
+    await require("./editor/browser-properties-keep.js")(browser);
   }
 
   async function editorGpuChecks(){
