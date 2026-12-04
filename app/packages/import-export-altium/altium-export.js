@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleAltiumRecords) { if (typeof importScripts === "function" && !globalThis.WaffleEmbeddedTranslatorScripts) importScripts("../../shared/parsers/altium-records.js"); else if (typeof require === "function") require("../../shared/parsers/altium-records.js"); }
 // File › Export › Altium Project (ASCII)… (action "export-altium"). PREVIEW.
 //
 // Writes an Altium Designer® project as plain text: a .PrjPcb project file, one ASCII .SchDoc per
@@ -18,65 +19,18 @@
 //   WaffleAltiumExport.exportSchematic(project, doc) / exportBoard(project, doc) -> {name, content, bytes, diagnostics, counts}
 globalThis.WaffleAltiumExport = (() => {
   const A = () => globalThis.Waffle;
-  const MIL = .0254, DXP = .254, FRAC = .00000254;
+  const AR = globalThis.WaffleAltiumRecords;
+  const MIL = AR.MIL, DXP = AR.DXP, FRAC = AR.TICK;
   const stepNotice = "Altium Designer can open ASCII STEP body references as plain extrusions, even with the STEP files beside the board. To restore a body in Altium, open its 3D Body properties, choose Embed Model and select its STEP file. Check the position and rotation.";
   const nativeBodyRoute = "For an imported binary PCB, choose File → Export → Export Design… → Altium source copy and select the original .PcbDoc to preserve embedded models with supported edits.";
-  // ---------------------------------------------------------------- text encoding
-  // ASCII Altium files are read as Windows-1252. A value with characters outside it is written
-  // twice, as Altium does: KEY= with "?" for those characters, and %UTF8%KEY= with the value's
-  // UTF-8 bytes (one file character per byte). "|" separates fields and line breaks end records,
-  // so both are replaced in values.
-  const CP1252 = {0x20ac: 0x80, 0x201a: 0x82, 0x192: 0x83, 0x201e: 0x84, 0x2026: 0x85, 0x2020: 0x86, 0x2021: 0x87, 0x2c6: 0x88, 0x2030: 0x89, 0x160: 0x8a, 0x2039: 0x8b,
-    0x152: 0x8c, 0x17d: 0x8e, 0x2018: 0x91, 0x2019: 0x92, 0x201c: 0x93, 0x201d: 0x94, 0x2022: 0x95, 0x2013: 0x96, 0x2014: 0x97, 0x2dc: 0x98, 0x2122: 0x99, 0x161: 0x9a,
-    0x203a: 0x9b, 0x153: 0x9c, 0x17e: 0x9e, 0x178: 0x9f};
-  const UNDEFINED = new Set([0x81, 0x8d, 0x8f, 0x90, 0x9d]);
-  const BYTE_CHAR = new Map(Object.entries(CP1252).map(([c, b]) => [b, String.fromCharCode(+c)]));
-  const single = c => c < 0x80 || (c >= 0xa0 && c <= 0xff) || CP1252[c] != null;
-  function encode(text) {
-    const out = new Uint8Array(text.length);
-    for (let i = 0; i < text.length; i++) {
-      const c = text.charCodeAt(i);
-      out[i] = c < 0x80 || (c >= 0xa0 && c <= 0xff) || UNDEFINED.has(c) ? c : CP1252[c] ?? 0x3f;
-    }
-    return out;
-  }
-  const clean = s => String(s ?? "").replace(/[\r\n\t]+/g, " ").replace(/\|/g, "\u00a6").replace(/[\x00-\x1f]/g, " ");
-  function record(fields, report) {
-    const out = [];
-    for (const [k, raw] of fields) {
-      if (raw === undefined || raw === null) continue;
-      const v = typeof raw === "string" ? clean(raw) : String(raw);
-      if (typeof raw !== "string" || Array.from(v).every(ch => single(ch.codePointAt(0)))) { out.push(k + "=" + v); continue; }
-      out.push(k + "=" + Array.from(v, ch => single(ch.codePointAt(0)) ? ch : "?").join(""));
-      out.push("%UTF8%" + k + "=" + Array.from(new TextEncoder().encode(v), b => b < 0x80 || b >= 0xa0 ? String.fromCharCode(b) : BYTE_CHAR.get(b) ?? String.fromCharCode(b)).join(""));
-      report?.("Text outside the Windows-1252 code page is written as %UTF8% fields, with \"?\" in the plain field.");
-    }
-    return "|" + out.join("|");
-  }
-  const T = b => b ? "T" : "F", TRUE = b => b ? "TRUE" : "FALSE";
-  const n4 = v => String(Math.round(v * 1e4) / 1e4 + 0);
-  // Stable 8-letter unique ids (Altium UNIQUEID style) from a key.
-  function uniqueId(key) {
-    let h1 = 2166136261, h2 = 5381;
-    for (let i = 0; i < key.length; i++) { const c = key.charCodeAt(i); h1 = Math.imul(h1 ^ c, 16777619); h2 = Math.imul(h2, 33) ^ c; }
-    let s = "", x = (h1 >>> 0) * 4294967296 + (h2 >>> 0);
-    for (let i = 0; i < 8; i++) { s += String.fromCharCode(65 + (x % 26)); x = Math.floor(x / 26); }
-    return s;
-  }
+  const encode = s => AR.encodeCp1252(s, true), clean = AR.cleanField, record = AR.record;
+  const T = AR.T, TRUE = AR.TRUE, n4 = AR.n4, uniqueId = AR.uniqueId, mod = AR.mod, dxp = AR.dxp;
   const notebook = () => { const m = new Map(); return {add: s => m.set(s, (m.get(s) || 0) + 1), list: () => [...m].map(([s, k]) => s + (k > 1 ? " (" + k + " instances)" : ""))}; };
   const fileName = (s, ext) => (String(s || "").replace(/[\\/:*?"<>|\x00-\x1f]/g, "-").trim() || "Document") + ext;
-  const mod = (a, m) => ((a % m) + m) % m;
 
   // ---------------------------------------------------------------- schematic (.SchDoc)
-  // Schematic coordinates: 10 mil units with a _FRAC part in 1/100000 of that, Y up. Waffle
-  // sheets are Y down; one whole-grid shift puts the drawing on the sheet.
-  function dxp(key, v) {
-    const total = Math.round(v / FRAC), whole = Math.trunc(total / 100000), frac = total - whole * 100000;
-    return frac ? [[key, whole], [key + "_FRAC", frac]] : [[key, whole]];
-  }
   const SHEETS = [[1150, 760, 0], [1550, 1110, 1], [2230, 1570, 2], [3150, 2230, 3], [4460, 3150, 4]];
   const POWER_STYLE = {circle: 0, arrow: 1, bar: 2, wave: 3, gnd: 4, signal: 5, earth: 6};
-  const ELECTRICAL_MAX = 7;
   const IO = {unspecified: 0, output: 1, input: 2, bidirectional: 3};
   // Signal directive fields (signals.js §7) as Altium parameter sets (record 43), each with its parameters
   // (record 41) as children, at a point of the wire or at the label that carries them: the import reads a
@@ -193,6 +147,7 @@ globalThis.WaffleAltiumExport = (() => {
         return owned(owner, partId, [["RECORD", 8], ...dxp("LOCATION.X", q[0]), ...dxp("LOCATION.Y", q[1]), ...dxp("RADIUS", s.r), ...dxp("SECONDARYRADIUS", s.r), ["LINEWIDTH", 1], ["COLOR", ink], ["AREACOLOR", 11599871], ["ISSOLID", T(!!s.fill)]]);
       }
       if (s.kind === "text" && s.text) {
+        if (s.schPaint?.pinNameFallback) return -1;
         return owned(owner, partId, [["RECORD", 4], ...at("LOCATION", world([s.x, s.y])), ["COLOR", 8388608], ["FONTID", 1], ["TEXT", text(s.text)]]);
       }
       report("Unsupported symbol shapes (" + (s.kind || "unknown") + ") omitted.");
@@ -252,10 +207,10 @@ globalThis.WaffleAltiumExport = (() => {
           const wb = world(body), wh = world(hot), d = [wh[0] - wb[0], wh[1] - wb[1]];
           // Rotation 0 right, 1 up, 2 left, 3 down (Waffle screen directions: up is -y).
           const rot = len ? (Math.abs(d[0]) >= Math.abs(d[1]) ? (d[0] > 0 ? 0 : 2) : (d[1] < 0 ? 1 : 3)) : 0;
-          const flags = rot | (pin.hidden ? 4 : 0) | 8 | 16;
+          const flags = rot | (pin.hidden ? 4 : 0) | (pin.showName === false ? 0 : 8) | (pin.showDesignator === false ? 0 : 16);
           const swap = pin.swapGroup ?? pin.pinGroup;
           const swapId = swap == null ? "" : text(swap).trim();
-          owned(owner, gate, [["RECORD", 2], ["OWNERPARTDISPLAYMODE", 0], ["ELECTRICAL", Math.min(ELECTRICAL_MAX, Math.max(0, pin.electrical ?? 4))], ["PINCONGLOMERATE", flags],
+          owned(owner, gate, [["RECORD", 2], ["OWNERPARTDISPLAYMODE", 0], ["ELECTRICAL", AR.pinElectricalCode(pin.electrical)], ["PINCONGLOMERATE", flags],
             ...dxp("PINLENGTH", len), ...at("LOCATION", wb), ["NAME", text(pin.name || "")], ["DESIGNATOR", text(pin.number || "")], ...(swapId && swapId !== "0" ? [["SWAPIDPIN", swapId]] : [])]);
           counts.pins++;
         }
@@ -320,9 +275,9 @@ globalThis.WaffleAltiumExport = (() => {
         const child = project.documents.find(d => d.id === i.sheet), file = child ? fileName(child.name, ".SchDoc") : String(i.file || "Sheet.SchDoc");
         const owner = push([["RECORD", 15], ...at("LOCATION", [i.x, i.y]), ...dxp("XSIZE", i.w), ...dxp("YSIZE", i.h), ["COLOR", 128], ["AREACOLOR", 8454016], ["ISSOLID", "T"], ["UNIQUEID", uniqueId(i.id)]]);
         for (const e of i.entries || []) {
-          const off = (e.offset || 0) / 2.54, whole = Math.trunc(off);
+          const total = Math.round(((e.offset || 0) / 2.54) * 100000), whole = Math.trunc(total / 100000), frac = total - whole * 100000;
           owned(owner, -1, [["RECORD", 16], ["SIDE", ["left", "right", "top", "bottom"].indexOf(e.side) < 0 ? 0 : ["left", "right", "top", "bottom"].indexOf(e.side)],
-            ["DISTANCEFROMTOP", whole], ...(off - whole ? [["DISTANCEFROMTOP_FRAC1", Math.round((off - whole) * 100000)]] : []), ["IOTYPE", ({unspecified: 0, output: 1, input: 2, bidirectional: 3})[e.io] ?? 0],
+            ["DISTANCEFROMTOP", whole], ...(frac ? [["DISTANCEFROMTOP_FRAC1", frac]] : []), ["IOTYPE", ({unspecified: 0, output: 1, input: 2, bidirectional: 3})[e.io] ?? 0],
             ["NAME", text(e.name || "")], ["COLOR", 128], ["AREACOLOR", 8454143], ["TEXTCOLOR", 128]]);
         }
         owned(owner, -1, [["RECORD", 32], ...at("LOCATION", [i.x, i.y - 1.5]), ["COLOR", 8388608], ["FONTID", 1], ["TEXT", text(i.name || "Sheet")]]);
@@ -368,18 +323,13 @@ globalThis.WaffleAltiumExport = (() => {
 
   // ---------------------------------------------------------------- board (.PcbDoc)
   // PCB coordinates: mil with up to four decimals (Altium's 1/10000 mil), Y up.
-  const mil = v => n4(v / MIL) + "mil";
+  const mil = AR.mil;
   const COPPER = /^(Top|Bottom|Inner (\d+))$/;
-  const LAYERS = {Top: "TOP", Bottom: "BOTTOM", Silk: "TOPOVERLAY", "Bottom silk": "BOTTOMOVERLAY", "Top paste": "TOPPASTE", "Bottom paste": "BOTTOMPASTE",
-    "Top mask": "TOPSOLDER", "Bottom mask": "BOTTOMSOLDER", Keepout: "KEEPOUT", Multi: "MULTILAYER", Mechanical: "MECHANICAL1",
-    "Drill drawing": "DRILLDRAWING"};
   function layerOf(l) {
-    if (Object.hasOwn(LAYERS, l || "")) return LAYERS[l];
-    const m = /^Inner (\d+)$/.exec(l || ""); if (m && +m[1] <= 30) return "MID" + m[1];
-    const k = /^Mechanical (\d+)$/.exec(l || ""); if (k && +k[1] >= 1 && +k[1] <= 16) return "MECHANICAL" + k[1];
-    return null;
+    if (l === "Mechanical") return "MECHANICAL1";
+    return AR.pcbLayerToName(l);
   }
-  const SHAPES = {rect: "RECTANGLE", rectangle: "RECTANGLE", round: "ROUND", circle: "ROUND", oval: "ROUND", ellipse: "ROUND", roundrect: "ROUNDEDRECTANGLE", rounded: "ROUNDEDRECTANGLE", roundedrect: "ROUNDEDRECTANGLE", octagon: "OCTAGONAL", octagonal: "OCTAGONAL"};
+  const SHAPES = {...AR.PAD_SHAPE_TO_NAME, rounded: "ROUNDEDRECTANGLE", roundedrect: "ROUNDEDRECTANGLE"};
   // A rule scope as an Altium query. Signals and tags (format 1.4) have no Altium keyword: a tag is the net
   // class it exports as; a signal is its nets.
   function altiumScope(scope, project, doc) {
@@ -595,11 +545,15 @@ globalThis.WaffleAltiumExport = (() => {
     let lockedObject = false;
     const writeLocked = (item, write) => { lockedObject = item.locked === true; try { return write(); } finally { lockedObject = false; } };
     const lines = [], push = fields => lines.push(record(lockedObject ? [...fields, ["LOCKED", "TRUE"]] : fields, report));
+    let stack = null;
+    try { stack = doc.stackup ? globalThis.WaffleStackup?.get?.(doc, defs) || doc.stackup : null; } catch { stack = doc.stackup || null; }
+    const copper = (stack?.layers || []).filter(l => COPPER.test(l.key || ""));
     // Nets in name order; IDs are positions.
     const netSet = new Set();
     for (const i of doc.items) { if (i.net) netSet.add(i.net); for (const v of Object.values(i.pinNets || {})) if (v) netSet.add(v); }
     for (const def of defs.values()) for (const p of def.footprint?.pads || []) if (p.net && doc.items.some(i => i.kind === "part" && i.def === def.id)) netSet.add(p.net);
     for (const i of doc.items) if (i.kind === "part") for (const s of defs.get(i.def)?.footprint?.shapes || []) if (s.net) netSet.add(s.net);
+    for (const l of copper) { if (l.planeNet) netSet.add(l.planeNet); if (l.net) netSet.add(l.net); }
     const netNames = [...netSet].sort(), netId = new Map(netNames.map((s, k) => [s, k]));
     const netField = net => net && netId.has(net) ? [["NET", netId.get(net)]] : [];
     // Board: outline and layer stack.
@@ -637,50 +591,87 @@ globalThis.WaffleAltiumExport = (() => {
       edges.push({kind:"line",a:start}); vertices.push(start);
       for (const field of contourFields(edges,vertices)) board.push(field);
     } else report("No closed board outline available.");
-    // Copper layers in stack order: Top (1), Mid n (n+1), Bottom (32).
+    // Copper layers in stack order: Top (1), Mid n (n+1), Internal Plane p (38+p), Bottom (32).
     const inner = new Set();
     const mark = l => { const m = /^Inner (\d+)$/.exec(l || ""); if (m) inner.add(+m[1]); };
-    for (const i of doc.items) { mark(i.layer); mark(i.fromLayer); mark(i.toLayer); }
-    let stack = null;
-    try { stack = doc.stackup ? globalThis.WaffleStackup?.get?.(doc, defs) || doc.stackup : null; } catch { stack = doc.stackup || null; }
-    const copper = (stack?.layers || []).filter(l => COPPER.test(l.key || ""));
+    const markObj = o => {
+      if (!o) return;
+      mark(o.layer); mark(o.fromLayer); mark(o.toLayer); mark(o.backdrill?.toLayer);
+      if (o.padStack && typeof o.padStack === "object") for (const k of Object.keys(o.padStack)) mark(k);
+    };
+    for (const i of doc.items) {
+      markObj(i);
+      if (i.kind === "part") {
+        const fp = defs.get(i.def)?.footprint;
+        for (const p of fp?.pads || []) markObj(p);
+        for (const s of fp?.shapes || []) mark(s.layer);
+      }
+    }
     for (const l of copper) mark(l.key);
-    const chain = ["Top", ...[...inner].sort((a, b) => a - b).filter(k => k <= 30).map(k => "Inner " + k), "Bottom"];
+    for (const dp of stack?.drillPairs || []) { mark(dp?.from); mark(dp?.to); }
+    const chain = ["Top", ...[...inner].sort((a, b) => a - b).filter(k => k >= 1 && k <= 30).map(k => "Inner " + k), "Bottom"];
     if ([...inner].some(k => k > 30)) report("Inner layers beyond 30 have no Altium mid layer and were left out.");
-    // A layer with plane pours is an internal plane, numbered by its pours' PLANE<n>. In stack order a
-    // layer keeps its number unless an earlier layer has it (a copied pour, a layer change, two editors
-    // picking one free number); that layer, and one with no usable number, takes the next free one.
-    const planePours = doc.items.filter(i => i.kind === "polygon" && i.powerPlane);
+    // A layer with plane pours (or stackup type "Plane") is an internal plane, numbered by its
+    // pours' PLANE<n>. In stack order a layer keeps its number unless an earlier layer has it;
+    // that layer, and one with no usable number, takes the next free one.
+    const chainSet = new Set(chain);
+    const planePours = doc.items.filter(i => i.kind === "polygon" && i.powerPlane && chainSet.has(i.layer));
     const depth = l => +(/^Inner (\d+)$/.exec(l || "")?.[1] || 0);
     const planes = new Map(), used = new Set(), later = [], unplaced = [];
     for (const l of [...new Set(planePours.map(i => i.layer))].sort((a, b) => depth(a) - depth(b))) {
+      if (l === "Top" || l === "Bottom") continue;
       const n = planePours.find(i => i.layer === l && /^PLANE(?:[1-9]|1[0-6])$/.test(i.powerPlane.sourceLayer || ""))?.powerPlane.sourceLayer;
       if (n && !used.has(n)) { planes.set(l, n); used.add(n); } else later.push([l, n]);
     }
     for (const [l, n] of later) {
-      const free = Array.from({length:16}, (_, k) => "PLANE" + (k + 1)).find(x => !used.has(x));
+      const free = Array.from({length: 16}, (_, k) => "PLANE" + (k + 1)).find(x => !used.has(x));
       if (!free) { unplaced.push(l); continue; }
       planes.set(l, free); used.add(free);
       if (n) report("Internal plane " + n + " is set on more than one layer: " + l + " exports as " + free + ".");
     }
-    if (unplaced.length) report("Altium has 16 internal planes: the plane pours on " + unplaced.join(", ") + " were left out.");
-    // The pullback is the board edge clearance the layer's plane pours set (the largest), left out
-    // when none sets one. Altium has no signal copper on a plane layer.
+    let planeOverflow = unplaced.length;
+    for (const key of chain) {
+      if (planes.has(key) || key === "Top" || key === "Bottom") continue;
+      const layer = copper.find(l => l.key === key);
+      if (layer?.type !== "Plane") continue;
+      const free = Array.from({length: 16}, (_, k) => "PLANE" + (k + 1)).find(x => !used.has(x));
+      if (free) { planes.set(key, free); used.add(free); }
+      else planeOverflow++;
+    }
+    if (planeOverflow) report("Internal planes beyond 16 export as signal (mid) layers; Altium supports at most 16 internal planes.");
+    // The pullback is the board edge clearance the layer's plane pours set (the largest), or
+    // stackup layer.pullback, left out when none sets one. Altium has no signal copper on a plane layer.
     const pullback = new Map();
     for (const l of planes.keys()) {
       const pours = planePours.filter(i => i.layer === l), values = [...new Set(pours.map(i => +i.boardClearance || 0))].sort((a, b) => a - b);
+      const stackLayer = copper.find(c => c.key === l);
       if (pours.some(i => typeof i.boardClearance === "number" && Number.isFinite(i.boardClearance))) pullback.set(l, values.at(-1));
+      else if (Number.isFinite(stackLayer?.pullback) && stackLayer.pullback >= 0) pullback.set(l, stackLayer.pullback);
       if (pullback.has(l) && values.length > 1) report("The plane pours on " + l + " have different board edge clearances (" + values.map(v => +v.toFixed(4) + " mm").join(", ") + "); its pullback is the largest.");
-      const signal = doc.items.filter(i => i.layer === l && (i.kind === "track" || i.kind === "graphic" || i.kind === "polygon" && !i.powerPlane && !i.cutout)).length;
+      const signal = doc.items.filter(i => i.layer === l && (i.kind === "track" || (i.kind === "graphic" && !i.planeVoid) || i.kind === "polygon" && !i.powerPlane && !i.cutout && stackLayer?.type !== "Plane")).length;
       if (signal) report(l + " is internal plane " + planes.get(l) + " but also holds " + signal + " track(s), shape(s) or positive pour(s); they are written to " + layerOf(l) + ", which is not in the layer stack.");
     }
-    const planeOf = zone => zone.powerPlane ? planes.get(zone.layer) : undefined;
+    const copperLayerOf = l => planes.has(l) ? planes.get(l) : layerOf(l);
     const idOf = key => planes.has(key) ? 38 + Number(planes.get(key).slice(5)) : key === "Top" ? 1 : key === "Bottom" ? 32 : +key.slice(6) + 1;
+    const planePolys = new Map();
+    for (const i of doc.items) if (i.kind === "polygon" && !i.cutout && planes.has(i.layer)) {
+      if (!planePolys.has(i.layer)) planePolys.set(i.layer, []);
+      planePolys.get(i.layer).push(i);
+    }
+    const planeNetByKey = new Map();
     chain.forEach((key, k) => {
       const id = idOf(key), next = k < chain.length - 1 ? idOf(chain[k + 1]) : 0, layer = copper.find(l => l.key === key);
-      board.push(["LAYER" + id + "NAME", text(layer?.name || (key === "Top" ? "Top Layer" : key === "Bottom" ? "Bottom Layer" : "Mid-Layer " + key.slice(6)))], ["LAYER" + id + "NEXT", next],
+      const planeNum = id >= 39 ? id - 38 : 0;
+      const defaultName = key === "Top" ? "Top Layer" : key === "Bottom" ? "Bottom Layer" : planeNum ? "Internal Plane " + planeNum : "Mid-Layer " + key.slice(6);
+      board.push(["LAYER" + id + "NAME", text(layer?.name || defaultName)], ["LAYER" + id + "NEXT", next],
         ["LAYER" + id + "PREV", k ? idOf(chain[k - 1]) : 0], ["LAYER" + id + "MECHENABLED", "TRUE"], ["LAYER" + id + "COPTHICK", mil(layer?.thickness || .035)]);
-      if (pullback.has(key)) board.push([planes.get(key) + "PULLBACK", mil(pullback.get(key))]);
+      if (planeNum) {
+        if (pullback.has(key)) board.push([planes.get(key) + "PULLBACK", mil(pullback.get(key))], ["LAYER" + id + "PULLBACKDISTANCE", mil(pullback.get(key))]);
+        const list = planePolys.get(key) || [];
+        const planeNet = layer?.planeNet || layer?.net || (list.length === 1 && list[0].net) || "";
+        if (planeNet) planeNetByKey.set(key, planeNet);
+        board.push(["PLANE" + planeNum + "NETNAME", text(planeNet || "(No Net)")]);
+      }
       if (next) {
         const list = stack?.layers || [], a = list.indexOf(layer), b = list.findIndex(l => l.key === chain[k + 1]);
         const diel = a >= 0 && b > a ? list.slice(a + 1, b).filter(l => l.type === "Dielectric") : [];
@@ -689,7 +680,61 @@ globalThis.WaffleAltiumExport = (() => {
           ["LAYER" + id + "DIELMATERIAL", text(diel[0]?.material || "FR-4")]);
       }
     });
-    if (copper.some(l => l.type === "Plane" && !planes.has(l.key))) report("Plane layers export as signal (mid) layers; set them as internal planes in Altium's Layer Stack Manager.");
+    // Drill pairs (real Altium LAYERPAIR<n>LOW / LAYERPAIR<n>HIGH) and backdrill pairs.
+    const chainRank = new Map(chain.map((k, idx) => [k, idx]));
+    const drillPairMap = new Map(), backdrillPairMap = new Map();
+    const recordDrillPair = (fromKey, toKey) => {
+      if (!fromKey || !toKey || fromKey === toKey) return;
+      let loKey = fromKey, hiKey = toKey;
+      if ((chainRank.get(loKey) ?? 0) > (chainRank.get(hiKey) ?? 0)) [loKey, hiKey] = [hiKey, loKey];
+      const a = copperLayerOf(loKey), b = copperLayerOf(hiKey);
+      if (!a || !b || a === b) return;
+      const pairKey = a + "\0" + b;
+      if (!drillPairMap.has(pairKey)) drillPairMap.set(pairKey, [a, b]);
+    };
+    if (globalThis.WaffleStackup?.drillPairs && stack) {
+      for (const dp of globalThis.WaffleStackup.drillPairs(doc, defs, stack)) recordDrillPair(dp.from, dp.to);
+    } else {
+      for (const dp of stack?.drillPairs || []) recordDrillPair(dp?.from, dp?.to);
+    }
+    const collectViaPairs = v => {
+      recordDrillPair(v.fromLayer || "Top", v.toLayer || "Bottom");
+      if (v.backdrill?.toLayer) {
+        const from = v.backdrill.from === "bottom" ? "Bottom" : "Top";
+        const to = copperLayerOf(v.backdrill.toLayer);
+        if (to) {
+          const bk = from + "\0" + to;
+          if (!backdrillPairMap.has(bk)) backdrillPairMap.set(bk, {from, to, stubMax: v.backdrill.stubMax, diameter: v.backdrill.diameter});
+        }
+      }
+    };
+    for (const i of doc.items) {
+      if (i.kind === "via") collectViaPairs(i);
+      else if (i.kind === "pad" && i.drill > 0) recordDrillPair("Top", "Bottom");
+      else if (i.kind === "part") {
+        for (const p of defs.get(i.def)?.footprint?.pads || []) {
+          if (p.kind === "via") collectViaPairs(p);
+          else if (p.drill > 0) recordDrillPair("Top", "Bottom");
+        }
+      }
+    }
+    const allPairs = [...drillPairMap.values()];
+    const hasNonThroughPair = allPairs.some(([a, b]) => !(a === "TOP" && b === "BOTTOM"));
+    if (hasNonThroughPair) {
+      allPairs.forEach(([a, b], idx) => {
+        board.push(["LAYERPAIR" + idx + "LOW", a], ["LAYERPAIR" + idx + "HIGH", b],
+          ["LAYERPAIR" + idx + "DRILLGUIDE", "FALSE"], ["LAYERPAIR" + idx + "DRILLDRAWING", "FALSE"]);
+      });
+    }
+    const backdrillPairs = [...backdrillPairMap.values()];
+    if (backdrillPairs.length) {
+      board.push(["BACKDRILLPAIRCOUNT", backdrillPairs.length]);
+      backdrillPairs.forEach((bp, idx) => {
+        board.push(["BACKDRILLPAIR" + idx + "FROM", bp.from], ["BACKDRILLPAIR" + idx + "TOLAYER", bp.to]);
+        if (Number.isFinite(bp.stubMax) && bp.stubMax >= 0) board.push(["BACKDRILLPAIR" + idx + "STUBMAX", mil(bp.stubMax)]);
+        if (Number.isFinite(bp.diameter) && bp.diameter > 0) board.push(["BACKDRILLPAIR" + idx + "DIAMETER", mil(bp.diameter)]);
+      });
+    }
     const mask = (stack?.layers || []).filter(l => l.type === "Solder Mask");
     if (mask[0]) board.push(["TOPHEIGHT", mil(mask[0].thickness || .01016)], ["TOPMATERIAL", text(mask[0].material || "Solder Resist")], ["TOPCONST", n4(mask[0].dk || 3.5)]);
     if (mask[1]) board.push(["BOTTOMHEIGHT", mil(mask[1].thickness || .01016)], ["BOTTOMMATERIAL", text(mask[1].material || "Solder Resist")], ["BOTTOMCONST", n4(mask[1].dk || 3.5)]);
@@ -698,7 +743,7 @@ globalThis.WaffleAltiumExport = (() => {
     netNames.forEach((name, k) => { push([["RECORD", "Net"], ["ID", k], ["NAME", text(name)]]); counts.nets++; });
     // Primitives. owner: component ID or null.
     const ownerField = owner => owner == null ? [] : [["COMPONENT", owner]];
-    const zones = doc.items.filter(i => i.kind === "polygon" && !i.cutout && i.points?.length >= 3 && COPPER.test(i.layer || "") && (i.powerPlane ? planeOf(i) : layerOf(i.layer)));
+    const zones = doc.items.filter(i => i.kind === "polygon" && !i.cutout && i.points?.length >= 3 && COPPER.test(i.layer || "") && copperLayerOf(i.layer));
     const zoneRecords = new Map(zones.map((p,n) => [p.id,n]));
     const pourParent = i => zoneRecords.has(i.sourcePour) ? [["POLYGON",zoneRecords.get(i.sourcePour)]] : [];
 
@@ -707,15 +752,18 @@ globalThis.WaffleAltiumExport = (() => {
     // AREATHRESHOLD in square 1/10000 mil (not square mil).
     const tick = MIL / 10000;
     for (const zone of observer ? observer.items(doc,zones,() => counts.polygons) : zones) {
-      const id = zoneRecords.get(zone.id), layer = planeOf(zone) || layerOf(zone.layer);
+      const id = zoneRecords.get(zone.id), isPlane = planes.has(zone.layer);
+      const layer = copperLayerOf(zone.layer);
       const exact = globalThis.WaffleBoardShape?.regionOf(zone)?.contour;
       const edges = exact ? exact.slice() : zone.points.map(a => ({kind:"line",a}));
       const first = edges[0].kind === "arc" ? Atr.arcPoint(edges[0],edges[0].start) : edges[0].a;
       if (exact || !Atr.same(first,edges.at(-1).a)) edges.push({kind:"line",a:first});
       const name = String(zone.name || "").split("").map(ch => ch.charCodeAt(0)).join(",");
       const outlined = zone.fillMode === "outline", hatched = zone.fillMode === "hatched";
-      const settings = [["RECORD","Polygon"],["ID",id],...netField(zone.net),["INDEXFORSAVE",id],["LAYER",layer],
-        ["POLYGONTYPE",zone.powerPlane ? "Split Plane" : "Polygon"],["POUROVER",TRUE(zone.pourOverSameNet !== false)],["REMOVEDEAD",TRUE(zone.removeDeadCopper !== false)],
+      const zoneNet = zone.net || (isPlane ? planeNetByKey.get(zone.layer) || "" : "");
+      if (isPlane && !zoneNet) report("An unassigned split-plane polygon has no net and may be ignored when re-imported.");
+      const settings = [["RECORD","Polygon"],["ID",id],...netField(zoneNet),["INDEXFORSAVE",id],["LAYER",layer],
+        ["POLYGONTYPE",isPlane ? "Split Plane" : "Polygon"],["POUROVER",TRUE(zone.pourOverSameNet !== false)],["REMOVEDEAD",TRUE(zone.removeDeadCopper !== false)],
         ["GRIDSIZE",mil(zone.hatchPitch || (hatched ? .5 : .254))],["TRACKWIDTH",mil(zone.hatchWidth || (hatched || outlined ? .15 : .254))],
         ["HATCHSTYLE",outlined ? "None" : hatched ? zone.hatchAngle === 45 ? "45Degree" : zone.hatchAngle === 0 ? "Horizontal" : "90Degree" : "Solid"],
         ["MINPRIMLENGTH",mil(zone.minPrimLength ?? .0762)]];
@@ -851,15 +899,60 @@ globalThis.WaffleAltiumExport = (() => {
         ...(!g.ccw ? [["WAFFLECLOCKWISE", "TRUE"]] : []), ...extra]);
       counts.arcs++;
     }
+    function dimensionRecord(o, layer, owner, world, angle) {
+      const dim = o.dimension || {}, type = dim.type || "linear";
+      const pts = (o.points || []).map(world);
+      if (pts.length < (type === "angular" ? 3 : 2)) return;
+      const gLocal = globalThis.WafflePCBDraw?.dimensionGeometry?.(o, {units: project.units || "mm"});
+      const drawLocal = globalThis.WafflePCBDraw?.dimensionPoints?.(o, {units: project.units || "mm"}) || [];
+      const th = dim.textHeight || 1, lw = o.width > 0 ? o.width : .1, arrow = Math.max(th * .6, .3);
+      const kind = type === "angular" ? 2 : type === "radial" ? 3 : 1;
+      let dimAngle = 0;
+      if (type === "linear") dimAngle = mod((dim.dir === "v" ? 90 : 0) - (angle || 0), 360);
+      else if (type === "aligned" || type === "radial") dimAngle = mod(-(Math.atan2(pts[1][1] - pts[0][1], pts[1][0] - pts[0][0]) * 180 / Math.PI), 360);
+      const localPts = gLocal ? [...gLocal.lines.flat(), ...gLocal.arrows.flat(), ...drawLocal, ...(gLocal.text ? [gLocal.text.at] : [])] : drawLocal;
+      const allPts = [...pts, ...localPts.map(world)];
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+      for (const p of allPts) { minX = Math.min(minX, p[0]); maxX = Math.max(maxX, p[0]); minY = Math.min(minY, p[1]); maxY = Math.max(maxY, p[1]); }
+      const textAt = gLocal?.text ? world(gLocal.text.at) : pts[0];
+      const textAng = rot((gLocal?.text?.angle || 0) + (angle || 0));
+      const altHeight = type === "angular" ? Math.abs(dim.radius || 0) : type === "aligned" ? (dim.offset || 0) : -(dim.offset || 0);
+      const fields = [["RECORD", "Dimension"], ["LAYER", layer], ["DIMENSIONLAYER", layer], ...ownerField(owner),
+        ["PRIMITIVELOCK", "TRUE"], ["DIMENSIONLOCKED", TRUE(!!o.locked)], ["OBJECTID", 13], ["DIMENSIONKIND", kind],
+        ...XY("LX", "LY", [minX, maxY]), ...XY("HX", "HY", [maxX, minY]),
+        ...XY("X1", "Y1", pts[0]), ...XY("X2", "Y2", pts[1]),
+        ["HEIGHT", mil(altHeight)], ["LINEWIDTH", mil(lw)],
+        ["TEXTHEIGHT", mil(th)], ["TEXTWIDTH", mil(th * .12)], ["TEXTLINEWIDTH", mil(th * .12)],
+        ["FONT", "DEFAULT"], ["STYLE", "None"], ["TEXTPOSITION", "Auto"], ["TEXTGAP", mil(th * .25)],
+        ["TEXTDIMENSIONUNIT", AR.DIM_UNIT_TO_ALTIUM[dim.units] || "Automatic"],
+        ...(dim.precision != null ? [["TEXTPRECISION", Math.max(0, Math.round(dim.precision))]] : []),
+        ["ARROWSIZE", mil(arrow)], ["ARROWLINEWIDTH", mil(lw)], ["ARROWLENGTH", mil(arrow)], ["ARROWPOSITION", "Inside"],
+        ["EXTENSIONOFFSET", mil(th * .25)], ["EXTENSIONLINEWIDTH", mil(lw)], ["EXTENSIONPICKGAP", mil(th * .25)],
+        ["REFERENCES_COUNT", pts.length],
+        ...pts.flatMap((p, k) => [
+          ["REFERENCE" + k + "PRIM", -1], ["REFERENCE" + k + "OBJECTID", -1], ["REFERENCE" + k + "OBJECTSTRING", "NoObject"],
+          ...XY("REFERENCE" + k + "POINTX", "REFERENCE" + k + "POINTY", p), ["REFERENCE" + k + "ANCHOR", -1]
+        ]),
+        ...XY("TEXT1X", "TEXT1Y", textAt), ["TEXT1ANGLE", textAng], ["TEXT1MIRROR", "FALSE"],
+        ["ANGLE", n4(dimAngle)], ["TEXTLOCATIONS_COUNT", 1], ...XY("TEXTLOCATIONSX0", "TEXTLOCATIONSY0", textAt),
+        ["WAFFLE.DIMTYPE", type],
+        ...(type === "linear" ? [["WAFFLE.DIMDIR", dim.dir === "v" ? "v" : "h"]] : []),
+        ...(Number.isFinite(dim.offset) ? [["WAFFLE.DIMOFFSET", mil(dim.offset)]] : []),
+        ...(Number.isFinite(dim.radius) ? [["WAFFLE.DIMRADIUS", mil(dim.radius)]] : []),
+        ...(dim.reflex ? [["WAFFLE.DIMREFLEX", "TRUE"]] : []),
+        ...(dim.export === false ? [["WAFFLE.DIMEXPORT", "FALSE"]] : [])];
+      push(fields);
+      counts.dimensions = (counts.dimensions || 0) + 1;
+    }
     function graphic(o, owner, world = p => p, angle = 0, partLayer = "Top", mirror = false) {
       const keep = !o.planeVoid && (o.keepout === true || /^keep-?out/i.test(o.layer || ""));
       const side = partLayer === "Bottom" ? "Bottom" : "Top";
       const raw = o.layer || (o.style === "package" ? "Mechanical 13" : side === "Bottom" ? "Bottom silk" : "Silk");
-      const layer = o.planeVoid && planes.has(raw) ? planes.get(raw) : keep && o.keepout !== true ? "KEEPOUT" : layerOf(raw);
+      const layer = planes.has(raw) ? planes.get(raw) : keep && o.keepout !== true ? "KEEPOUT" : layerOf(raw);
       if (!layer) { report("Graphics on layers Altium has no equivalent for (" + raw + ") omitted."); return; }
       const extra = keep ? [["KEEPOUT", "TRUE"], ["KEEPOUTRESTRICTIONS", o.keepoutRestrictions]] : [...pourParent(o), ...maskFields(o)];
       if (keep && o.keepout === true) report("Single-layer keep-outs are written as keep-out primitives on their copper layer (KEEPOUT=TRUE).");
-      if (o.dimension && globalThis.WafflePCBDraw) { for (const p of WafflePCBDraw.dimensionPrimitives(o)) graphic({...p, dimension: undefined}, owner, world, angle, partLayer); report("Dimensions export as lines and text (Altium dimension objects are not written)."); return; }
+      if (o.dimension) { dimensionRecord(o, layer, owner, world, angle); return; }
       if (o.kind === "text" || o.kind === "label") {
         if (o.kind === "text" && !o.text) return;
         const t = o.text === ".Designator" || o.text === ".Comment" ? o.text : o.text;
@@ -888,49 +981,127 @@ globalThis.WaffleAltiumExport = (() => {
       track(closed, o.width > 0 ? o.width : .1, layer, COPPER.test(raw) ? o.net : "", owner, extra);
     }
     const testpointFields = o => o.fabTestpoint ? [["TESTPOINTTOP", TRUE(o.fabTestpoint !== "Bottom")], ["TESTPOINTBOTTOM", TRUE(o.fabTestpoint !== "Top")]] : [];
+    const altiumCopperIndex = key => AR.pcbCopperStackIndex(key, planes);
+    let customPadSeq = 0;
     function pad(o, owner, world, angle, partLayer, net, source) {
-      const at = world([o.x, o.y]), drill = o.drill || 0, shape = SHAPES[String(o.shape || "round").toLowerCase()];
-      let w = o.w, h = o.h;
-      if (!(w > 0 && h > 0)) { report("Pads without copper size omitted."); return; }
+      const at = world([o.x, o.y]), drill = o.drill || 0, rawShape = String(o.shape || "round").toLowerCase();
+      const customPoly = rawShape === "custom" && Array.isArray(o.poly) && o.poly.length >= 3 && o.poly.every(q => Number.isFinite(q?.[0]) && Number.isFinite(q?.[1])) ? o.poly : null;
+      const shape = customPoly ? "ROUND" : SHAPES[rawShape];
+      let w = o.w || 0, h = o.h || 0;
+      if (customPoly && !(w > 0 && h > 0)) {
+        const b = Atr.bounds(customPoly);
+        if (b) { if (!(w > 0)) w = b[2] - b[0]; if (!(h > 0)) h = b[3] - b[1]; }
+      }
+      if (!(w > 0 && h > 0) && !(o.holeOnly && drill > 0)) { report("Pads without copper size omitted."); return; }
+      if (customPoly && drill > 0 && (o.stackMode === "tmb" || o.stackMode === "full") && o.padStack) {
+        report("Through-hole custom pad exported with a uniform custom polygon across copper layers; per-layer padStack overrides are not preserved.");
+      }
       if (!shape) { report("Custom-shaped pads export as rectangles of their extent; redraw them in Altium."); }
-      if (shape === "ROUND" && Math.abs(w - h) > 1e-9 && /ellipse|oval/.test(o.shape || "")) report("Oval pads export as Altium rounded (obround) pads.");
+      if (!customPoly && shape === "ROUND" && Math.abs(w - h) > 1e-9 && /ellipse|oval/.test(o.shape || "")) report("Oval pads export as Altium rounded (obround) pads.");
       if (shape === "OCTAGONAL") report("Octagonal pads export as Altium octagonal pads (Waffle's Altium importer reads them as rectangles).");
-      const stack=[];
-      if(o.stackMode==="tmb" && ["Top","Mid","Bottom"].every(k=>o.padStack?.[k])){
-        stack.push(["PADMODE","TopMiddleBottom"]);
-        for(const [k,prefix] of [["Top","TOP"],["Mid","MID"],["Bottom","BOT"]]){
-          const row=o.padStack[k];stack.push([prefix+"XSIZE",mil(row.w)],[prefix+"YSIZE",mil(row.h)],[prefix+"SHAPE",SHAPES[row.shape]||shape||"RECTANGLE"]);
+      const stack = [];
+      if (!customPoly && o.stackMode === "tmb" && ["Top", "Mid", "Bottom"].every(k => o.padStack?.[k])) {
+        stack.push(["PADMODE", "TopMiddleBottom"]);
+        for (const [k, prefix] of [["Top", "TOP"], ["Mid", "MID"], ["Bottom", "BOT"]]) {
+          const row = o.padStack[k];
+          stack.push([prefix + "XSIZE", mil(row.w)], [prefix + "YSIZE", mil(row.h)], [prefix + "SHAPE", SHAPES[row.shape] || shape || "RECTANGLE"]);
+        }
+      } else if (!customPoly && o.stackMode === "full" && o.padStack && typeof o.padStack === "object") {
+        stack.push(["PADMODE", "FullStack"]);
+        for (const [k, row] of Object.entries(o.padStack)) {
+          const idx = altiumCopperIndex(k);
+          if (idx < 0 || !row || !(row.w >= 0 && row.h >= 0)) continue;
+          stack.push(["XSTACK" + idx, mil(row.w)], ["YSTACK" + idx, mil(row.h)], ["SHAPESTACK" + idx, SHAPES[row.shape] || shape || "RECTANGLE"]);
+        }
+        const topRow = o.padStack.Top, botRow = o.padStack.Bottom;
+        const midRow = Object.entries(o.padStack).find(([k]) => altiumCopperIndex(k) > 0 && altiumCopperIndex(k) < 31)?.[1] || topRow;
+        if (topRow) stack.push(["TOPXSIZE", mil(topRow.w)], ["TOPYSIZE", mil(topRow.h)], ["TOPSHAPE", SHAPES[topRow.shape] || shape || "RECTANGLE"]);
+        if (midRow) stack.push(["MIDXSIZE", mil(midRow.w)], ["MIDYSIZE", mil(midRow.h)], ["MIDSHAPE", SHAPES[midRow.shape] || shape || "RECTANGLE"]);
+        if (botRow) stack.push(["BOTXSIZE", mil(botRow.w)], ["BOTYSIZE", mil(botRow.h)], ["BOTSHAPE", SHAPES[botRow.shape] || shape || "RECTANGLE"]);
+      }
+      const layer = drill > 0 ? "MULTILAYER" : copperLayerOf(o.layer || partLayer || "Top") || "TOP";
+      const customTag = customPoly ? "cp" + (++customPadSeq) : null;
+      const anchorSize = customPoly ? AR.inscribedPadSize(customPoly, w, h, drill) : null;
+      const padW = o.holeOnly ? 0 : (customPoly ? anchorSize : w);
+      const padH = o.holeOnly ? 0 : (customPoly ? anchorSize : h);
+      push([["RECORD", "Pad"], ...ownerField(owner), ...netField(net), ["NAME", text(o.number ?? "")], ["LAYER", layer], ...XY("X", "Y", at),
+        ["XSIZE", mil(padW)], ["YSIZE", mil(padH)], ...stack, ...maskFields(o),
+        ["SHAPE", shape || "RECTANGLE"], ...(shape === "ROUNDEDRECTANGLE" && o.roundrectRadiusRatio != null ? [["CRPERCENTAGE", +((A().padCornerRatio(o) * 200).toFixed(6))]] : []),
+        ["HOLESIZE", mil(drill)], ...(o.slotLength > drill ? [["HOLETYPE", "Slot"], ["HOLELENGTH", mil(o.slotLength)], ["HOLEROTATION", observer?.precision?.angle(source, "slotAngle") ?? rot(o.slotAngle || 0)]] : []),
+        ["ROTATION", observer?.precision?.angle(source) ?? rot((o.angle || 0) + angle)], ["PLATED", TRUE(o.plated !== false)], ...testpointFields(o), ["DAISYCHAIN", "Load"],
+        ...(customTag ? [["WAFFLE.CUSTOMPAD", customTag], ["WAFFLE.CUSTOMPADW", mil(w)], ["WAFFLE.CUSTOMPADH", mil(h)]] : [])]);
+      counts.pads++;
+      if (customPoly) {
+        const padFrame = {x: o.x, y: o.y, angle: o.angle || 0};
+        const worldPts = customPoly.map(q => world(Atr.world(q, padFrame)));
+        const signalLayers = chain.filter(k => !planes.has(k)).map(copperLayerOf).filter(Boolean);
+        const layers = drill > 0 ? (signalLayers.length ? signalLayers : ["TOP", "BOTTOM"]) : [layer];
+        for (const targetLayer of layers) {
+          regionRecord(worldPts, null, targetLayer, net, owner, "region", [["WAFFLE.CUSTOMPAD", customTag], ...expansionFields(o)]);
         }
       }
-      const layer = drill > 0 ? "MULTILAYER" : layerOf(o.layer || partLayer || "Top") || "TOP";
-      push([["RECORD", "Pad"], ...ownerField(owner), ...netField(net), ["NAME", text(o.number ?? "")], ["LAYER", layer], ...XY("X", "Y", at), ["XSIZE", mil(o.holeOnly ? 0 : w)], ["YSIZE", mil(o.holeOnly ? 0 : h)], ...stack, ...maskFields(o),
-        ["SHAPE", shape || "RECTANGLE"], ...(shape==="ROUNDEDRECTANGLE" && o.roundrectRadiusRatio!=null ? [["CRPERCENTAGE", +((A().padCornerRatio(o)*200).toFixed(6))]] : []), ["HOLESIZE", mil(drill)], ...(o.slotLength > drill ? [["HOLETYPE","Slot"],["HOLELENGTH",mil(o.slotLength)],["HOLEROTATION",observer?.precision?.angle(source, "slotAngle") ?? rot(o.slotAngle || 0)]] : []), ["ROTATION", observer?.precision?.angle(source) ?? rot((o.angle || 0) + angle)], ["PLATED", TRUE(o.plated !== false)], ...testpointFields(o), ["DAISYCHAIN", "Load"]]);
-      counts.pads++;
+    }
+    function expansionFields(o) {
+      const fields = [];
+      for (const [field, key] of [["maskExpansion", "SOLDERMASK"], ["pasteExpansion", "PASTEMASK"]]) {
+        if (Number.isFinite(o[field])) fields.push([key + "EXPANSION_MODE", "Manual"], [key + "EXPANSION_MANUAL", mil(o[field])]);
+      }
+      return fields;
     }
     function maskFields(o) {
       const fields=[];
       for(const [side,key] of [["top","TENTINGTOP"],["bottom","TENTINGBOTTOM"]]){
         if(typeof o.tent?.[side]==="boolean")fields.push([key,TRUE(o.tent[side])]);
       }
-      for(const [field,key] of [["maskExpansion","SOLDERMASK"],["pasteExpansion","PASTEMASK"]]){
-        if(Number.isFinite(o[field]))fields.push([key+"EXPANSION_MODE","Manual"],[key+"EXPANSION_MANUAL",mil(o[field])]);
-      }
+      fields.push(...expansionFields(o));
       return fields;
     }
     function via(o, p, net, owner = null) {
       if (!(o.diameter > 0 && o.drill > 0)) { report("Vias without a valid diameter and drill omitted."); return; }
-      const from = o.fromLayer ? layerOf(o.fromLayer) : "TOP", to = o.toLayer ? layerOf(o.toLayer) : "BOTTOM";
-      if (o.fromLayer || o.toLayer) report("Blind and buried vias keep their layer span; define the drill pairs in Altium.");
-      if (o.stackMode || o.padStack || o.backdrill) report("Via stacks (per-layer lands, back-drill) export at the nominal diameter.");
+      const from = o.fromLayer ? copperLayerOf(o.fromLayer) : "TOP", to = o.toLayer ? copperLayerOf(o.toLayer) : "BOTTOM";
+      const extra = [];
+      if (o.shape && o.shape !== "round" && SHAPES[o.shape]) extra.push(["SHAPE", SHAPES[o.shape]]);
+      if (o.stackMode === "tmb" && o.padStack) {
+        extra.push(["DIAMETERSTACKMODE", 1]);
+        for (const [k, prefix] of [["Top", "TOP"], ["Mid", "MID"], ["Bottom", "BOT"]]) {
+          const row = o.padStack[k];
+          if (row && Number.isFinite(row.diameter)) extra.push([prefix + "DIA", mil(row.diameter)]);
+          if (row?.shape && row.shape !== "round" && SHAPES[row.shape]) extra.push([prefix + "SHAPE", SHAPES[row.shape]]);
+        }
+      } else if (o.stackMode === "full" && o.padStack) {
+        extra.push(["DIAMETERSTACKMODE", 2]);
+        for (const [k, row] of Object.entries(o.padStack)) {
+          const idx = altiumCopperIndex(k);
+          if (idx < 0 || !row || !Number.isFinite(row.diameter)) continue;
+          extra.push(["DIAMETERSTACK" + idx, mil(row.diameter)]);
+          if (row.shape && row.shape !== "round" && SHAPES[row.shape]) extra.push(["SHAPESTACK" + idx, SHAPES[row.shape]]);
+        }
+        if (Number.isFinite(o.padStack.Top?.diameter)) extra.push(["TOPDIA", mil(o.padStack.Top.diameter)]);
+        if (Number.isFinite(o.padStack.Bottom?.diameter)) extra.push(["BOTDIA", mil(o.padStack.Bottom.diameter)]);
+      }
+      if (o.ipc4761 && o.ipc4761 !== "none") {
+        extra.push(["IPC4761", o.ipc4761]);
+        if (o.ipcSides) extra.push(["IPCSIDES", o.ipcSides]);
+      }
+      if (o.viaInPad) extra.push(["VIAINPAD", "TRUE"]);
+      if (o.microvia) extra.push(["MICROVIA", "TRUE"]);
+      if (o.backdrill && typeof o.backdrill === "object" && o.backdrill.toLayer) {
+        const bdTo = copperLayerOf(o.backdrill.toLayer) || layerOf(o.backdrill.toLayer);
+        if (bdTo) {
+          extra.push(["BACKDRILL", "TRUE"], ["BACKDRILLFROM", o.backdrill.from === "bottom" ? "Bottom" : "Top"], ["BACKDRILLTOLAYER", bdTo]);
+          if (Number.isFinite(o.backdrill.diameter) && o.backdrill.diameter > 0) extra.push(["BACKDRILLDIAMETER", mil(o.backdrill.diameter)]);
+          if (Number.isFinite(o.backdrill.stubMax) && o.backdrill.stubMax >= 0) extra.push(["BACKDRILLSTUBMAX", mil(o.backdrill.stubMax)]);
+        }
+      }
       push([["RECORD", "Via"], ["LAYER", "MULTILAYER"], ...ownerField(owner), ...netField(net), ...XY("X", "Y", p), ["DIAMETER", mil(o.diameter)],
-        ["HOLESIZE", mil(o.drill)], ["STARTLAYER", from || "TOP"], ["ENDLAYER", to || "BOTTOM"], ...maskFields(o), ...testpointFields(o)]);
+        ["HOLESIZE", mil(o.drill)], ["STARTLAYER", from || "TOP"], ["ENDLAYER", to || "BOTTOM"], ...extra, ...maskFields(o), ...testpointFields(o)]);
       counts.vias++;
     }
     const catalogues = new Map();
     let stepBodies = 0, missingBodyFiles = 0;
     function componentBody(b, owner, i, source = doc) {
       if (!catalogues.has(source)) catalogues.set(source, new Map((source.bodyModels || []).map(a => [a.id, a])));
-      const asset = catalogues.get(source).get(b.modelId);
+      const asset = b._modelAsset || catalogues.get(source).get(b.modelId);
       const flipped = (i?.layer === "Bottom" ? "Bottom" : "Top") !== b.ownerSide, sign = flipped ? -1 : 1;
       const side = flipped ? (b.side === "Bottom" ? "Top" : "Bottom") : b.side;
       // world() reflects a mirrored part's local X (pcb-appearance.js); its arcs turn to 180 - angle with it.
@@ -973,6 +1144,39 @@ globalThis.WaffleAltiumExport = (() => {
       push(fields);
       counts.bodies3d = (counts.bodies3d || 0) + 1;
     }
+    const nativeAssets = new WeakMap();
+    function nativeModelBody(m3, fp, def, i, box) {
+      const resolved = AR.resolveStepModel(m3, project);
+      if (!resolved || resolved.corrupt) {
+        report(resolved?.corrupt ? "A component's STEP model payload was corrupt and omitted." : "A component's STEP model payload was unavailable and omitted.");
+        return null;
+      }
+      const side = i.layer === "Bottom" ? "Bottom" : "Top";
+      const flip = m3.flip === "y" ? "y" : "x";
+      const off = Array.isArray(m3.offset) ? m3.offset : [0, 0, 0];
+      const rot3 = Array.isArray(m3.rotation) ? m3.rotation : [0, 0, 0];
+      const ox = Number(off[0]) || 0, oy = Number(off[1]) || 0, oz = Number(off[2]) || 0;
+      let bx = ox, by = side === "Bottom" ? oy : -oy, bodyAngle = 0;
+      if (side === "Bottom" && flip === "y") { bx = -ox; by = -oy; bodyAngle = 180; }
+      if (i.mirror === true) bx = -bx;
+      const x0 = box[0], y0 = box[1], x1 = box[2] > box[0] ? box[2] : box[0] + 1, y1 = box[3] > box[1] ? box[3] : box[1] + 1;
+      const height = Number(i.height) || Number(m3.height) || Number(fp?.height) || Number(def?.height) || 1;
+      const checksum = resolved.rawBytes && globalThis.WaffleZip?.crc32 ? globalThis.WaffleZip.crc32(resolved.rawBytes) : undefined;
+      const file = m3.file || (fp?.name || def?.name || "model") + ".step";
+      const payloadKey = m3.sha256 || (resolved.key ? AR.uniqueId(resolved.key) + ":" + resolved.key.length : (m3 === i.model3d ? i.id : ""));
+      const modelId = AR.guid((def?.id || i.id) + "/model3d/" + payloadKey + "/" + file);
+      let asset = nativeAssets.get(m3);
+      if (!asset) { asset = {id: modelId, file, ...(checksum != null ? {checksum} : {})}; nativeAssets.set(m3, asset); }
+      if (modelFiles.has(m3) && !modelFiles.has(asset)) modelFiles.set(asset, modelFiles.get(m3));
+      return {
+        type: "step", layer: "Mechanical 13", side, ownerSide: side,
+        rings: [[[x0, y0], [x1, y0], [x1, y1], [x0, y1]]],
+        identifier: fp?.name || def?.name || "", modelId,
+        at: [bx, by], angle: bodyAngle,
+        rotation: [Number(rot3[0]) || 0, Number(rot3[1]) || 0, Number(rot3[2]) || 0],
+        dz: oz, minZ: 0, maxZ: height, _modelAsset: asset
+      };
+    }
     for (const b of doc.bodies3d || []) componentBody(b, null, null);
     let componentId = 0;
     for (const i of observer ? observer.items(doc,doc.items,() => lines.length) : doc.items) {
@@ -990,9 +1194,16 @@ globalThis.WaffleAltiumExport = (() => {
           ["SOURCEDESIGNATOR", text(i.ref || "")], ["SOURCECOMMENT", text(i.value || "")], ["SOURCEUNIQUEID", "\\" + uniqueId(i.link || i.id)], ["SOURCEFOOTPRINTLIBRARY", "Atrium.PcbLib"],
           ["NAMEON", TRUE(nameOn)], ["COMMENTON", TRUE(commentOn)], ["LOCKED", TRUE(!!i.locked)]]);
         counts.components++;
-        for (const b of i.bodies3d || fp.bodies3d || []) componentBody(b, id, i, i.bodies3d ? doc : fp);
-        // Keep the component's text objects even when their visibility is off.
         const box = Atr.bounds(Atr.symbolPoints(fp)) || [0,0,0,0];
+        const partBodies = i.bodies3d?.length ? i.bodies3d : fp.bodies3d;
+        if (partBodies?.length) {
+          for (const b of partBodies) componentBody(b, id, i, i.bodies3d?.length ? doc : fp);
+        } else {
+          const m3 = i.model3d || def?.model3d || fp.model3d;
+          const synthetic = m3 && nativeModelBody(m3, fp, def, i, box);
+          if (synthetic) componentBody(synthetic, id, i, doc);
+        }
+        // Keep the component's text objects even when their visibility is off.
         for(const field of ["ref","value"]){
           const isRef=field==="ref", role=[[isRef?"DESIGNATOR":"COMMENT","TRUE"]];
           const placed=isRef && i.designator && globalThis.WaffleDesignators?.label(i,def);
@@ -1028,7 +1239,7 @@ globalThis.WaffleAltiumExport = (() => {
         if (i.kind === "pad") pad({...i, x: 0, y: 0}, null, p => [p[0] + i.x, p[1] + i.y], 0, i.layer, i.net || "", i);
         else if (i.kind === "via") via(i, [i.x, i.y], i.net || "");
         else if (i.kind === "track") {
-          const layer = layerOf(i.layer);
+          const layer = copperLayerOf(i.layer);
           if (!layer || !COPPER.test(i.layer || "")) { report("Tracks on unsupported layers omitted."); return; }
           const extra = [...pourParent(i), ...maskFields(i)];
           const arc = Atr.pathArc(i);
@@ -1048,14 +1259,17 @@ globalThis.WaffleAltiumExport = (() => {
     // islands with unnumbered derived copper. Reserve every existing index.
     for (const r of saved) if (r.polygon != null && Number.isSafeInteger(r.subPolygonIndex) && r.subPolygonIndex >= 0)
       nextIsland.set(r.polygon, Math.max(nextIsland.get(r.polygon) || 0, r.subPolygonIndex+1));
-    for (const r of observer ? observer.items(doc,saved,() => counts.regions,"Filled copper region",doc.id + "/pours") : saved) {
+    const exportableSaved = saved.filter(r => {
       const parent = zoneRecords.get(r.polygon), zone = parent == null ? null : zones[parent];
-      if (r.polygon != null && (!zone || zone.shelved || zone.powerPlane)) continue;
+      return !(r.polygon != null && (!zone || zone.shelved || zone.powerPlane || planes.has(zone.layer)));
+    });
+    for (const r of observer ? observer.items(doc,exportableSaved,() => counts.regions,"Filled copper region",doc.id + "/pours") : exportableSaved) {
+      const parent = zoneRecords.get(r.polygon), zone = parent == null ? null : zones[parent];
       if (zone?.fillMode === "hatched" || zone?.fillMode === "outline") {
         report("Repour edited hatch and outline polygons in Altium to regenerate their native track primitives.");
         continue;
       }
-      const layer = layerOf(r.layer);
+      const layer = copperLayerOf(r.layer);
       if (!layer || !archive) throw Error("A stored copper region could not be written.");
       let sub = -1;
       if (zone) {
@@ -1122,7 +1336,10 @@ globalThis.WaffleAltiumExport = (() => {
         if (r.type === "width" || r.type === "diffPairsRouting") {
           const names={widthMin:"MINWIDTH",widthPreferred:"PREFWIDTH",widthMax:"MAXWIDTH",gapMin:"MINGAP",gapPreferred:"PREFGAP",gapMax:"MAXGAP"};
           for(const [layer,row] of Object.entries(r.layers||{})){
-            const prefix=layer==="Top"?"TOPLAYER":layer==="Bottom"?"BOTTOMLAYER":layer.replace(/^Inner /,"MIDLAYER");
+            if (planes.has(layer)) continue;
+            const altLayer = copperLayerOf(layer);
+            const prefix=layer==="Top"?"TOPLAYER":layer==="Bottom"?"BOTTOMLAYER":/^MID(\d+)$/.test(altLayer||"")?"MIDLAYER"+altLayer.slice(3):null;
+            if (!prefix) continue;
             for(const [key,value] of Object.entries(row))if(names[key]&&value!=null)fields.push([prefix+"_"+names[key],mil(value)]);
           }
         }
@@ -1136,7 +1353,10 @@ globalThis.WaffleAltiumExport = (() => {
         if (r.type === "routingLayers") {
           const keys = ["Top", ...Array.from({length:30}, (_,i) => "Inner "+(i+1)), "Bottom"];
           for(const key of keys){
-            const name=key==="Top"?"TOP LAYER":key==="Bottom"?"BOTTOM LAYER":key.replace(/^Inner /,"MID LAYER ");
+            if (planes.has(key)) continue;
+            const altLayer = copperLayerOf(key);
+            const name=key==="Top"?"TOP LAYER":key==="Bottom"?"BOTTOM LAYER":/^MID(\d+)$/.test(altLayer||"")?"MID LAYER "+altLayer.slice(3):null;
+            if (!name) continue;
             fields.push([name+"_V5", TRUE(!(r.excluded||[]).includes(key))]);
           }
         }
@@ -1148,10 +1368,10 @@ globalThis.WaffleAltiumExport = (() => {
       // Classes and pairs (signals.js views: tags are net / pair classes, a diff signal is one pair per stage),
       // as Class (KIND 0 nets, 6 pairs, 10 xSignals) and DifferentialPair records; UNIQUEIDs from the import.
       // docs/design/altium-pairs-xsignals-format.md (Designer 26.12); xSignals go in the Board record (pinPairFields).
+      const src = globalThis.WaffleAltiumRules?.classes?.(doc.sourceClasses || [])?.ids || {};
+      const cls = (kind, name, members) => { push([["RECORD", "Class"], ["NAME", text(name)], ["KIND", kind], ["SUPERCLASS", "FALSE"], ...members.map((m, k) => ["M" + k, text(m)]),
+        ["UNIQUEID", src[kind + ":" + name] || uniqueId(doc.id + "/class/" + kind + "/" + name)]]); counts.classes = (counts.classes || 0) + 1; };
       if (set) {
-        const src = globalThis.WaffleAltiumRules?.classes?.(doc.sourceClasses || [])?.ids || {};
-        const cls = (kind, name, members) => { push([["RECORD", "Class"], ["NAME", text(name)], ["KIND", kind], ["SUPERCLASS", "FALSE"], ...members.map((m, k) => ["M" + k, text(m)]),
-          ["UNIQUEID", src[kind + ":" + name] || uniqueId(doc.id + "/class/" + kind + "/" + name)]]); counts.classes = (counts.classes || 0) + 1; };
         const pairs = R.diffPairs(doc, {project}), pairClasses = {};
         for (const p of pairs) for (const c of p.classes || []) (pairClasses[c] ||= []).push(p.name);
         for (const [name, nets] of Object.entries(R.netClasses(doc, {project}))) if (!/^all nets$/i.test(name)) cls(0, name, nets);
@@ -1165,6 +1385,38 @@ globalThis.WaffleAltiumExport = (() => {
     } else {
       writeBoardRules(doc, project, null, null, writeRule, undefined, undefined, observer);
       report("Only retained Altium source rules could be exported because the editable rule book was unavailable.");
+    }
+    // Component classes (KIND=1): user-defined doc.componentClasses plus parameter, room and sheet classes.
+    {
+      const srcInfo = globalThis.WaffleAltiumRules?.classes?.(doc.sourceClasses || []) || {ids: {}, autoGenerated: {}};
+      const src = new Map(), autoGen = new Set();
+      for (const [k, v] of Object.entries(srcInfo.ids || {})) src.set(k.toLowerCase(), v);
+      for (const [k, v] of Object.entries(srcInfo.autoGenerated || {})) if (v) autoGen.add(k.toLowerCase());
+      const merged = new Map(); // lowerName -> {name, members: Set, auto: boolean}
+      const addMembers = (name, members, isAuto = false) => {
+        if (!name || /^all components$/i.test(name)) return;
+        const key = String(name).toLowerCase();
+        let entry = merged.get(key);
+        if (!entry) { entry = {name: String(name), members: new Set(), auto: isAuto || autoGen.has("1:" + key)}; merged.set(key, entry); }
+        else if (isAuto) entry.auto = true;
+        for (const m of members || []) if (m) entry.members.add(String(m));
+      };
+      if (doc.componentClasses && typeof doc.componentClasses === "object") {
+        for (const [name, members] of Object.entries(doc.componentClasses)) addMembers(name, members, false);
+      }
+      const CC = globalThis.WaffleComponentClasses;
+      if (CC?.list) {
+        for (const entry of CC.list(doc, observer?.project || project, {defs})) {
+          if (entry.source === "parameter" || entry.source === "room" || entry.source === "sheet") addMembers(entry.name, entry.members, entry.source !== "parameter");
+        }
+      }
+      for (const {name, members, auto} of merged.values()) {
+        push([["RECORD", "Class"], ["NAME", text(name)], ["KIND", 1], ["SUPERCLASS", "FALSE"],
+          ...(auto ? [["AUTOGENERATEDCLASS", "TRUE"]] : []),
+          ...[...members].map((m, k) => ["M" + k, text(m)]),
+          ["UNIQUEID", src.get("1:" + name.toLowerCase()) || uniqueId(doc.id + "/class/1/" + name)]]);
+        counts.classes = (counts.classes || 0) + 1;
+      }
     }
     if (stepBodies) {
       report(stepNotice);
@@ -1183,36 +1435,60 @@ globalThis.WaffleAltiumExport = (() => {
     const evaluated = globalThis.WaffleCalculationRecords?.frozenProject(project), fidelity = [];
     const sidecars = [], modelNames = new Map(), usedModelNames = new Set(), defs = new Map(project.library.map(d => [d.id,d]));
     let modelBytes = 0;
+    function registerStepSidecar(key, rawFile, getPayload) {
+      if (!modelNames.has(key)) {
+        try {
+          const {bytes, content} = getPayload();
+          if (!bytes) throw Error("The STEP decoder is unavailable.");
+          if (modelBytes + bytes.length > 128 * 1048576) throw Error("The project exceeds the 128 MB STEP output limit.");
+          const original = (rawFile || "body.step").split(/[\\/]/).pop();
+          const ext = /\.(?:stp|step)$/i.exec(original)?.[0] || ".step";
+          let stem = fileName(original.replace(/\.(?:stp|step)$/i, "").slice(0, 100), "").replace(/[. ]+$/, "") || "body";
+          if (/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(stem)) stem = "_" + stem;
+          let name = stem + ext, n = 1;
+          while (usedModelNames.has(name.toLowerCase())) name = stem + "-" + (++n) + ext;
+          usedModelNames.add(name.toLowerCase());
+          modelBytes += bytes.length; modelNames.set(key, name); sidecars.push({name, content, bytes, document: name});
+        } catch (e) { modelNames.set(key, null); diagnostics.push("STEP model omitted. " + e.message); }
+      }
+      return modelNames.get(key);
+    }
     for (const d of docs) {
       const modelFiles = new Map();
-      const sources = new Set([d]);
-      for (const item of d.items) {
-        const fp = item.kind === "part" && !item.bodies3d && defs.get(item.def)?.footprint;
-        if (fp?.bodies3d?.length) sources.add(fp);
-      }
-      for (const source of sources) {
-        const byId = new Map((source.bodyModels || []).map(a => [a.id, a]));
-        for (const a of byId.values()) {
-          const actual = a.assetId ? byId.get(a.assetId) : a;
-          const key = actual?.zlib || actual?.stepText;
-          if (!key) continue;
-          if (!modelNames.has(key)) {
-            try {
-              const bytes = globalThis.WaffleImportFormats?.stepBytes(actual);
-              if (!bytes) throw Error("The STEP decoder is unavailable.");
-              const content = actual.stepText || new TextDecoder().decode(bytes);
-              if (modelBytes + bytes.length > 128 * 1048576) throw Error("The project exceeds the 128 MB STEP output limit.");
-              const original = (a.file || "body.step").split(/[\\/]/).pop();
-              const ext = /\.(?:stp|step)$/i.exec(original)?.[0] || ".step";
-              let stem = fileName(original.replace(/\.(?:stp|step)$/i, "").slice(0, 100), "").replace(/[. ]+$/, "") || "body";
-              if (/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(stem)) stem = "_" + stem;
-              let name = stem + ext, n = 1;
-              while (usedModelNames.has(name.toLowerCase())) name = stem + "-" + (++n) + ext;
-              usedModelNames.add(name.toLowerCase());
-              modelBytes += bytes.length; modelNames.set(key, name); sidecars.push({name, content, bytes, document: name});
-            } catch (e) { modelNames.set(key, null); diagnostics.push("STEP model omitted. " + e.message); }
+      if (d.kind === "pcb") {
+        const sources = new Set([d]);
+        for (const item of d.items) {
+          if (item.kind !== "part") continue;
+          const def = defs.get(item.def), fp = def?.footprint;
+          if (!item.bodies3d?.length && fp?.bodies3d?.length) sources.add(fp);
+          if (!item.bodies3d?.length && !fp?.bodies3d?.length) {
+            const m3 = item.model3d || def?.model3d || fp?.model3d;
+            if (m3 && !modelFiles.has(m3)) {
+              const resolved = AR.resolveStepModel(m3, project);
+              if (resolved?.corrupt) {
+                diagnostics.push("STEP model omitted. " + (resolved.error || "Corrupt STEP payload."));
+              } else if (resolved?.key) {
+                const member = registerStepSidecar(resolved.key, m3.file || (fp?.name || def?.name || "model") + ".step", () => ({
+                  bytes: resolved.rawBytes,
+                  content: resolved.text || (resolved.rawBytes ? new TextDecoder().decode(resolved.rawBytes) : "")
+                }));
+                if (member) modelFiles.set(m3, member);
+              }
+            }
           }
-          modelFiles.set(a, modelNames.get(key));
+        }
+        for (const source of sources) {
+          const byId = new Map((source.bodyModels || []).map(a => [a.id, a]));
+          for (const a of byId.values()) {
+            const actual = a.assetId ? byId.get(a.assetId) : a;
+            const key = actual?.zlib || actual?.stepText;
+            if (!key) continue;
+            const member = registerStepSidecar(key, a.file || "body.step", () => {
+              const bytes = globalThis.WaffleImportFormats?.stepBytes(actual);
+              return {bytes, content: actual.stepText || (bytes ? new TextDecoder().decode(bytes) : "")};
+            });
+            modelFiles.set(a, member);
+          }
         }
       }
       const r = d.kind === "pcb" ? exportBoard(project, d, modelFiles, observer) : exportSchematic(project, d, observer, evaluated);
@@ -1320,10 +1596,21 @@ globalThis.WaffleAltiumExport = (() => {
       ...(fidelity.length ? {fidelity} : {}), ...(bytes ? {bytes} : {})};
   }
 
+  function exportSchLib(input, options) {
+    if (!globalThis.WaffleAltiumLibraryExport && typeof require === "function") require("./altium-library-export.js");
+    if (!globalThis.WaffleAltiumLibraryExport) throw Error("The Altium library exporter is unavailable.");
+    return globalThis.WaffleAltiumLibraryExport.exportSchLib(input, options);
+  }
+  function exportPcbLib(input, options) {
+    if (!globalThis.WaffleAltiumLibraryExport && typeof require === "function") require("./altium-library-export.js");
+    if (!globalThis.WaffleAltiumLibraryExport) throw Error("The Altium library exporter is unavailable.");
+    return globalThis.WaffleAltiumLibraryExport.exportPcbLib(input, options);
+  }
+
   function open(ctx = globalThis.WaffleNavHost) {
     if (!globalThis.document?.createElement) return ctx?.project ? exportProject(ctx.project()) : null;
     return globalThis.WaffleLazy.need("WaffleAltiumProjectExport").then(ui => ui.open(ctx));
   }
   function attach(h) { h.registerAction("export-altium", () => open(h)); }
-  return Object.freeze({exportProject, exportSchematic, exportBoard, open, attach, encode, uniqueId});
+  return Object.freeze({exportProject, exportSchematic, exportBoard, exportSchLib, exportPcbLib, open, attach, encode, uniqueId});
 })();

@@ -584,6 +584,8 @@ globalThis.Waffle = (() => {
         out.points=s.points.map(reflect);
         if(s.arc?.kind==="arc")out.arc=transformArc(s.arc,reflect,0,true);
         if(!legacy&&s.regionShape&&typeof s.regionShape==="object")out.regionShape=region(s.regionShape,s.points,out.points);
+        if(!legacy&&s.dimension&&typeof s.dimension==="object"&&(s.dimension.type==="aligned"||(s.dimension.type==="linear"&&s.dimension.dir==="v")))
+          out.dimension={...s.dimension,offset:-(s.dimension.offset||0)};
       }
       if(s.x!=null)out.x=-s.x;
       if(s.kind==="text"&&side!==keep){

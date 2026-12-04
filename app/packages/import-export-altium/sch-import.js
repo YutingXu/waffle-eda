@@ -1,43 +1,21 @@
 "use strict";
 if (!globalThis.WaffleAltiumRecords) { if (typeof importScripts === "function" && !globalThis.WaffleEmbeddedTranslatorScripts) importScripts("../../shared/parsers/altium-records.js"); else if (typeof require === "function") require("../../shared/parsers/altium-records.js"); }
 globalThis.WaffleSCH = (() => {
-  const A = Waffle;
-  const legacy = new TextDecoder("windows-1252");
+  const A = Waffle, R = WaffleAltiumRecords;
   const numeric = (v, fallback=0) => Number.isFinite(Number(v)) ? Number(v) : fallback;
   const isTrue = v => /^(T|true|1)$/i.test(v || "");
   function mm(r, key) {
-    const whole = numeric(r[key]), frac = numeric(r[key + "_FRAC"]);
-    // Native ticks are 127/50 nm. Combine the signed fields before conversion so
-    // the 2.0 import binding records the source decimal, including at midpoint ties.
-    const ticks = whole * 100000 + frac;
-    if (Number.isInteger(whole) && Number.isInteger(frac) && Number.isSafeInteger(ticks * 127)) return ticks * 127 / 50000000;
-    return whole * .254 + frac * .00000254;
+    return R.dxpTicks(numeric(r[key]), numeric(r[key + "_FRAC"]));
   }
   const at = (r,stem="LOCATION") => [mm(r,stem+".X"),-mm(r,stem+".Y")];
   const xy = ([x,y]) => ({x,y});
   const delta = (a,b) => [a[0]-b[0],a[1]-b[1]];
   const path = (points,closed=false,fill=false) => ({kind:"path",style:"body",points,closed,fill});
-  const KINDS=[null,"mechanical","graphical","netTie","netTieNoBom","standardNoBom","jumper"];
+  const KINDS = R.COMPONENT_KIND_FROM_CODE;
   const KIND_NAMES={mechanical:"mechanical",graphical:"graphical",netTie:"net tie",netTieNoBom:"net tie (no BOM)",standardNoBom:"standard (no BOM)",jumper:"jumper"};
   const recordNames={3:"IEEE symbols",5:"Bézier curves",7:"polygons",9:"pie charts",10:"rounded rectangles",11:"elliptical arcs",15:"hierarchical sheet symbols",16:"sheet entries",18:"ports",22:"No ERC markers",26:"buses",28:"text frames",30:"embedded images",32:"sheet names",33:"sheet filenames",37:"bus entries",39:"sheet templates",43:"parameter sets",45:"models",209:"notes",211:"compile masks",215:"harness connectors",216:"harness entries",217:"harness types",218:"signal harnesses",225:"blankets"};
   function properties(text) { return WaffleAltiumRecords.properties(text, true, false); }
-  function binaryPin(bytes) {
-    const d=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
-    const fail=()=>{throw Error("Invalid binary pin record.");};
-    if(bytes.length<26 || d.getInt32(0,true)!==2)fail();
-    let p=12;
-    function string(){
-      if(p>=bytes.length)fail();
-      const end=p+1+bytes[p];if(end>bytes.length)fail();
-      const value=legacy.decode(bytes.subarray(p+1,end));p=end;return value;
-    }
-    string(); // Optional description precedes all pin geometry.
-    if(p+13>bytes.length)fail();
-    const r={RECORD:"2",OWNERPARTID:d.getInt16(5,true),OWNERPARTDISPLAYMODE:bytes[7],
-      ELECTRICAL:bytes[p+1],PINCONGLOMERATE:bytes[p+2],PINLENGTH:d.getInt16(p+3,true),
-      "LOCATION.X":d.getInt16(p+5,true),"LOCATION.Y":d.getInt16(p+7,true),COLOR:d.getUint32(p+9,true)};
-    p+=13;r.NAME=string();r.DESIGNATOR=string();return r;
-  }
+  function binaryPin(bytes) { return R.readBinaryPin(bytes); }
   function decodeBinary(bytes) {
     const records=[];
     for(let off=0;off<bytes.length;){
@@ -54,23 +32,11 @@ globalThis.WaffleSCH = (() => {
     }
     return records;
   }
-  // An ASCII file is read as Windows-1252, so a %UTF8% value arrives as its UTF-8 bytes, one
-  // character per byte: map the characters back to those bytes and decode them as UTF-8.
-  const CP1252_BYTE={0x20ac:0x80,0x201a:0x82,0x192:0x83,0x201e:0x84,0x2026:0x85,0x2020:0x86,0x2021:0x87,0x2c6:0x88,0x2030:0x89,0x160:0x8a,0x2039:0x8b,
-    0x152:0x8c,0x17d:0x8e,0x2018:0x91,0x2019:0x92,0x201c:0x93,0x201d:0x94,0x2022:0x95,0x2013:0x96,0x2014:0x97,0x2dc:0x98,0x2122:0x99,0x161:0x9a,
-    0x203a:0x9b,0x153:0x9c,0x17e:0x9e,0x178:0x9f};
-  function utf8Field(v){
-    if(typeof v!=="string"||!/[^\x00-\x7f]/.test(v))return v;
-    const b=new Uint8Array(v.length);
-    for(let i=0;i<v.length;i++){const c=v.charCodeAt(i),x=c<0x100?c:CP1252_BYTE[c];if(x==null)return v;b[i]=x;}
-    try{return new TextDecoder("utf-8",{fatal:true}).decode(b);}catch{return v;}
-  }
   function decodeAscii(text) {
     const records=[];
     for(const line of text.replace(/^\uFEFF/,"").split(/\r\n|\r|\n/)){
       if(!line.trim())continue;
-      const r=properties(line);
-      for(const k of Object.keys(r))if(k.startsWith("%UTF8%"))r[k.slice(6)]=utf8Field(r[k]);
+      const r=R.asciiPropertyRecord(line,true,false);
       if(r.RECORD!==undefined)records.push(r);
     }
     if(!records.length)throw Error("This file contains no schematic records.");
@@ -464,11 +430,11 @@ globalThis.WaffleSCH = (() => {
           const hidden=Boolean(flags&4), s0=c.symbol.shapes.length, x0=c.pinText.length;
           if(hidden)simplified.add("Hidden pins retain their locations. Implicit hidden-pin net assignments require review.");
           const swap=r.SWAPIDPIN!=null?String(r.SWAPIDPIN).trim():"";
-          c.symbol.pins.push({...xy(end),number,name:pinName,hidden,electrical:numeric(r.ELECTRICAL,4),...(swap&&swap!=="0"?{swapGroup:swap}:{})});
+          c.symbol.pins.push({...xy(end),number,name:pinName,hidden,electrical:numeric(r.ELECTRICAL,4),...(swap&&swap!=="0"?{swapGroup:swap}:{}),...(flags&8?{}:{showName:false}),...(flags&16?{}:{showDesignator:false})});
           kept(c.symbol.pins.at(-1));if(hidden)approximated("Implicit hidden-pin net assignment requires review.");
           if(!hidden){
             // A pin record has no width. Altium draws the pin line with the Small pen, the same as a Small wire.
-            c.symbol.shapes.push({...path([start,end]),...(appearance?{schPaint:{...stroke(r,"#000000"),width:smallPen}}:{})});
+            if(len>0)c.symbol.shapes.push({...path([start,end]),...(appearance?{schPaint:{...stroke(r,"#000000"),width:smallPen}}:{})});
             if(appearance && (flags&24)){
               const pin={start,end,name:flags&8?pinName:"",number:flags&16?number:"",direction};
               if(pinFont){
