@@ -4,7 +4,11 @@
 globalThis.WaffleTranslatorExports = (() => {
   const P = () => globalThis.WaffleTranslatorProvenance;
   const leaf = name => String(name || "").split(/[\\/]/).pop();
-  const safe = name => String(name || "Waffle").replace(/[\\/:*?"<>|\x00-\x1f]/g, "-").trim() || "Waffle";
+  const safe = name => {
+    let s = String(name || "Waffle").replace(/[\\/:*?"<>|\x00-\x1f]/g, "-").replace(/^[.\s]+|[.\s]+$/g, "");
+    if (!s || /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(s)) s = s ? "_" + s : "Waffle";
+    return s;
+  };
   const isDesign = d => d.kind === "pcb" || d.kind === "schematic";
   const kindOf = d => d.kind === "pcb" ? "PCB document" : "Schematic document";
   const sourceOf = (d, item) => ({file:d.sourceName || d.name, object:item ?
@@ -258,21 +262,23 @@ globalThis.WaffleTranslatorExports = (() => {
       const libOpts = {name: options.name || p.name || "Library", project: p};
       const wantSch = options.scope === "schlib" || (options.scope === "libraries" && defs.some(d => d.symbol));
       const wantPcb = options.scope === "pcblib" || (options.scope === "libraries" && defs.some(d => d.footprint));
+      const pcbFeatures = [], schFeatures = [];
       let pcbResult = null, schResult = null;
-      if (wantPcb) pcbResult = WaffleAltiumExport.exportPcbLib(p, libOpts);
-      if (wantSch) schResult = WaffleAltiumExport.exportSchLib(p, {...libOpts, ...(pcbResult?.patternMap ? {patternMap: pcbResult.patternMap} : {})});
-      const results = [schResult, pcbResult].filter(Boolean);
+      if (wantPcb) pcbResult = WaffleAltiumExport.exportPcbLib(p, {...libOpts, onFeature: (kind, status, object, reason) => pcbFeatures.push([kind, status, object, reason])});
+      if (wantSch) schResult = WaffleAltiumExport.exportSchLib(p, {...libOpts, ...(pcbResult?.patternMap ? {patternMap: pcbResult.patternMap} : {}), onFeature: (kind, status, object, reason) => schFeatures.push([kind, status, object, reason])});
+      const results = [[schResult, schFeatures], [pcbResult, pcbFeatures]].filter(([r]) => Boolean(r));
       if (!results.length) throw Error("No schematic symbols or PCB footprints are available to export.");
-      const files = [], outputs = [], diagnostics = [], mergedCounts = {};
-      for (const r of results) {
+      const files = [], outputs = [], diagSet = new Set(), mergedCounts = {};
+      for (const [r, feats] of results) {
         files.push({name: r.name, bytes: r.bytes});
         outputs.push({name: r.name, counts: r.counts});
         for (const [k, v] of Object.entries(r.counts || {})) mergedCounts[k] = (mergedCounts[k] || 0) + v;
-        for (const m of r.diagnostics || []) diagnostics.push(m);
-        altiumLibraryFeatures(fidelity, r.name, /\.schlib$/i.test(r.name), defs, p);
+        for (const m of r.diagnostics || []) diagSet.add(m);
+        for (const [kind, status, object, reason] of feats) fidelity.add(kind, status, {file: r.name, object}, reason);
       }
+      const diagnostics = [...diagSet];
       exportNotes(fidelity, diagnostics);
-      const primary = results[0];
+      const primary = results[0][0];
       return {files, details: {name: results.length === 1 ? primary.name : safe(libOpts.name) + "-altium-libraries.zip", counts: results.length === 1 ? primary.counts : mergedCounts, outputs, diagnostics}};
     }
     const {p,scope,doc,projection,movedSources} = pagesFor(model,options,fidelity,"altium");
@@ -353,51 +359,6 @@ globalThis.WaffleTranslatorExports = (() => {
       fidelity.add("Library component","kept",{file,object:d.id});
       for (const [kind,list] of [["Pin",d.symbol?.pins],["Pad",d.footprint?.pads],["3D body",d.footprint?.bodies3d]]) {
         for (const [n,item] of (list || []).entries()) fidelity.add(kind,"kept",{file,object:d.id + "/" + kind + "[" + n + "] " + (item.number || item.id || "")});
-      }
-    }
-  }
-  function altiumLibraryFeatures(fidelity, file, isSch, defs, project) {
-    const AR = globalThis.WaffleAltiumRecords;
-    const boardBodies = new Map();
-    if (!isSch) {
-      for (const doc of project?.documents || []) if (doc?.kind === "pcb") {
-        for (const item of doc.items || []) if (item.kind === "part" && item.def && !boardBodies.has(item.def) && (item.bodies3d?.length || item.model3d)) {
-          boardBodies.set(item.def, {bodies3d: item.bodies3d, model3d: item.model3d});
-        }
-      }
-    }
-    for (const d of defs) {
-      if (isSch) {
-        if (!d.symbol) continue;
-        fidelity.add("Library symbol","kept",{file,object:d.id});
-        for (const [n,pin] of (d.symbol.pins || []).entries()) {
-          fidelity.add("Pin","kept",{file,object:d.id + "/Pin[" + n + "] " + (pin.number || pin.id || "")});
-        }
-        continue;
-      }
-      if (!d.footprint) continue;
-      fidelity.add("Library footprint","kept",{file,object:d.id});
-      for (const [n,pad] of (d.footprint.pads || []).entries()) {
-        const ref = {file,object:d.id + "/Pad[" + n + "] " + (pad.number || pad.id || "")};
-        if (pad.kind === "via") {
-          const simplified = (pad.stackMode && pad.stackMode !== "simple") || pad.backdrill || (pad.shape && pad.shape !== "round");
-          fidelity.add("Via",simplified ? "approximated" : "kept",ref,simplified ? "Footprint via stack, shape or backdrill simplified in binary .PcbLib." : undefined);
-        } else if (pad.stackMode === "full") {
-          fidelity.add("Pad","approximated",ref,"Full per-layer pad stack exported as Top/Middle/Bottom in binary .PcbLib.");
-        } else {
-          fidelity.add("Pad","kept",ref);
-        }
-      }
-      const extra = boardBodies.get(d.id);
-      const bodies = d.footprint.bodies3d?.length ? d.footprint.bodies3d : extra?.bodies3d || [];
-      if (bodies.length) {
-        for (const [n,b] of bodies.entries()) fidelity.add("3D body","kept",{file,object:d.id + "/3D body[" + n + "] " + (b.identifier || b.modelId || "")});
-      } else {
-        const m3 = d.model3d || d.footprint.model3d || extra?.model3d;
-        if (m3) {
-          const ok = !!AR?.resolveStepModel?.(m3, project)?.key;
-          fidelity.add("3D body",ok ? "kept" : "dropped",{file,object:d.id + "/3D body " + (m3.file || "")},ok ? undefined : "STEP model payload was unavailable.");
-        }
       }
     }
   }

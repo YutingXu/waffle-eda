@@ -740,7 +740,7 @@ class Automation:
                  "Only generated files are saved." + UNTRUSTED_NOTE,
                  {"translator": TRANSLATOR_ID, "document_id": {"type": "string", "maxLength": 256}, "output_dir": OUTPUT,
                   "source_path": {"type": "string", "minLength": 1, "maxLength": 1024, "description": "Original file for a source-copy translator, inside the project folder."},
-                  "options": {"type": "object", "maxProperties": 32, "description": "Options accepted by the selected translator, such as date or variant."},
+                  "options": {"type": "object", "maxProperties": 32, "description": "Options accepted by the selected translator, such as scope (project, document, schlib, pcblib, libraries), date, or variant."},
                   "source_sha256": SHA}, ["translator"], "output")
         tool("export_kicad", "Export PCB layouts to .kicad_pcb (with .kicad_pro net classes and .kicad_dru design rules) and schematic sheets to .kicad_sch (all documents, or one).",
              {"document_id": {"type": "string", "maxLength": 256}, "output_dir": OUTPUT}, (), "output")

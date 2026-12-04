@@ -431,19 +431,24 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
   for (const a of backDoc3.bodyModels || []) a.stepText = step3.content;
   const p3Back = {...A.project("Back"), documents: [backDoc3], library: back3.library};
   const sceneAfter = WaffleSTEP.model(p3Back, backDoc3, {generated: false});
+  const boardDx = backDoc3.outline[0][0] - b3.outline[0][0];
+  const boardDy = -(backDoc3.outline[0][1] - b3.outline[0][1]);
+  const topDz = sceneAfter.board.thickness - sceneBefore.board.thickness;
   for (const ref of ["U1", "U2", "U3", "U4"]) {
     const a = sceneBefore.parts.find(x => x.ref === ref), b = sceneAfter.parts.find(x => x.ref === ref);
     assert.ok(a && b, "3D scene part present for " + ref);
-    const originA = a.placement.origin, originB = b.placement.origin;
+    const side = b3.items.find(x => x.ref === ref).layer === "Bottom" ? "Bottom" : "Top";
+    const dz = side === "Top" ? topDz : 0;
     const tx = (pl, v) => [
-      pl.matrix[0] * v[0] + pl.matrix[1] * v[1] + pl.matrix[2] * v[2] + pl.matrix[3],
-      pl.matrix[4] * v[0] + pl.matrix[5] * v[1] + pl.matrix[6] * v[2] + pl.matrix[7],
-      pl.matrix[8] * v[0] + pl.matrix[9] * v[1] + pl.matrix[10] * v[2] + pl.matrix[11]
+      pl.matrix[0] * v[0] + pl.matrix[4] * v[1] + pl.matrix[8] * v[2] + pl.matrix[12],
+      pl.matrix[1] * v[0] + pl.matrix[5] * v[1] + pl.matrix[9] * v[2] + pl.matrix[13],
+      pl.matrix[2] * v[0] + pl.matrix[6] * v[1] + pl.matrix[10] * v[2] + pl.matrix[14]
     ];
     for (const pt of [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]]) {
       const wA = tx(a.placement, tx(a.model.placement, pt));
       const wB = tx(b.placement, tx(b.model.placement, pt));
-      for (let k = 0; k < 3; k++) assert.ok(near(wA[k], wB[k], 2e-3), ref + " 3D transform mismatch axis " + k + ": " + wA + " vs " + wB);
+      const expected = [wA[0] + boardDx, wA[1] + boardDy, wA[2] + dz];
+      for (let k = 0; k < 3; k++) assert.ok(near(expected[k], wB[k], 2e-3), ref + " 3D transform mismatch axis " + k + ": " + expected + " vs " + wB);
     }
   }
 
@@ -456,7 +461,7 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
         {number: "2", name: "VCC", x: 5.08, y: 0, electrical: "power"}
       ],
       shapes: [
-        {kind: "path", style: "body", points: [[0, -2.54], [2.54, 0], [0, 2.54]], arc: {kind: "arc", x: 0, y: 0, r: 2.54, start: -90, end: 90}},
+        {kind: "path", style: "body", points: [[0, -2.54], [2.54, 0], [0, 2.54]], arc: {x: 0, y: 0, r: 2.54, start: -90, end: 90}},
         {kind: "text", x: 0, y: 0, text: "OUT", schPaint: {pinNameFallback: true}}
       ]
     },
@@ -468,7 +473,9 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
       ],
       shapes: [
         {kind: "text", x: 0, y: -2, text: "First Ω", size: 1, layer: "Silk"},
-        {kind: "text", x: 0, y: 2, text: "Second µF", size: 1, layer: "Silk"}
+        {kind: "text", x: 0, y: 2, text: "Second µF 🔥", size: 1, layer: "Silk"},
+        {kind: "text", x: 0, y: 0, text: ".Designator", size: 0.8, layer: "Mechanical 13"},
+        {kind: "path", points: [[-1, -1], [1, -1], [1, 1], [-1, 1]], layer: "Top", closed: true, fill: true, maskExpansion: 0.08, pasteExpansion: -0.04}
       ]
     }
   };
@@ -477,8 +484,10 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
   const sArc1 = schArcRead1.library[0];
   assert.equal(sArc1.symbol.pins.find(q => q.number === "1").electrical, 2, "string electrical 'output' -> 2");
   assert.equal(sArc1.symbol.pins.find(q => q.number === "2").electrical, 7, "string electrical 'power' -> 7");
-  const arcPts = sArc1.symbol.shapes.filter(s => s.kind === "path").flatMap(s => s.points || []);
-  assert.ok(arcPts.some(pt => nearP(pt, [2.54, 0], 1e-2)), "cardinal symbol arc keeps midpoint (+2.54, 0), not mirrored (-2.54, 0)");
+  const arcShape = sArc1.symbol.shapes.find(s => s.arc);
+  assert.ok(arcShape, "symbol arc exported via curveRec as RECORD=12 and re-imported with arc");
+  const arcPts = arcShape.points || [];
+  assert.ok(arcPts.every(pt => pt[0] >= -1e-6) && arcPts.some(pt => pt[0] > 2.5), "cardinal symbol arc stays on +X semicircle (+2.54, 0), not mirrored (-2.54, 0)");
   // Double round-trip must not accumulate pinNameFallback texts
   const schArc2 = X.exportSchLib(schArcRead1.library, {name: "ArcLib"});
   const schArcRead2 = WaffleIO.read(schArc2.name, schArc2.bytes);
@@ -499,7 +508,9 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
   assert.equal(ufp.pads[0].holeOnly, true);
   assert.equal(ufp.pads[1].shape, "custom");
   const texts = ufp.shapes.filter(s => s.kind === "text").map(s => s.text).sort();
-  assert.deepEqual(texts, ["First Ω", "Second µF"], "multi-text Unicode WideStrings survive .PcbLib round-trip");
+  assert.deepEqual(texts, [".Designator", "First Ω", "Second µF 🔥"], "multi-text astral Unicode WideStrings and .Designator assembly text survive .PcbLib round-trip");
+  const maskedReg = ufp.shapes.find(s => s.fill && s.layer === "Top");
+  assert.ok(maskedReg && near(maskedReg.maskExpansion, 0.08, 1e-3) && near(maskedReg.pasteExpansion, -0.04, 1e-3), "footprint region maskExpansion/pasteExpansion survive .PcbLib round-trip");
 
   // 3c. PlanesQfn.PcbDoc after pour: zero false "Filled copper region: dropped"
   const qfnBytes = fs.readFileSync(path.join(__dirname, "../fixtures/altium/planes-qfn/PlanesQfn.PcbDoc"));
@@ -510,13 +521,186 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
   const qfnDropped = qfnExp.report.kinds.find(k => k.kind === "Filled copper region")?.dropped || 0;
   assert.equal(qfnDropped, 0, "poured plane copper does not report false dropped region");
 
-  // 3d. Imported binary PiDP11IOExpander.PcbDoc -> .PcbLib preserves 3D bodies and deduplicates footprints cleanly
+  // 3d. Imported binary PiDP11IOExpander.PcbDoc -> .PcbLib preserves 3D bodies and deduplicates footprints to exact 8 unique physical footprints
   const pidpBytes = fs.readFileSync(path.join(__dirname, "../fixtures/altium/pidp11-io-expander/PiDP11IOExpander.PcbDoc"));
   const pidpImp = WaffleIO.read("PiDP11IOExpander.PcbDoc", pidpBytes);
   const pidpProj = {...A.project("PiDP11"), documents: pidpImp.documents, library: pidpImp.library};
   const pidpLib = X.exportPcbLib(pidpProj, {name: "PiDP11"});
-  assert.ok(pidpLib.counts.footprints <= 12, "PiDP-11 footprints deduplicate cleanly (got " + pidpLib.counts.footprints + ")");
+  assert.equal(pidpLib.counts.footprints, 8, "PiDP-11 footprints deduplicate cleanly to exact 8 physical footprints (got " + pidpLib.counts.footprints + ")");
   assert.ok(pidpLib.counts.bodies3d > 0 && pidpLib.counts.models > 0, "PiDP-11 .PcbLib preserves board-placed 3D bodies and embedded STEP models");
 
-  console.log("PASS deep regressions: 3D transforms (top/bottom/flip-y/mirror), .SchLib arcs/pinNameFallback/electrical, .PcbLib binary SectionKeys/WideStrings/holeOnly, PlanesQfn pour report, and PiDP-11 .PcbLib dedup + 3D bodies");
+  // 3e. Codec hardening, zlibCompress real Deflate, V7 layer IDs, rotated footprint dimensions, per-instance model3d, corrupt zlib,
+  //     duplicate powerPlane sourceLayer, derived LAYERPAIR, UTF-8 ASCII PcbDoc, SchLib showName/pin-lead/RECORD=45, PcbLib non-CP1252 SectionKeys, Bottom/mirrorOf bodies, and fidelity accuracy.
+  const AR = WaffleAltiumRecords;
+  assert.equal(AR.v7LayerId(55), 0x0103000c);
+  assert.equal(AR.v7LayerId(56), 0x0103000d);
+  assert.equal(AR.v7LayerId(73), 0x0103000e);
+  assert.equal(AR.v7LayerId(74), 0x0103000f);
+  assert.equal(AR.v7LayerId(39), 0x01010001);
+  assert.equal(AR.pinElectricalCode("constructor"), 4);
+  assert.equal(AR.DIM_UNIT_FROM_ALTIUM["constructor"], undefined);
+  assert.equal(AR.decodeWideText(AR.encodeWideText("A Ω 🔥🚀 B")), "A Ω 🔥🚀 B");
+  assert.equal(AR.delphiFloat(NaN), " 0.00000000000000E+0000");
+  assert.ok(/4\.94065645841247E-0324/.test(AR.delphiFloat(5e-324)));
+  assert.throws(() => AR.binaryFrame(new Uint8Array(0x1000000)), /16 MiB/);
+  assert.equal(AR.inscribedPadSize([[0, -1], [2, -1], [2, 1], [0, 1]], 2, 2, 0), 0, "origin on polygon edge gives 0 anchor");
+
+  // Real zlib compression via WaffleZipDeflate
+  const repStep = new TextEncoder().encode("ISO-10303-21;\n" + "DATA; /* repeated step body content */\n".repeat(400) + "END-ISO-10303-21;\n");
+  const zOut = WaffleAltiumLibraryExport.zlibCompress(repStep);
+  assert.ok(zOut.length < repStep.length / 4, "zlibCompress uses real Deflate compression (" + zOut.length + " vs " + repStep.length + ")");
+  assert.deepEqual(Buffer.from(require("zlib").inflateSync(zOut)), Buffer.from(repStep));
+
+  // Footprint-owned linear dimension on 90°/270° rotated footprints + aligned dimension sign + duplicate powerPlane + derived LAYERPAIR + per-instance model3d + corrupt zlib + UTF-8 classes
+  const p4 = A.project("Round2Edge");
+  const fpDimDef = {
+    id: "d-dim", name: "FP_Ω", prefix: "U", value: "D",
+    footprint: {
+      name: "FP_Ω",
+      pads: [
+        {number: "1", x: 0, y: 0, w: 1, h: 1, drill: 0.6, layer: "Multi"},
+        {number: "2", x: 3, y: 0, shape: "custom", poly: [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]], layer: "Top"}
+      ],
+      shapes: [
+        {kind: "path", layer: "Mechanical 2", width: 0.1, points: [[0, 0], [10, 0]], dimension: {type: "linear", dir: "h", offset: -4, textHeight: 1, units: "mm"}},
+        {kind: "path", layer: "Mechanical 2", width: 0.1, points: [[0, 0], [10, 0]], dimension: {type: "aligned", offset: 3, textHeight: 1, units: "mm"}}
+      ]
+    }
+  };
+  p4.library.push(fpDimDef);
+  const b4 = p4.documents.find(d => d.kind === "pcb");
+  b4.outline = [[0, 0], [60, 0], [60, 40], [0, 40]];
+  b4.componentClasses = {"Класс1": ["U1", "U2"]};
+  b4.items = [
+    {id: "p-90", kind: "part", def: "d-dim", ref: "U1", value: "A", x: 15, y: 15, angle: 90, layer: "Top", pinNets: {"1": "NET_Ω"},
+      model3d: {file: "shared.step", stepText: sampleStep + "\n/* A */"}},
+    {id: "p-270", kind: "part", def: "d-dim", ref: "U2", value: "B", x: 40, y: 15, angle: 270, layer: "Top", pinNets: {"1": "NET_Ω"},
+      model3d: {file: "shared.step", stepText: sampleStep + "\n/* B */"}},
+    {id: "p-badz", kind: "part", def: "d-dim", ref: "U3", value: "C", x: 30, y: 30, angle: 0, layer: "Top", pinNets: {},
+      model3d: {file: "bad.step", zlib: "not-valid-zlib!!!"}},
+    {id: "v-blind", kind: "via", x: 20, y: 20, diameter: 0.5, drill: 0.2, fromLayer: "Top", toLayer: "Inner 1", net: "NET_Ω"},
+    {id: "v-thru", kind: "via", x: 25, y: 20, diameter: 0.6, drill: 0.3, net: "NET_Ω", backdrill: {from: "bottom", toLayer: "Inner 1", stubMax: 0.2}},
+    {id: "pl1", kind: "polygon", layer: "Inner 1", net: "GND", points: [[2, 2], [58, 2], [58, 38], [2, 38]], closed: true, powerPlane: {sourceLayer: "PLANE1"}},
+    {id: "pl2", kind: "polygon", layer: "Inner 2", net: "VCC", points: [[2, 2], [58, 2], [58, 38], [2, 38]], closed: true, powerPlane: {sourceLayer: "PLANE1"}}
+  ];
+  const exp4 = X.exportProject(p4);
+  const pcb4 = exp4.files.find(f => /\.pcbdoc$/i.test(f.name));
+  assert.ok(!/LAYER39NEXT=39(?:\||$)/m.test(pcb4.content), "duplicate powerPlane.sourceLayer does not emit LAYER39NEXT=39 self-loop");
+  assert.ok(/LAYERPAIR\d+LOW=TOP\|LAYERPAIR\d+HIGH=BOTTOM/.test(pcb4.content), "derived stackup keeps TOP..BOTTOM LAYERPAIR alongside blind via");
+  assert.ok(/HEIGHT=118\.1102mil/.test(pcb4.content), "aligned dimension offset +3mm exports positive HEIGHT (+118.11mil)");
+  const step4Files = exp4.files.filter(f => /\.step$/i.test(f.name));
+  assert.equal(step4Files.length, 2, "per-instance model3d overrides with same filename emit 2 distinct STEP sidecars");
+  const back4 = WaffleIO.read(pcb4.name, pcb4.bytes);
+  const bd4 = back4.documents[0];
+  assert.ok(bd4.componentClasses && Array.isArray(bd4.componentClasses["Класс1"]), "UTF-8 ASCII component class survives round-trip");
+  const u1Back = bd4.items.find(i => i.ref === "U1"), u2Back = bd4.items.find(i => i.ref === "U2");
+  assert.equal(u1Back.pinNets["1"], "NET_Ω", "UTF-8 ASCII net survives round-trip");
+  assert.notEqual(u1Back.bodies3d[0].modelId, u2Back.bodies3d[0].modelId, "per-instance model3d overrides get distinct MODELIDs");
+  const u1Def = back4.library.find(d => d.id === u1Back.def);
+  const u1Lin = u1Def.footprint.shapes.find(s => s.dimension?.type === "linear");
+  assert.equal(u1Lin.dimension.dir, "h", "90°-rotated footprint linear dimension keeps local dir='h'");
+  assert.ok(near(u1Lin.dimension.offset, -4, 1e-2), "90°-rotated footprint linear dimension keeps local offset=-4");
+  const u1Geom = WafflePCBDraw.dimensionGeometry(u1Lin);
+  assert.ok(near(u1Geom.value, 10, 1e-2), "90°-rotated footprint linear dimension does not collapse to 0mm");
+  const vThruBack = bd4.items.find(i => i.kind === "via" && i.backdrill);
+  assert.equal(vThruBack.backdrill.diameter, undefined, "omitted backdrill.diameter does not mutate on re-import");
+  assert.equal(u1Def.footprint.pads.length, 2, "custom pad with omitted w/h is not dropped");
+
+  // Schematic-only project emits 0 STEP sidecars
+  const pSchOnly = A.project("SchOnly");
+  pSchOnly.documents = pSchOnly.documents.filter(d => d.kind === "schematic");
+  pSchOnly.library.push({id: "d-sch-m3", name: "R1", prefix: "R", value: "10k", symbol: {pins: [{number: "1", x: 0, y: 0}], shapes: []}, model3d: {file: "r.step", stepText: sampleStep}});
+  pSchOnly.documents[0].items.push({id: "i-r1", kind: "part", def: "d-sch-m3", ref: "R1", value: "10k", x: 10, y: 10, angle: 0});
+  const expSchOnly = X.exportProject(pSchOnly);
+  assert.equal(expSchOnly.files.filter(f => /\.step$/i.test(f.name)).length, 0, "schematic-only project emits no orphan STEP sidecars");
+
+  // .SchLib showName:false, overlapping pin leads (no zero-length leak), disambiguated RECORD=45, array-input patternMap sync
+  const schDefs = [
+    {
+      id: "sd-1", name: "CompA", prefix: "R", value: "1k", footprintName: "DUP_FP",
+      symbol: {
+        pins: [
+          {number: "1", name: "A", x: 5.08, y: 0, showName: false, showDesignator: false},
+          {number: "2", name: "B", x: 5.08, y: 0, showName: false}
+        ],
+        shapes: [
+          {kind: "path", points: [[2.54, 0], [5.08, 0]], schPaint: {ink: "#000000", width: 0.254}},
+          {kind: "path", points: [[2.54, 0], [5.08, 0]], schPaint: {ink: "#000000", width: 0.254}},
+          {kind: "path", points: [[5.08, -2.54], [5.08, 0]], schPaint: {ink: "#800000", width: 0.254}}
+        ]
+      },
+      footprint: {name: "DUP_FP", pads: [{number: "1", x: 0, y: 0, w: 1, h: 1, layer: "Top"}], shapes: []}
+    },
+    {
+      id: "sd-2", name: "CompB", prefix: "R", value: "2k", footprintName: "DUP_FP",
+      symbol: {pins: [{number: "1", name: "1", x: 0, y: 0}], shapes: []},
+      footprint: {name: "DUP_FP", pads: [{number: "1", x: 0, y: 0, w: 2, h: 2, layer: "Top"}], shapes: []}
+    }
+  ];
+  const sLib1 = X.exportSchLib(schDefs, {name: "SyncLib"});
+  const sRead1 = WaffleIO.read(sLib1.name, sLib1.bytes);
+  const compA1 = sRead1.library.find(d => d.name === "CompA");
+  const compB1 = sRead1.library.find(d => d.name === "CompB");
+  assert.equal(compA1.symbol.pins[0].showName, false, "pin showName:false survives .SchLib round-trip");
+  assert.equal(compA1.symbol.pins[0].showDesignator, false, "pin showDesignator:false survives .SchLib round-trip");
+  assert.equal(compA1.symbol.shapes.filter(s => s.kind === "text").length, 0, "showName:false emits 0 pinNameFallback texts");
+  const sLib2 = X.exportSchLib(sRead1.library, {name: "SyncLib"});
+  const sRead2 = WaffleIO.read(sLib2.name, sLib2.bytes);
+  assert.equal(sRead2.library[0].symbol.shapes.length, compA1.symbol.shapes.length, "overlapping pin leads do not leak zero-length paths across round-trips");
+  assert.equal(compB1.footprintName, "DUP_FP_2", "array-input exportSchLib syncs disambiguated footprint name");
+  const compB45s = (compB1.models || []).filter(m => /^pcblib$/i.test(m.type || ""));
+  assert.ok(!compB1.footprints && compB45s.length <= 1, "no spurious second RECORD=45 emitted on disambiguated footprint");
+
+  // .PcbLib non-CP1252 footprint name uses pure ASCII CFB key + SectionKeys, roundrect legacy shape byte=2, Bottom & mirrorOf 3D bodies, fidelity accuracy
+  const p5 = A.project("PcbLibEdge");
+  p5.library.push(
+    {
+      id: "fp-cjk", name: "基板_Ω_テスト", prefix: "U", value: "CJK",
+      footprint: {
+        name: "基板_Ω_テスト",
+        pads: [
+          {number: "1", x: 0, y: 0, w: 1.2, h: 0.8, shape: "roundrect", roundrectRadiusRatio: 0.25, layer: "Top"},
+          {number: "2", x: 2, y: 0, w: 0, h: 0, layer: "Top"} // invalid skipped pad for fidelity check
+        ],
+        shapes: []
+      }
+    },
+    {
+      id: "fp-bot-orig", name: "BotOrig", prefix: "U", value: "B",
+      footprint: {name: "BotOrig", pads: [{number: "1", x: 1, y: 2, w: 1, h: 1, layer: "Bottom"}], shapes: []}
+    },
+    {
+      id: "fp-top-orig", name: "TopOrig", prefix: "U", value: "T",
+      footprint: {name: "TopOrig", pads: [{number: "1", x: 1, y: 2, w: 1, h: 1, layer: "Top"}], shapes: []}
+    },
+    {
+      id: "fp-top-mir", name: "TopOrig", prefix: "U", value: "T", mirrorOf: "fp-top-orig",
+      footprint: {name: "TopOrig", pads: [{number: "1", x: -1, y: 2, w: 1, h: 1, layer: "Bottom"}], shapes: []}
+    }
+  );
+  const b5 = p5.documents.find(d => d.kind === "pcb");
+  b5.items = [
+    {id: "i-bot", kind: "part", def: "fp-bot-orig", ref: "U1", value: "B", x: 10, y: 10, angle: 0, layer: "Bottom", pinNets: {},
+      bodies3d: [{type: "extruded", layer: "Mechanical 13", side: "Bottom", ownerSide: "Bottom", at: [1, 2], angle: 0, minZ: 0, maxZ: 1, rings: [[[0, 1], [2, 1], [2, 3], [0, 3]]]}]},
+    {id: "i-mir", kind: "part", def: "fp-top-mir", ref: "U2", value: "T", x: 20, y: 10, angle: 0, layer: "Bottom", pinNets: {},
+      bodies3d: [{type: "extruded", layer: "Mechanical 13", side: "Bottom", ownerSide: "Bottom", at: [-1, 2], angle: 0, minZ: 0, maxZ: 1, rings: [[[-2, 1], [0, 1], [0, 3], [-2, 3]]]}]}
+  ];
+  const pcb5Exp = WaffleTranslators.export("altium", p5, {scope: "pcblib"});
+  const pcb5File = pcb5Exp.files[0];
+  const pcb5Streams = WaffleIO.streams(pcb5File.bytes);
+  assert.ok(pcb5Streams.has("sectionkeys"), "non-CP1252 footprint name registers ASCII storage key in SectionKeys");
+  for (const k of pcb5Streams.keys()) if (k !== "\u0001sh33tj5") assert.ok(/^[\x20-\x7e/]+$/.test(k), "CFB stream path is pure ASCII: " + k);
+  const pcb5Back = WaffleIO.read(pcb5File.name, pcb5File.bytes);
+  const cjkBack = pcb5Back.library.find(d => d.footprint.name === "基板_Ω_テスト");
+  assert.ok(cjkBack && cjkBack.footprint.pads[0].shape === "roundrect", "non-CP1252 footprint & roundrect pad (legacy shape=2) survive round-trip");
+  const botBack = pcb5Back.library.find(d => d.footprint.name === "BotOrig");
+  assert.equal(botBack.footprint.bodies3d[0].side, "Bottom", "imported Bottom-side PcbDoc -> PcbLib keeps body on Bottom aligned with Bottom pad");
+  const topBack = pcb5Back.library.find(d => d.footprint.name === "TopOrig");
+  assert.equal(topBack.footprint.bodies3d.length, 1, "mirrorOf Bottom-only placement preserves 3D body on canonical Top footprint");
+  assert.equal(topBack.footprint.bodies3d[0].side, "Top", "mirrorOf body is X-reflected back to Top");
+  assert.ok(nearP(topBack.footprint.bodies3d[0].at, [1, 2], 1e-2), "mirrorOf body origin X-reflected from (-1,2) to (+1,2)");
+  const padFidelity = pcb5Exp.report.kinds.find(k => k.kind === "Pad");
+  assert.equal(padFidelity.dropped, 1, "translator fidelity accurately marks skipped invalid pad as dropped");
+
+  console.log("PASS deep regressions + round-2 fixes: 3D transforms (column-major), codec hardening, real zlibDeflate, rotated footprint dimensions, per-instance model3d, planes/LAYERPAIR, UTF-8 ASCII, SchLib showName/leads/RECORD=45, PcbLib SectionKeys/Bottom/mirrorOf/.Designator/maskExpansion/fidelity");
 }

@@ -32,23 +32,11 @@ globalThis.WaffleSCH = (() => {
     }
     return records;
   }
-  // An ASCII file is read as Windows-1252, so a %UTF8% value arrives as its UTF-8 bytes, one
-  // character per byte: map the characters back to those bytes and decode them as UTF-8.
-  const CP1252_BYTE={0x20ac:0x80,0x201a:0x82,0x192:0x83,0x201e:0x84,0x2026:0x85,0x2020:0x86,0x2021:0x87,0x2c6:0x88,0x2030:0x89,0x160:0x8a,0x2039:0x8b,
-    0x152:0x8c,0x17d:0x8e,0x2018:0x91,0x2019:0x92,0x201c:0x93,0x201d:0x94,0x2022:0x95,0x2013:0x96,0x2014:0x97,0x2dc:0x98,0x2122:0x99,0x161:0x9a,
-    0x203a:0x9b,0x153:0x9c,0x17e:0x9e,0x178:0x9f};
-  function utf8Field(v){
-    if(typeof v!=="string"||!/[^\x00-\x7f]/.test(v))return v;
-    const b=new Uint8Array(v.length);
-    for(let i=0;i<v.length;i++){const c=v.charCodeAt(i),x=c<0x100?c:CP1252_BYTE[c];if(x==null)return v;b[i]=x;}
-    try{return new TextDecoder("utf-8",{fatal:true}).decode(b);}catch{return v;}
-  }
   function decodeAscii(text) {
     const records=[];
     for(const line of text.replace(/^\uFEFF/,"").split(/\r\n|\r|\n/)){
       if(!line.trim())continue;
-      const r=properties(line);
-      for(const k of Object.keys(r))if(k.startsWith("%UTF8%"))r[k.slice(6)]=utf8Field(r[k]);
+      const r=R.asciiPropertyRecord(line,true,false);
       if(r.RECORD!==undefined)records.push(r);
     }
     if(!records.length)throw Error("This file contains no schematic records.");
@@ -440,11 +428,11 @@ globalThis.WaffleSCH = (() => {
           const hidden=Boolean(flags&4), s0=c.symbol.shapes.length, x0=c.pinText.length;
           if(hidden)simplified.add("Hidden pins retain their locations. Implicit hidden-pin net assignments require review.");
           const swap=r.SWAPIDPIN!=null?String(r.SWAPIDPIN).trim():"";
-          c.symbol.pins.push({...xy(end),number,name:pinName,hidden,electrical:numeric(r.ELECTRICAL,4),...(swap&&swap!=="0"?{swapGroup:swap}:{})});
+          c.symbol.pins.push({...xy(end),number,name:pinName,hidden,electrical:numeric(r.ELECTRICAL,4),...(swap&&swap!=="0"?{swapGroup:swap}:{}),...(flags&8?{}:{showName:false}),...(flags&16?{}:{showDesignator:false})});
           kept(c.symbol.pins.at(-1));if(hidden)approximated("Implicit hidden-pin net assignment requires review.");
           if(!hidden){
             // A pin record has no width. Altium draws the pin line with the Small pen, the same as a Small wire.
-            c.symbol.shapes.push({...path([start,end]),...(appearance?{schPaint:{...stroke(r,"#000000"),width:smallPen}}:{})});
+            if(len>0)c.symbol.shapes.push({...path([start,end]),...(appearance?{schPaint:{...stroke(r,"#000000"),width:smallPen}}:{})});
             if(appearance && (flags&24)){
               const pin={start,end,name:flags&8?pinName:"",number:flags&16?number:"",direction};
               if(pinFont){

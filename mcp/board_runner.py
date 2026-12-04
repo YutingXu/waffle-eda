@@ -140,7 +140,7 @@ MODULES = {
                         "pcb-text", "designator-place", "board-shape", "zip", "variants"),
     "frame-conversion": _app("packages/translator-worker/frame-conversion", "hierarchy", "sch-objects", "sch-appearance", "multichannel", "erc"),
     "schematic-output": _app("packages/fab-outputs/schematic-output", "sch-appearance", "sch-curves", "sch-objects", "canvas"),
-    "altium-library-export": _app("packages/import-export-altium/altium-library-export", "model", "altium-records", "cfb", "zip", "zipjs-deflate", "base64", "sch-curves", "board-shape", "library-store"),
+    "altium-library-export": _app("packages/import-export-altium/altium-library-export", "model", "altium-records", "cfb", "sexpr", "zip", "zipjs-deflate", "base64", "sch-curves", "board-shape", "library-store"),
     "altium-export": _app("packages/import-export-altium/altium-export", "altium-records", "altium-library-export", "schematic-output", "sch-curves", "hierarchy", "sexpr", "model", "stackup", "board-shape", "pcb-draw", "designator-place", "rules", "rooms", "component-classes", "zip", "sch-objects"),
     "geometry-curves": _app("kernel/geometry/resolved-geometry-curves"),
     "board-shape-core": _app("kernel/geometry/board-shape-core", "model", "geometry-curves"),

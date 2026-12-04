@@ -356,7 +356,7 @@ globalThis.WaffleLazy = (() => {
     WaffleBuiltinExtensionManifests: "WaffleExtensions", WaffleKiCadSchematic: "WaffleKiCad", WaffleBOMOptimiser: "WaffleBOM",
     WaffleRevisionPresent: "WaffleRevisionReview", WaffleRevisionGeometry: "WaffleRevisionReview", WaffleRevisionPanel: "WaffleRevisionReview",
     WaffleBoardShape: "WaffleBoardShapeAuthoring",
-    WaffleSCH: "WaffleImport", WafflePCB: "WaffleImport",
+    WaffleSCH: "WaffleImport", WafflePCB: "WaffleImport", WaffleAltiumLibraryExport: "WaffleAltiumExport",
     WaffleSchPatch: "WaffleImport", WafflePCBPatch: "WaffleImport", WaffleSourceCopy: "WaffleImport",
     WaffleSexpr: "WaffleImportFormats", WaffleKiCadImport: "WaffleImportFormats", WaffleLibraryImportKiCad: "WaffleImportFormats", WaffleLibrarySources: "WaffleLibrarySourcesUI", WaffleEagleImport: "WaffleImportFormats", WaffleEasyEDAImport: "WaffleImportFormats",
     WaffleFootprintWizard: "WaffleLibrary", WaffleFootprintEditor: "WaffleLibrary", WaffleSymbolEditor: "WaffleLibrary"};
@@ -451,7 +451,7 @@ globalThis.WaffleLazy = (() => {
   // so the schematic module loads only for the action on a sheet).
   register("WaffleImportReports", {scripts: ["shell/project-io-staging/import-reports.js"], css: ["shell/project-io-staging/import-reports.css"], deps: ["WaffleDocViews","WaffleTranslatorRegistry"]}, ["import-report"]);
   register("WaffleAltiumBridge", {scripts: ["packages/import-export-altium/altium-bridge.js"], deps:["WaffleTranslatorRegistry"]}, ["import-altium"]);
-  register("WaffleAltiumExport", {scripts: ["shared/parsers/sexpr.js", "shared/encoding-crypto/vendor/cfb.min.js", "shared/encoding-crypto/vendor/zipjs-deflate.js", "packages/import-export-altium/altium-library-export.js", "packages/import-export-altium/altium-export.js"], deps: ["WaffleBase64", "WaffleSchematicOutput", "WaffleSchCurves", "WaffleZip", "WaffleRules", "WafflePCBDraw"]});
+  register("WaffleAltiumExport", {scripts: ["shared/parsers/sexpr.js", "shared/encoding-crypto/vendor/cfb.min.js", "shared/encoding-crypto/vendor/zipjs-deflate.js", "packages/import-export-altium/altium-library-export.js", "packages/import-export-altium/altium-export.js"], deps: ["WaffleBase64", "WaffleSourceFile", "WaffleAltiumRecords", "WaffleSchematicOutput", "WaffleSchCurves", "WaffleZip", "WaffleRules", "WafflePCBDraw"]});
   register("WaffleAltiumProjectExport", {scripts: ["packages/import-export-altium/altium-project-export.js"], deps: ["WaffleTranslatorClient", "WaffleZip", "WaffleSchematicOutput"]}, ["export-altium", "export-schlib", "export-pcblib"]);
   // Design review comments (review-comments.js).
   register("WaffleSchNoteInk", {scripts:["packages/notebook-authoring/sch-note-ink.js"]});

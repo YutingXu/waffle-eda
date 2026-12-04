@@ -23,7 +23,7 @@ globalThis.WaffleAltiumExport = (() => {
   const MIL = AR.MIL, DXP = AR.DXP, FRAC = AR.TICK;
   const stepNotice = "Altium Designer can open ASCII STEP body references as plain extrusions, even with the STEP files beside the board. To restore a body in Altium, open its 3D Body properties, choose Embed Model and select its STEP file. Check the position and rotation.";
   const nativeBodyRoute = "For an imported binary PCB, choose File → Export → Export Design… → Altium source copy and select the original .PcbDoc to preserve embedded models with supported edits.";
-  const encode = AR.encodeCp1252, clean = AR.cleanField, record = AR.record;
+  const encode = s => AR.encodeCp1252(s, true), clean = AR.cleanField, record = AR.record;
   const T = AR.T, TRUE = AR.TRUE, n4 = AR.n4, uniqueId = AR.uniqueId, mod = AR.mod, dxp = AR.dxp;
   const notebook = () => { const m = new Map(); return {add: s => m.set(s, (m.get(s) || 0) + 1), list: () => [...m].map(([s, k]) => s + (k > 1 ? " (" + k + " instances)" : ""))}; };
   const fileName = (s, ext) => (String(s || "").replace(/[\\/:*?"<>|\x00-\x1f]/g, "-").trim() || "Document") + ext;
@@ -275,9 +275,9 @@ globalThis.WaffleAltiumExport = (() => {
         const child = project.documents.find(d => d.id === i.sheet), file = child ? fileName(child.name, ".SchDoc") : String(i.file || "Sheet.SchDoc");
         const owner = push([["RECORD", 15], ...at("LOCATION", [i.x, i.y]), ...dxp("XSIZE", i.w), ...dxp("YSIZE", i.h), ["COLOR", 128], ["AREACOLOR", 8454016], ["ISSOLID", "T"], ["UNIQUEID", uniqueId(i.id)]]);
         for (const e of i.entries || []) {
-          const off = (e.offset || 0) / 2.54, whole = Math.trunc(off);
+          const total = Math.round(((e.offset || 0) / 2.54) * 100000), whole = Math.trunc(total / 100000), frac = total - whole * 100000;
           owned(owner, -1, [["RECORD", 16], ["SIDE", ["left", "right", "top", "bottom"].indexOf(e.side) < 0 ? 0 : ["left", "right", "top", "bottom"].indexOf(e.side)],
-            ["DISTANCEFROMTOP", whole], ...(off - whole ? [["DISTANCEFROMTOP_FRAC1", Math.round((off - whole) * 100000)]] : []), ["IOTYPE", ({unspecified: 0, output: 1, input: 2, bidirectional: 3})[e.io] ?? 0],
+            ["DISTANCEFROMTOP", whole], ...(frac ? [["DISTANCEFROMTOP_FRAC1", frac]] : []), ["IOTYPE", ({unspecified: 0, output: 1, input: 2, bidirectional: 3})[e.io] ?? 0],
             ["NAME", text(e.name || "")], ["COLOR", 128], ["AREACOLOR", 8454143], ["TEXTCOLOR", 128]]);
         }
         owned(owner, -1, [["RECORD", 32], ...at("LOCATION", [i.x, i.y - 1.5]), ["COLOR", 8388608], ["FONTID", 1], ["TEXT", text(i.name || "Sheet")]]);
@@ -611,17 +611,26 @@ globalThis.WaffleAltiumExport = (() => {
     for (const dp of stack?.drillPairs || []) { mark(dp?.from); mark(dp?.to); }
     const chain = ["Top", ...[...inner].sort((a, b) => a - b).filter(k => k <= 30).map(k => "Inner " + k), "Bottom"];
     if ([...inner].some(k => k > 30)) report("Inner layers beyond 30 have no Altium mid layer and were left out.");
-    const planes = new Map(doc.items.filter(i => i.kind === "polygon" && i.powerPlane?.sourceLayer).map(i => [i.layer, i.powerPlane.sourceLayer]));
-    const usedPlaneIds = new Set([...planes.values()].map(v => Number(v.slice(5))).filter(n => n >= 1 && n <= 16));
+    const planes = new Map(), usedPlaneIds = new Set();
     let planeOverflow = 0;
-    for (const key of chain) {
-      if (planes.has(key) || key === "Top" || key === "Bottom") continue;
-      const layer = copper.find(l => l.key === key);
-      if (layer?.type !== "Plane") continue;
+    const allocPlane = (key, preferred) => {
+      if (planes.has(key) || key === "Top" || key === "Bottom") return;
+      const m = /^PLANE([1-9]|1[0-6])$/i.exec(preferred || "");
+      const prefNum = m ? Number(m[1]) : 0;
+      if (prefNum >= 1 && prefNum <= 16 && !usedPlaneIds.has(prefNum)) {
+        usedPlaneIds.add(prefNum); planes.set(key, "PLANE" + prefNum); return;
+      }
       let nextPlane = 1;
       while (usedPlaneIds.has(nextPlane) && nextPlane <= 16) nextPlane++;
       if (nextPlane <= 16) { usedPlaneIds.add(nextPlane); planes.set(key, "PLANE" + nextPlane); }
       else planeOverflow++;
+    };
+    for (const i of doc.items) if (i.kind === "polygon" && i.powerPlane?.sourceLayer) allocPlane(i.layer, i.powerPlane.sourceLayer);
+    for (const key of chain) {
+      if (planes.has(key) || key === "Top" || key === "Bottom") continue;
+      const layer = copper.find(l => l.key === key);
+      if (layer?.type !== "Plane") continue;
+      allocPlane(key, null);
     }
     if (planeOverflow) report("Internal planes beyond 16 export as signal (mid) layers; Altium supports at most 16 internal planes.");
     const copperLayerOf = l => planes.has(l) ? planes.get(l) : layerOf(l);
@@ -672,7 +681,7 @@ globalThis.WaffleAltiumExport = (() => {
       for (const dp of stack?.drillPairs || []) recordDrillPair(dp?.from, dp?.to);
     }
     const collectViaPairs = v => {
-      if (v.fromLayer || v.toLayer) recordDrillPair(v.fromLayer || "Top", v.toLayer || "Bottom");
+      recordDrillPair(v.fromLayer || "Top", v.toLayer || "Bottom");
       if (v.backdrill?.toLayer) {
         const from = v.backdrill.from === "bottom" ? "Bottom" : "Top";
         const to = copperLayerOf(v.backdrill.toLayer);
@@ -684,7 +693,13 @@ globalThis.WaffleAltiumExport = (() => {
     };
     for (const i of doc.items) {
       if (i.kind === "via") collectViaPairs(i);
-      else if (i.kind === "part") for (const p of defs.get(i.def)?.footprint?.pads || []) if (p.kind === "via") collectViaPairs(p);
+      else if (i.kind === "pad" && i.drill > 0) recordDrillPair("Top", "Bottom");
+      else if (i.kind === "part") {
+        for (const p of defs.get(i.def)?.footprint?.pads || []) {
+          if (p.kind === "via") collectViaPairs(p);
+          else if (p.drill > 0) recordDrillPair("Top", "Bottom");
+        }
+      }
     }
     const allPairs = [...drillPairMap.values()];
     const hasNonThroughPair = allPairs.some(([a, b]) => !(a === "TOP" && b === "BOTTOM"));
@@ -871,23 +886,20 @@ globalThis.WaffleAltiumExport = (() => {
       const dim = o.dimension || {}, type = dim.type || "linear";
       const pts = (o.points || []).map(world);
       if (pts.length < (type === "angular" ? 3 : 2)) return;
-      const rotDeg = mod(angle || 0, 360);
-      const swappedDir = type === "linear" && (Math.abs(rotDeg - 90) < 1e-6 || Math.abs(rotDeg - 270) < 1e-6) ? (dim.dir === "v" ? "h" : "v") : dim.dir;
-      const worldDim = {...dim, ...(type === "linear" ? {dir: swappedDir} : {})};
-      const worldObj = {...o, points: pts, dimension: worldDim};
-      const g = globalThis.WafflePCBDraw?.dimensionGeometry?.(worldObj, {units: project.units || "mm"});
+      const gLocal = globalThis.WafflePCBDraw?.dimensionGeometry?.(o, {units: project.units || "mm"});
+      const drawLocal = globalThis.WafflePCBDraw?.dimensionPoints?.(o, {units: project.units || "mm"}) || [];
       const th = dim.textHeight || 1, lw = o.width > 0 ? o.width : .1, arrow = Math.max(th * .6, .3);
       const kind = type === "angular" ? 2 : type === "radial" ? 3 : 1;
       let dimAngle = 0;
       if (type === "linear") dimAngle = mod((dim.dir === "v" ? 90 : 0) - (angle || 0), 360);
-      else if (type === "aligned") dimAngle = mod(-(Math.atan2(pts[1][1] - pts[0][1], pts[1][0] - pts[0][0]) * 180 / Math.PI), 360);
-      else if (type === "radial") dimAngle = mod(-(Math.atan2(pts[1][1] - pts[0][1], pts[1][0] - pts[0][0]) * 180 / Math.PI), 360);
-      const drawPts = globalThis.WafflePCBDraw?.dimensionPoints?.(worldObj, {units: project.units || "mm"}) || [];
-      const allPts = g ? [...pts, ...g.lines.flat(), ...g.arrows.flat(), ...drawPts, ...(g.text ? [g.text.at] : [])] : [...pts, ...drawPts];
+      else if (type === "aligned" || type === "radial") dimAngle = mod(-(Math.atan2(pts[1][1] - pts[0][1], pts[1][0] - pts[0][0]) * 180 / Math.PI), 360);
+      const localPts = gLocal ? [...gLocal.lines.flat(), ...gLocal.arrows.flat(), ...drawLocal, ...(gLocal.text ? [gLocal.text.at] : [])] : drawLocal;
+      const allPts = [...pts, ...localPts.map(world)];
       let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
       for (const p of allPts) { minX = Math.min(minX, p[0]); maxX = Math.max(maxX, p[0]); minY = Math.min(minY, p[1]); maxY = Math.max(maxY, p[1]); }
-      const textAt = g?.text?.at || pts[0], textAng = rot(g?.text?.angle || 0);
-      const altHeight = type === "angular" ? Math.abs(dim.radius || 0) : -(dim.offset || 0);
+      const textAt = gLocal?.text ? world(gLocal.text.at) : pts[0];
+      const textAng = rot((gLocal?.text?.angle || 0) + (angle || 0));
+      const altHeight = type === "angular" ? Math.abs(dim.radius || 0) : type === "aligned" ? (dim.offset || 0) : -(dim.offset || 0);
       const fields = [["RECORD", "Dimension"], ["LAYER", layer], ["DIMENSIONLAYER", layer], ...ownerField(owner),
         ["PRIMITIVELOCK", "TRUE"], ["DIMENSIONLOCKED", TRUE(!!o.locked)], ["OBJECTID", 13], ["DIMENSIONKIND", kind],
         ...XY("LX", "LY", [minX, maxY]), ...XY("HX", "HY", [maxX, minY]),
@@ -907,7 +919,7 @@ globalThis.WaffleAltiumExport = (() => {
         ...XY("TEXT1X", "TEXT1Y", textAt), ["TEXT1ANGLE", textAng], ["TEXT1MIRROR", "FALSE"],
         ["ANGLE", n4(dimAngle)], ["TEXTLOCATIONS_COUNT", 1], ...XY("TEXTLOCATIONSX0", "TEXTLOCATIONSY0", textAt),
         ["WAFFLE.DIMTYPE", type],
-        ...(swappedDir ? [["WAFFLE.DIMDIR", swappedDir]] : []),
+        ...(type === "linear" && dim.dir ? [["WAFFLE.DIMDIR", dim.dir]] : []),
         ...(Number.isFinite(dim.offset) ? [["WAFFLE.DIMOFFSET", mil(dim.offset)]] : []),
         ...(Number.isFinite(dim.radius) ? [["WAFFLE.DIMRADIUS", mil(dim.radius)]] : []),
         ...(dim.reflex ? [["WAFFLE.DIMREFLEX", "TRUE"]] : []),
@@ -958,8 +970,15 @@ globalThis.WaffleAltiumExport = (() => {
       const at = world([o.x, o.y]), drill = o.drill || 0, rawShape = String(o.shape || "round").toLowerCase();
       const customPoly = rawShape === "custom" && Array.isArray(o.poly) && o.poly.length >= 3 && o.poly.every(q => Number.isFinite(q?.[0]) && Number.isFinite(q?.[1])) ? o.poly : null;
       const shape = customPoly ? "ROUND" : SHAPES[rawShape];
-      const w = o.w || 0, h = o.h || 0;
+      let w = o.w || 0, h = o.h || 0;
+      if (customPoly && !(w > 0 && h > 0)) {
+        const b = Atr.bounds(customPoly);
+        if (b) { if (!(w > 0)) w = b[2] - b[0]; if (!(h > 0)) h = b[3] - b[1]; }
+      }
       if (!(w > 0 && h > 0) && !(o.holeOnly && drill > 0)) { report("Pads without copper size omitted."); return; }
+      if (customPoly && drill > 0 && (o.stackMode === "tmb" || o.stackMode === "full") && o.padStack) {
+        report("Through-hole custom pad exported with a uniform custom polygon across copper layers; per-layer padStack overrides are not preserved.");
+      }
       if (!shape) { report("Custom-shaped pads export as rectangles of their extent; redraw them in Altium."); }
       if (!customPoly && shape === "ROUND" && Math.abs(w - h) > 1e-9 && /ellipse|oval/.test(o.shape || "")) report("Oval pads export as Altium rounded (obround) pads.");
       if (shape === "OCTAGONAL") report("Octagonal pads export as Altium octagonal pads (Waffle's Altium importer reads them as rectangles).");
@@ -1111,7 +1130,10 @@ globalThis.WaffleAltiumExport = (() => {
     const nativeAssets = new WeakMap();
     function nativeModelBody(m3, fp, def, i, box) {
       const resolved = AR.resolveStepModel(m3, project);
-      if (!resolved) { report("A component's STEP model payload was unavailable and omitted."); return null; }
+      if (!resolved || resolved.corrupt) {
+        report(resolved?.corrupt ? "A component's STEP model payload was corrupt and omitted." : "A component's STEP model payload was unavailable and omitted.");
+        return null;
+      }
       const side = i.layer === "Bottom" ? "Bottom" : "Top";
       const flip = m3.flip === "y" ? "y" : "x";
       const off = Array.isArray(m3.offset) ? m3.offset : [0, 0, 0];
@@ -1124,7 +1146,8 @@ globalThis.WaffleAltiumExport = (() => {
       const height = Number(i.height) || Number(m3.height) || Number(fp?.height) || Number(def?.height) || 1;
       const checksum = resolved.rawBytes && globalThis.WaffleZip?.crc32 ? globalThis.WaffleZip.crc32(resolved.rawBytes) : undefined;
       const file = m3.file || (fp?.name || def?.name || "model") + ".step";
-      const modelId = AR.guid((def?.id || i.id) + "/model3d/" + (m3.sha256 || file));
+      const payloadKey = m3.sha256 || (resolved.key ? AR.uniqueId(resolved.key) + ":" + resolved.key.length : (m3 === i.model3d ? i.id : ""));
+      const modelId = AR.guid((def?.id || i.id) + "/model3d/" + payloadKey + "/" + file);
       let asset = nativeAssets.get(m3);
       if (!asset) { asset = {id: modelId, file, ...(checksum != null ? {checksum} : {})}; nativeAssets.set(m3, asset); }
       if (modelFiles.has(m3) && !modelFiles.has(asset)) modelFiles.set(asset, modelFiles.get(m3));
@@ -1349,14 +1372,16 @@ globalThis.WaffleAltiumExport = (() => {
     // Component classes (KIND=1): user-defined doc.componentClasses plus parameter, room and sheet classes.
     {
       const srcInfo = globalThis.WaffleAltiumRules?.classes?.(doc.sourceClasses || []) || {ids: {}, autoGenerated: {}};
-      const src = srcInfo.ids || {}, autoGen = srcInfo.autoGenerated || {};
+      const src = new Map(), autoGen = new Set();
+      for (const [k, v] of Object.entries(srcInfo.ids || {})) src.set(k.toLowerCase(), v);
+      for (const [k, v] of Object.entries(srcInfo.autoGenerated || {})) if (v) autoGen.add(k.toLowerCase());
       const merged = new Map(); // lowerName -> {name, members: Set, auto: boolean}
       const addMembers = (name, members, isAuto = false) => {
         if (!name || /^all components$/i.test(name)) return;
         const key = String(name).toLowerCase();
         let entry = merged.get(key);
-        if (!entry) { entry = {name: String(name), members: new Set(), auto: isAuto || !!autoGen["1:" + name]}; merged.set(key, entry); }
-        else if (isAuto) entry.auto = entry.auto || !!autoGen["1:" + entry.name];
+        if (!entry) { entry = {name: String(name), members: new Set(), auto: isAuto || autoGen.has("1:" + key)}; merged.set(key, entry); }
+        else if (isAuto) entry.auto = true;
         for (const m of members || []) if (m) entry.members.add(String(m));
       };
       if (doc.componentClasses && typeof doc.componentClasses === "object") {
@@ -1372,7 +1397,7 @@ globalThis.WaffleAltiumExport = (() => {
         push([["RECORD", "Class"], ["NAME", text(name)], ["KIND", 1], ["SUPERCLASS", "FALSE"],
           ...(auto ? [["AUTOGENERATEDCLASS", "TRUE"]] : []),
           ...[...members].map((m, k) => ["M" + k, text(m)]),
-          ["UNIQUEID", src["1:" + name] || uniqueId(doc.id + "/class/1/" + name)]]);
+          ["UNIQUEID", src.get("1:" + name.toLowerCase()) || uniqueId(doc.id + "/class/1/" + name)]]);
         counts.classes = (counts.classes || 0) + 1;
       }
     }
@@ -1413,36 +1438,40 @@ globalThis.WaffleAltiumExport = (() => {
     }
     for (const d of docs) {
       const modelFiles = new Map();
-      const sources = new Set([d]);
-      for (const item of d.items) {
-        if (item.kind !== "part") continue;
-        const def = defs.get(item.def), fp = def?.footprint;
-        if (!item.bodies3d?.length && fp?.bodies3d?.length) sources.add(fp);
-        if (!item.bodies3d?.length && !fp?.bodies3d?.length) {
-          const m3 = item.model3d || def?.model3d || fp?.model3d;
-          if (m3 && !modelFiles.has(m3)) {
-            const resolved = AR.resolveStepModel(m3, project);
-            if (resolved?.key) {
-              const member = registerStepSidecar(resolved.key, m3.file || (fp?.name || def?.name || "model") + ".step", () => ({
-                bytes: resolved.rawBytes,
-                content: resolved.text || (resolved.rawBytes ? new TextDecoder().decode(resolved.rawBytes) : "")
-              }));
-              if (member) modelFiles.set(m3, member);
+      if (d.kind === "pcb") {
+        const sources = new Set([d]);
+        for (const item of d.items) {
+          if (item.kind !== "part") continue;
+          const def = defs.get(item.def), fp = def?.footprint;
+          if (!item.bodies3d?.length && fp?.bodies3d?.length) sources.add(fp);
+          if (!item.bodies3d?.length && !fp?.bodies3d?.length) {
+            const m3 = item.model3d || def?.model3d || fp?.model3d;
+            if (m3 && !modelFiles.has(m3)) {
+              const resolved = AR.resolveStepModel(m3, project);
+              if (resolved?.corrupt) {
+                diagnostics.push("STEP model omitted. " + (resolved.error || "Corrupt STEP payload."));
+              } else if (resolved?.key) {
+                const member = registerStepSidecar(resolved.key, m3.file || (fp?.name || def?.name || "model") + ".step", () => ({
+                  bytes: resolved.rawBytes,
+                  content: resolved.text || (resolved.rawBytes ? new TextDecoder().decode(resolved.rawBytes) : "")
+                }));
+                if (member) modelFiles.set(m3, member);
+              }
             }
           }
         }
-      }
-      for (const source of sources) {
-        const byId = new Map((source.bodyModels || []).map(a => [a.id, a]));
-        for (const a of byId.values()) {
-          const actual = a.assetId ? byId.get(a.assetId) : a;
-          const key = actual?.zlib || actual?.stepText;
-          if (!key) continue;
-          const member = registerStepSidecar(key, a.file || "body.step", () => {
-            const bytes = globalThis.WaffleImportFormats?.stepBytes(actual);
-            return {bytes, content: actual.stepText || (bytes ? new TextDecoder().decode(bytes) : "")};
-          });
-          modelFiles.set(a, member);
+        for (const source of sources) {
+          const byId = new Map((source.bodyModels || []).map(a => [a.id, a]));
+          for (const a of byId.values()) {
+            const actual = a.assetId ? byId.get(a.assetId) : a;
+            const key = actual?.zlib || actual?.stepText;
+            if (!key) continue;
+            const member = registerStepSidecar(key, a.file || "body.step", () => {
+              const bytes = globalThis.WaffleImportFormats?.stepBytes(actual);
+              return {bytes, content: actual.stepText || (bytes ? new TextDecoder().decode(bytes) : "")};
+            });
+            modelFiles.set(a, member);
+          }
         }
       }
       const r = d.kind === "pcb" ? exportBoard(project, d, modelFiles, observer) : exportSchematic(project, d, observer, evaluated);

@@ -13,32 +13,46 @@ globalThis.WaffleAltiumRecords = (() => {
   const MIL = 0.0254, DXP = 0.254, TICK = 0.00000254; // 127/50 nm per tick
   const cp1252 = new TextDecoder("windows-1252"), utf8 = new TextDecoder(), utf8Enc = new TextEncoder();
 
+  const dict = obj => Object.freeze(Object.assign(Object.create(null), obj));
   // Windows-1252 0x80..0x9F Unicode codepoints.
-  const CP1252 = {
+  const CP1252 = dict({
     0x20ac: 0x80, 0x201a: 0x82, 0x192: 0x83, 0x201e: 0x84, 0x2026: 0x85, 0x2020: 0x86, 0x2021: 0x87, 0x2c6: 0x88,
     0x2030: 0x89, 0x160: 0x8a, 0x2039: 0x8b, 0x152: 0x8c, 0x17d: 0x8e, 0x2018: 0x91, 0x2019: 0x92, 0x201c: 0x93,
     0x201d: 0x94, 0x2022: 0x95, 0x2013: 0x96, 0x2014: 0x97, 0x2dc: 0x98, 0x2122: 0x99, 0x161: 0x9a, 0x203a: 0x9b,
     0x153: 0x9c, 0x17e: 0x9e, 0x178: 0x9f
-  };
+  });
   const UNDEFINED_CP1252 = new Set([0x81, 0x8d, 0x8f, 0x90, 0x9d]);
   const BYTE_CHAR = new Map(Object.entries(CP1252).map(([c, b]) => [b, String.fromCharCode(+c)]));
+  const utf8Fatal = new TextDecoder("utf-8", {fatal: true});
   const isCp1252Char = c => c < 0x80 || (c >= 0xa0 && c <= 0xff) || CP1252[c] != null;
 
   function decodeCp1252(bytes) { return cp1252.decode(bytes); }
-  function encodeCp1252(text) {
+  function encodeCp1252(text, allowRawBytes = false) {
     const s = String(text ?? ""), out = new Uint8Array(s.length);
     for (let i = 0; i < s.length; i++) {
       const c = s.charCodeAt(i);
-      out[i] = c < 0x80 || (c >= 0xa0 && c <= 0xff) || UNDEFINED_CP1252.has(c) ? c : CP1252[c] ?? 0x3f;
+      out[i] = c < 0x80 || (c >= 0xa0 && c <= 0xff) || (allowRawBytes && UNDEFINED_CP1252.has(c)) ? c : CP1252[c] ?? 0x3f;
     }
     return out;
+  }
+  // An ASCII file is read as Windows-1252, so a %UTF8% value arrives as its UTF-8 bytes, one
+  // character per byte: map the characters back to those bytes and decode them as UTF-8.
+  function decodeUtf8Field(v) {
+    if (typeof v !== "string" || !/[^\x00-\x7f]/.test(v)) return v;
+    const b = new Uint8Array(v.length);
+    for (let i = 0; i < v.length; i++) {
+      const c = v.charCodeAt(i), x = c < 0x100 ? c : CP1252[c];
+      if (x == null) return v;
+      b[i] = x;
+    }
+    try { return utf8Fatal.decode(b); } catch { return v; }
   }
 
   // ---------------------------------------------------------------- units & numbers
   const mod = (a, m) => ((a % m) + m) % m;
   const n4 = v => String(Math.round(v * 1e4) / 1e4 + 0);
   const tickMM = t => t * 127 / 50000000;
-  const ticks = mm => Math.round((Number(mm) || 0) / TICK);
+  const ticks = mm => Math.max(-2147483648, Math.min(2147483647, Math.round((Number(mm) || 0) / TICK)));
   const mil = mm => n4((Number(mm) || 0) / MIL) + "mil";
   const T = b => b ? "T" : "F";
   const TRUE = b => b ? "TRUE" : "FALSE";
@@ -55,9 +69,9 @@ globalThis.WaffleAltiumRecords = (() => {
   }
   // Delphi scientific float format used by Components6 ROTATION (" 1.80000000000000E+0002").
   function delphiFloat(v) {
-    if (v === 0) return " 0.00000000000000E+0000";
-    let e = Math.floor(Math.log10(Math.abs(v))), m = (Math.abs(v) / 10 ** e).toFixed(14);
-    if (m.startsWith("10")) { e++; m = (Math.abs(v) / 10 ** e).toFixed(14); }
+    if (!Number.isFinite(v) || v === 0) return " 0.00000000000000E+0000";
+    const [m, exp] = Math.abs(v).toExponential(14).split("e");
+    const e = Number(exp);
     return (v < 0 ? "-" : " ") + m + "E" + (e < 0 ? "-" : "+") + String(Math.abs(e)).padStart(4, "0");
   }
 
@@ -66,7 +80,7 @@ globalThis.WaffleAltiumRecords = (() => {
     if (at + head > bytes.length) throw Error(messages[0]);
     const data = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     const word = data.getUint32(at + (head === 6 ? 2 : 0), true);
-    const size = word & 0xffffff, end = at + head + size;
+    const size = head === 6 ? word : word & 0xffffff, end = at + head + size;
     if ((head === 6 && !size) || end > bytes.length) throw Error(messages[1]);
     return {
       flag: head === 4 ? word >>> 24 : 0,
@@ -86,10 +100,29 @@ globalThis.WaffleAltiumRecords = (() => {
     const rec = properties(cp1252.decode(bytes), stripNul, trimValue);
     if (Object.keys(rec).some(key => key.startsWith("%UTF8%"))) {
       for (const [key, value] of Object.entries(properties(utf8.decode(bytes), stripNul, trimValue))) {
-        if (key.startsWith("%UTF8%")) rec[key.slice(6)] = value;
+        if (key.startsWith("%UTF8%")) { rec[key] = value; rec[key.slice(6)] = value; }
       }
     }
     return rec;
+  }
+  function asciiPropertyRecord(line, stripNul, trimValue) {
+    const rec = properties(line, stripNul, trimValue);
+    for (const k of Object.keys(rec)) {
+      if (k.startsWith("%UTF8%")) {
+        const decoded = decodeUtf8Field(rec[k]);
+        rec[k] = decoded;
+        rec[k.slice(6)] = decoded;
+      }
+    }
+    return rec;
+  }
+  function decodeAsciiUtf8Line(line) {
+    if (!line || !line.includes("%UTF8%")) return line;
+    return line.split("|").map(field => {
+      const at = field.indexOf("=");
+      if (at <= 0 || !/^%UTF8%/i.test(field.slice(0, at).trim())) return field;
+      return field.slice(0, at + 1) + decodeUtf8Field(field.slice(at + 1));
+    }).join("|");
   }
   function textLine(bytes, trimKey) {
     let line = cp1252.decode(bytes).replace(/\0+$/, "").replace(/^\|/, "");
@@ -97,8 +130,9 @@ globalThis.WaffleAltiumRecords = (() => {
       const encoded = properties(utf8.decode(bytes), true, true);
       line = line.split("|").map(field => {
         const at = field.indexOf("=");
-        const key = (trimKey ? field.slice(0, at).trim() : field.slice(0, at)).toUpperCase();
-        return key.startsWith("%UTF8%") && at > 0 ? field.slice(0, at + 1) + encoded[key] : field;
+        if (at <= 0) return field;
+        const key = (trimKey ? field.slice(0, at).trim() : field.slice(0, at).trim()).toUpperCase();
+        return key.startsWith("%UTF8%") && Object.hasOwn(encoded, key) ? field.slice(0, at + 1) + encoded[key] : field;
       }).join("|");
     }
     return line;
@@ -116,11 +150,18 @@ globalThis.WaffleAltiumRecords = (() => {
     }
     return "|" + out.join("|");
   }
-  const encodeWideText = s => Array.from(String(s ?? ""), ch => ch.charCodeAt(0)).join(",");
+  function encodeWideText(s) {
+    const str = String(s ?? ""), out = new Array(str.length);
+    for (let i = 0; i < str.length; i++) out[i] = str.charCodeAt(i);
+    return out.join(",");
+  }
   function decodeWideText(raw) {
     if (!raw || !/^(?:\d{1,5},)*\d{1,5}$/.test(raw)) return null;
     const codes = raw.split(",").map(Number);
-    return codes.every(n => n <= 65535) ? String.fromCharCode(...codes) : null;
+    if (!codes.every(n => n <= 65535)) return null;
+    let out = "";
+    for (let i = 0; i < codes.length; i += 8192) out += String.fromCharCode(...codes.slice(i, i + 8192));
+    return out;
   }
 
   // ---------------------------------------------------------------- binary framing
@@ -138,13 +179,14 @@ globalThis.WaffleAltiumRecords = (() => {
     return b;
   }
   function binaryFrame(payload, flag = 0) {
+    if (payload.length > 0xffffff) throw RangeError("Altium binary frame exceeds 16 MiB limit.");
     const out = new Uint8Array(4 + payload.length);
     new DataView(out.buffer).setUint32(0, (payload.length & 0xffffff) | ((flag & 0xff) << 24), true);
     out.set(payload, 4);
     return out;
   }
   function textBlock(str) {
-    const body = encodeCp1252(str);
+    const body = encodeCp1252(str, true);
     const payload = new Uint8Array(body.length + 1);
     payload.set(body, 0);
     return binaryFrame(payload, 0);
@@ -242,31 +284,45 @@ globalThis.WaffleAltiumRecords = (() => {
   }
 
   // ---------------------------------------------------------------- bidirectional layer & enum tables
-  const LAYER_BY_BYTE = {
+  const LAYER_BY_BYTE = dict({
     1: "Top", 32: "Bottom", 33: "Silk", 34: "Bottom silk", 35: "Top paste", 36: "Bottom paste",
     37: "Top mask", 38: "Bottom mask", 55: "Drill guide", 56: "Keepout", 73: "Drill drawing", 74: "Multi"
-  };
-  const LAYER_TO_NAME = {
+  });
+  const LAYER_TO_NAME = dict({
     Top: "TOP", Bottom: "BOTTOM", Silk: "TOPOVERLAY", "Bottom silk": "BOTTOMOVERLAY",
     "Top paste": "TOPPASTE", "Bottom paste": "BOTTOMPASTE", "Top mask": "TOPSOLDER", "Bottom mask": "BOTTOMSOLDER",
     "Drill guide": "DRILLGUIDE", Keepout: "KEEPOUT", "Drill drawing": "DRILLDRAWING", Multi: "MULTILAYER",
-    Board: "MECHANICAL1", "Edge.Cuts": "MECHANICAL1", Fab: "MECHANICAL13", Assembly: "MECHANICAL13", Courtyard: "MECHANICAL15"
-  };
-  const LAYER_TO_BYTE = {
+    Board: "MECHANICAL1", "Edge.Cuts": "MECHANICAL1", Mechanical: "MECHANICAL1",
+    Fab: "MECHANICAL13", Assembly: "MECHANICAL13", Courtyard: "MECHANICAL15"
+  });
+  const LAYER_TO_BYTE = dict({
     Top: 1, Bottom: 32, Silk: 33, "Bottom silk": 34, "Top paste": 35, "Bottom paste": 36,
     "Top mask": 37, "Bottom mask": 38, "Drill guide": 55, Keepout: 56, "Drill drawing": 73, Multi: 74,
-    Board: 57, "Edge.Cuts": 57, Fab: 69, Assembly: 69, Courtyard: 71
-  };
-  const LAYER_FROM_NAME = {
+    Board: 57, "Edge.Cuts": 57, Mechanical: 57, Fab: 69, Assembly: 69, Courtyard: 71
+  });
+  const LAYER_FROM_NAME = dict({
     TOP: "Top", TOPLAYER: "Top", BOTTOM: "Bottom", BOTTOMLAYER: "Bottom",
     TOPOVERLAY: "Silk", BOTTOMOVERLAY: "Bottom silk", MULTILAYER: "Multi",
     KEEPOUT: "Keepout", KEEPOUTLAYER: "Keepout",
     TOPSOLDER: "Top mask", BOTTOMSOLDER: "Bottom mask", TOPPASTE: "Top paste", BOTTOMPASTE: "Bottom paste",
     DRILLGUIDE: "Drill guide", DRILLDRAWING: "Drill drawing"
-  };
+  });
+  // Altium V7 extended layer IDs (verified across pcb-import.js, pcb-patch.js, and real binary files).
+  const V7_LAYER_BY_BYTE = dict({
+    1: 0x01000001, 32: 0x0100ffff, 33: 0x01030006, 34: 0x01030007,
+    35: 0x01030008, 36: 0x01030009, 37: 0x0103000a, 38: 0x0103000b,
+    55: 0x0103000c, 56: 0x0103000d, 73: 0x0103000e, 74: 0x0103000f
+  });
+  function v7LayerId(layerByte) {
+    if (V7_LAYER_BY_BYTE[layerByte]) return V7_LAYER_BY_BYTE[layerByte];
+    if (layerByte >= 2 && layerByte <= 31) return 0x01000000 + layerByte;
+    if (layerByte >= 39 && layerByte <= 54) return 0x01010001 + (layerByte - 39);
+    if (layerByte >= 57 && layerByte <= 72) return 0x01020001 + (layerByte - 57);
+    return 0;
+  }
 
   function pcbLayerFromAltium(n) {
-    if (typeof n === "number" || /^\d+$/.test(String(n))) {
+    if ((typeof n === "number" && Number.isInteger(n)) || (typeof n === "string" && /^\d+$/.test(n))) {
       const k = Number(n);
       return LAYER_BY_BYTE[k] || (k > 1 && k < 32 ? "Inner " + (k - 1) : k >= 57 && k <= 72 ? "Mechanical " + (k - 56) : "Layer " + k);
     }
@@ -306,15 +362,15 @@ globalThis.WaffleAltiumRecords = (() => {
     return m ? Number(m[1]) : -1;
   }
 
-  const PAD_SHAPE_TO_NAME = {round: "ROUND", circle: "ROUND", oval: "ROUND", ellipse: "ROUND", rect: "RECTANGLE", rectangle: "RECTANGLE", octagon: "OCTAGONAL", octagonal: "OCTAGONAL", roundrect: "ROUNDEDRECTANGLE", roundedrectangle: "ROUNDEDRECTANGLE"};
-  const PAD_SHAPE_TO_BYTE = {round: 1, circle: 1, oval: 1, ellipse: 1, rect: 2, rectangle: 2, octagon: 3, octagonal: 3, roundrect: 9, roundedrectangle: 9};
+  const PAD_SHAPE_TO_NAME = dict({round: "ROUND", circle: "ROUND", oval: "ROUND", ellipse: "ROUND", rect: "RECTANGLE", rectangle: "RECTANGLE", octagon: "OCTAGONAL", octagonal: "OCTAGONAL", rounded: "ROUNDEDRECTANGLE", roundrect: "ROUNDEDRECTANGLE", roundedrect: "ROUNDEDRECTANGLE", roundedrectangle: "ROUNDEDRECTANGLE"});
+  const PAD_SHAPE_TO_BYTE = dict({round: 1, circle: 1, oval: 1, ellipse: 1, rect: 2, rectangle: 2, octagon: 3, octagonal: 3, rounded: 9, roundrect: 9, roundedrect: 9, roundedrectangle: 9});
   function padShapeFromAltium(value) {
     const s = String(value || "").toUpperCase();
     return /^(1|ROUND|CIRCULAR|CIRCLE|OVAL)$/.test(s) ? "round" : /^(9|ROUNDEDRECTANGLE|ROUNDRECT)$/.test(s) ? "roundrect" : "rect";
   }
 
   // Altium pin electrical types: 0 Input, 1 I/O, 2 Output, 3 Open Collector, 4 Passive, 5 HiZ, 6 Open Emitter, 7 Power.
-  const PIN_ELECTRICAL_MAP = {
+  const PIN_ELECTRICAL_MAP = dict({
     input: 0, in: 0,
     io: 1, "i/o": 1, bidirectional: 1, bidi: 1, bidir: 1,
     output: 2, out: 2,
@@ -323,7 +379,7 @@ globalThis.WaffleAltiumRecords = (() => {
     hiz: 5, "hi-z": 5, tristate: 5, "tri-state": 5,
     "open emitter": 6, openemitter: 6, oe: 6, "open source": 6, opensource: 6,
     power: 7, pwr: 7, supply: 7
-  };
+  });
   function pinElectricalCode(v) {
     if (typeof v === "number" && Number.isFinite(v)) return Math.min(7, Math.max(0, Math.round(v)));
     if (typeof v === "string") {
@@ -335,10 +391,10 @@ globalThis.WaffleAltiumRecords = (() => {
     return 4;
   }
 
-  const COMPONENT_KIND_TO_CODE = {mechanical: 1, graphical: 2, netTie: 3, netTieNoBom: 4, standardNoBom: 5, jumper: 6};
-  const COMPONENT_KIND_FROM_CODE = [null, "mechanical", "graphical", "netTie", "netTieNoBom", "standardNoBom", "jumper"];
-  const DIM_UNIT_TO_ALTIUM = {mm: "Millimeters", mil: "Mils", in: "Inches", auto: "Automatic"};
-  const DIM_UNIT_FROM_ALTIUM = {millimeters: "mm", mils: "mil", inches: "in", automatic: "auto"};
+  const COMPONENT_KIND_TO_CODE = dict({mechanical: 1, graphical: 2, netTie: 3, netTieNoBom: 4, standardNoBom: 5, jumper: 6});
+  const COMPONENT_KIND_FROM_CODE = Object.freeze([null, "mechanical", "graphical", "netTie", "netTieNoBom", "standardNoBom", "jumper"]);
+  const DIM_UNIT_TO_ALTIUM = dict({mm: "Millimeters", mil: "Mils", in: "Inches", auto: "Automatic"});
+  const DIM_UNIT_FROM_ALTIUM = dict({millimeters: "mm", mils: "mil", inches: "in", automatic: "auto"});
 
   // Safe anchor pad size for custom-polygon pads: inscribed inside poly around (0,0) when the
   // origin lies strictly inside the polygon; otherwise uses drill (if TH) or 0 so no copper
@@ -355,7 +411,7 @@ globalThis.WaffleAltiumRecords = (() => {
     const cap = Math.min(w, h);
     if (drill > 0) return Math.min(cap, Math.max(drill, inside && Number.isFinite(minDist) ? Math.min(cap, minDist * 1.9) : drill));
     if (inside && Number.isFinite(minDist) && minDist > 0.005) return Math.min(cap, minDist * 1.9);
-    return inside ? Math.min(cap, 0.0254) : 0;
+    return inside && minDist > 1e-6 ? Math.min(cap, 0.0254) : 0;
   }
 
   // Extract STEP text/bytes from a Waffle native model3d reference across Format 1 inline,
@@ -371,9 +427,13 @@ globalThis.WaffleAltiumRecords = (() => {
     }
     const zlib = m3.zlib || (typeof m3.model === "object" ? m3.model?.zlib : null) || null;
     if (zlib) {
-      const rawBytes = globalThis.WaffleImportFormats?.stepBytes?.({zlib}) || null;
-      const text = rawBytes ? utf8.decode(rawBytes) : null;
-      return {text, rawBytes, zlib, key: zlib};
+      try {
+        const rawBytes = globalThis.WaffleImportFormats?.stepBytes?.({zlib}) || null;
+        const text = rawBytes ? utf8.decode(rawBytes) : null;
+        return {text, rawBytes, zlib, key: zlib};
+      } catch (e) {
+        return {text: null, rawBytes: null, zlib: null, key: null, corrupt: true, error: e?.message || String(e)};
+      }
     }
     if (m3.file) return {text: null, rawBytes: null, zlib: null, key: null};
     return null;
@@ -381,13 +441,15 @@ globalThis.WaffleAltiumRecords = (() => {
 
   return Object.freeze({
     MIL, DXP, TICK,
-    isCp1252Char, decodeCp1252, encodeCp1252,
+    isCp1252Char, decodeCp1252, encodeCp1252, decodeUtf8Field,
     mod, n4, tickMM, ticks, mil, T, TRUE, dxp, dxpTicks, delphiFloat,
-    frame, properties, propertyRecord, textLine, cleanField, record, encodeWideText, decodeWideText,
+    frame, properties, propertyRecord, asciiPropertyRecord, decodeAsciiUtf8Line, textLine,
+    cleanField, record, encodeWideText, decodeWideText,
     concatBytes, u32Bytes, binaryFrame, textBlock, shortStringBytes, shortStringBlock, readShortString,
     schLibSectionKeys, pcbLibSectionKeys, readBinaryPin, writeBinaryPin,
     uniqueId, guid,
     pcbLayerFromAltium, pcbLayerToName, pcbLayerToByte, pcbCopperCode, pcbCopperStackIndex,
+    V7_LAYER_BY_BYTE, v7LayerId,
     PAD_SHAPE_TO_NAME, PAD_SHAPE_TO_BYTE, padShapeFromAltium,
     pinElectricalCode, COMPONENT_KIND_TO_CODE, COMPONENT_KIND_FROM_CODE,
     DIM_UNIT_TO_ALTIUM, DIM_UNIT_FROM_ALTIUM,

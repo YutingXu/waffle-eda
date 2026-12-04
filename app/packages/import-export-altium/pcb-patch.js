@@ -316,11 +316,7 @@ globalThis.WafflePCBPatch = (() => {
   // the new one, optionally reflected across X = o[0], then turned by q quarter turns counter-clockwise
   // (Altium's Y is up). Both reflection and quarter turns map the integer tick grid onto itself.
   const FLIP_LAYERS=new Map([[1,32],[32,1],[33,34],[34,33],[35,36],[36,35],[37,38],[38,37]]);
-  const V7_LAYER_IDS=new Map([
-    [1,0x01000001],[32,0x0100ffff],[33,0x01030006],[34,0x01030007],
-    [35,0x01030008],[36,0x01030009],[37,0x0103000a],[38,0x0103000b],
-    [55,0x0103000c],[56,0x0103000d],[73,0x0103000e],[74,0x0103000f]
-  ]);
+  const V7_LAYER_IDS=new Map(Object.entries(WaffleAltiumRecords.V7_LAYER_BY_BYTE).map(([k,v])=>[Number(k),v]));
   const FLIP_V7_NAMES=new Map([
     ["TOP","BOTTOM"],["BOTTOM","TOP"],
     ["TOPLAYER","BOTTOMLAYER"],["BOTTOMLAYER","TOPLAYER"],

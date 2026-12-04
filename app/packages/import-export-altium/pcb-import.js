@@ -103,25 +103,14 @@ globalThis.WafflePCB = (() => {
   }
   // Per-sheet classes are settled after linking: import-link.js settleComponentClasses.
   function props(s) { return WaffleAltiumRecords.properties(s, true, true); }
+  function asciiProps(s) { return WaffleAltiumRecords.asciiPropertyRecord(s, true, true); }
   // PCB ASCII contains a DXPRule and (in Designer's own Save As) a Protel
   // compatibility Rule with the same index. That copy can be disabled or have
   // a wider scope. Prefer the modern record regardless of their physical order.
   function asciiRuleRecords(text, observe) {
     const records=[], modern=new Set();
-    let byteForChar;
     function ruleBody(line) {
-      return line.split("|").filter(s=>s&&!/^(?:RECORD|INDEXFORSAVE)=/i.test(s)).map(field=>{
-        if (!/^%UTF8%[^=]+=/i.test(field)) return field;
-        // io.js decodes the container as Windows-1252; this field alone is UTF-8.
-        if (!byteForChar) {
-          const table = R.decodeCp1252(Uint8Array.from({length:256}, (_,i)=>i));
-          byteForChar = new Map(Array.from(table,(ch,i)=>[ch,i]));
-        }
-        const at=field.indexOf("=")+1,value=field.slice(at);
-        if (Array.from(value).some(ch=>!byteForChar.has(ch))) return field;
-        try {return field.slice(0,at)+new TextDecoder("utf-8",{fatal:true}).decode(Uint8Array.from(value,ch=>byteForChar.get(ch)));}
-        catch {return field;}
-      }).join("|");
+      return R.decodeAsciiUtf8Line(line.split("|").filter(s=>s&&!/^(?:RECORD|INDEXFORSAVE)=/i.test(s)).join("|"));
     }
     for(const [i,line] of text.split(/\r\n|\r|\n/).entries()){
       if(!/(?:^|\|)RECORD=(?:DXPRule|Rule)(?:\||$)/i.test(line))continue;
@@ -404,7 +393,7 @@ globalThis.WafflePCB = (() => {
     if(end-base<22)throw Error("Truncated region header.");
     const v=view(bytes),start=base+22+v.getUint32(base+18,true);
     if(start+4>end)throw Error("Truncated region properties.");
-    const p=props(R.decodeCp1252(bytes.subarray(base+22,start)));
+    const p=R.propertyRecord(bytes.subarray(base+22,start),true,true);
     return {p,start,layer:layer(p.V7_LAYER||bytes[base]),keep:!!(bytes[base+2]&2)||truth(p.KEEPOUT),locked:primitiveLocked(bytes,base),
       net:v.getUint16(base+3,true),poly:v.getUint16(base+5,true),owner:v.getUint16(base+7,true),holes:v.getUint16(base+14,true)};
   }
@@ -545,6 +534,7 @@ globalThis.WafflePCB = (() => {
       obj.regionShape={version:1,contour:contour||linesOf(rings[0]),cutouts:rings.slice(1).map(linesOf)};
       if(globalThis.WaffleBoardShape)obj.regionShape.sig=WaffleBoardShape.signature(points);
     }
+    Object.assign(obj,manualMaskFields(p));
     return obj;
   }
   // One ring from an outline and its holes: each hole, rightmost first, joins
@@ -825,7 +815,7 @@ globalThis.WafflePCB = (() => {
     while(c.i<bytes.length){
       const src="smartunions/data#"+index++;
       const b=block(bytes,c);if(!b.length)continue;
-      const p=props(WaffleAltiumRecords.textLine(b,true));
+      const p=R.propertyRecord(b,true,true);
       const uIdx=unionIndex({UNIONINDEX:p.UNIONINDEX??p.FUNIONINDEX});
       const uType=/^\d+$/.test(String(p.UNIONTYPE??"").trim())?Number(p.UNIONTYPE):null;
       if(!isAccordionSmartUnion(p)){
@@ -1451,7 +1441,7 @@ globalThis.WafflePCB = (() => {
             from:/^bottom$/i.test(p.BACKDRILLFROM||"")?"bottom":"top",
             toLayer,
             stubMax:p.BACKDRILLSTUBMAX!=null?mm(p.BACKDRILLSTUBMAX):0,
-            diameter:p.BACKDRILLDIAMETER!=null?mm(p.BACKDRILLDIAMETER):diameter
+            ...(p.BACKDRILLDIAMETER!=null?{diameter:mm(p.BACKDRILLDIAMETER)}:{})
           };
         }
       }
@@ -1472,18 +1462,16 @@ globalThis.WafflePCB = (() => {
         dim.dir=p["WAFFLE.DIMDIR"]==="v"||p["WAFFLE.DIMDIR"]==="h"?p["WAFFLE.DIMDIR"]:(Math.abs(((Number(p.ANGLE||0)%180)+180)%180-90)<1?"v":"h");
         dim.offset=p["WAFFLE.DIMOFFSET"]!=null?mm(p["WAFFLE.DIMOFFSET"]):(p.HEIGHT!=null?-mm(p.HEIGHT):0);
       }else if(dimType==="aligned"){
-        dim.offset=p["WAFFLE.DIMOFFSET"]!=null?mm(p["WAFFLE.DIMOFFSET"]):(p.HEIGHT!=null?-mm(p.HEIGHT):0);
+        dim.offset=p["WAFFLE.DIMOFFSET"]!=null?mm(p["WAFFLE.DIMOFFSET"]):(p.HEIGHT!=null?mm(p.HEIGHT):0);
       }else if(dimType==="angular"){
         dim.radius=p["WAFFLE.DIMRADIUS"]!=null?mm(p["WAFFLE.DIMRADIUS"]):(p.HEIGHT!=null?Math.abs(mm(p.HEIGHT))||5:5);
         if(yes(p["WAFFLE.DIMREFLEX"]))dim.reflex=true;
       }
+      if(p["WAFFLE.DIMDIR"]||p["WAFFLE.DIMOFFSET"]!=null)waffleLocalDims.add(dim);
       obj={kind:"graphic",layer:layer(p.DIMENSIONLAYER||p.LAYER)||"Mechanical 2",width:p.LINEWIDTH!=null?mm(p.LINEWIDTH)||.1:.1,points:pts.slice(0,dimType==="angular"?3:2),dimension:dim};
     } else if(type==="text"){
       let text=p.TEXT||"";
-      if(p.WIDESTRING && /^(?:\d{1,5},)*\d{1,5}$/.test(p.WIDESTRING)){
-        const codes=p.WIDESTRING.split(",").map(Number);
-        if(codes.every(n=>n<=65535))text=codes.map(n=>String.fromCharCode(n)).join("");
-      }
+      if(p.WIDESTRING){const decoded=R.decodeWideText(p.WIDESTRING);if(decoded!=null)text=decoded;}
       obj={kind:"label",x,y,text,angle:-Number(p.ROTATION||0),size:mm(p.HEIGHT),layer:l};
       if(p.WIDTH!=null)obj.width=mm(p.WIDTH);
       if(p.MIRROR!=null)obj.mirrored=yes(p.MIRROR);
@@ -1565,6 +1553,7 @@ globalThis.WafflePCB = (() => {
       (target.def.parameters??={})[name]=String(value);
     }
   }
+  const waffleLocalDims=new WeakSet();
   function local(point,item) {return A.rotate([point[0]-item.x,point[1]-item.y],-item.angle);}
   function addToFootprint(part,obj) {
     const {item,def}=part,fp=def.footprint;
@@ -1582,9 +1571,21 @@ globalThis.WafflePCB = (() => {
         const sig=S?.signature(points);
         regionShape={version:1,contour:map(regionShape.contour),cutouts:regionShape.cutouts.map(map),...(sig!==undefined?{sig}:{})};
       }
+      let dimension=obj.dimension;
+      if(dimension && dimension.type==="linear" && !waffleLocalDims.has(dimension)){
+        const rotDeg=((Math.round((item.angle||0)*1e6)/1e6)%360+360)%360;
+        if(Math.abs(rotDeg-90)<1e-3||Math.abs(rotDeg-270)<1e-3){
+          const off=dimension.offset||0;
+          const nextDir=dimension.dir==="v"?"h":"v";
+          const nextOff=(rotDeg>180?1:-1)*(dimension.dir==="v"?-off:off);
+          dimension={...dimension,dir:nextDir,offset:nextOff};
+        }else if(Math.abs(rotDeg-180)<1e-3){
+          dimension={...dimension,offset:-(dimension.offset||0)};
+        }
+      }
       fp.shapes.push({kind:"path",points,style:obj.layer==="Silk"?"silk":"body",
         width:obj.width,layer:obj.layer,closed:!!obj.closed,fill:!!obj.fill,net:obj.net,...(obj.arc?{arc:A.transformArc(obj.arc,p=>local(p,item),-item.angle)}:{}),...(obj.cutout?{cutout:true}:{}),...(obj.keepoutRestrictions!=null?{keepoutRestrictions:obj.keepoutRestrictions}:{}),...(regionShape?{regionShape}:{}),...(obj.keepout?{keepout:true}:{}),
-        ...(obj.dimension?{dimension:obj.dimension}:{}),
+        ...(dimension?{dimension}:{}),
         ...(Number.isFinite(obj.maskExpansion)?{maskExpansion:obj.maskExpansion}:{}),
         ...(Number.isFinite(obj.pasteExpansion)?{pasteExpansion:obj.pasteExpansion}:{})});
       return fp.shapes.at(-1);
@@ -1709,7 +1710,7 @@ globalThis.WafflePCB = (() => {
           if (end > b.length || end - start < 22) throw Error("Truncated ComponentBodies6 record.");
           const cursor = start + 22 + v.getUint32(start + 18, true);
           if (cursor > end) throw Error("Truncated ComponentBodies6 properties.");
-          const p = props(R.decodeCp1252(b.subarray(start + 22, cursor))), owner = entry ? entry.owner : v.getUint16(start + 7, true);
+          const p = R.propertyRecord(b.subarray(start + 22, cursor), true, true), owner = entry ? entry.owner : v.getUint16(start + 7, true);
           const layerName = layer(p.V7_LAYER || b[start]), sourceRecord = key + "#" + index;
           const signature = JSON.stringify([owner, layerName, p.MODELID, p.IDENTIFIER, p.BODYPROJECTION, p["MODEL.2D.X"], p["MODEL.2D.Y"],
             p["MODEL.2D.ROTATION"], p["MODEL.3D.ROTX"], p["MODEL.3D.ROTY"], p["MODEL.3D.ROTZ"], p["MODEL.3D.DZ"], p.STANDOFFHEIGHT, p.OVERALLHEIGHT]);
@@ -1903,7 +1904,7 @@ globalThis.WafflePCB = (() => {
       }
     }
     if(ascii!=null){
-      const data=ascii.split(/\r\n|\r|\n/).filter(s=>/(^|\|)\s*RECORD\s*=/i.test(s)).map(props);
+      const data=ascii.split(/\r\n|\r|\n/).filter(s=>/(^|\|)\s*RECORD\s*=/i.test(s)).map(asciiProps);
       const indices=fidelity?new Map(data.map((p,i)=>[p,i])):null;
       const at=p=>indices?"ASCII record#"+indices.get(p):null;
       if(!data.some(p=>/^(board|component|library)$/i.test(p.RECORD)))throw Error("Unrecognised ASCII PCB file.");
@@ -1916,7 +1917,7 @@ globalThis.WafflePCB = (() => {
       }));
       if(ruleLines.length)doc.sourceRules=ruleLines;
       // Net classes, pair classes and pairs (signals.js reads them as tags and signals; altium-rules.js classes()).
-      const classLines=isLib?[]:ascii.split(/\r\n|\r|\n/).filter(s=>/(?:^|\|)RECORD=(?:Class|DifferentialPair)(?:\||$)/i.test(s)).map(s=>s.replace(/^\|/,""));
+      const classLines=isLib?[]:ascii.split(/\r\n|\r|\n/).filter(s=>/(?:^|\|)RECORD=(?:Class|DifferentialPair)(?:\||$)/i.test(s)).map(s=>R.decodeAsciiUtf8Line(s.replace(/^\|/,"")));
       // Designer spreads one board's properties across multiple Board records.
       const boardFields=Object.create(null);
       for(const p of data)if(p.RECORD?.toLowerCase()==="board")Object.assign(boardFields,p);
