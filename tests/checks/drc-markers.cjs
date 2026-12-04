@@ -350,6 +350,45 @@ test("camera moves reuse world eligibility and leave the exact projected glyphs 
   } finally { U.reset(); }
 });
 
+test("the pointer and the painter share one plan on a board with no waived findings", () => {
+  // drc-view.js hands the painter its waived list through an option (absent: null) and the pointer
+  // the same list as an argument (absent: undefined). Both describe one board.
+  const U = WaffleUndoStore, tracks = [1, 5, 9].map((x, i) => track("t" + i, "A", [[x, 0], [x + 1, 0]]));
+  const b = board(tracks), list = tracks.map(i => ({type: "width", id: i.id, at: i.points[0]}));
+  U.reset(); U.record({library: [], documents: [b]});
+  try {
+    const canvas = {getBoundingClientRect: () => ({left: 0, top: 0, width: 500, height: 200})};
+    const options = {hidden: new Set(), layer: "Top", layerMode: "all"}, scale = 20, publication = () => true;
+    let tested = [], projections = 0;
+    const counted = i => { tested.push(i.id); return true; };
+    const view = {scale: () => scale, worldToScreen: ([x, y]) => { projections++; return [x * scale, y * scale + 30]; },
+      worldViewport: () => [-1, -1, 30, 12], selectable: counted};
+    const pane = {docId: b.id, canvas, view, options}, host = {doc: () => b, defs: () => defs, revision: () => 1};
+    const paint = hover => M.renderFor(host, b, list, {publication, hover, waived: undefined}).overlay(WafflePDF.recorder(500, 200).ctx,
+      {canvas, width: 500, height: 200, scale, options, worldToScreen: view.worldToScreen, worldViewport: view.worldViewport, selectable: counted});
+    const pick = (v, hover = null) => {
+      const [x, y] = view.worldToScreen(v.at);
+      return M.groupAt(host, pane, list, x, y, undefined, publication, null, hover)?.v || null;
+    };
+    paint(null);
+    assert.deepEqual(tested, ["t0", "t1", "t2"]);
+    tested = [];
+    assert.equal(pick(list[1]), list[1]);
+    assert.deepEqual(tested, [], "the pointer reuses the rows the painter resolved");
+    // The hover changes: the frame that shows it and the next pointer move resolve nothing again.
+    paint(list[1]);
+    assert.equal(pick(list[2], list[1]), list[2]);
+    paint(list[2]);
+    assert.equal(pick(list[2], list[2]), list[2]);
+    assert.deepEqual(tested, [], "a hover change keeps every row");
+    // With the hover unchanged the pointer picks from the plan already laid out: it projects its own
+    // point and the three points of the plan's camera key, and no marker again.
+    projections = 0;
+    assert.equal(pick(list[0], list[2]), list[0]);
+    assert.equal(projections, 4, "the pointer picks from the plan already laid out");
+  } finally { U.reset(); }
+});
+
 test("dense published cameras reuse world cell keys but recalculate the visible winners", () => {
   const U = WaffleUndoStore, line = track("long", "A", [[-20, 1], [42, 1]]), b = board([line]);
   const err = {type:"clearance", id:line.id, at:[-3,1]}, warn = {type:"width", at:[-1,2], warning:true};

@@ -290,11 +290,15 @@ globalThis.WaffleDRCMarkers = (() => {
     paneEligibility.set(canvas, state);
     return state;
   }
+  // No active findings (the waived ones may still draw): one list, so its plan is kept between calls.
+  const NONE = Object.freeze([]);
   function markerPlan(doc, defs, list, o, frame) {
     if (o.host) o = {...o, ...context(o.host, doc, defs, frame)};
     const v = globalThis.WaffleUndoStore?.documentVersions?.(doc);
+    // The painter and the pointer must describe the same board with the same key: a board with no
+    // waived findings has no waived list, whichever way a caller spells that.
     const input = o.publication && v && !o.preview && (o.visual || !o.selectable) && !o.view ?
-      [doc, o.publication, list, o.waived, defs, v.seq, v.floor, v.outer, v.library, v.pours,
+      [doc, o.publication, list, o.waived || null, defs, v.seq, v.floor, v.outer, v.library, v.pours,
         ...(o.visual || []), ...(o.hidden || [])] : null;
     const stamp = input && [...input, o.focused, o.hover];
     return planFor(doc, frame, stamp, () => {
@@ -835,7 +839,7 @@ globalThis.WaffleDRCMarkers = (() => {
   // drc-view.js renderer: null when markers are off.
   function renderFor(host, doc, list, {focused = null, hover = null, waived = null, publication = null} = {}) {
     if (!visible || !list?.length && !waived?.length) return null;
-    return {overlay: overlay(doc, host.defs(), list || [], {host, focused, hover, waived, publication, unit: host.units?.() || "mm", rev: revOf(host)})};
+    return {overlay: overlay(doc, host.defs(), list || NONE, {host, focused, hover, waived, publication, unit: host.units?.() || "mm", rev: revOf(host)})};
   }
 
   // ------------------------------------------------------------------ pointer
@@ -849,7 +853,7 @@ globalThis.WaffleDRCMarkers = (() => {
     if (doc?.kind !== "pcb") return null;
     const b = pane.canvas.getBoundingClientRect();
     const frame = P.paneFrame(pane, b);
-    const plan = markerPlan(doc, host.defs(), list || [], {host, rev: revOf(host), waived, publication, focused, hover}, frame);
+    const plan = markerPlan(doc, host.defs(), list || NONE, {host, rev: revOf(host), waived, publication, focused, hover}, frame);
     const mark = P.pick(plan, clientX - b.left, clientY - b.top);
     if (!mark) return null;
     const rows = mark.members.filter(r => r.live), members = rows.map(r => r.v), K = globalThis.WaffleChecks;
