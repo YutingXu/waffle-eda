@@ -1689,6 +1689,9 @@ globalThis.WaffleLength = (() => {
     return list;
   }
   // Apply an edit plan to the board (call inside ctx.edit).
+  // What applying a plan writes, for the edit that applies it: the items it names (those it
+  // changes and removes; the ones it adds are at the end of the list) and the board's meander records.
+  const planHint = (board, items) => [{doc: board, items, fields: ["lengthTuning"]}];
   function applyPlan(board, plan) {
     if (!plan) return;
     const byId = new Map((board.items || []).map(i => [i.id, i]));
@@ -3038,7 +3041,7 @@ globalThis.WaffleLength = (() => {
       const ids = new Set([...res.plan.modify.map(m => m.id), ...(res.plan.remove || [])]);
       const touched = board.items.filter(i => ids.has(i.id));
       if (touched.length || res.plan.add?.length || res.plan.meanders?.set?.length || res.plan.meanders?.remove?.length)
-        ctx.edit(() => applyPlan(board, res.plan), "Tune matched group", touched);
+        ctx.edit(() => applyPlan(board, res.plan), "Tune matched group", planHint(board, touched));
       const netCount = new Set(touched.map(i => i.net)).size;
       invalidate(board);
       report.replaceChildren();
@@ -3096,7 +3099,7 @@ globalThis.WaffleLength = (() => {
           return;
         }
         const touched = touchedOf(p);
-        ctx.edit?.(() => applyPlan(doc, p), "Regenerate meander", touched);
+        ctx.edit?.(() => applyPlan(doc, p), "Regenerate meander", planHint(doc, touched));
         const next = meanderById(doc, id);
         if (next) ctx.select?.(meanderItems(doc, next).map(i => i.id));
         ctx.info?.(p.failed.length ? p.failed[0].reason : "Meander regenerated");
@@ -3104,7 +3107,7 @@ globalThis.WaffleLength = (() => {
       ui.button("Remove meander", () => {
         const p = removeMeanderPlan(doc, [id]);
         const touched = touchedOf(p);
-        ctx.edit?.(() => applyPlan(doc, p), "Remove meander", touched);
+        ctx.edit?.(() => applyPlan(doc, p), "Remove meander", planHint(doc, touched));
         const sel = p.add.length ? p.add.map(i => i.id) : p.modify.length ? p.modify.map(m => m.id) : [];
         ctx.select?.(sel);
         ctx.info?.("Meander removed");

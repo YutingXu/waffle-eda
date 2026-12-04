@@ -487,7 +487,7 @@
       }finally{folderDerived=false;}
     }
     const scopeStep = scopeCheckpoint ? history.at(-1) : null; scopeCheckpoint = false;
-    if (!source && globalThis.WaffleWorkbench?.reviewScope?.(project,revision,scopeStep)) {if(folder())UNDO?.record(project,[]);else UNDO?.touch(project,[]);}
+    if (!source && globalThis.WaffleWorkbench?.reviewScope?.(project,revision,scopeStep)) {if(folder())UNDO?.record(project,{fields:["rules"]});else UNDO?.touch(project,{fields:["rules"]});}
     dirtyState(folder()?folder().dirty:true);refreshDefs(false,source!=="pours");
     if(!folder())globalThis.WaffleAutosave?.schedule();
     refresh(!source);editPipeline?.resume();globalThis.WaffleExtensions?.notify("documentChanged");navEmit("change",{source});
@@ -855,6 +855,8 @@
     return scope?{checkpoint:{project,step:history.at(-1),revision},amended:amending}:true;
   }
   function settled(r,n){return pcbEdit&&!r?null:{library:!!(r?.mirrors?.length||n)};}
+  // What an edit declares, for the undo journal (undo-store.js). An empty list says only that no
+  // item's content changed; the journal then compares everything else.
   function hintOf(t,d,s){
     if(typeof t==="function")t=t();
     if(!t||!s)return;
@@ -1182,7 +1184,9 @@
     const targets=doc().items.filter(i=>selectedIds.has(i.id));
     const ids=new Set(targets.map(i=>i.id)),left=[...selectedIds].filter(id=>!ids.has(id));
     const removedAssertions=targets.some(i=>i.calculation?.primaryAssertionId||i.calculation?.assertions?.length);
-    edit(()=>{doc().items=doc().items.filter(i=>!ids.has(i.id));if(removedAssertions)globalThis.WaffleCalculations?.syncRules(project);assignSelection(left);},undefined,[]);
+    // The edit names what it removes, and the rule book when a calculation's checks go with it.
+    const d=doc(),touched=removedAssertions?[{doc:d,items:targets},{fields:["rules"]}]:targets;
+    edit(()=>{doc().items=doc().items.filter(i=>!ids.has(i.id));if(removedAssertions)globalThis.WaffleCalculations?.syncRules(project);assignSelection(left);},undefined,touched);
   }
   function storeSelection(copy,cut){
     if(!copy)return;
@@ -1367,7 +1371,7 @@
       let via;
       try { via=globalThis.WaffleViaStack?WaffleViaStack.place(doc(),at,{project,defs,obeyRules:true}):{...at,kind:"via",diameter:.84,drill:.4,layer:"Multi"}; }
       catch(e){info(e.message);return;}
-      edit(()=>doc().items.push(via),undefined,[]);
+      edit(()=>doc().items.push(via),undefined,[via]);
     }
     else if(tool==="label"&&!pcb()&&globalThis.WaffleSchPlace)WaffleSchPlace.placeLabel(p,{edit,doc,info});
     else if(tool==="label"){
@@ -1431,7 +1435,7 @@
     if(lengthSession){
       updateTuning(pointer||p);const s=lengthSession,plan=s.commit(),pr=s.properties();lengthSession=null;lengthPointer=null;
       for(const k of ["style","amplitude","gap","miter","sides","rounding"])if(pr[k]!=null&&!(pr.phase&&k==="style"))lengthPrefs[k]=pr[k];
-      if(plan&&(plan.add?.length||plan.remove?.length||plan.modify?.length))edit(()=>WaffleLength.applyPlan(doc(),plan),"Length tuning",planItems(plan));
+      if(plan&&(plan.add?.length||plan.remove?.length||plan.modify?.length))edit(()=>WaffleLength.applyPlan(doc(),plan),"Length tuning",[{doc:doc(),items:planItems(plan),fields:["lengthTuning"]}]);
       info("Click another track to tune, or Escape to finish.");draw();return;
     }
     const at=pointer||p,item=trackHit(at);

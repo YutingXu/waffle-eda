@@ -54,13 +54,13 @@ edit(()=>{s.sourceName="Imported.SchDoc";},{doc:s,items:[]}); check("source net 
 const sym=project.documents[0].items.find(i=>i.kind==="sheetsymbol");
 edit(()=>{sym.sheet=stable.id; sym.entries[0].name="NEW_PORT";},{doc:project.documents[0],items:[sym]}); check("rewire hierarchy");
 const beforeScope=A.sheetEntry(project,stable,defs);
-edit(()=>{project.rules.list.find(x=>x.type==="ercNetScope").netScope="global";},[]); check("net scope");
+edit(()=>{project.rules.list.find(x=>x.type==="ercNetScope").netScope="global";},[{fields:["rules"]}]); check("net scope");
 assert.equal(A.sheetEntry(project,stable,defs),beforeScope,"a project net scope reuses local geometry");
 edit(()=>{project.multichannel={naming:"custom",template:"{ref}_{n}"};},[]); check("instance naming");
 const board=project.documents.find(d=>d.kind==="pcb");
 edit(()=>{project.rules.list.push({id:"scoped",type:"ercSinglePinNets",enabled:true,priority:1,where:"schematic",severity:"off",
-  scope:{kind:"componentclass",value:"selected"}});board.componentClasses={selected:[]};},[]);
-edit(()=>{board.componentClasses.selected.push(part.ref);},{doc:board,items:[]});check("board class membership");
+  scope:{kind:"componentclass",value:"selected"}});board.componentClasses={selected:[]};},[{fields:["rules"]},{doc:board,items:[]}]);
+edit(()=>{board.componentClasses.selected.push(part.ref);},{doc:board,fields:["componentClasses"]});check("board class membership");
 const cachedMessages=E.run(project,{cache,time:new Date(1000)}).messages;
 assert.ok(cachedMessages.every(m=>m.time.getTime()===1000),"a new compilation dates every finding");
 const def=defs.get(part.def), beforePin=A.sheetEntry(project,s,defs);
