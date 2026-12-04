@@ -66,7 +66,7 @@ globalThis.WaffleOutputJobs = (() => {
   const str = v => typeof v === "string";
   const clone = v => JSON.parse(JSON.stringify(v));
   const fail = m => { throw Error(m); };
-  const odbAvailable = opts => opts?.odbEnabled === true || (opts?.odbEnabled !== false && globalThis.WafflePrefs?.get("butter.odb") !== false);
+  const odbAvailable = opts => opts?.odbEnabled === true || (opts?.odbEnabled !== false && (globalThis.WafflePrefs ?? globalThis.WafflePref)?.get("butter.odb") !== false);
 
   // ---------------------------------------------------------------- catalogue
   // fields: [key, label, type, values|default, hint, input attributes]
@@ -109,7 +109,7 @@ globalThis.WaffleOutputJobs = (() => {
       ["format", "Format", "select", [["step", "STEP AP214"], ["glb", "Binary glTF (.glb)"]]], ["components", "Components", "bool", true],
       ["copper", "Copper", "bool", false], ["silkscreen", "Silkscreen", "bool", false], ["vias", "Drill vias", "bool", true]]},
     kicad: {label: "KiCad export", folder: "KiCad", fields: [["sheets", "Schematic sheets", "bool", true]]},
-    ipc2581: {label: "IPC-2581 (rev C)", folder: "IPC-2581", fields: [
+    ipc2581: {label: "IPC-2581", folder: "IPC-2581", fields: [
       ["specRevision", "Revision", "select", [["C", "Revision C (IPC-2581C)"], ["B", "Revision B (IPC-2581B)"]]],
       ["units", "Units", "select", [["mm", "Millimetres"], ["in", "Inches"]]],
       ["impedance", "Impedance specs", "bool", false, "Tags controlled-impedance tracks with impedance Specs"]]},

@@ -271,7 +271,8 @@ globalThis.WaffleRigidFlex = (() => {
       const mid = [(b.a[0] + b.b[0]) / 2, (b.a[1] + b.b[1]) / 2], reg = regionAt(mid);
       const arc = Math.abs(b.angle || 0) * DEG * (b.radius || 0), width = b.width > 0 ? b.width : arc, hw = width / 2;
       const zone = [[b.a[0] + n[0] * hw, b.a[1] + n[1] * hw], [b.b[0] + n[0] * hw, b.b[1] + n[1] * hw], [b.b[0] - n[0] * hw, b.b[1] - n[1] * hw], [b.a[0] - n[0] * hw, b.a[1] - n[1] * hw]];
-      return {id:b.id, name:b.name || b.id, a:b.a, b:b.b, angle:b.angle || 0, radius:b.radius || 0, width, arcLength:arc, dynamic:!!b.dynamic,
+      const order = typeof b.order !== "boolean" && Number.isInteger(+b.order) && +b.order >= 1 && +b.order <= 99 ? +b.order : null;
+      return {id:b.id, name:b.name || b.id, a:b.a, b:b.b, angle:b.angle || 0, radius:b.radius || 0, width, arcLength:arc, dynamic:!!b.dynamic, order,
         region:reg?.id || null, flex:!!reg?.flex, thickness:reg?.thickness || 0, copperCount:reg?.copper.length || 0,
         neutralZ:reg ? (reg.zTop + reg.zBottom) / 2 : 0, axis:{origin:b.a, direction:d, normal:n, length:len}, zone};
     });

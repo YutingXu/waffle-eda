@@ -291,7 +291,7 @@ globalThis.WaffleReleaseUI = (() => {
         const h = el("div", null, "ui-section-head rel-group-head");
         const countEl = el("span", outs.filter(([o]) => o.enabled).length + " of " + outs.length + " on", "rel-hint rel-on");
         groupCountEls.set(g.id, countEl);
-        const addableKinds = () => g.kinds.filter(k => (k !== "odb" || globalThis.WafflePrefs?.get("butter.odb") !== false)
+        const addableKinds = () => g.kinds.filter(k => (k !== "odb" || (globalThis.WafflePrefs ?? globalThis.WafflePref)?.get("butter.odb") !== false)
           && (k !== "readme" || !current.set.outputs.some(o => o.kind === "readme")));
         const addMenu = () => addableKinds().map(k => ({
           label: J().KINDS[k].label,

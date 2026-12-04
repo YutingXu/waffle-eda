@@ -468,6 +468,11 @@ function stackup(text, matrix) {
   };
   const primary = parseBlock(blocks[0][1], blocks[0][2]);
   const substacks = blocks.slice(1).map(([,a,b]) => parseBlock(a,b));
+  const stackupNames = new Set();
+  for (const s of [primary, ...substacks]) {
+    check(!stackupNames.has(s.name), "Duplicate stackup name in stackup.xml: " + s.name);
+    stackupNames.add(s.name);
+  }
   const allLayers = new Map([...primary.layers, ...substacks.flatMap(s => [...s.layers])]);
   const physical = [...matrix.layers.values()].filter(layer => copperTypes.has(layer.type) || layer.type === "DIELECTRIC");
   check(physical.length > 1 && physical.every(row => allLayers.has(row.name) && allLayers.get(row.name).thickness > 0),
@@ -476,13 +481,14 @@ function stackup(text, matrix) {
     name:/\bZoneName="([^"]+)"/.exec(a)?.[1], stackup:/\bStackupName="([^"]+)"/.exec(a)?.[1],
     type:/\bType="([^"]+)"/.exec(a)?.[1], thickness:number(/\bThickness="([^"]+)"/.exec(a)?.[1])
   }));
+  for (const z of zones) check(stackupNames.has(z.stackup), "Zone refers to unknown stackup: " + z.stackup);
   const bends = [...text.matchAll(/<BendArea\b([^>]*)\/>/g)].map(([,a]) => ({
     name:/\bBendName="([^"]+)"/.exec(a)?.[1], region:/\bRegionName="([^"]+)"/.exec(a)?.[1] || "",
     angle:number(/\bAngle="([^"]+)"/.exec(a)?.[1]), radius:number(/\bRadius="([^"]+)"/.exec(a)?.[1]),
     width:number(/\bWidth="([^"]+)"/.exec(a)?.[1]), dynamic:/\bDynamic="true"/.test(a),
     order:/\bFoldOrder="(\d+)"/.exec(a) ? index(/\bFoldOrder="(\d+)"/.exec(a)[1]) : null
   }));
-  return {total:primary.total,layers:primary.layers,substacks,zones,bends};
+  return {name:primary.name,type:primary.type,total:primary.total,layers:primary.layers,substacks,zones,bends};
 }
 
 function tools(text) {

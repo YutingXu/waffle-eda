@@ -319,5 +319,16 @@ globalThis.__testDone = (async () => {
   }
   for(const options of [{infiniteLayout:"unknown"},{infiniteScale:NaN},{infiniteScale:0}])
     assert.throws(()=>J.save(pagesProject,{name:"Invalid",outputs:[{kind:"pdf",options}]}),/tile scale/);
+  assert.equal(J.KINDS.ipc2581.label, "IPC-2581");
+  // Early-boot WafflePref fallback respects "butter.odb": false before WafflePrefs loads.
+  const prevPrefs = globalThis.WafflePrefs, prevPref = globalThis.WafflePref;
+  try {
+    delete globalThis.WafflePrefs;
+    globalThis.WafflePref = {get: k => k === "butter.odb" ? false : undefined};
+    assert.ok(!J.presets().some(s => s.outputs.some(o => o.kind === "odb")), "WafflePref butter.odb=false hides ODB++ preset");
+  } finally {
+    if (prevPrefs === undefined) delete globalThis.WafflePrefs; else globalThis.WafflePrefs = prevPrefs;
+    if (prevPref === undefined) delete globalThis.WafflePref; else globalThis.WafflePref = prevPref;
+  }
   console.log("PASS output-jobs: format, presets (JLCPCB, PCBWay, Full release, Review pack), manifest, thresholds, zip, paths, async + PDF; dense job " + ms + " ms");
 })();

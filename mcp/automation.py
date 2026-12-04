@@ -1971,7 +1971,7 @@ class Automation:
     @contextmanager
     def translated_output(self, translator, options, limit="export", companion=None):
         if translator == "odb" and "odb" not in self.butter_enabled:
-            raise ToolError("Enable the ODB++ feature with --enable-butter odb.", "butter_disabled")
+            raise ToolError("ODB++ output is disabled for this workspace.", "butter_disabled")
         options = {**options, "odbEnabled": "odb" in self.butter_enabled}
         notebook_modules = ()
         translator_ids = None

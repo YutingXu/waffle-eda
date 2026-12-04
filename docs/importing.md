@@ -118,7 +118,7 @@ The MCP server imports headlessly with `import_design` (Altium, KiCad, Eagle and
 
 - Altium harnesses and some sheet-entry details. No-ERC markers and `COMPONENTKIND` are not yet kept exactly.
 - Cadence® Allegro®/OrCAD®, PADS, CADSTAR and gEDA.
-- ODB++ (IPC-2581 rev B output is available).
+- ODB++ import (ODB++ Design 8.1 and IPC-2581 rev C/B outputs are available).
 
 Missing something? Open a **Parity gap** issue with a small, redistributable sample file.
 

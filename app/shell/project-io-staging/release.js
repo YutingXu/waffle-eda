@@ -106,7 +106,7 @@ globalThis.WaffleRelease = (() => {
     if (kind === "pnp" || kind === "kicad") return null; // job variables already carry the local minute
     const iso = date.toISOString();
     if (kind === "assembly" || kind === "notes") return iso.slice(0, 10);
-    if (["gerber", "ipc2581", "ipc356", "step", "drc", "erc", "bomcost"].includes(kind)) return iso.slice(0, 19);
+    if (["gerber", "ipc2581", "ipc356", "odb", "step", "drc", "erc", "bomcost"].includes(kind)) return iso.slice(0, 19);
     return iso;
   }
   function outputKey(inputs, out, ctx) {

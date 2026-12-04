@@ -209,7 +209,7 @@ globalThis.WaffleImport = (() => {
     const sourceJob = options.panelId ? null : job;
     if (session?.closed) throw Error("The output job has closed.");
     if (id === "odb") {
-      if (options.odbEnabled === false || (options.odbEnabled !== true && globalThis.WafflePrefs?.get("butter.odb") === false))
+      if (options.odbEnabled === false || (options.odbEnabled !== true && (globalThis.WafflePrefs ?? globalThis.WafflePref)?.get("butter.odb") === false))
         throw Object.assign(Error("ODB++ output is disabled."), {code:"butter_disabled"});
       options = {...options, odbEnabled:true};
     }

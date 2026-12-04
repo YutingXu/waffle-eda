@@ -10,6 +10,8 @@ globalThis.WaffleODB = (() => {
   const same = (a,b) => a[0] === b[0] && a[1] === b[1];
   const cleanName = value => String(value).toLowerCase().replace(/[^a-z0-9_+.-]+/g, "_").replace(/^[^a-z0-9]+|[._-]+$/g, "");
   const nameOf = (value, fallback) => cleanName(value).slice(0, 42) || fallback;
+  const odbText = value => String(value ?? "").replace(/[\r\n]+/g, " ").replace(/;/g, "_").replace(/[^\x20-\x7e]/g, "?").trim();
+  const cwPoints = points => G.WaffleBoardShape.polyArea(points) < 0 ? points.slice().reverse() : points;
   const block = (type, fields) => type + " {\n" + Object.entries(fields).map(([key,value]) => key + "=" + value).join("\n") + "\n}\n";
   const text = lines => lines.join("\n") + "\n";
   const linear = points => points.map((a,i) => ({kind:"line", a, b:points[(i+1)%points.length]}));
@@ -173,7 +175,7 @@ globalThis.WaffleODB = (() => {
       return table.get(name);
     }
     return {symbol:name=>indexOf(symbols,name), attr:name=>indexOf(attributes,name),
-      str:value=>indexOf(strings,String(value)),
+      str:value=>indexOf(strings,odbText(value)),
       rows, add:record=>rows.push(record)-1,
       output:()=>text([units,...(id==null?[]:["ID="+id]),"F "+rows.length,
         ...[...symbols].map(([name,i])=>"$"+i+" "+name),
@@ -599,36 +601,106 @@ globalThis.WaffleODB = (() => {
     const needsMask=rows=>!flex&&!rows.some(r=>r.type==="Solder Mask" || r.type==="Coverlay");
     const materialRows=new Map();
 
-    // Pre-index non-main substack non-copper layers into physical Z-slots so every substack's
-    // layers preserve strictly monotonic matrix row order.
+    // Order master and extra-substack layers topologically so every substack preserves
+    // strictly monotonic matrix row order in both matrix/matrix and stackup.xml.
     const extraSubs=subs.slice(1);
-    const slotBeforeTop=[], slotBeforeCu=new Map(), slotAfterCu=new Map(), slotAfterBottom=[];
-    const subEntries=new Map(extraSubs.map(sub=>[sub.id,[]]));
-    for (const sub of extraSubs) {
-      const sFirst=sub.layers.findIndex(S.isCopper), sLast=sub.layers.findLastIndex(S.isCopper);
-      const topCu=sub.layers[sFirst]?.key||model.stack[0], botCu=sub.layers[sLast]?.key||model.stack.at(-1);
-      for (let idx=0; idx<sub.layers.length; idx++) {
-        const row=sub.layers[idx];
-        if (S.isCopper(row)) continue;
-        const side=idx<=sFirst?"TOP":idx>=sLast?"BOTTOM":"INNER";
-        if (row.type==="Stiffener" || row.type==="Coverlay" || row.type==="Solder Mask" || row.type==="Overlay") {
-          const bottom=idx>sLast;
-          (bottom?slotAfterBottom:slotBeforeTop).push({sub,idx,row,side,bottom,ref:bottom?botCu:topCu});
+    const copperIdx=new Map(model.stack.map((k,i)=>[k,i])), M=model.stack.length;
+    const nodes=new Map(), edges=new Map(), indeg=new Map();
+    const ensureNode=(id,info)=>{
+      if (!nodes.has(id)) {
+        nodes.set(id,info);
+        edges.set(id,new Set());
+        indeg.set(id,0);
+      } else if (!nodes.get(id).row && info.row) {
+        nodes.get(id).row=info.row;
+      }
+      return id;
+    };
+    const addEdge=(a,b)=>{
+      if (a===b || edges.get(a).has(b)) return;
+      edges.get(a).add(b);
+      indeg.set(b,indeg.get(b)+1);
+    };
+    const surfaceBand=(type,bottom)=>bottom
+      ? (type==="Solder Mask"?M*10+20 : type==="Coverlay"?M*10+25 : type==="Stiffener"?M*10+40 : M*10+50)
+      : (type==="Overlay"?-50 : type==="Stiffener"?-40 : type==="Solder Mask"?-30 : -25);
+    const privateBand=(layers,idx,firstCu,lastCu)=>{
+      if (firstCu<0 || idx<firstCu) {
+        let hasStiffBefore=false, hasMaskBefore=false, hasMaskAfter=false;
+        for (let j=0; j<idx; j++) {
+          if (layers[j].type==="Stiffener") hasStiffBefore=true;
+          if (layers[j].type==="Coverlay" || layers[j].type==="Solder Mask") hasMaskBefore=true;
+        }
+        const limit=firstCu<0?layers.length:firstCu;
+        for (let j=idx+1; j<limit; j++)
+          if (layers[j].type==="Coverlay" || layers[j].type==="Solder Mask") hasMaskAfter=true;
+        return hasStiffBefore && hasMaskAfter && !hasMaskBefore ? -35 : -20;
+      }
+      if (idx>lastCu) {
+        let hasMaskBefore=false;
+        for (let j=lastCu+1; j<idx; j++)
+          if (layers[j].type==="Coverlay" || layers[j].type==="Solder Mask") hasMaskBefore=true;
+        return hasMaskBefore ? M*10+35 : M*10+10;
+      }
+      let prevCu=0;
+      for (let j=idx-1; j>=0; j--) if (S.isCopper(layers[j])) {prevCu=copperIdx.get(layers[j].key)??0; break;}
+      return prevCu*10+5;
+    };
+    const buildChain=(layers,subIdx,subId,isFlex)=>{
+      const isMain=subIdx===0, sFirst=layers.findIndex(S.isCopper), sLast=layers.findLastIndex(S.isCopper);
+      const topCu=layers[sFirst]?.key||model.stack[0], botCu=layers[sLast]?.key||model.stack.at(-1);
+      const surfaceSeen=new Set(), chain=[], entries=[];
+      for (let idx=0; idx<layers.length; idx++) {
+        const row=layers[idx];
+        const side=sFirst<0?"TOP":idx<=sFirst?"TOP":idx>=sLast?"BOTTOM":"INNER";
+        if (isMain && idx===first && needsMask(above))
+          chain.push(ensureNode("Top mask",{kind:"surface",type:"Solder Mask",bottom:false,ref:"Top",band:surfaceBand("Solder Mask",false),subIdx:0,idx:-1}));
+        let id;
+        if (S.isCopper(row)) {
+          id=ensureNode(row.key,{kind:"copper",row,side,band:(copperIdx.get(row.key)??0)*10,subIdx:0,idx});
+        } else if (Object.hasOwn(surfaceLayers,row.type)) {
+          const bottom=sLast>=0 && idx>sLast;
+          const key=surfaceLayers[row.type].keys[bottom?1:0];
+          if (surfaceSeen.has(key))
+            throw Error("ODB++ cannot export "+model.doc.name+" with multiple "+row.type.toLowerCase()+" layers on the same side.");
+          surfaceSeen.add(key);
+          id=ensureNode(key,{kind:"surface",type:row.type,bottom,ref:isMain?(bottom?"Bottom":"Top"):(bottom?botCu:topCu),
+            row,band:surfaceBand(row.type,bottom),subIdx,idx});
         } else {
-          let prevCu=null, nextCu=null;
-          for (let j=idx-1; j>=0; j--) if (S.isCopper(sub.layers[j])) {prevCu=sub.layers[j].key; break;}
-          for (let j=idx+1; j<sub.layers.length; j++) if (S.isCopper(sub.layers[j])) {nextCu=sub.layers[j].key; break;}
-          const entry={sub,idx,row,side,ref:idx<sFirst?topCu:botCu};
-          if (prevCu) {
-            if (!slotAfterCu.has(prevCu)) slotAfterCu.set(prevCu,[]);
-            slotAfterCu.get(prevCu).push(entry);
-          } else if (nextCu) {
-            if (!slotBeforeCu.has(nextCu)) slotBeforeCu.set(nextCu,[]);
-            slotBeforeCu.get(nextCu).push(entry);
-          } else slotBeforeTop.push(entry);
+          id=ensureNode((isMain?"main:":"sub:"+subId+":")+idx,{kind:"dielectric",row,side,isFlex,
+            ref:isMain?(idx<first?"Top":"Bottom"):(idx<sFirst?topCu:botCu),
+            band:privateBand(layers,idx,sFirst,sLast),subIdx,idx});
+        }
+        chain.push(id);
+        entries.push({id,row});
+        if (isMain && idx===last && needsMask(below))
+          chain.push(ensureNode("Bottom mask",{kind:"surface",type:"Solder Mask",bottom:true,ref:"Bottom",band:surfaceBand("Solder Mask",true),subIdx:0,idx:layers.length}));
+      }
+      for (let i=1; i<chain.length; i++) addEdge(chain[i-1],chain[i]);
+      return entries;
+    };
+    const mainEntries=buildChain(stack.layers,0,"main",flex);
+    const subChains=extraSubs.map((sub,i)=>({sub,entries:buildChain(sub.layers,i+1,sub.id,!!sub.flex)}));
+    const cmpNode=(a,b)=>{
+      const na=nodes.get(a), nb=nodes.get(b);
+      return na.band-nb.band || na.subIdx-nb.subIdx || na.idx-nb.idx;
+    };
+    const ready=[...nodes.keys()].filter(id=>indeg.get(id)===0).sort(cmpNode);
+    const ordered=[];
+    while (ready.length) {
+      const id=ready.shift();
+      ordered.push(id);
+      for (const next of edges.get(id)) {
+        const d=indeg.get(next)-1;
+        indeg.set(next,d);
+        if (d===0) {
+          ready.push(next);
+          ready.sort(cmpNode);
         }
       }
     }
+    if (ordered.length!==nodes.size)
+      throw Error("ODB++ cannot export "+model.doc.name+" because its substacks order shared layers inconsistently.");
 
     let dielectric=0;
     const addDielectric=(row,side,isFlex,ref)=>{
@@ -640,58 +712,33 @@ globalThis.WaffleODB = (() => {
       materialRows.set(layer.key,row);
       return layer;
     };
-    const emitSubSlot=entries=>{
-      for (const e of entries||[]) {
-        let layer;
-        if (Object.hasOwn(surfaceLayers,e.row.type)) {
-          layer=outer(e.row.type,e.bottom,e.ref);
-          if (!materialRows.has(layer.key)) materialRows.set(layer.key,e.row);
-        } else {
-          layer=addDielectric(e.row,e.side,!!e.sub.flex,e.ref);
-        }
-        subEntries.get(e.sub.id).push({idx:e.idx,layer,row:e.row});
-      }
-    };
+    const nodeLayers=new Map();
 
     add("component-top","comp_+_top","COMPONENT");
     add("Top paste","paste_top","SOLDER_PASTE",{ref:"Top"});
-    if (!above.some(row=>row.type==="Overlay")) outer("Overlay",false);
-    // Emit top stiffeners from extra substacks before top solder mask / coverlay.
-    emitSubSlot(slotBeforeTop.filter(e=>e.row.type==="Stiffener"));
-    for (const [i,row] of stack.layers.entries()) {
-      const side=i<=first?"TOP":i>=last?"BOTTOM":"INNER";
-      if (i===first) {
-        if (needsMask(above)) outer("Solder Mask",false);
-        emitSubSlot(slotBeforeTop.filter(e=>e.row.type!=="Stiffener"));
-      }
-      if (S.isCopper(row)) emitSubSlot(slotBeforeCu.get(row.key));
+    if (!nodes.has("Silk")) outer("Overlay",false);
+    for (const id of ordered) {
+      const node=nodes.get(id);
       let layer;
-      if (S.isCopper(row)) {
-        const plane=row.type==="Plane", cuFlex=flexCopper.has(row.key);
-        layer=add(row.key,nameOf(row.key,"copper"),plane?"POWER_GROUND":"SIGNAL",{
-          side,...(cuFlex?{subtype:plane?"PG_FLEX":"SIGNAL_FLEX"}:{})});
-        copper.set(row.key,layer);
-      } else if (Object.hasOwn(surfaceLayers,row.type)) {
-        layer=outer(row.type,i>last);
-        if (materialRows.has(layer.key))
-          throw Error("ODB++ cannot export "+model.doc.name+" with multiple "+row.type.toLowerCase()+" layers on the same side.");
+      if (node.kind==="copper") {
+        const plane=node.row.type==="Plane", cuFlex=flexCopper.has(node.row.key);
+        layer=add(node.row.key,nameOf(node.row.key,"copper"),plane?"POWER_GROUND":"SIGNAL",{
+          side:node.side,...(cuFlex?{subtype:plane?"PG_FLEX":"SIGNAL_FLEX"}:{})});
+        copper.set(node.row.key,layer);
+      } else if (node.kind==="surface") {
+        layer=outer(node.type,node.bottom,node.ref);
       } else {
-        layer=addDielectric(row,side,flex,i<first?"Top":"Bottom");
+        layer=addDielectric(node.row,node.side,node.isFlex,node.ref);
       }
-      materials.push({layer,row});
-      materialRows.set(layer.key,row);
-      if (S.isCopper(row)) emitSubSlot(slotAfterCu.get(row.key));
-      if (i===last) {
-        if (needsMask(below)) outer("Solder Mask",true);
-        emitSubSlot(slotAfterBottom.filter(e=>e.row.type!=="Stiffener"));
-        emitSubSlot(slotAfterBottom.filter(e=>e.row.type==="Stiffener"));
-      }
+      if (node.row && !materialRows.has(layer.key)) materialRows.set(layer.key,node.row);
+      nodeLayers.set(id,layer);
     }
-    if (!below.some(row=>row.type==="Overlay")) outer("Overlay",true);
+    if (!nodes.has("Bottom silk")) outer("Overlay",true);
     add("Bottom paste","paste_bottom","SOLDER_PASTE",{ref:"Bottom"});
     add("component-bottom","comp_+_bot","COMPONENT");
-    if (models.some(fm=>fm.panel) && materials.some(({layer})=>layer.subtype==="COVERLAY"))
-      throw Error("ODB++ panel export does not support boards with coverlay.");
+    for (const {id,row} of mainEntries) materials.push({layer:nodeLayers.get(id),row});
+    if (models.some(fm=>fm.panel) && [...keys.values()].some(layer=>layer.subtype==="COVERLAY" || layer.subtype==="STIFFENER"))
+      throw Error("ODB++ panel export does not support boards with coverlay or stiffeners.");
     if (isRigidFlex) {
       add("rigid-flex-zones","rigid_flex_zones","DOCUMENT",{subtype:"RIGID_FLEX"});
       if (rf?.bends?.length) add("bend-area","bend_area","DOCUMENT",{subtype:"BEND_AREA"});
@@ -741,20 +788,15 @@ globalThis.WaffleODB = (() => {
     if (isRigidFlex) {
       const substacks=[
         {id:"main",name:subs[0].name,flex:!!subs[0].flex,materials},
-        ...extraSubs.map(sub=>{
-          const extraByIdx=new Map(subEntries.get(sub.id).map(e=>[e.idx,e]));
-          const list=sub.layers.map((row,idx)=>S.isCopper(row) ? {layer:copper.get(row.key),row} : extraByIdx.get(idx)).filter(Boolean);
-          return {id:sub.id,name:sub.name,flex:!!sub.flex,materials:list};
-        })
+        ...subChains.map(({sub,entries})=>({
+          id:sub.id,name:sub.name,flex:!!sub.flex,
+          materials:entries.map(({id,row})=>({layer:nodeLayers.get(id),row}))
+        }))
       ];
-      const rawBends=model.doc.stackup?.bends||[];
       const regionsById=new Map((rf?.regions||[]).map(r=>[r.id,r]));
       const zones=(rf?.regions||[]).map(r=>({id:r.id,name:r.name,stackId:r.stack,stackName:r.stackName,flex:!!r.flex,thickness:r.thickness,points:r.points,stiffeners:r.stiffeners}));
-      const bends=(rf?.bends||[]).map(b=>{
-        const raw=rawBends.find(x=>x.id===b.id);
-        return {id:b.id,name:b.name,regionName:regionsById.get(b.region)?.name||"",angle:b.angle,radius:b.radius,width:b.width,
-          dynamic:!!b.dynamic,order:raw?.order??null,a:b.a,b:b.b,zone:b.zone};
-      });
+      const bends=(rf?.bends||[]).map(b=>({id:b.id,name:b.name,regionName:regionsById.get(b.region)?.name||"",angle:b.angle,radius:b.radius,width:b.width,
+        dynamic:!!b.dynamic,order:b.order,a:b.a,b:b.b,zone:b.zone}));
       rigidFlex={substacks,zones,bends};
     }
     return {layers,keys,copper,materials,materialRows,drills,films,rigidFlex};
@@ -778,22 +820,24 @@ globalThis.WaffleODB = (() => {
     });
     files.set(root+"stephdr",text([xy.units,"X_DATUM=0","Y_DATUM=0","X_ORIGIN=0","Y_ORIGIN=0",
       ...(assembly.active&&model.parts.length?["AFFECTING_BOM=0"]:[]),...repeats]));
+    const rfStep=schema.rigidFlex && !model.panel ? G.WaffleRigidFlex?.regionsResolved?.(model.doc,model.defs) : null;
     const stepAttrs=[...(assembly.rows.length?[".current_variant="+assembly.active]:[]),
-      ...(schema.rigidFlex?[".rigid_flex=yes",".stackup_zones="+schema.rigidFlex.zones.length,".bend_count="+schema.rigidFlex.bends.length]:[])];
+      ...(rfStep?[".rigid_flex=yes",".stackup_zones="+rfStep.regions.length,".bend_count="+rfStep.bends.length]:[])];
     if (stepAttrs.length) files.set(root+"attrlist",text([xy.units,...stepAttrs]));
     const groups=new Map(schema.drills.get(model).map(({row,group})=>[row,group]));
     const films=schema.films.get(model);
     const coverlay=schema.layers.some(l=>l.subtype==="COVERLAY") ?
       G.WaffleRigidFlex?.fabLayers(model.doc,model.defs,{coverlayOnly:true})?.layers : [];
-    const rfStep=schema.rigidFlex && !model.panel ? G.WaffleRigidFlex?.regionsResolved?.(model.doc,model.defs) : null;
-    const rawBends=model.doc.stackup?.bends||[];
     for (const layer of schema.layers) {
       if (layer.type==="COMPONENT") continue;
       const path=root+"layers/"+layer.name+"/", attributes=[];
       const material=schema.materialRows.get(layer.key);
       if (material?.dk!=null) attributes.push(".dielectric_constant="+material.dk);
       if (material?.df!=null) attributes.push(".loss_tangent="+material.df);
-      if (layer.subtype==="STIFFENER" && material?.material) attributes.push(".stiffener_material="+material.material);
+      if (layer.subtype==="STIFFENER" && material?.material) {
+        const mat=odbText(material.material);
+        if (mat) attributes.push(".stiffener_material="+mat);
+      }
       if (layer.subtype==="STIFFENER" && material?.thickness!=null) attributes.push(".stiffener_thickness="+xy.dimension(material.thickness));
       if (layer.direction) attributes.push(".drill_layer_direction="+layer.direction);
       if (layer.stop) attributes.push(".backdrill_penetrate_stop_layer="+layer.stop);
@@ -814,9 +858,8 @@ globalThis.WaffleODB = (() => {
         if (!film && !schema.rigidFlex) throw Error("ODB++ cannot resolve "+layer.key.toLowerCase()+" openings for "+model.doc.name+".");
         // Write the shared film's pad openings as clockwise clearance islands.
         for (const opening of film?.openings||[]) {
-          const points=G.WaffleBoardShape.polyArea(opening.poly)<0 ? opening.poly.slice().reverse() : opening.poly;
           const before=t.rows.length;
-          surface(t,pointRing(points,xy.raw));
+          surface(t,pointRing(cwPoints(opening.poly),xy.raw));
           fids.graphic({t:"flash",at:opening.at},layer,before,t.rows.length);
         }
       } else if (layer.subtype==="STIFFENER") {
@@ -824,38 +867,34 @@ globalThis.WaffleODB = (() => {
         for (const reg of rfStep?.regions||[]) {
           const st=reg.stiffeners.find(s=>s.side===side);
           if (!st) continue;
-          const points=G.WaffleBoardShape.polyArea(reg.points)<0 ? reg.points.slice().reverse() : reg.points;
           const fields=[t.attr(".stiffener"),t.attr(".region_name")+"="+t.str(reg.name)];
-          if (st.material) fields.push(t.attr(".stiffener_material")+"="+t.str(st.material));
+          const stMat=st.material?odbText(st.material):"";
+          if (stMat) fields.push(t.attr(".stiffener_material")+"="+t.str(stMat));
           if (st.thickness!=null) fields.push(t.attr(".stiffener_thickness")+"="+xy.dimension(st.thickness));
-          surface(t,pointRing(points,xy.raw),[],"P",";"+fields.join(","));
+          surface(t,pointRing(cwPoints(reg.points),xy.raw),[],"P",";"+fields.join(","));
         }
       } else if (layer.subtype==="RIGID_FLEX") {
         for (const reg of rfStep?.regions||[]) {
-          const points=G.WaffleBoardShape.polyArea(reg.points)<0 ? reg.points.slice().reverse() : reg.points;
           const fields=[
             t.attr(reg.flex?".flex_region":".rigid_region"),
             t.attr(".region_name")+"="+t.str(reg.name),
             t.attr(".stackup_name")+"="+t.str(reg.stackName),
             t.attr(".board_thickness")+"="+xy.dimension(reg.thickness)
           ];
-          surface(t,pointRing(points,xy.raw),[],"P",";"+fields.join(","));
+          surface(t,pointRing(cwPoints(reg.points),xy.raw),[],"P",";"+fields.join(","));
         }
       } else if (layer.subtype==="BEND_AREA") {
         for (const b of rfStep?.bends||[]) {
-          const raw=rawBends.find(x=>x.id===b.id);
           const shared=[
             t.attr(".bend_name")+"="+t.str(b.name),
             t.attr(".bend_angle")+"="+digits(b.angle),
             t.attr(".bend_radius")+"="+xy.dimension(b.radius),
             t.attr(".bend_width")+"="+xy.dimension(b.width),
             t.attr(".bend_type")+"="+t.str(b.dynamic?"dynamic":"static"),
-            ...(raw?.order?[t.attr(".bend_order")+"="+raw.order]:[])
+            ...(b.order?[t.attr(".bend_order")+"="+b.order]:[])
           ];
-          if (b.width>1e-6 && b.zone?.length>=3) {
-            const zPts=G.WaffleBoardShape.polyArea(b.zone)<0 ? b.zone.slice().reverse() : b.zone;
-            surface(t,pointRing(zPts,xy.raw),[],"P",";"+[t.attr(".bend_area"),...shared].join(","));
-          }
+          if (b.width>1e-6 && b.zone?.length>=3)
+            surface(t,pointRing(cwPoints(b.zone),xy.raw),[],"P",";"+[t.attr(".bend_area"),...shared].join(","));
           stroke([b.a,b.b],.15,t,xy,0,";"+[t.attr(".bend_line"),...shared].join(","));
         }
       } else {

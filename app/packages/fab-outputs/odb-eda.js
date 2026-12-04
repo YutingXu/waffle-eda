@@ -64,18 +64,31 @@ globalThis.WaffleODBData = (() => {
     const total=schema.materials.reduce((sum,{row})=>sum+(row.thickness||0),0);
     const layers=renderLayers(schema.materials);
     const extra=[];
+    let primaryName="PCB", primaryTypeAttr="";
     if (schema.rigidFlex) {
-      for (const sub of schema.rigidFlex.substacks) {
+      const stackupNames=new Set(), stackupById=new Map();
+      const mainSub=schema.rigidFlex.substacks[0];
+      primaryName=unique(stackupNames,mainSub?.name||"PCB");
+      primaryTypeAttr=' StackupType="'+(mainSub?.flex?"FLEX":"RIGID")+'"';
+      stackupById.set("main",{name:primaryName,thickness:total});
+      for (const sub of schema.rigidFlex.substacks.slice(1)) {
+        const sName=unique(stackupNames,sub.name||sub.id);
         const subTotal=sub.materials.reduce((sum,{row})=>sum+(row.thickness||0),0);
         const subLayers=renderLayers(sub.materials);
-        extra.push('<Stackup StackupName="'+xml(sub.name)+'" StackupType="'+(sub.flex?"FLEX":"RIGID")+
+        stackupById.set(sub.id,{name:sName,thickness:subTotal});
+        extra.push('<Stackup StackupName="'+xml(sName)+'" StackupType="'+(sub.flex?"FLEX":"RIGID")+
           '" StackupThickness="'+Number(subTotal.toFixed(6))+'" Units="MM"><Group GroupName="'+xml(sub.id)+'">',
           ...subLayers,'</Group></Stackup>');
       }
       if (schema.rigidFlex.zones.length) {
         extra.push('<Zones>',
-          ...schema.rigidFlex.zones.map(z=>'<Zone ZoneName="'+xml(z.name)+'" StackupName="'+xml(z.stackName)+
-            '" Type="'+(z.flex?"FLEX":"RIGID")+'" Thickness="'+Number((z.thickness||0).toFixed(6))+'" Units="MM"/>'),
+          ...schema.rigidFlex.zones.map(z=>{
+            const ref=stackupById.get(z.stackId);
+            const sName=ref?.name??z.stackName;
+            const thick=ref?ref.thickness:(z.thickness||0);
+            return '<Zone ZoneName="'+xml(z.name)+'" StackupName="'+xml(sName)+
+              '" Type="'+(z.flex?"FLEX":"RIGID")+'" Thickness="'+Number(thick.toFixed(6))+'" Units="MM"/>';
+          }),
           '</Zones>');
       }
       if (schema.rigidFlex.bends.length) {
@@ -90,7 +103,7 @@ globalThis.WaffleODBData = (() => {
     }
     return text(['<?xml version="1.0" encoding="ASCII"?>','<StackupFile Version="8.1" DefaultUnits="MM">',
       '<EdaData CompanyName="Waffle"><Specs><Spec SpecName="Waffle">',...material,
-      '</Spec></Specs><Stackup StackupName="PCB" StackupThickness="'+Number(total.toFixed(6))+'" Units="MM"><Group GroupName="Design">',
+      '</Spec></Specs><Stackup StackupName="'+xml(primaryName)+'"'+primaryTypeAttr+' StackupThickness="'+Number(total.toFixed(6))+'" Units="MM"><Group GroupName="Design">',
       ...layers,'</Group></Stackup>',...extra,'</EdaData></StackupFile>']);
   }
 

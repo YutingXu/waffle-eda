@@ -61,7 +61,7 @@ globalThis.WaffleIPC2581 = (() => {
     const specRevision = options.specRevision ?? options.ipcRevision ?? REVISION;
     if (specRevision !== "B" && specRevision !== "C") throw Error("Unsupported IPC-2581 revision " + specRevision + ". Choose B or C.");
     const revC = specRevision === "C";
-    const FO = F(), model = options.model || FO.analyse(project, requested), {model: _m, ...rest} = options, o = FO.settle({...rest, units: options.units === "in" ? "in" : "mm"});
+    const FO = F(), model = options.model || FO.analyse(project, requested, options.variant !== undefined ? {variant: options.variant} : undefined), {model: _m, ...rest} = options, o = FO.settle({...rest, units: options.units === "in" ? "in" : "mm"});
     const doc = model.doc, defs = model.defs, warnings = [...FO.warnings(model)];
     const inch = o.units === "in", k = inch ? 1 / 25.4 : 1, dp = inch ? 7 : 6, unitName = inch ? "INCH" : "MILLIMETER";
     const n = v => trim(v * k, dp);
@@ -100,7 +100,7 @@ globalThis.WaffleIPC2581 = (() => {
       if (kind === "Stiffener") {
         const key = bottom ? "Bottom stiffener" : "Top stiffener";
         const name = bottom ? "STIFFENER_BOTTOM" : "STIFFENER_TOP";
-        return addLayer(key, name, "STIFFENER", bottom ? "BOTTOM" : "TOP");
+        return addLayer(key, name, revC ? "STIFFENER" : "OTHER", bottom ? "BOTTOM" : "TOP");
       }
       if (kind === "Surface Finish") {
         const key = bottom ? "finish:bottom" : "finish:top";
@@ -142,7 +142,7 @@ globalThis.WaffleIPC2581 = (() => {
           let sName = "STACKUP_" + ident(sub.id).toUpperCase();
           while (usedStackupNames.has(sName)) sName += "_";
           usedStackupNames.add(sName);
-          const gName = "GROUP_" + ident(sub.id).toUpperCase();
+          const gName = sName.replace(/^STACKUP_/, "GROUP_");
           subStackups.push({id: sub.id, name: sName, groupName: gName, flex: !!sub.flex, rows: mapStackRows(sub.layers)});
         }
       }
@@ -157,7 +157,7 @@ globalThis.WaffleIPC2581 = (() => {
     for (const L of model.flex?.layers || []) {
       if (layerName.has(L.key)) continue;
       const fn = /coverlay/i.test(L.key) ? (revC ? "COATINGNONCOND" : "OTHER")
-        : /stiffener/i.test(L.key) ? "STIFFENER"
+        : /stiffener/i.test(L.key) ? (revC ? "STIFFENER" : "OTHER")
         : /region/i.test(L.key) ? "DOCUMENT" : "OTHER";
       addLayer(L.key, ident(L.key).toUpperCase(), fn, /^Bottom/.test(L.key) ? "BOTTOM" : "TOP");
     }
@@ -287,11 +287,44 @@ globalThis.WaffleIPC2581 = (() => {
 
     // ---- packages and components
     const A = globalThis.Waffle, packages = new Map(), pkgNames = new Set(), refNames = new Map();
-    const partHeight = (item, def) => {
-      for (const v of [item?.height, item?.model3d?.height, def?.height, def?.footprint?.height,
-        item?.parameters?.Height, def?.parameters?.Height, item?.parameters?.["Package Height"], def?.parameters?.["Package Height"]]) {
-        const val = typeof v === "number" ? v : typeof v === "string" ? parseFloat(v) : NaN;
-        if (Number.isFinite(val) && val > 0) return val;
+    const HEIGHT_KEYS = new Set(["HEIGHT", "COMPONENT HEIGHT", "BODY HEIGHT", "MAX HEIGHT", "3D HEIGHT", "PACKAGE HEIGHT"]);
+    const HEIGHT_TO_MM = {mm: 1, mil: 0.0254, mils: 0.0254, th: 0.0254, thou: 0.0254, in: 25.4, inch: 25.4, inches: 25.4, um: 0.001, "µm": 0.001, "μm": 0.001, cm: 10};
+    const parseHeight = v => {
+      if (typeof v === "number") return Number.isFinite(v) && v > 0 && v < 1000 ? v : null;
+      if (typeof v !== "string") return null;
+      const s = v.trim();
+      if (!s) return null;
+      let mm = NaN;
+      if (s.endsWith("\"")) {
+        const m = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)\s*"$/.exec(s);
+        if (m) mm = Number(m[1]) * 25.4;
+      } else if (A.units?.parse) {
+        mm = A.units.parse(s, "mm");
+      } else {
+        const m = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)\s*(mm|mils?|thou|th|inch(?:es)?|in|um|µm|μm|cm)?$/i.exec(s);
+        if (m) mm = Number(m[1]) * HEIGHT_TO_MM[(m[2] || "mm").toLowerCase()];
+      }
+      return Number.isFinite(mm) && mm > 0 && mm < 1000 ? Math.round(mm * 1e6) / 1e6 : null;
+    };
+    const findHeightParam = src => {
+      if (!src || typeof src !== "object") return null;
+      for (const [k, v] of Object.entries(src)) {
+        if (HEIGHT_KEYS.has(String(k).toUpperCase().replace(/[_\s]+/g, " ").trim())) {
+          const h = parseHeight(v);
+          if (h) return h;
+        }
+      }
+      return null;
+    };
+    const partHeight = (item, def, params) => {
+      for (const v of [item?.height, item?.model3d?.height]) { const h = parseHeight(v); if (h) return h; }
+      const paramH = item ? findHeightParam(params) : null;
+      const defParamH = findHeightParam(def?.parameters);
+      if (paramH && (paramH !== defParamH || (parseHeight(def?.height) == null && parseHeight(def?.footprint?.height) == null))) return paramH;
+      for (const v of [def?.height, def?.footprint?.height]) { const h = parseHeight(v); if (h) return h; }
+      for (const src of [params, item?.parameters, def?.parameters, def?.footprint?.parameters]) {
+        const h = findHeightParam(src);
+        if (h) return h;
       }
       return null;
     };
@@ -329,21 +362,33 @@ globalThis.WaffleIPC2581 = (() => {
       packages.set(key, pkg);
       return pkg;
     }
-    const readParams = A.partParameters?.parameters;
+    const readParams = globalThis.WaffleVariants?.appliedParameters(model.project, model.defs) || A.partParameters?.parameters;
+    const readDesc = globalThis.WaffleVariants?.appliedDescription?.(model.project, model.defs);
     const fieldOf = A.partParameters?.fieldOf;
-    const comps = [];
+    const comps = [], bomOemByKey = new Map(), usedOems = new Set();
     for (const part of model.parts) {
       const pkg = packageOf(part);
       let ref = String(part.item.ref || "").trim() || "UNNAMED";
       if (refNames.has(ref)) { let i = 2; while (refNames.has(ref + "_" + i)) i++; warnings.push("Duplicate designator " + ref + " was renamed " + ref + "_" + i + " in IPC-2581."); ref += "_" + i; }
       refNames.set(ref, part);
       const value = String(part.item.value ?? part.def.parameters?.Value ?? "").trim();
-      const fields = readParams && fieldOf ? fieldOf(readParams(part.item, part.def)) : {};
+      const params = readParams ? readParams(part.item, part.def) : null;
+      const fields = params && fieldOf ? fieldOf(params) : {};
       const mpn = String(fields.mpn || "").trim();
       const manufacturer = String(fields.manufacturer || "").trim();
-      const description = String(fields.description || part.def.description || "").trim();
-      const height = partHeight(part.item, part.def);
-      comps.push({part, ref, pkg, value, mpn, manufacturer, description, height, oem: ident(pkg.name + (value ? "_" + value : "")), dnp: !!model.dnp?.has(part.item)});
+      const description = String(readDesc?.(part.item, params) || params?.DESCRIPTION || part.def.description || "").trim();
+      const height = partHeight(part.item, part.def, params);
+      const bomKey = JSON.stringify(revC ? [pkg.name, value, mpn, manufacturer] : [pkg.name, value, mpn]);
+      let oem = bomOemByKey.get(bomKey);
+      if (!oem) {
+        const base = ident([pkg.name, value, mpn, revC ? manufacturer : ""].filter(Boolean).join("_"));
+        oem = base;
+        let idx = 2;
+        while (usedOems.has(oem)) oem = base + "_" + idx++;
+        usedOems.add(oem);
+        bomOemByKey.set(bomKey, oem);
+      }
+      comps.push({part, ref, pkg, value, mpn, manufacturer, description, height, oem, dnp: !!model.dnp?.has(part.item)});
     }
     stats.components = comps.length; stats.packages = packages.size;
 
@@ -389,9 +434,19 @@ globalThis.WaffleIPC2581 = (() => {
     const featureXML = [], phy = new Map();
     const isVia = f => f.use === "via" || Boolean(f.thermalVia);
     const useOf = f => isVia(f) ? "VIA" : f.use === "pad" ? "TERMINATION" : null;
+    let pureCoverlay = null;
+    const coverlayFallback = key => {
+      if (key !== "Top coverlay" && key !== "Bottom coverlay") return null;
+      if (!pureCoverlay) {
+        const layers = !model.panel && globalThis.WaffleRigidFlex?.fabLayers
+          ? (WaffleRigidFlex.fabLayers(doc, defs, {coverlayOnly: true})?.layers || []) : [];
+        pureCoverlay = new Map(layers.map(l => [l.key, (l.openings || []).map(op => ({t: "region", points: op.poly}))]));
+      }
+      return pureCoverlay.get(key) || null;
+    };
     for (const L of layerDefs) {
       if (L.fn === "DRILL" || L.fn === "ROUT") continue;
-      const list = model.layers.get(L.key);
+      const list = model.layers.get(L.key) || coverlayFallback(L.key);
       if (!list?.length) continue;
       const cu = model.stack.includes(L.key), sets = new Map(), order = [];
       const signed = list.some(f => f.polarity === "clear");
@@ -484,21 +539,33 @@ globalThis.WaffleIPC2581 = (() => {
     if (revC && rf && (rf.split || rf.bends.length > 0)) {
       const stackupNameById = new Map([["main", "PRIMARY"], ...subStackups.map(s => [s.id, s.name])]);
       const hasPrimary = stackRows.length > 0;
+      const usedZoneNames = new Set(), usedBendNames = new Set();
+      const uniqueLabel = (set, raw, fallback) => {
+        const base = String(raw || "").trim() || fallback;
+        let name = base, idx = 2;
+        while (set.has(name)) name = base + "_" + idx++;
+        set.add(name);
+        return name;
+      };
       if (hasPrimary) {
         for (const reg of rf.regions) {
           const sName = stackupNameById.get(reg.stack) || "PRIMARY";
           const p = poly(reg.points);
-          if (p) zoneXML.push(tag("Zone", {name: reg.name, type: reg.flex ? "FLEX" : "RIGID"}, tag("StackupRef", {name: sName}) + p));
+          if (p) zoneXML.push(tag("Zone", {name: uniqueLabel(usedZoneNames, reg.name, "Zone"), type: reg.flex ? "FLEX" : "RIGID"}, tag("StackupRef", {name: sName}) + p));
         }
       }
-      const rawBends = doc.stackup?.bends || [];
       for (const b of rf.bends) {
-        const raw = rawBends.find(x => x.id === b.id);
         const a = xy(b.a), bp = xy(b.b);
         const zPoly = b.width > 1e-6 && b.zone?.length >= 3 ? poly(b.zone) : "";
         const axisLine = tag("Line", {startX: a.x, startY: a.y, endX: bp.x, endY: bp.y}, lineRef(.15));
-        bendXML.push(tag("BendArea", {name: b.name, bendAngle: trim(b.angle, 4), innerRadius: n(b.radius), bendWidth: n(b.width),
-          dynamic: b.dynamic ? "true" : "false", sequenceNumber: raw?.order != null ? String(raw.order) : undefined}, zPoly + axisLine));
+        bendXML.push(tag("BendArea", {
+          name: uniqueLabel(usedBendNames, b.name, "Bend"),
+          bendAngle: trim(b.angle, 4),
+          innerRadius: b.radius > 0 ? n(b.radius) : undefined,
+          bendWidth: n(b.width),
+          dynamic: b.dynamic ? "true" : "false",
+          sequenceNumber: Number.isInteger(b.order) && b.order >= 1 ? String(b.order) : undefined
+        }, zPoly + axisLine));
       }
     }
 
@@ -651,7 +718,7 @@ globalThis.WaffleIPC2581 = (() => {
     fillProperty: E("HOLLOW", "FILL", "VOID"),
     zoneType: E("RIGID", "FLEX")
   };
-  const NUM = "#num", POS = "#pos";
+  const NUM = "#num", POS = "#pos", BYTE = "#byte";
   const PRIMS = E("Circle", "RectCenter", "RectRound", "RectCham", "Oval", "Ellipse", "Contour", "Polygon", "Line", "Polyline", "Arc", "Butterfly", "Diamond", "Donut", "Hexagon", "Moire", "Octagon", "RectCorner", "Thermal", "Triangle");
   // element: {a: required attrs {name: enum|NUM|POS|true}, o: optional attrs, c: [[child, min, max]] in order}
   // max: 1 or Infinity. A "|" in the child name accepts any of the names.
@@ -665,7 +732,7 @@ globalThis.WaffleIPC2581 = (() => {
     StepRef: {a: {name: true}, c: []}, LayerRef: {a: {name: true}, c: []}, BomRef: {a: {name: true}, c: []},
     DictionaryColor: {c: [["EntryColor", 1, INF]]},
     EntryColor: {a: {id: true}, c: [["Color", 1, 1]]},
-    Color: {a: {r: NUM, g: NUM, b: NUM}, c: []},
+    Color: {a: {r: BYTE, g: BYTE, b: BYTE}, c: []},
     DictionaryLineDesc: {a: {units: ENUM.units}, c: [["EntryLineDesc", 1, INF]]},
     EntryLineDesc: {a: {id: true}, c: [["LineDesc", 1, 1]]},
     LineDesc: {a: {lineEnd: ENUM.lineEnd, lineWidth: POS}, o: {lineProperty: true}, c: []},
@@ -715,14 +782,14 @@ globalThis.WaffleIPC2581 = (() => {
     StackupRef: {a: {name: true}, c: []},
     Step: {a: {name: true}, c: [["Datum", 1, 1], ["Profile", 1, 1], ["Zone", 0, INF], ["BendArea", 0, INF], ["Package", 0, INF], ["Component", 0, INF], ["LogicalNet", 0, INF], ["PhyNetGroup", 0, INF], ["LayerFeature", 0, INF]]},
     Zone: {a: {name: true, type: ENUM.zoneType}, c: [["StackupRef", 1, 1], ["Polygon", 1, 1]]},
-    BendArea: {a: {name: true, bendAngle: NUM, innerRadius: POS, bendWidth: NUM}, o: {dynamic: ENUM.bool, sequenceNumber: POS}, c: [["Polygon", 0, 1], ["Line", 0, 1]]},
+    BendArea: {a: {name: true, bendAngle: NUM, bendWidth: NUM}, o: {innerRadius: POS, dynamic: ENUM.bool, sequenceNumber: POS}, c: [["Polygon", 0, 1], ["Line", 0, 1]]},
     Datum: {a: {x: NUM, y: NUM}, c: []},
     Profile: {c: [["Polygon", 1, 1], ["Cutout", 0, INF]]},
     Polygon: {c: POLY}, Cutout: {c: POLY},
     PolyBegin: {a: {x: NUM, y: NUM}, c: []},
     PolyStepSegment: {a: {x: NUM, y: NUM}, c: []},
     PolyStepCurve: {a: {x: NUM, y: NUM, centerX: NUM, centerY: NUM, clockwise: ENUM.bool}, c: []},
-    Package: {a: {name: true, type: true, pinOneOrientation: true}, o: {pinOne: true, height: NUM}, c: [["Outline", 1, 1], ["Pin", 0, INF]]},
+    Package: {a: {name: true, type: true, pinOneOrientation: true}, o: {pinOne: true, height: POS}, c: [["Outline", 1, 1], ["Pin", 0, INF]]},
     Outline: {c: [["Polygon", 1, 1], ["LineDesc|LineDescRef", 1, 1]]},
     Pin: {a: {number: true, type: ENUM.pinType, electricalType: ENUM.electricalType}, c: [["Xform", 0, 1], ["Location", 1, 1], [PRIM, 1, 1]]},
     Xform: {o: {rotation: NUM, mirror: ENUM.bool, scale: NUM, xOffset: NUM, yOffset: NUM}, c: []},
@@ -747,6 +814,8 @@ globalThis.WaffleIPC2581 = (() => {
     Polyline: {c: [["PolyBegin", 1, 1], ["PolyStepSegment|PolyStepCurve", 1, INF], ["LineDesc|LineDescRef", 1, 1]]}
   };
   const NUMBER = /^[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$/;
+  const REV_C_ELEMENTS = new Set(["Zone", "StackupRef", "BendArea", "Backdrill", "DictionaryColor", "EntryColor", "Color",
+    "DictionaryFillDesc", "EntryFillDesc", "FillDesc", "DictionaryFirmware", "EntryFirmware", "CachedFirmware"]);
   // check(xmlText | tree) -> {ok, errors, warnings, counts, notes}
   function check(input, o = {}) {
     let tree;
@@ -756,12 +825,16 @@ globalThis.WaffleIPC2581 = (() => {
     catch (e) { return {ok: false, errors: ["Not well-formed: " + e.message], warnings, counts: null, notes: CHECK_NOTES}; }
     if (tree.name !== "IPC-2581") err(tree, "the root element must be IPC-2581");
     if (tree.attrs.xmlns !== NS) err(tree, "the default namespace must be " + NS);
-    const ids = {layer: new Map(), entry: new Map(), line: new Map(), pkg: new Map(), comp: new Map(), step: new Set(), bom: new Set(), spec: new Set(), stackup: new Set(), hole: new Set(), oem: new Set(), net: new Set()};
+    const revB = tree.attrs.revision === "B";
+    const ids = {layer: new Map(), entry: new Map(), line: new Map(), color: new Set(), fill: new Set(), pkg: new Map(), comp: new Map(),
+      step: new Set(), bom: new Set(), spec: new Set(), stackup: new Set(), stackupGroup: new Set(), zone: new Set(), bend: new Set(),
+      hole: new Set(), oem: new Set(), net: new Set()};
     const refs = [];
     const counts = {layers: 0, packages: 0, components: 0, logicalNets: 0, phyNets: 0, holes: 0, bomItems: 0, stackups: 0, stackupLayers: 0, zones: 0, bendAreas: 0, byLayer: Object.create(null)};
     function visit(node, parent) {
       const rule = Object.hasOwn(SCHEMA, node.name) && SCHEMA[node.name];
       if (!rule) { err(node, "unexpected element <" + node.name + "> in <" + parent?.name + ">"); return; }
+      if (revB && REV_C_ELEMENTS.has(node.name)) err(node, "<" + node.name + "> requires IPC-2581 revision C");
       for (const [a, kind] of Object.entries(rule.a || {})) {
         const v = node.attrs[a];
         if (v == null) { err(node, "<" + node.name + "> needs the " + a + " attribute"); continue; }
@@ -769,9 +842,16 @@ globalThis.WaffleIPC2581 = (() => {
       }
       for (const [a, v] of Object.entries(node.attrs)) {
         if (rule.a && Object.hasOwn(rule.a, a)) continue;
-        if (rule.o && Object.hasOwn(rule.o, a)) { attrCheck(node, a, v, rule.o[a]); continue; }
+        if (rule.o && Object.hasOwn(rule.o, a)) {
+          if (revB && a === "height" && (node.name === "Package" || node.name === "Component"))
+            err(node, a + " on <" + node.name + "> requires IPC-2581 revision C");
+          attrCheck(node, a, v, rule.o[a]);
+          continue;
+        }
         err(node, "<" + node.name + "> has the unexpected attribute " + a);
       }
+      if (revB && node.name === "Layer" && node.attrs.layerFunction === "STIFFENER")
+        err(node, "layerFunction=\"STIFFENER\" on <Layer> requires IPC-2581 revision C");
       // Child order and cardinality.
       let k = 0;
       for (const [names, min, maxN] of rule.c || []) {
@@ -790,6 +870,8 @@ globalThis.WaffleIPC2581 = (() => {
         case "Span": refs.push(["layer", A.fromLayer, node], ["layer", A.toLayer, node]); break;
         case "EntryStandard": unique(ids.entry, A.id, "standard primitive"); break;
         case "EntryLineDesc": unique(ids.line, A.id, "line description"); break;
+        case "EntryColor": unique(ids.color, A.id, "color entry"); break;
+        case "EntryFillDesc": unique(ids.fill, A.id, "fill description"); break;
         case "Package": unique(ids.pkg, A.name, "package"); counts.packages++; node.pins = new Set(node.children.filter(c => c.name === "Pin").map(c => c.attrs.number)); break;
         case "Component": unique(ids.comp, A.refDes, "component"); counts.components++; refs.push(["pkg", A.packageRef, node], ["layer", A.layerRef, node], ["oem", A.part, node]); break;
         case "Step": ids.step.add(A.name); break;
@@ -804,9 +886,10 @@ globalThis.WaffleIPC2581 = (() => {
         case "StepRef": refs.push(["step", A.name, node]); break;
         case "BomRef": refs.push(["bom", A.name, node]); break;
         case "Stackup": unique(ids.stackup, A.name, "stackup"); counts.stackups++; break;
+        case "StackupGroup": unique(ids.stackupGroup, A.name, "stackup group"); break;
         case "StackupRef": refs.push(["stackup", A.name, node]); break;
-        case "Zone": counts.zones++; break;
-        case "BendArea": counts.bendAreas++; break;
+        case "Zone": unique(ids.zone, A.name, "zone"); counts.zones++; break;
+        case "BendArea": unique(ids.bend, A.name, "bend area"); counts.bendAreas++; break;
         case "StackupLayer": refs.push(["layer", A.layerOrGroupRef, node]); counts.stackupLayers++; break;
         case "LogicalNet": unique(ids.net, A.name, "logical net"); counts.logicalNets++; break;
         case "PinRef": refs.push(["pin", A.componentRef + "\u0001" + A.pin, node]); break;
@@ -831,7 +914,9 @@ globalThis.WaffleIPC2581 = (() => {
       }
     }
     function attrCheck(node, a, v, kind) {
-      if (kind === NUM || kind === POS) {
+      if (kind === BYTE) {
+        if (!/^\d+$/.test(v) || +v < 0 || +v > 255) err(node, a + "=\"" + v + "\" on <" + node.name + "> must be an integer from 0 to 255");
+      } else if (kind === NUM || kind === POS) {
         if (!NUMBER.test(v) || !Number.isFinite(+v)) err(node, a + "=\"" + v + "\" on <" + node.name + "> is not a number");
         else if (kind === POS && !(+v > 0) && !(+v === 0 && a === "lineWidth" && node.parent?.name === "Outline"))
           err(node, a + " on <" + node.name + "> must be greater than zero");
