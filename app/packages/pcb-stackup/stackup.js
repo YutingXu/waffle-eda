@@ -223,13 +223,13 @@ globalThis.WaffleStackup = (() => {
       delay:round(delayVal, 5)
     };
     if (FIELD_STEPS.includes(raw.step)) out.step = raw.step;
-    for (const [f, lo, hi, d] of [
+    for (const [f, lo, hi, d] of /** @type {const} */ ([
       ["gap", 1e-4, 100, 4], ["ground", 1e-4, 100, 4],
       ["z0", 0.1, 1e4, 4], ["zodd", 0.1, 1e4, 4], ["zeven", 0.1, 1e4, 4], ["zdiff", 0.1, 1e4, 4], ["zcommon", 0.1, 1e4, 4],
       ["eeffOdd", 0.5, 100, 5], ["eeffEven", 0.5, 100, 5], ["delayOdd", 0.1, 100, 5], ["delayEven", 0.1, 100, 5],
       ["kb", -10, 10, 6], ["kf", -10, 10, 6], ["kfPsPerMm", -100, 100, 6],
       ["c", 0, 1e4, 5], ["l", 0, 1e4, 5], ["cm", -1e4, 1e4, 5], ["lm", -1e4, 1e4, 5]
-    ]) {
+    ])) {
       const v = num(raw[f], lo, hi);
       if (v != null) out[f] = round(v, d);
     }
@@ -855,6 +855,7 @@ globalThis.WaffleStackup = (() => {
     const band = (f, at, edge, keyOf) => win > 0 && win < tol ? f(at) : win >= tol ? edge : {[keyOf]:keyOf === "w" ? width : geom.s};
     const wlo = band(w, target * (1 + win), lo, "w"), whi = band(w, target * (1 - win), hi, "w");
     const fixedZ = solved ? target : result.z;
+    /** @type {any} */
     const out = {key, stack:sub.id, stackName:sub.name, width:r4(width), solved, gap:diff ? r4(geom.s) : null, ground:cop ? r4(geom.g) : null, z:result.z, target, tolerance:profile.tolerance,
       minWidth:r4(Math.min(lo.w, hi.w)), maxWidth:r4(Math.max(lo.w, hi.w)), within:Math.abs(fixedZ - target) <= target * tol * (1 + 1e-9) + 1e-9, result, geometry:g, geom:{...geom, w:width},
       window:winPct, warnMinWidth:r4(Math.min(wlo.w, whi.w)), warnMaxWidth:r4(Math.max(wlo.w, whi.w)), policy:base.policy, step, ...meta};

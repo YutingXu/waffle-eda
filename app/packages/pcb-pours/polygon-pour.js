@@ -4168,16 +4168,14 @@ globalThis.WafflePolygonPour=(()=>{
       }
       const bandShapes=[];
       for(let k=0;k<m;k++){
-        const a=work[k],b=work[k+1],dx=b[0]-a[0],dy=b[1]-a[1],l=Math.hypot(dx,dy);
-        if(l<1e-12)continue;
-        const nx=-dy/l*r,ny=dx/l*r;
-        bandShapes.push(orientPositive([[a[0]-nx,a[1]-ny],[b[0]-nx,b[1]-ny],[b[0]+nx,b[1]+ny],[a[0]+nx,a[1]+ny]]));
-      }
-      const SEGS=16;
-      for(let k=1;k<m;k++){
-        const c=work[k],disc=[];
-        for(let s=0;s<SEGS;s++){const a=TAU*s/SEGS;disc.push([c[0]+Math.cos(a)*r,c[1]+Math.sin(a)*r]);}
-        bandShapes.push(orientPositive(disc));
+        const a=work[k],b=work[k+1];
+        if(Math.hypot(b[0]-a[0],b[1]-a[1])<1e-12)continue;
+        const flat=rounded([a,b],r,.01,"outer");
+        if(flat&&flat.length>=6){
+          const ring=[];
+          for(let j=0;j<flat.length;j+=2)ring.push([flat[j],flat[j+1]]);
+          bandShapes.push(orientPositive(ring));
+        }
       }
       if(!bandShapes.length)return {pieces:[],status:"missed"};
       const res=difference([poly],bandShapes);

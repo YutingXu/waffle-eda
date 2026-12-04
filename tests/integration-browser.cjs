@@ -893,6 +893,12 @@ async function main(){
     await require("./pcb/browser-bus-reroute.cjs")(browser);
     await require("./pcb/browser-route-corridor.js")(browser);
     await require("./pcb/browser-polygon-actions.cjs")(browser);
+    await require("./pcb/browser-board-cutouts.cjs")(browser);
+    await require("./pcb/browser-pour-cutout.cjs")(browser);
+    await require("./pcb/browser-keepout-restrictions.cjs")(browser);
+    await require("./pcb/browser-stackup-field-solver.cjs")(browser);
+    await require("./checks/browser-rule-check-selection.js")(browser);
+    await require("./analysis/browser-spice-plot.js")(browser);
     await require("./canvas/browser-dense-edit-refresh.js")(browser);
   }
 

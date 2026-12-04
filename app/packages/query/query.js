@@ -1459,7 +1459,7 @@ globalThis.WaffleQuery = (() => {
         debounceTimer = setTimeout(() => {
           debounceTimer = 0;
           if (disposed || requested !== epoch || kind.value !== "query") { resolve(); return; }
-          runValidation(requested, box.value, opts).finally(resolve);
+          runValidation(requested, box.value, opts).finally(() => resolve(undefined));
         }, delay);
       });
       pendingRun = p;
