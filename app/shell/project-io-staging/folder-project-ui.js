@@ -211,8 +211,21 @@ globalThis.WaffleFolderProjectUI = (() => {
   // host adopts the folder and once more before the editor does, committed with the adoption. fromSave: a Save
   // reopening its own project from the folder it just wrote, the same project ("save-reopen"), so nobody is asked.
   async function open(folder, ctx, options = {}) {
-    const reason = options.fromSave ? "save-reopen" : "switch";
-    const leave = ctx.leave?.({reason}) || globalThis.WaffleLeaveProject.begin(ctx.host(),{reason});
+    const H = folder.host || globalThis.WaffleHost;
+    const replacesNative = !options.fromSave && H === globalThis.WaffleHost && !!ctx.hasNativeFolder?.();
+    if (replacesNative) {
+      const nativeId = ctx.nativeFolderProjectId?.();
+      if (nativeId && nativeId !== ctx.host().activeProjectId?.()) {
+        if (!await ctx.host().activateProject?.(nativeId)) {
+          await H.folderClose?.({grant:folder.grant});
+          return false;
+        }
+      }
+    }
+    const adding = !options.fromSave && !replacesNative && !ctx.host().isStarter?.();
+    const reason = options.fromSave ? "save-reopen" : adding ? "activate" : "switch";
+    const leaveOpts = adding ? {reason, settled:true} : {reason};
+    const leave = ctx.leave?.(leaveOpts) || globalThis.WaffleLeaveProject.begin(ctx.host(),leaveOpts);
     try { return await opening(folder, ctx, leave, options); } finally { leave.cancel(); }
   }
   async function opening(folder, ctx, leave, {signal, current, fromSave = false, expectedProjectId} = {}) {
@@ -323,7 +336,7 @@ globalThis.WaffleFolderProjectUI = (() => {
         if (!restoredSplit) { restoredSplit = true; restoreSplit(session,ctx.host()); }
         checkRecovery();
       };
-      ctx.adopt(session, () => { off(); subscribed(); session.close().catch(() => {}); }, {fromSave});
+      ctx.adopt(session, () => { off(); subscribed(); session.close().catch(() => {}); }, {fromSave, nativeHost:H === globalThis.WaffleHost});
       leave.commit();
       timing?.ready();
       // A folder opened by Finder can be occluded from its first frame. WebKit suppresses rAF

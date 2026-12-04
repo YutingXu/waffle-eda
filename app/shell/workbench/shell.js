@@ -143,7 +143,7 @@ globalThis.WaffleShell = (() => {
   function roveItems(group, fromMarkup = false) {
     const tree = group.id === "projects-tree";
     const eligible = fromMarkup ? focusableFromMarkup : tree ? available : visible;
-    return Array.from(group.querySelectorAll(tree ? "summary, #documents > button" : ROVE))
+    return Array.from(group.querySelectorAll(tree ? "summary, :is(#documents,.project-documents) > button" : ROVE))
       .filter(n => (tree || n.closest("[role=toolbar]") === group) && eligible(n));
   }
   function roveSync(group, fromMarkup = false) {

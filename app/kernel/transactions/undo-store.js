@@ -1769,9 +1769,42 @@ globalThis.WaffleUndoStore = (() => {
     return changes(m, {live: true}).every(c => !c.replaced && !c.docAdded && !c.docRemoved && !c.keys?.length
       && !c.added?.length && !c.removed?.length && (c.modified || []).every(same));
   }
+  function park(p) {
+    if (p && (root?.ref === p || pending === p)) sync(p);
+    G.clearTimeout?.(timer); timer = 0; later = false; warming = 0;
+    const saved = {
+      root, log, base, logBytes, shadowBytes, dirty, settled, pending,
+      branches: branches.slice(), liveAct, liveFrom, H, F, liveState,
+      scope, warm, index, cleanFolder
+    };
+    root = null; log = []; base = 0; logBytes = shadowBytes = 0;
+    dirty = settled = false; scope = only = null; warm = false;
+    pending = null; branches.length = 0; liveAct = null; liveFrom = -1;
+    H = F = null; motionSince = null; liveState = null; cleanFolder = null;
+    index = new Map(); gap();
+    return saved;
+  }
+  function resume(saved, verifiedProject = null) {
+    G.clearTimeout?.(timer); timer = 0; later = false; warming = 0;
+    if (!saved) {
+      root = null; log = []; base = 0; logBytes = shadowBytes = 0;
+      dirty = settled = false; scope = only = null; warm = false;
+      for (const k in vs) vs[k] = 0; pending = null; branches.length = 0;
+      liveAct = null; liveFrom = -1; H = F = null; motionSince = null;
+      liveState = null; cleanFolder = verifiedProject; index = new Map(); gap(); emit();
+      return;
+    }
+    ({root, log, base, logBytes, shadowBytes, dirty, settled, pending,
+      liveAct, liveFrom, H, F, liveState, scope, warm, index, cleanFolder} = saved);
+    branches.length = 0; branches.push(...saved.branches);
+    only = null; motionSince = null;
+    gap();
+    if (root && !warm) warmLater();
+    emit();
+  }
   const encode = (p, meta = {}) => meta.live ? live() : mark(p, meta);
   const decode = (s, here) => here ? root?.ref ?? pending : rollback(s);
-  return Object.freeze({mark, checkpoint, jump, adopt, rollback, reject, touch, record, sync: p => sync(p), discard, encode, decode, tableCellEdit,tableItemSnapshot,
+  return Object.freeze({mark, checkpoint, jump, adopt, rollback, reject, touch, record, sync: p => sync(p), discard, park, resume, encode, decode, tableCellEdit,tableItemSnapshot,
     root: () => root?.ref ?? pending, changes,changeSummary, changed, recordedChanges, itemEdits, onlyRecordedItemUpdates, orderedItemChanges, documentItems, trackOverview, documentVersions, projectDocumentVersions, verifiedDocumentVersion, verifiedDocumentVersions, sheetEntry, duringEdit, hierarchyVersion, definitionVersion, familyVersion: () => familyVersion, unchanged, live, timeline, project, viewState, libraryAt, reviewMark, sinceReview, peerPatch, preserveLine, motion, find, fork: f => discard(f),
     action(id) { action = id ? {id: String(id), at: now()} : null; },
     current: () => liveAct, branches: () => branches.slice(),

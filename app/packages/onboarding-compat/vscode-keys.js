@@ -41,8 +41,17 @@ globalThis.WaffleVSKeys = (() => {
   const tabOf = id => doc.querySelector('#document-tabs [data-tab="' + CSS.escape(id) + '"]');
 
   // ------------------------------------------------------------------ document history
-  let mru = [], closed = [];
+  const projectTabs = new WeakMap();
+  let mru = [], closed = [], trackedProject = null;
+  function syncProjectTabs() {
+    const p = host?.project?.();
+    if (!p || p === trackedProject) return;
+    if (trackedProject) projectTabs.set(trackedProject, {mru, closed});
+    const saved = projectTabs.get(p) || {mru: [], closed: []};
+    trackedProject = p; mru = saved.mru; closed = saved.closed;
+  }
   function noteDocument() {
+    syncProjectTabs();
     const id = host?.currentId?.(); if (!id) return;
     const ids = new Set(docs().map(d => d.id));
     mru = [id, ...mru.filter(x => x !== id && ids.has(x))];
@@ -300,7 +309,17 @@ globalThis.WaffleVSKeys = (() => {
     on("rename-object", rename);
     for (const id of ["shortcuts", "cheatsheet"]) on(id, () => cheatsheet({previous: doc.activeElement}));
     for (let n = 1; n <= 9; n++) on("doc-tab-" + n, () => docTab(n));
-    h.on?.("document", noteDocument); noteDocument();
+    h.on?.("document", noteDocument);
+    h.on?.("replace", () => {
+      syncProjectTabs(); noteDocument();
+      const target = trackedProject;
+      queueMicrotask(() => {
+        if (host?.project?.() !== target) return;
+        const cur = host.currentId?.();
+        for (const id of closed) if (id !== cur) { const tab = tabOf(id); if (tab) tab.hidden = true; }
+      });
+    });
+    noteDocument();
     addEventListener("keydown", e => { track(e); noteKey(e); peekDown(e); }, true);
     addEventListener("keyup", e => { track(e); peekUp(e); }, true);
     const C = globalThis.WaffleNavCommon;

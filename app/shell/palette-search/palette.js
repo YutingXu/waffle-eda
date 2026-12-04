@@ -380,8 +380,12 @@ globalThis.WafflePalette = (() => {
   // their newest snapshot.
   function fileEntries() {
     const H = globalThis.WaffleHost, files = (typeof H?.recentFiles === "function" && H.recentFiles()) || [];
-    const out = files.slice(0, 20).map(f => ({key:"file:" + (f.path || f), kind:"file", label:String(f.name || f.path || f).split(/[\\/]/).pop(), detail:"Recent file · " + (f.path || f),
-      run:() => Promise.resolve(H?.openRecent?.(f,{activate:true})).then(list => { if (list?.length) host?.openFiles?.(list); }).catch(e => host?.info?.(e.message))}));
+    const openProjects = (host?.projects?.() || []).filter(p => !p.active && !p.starter).map(p => ({
+      key:"project:" + p.id, kind:"file", label:p.name, detail:"Open project in this window" + (p.dirty ? " · unsaved changes" : ""),
+      run:() => host?.activateProject?.(p.id)
+    }));
+    const out = [...openProjects, ...files.slice(0, 20).map(f => ({key:"file:" + (f.path || f), kind:"file", label:String(f.name || f.path || f).split(/[\\/]/).pop(), detail:"Recent file · " + (f.path || f),
+      run:() => Promise.resolve(H?.openRecent?.(f,{activate:true})).then(list => { if (list?.length) host?.openFiles?.(list); }).catch(e => host?.info?.(e.message))}))];
     const seen = new Set(files.map(f => f.path || f)), S = globalThis.WaffleAutosave;
     for (const r of (S?.recent?.() || []).slice(0, 20)) {
       if (r.path && seen.has(r.path)) continue;

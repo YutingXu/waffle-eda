@@ -432,16 +432,30 @@ globalThis.WaffleAutosave = (() => {
       if (L) await L.need(L.validatorsFor(p));
       try { return G.Waffle?.validate ? G.Waffle.validate(p) : p; } catch { throw invalid(); }
     }
+    function park() {
+      const hadPending = !!timer;
+      clearTimeout(timer); timer = 0; firstChange = 0; chunked = null;
+      const saved = {slot, anchor, head, hadPending};
+      slot = anchor = head = null;
+      return saved;
+    }
+    function resume(saved) {
+      clearTimeout(timer); timer = 0; firstChange = 0; chunked = null;
+      slot = saved?.slot ?? null; anchor = saved?.anchor ?? null; head = saved?.head ?? null;
+      touch({slot});
+      if (saved?.hadPending && host?.isDirty?.()) schedule();
+    }
     function detach(p) { slot = "copy:" + SESSION + "-" + (++detachedCount); anchor = p.documents[0]?.id || null; head = null; }
-    async function restore(id, {copy = false, force = false, atLaunch = false, current} = {}) {
+    async function restore(id, {copy = false, force = false, atLaunch = false, add = false, current} = {}) {
       const timing = G.WaffleDiagnostics?.performance?.begin("project","load");
       let outcome = "failed";
       try {
         const {meta, json} = await readData(id), p = await projectFrom(json);
         if (copy) p.name = String(p.name || "Untitled") + " (recovered)";
-        if (!host?.replaceProject) throw Error("This editor build can't restore projects.");
+        const open = add && host?.openProject ? host.openProject : host?.replaceProject;
+        if (!open) throw Error("This editor build can't restore projects.");
         if (atLaunch && (G.__waffleOpeningProject || host.isStarter?.() === false) ||
-            !await host.replaceProject(p, {copy, force, dirty: copy || meta.dirty, current})) {
+            !await open(p, {copy, force, dirty: copy || meta.dirty, current})) {
           outcome = "cancelled";
           return false;
         }
@@ -462,7 +476,7 @@ globalThis.WaffleAutosave = (() => {
       const list = (await allMetas()).filter(m => m.slot === s).sort((a, b) => b.ts - a.ts);
       const id = list[0]?.id || rec?.latest;
       if (!id) throw Error("That project is no longer in recovery storage.");
-      return restore(id);
+      return restore(id, {add: true});
     }
     // Each editor window holds a Web Lock named after its session until it closes or crashes.
     const LOCK = "waffle-editor-draft-session:", locks = "locks" in env ? env.locks : G.navigator?.locks;
@@ -591,7 +605,7 @@ globalThis.WaffleAutosave = (() => {
       later(() => boot().catch(e => host.info?.("Recovery storage: " + e.message)));
     }
     const self = {
-      retain, decide, decideRestart, plan, fmtSize, fmtTime, schedule, flush, closed, save, detach, attach, boot, launchHome, restore, openRecent, openRecovery, openBrowser, dismiss,
+      retain, decide, decideRestart, plan, fmtSize, fmtTime, schedule, flush, closed, save, park, resume, detach, attach, boot, launchHome, restore, openRecent, openRecovery, openBrowser, dismiss,
       // Stable API: one snapshot's metadata and project text, whatever the storage layout (chunks
       // shared between snapshots, numbered parts, or localStorage). Rejects when it is gone.
       read: id => readData(id).then(({meta, json}) => ({meta, text: json})),

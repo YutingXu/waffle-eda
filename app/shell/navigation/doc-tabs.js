@@ -53,11 +53,13 @@ globalThis.WaffleDocTabs = (() => {
   // The JSON of each document at the last clean moment (a save, an open, a clean derive). null: unknown, so
   // every document counts as changed while the project is unsaved.
   let host = null, base = null, baseFor = null, pending = 0;
+  const bases = new WeakMap();
   function capture() {
     pending = 0;
     if (!host || host.folderProject?.() || host.isDirty?.()) { base = null; return; }
     const p = host.project();
     base = new Map(p.documents.map(d => [d.id, JSON.stringify(d)])); baseFor = p;
+    bases.set(p, base);
   }
   const later = () => { if (pending) return; const I = globalThis.WaffleIdle; pending = 1; if (I?.idle) I.idle(capture, {timeout: 500}); else setTimeout(capture, 0); };
   const known = id => base && baseFor === host?.project() && base.has(id);
@@ -182,7 +184,7 @@ globalThis.WaffleDocTabs = (() => {
     if (host === h) return;
     host = h;
     h.on?.("dirty", v => { if (!v) later(); else if (pending) pending = 0; });
-    h.on?.("replace", () => { base = null; if (!h.isDirty?.()) later(); });
+    h.on?.("replace", () => { const p = h.project(); base = bases.get(p) || null; baseFor = base ? p : null; if (!base && !h.isDirty?.()) later(); });
     capture();
   }
   if (globalThis.WaffleNavHost) attach(globalThis.WaffleNavHost); else globalThis.WaffleNavCommon?.ready?.(attach);

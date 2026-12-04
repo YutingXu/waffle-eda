@@ -11,8 +11,26 @@ globalThis.WaffleWorkbench = (() => {
     return () => {};
   };
   const tablist=document.getElementById("document-tabs"),stage=document.getElementById("canvas-stage"),explorer=document.getElementById("documents"),explorerPane=document.getElementById("navigator");
-  const projectEntry=explorer?.closest(".project-entry"), projectOwners=new WeakMap();
-  const projectMenus=projectEntry?.querySelectorAll("[data-project-menu]") || [];
+  const projectEntry=explorer?.closest(".project-entry"), projectsBody=projectEntry?.parentElement, projectOwners=new WeakMap();
+  const projectEntryTemplate=projectEntry?.cloneNode(true);
+  if(projectEntryTemplate){
+    projectEntryTemplate.querySelector("#project-name")?.removeAttribute("id");
+    const docs=projectEntryTemplate.querySelector("#documents");
+    if(docs){docs.removeAttribute("id");docs.replaceChildren();}
+  }
+  const projectEntries=new Map();
+  let initialProjectEntry=projectEntry, activateProjectFn=null;
+  function wrapProjectEntry(root){
+    return {
+      root, details:root.querySelector(".project-tree"),
+      summary:root.querySelector(".project-tree > summary"),
+      title:root.querySelector(".project-tree > summary > .tree-label"),
+      docs:root.querySelector(".project-documents")||root.querySelector("#documents"),
+      addBtn:root.querySelector('[data-project-menu="add"]'),
+      moreBtn:root.querySelector('[data-project-menu="more"]'),
+      dirtyDot:null, menuName:null
+    };
+  }
   const menus=Array.from(document.querySelectorAll(".work-menu"));
   // Without calc-size() (WebKit), shell/ui/whole-pixels.js rounds tabs and menus up as style.css does.
   const roundsInCSS=!globalThis.ResizeObserver||globalThis.CSS?.supports?.("inline-size","calc-size(max-content, size)")!==false;
@@ -60,7 +78,7 @@ globalThis.WaffleWorkbench = (() => {
   const componentsAction = () => globalThis.WaffleNavCommon?.ready?.(host => host.registerAction?.("components-panel", () => togglePanel("components")));
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", componentsAction, {once:true}); else queueMicrotask(componentsAction);
   function explorerTarget(e) {
-    return e.target.closest?.("#documents [data-doc], #document-tabs [data-tab], .pane-tabs [data-tab], .project-tree summary, .panel-projects") ||
+    return e.target.closest?.(":is(#documents,.project-documents) [data-doc], #document-tabs [data-tab], .pane-tabs [data-tab], .project-tree summary, .panel-projects") ||
       (e.target === explorerPane ? explorerPane.firstElementChild : null) || // the empty left pane, as in Altium
       emptyProjectsDock(e.target) || projectsTab(e.target);
   }
@@ -86,9 +104,11 @@ globalThis.WaffleWorkbench = (() => {
     rightPress = null;
     const prior = keyboard || !press ? target : before?.isConnected && before !== document.body ? before : null;
     if (!host) return;
-    const entry = target.closest(".project-entry"), project = entry ? projectOwners.get(entry) : host.project();
-    if (project && host.project() === project) globalThis.WaffleLazy.need("WaffleContextMenu").then(
-      menu => menu.explorer(host, target, x, y, {project, returnFocus:prior, pointer:!keyboard}), error => host.info(error.message));
+    const entry = target.closest(".project-entry"), owner = entry ? projectOwners.get(entry) : null;
+    const project = owner?.project ?? host.project(), projectId = owner?.id ?? host.activeProjectId?.();
+    const open = !owner || (host.projects ? host.projects().some(p => p.project === project) : host.project() === project);
+    if (project && open) globalThis.WaffleLazy.need("WaffleContextMenu").then(
+      menu => menu.explorer(host, target, x, y, {project, projectId, returnFocus:prior, pointer:!keyboard}), error => host.info(error.message));
   }
   // Read before the press focuses the row (Chrome focuses on mousedown; WebKit does not). A press while a
   // menu is open keeps the focus from before that menu.
@@ -360,9 +380,12 @@ globalThis.WaffleWorkbench = (() => {
   }
   globalThis.WaffleKeymap?.onChange(()=>menuHints(document.body.dataset.kind));
   let tabDocuments, tabOrder = [];
+  const tabOrders = new WeakMap();
   const spatial = () => globalThis.WaffleSpatialMotion;
   const bindTabMotion = motion => motion?.tabs(tablist, order => {
     tabOrder = order;
+    const p = globalThis.WaffleNavHost?.project?.();
+    if (p) tabOrders.set(p, order);
     globalThis.WaffleDocViews?.rememberOrder(tablist);
   });
   tablist.addEventListener("pointerenter", () => {
@@ -370,6 +393,8 @@ globalThis.WaffleWorkbench = (() => {
     else globalThis.WaffleLazy?.need("WaffleSpatialMotion").then(bindTabMotion, () => {});
   }, {once:true});
   function syncTabs(documents,id) {
+    const p = globalThis.WaffleNavHost?.project?.();
+    if (p) tabOrder = tabOrders.get(p) || [];
     const motion = spatial();
     const order = motion?.dragOrder(tablist) || tabOrder;
     if (order.length) {
@@ -378,6 +403,7 @@ globalThis.WaffleWorkbench = (() => {
       const known = new Set(preferred.map(doc => doc.id));
       documents = [...preferred,...documents.filter(doc => !known.has(doc.id))];
       tabOrder = tabOrder.filter(key => byId.has(key));
+      if (p) tabOrders.set(p, tabOrder);
     }
     const moved = tabDocuments && (tabDocuments.length !== documents.length ||
       documents.some((doc,index) => tabDocuments[index].id !== doc.id));
@@ -421,30 +447,99 @@ globalThis.WaffleWorkbench = (() => {
     currentId=id;
     if(focused&&tablist.contains(focused)&&document.activeElement!==focused)focused.focus({preventScroll:true});
   }
-  for (const trigger of projectMenus) trigger.addEventListener("click", () => {
-    const host = globalThis.WaffleNavHost, project = projectOwners.get(trigger.closest(".project-entry"));
-    if (project && host?.project() === project) globalThis.WaffleLazy.need("WaffleContextMenu").then(
-      menu => menu.projectActions(host, trigger, project), error => host.info(error.message));
-  });
-  let treeLoading, latestExplorer, projectMenuName;
-  function syncExplorer(...args) {
-    if (!explorer) return;
-    const [project] = args, name = project.name || "Untitled";
-    if (projectEntry) projectOwners.set(projectEntry, project);
-    if (projectMenuName !== name) {
-      projectMenuName = name;
-      for (const button of projectMenus) {
-        const add = button.dataset.projectMenu === "add";
-        const label = globalThis.WaffleI18n?.t(add ? "project.add_to" : "project.actions_for", {name}) ||
-          (add ? "Add to " + name : "Project actions for " + name);
-        button.setAttribute("aria-label", label);
-        button.dataset.tooltipLabel = label;
-      }
+  projectsBody?.addEventListener("click", event => {
+    const trigger = event.target.closest?.("[data-project-menu]");
+    if (trigger) {
+      const host = globalThis.WaffleNavHost, owner = projectOwners.get(trigger.closest(".project-entry"));
+      if (owner?.project && host) globalThis.WaffleLazy.need("WaffleContextMenu").then(
+        menu => menu.projectActions(host, trigger, owner.project, owner.id), error => host.info(error.message));
+      return;
     }
-    latestExplorer = args;
-    const show = tree => tree.syncPanel(explorer, documentIcon, ...latestExplorer);
+    const summary = event.target.closest?.(".project-tree > summary");
+    if (!summary) return;
+    const chevron = summary.querySelector(".tree-chevron")?.getBoundingClientRect();
+    const hitChevron = !!(chevron && event.detail > 0 && event.clientX >= chevron.left - 4 && event.clientX <= chevron.right + 4);
+    if (hitChevron) return;
+    const entry = summary.closest(".project-entry"), owner = entry && projectOwners.get(entry);
+    if (entry?.dataset.active === "false" && owner?.id) {
+      event.preventDefault();
+      if (summary.parentElement) summary.parentElement.open = true;
+      activateProjectFn?.(owner.id);
+    }
+  });
+  let treeLoading, latestExplorer;
+  function updateProjectEntryLabels(dom, name) {
+    if (dom.title && dom.title.textContent !== name) dom.title.textContent = name;
+    if (dom.menuName === name) return;
+    dom.menuName = name;
+    for (const button of [dom.addBtn, dom.moreBtn]) {
+      if (!button) continue;
+      const add = button.dataset.projectMenu === "add";
+      const label = globalThis.WaffleI18n?.t(add ? "project.add_to" : "project.actions_for", {name}) ||
+        (add ? "Add to " + name : "Project actions for " + name);
+      button.setAttribute("aria-label", label);
+      button.dataset.tooltipLabel = label;
+    }
+  }
+  function reconcileProjectEntries(list, select, activate) {
+    if (!projectsBody || !projectEntryTemplate) return [];
+    const keep = new Set(), multi = list.length > 1, pairs = [];
+    let cursor = projectsBody.firstElementChild;
+    for (const item of list) {
+      keep.add(item.id);
+      let dom = projectEntries.get(item.id);
+      if (!dom) {
+        const root = initialProjectEntry || (projectsBody.ownerDocument || document).importNode(projectEntryTemplate, true);
+        initialProjectEntry = null;
+        dom = wrapProjectEntry(root);
+        projectEntries.set(item.id, dom);
+      }
+      if (dom.root === cursor) cursor = cursor.nextElementSibling;
+      else projectsBody.insertBefore(dom.root, cursor);
+      dom.root.dataset.projectId = item.id;
+      dom.root.dataset.active = String(!!item.active);
+      dom.root.dataset.dirty = String(!!item.dirty);
+      if (dom.title) {
+        if (item.active) { if (dom.title.id !== "project-name") dom.title.id = "project-name"; }
+        else if (dom.title.id === "project-name") dom.title.removeAttribute("id");
+      }
+      if (dom.docs) {
+        if (item.active) { if (dom.docs.id !== "documents") dom.docs.id = "documents"; }
+        else if (dom.docs.id === "documents") dom.docs.removeAttribute("id");
+      }
+      if (multi && item.dirty) {
+        if (!dom.dirtyDot && dom.summary) {
+          const dot = (dom.summary.ownerDocument || document).createElement("span");
+          dot.className = "ui-dot project-dirty-dot"; dot.dataset.tone = "accent"; dot.setAttribute("aria-hidden", "true");
+          dom.summary.append(dot); dom.dirtyDot = dot;
+        }
+      } else if (dom.dirtyDot) { dom.dirtyDot.remove(); dom.dirtyDot = null; }
+      updateProjectEntryLabels(dom, item.name || item.project.name || "Untitled");
+      projectOwners.set(dom.root, item);
+      const onSelect = item.active ? select : docId => activate?.(item.id, docId);
+      pairs.push([dom, item, onSelect]);
+    }
+    for (const [id, dom] of projectEntries) if (!keep.has(id)) {
+      dom.root.remove();
+      projectEntries.delete(id);
+    }
+    return pairs;
+  }
+  function syncExplorer(project, id, select, revision, refs, projectsList, activate) {
+    if (!explorer && !projectsBody) return;
+    if (activate) activateProjectFn = activate;
+    const list = Array.isArray(projectsList) && projectsList.length ? projectsList :
+      [{id: projectEntries.keys().next().value || "primary", project, name: project.name || "Untitled", dirty: false, active: true, currentId: id, revision, refs}];
+    const pairs = reconcileProjectEntries(list, select, activateProjectFn);
+    latestExplorer = {pairs};
+    const show = tree => {
+      for (const [dom, item, onSelect] of latestExplorer.pairs) {
+        if (!dom.docs) continue;
+        tree.syncPanel(dom.docs, documentIcon, item.project, item.active ? item.currentId : null, onSelect, item.revision, item.refs);
+      }
+    };
     if (globalThis.WaffleProjectTree) show(WaffleProjectTree);
-    else if (!treeLoading && !globalThis.WaffleNavHost?.isStarter?.()) {
+    else if (!treeLoading && (!globalThis.WaffleNavHost?.isStarter?.() || list.length > 1)) {
       treeLoading = globalThis.WaffleLazy?.need("WaffleProjectTree").then(tree => {treeLoading = null; show(tree);},
         e => {treeLoading = null; globalThis.WaffleNavHost?.info(e.message);});
     }

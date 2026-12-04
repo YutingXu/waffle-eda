@@ -347,7 +347,7 @@ globalThis.WaffleContextMenu = (() => {
       const [label, action, o = {}] = e;
       if (o.kind && o.kind !== ctx.kind) continue;
       if (o.when && ctx.item !== undefined && !o.when(ctx, action)) continue;
-      out.push({label:o.label && ctx.item !== undefined ? o.label(ctx) : label, action, run:o.run, enabled:!o.enabled || ctx.item === undefined || o.enabled(ctx),
+      out.push({label:o.label && ctx.item !== undefined ? o.label(ctx) : label, action, run:o.run, keepInactive:!!o.keepInactive, enabled:!o.enabled || ctx.item === undefined || o.enabled(ctx),
         checked:o.check && ctx.item !== undefined ? !!o.check(ctx, action) : null});
     }
     return trim(out);
@@ -464,8 +464,14 @@ globalThis.WaffleContextMenu = (() => {
       NC().shortcutBadge(b, e.action && K?.hintKey(e.action, kind));
       b.onclick = () => {
         close();
-        const run = () => {
-          if (ctx.project && ctx.host.project() !== ctx.project) return;
+        const run = async () => {
+          if (ctx.project) {
+            const open = ctx.host.projects ? ctx.host.projects().some(p => p.project === ctx.project) : ctx.host.project() === ctx.project;
+            if (!open) return;
+            if (ctx.host.project() !== ctx.project && !e.keepInactive) {
+              if (!ctx.projectId || !await ctx.host.activateProject?.(ctx.projectId) || ctx.host.project() !== ctx.project) return;
+            }
+          }
           try {e.run ? e.run(ctx, e.action) : ctx.host.act(e.action);} catch (err) {ctx.host.info(err.message);}
         };
         const L = globalThis.WaffleLazy, modules = ctx.project && !e.run && L?.forAction(e.action, kind);
@@ -532,17 +538,22 @@ globalThis.WaffleContextMenu = (() => {
   }
   function explorer(host, target, x, y, opts = {}) {
     const project = opts.project ?? host.project();
-    if (!target.isConnected || host.project() !== project) return;
+    const projectId = opts.projectId ?? (host.project() === project ? host.activeProjectId?.() : host.projects?.().find(p => p.project === project)?.id);
+    const active = host.project() === project;
+    const isOpen = active || !!host.projects?.().some(p => p.project === project);
+    if (!target.isConnected || !isOpen) return;
     const id = target.dataset.doc || target.dataset.tab;
-    const doc = id && host.docById(id), H = globalThis.WaffleHost, starter = !!host.isStarter?.();
-    const grant = host.folderProject?.()?.grant;
+    const entry = projectId ? host.projects?.().find(p => p.id === projectId) : null;
+    const doc = id && (active ? host.docById(id) : project.documents.find(d => d.id === id) || entry?.refs?.documents?.find(d => d.id === id));
+    const H = globalThis.WaffleHost, starter = active && (host.projects?.()?.length || 1) <= 1 && !!host.isStarter?.();
+    const grant = active ? host.folderProject?.()?.grant : host.projectEntryInfo?.(projectId)?.folderProject?.grant;
     const onDocument = action => () => { host.selectDocument(id); host.act(action); };
     const compare = fn => () => globalThis.WaffleLazy.need("WaffleDiffView").then(fn, e => host.info(e.message));
-    const reveal = revealable(host) ? [["Reveal in Finder", "reveal-project"]] : [];
+    const reveal = revealable(host, projectId) ? [["Reveal in Finder", "reveal-project"]] : [];
     const save = [["Save Project", "save"], ["Save Project As…", "save-as"]];
     // A document tab (the document strip or a split pane's strip, split-tabs.js): Altium's Close commands
     // first (doc-tabs.js, lazy), counted in the strip the tab is in.
-    const strip = doc && target.dataset.tab ? target.closest?.(".pane-tabs, #document-tabs") : null;
+    const strip = active && doc && target.dataset.tab ? target.closest?.(".pane-tabs, #document-tabs") : null;
     const tabs = strip ? [...strip.querySelectorAll("[data-tab]")].filter(n => !n.hidden).map(n => n.dataset.tab) : [], at = tabs.indexOf(id);
     const pane = strip?.classList.contains("pane-tabs") ? +strip.dataset.pane : null, kinds = tabs.map(x => host.docById(x)?.kind);
     const close = cmd => () => globalThis.WaffleLazy.need("WaffleDocTabs").then(T => T.run(host, cmd, {id, pane}), e => host.info(e.message));
@@ -558,7 +569,7 @@ globalThis.WaffleContextMenu = (() => {
       ["Close Saved Documents", "close-saved", {run:close("saved")}],
       SEP, ...detach(id, strip)] : [];
     const actions = doc ? [...closing,
-      ["Open Document", "select", {run:() => host.selectDocument(id)}],
+      ["Open Document", "select", active ? {run:() => host.selectDocument(id)} : {keepInactive:true, run:() => host.activateProject?.(projectId, {docId:id})}],
       ["Rename Document…", "rename-document", {run:onDocument("rename-document")}],
       SEP, ...save, ...reveal,
       SEP,
@@ -568,72 +579,108 @@ globalThis.WaffleContextMenu = (() => {
       ...(doc.kind === "pcb" ? [["Run Design Rule Check", "drc", {run:onDocument("drc")}]]
         : doc.kind === "schematic" ? [["Validate Project (ERC)", "compile", {run:onDocument("compile")}]] : [])
     ] : [
+      ...(!active ? [["Switch to Project", "activate-project", {keepInactive:true, run:() => host.activateProject?.(projectId)}], SEP] : []),
       ["Validate Project", "compile"],
       SEP,
       sub("Add New to Project", [["Schematic Sheet…", "add-schematic"], ["PCB Layout…", "add-pcb"], ["Drawing…", "add-drawing"]]),
       ["Add Existing to Project…", "add-existing"],
       SEP, ...save, ...reveal,
-      SEP, ...projectControl(starter),
+      SEP, ...projectControl(starter, active ? null : projectId),
       SEP,
       ["Compare Revisions…", "diff-compare"],
       SEP,
       ["Project Options…", "erc"]
     ];
-    const ctx = {host, project, doc:doc || host.doc(), item:null};
+    const ctx = {host, project, projectId, doc:doc || (active ? host.doc() : project.documents[0]), item:null};
     const menu = popup(ctx, resolve(actions, ctx), doc?.name || (starter ? "Untitled" : project.name), x, y,
       opts.returnFocus === undefined ? target : opts.returnFocus, false, false, !!opts.pointer, target);
     if (target.matches?.("[data-doc], [data-tab], summary")) {marked = target; target.setAttribute("data-context-target", "");}
     return menu;
   }
   // The File menu's project commands (same actions, so the same shortcuts and handlers).
-  function projectControl(starter) {
-    return [["New Project…", "new"], ["Open Project…", "open"], SEP, ["Close Project", "close-project", {enabled:() => !starter}]];
+  function projectControl(starter, inactiveId = null) {
+    return [
+      ["New Project…", "new", {keepInactive:true}],
+      ["Open Project…", "open", {keepInactive:true}],
+      SEP,
+      inactiveId
+        ? ["Close Project", "close-project", {keepInactive:true, enabled:() => !starter, run:ctx => closeProject(ctx.host, inactiveId)}]
+        : ["Close Project", "close-project", {enabled:() => !starter}]
+    ];
   }
-  function projectActions(host, trigger, project) {
-    if (host.project() !== project || !trigger.isConnected || !trigger.getClientRects().length) return;
+  function projectActions(host, trigger, project, projectId = null) {
+    const active = host.project() === project;
+    const isOpen = active || !!host.projects?.().some(p => p.project === project);
+    if (!isOpen || !trigger.isConnected || !trigger.getClientRects().length) return;
     if (root && back === trigger) {close(); return;}
-    const ctx = {host, project, doc:host.doc(), item:null};
+    const pid = projectId ?? (active ? host.activeProjectId?.() : host.projects?.().find(p => p.project === project)?.id);
+    const starter = active && (host.projects?.()?.length || 1) <= 1 && !!host.isStarter?.();
+    const ctx = {host, project, projectId:pid, doc:active ? host.doc() : project.documents[0], item:null};
     const add = trigger.dataset.projectMenu === "add";
     const actions = add ? [
       ["Add New Schematic…", "add-schematic"], ["Add New PCB…", "add-pcb"], ["Add New Drawing…", "add-drawing"],
       SEP, ["Add Existing to Project…", "add-existing"],
-      SEP, ...projectControl(!!host.isStarter?.()),
+      SEP, ...projectControl(starter, active ? null : pid),
     ] : [
+      ...(!active ? [["Switch to Project", "activate-project", {keepInactive:true, run:() => host.activateProject?.(pid)}], SEP] : []),
       ["Validate Project", "compile"], ["Project Options…", "erc"],
-      ...(importable(host) ? [["Import Report", "import-report"]] : []),
-      ...(revealable(host) ? [["Reveal in Finder", "reveal-project"]] : []),
+      ...(importable(host, project) ? [["Import Report", "import-report"]] : []),
+      ...(revealable(host, pid) ? [["Reveal in Finder", "reveal-project"]] : []),
     ];
     const list = resolve(actions, ctx);
     if (!add) {
       const label = globalThis.WaffleProjectTree?.connectionLabel(project) ?? t("project.connection_scope", {value:"Global"});
-      list.unshift({label, action:"project-connection-scope", enabled:true, run:() => globalThis.WaffleLazy.need(["WaffleProjectConnections", "WaffleRules"])
-        .then(() => host.project() === project && globalThis.WaffleProjectConnections.open(host)).catch(error => host.info(error.message))}, SEP);
+      const item = {label, action:"project-connection-scope", enabled:true, run:() => globalThis.WaffleLazy.need(["WaffleProjectConnections", "WaffleRules"])
+        .then(() => host.project() === project && globalThis.WaffleProjectConnections.open(host)).catch(error => host.info(error.message))};
+      const at = !active ? 2 : 0;
+      list.splice(at, 0, item, SEP);
     }
     const box = trigger.getBoundingClientRect();
     popup(ctx, list, trigger.getAttribute("aria-label"), box.left, box.bottom, trigger, true);
     hang(trigger);
   }
   // An imported design keeps its import report here and in Reports, not in Properties.
-  function importable(host) {
-    const R = globalThis.WaffleImportReports, project = host.project?.();
+  function importable(host, target = null) {
+    const R = globalThis.WaffleImportReports, project = target || host.project?.();
+    if (target && target !== host.project?.()) return !!(project?.importNotes?.length || project?.documents?.some(d => d.sourceName || d.sourceRules?.length || d.notes?.length));
     return R ? R.available() : !!(project?.importNotes?.length || project?.documents?.some(d => d.sourceName || d.sourceRules?.length || d.notes?.length));
   }
-  function revealable(host) {
-    const H = globalThis.WaffleHost, grant = host.folderProject?.()?.grant;
+  function revealable(host, projectId = null) {
+    const H = globalThis.WaffleHost;
+    const grant = projectId && projectId !== host.activeProjectId?.()
+      ? host.projectEntryInfo?.(projectId)?.folderProject?.grant : host.folderProject?.()?.grant;
     return !!(H?.canRevealProject && H.revealProject && grant && grant === H.folderGitGrant);
   }
 
   // ------------------------------------------------------------------ project actions
   // Close Project: one leave-project transaction (shell/project-io-staging/leave-project.js, reason "close"). Editor tabs, notes and
-  // notebook editors ask first, then a foreign import's review, then this dialog (Save, Don’t Save, Cancel); the
-  // window then returns to the empty starter and Home. Answers only record: a Discard deletes the import's recovery
-  // copy at the commit, so a later Cancel keeps it. The closed project is no longer reopened at the next launch.
-  async function closeProject(host) {
-    if (host.isStarter?.()) return true;
+  // notebook editors ask first, then a foreign import's review, then this dialog (Save, Don’t Save, Cancel); when
+  // other projects are open in the window, closing switches to an adjacent open project; closing the last project
+  // returns to the empty starter and Home. Answers only record: a Discard deletes the import's recovery copy at
+  // the commit, so a later Cancel keeps it. The closed project is no longer reopened at the next launch.
+  async function closeProject(host, targetId = null) {
+    const list = host.projects?.() || [];
+    if (list.length <= 1 && host.isStarter?.()) return true;
+    const entry = targetId ? host.projectEntryInfo?.(targetId) : host.projectEntryInfo?.();
+    if (entry && !entry.active) {
+      if (!entry.dirty && !entry.imported) {
+        if (!host.closeProjectEntry?.(entry.id)) return false;
+        host.info?.("Closed " + entry.name);
+        return true;
+      }
+      if (!await host.activateProject?.(entry.id)) return false;
+    }
     const name = host.project().name || "Untitled";
     const t = globalThis.WaffleLeaveProject.begin(host, {reason:"close", prompt});
     try {
       if (!await t.ask()) return false;
+      if ((host.projects?.()?.length || 1) > 1) {
+        if (!await t.ready() || !t.current()) return false;
+        if (!host.closeProjectEntry?.(host.activeProjectId?.())) return false;
+        t.commit();
+        host.info?.("Closed " + name);
+        return true;
+      }
       const empty = globalThis.Waffle.project("Untitled", globalThis.WaffleParts?.catalogue || []);
       if (!t.current() || !await host.replaceProject(empty, {copy:true, starter:true, leave:t, current:t.current, closeProject:true})) return false;
       globalThis.WaffleAutosave?.closed?.();
