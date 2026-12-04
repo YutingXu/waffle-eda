@@ -22,6 +22,9 @@ if (!globalThis.WaffleLibraryPairing && typeof require === "function") require("
 //   shape.alt (true: De Morgan view only, false: normal view only), symbol.parts (gate
 //   count), symbol.alternate (has a De Morgan view), shape.pinArt (derived from pins).
 //   placed item.part / item.alt choose the gate and view (Waffle.gate filters them).
+//   pin.<format>Electrical (e.g. kicadElectrical "power_out"): an importer's finer type
+//   that the 0..7 enum folds away; it is valid only for the electrical type the importer
+//   wrote, so setPinElectrical drops it whenever the user sets a type.
 globalThis.WaffleLibrary = (() => {
   const A = globalThis.Waffle;
   const ELECTRICAL = ["Input", "I/O", "Output", "Open Collector", "Passive", "HiZ", "Open Emitter", "Power"];
@@ -44,6 +47,15 @@ globalThis.WaffleLibrary = (() => {
     if (t && t in map) return map[t];
     if (/^\d$/.test(t) && +t <= 7) return +t;
     return inferElectrical(name);
+  }
+  // The user set a pin's type: store it and drop every format's import-only type hint
+  // (pin.<format>Electrical, also inside an editor-model pin's `extra`).
+  const ELECTRICAL_HINT = /^[a-z][a-zA-Z0-9]*Electrical$/;
+  function setPinElectrical(pin, code) {
+    pin.electrical = code;
+    for (const o of [pin, pin.extra]) if (isObj(o)) for (const k of Object.keys(o)) if (ELECTRICAL_HINT.test(k)) delete o[k];
+    if (isObj(pin.extra) && !Object.keys(pin.extra).length) delete pin.extra;
+    return pin;
   }
   function inferElectrical(name) {
     const n = String(name || "").trim().replace(/^[~!/]|[#*]$|_?n$/i, m => m === "_n" || m === "_N" ? "" : "").replace(/^~/, "");
@@ -1963,7 +1975,7 @@ globalThis.WaffleLibrary = (() => {
     else setTimeout(registerCommands, 0);
   }
 
-  return Object.freeze({ELECTRICAL, electricalCode, inferElectrical, parseTable, pinsFromTable, tableFromPins, symbolFromPins, symbolFromGates, buildSymbol, symbolModel, symbolForFootprint,
+  return Object.freeze({ELECTRICAL, electricalCode, setPinElectrical, inferElectrical, parseTable, pinsFromTable, tableFromPins, symbolFromPins, symbolFromGates, buildSymbol, symbolModel, symbolForFootprint,
     createFootprint, createSymbol, gateLetter, scrub, defHash, kiCadCredit, portableSource, portableDefinition, libraryFile, readLibraryFile, compareLands, landChanges, sourceChanges, modelChange, diffDefs, libraryRefFor, fromLibrary, sameLibrary, addFromLibrary, libraryStatus, checkUpdate, updateFromLibrary, saveToLibrary, sourceStore,
     pinGeometry, checkFootprint, validateDef, usage, duplicate, remove, rewire, updateParts, replaceDef, similar, search, facts, uniqueName,
     ui, workflows, panelApi, mountPanel, togglePanel, focusPanel, reveal: (def, source) => panel?.reveal(def, source), commitDef, showDiff, checkLibrary, stateText, openLibraryFile, openPortableFiles, readPortable, exportLibrary, manageLibraries, openWizard, openFootprintEditor, openSymbolEditor, registerCommands});

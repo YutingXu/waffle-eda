@@ -277,4 +277,60 @@ function makeProject() {
   assert.equal(richNote.text, "Sheet {sheet.Title} check {@R99}", "item.text projection preserves field delimiters");
 }
 
-console.log("PASS mentions unit: people, completion ranking, targets, live note fields, pin/sheet follow, todo backlinks, atomic swap re-annotation, multi-sheet isolation");
+// 7. Cold-start savedView/slide mention jump loads real WaffleLinksDesktop on demand and calls reveal(),
+//    falling back to camera restore when butter.savedViews is disabled.
+(async () => {
+  const { project, schMain } = makeProject();
+  const prevPrefs = globalThis.WafflePrefs, prevLazy = globalThis.WaffleLazy, prevDesktop = globalThis.WaffleLinksDesktop, prevButterEditor = globalThis.WaffleButterEditor;
+  const applied = [], needed = [], selectedDocs = [], cameras = [];
+  let savedViewsEnabled = true;
+  project.savedViews = [{id: "sv-cold-1", name: "Power view", documentId: schMain.id, camera: {center: [12, 34], scale: 2, referenceScale: 2, flipped: false, rotationRadians: 0}}];
+  try {
+    delete globalThis.WaffleLinksDesktop;
+    globalThis.WafflePrefs = { get: key => key === "butter.links" || (key === "butter.savedViews" && savedViewsEnabled) };
+    globalThis.WaffleButterEditor = {
+      async apply(command, args) { applied.push({command, args}); return {result: {status: "ready"}}; }
+    };
+    globalThis.WaffleLazy = {
+      modules: () => ["WaffleLinksDesktop"],
+      async need(name) {
+        needed.push(name);
+        if (name === "WaffleLinksDesktop") {
+          require(appFile("links-desktop.js"));
+          return globalThis.WaffleLinksDesktop;
+        }
+        return null;
+      }
+    };
+    const host = {
+      project: () => project, doc: () => schMain, currentId: () => schMain.id,
+      selectDocument: async id => { selectedDocs.push(id); },
+      view: () => ({ restoreCamera: cam => { cameras.push(cam); } }),
+      redraw: () => {}
+    };
+    // Disabled savedViews (while butter.links is on): jump skips loading WaffleLinksDesktop and falls back to camera restore.
+    savedViewsEnabled = false;
+    const okFallback = await M.jump(host, {kind: "savedView", objectId: "sv-cold-1", docId: schMain.id, label: "Power view"});
+    assert.equal(okFallback, true);
+    assert.deepEqual(needed, [], "disabled savedViews does not load WaffleLinksDesktop");
+    assert.equal(applied.length, 0, "disabled savedViews does not invoke butter.savedViews.apply");
+    assert.deepEqual(selectedDocs, [schMain.id], "fallback selects target document");
+    assert.equal(cameras.length, 1, "fallback restores savedView camera");
+    assert.deepEqual([cameras[0].cx, cameras[0].cy, cameras[0].scale], [12, 34, 2]);
+
+    // Enabled savedViews: cold-start jump loads real WaffleLinksDesktop and invokes reveal() -> butter.savedViews.apply.
+    savedViewsEnabled = true;
+    const okEnabled = await M.jump(host, {kind: "savedView", objectId: "sv-cold-1", docId: schMain.id, label: "Power view"});
+    assert.equal(okEnabled, true);
+    assert.equal(typeof globalThis.WaffleLinksDesktop?.reveal, "function", "real WaffleLinksDesktop exports reveal");
+    assert.deepEqual(needed, ["WaffleLinksDesktop"]);
+    assert.deepEqual(applied, [{command: "butter.savedViews.apply", args: {id: "sv-cold-1"}}]);
+    assert.equal(cameras.length, 1, "reveal handled the jump without falling back to camera restore");
+  } finally {
+    if (prevPrefs === undefined) delete globalThis.WafflePrefs; else globalThis.WafflePrefs = prevPrefs;
+    if (prevLazy === undefined) delete globalThis.WaffleLazy; else globalThis.WaffleLazy = prevLazy;
+    if (prevDesktop === undefined) delete globalThis.WaffleLinksDesktop; else globalThis.WaffleLinksDesktop = prevDesktop;
+    if (prevButterEditor === undefined) delete globalThis.WaffleButterEditor; else globalThis.WaffleButterEditor = prevButterEditor;
+  }
+  console.log("PASS mentions unit: people, completion ranking, targets, live note fields, pin/sheet follow, todo backlinks, atomic swap re-annotation, multi-sheet isolation, cold-start reveal");
+})().catch(e => { console.error(e); process.exitCode = 1; });

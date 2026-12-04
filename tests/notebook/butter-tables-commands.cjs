@@ -90,7 +90,7 @@ async function main() {
   const exported = JSON.parse(WaffleHeadless(JSON.stringify({op:"export"})).split("\n")[1]);
   const exportedSheet = exported.documents.find(d => d.id === doc.id), filled = exportedSheet.items.find(i => i.id === creation);
   assert.deepEqual(filled.widget.fallback,T.fallback());
-  assert.match(T.upgrade({...old,text:"Pin budget"}).widget.fallback.text,/^Pin budget: .*newer Waffle/);
+  assert.match(T.upgrade({...old,text:"Pin budget"}).widget.fallback.text,/^Pin budget: .*newer Waffle.*Tables beta preference \(butter\.tables\)/);
   require(appFile("sheet-widget-runtime.js"));
   globalThis.WafflePrefs = {get:key => key === "butter.tables" ? false : undefined};
   try {
