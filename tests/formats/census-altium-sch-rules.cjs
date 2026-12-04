@@ -189,4 +189,46 @@ for (const [id, edit] of CASES) rejects(pidp, id, edit);
   const altiumPcb = cachedCorpusFixtures("altium", {tier:"full", cacheDir:"/tmp/waffle-test-cache"});
   assert.ok(altiumPcb.every(f => f.absFiles.some(p => /\.pcbdoc$/i.test(p))), "altium PCB format still includes .PcbDoc files");
 }
-console.log("PASS Altium schematic census rules: every row accounted for; " + (CASES.length + 9) + " checks verified");
+
+// ---------------------------------------------------------------- 6. B5: 3-mode DISPLAYMODECOUNT/DISPLAYMODE and component-owned RECORD=4 text
+{
+  const R = WaffleAltiumRecords;
+  const packSch = recs => {
+    const cfb = CFB.utils.cfb_new();
+    CFB.utils.cfb_add(cfb, "/FileHeader", R.concatBytes(recs.map(s => R.textBlock(s))));
+    return new Uint8Array(CFB.write(cfb, {type:"array"}));
+  };
+  const schBytes = packSch([
+    "HEADER=Protel for Windows - Schematic Capture Binary File Version 5.0|WEIGHT=9|MINORVERSION=2|UNIQUEID=B5HDRAAA",
+    "RECORD=31|FONTIDCOUNT=1|SIZE1=10|FONTNAME1=Times New Roman",
+    // Component at (100, 100) DXP, rotated 90° CCW (ORIENTATION=1) and mirrored (ISMIRRORED=T), 3 display modes, active mode=2
+    "RECORD=1|LIBREFERENCE=B5_SYM|PARTCOUNT=2|DISPLAYMODECOUNT=3|DISPLAYMODE=2|CURRENTPARTID=1|LOCATION.X=100|LOCATION.Y=100|ORIENTATION=1|ISMIRRORED=T|UNIQUEID=B5COMPAA",
+    "RECORD=34|OWNERINDEX=1|OWNERPARTID=-1|NAME=Designator|TEXT=U1|LOCATION.X=100|LOCATION.Y=120",
+    "RECORD=41|OWNERINDEX=1|OWNERPARTID=-1|NAME=Comment|TEXT=IC|LOCATION.X=100|LOCATION.Y=80",
+    "RECORD=2|OWNERINDEX=1|OWNERPARTID=1|OWNERPARTDISPLAYMODE=2|DESIGNATOR=1|NAME=A|ELECTRICAL=0|PINCONGLOMERATE=24|PINLENGTH=10|LOCATION.X=90|LOCATION.Y=100",
+    "RECORD=14|OWNERINDEX=1|OWNERPARTID=1|OWNERPARTDISPLAYMODE=0|LOCATION.X=95|LOCATION.Y=95|CORNER.X=105|CORNER.Y=105|ISSOLID=T",
+    "RECORD=14|OWNERINDEX=1|OWNERPARTID=1|OWNERPARTDISPLAYMODE=2|LOCATION.X=90|LOCATION.Y=90|CORNER.X=110|CORNER.Y=110|ISSOLID=T",
+    "RECORD=4|OWNERINDEX=1|OWNERPARTID=1|OWNERPARTDISPLAYMODE=2|LOCATION.X=104|LOCATION.Y=106|TEXT=MODE2_TXT|FONTID=1|COLOR=128"
+  ]);
+  const b5Files = [{name:"B5.SchDoc", bytes:schBytes}];
+  const b5Board = {
+    files:b5Files,
+    entries:C.census(b5Files),
+    imported:WaffleTranslators.import(b5Files, {name:"b5-test", source_rules:"use"})
+  };
+  const b5Base = census(b5Board);
+  const b5Failing = b5Base.filter(r => r.gating && !r.pass);
+  assert.deepEqual(b5Failing.map(r => r.id + " " + (r.detail || [])[0]), [], "B5 synthetic 3-mode + component-owned RECORD=4 passes census cleanly");
+  assert.equal(rowOf(b5Base, "Component (RECORD=1).DISPLAYMODECOUNT").metric.held, 1, "DISPLAYMODECOUNT=3 held");
+  assert.equal(rowOf(b5Base, "Component (RECORD=1).DISPLAYMODE").metric.held, 1, "DISPLAYMODE=2 held");
+  assert.equal(rowOf(b5Base, "Text (RECORD=4).TEXT").metric.held, 1, "component-owned RECORD=4 TEXT held");
+  assert.equal(rowOf(b5Base, "Text (RECORD=4).LOCATION.X").metric.held, 1, "component-owned RECORD=4 LOCATION.X held");
+  assert.equal(rowOf(b5Base, "Text (RECORD=4).LOCATION.Y").metric.held, 1, "component-owned RECORD=4 LOCATION.Y held");
+
+  // Mutating displayModes count, displayMode index, or component-owned RECORD=4 text/position must be caught as lost
+  rejects(b5Board, "Component (RECORD=1).DISPLAYMODECOUNT", m => { m.library[0].symbol.displayModes = ["Normal", "De Morgan"]; });
+  rejects(b5Board, "Component (RECORD=1).DISPLAYMODE", m => { const p = parts(m)[0]; delete p.displayMode; p.alt = true; });
+  rejects(b5Board, "Text (RECORD=4)", m => { const s = m.library[0].symbol.shapes.find(x => x.kind === "text"); s.text = "WRONG"; });
+  rejects(b5Board, "Text (RECORD=4)", m => { const s = m.library[0].symbol.shapes.find(x => x.kind === "text"); s.x += 2.54; });
+}
+console.log("PASS Altium schematic census rules: every row accounted for; " + (CASES.length + 13) + " checks verified");

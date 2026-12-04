@@ -2138,7 +2138,7 @@ globalThis.WafflePCBPatch = (() => {
       if(item.unionId)fail(label,"Adding a footprint directly into a union requires editing in Altium.");
       if(!context.afterDoc?.sourceLockVersion&&item.locked===true)fail(label,"Locking a source object requires editing in Altium.");
       const def=context.afterDefs?.get(item.def);
-      const fp=def?.footprint;
+      const fp=Waffle.resolveFootprint?Waffle.resolveFootprint(def,item):def?.footprint;
       if(!fp)fail(label,"Added footprint has no library geometry.");
       const compIdx=nextCompIdx++;
       const owner=allExplicit?++maxOwner:compIdx;
@@ -2193,7 +2193,7 @@ globalThis.WafflePCBPatch = (() => {
       }
 
       // Emit pads & footprint vias
-      let padSeq=0;
+      let padSeq=0,customPadSeq=0;
       for(const p of localFp.pads||[]){
         const netName=item.pinNets?(item.pinNets[p.number]||""):(p.net||"");
         const netIdx=resolveNet(netName,label,true);
@@ -2201,6 +2201,42 @@ globalThis.WafflePCBPatch = (() => {
         if(p.kind==="via"){
           const vIdx=pushPrim("vias6",buildBinaryVia(p,pos,owner,netIdx,label));
           noteGuid("vias6",vIdx,"via/"+item.id+"/"+vIdx);
+          continue;
+        }
+        const drill=p.drill>0?p.drill:0;
+        const customPoly=!p.holeOnly&&String(p.shape||"").toLowerCase()==="custom"&&Array.isArray(p.poly)&&p.poly.length>=3&&p.poly.every(q=>Number.isFinite(q?.[0])&&Number.isFinite(q?.[1]))?p.poly:null;
+        if(customPoly){
+          let pw=p.w||0,ph=p.h||0;
+          if(!(pw>0&&ph>0)){
+            const b=Waffle.bounds(customPoly);
+            if(b){if(!(pw>0))pw=b[2]-b[0];if(!(ph>0))ph=b[3]-b[1];}
+          }
+          const anchor=Math.max(drill>0?drill:UNIT,R.inscribedPadSize(customPoly,pw,ph,drill));
+          const padWorld={...p,x:pos[0],y:pos[1],w:anchor,h:anchor,shape:"round",stackMode:undefined,padStack:undefined,angle:(p.angle||0)+partAngle};
+          const localPadIdx=padSeq++;
+          const pIdx=pushPrim("pads6",buildBinaryPad(padWorld,owner,netIdx,label));
+          noteGuid("pads6",pIdx,"pad/"+item.id+"/"+localPadIdx);
+          notePadUid(pIdx,item.id+"/"+(localPadIdx+1));
+          const tag="cp"+(++customPadSeq);
+          const padFrame={x:p.x,y:p.y,angle:p.angle||0};
+          const ring=customPoly.map(q=>place(Waffle.world(q,padFrame)));
+          const targetLayers=drill>0?["Top","Bottom"]:[p.layer||"Top"];
+          for(const tl of targetLayers){
+            const lb=R.pcbLayerToByte(tl)||1,ln=R.pcbLayerToName(tl)||"TOP";
+            const rProps=R.record([
+              ["V7_LAYER",ln],["KIND",0],["SUBPOLYINDEX",-1],["ISBOARDCUTOUT","FALSE"],
+              ["WAFFLE.CUSTOMPAD",tag],["WAFFLE.CUSTOMPADINDEX",localPadIdx],
+              ["WAFFLE.CUSTOMPADW",R.mil(pw)],["WAFFLE.CUSTOMPADH",R.mil(ph)],
+              ...(Number.isFinite(p.maskExpansion)?[["SOLDERMASKEXPANSION_MODE","Manual"],["SOLDERMASKEXPANSION_MANUAL",R.mil(p.maskExpansion)]]:[]),
+              ...(Number.isFinite(p.pasteExpansion)?[["PASTEMASKEXPANSION_MODE","Manual"],["PASTEMASKEXPANSION_MANUAL",R.mil(p.pasteExpansion)]]:[])
+            ]).slice(1);
+            const flatRec=buildContourRecord(11,lb,owner,netIdx,[ring],null,rProps,false,false,label);
+            if(flatRec){const rIdx=pushPrim("regions6",flatRec);noteGuid("regions6",rIdx,"reg/"+item.id+"/"+rIdx);}
+            if(hasShapeRegs){
+              const shapeRec=buildContourRecord(11,lb,owner,netIdx,[ring],null,rProps,true,false,label);
+              if(shapeRec){const srIdx=pushPrim("shapebasedregions6",shapeRec);noteGuid("shapebasedregions6",srIdx,"sreg/"+item.id+"/"+srIdx);}
+            }
+          }
           continue;
         }
         const padWorld={...p,x:pos[0],y:pos[1],angle:(p.angle||0)+partAngle};

@@ -828,5 +828,114 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
   assert.equal(botThBack.bodies3d[0].side, "Bottom", "Bottom-side TH footprint without Bottom silk keeps 3D body on Bottom");
   assert.ok(nearP(botThBack.bodies3d[0].at, [2.54, 0], 1e-2), "Bottom-side TH footprint does not X-reflect 3D body away from its pins");
 
+  // 3g. Round-2 Reviewer B regressions (B3: ASCII export resolveFootprint/displayModes/RECORD=45; B6: PcbLib primary model3d/height gating & footprints-only defs)
+  {
+    const pB = A.project("Round2BExport");
+    const stepPrim = sampleStep + "\n/* PRIMARY_STEP */";
+    const stepAlt = sampleStep + "\n/* ALT_STEP */";
+    const multiDef = {
+      id: "b3-multi", name: "MULTI_IC", prefix: "U", value: "IC1",
+      height: 4.5,
+      model3d: {file: "primary.step", stepText: stepPrim},
+      footprintName: "FP_PRIM",
+      footprintModels: [{name: "FP_MOD_ONLY", description: "Extra model option"}],
+      symbol: {
+        displayModes: ["Normal", "De Morgan", "IEC"],
+        pins: [
+          {number: "1", name: "IN", x: -5.08, y: 0, electrical: "input"},
+          {number: "2", name: "OUT", x: 5.08, y: 0, electrical: "output", displayMode: 2}
+        ],
+        shapes: [
+          {kind: "path", points: [[-2.54, -2.54], [2.54, -2.54], [2.54, 2.54], [-2.54, 2.54]], closed: true, fill: true, displayMode: 0},
+          {kind: "path", points: [[-2.54, -2.54], [2.54, 0], [-2.54, 2.54]], closed: true, fill: true, displayMode: 2}
+        ]
+      },
+      footprint: {
+        name: "FP_PRIM",
+        pads: [{number: "1", x: 0, y: 0, w: 1, h: 1, layer: "Top", net: "PRIM_ONLY_NET"}],
+        shapes: []
+      },
+      footprints: [
+        {
+          name: "FP_PRIM",
+          pads: [{number: "1", x: 0, y: 0, w: 1, h: 1, layer: "Top", net: "PRIM_ONLY_NET"}],
+          shapes: []
+        },
+        {
+          name: "FP_ALT",
+          height: 1.2,
+          model3d: {file: "alt.step", stepText: stepAlt},
+          pads: [
+            {number: "1", x: -2, y: 0, w: 1.2, h: 0.8, layer: "Top", net: "ALT_PAD_NET"},
+            {kind: "via", x: 0, y: 0, diameter: 0.5, drill: 0.2, fromLayer: "Top", toLayer: "Inner 1"}
+          ],
+          shapes: [{kind: "path", points: [[-1, -1], [1, -1]], width: 0.15, layer: "Inner 2", net: "ALT_SHAPE_NET"}]
+        }
+      ]
+    };
+    const fpsOnlyDef = {
+      id: "b6-fps-only", name: "FPS_ONLY_COMP", prefix: "R", value: "1k",
+      footprints: [{name: "ONLY_FP_0603", pads: [{number: "1", x: 0, y: 0, w: 0.8, h: 0.8, layer: "Top"}], shapes: []}]
+    };
+    const noAltModelDef = {
+      id: "b6-leak-check", name: "LEAK_CHECK", prefix: "U", value: "L",
+      height: 5.0,
+      model3d: {file: "prim-only.step", stepText: stepPrim + "\n/* LEAK */"},
+      footprint: {name: "LEAK_PRIM", pads: [{number: "1", x: 0, y: 0, w: 1, h: 1, layer: "Top"}], shapes: []},
+      footprints: [
+        {name: "LEAK_PRIM", pads: [{number: "1", x: 0, y: 0, w: 1, h: 1, layer: "Top"}], shapes: []},
+        {name: "LEAK_ALT", pads: [{number: "1", x: 0, y: 0, w: 2, h: 2, layer: "Top"}], shapes: []}
+      ]
+    };
+    pB.library.push(multiDef, fpsOnlyDef);
+    const schB = pB.documents.find(d => d.kind === "schematic");
+    const pcbB = pB.documents.find(d => d.kind === "pcb");
+    pcbB.outline = [[0, 0], [50, 0], [50, 40], [0, 40]];
+    schB.items.push({
+      id: "s-u1", kind: "part", def: "b3-multi", ref: "U1", value: "IC1",
+      footprintName: "FP_ALT", displayMode: 2, x: 20, y: 20, angle: 0
+    });
+    pcbB.items.push(
+      {id: "b-u1", kind: "part", def: "b3-multi", ref: "U1", value: "IC1", footprintName: "FP_ALT", x: 20, y: 20, angle: 0, layer: "Top", pinNets: {}},
+      {id: "b-r1", kind: "part", def: "b6-fps-only", ref: "R1", value: "1k", x: 35, y: 20, angle: 0, layer: "Top", pinNets: {}}
+    );
+    const expB = X.exportProject(pB);
+    const schFile = expB.files.find(f => /\.schdoc$/i.test(f.name));
+    const pcbFile = expB.files.find(f => /\.pcbdoc$/i.test(f.name));
+    const stepFiles = expB.files.filter(f => /\.step$/i.test(f.name));
+    // B3 Schematic assertions
+    assert.ok(/DISPLAYMODECOUNT=3/.test(schFile.content), "B3 exportSchematic emits DISPLAYMODECOUNT=3 for displayModes");
+    assert.ok(/DISPLAYMODE=2/.test(schFile.content), "B3 exportSchematic emits DISPLAYMODE=2");
+    assert.ok(/OWNERPARTDISPLAYMODE=2/.test(schFile.content), "B3 exportSchematic tags pins & shapes with OWNERPARTDISPLAYMODE=2");
+    assert.ok(expB.diagnostics.some(d => /De Morgan \(alternate\) symbol views/i.test(d)), "B3 exportSchematic reports alternate view diagnostic for displayModes.length > 1");
+    assert.ok(/MODELNAME=FP_ALT\|MODELTYPE=PCBLIB\|[^\r\n]*ISCURRENT=T/.test(schFile.content), "B3 exportSchematic marks resolved footprint ISCURRENT=T");
+    assert.ok(/MODELNAME=FP_PRIM\|MODELTYPE=PCBLIB/.test(schFile.content) && /MODELNAME=FP_MOD_ONLY\|MODELTYPE=PCBLIB/.test(schFile.content), "B3 exportSchematic emits alternate PCBLIB RECORD=45 entries");
+    // B3 Board & Project assertions
+    assert.ok(/PATTERN=FP_ALT/.test(pcbFile.content), "B3 exportBoard resolves alternate footprint PATTERN=FP_ALT");
+    assert.ok(/PATTERN=ONLY_FP_0603/.test(pcbFile.content), "B3 exportBoard resolves footprints-only def");
+    assert.ok(/NAME=ALT_PAD_NET/.test(pcbFile.content) && /NAME=ALT_SHAPE_NET/.test(pcbFile.content), "B3 exportBoard collects nets from resolved alternate footprint");
+    assert.ok(!/NAME=PRIM_ONLY_NET/.test(pcbFile.content), "B3 exportBoard does not emit unused primary footprint net");
+    assert.ok(/LAYERPAIR\d+LOW=TOP\|LAYERPAIR\d+HIGH=MID1/.test(pcbFile.content), "B3 exportBoard collects drill pairs from resolved alternate footprint");
+    assert.equal(stepFiles.length, 1, "B3 exportProject collects STEP sidecar from resolved alternate footprint only");
+    assert.equal(stepFiles[0].name, "alt.step", "B3 exportProject uses alternate fp.model3d without leaking def.model3d");
+
+    // B6 PcbLib assertions: footprints-only def + no def.model3d / def.height leak onto alternates
+    const pcbLibOnly = X.exportPcbLib([fpsOnlyDef], {name: "FpsOnlyLib"});
+    assert.equal(pcbLibOnly.counts.footprints, 1, "B6 exportPcbLib accepts def.footprints-only definitions");
+    const pcbLibOnlyBack = WaffleIO.read(pcbLibOnly.name, pcbLibOnly.bytes);
+    assert.equal(pcbLibOnlyBack.library[0].footprint.name, "ONLY_FP_0603");
+
+    const pcbLibLeak = X.exportPcbLib([noAltModelDef], {name: "LeakLib"});
+    assert.equal(pcbLibLeak.counts.footprints, 2, "B6 exports both primary and alternate footprints");
+    assert.equal(pcbLibLeak.counts.bodies3d, 1, "B6 def.model3d does not leak onto alternate footprint");
+    const leakBack = WaffleIO.read(pcbLibLeak.name, pcbLibLeak.bytes);
+    const leakPrim = leakBack.library.find(d => d.footprint.name === "LEAK_PRIM").footprint;
+    const leakAlt = leakBack.library.find(d => d.footprint.name === "LEAK_ALT").footprint;
+    assert.equal(leakPrim.bodies3d?.length, 1, "B6 primary footprint keeps def.model3d body");
+    assert.ok(near(leakPrim.height, 5.0, 1e-2), "B6 primary footprint keeps def.height");
+    assert.ok(!leakAlt.bodies3d?.length, "B6 alternate footprint has no leaked def.model3d body");
+    assert.ok(!leakAlt.height, "B6 alternate footprint has no leaked def.height");
+  }
+
   console.log("PASS deep regressions + round-2 fixes + round-2/3 reviewer checks");
 }

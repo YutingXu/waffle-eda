@@ -1053,4 +1053,201 @@ const pairsPcbBytes = fs.readFileSync(pairsPcbPath);
   }
 }
 
+// ============================================================================
+// 10. Round-2 Reviewer B regression tests (Findings B1, B2, B4, B7a, B7b)
+// ============================================================================
+{
+  const R = WaffleAltiumRecords;
+
+  // --- B1: Multi-footprint binary PCB add (item.footprintName selecting alternate from def.footprints & footprints-only def) ---
+  {
+    const prj = readPcb("PiDP11IOExpander.PcbDoc", pidpPcbBytes);
+    const doc = prj.documents[0];
+    const altBody = {
+      type: "extruded", layer: "Mechanical 13", side: "Top", ownerSide: "Top",
+      rings: [[[-1.5, -1.0], [1.5, -1.0], [1.5, 1.0], [-1.5, 1.0]]],
+      identifier: "ALT_FP_BODY", modelId: R.guid("b1-alt-fp-body"),
+      at: [0, 0], angle: 0, rotation: [0, 0, 0], dz: 0, minZ: 0, maxZ: 1.5, color: 0x336699, opacity: 1
+    };
+    const multiDef = {
+      id: Waffle.id(), name: "B1_MULTI_PKG", category: "PCB footprints", prefix: "U", value: "MULTI",
+      footprint: {
+        name: "PKG_PRIMARY",
+        pads: [{kind: "pad", number: "1", x: 0, y: 0, w: 1.0, h: 1.0, shape: "rect", angle: 0, layer: "Top"}],
+        shapes: []
+      },
+      footprints: [
+        {
+          name: "PKG_PRIMARY",
+          pads: [{kind: "pad", number: "1", x: 0, y: 0, w: 1.0, h: 1.0, shape: "rect", angle: 0, layer: "Top"}],
+          shapes: []
+        },
+        {
+          name: "PKG_ALT_WIDE",
+          pads: [
+            {kind: "pad", number: "1", x: -2.0, y: 0, w: 1.4, h: 0.9, shape: "roundrect", roundrectRadiusRatio: 0.2, angle: 0, layer: "Top"},
+            {kind: "pad", number: "2", x: 2.0, y: 0, w: 1.4, h: 0.9, shape: "roundrect", roundrectRadiusRatio: 0.2, angle: 0, layer: "Top"}
+          ],
+          shapes: [{kind: "path", points: [[-3, -1.5], [3, -1.5], [3, 1.5], [-3, 1.5], [-3, -1.5]], width: 0.15, layer: "Silk", style: "silk"}],
+          bodies3d: [altBody]
+        }
+      ]
+    };
+    const fpsOnlyDef = {
+      id: Waffle.id(), name: "B1_FPS_ONLY", category: "PCB footprints", prefix: "R", value: "10k",
+      footprints: [{
+        name: "R0805_ONLY",
+        pads: [{kind: "pad", number: "1", x: -1, y: 0, w: 1.0, h: 1.2, shape: "rect", angle: 0, layer: "Top"}],
+        shapes: []
+      }]
+    };
+    prj.library.push(multiDef, fpsOnlyDef);
+    doc.items.push(
+      {id: Waffle.id(), kind: "part", def: multiDef.id, footprintName: "PKG_ALT_WIDE", ref: "U911", value: "MULTI", x: 35, y: -25, angle: 90, layer: "Top", pinNets: {"1": "GND"}},
+      {id: Waffle.id(), kind: "part", def: fpsOnlyDef.id, ref: "R911", value: "10k", x: 55, y: -25, angle: 0, layer: "Top", pinNets: {}}
+    );
+    const out = WaffleSourceCopy.prepare(doc, prj.library, pidpPcbBytes, {project: prj});
+    const re = readPcb(out.name, out.bytes);
+    const rU = re.documents[0].items.find(i => i.kind === "part" && i.ref === "U911");
+    const rUDef = re.library.find(d => d.id === rU.def);
+    assert.equal(rUDef.footprint.name, "PKG_ALT_WIDE", "added multi-footprint PCB part resolves alternate pattern name");
+    assert.equal(rUDef.footprint.pads.length, 2, "alternate footprint pads emitted");
+    assert.equal(rU.bodies3d?.length, 1, "alternate footprint bodies3d emitted and verified");
+    const rR = re.documents[0].items.find(i => i.kind === "part" && i.ref === "R911");
+    assert.equal(re.library.find(d => d.id === rR.def).footprint.name, "R0805_ONLY", "footprints-only def resolves cleanly");
+    console.log("PASS B1: multi-footprint binary PCB add (item.footprintName + bodies3d + footprints-only def)");
+  }
+
+  // --- B2: SchDoc appendParts SwapIdPart, encodeParamText, spiceModel/ibisModel, footprintModels/item.footprintName, displayModes ---
+  {
+    const prj = readSch("PiDP11IOExpander.SchDoc", pidpSchBytes);
+    const doc = prj.documents[0];
+    const multiText = ".SUBCKT AMP IN+ IN- OUT\nR1 IN+ IN- 10k | comment\n.ENDS";
+    const richDef = {
+      id: Waffle.id(), name: "B2_RICH_SYM", category: "Test", prefix: "U", value: "RICH_IC",
+      footprintName: "FP_DEFAULT",
+      footprints: [{name: "FP_DEFAULT"}, {name: "FP_ALT_QFN", pinMap: {"1": ["A1"]}}],
+      footprintModels: [{name: "FP_MODEL_BGA", description: "BGA option", pinMap: {"1": ["B2"]}}],
+      spiceModel: {name: "AMP_SIM", kind: "subckt", subckt: "AMP", file: "amp.cir", modelText: multiText, pinMap: {"1": ["1"]}},
+      ibisModel: {file: "amp.ibs", component: "AMP_COMP", model: "AMP_IO", text: "line1\nline2|pipe"},
+      models: [{type: "PCB3D", name: "CUSTOM_M", parameters: {Script: "a|b\nc"}}],
+      symbol: {
+        alternate: true,
+        displayModes: ["Normal", "De Morgan", "IEC"],
+        pins: [
+          {number: "1", name: "IN_A", x: -5.08, y: 0, electrical: "input", swapGroup: "1", partSwapGroup: "G1", partSwapSeq: "2"},
+          {number: "2", name: "OUT_A", x: 5.08, y: 0, electrical: "output", displayMode: 2, partSwapGroup: "G2", partSwapSeq: "1"},
+          {number: "2", name: "OUT_N", x: 5.08, y: 2.54, electrical: "output", displayMode: 0}
+        ],
+        shapes: [
+          {kind: "path", points: [[-5.08, 0], [-2.54, 0]], closed: false, fill: false},
+          {kind: "path", points: [[-2.54, -2.54], [2.54, -2.54], [2.54, 2.54], [-2.54, 2.54]], closed: true, fill: true, displayMode: 0},
+          {kind: "path", points: [[-2.54, -2.54], [2.54, 0], [-2.54, 2.54]], closed: true, fill: true, displayMode: 2}
+        ]
+      }
+    };
+    prj.library.push(richDef);
+    doc.items.push(
+      {id: Waffle.id(), kind: "part", def: richDef.id, ref: "U921", value: "RICH_IC", footprintName: "FP_MODEL_BGA", displayMode: 2, x: 140, y: -60, angle: 0, pinNets: {}},
+      {id: Waffle.id(), kind: "part", def: richDef.id, ref: "U922", value: "RICH_IC", footprintName: "FP_ALT_QFN", displayMode: 1, x: 170, y: -60, angle: 0, pinNets: {}}
+    );
+    const out = WaffleSourceCopy.prepare(doc, prj.library, pidpSchBytes, {project: prj});
+    const re = readSch(out.name, out.bytes);
+    const rU1 = re.documents[0].items.find(i => i.kind === "part" && i.ref === "U921");
+    const rD1 = re.library.find(d => d.id === rU1.def);
+    assert.equal(rU1.displayMode, 2, "displayMode=2 survives SchDoc appendParts");
+    assert.equal(rD1.symbol.displayModes?.length, 3, "DisplayModeCount=3 preserved on reopened symbol");
+    assert.equal(rD1.footprintName, "FP_MODEL_BGA", "item.footprintName overrides def.footprintName as current PCBLIB");
+    assert.ok(rD1.footprintModels?.some(f => f.name === "FP_DEFAULT") && rD1.footprintModels?.some(f => f.name === "FP_ALT_QFN"), "alternate PCBLIB entries preserved");
+    const rPin1 = Waffle.gate(rD1.symbol, rU1).pins.find(p => p.number === "1");
+    assert.equal(rPin1.swapGroup, "1", "SwapIdPin preserved");
+    assert.equal(rPin1.partSwapGroup, "G1", "SwapIdPart group preserved");
+    assert.equal(rPin1.partSwapSeq, "2", "SwapIdPart sequence preserved");
+    const simM = rD1.models?.find(m => m.type === "SIM");
+    const siM = rD1.models?.find(m => m.type === "SI");
+    const customM = rD1.models?.find(m => m.type === "PCB3D");
+    assert.equal(simM?.parameters?.modelText, multiText, "def.spiceModel multiline+pipe parameter round-trips via encodeParamText");
+    assert.equal(siM?.parameters?.text, "line1\nline2|pipe", "def.ibisModel multiline+pipe parameter round-trips via encodeParamText");
+    assert.equal(customM?.parameters?.Script, "a|b\nc", "def.models multiline+pipe parameter round-trips via encodeParamText");
+    const rU2 = re.documents[0].items.find(i => i.kind === "part" && i.ref === "U922");
+    assert.equal(Waffle.partDisplayMode(rU2), 1, "displayMode=1 normalizes cleanly through verification");
+    assert.equal(re.library.find(d => d.id === rU2.def).footprintName, "FP_ALT_QFN");
+    console.log("PASS B2: SchDoc appendParts SwapIdPart, encodeParamText, spice/ibis models, multi-footprint & displayModes");
+  }
+
+  // --- B4: Un-mirroring an existing mirrored SchDoc component with explicit item.mirror = false ---
+  {
+    const prj = readSch("PiDP11IOExpander.SchDoc", pidpSchBytes);
+    const doc = prj.documents[0];
+    const mirroredPart = doc.items.find(i => i.kind === "part" && i.mirror === true);
+    const unmirroredPart = doc.items.find(i => i.kind === "part" && !i.mirror);
+    assert.ok(mirroredPart && unmirroredPart, "fixture has both mirrored and unmirrored parts");
+    mirroredPart.mirror = false;
+    unmirroredPart.mirror = false; // explicit false on already-unmirrored part must not fail either
+    const out = WaffleSourceCopy.prepare(doc, prj.library, pidpSchBytes, {project: prj});
+    const re = readSch(out.name, out.bytes);
+    const rMir = re.documents[0].items.find(i => i.kind === "part" && i.ref === mirroredPart.ref);
+    assert.ok(rMir && !rMir.mirror, "un-mirrored component with item.mirror=false passes source copy and reopens un-mirrored");
+    console.log("PASS B4: un-mirroring mirrored SchDoc component via explicit item.mirror=false");
+  }
+
+  // --- B7a: Waffle-only def.state metadata does not block binary source copy ---
+  {
+    const pcbPrj = readPcb("PiDP11IOExpander.PcbDoc", pidpPcbBytes);
+    const pcbDoc = pcbPrj.documents[0];
+    const pPart = pcbDoc.items.find(i => i.kind === "part");
+    const pDef = pcbPrj.library.find(d => d.id === pPart.def);
+    pDef.state = "approved";
+    pPart.x += 0.5;
+    const pcbOut = WaffleSourceCopy.prepare(pcbDoc, pcbPrj.library, pidpPcbBytes, {project: pcbPrj});
+    assert.ok(pcbOut.bytes.length > 0, "PCB binary source copy allows def.state lifecycle metadata");
+
+    const schPrj = readSch("PiDP11IOExpander.SchDoc", pidpSchBytes);
+    const schDoc = schPrj.documents[0];
+    const sPart = schDoc.items.find(i => i.kind === "part");
+    const sDef = schPrj.library.find(d => d.id === sPart.def);
+    sDef.state = "draft";
+    sPart.x += 2.54;
+    const schOut = WaffleSourceCopy.prepare(schDoc, schPrj.library, pidpSchBytes, {project: schPrj});
+    assert.ok(schOut.bytes.length > 0, "SchDoc binary source copy allows def.state lifecycle metadata");
+    console.log("PASS B7a: def.state lifecycle metadata does not block PCB or SchDoc binary source copy");
+  }
+
+  // --- B7b: W3 custom polygon pads (SMD + TH + rotated) in pcb-patch.js addFootprints round-trip cleanly ---
+  {
+    const prj = readPcb("PiDP11IOExpander.PcbDoc", pidpPcbBytes);
+    const doc = prj.documents[0];
+    const lPoly = [[-1.0, -0.5], [1.0, -0.5], [1.0, 0.0], [0.0, 0.0], [0.0, 1.0], [-1.0, 1.0]];
+    const thPoly = [[-0.8, -0.8], [0.8, -0.8], [1.2, 0.0], [0.8, 0.8], [-0.8, 0.8]];
+    const customDef = {
+      id: Waffle.id(), name: "B7B_CUSTOM_PAD_FP", category: "PCB footprints", prefix: "J", value: "CPAD",
+      footprint: {
+        name: "B7B_CUSTOM_PAD_FP",
+        pads: [
+          {kind: "pad", number: "1", x: 0, y: 0, w: 2.0, h: 1.5, shape: "custom", poly: lPoly, angle: 0, layer: "Top", maskExpansion: 0.05},
+          {kind: "pad", number: "2", x: 3.0, y: 0, w: 2.0, h: 1.6, drill: 0.8, shape: "custom", poly: thPoly, angle: 0, layer: "Multi"}
+        ],
+        shapes: []
+      }
+    };
+    prj.library.push(customDef);
+    doc.items.push({
+      id: Waffle.id(), kind: "part", def: customDef.id, ref: "J977", value: "CPAD",
+      x: 45, y: -35, angle: 90, layer: "Top", pinNets: {"1": "GND"}
+    });
+    const out = WaffleSourceCopy.prepare(doc, prj.library, pidpPcbBytes, {project: prj});
+    const re = readPcb(out.name, out.bytes);
+    const rJ = re.documents[0].items.find(i => i.kind === "part" && i.ref === "J977");
+    const rFp = re.library.find(d => d.id === rJ.def).footprint;
+    assert.equal(rFp.pads.length, 2, "both custom polygon pads round-trip");
+    assert.equal(rFp.shapes.length, 0, "custom pad companion regions merge into pads without leaking into shapes");
+    assert.equal(rFp.pads[0].shape, "custom", "SMD custom pad retains shape='custom'");
+    assert.equal(rFp.pads[0].poly.length, lPoly.length, "SMD custom pad retains exact vertex count");
+    assert.ok(close(rFp.pads[0].w, 2.0, 1e-3) && close(rFp.pads[0].h, 1.5, 1e-3), "SMD custom pad preserves w/h");
+    assert.equal(rFp.pads[1].shape, "custom", "TH custom pad retains shape='custom'");
+    assert.ok(close(rFp.pads[1].drill, 0.8, 1e-3), "TH custom pad preserves drill");
+    console.log("PASS B7b: W3 custom polygon pads (SMD + TH, rotated) round-trip cleanly through binary PcbDoc addFootprints");
+  }
+}
+
 console.log("ALL W5 ALTIUM BINARY SOURCE-COPY EDIT TESTS PASSED.");
