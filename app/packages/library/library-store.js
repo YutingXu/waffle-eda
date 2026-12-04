@@ -184,8 +184,12 @@ globalThis.WaffleLibraryStore = (() => {
     }
     if (sym) {
       const seen = new Set();
+      const modeCount = Math.max(Array.isArray(sym.displayModes) ? sym.displayModes.length : 0, sym.alternate ? 2 : 1);
+      const allModes = Array.from({length: modeCount}, (_, i) => i);
       for (const p of sym.pins || []) {
-        const k = String(p.number) + "|" + (p.part || 0), views = p.alt === true ? ["a"] : p.alt === false ? ["n"] : ["n", "a"];
+        const k = String(p.number) + "|" + (p.part || 0);
+        const dm = Number.isInteger(p.displayMode) && p.displayMode >= 0 ? p.displayMode : (p.alt === true ? 1 : p.alt === false ? 0 : null);
+        const views = dm == null ? allModes : [dm];
         if (views.some(v => seen.has(k + "|" + v))) { add("error", "duplicate-pin", "Pin number " + p.number + " appears twice" + (p.part ? " in gate " + p.part : "") + "."); break; }
         for (const v of views) seen.add(k + "|" + v);
       }
@@ -268,6 +272,391 @@ globalThis.WaffleLibraryStore = (() => {
     return {records: out, conflicts};
   }
 
+  // ------------------------------------------------------------------ SPICE & IBIS model bindings
+  // Canonical library-level model bindings (synced with def.models SIM/SI entries for Altium round-trip):
+  //   def.spiceModel = {name, kind: "subckt"|"model"|"builtin", subckt, modelText, file, pinMap: {[symbolPin]: spiceNode}}
+  //   def.ibisModel  = {file, component, model, text, pinMap: {[symbolPin]: ibisPinOrModel}}
+  function parseSpiceText(text) {
+    const raw = String(text ?? "").replace(/\r\n?/g, "\n");
+    // Join SPICE continuation lines starting with '+' and drop comment lines starting with '*'.
+    const logical = [];
+    for (const line of raw.split("\n")) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith("*")) continue;
+      const cleaned = line.replace(/;.*$/, "").trim();
+      if (!cleaned) continue;
+      if (cleaned.startsWith("+") && logical.length) logical[logical.length - 1] += " " + cleaned.slice(1).trim();
+      else logical.push(cleaned);
+    }
+    const subckts = [], models = [];
+    for (const line of logical) {
+      const sm = /^\.subckt\s+(\S+)(.*)$/i.exec(line);
+      if (sm) {
+        const name = sm[1], rest = sm[2].trim();
+        const tokens = rest ? rest.split(/\s+/) : [];
+        const ports = [];
+        for (const tok of tokens) {
+          if (/^params:?$/i.test(tok) || tok.includes("=")) break;
+          ports.push(tok);
+        }
+        subckts.push({name, ports});
+        continue;
+      }
+      const mm = /^\.model\s+(\S+)\s+([A-Za-z0-9_]+)/i.exec(line);
+      if (mm) models.push({name: mm[1], type: mm[2].toUpperCase()});
+    }
+    return {subckts, models, firstSubckt: subckts[0] || null, firstModel: models[0] || null};
+  }
+
+  function parseIbisText(text) {
+    const raw = String(text ?? "").replace(/\r\n?/g, "\n");
+    let commentChar = "|", section = "", currentComp = null;
+    const components = [], models = [], selectors = [];
+    for (const line of raw.split("\n")) {
+      const ci = line.indexOf(commentChar);
+      const clean = (ci >= 0 ? line.slice(0, ci) : line).trim();
+      if (!clean) continue;
+      const cm = /^\[Comment\s+Char\]\s+(\S)/i.exec(clean);
+      if (cm) { commentChar = cm[1]; continue; }
+      const km = /^\[([^\]]+)\](.*)$/.exec(clean);
+      if (km) {
+        section = km[1].trim().toLowerCase().replace(/\s+/g, " ");
+        const arg = km[2].trim();
+        if (section === "component" && arg) { currentComp = {name: arg, pins: []}; components.push(currentComp); }
+        else if (section === "model" && arg) { if (!models.includes(arg)) models.push(arg); }
+        else if (section === "model selector" && arg) { if (!selectors.includes(arg)) selectors.push(arg); }
+        continue;
+      }
+      if (section === "pin" && currentComp) {
+        const parts = clean.split(/\s+/);
+        if (parts.length >= 3 && !/^signal_name$/i.test(parts[1])) {
+          currentComp.pins.push({pin: parts[0], signal: parts[1], model: parts[2]});
+        }
+      }
+    }
+    return {components, models, selectors};
+  }
+
+  function cleanPinMap(map) {
+    const out = {};
+    if (!obj(map)) return out;
+    for (const [k, v] of Object.entries(map)) {
+      const key = String(k ?? "").trim();
+      if (!key) continue;
+      const val = Array.isArray(v) ? String(v.find(x => String(x ?? "").trim()) ?? "").trim() : String(v ?? "").trim();
+      if (val) out[key] = val;
+    }
+    return out;
+  }
+
+  function normalizeSpiceModel(raw) {
+    if (raw == null) return null;
+    if (typeof raw === "string") {
+      const s = raw.trim();
+      return s ? {name: s, kind: "builtin", subckt: "", modelText: "", file: "", pinMap: {}} : null;
+    }
+    if (!obj(raw)) return null;
+    const modelText = typeof raw.modelText === "string" ? raw.modelText : typeof raw.text === "string" ? raw.text : "";
+    const parsed = modelText ? parseSpiceText(modelText) : {subckts: [], models: [], firstSubckt: null, firstModel: null};
+    const file = String(raw.file ?? "").trim();
+    const rawSubckt = String(raw.subckt ?? "").trim();
+    let kind = typeof raw.kind === "string" ? raw.kind.trim().toLowerCase() : "";
+    if (!["subckt", "model", "builtin"].includes(kind)) {
+      kind = (rawSubckt || parsed.firstSubckt) ? "subckt" : parsed.firstModel ? "model" : "builtin";
+    }
+    const name = String(raw.name ?? "").trim() || rawSubckt || (kind === "subckt" ? parsed.firstSubckt?.name : parsed.firstModel?.name) || parsed.firstSubckt?.name || parsed.firstModel?.name || "";
+    const subckt = kind === "subckt" ? (rawSubckt || parsed.firstSubckt?.name || name) : rawSubckt;
+    const pinMap = cleanPinMap(raw.pinMap);
+    if (!name && !subckt && !modelText.trim() && !file) return null;
+    return {name, kind, subckt, modelText, file, pinMap};
+  }
+
+  function normalizeIbisModel(raw) {
+    if (raw == null) return null;
+    if (typeof raw === "string") {
+      const s = raw.trim();
+      return s ? {file: s, component: "", model: "", text: "", pinMap: {}} : null;
+    }
+    if (!obj(raw)) return null;
+    const text = typeof raw.text === "string" ? raw.text : typeof raw.modelText === "string" ? raw.modelText : "";
+    const parsed = text ? parseIbisText(text) : {components: [], models: [], selectors: []};
+    const file = String(raw.file ?? "").trim();
+    const component = String(raw.component ?? "").trim() || parsed.components[0]?.name || "";
+    const model = String(raw.model ?? "").trim() || (component ? "" : parsed.models[0] || "");
+    const pinMap = cleanPinMap(raw.pinMap);
+    if (!file && !component && !model && !text.trim() && !Object.keys(pinMap).length) return null;
+    return {file, component, model, text, pinMap};
+  }
+
+  function readSpiceModel(def) {
+    if (!obj(def)) return null;
+    if (def.spiceModel != null) return normalizeSpiceModel(def.spiceModel);
+    const list = Array.isArray(def.models) ? def.models : [];
+    const sim = list.find(m => obj(m) && /^sim$/i.test(m.type || "") && m.current) || list.find(m => obj(m) && /^sim$/i.test(m.type || ""));
+    if (!sim) return null;
+    const p = obj(sim.parameters) ? sim.parameters : {};
+    const file = p.file || sim.dataFiles?.[0]?.entity || "";
+    return normalizeSpiceModel({
+      name: sim.name || p.name || p.subckt || "",
+      kind: p.kind || (p.subckt || /\.ckt$/i.test(file) || /\.subckt\b/i.test(sim.text || "") ? "subckt" : /\.mdl$/i.test(file) || /\.model\b/i.test(sim.text || "") ? "model" : ""),
+      subckt: p.subckt || "",
+      modelText: p.modelText || p.text || sim.text || "",
+      file,
+      pinMap: sim.pinMap || {}
+    });
+  }
+
+  function readIbisModel(def) {
+    if (!obj(def)) return null;
+    if (def.ibisModel != null) return normalizeIbisModel(def.ibisModel);
+    const list = Array.isArray(def.models) ? def.models : [];
+    const si = list.find(m => obj(m) && /^si$/i.test(m.type || "") && m.current) || list.find(m => obj(m) && /^si$/i.test(m.type || ""));
+    if (!si) return null;
+    const p = obj(si.parameters) ? si.parameters : {};
+    const file = p.file || si.dataFiles?.[0]?.entity || "";
+    return normalizeIbisModel({
+      file,
+      component: p.component || "",
+      model: p.model || (!p.component && si.name && si.name !== file ? si.name : ""),
+      text: p.text || si.text || "",
+      pinMap: si.pinMap || {}
+    });
+  }
+
+  function toAltiumPinMap(pinMap) {
+    const out = {};
+    for (const [k, v] of Object.entries(cleanPinMap(pinMap))) out[k] = [v];
+    return out;
+  }
+
+  function buildSimModelEntry(sp) {
+    const pm = toAltiumPinMap(sp.pinMap);
+    const parameters = {kind: sp.kind};
+    if (sp.subckt) parameters.subckt = sp.subckt;
+    if (sp.file) parameters.file = sp.file;
+    if (sp.modelText) parameters.modelText = sp.modelText;
+    return {
+      type: "SIM",
+      name: sp.name || sp.subckt || "SPICE",
+      current: true,
+      ...(sp.file ? {dataFiles: [{entity: sp.file, kind: sp.kind === "subckt" ? "CKT" : "MDL"}]} : {}),
+      ...(Object.keys(pm).length ? {pinMap: pm} : {}),
+      parameters
+    };
+  }
+
+  function buildSiModelEntry(ib) {
+    const pm = toAltiumPinMap(ib.pinMap);
+    const parameters = {};
+    if (ib.file) parameters.file = ib.file;
+    if (ib.component) parameters.component = ib.component;
+    if (ib.model) parameters.model = ib.model;
+    if (ib.text) parameters.text = ib.text;
+    return {
+      type: "SI",
+      name: ib.model || ib.component || ib.file || "IBIS",
+      current: true,
+      ...(ib.file ? {dataFiles: [{entity: ib.file, kind: "IBIS"}]} : {}),
+      ...(Object.keys(pm).length ? {pinMap: pm} : {}),
+      ...(Object.keys(parameters).length ? {parameters} : {})
+    };
+  }
+
+  function upsertModelEntry(def, type, entry) {
+    const re = new RegExp("^" + type + "$", "i");
+    const list = Array.isArray(def.models) ? def.models.filter(m => obj(m)) : [];
+    const rest = list.filter(m => !re.test(m.type || ""));
+    if (entry) rest.push(entry);
+    if (rest.length) def.models = rest; else delete def.models;
+  }
+
+  function setSpiceModel(def, spec) {
+    if (!obj(def)) return def;
+    const norm = normalizeSpiceModel(spec);
+    if (norm) {
+      def.spiceModel = norm;
+      upsertModelEntry(def, "SIM", buildSimModelEntry(norm));
+    } else {
+      delete def.spiceModel;
+      upsertModelEntry(def, "SIM", null);
+    }
+    return def;
+  }
+
+  function setIbisModel(def, spec) {
+    if (!obj(def)) return def;
+    const norm = normalizeIbisModel(spec);
+    if (norm) {
+      def.ibisModel = norm;
+      upsertModelEntry(def, "SI", buildSiModelEntry(norm));
+    } else {
+      delete def.ibisModel;
+      upsertModelEntry(def, "SI", null);
+    }
+    return def;
+  }
+
+  function syncDefModels(def) {
+    if (!obj(def)) return def;
+    if (def.spiceModel != null) setSpiceModel(def, def.spiceModel);
+    else { const sp = readSpiceModel(def); if (sp) def.spiceModel = sp; }
+    if (def.ibisModel != null) setIbisModel(def, def.ibisModel);
+    else { const ib = readIbisModel(def); if (ib) def.ibisModel = ib; }
+    return def;
+  }
+
+  const SPICE_SYNONYMS = [
+    ["IN+", "+IN", "INP", "NONINV", "VIN+", "VP_IN", "PLUS"],
+    ["IN-", "-IN", "INN", "INV", "VIN-", "VN_IN", "MINUS"],
+    ["OUT", "VOUT", "OUTPUT", "VO", "O"],
+    ["VCC", "VDD", "V+", "VP", "VS+", "VPOS", "PWR"],
+    ["VEE", "VSS", "V-", "VN", "VS-", "VNEG", "GND", "0"],
+    ["D", "DRAIN"], ["G", "GATE"], ["S", "SOURCE"], ["B", "BULK", "SUB", "SUBSTRATE"],
+    ["C", "COLLECTOR"], ["BASE"], ["E", "EMITTER"],
+    ["A", "ANODE", "POS"], ["K", "CATHODE", "NEG"]
+  ];
+  const normTok = s => String(s ?? "").trim().toUpperCase().replace(/[−–]/g, "-").replace(/\s+/g, "");
+  function synonymGroup(tok) {
+    const t = normTok(tok);
+    return SPICE_SYNONYMS.findIndex(g => g.includes(t));
+  }
+
+  function autoMapSpicePins(pins, ports) {
+    const uniquePins = [], seenNum = new Set();
+    for (const p of pins || []) {
+      const num = String(p?.number ?? "").trim();
+      if (!num || seenNum.has(num)) continue;
+      seenNum.add(num);
+      uniquePins.push({number: num, name: String(p?.name ?? "").trim(), noConnect: !!p?.noConnect});
+    }
+    const map = {}, usedPins = new Set(), usedPorts = new Set();
+    const list = (ports || []).map(x => String(x ?? "").trim()).filter(Boolean);
+    // 1. Exact name match
+    for (const port of list) {
+      const np = normTok(port);
+      const hit = uniquePins.find(p => !usedPins.has(p.number) && p.name && normTok(p.name) === np);
+      if (hit) { map[hit.number] = port; usedPins.add(hit.number); usedPorts.add(port); }
+    }
+    // 2. Synonym match
+    for (const port of list) {
+      if (usedPorts.has(port)) continue;
+      const sg = synonymGroup(port);
+      if (sg < 0) continue;
+      const hit = uniquePins.find(p => !usedPins.has(p.number) && p.name && synonymGroup(p.name) === sg);
+      if (hit) { map[hit.number] = port; usedPins.add(hit.number); usedPorts.add(port); }
+    }
+    // 3. Pin number match
+    for (const port of list) {
+      if (usedPorts.has(port)) continue;
+      const np = normTok(port);
+      const hit = uniquePins.find(p => !usedPins.has(p.number) && normTok(p.number) === np);
+      if (hit) { map[hit.number] = port; usedPins.add(hit.number); usedPorts.add(port); }
+    }
+    // 4. Positional fallback for remaining pins/ports when counts match
+    const remPins = uniquePins.filter(p => !usedPins.has(p.number) && !p.noConnect);
+    const remPorts = list.filter(port => !usedPorts.has(port));
+    if (remPins.length === remPorts.length) {
+      remPins.forEach((p, i) => { map[p.number] = remPorts[i]; });
+    }
+    return map;
+  }
+
+  function autoMapIbisPins(pins, summary, componentName) {
+    const comps = summary?.components || [];
+    const comp = comps.find(c => componentName && c.name.toLowerCase() === String(componentName).toLowerCase()) || comps[0];
+    if (!comp) return {};
+    const map = {}, seen = new Set();
+    const byPin = new Map(comp.pins.map(p => [normTok(p.pin), p]));
+    const bySig = new Map(comp.pins.map(p => [normTok(p.signal), p]));
+    for (const p of pins || []) {
+      const num = String(p?.number ?? "").trim();
+      if (!num || seen.has(num)) continue;
+      seen.add(num);
+      const hit = byPin.get(normTok(num)) || (p.name ? bySig.get(normTok(p.name)) : null);
+      if (hit && !/^(POWER|GND|NC)$/i.test(hit.model)) map[num] = hit.pin;
+    }
+    return map;
+  }
+
+  function validateModelPinMap(def, kind = "spice") {
+    const pins = [];
+    const seen = new Set();
+    for (const p of def?.symbol?.pins || []) {
+      const num = String(p?.number ?? "").trim();
+      if (!num || seen.has(num)) continue;
+      seen.add(num);
+      pins.push(p);
+    }
+    const pinSet = new Set(pins.map(p => String(p.number)));
+    const errors = [], warnings = [], unknownPins = [], duplicatePorts = [], unmappedPorts = [], unmappedPins = [];
+    if (kind === "spice") {
+      const sp = readSpiceModel(def);
+      if (!sp) return {ok: true, mapped: 0, total: pins.length, unmappedPins: pins.map(p => String(p.number)), unmappedPorts, duplicatePorts, unknownPins, errors, warnings};
+      const pm = sp.pinMap || {};
+      const parsed = sp.modelText ? parseSpiceText(sp.modelText) : {subckts: [], models: []};
+      const subName = (sp.subckt || sp.name || "").toUpperCase();
+      const sub = sp.kind === "subckt" ? parsed.subckts.find(s => s.name.toUpperCase() === subName) || parsed.firstSubckt : null;
+      const ports = sub ? sub.ports : [];
+      const portUse = new Map();
+      let mapped = 0;
+      for (const [pinNum, node] of Object.entries(pm)) {
+        if (!pinSet.has(pinNum)) { unknownPins.push(pinNum); errors.push("SPICE pin map references unknown symbol pin " + pinNum + "."); continue; }
+        mapped++;
+        const nk = normTok(node);
+        if (portUse.has(nk)) { duplicatePorts.push(node); errors.push("SPICE node " + node + " is mapped to multiple symbol pins (" + portUse.get(nk) + " and " + pinNum + ")."); }
+        else portUse.set(nk, pinNum);
+      }
+      if (ports.length) {
+        const mappedNorms = new Set(Object.values(pm).map(normTok));
+        ports.forEach((port, idx) => {
+          if (!mappedNorms.has(normTok(port)) && !mappedNorms.has(String(idx + 1))) {
+            unmappedPorts.push(port);
+            errors.push("SPICE subcircuit port " + port + " is not mapped to any symbol pin.");
+          }
+        });
+      }
+      for (const p of pins) {
+        const num = String(p.number);
+        if (!Object.hasOwn(pm, num) && !p.noConnect) {
+          unmappedPins.push(num);
+          if (ports.length || Object.keys(pm).length) warnings.push("Symbol pin " + num + (p.name ? " (" + p.name + ")" : "") + " is not mapped in the SPICE model.");
+        }
+      }
+      return {ok: !errors.length, mapped, total: pins.length, unmappedPins, unmappedPorts, duplicatePorts, unknownPins, errors, warnings};
+    }
+    const ib = readIbisModel(def);
+    if (!ib) return {ok: true, mapped: 0, total: pins.length, unmappedPins: pins.map(p => String(p.number)), unmappedPorts, duplicatePorts, unknownPins, errors, warnings};
+    const pm = ib.pinMap || {};
+    const parsed = ib.text ? parseIbisText(ib.text) : null;
+    const comp = parsed ? (parsed.components.find(c => ib.component && c.name.toLowerCase() === ib.component.toLowerCase()) || parsed.components[0]) : null;
+    if (parsed && ib.component && !parsed.components.some(c => c.name.toLowerCase() === ib.component.toLowerCase())) {
+      errors.push("IBIS component " + ib.component + " was not found in the IBIS text.");
+    }
+    const validTargets = new Set([
+      ...(comp ? comp.pins.map(p => normTok(p.pin)) : []),
+      ...(parsed ? parsed.models.map(normTok) : []),
+      ...(parsed ? parsed.selectors.map(normTok) : [])
+    ]);
+    let mapped = 0;
+    for (const [pinNum, target] of Object.entries(pm)) {
+      if (!pinSet.has(pinNum)) { unknownPins.push(pinNum); errors.push("IBIS pin map references unknown symbol pin " + pinNum + "."); continue; }
+      mapped++;
+      if (parsed && validTargets.size && !validTargets.has(normTok(target))) {
+        warnings.push("IBIS mapping for pin " + pinNum + " (" + target + ") does not match a pin or model in the IBIS text.");
+      }
+    }
+    for (const p of pins) {
+      const num = String(p.number);
+      if (!Object.hasOwn(pm, num) && !p.noConnect && p.electrical !== 7) {
+        unmappedPins.push(num);
+        if (Object.keys(pm).length) warnings.push("Signal pin " + num + (p.name ? " (" + p.name + ")" : "") + " has no IBIS pin mapping.");
+      }
+    }
+    return {ok: !errors.length, mapped, total: pins.length, unmappedPins, unmappedPorts, duplicatePorts, unknownPins, errors, warnings};
+  }
+
   return Object.freeze({sha256, canonical, contentHash, sideHash, normalised, stepTextOf, hoist, hoistAll, inflate, portableModels, hoisted, usedBlobs, unusedBlobs, pruneBlobs,
-    health, pinNumbers, padNumbers, record, tombstone, merge, serialise});
+    health, pinNumbers, padNumbers, record, tombstone, merge, serialise,
+    parseSpiceText, parseIbisText, normalizeSpiceModel, normalizeIbisModel, readSpiceModel, readIbisModel, setSpiceModel, setIbisModel, syncDefModels,
+    autoMapSpicePins, autoMapIbisPins, validateModelPinMap});
 })();

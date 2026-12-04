@@ -39,6 +39,37 @@
     return out;
   }
 
+  // Library-level IBIS model binding (def.ibisModel or def.models SI entry).
+  function defIbisModel(def) {
+    if (!def || typeof def !== "object") return null;
+    let raw = def.ibisModel;
+    if (!raw && Array.isArray(def.models)) {
+      const si = def.models.find(m => m && typeof m === "object" && /^si$/i.test(m.type || "") && m.current)
+        || def.models.find(m => m && typeof m === "object" && /^si$/i.test(m.type || ""));
+      if (si) {
+        const p = si.parameters && typeof si.parameters === "object" ? si.parameters : {};
+        raw = {file: p.file || si.dataFiles?.[0]?.entity || "", component: p.component || "",
+          model: p.model || (!p.component && si.name && si.name !== (p.file || si.dataFiles?.[0]?.entity) ? si.name : ""),
+          text: p.text || si.text || "", pinMap: si.pinMap || {}};
+      }
+    }
+    if (!raw) return null;
+    if (typeof raw === "string") { const s = raw.trim(); return s ? {file: s, component: "", model: "", text: "", pinMap: {}} : null; }
+    if (typeof raw !== "object") return null;
+    const pinMap = {};
+    if (raw.pinMap && typeof raw.pinMap === "object") {
+      for (const [k, v] of Object.entries(raw.pinMap)) {
+        const kk = String(k ?? "").trim();
+        const vv = Array.isArray(v) ? String(v.find(x => String(x ?? "").trim()) ?? "").trim() : String(v ?? "").trim();
+        if (kk && vv) pinMap[kk] = vv;
+      }
+    }
+    const file = String(raw.file || "").trim(), component = String(raw.component || "").trim();
+    const model = String(raw.model || "").trim(), text = typeof raw.text === "string" ? raw.text : "";
+    if (!file && !component && !model && !text.trim() && !Object.keys(pinMap).length) return null;
+    return {file, component, model, text, pinMap};
+  }
+
   // ------------------------------------------------------------------ plan
   function plan(input) {
     const recs = input.nets || [input];
@@ -51,6 +82,8 @@
     const padNode = new Map(g.pads.filter(p => p.nodeId !== undefined).map(p => [p.part + "/" + p.pin, p.nodeId]));
     const parts = new Map();
     for (const r of recs) for (const p of r.parts || []) if (!parts.has(p.id)) parts.set(p.id, p);
+    const defsMap = input.defs instanceof Map ? input.defs : new Map((Array.isArray(input.defs) ? input.defs : []).map(d => [d.id, d]));
+    const parsedInline = new Map();
     const series = [], shunts = [], endpoints = [];
     for (const p of parts.values()) {
       const pins = p.pins.filter(x => names.has(x.net) && padNode.has(p.id + "/" + x.pin));
@@ -70,7 +103,7 @@
     }
     endpoints.sort((a, b) => a.ref.localeCompare(b.ref, undefined, {numeric: true}) || String(a.pin).localeCompare(String(b.pin), undefined, {numeric: true}));
     if (!endpoints.length) throw Error("Net " + recs[0].net + " has no component pins to drive or receive (only passives).");
-    // Models.
+    // Models (per-part assignment takes precedence; otherwise fall back to library def.ibisModel).
     for (const e of endpoints) {
       const a = input.assign?.[e.part.id];
       e.source = "generic";
@@ -85,6 +118,52 @@
           else if (pm.special) { e.special = pm.special; }
           else if (!pm.model) warnings.push(e.ref + "." + e.pin + ": model " + pm.pin.model + " is missing; a generic model is used.");
           else { e.ibis = ibis; e.model = pm.model; e.pinModel = pm; e.component = a.component; e.file = a.name || a.model; e.source = "ibis"; }
+        }
+      } else {
+        const def = defsMap.get(e.part.def) || (e.part.ibisModel ? {ibisModel: e.part.ibisModel} : null);
+        const ib = defIbisModel(def);
+        if (ib) {
+          let ibis = (ib.file && input.library?.(ib.file)) || (ib.model && input.library?.(ib.model)) || null;
+          if (!ibis && ib.text) {
+            const key = ib.file || ib.component || ib.text.slice(0, 64);
+            if (!parsedInline.has(key)) {
+              try { parsedInline.set(key, IB.parse(ib.text, ib.file || ib.component || "library.ibs")); }
+              catch (err) { parsedInline.set(key, null); warnings.push(e.ref + ": library IBIS model " + (ib.file || ib.component || "") + ": " + err.message); }
+            }
+            ibis = parsedInline.get(key);
+          }
+          if (!ibis) {
+            if (ib.file || ib.component || ib.model) warnings.push(e.ref + ": library IBIS file " + (ib.file || ib.model || ib.component) + " is not loaded; a generic model is used.");
+          } else {
+            const compName = ib.component || ibis.components[0]?.name || "";
+            const mapped = ib.pinMap?.[e.pin] ?? (e.name ? ib.pinMap?.[e.name] : undefined);
+            let pm = null;
+            if (mapped) {
+              const directMod = ibis.models.get(String(mapped).toLowerCase());
+              if (directMod) {
+                pm = {pin: {pin: String(e.pin), signal: e.name || "", model: directMod.name}, model: directMod, choices: null};
+              } else {
+                try { pm = IB.pinModel(ibis, compName, mapped); } catch {}
+                if (!pm) { try { pm = IB.pinModel(ibis, compName, e.pin, {choice: mapped}); } catch (err) { warnings.push(e.ref + ": " + err.message); } }
+              }
+            }
+            if (!pm && compName) {
+              try { pm = IB.pinModel(ibis, compName, e.pin, {choice: ib.model || undefined}); } catch (err) { warnings.push(e.ref + ": " + err.message); }
+              if (!pm && e.name) {
+                const c = IB.component(ibis, compName);
+                const hit = c && [...c.pins.values()].find(x => x.signal.toLowerCase() === String(e.name).toLowerCase());
+                if (hit) pm = IB.pinModel(ibis, compName, hit.pin, {choice: ib.model || undefined});
+              }
+            }
+            if (!pm && ib.model) {
+              const directMod = ibis.models.get(ib.model.toLowerCase());
+              if (directMod) pm = {pin: {pin: String(e.pin), signal: e.name || "", model: directMod.name}, model: directMod, choices: null};
+            }
+            if (!pm) warnings.push(e.ref + "." + e.pin + " is not in library IBIS component " + compName + "; a generic model is used.");
+            else if (pm.special) { e.special = pm.special; }
+            else if (!pm.model) warnings.push(e.ref + "." + e.pin + ": library IBIS model " + pm.pin.model + " is missing; a generic model is used.");
+            else { e.ibis = ibis; e.model = pm.model; e.pinModel = pm; e.component = compName; e.file = ib.file || compName || ib.model; e.source = "ibis"; e.modelSource = "library"; }
+          }
         }
       }
       // Unassigned pins get a generic I/O buffer (it can drive, e.g. a connector fed from off-board).
@@ -525,7 +604,7 @@
   }
   function drain(g) { for (;;) { const r = g.next(); if (r.done) return r.value; } }
 
-  const api = {version: "1.0.0", CORNERS, DEFAULT_LIMITS, seriesNets, plan, solveList, lineParams, build, run, simulate, sweep, drain, summary, stimulus, fmt, outputResistance};
+  const api = {version: "1.0.0", CORNERS, DEFAULT_LIMITS, defIbisModel, seriesNets, plan, solveList, lineParams, build, run, simulate, sweep, drain, summary, stimulus, fmt, outputResistance};
   if (typeof module === "object" && module && module.exports) module.exports = api;
   if (typeof globalThis === "object" && globalThis) globalThis.WaffleSIEngine = api;
 })();

@@ -403,22 +403,34 @@ globalThis.Waffle = (() => {
     return {format:"atrium",version:1,formatVersion:"1.5",name,library:clone(library),documents:[sheet("schematic","Schematic"),sheet("pcb","Board layout")],id:id()};
   }
   const geometries = (def, kind) => kind === "pcb" ? def?.footprint : def?.symbol;
-  // Multi-gate symbols (symbol.parts > 1) and De Morgan views (symbol.alternate): a placed
-  // part shows gate item.part (default 1) in its normal or alternate (item.alt) drawing.
-  // Pins and shapes without a part (or part 0) belong to every gate; shape.alt true/false
-  // keeps a shape to one view. Other geometry is returned unchanged.
+  // Multi-gate symbols (symbol.parts > 1) and alternate display modes (symbol.displayModes /
+  // symbol.alternate): a placed part shows gate item.part (default 1) in display mode
+  // item.displayMode (or item.alt ? 1 : 0). Pins and shapes without a part (or part 0) belong to
+  // every gate; displayMode (or alt true/false) keeps a pin/shape to one view (null = all modes).
+  function displayModesOf(sym) {
+    if (Array.isArray(sym?.displayModes) && sym.displayModes.length) return sym.displayModes;
+    return sym?.alternate ? ["Normal", "De Morgan"] : ["Normal"];
+  }
+  function itemDisplayMode(x) {
+    if (Number.isInteger(x?.displayMode) && x.displayMode >= 0) return x.displayMode;
+    return x?.alt === true ? 1 : x?.alt === false ? 0 : null;
+  }
+  function partDisplayMode(item) {
+    if (Number.isInteger(item?.displayMode) && item.displayMode >= 0) return item.displayMode;
+    return item?.alt ? 1 : 0;
+  }
   let gateViews = new WeakMap(), gateVersion;
   function gate(g, item) {
-    if (!g || !(g.parts > 1 || g.alternate)) return g;
+    if (!g || !(g.parts > 1 || g.alternate || (Array.isArray(g.displayModes) && g.displayModes.length > 1))) return g;
     const store = globalThis.WaffleUndoStore, version = store?.libraryVersion?.();
     if (version !== gateVersion) { gateVersion = version; gateViews = new WeakMap(); }
-    const part = item?.unit || item?.part || 1, alt = !!item?.alt, key = part + (alt ? "a" : "n");
+    const part = item?.unit || item?.part || 1, mode = partDisplayMode(item), key = part + ":" + mode;
     let views = store?.unrecorded?.() ? new Map() : gateViews.get(g);
     if (!views) gateViews.set(g, views = new Map());
     let v = views.get(key);
     if (!v) {
       const inGate = x => !(x.part > 0) || x.part === part;
-      const inView = x => x.alt == null || !!x.alt === alt;
+      const inView = x => { const m = itemDisplayMode(x); return m == null || m === mode; };
       v = {...g, pins:(g.pins || []).filter(p => inGate(p) && inView(p)), shapes:(g.shapes || []).filter(s => inGate(s) && inView(s))};
       views.set(key, v);
     }
@@ -1493,7 +1505,7 @@ globalThis.Waffle = (() => {
       if(obj(v.padStack))for(const land of Object.values(v.padStack))cornerRatio(land?.roundrectRadiusRatio);
       if(v.tent!=null&&(!obj(v.tent)||[v.tent.top,v.tent.bottom].some(x=>x!=null&&typeof x!=="boolean")))invalid();
     }
-    function shape(s){if(!obj(s))invalid();if(s.schPaint!=null)schPaint(s.schPaint);if(s.width!=null&&(!xy(s.width)||s.width<0))invalid();if(s.alt!=null&&typeof s.alt!=="boolean")invalid();if(s.kind==="path"){points(s.points);if(!s.points.length)invalid();}
+    function shape(s){if(!obj(s))invalid();if(s.schPaint!=null)schPaint(s.schPaint);if(s.width!=null&&(!xy(s.width)||s.width<0))invalid();if(s.alt!=null&&typeof s.alt!=="boolean")invalid();if(s.displayMode!=null&&(!Number.isInteger(s.displayMode)||s.displayMode<0))invalid();if(s.kind==="path"){points(s.points);if(!s.points.length)invalid();}
       else if(s.kind==="circle"){pos(s);if(!xy(s.r)||s.r<=0)invalid();}
       else if(s.kind==="text"){pos(s);if(!str(s.text))invalid();}else invalid();}
     if(scoped){
@@ -1508,7 +1520,7 @@ globalThis.Waffle = (() => {
         if(!Array.isArray(g.shapes))invalid();g.shapes.forEach(shape);
       }
       if(d.schDrawing!=null){if(!obj(d.schDrawing))invalid();pinAnnotations(d.schDrawing.pins);if(d.schDrawing.pinFont!=null)schPaint(d.schDrawing.pinFont);}
-      if(d.symbol){if(d.symbol.alternate!=null&&typeof d.symbol.alternate!=="boolean")invalid();if(!Array.isArray(d.symbol.pins))invalid();d.symbol.pins.forEach(v=>{pos(v);if(!str(v.number))invalid();if(v.alt!=null&&typeof v.alt!=="boolean")invalid();});}
+      if(d.symbol){if(d.symbol.alternate!=null&&typeof d.symbol.alternate!=="boolean")invalid();if(d.symbol.displayModes!=null&&(!Array.isArray(d.symbol.displayModes)||d.symbol.displayModes.some(m=>!str(m))))invalid();if(!Array.isArray(d.symbol.pins))invalid();d.symbol.pins.forEach(v=>{pos(v);if(!str(v.number))invalid();if(v.alt!=null&&typeof v.alt!=="boolean")invalid();if(v.displayMode!=null&&(!Number.isInteger(v.displayMode)||v.displayMode<0))invalid();});}
       if(d.footprint){
         yield* bodyGeometry(d.footprint);
         for(const s of d.footprint.shapes){
@@ -1594,7 +1606,7 @@ globalThis.Waffle = (() => {
         }
         if(i.kind==="label"&&globalThis.WafflePCBText&&!WafflePCBText.valid(i,lenient))invalid();
         if(i.groupId!=null&&!str(i.groupId))invalid();
-        if(i.kind==="part"&&(i.channel!=null&&!str(i.channel)||i.sourceLink!=null&&!str(i.sourceLink)))invalid();
+        if(i.kind==="part"&&(i.channel!=null&&!str(i.channel)||i.sourceLink!=null&&!str(i.sourceLink)||i.displayMode!=null&&(!Number.isInteger(i.displayMode)||i.displayMode<0)))invalid();
         if(i.kind==="textframe"&&i.math===true&&d.kind!=="schematic")invalid();
         if(globalThis.WaffleSchObjects)WaffleSchObjects.validateItem(i,invalid,lenient);
         if(i.locked!=null&&typeof i.locked!=="boolean"||i.teardrop!=null&&typeof i.teardrop!=="boolean"||i.implicitNet!==undefined&&typeof i.implicitNet!=="boolean")invalid();
@@ -1623,5 +1635,5 @@ globalThis.Waffle = (() => {
     do{step=steps.next();}while(!step.done);
     return step.value;
   }
-  return {gate,gateLabel,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,padCornerRatio,padNumericSpec,padDimensions,partParameters,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,transformArc,boardTransform,transformItem,pathArc,pathLength,pinArt,nearSegment,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,preferredDocument,pristineImportPlaceholder,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,pcbMirror,footprintPadKeys,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireArms,wireTaps,isImplicitWire,implicitExclusive,implicitPinWires,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,AUTO_NET_NAME,isAutoNetName};
+  return {gate,gateLabel,displayModesOf,itemDisplayMode,partDisplayMode,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,padCornerRatio,padNumericSpec,padDimensions,partParameters,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,transformArc,boardTransform,transformItem,pathArc,pathLength,pinArt,nearSegment,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,preferredDocument,pristineImportPlaceholder,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,pcbMirror,footprintPadKeys,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireArms,wireTaps,isImplicitWire,implicitExclusive,implicitPinWires,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,AUTO_NET_NAME,isAutoNetName};
 })();

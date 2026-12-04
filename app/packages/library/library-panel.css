@@ -63,6 +63,8 @@
 .se-paste {width:100%;font-family:var(--mono);resize:vertical}
 .se-param .fe-field {grid-template-columns:minmax(0,1fr)}
 .se-param .fe-field span {display:none}
+.se-mode-list {display:grid;gap:var(--s-4);margin:var(--s-4) 0}
+.se-mode-row {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:var(--s-4)}
 
 /* ---------------- wizard */
 .fw-dialog {max-width:1280px}

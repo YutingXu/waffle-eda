@@ -235,9 +235,12 @@ globalThis.WaffleAltiumRecords = (() => {
     if (p < bytes.length) {
       try { const sw = string(); if (sw && sw !== "0") r.SWAPIDPIN = sw; } catch { /* trailing optional fields */ }
     }
+    if (p < bytes.length) {
+      try { const sp = string(); if (sp && sp !== "0") r.SWAPIDPART = sp; } catch { /* trailing optional fields */ }
+    }
     return r;
   }
-  function writeBinaryPin({ownerPartId, displayMode, electrical, conglomerate, lengthDxp, xDxp, yDxp, color, name, designator, swapIdPin}) {
+  function writeBinaryPin({ownerPartId, displayMode, electrical, conglomerate, lengthDxp, xDxp, yDxp, color, name, designator, swapIdPin, swapIdPart}) {
     const head = new Uint8Array(12), hdv = new DataView(head.buffer);
     hdv.setInt32(0, 2, true);
     hdv.setInt16(5, ownerPartId, true);
@@ -252,7 +255,7 @@ globalThis.WaffleAltiumRecords = (() => {
     mdv.setInt16(7, Math.round(yDxp), true);
     mdv.setUint32(9, (color || 0) >>> 0, true);
     const empty = new Uint8Array([0]);
-    return concatBytes([head, descB, mid, shortStringBytes(name), shortStringBytes(designator), shortStringBytes(swapIdPin || ""), empty, empty]);
+    return concatBytes([head, descB, mid, shortStringBytes(name), shortStringBytes(designator), shortStringBytes(swapIdPin || ""), shortStringBytes(swapIdPart || ""), empty]);
   }
   // SchLib SectionKeys: text property record |KEYCOUNT=n|LIBREF0=...|SECTIONKEY0=...|.
   function schLibSectionKeys(pairs, report) {

@@ -331,7 +331,10 @@ globalThis.WaffleAltiumLibraryExport = (() => {
     let totalWeight = 0;
 
     namedDefs.forEach(({def, ref}, idx) => {
-      const sym = def.symbol, partCount = (sym.parts > 1 ? sym.parts : 1) + 1, hasAlt = !!sym.alternate;
+      const sym = def.symbol, partCount = (sym.parts > 1 ? sym.parts : 1) + 1;
+      const modeCount = Math.max(Array.isArray(sym.displayModes) ? sym.displayModes.length : 0, sym.alternate ? 2 : 1);
+      const hasAlt = modeCount > 1, allModes = Array.from({length: modeCount}, (_, i) => i);
+      const modeOf = x => Number.isInteger(x?.displayMode) && x.displayMode >= 0 ? x.displayMode : (x?.alt === true ? 1 : x?.alt === false ? 0 : null);
       const key = keys[idx];
       headerFields.push(["LIBREF" + idx, ref]);
       if (def.description) headerFields.push(["COMPDESCR" + idx, clean(def.description)]);
@@ -348,7 +351,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
       pushText([
         ["RECORD", 1], ["LIBREFERENCE", ref],
         ...(def.description ? [["COMPONENTDESCRIPTION", clean(def.description)]] : []),
-        ["PARTCOUNT", partCount], ["DISPLAYMODECOUNT", hasAlt ? 2 : 1],
+        ["PARTCOUNT", partCount], ["DISPLAYMODECOUNT", modeCount],
         ["OWNERPARTID", -1], ["CURRENTPARTID", 1], ["SHOWHIDDENFIELDS", "F"], ["SHOWHIDDENPINS", "F"],
         ...(kindCode ? [["COMPONENTKIND", kindCode]] : []),
         ["AREACOLOR", 11599871], ["COLOR", 128], ["PARTIDLOCKED", "F"], ["DESIGNITEMID", ref]
@@ -414,15 +417,19 @@ globalThis.WaffleAltiumLibraryExport = (() => {
       for (const [pinIdx, pin] of (sym.pins || []).entries()) {
         onFeature?.("Pin", "kept", (def.id || ref) + "/Pin[" + pinIdx + "] " + (pin.number || pin.id || ""));
         const pinPart = sym.parts > 1 ? (pin.part > 0 ? pin.part : 0) : 1;
-        const modes = hasAlt && pin.alt == null ? [0, 1] : [hasAlt && pin.alt ? 1 : 0];
+        const pMode = modeOf(pin);
+        const modes = hasAlt && pMode == null ? allModes : [hasAlt && pMode != null ? pMode : 0];
         const hot = [pin.x, pin.y];
         const electrical = AR.pinElectricalCode(pin.electrical);
         const swap = pin.swapGroup ?? pin.pinGroup;
         const swapId = swap == null ? "" : clean(swap).trim();
         const swapIdPin = swapId && swapId !== "0" ? swapId : "";
+        const pSwapRaw = pin.partSwapGroup != null ? clean(pin.partSwapGroup).trim() : "";
+        const pSeqRaw = pin.partSwapSeq != null ? clean(pin.partSwapSeq).trim() : "";
+        const swapIdPart = pSwapRaw && pSwapRaw !== "0" ? (pSeqRaw ? pSwapRaw + "|&|" + pSeqRaw : pSwapRaw) : "";
         const nameStr = clean(pin.name || ""), desigStr = clean(pin.number || "");
-        const asciiSimple = Array.from(nameStr + desigStr + swapIdPin).every(ch => AR.isCp1252Char(ch.codePointAt(0))) &&
-          nameStr.length <= 255 && desigStr.length <= 255 && swapIdPin.length <= 255;
+        const asciiSimple = Array.from(nameStr + desigStr + swapIdPin + swapIdPart).every(ch => AR.isCp1252Char(ch.codePointAt(0))) &&
+          nameStr.length <= 255 && desigStr.length <= 255 && swapIdPin.length <= 255 && swapIdPart.length <= 255;
 
         for (const pinMode of modes) {
           let body = hot, len = 0;
@@ -432,7 +439,8 @@ globalThis.WaffleAltiumLibraryExport = (() => {
               if (usedLeads.has(pinMode + ":" + k)) continue;
               const sh = shapes[k];
               const shPart = sym.parts > 1 ? (sh.part > 0 ? sh.part : 0) : 1;
-              const shMatchesMode = !hasAlt || sh.alt == null || (sh.alt ? 1 : 0) === pinMode;
+              const shMode = modeOf(sh);
+              const shMatchesMode = !hasAlt || shMode == null || shMode === pinMode;
               if (shPart !== pinPart || !shMatchesMode) continue;
               const match0 = Atr.same(sh.points[0], hot), match1 = Atr.same(sh.points[1], hot);
               if (!match0 && !match1) continue;
@@ -461,14 +469,14 @@ globalThis.WaffleAltiumLibraryExport = (() => {
           if (isExactInt && asciiSimple) {
             frames.push(binaryFrame(binaryPinPayload({
               ownerPartId: pinPart, displayMode: pinMode, electrical, conglomerate: flags,
-              lengthDxp: rlDxp, xDxp: rxDxp, yDxp: ryDxp, color: 0, name: nameStr, designator: desigStr, swapIdPin
+              lengthDxp: rlDxp, xDxp: rxDxp, yDxp: ryDxp, color: 0, name: nameStr, designator: desigStr, swapIdPin, swapIdPart
             }), 1));
           } else {
             // Fractional 10-mil positions, out-of-int16 coords or non-Win1252 text use text RECORD=2 with _FRAC/%UTF8%.
             pushText([
               ["RECORD", 2], ["OWNERINDEX", 0], ["ISNOTACCESIBLE", "T"], ["OWNERPARTID", pinPart], ["OWNERPARTDISPLAYMODE", pinMode],
               ["ELECTRICAL", electrical], ["PINCONGLOMERATE", flags], ...dxp("PINLENGTH", len), ...at("LOCATION", body),
-              ["NAME", nameStr], ["DESIGNATOR", desigStr], ...(swapIdPin ? [["SWAPIDPIN", swapIdPin]] : [])
+              ["NAME", nameStr], ["DESIGNATOR", desigStr], ...(swapIdPin ? [["SWAPIDPIN", swapIdPin]] : []), ...(swapIdPart ? [["SWAPIDPART", swapIdPart]] : [])
             ]);
           }
           counts.pins++;
@@ -477,11 +485,11 @@ globalThis.WaffleAltiumLibraryExport = (() => {
 
       shapes.forEach((s, k) => {
         const shPart = sym.parts > 1 ? (s.part > 0 ? s.part : 0) : 1;
-        if (hasAlt && s.alt == null) {
-          if (!usedLeads.has("0:" + k)) shapeRec(shPart, 0, s);
-          if (!usedLeads.has("1:" + k)) shapeRec(shPart, 1, s);
+        const shMode = modeOf(s);
+        if (hasAlt && shMode == null) {
+          for (const m of allModes) if (!usedLeads.has(m + ":" + k)) shapeRec(shPart, m, s);
         } else {
-          const mode = hasAlt && s.alt ? 1 : 0;
+          const mode = hasAlt && shMode != null ? shMode : 0;
           if (!usedLeads.has(mode + ":" + k)) shapeRec(shPart, mode, s);
         }
       });
@@ -556,12 +564,24 @@ globalThis.WaffleAltiumLibraryExport = (() => {
           writeModelParams(implIdx, m.parameters);
         }
         if (!extraModels.some(m => /^sim$/i.test(m.type || "")) && def.spiceModel) {
-          const sp = typeof def.spiceModel === "string" ? def.spiceModel : (def.spiceModel.name || def.spiceModel.subckt || "SPICE");
-          pushText([["RECORD", 45], ["OWNERINDEX", listIdx], ["OWNERPARTID", -1], ["MODELNAME", clean(sp)], ["MODELTYPE", "SIM"], ["ISCURRENT", "T"]]);
+          const spObj = typeof def.spiceModel === "object" ? def.spiceModel : {name: String(def.spiceModel)};
+          const sp = spObj.name || spObj.subckt || "SPICE";
+          const spFiles = spObj.file ? [["DATAFILECOUNT", 1], ["MODELDATAFILEENTITY0", clean(spObj.file)], ["MODELDATAFILEKIND0", spObj.kind === "subckt" ? "CKT" : "MDL"]] : [];
+          const implIdx = pushText([["RECORD", 45], ["OWNERINDEX", listIdx], ["OWNERPARTID", -1], ["MODELNAME", clean(sp)], ["MODELTYPE", "SIM"], ...spFiles, ["ISCURRENT", "T"]]);
+          if (spObj.pinMap && typeof spObj.pinMap === "object") writePinMaps(implIdx, Object.fromEntries(Object.entries(spObj.pinMap).map(([k, v]) => [k, Array.isArray(v) ? v : [String(v)]])));
+          const spParams = {};
+          for (const k of ["kind", "subckt", "file", "modelText"]) if (spObj[k]) spParams[k] = spObj[k];
+          writeModelParams(implIdx, spParams);
         }
         if (!extraModels.some(m => /^si$/i.test(m.type || "")) && def.ibisModel) {
-          const ib = typeof def.ibisModel === "string" ? def.ibisModel : (def.ibisModel.model || def.ibisModel.file || "IBIS");
-          pushText([["RECORD", 45], ["OWNERINDEX", listIdx], ["OWNERPARTID", -1], ["MODELNAME", clean(ib)], ["MODELTYPE", "SI"]]);
+          const ibObj = typeof def.ibisModel === "object" ? def.ibisModel : {file: String(def.ibisModel)};
+          const ib = ibObj.model || ibObj.component || ibObj.file || "IBIS";
+          const ibFiles = ibObj.file ? [["DATAFILECOUNT", 1], ["MODELDATAFILEENTITY0", clean(ibObj.file)], ["MODELDATAFILEKIND0", "IBIS"]] : [];
+          const implIdx = pushText([["RECORD", 45], ["OWNERINDEX", listIdx], ["OWNERPARTID", -1], ["MODELNAME", clean(ib)], ["MODELTYPE", "SI"], ...ibFiles, ["ISCURRENT", "T"]]);
+          if (ibObj.pinMap && typeof ibObj.pinMap === "object") writePinMaps(implIdx, Object.fromEntries(Object.entries(ibObj.pinMap).map(([k, v]) => [k, Array.isArray(v) ? v : [String(v)]])));
+          const ibParams = {};
+          for (const k of ["file", "component", "model", "text"]) if (ibObj[k]) ibParams[k] = ibObj[k];
+          writeModelParams(implIdx, ibParams);
         }
       }
 
