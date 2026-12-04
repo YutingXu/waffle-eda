@@ -96,7 +96,7 @@ globalThis.WaffleSyncStatus = (() => {
     });
   }
   // Until the journal records a definition edit, a multi-gate view may hold an old pin list.
-  const freshSymbol = def => (A().unitCount(def) || 1) > 1 || def?.symbol?.alternate ? {...def, symbol: {...def.symbol}} : def;
+  const freshSymbol = def => def?.symbol && ((A().unitCount(def) || 1) > 1 || def.symbol.alternate) ? {...def, symbol: {...def.symbol}} : def;
   // Yields after each sheet it had to read, so refresh() can spread a first pass over idle slices.
   function* sheetsSteps(project, defs, tracked) {
     const marks = new Map();

@@ -371,7 +371,7 @@ globalThis.Waffle = (() => {
   // keeps a shape to one view. Other geometry is returned unchanged.
   let gateViews = new WeakMap(), gateVersion;
   function gate(g, item, count) {
-    const parts = (typeof count === "number" ? (Number.isInteger(count) && count > 1 ? count : 0) : count ? (unitCount(count) || 0) : 0) || (g?.parts > 1 ? g.parts : 0);
+    const parts = (typeof count === "number" ? (Number.isInteger(count) && count > 1 ? count : 0) : count ? (unitCount(count) || 0) : 0) || (Number.isInteger(g?.parts) && g.parts > 1 ? g.parts : 0);
     if (!g || !(parts > 1 || g.alternate)) return g;
     const store = globalThis.WaffleUndoStore, version = store?.libraryVersion?.();
     if (version !== gateVersion) { gateVersion = version; gateViews = new WeakMap(); }

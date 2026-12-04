@@ -250,6 +250,13 @@ function grid(){
     const prepCarry=N.prepare(pb,plCarry,{boards:"*"});
     assert.deepEqual(prepCarry.issues,[],"carry-over plan preserves link unification");
     assert.equal(plCarry.changes.find(c=>c.id==="s2").link,"L1");
+    // Locking s1 in the dialog removes s1 from U1; carry-over must drop s2's stale link L1 so distinct packages never share L1.
+    const propLock={...pl.proposed}; delete propLock.s1;
+    // Reuse original WeakMap-backed proposed object by mutating a fresh plan's proposed as the dialog does.
+    const plBeforeLock=N.plan(pb,{action:"annotate",matching:"sheet",order:"across-down"});
+    delete plBeforeLock.proposed.s1;
+    const plLocked=N.plan(pb,{action:"none",matching:"sheet",order:"across-down",proposed:plBeforeLock.proposed,locks:{s1:true}});
+    assert.equal(plLocked.changes.find(c=>c.id==="s2")?.link,undefined,"locking package owner drops stale carried-over link unification");
   }
 
   // Pin Altium "Complete Existing Packages" matching modes ("none", "sheet", "project")

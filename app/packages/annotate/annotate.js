@@ -185,6 +185,12 @@ globalThis.WaffleAnnotate=(()=>{
     }
     duplicates.sort(natural.compare);
     if(duplicates.length)issues.add("Duplicate designators: "+duplicates.join(", ")+".");
+    // Drop any carried-over link unification whose package owner is no longer in the same proposed package.
+    for(const e of active){
+      if(!e.link)continue;
+      const g=pending(e.proposed)?null:groups.get(upper(e.proposed));
+      if(!g||!g.some(o=>o!==e&&o.def===e.def&&o.item.link===e.link))e.link=null;
+    }
     const unresolved=listed.filter(e=>e.active&&pending(e.proposed)).length;
     if(unresolved)issues.add(unresolved+" designator"+(unresolved===1?" is":"s are")+" not annotated yet.");
     const rows=listed.map(e=>({id:e.id,sheet:e.sheet,sheetName:e.sheetName,current:e.current,proposed:e.proposed,

@@ -163,7 +163,7 @@ globalThis.WaffleHistorySummary = (() => {
           if (changed.length >= 52) break;
           add(bodyOutline(b, item), true);
         }
-        const def = A.gate(g, item, partDef);
+        const def = A.gate(g, item, doc.kind === "pcb" ? 1 : partDef);
         for (const s of (def.shapes || []).slice(0, 12)) {
           const native = s.regionShape && globalThis.WaffleBoardShape?.regionOf(s);
           if (native) {
@@ -232,7 +232,8 @@ globalThis.WaffleHistorySummary = (() => {
     for (const item of doc.items) {
       const change = changes.get(item.def);
       if (item.kind !== "part" || !change) continue;
-      const shape = WaffleDiff.shapeOf(item, Waffle.geometries(defs.get(item.def), doc.kind), doc.kind);
+      const partDef = defs.get(item.def);
+      const shape = WaffleDiff.shapeOf(item, Waffle.geometries(partDef, doc.kind), doc.kind, partDef);
       if (shape) located.push({change, kind: change.kind, category: "library", text: change.text,
         target: {[side + "Id"]: item.id}, geometry: {box: shape.box, [side]: shape}});
     }

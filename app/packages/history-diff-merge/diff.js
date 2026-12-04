@@ -223,7 +223,7 @@ globalThis.WaffleDiff = (() => {
     let pts = null;
     try {
       if (item.kind === "part" && g) {
-        const view = A()?.gate ? A().gate(g, item, def) : g;
+        const view = A()?.gate ? A().gate(g, item, docKind === "pcb" ? 1 : def) : g;
         pts = (A()?.symbolPoints ? A().symbolPoints(view) : [...(view.pins || []), ...(view.pads || [])].map(p => [p.x, p.y])).map(p => world(p, item));
       } else if (item.kind !== "part") {
         pts = A()?.itemPoints ? A().itemPoints(item, null, docKind) : item.points || [[item.x, item.y]];
@@ -1155,7 +1155,9 @@ globalThis.WaffleDiff = (() => {
         ref: i?.ref ?? null, net: i?.net ?? null, layer: i?.layer ?? null, ...(extra || {})};
     };
     const geometry = (docKind, docId, a, b, ga, gb) => {
-      const before = a ? shapeOf(a, ga, docKind) : null, after = b ? shapeOf(b, gb, docKind) : null, at = after || before;
+      const before = a ? shapeOf(a, ga, docKind, a.kind === "part" ? IA.defs.get(a.def) : null) : null;
+      const after = b ? shapeOf(b, gb, docKind, b.kind === "part" ? IB.defs.get(b.def) : null) : null;
+      const at = after || before;
       return at ? {doc: docId, box: unionBox(before?.box, after?.box), before, after} : null;
     };
     const matchInfo = a => { const m = a ? M.items.get(a.id) : null; if (!m) return null; const {id, ...info} = m; return info; };
