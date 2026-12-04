@@ -2545,6 +2545,8 @@
   "menu.interactive_length_tuning": "Interactive Length Tuning",
   "menu.interactive_phase_tuning": "Interactive Phase Tuning",
   "menu.interactive_routing": "Interactive Routing",
+  "menu.ipc_d_356_test_netlist_more": "IPC-D-356 Test Netlist…",
+  "menu.ipc_d_356a_bare_board_electrical_test_netlist_d3": "IPC-D-356A bare-board electrical test netlist (.d356)",
   "menu.ipc_footprint_wizard_more": "IPC Footprint Wizard…",
   "menu.jump_to_last_alert": "Jump to Last Alert",
   "menu.jump_to_location_more": "Jump to Location…",

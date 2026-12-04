@@ -286,9 +286,10 @@ MODULES = {
     "fab-profiles": _app("packages/fab-outputs/fab-profiles", "rules", "fab-presets-jlcpcb", optional=True),  # JLC profiles are the sourced presets
     "panel": _app("packages/panelize/panel", "fab-outputs", "board-shape", "fab-profiles", "stackup", "rules", optional=True),
     "ipc2581": _app("packages/fab-outputs/ipc2581", "mcad-xml", "fab-outputs", "stackup", "board-shape", "rules", optional=True),
+    "ipc356": _app("packages/fab-outputs/ipc356", "fab-outputs", "stackup", "board-shape", "rules", optional=True),
     "odb-eda": _app("packages/fab-outputs/odb-eda"),
     "odb": _app("packages/fab-outputs/odb", "odb-eda", "fab-outputs", "stackup", "board-shape", "variants", "bom", "rigid-flex", "viastack", "panel", "zipjs-deflate"),
-    "output-jobs": _app("shell/project-io-staging/output-jobs", "sha256", "fab-outputs", "ipc2581", "bom", "zip", "stackup", "board-shape", "rigid-flex", "step-export", "kicad-export",
+    "output-jobs": _app("shell/project-io-staging/output-jobs", "sha256", "fab-outputs", "ipc2581", "ipc356", "bom", "zip", "stackup", "board-shape", "rigid-flex", "step-export", "kicad-export",
                         "kicad-schematic", "erc", "drc", "connectivity", "pcb-appearance", "fab-profiles", "panel", "drawing", optional=True),
     "release": _app("shell/project-io-staging/release", "output-jobs", "variants", optional=True),  # output-jobs-v2: release / list_releases
     # fab-presets: Fab Capability Presets (data in app/fab-presets/) and the DFM check

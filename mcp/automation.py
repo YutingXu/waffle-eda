@@ -89,7 +89,7 @@ ERC_CLASSES = ["Fatal", "Error", "Warning", "Info"]
 # Loaded into each script's own context so WaffleAPI can reach checks and outputs.
 SCRIPT_MODULES = ("model", "parts", "rules", "blocks", "stackup", "connectivity", "spatial", "pcb-appearance", "erc", "annotate",
                   "polygon-pour", "drc", "drc-pours", "length", "api", "scripting")
-FAB_KINDS = ["gerber", "drill", "drillmap", "drillreport", "pnp", "assembly", "readme"]
+FAB_KINDS = ["gerber", "drill", "drillmap", "drillreport", "pnp", "assembly", "ipc356", "readme"]
 FAB_OPTIONS = {"document_id": "documentId", "file_stem": "fileStem", "profile_width": "profileWidth", "mask_expansion": "maskExpansion",
                "paste_expansion": "pasteExpansion", "tent_vias": "tentVias", "drill_units": "drillUnits", "drill_format": "drillFormat",
                "drill_origin": "drillOrigin", "pnp_units": "pnpUnits", "pnp_style": "pnpStyle", "assembly_top": "assemblyTop",
@@ -509,7 +509,7 @@ class Automation:
               "mask_expansion": {"type": "number", "minimum": -2, "maximum": 2}, "paste_expansion": {"type": "number", "minimum": -2, "maximum": 2},
               "tent_vias": BOOL, "drill_units": {"enum": ["mm", "in"]}, "drill_format": {"enum": ["decimal", "3:3", "4:3", "2:4", "2:5"]},
               "drill_origin": {"enum": ["shared", "auto", "user", "outline", "absolute"], "description": "Excellon datum. Defaults to shared, which follows origin."},
-              "pnp": BOOL, "pnp_units": {"enum": ["mm", "mil"]}, "assembly_top": BOOL, "assembly_bottom": BOOL, "readme": BOOL,
+              "pnp": BOOL, "pnp_units": {"enum": ["mm", "mil"]}, "assembly_top": BOOL, "assembly_bottom": BOOL, "ipc356": BOOL, "readme": BOOL,
               "drill_drawing": BOOL, "drill_report": BOOL,
               "file_stem": {"type": "string", "minLength": 1, "maxLength": 128, "description": "Start of every file name (default: the project name slugified)."},
               "variant": VARIANT}, (), "output")

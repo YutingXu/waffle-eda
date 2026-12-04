@@ -62,16 +62,16 @@ globalThis.WaffleRelease = (() => {
     return hash(rules || {});
   }
   // Which slice of the design an output kind reads.
-  const SLICE = {gerber: "board", pnp: "board", assembly: "board", ipc2581: "board", step: "board", notes: "board", drc: "board", erc: "schematic"};
+  const SLICE = {gerber: "board", pnp: "board", assembly: "board", ipc2581: "board", ipc356: "board", step: "board", notes: "board", drc: "board", erc: "schematic"};
   // Outputs that never change with the assembly variant (copper, drill, DRC).
-  const VARIANT_FREE = new Set(["gerber", "drc"]);
+  const VARIANT_FREE = new Set(["gerber", "ipc356", "drc"]);
   function inputHash(sl, kind, options, vars, variantKey) {
     const v = {...vars}; delete v.folder; delete v.job;
     return hash({kind, slice: sl[SLICE[kind] || "all"], options: options || {}, vars: v, variant: VARIANT_FREE.has(kind) ? null : variantKey ?? null, engine: J().VERSION});
   }
   // The public slices/inputHash helpers keep their original contract. Output caching uses
   // the runner's chosen board, panel and variant, and only fingerprints inputs a job reads.
-  const MATCHED_PARTS = new Set(["gerber", "pnp", "assembly", "ipc2581", "step"]);
+  const MATCHED_PARTS = new Set(["gerber", "pnp", "assembly", "ipc2581", "ipc356", "step"]);
   function fingerprints(project, design) {
     const docs = project.documents || [], owners = new Map();
     let top, schematicParts, boardParts, boards;
@@ -106,7 +106,7 @@ globalThis.WaffleRelease = (() => {
     if (kind === "pnp" || kind === "kicad") return null; // job variables already carry the local minute
     const iso = date.toISOString();
     if (kind === "assembly" || kind === "notes") return iso.slice(0, 10);
-    if (["gerber", "ipc2581", "step", "drc", "erc", "bomcost"].includes(kind)) return iso.slice(0, 19);
+    if (["gerber", "ipc2581", "ipc356", "step", "drc", "erc", "bomcost"].includes(kind)) return iso.slice(0, 19);
     return iso;
   }
   function outputKey(inputs, out, ctx) {
@@ -318,7 +318,7 @@ globalThis.WaffleRelease = (() => {
 
   // ---------------------------------------------------------------- generating
   // The ODB++ writer lives in the translator worker. The file-script worker services the older generators.
-  const FILE_WORKER_KINDS = new Set(["gerber", "ipc2581", "step", "kicad", "pnp", "assembly"]);
+  const FILE_WORKER_KINDS = new Set(["gerber", "ipc2581", "ipc356", "step", "kicad", "pnp", "assembly"]);
   const WORKER_KINDS = new Set([...FILE_WORKER_KINDS, "odb"]);
   const WORKER_GLOBALS = globalThis.WaffleReleaseWorkerModules;
   let workerUrl = null;

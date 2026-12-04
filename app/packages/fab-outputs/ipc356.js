@@ -1,0 +1,660 @@
+"use strict";
+
+// IPC-D-356 / IPC-D-356A bare-board electrical test netlist export.
+//
+// Emits standard fixed-column 80-character IPC-D-356A test records from the
+// shared WaffleFabOutputs fabrication model so every test point agrees with
+// the Gerber, Excellon, IPC-2581 and ODB++ outputs feature for feature:
+//   - C  ...                Header comments
+//   - P  JOB / CODE 00 / UNITS CUST 0|1 / DIM N / VER IPC-D-356A / IMAGE PRIMARY
+//   - P  NNAME<nnnn> <net>  IPC-D-356A aliases for net names > 14 characters
+//   - 317                   Plated through-hole component pads and through vias
+//   - 327                   Surface-mount pads (top A01, bottom A02)
+//   - 307                   Blind and buried vias (A01, A02, or internal A03+)
+//   - 367                   Unplated mechanical / mounting holes (NPTH)
+//   - 999                   End-of-file record
+//
+// Coordinates use the same Y-up CAM frame and origin as Gerber and drill
+// outputs ("auto": board origin when set, else lower-left of board outline).
+// Imperial mode (CUST 0) writes 0.0001 in units; metric mode (CUST 1) writes
+// 0.001 mm units. Pad rotations are integer counter-clockwise degrees (000-359).
+globalThis.WaffleIPC356 = (() => {
+  const VERSION = "1.0";
+  const FORMAT = "IPC-D-356A";
+  const F = () => globalThis.WaffleFabOutputs || (() => {
+    throw Error("IPC-D-356 export needs the fabrication outputs module (fab-outputs.js).");
+  })();
+
+  // ---------------------------------------------------------------- text helpers
+  const ascii = s => String(s ?? "").replace(/[\r\n\t]/g, " ").replace(/[^\x20-\x7e]/g, "?");
+  const norm360 = a => {
+    const r = ((Number(a) || 0) % 360 + 360) % 360;
+    return Math.abs(r - 360) < 1e-9 ? 0 : r;
+  };
+  const naturalCompare = (a, b) => String(a).localeCompare(String(b), "en", {numeric: true});
+  const posKey = at => Math.round(at[0] * 1e4) + "," + Math.round(at[1] * 1e4);
+  const padKey = (ref, pin, at) => (ref || "") + "\0" + (pin || "") + "\0" + posKey(at);
+
+  function sanitizeIdent(value, maxLen, label, truncated) {
+    const clean = ascii(value).trim();
+    if (!clean) return "";
+    if (clean.length > maxLen) {
+      truncated.add(label + " \"" + clean + "\" truncated to " + maxLen + " characters.");
+      return clean.slice(0, maxLen);
+    }
+    return clean;
+  }
+
+  // Net names that fit directly in columns 4-17 without an NNAME alias:
+  // 1..14 printable non-space ASCII chars, not reserved "N/C" or "NNAME<digits>".
+  const DIRECT_NET = /^[\x21-\x7e]{1,14}$/;
+  function needsAlias(name) {
+    return !DIRECT_NET.test(name) || name === "N/C" || /^NNAME\d+$/.test(name);
+  }
+
+  // ---------------------------------------------------------------- export
+  // build(project, requested, options) -> {name, content, stats, warnings, aliases, format, units, model}
+  function build(project, requested, options = {}) {
+    const FO = F();
+    const model = options.model || FO.analyse(project, requested, {
+      variant: options.variant,
+      strictLayers: options.strictLayers,
+      provenance: options.provenance
+    });
+    const {model: _m, ...rest} = options;
+    void _m;
+    const units = options.units === "in" || options.units === "imperial" ? "in" : "mm";
+    const o = FO.settle({...rest, units});
+    const doc = model.doc;
+    const warnings = [...FO.warnings(model)];
+    const truncated = new Set();
+    const inch = units === "in";
+    const scale = inch ? 10000 / 25.4 : 1000; // 0.0001 in (CUST 0) or 0.001 mm (CUST 1)
+    const maxDimMm = inch ? 9999 * 0.00254 : 9.999;
+    let clampedDims = 0;
+
+    const origin = FO.originFor(model, o);
+    const toCam = FO.projectCam(origin, mm => mm);
+    const includeUnplated = options.includeUnplated !== false && options.includeMechanical !== false;
+    const includeBuriedVias = options.includeBuriedVias !== false;
+
+    function formatCoord(axis, mm) {
+      let n = Math.round(mm * scale);
+      if (Object.is(n, -0)) n = 0;
+      if (!Number.isFinite(n) || Math.abs(n) > 999999) {
+        throw Error("An IPC-D-356 coordinate (" + mm.toFixed(4) + " mm) exceeds the 6-digit format limit.");
+      }
+      return axis + (n < 0 ? "-" : "+") + String(Math.abs(n)).padStart(6, "0");
+    }
+
+    function formatDim(prefix, mm) {
+      let n = Math.round(mm * scale);
+      if (!Number.isFinite(n) || n < 0) n = 0;
+      if (n > 9999) {
+        clampedDims++;
+        n = 9999;
+      }
+      return prefix + String(n).padStart(4, "0");
+    }
+
+    function formatRot(deg) {
+      const r = Math.round(norm360(deg)) % 360;
+      return "R" + String(r).padStart(3, "0");
+    }
+
+    // ---- solder mask openings (using the same policy as Gerber mask layers)
+    const topMaskOpen = new Set();
+    const botMaskOpen = new Set();
+    for (const [layerKey, set] of [["Top mask", topMaskOpen], ["Bottom mask", botMaskOpen]]) {
+      for (const f of model.layers.get(layerKey) || []) {
+        if (f.t === "flash" && FO.plotPad(f, o)) set.add(posKey(f.at));
+      }
+    }
+
+    // ---- copper flash index (for pad dimensions & rotation of drilled pads/vias)
+    const padFlashByKey = new Map();
+    const viaFlashByLayer = new Map();
+    const anyFlashByPos = new Map();
+    for (const layerKey of model.stack) {
+      const viaMap = new Map();
+      viaFlashByLayer.set(layerKey, viaMap);
+      for (const f of model.layers.get(layerKey) || []) {
+        if (f.t !== "flash" || !f.pad) continue;
+        const pk = posKey(f.at);
+        if (f.use === "via" || f.thermalVia) {
+          if (!viaMap.has(pk)) viaMap.set(pk, f);
+          if (!anyFlashByPos.has(pk)) anyFlashByPos.set(pk, f);
+        } else if (f.use === "pad") {
+          const k = padKey(f.ref, f.pin, f.at);
+          if (!padFlashByKey.has(k)) padFlashByKey.set(k, f);
+          if (!anyFlashByPos.has(pk)) anyFlashByPos.set(pk, f);
+        }
+      }
+    }
+
+    const lastLayer = model.stack.length - 1;
+    const backdrills = new Map();
+    for (const h of model.drills) {
+      if (h.backdrill) backdrills.set(posKey(h.at), h.backdrill);
+    }
+
+    function maskCode(topOpen, botOpen) {
+      if (topOpen && botOpen) return "S0";
+      if (!topOpen && botOpen) return "S1";
+      if (topOpen && !botOpen) return "S2";
+      return "S3";
+    }
+
+    function padDimsOf(flash) {
+      if (!flash?.pad || !(flash.pad.w > 0) || !(flash.pad.h > 0)) return null;
+      const g = flash.pad;
+      const rot = g.shape === "circle" ? 0 : norm360(-g.angle);
+      return {w: g.w, h: g.h, rot};
+    }
+
+    // ---- collect test points
+    const rawRecords = [];
+    const drilledPadKeys = new Set();
+    const seenSmd = new Set();
+    const stats = {
+      records: 0, throughHole: 0, smd: 0, vias: 0,
+      blindBuriedVias: 0, npth: 0, nets: 0, aliasedNets: 0, components: 0
+    };
+    const componentRefs = new Set();
+
+    // 1. Drilled features (THT pads, through vias, blind/buried vias, NPTH holes)
+    for (const hit of model.drills) {
+      if (hit.backdrill) continue;
+      const isVia = Boolean(hit.via || hit.thermalVia);
+      const pk = posKey(hit.at);
+      if (!isVia) drilledPadKeys.add(padKey(hit.ref, hit.pin, hit.at));
+
+      if (!hit.plated) {
+        if (!includeUnplated) {
+          options.plottedFeature?.(hit, false, "ipc356");
+          continue;
+        }
+        const ref = sanitizeIdent(hit.ref, 6, "Reference designator", truncated);
+        const pin = ref ? sanitizeIdent(hit.pin, 4, "Pin number", truncated) : "";
+        const flash = padFlashByKey.get(padKey(hit.ref, hit.pin, hit.at)) || null;
+        const dims = padDimsOf(flash);
+        const [cx, cy] = toCam(hit.at);
+        const topOpen = topMaskOpen.has(pk);
+        const botOpen = botMaskOpen.has(pk);
+        rawRecords.push({
+          code: "367",
+          net: hit.net ? String(hit.net) : "",
+          ref, pin,
+          midpoint: false,
+          drillMm: hit.d,
+          plated: false,
+          access: "A00",
+          xMm: cx, yMm: cy,
+          padW: dims?.w ?? null,
+          padH: dims?.h ?? null,
+          rotDeg: dims?.rot ?? null,
+          mask: maskCode(topOpen, botOpen),
+          isVia: false
+        });
+        if (ref) componentRefs.add(ref);
+        stats.npth++;
+        options.plottedFeature?.(hit, true, "ipc356");
+        continue;
+      }
+
+      const span = hit.span || [0, lastLayer];
+      const bd = isVia ? backdrills.get(pk) : null;
+      const topReach = span[0] === 0 && bd !== "top";
+      const botReach = span[1] === lastLayer && bd !== "bottom";
+      const isThrough = span[0] === 0 && span[1] === lastLayer;
+      const isBuried = !topReach && !botReach;
+
+      if (isBuried && !includeBuriedVias) {
+        options.plottedFeature?.(hit, false, "ipc356");
+        continue;
+      }
+
+      // Access code: A00 both sides, A01 top, A02 bottom, A03+ internal layer for buried vias.
+      let access;
+      if (topReach && botReach) access = "A00";
+      else if (topReach) access = "A01";
+      else if (botReach) access = "A02";
+      else access = "A" + String(Math.min(99, span[0] + 2)).padStart(2, "0");
+
+      const code = isThrough ? "317" : "307";
+      const ref = isVia ? "VIA" : sanitizeIdent(hit.ref, 6, "Reference designator", truncated);
+      const pin = isVia || !ref ? "" : sanitizeIdent(hit.pin, 4, "Pin number", truncated);
+
+      let flash = null;
+      if (isVia) {
+        flash = viaFlashByLayer.get(model.stack[span[0]])?.get(pk)
+          || viaFlashByLayer.get(model.stack[span[1]])?.get(pk)
+          || anyFlashByPos.get(pk) || null;
+      } else {
+        flash = padFlashByKey.get(padKey(hit.ref, hit.pin, hit.at))
+          || anyFlashByPos.get(pk) || null;
+      }
+      const dims = padDimsOf(flash);
+      const [cx, cy] = toCam(hit.at);
+      const topOpen = topReach && topMaskOpen.has(pk);
+      const botOpen = botReach && botMaskOpen.has(pk);
+
+      rawRecords.push({
+        code,
+        net: hit.net ? String(hit.net) : "",
+        ref, pin,
+        midpoint: isVia,
+        drillMm: hit.d,
+        plated: true,
+        access,
+        xMm: cx, yMm: cy,
+        padW: dims?.w ?? null,
+        padH: dims?.h ?? null,
+        rotDeg: dims?.rot ?? null,
+        mask: maskCode(topOpen, botOpen),
+        isVia
+      });
+      if (isVia) {
+        if (isThrough) stats.vias++;
+        else stats.blindBuriedVias++;
+      } else {
+        if (ref) componentRefs.add(ref);
+        stats.throughHole++;
+      }
+      options.plottedFeature?.(hit, true, "ipc356");
+    }
+
+    // 2. SMD pads on Top (A01) and Bottom (A02)
+    for (const [layerKey, access] of [["Top", "A01"], ["Bottom", "A02"]]) {
+      const isTop = layerKey === "Top";
+      for (const f of model.layers.get(layerKey) || []) {
+        if (f.t !== "flash" || f.use !== "pad" || f.thermalVia) continue;
+        if (f.fn === "ComponentPad") continue;
+        const k = padKey(f.ref, f.pin, f.at);
+        if (drilledPadKeys.has(k)) continue;
+        const smdKey = layerKey + "\0" + k;
+        if (seenSmd.has(smdKey)) continue;
+        seenSmd.add(smdKey);
+
+        const dims = padDimsOf(f);
+        if (!dims) {
+          options.plottedFeature?.(f, false, layerKey);
+          continue;
+        }
+        const pk = posKey(f.at);
+        const open = isTop ? topMaskOpen.has(pk) : botMaskOpen.has(pk);
+        const mask = open ? "S0" : (isTop ? "S1" : "S2");
+        const ref = sanitizeIdent(f.ref, 6, "Reference designator", truncated);
+        const pin = ref ? sanitizeIdent(f.pin, 4, "Pin number", truncated) : "";
+        const [cx, cy] = toCam(f.at);
+
+        rawRecords.push({
+          code: "327",
+          net: f.net ? String(f.net) : "",
+          ref, pin,
+          midpoint: false,
+          drillMm: null,
+          plated: false,
+          access,
+          xMm: cx, yMm: cy,
+          padW: dims.w,
+          padH: dims.h,
+          rotDeg: dims.rot,
+          mask,
+          isVia: false
+        });
+        if (ref) componentRefs.add(ref);
+        stats.smd++;
+        options.plottedFeature?.(f, true, layerKey);
+      }
+    }
+
+    // ---- net alias mapping (P  NNAME<nnnn> for names > 14 chars or non-token chars)
+    const distinctNets = [...new Set(rawRecords.map(r => r.net).filter(Boolean))].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    const occupied = new Set(distinctNets);
+    const netToField = new Map();
+    const aliases = {};
+    let aliasSeq = 0;
+
+    for (const net of distinctNets) {
+      if (!needsAlias(net)) {
+        netToField.set(net, net);
+        continue;
+      }
+      let token;
+      do {
+        aliasSeq++;
+        token = "NNAME" + String(aliasSeq).padStart(4, "0");
+      } while (occupied.has(token));
+      occupied.add(token);
+      netToField.set(net, token);
+      aliases[token] = ascii(net);
+    }
+
+    stats.nets = distinctNets.length;
+    stats.aliasedNets = Object.keys(aliases).length;
+    stats.components = componentRefs.size;
+    stats.records = rawRecords.length;
+
+    // ---- deterministic ordering
+    const codeOrder = {"317": 0, "327": 1, "307": 2, "367": 3};
+    rawRecords.sort((a, b) => {
+      const aNC = !a.net, bNC = !b.net;
+      if (aNC !== bNC) return aNC ? 1 : -1;
+      if (a.net !== b.net) return a.net < b.net ? -1 : 1;
+      if (a.code !== b.code) return (codeOrder[a.code] ?? 9) - (codeOrder[b.code] ?? 9);
+      if (a.isVia !== b.isVia) return a.isVia ? 1 : -1;
+      const rc = naturalCompare(a.ref, b.ref);
+      if (rc) return rc;
+      const pc = naturalCompare(a.pin, b.pin);
+      if (pc) return pc;
+      if (a.xMm !== b.xMm) return a.xMm - b.xMm;
+      return a.yMm - b.yMm;
+    });
+
+    // ---- emit lines
+    const jobName = ascii(doc.name || "Board").trim().slice(0, 73) || "Board";
+    const out = [
+      ("C  " + FORMAT + " Bare-Board Test Netlist").slice(0, 80),
+      ("C  Generated by Waffle " + VERSION + " on " + FO.isoDate(o.date)).slice(0, 80),
+      ("C  Board: " + ascii(doc.name || "Board")).slice(0, 80),
+      ("C  Origin: " + FO.originText(model, o, 2) + ", viewed from the top, Y up").slice(0, 80),
+      "P  JOB " + jobName,
+      "P  CODE 00",
+      "P  UNITS CUST " + (inch ? "0" : "1"),
+      "P  DIM N",
+      "P  VER " + FORMAT,
+      "P  IMAGE PRIMARY"
+    ];
+
+    for (const [token, full] of Object.entries(aliases)) {
+      out.push("P  " + token + " " + full);
+    }
+
+    for (const r of rawRecords) {
+      const netField = (r.net ? netToField.get(r.net) : "N/C").padEnd(14, " ").slice(0, 14);
+      const refField = r.ref.padEnd(6, " ").slice(0, 6);
+      const hyph = r.pin ? "-" : " ";
+      const pinField = r.pin.padEnd(4, " ").slice(0, 4);
+      const mid = r.midpoint ? "M" : " ";
+      const hole = r.drillMm != null ? formatDim("D", r.drillMm) + (r.plated ? "P" : "U") : "      ";
+      const xy = formatCoord("X", r.xMm) + formatCoord("Y", r.yMm);
+      const pad = r.padW != null && r.padH != null
+        ? formatDim("X", r.padW) + formatDim("Y", r.padH) + formatRot(r.rotDeg || 0)
+        : "              ";
+      const line = r.code + netField + "   " + refField + hyph + pinField + mid + hole + r.access + xy + pad + " " + r.mask + "      ";
+      if (line.length !== 80) throw Error("Internal IPC-D-356 column alignment error (" + line.length + " chars).");
+      out.push(line);
+    }
+
+    out.push("999");
+
+    if (clampedDims) {
+      warnings.push(clampedDims + " pad or hole dimension" + (clampedDims === 1 ? "" : "s") +
+        " exceeded the 4-digit IPC-D-356 limit (" + maxDimMm.toFixed(3) + " mm) and " +
+        (clampedDims === 1 ? "was" : "were") + " clamped to 9999.");
+    }
+    for (const m of truncated) warnings.push(m);
+
+    const stem = o.fileStem ? FO.baseName(o.fileStem) : FO.baseName(doc.name);
+    return {
+      name: stem + ".d356",
+      content: out.join("\r\n") + "\r\n",
+      stats,
+      warnings,
+      aliases,
+      format: FORMAT,
+      units,
+      model
+    };
+  }
+
+  // ---------------------------------------------------------------- parser & validator
+  // parse(text) -> {comments, parameters, aliases, records, eof}
+  function parse(text) {
+    const rawLines = String(text ?? "").split(/\r?\n/);
+    // Drop a single trailing empty string from a final line terminator.
+    if (rawLines.length && rawLines[rawLines.length - 1] === "") rawLines.pop();
+    const comments = [];
+    const parameters = {job: null, code: null, units: null, unitCode: null, ver: null, image: null, dim: null, raw: []};
+    const aliases = {};
+    const records = [];
+    let eof = false;
+    let eofLine = -1;
+
+    for (let i = 0; i < rawLines.length; i++) {
+      const line = rawLines[i];
+      const lineNo = i + 1;
+      if (!line) continue;
+      if (line.startsWith("C")) {
+        comments.push({line: lineNo, text: line.slice(3)});
+        continue;
+      }
+      if (line.startsWith("P")) {
+        const body = line.slice(1).trim();
+        parameters.raw.push({line: lineNo, text: line});
+        const mUnits = /^UNITS\s+CUST\s+([01])$/.exec(body);
+        if (mUnits) {
+          parameters.unitCode = mUnits[1];
+          parameters.units = mUnits[1] === "0" ? "in" : "mm";
+          continue;
+        }
+        const mCode = /^CODE\s+(\S+)$/.exec(body);
+        if (mCode) { parameters.code = mCode[1]; continue; }
+        const mJob = /^JOB\s+(.+)$/.exec(body);
+        if (mJob) { parameters.job = mJob[1].trim(); continue; }
+        const mVer = /^VER\s+(.+)$/.exec(body);
+        if (mVer) { parameters.ver = mVer[1].trim(); continue; }
+        const mImg = /^IMAGE\s+(.+)$/.exec(body);
+        if (mImg) { parameters.image = mImg[1].trim(); continue; }
+        const mDim = /^DIM\s+(.+)$/.exec(body);
+        if (mDim) { parameters.dim = mDim[1].trim(); continue; }
+        const mAlias = /^(NNAME\d+)\s+(.+)$/.exec(body);
+        if (mAlias) {
+          aliases[mAlias[1]] = mAlias[2];
+          continue;
+        }
+        continue;
+      }
+      if (/^999\s*$/.test(line)) {
+        eof = true;
+        eofLine = lineNo;
+        continue;
+      }
+      const op = line.slice(0, 3);
+      if (op === "307" || op === "317" || op === "327" || op === "367") {
+        const factor = parameters.unitCode === "0" ? 0.00254 : 0.001;
+        const netRaw = line.slice(3, 17).trim();
+        const noConnect = netRaw === "N/C";
+        const net = noConnect ? null : (Object.hasOwn(aliases, netRaw) ? aliases[netRaw] : netRaw);
+        const ref = line.slice(20, 26).trim();
+        const hasHyphen = line[26] === "-";
+        const pin = line.slice(27, 31).trim();
+        const midpoint = line[31] === "M";
+        const holeField = line.slice(32, 38);
+        const holeMatch = /^D(\d{4})([PU])$/.exec(holeField);
+        const drill = holeMatch ? {raw: Number(holeMatch[1]), mm: Number(holeMatch[1]) * factor, plated: holeMatch[2] === "P"} : null;
+        const access = line.slice(38, 41);
+        const xMatch = /^X([+-]\d{6})$/.exec(line.slice(41, 49));
+        const yMatch = /^Y([+-]\d{6})$/.exec(line.slice(49, 57));
+        const pxMatch = /^X(\d{4})$/.exec(line.slice(57, 62));
+        const pyMatch = /^Y(\d{4})$/.exec(line.slice(62, 67));
+        const rotMatch = /^R(\d{3})$/.exec(line.slice(67, 71));
+        const mask = line.slice(72, 74).trim();
+        records.push({
+          line: lineNo,
+          length: line.length,
+          raw: line,
+          code: op,
+          netRaw,
+          net,
+          noConnect,
+          ref,
+          isVia: ref === "VIA",
+          hasHyphen,
+          pin,
+          midpoint,
+          drill,
+          access,
+          x: xMatch ? {raw: Number(xMatch[1]), mm: Number(xMatch[1]) * factor} : null,
+          y: yMatch ? {raw: Number(yMatch[1]), mm: Number(yMatch[1]) * factor} : null,
+          padX: pxMatch ? {raw: Number(pxMatch[1]), mm: Number(pxMatch[1]) * factor} : null,
+          padY: pyMatch ? {raw: Number(pyMatch[1]), mm: Number(pyMatch[1]) * factor} : null,
+          rotation: rotMatch ? Number(rotMatch[1]) : null,
+          mask
+        });
+      }
+    }
+
+    return {comments, parameters, aliases, records, eof, eofLine};
+  }
+
+  // check(text) -> {ok, errors, warnings, counts, parsed}
+  function check(text) {
+    const errors = [];
+    const warnings = [];
+    const s = String(text ?? "");
+    if (!s.trim()) {
+      return {ok: false, errors: ["IPC-D-356 content is empty."], warnings, counts: {records: 0}, parsed: null};
+    }
+    if (/[^\x09\x0a\x0d\x20-\x7e]/.test(s)) {
+      errors.push("IPC-D-356 file contains non-ASCII or control characters.");
+    }
+    const rawLines = s.split(/\r?\n/);
+    if (rawLines.length && rawLines[rawLines.length - 1] === "") rawLines.pop();
+    const parsed = parse(s);
+
+    if (!parsed.parameters.job) errors.push("Missing required P  JOB parameter record.");
+    if (parsed.parameters.code !== "00") errors.push("Missing or invalid P  CODE 00 parameter record.");
+    if (parsed.parameters.unitCode !== "0" && parsed.parameters.unitCode !== "1") {
+      errors.push("Missing or invalid P  UNITS CUST 0/1 parameter record.");
+    }
+    if (!parsed.eof) errors.push("Missing required 999 end-of-file record.");
+
+    // Check duplicate NNAME declarations and record order relative to 999.
+    const declaredAliases = new Map();
+    let seenData = false;
+    let seenEof = false;
+    for (let i = 0; i < rawLines.length; i++) {
+      const line = rawLines[i], lineNo = i + 1;
+      if (!line) continue;
+      if (seenEof) errors.push("Line " + lineNo + ": content found after 999 end-of-file record.");
+      if (/^999\s*$/.test(line)) { seenEof = true; continue; }
+      if (line.startsWith("C")) {
+        if (!line.startsWith("C  ") && line !== "C") warnings.push("Line " + lineNo + ": comment record should begin with \"C  \".");
+        continue;
+      }
+      if (line.startsWith("P")) {
+        if (seenData) errors.push("Line " + lineNo + ": parameter record appears after test data records.");
+        if (!line.startsWith("P  ")) errors.push("Line " + lineNo + ": parameter record must begin with \"P  \".");
+        const mAlias = /^P  (NNAME\d+) (.+)$/.exec(line);
+        if (mAlias) {
+          if (declaredAliases.has(mAlias[1]) && declaredAliases.get(mAlias[1]) !== mAlias[2]) {
+            errors.push("Line " + lineNo + ": conflicting duplicate alias " + mAlias[1] + ".");
+          }
+          declaredAliases.set(mAlias[1], mAlias[2]);
+        }
+        continue;
+      }
+      const op = line.slice(0, 3);
+      if (op !== "307" && op !== "317" && op !== "327" && op !== "367") {
+        errors.push("Line " + lineNo + ": unrecognised IPC-D-356 record \"" + op + "\".");
+        continue;
+      }
+      seenData = true;
+      if (line.length !== 80) {
+        errors.push("Line " + lineNo + ": test record length is " + line.length + " (must be 80).");
+        continue;
+      }
+      if (line.slice(17, 20) !== "   ") errors.push("Line " + lineNo + ": columns 18-20 must be blank.");
+      const pinField = line.slice(27, 31).trim();
+      if (pinField && line[26] !== "-") errors.push("Line " + lineNo + ": column 27 must be '-' when pin is present.");
+      if (!pinField && line[26] !== " ") errors.push("Line " + lineNo + ": column 27 must be blank when pin is absent.");
+      if (line[31] !== " " && line[31] !== "M") errors.push("Line " + lineNo + ": column 32 midpoint flag must be 'M' or blank.");
+      const hole = line.slice(32, 38);
+      if (op === "327") {
+        if (hole !== "      ") errors.push("Line " + lineNo + ": SMD record (327) columns 33-38 must be blank.");
+      } else if (!/^D\d{4}[PU]$/.test(hole)) {
+        errors.push("Line " + lineNo + ": columns 33-38 \"" + hole + "\" must match DxxxxP or DxxxxU.");
+      } else if (op === "367" && hole[5] !== "U") {
+        errors.push("Line " + lineNo + ": NPTH record (367) must be unplated (U).");
+      }
+      const access = line.slice(38, 41);
+      if (!/^A\d{2}$/.test(access)) errors.push("Line " + lineNo + ": invalid access code \"" + access + "\" in columns 39-41.");
+      else if (op === "327" && access !== "A01" && access !== "A02") {
+        errors.push("Line " + lineNo + ": SMD record (327) must use A01 or A02 access code, got " + access + ".");
+      }
+      if (!/^X[+-]\d{6}$/.test(line.slice(41, 49))) errors.push("Line " + lineNo + ": invalid X coordinate in columns 42-49.");
+      if (!/^Y[+-]\d{6}$/.test(line.slice(49, 57))) errors.push("Line " + lineNo + ": invalid Y coordinate in columns 50-57.");
+      const padBox = line.slice(57, 71);
+      if (op === "327") {
+        if (!/^X\d{4}Y\d{4}R\d{3}$/.test(padBox)) errors.push("Line " + lineNo + ": SMD record (327) missing X/Y dimensions or rotation in columns 58-71.");
+      } else if (padBox !== "              " && !/^X\d{4}Y\d{4}R\d{3}$/.test(padBox)) {
+        errors.push("Line " + lineNo + ": invalid pad dimensions/rotation \"" + padBox + "\" in columns 58-71.");
+      }
+      if (padBox !== "              ") {
+        const rot = Number(line.slice(68, 71));
+        if (!(rot >= 0 && rot <= 359)) errors.push("Line " + lineNo + ": rotation " + rot + " out of 000-359 range.");
+      }
+      if (line[71] !== " ") errors.push("Line " + lineNo + ": column 72 must be blank.");
+      if (!/^S[0123]$/.test(line.slice(72, 74))) errors.push("Line " + lineNo + ": invalid solder mask code \"" + line.slice(72, 74) + "\" in columns 73-74.");
+      if (line.slice(74, 80) !== "      ") errors.push("Line " + lineNo + ": columns 75-80 must be blank.");
+
+      const netRaw = line.slice(3, 17).trim();
+      if (!netRaw) errors.push("Line " + lineNo + ": signal name in columns 4-17 is empty.");
+      if (/^NNAME\d+$/.test(netRaw) && !declaredAliases.has(netRaw)) {
+        errors.push("Line " + lineNo + ": net alias " + netRaw + " was not declared by a P  NNAME record.");
+      }
+    }
+
+    const counts = {
+      records: parsed.records.length,
+      r307: parsed.records.filter(r => r.code === "307").length,
+      r317: parsed.records.filter(r => r.code === "317").length,
+      r327: parsed.records.filter(r => r.code === "327").length,
+      r367: parsed.records.filter(r => r.code === "367").length,
+      aliases: Object.keys(parsed.aliases).length,
+      nets: new Set(parsed.records.filter(r => !r.noConnect && r.net).map(r => r.net)).size
+    };
+
+    return {ok: errors.length === 0, errors, warnings, counts, parsed};
+  }
+
+  // ---------------------------------------------------------------- editor direct action
+  let host = null;
+  async function exportAction() {
+    if (!host) return;
+    try {
+      const p = host.project(), d = host.doc?.(), revision = host.revision?.();
+      const doc = d?.kind === "pcb" ? d : p?.documents?.find(x => x.kind === "pcb");
+      if (!doc) { host.info("Open a board layout first."); return; }
+      const FO = F();
+      let file, stats;
+      if (globalThis.WaffleTranslatorClient || globalThis.WaffleLazy) {
+        const client = globalThis.WaffleTranslatorClient || await globalThis.WaffleLazy.need("WaffleTranslatorClient");
+        const r = await client.export("ipc356", p, {
+          documentId: doc.id,
+          date: new Date().toISOString(),
+          fileStem: FO.defaultStem(p, doc),
+          provenance: globalThis.WaffleImportReports?.provenance()
+        });
+        if (host.project() !== p || revision !== host.revision?.()) throw Error("The project changed. Export the IPC-D-356 netlist again.");
+        file = r.files[0];
+        stats = r.details.stats;
+      } else {
+        const r = build(p, doc, {fileStem: FO.defaultStem(p, doc)});
+        file = {name: r.name, text: r.content};
+        stats = r.stats;
+      }
+      if (await host.exportFile(file.name, file.text, {manufacturing: true}) === false) return;
+      host.info("Exported " + file.name + " (" + stats.records + " test points, " + stats.nets + " nets).");
+    } catch (e) { host.info(e.message); }
+  }
+  function attach(h) {
+    host = h;
+    h.registerAction("export-ipc356", exportAction);
+  }
+  globalThis.WaffleNavCommon?.ready?.(attach);
+
+  return Object.freeze({VERSION, FORMAT, build, parse, check, attach});
+})();

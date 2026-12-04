@@ -313,6 +313,7 @@ globalThis.WaffleLazy = (() => {
     WaffleCollision3D: {scripts: ["packages/view3d/collision-3d.js"], deps: ["WaffleSTEP", "WaffleFlexFold", "WaffleSTEPImport"]},
     WaffleMaskOpenings: {scripts: ["kernel/geometry/mask-openings.js"], deps: ["WaffleRules", "WaffleViaStack"]},
     WaffleFabOutputs: {scripts: ["packages/fab-outputs/fab-outputs.js"], css: ["packages/fab-outputs/fab-outputs.css"], deps: ["WaffleBoardShapeSources", "WaffleZip", "WaffleVariants", "WaffleBOM", "WaffleRigidFlex", "WaffleSTEP", "WaffleResolvedGeometry"]},
+    WaffleIPC356: {scripts: ["packages/fab-outputs/ipc356.js"], deps: ["WaffleFabOutputs"]},
     WaffleLogo: {scripts: ["packages/editor-tools/logo-creator.js"], deps: ["WaffleVectorize"]},
     WaffleMessages: {scripts: ["shell/problems-diagnostics/messages.js"], css: ["packages/erc/erc.css"], deps: ["WaffleSpatialMotion"]},
     WaffleChecks: {scripts: ["shell/problems-diagnostics/problem-marks.js", "shell/problems-diagnostics/checks.js", "packages/schematic-authoring/sch-markers.js", "packages/eco-netlist/eco-findings.js", "shell/problems-diagnostics/checks-cross.js", "shell/problems-diagnostics/problem-hover.js"], deps: ["WaffleCanvasHover"]},
@@ -517,7 +518,8 @@ globalThis.WaffleLazy = (() => {
   // Extension developer tools (extension-dev.js): the Preferences page for developer mode, New Extension…
   // (scaffold zip) and Load unpacked…; WaffleExtensions loads only when used.
   register("WaffleExtensionDev", {scripts: ["extension-template.js", "shell/extension-host/extension-dev.js"], css: ["shell/extension-host/extension-dev.css"]});
-  on(["WaffleFabOutputs"], "fab", "fab-outputs");
+  on(["WaffleFabOutputs", "WaffleIPC356"], "fab", "fab-outputs");
+  on(["WaffleIPC356"], "export-ipc356");
   on(["WaffleSTEP"], "step");
   register("Waffle3D", {scripts:["packages/view3d/view3d.js"], deps:["WaffleGeometry","WaffleCamera"]});
   on({pcb: ["Waffle3D", "WaffleSTEP", "WaffleFlexFold"]}, "view-3d");

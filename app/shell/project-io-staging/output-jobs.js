@@ -102,6 +102,12 @@ globalThis.WaffleOutputJobs = (() => {
     kicad: {label: "KiCad export", folder: "KiCad", fields: [["sheets", "Schematic sheets", "bool", true]]},
     ipc2581: {label: "IPC-2581 (rev B)", folder: "IPC-2581", fields: [["units", "Units", "select", [["mm", "Millimetres"], ["in", "Inches"]]],
       ["impedance", "Impedance specs", "bool", false, "Tags controlled-impedance tracks; least certain part of the schema"]]},
+    ipc356: {label: "IPC-D-356A test netlist", folder: "Test", fields: [
+      ["units", "Units", "select", [["mm", "Millimetres (0.001 mm)"], ["in", "Inches (0.0001 in)"]]],
+      ["origin", "Origin", "select", ORIGINS],
+      ["tentVias", "Tent vias", "bool", true],
+      ["includeUnplated", "Include unplated holes (367)", "bool", true],
+      ["name", "File name", "text", "", "Template; empty uses {stem}.d356"]]},
     pdf: {label: "PDF documents", folder: "PDF", needs: "WafflePDF", fields: [
       ["paper", "Paper", "select", [["A4", "A4"], ["A3", "A3"], ["Letter", "Letter"], ["Tabloid", "Tabloid"]]], ["color", "Colour", "select", [["color", "Colour"], ["grey", "Greyscale"], ["mono", "Monochrome"]]],
       ["infiniteLayout", "Infinite sheet layout", "select", [["", "Fit whole drawing on one page"], ["frames", "One page per frame"], ["tile", "Tile at chosen scale"]]],
@@ -127,7 +133,7 @@ globalThis.WaffleOutputJobs = (() => {
   const ORDER = Object.keys(KINDS);
   // Release page groups: where the files are going.
   const GROUPS = Object.freeze([
-    {id: "fabrication", label: "Fabrication", hint: "What the board house makes the bare board from.", kinds: ["gerber", "ipc2581", "odb", "notes"]},
+    {id: "fabrication", label: "Fabrication", hint: "What the board house makes the bare board from.", kinds: ["gerber", "ipc2581", "ipc356", "odb", "notes"]},
     {id: "assembly", label: "Assembly", hint: "What the assembler places parts from.", kinds: ["bom", "pnp", "assembly"]},
     {id: "documentation", label: "Documentation", hint: "For people: schematics, drawings and 3D.", kinds: ["pdf", "drawing", "step", "kicad"]},
     {id: "reports", label: "Reports", hint: "Checks and the paper trail.", kinds: ["drc", "erc", "bomcost", "readme"]}]);
@@ -547,6 +553,24 @@ globalThis.WaffleOutputJobs = (() => {
       return {files: [{name: r.name, data: r.content}], warnings: [...warnings, ...c.warnings],
         summary: "rev " + r.revision + ": " + r.stats.components + " components, " + r.stats.pads + " pads, " + r.stats.holes + " holes, structural check passed"};
     }),
+    ipc356: translatedBy("ipc356", (ctx, opt) => {
+      const X = need("WaffleIPC356", "IPC-D-356 export (ipc356.js)");
+      const o = {date:ctx.date.toISOString(), units:opt.units === "in" ? "in" : "mm", origin:opt.origin,
+        tentVias:opt.tentVias, includeUnplated:opt.includeUnplated !== false, fileStem:ctx.vars.stem};
+      const named = opt.name ? safe(expand(opt.name, ctx.vars)) : null;
+      const rename = files => named ? files.map(f => ({...f, name: named})) : files;
+      if (ctx.translate) return after(ctx.translate(ctx.project, {...o, documentId:ctx.board.id, panelId:ctx.panel?.id}), r => {
+        const {stats, warnings, check} = r.details;
+        return {files:rename(jobFiles(r)), warnings:[...new Set([...warnings, ...check.warnings])],
+          summary:stats.records + " test points, " + stats.nets + " nets, format check passed"};
+      });
+      const r = X.build(ctx.project, ctx.board, {...o, model:fabModel(ctx), date:ctx.date});
+      const c = X.check(r.content);
+      const warnings = [...new Set(r.warnings)];
+      if (!c.ok) return {files: rename([{name: r.name, data: r.content}]), warnings, status: "error", message: "The IPC-D-356A file failed validation: " + c.errors.slice(0, 3).join("; "), summary: "validation failed"};
+      return {files: rename([{name: r.name, data: r.content}]), warnings: [...warnings, ...c.warnings],
+        summary: r.stats.records + " test points, " + r.stats.nets + " nets, format check passed"};
+    }),
     pdf(ctx, opt) {
       // WafflePrint.exportPDF (print.js: schematic sheets and board layer sets
       // drawn by the editor's renderer), else a WafflePDF entry point.
@@ -661,7 +685,7 @@ globalThis.WaffleOutputJobs = (() => {
 
       ...(opts.translate ? {translate:(id, p, o) => opts.translate(id, p, {...o, provenance:opts.provenance})} : {})};
   }
-  const BOARD_KINDS = new Set(["gerber", "pnp", "assembly", "step", "kicad", "ipc2581", "odb", "drc", "notes"]);
+  const BOARD_KINDS = new Set(["gerber", "pnp", "assembly", "step", "kicad", "ipc2581", "ipc356", "odb", "drc", "notes"]);
   // RS-274X without X2: drop the %TF/%TA/%TO/%TD attribute commands, each on its own line (fab-presets).
   function stripX2(data) {
     const s = typeof data === "string" ? data : new TextDecoder().decode(data), out = s.replace(/^%T[FAOD][^\n]*\n/gm, "");

@@ -165,7 +165,7 @@ globalThis.WaffleImport = (() => {
       return [{operation: "translate-import", files: members, options: workerOptions(options)}, buffers];
     }, options);
   }
-  const manufacturing = new Set(["gerber","excellon","fabrication","ipc2581","odb"]);
+  const manufacturing = new Set(["gerber","excellon","fabrication","ipc2581","ipc356","odb"]);
   const exportSource = source => Array.isArray(source) && !source.length ? undefined : source;
   // Release keeps each authored snapshot and its retained source stable for the
   // life of a job. Both ends use that lifetime to avoid re-cloning the board.
