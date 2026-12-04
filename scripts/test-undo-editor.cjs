@@ -57,7 +57,8 @@ const {chromium}=require("playwright-core");
     const act=cmd=>page.evaluate(cmd=>WaffleNavHost.act(cmd),cmd);
     await select(["R1"]);
     await step("inspector with attached wire",async()=>{
-      const input=page.locator("#inspector label").filter({hasText:/^X \(/}).locator("input").first();
+      // The unit moved from the label into the field; the field keeps its full name.
+      const input=page.locator('#inspector input[aria-label="X"], #inspector input[aria-label^="X ("]').first();
       await input.evaluate(i=>{i.value="3mm";i.dispatchEvent(new Event("change",{bubbles:true}));});
     });
     await select(["R1","R2","R3"]);

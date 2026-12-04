@@ -49,7 +49,7 @@ f=check(select(b,["spare"]));assert.equal(f.id,"track_resistance");assert.equal(
 assert.ok(C.calculate(f.id,f.fields[f.id]).values.current_max>0);
 const copper = b.stackup.layers.find(l=>l.key==="Top"), originalCopper = copper.thickness;
 function copperThickness(value) {
-  copper.thickness=value; U.record(p,{doc:b}); rev++;
+  copper.thickness=value; U.record(p,{doc:b,fields:["stackup"]}); rev++;
   return check(reader.read());
 }
 f=copperThickness(.005);

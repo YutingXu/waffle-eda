@@ -899,9 +899,9 @@ globalThis.WafflePCBDraw = (() => {
   function commit(items, msg) {
     const list = (Array.isArray(items) ? items : [items]).filter(Boolean);
     if (!list.length) return;
-    // The scoped journal already records list insertions. These tools only append items.
+    // These tools only append items, and say which.
     try {
-      H.edit(() => { H.doc().items.push(...list); }, undefined, []);
+      H.edit(() => { H.doc().items.push(...list); }, undefined, list);
       const hidden = H.hiddenLayers?.();
       if (hidden) {
         let unhid = false;

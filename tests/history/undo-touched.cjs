@@ -1,12 +1,14 @@
 "use strict";
-// Undo store touched sets and content hashes (app/kernel/transactions/undo-store.js). Random edit sequences on a board
-// and on a multi-sheet hierarchical project, each edit recorded from the items it reports (hinted),
-// with a few unhinted edits and derived changes mixed in; then undo all the way back must give the
-// original bytes, redo all the way forward the final bytes, and random jumps each step's bytes.
-// Verification runs in "throw" mode: every hinted sync is followed by a full comparison that must
-// find nothing more, and every undo/redo checks the restored root hash (Merkle, chunked by order)
-// against the state's. Also: an incomplete hint is caught and still recorded; the hinted record
-// costs O(changed) on the 25.6k-object board.
+// Undo store declared edits and content hashes (app/kernel/transactions/undo-store.js). Random edit sequences on a board
+// and on a multi-sheet hierarchical project, each edit recorded from what it declares (items changed,
+// added and removed, fields of a document or the project, the library), with a few undeclared edits
+// and derived changes mixed in; then undo all the way back must give the original bytes, redo all the
+// way forward the final bytes, and random jumps each step's bytes.
+// Verification runs in "throw" mode: every declared sync is followed by a full comparison that must
+// find nothing more, and every undo/redo checks the restored root hash against the state's. The hash
+// kept from edit to edit must equal one worked out afresh. Also: an incomplete declaration is caught
+// and still recorded; a declared record costs what it changed on the 25.6k-object board, whether it
+// moves, adds or removes.
 // Runs under Node and JavaScriptCore (scripts/test-jsc.sh undo-touched).
 const assert = require("node:assert/strict");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
@@ -35,7 +37,8 @@ function editor(project) {
 
 // One random edit: what it does and the hint it reports (undefined: unhinted, a full comparison).
 function randomEdit(E, docs) {
-  const p = E.project, d = docs()[rnd(docs().length)], items = d.items, it = items[rnd(items.length)], k = rnd(14);
+  const p = E.project, d = docs()[rnd(docs().length)], items = d.items, it = items[rnd(items.length)], k = rnd(21);
+  const fresh = () => ({id: "n" + seed + "." + rnd(1e6), kind: "via", x: rnd(100), y: rnd(100), net: "N" + rnd(9)});
   if (!it || k === 0) return E.edit(() => items.push({id: "n" + seed, kind: "via", x: rnd(100), y: rnd(100), net: "N" + rnd(9)}), {doc: d, items: []});
   if (k === 1) return E.edit(() => { d.items = items.filter(i => i !== it); }, {doc: d, items: []});
   if (k === 2) return E.edit(() => items.splice(rnd(items.length), 1), {doc: d, items: []});
@@ -44,11 +47,20 @@ function randomEdit(E, docs) {
   if (k === 5) return E.edit(() => { delete it.net; it.note = "n" + rnd(5); }, {doc: d, items: [it]});
   if (k === 6) { const d2 = docs()[rnd(docs().length)], o = d2.items[rnd(d2.items.length)]; return E.edit(() => { it.x = (it.x || 0) + 2; if (o) o.x = (o.x || 0) - 2; }, [{doc: d, items: [it]}, {doc: d2, items: o ? [o] : []}]); }
   if (k === 7) return E.edit(() => { const def = p.library[rnd(p.library.length)]; def.note = "lib" + rnd(9); }, {library: true, doc: d, items: []});
-  if (k === 8) return E.edit(() => { d.grid = [0.25, 0.5, 1.27][rnd(3)]; }, {doc: d, items: []});   // a document key: compared regardless
+  if (k === 8) return E.edit(() => { d.grid = [0.25, 0.5, 1.27][rnd(3)]; }, {doc: d, items: []});   // a plain value of a declared document: seen regardless
   if (k === 9) return E.edit(() => { it.x = (it.x || 0) + 3; d.items = [...d.items.slice(1), d.items[0]]; }, {doc: d, items: [it]});   // reorder
   if (k === 10) return E.edit(() => { p.parameters = {...(p.parameters || {}), Rev: "r" + rnd(9)}; });   // unhinted
   if (k === 11) return E.derive(() => { it.derived = rnd(9); });   // a derived change in place (unhinted, no step)
-  if (k === 12) return E.edit(() => { const j = rnd(items.length); items[j] = {...items[j], id: "r" + seed}; }, {doc: d, items: []});   // replaced element
+  if (k === 12) { const j = rnd(items.length), old = items[j]; return E.edit(() => { items[j] = {...old, id: "r" + seed}; }, {doc: d, items: [old]}); }   // one element in place of another: the one that left is named
+  // Structure the edit names: an item removed, one removed and two appended (as a reroute does), one put in the middle.
+  if (k === 14) { const j = rnd(items.length), x = items[j]; return E.edit(() => { items.splice(j, 1); }, {doc: d, items: [x]}); }
+  if (k === 15) { const j = rnd(items.length), x = items[j], a = fresh(), b = fresh(); return E.edit(() => { items.splice(j, 1); items.push(a, b); it.x = (it.x || 0) + 1; }, {doc: d, items: [x, a, b, it]}); }
+  if (k === 16) { const a = fresh(); return E.edit(() => { items.splice(rnd(items.length), 0, a); }, {doc: d, items: [a]}); }
+  if (k === 17) { const xs = [0, 1, 2].map(() => items[rnd(items.length)]).filter((x, i, l) => x && l.indexOf(x) === i); return E.edit(() => { d.items = d.items.filter(i => !xs.includes(i)); }, {doc: d, items: xs}); }
+  // Fields the edit names: a document's (a whole field, and one inside it), and the project's.
+  if (k === 18) return E.edit(() => { d.meta ||= {a: 0, list: [{v: 1}]}; d.meta.list[0].v = rnd(99); }, {doc: d, fields: ["meta"]});
+  if (k === 19) return E.edit(() => { const pours = d.pcbDrawing?.pours; if (pours) pours[0].count = rnd(99); else { d.meta ||= {a: 0, list: [{v: 1}]}; d.meta.a = rnd(99); } }, {doc: d, fields: [d.pcbDrawing?.pours ? "pcbDrawing.pours" : "meta.a"]});
+  if (k === 20) return E.edit(() => { p.tags ||= {list: [{t: 0}]}; p.tags.list[0].t = rnd(99); it.x = (it.x || 0) + 1; }, [{fields: ["tags"]}, {doc: d, items: [it]}]);
   return E.edit(() => { it.x = (it.x || 0) + 1; it.extra = {deep: [rnd(5), {k: rnd(3)}]}; }, {doc: d, items: [it]});
 }
 
@@ -57,6 +69,7 @@ function exact(name, project, docs, steps) {
   for (let s = 0; s < steps; s++) {
     randomEdit(E, docs);
     states.length = E.history.length + 1; states[E.history.length] = json(E.project);
+    if (s % 7 === 0) { const kept = U.hash(); assert.equal(kept, U.hash(true), name + ": the hash kept from edit to edit equals one worked out afresh (step " + s + ")"); }
     // An occasional undo or redo mid-sequence (the next edit then forks a branch).
     if (s % 17 === 16) { E.go(-1); assert.equal(json(E.project), states[E.history.length], name + ": undo mid-sequence"); }
   }
@@ -73,6 +86,8 @@ function exact(name, project, docs, steps) {
   const st = U.stats();
   assert.equal(st.missed, 0, name + ": every hint was complete"); assert.equal(st.mismatch, 0);
   assert.ok(st.scoped > steps / 2 && st.verified > n, name + ": hinted syncs " + st.scoped + ", hash checks " + st.verified);
+  // A list's structure was read from the declared items alone, and compared in full where they did not bear it out.
+  assert.ok(st.told > steps / 20 && st.structure > st.told, name + ": " + st.told + " of " + st.structure + " structural syncs read from the declaration");
   return st;
 }
 
@@ -107,6 +122,66 @@ test("an incomplete hint is caught by verification and still recorded", () => {
   globalThis.ATRIUM_UNDO_VERIFY = "throw";
 });
 
+test("what an edit changes outside its items is recorded when it is declared, and only then", () => {
+  const p = Waffle.project("Board", WaffleParts.catalogue), d = p.documents.find(x => x.kind === "pcb");
+  d.items.push({id: "a", kind: "via", x: 1, y: 1});
+  d.pcbDrawing = {pours: [{polygon: "g", net: "GND", layer: "Top", bounds: [0, 0, 5, 5], count: 1, data: "A".repeat(200)}]};
+  d.notes = [{text: "one"}]; p.tags = {list: [{t: 0}]};
+  const E = editor(p), via = d.items.at(-1), undone = fn => { const before = json(p); fn(); E.go(-1); assert.equal(json(E.project), before); };
+  // Declared: a field of the document, one inside its drawing, a field of the project.
+  undone(() => E.edit(() => { d.notes[0].text = "two"; }, {doc: d, fields: ["notes"]}));
+  undone(() => E.edit(() => { d.pcbDrawing.pours[0].count = 7; via.x = 2; }, {doc: d, items: [via], fields: ["pcbDrawing.pours"]}));
+  undone(() => E.edit(() => { p.tags.list[0].t = 5; }, {fields: ["tags"]}));
+  assert.equal(U.stats().missed, 0);
+  // Not declared: each is caught by verification.
+  assert.throws(() => E.edit(() => { d.notes[0].text = "three"; via.x = 3; }, {doc: d, items: [via]}), /did not report/);
+  assert.throws(() => E.edit(() => { d.pcbDrawing.pours[0].count = 8; via.x = 4; }, {doc: d, items: [via]}), /did not report/);
+  assert.throws(() => E.edit(() => { p.tags.list[0].t = 6; }, {doc: d, fields: ["notes"]}), /did not report/);
+  const other = Waffle.project("Other", WaffleParts.catalogue).documents.find(x => x.kind === "pcb");
+  other.id = "other-board"; other.items.push({id: "z", kind: "via", x: 0, y: 0}); p.documents.push(other);
+  E.edit(() => {}, undefined);   // the new document, by a full comparison
+  assert.throws(() => E.edit(() => { other.items[0].x = 4; via.x = 9; }, {doc: d, items: [via]}), /did not report/, "a document the edit does not name");
+  // Seen without being declared, at no cost per object: a replaced list, a list that grew, a new key, a plain value.
+  const seen = U.stats().missed;
+  undone(() => E.edit(() => { d.notes = [{text: "new list"}]; via.x += 1; }, {doc: d, items: [via]}));
+  undone(() => E.edit(() => { d.notes.push({text: "more"}); via.x += 1; }, {doc: d, items: [via]}));
+  undone(() => E.edit(() => { d.title = "T"; d.grid = 0.5; via.x += 1; }, {doc: d, items: [via]}));
+  undone(() => E.edit(() => { d.pcbDrawing = {pours: []}; via.x += 1; }, {doc: d, items: [via]}));
+  undone(() => E.edit(() => { p.name = "Renamed"; via.x += 1; }, {doc: d, items: [via]}));
+  assert.equal(U.stats().missed, seen);
+  // A hint that names nothing says only that no item's content changed: everything else is compared.
+  undone(() => E.edit(() => { d.notes[0].text = "four"; d.pcbDrawing.pours[0].count = 9; p.tags.list[0].t = 7; }, {doc: d, items: []}));
+  undone(() => E.edit(() => { d.notes[0].text = "five"; other.notes = [{text: "elsewhere"}]; d.items[0] = {...d.items[0], id: "swapped"}; }, []));
+  assert.equal(U.stats().missed, seen);
+  assert.throws(() => E.edit(() => { via.x += 1; }, {doc: d, items: []}), /did not report/, "but an item's content is not");
+  // An item that left without being named, in the same edit as one that was added and named: the
+  // list no longer ends where the declaration says, so it is compared in full.
+  globalThis.ATRIUM_UNDO_VERIFY = false;
+  d.items.push({id: "last", kind: "via", x: 7, y: 7});
+  E.edit(() => {}, undefined);
+  const fresh = {id: "fresh", kind: "via", x: 8, y: 8};
+  undone(() => E.edit(() => { d.items.pop(); d.items.push(fresh); }, {doc: d, items: [fresh]}));
+  globalThis.ATRIUM_UNDO_VERIFY = "throw";
+});
+
+test("the hash kept from edit to edit follows order and plain containers", () => {
+  const p = Waffle.project("Board", WaffleParts.catalogue), d = p.documents.find(x => x.kind === "pcb");
+  d.items.push({id: "a", kind: "via", x: 1, y: 1}, {id: "b", kind: "via", x: 2, y: 2}, {id: "c", kind: "via", x: 3, y: 3});
+  d.flags = {x: 1, y: "two"};   // a container of plain values only
+  const E = editor(p), same = label => assert.equal(U.hash(), U.hash(true), label);
+  const first = U.hash(), n = d.items.length;
+  // The same elements in another order hash differently.
+  E.edit(() => { const [a, b] = d.items.splice(n - 3, 2); d.items.splice(n - 3, 0, b, a); }, {doc: d, items: [d.items[n - 3], d.items[n - 2]]});
+  assert.notEqual(U.hash(), first, "two elements swapped"); same("after a swap");
+  E.go(-1); assert.equal(U.hash(), first, "and back"); same("after undoing the swap");
+  // A key of a plain container.
+  E.edit(() => { d.flags.x = 2; }, {doc: d, fields: ["flags"]});
+  assert.notEqual(U.hash(), first); same("after a plain container's key changed");
+  E.go(-1); assert.equal(U.hash(), first); same("after undoing it");
+  E.edit(() => { delete d.flags.y; d.flags.z = 3; }, {doc: d, fields: ["flags"]}); same("after keys came and went");
+  E.go(-1); assert.equal(U.hash(), first);
+});
+
 test("the hash check detects a restored state that differs", () => {
   const p = Waffle.project("Board", WaffleParts.catalogue), d = p.documents.find(x => x.kind === "pcb");
   d.items.push({id: "a", kind: "via", x: 1, y: 1});
@@ -136,6 +211,30 @@ test("25.6k board: a hinted record is O(changed), the full comparison is not", (
   console.log("25.6k board: record full " + med(full).toFixed(3) + " ms, hinted " + med(hint).toFixed(3) + " ms, undo with hash check " + med(undo).toFixed(3) + " ms");
   assert.ok(med(hint) < 1, "hinted record " + med(hint));
   assert.ok(med(hint) * 10 < med(full), "hinted " + med(hint) + " vs full " + med(full));
+  // What a declared edit makes the store serialise does not depend on the board: counted, not timed.
+  const real = JSON.stringify, counted = fn => { let n = 0, chars = 0; JSON.stringify = function (...a) { const s = real.apply(JSON, a); n++; chars += s?.length || 0; return s; }; try { fn(); } finally { JSON.stringify = real; } return {n, chars}; };
+  const step = (change, hint) => { const before = U.mark(p, {}); change(); U.checkpoint(E.history, E.future, before, "x"); const structure = U.stats().structure, told = U.stats().told; const c = counted(() => U.record(p, hint)); return {...c, compared: U.stats().structure - structure - (U.stats().told - told)}; };
+  // Beside the one pour an edit names, the drawing holds a long value it does not name.
+  d.pcbDrawing = {pours: [{polygon: "g", net: "GND", layer: "Top", bounds: [0, 0, 5, 5], count: 1, data: "A".repeat(200)}], annotations: {note: "N".repeat(50000)}};
+  U.touch(p); U.sync();
+  const vias = d.items.filter(i => i.kind === "via"), added = {id: "added", kind: "via", x: 1, y: 1, net: "N1"}, also = {id: "also", kind: "via", x: 2, y: 2, net: "N1"};
+  const cases = {
+    "move one": step(() => { vias[5].x += 1; }, {doc: d, items: [vias[5]]}),
+    "move fifty": step(() => { for (const v of vias.slice(100, 150)) v.x += 1; }, {doc: d, items: vias.slice(100, 150)}),
+    "add at the end": step(() => { d.items.push(added); }, {doc: d, items: [added]}),
+    "remove from the middle": step(() => { d.items.splice(d.items.indexOf(vias[900]), 1); }, {doc: d, items: [vias[900]]}),
+    "remove one and add one": step(() => { d.items.splice(d.items.indexOf(vias[40]), 1); d.items.push(also); }, {doc: d, items: [vias[40], also]}),
+    "move after those": step(() => { vias[2000].x += 1; vias[10].x += 1; }, {doc: d, items: [vias[2000], vias[10]]}),
+    "a named field inside the drawing": step(() => { d.pcbDrawing.pours[0].count = 2; }, {doc: d, fields: ["pcbDrawing.pours"]})};
+  console.log("values serialised by a declared record on " + d.items.length + " objects: " + Object.entries(cases).map(([k, c]) => k + " " + c.n).join(", "));
+  for (const [k, c] of Object.entries(cases)) {
+    // The named items, and the plain values of the project and of the one document the edit names.
+    assert.ok(c.n <= (k === "move fifty" ? 50 : 2) + 10, k + ": " + c.n + " values serialised");
+    assert.ok(c.chars < (k === "move fifty" ? 20000 : 2000), k + ": " + c.chars + " characters serialised");
+    assert.equal(c.compared, 0, k + ": the list's structure was not compared element by element");
+  }
+  while (E.go(-1)) { /* back to the start: every restored state's hash is checked */ }
+  assert.equal(U.stats().mismatch, 0);
   globalThis.ATRIUM_UNDO_VERIFY = "throw";
 });
 

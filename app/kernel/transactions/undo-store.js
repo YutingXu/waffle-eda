@@ -27,20 +27,33 @@
 // history-panel.js labels steps from changes(a, b), lists branches() and compares project(state).
 // Entries the editor made before this module loaded (whole-project JSON) are lifted once.
 //
-// Touched sets. An edit that knows what it changed passes a hint to touch()/record()/unchanged():
-// {doc, items, library?} (or a list of them): the items of doc whose content changed in place.
-// sync() then compares only those items' content (O(changed)); everything else is still compared
-// as before except the content of other items and, unless library is set, of library entries:
-// structure (insertions, removals, a replaced list, by identity), container keys, outlines, pours.
-// A touch without a hint makes the next sync a full comparison (the fallback). With
-// globalThis.ATRIUM_UNDO_VERIFY (or the preference history.verifyHints) every hinted sync is
-// followed by a full one; what it finds is recorded and reported (stats().missed; "throw" throws).
+// Declared edits. An edit says what it changed with a hint to touch()/record()/unchanged(), one
+// object or a list of them:
+//   {doc, items}        items of doc changed in place, added or removed (objects, or ids)
+//   {doc, fields}       fields of doc changed, by path from the document ("outline", "pcbDrawing",
+//                       "pcbDrawing.pours"); without doc, fields of the project ("signals", "rules").
+//                       fields: true stands for every field of the document but its items, or every
+//                       field of the project but its documents and library (an edit of settings that
+//                       does not say which)
+//   {library: true}     library entries changed
+// sync() then visits what the edit declared and nothing else, so recording it costs what it changed
+// and not what the project holds. On the way to the declared parts it still sees, at no cost per
+// object, a list that was replaced or changed length, a container that was replaced, a key that came
+// or went and a plain value that changed, on the project and on each declared document. A change the
+// edit made and did not declare (an object changed in place, a list element put in place of another)
+// is not recorded until the next full comparison.
+// A hint that names nothing ([] or {doc, items: []}) says only that no item's content changed: every
+// list's structure and everything outside the items is then compared, which costs what the project
+// holds outside its items. A touch without a hint makes the next sync a full comparison of the whole
+// project, item content included. With globalThis.ATRIUM_UNDO_VERIFY (or the preference
+// history.verifyHints) every declared sync is followed by a full one; what it finds is recorded and
+// reported (stats().missed; "throw" throws), which is how the suites check the declarations.
 //
 // Content hashes. Every array element of the shadow has a hash, computed lazily when its value
-// changes, kept in chunks of CH elements by order (a two-level Merkle tree per list); containers
+// changes; a list's hash is a sum over its elements that follows the order (listHash); containers
 // hash their keys and children. Once warm (idle slices after the shadow is built), each mark
 // stores the project's root hash, and an undo or redo checks the root it restores against the
-// state's in O(changed · log n) (stats().verified, .mismatch). Pour copper (shared by reference)
+// state's at a cost of what changed (stats().verified, .mismatch). Pour copper (shared by reference)
 // is fingerprinted from its length and a sample, not every character.
 globalThis.WaffleUndoStore = (() => {
   const MAX_STEPS = 500, MAX_BRANCHES = 8, SPLICE_MAX = 16;
@@ -123,33 +136,43 @@ globalThis.WaffleUndoStore = (() => {
   let liveAct = null, action = null, liveFrom = -1, H = null, F = null, motionSince = null, motionEnd = 0, liveState = null;
   const branches = [];
   const end = () => base + log.length;
-  // scope: what pending hints say changed ({docs: Map<doc, Set<item>>, library}); only: the scope of
-  // the sync in progress. vs: verification counters.
+  // scope: what pending hints say changed ({docs: Map<doc, Set<item>>, library, fields: Map<doc or
+  // null for the project, Set<path>>}); only: the scope of the sync in progress. vs: verification counters.
   let scope = null, only = null, editing = 0;
-  const vs = {scoped: 0, full: 0, missed: 0, verified: 0, mismatch: 0, tableCells:0, tableSnapshots:0};
+  const vs = {scoped: 0, full: 0, structure: 0, told: 0, missed: 0, verified: 0, mismatch: 0, tableCells:0, tableSnapshots:0};
   const strict = () => G.ATRIUM_UNDO_VERIFY ?? G.process?.env?.ATRIUM_UNDO_VERIFY ?? G.WafflePref?.get?.("history.verifyHints", false);
   function addScope(hint) {
-    scope ??= {docs: new Map(), library: false, tableCells:new Map()};
+    scope ??= {docs: new Map(), library: false, tableCells:new Map(), fields: new Map(), rest: false};
+    let said = false;
     for (const h of Array.isArray(hint) ? hint : [hint]) {
       if (!h) continue;
-      if (h.library) scope.library = true;
+      if (h.library) scope.library = said = true;
+      if (h.fields) said = true;
+      if (h.fields) {
+        const owner = h.doc ?? null;
+        let f = scope.fields.get(owner);
+        if (h.fields === true) scope.fields.set(owner, true);
+        else if (f !== true) { if (!f) scope.fields.set(owner, f = new Set()); for (const k of h.fields) f.add(k); }
+      }
       if (!h.doc) continue;
       let s = scope.docs.get(h.doc);
       if (!s) scope.docs.set(h.doc, s = new Set());
       let proofs=scope.tableCells.get(h.doc);
       if(!proofs)scope.tableCells.set(h.doc,proofs=new Map());
       for(const i of h.items||[])if(isObj(i)||typeof i==="string"){
-        s.add(i);
+        s.add(i); said = true;
         const id=typeof i==="string"?i:i.id;
         if(id)proofs.set(id,!proofs.has(id) && h.tableCell?.item===i ? h.tableCell : null);
       }
     }
+    // A hint that names no item, no field and no library has not said what changed.
+    if (!said) scope.rest = true;
   }
   // A hint is usable while nothing unhinted is pending.
   function hinted(hint) { if (hint && !dirty) addScope(hint); else dirty = true; }
 
   // ---- content hashes ---------------------------------------------------------------------------------
-  const CH = 64, H21 = 2097152;
+  const H21 = 2097152;
   const pack = (a, b) => (a >>> 0) * H21 + ((b >>> 0) & (H21 - 1));
   function hstr(s, h = 0) {
     let a = 0x811c9dc5 ^ (h % H21), b = 0x9747b28c ^ Math.floor(h / H21);
@@ -189,40 +212,102 @@ globalThis.WaffleUndoStore = (() => {
     return h;
   }
   const valHash = v => typeof v === "string" ? hstr(v) : v?.table ? v.hash : v?.sh ? (v.hash ??= shHash(v)) : v?.t ? nodeHash(v) : hstr(js(v));
+  const keyHashes = new Map();
+  function keyHash(k) {
+    let h = keyHashes.get(k);
+    if (h === undefined) { if (keyHashes.size > 65536) keyHashes.clear(); keyHashes.set(k, h = hstr(k)); }
+    return h;
+  }
+  // A list's hash is the sum of one value per element, made from that element's hash and the hash
+  // of the one before it. It depends on the order, and an element that changes, comes or goes
+  // costs a few values and not a pass over the list.
+  //   n.hs    element hashes (undefined: not known)
+  //   n.hp    each position's value in the sum (undefined: not in it; then the position is in n.todo)
+  //   n.sum   the sum, undefined until the list is first hashed
+  const HM = 4503599627370496, link = (a, b) => mix(a, b) % HM;   // 2^52: sums stay exact
+  function listHash(n) {
+    const V = n.vals, N = V.length, hs = n.hs ??= new Array(N), of = i => hs[i] ??= valHash(V[i]);
+    if (n.sum === undefined) {
+      const hp = n.hp = new Array(N);
+      let sum = 0;
+      for (let i = 0; i < N; i++) { hp[i] = link(i ? hs[i - 1] : 19, of(i)); sum = (sum + hp[i]) % HM; }
+      n.sum = sum; n.todo = [];
+    } else if (n.todo.length) {
+      const hp = n.hp;
+      let sum = n.sum;
+      for (const i of n.todo) if (i < N && hp[i] === undefined) { hp[i] = link(i ? of(i - 1) : 19, of(i)); sum = (sum + hp[i]) % HM; }
+      n.sum = sum; n.todo.length = 0;
+    }
+    return mix(mix(11, N), n.sum);
+  }
+  // Takes a position's value out of the sum until its hashes are known again.
+  function drop(n, i) {
+    const hp = n.hp;
+    if (i < hp.length && hp[i] !== undefined) { n.sum = (n.sum - hp[i] + HM) % HM; hp[i] = undefined; n.todo.push(i); }
+  }
   function nodeHash(n) {
     if (n.t === "o") {
-      let h = 3;
+      if (n.hr !== undefined) return n.hr;
+      let h = 3, plainOnly = true;
       n.kh ??= new Map();
       for (const [k, kid] of n.kids) {
         let x;
         if (typeof kid === "string") { const c = n.kh.get(k); if (c && c[0] === kid) x = c[1]; else { x = hstr(kid); n.kh.set(k, [kid, x]); } }
-        else x = nodeHash(kid);
-        h = mix(mix(h, hstr(k)), x);
+        else { x = nodeHash(kid); plainOnly = false; }
+        h = mix(mix(h, keyHash(k)), x);
       }
+      // A container of plain values keeps its hash until one of its keys changes (unkey).
+      if (plainOnly) n.hr = h;
       return h;
     }
     if (n.t === "l") { let h = 5; for (const v of n.vals) h = mix(h, valHash(v)); return mix(h, n.vals.length); }
-    if (n.hr !== undefined) return n.hr;
-    const V = n.vals, hs = n.hs ??= new Array(V.length), hc = n.hc ??= [];
-    let h = mix(11, V.length);
-    for (let c = 0; c * CH < V.length; c++) {
-      if (hc[c] === undefined) {
-        let x = 13;
-        for (let i = c * CH, e = Math.min(V.length, i + CH); i < e; i++) x = mix(x, hs[i] ??= valHash(V[i]));
-        hc[c] = x;
-      }
-      h = mix(h, hc[c]);
-    }
-    return n.hr = h;
+    return n.hr ??= listHash(n);
   }
-  // An element's value changed, or (reshape) the list's order from index `from` on.
-  function leaf(n, i) { if (n.hs) { n.hs[i] = undefined; if (n.hc) n.hc[(i / CH) | 0] = undefined; } n.hr = undefined; }
-  function reshape(n, removed, inserted) {
-    n.at = null; n.hr = undefined;
+  // A container's key was set, changed, removed or reordered.
+  const unkey = n => { n.hr = undefined; };
+  // An element's value changed: its own value in the sum and the next one's (which reads its hash).
+  function leaf(n, i) {
+    n.hr = undefined;
     if (!n.hs) return;
-    edit(n.hs, removed, inserted, 3);
-    const from = Math.min(removed[0]?.[0] ?? Infinity, inserted[0]?.[0] ?? Infinity);
-    if (n.hc && Number.isFinite(from)) n.hc.length = Math.min(n.hc.length, (from / CH) | 0);
+    n.hs[i] = undefined;
+    if (n.sum !== undefined) { drop(n, i); drop(n, i + 1); }
+  }
+  function reshape(n, removed, inserted) {
+    n.hr = undefined;
+    // The position map (place) follows the change: an object after it is then off by at most
+    // the number of elements that came or went, which place() looks across.
+    if (n.at) {
+      const at = n.at, was = n.refs.length - inserted.length;
+      for (const op of removed) if (isObj(op[1])) { at.delete(op[1]); if (typeof op[1].id === "string") at.delete(op[1].id); }
+      for (const op of inserted) if (isObj(op[1])) { at.set(op[1], op[0]); if (typeof op[1].id === "string") at.set(op[1].id, op[0]); }
+      if (removed.length || inserted.length && inserted[0][0] < was) n.drift += removed.length + inserted.length;
+      if (n.drift > 4096) n.at = null;
+    }
+    if (!n.hs) return;
+    if (n.sum !== undefined && n.todo.length * (removed.length + inserted.length) > 4096) n.sum = undefined;   // cheaper to add up again
+    if (n.sum === undefined) { edit(n.hs, removed, inserted, 3); n.hp = null; return; }
+    // In the old order: each element that goes leaves the sum, and so does the one after it.
+    for (const op of removed) { drop(n, op[0]); drop(n, op[0] + 1); }
+    // Positions still to add, moved to the new order.
+    const gone = new Set(removed.map(op => op[0])), todo = [];
+    for (const i of n.todo) {
+      if (gone.has(i)) continue;
+      let x = i;
+      for (const op of removed) { if (op[0] < i) x--; else break; }
+      for (const op of inserted) { if (op[0] <= x) x++; else break; }
+      todo.push(x);
+    }
+    edit(n.hs, removed, inserted, 3); edit(n.hp, removed, inserted, 3);
+    // In the new order: each element that came is to add, and the one after it is to add again.
+    for (const op of inserted) { todo.push(op[0]); n.todo = todo; drop(n, op[0] + 1); }
+    n.todo = todo;
+  }
+  function forget(n) {
+    n.hr = undefined;
+    if (n.t === "o") { n.kh = undefined; for (const kid of n.kids.values()) if (typeof kid === "object") forget(kid); return; }
+    if (n.t === "l") { for (const v of n.vals) if (v?.t) forget(v); return; }
+    n.sum = undefined; n.hp = null; if (n.hs) n.hs = new Array(n.vals.length);
+    for (const v of n.vals) if (v?.sh) v.hash = undefined;
   }
   // Warm-up: every element's hash, in idle slices; marks store root hashes from then on.
   let warm = false, warming = 0;
@@ -521,8 +606,24 @@ globalThis.WaffleUndoStore = (() => {
   }
 
   // ---- sync: live project -> records ------------------------------------------------------------------
+  // In a declared sync (only), is this field of a container named by the edit, or does a named field lie under it?
+  function named(n, k, under) {
+    const f = only.rest || only.fields.get(n.doc ? n.doc.ref : null);
+    if (!f) return false;
+    // Every field of the owner: all but a document's items, and the project's documents and library.
+    if (f === true) return !under && (n.doc ? n.doc === n && k !== "items" : n === root && k !== "documents" && k !== "library");
+    const path = childPath(n, k);
+    if (!under) return f.has(path);
+    for (const x of f) if (x.length > path.length && x.startsWith(path) && x[path.length] === ".") return true;
+    return false;
+  }
+  // A declared sync visits what the edit declared and nothing else: the items it names in the
+  // documents it names, the library when it says so, and the fields it names. On the way there it
+  // also sees, at no cost per object, a list that was replaced or changed length, a container that
+  // was replaced, a key that came or went and a plain value that changed.
   function visitO(n, out) {
     const o = n.ref;
+    if (only && !only.rest && n.doc === n && !only.docs.has(o)) return;   // a document the edit does not name
     let seen = 0, added = 0;
     for (const k of Object.keys(o)) {
       const x = o[k];
@@ -530,14 +631,21 @@ globalThis.WaffleUndoStore = (() => {
       const kid = n.kids.get(k), s = shape(x, n.depth, k);
       if (kid !== undefined) seen++;
       if (s && typeof kid === "object" && kid.t === s) {
+        let fresh = false;
         if (kid.ref !== x) {
           if (s === "o") { setKid(n, k, build(x, s, n.depth + 1, childPath(n, k), n.doc, kid), out, kid); continue; }
-          kid.ref = x;   // a new array object: compared element by element below
+          kid.ref = x; kid.moved = fresh = true;   // a new array object: compared element by element below
+        }
+        if (only) {
+          if (named(n, k)) { const keep = only; only = null; try { visit(kid, out); } finally { only = keep; } continue; }
+          const reached = only.rest || fresh || s === "l" || (s === "a" ? x.length !== kid.refs.length || n.doc === n && k === "items" || n === root && k === "library" && only.library : named(n, k, true));
+          if (!reached) continue;
         }
         visit(kid, out);
         continue;
       }
       if (s) { added += setKid(n, k, build(x, s, s === "o" ? n.depth + 1 : n.depth, childPath(n, k), n.doc, null), out, kid); continue; }
+      if (only && x !== null && typeof x === "object" && kid !== undefined && !named(n, k)) continue;
       const j = js(x);
       if (j !== kid) added += setKid(n, k, j, out, kid);
     }
@@ -551,18 +659,20 @@ globalThis.WaffleUndoStore = (() => {
   function setKid(n, k, val, out, was) {
     const kb = was === undefined || val === undefined ? [...n.kids.keys()] : null;
     if (val === undefined) n.kids.delete(k); else n.kids.set(k, val);
+    unkey(n);
     out.push({t: "k", node: n, key: k, before: was, after: val, kb, ka: kb ? [...n.kids.keys()] : null});
     shadowBytes += size(val) - size(was);
     return was === undefined ? 1 : 0;
   }
   function visitA(n, out) {
     const v = n.ref;
+    if (only && n.doc && n.path === "items") return scoped(n, out);
+    n.moved = false;
     let same = v.length === n.refs.length;
     if (same) for (let i = 0; i < v.length; i++) if (v[i] !== n.refs[i]) { same = false; break; }
     if (!same) structure(n, out);
     const R = n.refs, V = n.vals;
     if (n.t === "l") { for (let i = 0; i < R.length; i++) if (typeof V[i] === "object") visitO(V[i], out); else contentAt(n, i, out); return; }
-    if (only && n.doc && n.path === "items") return scoped(n, out);
     if (only && !n.doc && n.path === "library" && !only.library) return;
     for (let i = 0; i < R.length; i++) {
       const e = R[i];
@@ -572,21 +682,49 @@ globalThis.WaffleUndoStore = (() => {
       if (j !== V[i]) { out.push(captureElementEdit(n,e,V[i],j)); shadowBytes += size(j) - size(V[i]); V[i] = j; leaf(n, i); }
     }
   }
-  // A hinted sync of a document's items: only the hinted elements' content, in list order.
-  function scoped(n, out) {
-    const s = only.docs.get(n.doc.ref);
-    if (!s?.size) return;
-    const R = n.refs, V = n.vals, at = new Set();
-    if (!n.at) {
-      const positions = n.at = new Map();
-      for (let i = R.length-1; i >= 0; i--) if (isObj(R[i])) {
-        positions.set(R[i],i);
-        if (typeof R[i].id === "string") positions.set(R[i].id,i);
+  // Where the shadow has an object (or the object with an id): its index in n.refs, or -1.
+  function place(n, h) {
+    let at = n.at;
+    const R = n.refs;
+    if (!at) {
+      at = n.at = new Map(); n.drift = 0;
+      for (let i = R.length - 1; i >= 0; i--) if (isObj(R[i])) {
+        at.set(R[i], i);
+        if (typeof R[i].id === "string") at.set(R[i].id, i);
       }
     }
+    const i = at.get(h);
+    if (i === undefined) return -1;
+    const is = j => { const e = R[j]; return e === h || typeof h === "string" && isObj(e) && e.id === h; };
+    if (is(i)) return i;
+    for (let d = 1; d <= n.drift; d++) {
+      if (i - d >= 0 && is(i - d)) { at.set(h, i - d); return i - d; }
+      if (i + d < R.length && is(i + d)) { at.set(h, i + d); return i + d; }
+    }
+    at.delete(h);
+    return -1;
+  }
+  const NONE = new Set();
+  // A declared sync of a document's items: the content of the items the edit names, in list order.
+  // The list's structure is compared only when it was replaced, changed length, or does not hold
+  // a named item where the shadow has it (an item the edit added, removed or put in place of another).
+  function scoped(n, out) {
+    const s = only.docs.get(n.doc.ref) || NONE, v = n.ref;
+    let moved = n.moved || v.length !== n.refs.length;
+    n.moved = false;
+    if (only.rest) {
+      // The edit did not say what it changed: the list is compared element by element, by identity.
+      if (!moved) for (let i = 0; i < v.length; i++) if (v[i] !== n.refs[i]) { moved = true; break; }
+      if (moved) structure(n, out);
+    } else {
+      if (!moved) for (const h of s) { const i = place(n, h); if (i < 0 || v[i] !== n.refs[i]) { moved = true; break; } }
+      if (moved) { vs.structure++; structure(n, out, s); }
+    }
+    if (!s.size) return;
+    const R = n.refs, V = n.vals, at = new Set();
     for (const changed of s) {
-      const index = n.at.get(changed);
-      if (index !== undefined) at.add(index);
+      const index = place(n, changed);
+      if (index >= 0) at.add(index);
     }
     for (const i of [...at].sort((a,b) => a-b)) {
       const e=R[i],before=V[i],record=captureCell(n,e,before,only.tableCells.get(n.doc.ref)?.get(e.id));
@@ -641,8 +779,38 @@ globalThis.WaffleUndoStore = (() => {
     if (j !== n.vals[i]) { out.push(elementEdit(n,e,n.vals[i],j)); n.vals[i] = j; leaf(n, i); }
   }
   // Identity diff of an array against its shadow: removals and insertions, in order.
-  function structure(n, out) {
+  // What a declared edit did to a list's structure, read from the items it names: named items
+  // that left, and items appended at the end. null when the list does not bear that out (an item
+  // put in the middle, a reorder, an item that left without being named): structure() then compares
+  // the whole list.
+  function declaredStructure(n, named) {
+    const R = n.refs, v = n.ref, N = R.length, M = v.length, at = [];
+    for (const h of named) { const i = place(n, h); if (i >= 0) at.push(i); }
+    at.sort((a, b) => a - b);
+    const removed = [], inserted = [];
+    let last = -1;
+    for (const i of at) {
+      if (i === last) continue;
+      last = i;
+      const j = i - removed.length;
+      if (j < M && v[j] === R[i]) continue;
+      // The items around one that left are where the list without it has them.
+      if (i > removed.length && (removed.at(-1)?.[0] !== i - 1) && v[j - 1] !== R[i - 1]) return null;
+      removed.push([i, R[i], n.vals[i]]);
+    }
+    const kept = N - removed.length;
+    if (kept > M) return null;
+    if (kept && removed.at(-1)?.[0] !== N - 1 && v[kept - 1] !== R[N - 1]) return null;
+    for (let j = kept; j < M; j++) {
+      if (isObj(v[j]) && place(n, v[j]) >= 0) return null;
+      inserted.push([j, v[j], null]);
+    }
+    return {removed, inserted};
+  }
+  function structure(n, out, named) {
     const R = n.refs, v = n.ref, N = R.length, M = v.length;
+    const told = named && declaredStructure(n, named);
+    if (told) { vs.told++; if (told.removed.length || told.inserted.length) splice(n, out, told.removed, told.inserted); return; }
     let p = 0, s = 0;
     while (p < N && p < M && v[p] === R[p]) p++;
     while (s < N - p && s < M - p && v[M - 1 - s] === R[N - 1 - s]) s++;
@@ -666,6 +834,10 @@ globalThis.WaffleUndoStore = (() => {
       for (let i = p; i < N - s; i++) removed.push([i, R[i], n.vals[i]]);
       for (let j = p; j < M - s; j++) inserted.push([j, v[j], null]);
     }
+    splice(n, out, removed, inserted);
+  }
+  // Records elements that left and came (removed by old index, inserted by new index, both ascending).
+  function splice(n, out, removed, inserted) {
     for (const op of inserted) {
       op[2] = element(n, op[1]); shadowBytes += size(op[2]);
       const state = isWire(n, op[1]) && captureWire(op[1]);
@@ -837,7 +1009,7 @@ globalThis.WaffleUndoStore = (() => {
     const kids = new Map();
     for (const k of ks) if (n.kids.has(k)) kids.set(k, n.kids.get(k));
     for (const [k, v] of n.kids) if (!kids.has(k)) kids.set(k, v);
-    n.kids = kids;
+    n.kids = kids; unkey(n);
   }
   // Element positions: a scan for a few lookups, a map once a list is looked up repeatedly.
   let index = new Map();
@@ -1292,6 +1464,7 @@ globalThis.WaffleUndoStore = (() => {
       if (to === undefined) { delete o[r.key]; n.kids.delete(r.key); }
       else if (typeof to === "string") { o[r.key] = JSON.parse(to); n.kids.set(r.key, to); }
       else { o[r.key] = to.ref; n.kids.set(r.key, to); }
+      unkey(n);
       orderKeys(n, dir > 0 ? r.ka : r.kb); return;
     }
     root = dir > 0 ? r.after : r.before;
@@ -1817,7 +1990,8 @@ globalThis.WaffleUndoStore = (() => {
     action(id) { action = id ? {id: String(id), at: now()} : null; },
     current: () => liveAct, branches: () => branches.slice(),
     stats: () => ({bytes: bytes(), budget: budget(), records: log.length, branches: branches.length, shadow: shadowBytes, ...vs, warm}),
-    hash: () => { sync(); return root ? nodeHash(root) : null; }, prime: () => prime(null),
+    // fresh: worked out again from the stored values, with nothing kept from before (a test compares the two).
+    hash: fresh => { sync(); if (fresh && root) forget(root); return root ? nodeHash(root) : null; }, prime: () => prime(null),
     unrecorded: () => dirty || !!scope, outer: () => outer, libraryVersion: () => libraryVersion, reconciledVersion: () => diskEpoch, reconcile,
     // Advances with every committed record (items, outer and family browsing), with or without an editor revision.
     recordedVersion: () => jend() + "/" + outer + "/" + familyVersion,
