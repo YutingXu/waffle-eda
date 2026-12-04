@@ -882,6 +882,35 @@ void main(){
     // ---- collisions (collision-3d.js) and the folded STEP preview
     const collBtn = button("Collisions", "Show colliding component bodies (Component Clearance rule)", () => command("view3d-collisions"));
     collBtn.setAttribute("aria-pressed", "false"); bar.insertBefore(collBtn, optBtn);
+    // ---- 3D part editing and STEP face snapping (view3d-edit.js, lazy)
+    const moveBtn = button("Move", "Move, rotate, and flip components in 3D", () => command("view3d-move"));
+    moveBtn.setAttribute("aria-pressed", "false"); bar.insertBefore(moveBtn, optBtn);
+    const snapBtn = button("Snap Face", "Snap a component STEP face to the board or another STEP face", () => command("view3d-snap-face"));
+    snapBtn.setAttribute("aria-pressed", "false"); bar.insertBefore(snapBtn, optBtn);
+    let editCtrl = null, editLoading = null;
+    function attachEdit(E) {
+      if (editCtrl || v.closed || !E?.attach) return editCtrl;
+      editCtrl = E.attach({ctx, canvas, scene: () => scene, camera: () => cam, selected: () => selected,
+        select: ids => { if (ctx.select) ctx.select(ids); else { selected = new Set(ids); } syncSelection(); colorsDirty = true; invalidate(); },
+        pickAt, rayAt, visibleInst, clipObj: () => { const c = clipPlane(); return c ? {n: c.slice(0, 3), d: c[3]} : null; },
+        recolor: () => { colorsDirty = true; invalidate(); }, invalidate, refresh, hudText,
+        onModeChange: m => {
+          moveBtn.setAttribute("aria-pressed", String(m === "move"));
+          snapBtn.setAttribute("aria-pressed", String(m === "snap"));
+        }});
+      return editCtrl;
+    }
+    function ensureEdit() {
+      if (editCtrl) return Promise.resolve(editCtrl);
+      if (globalThis.WaffleView3DEdit) return Promise.resolve(attachEdit(globalThis.WaffleView3DEdit));
+      if (!editLoading) {
+        const L = globalThis.WaffleLazy;
+        editLoading = (L ? L.need("WaffleView3DEdit") : Promise.reject(Error("unavailable")))
+          .then(E => attachEdit(E || globalThis.WaffleView3DEdit), e => { ctx.info?.("3D part editing could not be loaded: " + e.message); return null; })
+          .finally(() => { editLoading = null; });
+      }
+      return editLoading;
+    }
     const coll = {on: false, ids: new Set(), findings: [], timer: 0, text: ""};
     let preview = null, previewRequest = 0, previewPending = null, previewController = null;
     function collisionRules(d, project) {
@@ -1055,7 +1084,11 @@ void main(){
       measureButton.dataset.size = "sm"; measureButton.dataset.v3dControl = "measure"; measureButton.setAttribute("aria-pressed", String(!!measure));
       const shot = button("Screenshot…", "Save the view as PNG", () => screenshot(), "ui-button"); shot.dataset.size = "sm";
       tools.append(measureButton, shot);
-      pop.append(tools, el("div", "v3d-stats", statsText()));
+      pop.append(tools);
+      if (editCtrl) editCtrl.renderPop(pop);
+      else if (globalThis.WaffleView3DEdit) { attachEdit(globalThis.WaffleView3DEdit)?.renderPop(pop); }
+      else ensureEdit().then(ctrl => { if (ctrl && !pop.hidden && !v.closed) renderPop(); });
+      pop.append(el("div", "v3d-stats", statsText()));
       if (focusKey) pop.querySelector('[data-v3d-control="' + focusKey + '"]')?.focus({preventScroll: true});
     }
     function statsText() {
@@ -1450,6 +1483,8 @@ void main(){
       }
     }
     function hudText() {
+      const editHud = editCtrl?.hudText?.();
+      if (editHud) { hud.textContent = editHud; return; }
       if (measure) {
         const [a, b] = measure.points;
         if (!a) hud.textContent = "Measure: click the first point. Escape cancels.";
@@ -1511,15 +1546,18 @@ void main(){
     function drawOverlay(m, w, h) {
       svg.setAttribute("viewBox", "0 0 " + w + " " + h); svg.setAttribute("width", w); svg.setAttribute("height", h);
       const pts = measure?.points || [];
-      if (!pts.length) { if (svg.firstChild) svg.replaceChildren(); return; }
-      const NS = "http://www.w3.org/2000/svg", s = pts.map(p => project(m.vp, p, w, h)).filter(Boolean), kids = [];
-      if (s.length === 2) { const l = document.createElementNS(NS, "line"); l.setAttribute("x1", s[0][0]); l.setAttribute("y1", s[0][1]); l.setAttribute("x2", s[1][0]); l.setAttribute("y2", s[1][1]); kids.push(l); }
-      for (const p of s) { const c = document.createElementNS(NS, "circle"); c.setAttribute("cx", p[0]); c.setAttribute("cy", p[1]); c.setAttribute("r", 4); kids.push(c); }
-      if (s.length === 2) {
-        const t = document.createElementNS(NS, "text"); t.setAttribute("x", (s[0][0] + s[1][0]) / 2 + 8); t.setAttribute("y", (s[0][1] + s[1][1]) / 2 - 8);
-        t.textContent = len(sub(pts[1], pts[0])).toFixed(3) + " mm"; kids.push(t);
+      const kids = [];
+      if (pts.length) {
+        const NS = "http://www.w3.org/2000/svg", s = pts.map(p => project(m.vp, p, w, h)).filter(Boolean);
+        if (s.length === 2) { const l = document.createElementNS(NS, "line"); l.setAttribute("x1", s[0][0]); l.setAttribute("y1", s[0][1]); l.setAttribute("x2", s[1][0]); l.setAttribute("y2", s[1][1]); kids.push(l); }
+        for (const p of s) { const c = document.createElementNS(NS, "circle"); c.setAttribute("cx", p[0]); c.setAttribute("cy", p[1]); c.setAttribute("r", 4); kids.push(c); }
+        if (s.length === 2) {
+          const t = document.createElementNS(NS, "text"); t.setAttribute("x", (s[0][0] + s[1][0]) / 2 + 8); t.setAttribute("y", (s[0][1] + s[1][1]) / 2 - 8);
+          t.textContent = len(sub(pts[1], pts[0])).toFixed(3) + " mm"; kids.push(t);
+        }
       }
-      svg.replaceChildren(...kids);
+      if (kids.length || svg.firstChild) svg.replaceChildren(...kids);
+      editCtrl?.drawOverlay?.(svg, m, w, h);
     }
 
     // ---- screenshot
@@ -1571,6 +1609,7 @@ void main(){
       if (drag && !(touch && drag.touch)) return;
       e.preventDefault(); anim = null;
       if (!pop.hidden) togglePop(false);
+      if (!touch && !measure && editCtrl?.onPointerDown?.(e, p)) return;
       try { canvas.setPointerCapture(e.pointerId); } catch { /* synthetic */ }
       if (touch) {
         if (!touchSeen) { touchSeen = true; updateCanvasHelp(); }
@@ -1603,10 +1642,12 @@ void main(){
         if (touches.has(e.pointerId)) { e.preventDefault(); moveTouch(e.pointerId, p); }
         return;
       }
+      if (editCtrl?.onPointerMove?.(e, p)) return;
       if (drag) { if (drag.id === e.pointerId) moveDrag(p); return; }
       pointer = p; hoverPending = true; requestFrame();
     });
     function end(e) {
+      if (editCtrl?.onPointerUp?.(e, pos(e))) return;
       const d = drag, touch = touches.has(e.pointerId), up = e.type === "pointerup";
       if (!d || !touch && d.id !== e.pointerId) return;
       if (touch) {
@@ -1615,7 +1656,9 @@ void main(){
         touches.delete(e.pointerId); resetTouchDrag(true);
       } else drag = null;
       if (!drag) finishInput();
-      if (!up || d.moved || !touch && d.button !== 0) return;
+      if (!up || d.moved) return;
+      if (!touch && d.button === 2) { ensureEdit().then(ctrl => ctrl?.onContextMenu?.(e, pos(e))); return; }
+      if (!touch && d.button !== 0) return;
       if (touch) canvas.focus({preventScroll: true});
       const [x, y] = pos(e);
       if (measure) measureClick(x, y); else clickSelect(x, y, d.additive);
@@ -1670,6 +1713,12 @@ void main(){
     for (const type of ["gesturestart", "gesturechange", "gestureend", "gesturecancel"]) canvas.addEventListener(type, webPinch, {passive: false});
     canvas.addEventListener("keydown", e => {
       if (e.key === "Escape" && measure) { e.stopPropagation(); e.preventDefault(); toggleMeasure(false); return; }
+      if (editCtrl?.onKeyDown?.(e)) return;
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && selected.size && (e.key === "l" || e.key === "L" || e.key === " ")) {
+        e.preventDefault(); e.stopPropagation();
+        command(e.key === " " ? (e.shiftKey ? "rotate-cw" : "rotate-ccw") : "flip-side");
+        return;
+      }
       if (!cam || e.ctrlKey || e.metaKey || e.altKey) return;
       const step = e.shiftKey ? 45 : 15, a = {ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step]}[e.key];
       if (a) { e.preventDefault(); goTo({...cam, yaw: cam.yaw - a[0], pitch: Math.max(-90, Math.min(90, cam.pitch - a[1]))}, true); }
@@ -1729,8 +1778,14 @@ void main(){
     canvas.addEventListener("webglcontextlost", onLost); canvas.addEventListener("webglcontextrestored", onRestored);
 
     // ---- commands (keys routed by the editor while this pane shows 3D)
-    const BLOCKED = /^(route|route-diffpair|via|label|junction|split-wire|move-object|length-tune|length-tune-pair|length-tune-skew|polygon-pour|paste|place-at-pointer|select-at-pointer|cursor-step|layer-mode|layer-controls|view-config|grid|grid-next|grid-picker|grid-custom|tool-properties|pan|library|rotate|rotate-cw|rotate-ccw|nudge|duplicate)$/;
-    function command(a) {
+    const BLOCKED = /^(route|route-diffpair|via|label|junction|split-wire|length-tune|length-tune-pair|length-tune-skew|polygon-pour|paste|place-at-pointer|select-at-pointer|cursor-step|layer-mode|layer-controls|view-config|grid|grid-next|grid-picker|grid-custom|tool-properties|pan|library|nudge|duplicate)$/;
+    function runEditCommand(a, param) {
+      if (editCtrl) return editCtrl.command(a, param);
+      if (globalThis.WaffleView3DEdit) return attachEdit(globalThis.WaffleView3DEdit)?.command(a, param) || false;
+      ensureEdit().then(ctrl => ctrl?.command(a, param));
+      return true;
+    }
+    function command(a, param) {
       if (!scene) return false;
       switch (a) {
         case "view3d-top": goTo(cameraFor(visibleBox(), aspect(), TOP, cam.fov)); return true;
@@ -1742,13 +1797,15 @@ void main(){
           const f = /in/.test(a) ? 0.8 : 1.25, [w, h] = size(), p = /pointer/.test(a) && pointer ? pointer : [w / 2, h / 2]; zoom(f, p[0], p[1]); return true;
         }
         case "measure": toggleMeasure(); return true;
-        case "escape": if (measure) { toggleMeasure(false); return true; } if (!pop.hidden) { togglePop(false); return true; } return false;
+        case "escape": if (editCtrl?.command("escape")) return true; if (measure) { toggleMeasure(false); return true; } if (!pop.hidden) { togglePop(false); return true; } return false;
         case "view-3d": canvas.focus({preventScroll: true}); refresh(); return true;
         case "screenshot-3d": screenshot(); return true;
         case "view3d-options": togglePop(); return true;
         case "view3d-fold": if (foldBtn.hidden) { ctx.info?.("This board has no bend lines to fold."); return true; } if (preview) setPreview(false); setFold(fold.t > 0 ? 0 : 1, true); return true;
         case "view3d-collisions": setCollisions(!coll.on); return true;
         case "view3d-step-preview": setPreview(!preview).catch(e => { preview = null; hud.textContent = "STEP preview failed: " + e.message; }); return true;
+        case "move-object": case "view3d-move": case "view3d-snap-face": case "rotate": case "rotate-ccw": case "rotate-cw": case "view3d-rotate": case "flip-side":
+          return runEditCommand(a, param);
       }
       if (BLOCKED.test(a)) { ctx.info?.("Press 2 to return to the 2D layout for that command."); return true; }
       return false;
@@ -1770,6 +1827,7 @@ void main(){
       const retain = !discard && viewers.get(stage) === v;
       saveCamera();
       v.closed = true;
+      editCtrl?.dispose?.(); editCtrl = null;
       stopDrawing();
       previewPending = null; previewController?.abort();
       ro?.disconnect(); offPower?.(); offTheme?.(); offShortcuts?.();
@@ -1824,6 +1882,7 @@ void main(){
       camera: (c, instant = true) => { if (c) goTo({...cam, ...c}, instant); return cam; }, scene: () => scene, options: () => opt, setOption: setOpt,
       setClip: (axis, p) => { setClip(axis); if (clip && p != null) clip.pos = p; invalidate(); }, pickAt, toggleMeasure, measureClick, hover: (x, y) => { pointer = [x, y]; updateHover(); return hover; },
       clickSelect, togglePop, fold: setFold, foldState: () => fold.t, refold, recolor: () => { colorsDirty = true; invalidate(); },
+      edit: () => editCtrl, ensureEdit,
       collisions: on => on == null ? {on: coll.on, findings: coll.findings, ids: [...coll.ids], text: coll.text} : setCollisions(!!on), stepPreview: on => on == null ? preview : setPreview(!!on)});
     // Count fitted placements on this PCB even if resolved geometry or STEP bodies are still on their way.
     const board = docOf(), excluded = built.mesh?.excluded ?? excludedParts(projectOf(), board);
@@ -1876,9 +1935,9 @@ void main(){
     if (stage === undefined) { for (const v of [...viewers.values()]) v.close(); return; }
     viewers.get(stage)?.close();
   }
-  function command(action, stage) {
+  function command(action, stage, param) {
     const v = stage === undefined ? [...viewers.values()][0] : viewers.get(stage);
-    return !!(v && !v.closed && v.command(action));
+    return !!(v && !v.closed && v.command(action, param));
   }
   function refresh() { for (const v of [...viewers.values()]) v.refresh(); }
   function stats(stage) { const v = stage === undefined ? [...viewers.values()][0] : viewers.get(stage); return v ? v.stats() : null; }

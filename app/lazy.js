@@ -523,6 +523,7 @@ globalThis.WaffleLazy = (() => {
   on(["WaffleIPC356"], "export-ipc356");
   on(["WaffleSTEP"], "step");
   register("Waffle3D", {scripts:["packages/view3d/view3d.js"], deps:["WaffleGeometry","WaffleCamera"]});
+  register("WaffleView3DEdit", {scripts:["packages/view3d/view3d-edit.js"], deps:["WaffleGeometry","Waffle3D"]});
   on({pcb: ["Waffle3D", "WaffleSTEP", "WaffleFlexFold"]}, "view-3d");
   on(["WaffleFabProfiles"], "fabProfiles");
   on(["WaffleViaFence"], "via-fence", "fence-selected", "fence-edge", "fence-area", "fence-return", "fence-regenerate", "fence-remove");
