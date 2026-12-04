@@ -308,25 +308,24 @@ function makeProject() {
       view: () => ({ restoreCamera: cam => { cameras.push(cam); } }),
       redraw: () => {}
     };
+    // Disabled savedViews (while butter.links is on): jump skips loading WaffleLinksDesktop and falls back to camera restore.
+    savedViewsEnabled = false;
+    const okFallback = await M.jump(host, {kind: "savedView", objectId: "sv-cold-1", docId: schMain.id, label: "Power view"});
+    assert.equal(okFallback, true);
+    assert.deepEqual(needed, [], "disabled savedViews does not load WaffleLinksDesktop");
+    assert.equal(applied.length, 0, "disabled savedViews does not invoke butter.savedViews.apply");
+    assert.deepEqual(selectedDocs, [schMain.id], "fallback selects target document");
+    assert.equal(cameras.length, 1, "fallback restores savedView camera");
+    assert.deepEqual([cameras[0].cx, cameras[0].cy, cameras[0].scale], [12, 34, 2]);
+
     // Enabled savedViews: cold-start jump loads real WaffleLinksDesktop and invokes reveal() -> butter.savedViews.apply.
+    savedViewsEnabled = true;
     const okEnabled = await M.jump(host, {kind: "savedView", objectId: "sv-cold-1", docId: schMain.id, label: "Power view"});
     assert.equal(okEnabled, true);
     assert.equal(typeof globalThis.WaffleLinksDesktop?.reveal, "function", "real WaffleLinksDesktop exports reveal");
     assert.deepEqual(needed, ["WaffleLinksDesktop"]);
     assert.deepEqual(applied, [{command: "butter.savedViews.apply", args: {id: "sv-cold-1"}}]);
-    assert.equal(cameras.length, 0, "reveal handled the jump without falling back to camera restore");
-
-    // Disabled savedViews (while butter.links stays on): reveal() returns {status: "disabled"} so jump falls back to camera restore.
-    savedViewsEnabled = false;
-    const directRes = await globalThis.WaffleLinksDesktop.reveal(
-      {kind: "savedView", projectId: project.id, objectId: "sv-cold-1", documentId: schMain.id, label: "Power view"}, host);
-    assert.deepEqual(directRes, {status: "disabled"});
-    const okFallback = await M.jump(host, {kind: "savedView", objectId: "sv-cold-1", docId: schMain.id, label: "Power view"});
-    assert.equal(okFallback, true);
-    assert.equal(applied.length, 1, "disabled savedViews does not invoke butter.savedViews.apply");
-    assert.deepEqual(selectedDocs, [schMain.id], "fallback selects target document");
-    assert.equal(cameras.length, 1, "fallback restores savedView camera");
-    assert.deepEqual([cameras[0].cx, cameras[0].cy, cameras[0].scale], [12, 34, 2]);
+    assert.equal(cameras.length, 1, "reveal handled the jump without falling back to camera restore");
   } finally {
     if (prevPrefs === undefined) delete globalThis.WafflePrefs; else globalThis.WafflePrefs = prevPrefs;
     if (prevLazy === undefined) delete globalThis.WaffleLazy; else globalThis.WaffleLazy = prevLazy;

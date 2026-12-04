@@ -151,8 +151,7 @@ globalThis.WaffleLinksDesktop = (() => {
       return;
     }
     const feature = target.kind === "slide" ? "slides" : target.kind === "savedView" ? "savedViews" : null;
-    if (feature) {
-      if (!butterEnabled(feature)) return {status:"disabled"};
+    if (feature && butterEnabled(feature)) {
       const editorCommands = G.WaffleButterEditor ?? await G.WaffleLazy.need("WaffleButterEditor");
       const outcome = (await editorCommands.apply("butter." + feature + ".apply", {id:target.objectId}))?.result;
       if (outcome?.status !== "ready" && outcome?.status !== "partial") return outcome ?? {status:"unavailable-host"};

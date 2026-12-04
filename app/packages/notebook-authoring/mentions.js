@@ -426,7 +426,8 @@ globalThis.WaffleMentions = (() => {
 
     if (target.kind === "savedView" || target.kind === "slide") {
       const feature = target.kind === "slide" ? "slides" : "savedViews";
-      if (G.WafflePrefs?.get?.("butter.links") === true) {
+      const featureEnabled = G.WaffleLabs?.butterEnabled?.(feature) ?? G.WafflePrefs?.get?.("butter." + feature) === true;
+      if (G.WafflePrefs?.get?.("butter.links") === true && featureEnabled) {
         let linksDesktop = G.WaffleLinksDesktop;
         if (!linksDesktop && G.WaffleLazy?.need && (!G.WaffleLazy.modules || G.WaffleLazy.modules().includes("WaffleLinksDesktop"))) {
           try { linksDesktop = await G.WaffleLazy.need("WaffleLinksDesktop"); } catch {}
