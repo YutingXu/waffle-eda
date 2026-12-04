@@ -89,10 +89,18 @@ globalThis.WaffleLibraryStore = (() => {
     const list = Array.isArray(def.footprints) ? def.footprints.filter(obj) : [];
     if (obj(def.footprint)) {
       const k = fpKey(def.footprint.name);
-      if (!list.some(f => fpKey(f.name) === k)) list.unshift(clone(def.footprint));
+      if (!list.some(f => fpKey(f.name) === k)) {
+        const first = clone(def.footprint);
+        if (!obj(first.pinMap) && obj(def.pinMap)) first.pinMap = clone(def.pinMap);
+        list.unshift(first);
+      }
     }
     def.footprints = list;
     return list;
+  }
+  function syncPinMap(def, fp) {
+    if (obj(fp?.pinMap)) def.pinMap = clone(fp.pinMap);
+    else delete def.pinMap;
   }
   // Keep def.footprints synced with def.footprint when def.footprint is edited directly.
   function syncActiveFootprint(def) {
@@ -140,6 +148,7 @@ globalThis.WaffleLibraryStore = (() => {
       def.footprint = clone(entry);
       def.activeFootprint = entry.name;
       def.footprintName = entry.name;
+      syncPinMap(def, entry);
     } else if (!def.activeFootprint && def.footprint?.name) {
       def.activeFootprint = def.footprint.name;
       if (!def.footprintName) def.footprintName = def.footprint.name;
@@ -156,6 +165,7 @@ globalThis.WaffleLibraryStore = (() => {
     def.footprint = clone(hit);
     def.activeFootprint = hit.name;
     def.footprintName = hit.name;
+    syncPinMap(def, hit);
     return def.footprint;
   }
   function removeFootprint(def, name) {
@@ -172,6 +182,7 @@ globalThis.WaffleLibraryStore = (() => {
       delete def.footprints;
       delete def.activeFootprint;
       delete def.footprintName;
+      delete def.pinMap;
     } else {
       const wasActive = fpKey(activeFootprintName(def)) === fpKey(removed.name);
       if (wasActive || !obj(def.footprint)) {
@@ -179,6 +190,7 @@ globalThis.WaffleLibraryStore = (() => {
         def.footprint = clone(next);
         def.activeFootprint = next.name;
         def.footprintName = next.name;
+        syncPinMap(def, next);
       }
       if (list.length === 1) {
         def.footprints = list;
@@ -315,10 +327,11 @@ globalThis.WaffleLibraryStore = (() => {
       else if (typeof m3.stepText !== "string" && !m3.sha256 && !m3.file) add("warning", "no-3d", "The 3D model has no data.");
     }
     if (sym && fp) {
-      const pins = pinNumbers(def), pads = padNumbers(def), {noPad, noPin} = globalThis.WaffleLibraryPairing.difference(pins, pads, def.pinMap);
+      const activePinMap = obj(fp.pinMap) ? fp.pinMap : def.pinMap;
+      const pins = pinNumbers(def), pads = padNumbers(def), {noPad, noPin} = globalThis.WaffleLibraryPairing.difference(pins, pads, activePinMap);
       const A = globalThis.Waffle;
-      const expected = def.pinMap ? new Set(pins.flatMap(n => A?.padsForPin ? A.padsForPin(def, n) : Object.hasOwn(def.pinMap, n) ? (def.pinMap[n] || []) : [n])).size : pins.length;
-      if (expected !== pads.length && (!def.pinMap || noPad.length || noPin.length)) add("warning", "count", pins.length + " pins but " + pads.length + " pads.");
+      const expected = activePinMap ? new Set(pins.flatMap(n => A?.padsForPin ? A.padsForPin(def, n) : Object.hasOwn(activePinMap, n) ? (activePinMap[n] || []) : [n])).size : pins.length;
+      if (expected !== pads.length && (!activePinMap || noPad.length || noPin.length)) add("warning", "count", pins.length + " pins but " + pads.length + " pads.");
       if (noPad.length) add("error", "unmapped-pin", "Pins without a pad: " + noPad.slice(0, 12).join(", ") + (noPad.length > 12 ? "…" : "") + ".");
       if (noPin.length) add(noPin.every(n => /^(EP|PAD|TAB|MH|MP|M\d*|0)$/i.test(n)) ? "warning" : "error", "unmapped-pad", "Pads without a pin: " + noPin.slice(0, 12).join(", ") + (noPin.length > 12 ? "…" : "") + ".");
     }

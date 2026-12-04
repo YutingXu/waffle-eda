@@ -223,12 +223,13 @@ globalThis.WaffleDFM = (() => {
   }
   // Placements can share a footprint. Read its current content once per check, including
   // edits that changed a pad in place and left the definition object's identity intact.
-  function footprintFor(id, defs, doc, footprints) {
-    const known = footprints.get(id);
+  function footprintFor(item, defs, doc, footprints) {
+    const key = item.def + "\0" + (item.footprintName || "");
+    const known = footprints.get(key);
     if (known) return known;
-    const definition = PCB.readDefinition(defs, id, doc);
+    const definition = PCB.readDefinition(defs, item.def, doc, item);
     const entry = {definition, signature: definition ? JSON.stringify(definition.footprint || null) : ""};
-    footprints.set(id, entry);
+    footprints.set(key, entry);
     return entry;
   }
 
@@ -298,7 +299,7 @@ globalThis.WaffleDFM = (() => {
       for (const item of doc.items || []) {
         if (!item?.id) continue;
         live.add(item.id);
-        const part = item.kind === "part" ? footprintFor(item.def, defs, doc, footprints) : null;
+        const part = item.kind === "part" ? footprintFor(item, defs, doc, footprints) : null;
         const labels = part && PCB.sourceLabelRows(doc,item);
         const sig = JSON.stringify(item) + (part?.signature || "") + (labels ? JSON.stringify(labels) : "") + stackKey;
         let e = cache.items.get(item.id);

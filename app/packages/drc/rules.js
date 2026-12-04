@@ -2038,7 +2038,7 @@ globalThis.WaffleRules = (() => {
       for(const part of doc.items)if(part.kind==="part"){
         const at=[part.x,part.y],o={id:part.id,item:part,kind:"part",component:part.ref,at,layer:part.layer||"Top",box:[...at,...at]};
         const r=R.first("componentHeight",o);if(!r)continue;
-        const bodies=part.bodies3d,height=bodies?.length?bodies.every(b=>Number.isFinite(b.maxZ))?Math.max(...bodies.map(b=>b.maxZ)):null:part.height??defs.get(part.def)?.footprint?.height;
+        const bodies=part.bodies3d,height=bodies?.length?bodies.every(b=>Number.isFinite(b.maxZ))?Math.max(...bodies.map(b=>b.maxZ)):null:part.height??(A.resolveFootprint?A.resolveFootprint(defs.get(part.def),part):defs.get(part.def)?.footprint)?.height;
         if(!Number.isFinite(height)){unknown++;continue;}
         if(height+EPS<r.min||r.max!=null&&height-EPS>r.max){const low=height+EPS<r.min;flag(r,{id:part.id,title:part.ref||"Component",what:"Component height",at,actual:height,required:low?r.min:r.max,limit:low?"min":"max"});}
       }

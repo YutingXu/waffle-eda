@@ -51,14 +51,15 @@ globalThis.WaffleComponentMatch = (() => {
     if (functions) for (const pin of def.symbol.pins || []) {
       const name = norm(pin.name);
       if (name && !/^(?:\d+|NC|N\.C\.|DNU|THERMAL PAD)$/.test(name)) {
-        const mapped = def.pinMap && A?.padsForPin ? A.padsForPin(def, pin.number).slice().sort().join(",") : String(pin.number);
+        const activePinMap = A?.resolveFootprint?.(def, p)?.pinMap || def.pinMap;
+        const mapped = activePinMap && A?.padsForPin ? A.padsForPin(def, pin.number, p).slice().sort().join(",") : String(pin.number);
         functions.set(name, functions.has(name) ? "" : mapped);
       }
     }
     return {
       key: p.id, ids: [p.id], links: p.link ? [p.link] : [], sourceIds: p.altiumSourceId ? [p.altiumSourceId] : [],
       kicadIds: p.kicadSourceId && String(p.link || "").startsWith("kicad-") ? [p.kicadSourceId] : [], ref, value: norm(p.value),
-      footprint: norm(p.footprintName || globalThis.Waffle?.resolveFootprint?.(def, p)?.name || def?.footprintName || def?.footprint?.name),
+      footprint: norm(globalThis.Waffle?.resolveFootprint?.(def, p)?.name || p.footprintName || def?.footprintName || def?.footprint?.name),
       library: def?.mirrorOf || def?.id || p.def, libraryName: norm(def?.name),
       prefix, pinCount, reversible: !!reversible, polarized, rating: passiveRating(prefix, params, p.value), functions, detachedSource, unit: p.unit || p.part || 1,
       x: p.x, y: p.y, sheet: "", plane: "", scope: "", domain: "", channel: "", room: "",

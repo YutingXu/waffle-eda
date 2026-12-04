@@ -692,7 +692,8 @@ globalThis.WaffleECO = (() => {
           const pins=pinKey(c.sd),compatible=bd.symbol&&!bd.mirrorOf&&pinKey(bd)===pins&&JSON.stringify(c.sd?.pinMap||null)===JSON.stringify(bd.pinMap||null);
           const name=(c.sd?.name||"Component")+" ("+bfp.name+")",reuse=project.library.find(d=>d.name===name&&d.symbol&&up(d.footprint?.name)===up(bfp.name));
           add({...t,action:"footprint",id:changeId("footprint",c.key),object:c.ref,before:wantSchFp||"(none)",after:bfp.name,beforeDef:c.def,
-            def:compatible?bd.id:reuse?reuse.id:A.id(),beforeFootprintName:c.footprintName||null,footprintName:null,
+            def:compatible?bd.id:reuse?reuse.id:A.id(),beforeFootprintName:c.footprintName||null,
+            footprintName:compatible&&bd.footprint&&up(bfp.name)!==up(bd.footprint.name)?bfp.name:null,
             ...(compatible||reuse?{}:{cloneOf:c.def,boardDef:bd.mirrorOf||bd.id,boardFootprint:bfp.name,name})});
         }
       }
@@ -1233,7 +1234,7 @@ globalThis.WaffleECO = (() => {
   const hostCtx=H=>({currentProject:()=>H.project(),project:H.project(),doc:H.doc(),edit:H.edit,info:H.info,
     pickFile:(accept,opts)=>globalThis.WaffleIO?.pickFile?.(accept,opts),exportFile:(name,text)=>globalThis.WaffleIO?.exportFile?.(name,text)});
   function itemBox(item,def,kind){
-    const g=A.geometries(def,kind);if(!g)return null;
+    const g=A.geometries(def,kind,item);if(!g)return null;
     const pts=A.symbolPoints(g).map(p=>A.world(p,item));
     return A.bounds(pts.length?pts:[[item.x,item.y]]);
   }

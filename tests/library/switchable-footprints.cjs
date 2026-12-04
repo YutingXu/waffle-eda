@@ -12,7 +12,9 @@ for (const m of [
   "library-panel", "library-editor", "part-inspector",
   "altium-records", "altium-ids", "sch-import", "pcb-import", "io",
   "library-import-altium", "altium-library-export",
-  "sexpr", "import-kicad", "library-import-kicad"
+  "sexpr", "import-kicad", "library-import-kicad",
+  "pcb-pours", "polygon-pour", "plane-planner", "router", "pcb-text",
+  "stackup", "board-shape", "dfm", "dfa", "rules", "panel", "checks", "checks-cross", "bom", "edit-selection"
 ]) require(appFile(m));
 
 const A = Waffle;
@@ -498,4 +500,262 @@ function makeResistorDef(id = "r-multi") {
   assert.equal(removed, "R_0805");
 
   console.log("PASS 6: LibraryEditor, PartInspector dropdown, and LibraryInspector Footprints UI");
+}
+
+// ------------------------------------------------------------------ 7. Finding 1: Per-footprint pinMap isolation, syncing & validation
+{
+  const def = makeResistorDef("r-pinmap");
+  def.pinMap = {"1": ["2"], "2": ["1"]};
+  // Adding an alternate footprint without its own pinMap must preserve primary def.pinMap onto primary fp only.
+  S.addFootprint(def, makeFp("R_UNMAPPED", 1.2, 1.0, 1.0));
+  assert.deepEqual(def.footprints[0].pinMap, {"1": ["2"], "2": ["1"]}, "primary def.pinMap copied onto primary footprint");
+  assert.equal(def.footprints[1].pinMap, undefined, "alternate footprint does not inherit primary def.pinMap");
+
+  // Primary resolves via primary pinMap; alternate does NOT leak primary def.pinMap!
+  assert.deepEqual(A.padsForPin(def, "1"), ["2"]);
+  assert.deepEqual(A.padsForPin(def, "1", {footprintName: "R_0603"}), ["2"]);
+  assert.deepEqual(A.padsForPin(def, "1", {footprintName: "R_UNMAPPED"}), ["1"], "primary def.pinMap must not leak onto alternate footprint");
+  assert.equal(A.pinForPad(def, "2", {footprintName: "R_UNMAPPED"}), "2", "pinForPad must not leak primary def.pinMap onto alternate footprint");
+
+  // Explicit partial fp.pinMap must NOT fall back to def.pinMap for unmapped keys.
+  S.addFootprint(def, makeFp("R_PARTIAL", 1.4, 1.0, 1.0, {pinMap: {"1": ["1"]}}));
+  assert.deepEqual(A.padsForPin(def, "1", {footprintName: "R_PARTIAL"}), ["1"]);
+  assert.deepEqual(A.padsForPin(def, "2", {footprintName: "R_PARTIAL"}), ["2"], "unmapped key in explicit fp.pinMap must not fall back to def.pinMap");
+
+  // setActiveFootprint syncs def.pinMap to active footprint (and clears it when active has none).
+  S.setActiveFootprint(def, "R_UNMAPPED");
+  assert.equal(def.pinMap, undefined, "switching to unmapped footprint clears def.pinMap");
+  S.setActiveFootprint(def, "R_PARTIAL");
+  assert.deepEqual(def.pinMap, {"1": ["1"]}, "switching to mapped footprint syncs def.pinMap");
+
+  // addFootprint({activate: true}) syncs def.pinMap.
+  S.addFootprint(def, makeFp("R_ACT", 1.5, 1.0, 1.0, {pinMap: {"1": ["1", "2"]}}), {activate: true});
+  assert.deepEqual(def.pinMap, {"1": ["1", "2"]});
+
+  // removeFootprint syncs def.pinMap to promoted active footprint (or deletes when empty).
+  S.removeFootprint(def, "R_ACT");
+  assert.equal(def.footprint.name, "R_0603");
+  assert.deepEqual(def.pinMap, {"1": ["2"], "2": ["1"]});
+
+  // validateDef checks alternate footprints' pin maps too.
+  const badAltDef = makeResistorDef("r-val-alt");
+  S.addFootprint(badAltDef, {
+    name: "R_MISSING_PAD",
+    shapes: [],
+    pads: [{number: "1", x: 0, y: 0, w: 1, h: 1, drill: 0, shape: "rect", angle: 0}]
+  });
+  const val = L.validateDef(badAltDef);
+  assert.ok(val.warnings.some(w => /R_MISSING_PAD/.test(w)), "validateDef flags missing pads on alternate footprints");
+
+  console.log("PASS 7: Per-footprint pinMap isolation, syncing, and validateDef alternate checks");
+}
+
+// ------------------------------------------------------------------ 8. Finding 2: Copper pours & signatures honor item.footprintName
+{
+  const def = makeResistorDef("r-pour");
+  // Default R_0603 has pads at x = -0.8 (VCC) and +0.8 (GND).
+  // Alternate R_WIDE has pads at x = -4.0 (VCC) and +4.0 (GND).
+  S.addFootprint(def, makeFp("R_WIDE", 4.0, 1.2, 1.2));
+  const proj = A.project("Pour", [def]);
+  const pcb = proj.documents.find(d => d.kind === "pcb");
+  pcb.outline = [[0, 0], [20, 0], [20, 20], [0, 20]];
+  const part = {id: "p-r1", kind: "part", def: def.id, ref: "R1", value: "10k", x: 10, y: 10, angle: 0, layer: "Top", pinNets: {"1": "VCC", "2": "GND"}};
+  const poly = {id: "poly-gnd", kind: "polygon", layer: "Top", net: "GND", priority: 0, clearance: 0.3,
+    outline: [[1, 1], [19, 1], [19, 19], [1, 19]]};
+  pcb.items.push(part, poly);
+  const defs = new Map(proj.library.map(d => [d.id, d]));
+
+  const sigDefault = WafflePCBPours.signature(pcb, defs, proj);
+  const pourDefault = WafflePolygonPour.pour(pcb, defs, poly);
+  const connDefault = WafflePolygonPour.connections(pcb, defs, poly);
+  assert.equal(connDefault.length, 1);
+  assert.ok(Math.abs(connDefault[0].at[0] - 10.8) < 1e-3, "default pour connects to R_0603 GND pad at x=10.8");
+
+  // Switch instance to alternate R_WIDE.
+  part.footprintName = "R_WIDE";
+  const sigWide = WafflePCBPours.signature(pcb, defs, proj);
+  assert.notEqual(sigWide, sigDefault, "pour signature changes when item.footprintName switches");
+
+  const pourWide = WafflePolygonPour.pour(pcb, defs, poly);
+  const connWide = WafflePolygonPour.connections(pcb, defs, poly);
+  assert.equal(connWide.length, 1);
+  assert.ok(Math.abs(connWide[0].at[0] - 14.0) < 1e-3, "alternate pour connects to R_WIDE GND pad at x=14.0");
+  assert.notEqual(pourWide[0].data, pourDefault[0].data, "poured copper geometry reflects switched alternate footprint");
+
+  // Verify pour clears the alternate VCC pad center (6, 10) and fills the old default VCC pad center (9.2, 10).
+  const toPts = f => { const a = []; for (let k = 0; k < f.length; k += 2) a.push([f[k], f[k + 1]]); return a; };
+  const hasCopperAt = (regions, pt) => regions.some(r => {
+    const rings = WafflePolygonPour.rings(r).map(toPts);
+    if (!rings.length || !WaffleGeometry.inRing(pt, rings[0])) return false;
+    return !rings.slice(1).some(h => WaffleGeometry.inRing(pt, h));
+  });
+  assert.equal(hasCopperAt(pourWide, [6.0, 10.0]), false, "pour clears alternate VCC pad at (6, 10)");
+  assert.equal(hasCopperAt(pourWide, [9.2, 10.0]), true, "pour fills over inactive default VCC pad position (9.2, 10)");
+
+  console.log("PASS 8: Copper pours, connections, and pour signatures honor item.footprintName");
+}
+
+// ------------------------------------------------------------------ 9. Finding 3: Interactive PCB router honors item.footprintName
+{
+  const def = makeResistorDef("r-route");
+  S.addFootprint(def, makeFp("R_WIDE", 4.0, 1.2, 1.2));
+  const proj = A.project("Route", [def]);
+  const pcb = proj.documents.find(d => d.kind === "pcb");
+  pcb.outline = [[0, 0], [20, 0], [20, 20], [0, 20]];
+  const part = {id: "p-r1", kind: "part", def: def.id, ref: "R1", value: "10k", x: 10, y: 10, angle: 0, layer: "Top", pinNets: {"1": "VCC", "2": "GND"}, footprintName: "R_WIDE"};
+  pcb.items.push(part);
+  const defs = new Map(proj.library.map(d => [d.id, d]));
+
+  // Check track segments for an unrelated net ("SIG") against the router world:
+  // Passing through (9.2, 10) [default R_0603 pad 1] must be clear, while (6.0, 10) [R_WIDE pad 1] must collide!
+  const W = WaffleRouter.world(pcb, defs);
+  const rules = {clearance: () => 0.2, edgeClearance: () => 0.3};
+  const clearAtOld = WaffleRouter.check(W, rules, {net: "SIG", layer: "Top", width: 0.25, points: [[9.2, 8], [9.2, 12]]});
+  const hitAtAlt = WaffleRouter.check(W, rules, {net: "SIG", layer: "Top", width: 0.25, points: [[6.0, 8], [6.0, 12]]});
+  assert.equal(clearAtOld.ok, true, "router sees no obstacle at inactive default pad (9.2, 10)");
+  assert.equal(hitAtAlt.ok, false, "router blocks track crossing switched alternate pad at (6.0, 10)");
+
+  console.log("PASS 9: Interactive PCB router honors item.footprintName");
+}
+
+// ------------------------------------------------------------------ 10. Finding 4: PCB text & part referenceAnchor honor item.footprintName
+{
+  const def = makeResistorDef("r-text");
+  S.addFootprint(def, makeFp("R_TALL", 1.0, 1.0, 6.0, {
+    shapes: [
+      {kind: "path", style: "silk", closed: true, points: [[-1, -3], [1, -3], [1, 3], [-1, 3]]},
+      {kind: "text", layer: "Silk", text: "ALT_MARK", x: 0, y: 0, size: 1.0, angle: 0}
+    ]
+  }));
+  const proj = A.project("Text", [def]);
+  const pcb = proj.documents.find(d => d.kind === "pcb");
+  const part = {id: "p-r1", kind: "part", def: def.id, ref: "R1", value: "10k", x: 10, y: 10, angle: 0, layer: "Top", pinNets: {}};
+  pcb.items.push(part);
+  const defs = new Map(proj.library.map(d => [d.id, d]));
+
+  const defaultAnchorY = Array.from(WafflePCBAppearance.partText(pcb, part, def))[0].text.y;
+  part.footprintName = "R_TALL";
+  const tallAnchorY = Array.from(WafflePCBAppearance.partText(pcb, part, def))[0].text.y;
+  assert.ok(tallAnchorY < defaultAnchorY - 1.5, "referenceAnchor moves above taller alternate footprint");
+
+  const emitted = [];
+  WafflePCBText.collect({doc: pcb, defs, item: part, project: proj, emit: (_m, _r, _l, _g, meta) => emitted.push(meta.text.content)});
+  assert.ok(emitted.includes("ALT_MARK"), "WafflePCBText.collect emits text shapes from switched alternate footprint");
+
+  console.log("PASS 10: WafflePCBText.collect & referenceAnchor honor item.footprintName");
+}
+
+// ------------------------------------------------------------------ 11. Finding 5: DFM, DFA, DRC height, Panelize, Cross-checks & Clipboard
+{
+  const def = makeResistorDef("r-checks");
+  S.addFootprint(def, makeFp("R_ALT_BIG", 3.0, 2.0, 4.0, {
+    height: 4.5,
+    courtyard: [-5, -3, 5, 3],
+    pads: [
+      {number: "1", x: -3.0, y: 0, w: 1.6, h: 1.6, drill: 0.1, shape: "circle", angle: 0},
+      {number: "2", x: 3.0, y: 0, w: 1.6, h: 1.6, drill: 0.1, shape: "circle", angle: 0},
+      {number: "3", x: 0, y: 0, w: 1.0, h: 1.0, drill: 0, shape: "rect", angle: 0}
+    ],
+    model3d: {file: "alt.step", sha256: "deadbeef1234", offset: [0, 0, 0], rotation: [0, 0, 0]}
+  }));
+  const proj = A.project("Checks", [def]);
+  proj.blobs = {deadbeef1234: {mime: "model/step", bytes: "STEP_DATA"}};
+  const [sch, pcb] = proj.documents;
+  pcb.outline = [[0, 0], [40, 0], [40, 30], [0, 30]];
+  const r1Sch = {id: "s-r1", kind: "part", def: def.id, ref: "R1", value: "10k", link: "l1", x: 10, y: 10, angle: 0, pinNets: {}};
+  const r2Sch = {id: "s-r2", kind: "part", def: def.id, ref: "R2", value: "10k", link: "l2", x: 20, y: 10, angle: 0, pinNets: {}, footprintName: "R_ALT_BIG"};
+  sch.items.push(r1Sch, r2Sch);
+  const r1Pcb = {id: "b-r1", kind: "part", def: def.id, ref: "R1", value: "10k", link: "l1", x: 10, y: 15, angle: 0, layer: "Top", pinNets: {}};
+  const r2Pcb = {id: "b-r2", kind: "part", def: def.id, ref: "R2", value: "10k", link: "l2", x: 25, y: 15, angle: 0, layer: "Top", pinNets: {}, footprintName: "R_ALT_BIG"};
+  pcb.items.push(r1Pcb, r2Pcb);
+  const defs = new Map(proj.library.map(d => [d.id, d]));
+
+  // DFM: only r2Pcb (R_ALT_BIG, drill 0.1mm < 0.25mm minHole) triggers minHole, proving per-footprintName cache key.
+  const dfm = WaffleDFM.run(pcb, defs, {minHole: 0.25}, {checks: ["minHole"], project: proj});
+  assert.ok(dfm.issues.length >= 1 && dfm.issues.every(f => f.id === r2Pcb.id), "DFM isolates alternate footprint holes via per-footprintName cache key");
+
+  // DFA: r1Pcb is smd/small, r2Pcb is tht/big courtyard.
+  const rec1 = WaffleDFA.record(r1Pcb, defs, {measure: "courtyard"});
+  const rec2 = WaffleDFA.record(r2Pcb, defs, {measure: "courtyard"});
+  assert.equal(rec1.tht, false);
+  assert.equal(rec2.tht, true, "DFA sees alternate footprint THT pads");
+  assert.ok((rec2.box[2] - rec2.box[0]) > (rec1.box[2] - rec1.box[0]) + 4, "DFA measures alternate footprint courtyard");
+
+  // DRC componentHeight rule reads alternate footprint height (4.5mm > max 2.0mm) only on r2Pcb.
+  const hRules = WaffleRules.migrate(WaffleRules.defaults());
+  hRules.list.push({id: "h-max", type: "componentHeight", name: "Height", enabled: true, priority: 1, scope: clone(hRules.list[0].scope), min: 0, max: 2.0});
+  const drc = WaffleRules.drc(pcb, defs, hRules, {project: proj, types: ["componentHeight"]});
+  const hViol = drc.violations.filter(v => v.type === "componentHeight");
+  assert.equal(hViol.length, 1);
+  assert.equal(hViol[0].id, r2Pcb.id);
+  assert.equal(hViol[0].actual, 4.5, "DRC componentHeight reads alternate footprint height");
+
+  // Cross-checks: cross.footprintPins flags extra pad 3 on R2 (R_ALT_BIG) even after seeing R1 (R_0603).
+  const cross = WaffleChecksCross.run(proj);
+  const pinWarn = cross.list.filter(v => v.check === "cross.footprintPins");
+  assert.equal(pinWarn.length, 1, "cross.footprintPins keys seen by footprintName");
+  assert.match(pinWarn[0].text, /R2.*R_ALT_BIG.*pad 3/);
+
+  // Panelize: mirrored panel board mirrors all entries in source.footprints & features uses resolveFootprint.
+  const panelDoc = WafflePanel.create(proj, {board: pcb.id, cols: 1, rows: 1, cells: {"0,0": {mirror: true}}});
+  const flat = WafflePanel.flatten(proj, panelDoc, defs);
+  const mirR2 = flat.doc.items.find(i => i.kind === "part" && i.ref === "R2");
+  const mirDef = flat.defs.get(mirR2.def);
+  assert.ok(mirDef && mirDef.id !== def.id && mirDef.footprints && mirDef.footprints.length === 2, "panelize mirror preserves mirrored def.footprints array");
+  const mirAlt = A.resolveFootprint(mirDef, mirR2);
+  assert.equal(mirAlt.name, "R_ALT_BIG");
+  assert.equal(mirAlt.pads[0].x, 3.0, "mirrored alternate pad 1 X flipped from -3.0 to +3.0");
+  const feats = WafflePanel.features(pcb, defs);
+  const fR1 = feats.parts.find(p => p.ref === "R1"), fR2 = feats.parts.find(p => p.ref === "R2");
+  assert.ok(fR1 && fR2 && (fR2.box[2] - fR2.box[0]) > (fR1.box[2] - fR1.box[0]) + 4, "panel features measures alternate footprint extent");
+
+  // Clipboard capture includes 3D blobs from alternate footprints.
+  const clip = WaffleEditSelection.capture(pcb, defs, new Set([r1Pcb.id]), false, proj.blobs, proj);
+  assert.ok(clip.blobs && clip.blobs.deadbeef1234, "clipboard capture includes alternate footprint 3D blobs");
+
+  console.log("PASS 11: DFM, DFA, DRC height, cross-checks, panelize mirroring, and clipboard 3D blobs");
+}
+
+// ------------------------------------------------------------------ 12. Findings 6 & 7: Reverse ECO compatible multi-fp def & dangling footprintName cleanup
+{
+  // Finding 6: Schematic uses defA (R_0603), board uses compatible multi-footprint defB with active R_0603 + alt R_1206,
+  // and board part R1 has footprintName = "R_1206". Reverse ECO must preserve footprintName = "R_1206" on schematic R1.
+  const defA = makeResistorDef("r-sch-a");
+  const defB = makeResistorDef("r-brd-b");
+  S.addFootprint(defB, makeFp("R_1206", 1.5, 1.2, 1.8));
+  const proj = A.project("RevCompat", [defA, defB]);
+  const [sch, pcb] = proj.documents;
+  sch.items.push({id: "s-r1", kind: "part", def: defA.id, ref: "R1", value: "10k", link: "l1", x: 10, y: 10, angle: 0, pinNets: {}});
+  pcb.items.push({id: "b-r1", kind: "part", def: defB.id, ref: "R1", value: "10k", link: "l1", x: 10, y: 10, angle: 0, pinNets: {}, footprintName: "R_1206"});
+
+  const rev = E.plan(proj, {board: pcb.id, direction: "sch"});
+  const fpCh = rev.changes.find(c => c.action === "footprint" && c.component === "R1");
+  assert.ok(fpCh, "reverse ECO plans footprint change");
+  assert.equal(fpCh.def, defB.id, "switches to compatible board def");
+  assert.equal(fpCh.footprintName, "R_1206", "preserves alternate footprintName on compatible multi-footprint board def");
+  assert.equal(E.execute(proj, rev).failed, 0);
+  assert.equal(sch.items[0].def, defB.id);
+  assert.equal(sch.items[0].footprintName, "R_1206");
+
+  // Finding 7: Removing alternate footprint + updateParts clears dangling item.footprintName;
+  // BOM & component-match prefer resolveFootprint(def, item)?.name over a stale item.footprintName.
+  const staleProj = A.project("Dangling", [clone(defB)]);
+  const [sDoc, pDoc] = staleProj.documents;
+  sDoc.items.push({id: "s1", kind: "part", def: defB.id, ref: "R1", value: "10k", link: "l1", x: 0, y: 0, angle: 0, pinNets: {}, footprintName: "R_1206"});
+  pDoc.items.push({id: "b1", kind: "part", def: defB.id, ref: "R1", value: "10k", link: "l1", x: 0, y: 0, angle: 0, pinNets: {}, footprintName: "R_1206"});
+
+  const oldDef = clone(staleProj.library[0]);
+  S.removeFootprint(staleProj.library[0], "R_1206");
+  // Even before updateParts runs, BOM & component-match must not leak the removed footprintName!
+  const bomBefore = WaffleBOM.collect(staleProj, {source: "schematic"});
+  assert.equal(bomBefore.parts[0].footprint, "R_0603", "BOM prefers resolved footprint over dangling item.footprintName");
+  const descBefore = WaffleComponentMatch.describe(sDoc.items[0], staleProj.library[0], "schematic");
+  assert.equal(descBefore.footprint, "R_0603", "component-match prefers resolved footprint over dangling item.footprintName");
+
+  // updateParts strips dangling footprintName from both schematic and board parts.
+  L.updateParts(staleProj, staleProj.library[0], {oldDef});
+  assert.equal(sDoc.items[0].footprintName, undefined, "updateParts deletes dangling footprintName on schematic part");
+  assert.equal(pDoc.items[0].footprintName, undefined, "updateParts deletes dangling footprintName on PCB part");
+
+  console.log("PASS 12: Reverse ECO compatible multi-fp def & dangling footprintName cleanup / BOM priority");
 }

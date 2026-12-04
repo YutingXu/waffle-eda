@@ -203,7 +203,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
         const {owner, member} = bore.key;
         const id = owner.documentId, d = docs.get(id), item = items.get(id + "\0" + owner.id);
         const parent = item?.kind === "part" ? item : null;
-        const pad = parent ? globalThis.WafflePCBAppearance.readDefinition(defs, parent.def, d)?.footprint?.pads?.[Number(member[1])] : item;
+        const pad = parent ? globalThis.WafflePCBAppearance.readDefinition(defs, parent.def, d, parent)?.footprint?.pads?.[Number(member[1])] : item;
         const box = bore.cutter.kind === "slot" ? material.cutterBounds(bore) : null;
         const at = box ? [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2] : bore.cutter.at;
         emit(bore, {at, via: bore.operation === "backdrill" || !!bore.treatment, pad, parent});

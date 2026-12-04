@@ -468,12 +468,16 @@ globalThis.Waffle = (() => {
     const u = item.unit || item.part || sourceUnit || 1;
     return {...item, ref: item.ref + (u <= 26 ? String.fromCharCode(64 + u) : "#" + u)};
   }
+  function pinMapFor(def, item) {
+    const fp = item !== undefined ? resolveFootprint(def, item) : def?.footprint;
+    if (fp && fp.pinMap && typeof fp.pinMap === "object") return fp.pinMap;
+    return (!fp || fp === def?.footprint) && def?.pinMap && typeof def.pinMap === "object" ? def.pinMap : null;
+  }
   function padsForPin(def, pinNum, item) {
     const k = String(pinNum ?? "");
     if (!k) return [];
-    const fpMap = item !== undefined ? resolveFootprint(def, item)?.pinMap : def?.footprint?.pinMap;
-    const map = fpMap && typeof fpMap === "object" && Object.hasOwn(fpMap, k) ? fpMap : def?.pinMap;
-    if (!map || typeof map !== "object" || !Object.hasOwn(map, k)) return [k];
+    const map = pinMapFor(def, item);
+    if (!map || !Object.hasOwn(map, k)) return [k];
     const mapped = map[k];
     if (Array.isArray(mapped)) return mapped.map(x => String(x ?? "")).filter(Boolean);
     return mapped != null && mapped !== "" ? [String(mapped)] : [];
@@ -481,14 +485,12 @@ globalThis.Waffle = (() => {
   function pinForPad(def, padNum, item) {
     const p = String(padNum ?? "");
     if (!p) return null;
-    const fpMap = item !== undefined ? resolveFootprint(def, item)?.pinMap : def?.footprint?.pinMap;
-    for (const map of [fpMap, def?.pinMap]) {
-      if (map && typeof map === "object") {
-        for (const pin of Object.keys(map)) {
-          if (padsForPin(def, pin, item).includes(p)) return pin;
-        }
-        if (Object.hasOwn(map, p)) return null;
+    const map = pinMapFor(def, item);
+    if (map) {
+      for (const pin of Object.keys(map)) {
+        if (padsForPin(def, pin, item).includes(p)) return pin;
       }
+      if (Object.hasOwn(map, p)) return null;
     }
     const pins = def?.symbol?.pins;
     if (Array.isArray(pins) && !pins.some(q => String(q?.number ?? "") === p)) return null;

@@ -517,9 +517,20 @@ globalThis.WaffleLibrary = (() => {
     }
     if (sym && fp) {
       const pads = new Set((fp.pads || []).map(p => String(p.number))), pins = new Set((sym.pins || []).map(p => String(p.number)));
-      const {noPad, noPin} = globalThis.WaffleLibraryPairing.difference(pins, pads, def.pinMap);
+      const {noPad, noPin} = globalThis.WaffleLibraryPairing.difference(pins, pads, fp.pinMap || def.pinMap);
       if (noPad.length) warnings.push("Pins without a pad: " + noPad.slice(0, 12).join(", ") + (noPad.length > 12 ? "…" : "") + ".");
       if (noPin.length) warnings.push("Pads without a pin: " + noPin.slice(0, 12).join(", ") + (noPin.length > 12 ? "…" : "") + ".");
+      if (Array.isArray(def.footprints) && o.footprintWarnings !== false) {
+        const activeKey = String(fp.name || "").trim().toUpperCase();
+        for (const alt of def.footprints) {
+          if (!isObj(alt) || alt === fp || (activeKey && String(alt.name || "").trim().toUpperCase() === activeKey)) continue;
+          const altPads = new Set((alt.pads || []).map(p => String(p.number)));
+          const diff = globalThis.WaffleLibraryPairing.difference(pins, altPads, alt.pinMap);
+          const tag = alt.name ? alt.name + ": " : "";
+          if (diff.noPad.length) warnings.push(tag + "Pins without a pad: " + diff.noPad.slice(0, 12).join(", ") + (diff.noPad.length > 12 ? "…" : "") + ".");
+          if (diff.noPin.length) warnings.push(tag + "Pads without a pin: " + diff.noPin.slice(0, 12).join(", ") + (diff.noPin.length > 12 ? "…" : "") + ".");
+        }
+      }
     }
     return {ok: !errors.length, errors, warnings};
   }
@@ -645,6 +656,12 @@ globalThis.WaffleLibrary = (() => {
             if (A.same(at, next)) { stationary.add(key); continue; }
             if (moved.has(key) && !A.same(moved.get(key), next)) branches.set(key + "/" + A.pointKey(next), [moved.get(key), next]);
             else { moved.set(key, next); froms.set(key, at); }
+          }
+        }
+        if (item.footprintName && A.footprintsOf) {
+          const want = String(item.footprintName).trim().toUpperCase();
+          if (!A.footprintsOf(def).some(f => String(f?.name || "").trim().toUpperCase() === want)) {
+            delete item.footprintName;
           }
         }
         const resolvedFp = A.resolveFootprint ? A.resolveFootprint(def, item) : def.footprint;

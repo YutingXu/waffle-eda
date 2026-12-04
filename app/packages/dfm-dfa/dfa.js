@@ -96,11 +96,12 @@ globalThis.WaffleDFA = (() => {
   function packageType(item, def) {
     const fromPart = fromParams(item?.parameters);
     if (fromPart) return fromPart;
-    if (def && typeCache.has(def)) return typeCache.get(def);
-    const fp = def?.footprint;
+    const fp = globalThis.Waffle?.resolveFootprint ? Waffle.resolveFootprint(def, item) : def?.footprint;
+    const cacheKey = fp && fp !== def?.footprint ? fp : def;
+    if (cacheKey && typeCache.has(cacheKey)) return typeCache.get(cacheKey);
     const t = fromParams(def?.parameters) || fromWizard(fp?.wizard) || fromText(fp?.name) || fromText(def?.name)
       || ((fp?.pads || []).some(p => p.drill > 0) ? "tht" : "other");
-    if (def) typeCache.set(def, t);
+    if (cacheKey) typeCache.set(cacheKey, t);
     return t;
   }
 
@@ -146,9 +147,11 @@ globalThis.WaffleDFA = (() => {
     return box;
   }
   // Local outlines of a definition: {body, courtyard} boxes [x0, y0, x1, y1] in mm.
-  function outlineEvidence(def, geoCache) {
-    if (def && typeof geoCache?.has === "function" && geoCache.has(def)) return geoCache.get(def);
-    const fp = def?.footprint || {}, shapes = fp.shapes || [];
+  function outlineEvidence(def, geoCache, item) {
+    const resolvedFp = item !== undefined && globalThis.Waffle?.resolveFootprint ? Waffle.resolveFootprint(def, item) : def?.footprint;
+    const cacheKey = resolvedFp && resolvedFp !== def?.footprint ? resolvedFp : def;
+    if (cacheKey && typeof geoCache?.has === "function" && geoCache.has(cacheKey)) return geoCache.get(cacheKey);
+    const fp = resolvedFp || {}, shapes = fp.shapes || [];
     let body = empty(), court = empty();
     for (const s of shapes) {
       if (BODY.has(s.style) || s.layer === "Mechanical 13") shapeBox(s, body);
@@ -165,10 +168,10 @@ globalThis.WaffleDFA = (() => {
       courtyardSource = bodySource ? "expanded-body" : null;
     }
     const out = {boxes: {body, courtyard: court}, bodySource, courtyardSource};
-    if (def && typeof geoCache?.set === "function") geoCache.set(def, out);
+    if (cacheKey && typeof geoCache?.set === "function") geoCache.set(cacheKey, out);
     return out;
   }
-  const outlines = (def,geoCache) => outlineEvidence(def,geoCache).boxes;
+  const outlines = (def,geoCache,item) => outlineEvidence(def,geoCache,item).boxes;
   const rad = a => (a || 0) * Math.PI / 180;
   // World polygon (4 corners) of a local box on a part.
   function polyOf(item, box) {
@@ -216,9 +219,10 @@ globalThis.WaffleDFA = (() => {
   // Part records for a rule: {id, ref, type, side, tht, poly, box}.
   function record(item, defs, rule, geoCache) {
     const def = defOf(defs, item.def);
-    if (!def?.footprint) return null;
-    const o = outlines(def,geoCache), poly = polyOf(item, rule?.measure === "courtyard" ? o.courtyard : o.body), type = packageType(item, def);
-    return {id: item.id, ref: item.ref || item.id, type, side: sideOf(item), tht: type === "tht" || (def.footprint.pads || []).some(p => p.drill > 0), poly, box: aabb(poly), item};
+    const fp = globalThis.Waffle?.resolveFootprint ? Waffle.resolveFootprint(def, item) : def?.footprint;
+    if (!fp) return null;
+    const o = outlines(def,geoCache,item), poly = polyOf(item, rule?.measure === "courtyard" ? o.courtyard : o.body), type = packageType(item, def);
+    return {id: item.id, ref: item.ref || item.id, type, side: sideOf(item), tht: type === "tht" || (fp.pads || []).some(p => p.drill > 0), poly, box: aabb(poly), item};
   }
   const conflicts = (rule, a, b) => a.side === b.side || rule?.sides === "both" || a.tht || b.tht;
   function pairCheck(rule, a, b) {

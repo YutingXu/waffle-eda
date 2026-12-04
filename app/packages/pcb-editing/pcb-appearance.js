@@ -588,7 +588,7 @@ globalThis.WafflePCBAppearance = (() => {
     }else if(!native && part.showRef!==false && part.ref){
       const layer=overlay(part);
       if(layersOnly){yield layer;return;}
-      const [x,y]=part.refAt?Waffle.world(part.refAt,part):referenceAnchor(part,def?.footprint);
+      const [x,y]=part.refAt?Waffle.world(part.refAt,part):referenceAnchor(part,Waffle.resolveFootprint?Waffle.resolveFootprint(def,part):def?.footprint);
       const text={kind:"text",text:part.ref,x,y,size:.68,angle:0,layer,justify:part.refAt?"bottom-left":"bottom-center",
         mirrored:textMirrored({},layer)};
       yield {kind:"reference",field:"ref",member:["reference"],authoredDegrees:0,text};
