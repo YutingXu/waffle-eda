@@ -1,7 +1,7 @@
 """Hand-written notes for docs/extension-api.md (read by scripts/gen-extension-api.py).
 
 The generator takes the list of calls, their permissions, parameter counts and the limits from
-the source (app/core/atrium-api.js, app/extension-host/extensions.js). This file only adds words: a summary, a name
+the source (app/kernel/runtime/atrium-api.js, app/shell/extension-host/extensions.js). This file only adds words: a summary, a name
 and description per parameter, the return value and an example. `--check` fails when a call in
 the source has no note here, when a note names a call that no longer exists, or when the number
 of parameters differs from the handler's signature.
@@ -32,6 +32,7 @@ AREAS = [
     ("storage", "Storage and settings", ""),
     ("settings", "Storage and settings", ""),
     ("files", "Files", ""),
+    ("slides", "Slides", "Presentation slides in the active project."),
     ("simulation", "Simulation", "Read-only signal-integrity inputs: routed copper per net, the field solver and the model files a project stores."),
     ("assets", "Files", ""),
     ("external", "External programs", "Programs the user installed and chose in Preferences › External Tools (run:external, desktop app only)."),
@@ -169,7 +170,7 @@ NOTES = {
         example='if (draft.handle) await api.proposals.review(draft.handle);'),
     "proposals.discard": dict(summary="Release a retained draft belonging to this context.", params=[("handle", "string", "A handle returned by proposals.draft.")],
         returns="True when the draft was present.", example='await api.proposals.discard(draft.handle);'),
-    "proposals.submit": dict(summary="Submit an AtriumProposal v2 you built yourself, guarded by the values you read.",
+    "proposals.submit": dict(summary="Submit a WaffleProposal v2 you built yourself, guarded by the values you read.",
         params=[("proposal", "object", '`{format: "atrium-ai", version: 2, project: name, ops: [{op: "set", target: "item" | "document" | "project" | "library", document, id, path: [...], before, after} | {op: "add" | "remove", …}]}`. Omit `before` for a field that is absent; omit `after` to delete.'),
                 ("label", "string", "Undo label.")],
         returns="`{applied}`, or `{applied: 0, declined: true}`.", limits=["MAX_OPS_PROPOSAL"],
@@ -260,12 +261,23 @@ NOTES = {
         example='const {template} = await api.settings.get();'),
     # ------------------------------------------------------------------ files
     "files.export": dict(summary="Save text or bytes through the system save dialog. The user picks the place; nothing else is written.",
-        params=[("name", "string", "Suggested file name."), ("data", "string | Uint8Array", "")], returns="`true` when saved.",
-        example='await api.files.export("net-lengths.csv", csv);'),
+        params=[("name", "string", "Suggested file name."), ("data", "string | Uint8Array | ArrayBuffer", "Text (within the message size) or bytes. Pass large bytes through `api.transfer` and send its return value.")],
+        returns="`true` when saved.", limits=["exportBytes"],
+        example='await api.files.export("net-lengths.csv", csv);\nawait api.files.export("deck.pptx", api.transfer(bytes));'),
     "files.pickText": dict(summary="Ask the user to pick a text file (for example an IBIS model) through the system file picker and read it. Nothing is read without the picker; the size is capped. One dialog at a time, like the other extension dialogs.",
         params=[("options", "object", "`{accept: [\".ibs\", …] (up to 8 extensions), maxBytes}` (default 4 MB, at most 8 MB).")],
         returns="`{name, size, text}`, or `null` when the user cancels. Treat the text as untrusted input.", limits=["DIALOGS"],
         example='const f = await api.files.pickText({accept: [".ibs"]});\nif (f) console.log(f.name, f.text.length);'),
+    # ----------------------------------------------------------------- slides
+    "slides.list": dict(summary="List presentation slides in the active project with metadata, full speaker notes and `waffle://` links.",
+        params=[("options", "object", "`{ids}`: optional list of slide ids to select and order.")],
+        returns="`{projectId, projectName, slides: [{id, name, aspect, notes, source, documentId, documentName, documentKind, status, uri}]}`",
+        example='const {projectName, slides} = await api.slides.list();\nconsole.log(projectName, slides.length);'),
+    "slides.render": dict(summary="Resolve a presentation slide (loading a folder document if needed) and render it to a high-DPI PNG with optional record links and evaluated notebook tables.",
+        params=[("id", "string", "Slide id."),
+                ("options", "object", "`{width, height, color, includeTitle, includeTables, recordLinks}`: `width` and `height` in pixels from 64 to 3840 (default 1920 wide at the slide's aspect), `color` `\"color\"`, `\"grey\"` or `\"mono\"`, the rest booleans (`includeTitle` and `includeTables` default to `false`). Any other option is refused.")],
+        returns="`{width, height, png (Uint8Array), warnings, recordLinks: [{href, box: [l, t, r, b]}], tables: [{title, headerRows, rows, merges}]}`",
+        example='const {width, height, png} = await api.slides.render(slide.id, {includeTitle: false});'),
     "simulation.get": dict(summary="The simulation data the project stores in `project.simulation`: the index of its model files (IBIS) without their text, per-part model assignments and settings, plus the saved SPICE test benches. Extensions write it only through reviewed proposals (`proposals.submit` with `target: \"project\"`, `path: [\"simulation\", …]`).",
         params=[], returns="`{version, models: [{key, name, kind, size, sha256, added, summary}], assign: {partId: {…}}, settings, benches: [{id, name, engine, analyses, probes, …}]}`",
         example='const {models, assign} = await api.simulation.get();'),
@@ -294,7 +306,10 @@ NOTES = {
     "external.configure": dict(summary="Open Preferences › External Tools so the user can choose a program. Nothing is chosen for them.", params=[("tool", "string", "A declared tool id.")],
         returns="`true`", example='if (!tools[0].configured) await api.external.configure("ngspice");'),
     "transfer": dict(local=True, sig="transfer(value)", summary="Mark an ArrayBuffer or typed array to be moved, not copied, in the next message.",
-        params=[("value", "ArrayBuffer | TypedArray", "")], returns="The same value.", example='return {wave: api.transfer(samples)};'),
+        params=[("value", "ArrayBuffer | TypedArray", "")],
+        returns="The value to send. An ArrayBuffer, or a typed array that spans its whole buffer, comes back unchanged and is moved. A typed array that covers only part of its buffer (a `subarray`) comes back as a compact copy, and the copy is moved, so the rest of the buffer stays yours. Always send the returned value, not the argument.",
+        notes="Throws for a SharedArrayBuffer, a detached buffer or a resizable buffer, and for views on them; the host refuses such buffers in API calls too. After the message is sent, a moved buffer is detached in the worker.",
+        example='return {wave: api.transfer(samples)};\n// A subarray comes back as a compact copy: send what transfer returns.\nconst part = api.transfer(bytes.subarray(0, used));\nawait api.files.export("deck.pptx", part);'),
     # --------------------------------------------------------------- features
     "features": dict(summary="Which feature calls this build offers.", params=[], returns='`["bom", "drc", "erc", …]`',
         example='if ((await api.features()).includes("length")) rows = await api.length();'),
@@ -331,7 +346,7 @@ NOTES = {
     # ---------------------------------------------------------------- logging
     "log": dict(local=True, sig="log(...values)", summary="Write to the extension's log (the same as `console.log`).", params=[("values", "...any", "")], returns="`undefined`",
         limits=["logsPerSecond"], example='api.log("checked", n, "pads");'),
-    "version": dict(local=True, value=True, sig="version", summary="The API version (`1`).", params=[], returns="`1`", example='if (api.version !== 1) throw Error("Needs AtriumAPI v1");'),
+    "version": dict(local=True, value=True, sig="version", summary="The API version (`1`).", params=[], returns="`1`", example='if (api.version !== 1) throw Error("Needs WaffleAPI v1");'),
 }
 
 GLOBALS = [

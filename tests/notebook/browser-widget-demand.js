@@ -21,9 +21,9 @@ async function nativeZIP() {
   const {nativeRecords}=require("../support/native-cad.cjs");
   for (const name of ["format-2-closure","import-sidecars","zip","project-archive"]) require(require("../support/app-source-paths.cjs").appFile(name+".js"));
   const {read}=nativeRecords("widget-demand"), manifestPath="Project.waffle";
-  const verified=await AtriumProjectArchive.verifyClosure({manifestPath,read});
+  const verified=await WaffleProjectArchive.verifyClosure({manifestPath,read});
   assert.equal(verified.manifest.header.formatVersion,"2.0");
-  const {name,bytes}=await AtriumProjectArchive.archive({...verified,read});
+  const {name,bytes}=await WaffleProjectArchive.archive({...verified,read});
   return {name,mimeType:"application/zip",buffer:Buffer.from(bytes)};
 }
 
@@ -39,19 +39,18 @@ async function within(promise, operation) {
 
 async function install(page, name) {
   await Promise.all([
-    within(page.evaluate(files => AtriumExtensions.install(files), pkg(name)), "Installing " + name),
+    within(page.evaluate(files => WaffleExtensions.install(files), pkg(name)), "Installing " + name),
     page.locator("dialog.ext-prompt").getByRole("button", {name:"Install", exact:true}).click(),
   ]);
 }
 
 async function run(browser, appURL, archive) {
   const context = await browser.newContext({viewport:{width:1280,height:900}});
-  await require("../fixtures/notebook-labs.cjs").profile(context);
   await context.addInitScript(() => {
     window.widgetSheetPaints=new Set();
     const fillText=CanvasRenderingContext2D.prototype.fillText;
     CanvasRenderingContext2D.prototype.fillText=function(text,...args) {
-      if (text==="☐ Verify source" || text==="0 complete") window.widgetSheetPaints.add(globalThis.AtriumNavHost?.currentId()+"/"+text);
+      if (text==="☐ Verify source" || text==="0 complete") window.widgetSheetPaints.add(globalThis.WaffleNavHost?.currentId()+"/"+text);
       return fillText.call(this,text,...args);
     };
   });
@@ -73,12 +72,12 @@ async function run(browser, appURL, archive) {
     assert.deepEqual(home.filter(s => heavy.has(s) || s === "widget-catalogue.js" || s === "extensions.js"), []);
     assert.deepEqual(workers, []);
     await page.getByRole("button", {name:"Continue to editor", exact:true}).click();
-    await page.waitForFunction(() => !AtriumStartPage.isOpen() && globalThis.AtriumExtensions?.attached);
+    await page.waitForFunction(() => !WaffleStartPage.isOpen() && globalThis.WaffleExtensions?.attached);
     await install(page, "widget-inspection");
     await install(page, "palette-footprints");
     await page.reload();
     await page.locator("dialog.sp-dialog[open]").waitFor();
-    await page.waitForFunction(() => globalThis.AtriumExtensionWidgetDeclarations?.entries().some(e => e.title === "Inspection counter"));
+    await page.waitForFunction(() => globalThis.WaffleExtensionWidgetDeclarations?.entries().some(e => e.title === "Inspection counter"));
     const installed = await scripts(page);
     assert.deepEqual(installed.filter(s => heavy.has(s) || s === "widget-catalogue.js"), []);
     assert.deepEqual(workers, []);
@@ -88,58 +87,58 @@ async function run(browser, appURL, archive) {
     assert.deepEqual((await scripts(page)).filter(s => heavy.has(s)), []);
     await page.locator("#file-input").setInputFiles(archive);
     await page.getByRole("dialog", {name:"Open project ZIP"}).getByRole("button", {name:"Open project", exact:true}).click();
-    await page.waitForFunction(() => AtriumNavHost.folderProject()?.temporary && AtriumNavHost.doc().id === "electrical-sheet");
+    await page.waitForFunction(() => WaffleNavHost.folderProject()?.temporary && WaffleNavHost.doc().id === "electrical-sheet");
     const unopened = await scripts(page);
     assert.deepEqual(unopened.filter(s => heavy.has(s) || s === "widget-catalogue.js"), [], "unopened child sheets load no widget rendering");
-    assert.equal(await page.evaluate(() => AtriumExtensions.workers.length), 0);
+    assert.equal(await page.evaluate(() => WaffleExtensions.workers.length), 0);
 
     const first = Date.now();
     await page.locator('#documents [data-doc="checklist-sheet"]').click();
     await page.waitForFunction(() => {
-      const host=AtriumNavHost, doc=host.doc();
-      return window.widgetSheetPaints.has("checklist-sheet/☐ Verify source") && doc.id === "checklist-sheet" && globalThis.AtriumSheetWidgetRuntime?.preparedView(host.project(),doc,doc.items[0],host.revision())?.rows[0]?.cells[0]?.text === "Verify source";
+      const host=WaffleNavHost, doc=host.doc();
+      return window.widgetSheetPaints.has("checklist-sheet/☐ Verify source") && doc.id === "checklist-sheet" && globalThis.WaffleSheetWidgetRuntime?.preparedView(host.project(),doc,doc.items[0],host.revision())?.rows[0]?.cells[0]?.text === "Verify source";
     });
     const checklistMs = Date.now() - first;
     assert.deepEqual((await scripts(page)).filter(s => heavy.has(s)), ["sheet-widgets.js","sheet-widget-runtime.js"]);
-    const notebookPresets = await page.evaluate(() => AtriumWidgetCatalogue.calculatorPresets.map(([id, label]) => [id, label, AtriumWidgetCatalogue.valid({kind:"textframe", w:48, h:28, widget:{type:"calculator", state:{calculator:id}, fallback:{type:"text", text:"Calculator"}}})]));
+    const notebookPresets = await page.evaluate(() => WaffleWidgetCatalogue.calculatorPresets.map(([id, label]) => [id, label, WaffleWidgetCatalogue.valid({kind:"textframe", w:48, h:28, widget:{type:"calculator", state:{calculator:id}, fallback:{type:"text", text:"Calculator"}}})]));
     assert.deepEqual(notebookPresets, [["voltage_divider", "Voltage divider", true], ["led_resistor", "LED resistor", true], ["rclc", "RC filter", true]]);
     assert.equal(notebookPresets.some(([id]) => id === "via" || id === "track"), false);
-    assert.equal(await page.evaluate(() => AtriumWidgetCatalogue.valid({kind:"textframe", w:48, h:28, widget:{type:"calculator", state:{calculator:"via"}, fallback:{type:"text", text:"Calculator"}}})), false);
-    assert.equal(await page.evaluate(() => AtriumWidgetCatalogue.valid({kind:"textframe", w:48, h:28, widget:{type:"calculator", state:{calculator:"track"}, fallback:{type:"text", text:"Calculator"}}})), false);
-    assert.equal(await page.evaluate(() => AtriumWidgetCatalogue.valid({kind:"textframe", w:48, h:28, widget:{type:"calculator", state:{calculator:"voltage_divider"}, fallback:{type:"text", text:"Calculator"}}})), true);
+    assert.equal(await page.evaluate(() => WaffleWidgetCatalogue.valid({kind:"textframe", w:48, h:28, widget:{type:"calculator", state:{calculator:"via"}, fallback:{type:"text", text:"Calculator"}}})), false);
+    assert.equal(await page.evaluate(() => WaffleWidgetCatalogue.valid({kind:"textframe", w:48, h:28, widget:{type:"calculator", state:{calculator:"track"}, fallback:{type:"text", text:"Calculator"}}})), false);
+    assert.equal(await page.evaluate(() => WaffleWidgetCatalogue.valid({kind:"textframe", w:48, h:28, widget:{type:"calculator", state:{calculator:"voltage_divider"}, fallback:{type:"text", text:"Calculator"}}})), true);
 
     const rejected=await page.evaluate(() => {
-      const trial=Atrium.project("Widget bounds",[]);
-      trial.documents=[Atrium.clone(AtriumNavHost.doc())];
-      Atrium.validate(trial);
+      const trial=Waffle.project("Widget bounds",[]);
+      trial.documents=[Waffle.clone(WaffleNavHost.doc())];
+      Waffle.validate(trial);
       trial.documents[0].items[0].w=401;
-      try {Atrium.validate(trial); return false;} catch {return true;}
+      try {Waffle.validate(trial); return false;} catch {return true;}
     });
     assert.equal(rejected, true, "the hydrated widget retains its structural bounds");
 
     const extensionStart = Date.now();
     await page.locator('#documents [data-doc="extension-sheet"]').click();
     await page.waitForFunction(() => {
-      const host=AtriumNavHost, doc=host.doc();
-      return window.widgetSheetPaints.has("extension-sheet/0 complete") && doc.id === "extension-sheet" && AtriumSheetWidgetRuntime.preparedView(host.project(),doc,doc.items[0],host.revision())?.rows[0]?.cells[0]?.text === "0 complete";
+      const host=WaffleNavHost, doc=host.doc();
+      return window.widgetSheetPaints.has("extension-sheet/0 complete") && doc.id === "extension-sheet" && WaffleSheetWidgetRuntime.preparedView(host.project(),doc,doc.items[0],host.revision())?.rows[0]?.cells[0]?.text === "0 complete";
     });
     const extensionMs = Date.now() - extensionStart;
-    assert.ok(await page.evaluate(() => AtriumExtensions.workers.some(w => w.members.includes("example.inspection"))));
+    assert.ok(await page.evaluate(() => WaffleExtensions.workers.some(w => w.members.includes("example.inspection"))));
 
     await install(page, "palette-calculator");
     const math=await within(page.evaluate(async () => {
       const args=[{value:10,dimension:"voltage"},{value:2000,dimension:"resistance"},{value:1000,dimension:"resistance"}];
-      const quantity=await AtriumExtensionPalette.evaluateMath("example.divider.vout","1.0.0",args);
-      return {value:quantity.display, stats:AtriumCalculations.stats(), paletteView:typeof globalThis.AtriumExtensionPaletteView};
+      const quantity=await WaffleExtensionPalette.evaluateMath("example.divider.vout","1.0.0",args);
+      return {value:quantity.display, stats:WaffleCalculations.stats(), paletteView:typeof globalThis.WaffleExtensionPaletteView};
     }), "Evaluating the divider definition");
     assert.equal(math.value,"3.333 V");
     assert.ok(math.stats.workerMs>=0 && math.stats.jobs>0 && math.stats.local===0);
     assert.equal(math.paletteView,"undefined", "declared math can run without opening the palette");
     const shortcut="command:ext:example.divider:divider";
-    await page.evaluate(key => AtriumKeymap.setBindings(key,["Ctrl+Alt+Shift+G"]),shortcut);
+    await page.evaluate(key => WaffleKeymap.setBindings(key,["Ctrl+Alt+Shift+G"]),shortcut);
 
 
-    await page.evaluate(() => AtriumNavHost.act("start-page"));
+    await page.evaluate(() => WaffleNavHost.act("start-page"));
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
     await page.locator("#doc-name", {hasText:"Sensor board"}).waitFor();
     const query=page.locator("#palette[open] [role=combobox]");
@@ -148,11 +147,11 @@ async function run(browser, appURL, archive) {
       page.waitForEvent("requestfailed", {predicate:viewRequest, timeout:timeoutMs}),
       (async () => {await page.keyboard.press("/"); await query.fill("Choose footprint");})(),
     ]);
-    assert.equal(await page.evaluate(() => typeof globalThis.AtriumExtensionPaletteView), "undefined");
+    assert.equal(await page.evaluate(() => typeof globalThis.WaffleExtensionPaletteView), "undefined");
     await page.keyboard.press("Escape");
     await query.waitFor({state:"hidden"});
     // The network failure can reach Playwright before the script error clears the lazy load.
-    await page.waitForFunction(() => !AtriumLazy.pending("AtriumExtensionPaletteView"));
+    await page.waitForFunction(() => !WaffleLazy.pending("WaffleExtensionPaletteView"));
 
     rejectViews=false;
     const paletteAt=Date.now();
@@ -167,17 +166,17 @@ async function run(browser, appURL, archive) {
     assert.equal(heldRequests, 1, "Escape closes the palette while exactly one retry request is held");
     heldView=null;
     releaseView();
-    await page.waitForFunction(() => globalThis.AtriumExtensionPaletteView && !AtriumLazy.pending("AtriumExtensionPaletteView"));
+    await page.waitForFunction(() => globalThis.WaffleExtensionPaletteView && !WaffleLazy.pending("WaffleExtensionPaletteView"));
     const cancelled = await page.evaluate(() => ({
       paletteOpen: document.getElementById("palette").open,
       focusOnCanvas: document.activeElement === document.getElementById("canvas"),
-      dividerWorker: AtriumExtensions.workers.some(w => w.members.includes("example.divider")),
+      dividerWorker: WaffleExtensions.workers.some(w => w.members.includes("example.divider")),
     }));
     assert.deepEqual(cancelled, {paletteOpen:false, focusOnCanvas:true, dividerWorker:false});
 
     await page.keyboard.press("Control+Alt+Shift+G");
     await page.locator("#palette[open] .nav-palette-screen form").waitFor();
-    assert.ok(await page.evaluate(() => AtriumExtensions.workers.some(w => w.members.includes("example.divider"))));
+    assert.ok(await page.evaluate(() => WaffleExtensions.workers.some(w => w.members.includes("example.divider"))));
     const shortcutMs=Date.now()-paletteAt;
     await page.keyboard.press("Escape");
     await page.locator("#palette .nav-palette-screen form").waitFor({state:"hidden"});

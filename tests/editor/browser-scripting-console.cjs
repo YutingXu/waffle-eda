@@ -8,7 +8,7 @@ async function consoleLayout(browser) {
   try {
     await page.goto(pathToFileURL(path.join(__dirname,"../../app/index.html")).href);
     await page.getByRole("button",{name:"Try the Demo",exact:true}).click();
-    await page.evaluate(() => AtriumNavHost.act("scripting-console"));
+    await page.evaluate(() => WaffleNavHost.act("scripting-console"));
     const consolePanel = page.locator("#properties #script-console.dock-tabbed");
     await consolePanel.waitFor();
     const layout = await consolePanel.evaluate(panel => {
@@ -26,6 +26,7 @@ async function consoleLayout(browser) {
     await editor.fill('return "Console fixture result";');
     await consolePanel.getByRole("button",{name:"Run script",exact:true}).click();
     await consolePanel.getByRole("log").getByText("Console fixture result",{exact:false}).waitFor();
+    await page.locator('[data-dock-tab="scripting"]').hover(); // the tab's × shows on hover (2026-12-01)
     await page.locator('[data-dock-close="scripting"]').click();
     await consolePanel.waitFor({state:"hidden"});
     console.log("PASS narrow Scripting Console keeps its toolbar, editor, and output usable");

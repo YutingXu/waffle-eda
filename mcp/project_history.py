@@ -5,10 +5,10 @@ import time
 from board_runner import APP, MODULES
 from git_head import BaselineError, OutsideWorktree, ProjectHistory, SOURCE_EXTENSIONS, TIMEOUT, query
 
-MODULES.setdefault("project-history-summary", (APP / "history/project-history-summary.js", ("diff",), False))
-MODULES.setdefault("history-catalogue", (APP / "library/parts.js", ("model",), False))
-MODULES.setdefault("history-assemble", (APP / "workers/import-worker-client.js", ("import-formats", "history-catalogue"), False))
-MODULES.setdefault("history-source", (APP / "history/project-history-source.js", ("history-assemble", "project-history-summary"), False))
+MODULES.setdefault("project-history-summary", (APP / "packages/history-diff-merge/project-history-summary.js", ("diff",), False))
+MODULES.setdefault("history-catalogue", (APP / "packages/library/parts.js", ("model",), False))
+MODULES.setdefault("history-assemble", (APP / "packages/translator-worker/import-worker-client.js", ("import-formats", "history-catalogue"), False))
+MODULES.setdefault("history-source", (APP / "packages/history-diff-merge/project-history-source.js", ("history-assemble", "project-history-summary"), False))
 LIMIT = 20
 
 
@@ -47,7 +47,7 @@ def summary(server, parent, revision, before, after):
         return json.dumps(item, separators=(",", ":")).encode("utf-8")
 
     timeout, memory = server.automation.limits("diff_designs")
-    result = server.automation.runner().call("AtriumProjectHistoryReport", ("history-source" if before != after else "project-history-summary",),
+    result = server.automation.runner().call("WaffleProjectHistoryReport", ("history-source" if before != after else "project-history-summary",),
         {"before": before, "after": after, "same": before == after, "sources": True}, read(parent, before), read(revision, after),
         timeout=timeout, retry=True, memory=memory)
     value = json.loads(result)
@@ -99,7 +99,7 @@ def folder_summary(server, history, parent, revision):
     cache = server.history_cache
     if key not in cache:
         timeout, memory = server.automation.limits("diff_designs")
-        result = server.automation.runner().call("AtriumProjectHistoryReport", ("project-history-summary",),
+        result = server.automation.runner().call("WaffleProjectHistoryReport", ("project-history-summary",),
             {"before": left_version, "after": right_version, "same": left_version == right_version, "nativeFolder": True},
             left or b"", right or b"", timeout=timeout, retry=True, memory=memory)
         cache[key] = json.loads(result)

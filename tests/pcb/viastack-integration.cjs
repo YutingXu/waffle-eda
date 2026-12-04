@@ -2,10 +2,10 @@
 // Integration of via stacks (Gerber 4:6 mm, so x*1e6 output units) with the patched fab-outputs.js, rules.js and canvas (scratch copies).
 const assert=require("node:assert/strict");
 for(const m of ["model","parts","pcb-pours","pcb-appearance","zip","stackup","rules","viastack","fab-outputs"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
-const A=Atrium,F=AtriumFabOutputs,V=AtriumViaStack,R=AtriumRules;
+const A=Waffle,F=WaffleFabOutputs,V=WaffleViaStack,R=WaffleRules;
 const date=new Date(2026,10,18,10,30,0);
 const s=A.project("Vias",[]),board=s.documents.find(d=>d.kind==="pcb");board.name="Vias";board.outline=[[0,0],[40,0],[40,30],[0,30]];
-board.stackup={version:1,layers:AtriumStackup.preset("6").layers};
+board.stackup={version:1,layers:WaffleStackup.preset("6").layers};
 const via=(id,x,extra={})=>({kind:"via",id,x,y:10,diameter:.6,drill:.3,layer:"Multi",net:"N",...extra});
 // Every inner layer is used so the copper stack has six layers.
 for(const [i,l] of ["Inner 1","Inner 2","Inner 3","Inner 4"].entries())board.items.push({kind:"track",id:"t"+i,net:"N",layer:l,width:.2,points:[[1,2+i],[3,2+i]]});

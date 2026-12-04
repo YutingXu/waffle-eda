@@ -101,7 +101,7 @@ module.exports = async function appbarContrast(browser) {
       await dialog.waitFor({state:"detached"});
     };
     for (const preset of ["dark", "light", "hc", "classic"]) {
-      await page.evaluate(p => AtriumTheme.set({preset: p, followSystem: false, accent: ""}), preset);
+      await page.evaluate(p => WaffleTheme.set({preset: p, followSystem: false, accent: ""}), preset);
       // Let colour transitions settle before measuring.
       await page.evaluate(() => {
         getComputedStyle(document.querySelector("header.appbar")).backgroundColor;
@@ -123,7 +123,7 @@ module.exports = async function appbarContrast(browser) {
     }
     // A host accent (macOS system blue) derives the primary fill: white ink still reads.
     for (const preset of ["dark", "light"]) {
-      await page.evaluate(preset => {globalThis.__atriumHostAccent = "#007aff"; AtriumTheme.set({preset, followSystem: false, accent: ""});}, preset);
+      await page.evaluate(preset => {globalThis.__waffleHostAccent = "#007aff"; WaffleTheme.set({preset, followSystem: false, accent: ""});}, preset);
       await checkShare(preset + " + system blue");
     }
     assert.deepEqual(failures, [], "app-bar buttons meet WCAG AA:\n" + failures.join("\n"));

@@ -1,22 +1,22 @@
 "use strict";
-// Auto placement proposals (app/pcb/autoplace.js). Run with Node 18+ (node tests/pcb/autoplace.cjs)
+// Auto placement proposals (app/packages/pcb-placement/autoplace.js). Run with Node 18+ (node tests/pcb/autoplace.cjs)
 // or JavaScriptCore (scripts/test-jsc.sh autoplace).
 const assert = require("node:assert/strict");
-require("../../app/core/model.js");
-require("../../app/library/parts.js");
-require("../../app/checks/connectivity.js");
-require("../../app/checks/rules.js");
-require("../../app/checks/dfa.js");
-require("../../app/pcb/rooms.js");
-require("../../app/pcb/pcb-appearance.js");
-require("../../app/pcb/autorouter.js");
-require("../../app/pcb/fanout.js");
-require("../../app/pcb/autoplace.js");
-require("../../app/pcb/route-planner.js");
-require("../../app/pcb/plane-planner.js");
-require("../../app/automation/proposal.js");
-require("../../app/core/atrium-api.js");
-const A = globalThis.Atrium, P = globalThis.AtriumAutoplace, D = globalThis.AtriumDFA;
+require("../../app/kernel/model/model.js");
+require("../../app/packages/library/parts.js");
+require("../../app/packages/connectivity/connectivity.js");
+require("../../app/packages/drc/rules.js");
+require("../../app/packages/dfm-dfa/dfa.js");
+require("../../app/packages/pcb-editing/rooms.js");
+require("../../app/packages/pcb-editing/pcb-appearance.js");
+require("../../app/packages/pcb-autorouter/autorouter.js");
+require("../../app/packages/pcb-autorouter/fanout.js");
+require("../../app/packages/pcb-placement/autoplace.js");
+require("../../app/packages/pcb-routing/route-planner.js");
+require("../../app/packages/pcb-pours/plane-planner.js");
+require("../../app/kernel/transactions/proposal.js");
+require("../../app/kernel/runtime/atrium-api.js");
+const A = globalThis.Waffle, P = globalThis.WaffleAutoplace, D = globalThis.WaffleDFA;
 const {checkThroughput} = require("../analysis/timing-check.js");
 
 // ------------------------------------------------------------------ fixtures
@@ -264,9 +264,9 @@ test("needs a board outline", () => {
   assert.throws(() => P.propose(project, doc, defs, {}), /board outline/);
 });
 
-test("AtriumAPI (AI Assistant): dryRun reports, propose:edits hands back a guarded proposal, write:edits applies", async () => {
+test("WaffleAPI (AI Assistant): dryRun reports, propose:edits hands back a guarded proposal, write:edits applies", async () => {
   const {project} = design({ics: 2});
-  const API = globalThis.AtriumAPI, doc = project.documents[0];
+  const API = globalThis.WaffleAPI, doc = project.documents[0];
   const ro = API.headless(JSON.parse(JSON.stringify(project)), {extension: {id: "ro", permissions: {"read:project": true}}}).api;
   assert.throws(() => ro.autoplace({}), /propose:edits or write:edits/);
   const ph = API.headless(JSON.parse(JSON.stringify(project)), {extension: {id: "p", permissions: {"read:project": true, "propose:edits": true}}});

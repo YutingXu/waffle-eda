@@ -1,5 +1,5 @@
 "use strict";
-// Panelization (app/pcb/panel.js): layout and profile tracing, the embedded-array behaviour (board
+// Panelization (app/packages/panelize/panel.js): layout and profile tracing, the embedded-array behaviour (board
 // edits flow into the panel), panel Gerber/drill/pick-and-place through fab-outputs.js (every
 // Gerber passes gerber-check), V-score, the approximate panel check, order notes, the flat
 // preview document, panel STEP and output jobs with a panel.
@@ -7,12 +7,12 @@ const assert=require("node:assert/strict");
 if(!globalThis.performance)globalThis.performance={now:()=>Date.now()};
 const mem=new Map();globalThis.localStorage??={getItem:k=>mem.has(k)?mem.get(k):null,setItem:(k,v)=>mem.set(k,String(v)),removeItem:k=>mem.delete(k)};
 for(const m of ["model","parts","altium-rules","rules","connectivity","drc","messages","erc","spatial","stackup","pcb-pours","pcb-appearance","board-shape","rigid-flex","zip",
-  "fab-outputs","fab-presets","fab-presets/jlcpcb","fab-profiles","bom","step-export","kicad-export","kicad-schematic","ipc2581","panel","output-jobs"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
+  "fab-outputs","fab-presets","packages/fab-outputs/presets/jlcpcb","fab-profiles","bom","step-export","kicad-export","kicad-schematic","ipc2581","panel","output-jobs"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
 const {check:gerberCheck}=require("../formats/gerber-check.cjs");
-const A=Atrium,P=AtriumPanel,F=AtriumFabOutputs,J=AtriumOutputJobs;
+const A=Waffle,P=WafflePanel,F=WaffleFabOutputs,J=WaffleOutputJobs;
 const date=new Date(Date.UTC(2026,10,18,12,0,0));
 const boardOf=p=>p.documents.find(d=>d.kind==="pcb");
-function withPanel(options={}){const p=AtriumParts.example(),b=boardOf(p),d=P.create(p,{board:b.id,...options});p.documents.push(d);return {p,b,d};}
+function withPanel(options={}){const p=WaffleParts.example(),b=boardOf(p),d=P.create(p,{board:b.id,...options});p.documents.push(d);return {p,b,d};}
 const file=(r,re)=>r.files.find(f=>re.test(f.name));
 const hits=t=>t.split("\n").filter(l=>/^X-?[\d.]+Y-?[\d.]+$/.test(l)).length;
 const text=d=>typeof d==="string"?d:new TextDecoder().decode(d);
@@ -87,8 +87,8 @@ const vertices=t=>[...t.matchAll(/X(-?\d+)Y(-?\d+)D0[12]/g)].map(m=>[+m[1]/1e6,+
   const flat=P.flatten(p,d).doc;
   assert.equal(flat.kind,"pcb");assert.equal(flat.items.filter(i=>/^P\d+:/.test(i.id)).length,6*b.items.length);
   assert.equal(flat.items.filter(i=>i.id.startsWith("panel:")&&i.kind==="pad"&&i.drill).length,G.bites.length+G.tooling.length);
-  assert.ok(AtriumBoardShape.fresh(flat),"the panel profile is a current board shape");
-  assert.equal(AtriumBoardShape.holes(flat).length,G.profile.holes.length);
+  assert.ok(WaffleBoardShape.fresh(flat),"the panel profile is a current board shape");
+  assert.equal(WaffleBoardShape.holes(flat).length,G.profile.holes.length);
   // Web too thin between holes is an error; tabs that do not fit are reported.
   d.panel.tabs={...d.panel.tabs,hole:.8,pitch:.9,width:3};
   assert.ok(P.check(p,d).items.some(i=>i.code==="bite-web"&&i.level==="error"));
@@ -116,6 +116,73 @@ const vertices=t=>[...t.matchAll(/X(-?\d+)Y(-?\d+)D0[12]/g)].map(m=>[+m[1]/1e6,+
   d.panel=P.normalize({...d.panel,rows:3,cols:4,rotation:90});
   const R=P.layout(p,d);assert.deepEqual([R.instances[0].box[2]-R.instances[0].box[0],R.instances[0].box[3]-R.instances[0].box[1]],[22,36]);
   assert.ok(!P.check(p,d).items.some(i=>i.code==="vscore-panel-size"));
+}
+// V-score and routed gaps in one panel: rows scored, columns routed with tabs (cuts).
+{
+  const off={enabled:false},{p,b,d}=withPanel({rows:2,cols:3,spacing:2,rails:{top:false,bottom:false,left:false,right:false,width:5},fiducials:off,tooling:off,text:off,cuts:{"y:0":"vscore"}});
+  rectangular(b);
+  assert.deepEqual(d.panel.cuts,{"y:0":"vscore"});
+  const G=P.layout(p,d,null,{date});
+  assert.deepEqual([G.W,G.H],[112,44]);assert.equal(G.mixed,true);
+  assert.deepEqual(G.gaps.map(g=>g.key+"="+g.cut+":"+g.width),["x:0=mousebite:2","x:1=mousebite:2","y:0=vscore:0"]);
+  for(let c=0;c<3;c++){const [top,bottom]=G.instances.filter(i=>i.col===c);assert.equal(bottom.box[1],top.box[3],"boards abut across the scored gap");}
+  assert.deepEqual(G.vlines.map(l=>[l.axis,l.at,l.a,l.b]),[["y",22,[0,22],[112,22]]],"one V-cut, at the row gap, across the whole panel");
+  assert.equal(G.tabs.length,8,"two tabs in each column gap of each row; none across the scored gap");
+  assert.equal(G.bites.length,8*6);
+  assert.ok(G.bites.every(h=>[36,38,74,76].some(x=>Math.abs(h.at[0]-x)<1e-6)),"mouse bites only on the column gaps");
+  assert.equal(G.profile.outer.length,1,"the scored columns route as one panel");
+  const ring=G.profile.outer[0],n=ring.length,cross=(a,b,c,e)=>{const o=(p,q,r)=>Math.sign((q[0]-p[0])*(r[1]-p[1])-(q[1]-p[1])*(r[0]-p[0]));return o(a,b,c)*o(a,b,e)<0&&o(c,e,a)*o(c,e,b)<0;};
+  assert.equal(new Set(ring.map(q=>q.join())).size,n,"no repeated vertex");
+  for(let i=0;i<n;i++)for(let j=i+2;j<n;j++)if((j+1)%n!==i)assert.ok(!cross(ring[i],ring[(i+1)%n],ring[j],ring[(j+1)%n]),"profile edges "+i+" and "+j+" cross");
+  assert.ok(!G.profile.holes.some(h=>h.some(q=>Math.abs(q[1]-22)<1e-6&&q[0]>0&&q[0]<36)),"no routed channel along the scored gap");
+  const r=P.build(p,d,{date});
+  for(const f of r.files.filter(f=>f.kind==="gerber"))assert.deepEqual(gerberCheck(f.content).issues,[],f.name);
+  const vcut=r.files.find(f=>/%TF\.FileFunction,Vcut\*%/.test(f.content||""));assert.ok(vcut,"V-cut layer");
+  const one=F.build(p,b.id,{date});
+  assert.equal(hits(file(r,/-NonPlated\.TXT$/).content),G.bites.length+6*hits(file(one,/-NonPlated\.TXT$/)?.content||""));
+  const desc=file(r,/-Panel\.txt$/).content;
+  assert.match(desc,/Separation: V-score and tab routing with mouse bites \(8 tabs/);assert.match(desc,/V-score \(lines on Mechanical 2 \/ GM2\): between rows 1 and 2/);
+  assert.match(desc,/Tab routing: between columns 1 and 2, between columns 2 and 3/);
+  const notes=P.orderNotes(p,d,{date}).text;
+  assert.match(notes,/V-score and tab routing with mouse bites/);assert.match(notes,/V-scored gaps: +between rows 1 and 2\r\n/);assert.match(notes,/Routed gaps: +between columns 1 and 2, between columns 2 and 3 \(tabs/);
+  const c=P.check(p,d,{date});
+  assert.ok(!c.items.some(i=>/vscore-shape|route-gap|no-tabs|pieces/.test(i.code)),JSON.stringify(c.items));
+  assert.ok(c.items.some(i=>i.code==="vscore-panel-size"),"the scored panel is held to the V-score minimum size");
+  // Validation: unknown or out-of-range gap keys and unknown separations are refused; normalize drops them.
+  assert.throws(()=>P.validate({board:"b",rows:2,cols:3,cuts:{"z:1":"vscore"}}),/not a gap/);
+  assert.throws(()=>P.validate({board:"b",rows:2,cols:3,cuts:{"x:2":"vscore"}}),/not a gap/);
+  assert.throws(()=>P.validate({board:"b",cuts:{"y:0":"laser"}}),/mousebite or vscore/);
+  assert.doesNotThrow(()=>P.validate({board:"b",cuts:{"y:0":"laser","q":"x"}},true),"a newer file's cuts are kept");
+  assert.deepEqual(P.normalize({board:"b",rows:2,cols:3,cuts:{"z:1":"vscore","x:2":"vscore","rail:top":"vscore","x:1":"mousebite"}}).cuts,{"rail:top":"vscore","x:1":"mousebite"});
+  assert.equal("cuts" in P.normalize({board:"b",cuts:{}}),false);
+  // Overrides equal to the separation change nothing.
+  const same=P.layout(p,{...d,panel:{...d.panel,cuts:{"x:0":"mousebite"},separation:"mousebite"}}),plainG=P.layout(p,{...d,panel:{...d.panel,cuts:undefined}});
+  assert.equal(JSON.stringify({...same,params:null}),JSON.stringify({...plainG,params:null}));
+  // The effective cut of a gap is cuts[key] ?? separation: every gap scored through cuts is the V-score panel, every
+  // gap routed through cuts the mouse-bite panel, file for file.
+  const gaps={"x:0":1,"x:1":1,"y:0":1,"y:1":1,"rail:top":1,"rail:bottom":1,"rail:left":1,"rail:right":1},rails4={top:true,bottom:true,left:true,right:true,width:5};
+  const files=o=>{const p=WaffleParts.example();rectangular(boardOf(p));const pd=P.create(p,{board:boardOf(p).id,rows:3,cols:3,rails:rails4,...o});pd.id="pn";p.documents.push(pd);
+    return Object.fromEntries(P.build(p,pd,{date}).files.map(f=>[f.name,text(f.content)]));};
+  for(const [cut,other] of [["vscore","mousebite"],["mousebite","vscore"]]){
+    const viaCuts=files({separation:other,cuts:Object.fromEntries(Object.keys(gaps).map(k=>[k,cut]))}),plainFiles=files({separation:cut});
+    assert.deepEqual(Object.keys(viaCuts),Object.keys(plainFiles));
+    for(const k of Object.keys(plainFiles))assert.equal(viaCuts[k],plainFiles[k],cut+" through cuts: "+k);
+  }
+  const scoredDesc=Object.entries(files({cuts:Object.fromEntries(Object.keys(gaps).map(k=>[k,"vscore"]))})).find(([k])=>/-Panel\.txt$/.test(k))[1];
+  assert.match(scoredDesc,/Separation: V-score \(lines/);
+  {
+    const q=withPanel({rows:2,cols:2,rails:rails4,cuts:Object.fromEntries(["x:0","y:0","rail:top","rail:bottom","rail:left","rail:right"].map(k=>[k,"vscore"]))});rectangular(q.b);
+    assert.equal(q.d.panel.spacing,0,"boards abut by default when every gap is scored");
+    assert.match(P.orderNotes(q.p,q.d,{date}).text,/mm, V-score, 5 mm rails/);
+  }
+  // A scored gap beside a board that is not rectangular is refused (the sample board has chamfered corners).
+  const q=withPanel({rows:2,cols:2,cuts:{"y:0":"vscore"}});
+  const e=P.check(q.p,q.d).items.find(i=>i.code==="vscore-shape");
+  assert.ok(e&&e.level==="error"&&/borders the V-score gap between rows 1 and 2/.test(e.message),JSON.stringify(e));
+  // Headless setup merges cuts and refuses an unknown gap.
+  const h=P.headless(p,{op:"setup",panel_id:d.id,params:{cuts:{"x:1":"vscore"}}});
+  assert.deepEqual(h.gaps.map(g=>g.gap+"="+g.cut),["x:0=mousebite","x:1=vscore","y:0=vscore"]);
+  assert.throws(()=>P.headless(p,{op:"setup",panel_id:d.id,params:{cuts:{"x:7":"vscore"}}}),/not a gap/);
 }
 {
   const {p,b,d}=withPanel({rows:1,cols:2,rails:{top:false,bottom:false,left:true,right:true,width:5}});
@@ -223,10 +290,10 @@ const vertices=t=>[...t.matchAll(/X(-?\d+)Y(-?\d+)D0[12]/g)].map(m=>[+m[1]/1e6,+
 }
 // H3: rigid-flex boards are refused in the check, the build and an output job.
 {
-  const St=AtriumStackup,p=A.project("Flex"),doc=A.sheet("pcb","Flex");doc.outline=[[0,0],[60,0],[60,20],[0,20]];
+  const St=WaffleStackup,p=A.project("Flex"),doc=A.sheet("pcb","Flex");doc.outline=[[0,0],[60,0],[60,20],[0,20]];
   const st=St.preset(4);delete st.derived;const cu=st.layers.filter(St.isCopper);
   st.substacks=[{id:"flex",name:"Flex",flex:true,layers:St.flexLayers(["Top","Bottom"],cu)}];doc.stackup=JSON.parse(JSON.stringify(st));
-  St.splitRegion(doc,{a:[20,-1],b:[20,21]});const fr=AtriumRigidFlex.regions(doc).find(g=>AtriumRigidFlex.geometry.inside([40,10],g.points));St.assignStack(doc,fr.id,"flex");
+  St.splitRegion(doc,{a:[20,-1],b:[20,21]});const fr=WaffleRigidFlex.regions(doc).find(g=>WaffleRigidFlex.geometry.inside([40,10],g.points));St.assignStack(doc,fr.id,"flex");
   doc.items.push({id:"t1",kind:"track",layer:"Top",net:"A",width:.2,points:[[5,5],[50,5]]});p.documents.push(doc);
   const d=P.create(p,{board:doc.id});p.documents.push(d);
   assert.ok(P.check(p,d).items.some(i=>i.code==="rigid-flex"&&i.level==="error"));

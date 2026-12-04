@@ -1,22 +1,22 @@
-// Ambient declarations for Waffle's globals: every `globalThis.AtriumX = ...` in app/*.js, and the
-// native host bridge (window.AtriumHost, native/bridge.js). See docs/typing.md.
+// Ambient declarations for Waffle's globals: every `globalThis.WaffleX = ...` in app/*.js, and the
+// native host bridge (window.WaffleHost, native/bridge.js). See docs/typing.md.
 //
 // Load order: app/index.html loads the eager modules, app/lazy.js the rest on first use, and the
 // headless runners, workers and tests load their own subsets. These declarations do not depend
 // on any of that: each global is a plain `var`, declared once here and never inferred from the
 // file that defines it, so checking any subset of files sees the same types. A lazy module may
-// still be absent at run time; code keeps guarding with `globalThis.AtriumX?.` or AtriumLazy.need.
+// still be absent at run time; code keeps guarding with `globalThis.WaffleX?.` or WaffleLazy.need.
 //
-// Most globals are AtriumGen<"AtriumX">: the members of the object the module returns, each
+// Most globals are WaffleGen<"WaffleX">: the members of the object the module returns, each
 // `any` (types/gen-globals.py writes them on every scripts/typecheck.sh run, so they track the
 // code). That is enough to catch a misspelt member. Modules worth more get a hand-written
 // interface (here or in their own types/*.d.ts) and a `declare var` naming it.
 // types/gen-globals.py --check fails when a global in app/ is missing here.
 
 /** Member lists of the app modules, filled in by the generated file (empty without it). */
-interface AtriumGenerated {}
+interface WaffleGenerated {}
 /** The generated shape of a module global, or `any` when its export could not be read. */
-type AtriumGen<K extends string> = K extends keyof AtriumGenerated ? AtriumGenerated[K] : any;
+type WaffleGen<K extends string> = K extends keyof WaffleGenerated ? WaffleGenerated[K] : any;
 
 // ------------------------------------------------------------------ native host (native/bridge.js)
 
@@ -24,12 +24,12 @@ type AtriumGen<K extends string> = K extends keyof AtriumGenerated ? AtriumGener
 type HostFile = File & {path?: string};
 interface HostSaveResult { saved?: boolean; path?: string; base?: string; token?: string; gitToken?: string; [k: string]: unknown; }
 /**
- * window.AtriumHost exists only inside the native apps (WKWebView, WebKitGTK, WebView2), and is
- * frozen. In a browser it is undefined: always test `globalThis.AtriumHost` (or `?.`) first.
+ * window.WaffleHost exists only inside the native apps (WKWebView, WebKitGTK, WebView2), and is
+ * frozen. In a browser it is undefined: always test `globalThis.WaffleHost` (or `?.`) first.
  * Like the module globals it is declared as present (see the note at the top); members marked
  * optional are not provided by every host or every version.
  */
-interface AtriumHostAPI {
+interface WaffleHostAPI {
   butterDropEnabled?(enabled: boolean): void;
   cancelTypedDrop?(token: string): void;
   finishTypedDrop?(token: string, handled: boolean): void;
@@ -121,7 +121,7 @@ interface AtriumHostAPI {
   launchDiff?(): Promise<unknown>;
   mcpServerPath?: string;
 }
-declare var AtriumHost: AtriumHostAPI;
+declare var WaffleHost: WaffleHostAPI;
 
 // ------------------------------------------------------------------ hand-typed core modules
 
@@ -154,7 +154,15 @@ interface SchematicAttachmentSession {
   apply(targetFor: (point: Point) => Point | null | undefined): Item[] | null;
   finish(): boolean;
 }
-interface AtriumModelAPI {
+interface WaffleBoardTransform {
+  at(p: readonly number[]): Point;
+  turn: number;
+  mirror: boolean;
+  layer(name: string): string;
+  angle(degrees?: number): number;
+  inner: number;
+}
+interface WaffleModelAPI {
   /** An authored notebook item, including its compatibility representation in the editor. */
   notebookItemKind(item: {kind?: string} | null | undefined): string | null;
   notebookImage: {
@@ -242,6 +250,10 @@ interface AtriumModelAPI {
   arcSweep(arc: {start:number; end:number; ccw:boolean}): number;
   arcProjection(arc: Omit<CircularArc, "kind"|"c"> & {c:readonly number[]}, step?: number): Point[];
   transformArc(arc: CircularArc, place: (p:Point) => readonly number[], rotation?: number, mirrorX?: boolean): CircularArc;
+  /** A rigid board placement: X mirrored about `from`, turned by `turn` degrees (part angle sense), `from` moved to `to`. */
+  boardTransform(from: readonly number[], to: readonly number[], turn?: number, mirror?: boolean, inner?: number): WaffleBoardTransform;
+  /** A board item placed by a boardTransform (points, arcs, region outlines, x/y, angle; layers and spans when mirrored). */
+  transformItem<T extends object>(item: T, transform: WaffleBoardTransform, boardLayer?: (item: any) => string | null | undefined): T;
   pathArc(item: object): CircularArc | null;
   pathLength(item: object): number;
   readonly keepoutBits: Readonly<{via: number; track: number; copper: number; smdPad: number; throughPad: number}>;
@@ -265,19 +277,21 @@ interface AtriumModelAPI {
   geometries(def: Definition | undefined | null, kind: DocumentKind): Geometry | undefined;
   gate<G extends Geometry | undefined | null>(g: G, item?: Partial<PartItem> | null): G;
   gateLabel<T extends {ref?: string}>(item: T, def?: Definition | null): T;
+  padsForPin(def: Definition | undefined | null, pinNum: string | number | null | undefined): string[];
+  pinForPad(def: Definition | undefined | null, padNum: string | number | null | undefined): string | null;
   special<S>(s: S, item?: {ref?: string; value?: string} | null): S;
   projectText(project: {parameters?: unknown} | null | undefined, text: string): string;
   pins(item: Item, def: Definition | undefined | null, kind: DocumentKind): PlacedPin[];
   symbolPoints(g: Partial<SymbolDef & FootprintDef> | undefined | null): Point[];
   itemPoints(item: Item, def: Definition | undefined | null, kind: DocumentKind): Point[];
   bounds(points: Iterable<readonly number[]>): Box | null;
-  docBounds(doc: AtriumDocument | DocumentBase, definitions: Map<string, Definition>): Box;
+  docBounds(doc: WaffleDocument | DocumentBase, definitions: Map<string, Definition>): Box;
   nextRef(proj: Project, prefix: string): string;
   /** A new part for `def` at p, with the next free designator (or other's ref, value and link). */
   instantiate(proj: Project, def: Definition, p: Point, angle?: number, other?: {ref?: string; value?: string; link?: string} | null): Built<PartItem, "kind">;
-  connectivity(doc: AtriumDocument | DocumentBase, defs: Map<string, Definition>): SheetConnectivity;
-  sheetEntry(project: Project, doc: AtriumDocument | DocumentBase, defs?: Map<string, Definition>, host?: any): any;
-  sheetNets(project: Project, doc: AtriumDocument | DocumentBase, defs: Map<string, Definition>, host?: any): SheetConnectivity;
+  connectivity(doc: WaffleDocument | DocumentBase, defs: Map<string, Definition>): SheetConnectivity;
+  sheetEntry(project: Project, doc: WaffleDocument | DocumentBase, defs?: Map<string, Definition>, host?: any): any;
+  sheetNets(project: Project, doc: WaffleDocument | DocumentBase, defs: Map<string, Definition>, host?: any): SheetConnectivity;
   /** An Altium sheet's name for an unnamed net from its [designator, pin] pairs (NetC1_2), or "" for other sheets. */
   autoNetName(doc: {sourceName?: string} | null | undefined, pins: [string, string | number][]): string;
   readonly AUTO_NET_NAME: RegExp;
@@ -286,11 +300,11 @@ interface AtriumModelAPI {
   wireStretch(wire: WireItem, anchors?: Point[], options?: {spur?: boolean}): WireStretchSession;
   wireStretchState(wire: WireItem): WireStretchState | undefined;
   restoreWireStretch(wire: WireItem, state?: WireStretchState): void;
-  schematicAttachments(doc: AtriumDocument | DocumentBase, defs: Map<string, Definition>, terminals: Point[], selected: Set<string>, options?: SchematicAttachmentOptions): SchematicAttachmentSession;
+  schematicAttachments(doc: WaffleDocument | DocumentBase, defs: Map<string, Definition>, terminals: Point[], selected: Set<string>, options?: SchematicAttachmentOptions): SchematicAttachmentSession;
   /** `wires` may also list pin tags (pinTags) to carry with their pins. avoidPinShorts defaults to true. */
-  transformPart(doc: AtriumDocument | DocumentBase, item: PartItem, def: Definition | undefined, change: Partial<PartItem>, wires?: (WireItem | PowerItem | PortItem | OffSheetItem | NetLabelItem)[], options?: {defs?: Map<string, Definition>; query?: (box: Box) => Item[]; junctionCopies?: Map<string, JunctionItem>; avoidPinShorts?: boolean}): (PartItem | WireItem | JunctionItem | PowerItem | PortItem | OffSheetItem | NetLabelItem)[];
+  transformPart(doc: WaffleDocument | DocumentBase, item: PartItem, def: Definition | undefined, change: Partial<PartItem>, wires?: (WireItem | PowerItem | PortItem | OffSheetItem | NetLabelItem)[], options?: {defs?: Map<string, Definition>; query?: (box: Box) => Item[]; junctionCopies?: Map<string, JunctionItem>; avoidPinShorts?: boolean}): (PartItem | WireItem | JunctionItem | PowerItem | PortItem | OffSheetItem | NetLabelItem)[];
   /** Power ports, ports, off sheet connectors and net labels placed on one of a part's pins alone. */
-  pinTags(doc: AtriumDocument | DocumentBase, defs: Map<string, Definition>, item: PartItem, selected?: Set<string>, query?: (box: Box) => Item[]): (PowerItem | PortItem | OffSheetItem | NetLabelItem)[];
+  pinTags(doc: WaffleDocument | DocumentBase, defs: Map<string, Definition>, item: PartItem, selected?: Set<string>, query?: (box: Box) => Item[]): (PowerItem | PortItem | OffSheetItem | NetLabelItem)[];
   /** Each schematic pin ("part id/number") mapped to the first pin of its net. */
   pinGroups(items: Item[], defs: Map<string, Definition>): Map<string, string>;
   /** True when two pinGroups results put the same pins together (a missing pin stands alone). */
@@ -310,7 +324,7 @@ interface AtriumModelAPI {
 }
 
 /** app/lazy.js: on-demand module loader. */
-interface AtriumLazyAPI {
+interface WaffleLazyAPI {
   need<K extends string>(name: K, options?: {measure?: boolean}): Promise<any>;
   need(names: string[], options?: {measure?: boolean}): Promise<any[]>;
   appendOnLoad(name: string, parent: Element, build: (ui: any, target: DocumentFragment) => void, info?: (message: string) => void): void;
@@ -325,11 +339,11 @@ interface AtriumLazyAPI {
   [member: string]: any;
 }
 
-/** What AtriumIO.read returns: a project (.waffle), a .PrjPcb manifest, or imported documents. */
+/** What WaffleIO.read returns: a project (.waffle), a .PrjPcb manifest, or imported documents. */
 interface ImportResult {
   project?: Project;
   manifest?: {name: string; paths: string[]; modelPaths?: string[]};
-  documents: AtriumDocument[];
+  documents: WaffleDocument[];
   library: Definition[];
   notes: string[];
   [k: string]: any;
@@ -350,7 +364,7 @@ interface ImportSourceFidelity {
   reject(target: object): void;
   note(message: string): void;
 }
-interface AtriumIOAPI {
+interface WaffleIOAPI {
   read(name: string, bytes: Uint8Array, options?: {fidelity?: ImportSourceFidelity; allowEmptyManifest?: boolean}): ImportResult;
   /** The streams of an OLE compound file (Altium binary documents), by lower-case path. */
   streams(bytes: Uint8Array, lazyModels?: boolean): AltiumStreams;
@@ -363,7 +377,7 @@ interface AtriumIOAPI {
   exportBinaryCopy(name: string, bytes: Uint8Array, sourceFile: File | null | undefined): Promise<unknown>;
 }
 
-/** One board net as AtriumConnectivity.inspect reports it. */
+/** One board net as WaffleConnectivity.inspect reports it. */
 interface BoardNet { name: string; pads: number; tracks: number; vias: number; islands: number; missing: number; shorted: boolean; }
 interface BoardShort { nets: string[]; direct: boolean; from: Point; to: Point; fromId: string | null; toId: string | null; fromLabel?: string; toLabel?: string; [k: string]: unknown; }
 interface BoardConnectivity {
@@ -378,12 +392,12 @@ interface BoardConnectivity {
   ties?: unknown[];
 }
 /** app/connectivity.js: copper connectivity of a board (nets, airwires, shorts). */
-interface AtriumConnectivityAPI {
+interface WaffleConnectivityAPI {
   /** Incremental per document: after a local edit only the changed objects are re-examined. */
   /** o.airwires === false: shorts only (DRC without the un-routed check), no airwires or missing counts. */
-  inspect(doc: AtriumDocument | DocumentBase, defs: Map<string, Definition>, journal?: AtriumGen<"AtriumUndoStore">, o?: {airwires?: boolean; project?: Project; rules?: unknown}): BoardConnectivity;
+  inspect(doc: WaffleDocument | DocumentBase, defs: Map<string, Definition>, journal?: WaffleGen<"WaffleUndoStore">, o?: {airwires?: boolean; project?: Project; rules?: unknown}): BoardConnectivity;
   /** The whole pass without the per-document cache (the reference for inspect; tests). */
-  inspectFull(doc: AtriumDocument | DocumentBase, defs: Map<string, Definition>, o?: {airwires?: boolean; project?: Project; rules?: unknown}): BoardConnectivity;
+  inspectFull(doc: WaffleDocument | DocumentBase, defs: Map<string, Definition>, o?: {airwires?: boolean; project?: Project; rules?: unknown}): BoardConnectivity;
   /** A fill outline split into convex pieces, or null when it is degenerate. */
   fillPieces(points: Point[]): Point[][] | null;
   /** Inclusive copper layer indices for a track, via or pad, or null when it has no copper span. */
@@ -394,621 +408,642 @@ interface AtriumConnectivityAPI {
 
 // ------------------------------------------------------------------ every global (first draft from gen-globals.py --draft)
 
-declare var Atrium: AtriumModelAPI; // app/model.js (hand-typed above)
-declare var AtriumAIProviders: AtriumGen<"AtriumAIProviders">; // app/butter-ai.js
-declare var AtriumAIProvidersDesktop: AtriumGen<"AtriumAIProvidersDesktop">; // app/ai-provider-desktop.js
-declare var AtriumAIProvidersMCP: AtriumGen<"AtriumAIProvidersMCP">; // app/ai-provider-mcp.js
-declare var AtriumAltiumRecords: AtriumGen<"AtriumAltiumRecords">; // app/formats/altium-records.js
-declare var AtriumAskUI: AtriumGen<"AtriumAskUI">; // app/automation/ai-ui.js
-declare var AtriumCanvasHover: AtriumGen<"AtriumCanvasHover">; // app/canvas/canvas-hover.js
-declare var AtriumCommitGraph: AtriumGen<"AtriumCommitGraph">; // app/ui/commit-graph.js
-declare var AtriumDatasheetReader: AtriumGen<"AtriumDatasheetReader">; // app/notebook/datasheet-reader.js
-declare var AtriumDatasheetRecord: AtriumGen<"AtriumDatasheetRecord">; // app/datasheet-record.js
-declare var AtriumDatasheets: AtriumGen<"AtriumDatasheets">; // app/datasheets.js
-declare var AtriumDatasheetWorkerSource: AtriumGen<"AtriumDatasheetWorkerSource">; // app/datasheet-worker-source.js
-declare var AtriumDesignQueryWorker: AtriumGen<"AtriumDesignQueryWorker">; // app/checks/design-query-worker.js
-declare var AtriumDesignWorker: AtriumGen<"AtriumDesignWorker">; // app/workers/design-worker-client.js
-declare var AtriumDesignWorkerSource: AtriumGen<"AtriumDesignWorkerSource">; // app/design-worker-source.js
-declare var AtriumDocsFamily: AtriumGen<"AtriumDocsFamily">; // app/project/docs-family.js
-declare var AtriumDrop: AtriumGen<"AtriumDrop">; // app/drop-receiver.js
-declare var AtriumDropData: AtriumGen<"AtriumDropData">; // app/drop-data.js
-declare var AtriumDropEditor: AtriumGen<"AtriumDropEditor">; // app/drop-editor.js
-declare var AtriumDropUI: AtriumGen<"AtriumDropUI">; // app/editor/drop-ui.js
-declare var AtriumElectricalMaterial: AtriumGen<"AtriumElectricalMaterial">; // app/analysis/electrical-material.js
-declare var AtriumFindSimilarDialog: AtriumGen<"AtriumFindSimilarDialog">; // app/editor/find-similar-dialog.js
-declare var AtriumFindWorker: AtriumGen<"AtriumFindWorker">; // app/editor/find-worker.js
-declare var AtriumFrameMonitor: AtriumGen<"AtriumFrameMonitor">; // app/canvas/frame-monitor.js
-declare var AtriumGeometryCurves: AtriumGen<"AtriumGeometryCurves">; // app/pcb/resolved-geometry-curves.js
-declare var AtriumGeometryMaterial: AtriumGen<"AtriumGeometryMaterial">; // app/pcb/geometry-material.js
-declare var AtriumHistoryEntry: AtriumGen<"AtriumHistoryEntry">; // app/history/history-entry.js
-declare var AtriumHistoryView: AtriumGen<"AtriumHistoryView">; // app/history/history-view.js
-declare var AtriumIntelUI: AtriumGen<"AtriumIntelUI">; // app/editor/workspace-tools.js
-declare var AtriumLandContours: AtriumGen<"AtriumLandContours">; // app/pcb/land-contours.js
-declare var AtriumLayer: AtriumGen<"AtriumLayer">; // app/ui/owner-layer.js
-declare var AtriumLegacyCommandContract: AtriumGen<"AtriumLegacyCommandContract">; // app/automation/legacy-command-contract.js
-declare var AtriumLibraryDockUI: AtriumGen<"AtriumLibraryDockUI">; // app/library/library-ui.js
-declare var AtriumLibraryFacetsUI: AtriumGen<"AtriumLibraryFacetsUI">; // app/library/library-ui.js
-declare var AtriumLibraryInspector: AtriumGen<"AtriumLibraryInspector">; // app/library/library-ui.js
-declare var AtriumLibraryPairing: AtriumGen<"AtriumLibraryPairing">; // app/library/library-pairing.js
-declare var AtriumLibraryRows: AtriumGen<"AtriumLibraryRows">; // app/library/library-ui.js
-declare var AtriumLibraryView: AtriumGen<"AtriumLibraryView">; // app/library/library-workspace.js
-declare var AtriumLinkRecord: AtriumGen<"AtriumLinkRecord">; // app/link-record.js
-declare var AtriumLinks: AtriumGen<"AtriumLinks">; // app/links.js
-declare var AtriumLinksDesktop: AtriumGen<"AtriumLinksDesktop">; // app/links-desktop.js
-declare var AtriumLinksUI: AtriumGen<"AtriumLinksUI">; // app/project/links-ui.js
-declare var AtriumLivePourClient: AtriumGen<"AtriumLivePourClient">; // app/workers/live-pour-client.js
-declare var AtriumLiveSchematic: AtriumGen<"AtriumLiveSchematic">; // app/schematic/live-schematic.js
-declare var AtriumMacrosUI: AtriumGen<"AtriumMacrosUI">; // app/automation/macros-ui.js
-declare var AtriumODB: AtriumGen<"AtriumODB">; // app/odb.js
-declare var AtriumODBCard: AtriumGen<"AtriumODBCard">; // app/formats/release-odb.js
-declare var AtriumODBData: AtriumGen<"AtriumODBData">; // app/odb-eda.js
-declare var AtriumOverlayScroll: AtriumGen<"AtriumOverlayScroll">; // app/ui/overlay-scroll.js
-declare var AtriumProjectWindowClient: AtriumGen<"AtriumProjectWindowClient">; // app/project-window-client.js
-declare var AtriumQueryPresentation: AtriumGen<"AtriumQueryPresentation">; // app/checks/query-presentation.js
-declare var AtriumQueryService: AtriumGen<"AtriumQueryService">; // app/butter-query-service.js
-declare var AtriumQueryUI: AtriumGen<"AtriumQueryUI">; // app/checks/query-ui.js
-declare var AtriumResolvedLand: AtriumGen<"AtriumResolvedLand">; // app/pcb/pcb-appearance.js
-declare var AtriumRuleScopeDemand: AtriumGen<"AtriumRuleScopeDemand">; // app/checks/rule-scope-demand.js
-declare var AtriumSavedViews: AtriumGen<"AtriumSavedViews">; // app/saved-views.js
-declare var AtriumSchematicWire: AtriumGen<"AtriumSchematicWire">; // app/schematic/schematic-wire.js
-declare var AtriumSchematicWorker: AtriumGen<"AtriumSchematicWorker">; // app/schematic/schematic-worker.js
-declare var AtriumSlides: AtriumGen<"AtriumSlides">; // app/slides.js
-declare var AtriumTabOverflow: AtriumGen<"AtriumTabOverflow">; // app/ui/tab-overflow.js
-declare var AtriumUIGallery: AtriumGen<"AtriumUIGallery">; // app/ui/gallery.js
-declare var AtriumUIKit: AtriumGen<"AtriumUIKit">; // app/ui/kit.js
-declare var AtriumUUID: AtriumGen<"AtriumUUID">; // app/uuid-v7.js
+declare var Waffle: WaffleModelAPI; // app/model.js (hand-typed above)
+declare var WaffleAIProviders: WaffleGen<"WaffleAIProviders">; // app/butter-ai.js
+declare var WaffleAIProvidersDesktop: WaffleGen<"WaffleAIProvidersDesktop">; // app/ai-provider-desktop.js
+declare var WaffleAIProvidersMCP: WaffleGen<"WaffleAIProvidersMCP">; // app/ai-provider-mcp.js
+declare var WaffleAltiumRecords: WaffleGen<"WaffleAltiumRecords">; // app/shared/parsers/altium-records.js
+declare var WaffleAskUI: WaffleGen<"WaffleAskUI">; // app/packages/ai-assistant/ai-ui.js
+declare var WaffleBars: WaffleGen<"WaffleBars">; // app/shell/workbench/bars.js
+declare var WaffleCanvasHover: WaffleGen<"WaffleCanvasHover">; // app/shell/canvas-host/canvas-hover.js
+declare var WaffleCommitGraph: WaffleGen<"WaffleCommitGraph">; // app/shell/ui/commit-graph.js
+declare var WaffleDatasheetReader: WaffleGen<"WaffleDatasheetReader">; // app/packages/datasheets/datasheet-reader.js
+declare var WaffleDatasheetRecord: WaffleGen<"WaffleDatasheetRecord">; // app/datasheet-record.js
+declare var WaffleDatasheets: WaffleGen<"WaffleDatasheets">; // app/datasheets.js
+declare var WaffleDatasheetWorkerSource: WaffleGen<"WaffleDatasheetWorkerSource">; // app/datasheet-worker-source.js
+declare var WaffleDesignQueryWorker: WaffleGen<"WaffleDesignQueryWorker">; // app/packages/query/design-query-worker.js
+declare var WaffleDesignWorker: WaffleGen<"WaffleDesignWorker">; // app/shell/loader-workers/design-worker-client.js
+declare var WaffleDesignWorkerSource: WaffleGen<"WaffleDesignWorkerSource">; // app/design-worker-source.js
+declare var WaffleDocsFamily: WaffleGen<"WaffleDocsFamily">; // app/shell/navigation/docs-family.js
+declare var WaffleDrop: WaffleGen<"WaffleDrop">; // app/drop-receiver.js
+declare var WaffleDropData: WaffleGen<"WaffleDropData">; // app/drop-data.js
+declare var WaffleDropEditor: WaffleGen<"WaffleDropEditor">; // app/drop-editor.js
+declare var WaffleDropUI: WaffleGen<"WaffleDropUI">; // app/packages/editor-tools/drop-ui.js
+declare var WaffleElectricalMaterial: WaffleGen<"WaffleElectricalMaterial">; // app/shared/engineering-constants/electrical-material.js
+declare var WaffleFindSimilarDialog: WaffleGen<"WaffleFindSimilarDialog">; // app/packages/editor-tools/find-similar-dialog.js
+declare var WaffleFindWorker: WaffleGen<"WaffleFindWorker">; // app/packages/editor-tools/find-worker.js
+declare var WaffleFrameMonitor: WaffleGen<"WaffleFrameMonitor">; // app/shell/canvas-host/frame-monitor.js
+declare var WaffleGeometryCurves: WaffleGen<"WaffleGeometryCurves">; // app/kernel/geometry/resolved-geometry-curves.js
+declare var WaffleGeometryMaterial: WaffleGen<"WaffleGeometryMaterial">; // app/kernel/geometry/geometry-material.js
+declare var WaffleHistoryEntry: WaffleGen<"WaffleHistoryEntry">; // app/packages/history-diff-merge/history-entry.js
+declare var WaffleHistoryView: WaffleGen<"WaffleHistoryView">; // app/packages/history-diff-merge/history-view.js
+declare var WaffleIntelUI: WaffleGen<"WaffleIntelUI">; // app/shell/workbench/workspace-tools.js
+declare var WaffleLandContours: WaffleGen<"WaffleLandContours">; // app/kernel/geometry/land-contours.js
+declare var WaffleLayer: WaffleGen<"WaffleLayer">; // app/shell/ui/owner-layer.js
+declare var WaffleLeaveProject: WaffleGen<"WaffleLeaveProject">; // app/shell/project-io-staging/leave-project.js
+declare var WaffleLegacyCommandContract: WaffleGen<"WaffleLegacyCommandContract">; // app/shell/commands-keymap/legacy-command-contract.js
+declare var WaffleLibraryDockUI: WaffleGen<"WaffleLibraryDockUI">; // app/packages/library/library-ui.js
+declare var WaffleLibraryFacetsUI: WaffleGen<"WaffleLibraryFacetsUI">; // app/packages/library/library-ui.js
+declare var WaffleLibraryInspector: WaffleGen<"WaffleLibraryInspector">; // app/packages/library/library-ui.js
+declare var WaffleLibraryPairing: WaffleGen<"WaffleLibraryPairing">; // app/packages/library/library-pairing.js
+declare var WaffleLibraryRows: WaffleGen<"WaffleLibraryRows">; // app/packages/library/library-ui.js
+declare var WaffleLibraryView: WaffleGen<"WaffleLibraryView">; // app/packages/library/library-workspace.js
+declare var WaffleLinkRecord: WaffleGen<"WaffleLinkRecord">; // app/link-record.js
+declare var WaffleLinks: WaffleGen<"WaffleLinks">; // app/links.js
+declare var WaffleLinksDesktop: WaffleGen<"WaffleLinksDesktop">; // app/links-desktop.js
+declare var WaffleLinksUI: WaffleGen<"WaffleLinksUI">; // app/packages/slides-views/links-ui.js
+declare var WaffleLivePourClient: WaffleGen<"WaffleLivePourClient">; // app/packages/pcb-pours/live-pour-client.js
+declare var WaffleLiveSchematic: WaffleGen<"WaffleLiveSchematic">; // app/packages/schematic-authoring/live-schematic.js
+declare var WaffleMacrosUI: WaffleGen<"WaffleMacrosUI">; // app/packages/macros/macros-ui.js
+declare var WaffleODB: WaffleGen<"WaffleODB">; // app/odb.js
+declare var WaffleODBCard: WaffleGen<"WaffleODBCard">; // app/packages/fab-outputs/release-odb.js
+declare var WaffleODBData: WaffleGen<"WaffleODBData">; // app/odb-eda.js
+declare var WaffleOverlayScroll: WaffleGen<"WaffleOverlayScroll">; // app/shell/ui/overlay-scroll.js
+declare var WafflePointerDrag: WaffleGen<"WafflePointerDrag">; // app/shell/ui/pointer-drag.js
+declare var WaffleProjectWindowClient: WaffleGen<"WaffleProjectWindowClient">; // app/project-window-client.js
+declare var WaffleQueryPresentation: WaffleGen<"WaffleQueryPresentation">; // app/packages/query/query-presentation.js
+declare var WaffleQueryService: WaffleGen<"WaffleQueryService">; // app/butter-query-service.js
+declare var WaffleQueryUI: WaffleGen<"WaffleQueryUI">; // app/packages/query/query-ui.js
+declare var WaffleResolvedLand: WaffleGen<"WaffleResolvedLand">; // app/packages/pcb-editing/pcb-appearance.js
+declare var WaffleRuleScopeDemand: WaffleGen<"WaffleRuleScopeDemand">; // app/kernel/records/rule-scope-demand.js
+declare var WaffleSavedViews: WaffleGen<"WaffleSavedViews">; // app/saved-views.js
+declare var WaffleSchematicWire: WaffleGen<"WaffleSchematicWire">; // app/packages/schematic-authoring/schematic-wire.js
+declare var WaffleSchematicWorker: WaffleGen<"WaffleSchematicWorker">; // app/packages/schematic-authoring/schematic-worker.js
+declare var WaffleSlides: WaffleGen<"WaffleSlides">; // app/slides.js
+declare var WaffleTabOverflow: WaffleGen<"WaffleTabOverflow">; // app/shell/ui/tab-overflow.js
+declare var WaffleToolbarsPage: WaffleGen<"WaffleToolbarsPage">; // app/shell/workbench/toolbars-page.js
+declare var WaffleUIGallery: WaffleGen<"WaffleUIGallery">; // app/shell/ui/gallery.js
+declare var WaffleUIKit: WaffleGen<"WaffleUIKit">; // app/shell/ui/kit.js
+declare var WaffleUUID: WaffleGen<"WaffleUUID">; // app/uuid-v7.js
 // CommonJS is available when a classic module is loaded directly by a Node or JSC fixture.
 declare var require: ((path: string) => unknown) | undefined;
-declare var Atrium3D: AtriumGen<"Atrium3D">; // app/view3d.js
-declare var AtriumAbout: AtriumGen<"AtriumAbout">; // app/about.js
-declare var AtriumInputDiagnostics: AtriumGen<"AtriumInputDiagnostics">; // app/input-diagnostics.js
-declare var AtriumActiveBar: AtriumGen<"AtriumActiveBar">; // app/active-bar.js
-declare var AtriumActiveBarMenu: AtriumGen<"AtriumActiveBarMenu">; // app/active-bar-menu.js
-declare var AtriumAI: AtriumGen<"AtriumAI">; // app/ai.js
-declare var AtriumAltiumBridge: AtriumGen<"AtriumAltiumBridge">; // app/altium-bridge.js
-declare var AtriumAltiumExport: AtriumGen<"AtriumAltiumExport">; // app/altium-export.js
-declare var AtriumAltiumIds: AtriumGen<"AtriumAltiumIds">; // app/altium-ids.js
-declare var AtriumAltiumIO: Pick<AtriumIOAPI, "read" | "streams" | "modelLinks" | "modelNotes">; // app/io.js
-declare var AtriumAltiumKeys: AtriumGen<"AtriumAltiumKeys">; // app/altium-keys.js
-declare var AtriumAltiumProjectExport: AtriumGen<"AtriumAltiumProjectExport">;
-declare var AtriumAltiumRules: AtriumGen<"AtriumAltiumRules">; // app/altium-rules.js
-declare var AtriumAltiumTools: AtriumGen<"AtriumAltiumTools">; // app/altium-tools.js
-declare var AtriumAltiumTypefaces: AtriumGen<"AtriumAltiumTypefaces">; // app/altium-typefaces.js
-declare var AtriumAnnotate: AtriumGen<"AtriumAnnotate">; // app/annotate.js
-declare var AtriumAPI: AtriumGen<"AtriumAPI">; // app/atrium-api.js
-declare var AtriumArrange: AtriumGen<"AtriumArrange">; // app/arrange.js
-declare var AtriumAutoplace: AtriumGen<"AtriumAutoplace">; // app/autoplace.js
-declare var AtriumAutorouter: AtriumGen<"AtriumAutorouter">; // app/autorouter.js
-declare var AtriumAutorouterV2: AtriumGen<"AtriumAutorouterV2">; // app/autorouter-v2.js
-declare var AtriumAutorouterWorker: AtriumGen<"AtriumAutorouterWorker">; // app/autorouter-worker.js
-declare var AtriumAutosave: AtriumGen<"AtriumAutosave">; // app/autosave.js
-declare var AtriumBase64: AtriumGen<"AtriumBase64">; // app/base64.js
-declare var AtriumBlame: AtriumGen<"AtriumBlame">; // app/blame.js
-declare var AtriumBlocks: AtriumGen<"AtriumBlocks">; // app/blocks.js
-declare var AtriumBoardShape: AtriumGen<"AtriumBoardShape"> & Partial<AtriumGen<"AtriumBoardShapeAuthoring">>; // app/board-shape-core.js
-declare var AtriumBoardShapeAuthoring: AtriumGen<"AtriumBoardShapeAuthoring">; // app/board-shape.js
-declare var AtriumBoardShapeEditing: AtriumGen<"AtriumBoardShapeEditing">; // app/board-shape-editing.js
-declare var AtriumBoardShapeSources: AtriumGen<"AtriumBoardShapeSources">; // app/board-shape-sources.js
-declare var AtriumBoardShapeUI: AtriumGen<"AtriumBoardShapeUI">; // app/board-shape-ui.js
-declare var AtriumBOM: AtriumGen<"AtriumBOM">; // app/bom.js
-declare var AtriumBOMOptimiser: AtriumGen<"AtriumBOMOptimiser">; // app/bom-optimiser.js
-declare var AtriumBrowserImportExport: AtriumGen<"AtriumBrowserImportExport">; // app/import-export-browser.js
-declare var AtriumBrowserProject: AtriumGen<"AtriumBrowserProject">; // app/browser-project.js
-declare var AtriumBusRoute: AtriumGen<"AtriumBusRoute">; // app/bus-route.js
-declare var AtriumButter: AtriumGen<"AtriumButter">; // app/butter.js
-declare var AtriumButterCatalog: AtriumGen<"AtriumButterCatalog">; // app/butter-catalog.js
-declare var AtriumButterEditor: AtriumGen<"AtriumButterEditor">; // app/butter-editor.js
-declare var AtriumCalc: AtriumGen<"AtriumCalc">; // app/calculators.js
-declare var AtriumCalculationActions: AtriumGen<"AtriumCalculationActions">; // app/calculation-actions.js
-declare var AtriumCalculationChecks: AtriumGen<"AtriumCalculationChecks">; // app/calculation-checks.js
-declare var AtriumCalculationCore: AtriumGen<"AtriumCalculationCore">; // app/calculation-core.js
-declare var AtriumCalculationDesign: AtriumGen<"AtriumCalculationDesign">; // app/calculation-design.js
-declare var AtriumCalculationDisplay: AtriumGen<"AtriumCalculationDisplay">; // app/calculation-display.js
-declare var AtriumCalculationGraph: AtriumGen<"AtriumCalculationGraph">; // app/calculation-graph.js
-declare var AtriumCalculationHelpers: AtriumGen<"AtriumCalculationHelpers">; // app/calculation-helpers.js
-declare var AtriumCalculationIntent: AtriumGen<"AtriumCalculationIntent">; // app/calculation-intent.js
-declare var AtriumCalculationRecords: AtriumGen<"AtriumCalculationRecords">; // app/calculation-records.js
-declare var AtriumCalculations: AtriumGen<"AtriumCalculations">; // app/calculations.js
-declare var AtriumCalculationSheet: AtriumGen<"AtriumCalculationSheet">; // app/calculation-sheet.js
-declare var AtriumCalculationWorkerSource: AtriumGen<"AtriumCalculationWorkerSource">; // app/calculation-worker-source.js
-declare var AtriumCalculatorContext: AtriumGen<"AtriumCalculatorContext">; // app/calculator-context.js
-declare var AtriumCalculatorPanel: AtriumGen<"AtriumCalculatorPanel">; // app/calculator-panel.js
-declare var AtriumCamera: AtriumGen<"AtriumCamera">; // app/camera.js
-declare var AtriumCanvas: AtriumGen<"AtriumCanvas">; // app/canvas.js
-declare var AtriumCanvasBoardBatches: AtriumGen<"AtriumCanvasBoardBatches">; // app/canvas-board-batches.js
-declare var AtriumCanvasFast: AtriumGen<"AtriumCanvasFast">; // app/canvas-fast.js
-declare var AtriumCanvasGPU: AtriumGen<"AtriumCanvasGPU">; // app/canvas-gpu.js
-declare var AtriumCanvasGPUPref: AtriumGen<"AtriumCanvasGPUPref">; // app/canvas-gpu-pref.js
-declare var AtriumCanvasInput: AtriumGen<"AtriumCanvasInput">;
-declare var AtriumCatalogue: AtriumGen<"AtriumCatalogue">; // app/catalogue.js
-declare var AtriumChecks: AtriumGen<"AtriumChecks">; // app/checks.js
-declare var AtriumChecksCross: AtriumGen<"AtriumChecksCross">; // app/checks-cross.js
-declare var AtriumClipHistory: AtriumGen<"AtriumClipHistory">; // app/clip-history.js
-declare var AtriumCollabCRDT: AtriumGen<"AtriumCollabCRDT">; // app/collab-crdt.js
-declare var AtriumCollabCursors: AtriumGen<"AtriumCollabCursors">; // app/collab-cursors.js
-declare var AtriumCollabLock: AtriumGen<"AtriumCollabLock">; // app/collab-lock.js
-declare var AtriumCollabObjectMotion: AtriumGen<"AtriumCollabObjectMotion">; // app/collab-object-motion.js
-declare var AtriumCollabPair: AtriumGen<"AtriumCollabPair">; // app/collab-pair.js
-declare var AtriumCollabPresence: AtriumGen<"AtriumCollabPresence">; // app/collab-presence.js
-declare var AtriumCollabTransport: AtriumGen<"AtriumCollabTransport">; // app/collab-transport.js
-declare var AtriumCollision3D: AtriumGen<"AtriumCollision3D">; // app/collision-3d.js
-declare var AtriumCommandBar: AtriumGen<"AtriumCommandBar">; // app/command-bar.js
-declare var AtriumCommandsHeadless: AtriumGen<"AtriumCommandsHeadless">; // app/commands-headless.js
-declare var AtriumComponentClasses: AtriumGen<"AtriumComponentClasses">; // app/component-classes.js
-declare var AtriumComponentFamilies: AtriumGen<"AtriumComponentFamilies">; // app/component-families.js
-declare var AtriumComponentMatch: AtriumGen<"AtriumComponentMatch">; // app/component-match.js
-declare var AtriumConnectionPreview: AtriumGen<"AtriumConnectionPreview">; // app/connection-preview.js
-declare var AtriumConnectionThumbnails: AtriumGen<"AtriumConnectionThumbnails">; // app/connection-thumbnails.js
-declare var AtriumConnectivity: AtriumConnectivityAPI; // app/connectivity.js (hand-typed above)
-declare var AtriumConnectivityLive: AtriumGen<"AtriumConnectivityLive">; // app/connectivity-live.js
-declare var AtriumConnectorGen: AtriumGen<"AtriumConnectorGen">; // app/connector-gen.js
-declare var AtriumConstraints: AtriumGen<"AtriumConstraints">; // app/constraints.js
-declare var AtriumContextMenu: AtriumGen<"AtriumContextMenu">; // app/context-menu.js
-declare var AtriumCreepage: AtriumGen<"AtriumCreepage">; // app/creepage.js
-declare var AtriumCrossProbe: AtriumGen<"AtriumCrossProbe">; // app/crossprobe.js
-declare var AtriumDesignatorPlan: AtriumGen<"AtriumDesignatorPlan">; // app/designator-plan.js
-declare var AtriumDesignators: AtriumGen<"AtriumDesignators">; // app/designator-place.js
-declare var AtriumDesignQuery: AtriumGen<"AtriumDesignQuery">;
-declare var AtriumDesignQueryContext: AtriumGen<"AtriumDesignQueryContext">;
-declare var AtriumDesignQueryGeometry: AtriumGen<"AtriumDesignQueryGeometry">; // app/design-query-geometry.js
-declare var AtriumDesignQueryIndex: AtriumGen<"AtriumDesignQueryIndex">;
-declare var AtriumDesignQueryParser: AtriumGen<"AtriumDesignQueryParser">;
-declare var AtriumDesignQueryRecord: AtriumGen<"AtriumDesignQueryRecord">; // app/design-query-record.js
-declare var AtriumDesignQueryWorkerModules: readonly (readonly [name: string, file: string])[];
-declare var AtriumDesignReader: AtriumGen<"AtriumDesignReader">; // app/design-reader.js
-declare var AtriumDesignReview: AtriumGen<"AtriumDesignReview">; // app/design-review.js
-declare var AtriumDFA: AtriumGen<"AtriumDFA">; // app/dfa.js
-declare var AtriumDFM: AtriumGen<"AtriumDFM">; // app/dfm.js
-declare var AtriumDiagnostics: AtriumGen<"AtriumDiagnostics">; // app/diagnostics.js
-declare var AtriumDiff: AtriumGen<"AtriumDiff">; // app/diff.js
-declare var AtriumDiffExport: AtriumGen<"AtriumDiffExport">; // app/diff-export.js
-declare var AtriumDiffModel: AtriumGen<"AtriumDiffModel">; // app/diff-model.js
-declare var AtriumDiffPair: AtriumGen<"AtriumDiffPair">; // app/diffpair.js
-declare var AtriumDiffProps: AtriumGen<"AtriumDiffProps">; // app/diff-props.js
-declare var AtriumDiffView: AtriumGen<"AtriumDiffView">; // app/diff-view.js
-declare var AtriumDiffWorker: AtriumGen<"AtriumDiffWorker">; // app/diff-worker.js
-declare var AtriumDock: AtriumGen<"AtriumDock">; // app/dock.js
-declare var AtriumDockPending: AtriumGen<"AtriumDockPending">; // app/dock.js
-declare var AtriumDocTabs: AtriumGen<"AtriumDocTabs">; // app/doc-tabs.js
-declare var AtriumDocumentInspector: AtriumGen<"AtriumDocumentInspector">; // app/document-inspector.js
-declare var AtriumDocViews: AtriumGen<"AtriumDocViews">; // app/doc-views.js
-declare var AtriumDragReroute: AtriumGen<"AtriumDragReroute">; // app/drag-reroute.js
-declare var AtriumDrawing: AtriumGen<"AtriumDrawing">; // app/drawing.js
-declare var AtriumDrawingViews: AtriumGen<"AtriumDrawingViews">; // app/drawing-views.js
-declare var AtriumDRC: AtriumGen<"AtriumDRC">; // app/drc.js
-declare var AtriumDRCCerts: AtriumGen<"AtriumDRCCerts">; // app/drc-certs.js
-declare var AtriumDRCCerts: AtriumGen<"AtriumDRCCerts">; // app/drc-certs.js
-declare var AtriumDRCFixes: AtriumGen<"AtriumDRCFixes">; // app/drc-fixes.js
-declare var AtriumDRCInspector: AtriumGen<"AtriumDRCInspector">; // app/drc-inspector.js
-declare var AtriumDRCMarkers: AtriumGen<"AtriumDRCMarkers">; // app/drc-markers.js
-declare var AtriumDRCPours: AtriumGen<"AtriumDRCPours">; // app/drc-pours.js
-declare var AtriumDRCView: AtriumGen<"AtriumDRCView">; // app/drc-view.js
-declare var AtriumDRCWaivers: AtriumGen<"AtriumDRCWaivers">; // app/drc-waivers.js
-declare var AtriumDXF: AtriumGen<"AtriumDXF">; // app/dxf.js
-declare var AtriumDynamicSymbol: AtriumGen<"AtriumDynamicSymbol">; // app/dynamic-symbol.js
-declare var AtriumEagleExport: AtriumGen<"AtriumEagleExport">; // app/export-eagle.js
-declare var AtriumEagleImport: AtriumGen<"AtriumEagleImport">; // app/import-eagle.js
-declare var AtriumEasyEDAExport: AtriumGen<"AtriumEasyEDAExport">; // app/export-easyeda.js
-declare var AtriumEasyEDAImport: AtriumGen<"AtriumEasyEDAImport">; // app/import-easyeda.js
-declare var AtriumEasyEDAProWriter: AtriumGen<"AtriumEasyEDAProWriter">; // app/export-easyeda-pro.js
-declare var AtriumEasyEDAStandardWriter: AtriumGen<"AtriumEasyEDAStandardWriter">; // app/export-easyeda-standard.js
-declare var AtriumECO: AtriumGen<"AtriumECO">; // app/eco.js
-declare var AtriumEditorDemand: AtriumGen<"AtriumEditorDemand">; // app/editor-demand.js
-declare var AtriumEditorFiles: AtriumGen<"AtriumEditorFiles">; // app/editor-files.js
-declare var AtriumEditorKeyDialogs: AtriumGen<"AtriumEditorKeyDialogs">; // app/editor-key-dialogs.js
-declare var AtriumEditorKeys: AtriumGen<"AtriumEditorKeys">; // app/editor-keys.js
-declare var AtriumEditorWorkflows: AtriumGen<"AtriumEditorWorkflows">; // app/editor-workflows.js
-declare var AtriumEditPipeline: AtriumGen<"AtriumEditPipeline">; // app/edit-pipeline.js
-declare var AtriumEditSelection: AtriumGen<"AtriumEditSelection">; // app/edit-selection.js
-declare var AtriumEngine: AtriumGen<"AtriumEngine">; // app/engine-core.js
-declare var AtriumERC: AtriumGen<"AtriumERC">; // app/erc.js
-declare var AtriumExtensionDev: AtriumGen<"AtriumExtensionDev">; // app/extension-dev.js
-declare var AtriumExtensionHostWorker: AtriumGen<"AtriumExtensionHostWorker">; // app/extension-host-worker.js
-declare var AtriumExtensionNotebookHost: AtriumGen<"AtriumExtensionNotebookHost">; // app/extension-notebook-host.js
-declare var AtriumExtensionPalette: AtriumGen<"AtriumExtensionPalette">; // app/extension-palette.js
-declare var AtriumExtensionPaletteDeclarations: AtriumGen<"AtriumExtensionPaletteDeclarations">; // app/extension-palette-declarations.js
-declare var AtriumExtensionPaletteView: AtriumGen<"AtriumExtensionPaletteView">; // app/extension-palette-view.js
-declare var AtriumExtensionRegistry: AtriumGen<"AtriumExtensionRegistry">; // app/extension-registry.js
-declare var AtriumExtensions: AtriumGen<"AtriumExtensions">; // app/extensions.js
-declare var AtriumExtensionTemplate: AtriumGen<"AtriumExtensionTemplate">; // app/extension-template.js
-declare var AtriumExtensionWidgetDeclarations: AtriumGen<"AtriumExtensionWidgetDeclarations">; // app/extension-widget-declarations.js
-declare var AtriumExtensionWidgets: AtriumGen<"AtriumExtensionWidgets">; // app/extension-widgets.js
-declare var AtriumExternalTools: AtriumGen<"AtriumExternalTools">; // app/external-tools.js
-declare var AtriumFabOutputs: AtriumGen<"AtriumFabOutputs">; // app/fab-outputs.js
-declare var AtriumFabPresets: AtriumGen<"AtriumFabPresets">; // app/fab-presets.js (fab-presets)
-declare var AtriumFabProfiles: AtriumGen<"AtriumFabProfiles">; // app/fab-profiles.js
-declare var AtriumFanout: AtriumGen<"AtriumFanout">; // app/fanout.js
-declare var AtriumFieldSolver: AtriumGen<"AtriumFieldSolver">; // app/field-solver.js
-declare var AtriumFileHistory: AtriumGen<"AtriumFileHistory">; // app/file-history.js
-declare var AtriumFindReplace: AtriumGen<"AtriumFindReplace">; // app/find-replace.js
-declare var AtriumFlexDRC: AtriumGen<"AtriumFlexDRC">; // app/flex-drc.js
-declare var AtriumFlexFold: AtriumGen<"AtriumFlexFold">; // app/flex-fold.js
-declare var AtriumFolderCopperWorkerSource: AtriumGen<"AtriumFolderCopperWorkerSource">; // app/folder-copper-worker-source.js
-declare var AtriumFolderDrafts: AtriumGen<"AtriumFolderDrafts">; // app/folder-drafts.js
-declare var AtriumFolderProject: AtriumGen<"AtriumFolderProject">; // app/folder-project.js
-declare var AtriumFolderProjectEngine: AtriumGen<"AtriumFolderProjectEngine">; // app/folder-project-engine.js
-declare var AtriumFolderProjectUI: AtriumGen<"AtriumFolderProjectUI">; // app/folder-project-ui.js
-declare var AtriumFolderProjectWorkerSource: AtriumGen<"AtriumFolderProjectWorkerSource">; // app/folder-project-worker-source.js
-declare var AtriumFootprintEditor: AtriumGen<"AtriumFootprintEditor">; // app/footprint-editor.js
-declare var AtriumFootprintPackages: AtriumGen<"AtriumFootprintPackages">; // app/footprint-packages.js
-declare var AtriumFootprintWizard: AtriumGen<"AtriumFootprintWizard">; // app/footprint-wizard.js
-declare var AtriumForeignDrafts: AtriumGen<"AtriumForeignDrafts">; // app/foreign-drafts.js
-declare var AtriumForeignDraftUI: AtriumGen<"AtriumForeignDraftUI">; // app/foreign-draft-ui.js
-declare var AtriumFormat2: AtriumGen<"AtriumFormat2">; // app/format-2-codec.js
-declare var AtriumFormat2Closure: AtriumGen<"AtriumFormat2Closure">; // app/format-2-closure.js
-declare var AtriumFormat2Git: AtriumGen<"AtriumFormat2Git">; // app/format-2-git.js
-declare var AtriumFormat2MergeDriver: AtriumGen<"AtriumFormat2MergeDriver">; // app/format-2-git.js
-declare var AtriumFormat2Model: AtriumGen<"AtriumFormat2Model">; // app/format-2-model.js
-declare var AtriumFormat2Models: AtriumGen<"AtriumFormat2Models">; // app/format-2-models.js
-declare var AtriumFormat2Units: AtriumGen<"AtriumFormat2Units">; // app/format-2-units.js
-declare var AtriumFormat2Upgrades: AtriumGen<"AtriumFormat2Upgrades">; // app/format-2-upgrades.js
-declare var AtriumFormat2Values: AtriumGen<"AtriumFormat2Values">; // app/format-2-values.js
-declare var AtriumFormat2Worker: AtriumGen<"AtriumFormat2Worker">; // app/format-2-worker.js
-declare var AtriumFrameConversion: AtriumGen<"AtriumFrameConversion">; // app/frame-conversion.js
-declare var AtriumGenericParts: AtriumGen<"AtriumGenericParts">; // app/generic-parts.js
-declare var AtriumGenericPartsUI: AtriumGen<"AtriumGenericPartsUI">; // app/generic-parts-ui.js
-declare var AtriumGeometry: AtriumGen<"AtriumGeometry">; // app/geometry.js
-declare var AtriumGit: AtriumGen<"AtriumGit">; // app/git-picker.js
-declare var AtriumGitPicker: AtriumGen<"AtriumGitPicker">; // app/git-picker.js
-declare var AtriumGroupLibrary: AtriumGen<"AtriumGroupLibrary">; // app/group-library.js
-declare var AtriumGroupLibraryUI: AtriumGen<"AtriumGroupLibraryUI">; // app/group-library-ui.js
-declare var AtriumGroupLocal: AtriumGen<"AtriumGroupLocal">; // app/group-library-local.js
-declare var AtriumGroupSync: AtriumGen<"AtriumGroupSync">; // app/group-library-sync.js
-declare var AtriumGuides: AtriumGen<"AtriumGuides">; // app/smart-guides.js
-declare var AtriumHDI: AtriumGen<"AtriumHDI">; // app/hdi.js
-declare var AtriumHierarchy: AtriumGen<"AtriumHierarchy">; // app/hierarchy.js
-declare var AtriumClipboardMedia: AtriumGen<"AtriumClipboardMedia">; // app/clipboard-media.js
-declare var AtriumHistoryArtwork: AtriumGen<"AtriumHistoryArtwork">; // app/history-artwork.js
-declare var AtriumHistoryEdits: AtriumGen<"AtriumHistoryEdits">; // app/history-edits.js
-declare var AtriumViewsPanel: AtriumGen<"AtriumViewsPanel">; // app/project/views-panel.js
-declare var AtriumVisualHistory: AtriumGen<"AtriumVisualHistory">; // app/visual-history.js
-declare var AtriumHistoryPanel: AtriumGen<"AtriumHistoryPanel">; // app/history-panel.js
-declare var AtriumHistorySession: AtriumGen<"AtriumHistorySession">; // app/history-session.js
-declare var AtriumHistorySource: AtriumGen<"AtriumHistorySource">; // app/project-history-source.js
-declare var AtriumHistorySummary: AtriumGen<"AtriumHistorySummary">; // app/project-history-summary.js
-declare var AtriumI18n: AtriumGen<"AtriumI18n">; // app/i18n.js
-declare var AtriumI18nCore: AtriumGen<"AtriumI18nCore">; // app/i18n-core.js
-declare var AtriumI18nDOM: AtriumGen<"AtriumI18nDOM">; // app/i18n-dom.js
-declare var AtriumIDF: AtriumGen<"AtriumIDF">; // app/mcad-idf.js
-declare var AtriumIdle: AtriumGen<"AtriumIdle">; // app/idle.js
-declare var AtriumIDX: AtriumGen<"AtriumIDX">; // app/mcad-idx.js
-declare var AtriumImpedance: AtriumGen<"AtriumImpedance">; // app/impedance.js
-declare var AtriumImpedanceChecks: AtriumGen<"AtriumImpedanceChecks">; // app/impedance-checks.js
-declare var AtriumImpedancePlan: AtriumGen<"AtriumImpedancePlan">; // app/impedance-plan.js
-declare var AtriumImport: AtriumGen<"AtriumImport">; // app/import-worker-client.js
-declare var AtriumImportExport: AtriumGen<"AtriumImportExport">; // app/import-export.js
-declare var AtriumImportFormats: AtriumGen<"AtriumImportFormats">; // app/sexpr.js
-declare var AtriumImportLink: AtriumGen<"AtriumImportLink">; // app/import-link.js
-declare var AtriumImportReports: AtriumGen<"AtriumImportReports">;
-declare var AtriumImportRules: AtriumGen<"AtriumImportRules">; // app/import-rules.js
-declare var AtriumImportSaveView: AtriumGen<"AtriumImportSaveView">; // app/import-save-view.js
-declare var AtriumImportSidecars: AtriumGen<"AtriumImportSidecars">; // app/import-sidecars.js
-declare var AtriumInsights: AtriumGen<"AtriumInsights">; // app/insights.js
-declare var AtriumInsightsIntent: AtriumGen<"AtriumInsightsIntent">; // app/insights-intent.js
-declare var AtriumInsightsPCB: AtriumGen<"AtriumInsightsPCB">; // app/insights-pcb.js
-declare var AtriumInsightsSch: AtriumGen<"AtriumInsightsSch">; // app/insights-sch.js
-declare var AtriumInsightsUI: AtriumGen<"AtriumInsightsUI">; // app/insights-ui.js
-declare var AtriumIO: Partial<AtriumIOAPI>; // File controls and the Altium reader load independently.
-declare var AtriumIPC2152: AtriumGen<"AtriumIPC2152">; // app/ipc2152.js
-declare var AtriumIPC2581: AtriumGen<"AtriumIPC2581">; // app/ipc2581.js
-declare var AtriumKeymap: AtriumGen<"AtriumKeymap">; // app/keymap.js
-declare var AtriumKeymapEditor: AtriumGen<"AtriumKeymapEditor">; // app/keymap-editor.js
-declare var AtriumKeymapPresets: AtriumGen<"AtriumKeymapPresets">; // app/keymap-presets.js
-declare var AtriumKiCad: AtriumGen<"AtriumKiCad">; // app/kicad-export.js
-declare var AtriumKiCadImport: AtriumGen<"AtriumKiCadImport">; // app/import-kicad.js
-declare var AtriumKiCadModels: AtriumGen<"AtriumKiCadModels">;
-declare var AtriumKiCadSchematic: AtriumGen<"AtriumKiCadSchematic">; // app/kicad-schematic.js
-declare var AtriumLabs: AtriumGen<"AtriumLabs">; // app/labs.js
-declare var AtriumLasso: AtriumGen<"AtriumLasso">; // app/lasso.js
-declare var AtriumLayerSets: AtriumGen<"AtriumLayerSets">; // app/layer-sets.js
-declare var AtriumLazy: AtriumLazyAPI; // app/lazy.js (hand-typed above)
-declare var AtriumLength: AtriumGen<"AtriumLength">; // app/length-tuning.js
-declare var AtriumLibrary: AtriumGen<"AtriumLibrary">; // app/library-panel.js
-declare var AtriumLibraryDiff: AtriumGen<"AtriumLibraryDiff">; // app/library-diff.js
-declare var AtriumLibraryEditor: AtriumGen<"AtriumLibraryEditor">; // app/library-editor.js
-declare var AtriumLibraryFamiliesUI: AtriumGen<"AtriumLibraryFamiliesUI">; // app/library-families-ui.js
-declare var AtriumLibraryImportAltium: AtriumGen<"AtriumLibraryImportAltium">; // app/library-import-altium.js
-declare var AtriumLibraryImportKiCad: AtriumGen<"AtriumLibraryImportKiCad">; // app/library-import-kicad.js
-declare var AtriumLibrarySources: AtriumGen<"AtriumLibrarySources">; // app/library-sources.js
-declare var AtriumLibrarySourcesUI: AtriumGen<"AtriumLibrarySourcesUI">; // app/library-sources-ui.js
-declare var AtriumLibraryStore: AtriumGen<"AtriumLibraryStore">; // app/library-store.js
-declare var AtriumLoadTranslator: AtriumGen<"AtriumLoadTranslator">; // app/import-worker.js
-declare var AtriumLogo: AtriumGen<"AtriumLogo">; // app/logo-creator.js
-declare var AtriumMacros: AtriumGen<"AtriumMacros">; // app/butter-macros.js
-declare var AtriumMarkup: AtriumGen<"AtriumMarkup">; // app/review-notes-model.js
-declare var AtriumMaskOpenings: AtriumGen<"AtriumMaskOpenings">; // app/pcb/mask-openings.js
-declare var AtriumMath: AtriumGen<"AtriumMath">; // app/math.js
-declare var AtriumMathEditor: AtriumGen<"AtriumMathEditor">; // app/math-editor.js
-declare var AtriumMathFont: AtriumGen<"AtriumMathFont">; // app/math-font.js
-declare var AtriumMathPDF: AtriumGen<"AtriumMathPDF">; // app/math-pdf.js
-declare var AtriumMathTex: AtriumGen<"AtriumMathTex">; // app/math-tex.js
-declare var AtriumMCAD: AtriumGen<"AtriumMCAD">; // app/mcad.js
-declare var AtriumMCADPanel: AtriumGen<"AtriumMCADPanel">; // app/mcad-panel.js
-declare var AtriumMCADStep: AtriumGen<"AtriumMCADStep">; // app/mcad-step.js
-declare var AtriumMerge3: AtriumGen<"AtriumMerge3">; // app/merge3.js
-declare var AtriumMergeDriver: AtriumGen<"AtriumMergeDriver">; // app/merge3.js
-declare var AtriumMergeUI: AtriumGen<"AtriumMergeUI">; // app/merge-ui.js
-declare var AtriumMessages: AtriumGen<"AtriumMessages">; // app/messages.js
-declare var AtriumMinimap: AtriumGen<"AtriumMinimap">; // app/minimap.js
-declare var AtriumMotion: AtriumGen<"AtriumMotion">; // app/motion.js
-declare var AtriumMotionUI: AtriumGen<"AtriumMotionUI">; // app/ui/motion.js
-declare var AtriumMultichannel: AtriumGen<"AtriumMultichannel">; // app/multichannel.js
-declare var AtriumMultiRoute: AtriumGen<"AtriumMultiRoute">; // app/multi-route.js
-declare var AtriumNaming: AtriumGen<"AtriumNaming">; // app/naming.js
-declare var AtriumNavCommon: AtriumGen<"AtriumNavCommon">; // app/nav-common.js
-declare var AtriumNavHost: AtriumGen<"AtriumNavHost">; // app/editor.js
-type AtriumResolvedGeometryAPI = import("../app/pcb/resolved-geometry").ResolvedBoardGeometry | undefined;
+declare var Waffle3D: WaffleGen<"Waffle3D">; // app/view3d.js
+declare var WaffleAbout: WaffleGen<"WaffleAbout">; // app/about.js
+declare var WaffleInputDiagnostics: WaffleGen<"WaffleInputDiagnostics">; // app/input-diagnostics.js
+declare var WaffleActiveBar: WaffleGen<"WaffleActiveBar">; // app/active-bar.js
+declare var WaffleActiveBarMenu: WaffleGen<"WaffleActiveBarMenu">; // app/active-bar-menu.js
+declare var WaffleAI: WaffleGen<"WaffleAI">; // app/ai.js
+declare var WaffleAltiumBridge: WaffleGen<"WaffleAltiumBridge">; // app/altium-bridge.js
+declare var WaffleAltiumExport: WaffleGen<"WaffleAltiumExport">; // app/altium-export.js
+declare var WaffleAltiumIds: WaffleGen<"WaffleAltiumIds">; // app/altium-ids.js
+declare var WaffleAltiumIO: Pick<WaffleIOAPI, "read" | "streams" | "modelLinks" | "modelNotes">; // app/io.js
+declare var WaffleAltiumKeys: WaffleGen<"WaffleAltiumKeys">; // app/altium-keys.js
+declare var WaffleAltiumProjectExport: WaffleGen<"WaffleAltiumProjectExport">;
+declare var WaffleAltiumRules: WaffleGen<"WaffleAltiumRules">; // app/packages/drc/altium-rules.js
+declare var WaffleAltiumStackup: WaffleGen<"WaffleAltiumStackup">; // app/packages/import-export-altium/altium-stackup.js
+declare var WaffleAltiumTools: WaffleGen<"WaffleAltiumTools">; // app/altium-tools.js
+declare var WaffleAltiumTypefaces: WaffleGen<"WaffleAltiumTypefaces">; // app/altium-typefaces.js
+declare var WaffleAnnotate: WaffleGen<"WaffleAnnotate">; // app/annotate.js
+declare var WaffleAPI: WaffleGen<"WaffleAPI">; // app/atrium-api.js
+declare var WaffleArrange: WaffleGen<"WaffleArrange">; // app/arrange.js
+declare var WaffleAutoplace: WaffleGen<"WaffleAutoplace">; // app/autoplace.js
+declare var WaffleAutorouter: WaffleGen<"WaffleAutorouter">; // app/autorouter.js
+declare var WaffleAutorouterV2: WaffleGen<"WaffleAutorouterV2">; // app/autorouter-v2.js
+declare var WaffleAutorouterWorker: WaffleGen<"WaffleAutorouterWorker">; // app/autorouter-worker.js
+declare var WaffleAutosave: WaffleGen<"WaffleAutosave">; // app/autosave.js
+declare var WaffleBase64: WaffleGen<"WaffleBase64">; // app/base64.js
+declare var WaffleBlame: WaffleGen<"WaffleBlame">; // app/blame.js
+declare var WaffleBlocks: WaffleGen<"WaffleBlocks">; // app/blocks.js
+declare var WaffleBoardShape: WaffleGen<"WaffleBoardShape"> & Partial<WaffleGen<"WaffleBoardShapeAuthoring">>; // app/board-shape-core.js
+declare var WaffleBoardShapeAuthoring: WaffleGen<"WaffleBoardShapeAuthoring">; // app/board-shape.js
+declare var WaffleBoardShapeEditing: WaffleGen<"WaffleBoardShapeEditing">; // app/board-shape-editing.js
+declare var WaffleBoardShapeSources: WaffleGen<"WaffleBoardShapeSources">; // app/board-shape-sources.js
+declare var WaffleBoardShapeUI: WaffleGen<"WaffleBoardShapeUI">; // app/board-shape-ui.js
+declare var WaffleBOM: WaffleGen<"WaffleBOM">; // app/bom.js
+declare var WaffleBOMOptimiser: WaffleGen<"WaffleBOMOptimiser">; // app/bom-optimiser.js
+declare var WaffleBrowserImportExport: WaffleGen<"WaffleBrowserImportExport">; // app/import-export-browser.js
+declare var WaffleBrowserProject: WaffleGen<"WaffleBrowserProject">; // app/browser-project.js
+declare var WaffleBusRoute: WaffleGen<"WaffleBusRoute">; // app/bus-route.js
+declare var WaffleButter: WaffleGen<"WaffleButter">; // app/butter.js
+declare var WaffleButterCatalog: WaffleGen<"WaffleButterCatalog">; // app/butter-catalog.js
+declare var WaffleButterEditor: WaffleGen<"WaffleButterEditor">; // app/butter-editor.js
+declare var WaffleCalc: WaffleGen<"WaffleCalc">; // app/calculators.js
+declare var WaffleCalculationActions: WaffleGen<"WaffleCalculationActions">; // app/calculation-actions.js
+declare var WaffleCalculationChecks: WaffleGen<"WaffleCalculationChecks">; // app/calculation-checks.js
+declare var WaffleCalculationCore: WaffleGen<"WaffleCalculationCore">; // app/calculation-core.js
+declare var WaffleCalculationDesign: WaffleGen<"WaffleCalculationDesign">; // app/calculation-design.js
+declare var WaffleCalculationDisplay: WaffleGen<"WaffleCalculationDisplay">; // app/calculation-display.js
+declare var WaffleCalculationGraph: WaffleGen<"WaffleCalculationGraph">; // app/calculation-graph.js
+declare var WaffleCalculationHelpers: WaffleGen<"WaffleCalculationHelpers">; // app/calculation-helpers.js
+declare var WaffleCalculationIntent: WaffleGen<"WaffleCalculationIntent">; // app/calculation-intent.js
+declare var WaffleCalculationRecords: WaffleGen<"WaffleCalculationRecords">; // app/calculation-records.js
+declare var WaffleCalculations: WaffleGen<"WaffleCalculations">; // app/calculations.js
+declare var WaffleCalculationSheet: WaffleGen<"WaffleCalculationSheet">; // app/calculation-sheet.js
+declare var WaffleCalculationWorkerSource: WaffleGen<"WaffleCalculationWorkerSource">; // app/calculation-worker-source.js
+declare var WaffleCalculatorContext: WaffleGen<"WaffleCalculatorContext">; // app/calculator-context.js
+declare var WaffleCalculatorPanel: WaffleGen<"WaffleCalculatorPanel">; // app/calculator-panel.js
+declare var WaffleCamera: WaffleGen<"WaffleCamera">; // app/camera.js
+declare var WaffleCanvas: WaffleGen<"WaffleCanvas">; // app/canvas.js
+declare var WaffleCanvasBoardBatches: WaffleGen<"WaffleCanvasBoardBatches">; // app/canvas-board-batches.js
+declare var WaffleCanvasFast: WaffleGen<"WaffleCanvasFast">; // app/canvas-fast.js
+declare var WaffleCanvasGPU: WaffleGen<"WaffleCanvasGPU">; // app/canvas-gpu.js
+declare var WaffleCanvasGPUPref: WaffleGen<"WaffleCanvasGPUPref">; // app/canvas-gpu-pref.js
+declare var WaffleCanvasInput: WaffleGen<"WaffleCanvasInput">;
+declare var WaffleCatalogue: WaffleGen<"WaffleCatalogue">; // app/catalogue.js
+declare var WaffleChecks: WaffleGen<"WaffleChecks">; // app/checks.js
+declare var WaffleChecksCross: WaffleGen<"WaffleChecksCross">; // app/checks-cross.js
+declare var WaffleClipHistory: WaffleGen<"WaffleClipHistory">; // app/clip-history.js
+declare var WaffleCollabCRDT: WaffleGen<"WaffleCollabCRDT">; // app/collab-crdt.js
+declare var WaffleCollabCursors: WaffleGen<"WaffleCollabCursors">; // app/collab-cursors.js
+declare var WaffleCollabLock: WaffleGen<"WaffleCollabLock">; // app/collab-lock.js
+declare var WaffleCollabObjectMotion: WaffleGen<"WaffleCollabObjectMotion">; // app/collab-object-motion.js
+declare var WaffleCollabPair: WaffleGen<"WaffleCollabPair">; // app/collab-pair.js
+declare var WaffleCollabPresence: WaffleGen<"WaffleCollabPresence">; // app/collab-presence.js
+declare var WaffleCollabTransport: WaffleGen<"WaffleCollabTransport">; // app/collab-transport.js
+declare var WaffleCollision3D: WaffleGen<"WaffleCollision3D">; // app/collision-3d.js
+declare var WaffleCommandBar: WaffleGen<"WaffleCommandBar">; // app/command-bar.js
+declare var WaffleCommandsHeadless: WaffleGen<"WaffleCommandsHeadless">; // app/commands-headless.js
+declare var WaffleComponentClasses: WaffleGen<"WaffleComponentClasses">; // app/component-classes.js
+declare var WaffleComponentFamilies: WaffleGen<"WaffleComponentFamilies">; // app/component-families.js
+declare var WaffleComponentMatch: WaffleGen<"WaffleComponentMatch">; // app/component-match.js
+declare var WaffleConnectionPreview: WaffleGen<"WaffleConnectionPreview">; // app/connection-preview.js
+declare var WaffleConnectionThumbnails: WaffleGen<"WaffleConnectionThumbnails">; // app/connection-thumbnails.js
+declare var WaffleConnectivity: WaffleConnectivityAPI; // app/connectivity.js (hand-typed above)
+declare var WaffleConnectivityLive: WaffleGen<"WaffleConnectivityLive">; // app/connectivity-live.js
+declare var WaffleConnectorGen: WaffleGen<"WaffleConnectorGen">; // app/connector-gen.js
+declare var WaffleConstraints: WaffleGen<"WaffleConstraints">; // app/constraints.js
+declare var WaffleContextMenu: WaffleGen<"WaffleContextMenu">; // app/context-menu.js
+declare var WaffleCopperSolver: WaffleGen<"WaffleCopperSolver">; // app/shared/geometry-graphics/copper-solver.js
+declare var WaffleCreepage: WaffleGen<"WaffleCreepage">; // app/creepage.js
+declare var WaffleCrossProbe: WaffleGen<"WaffleCrossProbe">; // app/crossprobe.js
+declare var WaffleDesignatorPlan: WaffleGen<"WaffleDesignatorPlan">; // app/designator-plan.js
+declare var WaffleDesignators: WaffleGen<"WaffleDesignators">; // app/designator-place.js
+declare var WaffleDesignQuery: WaffleGen<"WaffleDesignQuery">;
+declare var WaffleDesignQueryContext: WaffleGen<"WaffleDesignQueryContext">;
+declare var WaffleDesignQueryGeometry: WaffleGen<"WaffleDesignQueryGeometry">; // app/design-query-geometry.js
+declare var WaffleDesignQueryIndex: WaffleGen<"WaffleDesignQueryIndex">;
+declare var WaffleDesignQueryParser: WaffleGen<"WaffleDesignQueryParser">;
+declare var WaffleDesignQueryRecord: WaffleGen<"WaffleDesignQueryRecord">; // app/design-query-record.js
+declare var WaffleDesignQueryWorkerModules: readonly (readonly [name: string, file: string])[];
+declare var WaffleDesignReader: WaffleGen<"WaffleDesignReader">; // app/design-reader.js
+declare var WaffleDesignReview: WaffleGen<"WaffleDesignReview">; // app/design-review.js
+declare var WaffleDFA: WaffleGen<"WaffleDFA">; // app/dfa.js
+declare var WaffleDFM: WaffleGen<"WaffleDFM">; // app/dfm.js
+declare var WaffleDiagnostics: WaffleGen<"WaffleDiagnostics">; // app/diagnostics.js
+declare var WaffleDiff: WaffleGen<"WaffleDiff">; // app/diff.js
+declare var WaffleDiffExport: WaffleGen<"WaffleDiffExport">; // app/diff-export.js
+declare var WaffleDiffModel: WaffleGen<"WaffleDiffModel">; // app/diff-model.js
+declare var WaffleDiffPair: WaffleGen<"WaffleDiffPair">; // app/diffpair.js
+declare var WaffleDiffProps: WaffleGen<"WaffleDiffProps">; // app/diff-props.js
+declare var WaffleDiffView: WaffleGen<"WaffleDiffView">; // app/diff-view.js
+declare var WaffleDiffWorker: WaffleGen<"WaffleDiffWorker">; // app/diff-worker.js
+declare var WaffleDock: WaffleGen<"WaffleDock">; // app/dock.js
+declare var WaffleDockPending: WaffleGen<"WaffleDockPending">; // app/dock.js
+declare var WaffleDocTabs: WaffleGen<"WaffleDocTabs">; // app/doc-tabs.js
+declare var WaffleDocumentInspector: WaffleGen<"WaffleDocumentInspector">; // app/document-inspector.js
+declare var WaffleDocViews: WaffleGen<"WaffleDocViews">; // app/doc-views.js
+declare var WaffleDragReroute: WaffleGen<"WaffleDragReroute">; // app/drag-reroute.js
+declare var WaffleDrawing: WaffleGen<"WaffleDrawing">; // app/drawing.js
+declare var WaffleDrawingViews: WaffleGen<"WaffleDrawingViews">; // app/drawing-views.js
+declare var WaffleDRC: WaffleGen<"WaffleDRC">; // app/drc.js
+declare var WaffleDRCCerts: WaffleGen<"WaffleDRCCerts">; // app/drc-certs.js
+declare var WaffleDRCCerts: WaffleGen<"WaffleDRCCerts">; // app/drc-certs.js
+declare var WaffleDRCFixes: WaffleGen<"WaffleDRCFixes">; // app/drc-fixes.js
+declare var WaffleDRCInspector: WaffleGen<"WaffleDRCInspector">; // app/drc-inspector.js
+declare var WaffleDRCMarkers: WaffleGen<"WaffleDRCMarkers">; // app/drc-markers.js
+declare var WaffleDRCPours: WaffleGen<"WaffleDRCPours">; // app/drc-pours.js
+declare var WaffleDRCOnline: WaffleGen<"WaffleDRCOnline">; // app/packages/drc/drc-online.js
+declare var WaffleDRCWorker: WaffleGen<"WaffleDRCWorker">; // app/packages/drc/drc-worker.js
+declare var WaffleDRCWorkerSource: string; // app/drc-worker-source.js
+declare var WaffleDRCView: WaffleGen<"WaffleDRCView">; // app/drc-view.js
+declare var WaffleDRCWaivers: WaffleGen<"WaffleDRCWaivers">; // app/drc-waivers.js
+declare var WaffleDXF: WaffleGen<"WaffleDXF">; // app/dxf.js
+declare var WaffleDynamicSymbol: WaffleGen<"WaffleDynamicSymbol">; // app/dynamic-symbol.js
+declare var WaffleEagleExport: WaffleGen<"WaffleEagleExport">; // app/export-eagle.js
+declare var WaffleEagleImport: WaffleGen<"WaffleEagleImport">; // app/import-eagle.js
+declare var WaffleEasyEDAExport: WaffleGen<"WaffleEasyEDAExport">; // app/export-easyeda.js
+declare var WaffleEasyEDAImport: WaffleGen<"WaffleEasyEDAImport">; // app/import-easyeda.js
+declare var WaffleEasyEDAProWriter: WaffleGen<"WaffleEasyEDAProWriter">; // app/export-easyeda-pro.js
+declare var WaffleEasyEDAStandardWriter: WaffleGen<"WaffleEasyEDAStandardWriter">; // app/export-easyeda-standard.js
+declare var WaffleECO: WaffleGen<"WaffleECO">; // app/eco.js
+declare var WaffleECOFindings: WaffleGen<"WaffleECOFindings">; // app/packages/eco-netlist/eco-findings.js
+declare var WaffleECOWorker: WaffleGen<"WaffleECOWorker">; // app/packages/eco-netlist/eco-worker.js
+declare var WaffleEditorDemand: WaffleGen<"WaffleEditorDemand">; // app/editor-demand.js
+declare var WaffleEditorFiles: WaffleGen<"WaffleEditorFiles">; // app/editor-files.js
+declare var WaffleEditorKeyDialogs: WaffleGen<"WaffleEditorKeyDialogs">; // app/editor-key-dialogs.js
+declare var WaffleEditorKeys: WaffleGen<"WaffleEditorKeys">; // app/editor-keys.js
+declare var WaffleEditorWorkflows: WaffleGen<"WaffleEditorWorkflows">; // app/editor-workflows.js
+declare var WaffleEditPipeline: WaffleGen<"WaffleEditPipeline">; // app/edit-pipeline.js
+declare var WaffleEditSelection: WaffleGen<"WaffleEditSelection">; // app/edit-selection.js
+declare var WaffleEngine: WaffleGen<"WaffleEngine">; // app/engine-core.js
+declare var WaffleERC: WaffleGen<"WaffleERC">; // app/erc.js
+declare var WaffleExtensionDev: WaffleGen<"WaffleExtensionDev">; // app/extension-dev.js
+declare var WaffleExtensionHostWorker: WaffleGen<"WaffleExtensionHostWorker">; // app/extension-host-worker.js
+declare var WaffleExtensionNotebookHost: WaffleGen<"WaffleExtensionNotebookHost">; // app/extension-notebook-host.js
+declare var WaffleExtensionPalette: WaffleGen<"WaffleExtensionPalette">; // app/extension-palette.js
+declare var WaffleExtensionPaletteDeclarations: WaffleGen<"WaffleExtensionPaletteDeclarations">; // app/extension-palette-declarations.js
+declare var WaffleExtensionPaletteView: WaffleGen<"WaffleExtensionPaletteView">; // app/extension-palette-view.js
+declare var WaffleExtensionRegistry: WaffleGen<"WaffleExtensionRegistry">; // app/extension-registry.js
+declare var WaffleExtensions: WaffleGen<"WaffleExtensions">; // app/extensions.js
+declare var WaffleExtensionTemplate: WaffleGen<"WaffleExtensionTemplate">; // app/extension-template.js
+declare var WaffleExtensionWidgetDeclarations: WaffleGen<"WaffleExtensionWidgetDeclarations">; // app/extension-widget-declarations.js
+declare var WaffleExtensionWidgets: WaffleGen<"WaffleExtensionWidgets">; // app/extension-widgets.js
+declare var WaffleExternalTools: WaffleGen<"WaffleExternalTools">; // app/external-tools.js
+declare var WaffleFabOutputs: WaffleGen<"WaffleFabOutputs">; // app/fab-outputs.js
+declare var WaffleFabPresets: WaffleGen<"WaffleFabPresets">; // app/fab-presets.js (fab-presets)
+declare var WaffleFabProfiles: WaffleGen<"WaffleFabProfiles">; // app/fab-profiles.js
+declare var WaffleFanout: WaffleGen<"WaffleFanout">; // app/fanout.js
+declare var WaffleFieldSolver: WaffleGen<"WaffleFieldSolver">; // app/field-solver.js
+declare var WaffleFileHistory: WaffleGen<"WaffleFileHistory">; // app/file-history.js
+declare var WaffleFindReplace: WaffleGen<"WaffleFindReplace">; // app/find-replace.js
+declare var WaffleFlexDRC: WaffleGen<"WaffleFlexDRC">; // app/flex-drc.js
+declare var WaffleFlexFold: WaffleGen<"WaffleFlexFold">; // app/flex-fold.js
+declare var WaffleFolderCopperWorkerSource: WaffleGen<"WaffleFolderCopperWorkerSource">; // app/folder-copper-worker-source.js
+declare var WaffleFolderDrafts: WaffleGen<"WaffleFolderDrafts">; // app/folder-drafts.js
+declare var WaffleFolderProject: WaffleGen<"WaffleFolderProject">; // app/folder-project.js
+declare var WaffleFolderProjectEngine: WaffleGen<"WaffleFolderProjectEngine">; // app/folder-project-engine.js
+declare var WaffleFolderProjectUI: WaffleGen<"WaffleFolderProjectUI">; // app/folder-project-ui.js
+declare var WaffleFolderProjectWorkerSource: WaffleGen<"WaffleFolderProjectWorkerSource">; // app/folder-project-worker-source.js
+declare var WaffleFootprintEditor: WaffleGen<"WaffleFootprintEditor">; // app/footprint-editor.js
+declare var WaffleFootprintPackages: WaffleGen<"WaffleFootprintPackages">; // app/footprint-packages.js
+declare var WaffleFootprintWizard: WaffleGen<"WaffleFootprintWizard">; // app/footprint-wizard.js
+declare var WaffleForeignDrafts: WaffleGen<"WaffleForeignDrafts">; // app/foreign-drafts.js
+declare var WaffleForeignDraftUI: WaffleGen<"WaffleForeignDraftUI">; // app/foreign-draft-ui.js
+declare var WaffleFormat2: WaffleGen<"WaffleFormat2">; // app/format-2-codec.js
+declare var WaffleFormat2Closure: WaffleGen<"WaffleFormat2Closure">; // app/format-2-closure.js
+declare var WaffleFormat2Git: WaffleGen<"WaffleFormat2Git">; // app/format-2-git.js
+declare var WaffleFormat2MergeDriver: WaffleGen<"WaffleFormat2MergeDriver">; // app/format-2-git.js
+declare var WaffleFormat2Model: WaffleGen<"WaffleFormat2Model">; // app/format-2-model.js
+declare var WaffleFormat2Models: WaffleGen<"WaffleFormat2Models">; // app/format-2-models.js
+declare var WaffleFormat2Units: WaffleGen<"WaffleFormat2Units">; // app/format-2-units.js
+declare var WaffleFormat2Upgrades: WaffleGen<"WaffleFormat2Upgrades">; // app/format-2-upgrades.js
+declare var WaffleFormat2Values: WaffleGen<"WaffleFormat2Values">; // app/format-2-values.js
+declare var WaffleFormat2Worker: WaffleGen<"WaffleFormat2Worker">; // app/format-2-worker.js
+declare var WaffleFrameConversion: WaffleGen<"WaffleFrameConversion">; // app/frame-conversion.js
+declare var WaffleGenericParts: WaffleGen<"WaffleGenericParts">; // app/generic-parts.js
+declare var WaffleGenericPartsUI: WaffleGen<"WaffleGenericPartsUI">; // app/generic-parts-ui.js
+declare var WaffleGeometry: WaffleGen<"WaffleGeometry">; // app/geometry.js
+declare var WaffleGerberDiff: WaffleGen<"WaffleGerberDiff">; // app/packages/fab-outputs/gerber-diff.js
+declare var WaffleGerberOverlay: WaffleGen<"WaffleGerberOverlay">; // app/packages/fab-outputs/gerber-overlay.js
+declare var WaffleGerberParser: WaffleGen<"WaffleGerberParser">; // app/packages/fab-outputs/gerber-parse.js
+declare var WaffleGerberViewer: WaffleGen<"WaffleGerberViewer">; // app/packages/fab-outputs/gerber-view.js
+declare var WaffleGit: WaffleGen<"WaffleGit">; // app/git-picker.js
+declare var WaffleGitPicker: WaffleGen<"WaffleGitPicker">; // app/git-picker.js
+declare var WaffleGroupLibrary: WaffleGen<"WaffleGroupLibrary">; // app/group-library.js
+declare var WaffleGroupLibraryUI: WaffleGen<"WaffleGroupLibraryUI">; // app/group-library-ui.js
+declare var WaffleGroupLocal: WaffleGen<"WaffleGroupLocal">; // app/group-library-local.js
+declare var WaffleGroupSync: WaffleGen<"WaffleGroupSync">; // app/group-library-sync.js
+declare var WaffleGuides: WaffleGen<"WaffleGuides">; // app/smart-guides.js
+declare var WaffleHDI: WaffleGen<"WaffleHDI">; // app/hdi.js
+declare var WaffleHierarchy: WaffleGen<"WaffleHierarchy">; // app/hierarchy.js
+declare var WaffleClipboardMedia: WaffleGen<"WaffleClipboardMedia">; // app/clipboard-media.js
+declare var WaffleHistoryArtwork: WaffleGen<"WaffleHistoryArtwork">; // app/history-artwork.js
+declare var WaffleHistoryEdits: WaffleGen<"WaffleHistoryEdits">; // app/history-edits.js
+declare var WaffleViewsPanel: WaffleGen<"WaffleViewsPanel">; // app/packages/slides-views/views-panel.js
+declare var WaffleVisualHistory: WaffleGen<"WaffleVisualHistory">; // app/visual-history.js
+declare var WaffleHistoryPanel: WaffleGen<"WaffleHistoryPanel">; // app/history-panel.js
+declare var WaffleHistorySession: WaffleGen<"WaffleHistorySession">; // app/history-session.js
+declare var WaffleHistorySource: WaffleGen<"WaffleHistorySource">; // app/project-history-source.js
+declare var WaffleHistorySummary: WaffleGen<"WaffleHistorySummary">; // app/project-history-summary.js
+declare var WaffleI18n: WaffleGen<"WaffleI18n">; // app/i18n.js
+declare var WaffleI18nCore: WaffleGen<"WaffleI18nCore">; // app/i18n-core.js
+declare var WaffleI18nDOM: WaffleGen<"WaffleI18nDOM">; // app/i18n-dom.js
+declare var WaffleIDF: WaffleGen<"WaffleIDF">; // app/mcad-idf.js
+declare var WaffleIdle: WaffleGen<"WaffleIdle">; // app/idle.js
+declare var WaffleIDX: WaffleGen<"WaffleIDX">; // app/mcad-idx.js
+declare var WaffleImpedance: WaffleGen<"WaffleImpedance">; // app/impedance.js
+declare var WaffleImpedanceChecks: WaffleGen<"WaffleImpedanceChecks">; // app/impedance-checks.js
+declare var WaffleImpedancePlan: WaffleGen<"WaffleImpedancePlan">; // app/impedance-plan.js
+declare var WaffleImport: WaffleGen<"WaffleImport">; // app/import-worker-client.js
+declare var WaffleImportExport: WaffleGen<"WaffleImportExport">; // app/import-export.js
+declare var WaffleImportFormats: WaffleGen<"WaffleImportFormats">; // app/sexpr.js
+declare var WaffleImportLink: WaffleGen<"WaffleImportLink">; // app/import-link.js
+declare var WaffleImportReports: WaffleGen<"WaffleImportReports">;
+declare var WaffleImportRules: WaffleGen<"WaffleImportRules">; // app/import-rules.js
+declare var WaffleImportSaveView: WaffleGen<"WaffleImportSaveView">; // app/import-save-view.js
+declare var WaffleImportSidecars: WaffleGen<"WaffleImportSidecars">; // app/import-sidecars.js
+declare var WaffleInsights: WaffleGen<"WaffleInsights">; // app/insights.js
+declare var WaffleInsightsIntent: WaffleGen<"WaffleInsightsIntent">; // app/insights-intent.js
+declare var WaffleInsightsPCB: WaffleGen<"WaffleInsightsPCB">; // app/insights-pcb.js
+declare var WaffleInsightsSch: WaffleGen<"WaffleInsightsSch">; // app/insights-sch.js
+declare var WaffleInsightsUI: WaffleGen<"WaffleInsightsUI">; // app/insights-ui.js
+declare var WaffleIO: Partial<WaffleIOAPI>; // File controls and the Altium reader load independently.
+declare var WaffleIPC2152: WaffleGen<"WaffleIPC2152">; // app/ipc2152.js
+declare var WaffleIPC2581: WaffleGen<"WaffleIPC2581">; // app/ipc2581.js
+declare var WaffleKeymap: WaffleGen<"WaffleKeymap">; // app/keymap.js
+declare var WaffleKeymapEditor: WaffleGen<"WaffleKeymapEditor">; // app/keymap-editor.js
+declare var WaffleKeymapPresets: WaffleGen<"WaffleKeymapPresets">; // app/keymap-presets.js
+declare var WaffleKiCad: WaffleGen<"WaffleKiCad">; // app/kicad-export.js
+declare var WaffleKiCadImport: WaffleGen<"WaffleKiCadImport">; // app/import-kicad.js
+declare var WaffleKiCadModels: WaffleGen<"WaffleKiCadModels">;
+declare var WaffleKiCadSchematic: WaffleGen<"WaffleKiCadSchematic">; // app/kicad-schematic.js
+declare var WaffleLabs: WaffleGen<"WaffleLabs">; // app/labs.js
+declare var WaffleLasso: WaffleGen<"WaffleLasso">; // app/lasso.js
+declare var WaffleLayerSets: WaffleGen<"WaffleLayerSets">; // app/layer-sets.js
+declare var WaffleLazy: WaffleLazyAPI; // app/lazy.js (hand-typed above)
+declare var WaffleLength: WaffleGen<"WaffleLength">; // app/length-tuning.js
+declare var WaffleLibrary: WaffleGen<"WaffleLibrary">; // app/library-panel.js
+declare var WaffleLibraryDiff: WaffleGen<"WaffleLibraryDiff">; // app/library-diff.js
+declare var WaffleLibraryEditor: WaffleGen<"WaffleLibraryEditor">; // app/library-editor.js
+declare var WaffleLibraryFamiliesUI: WaffleGen<"WaffleLibraryFamiliesUI">; // app/library-families-ui.js
+declare var WaffleLibraryImportAltium: WaffleGen<"WaffleLibraryImportAltium">; // app/library-import-altium.js
+declare var WaffleLibraryImportDbLib: WaffleGen<"WaffleLibraryImportDbLib">; // app/packages/library/library-import-dblib.js
+declare var WaffleLibraryImportKiCad: WaffleGen<"WaffleLibraryImportKiCad">; // app/library-import-kicad.js
+declare var WaffleLibrarySources: WaffleGen<"WaffleLibrarySources">; // app/library-sources.js
+declare var WaffleLibrarySourcesUI: WaffleGen<"WaffleLibrarySourcesUI">; // app/library-sources-ui.js
+declare var WaffleLibraryStore: WaffleGen<"WaffleLibraryStore">; // app/library-store.js
+declare var WaffleLoadTranslator: WaffleGen<"WaffleLoadTranslator">; // app/import-worker.js
+declare var WaffleLogo: WaffleGen<"WaffleLogo">; // app/logo-creator.js
+declare var WaffleMacros: WaffleGen<"WaffleMacros">; // app/butter-macros.js
+declare var WaffleMarkup: WaffleGen<"WaffleMarkup">; // app/review-notes-model.js
+declare var WaffleMaskOpenings: WaffleGen<"WaffleMaskOpenings">; // app/kernel/geometry/mask-openings.js
+declare var WaffleMath: WaffleGen<"WaffleMath">; // app/math.js
+declare var WaffleMathEditor: WaffleGen<"WaffleMathEditor">; // app/math-editor.js
+declare var WaffleMathFont: WaffleGen<"WaffleMathFont">; // app/math-font.js
+declare var WaffleMathPDF: WaffleGen<"WaffleMathPDF">; // app/math-pdf.js
+declare var WaffleMathTex: WaffleGen<"WaffleMathTex">; // app/math-tex.js
+declare var WaffleMCAD: WaffleGen<"WaffleMCAD">; // app/mcad.js
+declare var WaffleMCADPanel: WaffleGen<"WaffleMCADPanel">; // app/mcad-panel.js
+declare var WaffleMCADStep: WaffleGen<"WaffleMCADStep">; // app/mcad-step.js
+declare var WaffleMerge3: WaffleGen<"WaffleMerge3">; // app/merge3.js
+declare var WaffleMergeDriver: WaffleGen<"WaffleMergeDriver">; // app/merge3.js
+declare var WaffleMentions: WaffleGen<"WaffleMentions">; // app/packages/notebook-authoring/mentions.js
+declare var WaffleMergeUI: WaffleGen<"WaffleMergeUI">; // app/merge-ui.js
+declare var WaffleMessages: WaffleGen<"WaffleMessages">; // app/messages.js
+declare var WaffleMinimap: WaffleGen<"WaffleMinimap">; // app/minimap.js
+declare var WaffleMotion: WaffleGen<"WaffleMotion">; // app/motion.js
+declare var WaffleMotionUI: WaffleGen<"WaffleMotionUI">; // app/shell/ui/motion.js
+declare var WaffleMultichannel: WaffleGen<"WaffleMultichannel">; // app/multichannel.js
+declare var WaffleMultiRoute: WaffleGen<"WaffleMultiRoute">; // app/multi-route.js
+declare var WaffleNaming: WaffleGen<"WaffleNaming">; // app/naming.js
+declare var WaffleNavCommon: WaffleGen<"WaffleNavCommon">; // app/nav-common.js
+declare var WaffleNavHost: WaffleGen<"WaffleNavHost">; // app/editor.js
+type WaffleResolvedGeometryAPI = import("../app/kernel/geometry/resolved-geometry").ResolvedBoardGeometry | undefined;
 // Installed when the lazy editor, worker or headless geometry dependency is loaded.
-declare var AtriumResolvedGeometry: AtriumResolvedGeometryAPI;
-declare var AtriumGeometryReceipts: {
+declare var WaffleResolvedGeometry: WaffleResolvedGeometryAPI;
+declare var WaffleGeometryReceipts: {
   requiresRuleQuery(project: Project, root: PcbDocument | PanelDocument): boolean;
-  itemOwner(view: import("../app/pcb/resolved-geometry").GeometryView, item: Item, documentId: string,
-    instancePath?: readonly string[]): {owner: import("../app/pcb/resolved-geometry").Owner; ambiguous: boolean} | null;
-  itemArtwork(view: import("../app/pcb/resolved-geometry").GeometryView, item: Item, documentId: string):
-    {features: readonly import("../app/pcb/resolved-geometry").Feature[]; ambiguous: boolean};
-  ownerBounds(view: import("../app/pcb/resolved-geometry").GeometryView,
-    owner: import("../app/pcb/resolved-geometry").Owner): import("../app/pcb/resolved-geometry").Bounds | null;
+  itemOwner(view: import("../app/kernel/geometry/resolved-geometry").GeometryView, item: Item, documentId: string,
+    instancePath?: readonly string[]): {owner: import("../app/kernel/geometry/resolved-geometry").Owner; ambiguous: boolean} | null;
+  itemArtwork(view: import("../app/kernel/geometry/resolved-geometry").GeometryView, item: Item, documentId: string):
+    {features: readonly import("../app/kernel/geometry/resolved-geometry").Feature[]; ambiguous: boolean};
+  boardItemBounds(project: Project, doc: PcbDocument, defs: Map<string, Definition>):
+    ((item: Item) => import("../app/kernel/geometry/resolved-geometry").Bounds | null) | null;
+  ownerBounds(view: import("../app/kernel/geometry/resolved-geometry").GeometryView,
+    owner: import("../app/kernel/geometry/resolved-geometry").Owner): import("../app/kernel/geometry/resolved-geometry").Bounds | null;
 } | undefined;
-declare var AtriumNavigator: AtriumGen<"AtriumNavigator">; // app/navigator.js
-declare var AtriumNavigatorPanel: AtriumGen<"AtriumNavigatorPanel">; // app/navigator-panel.js
-declare var AtriumNativeMemberUI: AtriumGen<"AtriumNativeMemberUI">; // app/native-member-ui.js
-declare var AtriumNetIntent: AtriumGen<"AtriumNetIntent">; // app/net-intent.js
-declare var AtriumNetIntentIndex: AtriumGen<"AtriumNetIntentIndex">; // app/net-intent-index.js
-declare var AtriumNetlist: AtriumGen<"AtriumNetlist">; // app/netlist.js
-declare var AtriumNetlistText: AtriumGen<"AtriumNetlistText">;
-declare var AtriumNetlistView: AtriumGen<"AtriumNetlistView">;
-declare var AtriumNetsPanel: AtriumGen<"AtriumNetsPanel">; // app/nets-panel.js
-declare var AtriumNetsTable: AtriumGen<"AtriumNetsTable">; // app/nets-table.js
-declare var AtriumNetTies: AtriumGen<"AtriumNetTies">; // app/net-ties.js
-declare var AtriumNotebook: AtriumGen<"AtriumNotebook">; // app/notebook.js
-declare var AtriumNotebookCompat: AtriumGen<"AtriumNotebookCompat">; // app/notebook-compat.js
-declare var AtriumNotebookFonts: AtriumGen<"AtriumNotebookFonts">; // app/notebook-fonts.js
-declare var AtriumNotebookForeign: AtriumGen<"AtriumNotebookForeign">; // app/notebook-foreign.js
-declare var AtriumNotebookImageDrop: AtriumGen<"AtriumNotebookImageDrop">; // app/editor.js
-declare var AtriumNotebookImageFormat: AtriumGen<"AtriumNotebookImageFormat">; // app/notebook-image-format.js
-declare var AtriumNotebookImages: AtriumGen<"AtriumNotebookImages">; // app/notebook-images.js
-declare var AtriumNotebookImageUI: AtriumGen<"AtriumNotebookImageUI">; // app/notebook-image-ui.js
-declare var AtriumNotebookMedia: AtriumGen<"AtriumNotebookMedia">; // app/notebook-media.js
-declare var AtriumNotebookNativeInput: AtriumGen<"AtriumNotebookNativeInput">; // app/notebook-native-input.js
-declare var AtriumNotebookOutput: AtriumGen<"AtriumNotebookOutput">; // app/notebook-output.js
-declare var AtriumNumericFields: AtriumGen<"AtriumNumericFields">; // app/numeric-fields.js
-declare var AtriumNoteFields: AtriumGen<"AtriumNoteFields">; // app/note-fields.js
-declare var AtriumOutputJobs: AtriumGen<"AtriumOutputJobs">; // app/output-jobs.js
-declare var AtriumPalette: AtriumGen<"AtriumPalette">; // app/palette.js
-declare var AtriumPaletteActions: AtriumGen<"AtriumPaletteActions">; // app/palette-actions.js
-declare var AtriumPalettePersonal: AtriumGen<"AtriumPalettePersonal">; // app/palette-personal.js
-declare var AtriumPaletteView: AtriumGen<"AtriumPaletteView">; // app/palette-view.js
-declare var AtriumPaletteWords: AtriumGen<"AtriumPaletteWords">; // app/palette-words.js
-declare var AtriumPanel: AtriumGen<"AtriumPanel">; // app/panel.js
-declare var AtriumPanelUI: AtriumGen<"AtriumPanelUI">; // app/panel-ui.js
-declare var AtriumParallelSegment: AtriumGen<"AtriumParallelSegment">; // app/parallel-segment.js
-declare var AtriumPartInspector: AtriumGen<"AtriumPartInspector">; // app/part-inspector.js
-declare var AtriumParts: AtriumGen<"AtriumParts">; // app/parts.js
-declare var AtriumPasteSpecial: AtriumGen<"AtriumPasteSpecial">; // app/paste-special.js
-declare var AtriumPathRecord: AtriumGen<"AtriumPathRecord">; // app/path-record.js
-declare var AtriumPastePlan: AtriumGen<"AtriumPastePlan">; // app/paste-plan.js
-declare var AtriumPCB: AtriumGen<"AtriumPCB">; // app/pcb-import.js
-declare var AtriumPCBAppearance: AtriumGen<"AtriumPCBAppearance">; // app/pcb-appearance.js
-declare var AtriumPCBDraw: AtriumGen<"AtriumPCBDraw">; // app/pcb-draw.js
-declare var AtriumPCBEdit: AtriumGen<"AtriumPCBEdit">; // app/pcb-edit.js
-declare var AtriumPCBLayerBar: AtriumGen<"AtriumPCBLayerBar">; // app/pcb-layer-bar.js
-declare var AtriumPCBList: AtriumGen<"AtriumPCBList">; // app/pcb-list.js
-declare var AtriumPCBNetLabels: AtriumGen<"AtriumPCBNetLabels">; // app/pcb-net-labels.js
-declare var AtriumPCBPatch: AtriumGen<"AtriumPCBPatch">; // app/pcb-patch.js
-declare var AtriumPCBPours: AtriumGen<"AtriumPCBPours">; // app/pcb-pours.js
-declare var AtriumPCBSelectionInspector: AtriumGen<"AtriumPCBSelectionInspector">; // app/pcb-selection-inspector.js
-declare var AtriumPCBText: AtriumGen<"AtriumPCBText">; // app/pcb-text.js
-declare var AtriumPCBTextInspector: AtriumGen<"AtriumPCBTextInspector">; // app/pcb-text-inspector.js
-declare var AtriumPCBTextRich: AtriumGen<"AtriumPCBTextRich">; // app/pcb-text-rich.js
-declare var AtriumPDF: AtriumGen<"AtriumPDF">; // app/pdf.js
-declare var AtriumPDFFonts: AtriumGen<"AtriumPDFFonts">; // app/pdf-fonts.js
-declare var AtriumPDN: AtriumGen<"AtriumPDN">; // app/pdn.js
-declare var AtriumPDNView: AtriumGen<"AtriumPDNView">; // app/pdn-view.js
-declare var AtriumPerformanceDiagnostics: AtriumGen<"AtriumPerformanceDiagnostics">; // app/checks/performance-diagnostics.js
-declare var AtriumPinSwap: AtriumGen<"AtriumPinSwap">; // app/pin-swap.js
-declare var AtriumPlacement: AtriumGen<"AtriumPlacement">; // app/placement.js
-declare var AtriumPlaceholders: AtriumGen<"AtriumPlaceholders">; // app/placeholder-parts.js
-declare var AtriumPlaceholderUI: AtriumGen<"AtriumPlaceholderUI">; // app/placeholder-ui.js
-declare var AtriumPlanePlanner: AtriumGen<"AtriumPlanePlanner">; // app/plane-planner.js
-declare var AtriumPolygonPour: AtriumGen<"AtriumPolygonPour">; // app/polygon-pour.js
-declare var AtriumPourMarker: AtriumGen<"AtriumPourMarker">; // app/pour-marker.js
-declare var AtriumPourAnim: AtriumGen<"AtriumPourAnim">; // app/pour-anim.js
-declare var AtriumPourManager: AtriumGen<"AtriumPourManager">; // app/pour-manager.js
-declare var AtriumPourPreview: AtriumGen<"AtriumPourPreview">; // app/pour-preview.js
-declare var AtriumPower: AtriumGen<"AtriumPower">; // app/power.js
-declare var AtriumPref: AtriumGen<"AtriumPref">; // app/theme.js
-declare var AtriumPreferredValues: AtriumGen<"AtriumPreferredValues">; // app/preferred-values.js
-declare var AtriumPrefs: AtriumGen<"AtriumPrefs">; // app/prefs.js
-declare var AtriumPrefsControls: AtriumGen<"AtriumPrefsControls">; // app/prefs-controls.js
-declare var AtriumPrefsStorage: AtriumGen<"AtriumPrefsStorage">; // app/prefs-storage.js
-declare var AtriumPrint: AtriumGen<"AtriumPrint">; // app/print.js
-declare var AtriumPrintReport: AtriumGen<"AtriumPrintReport">; // app/print-report.js
-declare var AtriumProblemHover: AtriumGen<"AtriumProblemHover">; // app/problem-hover.js
-declare var AtriumProblemMarks: AtriumGen<"AtriumProblemMarks">; // app/problem-marks.js
-declare var AtriumProjectArchive: AtriumGen<"AtriumProjectArchive">; // app/project-archive.js
-declare var AtriumProjectArchiveUI: AtriumGen<"AtriumProjectArchiveUI">; // app/project-archive-ui.js
-declare var AtriumProjectConnections: AtriumGen<"AtriumProjectConnections">; // app/project-connections.js
-declare var AtriumProjectHistoryData: AtriumGen<"AtriumProjectHistoryData">; // app/project-history-data.js
-declare var AtriumProjectHistoryReport: AtriumGen<"AtriumProjectHistoryReport">; // app/project-history-summary.js
-declare var AtriumProjectRules: AtriumGen<"AtriumProjectRules">; // app/project-rules.js
-declare var AtriumProjectTree: AtriumGen<"AtriumProjectTree">; // app/project-tree.js
-declare var AtriumProjectWindows: AtriumGen<"AtriumProjectWindows">; // app/project-windows.js
-declare var AtriumProposal: AtriumGen<"AtriumProposal">; // app/proposal.js
-declare var AtriumQuery: AtriumGen<"AtriumQuery">; // app/query.js
-declare var AtriumQueryExchange: AtriumGen<"AtriumQueryExchange">; // app/query-exchange.js
-declare var AtriumQueryFields: AtriumGen<"AtriumQueryFields">; // app/query-fields.js
-declare var AtriumQueryFieldUI: AtriumGen<"AtriumQueryFieldUI">; // app/query-field-ui.js
-declare var AtriumRecover: AtriumGen<"AtriumRecover">; // app/recover.js
-declare var AtriumRelated: AtriumGen<"AtriumRelated">; // app/related-parts.js
-declare var AtriumRelease: AtriumGen<"AtriumRelease">; // app/release.js
-declare var AtriumReleasePreview: AtriumGen<"AtriumReleasePreview">; // app/release-preview.js
-declare var AtriumReleaseUI: AtriumGen<"AtriumReleaseUI">; // app/release-ui.js
-declare var AtriumReleaseWorker: AtriumGen<"AtriumReleaseWorker">; // app/release-worker.js
-declare var AtriumReleaseWorkerModules: readonly (readonly [name: string, file: string])[]; // app/release-worker-modules.js
-declare var AtriumReturnPath: AtriumGen<"AtriumReturnPath">; // app/return-path.js
-declare var AtriumReviewAnnotate: AtriumGen<"AtriumReviewAnnotate">; // app/review-annotate.js
-declare var AtriumReviewComments: AtriumGen<"AtriumReviewComments">; // app/review-comments.js
-declare var AtriumReviewNotes: AtriumGen<"AtriumReviewNotes">; // app/review-notes.js
-declare var AtriumRevisionGeometry: AtriumGen<"AtriumRevisionGeometry">; // app/revision-geometry.js
-declare var AtriumRevisionPanel: AtriumGen<"AtriumRevisionPanel">; // app/revision-panel.js
-declare var AtriumRevisionPresent: AtriumGen<"AtriumRevisionPresent">; // app/revision-present.js
-declare var AtriumRevisionReview: AtriumGen<"AtriumRevisionReview">; // app/revision-review.js
-declare var AtriumRevisions: AtriumGen<"AtriumRevisions">; // app/revisions.js
-declare var AtriumRevisionsUI: AtriumGen<"AtriumRevisionsUI">; // app/revisions-ui.js
-declare var AtriumRichText: AtriumGen<"AtriumRichText">; // app/rich-text.js
-declare var AtriumRichTextEditor: AtriumGen<"AtriumRichTextEditor">; // app/rich-text-editor.js
-declare var AtriumRichTextView: AtriumGen<"AtriumRichTextView">; // app/rich-text-view.js
-declare var AtriumRigidFlex: AtriumGen<"AtriumRigidFlex">; // app/rigid-flex.js
-declare var AtriumRooms: AtriumGen<"AtriumRooms">; // app/rooms.js
-declare var AtriumRouteFeel: AtriumGen<"AtriumRouteFeel">; // app/route-feel.js
-declare var AtriumRouteHabits: AtriumGen<"AtriumRouteHabits">; // app/route-habits.js
-declare var AtriumRoutePlanner: AtriumGen<"AtriumRoutePlanner">; // app/route-planner.js
-declare var AtriumRouter: AtriumGen<"AtriumRouter">; // app/router.js
-declare var AtriumRouteSuggest: AtriumGen<"AtriumRouteSuggest">; // app/route-suggest.js
-declare var AtriumRouteSuggestEngine: AtriumGen<"AtriumRouteSuggestEngine">; // app/route-suggest-engine.js
-declare var AtriumRouteSuggestWorker: AtriumGen<"AtriumRouteSuggestWorker">; // app/route-suggest-worker.js
-declare var AtriumRoutingPrefs: AtriumGen<"AtriumRoutingPrefs">; // app/prefs-routing.js
-declare var AtriumRuleGroups: AtriumGen<"AtriumRuleGroups">; // app/rule-groups.js
-declare var AtriumRuleLint: AtriumGen<"AtriumRuleLint">;
-declare var AtriumRules: AtriumGen<"AtriumRules">; // app/rules.js
-declare var AtriumRuleSets: AtriumGen<"AtriumRuleSets">; // app/rule-sets.js
-declare var AtriumSaveCache: AtriumGen<"AtriumSaveCache">; // app/save-cache.js
-declare var AtriumSCH: AtriumGen<"AtriumSCH">; // app/sch-import.js
-declare var AtriumSHA256: AtriumGen<"AtriumSHA256">; // app/sha256.js
-declare var AtriumSchAppearance: AtriumGen<"AtriumSchAppearance">; // app/sch-appearance.js
-declare var AtriumSchCurves: AtriumGen<"AtriumSchCurves">; // app/schematic/sch-curves.js
-declare var AtriumSchAuthor: AtriumGen<"AtriumSchAuthor">; // app/sch-author.js
-declare var AtriumSchematicOutput: AtriumGen<"AtriumSchematicOutput">; // app/schematic-output.js
-declare var AtriumSchMarkers: AtriumGen<"AtriumSchMarkers">; // app/sch-markers.js
-declare var AtriumSchNoteInk: AtriumGen<"AtriumSchNoteInk">; // app/sch-note-ink.js
-declare var AtriumSchNoteLayer: AtriumGen<"AtriumSchNoteLayer">; // app/sch-note-layer.js
-declare var AtriumSchNoteLeader: AtriumGen<"AtriumSchNoteLeader">; // app/sch-note-leader.js
-declare var AtriumSchNoteMarkup: AtriumGen<"AtriumSchNoteMarkup">; // app/sch-note-markup.js
-declare var AtriumSchObjectForms: AtriumGen<"AtriumSchObjectForms">; // app/sch-object-forms.js
-declare var AtriumSchFields: AtriumGen<"AtriumSchFields">; // app/sch-fields.js
-declare var AtriumTabDrop: AtriumGen<"AtriumTabDrop">; // app/tab-drop.js
-declare var AtriumSchObjectInspector: AtriumGen<"AtriumSchObjectInspector">; // app/sch-object-inspector.js
-declare var AtriumSchObjects: AtriumGen<"AtriumSchObjects">; // app/sch-objects.js
-declare var AtriumSchObjectTools: AtriumGen<"AtriumSchObjectTools">; // app/sch-object-tools.js
-declare var AtriumSchPatch: AtriumGen<"AtriumSchPatch">; // app/sch-patch.js
-declare var AtriumSchPlace: AtriumGen<"AtriumSchPlace">; // app/sch-place.js
-declare var AtriumSchSimilar: AtriumGen<"AtriumSchSimilar">; // app/sch-similar.js
-declare var AtriumScripting: AtriumGen<"AtriumScripting">; // app/scripting.js
-declare var AtriumGettingStartedGuide: AtriumGen<"AtriumGettingStartedGuide">; // app/getting-started-guide.js
-declare var AtriumSearchData: AtriumGen<"AtriumSearchData">; // app/search-data.js
-declare var AtriumSearchIndex: AtriumGen<"AtriumSearchIndex">; // app/search-index.js
-declare var AtriumSelectionClipboard: AtriumGen<"AtriumSelectionClipboard">; // app/selection-clipboard.js
-declare var AtriumSelectionMemory: AtriumGen<"AtriumSelectionMemory">; // app/selection-memory.js
-declare var AtriumSexpr: AtriumGen<"AtriumSexpr">; // app/sexpr.js
-declare var AtriumSheetConnections: AtriumGen<"AtriumSheetConnections">; // app/sheet-connections.js
-declare var AtriumSheetInspector: AtriumGen<"AtriumSheetInspector">; // app/sheet-inspector.js
-declare var AtriumSheetOverview: AtriumGen<"AtriumSheetOverview">; // app/sheet-overview.js
-declare var AtriumSheetOverviewModel: AtriumGen<"AtriumSheetOverviewModel">; // app/sheet-overview-model.js
-declare var AtriumSheetWidgetEditor: AtriumGen<"AtriumSheetWidgetEditor">; // app/sheet-widget-editor.js
-declare var AtriumSheetWidgetRuntime: AtriumGen<"AtriumSheetWidgetRuntime">; // app/sheet-widget-runtime.js
-declare var AtriumSheetWidgets: AtriumGen<"AtriumSheetWidgets">; // app/sheet-widgets.js
+declare var WaffleNavigator: WaffleGen<"WaffleNavigator">; // app/navigator.js
+declare var WaffleNavigatorPanel: WaffleGen<"WaffleNavigatorPanel">; // app/navigator-panel.js
+declare var WaffleNativeMemberUI: WaffleGen<"WaffleNativeMemberUI">; // app/native-member-ui.js
+declare var WaffleNetIntent: WaffleGen<"WaffleNetIntent">; // app/net-intent.js
+declare var WaffleNetIntentIndex: WaffleGen<"WaffleNetIntentIndex">; // app/net-intent-index.js
+declare var WaffleNetlist: WaffleGen<"WaffleNetlist">; // app/netlist.js
+declare var WaffleNetlistText: WaffleGen<"WaffleNetlistText">;
+declare var WaffleNetlistView: WaffleGen<"WaffleNetlistView">;
+declare var WaffleNetsPanel: WaffleGen<"WaffleNetsPanel">; // app/nets-panel.js
+declare var WaffleNetsTable: WaffleGen<"WaffleNetsTable">; // app/nets-table.js
+declare var WaffleNetTies: WaffleGen<"WaffleNetTies">; // app/net-ties.js
+declare var WaffleNotebook: WaffleGen<"WaffleNotebook">; // app/notebook.js
+declare var WaffleNotebookCompat: WaffleGen<"WaffleNotebookCompat">; // app/notebook-compat.js
+declare var WaffleNotebookFonts: WaffleGen<"WaffleNotebookFonts">; // app/notebook-fonts.js
+declare var WaffleNotebookForeign: WaffleGen<"WaffleNotebookForeign">; // app/notebook-foreign.js
+declare var WaffleNotebookImageDrop: WaffleGen<"WaffleNotebookImageDrop">; // app/editor.js
+declare var WaffleNotebookImageFormat: WaffleGen<"WaffleNotebookImageFormat">; // app/notebook-image-format.js
+declare var WaffleNotebookImages: WaffleGen<"WaffleNotebookImages">; // app/notebook-images.js
+declare var WaffleNotebookImageUI: WaffleGen<"WaffleNotebookImageUI">; // app/notebook-image-ui.js
+declare var WaffleNotebookMedia: WaffleGen<"WaffleNotebookMedia">; // app/notebook-media.js
+declare var WaffleNotebookNativeInput: WaffleGen<"WaffleNotebookNativeInput">; // app/notebook-native-input.js
+declare var WaffleNotebookOutput: WaffleGen<"WaffleNotebookOutput">; // app/notebook-output.js
+declare var WaffleNumericFields: WaffleGen<"WaffleNumericFields">; // app/numeric-fields.js
+declare var WaffleNoteFields: WaffleGen<"WaffleNoteFields">; // app/note-fields.js
+declare var WaffleOutputJobs: WaffleGen<"WaffleOutputJobs">; // app/output-jobs.js
+declare var WafflePalette: WaffleGen<"WafflePalette">; // app/palette.js
+declare var WafflePaletteActions: WaffleGen<"WafflePaletteActions">; // app/palette-actions.js
+declare var WafflePalettePersonal: WaffleGen<"WafflePalettePersonal">; // app/palette-personal.js
+declare var WafflePaletteView: WaffleGen<"WafflePaletteView">; // app/palette-view.js
+declare var WafflePaletteWords: WaffleGen<"WafflePaletteWords">; // app/palette-words.js
+declare var WafflePanel: WaffleGen<"WafflePanel">; // app/panel.js
+declare var WafflePanelUI: WaffleGen<"WafflePanelUI">; // app/panel-ui.js
+declare var WaffleParallelSegment: WaffleGen<"WaffleParallelSegment">; // app/parallel-segment.js
+declare var WafflePartInspector: WaffleGen<"WafflePartInspector">; // app/part-inspector.js
+declare var WaffleParts: WaffleGen<"WaffleParts">; // app/parts.js
+declare var WafflePasteSpecial: WaffleGen<"WafflePasteSpecial">; // app/paste-special.js
+declare var WafflePathRecord: WaffleGen<"WafflePathRecord">; // app/path-record.js
+declare var WafflePastePlan: WaffleGen<"WafflePastePlan">; // app/paste-plan.js
+declare var WafflePCB: WaffleGen<"WafflePCB">; // app/pcb-import.js
+declare var WafflePCBAppearance: WaffleGen<"WafflePCBAppearance">; // app/pcb-appearance.js
+declare var WafflePCBDraw: WaffleGen<"WafflePCBDraw">; // app/pcb-draw.js
+declare var WafflePCBEdit: WaffleGen<"WafflePCBEdit">; // app/pcb-edit.js
+declare var WafflePCBLayerBar: WaffleGen<"WafflePCBLayerBar">; // app/pcb-layer-bar.js
+declare var WafflePCBList: WaffleGen<"WafflePCBList">; // app/pcb-list.js
+declare var WafflePCBNetLabels: WaffleGen<"WafflePCBNetLabels">; // app/pcb-net-labels.js
+declare var WafflePCBPatch: WaffleGen<"WafflePCBPatch">; // app/pcb-patch.js
+declare var WafflePCBPours: WaffleGen<"WafflePCBPours">; // app/pcb-pours.js
+declare var WafflePCBSelectionInspector: WaffleGen<"WafflePCBSelectionInspector">; // app/pcb-selection-inspector.js
+declare var WafflePCBText: WaffleGen<"WafflePCBText">; // app/pcb-text.js
+declare var WafflePCBTextInspector: WaffleGen<"WafflePCBTextInspector">; // app/pcb-text-inspector.js
+declare var WafflePCBTextRich: WaffleGen<"WafflePCBTextRich">; // app/pcb-text-rich.js
+declare var WafflePDF: WaffleGen<"WafflePDF">; // app/pdf.js
+declare var WafflePDFFonts: WaffleGen<"WafflePDFFonts">; // app/pdf-fonts.js
+declare var WafflePDN: WaffleGen<"WafflePDN">; // app/pdn.js
+declare var WafflePDNView: WaffleGen<"WafflePDNView">; // app/pdn-view.js
+declare var WafflePerformanceDiagnostics: WaffleGen<"WafflePerformanceDiagnostics">; // app/shell/problems-diagnostics/performance-diagnostics.js
+declare var WafflePinSwap: WaffleGen<"WafflePinSwap">; // app/pin-swap.js
+declare var WafflePlacement: WaffleGen<"WafflePlacement">; // app/placement.js
+declare var WafflePlaceholders: WaffleGen<"WafflePlaceholders">; // app/placeholder-parts.js
+declare var WafflePlaceholderUI: WaffleGen<"WafflePlaceholderUI">; // app/placeholder-ui.js
+declare var WafflePlanePlanner: WaffleGen<"WafflePlanePlanner">; // app/plane-planner.js
+declare var WafflePolygonPour: WaffleGen<"WafflePolygonPour">; // app/polygon-pour.js
+declare var WafflePourMarker: WaffleGen<"WafflePourMarker">; // app/pour-marker.js
+declare var WafflePourAnim: WaffleGen<"WafflePourAnim">; // app/pour-anim.js
+declare var WafflePourManager: WaffleGen<"WafflePourManager">; // app/pour-manager.js
+declare var WafflePourPreview: WaffleGen<"WafflePourPreview">; // app/pour-preview.js
+declare var WafflePower: WaffleGen<"WafflePower">; // app/power.js
+declare var WafflePref: WaffleGen<"WafflePref">; // app/theme.js
+declare var WafflePreferredValues: WaffleGen<"WafflePreferredValues">; // app/preferred-values.js
+declare var WafflePrefs: WaffleGen<"WafflePrefs">; // app/prefs.js
+declare var WafflePrefsControls: WaffleGen<"WafflePrefsControls">; // app/prefs-controls.js
+declare var WafflePrefsStorage: WaffleGen<"WafflePrefsStorage">; // app/prefs-storage.js
+declare var WafflePrint: WaffleGen<"WafflePrint">; // app/print.js
+declare var WafflePrintReport: WaffleGen<"WafflePrintReport">; // app/print-report.js
+declare var WaffleProblemHover: WaffleGen<"WaffleProblemHover">; // app/problem-hover.js
+declare var WaffleProblemMarks: WaffleGen<"WaffleProblemMarks">; // app/problem-marks.js
+declare var WaffleProjectArchive: WaffleGen<"WaffleProjectArchive">; // app/project-archive.js
+declare var WaffleProjectArchiveUI: WaffleGen<"WaffleProjectArchiveUI">; // app/project-archive-ui.js
+declare var WaffleProjectConnections: WaffleGen<"WaffleProjectConnections">; // app/project-connections.js
+declare var WaffleProjectHistoryData: WaffleGen<"WaffleProjectHistoryData">; // app/project-history-data.js
+declare var WaffleProjectHistoryReport: WaffleGen<"WaffleProjectHistoryReport">; // app/project-history-summary.js
+declare var WaffleProjectRules: WaffleGen<"WaffleProjectRules">; // app/project-rules.js
+declare var WaffleProjectTree: WaffleGen<"WaffleProjectTree">; // app/project-tree.js
+declare var WaffleProjectWindows: WaffleGen<"WaffleProjectWindows">; // app/project-windows.js
+declare var WaffleProposal: WaffleGen<"WaffleProposal">; // app/proposal.js
+declare var WaffleQuery: WaffleGen<"WaffleQuery">; // app/query.js
+declare var WaffleQueryExchange: WaffleGen<"WaffleQueryExchange">; // app/query-exchange.js
+declare var WaffleQueryFields: WaffleGen<"WaffleQueryFields">; // app/query-fields.js
+declare var WaffleQueryFieldUI: WaffleGen<"WaffleQueryFieldUI">; // app/query-field-ui.js
+declare var WaffleRecover: WaffleGen<"WaffleRecover">; // app/recover.js
+declare var WaffleRelated: WaffleGen<"WaffleRelated">; // app/related-parts.js
+declare var WaffleRelease: WaffleGen<"WaffleRelease">; // app/release.js
+declare var WaffleReleasePreview: WaffleGen<"WaffleReleasePreview">; // app/release-preview.js
+declare var WaffleReleaseUI: WaffleGen<"WaffleReleaseUI">; // app/release-ui.js
+declare var WaffleReleaseWorker: WaffleGen<"WaffleReleaseWorker">; // app/release-worker.js
+declare var WaffleReleaseWorkerModules: readonly (readonly [name: string, file: string])[]; // app/release-worker-modules.js
+declare var WaffleReturnPath: WaffleGen<"WaffleReturnPath">; // app/return-path.js
+declare var WaffleReviewAnnotate: WaffleGen<"WaffleReviewAnnotate">; // app/review-annotate.js
+declare var WaffleReviewComments: WaffleGen<"WaffleReviewComments">; // app/review-comments.js
+declare var WaffleReviewNotes: WaffleGen<"WaffleReviewNotes">; // app/review-notes.js
+declare var WaffleRevisionGeometry: WaffleGen<"WaffleRevisionGeometry">; // app/revision-geometry.js
+declare var WaffleRevisionPanel: WaffleGen<"WaffleRevisionPanel">; // app/revision-panel.js
+declare var WaffleRevisionPresent: WaffleGen<"WaffleRevisionPresent">; // app/revision-present.js
+declare var WaffleRevisionReview: WaffleGen<"WaffleRevisionReview">; // app/revision-review.js
+declare var WaffleRevisions: WaffleGen<"WaffleRevisions">; // app/revisions.js
+declare var WaffleRevisionsUI: WaffleGen<"WaffleRevisionsUI">; // app/revisions-ui.js
+declare var WaffleRichText: WaffleGen<"WaffleRichText">; // app/rich-text.js
+declare var WaffleRichTextEditor: WaffleGen<"WaffleRichTextEditor">; // app/rich-text-editor.js
+declare var WaffleRichTextView: WaffleGen<"WaffleRichTextView">; // app/rich-text-view.js
+declare var WaffleRigidFlex: WaffleGen<"WaffleRigidFlex">; // app/rigid-flex.js
+declare var WaffleRooms: WaffleGen<"WaffleRooms">; // app/rooms.js
+declare var WaffleRouteFeel: WaffleGen<"WaffleRouteFeel">; // app/route-feel.js
+declare var WaffleRouteHabits: WaffleGen<"WaffleRouteHabits">; // app/route-habits.js
+declare var WaffleRoutePlanner: WaffleGen<"WaffleRoutePlanner">; // app/route-planner.js
+declare var WaffleRouter: WaffleGen<"WaffleRouter">; // app/router.js
+declare var WaffleRouteSuggest: WaffleGen<"WaffleRouteSuggest">; // app/route-suggest.js
+declare var WaffleRouteSuggestEngine: WaffleGen<"WaffleRouteSuggestEngine">; // app/route-suggest-engine.js
+declare var WaffleRouteSuggestWorker: WaffleGen<"WaffleRouteSuggestWorker">; // app/route-suggest-worker.js
+declare var WaffleRoutingPrefs: WaffleGen<"WaffleRoutingPrefs">; // app/prefs-routing.js
+declare var WaffleRuleGroups: WaffleGen<"WaffleRuleGroups">; // app/rule-groups.js
+declare var WaffleRuleLint: WaffleGen<"WaffleRuleLint">;
+declare var WaffleRules: WaffleGen<"WaffleRules">; // app/rules.js
+declare var WaffleRuleSets: WaffleGen<"WaffleRuleSets">; // app/rule-sets.js
+declare var WaffleSaveCache: WaffleGen<"WaffleSaveCache">; // app/save-cache.js
+declare var WaffleSCH: WaffleGen<"WaffleSCH">; // app/sch-import.js
+declare var WaffleSHA256: WaffleGen<"WaffleSHA256">; // app/sha256.js
+declare var WaffleSchAppearance: WaffleGen<"WaffleSchAppearance">; // app/sch-appearance.js
+declare var WaffleSchClusters: WaffleGen<"WaffleSchClusters">; // app/packages/schematic-authoring/sch-clusters.js
+declare var WaffleSchCurves: WaffleGen<"WaffleSchCurves">; // app/packages/schematic-authoring/sch-curves.js
+declare var WaffleSchAuthor: WaffleGen<"WaffleSchAuthor">; // app/sch-author.js
+declare var WaffleSchematicOutput: WaffleGen<"WaffleSchematicOutput">; // app/schematic-output.js
+declare var WaffleSchMarkers: WaffleGen<"WaffleSchMarkers">; // app/sch-markers.js
+declare var WaffleSchNoteInk: WaffleGen<"WaffleSchNoteInk">; // app/sch-note-ink.js
+declare var WaffleSchNoteLayer: WaffleGen<"WaffleSchNoteLayer">; // app/sch-note-layer.js
+declare var WaffleSchNoteLeader: WaffleGen<"WaffleSchNoteLeader">; // app/sch-note-leader.js
+declare var WaffleSchNoteMarkup: WaffleGen<"WaffleSchNoteMarkup">; // app/sch-note-markup.js
+declare var WaffleSchObjectForms: WaffleGen<"WaffleSchObjectForms">; // app/sch-object-forms.js
+declare var WaffleSchFields: WaffleGen<"WaffleSchFields">; // app/sch-fields.js
+declare var WaffleTabDrop: WaffleGen<"WaffleTabDrop">; // app/tab-drop.js
+declare var WaffleSchObjectInspector: WaffleGen<"WaffleSchObjectInspector">; // app/sch-object-inspector.js
+declare var WaffleSchObjects: WaffleGen<"WaffleSchObjects">; // app/sch-objects.js
+declare var WaffleSchObjectTools: WaffleGen<"WaffleSchObjectTools">; // app/sch-object-tools.js
+declare var WaffleSchPatch: WaffleGen<"WaffleSchPatch">; // app/sch-patch.js
+declare var WaffleSchPlace: WaffleGen<"WaffleSchPlace">; // app/sch-place.js
+declare var WaffleSchSimilar: WaffleGen<"WaffleSchSimilar">; // app/sch-similar.js
+declare var WaffleScripting: WaffleGen<"WaffleScripting">; // app/scripting.js
+declare var WaffleGettingStartedGuide: WaffleGen<"WaffleGettingStartedGuide">; // app/getting-started-guide.js
+declare var WaffleSearchData: WaffleGen<"WaffleSearchData">; // app/search-data.js
+declare var WaffleSearchIndex: WaffleGen<"WaffleSearchIndex">; // app/search-index.js
+declare var WaffleSelectionClipboard: WaffleGen<"WaffleSelectionClipboard">; // app/selection-clipboard.js
+declare var WaffleSelectionMemory: WaffleGen<"WaffleSelectionMemory">; // app/selection-memory.js
+declare var WaffleSexpr: WaffleGen<"WaffleSexpr">; // app/sexpr.js
+declare var WaffleSheetConnections: WaffleGen<"WaffleSheetConnections">; // app/sheet-connections.js
+declare var WaffleSheetInspector: WaffleGen<"WaffleSheetInspector">; // app/sheet-inspector.js
+declare var WaffleSheetOverview: WaffleGen<"WaffleSheetOverview">; // app/sheet-overview.js
+declare var WaffleSheetOverviewModel: WaffleGen<"WaffleSheetOverviewModel">; // app/sheet-overview-model.js
+declare var WaffleSheetWidgetEditor: WaffleGen<"WaffleSheetWidgetEditor">; // app/sheet-widget-editor.js
+declare var WaffleSheetWidgetRuntime: WaffleGen<"WaffleSheetWidgetRuntime">; // app/sheet-widget-runtime.js
+declare var WaffleSheetWidgets: WaffleGen<"WaffleSheetWidgets">; // app/sheet-widgets.js
 // Shell setup has a guarded return, so describe its public members explicitly.
-declare var AtriumSelectPopup: AtriumGen<"AtriumSelectPopup">; // app/ui/select-popup.js
-declare var AtriumShortcut: AtriumGen<"AtriumShortcut">; // app/ui/shortcut.js
-declare var AtriumWholePixels: AtriumGen<"AtriumWholePixels">; // app/ui/whole-pixels.js
-declare var AtriumShell: Pick<AtriumGen<"AtriumUI">, "dialog" | "adoptDialog" | "openDialog"> & {
+declare var WaffleSelectPopup: WaffleGen<"WaffleSelectPopup">; // app/shell/ui/select-popup.js
+declare var WaffleShortcut: WaffleGen<"WaffleShortcut">; // app/shell/ui/shortcut.js
+declare var WaffleWholePixels: WaffleGen<"WaffleWholePixels">; // app/shell/ui/whole-pixels.js
+declare var WaffleShell: Pick<WaffleGen<"WaffleUI">, "dialog" | "confirm" | "adoptDialog" | "openDialog"> & {
   decorateInspector(): void;
   focusEditor(): void;
+  browserShortcut(event: KeyboardEvent): boolean;
 };
-declare var AtriumSI: AtriumGen<"AtriumSI">; // app/si.js
-declare var AtriumSignals: AtriumGen<"AtriumSignals">; // app/signals.js
-declare var AtriumSignalsPanel: AtriumGen<"AtriumSignalsPanel">; // app/signals-panel.js
-declare var AtriumSimMenu: AtriumGen<"AtriumSimMenu">; // app/sim-menu.js
-declare var AtriumSketchShapes: AtriumGen<"AtriumSketchShapes">; // app/sketch-shapes.js
-declare var AtriumSourceCopy: AtriumGen<"AtriumSourceCopy">; // app/source-copy.js
-declare var AtriumSourceFile: AtriumGen<"AtriumSourceFile">; // app/source-file.js
-declare var AtriumSourceHistory: AtriumGen<"AtriumSourceHistory">; // app/source-history.js
-declare var AtriumSpatial: AtriumGen<"AtriumSpatial">; // app/spatial.js
-declare var AtriumSplitFollow: AtriumGen<"AtriumSplitFollow">; // app/split-follow.js
-declare var AtriumSplitTabs: AtriumGen<"AtriumSplitTabs">; // app/split-tabs.js
-declare var AtriumStackup: AtriumGen<"AtriumStackup">; // app/stackup.js
-declare var AtriumStarterLibrary: AtriumGen<"AtriumStarterLibrary">; // app/starter-library.js
-declare var AtriumStartPage: AtriumGen<"AtriumStartPage">; // app/start-page.js
-declare var AtriumSTEP: AtriumGen<"AtriumSTEP">; // app/step-export.js
-declare var AtriumSTEPImport: AtriumGen<"AtriumSTEPImport">; // app/step-import.js
-declare var AtriumStress: AtriumGen<"AtriumStress">; // app/stress.js
-declare var AtriumStrokeFont: AtriumGen<"AtriumStrokeFont">; // app/stroke-font.js
-declare var AtriumSupportPlace: AtriumGen<"AtriumSupportPlace">; // app/support-placement.js
-declare var AtriumSwap: AtriumGen<"AtriumSwap">; // app/component-swap.js
-declare var AtriumSymbolEditor: AtriumGen<"AtriumSymbolEditor">; // app/symbol-editor.js
-declare var AtriumSymbols: AtriumGen<"AtriumSymbols">; // app/symbols.js
-declare var AtriumSymbolWizard: AtriumGen<"AtriumSymbolWizard">; // app/symbol-wizard.js
-declare var AtriumSyncStatus: AtriumGen<"AtriumSyncStatus">; // app/sync-status.js
-declare var AtriumTableData: AtriumGen<"AtriumTableData">; // app/table-data.js
-declare var AtriumTableEditor: AtriumGen<"AtriumTableEditor">; // app/table-editor.js
-declare var AtriumTableExchange: AtriumGen<"AtriumTableExchange">; // app/table-exchange.js
-declare var AtriumTableFormat: AtriumGen<"AtriumTableFormat">; // app/table-format.js
-declare var AtriumTableFormulas: AtriumGen<"AtriumTableFormulas">; // app/table-formulas.js
-declare var AtriumTableQuery: AtriumGen<"AtriumTableQuery">; // app/table-query.js
-declare var AtriumTableVisual: AtriumGen<"AtriumTableVisual">; // app/table-visual.js
-declare var AtriumTeardrops: AtriumGen<"AtriumTeardrops">; // app/teardrops.js
-declare var AtriumTemplates: AtriumGen<"AtriumTemplates">; // app/templates.js
-declare var AtriumTheme: AtriumGen<"AtriumTheme">; // app/theme.js
-declare var AtriumThemeEditor: AtriumGen<"AtriumThemeEditor">; // app/theme-editor.js
-declare var AtriumThemePicker: AtriumGen<"AtriumThemePicker">; // app/theme-picker.js
-declare var AtriumThemes: AtriumGen<"AtriumThemes">; // app/theme-library.js
-declare var AtriumThermal: AtriumGen<"AtriumThermal">; // app/thermal.js
-declare var AtriumThermalView: AtriumGen<"AtriumThermalView">; // app/thermal-view.js
-declare var AtriumTiming: AtriumGen<"AtriumTiming">; // app/timing-vision.js
-declare var AtriumToast: AtriumGen<"AtriumToast">; // app/nav-common.js
-declare var AtriumTopology: AtriumGen<"AtriumTopology">; // app/topology.js
-declare var AtriumTouchPrecision: AtriumGen<"AtriumTouchPrecision">;
-declare var AtriumTranslatorAdapters: AtriumGen<"AtriumTranslatorAdapters">; // app/translator-adapters.js
-declare var AtriumTranslatorClient: AtriumGen<"AtriumTranslatorClient">; // app/import-worker-client.js
-declare var AtriumTranslatorExports: AtriumGen<"AtriumTranslatorExports">; // app/translator-exports.js
-declare var AtriumTranslatorManufacturing: AtriumGen<"AtriumTranslatorManufacturing">; // app/translator-manufacturing.js
-declare var AtriumTranslatorPrecision: AtriumGen<"AtriumTranslatorPrecision">; // app/translator-precision.js
-declare var AtriumTranslatorProvenance: AtriumGen<"AtriumTranslatorProvenance">; // app/translator-provenance.js
-declare var AtriumTranslatorRegistry: AtriumGen<"AtriumTranslatorRegistry">; // app/translator-registry.js
-declare var AtriumTranslators: AtriumGen<"AtriumTranslators">; // app/translators.js
-declare var AtriumTranslatorTable: AtriumGen<"AtriumTranslatorTable">; // app/translator-table.js
-declare var AtriumTranslatorWorkerModules: AtriumGen<"AtriumTranslatorWorkerModules">; // app/translator-worker-modules.js
-declare var AtriumTutorial: AtriumGen<"AtriumTutorial">; // app/tutorial.js
-declare var AtriumUndoStore: AtriumGen<"AtriumUndoStore">; // app/undo-store.js
-declare var AtriumTooltip: AtriumGen<"AtriumTooltip">; // app/ui/tooltip.js
-declare var AtriumSpatialMotion: AtriumGen<"AtriumSpatialMotion">; // app/ui/spatial-motion.js
-declare var AtriumSurfaceMotion: AtriumGen<"AtriumSurfaceMotion">; // app/ui/surface-motion.js
-declare var AtriumUI: AtriumGen<"AtriumUI">; // app/ui/dialog.js
-declare var AtriumUpdate: AtriumGen<"AtriumUpdate">; // app/update-check.js
-declare var AtriumVariants: AtriumGen<"AtriumVariants">; // app/variants.js
-declare var AtriumVectorize: AtriumGen<"AtriumVectorize">; // app/vectorize.js
-declare var AtriumViaFence: AtriumGen<"AtriumViaFence">; // app/via-fence.js
-declare var AtriumViaStack: AtriumGen<"AtriumViaStack">; // app/viastack.js
-declare var AtriumViaStubs: AtriumGen<"AtriumViaStubs">; // app/via-stubs.js
-declare var AtriumViewConfig: AtriumGen<"AtriumViewConfig">; // app/view-config.js
-declare var AtriumVSCode: AtriumGen<"AtriumVSCode">; // app/vscode-theme.js
-declare var AtriumVSKeys: AtriumGen<"AtriumVSKeys">; // app/vscode-keys.js
-declare var AtriumWaivers: AtriumGen<"AtriumWaivers">; // app/waivers.js
-declare var AtriumWelcome: AtriumGen<"AtriumWelcome">; // app/welcome.js
-declare var AtriumWhatsNew: AtriumGen<"AtriumWhatsNew">; // app/whats-new.js
-declare var AtriumWidgetCatalogue: AtriumGen<"AtriumWidgetCatalogue">; // app/widget-catalogue.js
-declare var AtriumWidgetFallback: AtriumGen<"AtriumWidgetFallback">; // app/widget-fallback.js
-declare var AtriumWindowedTable: <T>(
+declare var WaffleSI: WaffleGen<"WaffleSI">; // app/si.js
+declare var WaffleSignals: WaffleGen<"WaffleSignals">; // app/signals.js
+declare var WaffleSignalsPanel: WaffleGen<"WaffleSignalsPanel">; // app/signals-panel.js
+declare var WaffleSimMenu: WaffleGen<"WaffleSimMenu">; // app/sim-menu.js
+declare var WaffleSketchShapes: WaffleGen<"WaffleSketchShapes">; // app/sketch-shapes.js
+declare var WaffleSourceCopy: WaffleGen<"WaffleSourceCopy">; // app/source-copy.js
+declare var WaffleSourceFile: WaffleGen<"WaffleSourceFile">; // app/source-file.js
+declare var WaffleSourceHistory: WaffleGen<"WaffleSourceHistory">; // app/source-history.js
+declare var WaffleSpatial: WaffleGen<"WaffleSpatial">; // app/spatial.js
+declare var WaffleSplitFollow: WaffleGen<"WaffleSplitFollow">; // app/split-follow.js
+declare var WaffleSplitTabs: WaffleGen<"WaffleSplitTabs">; // app/split-tabs.js
+declare var WaffleStackup: WaffleGen<"WaffleStackup">; // app/stackup.js
+declare var WaffleStarterLibrary: WaffleGen<"WaffleStarterLibrary">; // app/starter-library.js
+declare var WaffleStartPage: WaffleGen<"WaffleStartPage">; // app/start-page.js
+declare var WaffleSTEP: WaffleGen<"WaffleSTEP">; // app/step-export.js
+declare var WaffleSTEPImport: WaffleGen<"WaffleSTEPImport">; // app/step-import.js
+declare var WaffleStress: WaffleGen<"WaffleStress">; // app/stress.js
+declare var WaffleStrokeFont: WaffleGen<"WaffleStrokeFont">; // app/stroke-font.js
+declare var WaffleSupportPlace: WaffleGen<"WaffleSupportPlace">; // app/support-placement.js
+declare var WaffleSwap: WaffleGen<"WaffleSwap">; // app/component-swap.js
+declare var WaffleSymbolEditor: WaffleGen<"WaffleSymbolEditor">; // app/symbol-editor.js
+declare var WaffleSymbols: WaffleGen<"WaffleSymbols">; // app/symbols.js
+declare var WaffleSymbolWizard: WaffleGen<"WaffleSymbolWizard">; // app/symbol-wizard.js
+declare var WaffleSyncStatus: WaffleGen<"WaffleSyncStatus">; // app/sync-status.js
+declare var WaffleTableData: WaffleGen<"WaffleTableData">; // app/table-data.js
+declare var WaffleTableEditor: WaffleGen<"WaffleTableEditor">; // app/table-editor.js
+declare var WaffleTableExchange: WaffleGen<"WaffleTableExchange">; // app/table-exchange.js
+declare var WaffleTableFormat: WaffleGen<"WaffleTableFormat">; // app/table-format.js
+declare var WaffleTableFormulas: WaffleGen<"WaffleTableFormulas">; // app/table-formulas.js
+declare var WaffleTableQuery: WaffleGen<"WaffleTableQuery">; // app/table-query.js
+declare var WaffleTableVisual: WaffleGen<"WaffleTableVisual">; // app/table-visual.js
+declare var WaffleTeardrops: WaffleGen<"WaffleTeardrops">; // app/teardrops.js
+declare var WaffleTemplates: WaffleGen<"WaffleTemplates">; // app/templates.js
+declare var WaffleTheme: WaffleGen<"WaffleTheme">; // app/theme.js
+declare var WaffleThemeEditor: WaffleGen<"WaffleThemeEditor">; // app/theme-editor.js
+declare var WaffleThemePicker: WaffleGen<"WaffleThemePicker">; // app/theme-picker.js
+declare var WaffleThemes: WaffleGen<"WaffleThemes">; // app/theme-library.js
+declare var WaffleThermal: WaffleGen<"WaffleThermal">; // app/thermal.js
+declare var WaffleThermalView: WaffleGen<"WaffleThermalView">; // app/thermal-view.js
+declare var WaffleTiming: WaffleGen<"WaffleTiming">; // app/timing-vision.js
+declare var WaffleToast: WaffleGen<"WaffleToast">; // app/nav-common.js
+declare var WaffleTopology: WaffleGen<"WaffleTopology">; // app/topology.js
+declare var WaffleTouchPrecision: WaffleGen<"WaffleTouchPrecision">;
+declare var WaffleTranslatorAdapters: WaffleGen<"WaffleTranslatorAdapters">; // app/translator-adapters.js
+declare var WaffleTranslatorClient: WaffleGen<"WaffleTranslatorClient">; // app/import-worker-client.js
+declare var WaffleTranslatorExports: WaffleGen<"WaffleTranslatorExports">; // app/translator-exports.js
+declare var WaffleTranslatorManufacturing: WaffleGen<"WaffleTranslatorManufacturing">; // app/translator-manufacturing.js
+declare var WaffleTranslatorPrecision: WaffleGen<"WaffleTranslatorPrecision">; // app/translator-precision.js
+declare var WaffleTranslatorProvenance: WaffleGen<"WaffleTranslatorProvenance">; // app/translator-provenance.js
+declare var WaffleTranslatorRegistry: WaffleGen<"WaffleTranslatorRegistry">; // app/translator-registry.js
+declare var WaffleTranslators: WaffleGen<"WaffleTranslators">; // app/translators.js
+declare var WaffleTranslatorTable: WaffleGen<"WaffleTranslatorTable">; // app/translator-table.js
+declare var WaffleTranslatorWorkerModules: WaffleGen<"WaffleTranslatorWorkerModules">; // app/translator-worker-modules.js
+declare var WaffleTutorial: WaffleGen<"WaffleTutorial">; // app/tutorial.js
+declare var WaffleUndoStore: WaffleGen<"WaffleUndoStore">; // app/undo-store.js
+declare var WaffleTooltip: WaffleGen<"WaffleTooltip">; // app/shell/ui/tooltip.js
+declare var WaffleSpatialMotion: WaffleGen<"WaffleSpatialMotion">; // app/shell/ui/spatial-motion.js
+declare var WaffleSurfaceMotion: WaffleGen<"WaffleSurfaceMotion">; // app/shell/ui/surface-motion.js
+declare var WaffleUI: WaffleGen<"WaffleUI">; // app/shell/ui/dialog.js
+declare var WaffleUpdate: WaffleGen<"WaffleUpdate">; // app/update-check.js
+declare var WaffleVariants: WaffleGen<"WaffleVariants">; // app/variants.js
+declare var WaffleVectorize: WaffleGen<"WaffleVectorize">; // app/vectorize.js
+declare var WaffleViaFence: WaffleGen<"WaffleViaFence">; // app/via-fence.js
+declare var WaffleViaStack: WaffleGen<"WaffleViaStack">; // app/viastack.js
+declare var WaffleViaStubs: WaffleGen<"WaffleViaStubs">; // app/via-stubs.js
+declare var WaffleViewConfig: WaffleGen<"WaffleViewConfig">; // app/view-config.js
+declare var WaffleVSCode: WaffleGen<"WaffleVSCode">; // app/vscode-theme.js
+declare var WaffleVSKeys: WaffleGen<"WaffleVSKeys">; // app/vscode-keys.js
+declare var WaffleWaivers: WaffleGen<"WaffleWaivers">; // app/waivers.js
+declare var WaffleWelcome: WaffleGen<"WaffleWelcome">; // app/welcome.js
+declare var WaffleWhatsNew: WaffleGen<"WaffleWhatsNew">; // app/whats-new.js
+declare var WaffleWidgetCatalogue: WaffleGen<"WaffleWidgetCatalogue">; // app/widget-catalogue.js
+declare var WaffleWidgetFallback: WaffleGen<"WaffleWidgetFallback">; // app/widget-fallback.js
+declare var WaffleWindowedTable: <T>(
   scroller: HTMLElement,
   tbody: HTMLTableSectionElement,
   columns: () => number,
   paint: (row: HTMLTableRowElement, value: T, index: number) => void,
   options?: {rowHeight?: number; overscan?: number}
 ) => {refresh(rows?: T[]): void; scrollTo(index: number): void; rows(): T[]; rowHeight(): number}; // app/windowed-table.js
-declare var AtriumWindowsUI: AtriumGen<"AtriumWindowsUI">; // app/native-bridge/window-commands-ui.js
-declare var AtriumWindowWorkspace: AtriumGen<"AtriumWindowWorkspace">; // app/window-workspace.js
-declare var AtriumWireEdit: AtriumGen<"AtriumWireEdit">; // app/wire-edit.js
-declare var AtriumWorkbench: AtriumGen<"AtriumWorkbench">; // app/workbench.js
-declare var AtriumWorkerPool: AtriumGen<"AtriumWorkerPool">; // app/worker-pool.js
-declare var AtriumWorkspaceCommands: AtriumGen<"AtriumWorkspaceCommands">; // app/butter-windows.js
-declare var AtriumXML: AtriumGen<"AtriumXML">; // app/mcad-xml.js
-declare var AtriumXSignals: AtriumGen<"AtriumXSignals">; // app/xsignals.js
-declare var AtriumZClearance: AtriumGen<"AtriumZClearance">; // app/z-clearance.js
-declare var AtriumZip: AtriumGen<"AtriumZip">; // app/zip.js
+declare var WaffleWindowsUI: WaffleGen<"WaffleWindowsUI">; // app/shell/project-io-staging/window-commands-ui.js
+declare var WaffleWindowWorkspace: WaffleGen<"WaffleWindowWorkspace">; // app/window-workspace.js
+declare var WaffleWireEdit: WaffleGen<"WaffleWireEdit">; // app/wire-edit.js
+declare var WaffleWorkbench: WaffleGen<"WaffleWorkbench">; // app/workbench.js
+declare var WaffleWorkerPool: WaffleGen<"WaffleWorkerPool">; // app/worker-pool.js
+declare var WaffleWorkspaceCommands: WaffleGen<"WaffleWorkspaceCommands">; // app/butter-windows.js
+declare var WaffleXML: WaffleGen<"WaffleXML">; // app/mcad-xml.js
+declare var WaffleXSignals: WaffleGen<"WaffleXSignals">; // app/xsignals.js
+declare var WaffleZClearance: WaffleGen<"WaffleZClearance">; // app/z-clearance.js
+declare var WaffleZip: WaffleGen<"WaffleZip">; // app/zip.js
 
 // ------------------------------------------------------------------ other globals the app uses
 
-/** SheetJS cfb (app/vendor/cfb.min.js, loaded with AtriumImport): reads OLE compound files. */
+/** SheetJS cfb (app/shared/encoding-crypto/vendor/cfb.min.js, loaded with WaffleImport): reads OLE compound files. */
 declare var CFB: {
   read(data: Uint8Array | ArrayLike<number> | string, options?: {type?: string}): {
     FullPaths: string[];
@@ -1019,9 +1054,11 @@ declare var CFB: {
 /** Workers (import-worker.js, diff-worker.js, ...): the "dom" lib has no worker globals. */
 declare function importScripts(...urls: string[]): void;
 /** Solver workers: function declarations the worker scripts load with importScripts (field-solver.js, pdn.js). */
-declare function AtriumFieldSolverServe(scope: any, api: any): void;
-declare function AtriumPDNCore(): any;
-declare function AtriumPDNServe(scope: any, core: any): void;
+declare function WaffleFieldSolverServe(scope: any, api: any): void;
+declare function WaffleCopperRasterCore(): any;
+declare function WaffleSolverServe(scope: any, core: any): void;
+declare function WaffleSolverClient(job: any, options: any, adapt: any): { promise: Promise<any>; cancel: () => void };
+declare function WafflePDNCore(cu?: any): any;
 /** JavaScriptCore's shell clock (tests under scripts/test-jsc.sh), in seconds. */
 declare function preciseTime(): number;
 

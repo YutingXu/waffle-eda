@@ -7,26 +7,25 @@ const {pathToFileURL} = require("node:url");
 
 async function check(browser, root) {
   const page = await browser.newPage({viewport:{width:1380, height:910}});
-  await require("../fixtures/notebook-labs.cjs").profile(page);
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
   page.setDefaultTimeout(6000);
   const palette = page.locator("#palette[open]"), input = palette.getByRole("combobox");
   const canvas = page.locator("#canvas"), wait = (fn, arg) => page.waitForFunction(fn, arg);
-  const model = () => page.evaluate(() => JSON.stringify(AtriumNavHost.project()));
-  const editCount = () => page.evaluate(() => AtriumNavHost.undoSteps().history.length);
+  const model = () => page.evaluate(() => JSON.stringify(WaffleNavHost.project()));
+  const editCount = () => page.evaluate(() => WaffleNavHost.undoSteps().history.length);
   const active = () => palette.locator('[role=option][aria-selected=true] .nav-palette-label').innerText();
   async function setDoc(kind) {
     await page.evaluate(kind => {
-      const h = AtriumNavHost;
+      const h = WaffleNavHost;
       h.selectDocument(h.project().documents.find(d => d.kind === kind).id);
       h.act("select"); h.select([]); h.canvas().focus();
     }, kind);
   }
   async function pointAt(at) {
     const screen = await page.evaluate(at => {
-      const h = AtriumNavHost, view = h.view(), canvas = h.canvas(), box = canvas.getBoundingClientRect();
-      globalThis.AtriumCamera?.takeCamera?.(view);
+      const h = WaffleNavHost, view = h.view(), canvas = h.canvas(), box = canvas.getBoundingClientRect();
+      globalThis.WaffleCamera?.takeCamera?.(view);
       view.restoreCamera({...view.camera(), cx:at[0], cy:at[1], scale:7});
       h.redraw(); const p = view.worldToScreen(at);
       return [box.left + p[0], box.top + p[1]];
@@ -36,7 +35,7 @@ async function check(browser, root) {
   }
   async function clickWorld(at) {
     const screen = await page.evaluate(at => {
-      const h = AtriumNavHost, box = h.canvas().getBoundingClientRect(), p = h.view().worldToScreen(at);
+      const h = WaffleNavHost, box = h.canvas().getBoundingClientRect(), p = h.view().worldToScreen(at);
       return [box.left+p[0],box.top+p[1]];
     }, at);
     await page.mouse.click(...screen);
@@ -55,7 +54,11 @@ async function check(browser, root) {
     const match = await page.waitForFunction(([label, detail]) => {
       const all = [...document.querySelectorAll("#palette[open] [role=option]")];
       const exact = all.filter(row => row.querySelector(".nav-palette-label")?.textContent === label && (!detail || row.querySelector(".nav-palette-detail")?.textContent.includes(detail)));
-      const preferred = exact.find(row => row.closest('[role=group]')?.firstElementChild?.textContent === "Insert");
+      // Quick Search lists a menu command (Place › Note) beside the insert row of the same name; the insert row,
+      // the one with options, is the one whose detail is not a menu's name.
+      const menus = new Set([...document.querySelectorAll(".work-menu > summary")].map(node => node.textContent.trim()));
+      const preferred = exact.find(row => row.closest('[role=group]')?.firstElementChild?.textContent === "Insert") ||
+        exact.find(row => !menus.has(row.querySelector(".nav-palette-detail")?.textContent.trim()));
       const selected = preferred || exact[0]; return selected ? selected.dataset.i : null;
     }, [label, detail]);
     const index = Number(await match.jsonValue());
@@ -81,15 +84,15 @@ async function check(browser, root) {
   }
   async function undo(before, count) {
     assert.equal(await editCount(), count + 1);
-    await page.evaluate(() => AtriumNavHost.act("undo"));
+    await page.evaluate(() => WaffleNavHost.act("undo"));
     assert.equal(await model(), before);
   }
   async function insert(text, label, at, fn, values) {
     const before = await model(), count = await editCount();
     await open(text, at); await commit(label, values);
-    await wait(count => AtriumNavHost.undoSteps().history.length === count + 1, count);
+    await wait(count => WaffleNavHost.undoSteps().history.length === count + 1, count);
     const state = await page.evaluate(() => {
-      const h = AtriumNavHost, doc = h.doc(), item = doc.items.at(-1);
+      const h = WaffleNavHost, doc = h.doc(), item = doc.items.at(-1);
       return {doc, item, selected:h.selection(), project:h.project()};
     });
     await fn(state);
@@ -102,8 +105,8 @@ async function check(browser, root) {
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
     await page.locator("#doc-name",{hasText:"Sensor board"}).waitFor();
     await page.evaluate(async () => {
-      await AtriumLazy.need(["AtriumDrawing", "AtriumPanel", "AtriumUndoStore"]);
-      const h = AtriumNavHost, A = Atrium, p = A.project("Palette exercise", AtriumParts.catalogue);
+      await WaffleLazy.need(["WaffleDrawing", "WafflePanel", "WaffleUndoStore"]);
+      const h = WaffleNavHost, A = Waffle, p = A.project("Palette exercise", WaffleParts.catalogue);
       const [sheet, board] = p.documents;
       sheet.name = "Controller sheet"; board.name = "Controller board";
       sheet.grid = board.grid = .25;
@@ -119,16 +122,16 @@ async function check(browser, root) {
       const footprint = A.instantiate(p,def,[5,10],0,part); footprint.pinNets = {"1":"CLK"};
       board.items.push(footprint, {kind:"track",id:"clock-track",points:[[5,5],[40,5]],width:.25,net:"CLK",layer:"Top"});
       board.outline = [[0,0],[60,0],[60,40],[0,40]];
-      p.documents.push(AtriumDrawing.create(p,{board:board.id,preset:"blank"}), AtriumPanel.create(p,{board:board.id}));
+      p.documents.push(WaffleDrawing.create(p,{board:board.id,preset:"blank"}), WafflePanel.create(p,{board:board.id}));
       await h.replaceProject(p,{force:true,dirty:false}); h.selectDocument(sheet.id); h.canvas().focus();
     });
 
     await setDoc("schematic");
     await open("",[20,0]);
-    await wait(() => globalThis.AtriumPalette?.context()?.dangling === true);
+    await wait(() => globalThis.WafflePalette?.context()?.dangling === true);
     assert.ok(["Port","Power Port","Net Label","Off-Sheet Connector"].includes(await active()));
     await input.press("Escape");
-    await open("",[44,12]); await wait(() => globalThis.AtriumPalette?.context()?.notebook);
+    await open("",[44,12]); await wait(() => globalThis.WafflePalette?.context()?.notebook);
     assert.ok(["Text","Note","Frame","Rich Text","Heading","Checklist","Equation","Calculation"].includes(await active()));
     await input.press("Escape");
     const endpoint = [20,0], selected = ({item, selected}) => assert.ok(selected.includes(item.id));
@@ -142,7 +145,7 @@ async function check(browser, root) {
         assert.deepEqual([state.item.x,state.item.y],endpoint);
       }, {[field]:value});
     }
-    if (await page.evaluate(() => typeof AtriumSchObjects.isFrame === "function")) {
+    if (await page.evaluate(() => typeof WaffleSchObjects.isFrame === "function")) {
       await insert("Frame","Frame",endpoint,({item, selected}) => {
         assert.equal(item.kind,"textframe"); assert.equal(item.role,"frame"); assert.equal(item.text,"Power stage");
         assert.deepEqual([item.x,item.y,item.w,item.h],[20,0,60,40]); assert.ok(selected.includes(item.id));
@@ -179,7 +182,7 @@ async function check(browser, root) {
 
     const beforeJumps = await model();
     await open("@R1",endpoint); await choose("R1", "Controller sheet"); await input.press("Enter");
-    await wait(() => AtriumNavHost.doc().items.some(i => i.ref === "R1" && AtriumNavHost.selection().includes(i.id)));
+    await wait(() => WaffleNavHost.doc().items.some(i => i.ref === "R1" && WaffleNavHost.selection().includes(i.id)));
     await open(":12,15",endpoint); await input.press("Enter");
     assert.equal(await model(),beforeJumps);
 
@@ -190,8 +193,8 @@ async function check(browser, root) {
     }
     const placeFromResult = await model(), oldHistory = await editCount();
     await secondary("@R1","R1","Place Component","Controller sheet");
-    await wait(() => AtriumNavHost.doc().items.some(i => i.ref === "R2"));
-    const duplicate = await page.evaluate(() => AtriumNavHost.doc().items.at(-1));
+    await wait(() => WaffleNavHost.doc().items.some(i => i.ref === "R2"));
+    const duplicate = await page.evaluate(() => WaffleNavHost.doc().items.at(-1));
     assert.equal(duplicate.parameters.MPN,"R-1002"); await undo(placeFromResult,oldHistory);
     await open("@C1"); await choose("C1","Controller sheet"); await input.press("Control+k");
     await palette.getByRole("menuitem",{name:"Show in Library",exact:true}).waitFor();
@@ -215,12 +218,12 @@ async function check(browser, root) {
     await wait(() => document.body.classList.contains("library-panel-open") &&
       [...document.querySelectorAll(".panel-library input")].some(x => x.value === "Resistor"));
     await secondary("@R1","R1","Show on Board","Controller sheet");
-    await wait(() => AtriumNavHost.doc().kind === "pcb" && AtriumNavHost.doc().items.some(i => i.ref === "R1" && AtriumNavHost.selection().includes(i.id)));
+    await wait(() => WaffleNavHost.doc().kind === "pcb" && WaffleNavHost.doc().items.some(i => i.ref === "R1" && WaffleNavHost.selection().includes(i.id)));
     assert.equal(await model(),beforeJumps);
 
     const boardAnchor = [10,5];
     await open("",boardAnchor);
-    await wait(() => globalThis.AtriumPalette?.context()?.net === "CLK");
+    await wait(() => globalThis.WafflePalette?.context()?.net === "CLK");
     assert.ok(["Route Track","Edit Net Class","Tune Track Length"].includes(await active()));
     await input.press("Escape");
     await insert("Via","Via",boardAnchor,state => {
@@ -235,10 +238,10 @@ async function check(browser, root) {
     const beforeBoardNavigation = await model();
     for (const action of ["Highlight Net", "Select All on Net", "Show Routed Length", "Edit Net Class"]) {
       await secondary("@CLK","CLK",action);
-      if (action === "Highlight Net") await wait(() => AtriumNavHost.highlight() === "CLK");
-      if (action === "Select All on Net") await wait(() => AtriumNavHost.selection().includes("clock-track"));
+      if (action === "Highlight Net") await wait(() => WaffleNavHost.highlight() === "CLK");
+      if (action === "Select All on Net") await wait(() => WaffleNavHost.selection().includes("clock-track"));
       if (action === "Show Routed Length") await wait(() => /CLK.*35.*routed/.test(document.getElementById("status").textContent));
-      if (action === "Edit Net Class") await wait(() => globalThis.AtriumSignalsPanel?.isOpen());
+      if (action === "Edit Net Class") await wait(() => globalThis.WaffleSignalsPanel?.isOpen());
     }
     await open("@R1-1",boardAnchor); await choose("R1.1","Controller board"); await input.press("Enter");
     assert.equal(await model(),beforeBoardNavigation);
@@ -247,13 +250,13 @@ async function check(browser, root) {
     for (const [title,id] of [["Polygon Pour","pcb-polygon"],["Keepout Region","pcb-keepout-region"],["Linear Dimension","pcb-dim-linear"]]) {
       const before = await model(), n = await editCount();
       await open(title,boardAnchor); await commit(title);
-      await wait(id => globalThis.AtriumPCBDraw?.session?.id === id,id);
-      assert.deepEqual(await page.evaluate(() => AtriumPCBDraw.session.pts[0]),boardAnchor);
+      await wait(id => globalThis.WafflePCBDraw?.session?.id === id,id);
+      assert.deepEqual(await page.evaluate(() => WafflePCBDraw.session.pts[0]),boardAnchor);
       await clickWorld([22,5]); await clickWorld([22,15]);
       if (id !== "pcb-dim-linear") await page.keyboard.press("Enter");
       if (id === "pcb-polygon") await page.locator("dialog[open]").getByRole("button",{name:"OK",exact:true}).click();
-      await wait(n => AtriumNavHost.undoSteps().history.length > n,n);
-      const item = await page.evaluate(() => AtriumNavHost.doc().items.at(-1));
+      await wait(n => WaffleNavHost.undoSteps().history.length > n,n);
+      const item = await page.evaluate(() => WaffleNavHost.doc().items.at(-1));
       if (id === "pcb-polygon") assert.equal(item.kind,"polygon");
       if (id === "pcb-keepout-region") assert.ok(item.keepout || item.layer === "Keepout");
       if (id === "pcb-dim-linear") assert.equal(item.dimension.type,"linear");
@@ -261,10 +264,10 @@ async function check(browser, root) {
       console.log("  " + title);
     }
     await open("Route Track",boardAnchor); await commit("Route Track");
-    await wait(() => !!AtriumNavHost.liveRoute()); await page.keyboard.press("Escape"); await page.keyboard.press("Escape");
+    await wait(() => !!WaffleNavHost.liveRoute()); await page.keyboard.press("Escape"); await page.keyboard.press("Escape");
     await open(">Tune Track Length",boardAnchor); await choose("Tune Track Length");
     await palette.getByRole("button",{name:"Run",exact:true}).click();
-    await wait(() => !!AtriumNavHost.liveTune()); await page.keyboard.press("Escape"); await page.keyboard.press("Escape");
+    await wait(() => !!WaffleNavHost.liveTune()); await page.keyboard.press("Escape"); await page.keyboard.press("Escape");
     assert.equal(await model(),beforeBoardNavigation);
 
     for (const entrance of ["menu","F1","/"]) {
@@ -277,11 +280,11 @@ async function check(browser, root) {
       assert.equal(await palette.getByRole("button",{name:"Run",exact:true}).count(),1);
       await input.press("Escape");
     }
-    assert.deepEqual(await page.evaluate(() => ["drc","rules","fab-outputs","footprint-wizard"].filter(id => AtriumPalette.index().has("insert:"+id))),[]);
+    assert.deepEqual(await page.evaluate(() => ["drc","rules","fab-outputs","footprint-wizard"].filter(id => WafflePalette.index().has("insert:"+id))),[]);
     const workflows = [["DRC","Run Design Rule Check","drc"],["add rule","Rules…","rules",".rules-editor"],
       ["Gerber drill","Fabrication Outputs…","fab",".fab-dialog"],["IPC-7351","Library: IPC Footprint Wizard…","footprint-wizard",".fw-dialog"]];
     await page.evaluate(() => {
-      const h = AtriumNavHost, execute = h.executeKey;
+      const h = WaffleNavHost, execute = h.executeKey;
       globalThis.pcbCommandLog = [];
       h.executeKey = (...args) => {pcbCommandLog.push(args[0]); return execute.apply(h,args);};
     });
@@ -313,25 +316,25 @@ async function check(browser, root) {
     const drawingBefore = await model(), drawingHistory = await editCount();
     await open("Drawing Line",[10,10]); await commit("Drawing Line");
     await clickWorld([22,15]); await page.keyboard.press("Enter");
-    await wait(n => AtriumNavHost.undoSteps().history.length > n,drawingHistory);
-    const drawingLine = await page.evaluate(() => AtriumNavHost.doc().drawing.lines.at(-1));
+    await wait(n => WaffleNavHost.undoSteps().history.length > n,drawingHistory);
+    const drawingLine = await page.evaluate(() => WaffleNavHost.doc().drawing.lines.at(-1));
     assert.deepEqual(drawingLine.points[0],[22.5,22.5]); // Drawing lines snap to the half-mm drawing grid.
     await page.keyboard.press("Escape"); await undo(drawingBefore,drawingHistory);
-    const sheets = await page.evaluate(() => AtriumNavHost.doc().drawing.sheets.length);
+    const sheets = await page.evaluate(() => WaffleNavHost.doc().drawing.sheets.length);
     await insert("Drawing Sheet","Drawing Sheet",[10,10], ({doc}) => assert.equal(doc.drawing.sheets.length,sheets+1));
     await setDoc("panel");
     await open(">edit panel",[10,10]); await choose("Panelize…");
     assert.ok(await palette.getByRole("button",{name:"Run",exact:true}).isVisible());
     await input.press("Escape");
     for (const [title,field] of [["Add Board Row","rows"],["Add Board Column","cols"]]) {
-      const n = await page.evaluate(field => AtriumNavHost.doc().panel[field],field);
+      const n = await page.evaluate(field => WaffleNavHost.doc().panel[field],field);
       await insert(title,title,[10,10], ({doc}) => assert.equal(doc.panel[field],n+1));
     }
 
     await setDoc("schematic");
     for (const [kind, tool] of [["symbol","Pin"], ["footprint","Pad"]]) {
       const selector = kind === "symbol" ? "dialog.se-dialog[open]" : "dialog.fe-dialog[open]";
-      await page.evaluate(kind => AtriumNavHost.act(kind + "-editor"),kind);
+      await page.evaluate(kind => WaffleNavHost.act(kind + "-editor"),kind);
       const modal = page.locator(selector); await modal.waitFor();
       const baseline = await modal.evaluate(d => d.paletteSurface.objects().length);
       await open(tool,null,selector); await commit(tool);
@@ -350,7 +353,7 @@ async function check(browser, root) {
       console.log("  " + kind + " pin/pad, rectangle, object/coordinate jump and local Undo");
     }
     const ipc = "dialog.fw-dialog[open]";
-    await page.evaluate(() => AtriumNavHost.act("footprint-wizard"));
+    await page.evaluate(() => WaffleNavHost.act("footprint-wizard"));
     await page.locator(ipc).waitFor();
     const title = "Chip R / C / L (0201–2512)";
     await open("Chip R",null,ipc); await commit(title,{Package:"0603"});
@@ -358,8 +361,8 @@ async function check(browser, root) {
     assert.equal(await page.locator(ipc).evaluate(d => d.paletteSurface.objects().length),2);
     const beforeWizard = await model(), wizardHistory = await editCount();
     await open(">Add to library",null,ipc); await choose("Add to library"); await input.press("Enter");
-    await wait(n => AtriumNavHost.undoSteps().history.length > n,wizardHistory);
-    const saved = await page.evaluate(() => AtriumNavHost.project().library.at(-1));
+    await wait(n => WaffleNavHost.undoSteps().history.length > n,wizardHistory);
+    const saved = await page.evaluate(() => WaffleNavHost.project().library.at(-1));
     assert.equal(saved.footprint.pads.length,2); await undo(beforeWizard,wizardHistory);
     console.log("  IPC 0603 footprint preview, generated library definition, Undo");
     console.log("Visible palette actions passed in seven editor contexts.");
@@ -372,14 +375,13 @@ async function check(browser, root) {
 
 async function checkTouch(browser, root) {
   const page = await browser.newPage({hasTouch:true,isMobile:true,viewport:{width:400,height:820},deviceScaleFactor:2});
-  await require("../fixtures/notebook-labs.cjs").profile(page);
   page.setDefaultTimeout(6000);
   try {
     await page.goto(pathToFileURL(path.join(root,"app","index.html")).href);
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").tap();
     await page.locator("#doc-name",{hasText:"Sensor board"}).waitFor();
     const anchor = await page.evaluate(async () => {
-      const h = AtriumNavHost, project = Atrium.project("Touch", AtriumParts.catalogue), sheet = project.documents[0];
+      const h = WaffleNavHost, project = Waffle.project("Touch", WaffleParts.catalogue), sheet = project.documents[0];
       sheet.grid = .25; await h.replaceProject(project,{force:true,dirty:false}); h.selectDocument(sheet.id);
       const canvas = h.canvas(), v = h.view(), box = canvas.getBoundingClientRect();
       v.restoreCamera({...v.camera(),cx:20,cy:12,scale:5}); h.redraw();
@@ -390,7 +392,7 @@ async function checkTouch(browser, root) {
     const plus = page.getByRole("button",{name:"Insert at pointer",exact:true});
     assert.ok((await plus.boundingBox()).height >= 44);
     await plus.evaluate(button => button.addEventListener("pointerdown", e => {
-      const h = AtriumNavHost, box = h.canvas().getBoundingClientRect();
+      const h = WaffleNavHost, box = h.canvas().getBoundingClientRect();
       globalThis.frozenInsertionPoint = h.snapAt(h.view().screenToWorld([e.clientX-box.left,e.clientY-box.top]));
     },{once:true}));
     await plus.tap();
@@ -398,9 +400,10 @@ async function checkTouch(browser, root) {
     await input.fill("/res 10k");
     const resistor = dialog.getByRole("option").filter({hasText:"Resistor · 10 kΩ"}).first();
     await resistor.tap();
-    if (await dialog.isVisible()) await dialog.getByRole("button",{name:"Insert",exact:true}).tap();
-    await page.waitForFunction(() => AtriumNavHost.doc().items.length === 1);
-    const placed = await page.evaluate(() => AtriumNavHost.doc().items[0]);
+    // The footer's Insert button; Quick Search also has an Insert scope tab of the same name.
+    if (await dialog.isVisible()) await dialog.locator(".nav-palette-commands").getByRole("button",{name:"Insert",exact:true}).tap();
+    await page.waitForFunction(() => WaffleNavHost.doc().items.length === 1);
+    const placed = await page.evaluate(() => WaffleNavHost.doc().items[0]);
     assert.deepEqual([placed.x,placed.y],await page.evaluate(() => globalThis.frozenInsertionPoint));
     assert.equal(placed.value,"10 kΩ");
     console.log("  Touch + and tap anchored resistor");

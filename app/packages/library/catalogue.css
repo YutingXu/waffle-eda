@@ -1,0 +1,87 @@
+/* Library catalogue v2 (catalogue.js, lazy): Place › Component facets | tree | preview, the Library
+   panel filter and previews, and the category tree. Design tokens only. */
+
+/* ---------------- Place › Component: three columns */
+#library-dialog.cat-wide {width:min(980px,var(--dialog-avail-w));height:min(680px,86vh,var(--dialog-avail-h));max-height:var(--dialog-avail-h)}
+.cat-shell {flex:1;min-height:0;display:grid;grid-template-columns:184px minmax(0,1fr) 272px;border-top:1px solid var(--line)}
+.cat-shell > #library-list {min-height:0;padding:4px 6px 8px}
+.cat-col {min-height:0;overflow-y:auto;overscroll-behavior:contain;background:var(--panel)}
+.cat-facet-col {border-right:1px solid var(--line);padding:4px 0 8px}
+.cat-preview {border-left:1px solid var(--line);padding:8px 12px}
+@media (max-width:850px) {
+  .cat-shell {grid-template-columns:140px minmax(0,1fr) 218px}
+}
+@media (max-width:700px) {
+  .cat-shell {grid-template-columns:minmax(0,1fr) 216px}
+  .cat-facet-col {display:none}
+}
+@media (max-width:510px) {
+  .cat-shell {grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) minmax(0,144px)}
+  .cat-preview {border-inline-start:0;border-top:1px solid var(--line)}
+  .cat-shell .cat-pv-pics canvas {height:68px}
+}
+
+/* ---------------- facets (placement only; controls use app/ui/) */
+.cat-facets {font-size:var(--fs-12);color:var(--ink)}
+.cat-facets-head {display:flex;align-items:center;gap:var(--s-6);padding:var(--s-2) var(--s-8) var(--s-4);min-height:var(--ctl-h);font-weight:var(--fw-semibold)}
+.cat-facets-head small {color:var(--muted);font-weight:var(--fw-regular)}
+.cat-facets-head .cat-clear {margin-left:auto}
+.cat-facets button[hidden] {display:none}
+.cat-facet {border-top:1px solid var(--line)}
+.cat-facet > summary {display:flex;align-items:center;gap:var(--s-6);padding:var(--s-4) var(--s-8);cursor:default;list-style:none;color:var(--head-ink);font-size:var(--fs-12);font-weight:var(--fw-semibold)}
+.cat-facet > summary::-webkit-details-marker {display:none}
+.cat-opts {display:flex;flex-direction:column;padding:0 var(--s-6) var(--s-6) var(--s-8)}
+.cat-opt {display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:var(--s-6);padding:0 var(--s-4)}
+.cat-opt span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cat-opt small {color:var(--muted);font-size:var(--fs-11);font-variant-numeric:tabular-nums}
+.cat-opt.zero {color:var(--faint)}
+.cat-opts .cat-more {align-self:flex-start}
+
+/* ---------------- category tree */
+.cat-node > summary {display:flex;gap:var(--s-6);align-items:center;cursor:default;padding:var(--s-4) var(--s-6);font-weight:var(--fw-semibold);font-size:var(--fs-12);color:var(--ink);list-style:none}
+.cat-node > summary:focus-visible {outline:var(--focus-w) solid var(--focus);outline-offset:-1px}
+.cat-node > summary::-webkit-details-marker {display:none}
+.cat-node > summary small {color:var(--muted);font-weight:var(--fw-regular)}
+.cat-node .cat-node > summary {padding-left:var(--s-16);font-weight:var(--fw-medium)}
+.cat-node .cat-node > .cat-rows {padding-left:var(--s-8)}
+.cat-group + .cat-group {border-top:1px solid var(--line)}
+.cat-family {border-bottom:1px solid var(--line)}
+.cat-family > summary span,.cat-family-chip > summary span {min-width:0;overflow-wrap:anywhere}
+.cat-family > summary small,.cat-family-chip > summary small {margin-inline-start:auto;white-space:nowrap}
+.cat-family-packages {padding-inline-start:var(--s-16)}
+
+/* rows in Place › Component */
+.cat-tags {display:flex;gap:var(--s-4)}
+@media (max-width:850px) {#library-list .cat-tags {display:none}}
+
+/* ---------------- preview: symbol | footprint, then parameters */
+.cat-pv {display:flex;flex-direction:column;gap:8px;font-size:var(--fs-12);color:var(--ink)}
+.cat-pv-head {display:flex;justify-content:space-between;align-items:start;gap:8px}
+.cat-pv-title {display:flex;flex-direction:column;gap:2px;min-width:0;overflow-wrap:anywhere}
+.cat-pv-title strong {font-size:var(--fs-13);font-weight:var(--fw-semibold)}
+.cat-pv-title small {color:var(--muted);font-size:var(--fs-11)}
+.cat-preview .cat-place {flex:none}
+.cat-pv-pics {display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.cat-pv-pics figure {margin:0;display:flex;flex-direction:column;gap:2px;min-width:0}
+.cat-pv-pics canvas {width:100%;height:104px;display:block;border:1px solid var(--line);border-radius:var(--r-md);background:var(--canvas-bg)}
+.cat-pv-pics figure:first-child canvas {background:var(--sheet)}
+.cat-pv-pics figure.empty canvas {background:var(--field)}
+.cat-pv-pics figcaption {color:var(--muted);font-size:var(--fs-11);text-align:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cat-pv-params {display:grid;grid-template-columns:minmax(0, 40%) minmax(0,1fr);align-items:baseline;gap:5px 10px;margin:0}
+.cat-pv-params dt {min-width:0;overflow-wrap:anywhere;color:var(--muted)}
+.cat-pv-params dd {margin:0;overflow-wrap:anywhere}
+.cat-pv-params .cat-id {font-family:var(--mono);font-size:var(--fs-11)}
+/* The sourcing notice wraps a long supplier part number, as the parameters do. */
+.cat-pv .ui-notice-text {overflow-wrap:anywhere}
+.cat-pv-desc {margin:0;color:var(--muted);font-size:var(--fs-11);line-height:var(--lh-loose)}
+.cat-pv-pins > summary {cursor:default;color:var(--ink)}
+.cat-pv-pins > summary:focus-visible {outline:var(--focus-w) solid var(--focus)}
+.cat-pv-pins table {width:100%;border-collapse:collapse;margin-block-start:4px;text-align:start}
+.cat-pv-pins :is(th,td) {border-bottom:1px solid var(--line);padding:2px 4px;text-align:start;overflow-wrap:anywhere}
+.cat-pv-pins th {white-space:nowrap}
+/* A long pin name wraps inside the narrow preview instead of widening it. */
+.cat-pv-pins td {white-space:normal}
+/* Library panel detail: pictures only, shorter */
+.lib-detail .cat-pv {margin:4px 0 6px}
+.lib-detail .cat-pv-pics canvas {height:84px}
+

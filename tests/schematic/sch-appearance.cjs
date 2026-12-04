@@ -1,9 +1,9 @@
 "use strict";
 const assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path");
 const {appFile}=require("../support/app-source-paths.cjs");
-globalThis.CFB=require(appFile("vendor/cfb.min.js"));
+globalThis.CFB=require(appFile("shared/encoding-crypto/vendor/cfb.min.js"));
 for(const file of ["model","parts","sch-import","io","source-file","sch-patch","source-copy","spatial","pcb-appearance","sch-appearance","canvas"])require(appFile(file+".js"));
-const A=Atrium,appearance=AtriumSchAppearance;
+const A=Waffle,appearance=WaffleSchAppearance;
 require(appFile("sch-objects.js"));
 function close(a,b){assert.ok(Math.abs(a-b)<1e-6,"expected "+a+" ≈ "+b);}
 {
@@ -15,15 +15,15 @@ function close(a,b){assert.ok(Math.abs(a-b)<1e-6,"expected "+a+" ≈ "+b);}
     "|RECORD=41|OwnerIndex=1|Name=Value|Text=Logical|IsHidden=T|Location.X=80|Location.Y=90",
     "|RECORD=41|OwnerIndex=1|Name=Rating|Text=3 V|Location.X=116|Location.X_Frac=25000|Location.Y=140|Justification=2|Orientation=1",
     "|RECORD=41|OwnerIndex=1|Name=Hidden|Text=Never|IsHidden=T|Location.X=10|Location.Y=20"].join("\n");
-  const {documents:[sheet]}=AtriumSCH.read("Probe.SchDoc",null,source),part=sheet.items.find(i=>i.kind==="part");
+  const {documents:[sheet]}=WaffleSCH.read("Probe.SchDoc",null,source),part=sheet.items.find(i=>i.kind==="part");
   assert.equal(part.value,"Logical");assert.equal(part.showValue,false);
-  assert.deepEqual(AtriumSchObjects.shownParams(part),["Rating"],"the caption keeps the parameter name as Altium spells it");
+  assert.deepEqual(WaffleSchObjects.shownParams(part),["Rating"],"the caption keeps the parameter name as Altium spells it");
   let at,angle,record;
   const ctx={save(){},restore(){},translate(x,y){at=[x,y];},rotate(a){angle=a;},fillText(t,x,y){record=[t,this.textAlign,this.textBaseline,y<0];}};
-  AtriumSchObjects.drawParams(ctx,part,{},10,false);
+  WaffleSchObjects.drawParams(ctx,part,{},10,false);
   close(at[0],116.25*.254);close(at[1],-140*.254);close(Math.sin(angle),-1);assert.deepEqual(record,["3 V","right","alphabetic",true],"bottom-anchored text is drawn on the alphabetic baseline, raised by the descent");
   part.x+=7;part.parameters={Rating:"5 V"};
-  AtriumSchObjects.drawParams(ctx,part,{},10,false);close(at[0],116.25*.254+7);assert.equal(record[0],"5 V");
+  WaffleSchObjects.drawParams(ctx,part,{},10,false);close(at[0],116.25*.254+7);assert.equal(record[0],"5 V");
 }
 function graphics(){
   const text=[],strokes=[],fills=[],stack=[];
@@ -32,7 +32,7 @@ function graphics(){
     stroke(){strokes.push(this.strokeStyle);},fill(){fills.push(this.fillStyle);},
     fillRect(){fills.push(this.fillStyle);},measureText(value){return {width:value.length*1.3};}},
     {get:(obj,key)=>obj[key]??(()=>{})});
-  const view=AtriumCanvas.create({getContext:()=>ctx,getBoundingClientRect:()=>({width:1100,height:720})});
+  const view=WaffleCanvas.create({getContext:()=>ctx,getBoundingClientRect:()=>({width:1100,height:720})});
   return {text,strokes,fills,ctx,view};
 }
 {
@@ -47,7 +47,7 @@ function graphics(){
   }
   const header=Buffer.concat(records.map(line=>{const data=Buffer.from(line+"\0"),len=Buffer.alloc(4);len.writeUInt32LE(data.length);return Buffer.concat([len,data]);}));
   const streams=new Map([["fileheader",header]]);
-  const {documents:[sheet],library}=AtriumSCH.read("MCU.SchDoc",streams),defs=new Map(library.map(d=>[d.id,d]));
+  const {documents:[sheet],library}=WaffleSCH.read("MCU.SchDoc",streams),defs=new Map(library.map(d=>[d.id,d]));
   const parts=sheet.items.filter(i=>i.kind==="part");assert.deepEqual(parts.map(p=>p.ref),Array(4).fill("U1"));
   assert.equal(sheet.schDrawing.textPlacement,2);
   for(const [n,p] of parts.entries()){
@@ -56,10 +56,10 @@ function graphics(){
   const draw=()=>{const g=graphics();g.view.fit(sheet,defs);g.view.render(sheet,defs);return g.text.map(t=>t.value).filter(t=>/^U\d/.test(t));};
   assert.deepEqual(draw(),["U1A","U1B","U1C","U1D"]);
   parts[1].ref="U23";assert.deepEqual(draw(),["U1A","U23B","U1C","U1D"]);
-  const legacy=AtriumSCH.read("MCU.SchDoc",streams,null,{textPlacement:1}).documents[0];
+  const legacy=WaffleSCH.read("MCU.SchDoc",streams,null,{textPlacement:1}).documents[0];
   assert.equal(legacy.schDrawing.textPlacement,1);assert.ok(legacy.items.every(i=>!i.schPaint?.designatorUnit));
 }
-const sample=AtriumParts.example(),draft=sample.documents[0],symbols=new Map(sample.library.map(d=>[d.id,d]));
+const sample=WaffleParts.example(),draft=sample.documents[0],symbols=new Map(sample.library.map(d=>[d.id,d]));
 {
   const src=["|RECORD=31|FontIdCount=2|SystemFont=2|Size1=10|FontName1=Times New Roman|Size2=10|FontName2=Arial",
     "|RECORD=17|IsCrossSheetConnector=T|Text=SDA|ShowNetName=T|Color=255|FontId=1|Location.X=100|Location.Y=50",
@@ -71,7 +71,7 @@ const sample=AtriumParts.example(),draft=sample.documents[0],symbols=new Map(sam
     "|RECORD=17|Text=VOUT|ShowNetName=T|Style=2|Orientation=1|Location.X=750|Location.Y=500|FontId=2",
     "|RECORD=1|LibReference=Probe|Orientation=1|Location.X=50|Location.Y=40",
     "|RECORD=2|OwnerIndex=8|PinConglomerate=56|PinLength=10|Location.X=60|Location.Y=40|Name=CLK|Designator=9|PinName_PositionConglomerate=16|Name_CustomFontId=1"].join("\n");
-  const {documents:[sheet],library}=AtriumSCH.read("Crossing.SchDoc",null,src);
+  const {documents:[sheet],library}=WaffleSCH.read("Crossing.SchDoc",null,src);
   const output=[],frames=[];let frame={x:0,y:0,angle:0};
   const ctx=new Proxy({save(){frames.push({...frame});},restore(){frame=frames.pop();},rotate(r){frame.angle+=r*180/Math.PI;},
     translate(x,y){[frame.x,frame.y]=A.world([x,y],frame);},fillText(t,x,y){output.push({t,at:A.world([x,0],frame),angle:frame.angle,align:this.textAlign,face:this.font});}},
@@ -108,7 +108,7 @@ assert.equal(plain.schPaint,undefined);
   assert.ok(anchor(item,4.1)&&anchor(ghost,4.1),"selected labels and placement previews emphasize the same anchor");
 }
 const synthetic="|RECORD=31|UseCustomSheet=T|CustomX=650|CustomY=500|WorkspaceOrientation=1|VisibleGridSize=5|AreaColor=16777215|FontIdCount=1|Size1=10|FontName1=Arial\n|RECORD=18|Name=DATA|Style=5|Height=12|Width=40|Location.X=25|Location.Y=25|Color=255|AreaColor=65280|Alignment=1\n|RECORD=17|Text=VSS|Style=4|Orientation=3|Location.X=10|Location.Y=20|ShowNetName=T";
-const doc=AtriumSCH.read("Control.SchDoc",null,synthetic).documents[0],page=appearance.pageBounds(doc);
+const doc=WaffleSCH.read("Control.SchDoc",null,synthetic).documents[0],page=appearance.pageBounds(doc);
 assert.deepEqual(page,[0,-650*.254,500*.254,0]);close(doc.schDrawing.grid,1.27);
 const port=doc.items.find(i=>i.text==="DATA"),bound=appearance.labelBox(port);
 assert.equal(port.schPaint.type,"port");assert.equal(port.schPaint.ink,"#ff0000");assert.equal(port.schPaint.paper,"#00ff00");
@@ -184,7 +184,7 @@ appearance.setProject(null);
 const f=process.argv.indexOf("--fixtures");
 if(f>=0){
   const name="Level.Shifter.SchDoc",source=fs.readFileSync(path.join(process.argv[f+1],name));
-  const imported=AtriumIO.read(name,source),d=imported.documents[0],defs=new Map(imported.library.map(def=>[def.id,def]));
+  const imported=WaffleIO.read(name,source),d=imported.documents[0],defs=new Map(imported.library.map(def=>[def.id,def]));
   const project=A.project("Source",imported.library);project.documents=[d];A.validate(project);
   const invalidPort=A.clone(project);invalidPort.documents[0].items.find(i=>i.schPaint?.type==="port").schPaint.offset=null;
   assert.throws(()=>A.validate(invalidPort),/Invalid Waffle editor model/);
@@ -202,15 +202,15 @@ if(f>=0){
   assert.ok(objects.fills.includes("#ffffb0")&&objects.strokes.includes("#000080"));
   const before=graphics();before.view.fit(d,defs,"document");
   assert.ok(before.view.scale()<objects.view.scale()/2);
-  const exact=AtriumSourceCopy.prepare(d,imported.library,source);
+  const exact=WaffleSourceCopy.prepare(d,imported.library,source);
   assert.deepEqual(Buffer.from(exact.bytes),source);
   // A 0.3 saved document omits these optional display fields. Its wire and component
   // geometry must still match byte-for-byte on the original projection.
-  const legacy=AtriumSCH.read(name,AtriumIO.streams(source),null,{appearance:false});
+  const legacy=WaffleSCH.read(name,WaffleIO.streams(source),null,{appearance:false});
   const old=legacy.documents[0];old.sourceSha256=d.sourceSha256;assert.equal(old.schDrawing,undefined);
   old.items.find(i=>i.ref==="C17").ref="C1701";
-  const copy=AtriumSourceCopy.prepare(old,legacy.library,source);
-  assert.deepEqual(copy.records,[161]);assert.deepEqual(AtriumIO.read(copy.name,copy.bytes).documents[0].items.filter(i=>i.ref==="C1701").length,1);
+  const copy=WaffleSourceCopy.prepare(old,legacy.library,source);
+  assert.deepEqual(copy.records,[161]);assert.deepEqual(WaffleIO.read(copy.name,copy.bytes).documents[0].items.filter(i=>i.ref==="C1701").length,1);
   const oldDefs=new Map(legacy.library.map(def=>[def.id,def])),oldIc=old.items.find(i=>i.ref==="IC5");
   const beforeItems=JSON.stringify(old.items),beforeDefs=JSON.stringify(legacy.library);
   assert.equal(appearance.eligible(old),true);
@@ -228,7 +228,7 @@ if(f>=0){
   const seen=graphics();seen.view.fit(old,oldDefs,"objects");seen.view.render(old,oldDefs);
   assert.ok(seen.fills.includes("#ffffb0")&&seen.strokes.includes("#000080"));
   assert.ok(seen.text.some(t=>t.value==="VCCA")&&seen.text.some(t=>t.value==="C1701"));
-  assert.deepEqual(Buffer.from(AtriumSourceCopy.prepare(old,legacy.library,source).bytes),Buffer.from(copy.bytes));
+  assert.deepEqual(Buffer.from(WaffleSourceCopy.prepare(old,legacy.library,source).bytes),Buffer.from(copy.bytes));
   const round=A.validate(JSON.parse(JSON.stringify(legacyProject)));
   assert.equal(round.documents[0].schRestored.sheet.frame.length,d.schDrawing.frame.length);
   const invalid=A.clone(round);invalid.documents[0].schRestored.definitions[oldIc.def].pins=null;
@@ -287,7 +287,7 @@ console.log("PASS schematic sheet fit, custom portrait page, port bounds/picking
     "|RECORD=13|OwnerIndex=1|Color=128|Location.X=90|Location.Y=110|Corner.X=110|Corner.Y=110",
     ...[0,1,2,3].map(w=>`|RECORD=27|LineWidth=${w}|Color=8388608|LocationCount=2|X1=${200+w*10}|Y1=10|X2=${200+w*10}|Y2=40`),
     "|RECORD=27|Color=8388608|LocationCount=2|X1=100|Y1=140|X2=100|Y2=170"].join("\n");
-  const {documents:[sheet],library:[cap]}=AtriumSCH.read("Pens.SchDoc",null,src);
+  const {documents:[sheet],library:[cap]}=WaffleSCH.read("Pens.SchDoc",null,src);
   const pens=sheet.items.filter(i=>i.kind==="wire").map(w=>w.schPaint.width);
   assert.deepEqual(pens,[.10,.254,.508,.762,.10],"wire pens: Smallest, Small, Medium, Large; absent is Smallest");
   assert.ok(sheet.items.filter(i=>i.kind==="wire").every(w=>w.schPaint.ink==="#000080"));

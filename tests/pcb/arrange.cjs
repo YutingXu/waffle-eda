@@ -1,9 +1,9 @@
 "use strict";
-// Arrange Within Board / Rectangle (app/pcb/arrange.js) and the ECO option that runs it.
+// Arrange Within Board / Rectangle (app/packages/pcb-placement/arrange.js) and the ECO option that runs it.
 const assert = require("node:assert/strict");
-require("../../app/core/model.js");
-require("../../app/pcb/arrange.js");
-const R = AtriumArrange;
+require("../../app/kernel/model/model.js");
+require("../../app/packages/pcb-placement/arrange.js");
+const R = WaffleArrange;
 const box = (w, h, pads) => ({pads: pads.map(([x, y], n) => ({number: String(n + 1), x, y, w: .6, h: .6, shape: "rect"})), shapes: [],
   courtyard: [[-w / 2, -h / 2], [w / 2, -h / 2], [w / 2, h / 2], [-w / 2, h / 2]]});
 const defs = new Map([
@@ -11,7 +11,7 @@ const defs = new Map([
   ["r", {id: "r", footprint: box(2, 1, [[-.5, 0], [.5, 0]])}],
   ["j", {id: "j", footprint: box(3, 6, [[0, -2], [0, 2]])}]]);
 function board(outline) {
-  const d = Atrium.sheet("pcb", "B");
+  const d = Waffle.sheet("pcb", "B");
   d.outline = outline;
   // ECO-style grid beside the board, outside the outline.
   d.items.push({id: "u1", kind: "part", def: "ic", ref: "U1", x: 80, y: 0, angle: 0, pinNets: {1: "SDA", 2: "SCL", 3: "GND", 4: "NRST"}});
@@ -83,34 +83,81 @@ function checkInside(d, ids, region, margin) {
   assert.equal(d.items.find(i => i.id === "r5").x, 95, "unselected parts stay");
 }
 { // Larger set stays fast: 300 parts on a 100 x 80 board.
-  const d = Atrium.sheet("pcb", "Big"); d.outline = [[0, 0], [100, 0], [100, 80], [0, 80]];
+  const d = Waffle.sheet("pcb", "Big"); d.outline = [[0, 0], [100, 0], [100, 80], [0, 80]];
   for (let n = 0; n < 300; n++) d.items.push({id: "p" + n, kind: "part", def: "r", ref: "R" + n, x: 200 + n, y: 0, angle: 0, pinNets: {1: "N" + (n >> 1), 2: "M" + (n % 50)}});
   const t0 = Date.now(), r = R.arrange(d, defs, {region: "board"});
   assert.equal(r.failed.length, 0); assert.ok(Date.now() - t0 < 8000, "300 parts in " + (Date.now() - t0) + " ms");
 }
+{ // Within room: an L-shaped room on the board; every member's origin and courtyard land inside the polygon.
+  require("../../app/packages/pcb-editing/rooms.js");
+  require("../../app/packages/pcb-editing/board-shape.js");
+  const RM = WaffleRooms, L = [[40, 0], [60, 0], [60, 8], [48, 8], [48, 20], [40, 20]], big = [[0, -5], [80, -5], [80, 40], [0, 40]];
+  const corners = b => [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]];
+  const d = board(big), room = RM.add(d, {points: L, name: "Sense", members: ["r1", "r2", "r3", "r4", "r5"]});
+  const r = R.arrange(d, defs, {ids: RM.members(d, room).map(i => i.id), polygon: room.points});
+  assert.equal(r.moved, 5); assert.deepEqual(r.failed, []);
+  for (const m of r.moves) {
+    const i = d.items.find(x => x.id === m.id), b = R.worldBox(i, defs.get(i.def));
+    assert.ok(RM.inside(room, [i.x, i.y]), m.ref + " origin inside the room: " + [i.x, i.y]);
+    for (const p of corners(b)) assert.ok(RM.inside(room, p), m.ref + " courtyard inside the room: " + b);
+  }
+  assert.equal(d.items.find(i => i.id === "r6").x, 98, "non-members stay");
+  // A room wholly inside the board packs as the room alone would (the board adds no limit there).
+  const alone = board([]); RM.add(alone, {points: L, name: "Sense", members: ["r1", "r2", "r3", "r4", "r5"]});
+  assert.deepEqual(R.plan(alone, defs, {ids: ["r1", "r2", "r3", "r4", "r5"], polygon: L}).moves, r.moves);
+  // A room across the board edge: only its part on the board is used.
+  const edge = board(rect30), across = RM.add(edge, {points: [[20, 2], [45, 2], [45, 22], [20, 22]], name: "Edge", members: ["r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8"]});
+  const re = R.arrange(edge, defs, {ids: RM.members(edge, across).map(i => i.id), polygon: across.points});
+  for (const m of re.moves) { const i = edge.items.find(x => x.id === m.id), b = R.worldBox(i, defs.get(i.def));
+    assert.ok(b[2] <= 30 - 0.5 + 1e-6 && corners(b).every(p => RM.inside(across, p)), m.ref + " stays on the board and in the room: " + b); }
+  assert.ok(re.moves.length >= 4, "the on-board half takes parts");
+  // A board cutout inside the room stays empty.
+  const S = WaffleBoardShape, cut = board([]);
+  S.apply(cut, {...S.rect({x: 0, y: 0, width: 40, height: 40}), cutouts: [[S.arc([20, -20], 6, 0, 0, false)]]}, "altium");  // the board spans y 0 to -40
+  for (let k = 0; k < 30; k++) cut.items.push({id: "c" + k, kind: "part", def: "r", ref: "C" + k, x: 100 + k * 3, y: 30, angle: 0});
+  const hole = RM.add(cut, {points: [[12, -28], [28, -28], [28, -12], [12, -12]], name: "Hole", members: cut.items.filter(i => /^c\d/.test(i.id)).map(i => i.id)});
+  const rc = R.arrange(cut, defs, {ids: RM.members(cut, hole).map(i => i.id), polygon: hole.points});
+  assert.ok(rc.moves.length >= 10, "the ring around the cutout takes parts");
+  for (const m of rc.moves) { const i = cut.items.find(x => x.id === m.id), b = R.worldBox(i, defs.get(i.def));
+    assert.ok(corners(b).every(p => Math.hypot(p[0] - 20, p[1] + 20) >= 6 - 1e-6) && Math.hypot(i.x - 20, i.y + 20) >= 6, m.ref + " clear of the cutout: " + b); }
+  // Editor command: the selected part's room, one edit step that undo can restore; a room without parts explains.
+  const e = board(big), roomE = RM.add(e, {points: L, name: "Sense", members: ["r1", "r2"]}), before = JSON.stringify(e.items), undo = [], msgs = [];
+  R.command("arrange-room", {doc: e, defs, selection: ["r1"], edit: f => { undo.push(JSON.stringify(e.items)); f(); }, info: m => msgs.push(m), select() {}});
+  assert.equal(undo.length, 1); assert.match(msgs[0], /Arranged 2 components inside room Sense/);
+  assert.ok(["r1", "r2"].every(id => { const i = e.items.find(x => x.id === id); return RM.inside(roomE, [i.x, i.y]); }));
+  e.items = JSON.parse(undo.pop()); assert.equal(JSON.stringify(e.items), before, "undo restores the placement");
+  RM.add(e, {points: [[60, 30], [70, 30], [70, 38], [60, 38]], name: "Empty", members: []});
+  // An unbound room packs the parts whose origin lies inside it (WaffleRooms.contents).
+  const u = board([[0, -5], [120, -5], [120, 40], [0, 40]]); u.rooms = [{id: "ub", name: "Loose", points: [[78, -6], [100, -6], [100, 14], [78, 14]]}];
+  R.command("arrange-room", {doc: e, defs, selection: [], edit: f => f(), info: m => msgs.push(m), pickPoint: async () => [65, 34]})
+    .then(() => assert.match(msgs.at(-1), /Room Empty has no components/))
+    .then(() => R.command("arrange-room", {doc: u, defs, selection: [], edit: f => f(), info: m => msgs.push(m), select() {}, pickPoint: async () => [85, 5]}))
+    .then(r => assert.deepEqual(r.moves.map(m => m.id).sort(), ["j1", "r1", "r2", "r3", "r4", "r5", "r6", "u1"], "the parts inside the unbound room"))
+    .catch(e => { console.error(e); process.exit(1); });
+}
 // Wiring: lazy module, menu items, editor command, ECO option, preference.
 const {appFile} = require("../support/app-source-paths.cjs");
 const fs = require("fs"), read = f => fs.readFileSync(appFile(f), "utf8");
-assert.ok(/AtriumArrange: \{scripts: \["pcb\/arrange\.js"\], deps: \["AtriumGeometry"\]\}/.test(read("lazy.js")));
-assert.ok(/on\(\["AtriumArrange"\], "arrange-board", "arrange-rect"\)/.test(read("lazy.js")));
+assert.ok(/WaffleArrange: \{scripts: \["packages\/pcb-placement\/arrange\.js"\], deps: \["WaffleGeometry"\]\}/.test(read("lazy.js")));
+assert.ok(/on\(\["WaffleArrange"\], "arrange-board", "arrange-rect"\)/.test(read("lazy.js")));
 assert.ok(read("index.html").includes('data-action="arrange-board"') && read("index.html").includes('data-action="arrange-rect"'));
-assert.match(read("editor.js"), /case "arrange-board":case "arrange-rect":\s*boardCommand\(a,"AtriumArrange",\(arrange,ctx\)=>arrange\.command\(a,ctx\)/);
+assert.match(read("editor.js"), /case "arrange-board":case "arrange-rect":\s*boardCommand\(a,"WaffleArrange",\(arrange,ctx\)=>arrange\.command\(a,ctx\)/);
 const eco = read("eco.js");
 if (eco.includes("Arrange new components inside the board")) assert.ok(eco.includes("AR.arrange(bd,null,{project:proj(),ids,region:\"board\"})"));
 else console.log("eco.js arrange option not integrated yet");
 {
-  require("../../app/pcb/pcb-edit.js");
+  require("../../app/packages/pcb-editing/pcb-edit.js");
   const original = {id:"asymmetric",name:"Asymmetric",footprint:{pads:[{number:"1",x:4,y:0,w:1,h:1,shape:"rect",layer:"Top"}],shapes:[]}};
-  const project = Atrium.project("Bottom arrange",[original]);
+  const project = Waffle.project("Bottom arrange",[original]);
   const part = {id: "ub", kind: "part", def: original.id, ref: "UB", x: 10, y: 10, angle:30, pinNets: {}};
-  const doc = Atrium.sheet("pcb", "Bottom arrange");
+  const doc = Waffle.sheet("pcb", "Bottom arrange");
   doc.outline = [[0, 0], [40, 0], [40, 20], [0, 20]];
   doc.items = [part];
   project.documents = [doc];
-  AtriumPCBEdit.flip(doc, project, [part.id]);
+  WafflePCBEdit.flip(doc, project, [part.id]);
   const defsB = new Map(project.library.map(d => [d.id,d])), def=defsB.get(part.def), fp=def.footprint;
   assert.equal(part.layer,"Bottom");
-  const padAt = () => Atrium.world([fp.pads[0].x, fp.pads[0].y], part);
+  const padAt = () => Waffle.world([fp.pads[0].x, fp.pads[0].y], part);
   const box = R.worldBox(part, def), pad = padAt();
   assert.ok(pad[0] >= box[0] - 1e-6 && pad[0] <= box[2] + 1e-6 && pad[1] >= box[1] - 1e-6 && pad[1] <= box[3] + 1e-6, "box contains the bottom pad: " + box + " vs " + pad);
   const region = [0, 0, 30, 20];
@@ -118,7 +165,7 @@ else console.log("eco.js arrange option not integrated yet");
   assert.equal(plan.failed.length, 0);
   R.apply(doc, defsB, plan.moves);
   for (const [x,y] of [[-.5,-.5],[.5,-.5],[.5,.5],[-.5,.5]]) {
-    const at=Atrium.world([fp.pads[0].x+x,fp.pads[0].y+y],part);
+    const at=Waffle.world([fp.pads[0].x+x,fp.pads[0].y+y],part);
     assert.ok(at[0]>=region[0]-1e-6 && at[0]<=region[2]+1e-6 && at[1]>=region[1]-1e-6 && at[1]<=region[3]+1e-6,
       "arranged bottom pad stays in the rectangle: " + at);
   }

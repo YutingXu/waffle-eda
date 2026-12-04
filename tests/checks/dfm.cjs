@@ -1,13 +1,13 @@
 "use strict";
-// DFM Check (app/checks/dfm.js) against JLCPCB preset limits: every check finds a crafted fault
+// DFM Check (app/packages/dfm-dfa/dfm.js) against JLCPCB preset limits: every check finds a crafted fault
 // (positive) and stays quiet on the same board built correctly (negative). Also the incremental
 // cache, the Messages rows, the release gate and the speed on a large board.
 // Run: scripts/test-jsc.sh dfm   (or node tests/checks/dfm.cjs)
 const assert = require("node:assert/strict");
 const {cpuNow: now, retryTiming} = require("../analysis/timing-check.js");
 for (const m of ["model", "parts", "spatial", "pcb-pours", "pcb-appearance", "pcb-text-rich", "pcb-text", "designator-place", "board-shape", "hierarchy", "component-classes", "query", "stackup", "rules", "viastack",
-  "polygon-pour", "fab-presets", "fab-presets/jlcpcb", "diagnostics", "dfm"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const D = AtriumDFM, FP = AtriumFabPresets, PP = AtriumPolygonPour;
+  "polygon-pour", "fab-presets", "packages/fab-outputs/presets/jlcpcb", "diagnostics", "dfm"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+const D = WaffleDFM, FP = WaffleFabPresets, PP = WafflePolygonPour;
 const L = FP.limits("jlcpcb-2l");
 const rect = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
 const board = (items, extra = {}) => ({id: "b", kind: "pcb", name: "DFM", items, outline: rect(0, 0, 50, 40), grid: .25, notes: [], ...extra});
@@ -34,10 +34,10 @@ pair("acid", [track("t", [[5, 5], [15, 5], [7, 10]])], [track("t", [[5, 5], [15,
 pair("acid", [track("a", [[5, 20], [25, 20]]), track("b", [[15, 20], [25, 30]], "A")], [track("a", [[5, 20], [25, 20]]), track("b", [[15, 20], [15, 30]], "A")]);
 // 2. copper slivers: a 0.05 mm copper line.
 {
-  const recording = AtriumDiagnostics.startPerformance();
+  const recording = WaffleDiagnostics.startPerformance();
   try {
     pair("sliver", [track("t", [[5, 5], [15, 5]], "A", .05)], [track("t", [[5, 5], [15, 5]], "A", .2)]);
-    const row = AtriumDiagnostics.performanceSnapshot().rows.find(row => row.component === "dfm" && row.operation === "check");
+    const row = WaffleDiagnostics.performanceSnapshot().rows.find(row => row.component === "dfm" && row.operation === "check");
     assert.equal(row.counts.started, 2);
     assert.equal(row.counts.completed, 2, "a real finding is still a successfully run check");
     assert.ok(Number.isFinite(row.runP95));
@@ -52,7 +52,7 @@ assert.equal(ring[0].level, "error");
   const p=tht("stack",10,10,1.8,.8);
   p.stackMode="full";p.padStack={Top:{w:1.02}};
   assert.equal(run([p],"ring").length,0,"good nominal fabrication ring");
-  const holes=AtriumRules.kit.extract(board([p]),new Map(),{physical:true}).holes;
+  const holes=WaffleRules.kit.extract(board([p]),new Map(),{physical:true}).holes;
   assert.ok(Math.abs(holes[0].ring-.11)<1e-9,"actual copper ring takes the narrower Top row");
 }
 //    at drill tolerance: ring 0.12 meets no minimum here but breaks out at +0.13 / ±0.075.
@@ -64,14 +64,14 @@ assert.ok(tol.length);
   const slot = {...tht("s", 10, 10, 2, .8), shape: "rect", slotLength: 2.2};
   const bad = run([slot], "ring");
   assert.equal(bad[0]?.actual, 0, "the slot breaks out of the land");
-  assert.equal(AtriumRules.drc(board([slot]), new Map(), AtriumRules.create(), {types: ["annularRing"]}).violations[0].actual, 0, "as the DRC");
+  assert.equal(WaffleRules.drc(board([slot]), new Map(), WaffleRules.create(), {types: ["annularRing"]}).violations[0].actual, 0, "as the DRC");
   assert.equal(run([{...slot, slotLength: 1.4}], "ring").length, 0);
 }
 // 4. silkscreen over a pad, and silk far from it.
 const silk = (id, pts) => ({id, kind: "graphic", layer: "Silk", points: pts, width: .2});
 pair("silkPad", [smd("p", 10, 10), silk("s", [[9, 10], [11, 10]])], [smd("p", 10, 10), silk("s", [[9, 12], [11, 12]])]);
 {
-  const S=AtriumBoardShape, outer=rect(8,8,14,14), hole=rect(10,10,12,12);
+  const S=WaffleBoardShape, outer=rect(8,8,14,14), hole=rect(10,10,12,12);
   const legend={...silk("fill",outer),fill:true,width:0,
     regionShape:{version:1,contour:S.fromPolygon(outer).contour,cutouts:[S.fromPolygon(hole).contour],sig:S.signature(outer)}};
   const findings=run([legend,smd("ink",9,11),smd("counter",11,11)],"silkPad");
@@ -104,9 +104,9 @@ assert.equal(run([via("v", 10, 10), track("t", [[10, 10], [20, 10]], "A")], "dri
   assert.match(run([slotted, track("t", [[11, 9], [11, 11]], "B", .2)], "drillCopper")[0]?.text || "", /: 0 mm/);
   assert.equal(run([via("v", 10, 10, 2, 1.4), smd("p", 10, 10, .2, .2, "B")], "drillCopper").length, 0, "inside a round hole");
 }
-//    a back-drilled via has no land beyond its stop layer (AtriumViaStack.padOn, as the DRC).
+//    a back-drilled via has no land beyond its stop layer (WaffleViaStack.padOn, as the DRC).
 {
-  const four = {stackup: {version: 1, layers: AtriumStackup.preset("4").layers}};
+  const four = {stackup: {version: 1, layers: WaffleStackup.preset("4").layers}};
   const drilled = {...via("v", 10, 10, .6, .3), fromLayer: "Top", toLayer: "Bottom", backdrill: {from: "bottom", toLayer: "Inner 1", stubMax: .1}};
   const blind = {...via("b", 10.55, 10, .2, .2, "B"), fromLayer: "Inner 2", toLayer: "Bottom"};
   assert.equal(run([drilled, blind], "drillCopper", four).length, 0, "no land left on Inner 2 or Bottom");
@@ -129,7 +129,7 @@ pair("holeToHole", [tht("p1", 10, 10, 1.2, .8), {...tht("p2", 11.1, 10, 1.2, .8)
 pair("minHole", [tht("n", 10, 10, .4, .4, "", false)], [tht("n", 10, 10, .6, .6, "", false)]);
 pair("minHole", [via("v", 10, 10, .4, .1)], [via("v", 10, 10, .45, .2)]);
 // 8. unplated slot: a 0.6 mm wide routed cutout (< 1.0 mm).
-const BS = AtriumBoardShape, withCutout = w => { const o = rect(0, 0, 50, 40), s = BS.fromPolygon(o); s.cutouts = [BS.fromPolygon(rect(20, 10, 20 + w, 30)).contour]; return {outline: o, boardShape: s}; };
+const BS = WaffleBoardShape, withCutout = w => { const o = rect(0, 0, 50, 40), s = BS.fromPolygon(o); s.cutouts = [BS.fromPolygon(rect(20, 10, 20 + w, 30)).contour]; return {outline: o, boardShape: s}; };
 assert.equal(BS.holes(board([], withCutout(.6))).length, 1, "the cutout is read");
 {
   const p = D.run(board([], withCutout(.6)), new Map(), L, {checks: ["slot"]}).issues, n = D.run(board([], withCutout(3)), new Map(), L, {checks: ["slot"]}).issues;
@@ -141,7 +141,7 @@ assert.equal(BS.holes(board([], withCutout(.6))).length, 1, "the cutout is read"
     const tp = {id: "tp", kind: "pad", number: "1", x: 20, y: 20, w: 1.6, h: 1.6, drill: .9, shape: "round", layer: "Multi", net: "GND"};
     const cuts = cut ? [[[16, 19.0], [24, 19.0]], [[16, 21.0], [24, 21.0]], [[21.0, 16], [21.0, 24]]].map((p, i) => track("c" + i, p, "SIG" + i, .2)) : [];
     const poly = PP.make(rect(2, 2, 48, 38), {net: "GND", connectStyle: "relief", removeDeadCopper: false});
-    const doc = board([tp, ...cuts, via("va", 10, 10, .6, .3, "GND"), poly], {rules: AtriumRules.create()});
+    const doc = board([tp, ...cuts, via("va", 10, 10, .6, .3, "GND"), poly], {rules: WaffleRules.create()});
     PP.apply(doc, new Map());
     return doc;
   };
@@ -157,6 +157,28 @@ assert.equal(BS.holes(board([], withCutout(.6))).length, 1, "the cutout is read"
   assert.equal(D.run(board(bad), new Map(), L, {checks: ["panel"]}).issues.length, 0, "no panel, no panel check");
   const mb = D.run(board(bad), new Map(), L, {checks: ["panel"], project: panel("mousebite")});
   assert.equal(mb.issues[0].level, "warning"); assert.ok(mb.notes.some(t => /tabs/.test(t)));
+}
+// 10b. panel with single gaps scored or routed (cuts): each board edge is judged by the gap it faces (WafflePanel.boardEdges).
+{
+  require(require("../support/app-source-paths.cjs").appFile("panel.js"));
+  const off = {top: false, bottom: false, left: false, right: false, width: 5};
+  const mixed = (b, o) => ({documents: [b, {id: "pn", kind: "panel", name: "Panel", items: [], panel: {version: 1, board: "b", tabs: {hole: .5}, spacing: 2, rails: off, ...o}}]});
+  const at = (b, o, limits = L) => D.run(b, new Map(), limits, {checks: ["panel"], project: mixed(b, o)}).issues;
+  // Row gap scored on a routed panel: copper 0.3 mm from the bottom edge is a V-score error, with or without a mouse-bite clearance.
+  const bottom = board([track("t", [[5, 39.6], [40, 39.6]], "A", .2)]), scored = {rows: 2, cols: 2, separation: "mousebite", cuts: {"y:0": "vscore"}};
+  for (const limits of [L, {...L, mouseBiteClearance: undefined}]) {
+    const i = at(bottom, scored, limits);
+    assert.equal(i.length, 1); assert.equal(i[0].level, "error"); assert.match(i[0].text, /0\.3 mm from the V-score line/);
+  }
+  // Column gap routed on a scored panel: the right edge needs the mouse-bite clearance (0.2 + 0.5 / 2), never the V-score one.
+  const right = d => board([track("t", [[50 - d - .1, 5], [50 - d - .1, 30]], "A", .2)]), routed = {rows: 1, cols: 2, separation: "vscore", cuts: {"x:0": "mousebite"}};
+  const near = at(right(.42), routed);
+  assert.equal(near.length, 1); assert.equal(near[0].level, "warning"); assert.match(near[0].text, /0\.42 mm from the mouse-bite edge.*minimum 0\.45/);
+  const closer = at(right(.3), routed);
+  assert.equal(closer.length, 1); assert.equal(closer[0].level, "warning"); assert.match(closer[0].text, /mouse-bite edge/);
+  // Its only gap routed, that panel is routed throughout; the 2 x 2 one scores only the row gap.
+  assert.deepEqual(WafflePanel.boardEdges(mixed(bottom, routed), "pn", "b"), {top: ["mousebite"], right: ["mousebite"], bottom: ["mousebite"], left: ["mousebite"]});
+  assert.deepEqual(WafflePanel.boardEdges(mixed(bottom, scored), "pn", "b"), {top: ["mousebite", "vscore"], right: ["mousebite"], bottom: ["vscore", "mousebite"], left: ["mousebite"]});
 }
 // 11. small text: 0.8 mm text (< 1.0); stroke thinner than 1:6.
 const label = (id, size, width) => ({id, kind: "label", layer: "Silk", text: "R1", x: 10, y: 10, size, ...(width ? {width} : {})});

@@ -1,12 +1,12 @@
 "use strict";
-// AtriumAPI v1 and headless scripting. Runs in Node (node tests/core/atrium-api.cjs)
+// WaffleAPI v1 and headless scripting. Runs in Node (node tests/core/atrium-api.cjs)
 // and under JavaScriptCore with a CommonJS shim.
 const assert=require("node:assert/strict");
-require("../../app/core/model.js");require("../../app/library/parts.js");require("../../app/core/spatial.js");require("../../app/checks/altium-rules.js");
-require("../../app/checks/rules.js");require("../../app/checks/connectivity.js");require("../../app/core/zip.js");require("../../app/formats/bom.js");require("../../app/pcb/length-tuning.js");
-require("../../app/automation/proposal.js");require("../../app/core/atrium-api.js");require("../../app/automation/scripting.js");
-const A=Atrium,API=AtriumAPI,S=AtriumScripting;
-const base=AtriumParts.example(),board=base.documents.find(d=>d.kind==="pcb"),sheet=base.documents.find(d=>d.kind==="schematic");
+require("../../app/kernel/model/model.js");require("../../app/packages/library/parts.js");require("../../app/kernel/model/spatial.js");require("../../app/packages/drc/altium-rules.js");
+require("../../app/packages/drc/rules.js");require("../../app/packages/connectivity/connectivity.js");require("../../app/shared/encoding-crypto/zip.js");require("../../app/packages/bom/bom.js");require("../../app/packages/pcb-routing/length-tuning.js");
+require("../../app/kernel/transactions/proposal.js");require("../../app/kernel/runtime/atrium-api.js");require("../../app/shell/commands-keymap/scripting.js");
+const A=Waffle,API=WaffleAPI,S=WaffleScripting;
+const base=WaffleParts.example(),board=base.documents.find(d=>d.kind==="pcb"),sheet=base.documents.find(d=>d.kind==="schematic");
 const ref=(p,doc,r)=>p.documents.find(d=>d.id===doc.id).items.find(i=>i.ref===r);
 const frozen=JSON.stringify(base);
 
@@ -46,10 +46,10 @@ assert.equal(api.units.get(),"mm");
 assert.ok(Math.abs(api.units.parse("10mil")-0.254)<1e-9);assert.equal(api.units.format(0.254,"mil"),"10 mil");
 assert.equal(api.units.format(0.254,"th"),"10 mil");
 assert.equal(api.units.parse(api.units.format(0.254,"mil")),0.254);
-assert.equal(Atrium.units.format(20.7,"mm",2,{fixed:true}),"20.70 mm");
-assert.equal(Atrium.units.format(22,"mm"),"22 mm");
-assert.equal(Atrium.units.parse("22mm"),22);
-assert.equal(Atrium.units.parse("22 mm"),22);
+assert.equal(Waffle.units.format(20.7,"mm",2,{fixed:true}),"20.70 mm");
+assert.equal(Waffle.units.format(22,"mm"),"22 mm");
+assert.equal(Waffle.units.parse("22mm"),22);
+assert.equal(Waffle.units.parse("22 mm"),22);
 assert.ok(api.geometry.pointInPolygon([5,5],board.outline));assert.ok(!api.geometry.pointInPolygon([50,5],board.outline));
 assert.equal(api.geometry.length([[0,0],[3,4],[3,10]]),11);
 assert.equal(api.defs.list().length,base.library.length);assert.equal(api.defs.get(u1.def).id,u1.def);
@@ -71,7 +71,7 @@ assert.match(spice,/^C1 FILTER 0 10n$/m,"unit letters are dropped: SPICE reads F
   const p=A.clone(base), d=p.documents.find(d=>d.kind==="pcb"), tracks=d.items.filter(i=>i.kind==="track").slice(0,2);
   const scratch=A.clone(p), ops=[tracks[1],tracks[0],tracks[1]].map(i=>({op:"move",id:i.id,dx:2,dy:1}));
   API.applyOps(scratch,ops,d.id);
-  const oracle=AtriumProposal.build(p,scratch,{allowV1:false}).proposal.ops;
+  const oracle=WaffleProposal.build(p,scratch,{allowV1:false}).proposal.ops;
   let reviewed;
   const host=API.headless(p,{approve:({proposal})=>{reviewed=proposal.ops;return true;}});
   const draft=host.api.proposals.draft("transaction",{ops});
@@ -94,17 +94,17 @@ api.transaction("Clear value",tx=>tx.update(r1.id,{value:""}));
 const sr1=ref(base,sheet,"R1");
 api.transaction("Move schematic part",tx=>tx.move(sr1.id,2.54,0));
 assert.equal(api.items.get(sr1.id).x,sr1.x+2.54);
-// A scripted turn carries a power port alone on a pin (Atrium.pinTags) on a copy: drafting or
+// A scripted turn carries a power port alone on a pin (Waffle.pinTags) on a copy: drafting or
 // declining leaves the live project alone, and applying lists the move in the proposal and the
 // undo step, whose snapshot still has the port where it was.
 {
-  const had=globalThis.AtriumSchObjects;require("../../app/schematic/sch-objects.js");
+  const had=globalThis.WaffleSchObjects;require("../../app/packages/schematic-authoring/sch-objects.js");
   try{
     const scene=approve=>{
       const p=A.clone(base),d=p.documents.find(x=>x.id===sheet.id),defs=new Map(p.library.map(x=>[x.id,x]));
       const part=d.items.find(i=>i.ref==="R1"),at=A.pins(part,defs.get(part.def),"schematic")[0].at;
       d.items=d.items.filter(i=>!(i.kind==="wire"&&i.points.some(q=>A.same(q,at))));
-      const port=AtriumSchObjects.make("power",at,{text:"GNDX"});d.items.push(port);
+      const port=WaffleSchObjects.make("power",at,{text:"GNDX"});d.items.push(port);
       const h=API.headless(p,{approve}),undo=[],edit=h.host.edit;
       h.host.edit=(fn,...rest)=>{undo.push(JSON.stringify(h.project));return edit.call(h.host,fn,...rest);};
       const live=()=>h.project.documents.find(x=>x.id===sheet.id).items.find(i=>i.id===port.id);
@@ -136,7 +136,7 @@ assert.equal(api.items.get(sr1.id).x,sr1.x+2.54);
       const restored=JSON.parse(undo[0]).documents.find(x=>x.id===sheet.id).items.find(i=>i.id===port.id);
       assert.deepEqual([restored.x,restored.y],at,"undo puts the port back");
     }
-  }finally{if(had)globalThis.AtriumSchObjects=had;else delete globalThis.AtriumSchObjects;}
+  }finally{if(had)globalThis.WaffleSchObjects=had;else delete globalThis.WaffleSchObjects;}
 }
 
 // ------------------------------------------------- validation rejects bad edits
@@ -188,17 +188,17 @@ assert.equal(pHost.project.documents[1].items.find(i=>i.id===track.id).width,tra
 // ------------------------------------------------- guarded proposals (untrusted input)
 const ph=API.headless(A.clone(base)),live=()=>ph.project.documents.find(d=>d.id===board.id);
 const draft=A.clone(ph.project);draft.documents[1].items.find(i=>i.id===track.id).width=.75;
-const {proposal}=AtriumProposal.build(ph.project,draft,{allowV1:false});
+const {proposal}=WaffleProposal.build(ph.project,draft,{allowV1:false});
 assert.ok(ph.api.proposals.submit(proposal,"Widen").applied>0);
 assert.equal(live().items.find(i=>i.id===track.id).width,.75);assert.equal(ph.steps.length,1);
 assert.throws(()=>ph.api.proposals.submit(proposal),/changed since this proposal was drafted/,"a stale proposal guard is rejected");
 ph.api.transaction("User edit",tx=>tx.update(track.id,{width:.5}));
 const draft2=A.clone(ph.project);draft2.documents[1].items.find(i=>i.id===track.id).width=.6;
-const later=AtriumProposal.build(ph.project,draft2,{allowV1:false}).proposal;
+const later=WaffleProposal.build(ph.project,draft2,{allowV1:false}).proposal;
 ph.api.transaction("Concurrent edit",tx=>tx.update(track.id,{width:.4}));
 assert.throws(()=>ph.api.proposals.submit(later),/changed since/,"an edit that raced the proposal is refused");
 const bad1=A.clone(ph.project);bad1.documents[1].items.find(i=>i.id===track.id).points=[[0,0]];
-assert.throws(()=>ph.api.proposals.submit(AtriumProposal.build(ph.project,bad1,{allowV1:false}).proposal),/invalid/,"proposals must leave a valid project");
+assert.throws(()=>ph.api.proposals.submit(WaffleProposal.build(ph.project,bad1,{allowV1:false}).proposal),/invalid/,"proposals must leave a valid project");
 assert.throws(()=>ph.api.proposals.submit({format:"atrium-ai",version:2,project:base.name,ops:[{op:"set",target:"item",document:board.id,id:track.id,path:["__proto__"],after:1}]}),/path|invalid/);
 assert.throws(()=>ph.api.proposals.submit({format:"atrium-ai",version:2,project:base.name,ops:[{op:"set",target:"project",path:["documents"],after:[]}]}),/protected/);
 assert.throws(()=>ph.api.proposals.submit({version:1}),/version 2/);
@@ -274,7 +274,7 @@ const done=(async()=>{
   assert.equal(out.ok,false);assert.match(out.error.message,/not valid/);
   assert.equal(out.transactions,1,"the earlier transaction stays applied in the returned copy");
   assert.equal(out.project.documents[1].items.find(i=>i.id===track.id).width,.5);
-  out=await S.runHeadless(base,"return [typeof Atrium, typeof AtriumAPI, typeof globalThis, typeof require, typeof api, typeof args]",{args:{a:1}});
+  out=await S.runHeadless(base,"return [typeof Waffle, typeof WaffleAPI, typeof globalThis, typeof require, typeof api, typeof args]",{args:{a:1}});
   assert.deepEqual(out.result,["undefined","undefined","undefined","undefined","object","object"],"application globals are out of scope");
   out=await S.runHeadless(base,"for (;;) await api.items.count();",{timeoutMs:30});
   assert.equal(out.ok,false);assert.match(out.error.message,/time limit/);
@@ -306,9 +306,9 @@ const done=(async()=>{
     const t=Date.now();out=await S.runHeadless(base,"let o = {}; for (let i = 0; i < 30; i++) o = {a: o, b: o}; console.log(o); return 1",{timeoutMs:300});
     assert.equal(out.ok,true);assert.equal(out.result,1);assert.ok(out.log[0].text.length<=4000);assert.ok(Date.now()-t<2000,"a logged graph is bounded");
     let o={};for(let i=0;i<30;i++)o={a:o,b:o};
-    assert.throws(()=>AtriumAPI.toPlain(o,true,{values:1e5}),/too large to return/);
-    assert.throws(()=>AtriumAPI.toPlain(o,true,{deadline:Date.now()-1,late:"late"}),/^Error: late$/);
-    const shared={n:1};assert.deepEqual(AtriumAPI.toPlain([shared,shared],true),[{n:1},{n:1}],"a shared object that is not a cycle is written each time");
+    assert.throws(()=>WaffleAPI.toPlain(o,true,{values:1e5}),/too large to return/);
+    assert.throws(()=>WaffleAPI.toPlain(o,true,{deadline:Date.now()-1,late:"late"}),/^Error: late$/);
+    const shared={n:1};assert.deepEqual(WaffleAPI.toPlain([shared,shared],true),[{n:1},{n:1}],"a shared object that is not a cycle is written each time");
   }
 
   // Two-phase entry used through the JavaScriptCore C API.
@@ -319,13 +319,13 @@ const done=(async()=>{
   assert.equal(JSON.parse(S.headlessTake(job)).ok,false,"a job is collected once taken");
   // Lazy feature modules (app/lazy.js): a missing module loads on first use, and the call resolves.
   {
-    const had=globalThis.AtriumERC,hadLazy=globalThis.AtriumLazy;delete globalThis.AtriumERC;
+    const had=globalThis.WaffleERC,hadLazy=globalThis.WaffleLazy;delete globalThis.WaffleERC;
     const asked=[];
-    globalThis.AtriumLazy={modules:()=>["AtriumERC"],need:async g=>{asked.push(g);globalThis.AtriumERC={run:()=>({violations:[],lazy:true})};return globalThis.AtriumERC;}};
+    globalThis.WaffleLazy={modules:()=>["WaffleERC"],need:async g=>{asked.push(g);globalThis.WaffleERC={run:()=>({violations:[],lazy:true})};return globalThis.WaffleERC;}};
     const lz=API.headless(A.clone(base),{extension:{id:"script",permissions:API.SCRIPT_PERMISSIONS}}).api;
-    assert.deepEqual(await lz.erc(),{violations:[],lazy:true});assert.deepEqual(asked,["AtriumERC"],"the feature loads through AtriumLazy");
-    if(had)globalThis.AtriumERC=had;else delete globalThis.AtriumERC;
-    if(hadLazy)globalThis.AtriumLazy=hadLazy;else delete globalThis.AtriumLazy;
+    assert.deepEqual(await lz.erc(),{violations:[],lazy:true});assert.deepEqual(asked,["WaffleERC"],"the feature loads through WaffleLazy");
+    if(had)globalThis.WaffleERC=had;else delete globalThis.WaffleERC;
+    if(hadLazy)globalThis.WaffleLazy=hadLazy;else delete globalThis.WaffleLazy;
   }
   // Security regressions: own fields only, no code-bearing proposals.
   {

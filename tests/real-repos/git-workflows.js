@@ -2,7 +2,7 @@
 // WebKit probes run in the editor page. Only the harness records observations/screenshots.
 // All project reads, Git operations, edits and saves below go through the installed desktop host.
 globalThis.__uiProbes = {async run() {
-  const h = AtriumNavHost, expected = globalThis.probeInput, results = {};
+  const h = WaffleNavHost, expected = globalThis.probeInput, results = {};
   const query = selector => document.querySelector(selector);
   const nodes = selector => [...document.querySelectorAll(selector)];
   const post = (op, args = {}) => webkit.messageHandlers.harness.postMessage({op, ...args});
@@ -34,11 +34,11 @@ globalThis.__uiProbes = {async run() {
     await new Promise(r => setTimeout(r, 450));
     await post("shot", {name});
   };
-  const historyState = () => globalThis.AtriumHistoryView?.state();
+  const historyState = () => globalThis.WaffleHistoryView?.state();
   const historyCommits = () => nodes(".hv-row[data-type=commit]");
   const subjectsOf = () => historyCommits().map(n => n.querySelector(".ui-row-title")?.textContent);
   const selectCommit = rev => {
-    const view = AtriumHistoryView.instance();
+    const view = WaffleHistoryView.instance();
     for (let i = 0; i < view.state().items; i++) {
       const key = view.keyOf(i);
       if (key?.startsWith(rev)) { view.select(key); return true; }
@@ -48,7 +48,7 @@ globalThis.__uiProbes = {async run() {
   const commitFields = () => nodes(".hv-details [data-history-field]").map(row =>
     [row.dataset.historyField, row.querySelector("del")?.textContent, row.querySelector("ins")?.textContent]);
   const commitHashes = () => historyCommits().map(n => n.dataset.key.slice(0, 7));
-  const closeHistory = () => AtriumHistoryView.close();
+  const closeHistory = () => WaffleHistoryView.close();
   const hideNames = () => {
     for (const e of nodes(".hv-who, .hv-byline-name, #inspector .blame-who")) e.style.visibility = "hidden";
   };
@@ -70,10 +70,10 @@ globalThis.__uiProbes = {async run() {
   };
   try {
     if (["source", "source-warning", "kicad"].includes(expected.phase)) {
-      await check(AtriumHost.historyPath === (expected.name || "maxout_conn.PrjPcb") && !AtriumHost.projectPath && !AtriumHost.baseToken,
+      await check(WaffleHost.historyPath === (expected.name || "maxout_conn.PrjPcb") && !WaffleHost.projectPath && !WaffleHost.baseToken,
         "The original source opens with read-only history and no native save target");
     } else await check(h.project().name === "SNES-Tap", "The native window opened the imported design", h.project().name);
-    await AtriumTheme.set({preset: "light"}, {persist: false});
+    await WaffleTheme.set({preset: "light"}, {persist: false});
     if (expected.phase === "history") {
       select("J1");
       let at = performance.now();
@@ -84,8 +84,8 @@ globalThis.__uiProbes = {async run() {
       await check(JSON.stringify(subjects) === JSON.stringify(expected.subjects), "File History exactly matches git log for the saved file", subjects);
       await screenshot("file-history");
       historyCommits().at(-1).click(); await compareHistory();
-      await until(() => globalThis.AtriumDiffView?.session()?.metrics.diffDone, "Compare the first native import with its parent");
-      const initial = AtriumDiffView.session();
+      await until(() => globalThis.WaffleDiffView?.session()?.metrics.diffDone, "Compare the first native import with its parent");
+      const initial = WaffleDiffView.session();
       await check(initial.b.missing && initial.a.project.documents.reduce((n, d) => n + d.items.length, 0) === 210,
         "Previous on the first native version displays an empty parent and the actual 210 imported objects");
       query(".dv-close").click();
@@ -115,7 +115,7 @@ globalThis.__uiProbes = {async run() {
       tab.dispatchEvent(new MouseEvent("contextmenu", {bubbles:true, cancelable:true, button:2, clientX:box.x + 10, clientY:box.y + 8}));
       const withHead = await until(() => nodes('.nav-menu button, .dv-menu button').find(b => /Compare With HEAD/i.test(b.textContent)), "Find Compare With HEAD");
       at = performance.now(); withHead.click();
-      await until(() => globalThis.AtriumDiffView?.session()?.metrics.diffDone, "Compare the working design");
+      await until(() => globalThis.WaffleDiffView?.session()?.metrics.diffDone, "Compare the working design");
       results.compareMs = Math.round(performance.now() - at);
       const rows = nodes(".dv-row");
       const changes = [];
@@ -132,7 +132,7 @@ globalThis.__uiProbes = {async run() {
       const refresh = await until(() => button(".dv-outdated button", "Refresh comparison"), "Invalidate the edited working side on Undo");
       await check(!query(".dv-row"), "Undo removes the stale comparison before showing updated geometry");
       refresh.click();
-      await until(() => globalThis.AtriumDiffView?.session()?.metrics.diffDone, "Compare after Undo");
+      await until(() => globalThis.WaffleDiffView?.session()?.metrics.diffDone, "Compare after Undo");
       await check(nodes(".dv-row").length === 1 && query(".dv-row").textContent.includes("C1"), "After Undo only the disk edit remains", nodes(".dv-row").map(r => r.textContent));
       query(".dv-close").click();
       action("git-merge-driver");
@@ -141,15 +141,15 @@ globalThis.__uiProbes = {async run() {
       await until(() => query(".gp-confirm .gp-status")?.textContent.startsWith("Done."), "Install the merge driver in this clone");
       query(".gp-confirm").close();
       const shared = h.doc().id;
-      const files = await AtriumHost.openRecent({path: expected.sibling});
+      const files = await WaffleHost.openRecent({path: expected.sibling});
       const opened = h.openFiles(files);
       const replace = await until(() => nodes(".message-dialog button").find(b => ["Don’t Save", "Replace project"].includes(b.textContent)), "Confirm Open here");
       replace.click(); await opened;
       await check(h.project().name === "SNES-Tap previous" && h.project().documents.some(d => d.id === shared)
-        && AtriumHost.projectPath === expected.sibling, "Open here binds a different saved copy with the same document IDs");
+        && WaffleHost.projectPath === expected.sibling, "Open here binds a different saved copy with the same document IDs");
       action("undo");
       await until(() => h.project().name === "SNES-Tap", "Undo Open");
-      await check(!AtriumHost.projectPath && !AtriumHost.baseToken, "Undo Open detaches the other file and its native write token");
+      await check(!WaffleHost.projectPath && !WaffleHost.baseToken, "Undo Open detaches the other file and its native write token");
       const saved = h.saveProject();
       const panel = await post("cancelSavePanel");
       await check(panel && await saved === false, "Save asks for a destination after Undo Open and respects cancellation");
@@ -189,7 +189,7 @@ globalThis.__uiProbes = {async run() {
       field.value = "Edited J10"; field.dispatchEvent(new Event("change", {bubbles:true}));
       (await until(() => button("#inspector .blame-show", "Show history"), "Recheck the edited placement")).click();
       await until(() => query("#inspector .blame-line")?.textContent.includes("Not committed: Value"), "Show the real uncommitted KiCad edit");
-      await check(!AtriumHost.projectPath, "A genuine editor change stays uncommitted and keeps the KiCad source read-only");
+      await check(!WaffleHost.projectPath, "A genuine editor change stays uncommitted and keeps the KiCad source read-only");
       const unknown = pcb.items.find(i => !i.kicadSourceId);
       await check(!!unknown, "The public board contains an item without a retained source identifier");
       h.select([unknown.id], unknown.id);
@@ -231,7 +231,7 @@ globalThis.__uiProbes = {async run() {
       const pending = await until(() => button("#inspector .blame-show", "Show history"), "Find source attribution after editing");
       pending.click();
       await until(() => query("#inspector .blame-line")?.textContent.includes("Not committed: Value"), "Show the unsaved source value edit");
-      await check(!AtriumHost.projectPath, "A source edit appears as uncommitted and keeps the source read-only");
+      await check(!WaffleHost.projectPath, "A source edit appears as uncommitted and keeps the source read-only");
     } else {
       select("C1");
       const at = performance.now();

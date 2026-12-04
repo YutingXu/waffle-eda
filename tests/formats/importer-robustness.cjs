@@ -3,9 +3,9 @@
 // The JSC and Node inventories both exercise the portable regression cases.
 // Node also runs every corpus case in its own supervised process.
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path"), vm = require("node:vm");
-require("../../app/formats/ipc2581.js");
+require("../../app/packages/fab-outputs/ipc2581.js");
 const sample = name => fs.readFileSync(path.join(__dirname, "../fixtures", name), "utf8");
-const stepSource = fs.readFileSync(path.join(__dirname, "../../app/formats/step-import.js"), "utf8");
+const stepSource = fs.readFileSync(path.join(__dirname, "../../app/packages/mcad-dxf/step-import.js"), "utf8");
 function stepHost() {
   const workers = [], timers = new Map();
   let next = 0, deny = false;
@@ -17,16 +17,16 @@ function stepHost() {
     postMessage(msg) { this.jobs.push(msg); }
     terminate() { this.stopped = true; }
   }
-  // step-import.js starts its worker through AtriumWorkerPool.blobWorker, which returns undefined when
+  // step-import.js starts its worker through WaffleWorkerPool.blobWorker, which returns undefined when
   // the host blocks Blob workers. The stand-in keeps that contract without the pool's 30 s URL timer.
-  const AtriumWorkerPool = {blobWorker() { try { return new Worker(); } catch { return undefined; } }};
-  const host = vm.createContext({Worker, AtriumWorkerPool, Blob: class {}, URL: {createObjectURL: () => "blob:model", revokeObjectURL() {}},
+  const WaffleWorkerPool = {blobWorker() { try { return new Worker(); } catch { return undefined; } }};
+  const host = vm.createContext({Worker, WaffleWorkerPool, Blob: class {}, URL: {createObjectURL: () => "blob:model", revokeObjectURL() {}},
     setTimeout(fn) { timers.set(++next, fn); return next; }, clearTimeout(id) { timers.delete(id); }});
   vm.runInContext(stepSource, host);
-  return {S: host.AtriumSTEPImport, workers, timers, deny() { deny = true; }};
+  return {S: host.WaffleSTEPImport, workers, timers, deny() { deny = true; }};
 }
 async function regressions() {
-  const ipc = AtriumIPC2581.check(sample("import/robustness/missing-layer-ref.ipc2581.xml"));
+  const ipc = WaffleIPC2581.check(sample("import/robustness/missing-layer-ref.ipc2581.xml"));
   assert.equal(ipc.ok, false);
   assert.match(ipc.errors.join("\n"), /<LayerRef> needs the name attribute/);
   const drill = require("./gerber-compare.cjs").parseExcellon(sample("import/robustness/missing-tool.drl"));

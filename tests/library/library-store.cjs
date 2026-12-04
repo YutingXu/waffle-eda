@@ -3,7 +3,7 @@
 // library health checks, the per-component record layer (sync seam) and the visual update review.
 const assert = require("node:assert/strict");
 for (const m of ["model", "parts", "component-families", "library-store", "library-panel", "library-diff", "footprint-wizard"]) require(require("../support/app-source-paths.cjs").appFile(m));
-const A = Atrium, L = AtriumLibrary, S = AtriumLibraryStore, D = AtriumLibraryDiff;
+const A = Waffle, L = WaffleLibrary, S = WaffleLibraryStore, D = WaffleLibraryDiff;
 const clone = v => JSON.parse(JSON.stringify(v));
 
 {
@@ -163,7 +163,7 @@ made.prefix = "R"; made.value = "10k";
 {
   // 3D models stored once (format 1.4): a library copy and an edited def are hoisted into project.blobs;
   // status, Save to library and copy/paste between projects still see the model.
-  require("../../app/editor/edit-selection.js");
+  require("../../app/shell/workbench/edit-selection.js");
   const step = "ISO-10303-21;\nHEADER;ENDSEC;DATA;ENDSEC;END-ISO-10303-21;\n";
   const withModel = {...clone(made), id: "lib-r", rev: 2, footprint: {...clone(made.footprint), model3d: {file: "r.step", stepText: step, offset: [0, 0, 0], rotation: [0, 0, 0]}}};
   const lib = {id: "lab", name: "Lab", defs: [withModel]};
@@ -186,28 +186,28 @@ made.prefix = "R"; made.value = "10k";
   const sch = proj.documents.find(d => d.kind === "schematic"), live = proj.library.find(d => d.id === copy.id);
   const part = A.instantiate(proj, live, [10, 10]); sch.items.push(part);
   const defs = new Map(proj.library.map(d => [d.id, d]));
-  const clip = AtriumEditSelection.capture(sch, defs, new Set([part.id]), false, proj.blobs);
+  const clip = WaffleEditSelection.capture(sch, defs, new Set([part.id]), false, proj.blobs);
   assert.deepEqual(Object.keys(clip.blobs), Object.keys(proj.blobs));
   const target = A.project("Target", []), tsch = target.documents.find(d => d.kind === "schematic");
-  AtriumEditSelection.prepare(target, tsch, clip, new Map()).commit([0, 0]);
+  WaffleEditSelection.prepare(target, tsch, clip, new Map()).commit([0, 0]);
   const pasted = target.library.find(d => d.name === live.name);
   assert.equal(S.stepTextOf(target, pasted.footprint.model3d), step + "\n");
   // A project that already has the definition (but not its model) reuses it and still gets the STEP blob.
   const holder = A.project("Holder", [clone(live)]), hsch = holder.documents.find(d => d.kind === "schematic");
-  AtriumEditSelection.prepare(holder, hsch, clip, new Map(holder.library.map(d => [d.id, d]))).commit([0, 0]);
+  WaffleEditSelection.prepare(holder, hsch, clip, new Map(holder.library.map(d => [d.id, d]))).commit([0, 0]);
   assert.equal(holder.library.length, 1, "the definition is reused");
   assert.equal(S.stepTextOf(holder, holder.library[0].footprint.model3d), step + "\n", "its STEP blob is pasted too");
   console.log("PASS 3D models stored once: library copies, status, Save to library inline, replaceDef, paste between projects");
 }
 {
-  // AtriumDiff: moving inline models into the table is one short line per model, never the STEP text.
+  // WaffleDiff: moving inline models into the table is one short line per model, never the STEP text.
   for (const m of ["sch-objects", "hierarchy", "altium-rules", "pcb-draw", "component-classes", "rules", "diff"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-  const definition = clone(AtriumParts.catalogue[0]);
+  const definition = clone(WaffleParts.catalogue[0]);
   const step = require("node:fs").readFileSync(__dirname + "/../fixtures/mcad/tray.step", "utf8");
   definition.footprint.model3d = {file:"tray.step", stepText:step};
   const before = A.project("Inline and shared model", [definition]);
   const after = clone(before); S.hoistAll(after);
-  const r = AtriumDiff.compare(before, after), kinds = r.changes.map(c => c.kind);
+  const r = WaffleDiff.compare(before, after), kinds = r.changes.map(c => c.kind);
   assert.deepEqual(kinds, ["library.model3d"], kinds.join(", "));
   assert.ok(!JSON.stringify(r.changes).includes("ISO-10303"), "no STEP text in the diff");
   console.log("PASS diff: a model stored once is one library.model3d change");

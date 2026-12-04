@@ -1,0 +1,94 @@
+"use strict";
+// The KiCad schematic census rules (tests/e2e/census-kicad-sch.cjs) can fail. Each case imports a
+// vendored .kicad_sch design, breaks one held value in the model or one Import Report reference, and
+// expects the row that accounts for it to turn from passing to lost.
+//
+// It also proves that an approximated Import Report entry excuses only the fields its reason names:
+// U1's unit 2 carries "Hidden power pins use generated named wires…", which says nothing about its
+// mirror, rotation or position, so changing those must still fail.
+const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
+const root = path.join(__dirname, "../..");
+require("../e2e/modules.cjs").load(root);
+const Census = require("../e2e/census-kicad-sch.cjs");
+const {references} = require("../e2e/census-report.cjs");
+
+const FIXTURES = Object.fromEntries(Census.FIXTURES.map(f => [f.id, f.files.map(p => ({name:path.basename(p), bytes:new Uint8Array(fs.readFileSync(path.join(root, p)))}))]));
+const entriesOf = Object.fromEntries(Object.entries(FIXTURES).map(([id, files]) => [id, Census.census(files)]));
+const imported = Object.fromEntries(Object.entries(FIXTURES).map(([id, files]) => [id, WaffleTranslators.import(files, {name:id, source_rules:"use"})]));
+const rowsOf = (id, result) => new Map(Census.account(entriesOf[id], result).map(r => [r.id, r]));
+const clone = v => JSON.parse(JSON.stringify(v));
+
+const sheets = m => m.documents.filter(d => d.kind === "schematic");
+const items = m => sheets(m).flatMap(d => d.items);
+const part = (m, ref, unit) => items(m).find(i => i.kind === "part" && i.ref === ref && (unit == null || (i.unit || 1) === unit));
+const def = (m, it) => m.library.find(d => d.id === it.def);
+const first = (m, kind, test = () => true) => items(m).find(i => i.kind === kind && test(i));
+
+// Give one placed symbol's report reference a new status and reason (an unrelated approximation).
+function approximate(result, object, reason) {
+  for (const row of result.report?.kinds || []) {
+    if (!row.references) continue;
+    const refs = references(row);
+    let touched = false;
+    for (const r of refs) if (String(r.object).startsWith(object)) { r.status = "approximated"; r.reason = reason; touched = true; }
+    if (touched) row.references = refs.map(({file, object, ...rest}) => ({...rest, source:{file, object}}));
+  }
+}
+const hasReason = (result, re) => (result.report?.kinds || []).some(k => references(k).some(r => r.status === "approximated" && re.test(r.reason || "")));
+
+const M = "kicad-sch-multi";
+const CASES = [
+  // placed symbols: position, rotation, mirror axis and the pins they place
+  [M, "symbol", m => { part(m, "R1").x += 1.27; }],  // a placed symbol is found by its position
+  [M, "symbol.at", m => { part(m, "R2").angle += 90; }],
+  [M, "symbol.at", m => { part(m, "R1").mirror = true; }],
+  // "mirror y" at 0° is not "mirror x" at 0° (that is "mirror y" at 180°)
+  [M, "symbol.mirror", m => { part(m, "U1", 2).angle += 180; }],
+  [M, "symbol.mirror", m => { delete part(m, "U1", 2).mirror; }],
+  [M, "symbol/pin.number", m => { const p = def(m, part(m, "R1")).symbol.pins.find(q => String(q.number) === "1"); p.y = -p.y; }],
+  [M, "symbol.unit", m => { part(m, "U1", 2).unit = 1; }],
+  [M, "symbol.lib_id", m => { def(m, part(m, "R1")).name = "Other"; }],
+  [M, "symbol.dnp", m => { for (const i of items(m)) if (i.kind === "part") i.dnp = !i.dnp; }],
+  [M, "symbol/property.value", m => { part(m, "R1").value = "CHANGED"; }],
+  [M, "symbol/property.at", m => { part(m, "R1").refAt[0] += 1; }],
+  // library symbols
+  [M, "lib_symbols/symbol/symbol/pin.electrical", m => { def(m, part(m, "R1")).symbol.pins[0].electrical = 2; }],
+  [M, "lib_symbols/symbol/symbol/pin.name", m => { for (const p of def(m, part(m, "U1", 1)).symbol.pins) if (p.name === "+") p.name = "P"; }],
+  [M, "lib_symbols/symbol/symbol/rectangle", m => { const s = def(m, part(m, "R1")).symbol.shapes.find(x => x.kind === "path" && x.points?.length >= 4); s.points[0][0] += 0.5; }],
+  [M, "lib_symbols/symbol/property.value", m => { def(m, part(m, "R1")).parameters.DATASHEET = "elsewhere.pdf"; def(m, part(m, "R1")).prefix = "X"; }],
+  // sheet objects
+  [M, "wire.pts", m => { first(m, "wire").points[0][0] += 1.27; }],
+  [M, "label.at", m => { first(m, "netlabel").angle = (first(m, "netlabel").angle || 0) + 90; }],
+  [M, "label", m => { first(m, "netlabel").text = "OTHER"; }],  // a label is found by its text and position
+  [M, "global_label.shape", m => { first(m, "offsheet").io = "input"; }],
+  [M, "junction", m => { first(m, "junction").x += 1; }],
+  [M, "no_connect", m => { first(m, "noerc").y += 1; }],
+  [M, "bus_entry.size", m => { first(m, "busentry").size += 1; }],
+  [M, "sheet.size", m => { first(m, "sheetsymbol").w += 2.54; }],
+  [M, "sheet/pin.io", m => { first(m, "sheetsymbol").entries[0].io = "output"; }],
+  [M, "hierarchical_label", m => { first(m, "port").y += 1.27; }],
+  [M, "text", m => { first(m, "label").text = "changed"; }],
+  // Finding: an approximated note on U1 unit 2 ("Hidden power pins use generated named wires…") must not
+  // excuse its mirror, rotation or position.
+  [M, "symbol.mirror", m => { part(m, "U1", 2).mirror = false; }, r => assert.ok(hasReason(r, /hidden power pins/i), "U1 carries the hidden-power-pin note")],
+  [M, "symbol.at", m => { part(m, "U1", 2).angle += 90; }],
+  [M, "symbol", m => { part(m, "U1", 2).x += 2.54; }],
+  [M, "symbol.unit", m => { part(m, "U1", 2).unit = 1; }],
+  // An unrelated approximation on R2's own record excuses nothing either.
+  [M, "symbol.at", (m, r) => { approximate(r, "symbol a0000000-0000-4000-8000-0000000000r2 ", "The source symbol is drawn with a native power-port style."); part(m, "R2").angle += 180; }],
+];
+
+const baseline = Object.fromEntries(Object.keys(FIXTURES).map(id => [id, rowsOf(id, imported[id])]));
+for (const [id, rows] of Object.entries(baseline)) {
+  const failing = [...rows.values()].filter(r => r.gating && !r.pass).map(r => r.id + " " + (r.detail || [])[0]);
+  assert.deepEqual(failing, [], id + ": every KiCad schematic census row is accounted for");
+}
+for (const [id, row, breakIt, before] of CASES) {
+  assert.ok(baseline[id].get(row)?.pass, id + " " + row + " passes before the change");
+  const broken = clone(imported[id]);
+  if (before) before(broken);
+  breakIt(broken.model, broken);
+  const after = rowsOf(id, broken).get(row);
+  assert.ok(after && !after.pass && after.metric.lost > 0, id + " " + row + " rejects the broken value: " + JSON.stringify(after?.metric) + " " + breakIt);
+}
+console.log("PASS KiCad schematic census rules: every row accounted for; " + CASES.length + " rules each reject a broken value");

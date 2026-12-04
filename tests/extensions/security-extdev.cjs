@@ -27,7 +27,7 @@ async function fixedMessagesSourceSpoof(h) {
   const rows = h.reported("spoof.rules (extension)");
   assert.equal(rows.length, 1);
   assert.equal(rows[0].source, "spoof.rules (extension)", "a reserved name shows the extension id, marked (extension), in the visible Source");
-  assert.ok(globalThis.AtriumMessages.toCSV(rows).includes("spoof.rules (extension)"), "the marker is kept in exports");
+  assert.ok(globalThis.WaffleMessages.toCSV(rows).includes("spoof.rules (extension)"), "the marker is kept in exports");
   assert.ok(!h.reported().some(m => m.source === "rules" && m.text.startsWith("Clearance Constraint")), "nothing reads exactly like the built-in rule checks");
   await X.uninstall(id);
   // An ordinary name is shown with the marker too.
@@ -124,8 +124,8 @@ async function fixedDevAndProjectGrantKeysAreSeparate(h) {
 // silently turns on update checks (requests to github.com) and developer mode.
 async function fixedSettingsImportHoldsSecuritySwitches(h) {
   const {assert} = h;
-  require(ROOT + "app/editor/prefs.js");
-  const P = globalThis.AtriumPrefs;
+  require(ROOT + "app/shell/prefs-theme-i18n/prefs.js");
+  const P = globalThis.WafflePrefs;
   assert.equal(P.get("extensions.developerMode") === true, false);
   assert.equal(P.get("general.updateCheck") === true, false, "update checks are off by default");
   const r = P.importJSON({format: "atrium-prefs", version: 1, values: {"pcb.grid": 1, "extensions.developerMode": true, "general.updateCheck": true}});
@@ -160,7 +160,7 @@ async function okDevGuards(h) {
   await X.installDev(files);
   assert.deepEqual(h.prompts, ["install:g.two"]);
   // The console runner and extension realms see no host bridge.
-  const r = await X.runScript("return [typeof AtriumHost, typeof webkit, typeof chrome, typeof document, typeof fetch]");
+  const r = await X.runScript("return [typeof WaffleHost, typeof webkit, typeof chrome, typeof document, typeof fetch]");
   assert.equal(r.ok, true, r.error && r.error.message);
   assert.deepEqual(r.value, ["undefined", "undefined", "undefined", "undefined", "undefined"]);
   await X.unloadDev("g.two");
@@ -170,8 +170,8 @@ async function okDevGuards(h) {
 // The update check: with the shipped empty key nothing is fetched or trusted.
 async function okUpdateCheckWithEmptyKey(h) {
   const {assert} = h;
-  require(ROOT + "app/editor/update-check.js");
-  const U = globalThis.AtriumUpdate;
+  require(ROOT + "app/shell/workbench/update-check.js");
+  const U = globalThis.WaffleUpdate;
   assert.equal(U.PUBLIC_KEY, "");
   let fetched = 0;
   const r = await U.check({fetch: async () => { fetched++; throw Error("no network"); }});

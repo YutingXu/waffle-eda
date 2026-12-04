@@ -2,7 +2,7 @@
 // Starter library: generic parts with symbols and generated footprints that validate and stay small.
 const assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path");
 for(const m of ["model","connectivity","parts","library-panel","footprint-wizard","starter-library","stackup","viastack","polygon-pour","rules"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
-const S=AtriumStarterLibrary,A=Atrium,Lib=AtriumLibrary;
+const S=WaffleStarterLibrary,A=Waffle,Lib=WaffleLibrary;
 const defs=S.defs();
 assert.ok(defs.length>=40,"about forty parts ("+defs.length+")");
 assert.equal(new Set(defs.map(d=>d.id)).size,defs.length,"ids are unique");
@@ -60,7 +60,7 @@ for(const d of defs)assert.doesNotMatch(d.name+" "+d.value,/\b(LM|AMS|STM|ATmega
 // Every footprint passes DRC on its own with the default rules (silk clears mask openings, etc.),
 // placed alone on an empty board at 0° and 90°.
 {
-  const R=AtriumRules,rules=R.create();
+  const R=WaffleRules,rules=R.create();
   for(const d of defs)for(const angle of [0,90]){
     const doc=A.sheet("pcb","B");doc.outline=[[-20,-20],[20,-20],[20,20],[-20,20]];
     doc.items.push({id:"p",kind:"part",ref:(d.prefix||"U")+"1",def:d.id,value:d.value||"",x:0,y:0,angle,pinNets:{}});
@@ -81,6 +81,6 @@ fromProject.footprint.pads[0].number="project edit";
 assert.notEqual(templates[0].footprint.pads[0].number,"project edit");
 assert.notEqual(S.defs()[0].footprint.pads[0].number,"project edit");
 // The source stays small: footprints are generated, not stored.
-const size=fs.readFileSync(path.join(__dirname,"../../app/library/starter-library.js")).length;
+const size=fs.readFileSync(path.join(__dirname,"../../app/packages/library/starter-library.js")).length;
 assert.ok(size<30000,"starter-library.js is "+size+" bytes");
 console.log("SHIM-OK starter-library ("+defs.length+" parts, "+JSON.stringify(defs).length+" bytes generated)");

@@ -3,20 +3,20 @@
 // courtyard is found by the track tools (round 3, bug 2), and view.resized() maps with the new
 // canvas size at once, keeping the world point at the centre (Messages dock, round-2 bug 9).
 const assert = require("node:assert/strict");
-require("../../app/core/model.js");
-require("../../app/checks/connectivity.js");
-require("../../app/core/spatial.js");
-require("../../app/pcb/pcb-appearance.js");
-require("../../app/canvas/canvas.js");
+require("../../app/kernel/model/model.js");
+require("../../app/packages/connectivity/connectivity.js");
+require("../../app/kernel/model/spatial.js");
+require("../../app/packages/pcb-editing/pcb-appearance.js");
+require("../../app/shell/canvas-host/canvas.js");
 const ctx = new Proxy({}, {get(o, k) { return o[k] ?? (() => ({width: 0})); }, set(o, k, v) { o[k] = v; return true; }});
 let size = {width: 800, height: 600};
 const canvas = {getContext: () => ctx, getBoundingClientRect: () => size};
-const view = AtriumCanvas.create(canvas);
+const view = WaffleCanvas.create(canvas);
 // A 4-pad footprint with a courtyard; a track crosses it between the pads.
 const fp = {pads: [[-2, -2], [2, -2], [-2, 2], [2, 2]].map(([x, y], n) => ({number: String(n + 1), x, y, w: 1, h: 1, shape: "rect", layer: "Top"})),
   shapes: [{kind: "line", layer: "Top Courtyard", width: .05, points: [[-3, -3], [3, -3], [3, 3], [-3, 3], [-3, -3]]}], courtyard: [[-3, -3], [3, -3], [3, 3], [-3, 3]]};
 const defs = new Map([["d", {id: "d", name: "QFN", footprint: fp}]]);
-const doc = Atrium.sheet("pcb", "Hit");
+const doc = Waffle.sheet("pcb", "Hit");
 doc.items.push({id: "u1", kind: "part", def: "d", ref: "U1", x: 0, y: 0, angle: 0},
   {id: "t1", kind: "track", net: "A", layer: "Top", width: .2, points: [[-2, -2], [-2, 0], [6, 0]]});
 view.fit(doc, defs);
@@ -46,7 +46,7 @@ for (const p of [[-2, -1], [-1, 0], [1, 0], [5, 0]]) assert.equal(view.hit(doc, 
 {
   const small = {pads: [[-.5, 0], [.5, 0]].map(([x, y], n) => ({number: String(n + 1), x, y, w: .4, h: .4, shape: "rect", layer: "Top"})), shapes: []};
   const bodyDefs = new Map([...defs, ["s", {id: "s", name: "0402", footprint: small}]]);
-  const b = Atrium.sheet("pcb", "Body");
+  const b = Waffle.sheet("pcb", "Body");
   b.items.push({id: "u1", kind: "part", def: "d", ref: "U1", x: 0, y: 0, angle: 0},
     {id: "t1", kind: "track", net: "A", layer: "Top", width: .2, points: [[-2, -2], [-2, 0], [6, 0]]},
     {id: "v1", kind: "via", net: "A", x: 1, y: 1.5, diameter: .6, drill: .3},
@@ -73,7 +73,7 @@ for (const p of [[-2, -1], [-1, 0], [1, 0], [5, 0]]) assert.equal(view.hit(doc, 
 
 // The screen and hit geometry both respect the pad's saved corner radius.
 {
-  const b=Atrium.sheet("pcb","Rounded pads");
+  const b=Waffle.sheet("pcb","Rounded pads");
   const pad=(id,x,fields)=>({kind:"pad",id,x,y:0,w:2,h:2,shape:"roundrect",layer:"Top",...fields});
   const square=pad("square",0,{roundrectRadiusRatio:0});
   const legacy=pad("legacy",4);
@@ -81,7 +81,7 @@ for (const p of [[-2, -1], [-1, 0], [1, 0], [5, 0]]) assert.equal(view.hit(doc, 
   const turned=pad("turned",12,{roundrectRadiusRatio:.5,w:2.4,angle:35,drill:.4});
   b.items=[square,legacy,round,turned];
   function pick(land,local,scale=100){
-    const p=Atrium.world(local,land);
+    const p=Waffle.world(local,land);
     view.restoreCamera({cx:p[0],cy:p[1],scale,referenceScale:scale});
     view.render(b,defs,{...opts,grid:false});
     return view.hit(b,defs,p,{...opts,kinds:["pad"]})?.id??null;
@@ -101,7 +101,7 @@ for (const p of [[-2, -1], [-1, 0], [1, 0], [5, 0]]) assert.equal(view.hit(doc, 
 
 // A flipped board selects copper and silk painted underneath
 {
-  const doc = Atrium.sheet("pcb", "Flipped overlap");
+  const doc = Waffle.sheet("pcb", "Flipped overlap");
   doc.items = [
     {id: "silk", kind: "graphic", layer: "Silk", fill: true, closed: true, width: 0, points: [[0, 0], [4, 0], [4, 4], [0, 4]]},
     {id: "bsilk", kind: "graphic", layer: "Bottom silk", fill: true, closed: true, width: 0, points: [[1, 1], [3, 1], [3, 3], [1, 3]]},
@@ -126,39 +126,39 @@ for (const p of [[-2, -1], [-1, 0], [1, 0], [5, 0]]) assert.equal(view.hit(doc, 
 // Arc hits follow the chord samples
 {
   const arc = {kind: "arc", c: [0, 0], r: 10, start: 0, end: 90, ccw: true};
-  const stroke = {id: "q", kind: "graphic", layer: "Top", width: .2, points: [Atrium.arcPoint(arc, 0), Atrium.arcPoint(arc, 90)], arc};
+  const stroke = {id: "q", kind: "graphic", layer: "Top", width: .2, points: [Waffle.arcPoint(arc, 0), Waffle.arcPoint(arc, 90)], arc};
   const opts = {layer: "Top", layerMode: "all", hidden: new Set()};
-  assert.equal(Atrium.pathArc(stroke), arc);
-  const mid = Atrium.arcPoint(arc, 45);
+  assert.equal(Waffle.pathArc(stroke), arc);
+  const mid = Waffle.arcPoint(arc, 45);
   const chord = [(stroke.points[0][0] + stroke.points[1][0]) / 2, (stroke.points[0][1] + stroke.points[1][1]) / 2];
-  const doc = Atrium.sheet("pcb", "Arc stroke");
+  const doc = Waffle.sheet("pcb", "Arc stroke");
   doc.items = [stroke];
   view.restoreCamera({cx: 5, cy: -5, scale: 30, referenceScale: 30});
   view.render(doc, defs, {...opts, grid: false});
   assert.equal(view.hit(doc, defs, mid, opts)?.id, "q", "drawn arc centerline");
   assert.equal(view.hit(doc, defs, chord, opts)?.id ?? null, null, "the chord is 2.9 mm off the stroke");
   const filled = {...stroke, id: "f", fill: true, width: 0};
-  const seg = Atrium.sheet("pcb", "Arc fill");
+  const seg = Waffle.sheet("pcb", "Arc fill");
   seg.items = [filled];
   const inside = [(mid[0] * 2 + chord[0]) / 3, (mid[1] * 2 + chord[1]) / 3];
   view.render(seg, defs, {...opts, grid: false});
   assert.equal(view.hit(seg, defs, inside, opts)?.id, "f", "inside the filled circular segment");
   const wide = {kind: "arc", c: [0, 0], r: 80, start: 0, end: 30, ccw: true};
-  const points = Atrium.arcProjection(wide, 5);
+  const points = Waffle.arcProjection(wide, 5);
   const track = {id: "arc", kind: "track", net: "A", layer: "Top", width: .2, points, arc: wide};
-  const step = Atrium.arcSweep(wide) / (points.length - 1);
-  const on = Atrium.arcPoint(wide, wide.start + step / 2);
+  const step = Waffle.arcSweep(wide) / (points.length - 1);
+  const on = Waffle.arcPoint(wide, wide.start + step / 2);
   const rim = [on[0] * (1 + .09 / 80), on[1] * (1 + .09 / 80)];
-  const board = Atrium.sheet("pcb", "Arc rim");
+  const board = Waffle.sheet("pcb", "Arc rim");
   board.items = [track];
   view.restoreCamera({cx: on[0], cy: on[1], scale: 80, referenceScale: 80});
   view.render(board, defs, {...opts, grid: false});
   assert.equal(view.hit(board, defs, rim, opts)?.id, "arc", "outer copper of a 5° projection");
   const shallow = {...arc, start:-12, end:12};
-  const extrema = Atrium.sheet("pcb", "Arc extrema");
-  extrema.items = [{...stroke,id:"extrema",arc:shallow,points:[Atrium.arcPoint(shallow,-12),Atrium.arcPoint(shallow,12)]}];
+  const extrema = Waffle.sheet("pcb", "Arc extrema");
+  extrema.items = [{...stroke,id:"extrema",arc:shallow,points:[Waffle.arcPoint(shallow,-12),Waffle.arcPoint(shallow,12)]}];
   assert.equal(view.hit(extrema, defs, [10,0], opts)?.id, "extrema", "unsampled arc extremum");
-  const stale = Atrium.sheet("pcb", "Stale arc");
+  const stale = Waffle.sheet("pcb", "Stale arc");
   stale.items = [{...stroke,id:"stale",points:[[0,0],[5,0]]}];
   assert.equal(view.hit(stale, defs, [2,0], opts)?.id, "stale", "edited chords are still selectable");
   assert.equal(view.hit(stale, defs, mid, opts), null);
@@ -168,13 +168,13 @@ for (const p of [[-2, -1], [-1, 0], [1, 0], [5, 0]]) assert.equal(view.hit(doc, 
 {
   const track = {id: "t", kind: "track", net: "A", layer: "Top", width: .2, maskExpansion: .4, points: [[0, 0], [10, 0]]};
   const under = {id: "b", kind: "track", net: "B", layer: "Bottom", width: .4, points: [[0, .3], [10, .3]]};
-  const alone = Atrium.sheet("pcb", "Mask");
+  const alone = Waffle.sheet("pcb", "Mask");
   alone.items = [track];
   const single = {layer: "Top mask", layerMode: "single", hidden: new Set()};
   view.restoreCamera({cx: 5, cy: 0, scale: 80, referenceScale: 80});
   view.render(alone, defs, {...single, grid: false});
   assert.equal(view.hit(alone, defs, [5, .3], single)?.id, "t", "single-layer mask opening");
-  const both = Atrium.sheet("pcb", "Mask over copper");
+  const both = Waffle.sheet("pcb", "Mask over copper");
   both.items = [track, under];
   const opts = {layer: "Top", layerMode: "all", hidden: new Set()};
   view.render(both, defs, {...opts, grid: false});
@@ -186,11 +186,11 @@ for (const p of [[-2, -1], [-1, 0], [1, 0], [5, 0]]) assert.equal(view.hit(doc, 
 
 // A region cutout is filled for picking
 {
-  const S = AtriumBoardShape;
+  const S = WaffleBoardShape;
   const disk = {version: 1, contour: [S.arc([0, 0], 5, 0, 180, true), S.line([-5, 0], [5, 0])],
     cutouts: [[S.arc([0, -2], .8, 0, 0, true)]]};
   const points = S.flattenContour(disk.contour);
-  const doc = Atrium.sheet("pcb", "Region hole");
+  const doc = Waffle.sheet("pcb", "Region hole");
   doc.items = [{id: "disk", kind: "graphic", layer: "Top", fill: true, closed: true, width: 0, points,
     regionShape: {...disk, sig: S.signature(points)}}];
   const opts = {layer: "Top", layerMode: "all", hidden: new Set()};
@@ -201,23 +201,23 @@ for (const p of [[-2, -1], [-1, 0], [1, 0], [5, 0]]) assert.equal(view.hit(doc, 
 }
 
 // A mil dimension is picked with the millimetre leader
-require("../../app/pcb/pcb-draw.js");
+require("../../app/packages/pcb-editing/pcb-draw.js");
 {
   let displayUnits = "mil";
-  AtriumPCBDraw.install({
+  WafflePCBDraw.install({
     registerAction() {}, addRenderer() {}, on() {}, units: () => displayUnits,
     doc: () => null, view: () => null, canvas: () => null, info() {}, redraw() {}
   });
-  const item = AtriumPCBDraw.dimensionItem("radial", [[0, 0], [25.4, 0]], {id: "dim", units: "auto", textHeight: 2, layer: "Mechanical 2"});
-  const doc = Atrium.sheet("pcb", "Dimension units");
+  const item = WafflePCBDraw.dimensionItem("radial", [[0, 0], [25.4, 0]], {id: "dim", units: "auto", textHeight: 2, layer: "Mechanical 2"});
+  const doc = Waffle.sheet("pcb", "Dimension units");
   doc.items = [item];
-  const end = AtriumPCBDraw.dimensionGeometry(item, {units: "mil"}).lines.at(-1).at(-1);
+  const end = WafflePCBDraw.dimensionGeometry(item, {units: "mil"}).lines.at(-1).at(-1);
   const opts = {layer: "Mechanical 2", layerMode: "all", hidden: new Set()};
   view.restoreCamera({cx: end[0], cy: end[1], scale: 8, referenceScale: 8});
   view.render(doc, defs, {...opts, grid: false});
   assert.equal(view.hit(doc, defs, end, opts)?.id, "dim", "mil leader end");
   displayUnits = "mm";
-  const mmEnd = AtriumPCBDraw.dimensionGeometry(item, {units: "mm"}).lines.at(-1).at(-1);
+  const mmEnd = WafflePCBDraw.dimensionGeometry(item, {units: "mm"}).lines.at(-1).at(-1);
   view.render(doc, defs, {...opts, grid: false});
   assert.equal(view.hit(doc, defs, end, opts), null);
   assert.equal(view.hit(doc, defs, mmEnd, opts)?.id, "dim", "millimetre leader end");
@@ -225,7 +225,7 @@ require("../../app/pcb/pcb-draw.js");
 
 // Default wires are drawn 0.254 mm wide and picked as hairlines
 {
-  const doc = Atrium.sheet("schematic", "Wire width");
+  const doc = Waffle.sheet("schematic", "Wire width");
   doc.items = [{id: "w", kind: "wire", points: [[0, 0], [30, 0]]}];
   const opts = {hidden: new Set()};
   view.restoreCamera({cx: 15, cy: 0, scale: 60, referenceScale: 60});
@@ -234,7 +234,7 @@ require("../../app/pcb/pcb-draw.js");
   assert.equal(view.hit(doc, defs, [15, .1], opts)?.id, "w", "inside the 0.127 mm half-stroke");
   assert.equal(view.hit(doc, defs, [15, .25], opts), null);
   for (const style of [{width:.6}, {schPaint:{width:.6}}]) {
-    const wide=Atrium.sheet("schematic", "Wide wire");
+    const wide=Waffle.sheet("schematic", "Wide wire");
     wide.items=[{...doc.items[0],...style}];
     assert.equal(view.hit(wide, defs, [15, .29], opts)?.id, "w");
     assert.equal(view.hit(wide, defs, [15, .42], opts), null);
@@ -242,10 +242,10 @@ require("../../app/pcb/pcb-draw.js");
 }
 
 // Hop-over arcs fall out of the pick once zoomed
-require("../../app/schematic/sch-appearance.js");
-require("../../app/schematic/sch-objects.js");
+require("../../app/packages/schematic-authoring/sch-appearance.js");
+require("../../app/packages/schematic-authoring/sch-objects.js");
 {
-  const doc = Atrium.sheet("schematic", "Hop");
+  const doc = Waffle.sheet("schematic", "Hop");
   doc.hopOvers = true;
   doc.items = [
     {id: "h", kind: "wire", points: [[0, 0], [20, 0]]},
@@ -270,7 +270,7 @@ require("../../app/schematic/sch-objects.js");
   const two = {pads: [[-1, 0], [1, 0]].map(([x, y], n) => ({number: String(n + 1), x, y, w: .8, h: .8, shape: "rect"})), shapes: [],
     courtyard: [[-2, -1], [2, -1], [2, 1], [-2, 1]]};
   const sideDefs = new Map([["r", {id: "r", name: "0805", footprint: two}]]);
-  const s = Atrium.sheet("pcb", "Sides");
+  const s = Waffle.sheet("pcb", "Sides");
   s.items.push({id: "top", kind: "part", def: "r", ref: "R1", x: 0, y: 0, angle: 0, layer: "Top"},
     {id: "bot", kind: "part", def: "r", ref: "R2", x: 0, y: 0, angle: 0, layer: "Bottom", mirror: true},
     {id: "tb", kind: "track", net: "B", layer: "Bottom", width: .2, points: [[1, -3], [1, 3]]},
@@ -338,7 +338,7 @@ view.resized(observed);
 const observedCentre = [observed.width / 2, observed.height / 2];
 assert.deepEqual(view.screenToWorld(observedCentre), c1);
 assert.deepEqual(view.worldToScreen(c1), observedCentre);
-const ed = require("fs").readFileSync(__dirname + "/../../app/editor/editor.js", "utf8");
+const ed = require("fs").readFileSync(__dirname + "/../../app/shell/workbench/editor.js", "utf8");
 assert.ok(ed.includes('function trackHit(p){return view.hit(doc(),defs,p,{...lineOpts(),kinds:["track"]});}'), "track tools pick tracks only");
 for (const tool of ["lengthClick", "diffpair-retrace", "diffpair-gloss", "route-tabs"]) assert.ok(ed.includes(tool), tool);
 assert.ok(/const at=pointer\|\|p,item=trackHit\(at\)/.test(ed), "length tuning uses trackHit");

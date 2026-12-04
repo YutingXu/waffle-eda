@@ -1,9 +1,9 @@
 "use strict";
 
 const assert = require("node:assert/strict");
-require("../../app/native-bridge/window-workspace.js");
+require("../../app/shell/project-io-staging/window-workspace.js");
 
-const W = globalThis.AtriumWindowWorkspace;
+const W = globalThis.WaffleWindowWorkspace;
 const uuid = n => "01938100-0000-7000-8000-" + String(n).padStart(12, "0");
 const [project, primary, secondary, next, board, schematic, library, panel] = Array.from({length:8}, (_, i) => uuid(i));
 const documents = [board, schematic, library];
@@ -53,9 +53,9 @@ assert.throws(() => W.plan(initial, "window-view", {tab:board, bounds:{...viewpo
 globalThis.__testDone = (async () => {
   let revision = 50, epoch = "first writer", shown, barrier, rejectEdit;
   const commands = [];
-  globalThis.AtriumNavHost = {on(){}, currentId:()=>schematic, info:message=>{throw Error(message);},
+  globalThis.WaffleNavHost = {on(){}, currentId:()=>schematic, info:message=>{throw Error(message);},
     async replaceProject(view) { shown = view.name; }};
-  globalThis.AtriumHost = {async workspaceWindow(request) {
+  globalThis.WaffleHost = {async workspaceWindow(request) {
     if (request.operation === "describe") return {writer:false, project, window:secondary, tab:schematic};
     if (request.operation === "command") {
       commands.push(request.value.kind);
@@ -72,13 +72,13 @@ globalThis.__testDone = (async () => {
     }
     return packet;
   }};
-  require("../../app/native-bridge/project-window-client.js");
-  const client = AtriumProjectWindowClient;
+  require("../../app/shell/project-io-staging/project-window-client.js");
+  const client = WaffleProjectWindowClient;
   await client.receive({type:"arrival",tab:schematic});
   await client.receive({type:"change",revision});
-  globalThis.AtriumNavHost.info = () => {};
+  globalThis.WaffleNavHost.info = () => {};
   await client.receive({type:"writer-unavailable"});
-  globalThis.AtriumNavHost.info = message => {throw Error(message);};
+  globalThis.WaffleNavHost.info = message => {throw Error(message);};
   epoch = "recovered writer";
   revision = 1;
   await client.receive({type:"view",tab:schematic});

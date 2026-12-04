@@ -1,21 +1,21 @@
 "use strict";
-// Routing and power-plane proposals (app/pcb/route-planner.js, app/pcb/plane-planner.js), and the
-// placement → routing chain with app/pcb/autoplace.js. Run with Node 18+ (node tests/pcb/route-planner.cjs)
+// Routing and power-plane proposals (app/packages/pcb-routing/route-planner.js, app/packages/pcb-pours/plane-planner.js), and the
+// placement → routing chain with app/packages/pcb-placement/autoplace.js. Run with Node 18+ (node tests/pcb/route-planner.cjs)
 // or JavaScriptCore (scripts/test-jsc.sh route-planner).
 const assert = require("node:assert/strict");
 const H = require("./autorouter.cjs");
-require("../../app/pcb/fanout.js");
-require("../../app/pcb/stackup.js");
-require("../../app/pcb/pcb-appearance.js");
-require("../../app/pcb/pcb-pours.js");
-require("../../app/pcb/polygon-pour.js");
-require("../../app/checks/dfa.js");
-require("../../app/pcb/rooms.js");
-require("../../app/pcb/autoplace.js");
-require("../../app/pcb/route-planner.js");
-require("../../app/pcb/plane-planner.js");
-const A = globalThis.Atrium, AR = globalThis.AtriumAutorouter, C = globalThis.AtriumConnectivity;
-const RP = globalThis.AtriumRoutePlanner, PL = globalThis.AtriumPlanePlanner, AP = globalThis.AtriumAutoplace;
+require("../../app/packages/pcb-autorouter/fanout.js");
+require("../../app/packages/pcb-stackup/stackup.js");
+require("../../app/packages/pcb-editing/pcb-appearance.js");
+require("../../app/packages/pcb-pours/pcb-pours.js");
+require("../../app/packages/pcb-pours/polygon-pour.js");
+require("../../app/packages/dfm-dfa/dfa.js");
+require("../../app/packages/pcb-editing/rooms.js");
+require("../../app/packages/pcb-placement/autoplace.js");
+require("../../app/packages/pcb-routing/route-planner.js");
+require("../../app/packages/pcb-pours/plane-planner.js");
+const A = globalThis.Waffle, AR = globalThis.WaffleAutorouter, C = globalThis.WaffleConnectivity;
+const RP = globalThis.WaffleRoutePlanner, PL = globalThis.WafflePlanePlanner, AP = globalThis.WaffleAutoplace;
 
 const tests = [];
 const test = (name, fn) => tests.push({name, fn});
@@ -56,7 +56,7 @@ test("nets and classes scope the plan; an unknown class is refused", () => {
   const r = RP.run(d, defs, {nets: [one], timeLimitMs: 5000});
   assert.ok(r.connections >= 1);
   assert.ok(C.inspect(d, defs).airwires.every(a => a.net !== one));
-  d.rules = d.rules || AtriumRules.create();
+  d.rules = d.rules || WaffleRules.create();
   d.rules.netClasses = {Sig: [one]};
   assert.throws(() => RP.run(d, defs, {classes: ["Nope"]}), /no net class Nope/);
   assert.match(RP.run(d, defs, {classes: ["Sig"]}).notes.join(" "), /Nothing to route/);
@@ -85,7 +85,7 @@ test("plane plan: two-layer board gets ground on Bottom, flood and supply pours 
 
 test("plane plan: four-layer stack puts ground next to Top and the main supply below it", () => {
   const {d, defs} = H.routingBoard({seed: 7, ics: 4, passives: 30, headers: 2});
-  d.stackup = AtriumStackup.preset(4);
+  d.stackup = WaffleStackup.preset(4);
   const p = PL.plan(d, defs, {});
   const at = Object.fromEntries(p.assignments.filter(a => a.region === "board").map(a => [a.layer, a.net]));
   assert.equal(at["Inner 1"], "GND");
@@ -96,7 +96,29 @@ test("plane plan: four-layer stack puts ground next to Top and the main supply b
   assert.throws(() => PL.plan(d, defs, {stackup: {"Inner 7": "GND"}}), /not a copper layer/);
 });
 
-test("IPC track width: wider for more current, IPC-2221 fallback without AtriumCalc", () => {
+test("plane plan: Plane-type layers get plane pours, other layers positive pours", () => {
+  const {d, defs} = H.routingBoard({seed: 7, ics: 4, passives: 30, headers: 2});
+  d.stackup = WaffleStackup.preset(6);
+  const p = PL.plan(d, defs, {stackup: {"Inner 3": "GND"}, outerGround: true});
+  const type = Object.fromEntries(p.copper.map(l => [l.key, l.type]));
+  assert.ok(p.assignments.some(a => type[a.layer] === "Plane") && p.assignments.some(a => type[a.layer] === "Signal"), JSON.stringify(p.assignments.map(a => [a.layer, a.kind])));
+  const [x0, y0] = d.outline.reduce((m, q) => [Math.min(m[0], q[0]), Math.min(m[1], q[1])], [Infinity, Infinity]);
+  d.items.push({id: "gnd-via", kind: "via", x: x0 + 3, y: y0 + 3, diameter: .6, drill: .3, layer: "Multi", net: "GND"});
+  PL.apply(d, defs, p);
+  for (const a of p.assignments) {
+    const pour = d.items.find(i => i.kind === "polygon" && i.layer === a.layer && i.net === a.net && i.pourIndex === a.pourIndex);
+    assert.equal(a.kind, type[a.layer] === "Plane" ? "plane" : "pour");
+    if (a.kind === "plane") assert.deepEqual(pour.powerPlane, {sourceLayer: WafflePolygonPour.planeSource(d, a.layer)}, a.layer + " " + a.net + " is a plane pour");
+    else assert.equal(pour.powerPlane, undefined, a.layer + " " + a.net + " stays a positive pour");
+  }
+  const numbers = new Map(d.items.filter(i => i.powerPlane).map(i => [i.layer, i.powerPlane.sourceLayer]));
+  assert.equal(new Set(numbers.values()).size, numbers.size, "one internal plane number per layer: " + JSON.stringify([...numbers]));
+  assert.ok(d.items.filter(i => i.powerPlane).every(i => numbers.get(i.layer) === i.powerPlane.sourceLayer), "a layer's plane pours share its number");
+  assert.ok(d.pcbDrawing.pours.some(r => r.layer === "Inner 1"), "the plane pours were poured");
+  assert.deepEqual(Object.keys(PL.summary(p).assignments[0]).sort(), ["current_a", "exists", "index", "kind", "layer", "pour_index", "region", "track_width_mm", "vertices"], "propose_planes keeps its fields");
+});
+
+test("IPC track width: wider for more current, IPC-2221 fallback without WaffleCalc", () => {
   const a = PL.trackWidth(1, 10, 0.035, false), b = PL.trackWidth(3, 10, 0.035, false);
   assert.ok(b.width > a.width);
   assert.match(a.method, /IPC-2221/);

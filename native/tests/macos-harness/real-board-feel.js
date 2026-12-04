@@ -10,7 +10,7 @@ globalThis.__uiProbes = {async run(only, input) {
 }};
 
 async function realBoardFeel({repetitions, display, hz, shot, dragDiagnostic, legacyDrag, editOnly, private: protectedInput}) {
-  const H = AtriumNavHost;
+  const H = WaffleNavHost;
   const post = (op, args = {}) => webkit.messageHandlers.harness.postMessage({op, ...args});
   const pause = ms => new Promise(resolve => window.__rawTimeout(resolve, ms));
   const frame = () => new Promise(requestAnimationFrame);
@@ -74,9 +74,9 @@ async function realBoardFeel({repetitions, display, hz, shot, dragDiagnostic, le
     if (click) openTabToDraw = boardDraw - click.stamp;
   }
   await until(() => H.doc().kind === "pcb" && H.doc().items.length, "Initial board inactive");
-  const C = await AtriumLazy.need("AtriumCamera");
-  const G = await AtriumLazy.need("AtriumCanvasGPU");
-  await AtriumLazy.need(["AtriumCanvasInput", "AtriumMotion", "AtriumCanvasFast"]);
+  const C = await WaffleLazy.need("WaffleCamera");
+  const G = await WaffleLazy.need("WaffleCanvasGPU");
+  await WaffleLazy.need(["WaffleCanvasInput", "WaffleMotion", "WaffleCanvasFast"]);
   C.setPref("camera.animate", true);
   C.setPref("mouse.wheel", "zoom");
 
@@ -129,7 +129,7 @@ async function realBoardFeel({repetitions, display, hz, shot, dragDiagnostic, le
     return {rows, stop: () => { view.render = render; }};
   }
   function cacheState() {
-    const c = H.view().internals().cache, store = globalThis.AtriumUndoStore;
+    const c = H.view().internals().cache, store = globalThis.WaffleUndoStore;
     const changes = c && store?.recordedChanges?.(H.doc(), c.seq);
     return {c, data: {count: c?.length, stored: c?.prints?.size, pending: !!c?.preparation,
       sameOwner: c?.doc === H.doc(), journalCount: changes?.ids?.size ?? changes?.ids?.length ?? null,
@@ -190,7 +190,7 @@ async function realBoardFeel({repetitions, display, hz, shot, dragDiagnostic, le
         const hit = H.hit(canvas(), x, y)?.item;
         const screen = toScreen(view, [part.x, part.y]);
         const rect = canvas().getBoundingClientRect(), point = view.screenToWorld([x - rect.left, y - rect.top]);
-        const labelHit = globalThis.AtriumSchFields?.pick(view, H.doc(), H.defs(), point, {
+        const labelHit = globalThis.WaffleSchFields?.pick(view, H.doc(), H.defs(), point, {
           hidden: H.hiddenLayers(), layer: H.captureViewState()?.layers?.active, selectable: H.selectable
         });
         pickedAfterSelect = {kind: hit?.kind ?? null, samePart: hit?.id === part.id,
@@ -380,11 +380,11 @@ async function realBoardFeel({repetitions, display, hz, shot, dragDiagnostic, le
       const idleProbe = observe(view);
       await pause(480);
       const firstIdle = performance.now(), startRenders = idleProbe.rows.length, uploads = window.__uploads, work = window.__work.length;
-      const tracksBefore = AtriumMotion.active();
+      const tracksBefore = WaffleMotion.active();
       await pause(400);
       const idle = {ms: performance.now() - firstIdle, renders: idleProbe.rows.length - startRenders,
         wrappedCallbacks: (window.__work.length - work) / 2, uploadBytes: window.__uploads - uploads,
-        motionTracks: [tracksBefore, AtriumMotion.active()]};
+        motionTracks: [tracksBefore, WaffleMotion.active()]};
       idleProbe.stop();
       check(idle.motionTracks.every(value => value === 0), "Board did not return to idle motion");
       runs.push({native: await endState(), entry, viewport, rendererAtEntry, edit: editResult, zoom, pan, wheel, isolated, idle,

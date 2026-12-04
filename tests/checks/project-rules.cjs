@@ -1,21 +1,21 @@
 "use strict";
-// Project rules (app/checks/project-rules.js): project.rules is the one
+// Project rules (app/kernel/records/project-rules.js): project.rules is the one
 // rule store, for the schematic and the layout. Covered: the default book; each board's view (memoised, what
-// AtriumRules.stored returns); per-board scoping through setBoard and imports (absorb); ERC settings from the
+// WaffleRules.stored returns); per-board scoping through setBoard and imports (absorb); ERC settings from the
 // ERC rules, a scoped ERC rule kept out of them; validation; a newer book version set aside and restored; a
 // same-version book from a newer minor format set aside rule by rule and written back unchanged; every
 // corpus file's boards read their view of the book.
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
-globalThis.CFB = require("../../app/vendor/cfb.min.js");
+globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const f of ["model", "parts", "spatial", "sch-objects", "hierarchy", "board-shape", "stackup", "pcb-appearance", "pcb-pours", "altium-rules",
   "pcb-draw", "component-classes", "net-intent", "signals", "rules", "project-rules", "viastack", "polygon-pour", "import-link", "net-ties", "connectivity", "messages", "erc", "drc",
   "sch-appearance", "multichannel", "variants", "blocks", "pcb-text-rich", "pcb-text", "eco"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
-const A = Atrium, R = AtriumRules, P = AtriumProjectRules, E = AtriumERC;
+const A = Waffle, R = WaffleRules, P = WaffleProjectRules, E = WaffleERC;
 const clone = v => JSON.parse(JSON.stringify(v));
 const boards = p => p.documents.filter(d => d.kind === "pcb");
 const {nativeCAD} = require("../support/native-cad.cjs");
-const F=AtriumFormat2, M=AtriumFormat2Model;
+const F=WaffleFormat2, M=WaffleFormat2Model;
 
 // ---------------------------------------------------------------- the default book and each board's view
 {
@@ -37,7 +37,7 @@ const F=AtriumFormat2, M=AtriumFormat2Model;
   const durable = M.fromEditor(p).manifest, ruleRows = [...durable.records()].filter(row => row.kind === "rule");
   assert.equal(ruleRows.length, book.list.length);
   assert.deepEqual(ruleRows.map(row => row.id).sort(), p.rules.list.map(rule => rule.id).sort());
-  assert.ok(ruleRows.every(row => AtriumUUID.isV7(row.id)), "the first validated edit materializes real UUIDv7 records");
+  assert.ok(ruleRows.every(row => WaffleUUID.isV7(row.id)), "the first validated edit materializes real UUIDv7 records");
   assert.ok(ruleRows.every(row => row.id === row.value.id));
   assert.notEqual(P.forBoard(p, b), view, "a new book, a new view");
   assert.equal(R.stored(b, p).list.find(r => r.type === "clearance").gap, .3);
@@ -59,7 +59,7 @@ const F=AtriumFormat2, M=AtriumFormat2Model;
   for (const d of [a,b]) d.drcWaivers = [{id:A.id(),rule:clearance.name,ruleId:clearance.id}];
   const converted = M.fromEditor(p), ruleRows = [...converted.manifest.records()].filter(row => row.kind === "rule");
   assert.equal(ruleRows.length, 2);
-  assert.ok(ruleRows.every(row => AtriumUUID.isV7(row.id) && row.id === row.value.id));
+  assert.ok(ruleRows.every(row => WaffleUUID.isV7(row.id) && row.id === row.value.id));
   assert.notEqual(ruleRows[0].id, ruleRows[1].id);
   for (const doc of [a,b]) {
     const file = converted.files.find(member => member.file.header.id === doc.id).file;
@@ -88,27 +88,27 @@ const F=AtriumFormat2, M=AtriumFormat2Model;
   P.validate(p.rules);
 }
 {
-  // Two imported boards (AtriumImportLink.reconcile → absorb): each keeps its own rules.
+  // Two imported boards (WaffleImportLink.reconcile → absorb): each keeps its own rules.
   const p = A.project("Imported"), mk = (id, gap) => {
     const set = R.migrate(R.defaults()); set.list.find(r => r.type === "clearance").gap = gap;
     return {...clone(boards(p)[0]), id, name: id, items: [], rules: R.validate(R.normalize(set))};
   };
   const a = mk("import-a", .15), b = mk("import-b", .35);
   p.documents = [...p.documents.filter(d => d.kind !== "pcb"), a, b];
-  AtriumImportLink.reconcile(p, [a, b]);
+  WaffleImportLink.reconcile(p, [a, b]);
   assert.equal(a.rules, undefined); assert.equal(b.rules, undefined);
   assert.equal(R.stored(a, p).list.find(r => r.type === "clearance").gap, .15);
   assert.equal(R.stored(b, p).list.find(r => r.type === "clearance").gap, .35);
-  assert.ok(p.rules.list.every(rule => AtriumUUID.isV7(rule.id)));
+  assert.ok(p.rules.list.every(rule => WaffleUUID.isV7(rule.id)));
   A.validate(JSON.parse(JSON.stringify(p)));
   // A net identifier scope hint becomes the ERC rule, once.
   const q = A.project("Hint"), sheet = {...clone(q.documents.find(d => d.kind === "schematic")), id: "hint-sheet", netScope: "hierarchical"};
   q.documents.push(sheet);
-  AtriumImportLink.reconcile(q, [sheet]);
+  WaffleImportLink.reconcile(q, [sheet]);
   assert.equal(E.settings(q).scope, "hierarchical");
   const scope = P.book(q).list.filter(r => r.type === "ercNetScope");
   assert.equal(scope.length, 1);
-  assert.ok(AtriumUUID.isV7(scope[0].id));
+  assert.ok(WaffleUUID.isV7(scope[0].id));
   P.setNetScope(q, "flat");
   assert.equal(P.book(q).list.find(r => r.type === "ercNetScope").id, scope[0].id);
 }
@@ -117,15 +117,15 @@ const F=AtriumFormat2, M=AtriumFormat2Model;
 {
   const p = A.project("Erc");
   P.edit(p, bk => {
-    bk.list.push({id: "erc-unconnectedPins", type: "ercUnconnectedPins", name: "UnconnectedPins", enabled: true, priority: 1, scope: AtriumDesignQueryRecord.selector("all"), severity: "error", where: "schematic"});
-    bk.list.push({id: "erc-matrix", type: "ercPinMatrix", name: "ConnectionMatrix", enabled: true, priority: 1, scope: AtriumDesignQueryRecord.selector("all"), where: "schematic", matrix: {"2,2": "warning"}});
+    bk.list.push({id: "erc-unconnectedPins", type: "ercUnconnectedPins", name: "UnconnectedPins", enabled: true, priority: 1, scope: WaffleDesignQueryRecord.selector("all"), severity: "error", where: "schematic"});
+    bk.list.push({id: "erc-matrix", type: "ercPinMatrix", name: "ConnectionMatrix", enabled: true, priority: 1, scope: WaffleDesignQueryRecord.selector("all"), where: "schematic", matrix: {"2,2": "warning"}});
     // A scoped ERC rule (no Altium equivalent): it applies per finding, not to the settings.
-    bk.list.push({id: "erc-tp", type: "ercUnconnectedPins", name: "TestPointsUnconnected", enabled: true, priority: 2, scope: AtriumDesignQueryRecord.selector("componentclass", "TestPoints"), severity: "off", where: "schematic"});
+    bk.list.push({id: "erc-tp", type: "ercUnconnectedPins", name: "TestPointsUnconnected", enabled: true, priority: 2, scope: WaffleDesignQueryRecord.selector("componentclass", "TestPoints"), severity: "off", where: "schematic"});
   });
   const s = E.settings(p);
   assert.equal(s.checks.unconnectedPins, "Error");
   assert.equal(s.matrix["2,2"], "Warning");
-  assert.deepEqual(P.erc(p), E.stored(s), "P.erc is the settings in AtriumERC.stored's shape");
+  assert.deepEqual(P.erc(p), E.stored(s), "P.erc is the settings in WaffleERC.stored's shape");
   assert.ok(P.book(p).list.some(r => r.id === "erc-tp"), "the scoped rule stays in the book");
   P.edit(p, bk => { bk.list.find(r => r.id === "erc-unconnectedPins").severity = "fatal"; });
   assert.equal(E.settings(p).checks.unconnectedPins, "Fatal");
@@ -137,7 +137,7 @@ const F=AtriumFormat2, M=AtriumFormat2Model;
 {
   const p = A.project("Valid"); P.edit(p, () => {});
   const ok = clone(p.rules);
-  assert.throws(() => P.validate({...clone(ok), list: [...ok.list, {id: "x", type: "ercNoSuchCheck", name: "X", enabled: true, priority: 1, scope: AtriumDesignQueryRecord.selector("all")}]}), /Unknown schematic rule type/);
+  assert.throws(() => P.validate({...clone(ok), list: [...ok.list, {id: "x", type: "ercNoSuchCheck", name: "X", enabled: true, priority: 1, scope: WaffleDesignQueryRecord.selector("all")}]}), /Unknown schematic rule type/);
   assert.throws(() => P.validate({...clone(ok), list: [{...ok.list[0], severity: "loud"}]}), /severity/);
   assert.throws(() => P.validate({...clone(ok), version: 2}), /pre-release/);
   assert.throws(() => P.validate({...clone(ok), mirror: {}}), /unsupported setting mirror/);
@@ -147,7 +147,7 @@ const F=AtriumFormat2, M=AtriumFormat2Model;
 
 // Native future records carry the original nested bytes across edits of unrelated rules.
 {
-  const p=AtriumParts.example();
+  const p=WaffleParts.example();
   P.edit(p,book=>{book.keys={...book.keys,ruleSets:[{name:"Default",enabled:true}]};});
   const manifest=M.fromEditor(p).manifest, rows=Array.from(manifest.records(),r=>clone(r));
   const settings=rows.find(row=>row.kind==="projectSetting"&&row.key==="rules");

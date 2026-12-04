@@ -4,30 +4,38 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const {pathToFileURL} = require("node:url");
+const {openDocument} = require("../support/open-document.cjs");
 const {openProjectZIP,saveFirstProjectZIP,readProjectZIP} = require("../support/browser-native-project.cjs");
-require("../../app/formats/sexpr.js");
-require("../../app/project/source-file.js");
+require("../../app/shared/parsers/sexpr.js");
+require("../../app/kernel/format2/source-file.js");
 
 async function nativeTrackCopy(page, original) {
   const before = await fs.readFile(original), index = 131;
-  await page.locator('#document-tabs [data-kind="pcb"]').first().click();
-  await page.evaluate(() => AtriumLazy.need("AtriumPolygonPour"));
-  const sourceRules = await page.evaluate(() => AtriumImportReports.sourceDocument(AtriumNavHost.doc()).sourceRules);
+  await openDocument(page, {kind: "pcb"});
+  await page.evaluate(() => WaffleLazy.need("WafflePolygonPour"));
+  const sourceRules = await page.evaluate(() => WaffleImportReports.sourceDocument(WaffleNavHost.doc()).sourceRules);
   const target = await page.evaluate(index => {
-    const h = AtriumNavHost, doc = h.doc(), rect = h.canvas().getBoundingClientRect();
-    const raw = AtriumImportReports.recent(doc.id).provenance.fields.find(f => f.type === "item" && f.values.sourceRecord === "tracks6/data#" + index);
+    const h = WaffleNavHost, doc = h.doc(), rect = h.canvas().getBoundingClientRect();
+    const raw = WaffleImportReports.recent(doc.id).provenance.fields.find(f => f.type === "item" && f.values.sourceRecord === "tracks6/data#" + index);
     const track = doc.items.find(i => i.id === raw?.id);
-    const [a, b] = track.points, point = a.map((v, n) => (v + b[n]) / 2);
-    return {id: track.id, at: h.view().worldToScreen(point).map((v, n) => v + [rect.x, rect.y][n])};
+    const [a, b] = track.points, point = a.map((v, n) => (v + b[n]) / 2), mm = v => String(Math.round(v * 1000) / 1000);
+    // Export Design names a changed record by its object: kind, layer, net and start point.
+    return {id: track.id, at: h.view().worldToScreen(point).map((v, n) => v + [rect.x, rect.y][n]),
+      row: "Track on " + track.layer + " (" + track.net + ") at (" + mm(a[0]) + ", " + mm(a[1]) + " mm) · width"};
   }, index);
+  async function widthEdit(dialog) {
+    const row = dialog.locator("li").filter({has: dialog.page().getByText(target.row, {exact: true})});
+    await row.waitFor();
+    assert.match(await row.innerText(), /0\.1524 → 0\.1778/, "the review shows the track's width edit");
+  }
   await page.mouse.click(...target.at);
-  await page.waitForFunction(id => AtriumNavHost.selection().includes(id), target.id);
+  await page.waitForFunction(id => WaffleNavHost.selection().includes(id), target.id);
   await page.locator('[data-dock-tab="properties"]').click();
   const width = page.getByLabel("Width (mm)", {exact: true});
   await width.fill("0.1778");
   await width.press("Tab");
   await page.waitForFunction(() => {
-    const drawing = AtriumNavHost.doc().pcbDrawing;
+    const drawing = WaffleNavHost.doc().pcbDrawing;
     return drawing?.pours?.some(r => !r.source && drawing.pourSignatures?.[r.polygon]);
   });
 
@@ -42,13 +50,24 @@ async function nativeTrackCopy(page, original) {
     await (await source).setFiles(original);
     return dialog;
   }
+  // The copy stores the pour engine's fill for a polygon the edit refilled: the review names that fill.
+  const refill = await page.evaluate(() => {
+    const doc = WaffleNavHost.doc(), pours = doc.pcbDrawing.pours;
+    return doc.items.filter(i => i.kind === "polygon").map(i => ({
+      row: "Copper polygon" + (i.layer ? " on " + i.layer : "") + (i.net ? " (" + i.net + ")" : "") + " · fill",
+      islands: pours.filter(r => !r.source && r.polygon === i.id).length
+    })).filter(fill => fill.islands);
+  });
+  assert.equal(refill.length, 1, "the width edit refills one polygon");
   const dialog = await reviewCopy();
-  await dialog.getByText("width · tracks6/data#" + index, {exact: true}).waitFor();
+  await widthEdit(dialog);
+  const fillRow = dialog.locator("li").filter({has: page.getByText(refill[0].row, {exact: true})});
+  assert.match(await fillRow.innerText(), new RegExp("stored → " + refill[0].islands + " island\\(s\\)"));
   const downloading = page.waitForEvent("download");
   await dialog.getByRole("button", {name: "Export", exact: true}).click();
   const download = await downloading;
   assert.equal(await download.failure(), null);
-  const copy = AtriumSourceFile.open(await fs.readFile(await download.path())), source = AtriumSourceFile.open(before);
+  const copy = WaffleSourceFile.open(await fs.readFile(await download.path())), source = WaffleSourceFile.open(before);
   assert.deepEqual(copy.paths(), source.paths());
   const tracks = source.paths().find(name => name.toLowerCase() === "tracks6/data");
   const expected = Buffer.from(source.read(tracks));
@@ -56,56 +75,63 @@ async function nativeTrackCopy(page, original) {
   for (let row = 0; row < index; row++) pos += 5 + (expected.readUInt32LE(pos + 1) & 0xffffff);
   assert.equal(expected.readInt32LE(pos + 5 + 29), 60000);
   expected.writeInt32LE(70000, pos + 5 + 29);
+  // Besides the track, only the refilled polygon's islands change, in both region streams.
+  const fillStream = /^(?:shapebased)?regions6\/(?:data|header)$/i, refilled = [];
   for (const name of source.paths()) {
-    assert.deepEqual(Buffer.from(copy.read(name)), name === tracks ? expected : Buffer.from(source.read(name)), name);
+    const bytes = Buffer.from(copy.read(name)), stored = Buffer.from(source.read(name));
+    if (fillStream.test(name) && !bytes.equals(stored)) refilled.push(name.toLowerCase());
+    else assert.deepEqual(bytes, name === tracks ? expected : stored, name);
   }
+  assert.deepEqual(refilled.sort(), ["regions6/data", "shapebasedregions6/data"]);
   assert.deepEqual(await fs.readFile(original), before);
 
   const saved=await saveFirstProjectZIP(page);
-  const snapshot=await readProjectZIP(saved.buffer), originalHash=AtriumFormat2.sha256(before);
+  const snapshot=await readProjectZIP(saved.buffer), originalHash=WaffleFormat2.sha256(before);
   assert.deepEqual(Buffer.from(snapshot.files.get(".waffle/imports/"+originalHash+"/source")),before);
   const reopened=await page.context().browser().newPage();
   try {
     await reopened.goto(page.url());
     await openProjectZIP(reopened,saved);
-    await reopened.waitForFunction(name=>AtriumNavHost.project().name===name && AtriumNavHost.folderProject()?.temporary,snapshot.manifest.header.name);
-    await reopened.locator('#document-tabs [data-kind="pcb"]').first().click();
+    await reopened.waitForFunction(name=>WaffleNavHost.project().name===name && WaffleNavHost.folderProject()?.temporary,snapshot.manifest.header.name);
+    await openDocument(reopened, {kind: "pcb"});
     const retained=await reopened.evaluate(async()=>{
-      const h=AtriumNavHost, folder=h.folderProject(), pcb=h.doc();
+      const h=WaffleNavHost, folder=h.folderProject(), pcb=h.doc();
       await folder.ensureImportReports();
-      return {rules:AtriumImportReports.sourceDocument(pcb).sourceRules,clean:!("sourceRules" in pcb),
-        foreignLinker:!!globalThis.AtriumImportLink};
+      return {rules:WaffleImportReports.sourceDocument(pcb).sourceRules,clean:!("sourceRules" in pcb),
+        foreignLinker:!!globalThis.WaffleImportLink};
     });
     assert.deepEqual(retained,{rules:sourceRules,clean:true,foreignLinker:false});
     const next=await reviewCopy(reopened);
-    await next.getByText("width · tracks6/data#"+index,{exact:true}).waitFor();
+    await widthEdit(next);
     const copying=reopened.waitForEvent("download");
     await next.getByRole("button",{name:"Export",exact:true}).click();
     assert.deepEqual(await fs.readFile(await (await copying).path()),await fs.readFile(await download.path()));
     await reopened.locator('details[data-menu="design"] > summary').click();
     await reopened.locator('[data-action="rules"]').click();
     const rules=reopened.locator(".rules-window"), chooser=reopened.waitForEvent("filechooser");
-    const beforeRuleImport=await reopened.evaluate(()=>[AtriumNavHost.revision(),AtriumNavHost.project().rules]);
+    const beforeRuleImport=await reopened.evaluate(()=>[WaffleNavHost.revision(),WaffleNavHost.project().rules]);
     await rules.getByRole("button",{name:"Import rules",exact:true}).click();
     await (await chooser).setFiles({name:"Invalid.RUL",mimeType:"application/octet-stream",buffer:Buffer.from("NAME=Missing rule kind")});
     await rules.getByText("Invalid Altium rule records.",{exact:true}).waitFor();
-    assert.deepEqual(await reopened.evaluate(()=>[AtriumNavHost.revision(),AtriumNavHost.project().rules]),beforeRuleImport);
+    assert.deepEqual(await reopened.evaluate(()=>[WaffleNavHost.revision(),WaffleNavHost.project().rules]),beforeRuleImport);
     await rules.getByRole("button",{name:"Close",exact:true}).click();
     console.log("PASS edited source-backed copper survives first Save, verified Format 2 reopen and a second native source export");
   } finally { await reopened.close(); }
 
-  await page.evaluate(() => {
-    const h = AtriumNavHost, polygon = h.doc().items.find(i => i.kind === "polygon");
+  const reshaped = await page.evaluate(() => {
+    const h = WaffleNavHost, polygon = h.doc().items.find(i => i.kind === "polygon");
     h.edit(() => { polygon.points[0][0] += .2; });
+    return "Copper polygon on " + polygon.layer + " (" + polygon.net + ")";
   });
   const changedPour = await reviewCopy();
-  await changedPour.getByRole("status").filter({hasText: /Only existing standalone copper tracks/}).waitFor();
+  // A source polygon's lock can be written, its outline cannot: the refusal names the polygon.
+  await changedPour.getByRole("status").filter({hasText: reshaped + " — Only the lock of a source polygon can be written to this Altium source format."}).waitFor();
   assert.ok(await changedPour.getByRole("button", {name: "Export", exact: true}).isDisabled());
   await changedPour.getByRole("button", {name: "Cancel", exact: true}).click();
   await page.evaluate(() => {
-    const h = AtriumNavHost;
+    const h = WaffleNavHost;
     h.historyGo(-1);
-    const shape = AtriumBoardShape.fresh(h.doc());
+    const shape = WaffleBoardShape.fresh(h.doc());
     const points = [[20, -12], [21, -12], [21, -11], [20, -11]];
     h.edit(() => { h.doc().boardShape = {...shape, cutouts: [points.map((a, n) => ({kind: "line", a, b: points[(n + 1) % points.length]}))]}; });
   });
@@ -126,20 +152,20 @@ module.exports = async function coldImport(browser) {
     const open = page.locator("dialog.sp-dialog[open]").getByRole("button", {name:"Import from Altium or KiCad…", exact:true});
     await open.waitFor();
     assert.ok(await page.evaluate(() => {
-      const project = AtriumNavHost.project();
-      return Atrium.preferredDocument(project, "schematic")?.kind === "schematic" &&
-        Atrium.preferredDocument(project, "pcb")?.kind === "pcb";
+      const project = WaffleNavHost.project();
+      return Waffle.preferredDocument(project, "schematic")?.kind === "schematic" &&
+        Waffle.preferredDocument(project, "pcb")?.kind === "pcb";
     }), "document navigation is ready on Home");
     const optionalFiles = ["altium-rules.js", "import-link.js", "translator-table.js", "translator-registry.js", "import-worker-client.js", "import-reports.js", "worker-source.js"];
     assert.deepEqual(requests.filter(name => optionalFiles.includes(name)), [], "Home leaves foreign import modules cold");
     const chooser = page.waitForEvent("filechooser");
     await open.click();
     await (await chooser).setFiles(["PCB-PiDP11IOExpander.PrjPcb", "PiDP11IOExpander.SchDoc", "PiDP11IOExpander.PcbDoc"].map(name => path.join(fixture, name)));
-    await page.waitForFunction(() => document.querySelector(".import-report") && AtriumNavHost.project().name === "PCB-PiDP11IOExpander");
+    await page.waitForFunction(() => document.querySelector(".import-report") && WaffleNavHost.project().name === "PCB-PiDP11IOExpander");
     const imported = await page.evaluate(() => {
-      const project = AtriumNavHost.project(), sheet = Atrium.preferredDocument(project, "schematic");
-      const board = Atrium.preferredDocument(project, "pcb"), parts = d => d.items.filter(i => i.kind === "part");
-      const source = AtriumImportReports.sourceDocument(board);
+      const project = WaffleNavHost.project(), sheet = Waffle.preferredDocument(project, "schematic");
+      const board = Waffle.preferredDocument(project, "pcb"), parts = d => d.items.filter(i => i.kind === "part");
+      const source = WaffleImportReports.sourceDocument(board);
       const links = new Map(parts(sheet).map(p => [p.ref, p.link]));
       return {
         sheetParts: parts(sheet).length, boardParts: parts(board).length, rules: source.sourceRules.length, clean: !("sourceRules" in board),
@@ -156,8 +182,8 @@ module.exports = async function coldImport(browser) {
     assert.deepEqual(errors, []);
     console.log("PASS cold Home navigation and first Altium file-picker import with paired components and 41 source rules");
 
-    const sheetId = await page.evaluate(() => AtriumNavHost.project().documents.find(d => d.kind==="schematic").id);
-    await page.locator('#document-tabs [data-tab="'+sheetId+'"]').click();
+    const sheetId = await page.evaluate(() => WaffleNavHost.project().documents.find(d => d.kind==="schematic").id);
+    await openDocument(page, sheetId);
     await page.locator('details[data-menu="file"] > summary').click();
     await page.locator("#sub-file-export > .submenu-trigger").hover();
     await page.locator('[data-action="export"]').click();
@@ -185,8 +211,10 @@ module.exports = async function coldImport(browser) {
     await exportDialog.getByRole("button", {name: "Export Altium source copy…"}).click();
     const nativeDialog = page.getByRole("dialog", {name: "Export Design", exact: true});
     await nativeDialog.getByRole("button", {name: "Choose original…"}).waitFor();
-    const pcbId = await page.evaluate(() => AtriumNavHost.project().documents.find(d => AtriumImportReports.sourceDocument(d).sourceName === "PiDP11IOExpander.PcbDoc").id);
-    assert.equal(await nativeDialog.getByLabel("Document").inputValue(), pcbId);
+    const pcbId = await page.evaluate(() => WaffleNavHost.project().documents.find(d => WaffleImportReports.sourceDocument(d).sourceName === "PiDP11IOExpander.PcbDoc").id);
+    // Export Design lists the documents as a checklist: the source copy opens with only the board ticked.
+    const ticked = nativeDialog.getByRole("group", {name:"Documents to export", exact:true}).getByRole("checkbox", {checked:true});
+    assert.deepEqual(await ticked.evaluateAll(boxes => boxes.map(box => box.value)), [pcbId]);
     assert.equal(await nativeDialog.getByLabel("Format").inputValue(), "altium");
     const pcbOriginal = path.join(fixture,"PiDP11IOExpander.PcbDoc"), choosingPCB = page.waitForEvent("filechooser");
     await nativeDialog.getByRole("button",{name:"Choose original…"}).click();
@@ -204,7 +232,7 @@ module.exports = async function coldImport(browser) {
     await exportDialog.getByRole("button", {name: "Export…", exact: true}).click();
     const download = await downloading;
     assert.equal(await download.failure(), null);
-    const archive = AtriumImportFormats.unzip(await fs.readFile(await download.path()));
+    const archive = WaffleImportFormats.unzip(await fs.readFile(await download.path()));
     const stepFiles = [...archive.keys()].filter(name => /\.(?:stp|step)$/i.test(name));
     assert.equal(stepFiles.length, 8);
     for (const name of stepFiles) assert.match(Buffer.from(archive.get(name)).toString("ascii", 0, 16), /^ISO-10303-21;/);
@@ -214,7 +242,7 @@ module.exports = async function coldImport(browser) {
     await nativeTrackCopy(page, path.join(fixture, "PiDP11IOExpander.PcbDoc"));
     assert.deepEqual(errors, []);
     console.log("PASS Altium preview lists the binary source-copy route and downloads the design documents with eight STEP companion files");
-    console.log("PASS Altium source copy preserves native streams after live repour and refuses authored pour and board cutout edits");
+    console.log("PASS Altium source copy stores the live repour fill, keeps every other native stream and refuses authored pour and board cutout edits");
   } finally {
     await page.close();
   }

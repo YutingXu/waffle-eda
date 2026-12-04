@@ -5,7 +5,7 @@
 // paste, undo, redo, a pour outline and a clearance edit) runs in the editor with live pours. After
 // every editor frame the canvas is compared pixel for pixel with a fresh full paint of the same state
 // in an independent view: the retained board layer, patched where the pour engine says the copper
-// changed (AtriumPCBPours.viewDamage: a refill's changed rings, a live tile patch shown, faded or
+// changed (WafflePCBPours.viewDamage: a refill's changed rings, a live tile patch shown, faded or
 // cleared), must equal it. Frames that patched copper are counted, so the partial path is exercised.
 // A control run shrinks the damage the engine reports and must be caught.
 // Usage: node tests/canvas/browser-pour-damage.cjs [--efficiency off|always] [--gpu] [--quick]
@@ -24,7 +24,7 @@ async function main(browser) {
   const errors = [];
   page.on("pageerror", e => errors.push(e.message));
   await page.goto(pathToFileURL(path.resolve(process.env.ATRIUM_APP || path.resolve(__dirname, "../../app"), "index.html")).href);
-  await page.waitForFunction(() => !!globalThis.AtriumNavHost && document.readyState === "complete", null, {timeout: 60000});
+  await page.waitForFunction(() => !!globalThis.WaffleNavHost && document.readyState === "complete", null, {timeout: 60000});
   await page.addScriptTag({path: path.resolve(__dirname, "../pcb/dense-board.js")});
   const result = await page.evaluate(pourDamage, {efficiency, gpu, quick, debug: !!process.env.ATRIUM_DEBUG_DAMAGE});
   if (process.env.ATRIUM_DEBUG_DAMAGE) fs.writeFileSync(process.env.ATRIUM_DEBUG_DAMAGE, JSON.stringify(result.shots)), fs.writeFileSync(process.env.ATRIUM_DEBUG_DAMAGE + ".frames", JSON.stringify(result.frames, null, 0).replace(/},{/g, "},\n{"));
@@ -33,31 +33,31 @@ async function main(browser) {
 }
 
 async function pourDamage({efficiency, gpu, quick, debug}) {
-  const H = AtriumNavHost, wait = ms => new Promise(r => setTimeout(r, ms));
+  const H = WaffleNavHost, wait = ms => new Promise(r => setTimeout(r, ms));
   for (const g of document.querySelectorAll("dialog[open]")) try { g.close(); } catch { /* closed */ }
-  AtriumPower.setMode(efficiency);
-  try { AtriumPrefs?.set?.("display.renderer", gpu ? "gpu" : "2d"); } catch { /* no preference */ }
-  globalThis.AtriumDRCMarkers?.setVisible?.(false, H);
+  WafflePower.setMode(efficiency);
+  try { WafflePrefs?.set?.("display.renderer", gpu ? "gpu" : "2d"); } catch { /* no preference */ }
+  globalThis.WaffleDRCMarkers?.setVisible?.(false, H);
   // Overlay animations (marker fades, undo pulses) run on the clock, which the reference paint a moment
   // later would not match: animations off, so every picture is a function of the state alone.
   document.documentElement.setAttribute("data-motion", "off");
-  const {d, defs} = makeAtriumBenchmarkBoard(), p = Atrium.project("Pour damage");
+  const {d, defs} = makeWaffleBenchmarkBoard(), p = Waffle.project("Pour damage");
   p.documents = [d]; p.library = [...defs.values()];
   let k = 0;
   for (const i of d.items) { if (i.kind === "part") i.pinNets = {"1": "N" + (k % 64), "2": "N" + ((k + 1) % 64)}; else if (i.kind !== "track") i.net = "N" + (k % 64); k++; }
-  await AtriumLazy.need("AtriumRules");
+  await WaffleLazy.need("WaffleRules");
   const rect = (a, b, c, e) => [[a, b], [c, b], [c, e], [a, e]];
   const polys = [["Top", "GND", rect(1, 1, 180, 270)], ["Top", "VCC", rect(180, 1, 367, 270)], ["Bottom", "GND", rect(1, 1, 367, 140)], ["Bottom", "VCC", rect(1, 140, 367, 270)]];
   for (let j = 0; j < 6; j++) polys.push([j % 2 ? "Top" : "Bottom", "N" + j, rect(10 + j * 55, 10, 50 + j * 55, 40)]);
-  polys.forEach(([layer, net, o], j) => d.items.push(AtriumPolygonPour.make(o, {layer, net, pourIndex: j, removeDeadCopper: false})));
+  polys.forEach(([layer, net, o], j) => d.items.push(WafflePolygonPour.make(o, {layer, net, pourIndex: j, removeDeadCopper: false})));
   await H.replaceProject(p, {force: true}); H.selectDocument(d.id);
-  H.edit(() => AtriumPolygonPour.apply(H.doc(), H.defs(), {project: H.project()}));
-  const busy = () => AtriumPolygonPour.live.busy || AtriumPolygonPour.tiles.busy || AtriumPolygonPour.tiles.pending;
+  H.edit(() => WafflePolygonPour.apply(H.doc(), H.defs(), {project: H.project()}));
+  const busy = () => WafflePolygonPour.live.busy || WafflePolygonPour.tiles.busy || WafflePolygonPour.tiles.pending;
   const quiet = async (ms = 20000) => { const t = performance.now(); await wait(400); while (performance.now() - t < ms && busy()) await wait(100); await wait(900); };
   await quiet(30000);
   // The live tile preview (Efficiency off) from the first edit on: its patches shown and cleared are damage too.
-  if (!AtriumPower.efficient?.()) {
-    for (let n = 0; n < 40 && !AtriumPolygonPour.tiles.state; n++) { await AtriumPolygonPour.tiles.rebuild?.(); await quiet(); }
+  if (!WafflePower.efficient?.()) {
+    for (let n = 0; n < 40 && !WafflePolygonPour.tiles.state; n++) { await WafflePolygonPour.tiles.rebuild?.(); await quiet(); }
   }
   await wait(2500);
 
@@ -69,7 +69,7 @@ async function pourDamage({efficiency, gpu, quick, debug}) {
   const frames = [];
   let label = "open", checking = false, pending = false, inexact = false;
   const shots = [], damageLog = [], NOISE = 3;
-  const F = AtriumCanvasFast, P = AtriumPCBPours;
+  const F = WaffleCanvasFast, P = WafflePCBPours;
   let copperPatches = 0;
   // The reference: the same view's paint of the whole frame, onto a fresh surface, without the
   // retained board layer (the view's own connectivity, pour state and batching decide it, as for any
@@ -84,9 +84,9 @@ async function pourDamage({efficiency, gpu, quick, debug}) {
     const real = I.ctx;
     try {
       ref.width = canvas.width; ref.height = canvas.height;
-      globalThis.AtriumCanvasFast = null; I.ctx = ref.getContext("2d");
+      globalThis.WaffleCanvasFast = null; I.ctx = ref.getContext("2d");
       I.paint(last[0], last[1], {...last[2], noReuse: true});
-      I.ctx = real; globalThis.AtriumCanvasFast = wrapped;
+      I.ctx = real; globalThis.WaffleCanvasFast = wrapped;
       const a = pixels(canvas), b = pixels(ref);
       let n = 0, max = 0, box = null;
       for (let i = 0; i < a.length; i += 4) {
@@ -99,21 +99,21 @@ async function pourDamage({efficiency, gpu, quick, debug}) {
       const row = {label, reused, inexact: frame, pixels: n, max, box};
       // ATRIUM_DEBUG_DAMAGE: both pictures of the first frames that differ by more than the noise, as data URLs.
       if (debug) {
-        row.damage = damageLog.splice(0); row.tiles = AtriumPolygonPour.tiles.version;
+        row.damage = damageLog.splice(0); row.tiles = WafflePolygonPour.tiles.version;
         // Screen = a * world + b per axis (device pixels), to place a diff box on the board.
         const o = I.worldToScreen([0, 0]), u = I.worldToScreen([1, 1]), dpr = I.cam()[6];
         row.map = {ax: (u[0] - o[0]) * dpr, bx: o[0] * dpr, ay: (u[1] - o[1]) * dpr, by: o[1] * dpr};
       }
       if (n && debug && shots.length < 6 && max > NOISE) row.shots = [canvas.toDataURL(), ref.toDataURL()], shots.push(row);
       frames.push(row);
-    } finally { I.ctx = real; globalThis.AtriumCanvasFast = wrapped; checking = false; }
+    } finally { I.ctx = real; globalThis.WaffleCanvasFast = wrapped; checking = false; }
   }
   const wrapped = {...F, reuse(J, ...args) {
     const r = F.reuse(J, ...args);
     if (J === I && !checking && !pending) { pending = true; queueMicrotask(() => check(r)); }
     return r;
   }};
-  globalThis.AtriumCanvasFast = wrapped;
+  globalThis.WaffleCanvasFast = wrapped;
   const viewDamage = P.viewDamage;
   let shrink = false;
   if (viewDamage) P.viewDamage = function (a, b, ...rest) {
@@ -163,10 +163,10 @@ async function pourDamage({efficiency, gpu, quick, debug}) {
   await quiet();
   shrink = false;
   const control = frames.slice(c0);
-  globalThis.AtriumCanvasFast = F; P.viewDamage = viewDamage;
+  globalThis.WaffleCanvasFast = F; P.viewDamage = viewDamage;
   I.armIdle = arm;
   return {frames: debug ? frames.map(({shots: s, ...f}) => f) : null, shots: shots.map(({shots: s, ...row}) => ({...row, retained: s[0], full: s[1]})), rows, control: {frames: control.length, caught: control.some(f => f.max > NOISE), pixels: Math.max(0, ...control.map(f => f.pixels || 0)), max: Math.max(0, ...control.map(f => f.max || 0))},
-    gpu: !!I.gpu, efficiency: AtriumPower.mode(), tiles: AtriumPolygonPour.tiles.history?.length || 0};
+    gpu: !!I.gpu, efficiency: WafflePower.mode(), tiles: WafflePolygonPour.tiles.history?.length || 0};
 }
 
 if (require.main === module) {

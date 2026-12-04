@@ -2,14 +2,14 @@
 // Independent horizontal-track measurements and pin fixtures exercise the normal batch,
 // rule resolver, certificate, online and schematic check paths with native query scopes.
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
-globalThis.CFB = require("../../app/vendor/cfb.min.js");
+globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const mod of ["model","parts","board-shape","rooms","stackup","query-exchange","altium-rules","component-classes","pcb-draw",
   "nav-common","spatial","connectivity","net-intent","signals","rules","project-rules","drc","checks","drc-view","drc-certs",
   "sch-objects","hierarchy","net-ties","multichannel","messages","erc","undo-store","xsignals","pcb-import","io"]) require(require("../support/app-source-paths.cjs").appFile(mod+".js"));
 require("../support/drc-geometry.cjs");
-const R = AtriumRules, E = AtriumERC, U = AtriumUndoStore, rec = source => ({languageVersion:1,source}), defs = new Map();
+const R = WaffleRules, E = WaffleERC, U = WaffleUndoStore, rec = source => ({languageVersion:1,source}), defs = new Map();
 const track = (id,net,y,width,layer="Top") => ({id,kind:"track",net,layer,width,points:[[0,y],[5,y]]});
-const p = Atrium.project("Scope checks"), board = Atrium.sheet("pcb","Board");
+const p = Waffle.project("Scope checks"), board = Waffle.sheet("pcb","Board");
 board.items = [track("vdd","VDD",0,.16),track("sig","SIG",.35,.20),track("gnd","GND",.68,.18),
   track("other","OTHER",1.05,.24),track("bottom","SIG",.35,.20,"Bottom")];
 p.documents=[board]; p.library=[];
@@ -23,7 +23,7 @@ const thin = mk("width","power-width",widthClass,{min:.21,preferred:.24,max:null
 const ordinaryWidth = mk("width","ordinary-width","object",{min:.10,preferred:.20,max:null,priority:2});
 board.rules = {...R.create(),netClasses:{Power:["VDD","GND"]},list:[clearance,nominal,thin,ordinaryWidth]};
 
-const live = AtriumDRCView.online(), quant = x => Math.round(x*1e9);
+const live = WaffleDRCView.online(), quant = x => Math.round(x*1e9);
 const value = (type,rule,ids,actual,required) => [type,rule,[...ids].sort().join("/"),quant(actual),quant(required)].join("|");
 const resultKeys = result => result.violations.filter(v=>types.includes(v.type)).map(v=>value(v.type,v.ruleId,
   [v.id,v.otherId].filter(Boolean),v.actual,v.required)).sort();
@@ -92,7 +92,7 @@ assert.equal(withCycle.complete,false);
 assert.match(withCycle.diagnostics[0].message,/cycle.*MinWidth/i);
 console.log("ok - native PCB scopes, certificate relabel, layer span, edit, priority, Undo and incomplete checks");
 
-const project=Atrium.project("Scope ERC"), sheet=Atrium.sheet("schematic","Power"), layout=Atrium.sheet("pcb","Layout");
+const project=Waffle.project("Scope ERC"), sheet=Waffle.sheet("schematic","Power"), layout=Waffle.sheet("pcb","Layout");
 const part=(id,ref,x,y) => ({kind:"part",id,ref,def:"pin",x,y,angle:0});
 project.library=[{id:"pin",prefix:"J",name:"One output",symbol:{shapes:[],pins:[{number:"1",name:"OUT",x:0,y:0,electrical:2}]}}];
 sheet.items=[part("a","J1",0,0),part("b","J2",20,0),part("c","J3",40,0),part("d","J4",60,0),
@@ -139,7 +139,7 @@ console.log("ok - native ERC pin and net findings, class updates, priority, Undo
 
 // These classes, endpoints and rules were written and read back by Altium Designer.
 const filename="PairsXSignals.PcbDoc", bytes=fs.readFileSync(path.join(__dirname,"../fixtures/altium/pairs-xsignals",filename));
-const imported=AtriumIO.read(filename,new Uint8Array(bytes)), pcb=imported.documents.find(d=>d.kind==="pcb");
+const imported=WaffleIO.read(filename,new Uint8Array(bytes)), pcb=imported.documents.find(d=>d.kind==="pcb");
 const translated=pcb.sourceRules.map(line=>R.fromAltium(line,pcb)).filter(result=>result.rule);
 const pairRule=translated.find(result=>result.rule.name==="HS_DiffPairs")?.rule;
 const xsRule=translated.find(result=>result.rule.name==="PCIE_TX_MatchedLength")?.rule;
@@ -150,7 +150,7 @@ assert.deepEqual(native.diagnostics,[]);
 const candidates=["GND","USB_DP","USB_DM","CLK","PCIE_TX_P","PCIE_TX_N"];
 assert.deepEqual(candidates.filter(net=>native.first("diffPairsRouting",{net})),["USB_DP","USB_DM","PCIE_TX_P","PCIE_TX_N"]);
 const xr=native.byType.matchedLengths[0];assert.ok(R.isXsScope(xr));
-assert.deepEqual(AtriumXSignals.members(pcb,xr).map(x=>x.name).sort(),["PCIE_TX_N_XS","PCIE_TX_P_XS"]);
+assert.deepEqual(WaffleXSignals.members(pcb,xr).map(x=>x.name).sort(),["PCIE_TX_N_XS","PCIE_TX_P_XS"]);
 console.log("ok - real Altium paired copper and xSignal rule scopes select the original members");
 
 const workingPair=mk("width","negative-working-pair",'object where polarity = "-"',{min:.18});
@@ -159,7 +159,7 @@ const negative=R.compiled(board,{project:p,rules:workingBook,defs});
 assert.deepEqual(["SIG","VDD","GND",undefined].filter(net=>negative.first("width",{net})),["SIG"]);
 
 const routed=R.netLengths;
-require("../../app/pcb/length-tuning.js");
+require("../../app/packages/pcb-routing/length-tuning.js");
 const lengthScope='net in class "Power" and length > 4 mm';
 const lengthRule={id:"r-length",name:"Long routed power net",type:"length",priority:1,enabled:true,scope:rec(lengthScope),min:6,max:null};
 const measured=R.drc(board,defs,{...board.rules,list:[lengthRule]},{project:p,types:["length"]});
@@ -169,7 +169,7 @@ assert.deepEqual(measured.violations.map(v=>[v.id,v.actual,v.required]).sort(),[
 assert.equal(netGeometry.get("VDD").length,5);
 console.log("ok - net class and length scopes use the routed measurement");
 
-const spatialProject=Atrium.project("Anchor scope"), spatialBoard=Atrium.sheet("pcb","Anchor");
+const spatialProject=Waffle.project("Anchor scope"), spatialBoard=Waffle.sheet("pcb","Anchor");
 spatialProject.library=[];spatialProject.documents=[spatialBoard];
 const anchor={kind:"part",id:"anchor",ref:"U3",x:1,y:0,angle:0};
 spatialBoard.items=[track("near","SIG",0,.12),track("middle","PWR",4,.12),track("far","GND",9,.12),anchor];
@@ -178,7 +178,7 @@ const bound={...rec(source),bindings:[{id:"selected-anchor",name:"U3",span:[star
 const sr={...thin,id:"scoped-place",name:"Scoped near origin",scope:bound};
 spatialBoard.rules={...R.create(),list:[sr]};
 U.reset();U.touch(spatialProject);U.sync(spatialProject);
-const spatialLive=AtriumDRCView.online();
+const spatialLive=WaffleDRCView.online();
 function spatialResults(expected,label,broken=false) {
   const full=R.drc(spatialBoard,defs,spatialBoard.rules,{project:spatialProject,types:["width"]});
   assert.equal(full.complete,!broken,label+" full scope completion");
@@ -216,7 +216,7 @@ console.log("ok - unsupported language and an indispensable measurement identify
 
 async function placedSubjectExpansion() {
   require(require("../support/app-source-paths.cjs").appFile("query.js"));
-  const Qy = AtriumQuery, Ctx = AtriumDesignQueryContext;
+  const Qy = WaffleQuery, Ctx = WaffleDesignQueryContext;
   const track = (id, net, y) => ({id, kind:"track", net, layer:"Top", width:.2, points:[[0, y], [1, y]]});
   const hiddenLib = [{id:"sym", symbol:{pins:[
     {number:"1", name:"A", x:0, y:0},
@@ -248,7 +248,7 @@ async function placedSubjectExpansion() {
   assert.equal(tracks.visited, 1, "track mode stays narrow");
   const nets = {id:"nets", kind:"pcb", items:[track("a", "VCC", 0), track("b", "VCC", 1), track("c", "vcc", 2)]};
   const netProject = {id:"np", documents:[nets], library:[]};
-  const ctx = AtriumDesignQuery.context(netProject, nets);
+  const ctx = WaffleDesignQuery.context(netProject, nets);
   const seen = [], members = new Map();
   for (const item of nets.items) for (const name of Ctx.projectOwner(nets, item, ctx, {nets:true})) {
     if (!seen.includes(name)) seen.push(name);

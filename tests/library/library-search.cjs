@@ -3,7 +3,7 @@
 // cached official KiCad archives exercise the production 36k-component search budget.
 const assert = require("node:assert/strict"), fs = require("node:fs");
 for (const m of ["model", "parts", "component-families", "library-store", "library-panel", "sexpr", "import-kicad", "library-import-kicad", "catalogue", "library-sources", "kicad-models"]) require(require("../support/app-source-paths.cjs").appFile(m));
-const C = AtriumCatalogue, S = AtriumLibrarySources;
+const C = WaffleCatalogue, S = WaffleLibrarySources;
 const cmp = (defs, index, text, options = {}) => {
   const expected = C.query(options.accept ? defs.filter(options.accept) : defs, text, options);
   const {matching, ...actual} = C.queryPrepared(defs, index, text, options);
@@ -14,7 +14,7 @@ const cmp = (defs, index, text, options = {}) => {
 async function scanRace() {
   const rec = {id: "library-race-test", name: "Test library", kind: "memory"};
   const make = names => new Map(names.map((name, i) => [
-    "components/" + i + ".json", {mtime: i + 1, data: JSON.stringify({...AtriumParts.catalogue[0], id: "part-" + name, name})}]));
+    "components/" + i + ".json", {mtime: i + 1, data: JSON.stringify({...WaffleParts.catalogue[0], id: "part-" + name, name})}]));
   const initial = S.providers.memory(make(["stable-R", "stable-C"]));
   S.addFolder(rec);
   const first = await S.scan(rec, {provider: initial});
@@ -76,28 +76,28 @@ async function tables() {
   assert.equal(full.source.footprint.entry, "PackageAlias:SOIC-8_Test");
   assert.equal(full.footprint.pads.length, 8);
   assert.deepEqual(source.report.tableMissing, [{table: "sym-lib-table", nickname: "Outside"}]);
-  assert.deepEqual(AtriumKiCadModels.resolve(full.footprint.model3d.file), {variable: "KICAD8_3DMODEL_DIR", path: "Package_SO.3dshapes/SOIC-8_Test.step"});
-  for (const path of ["../escape.step", "/abs.step", "Package/.hidden.step", "bad.wrl", "http://host/file.step"]) assert.equal(AtriumKiCadModels.resolve("${KICAD10_3DMODEL_DIR}/" + path), null);
-  const original = globalThis.AtriumHost, read = [];
-  globalThis.AtriumHost = {
+  assert.deepEqual(WaffleKiCadModels.resolve(full.footprint.model3d.file), {variable: "KICAD8_3DMODEL_DIR", path: "Package_SO.3dshapes/SOIC-8_Test.step"});
+  for (const path of ["../escape.step", "/abs.step", "Package/.hidden.step", "bad.wrl", "http://host/file.step"]) assert.equal(WaffleKiCadModels.resolve("${KICAD10_3DMODEL_DIR}/" + path), null);
+  const original = globalThis.WaffleHost, read = [];
+  globalThis.WaffleHost = {
     async chooseLibraryFolder(purpose) { assert.equal(purpose, "models"); return {grant: "test-models", name: "Models"}; },
     async libraryFolderRead(grant, paths) { read.push([grant, paths]); return [{data: "SVNPLTEwMzAzLTIxOw=="}]; }
   };
   try {
-    await AtriumKiCadModels.choose();
+    await WaffleKiCadModels.choose();
     const ref = full.footprint.model3d.file;
-    assert.equal(await AtriumKiCadModels.load(ref), "ISO-10303-21;");
-    assert.equal(await AtriumKiCadModels.load(ref), "ISO-10303-21;");
+    assert.equal(await WaffleKiCadModels.load(ref), "ISO-10303-21;");
+    assert.equal(await WaffleKiCadModels.load(ref), "ISO-10303-21;");
     assert.deepEqual(read, [["test-models", ["Package_SO.3dshapes/SOIC-8_Test.step"]]]);
-    await AtriumKiCadModels.remove("*");
-    assert.equal(await AtriumKiCadModels.load(ref), null);
-  } finally { globalThis.AtriumHost = original; }
+    await WaffleKiCadModels.remove("*");
+    assert.equal(await WaffleKiCadModels.load(ref), null);
+  } finally { globalThis.WaffleHost = original; }
 }
 
 async function run() {
-  const source = AtriumParts.catalogue[0];
+  const source = WaffleParts.catalogue[0];
   const defs = [source, {...source, id: "starter-r-0603"}, {...source, id: "alias", name: "RÉS 20", value: "10 µF", category: "Capacitor",
-    parameters: {"Tolerance": "1 %", Voltage: "50 V", MPN: "MY-RÉS"}}, {...source, id: "next", name: "RÉS 4", value: "10 uF"}, ...AtriumParts.catalogue.slice(1)];
+    parameters: {"Tolerance": "1 %", Voltage: "50 V", MPN: "MY-RÉS"}}, {...source, id: "next", name: "RÉS 4", value: "10 uF"}, ...WaffleParts.catalogue.slice(1)];
   const index = C.prepare(defs);
   const queries = ["", "r", "é", "fo", "RÉS", "10µf", "r 10", "rés20", "10KΩ", "pins:2", "pins>2", "pads>=2", "has:3d", "has:footprint", "cat:passives",
     "v:50 tol:1%", "mount:SMD", "pkg:0603", "z pkg:0603", "r pkg:0603", "t cat:passives", "prefix:r", "id:alias", "mpn:rés", "constructor:rés", "thiscannotmatch"];

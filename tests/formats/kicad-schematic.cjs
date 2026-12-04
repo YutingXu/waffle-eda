@@ -1,7 +1,7 @@
 "use strict";
 const assert=require("node:assert/strict"),fs=require("node:fs"),os=require("node:os"),path=require("node:path"),cp=require("node:child_process");
 for(const module of ["model","parts","kicad-export","kicad-schematic"])require(require("../support/app-source-paths.cjs").appFile(module+".js"));
-const A=Atrium,K=AtriumKiCadSchematic;
+const A=Waffle,K=WaffleKiCadSchematic;
 const child=(node,key)=>node.find(i=>Array.isArray(i)&&i[0]===key);
 const children=(node,key)=>node.filter(i=>Array.isArray(i)&&i[0]===key);
 const key=p=>p.map(v=>Math.round(v*10000)).join(",");
@@ -67,7 +67,7 @@ function verify(project,doc,dir){
   const actual=[],wanted=[],expected={counts:out.counts,symbols:{}};
   const wantWorld=p=>p.map((v,i)=>Math.round((v+out.offset[i])*10000)/10000);
   for(const item of doc.items.filter(i=>i.kind==="part"&&defMap.get(i.def)?.symbol)){
-    const uuid=AtriumKiCad.symbolUuid(doc,item),instance=byUuid.get(uuid);assert.ok(instance);
+    const uuid=WaffleKiCad.symbolUuid(doc,item),instance=byUuid.get(uuid);assert.ok(instance);
     const id=child(instance,"lib_id")[1],lib=symbolDefs.get(id);assert.ok(lib);
     const props=Object.fromEntries(children(instance,"property").map(([_,k,v])=>[k,v]));assert.equal(props.Reference,item.ref);assert.equal(props.Value,item.value);
     const [x,y,angle]=at(instance),a=angle*Math.PI/180;
@@ -100,15 +100,15 @@ function verify(project,doc,dir){
 }
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),"atrium-sch-"));
 try{
-  const demo=AtriumParts.example(),doc=demo.documents[0],{out}=verify(demo,doc,dir);
+  const demo=WaffleParts.example(),doc=demo.documents[0],{out}=verify(demo,doc,dir);
   assert.deepEqual(out.counts,{symbols:7,pins:18,wires:17,junctions:2,labels:11,graphics:0,librarySymbols:5});
-  const board=parse(AtriumKiCad.exportBoard(demo,demo.documents[1]).content);
+  const board=parse(WaffleKiCad.exportBoard(demo,demo.documents[1]).content);
   const footprints=children(board,"footprint");
   for(const item of doc.items.filter(i=>i.kind==="part")){
     const footprint=footprints.find(f=>children(f,"fp_text").some(t=>t[1]==="reference"&&t[2]===item.ref));
-    assert.equal(child(footprint,"path")[1],"/"+AtriumKiCad.symbolUuid(doc,item));
+    assert.equal(child(footprint,"path")[1],"/"+WaffleKiCad.symbolUuid(doc,item));
   }
-  const p=A.project('Rotated "project"',AtriumParts.catalogue),s=p.documents[0];s.name="Geometry";
+  const p=A.project('Rotated "project"',WaffleParts.catalogue),s=p.documents[0];s.name="Geometry";
   const add=(id,kind,props)=>s.items.push({id,kind,...props});
   for(const [j,angle] of [0,90,180,270,37].entries()){
     const part={id:"p"+j,kind:"part",def:"std-c",ref:"C"+(j+1),value:"test",angle,x:-40+j*10.000067,y:-17.000037,refAt:[-2,-3],showValue:false};
@@ -127,10 +127,43 @@ try{
   const x=extra.out.offset[0]-35,y=extra.out.offset[1]-5;
   assert.ok(children(extra.root,"wire").every(w=>children(child(w,"pts"),"xy").every(xy=>key(xy.slice(1).map(Number))!==key([x,y]))),"bare crossing stays separate");
   assert.equal(children(extra.root,"text")[0][1],'Quote " and slash \\');
+  {
+    const pwr=A.project("PowerPin"), ps=pwr.documents[0];
+    pwr.library.push({id:"reg",name:"REG",prefix:"U",value:"LDO",symbol:{shapes:[],pins:[
+      {x:-2.54,y:0,number:"1",name:"VIN",electrical:7},
+      {x:2.54,y:0,number:"2",name:"VOUT",electrical:2}]},footprint:null});
+    ps.items.push({id:"u1",kind:"part",def:"reg",ref:"U1",value:"LDO",x:0,y:0,angle:0});
+    const res=verify(pwr,ps,dir), sym=children(child(res.root,"lib_symbols"),"symbol")[0], unit=children(sym,"symbol")[0];
+    const pins=children(unit,"pin"), vin=pins.find(n=>child(n,"number")[1]==="1"), vout=pins.find(n=>child(n,"number")[1]==="2");
+    assert.equal(vin[1],"power_in");assert.equal(vout[1],"output");
+    assert.ok(!res.out.diagnostics.some(d=>/unspecified/.test(d)));
+  }
+  {
+    // KiCad joins a hidden power_in pin to the global net named after it; Waffle does not.
+    const pwr=A.project("HiddenPower"), ps=pwr.documents[0];
+    pwr.library.push({id:"ldo",name:"LDO",prefix:"U",value:"LDO",symbol:{shapes:[],pins:[
+      {x:-2.54,y:0,number:"1",name:"VIN",electrical:7,hidden:true},
+      {x:0,y:2.54,number:"2",name:"VDD",electrical:7,hidden:true},
+      {x:2.54,y:0,number:"3",name:"VOUT",electrical:7}]},footprint:null});
+    ps.items.push({id:"u1",kind:"part",def:"ldo",ref:"U1",value:"LDO",x:0,y:0,angle:0},
+      {id:"u2",kind:"part",def:"ldo",ref:"U2",value:"LDO",x:20,y:0,angle:0});
+    const defs=new Map(pwr.library.map(d=>[d.id,d])), pinAt=(id,n)=>A.pins(ps.items.find(i=>i.id===id),defs.get("ldo"),"schematic").find(q=>q.number===n).at;
+    // U1: VDD sits on net VDD (as the KiCad importer's named wires leave it), VIN is unwired. U2: both on their named nets.
+    for(const [id,n,net] of [["u1","2","VDD"],["u2","1","VIN"],["u2","2","VDD"]]){const at=pinAt(id,n);ps.items.push({id:id+"-w"+n,kind:"wire",net,points:[at,[at[0],at[1]-5.08]]});}
+    const res=verify(pwr,ps,dir), libs=new Map(children(child(res.root,"lib_symbols"),"symbol").map(d=>[d[1],d]));
+    const typesOf=ref=>{
+      const placed=children(res.root,"symbol").find(i=>children(i,"property").some(([_,k,v])=>k==="Reference"&&v===ref));
+      const pins=children(child(libs.get(child(placed,"lib_id")[1]),"symbol"),"pin");
+      return Object.fromEntries(pins.map(n=>[child(n,"number")[1],[n[1],n.includes("hide")]]));
+    };
+    assert.deepEqual(typesOf("U1"),{"1":["passive",true],"2":["power_in",true],"3":["power_in",false]},"unwired hidden power pin is written passive");
+    assert.deepEqual(typesOf("U2"),{"1":["power_in",true],"2":["power_in",true],"3":["power_in",false]},"hidden power pins on their named nets stay power_in");
+    assert.ok(res.out.diagnostics.some(d=>/Hidden power pins not on the net named after the pin were written as KiCad passive/.test(d)));
+  }
   const fx=process.argv.indexOf("--fixtures");
   if(fx>=0){
-    global.CFB=require("../../app/vendor/cfb.min.js");require("../../app/formats/sch-import.js");require("../../app/formats/io.js");
-    const name="Level.Shifter.SchDoc",real=AtriumIO.read(name,fs.readFileSync(path.join(process.argv[fx+1],name)));
+    global.CFB=require("../../app/shared/encoding-crypto/vendor/cfb.min.js");require("../../app/packages/import-export-altium/sch-import.js");require("../../app/packages/import-export-altium/io.js");
+    const name="Level.Shifter.SchDoc",real=WaffleIO.read(name,fs.readFileSync(path.join(process.argv[fx+1],name)));
     const result=verify(real,real.documents[0],dir).out;
     assert.deepEqual([result.counts.symbols,result.counts.pins,result.counts.wires,result.counts.junctions,result.counts.labels],[5,20,34,7,13]);
     console.log("PASS real Level.Shifter.SchDoc, 20 electrical endpoints and complete pin-net partitions");

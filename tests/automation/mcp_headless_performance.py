@@ -29,14 +29,14 @@ _test_sys.path.insert(0, str((_TestPath(__file__).resolve().parent / "../support
 from native_sample import authored_files, ensure_native_host, write_design
 
 BUILD = """
-const {d} = makeAtriumBenchmarkBoard(%d);
+const {d} = makeWaffleBenchmarkBoard(%d);
 if (%s) {
   // Give every copper object a net so clearance and connectivity rules have work to do.
   let n = 0;
   for (const i of d.items) if (i.kind !== "part") i.net = "N" + (n++ %% 400);
     else i.pinNets = {"1": "N" + (n %% 400), "2": "N" + ((n + 1) %% 400)};
 }
-JSON.stringify(Atrium.validate({format: "atrium", version: 1, name: "Dense", library: AtriumParts.catalogue, documents: [d]}));
+JSON.stringify(Waffle.validate({format: "atrium", version: 1, name: "Dense", library: WaffleParts.catalogue, documents: [d]}));
 """
 
 

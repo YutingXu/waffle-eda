@@ -1,9 +1,9 @@
 "use strict";
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
-for (const name of ["model","source-file","sexpr","revisions","zip","vendor/zipjs-deflate",
+for (const name of ["model","source-file","sexpr","revisions","zip","shared/encoding-crypto/vendor/zipjs-deflate",
   "format-2-codec","format-2-units","format-2-values","format-2-model","format-2-models","format-2-closure",
   "folder-project-engine","import-sidecars","project-archive","step-import"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
-const F = AtriumFormat2, M = AtriumFormat2Model, Z = AtriumProjectArchive, I = AtriumImportSidecars;
+const F = WaffleFormat2, M = WaffleFormat2Model, Z = WaffleProjectArchive, I = WaffleImportSidecars;
 const fixture = path.join(__dirname, "../fixtures/format-2/instrument"), manifest = "Instrument.waffle";
 const version = "6079a174015d0392a30cfb55e0dbb8d6f17e33eab740ba5850c5857998febf87";
 const read = name => new Uint8Array(fs.readFileSync(path.join(fixture,name)));
@@ -11,7 +11,7 @@ const record = name => ({path:name, bytes:read(name), sha256:F.sha256(read(name)
 const utf8 = new TextDecoder("utf-8",{fatal:true});
 
 async function main() {
-  const root = M.parse(read(manifest)), engine = AtriumFolderProjectEngine.create();
+  const root = M.parse(read(manifest)), engine = WaffleFolderProjectEngine.create();
   const project = await engine.run({op:"manifest",record:record(manifest)});
   const sheet = project.members.find(r => r.kind === "schematic"), board = project.members.find(r => r.kind === "pcb");
   const scoped = ref => engine.run({op:"owner",record:record(ref.path),ref});
@@ -25,9 +25,9 @@ async function main() {
   assert.deepEqual(alias.model,original.model);
   assert.equal(missing.file,"optional-cover.step");
   assert.equal(Object.hasOwn(missing,"model"),false);
-  const raw = AtriumFormat2Models.decode(read(M.modelPath(original.model)),original.model);
+  const raw = WaffleFormat2Models.decode(read(M.modelPath(original.model)),original.model);
   assert.deepEqual(Array.from(raw), Array.from(fs.readFileSync(path.join(__dirname,"../fixtures/mcad/tray.step"))));
-  const mesh = AtriumSTEPImport.tessellate(utf8.decode(raw));
+  const mesh = WaffleSTEPImport.tessellate(utf8.decode(raw));
   assert.ok(mesh.parts.reduce((n,part) => n+part.indices.length,0)>0);
   const [{snapshot, value:release}] = M.manifest(root).releases;
   assert.equal(release.letter,"A"); assert.equal(project.project.revision.letter,"B");

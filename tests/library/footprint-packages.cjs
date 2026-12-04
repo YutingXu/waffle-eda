@@ -1,8 +1,8 @@
 "use strict";
-// Footprint wizard package families (app/library/footprint-packages.js with app/library/footprint-wizard.js):
+// Footprint wizard package families (app/packages/library/footprint-packages.js with app/packages/library/footprint-wizard.js):
 // 1. every family × preset: valid definition, footprint checks clean (no warnings), courtyard holds
 //    all copper, silk at SILK_W and ≥ 0.2 mm from copper, assembly body and height, deterministic,
-//    and DFM-clean on the JLCPCB 2-layer preset (app/checks/dfm.js);
+//    and DFM-clean on the JLCPCB 2-layer preset (app/packages/dfm-dfa/dfm.js);
 // 2. goldens of representative presets (tests/goldens/footprint-packages.json);
 // 3. a cross-check against KiCad's IPC-generated footprints (published land values, see
 //    docs/footprint-wizard.md for the supported package families);
@@ -12,8 +12,8 @@
 // Golden refresh: FPW_GOLDEN=emit prints the file between @@GOLDEN and @@END.
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 for (const m of ["model", "parts", "spatial", "pcb-pours", "pcb-appearance", "pcb-text-rich", "pcb-text", "board-shape", "hierarchy", "component-classes", "query", "stackup", "rules", "viastack",
-  "polygon-pour", "fab-presets", "fab-presets/jlcpcb", "dfm", "library-panel", "footprint-wizard", "footprint-packages", "generic-parts", "connector-gen"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const W = AtriumFootprintWizard, L = AtriumLibrary, D = AtriumDFM, LIM = AtriumFabPresets.limits("jlcpcb-2l");
+  "polygon-pour", "fab-presets", "packages/fab-outputs/presets/jlcpcb", "dfm", "library-panel", "footprint-wizard", "footprint-packages", "generic-parts", "connector-gen"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+const W = WaffleFootprintWizard, L = WaffleLibrary, D = WaffleDFM, LIM = WaffleFabPresets.limits("jlcpcb-2l");
 const near = (a, b, t, msg) => assert.ok(Math.abs(a - b) <= t + 1e-9, (msg || "") + ": expected " + b + " ± " + t + ", got " + a);
 const padBox = p => { const a = Math.abs(Math.round((p.angle || 0) / 90)) % 2, w = a ? p.h : p.w, h = a ? p.w : p.h; return [p.x - w / 2, p.y - h / 2, p.x + w / 2, p.y + h / 2]; };
 // Distance from segment a-b to an axis-aligned box (0 when they meet).
@@ -222,7 +222,7 @@ const KICAD = [
   assert.ok(nt.netTie && nt.netTieGroups[0].length === 3 && nt.shapes.some(s => s.layer === "Top"));
   // Connectors come from connector-gen.js (generic parts), not a second copy of its geometry.
   const idc = W.generate({family: "connector", preset: "IDC box header 2×5 2.54"});
-  assert.equal(idc.footprint.name, AtriumConnectorGen.make(AtriumConnectorGen.normalise({family: "connector", type: "box", rows: 2, cols: 5, pitch: 2.54})).footprint.name);
+  assert.equal(idc.footprint.name, WaffleConnectorGen.make(WaffleConnectorGen.normalise({family: "connector", type: "box", rows: 2, cols: 5, pitch: 2.54})).footprint.name);
   // THT lands keep a 0.20 mm ring (JLCPCB minimum 0.18) even at 1.27 mm pitch (flagged).
   const h127 = W.generate({family: "header", preset: "2×10 1.27"}).footprint;
   assert.ok((h127.pads[0].w - h127.pads[0].drill) / 2 >= .2 - 1e-9 && h127.ipc.flagged.some(x => /allowance reduced/.test(x)));
@@ -259,4 +259,30 @@ const KICAD = [
   assert.throws(() => W.generate({family: "pingrid", pins: "1 0 0; 1 5 0"}), /unique/);
   assert.throws(() => W.headless({action: "nope"}), /action/);
   console.log("PASS CSV batch (ranges, ±, dotted keys, comments), headless list / describe / generate");
+}
+{
+  // A preset that is not the family's is refused (it used to fall back to the family's first preset with
+  // no warning: sop + SOIC-8 made a 16-pin SOIC-16). The message names the family that has the preset
+  // and the family's closest presets. No preset still gives the family default; a batch row is reported.
+  const msg = f => { try { f(); } catch (e) { return e.message; } assert.fail("expected an error"); };
+  const wrong = msg(() => W.headless({action: "generate", family: "sop", preset: "SOIC-8"}));
+  assert.match(wrong, /Unknown preset "SOIC-8" for family sop/);
+  assert.match(wrong, /is a gullwing preset: use family gullwing/);
+  assert.match(wrong, /sop presets, closest first: SOIC-16, SOIC-8 EP/);
+  for (const p of ["SO-8", "nonsense-xyz"]) assert.match(msg(() => W.headless({action: "generate", family: "sop", preset: p})), /Unknown preset .* for family sop\. sop presets/);
+  assert.match(msg(() => W.headless({action: "describe", family: "sop", preset: "SOIC-8"})), /use family gullwing/);
+  assert.match(msg(() => W.checkPreset("gullwing", "soic-8")), /gullwing presets, closest first: SOIC-8,/);
+  assert.match(msg(() => W.checkPreset("sot223", "SOT-23")), /sot223 presets: SOT-223\./);
+  assert.match(msg(() => L.createFootprint({library: []}, {family: "sop", preset: "SOIC-8"})), /use family gullwing/);
+  for (const p of [undefined, null, ""]) assert.doesNotThrow(() => W.checkPreset("sop", p));
+  assert.doesNotThrow(() => W.checkPreset("dip", "DIP-32"), "DIP-n beyond the listed presets is accepted, as defaults() does");
+  assert.doesNotThrow(() => W.checkPreset("nope", "x"), "an unknown family is left to defaults()");
+  assert.equal(W.headless({action: "generate", family: "sop"}).ipc_name, W.headless({action: "generate", family: "sop", preset: W.family("sop").presets[0]}).ipc_name);
+  assert.equal(W.headless({action: "generate", family: "gullwing", preset: "SOIC-8"}).ipc_name, "SOIC127P600X175-8N");
+  assert.equal(W.defaults("sop", "SOIC-8").preset, "SOIC-16", "the dialog keeps the fallback");
+  const rows = W.headless({action: "batch", csv: "family,preset\nsop,SOIC-8\nsop,SOIC-16\nsop,\n"}).rows;
+  assert.deepEqual(rows.map(r => r.ok), [false, true, true]);
+  assert.match(rows[0].error, /use family gullwing/);
+  for (const f of W.FAMILIES) for (const p of f.presets) assert.doesNotThrow(() => W.checkPreset(f.id, p), f.id + " " + p);
+  console.log("PASS unknown preset refused with the owning family and closest presets; no preset gives the default; batch row reported");
 }

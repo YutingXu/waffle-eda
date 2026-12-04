@@ -45,15 +45,15 @@ async function keyboardProfiles(browser){
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
     await waitFor(page.locator("#doc-name").filter({hasText:"Sensor board"}));
     await page.evaluate(async()=>{
-      await AtriumLazy.need(["AtriumKeymapPresets","AtriumPalette","AtriumVSKeys","AtriumCamera","AtriumPrefs"]);
+      await WaffleLazy.need(["WaffleKeymapPresets","WafflePalette","WaffleVSKeys","WaffleCamera","WafflePrefs"]);
     });
-    const primary=await page.evaluate(()=>AtriumKeymap.mac?"Meta":"Control");
+    const primary=await page.evaluate(()=>WaffleKeymap.mac?"Meta":"Control");
     const press=key=>page.keyboard.press(key.replace(/^Mod\+/,primary+"+"));
     const focus=()=>page.locator("#canvas").focus();
-    const tool=name=>waitForFunction(page,name=>AtriumNavHost.tool()===name,name);
+    const tool=name=>waitForFunction(page,name=>WaffleNavHost.tool()===name,name);
     const editor=async kind=>{await page.locator(`#document-tabs [data-kind=${kind}]:visible`).first().click();await focus();};
     const profile=async name=>{
-      await page.evaluate(name=>{AtriumKeymap.setPreset(name);AtriumNavHost.act("select");},name);
+      await page.evaluate(name=>{WaffleKeymap.setPreset(name);WaffleNavHost.act("select");},name);
       await focus();
     };
     const chain=async(...keys)=>{for(const key of keys)await press(key);};
@@ -62,9 +62,9 @@ async function keyboardProfiles(browser){
     await profile("altium");
     await editor("pcb");
     const [anchor,other]=await page.evaluate(()=>{
-      if(globalThis.AtriumRouter)throw Error("Expected the board to open with the router still cold.");
+      if(globalThis.WaffleRouter)throw Error("Expected the board to open with the router still cold.");
       const head=document.head,append=head.append.bind(head),held=[];
-      const routerFiles=new Set(["pcb/router.js","pcb/diffpair.js","pcb/route-feel.js","pcb/drag-reroute.js"]);
+      const routerFiles=new Set(["packages/pcb-routing/router.js","packages/pcb-routing/diffpair.js","packages/pcb-routing/route-feel.js","packages/pcb-routing/drag-reroute.js"]);
       head.append=(...nodes)=>{
         for(const node of nodes){
           if(node.tagName==="SCRIPT"&&routerFiles.has(node.getAttribute("src")))held.push(node);
@@ -72,13 +72,13 @@ async function keyboardProfiles(browser){
         }
       };
       globalThis.releaseRouterScripts=()=>{delete head.append;append(...held);};
-      const H=AtriumNavHost,b=H.canvas().getBoundingClientRect();
-      AtriumCamera.takeCamera(H.view());
+      const H=WaffleNavHost,b=H.canvas().getBoundingClientRect();
+      WaffleCamera.takeCamera(H.view());
       return [[b.left+b.width*.44,b.top+b.height*.48],[b.left+b.width*.57,b.top+b.height*.53]];
     });
     const conflict=()=>press("Shift+KeyR");
     const routeState=()=>page.evaluate(()=>{
-      const s=AtriumNavHost.routeSessionNow();
+      const s=WaffleNavHost.routeSessionNow();
       return s?{mode:s.state.mode,net:s.state.net,...s.anchor()}:null;
     });
     const exitRoute=async()=>{await press("Escape");await press("Escape");await tool("select");};
@@ -93,7 +93,7 @@ async function keyboardProfiles(browser){
     await page.mouse.move(...other);
     assert.equal(await routeState(),null);
     await page.evaluate(()=>releaseRouterScripts());
-    await waitForFunction(page,()=>!!AtriumNavHost.routeTool());
+    await waitForFunction(page,()=>!!WaffleNavHost.routeTool());
     const coldRoute=await routeState();
     assert.equal(coldRoute.mode,"push","only the active cold route keeps its Shift+R");
     await exitRoute();
@@ -141,18 +141,18 @@ async function keyboardProfiles(browser){
     await profile("vscode");
     await press("Mod+p");await waitFor(palette);
     await press("Escape");
-    const docId=await page.evaluate(()=>AtriumNavHost.currentId());
+    const docId=await page.evaluate(()=>WaffleNavHost.currentId());
     await press("Mod+w");
-    await waitForFunction(page,id=>AtriumNavHost.currentId()!==id,docId);
+    await waitForFunction(page,id=>WaffleNavHost.currentId()!==id,docId);
     await press("Mod+Shift+t");
-    await waitForFunction(page,id=>AtriumNavHost.currentId()===id,docId);
+    await waitForFunction(page,id=>WaffleNavHost.currentId()===id,docId);
 
     await profile("allegro");
     await editor("pcb");
     await press("F3");await tool("route");
     await press("F6");await tool("select");
-    const scale=await page.evaluate(()=>AtriumNavHost.view().camera().scale);
-    await press("F11");await waitForFunction(page,scale=>AtriumNavHost.view().camera().scale>scale,scale);
+    const scale=await page.evaluate(()=>WaffleNavHost.view().camera().scale);
+    await press("F11");await waitForFunction(page,scale=>WaffleNavHost.view().camera().scale>scale,scale);
 
     await profile("modern");
     await press("t");await tool("label");await press("Escape");
@@ -166,15 +166,15 @@ async function keyboardProfiles(browser){
     await press("Escape");
 
     await profile("rts");
-    const y=await page.evaluate(()=>AtriumNavHost.view().camera().cy);
-    await press("w");await waitForFunction(page,y=>AtriumNavHost.view().camera().cy!==y,y);
+    const y=await page.evaluate(()=>WaffleNavHost.view().camera().cy);
+    await press("w");await waitForFunction(page,y=>WaffleNavHost.view().camera().cy!==y,y);
     await chain("p","w");await tool("route");await press("Escape");
 
     await profile("altium");
-    const units=()=>page.evaluate(()=>AtriumNavHost.units());
+    const units=()=>page.evaluate(()=>WaffleNavHost.units());
     const initialUnits=await units();
     await page.evaluate(()=>{
-      AtriumKeymap.setBindings("toggle-units",["Mod+C"]);
+      WaffleKeymap.setBindings("toggle-units",["Mod+C"]);
       window.__keyTestCopies=0;
       document.addEventListener("copy",()=>window.__keyTestCopies++);
     });
@@ -183,11 +183,11 @@ async function keyboardProfiles(browser){
     const copies=()=>page.evaluate(()=>window.__keyTestCopies);
     assert.equal(await copies(),0);
     await page.evaluate(()=>{
-      AtriumKeymap.resetCommand("toggle-units");AtriumKeymap.setBindings("copy",[]);
+      WaffleKeymap.resetCommand("toggle-units");WaffleKeymap.setBindings("copy",[]);
     });
     await press("Mod+c");assert.equal(await copies(),0,"removing Copy disables its design shortcut");
     await page.evaluate(()=>{
-      AtriumKeymap.setBindings("toggle-units",["Mod+Alt+Left","Mod+Z"]);
+      WaffleKeymap.setBindings("toggle-units",["Mod+Alt+Left","Mod+Z"]);
       document.querySelector("#current-document-tab").focus();
     });
     await press("Mod+Alt+ArrowLeft");assert.equal(await units(),initialUnits,"tab focus preserves a modified arrow shortcut");
@@ -229,7 +229,7 @@ async function keyboardProfiles(browser){
     await reference.waitFor();
     await press("Escape");
     await reference.waitFor({state:"hidden"});
-    await page.evaluate(()=>AtriumPrefs.set("keyboard.peekCheatsheet",true));
+    await page.evaluate(()=>WafflePrefs.set("keyboard.peekCheatsheet",true));
     await page.keyboard.down(primary);
     await reference.waitFor();
     await page.keyboard.up(primary);
@@ -255,13 +255,13 @@ async function extensionPackages(browser){
         localStorage.setItem("atrium.prefs",JSON.stringify({format:"atrium-prefs",version:1,values:{"general.efficiency":mode}}));
       },mode);
       await page.goto(pathToFileURL(path.join(__dirname,"..","app","index.html")).href);
-      await waitForFunction(page,()=>globalThis.AtriumStartPage?.isOpen());
-      assert.equal(await page.evaluate(()=>!!globalThis.AtriumExtensions),false,"Welcome keeps the runtime cold on a fresh profile");
+      await waitForFunction(page,()=>globalThis.WaffleStartPage?.isOpen());
+      assert.equal(await page.evaluate(()=>!!globalThis.WaffleExtensions),false,"Welcome keeps the runtime cold on a fresh profile");
       assert.deepEqual(sources,[],"Welcome requests no extension packages");
       await page.getByRole("button",{name:"Continue to editor",exact:true}).click();
-      await waitForFunction(page,()=>!AtriumStartPage.isOpen()&&globalThis.AtriumExtensions?.attached);
-      assert.deepEqual(await page.evaluate(()=>[AtriumPower.mode(),AtriumExtensions.workers.length,
-        !!AtriumKeymap.command("ai.askSelection"),AtriumExtensions.commands().some(c=>c.id==="calculators.show")]),[mode,0,true,true]);
+      await waitForFunction(page,()=>!WaffleStartPage.isOpen()&&globalThis.WaffleExtensions?.attached);
+      assert.deepEqual(await page.evaluate(()=>[WafflePower.mode(),WaffleExtensions.workers.length,
+        !!WaffleKeymap.command("ai.askSelection"),WaffleExtensions.commands().some(c=>c.id==="calculators.show")]),[mode,0,true,true]);
       assert.deepEqual(sources,[],"the workbench registers commands without reading inactive extension source");
       if(mode==="always"){
         await page.evaluate(()=>{
@@ -273,29 +273,29 @@ async function extensionPackages(browser){
             queueMicrotask(()=>script.onerror(new Event("error")));
           };
         });
-        await assert.rejects(page.evaluate(()=>AtriumExtensions.execute("calculators.compute","track",{current:1})),/Couldn't load the built-in extension/);
-        assert.equal(await page.evaluate(()=>AtriumExtensions.workers.length),0,"failed source load starts no worker");
+        await assert.rejects(page.evaluate(()=>WaffleExtensions.execute("calculators.compute","track",{current:1})),/Couldn't load the built-in extension/);
+        assert.equal(await page.evaluate(()=>WaffleExtensions.workers.length),0,"failed source load starts no worker");
       }
-      await page.evaluate(()=>AtriumExtensions.execute("calculators.show"));
+      await page.evaluate(()=>WaffleExtensions.execute("calculators.show"));
       const panel=page.locator(".panel-calc:visible"),picker=panel.getByRole("combobox",{name:"Calculator",exact:true});
       assert.equal(await panel.count(),1,"the legacy command opens one native calculator panel");
       await require("./analysis/browser-calculators.js").assertCatalog(picker);
       assert.ok(await picker.evaluate(node=>node===document.activeElement),"the native calculator picker receives focus");
       await picker.selectOption({label:"Voltage divider"});
-      await panel.getByRole("textbox",{name:"Input voltage V",exact:true}).fill("9");
-      await panel.getByRole("textbox",{name:"Upper resistor Ω",exact:true}).fill("2000");
-      await panel.getByRole("textbox",{name:"Lower resistor Ω",exact:true}).fill("1000");
-      await panel.locator(".calc-results").getByText("3 V",{exact:true}).waitFor();
-      assert.deepEqual(await panel.locator(".calc-results td").allTextContents(),["3 V","3 mA"]);
+      await panel.getByRole("textbox",{name:"Input voltage",exact:true}).fill("9");
+      await panel.getByRole("textbox",{name:"Upper resistor",exact:true}).fill("2000");
+      await panel.getByRole("textbox",{name:"Lower resistor",exact:true}).fill("1000");
+      await panel.locator(".calc-out .calc-hero-val").getByText("3 V",{exact:true}).waitFor();
+      assert.deepEqual(await panel.locator(".calc-out .calc-hero-val, .calc-out .calc-results .calc-kv-v").allTextContents(),["3 V","3 mA"]);
       await picker.selectOption({label:"LED series resistor"});
-      await panel.getByRole("textbox",{name:"Supply voltage V",exact:true}).fill("12");
-      await panel.getByRole("textbox",{name:"Forward voltage V",exact:true}).fill("2");
-      await panel.getByRole("textbox",{name:"LED current mA",exact:true}).fill("20");
-      await panel.locator(".calc-results").getByText("500 Ω",{exact:true}).waitFor();
-      assert.deepEqual(await panel.locator(".calc-results td").allTextContents(),["500 Ω","200 mW"]);
+      await panel.getByRole("textbox",{name:"Supply voltage",exact:true}).fill("12");
+      await panel.getByRole("textbox",{name:"Forward voltage",exact:true}).fill("2");
+      await panel.getByRole("textbox",{name:"LED current",exact:true}).fill("20");
+      await panel.locator(".calc-out .calc-hero-val").getByText("500 Ω",{exact:true}).waitFor();
+      assert.deepEqual(await panel.locator(".calc-out .calc-hero-val, .calc-out .calc-results .calc-kv-v").allTextContents(),["500 Ω","200 mW"]);
       assert.deepEqual(sources,[],"opening the view never activates a script worker");
-      assert.equal(await page.evaluate(()=>AtriumExtensions.workers.length),0,"opening and using native forms starts no extension worker");
-      const amps=await page.evaluate(async()=>(await AtriumExtensions.execute("calculators.compute","via",{drill:.3,plating:25,rise:10})).current);
+      assert.equal(await page.evaluate(()=>WaffleExtensions.workers.length),0,"opening and using native forms starts no extension worker");
+      const amps=await page.evaluate(async()=>(await WaffleExtensions.execute("calculators.compute","via",{drill:.3,plating:25,rise:10})).current);
       assert.ok(Math.abs(amps-1.9)<.05,"the offline script API still runs");
       assert.deepEqual(sources,["waffle.calculators.js"]);
       assert.deepEqual(remote,[]);
@@ -319,7 +319,7 @@ async function installedExtensionStartup(browser){
     });
     await page.goto(pathToFileURL(path.join(__dirname,"..","app","index.html")).href);
     await page.getByRole("button",{name:"Continue to editor",exact:true}).click();
-    await waitForFunction(page,()=>!AtriumStartPage.isOpen()&&globalThis.AtriumExtensions?.attached);
+    await waitForFunction(page,()=>!WaffleStartPage.isOpen()&&globalThis.WaffleExtensions?.attached);
     const activations=[
       ["startup","onStartup",[]],
       ["command","onCommand:startup.command",[{key:"Alt+Shift+F7",command:"startup.command"}]],
@@ -331,29 +331,29 @@ async function installedExtensionStartup(browser){
         activationEvents:[event],permissions:["ui:command"],contributes:{commands:[{command,title:"Run "+name}],keybindings}};
       const files={"waffle-extension.json":JSON.stringify(manifest),
         "main.js":`exports.activate = api => {api.commands.register(${JSON.stringify(command)}, () => "ran");};`};
-      const install=page.evaluate(files=>AtriumExtensions.install(files).then(record=>record.id),files);
+      const install=page.evaluate(files=>WaffleExtensions.install(files).then(record=>record.id),files);
       await page.locator("dialog.ext-prompt[open]").getByRole("button",{name:"Install",exact:true}).click();
       assert.equal(await install,manifest.id);
     }
     await page.reload();
-    await waitForFunction(page,()=>globalThis.AtriumStartPage?.isOpen()&&
-      globalThis.AtriumExtensions?.list().some(row=>row.id==="test.startup-startup"&&row.status==="active"));
-    assert.deepEqual(await page.evaluate(()=>AtriumExtensions.list().filter(row=>row.id.startsWith("test.startup-"))
+    await waitForFunction(page,()=>globalThis.WaffleStartPage?.isOpen()&&
+      globalThis.WaffleExtensions?.list().some(row=>row.id==="test.startup-startup"&&row.status==="active"));
+    assert.deepEqual(await page.evaluate(()=>WaffleExtensions.list().filter(row=>row.id.startsWith("test.startup-"))
       .map(row=>[row.id,row.status])),[
       ["test.startup-startup","active"],["test.startup-command","inactive"],["test.startup-board","inactive"]
     ]);
-    assert.equal(await page.evaluate(()=>AtriumExtensions.execute("startup.startup")),"ran");
+    assert.equal(await page.evaluate(()=>WaffleExtensions.execute("startup.startup")),"ran");
 
     // The board becomes active by loading the demo directly from Welcome.
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
-    await waitForFunction(page,()=>AtriumNavHost.doc().kind==="pcb"&&!AtriumStartPage.isOpen()&&
-      AtriumExtensions.list().some(row=>row.id==="test.startup-board"&&row.status==="active"));
-    assert.equal(await page.evaluate(()=>AtriumExtensions.execute("startup.board")),"ran");
-    assert.equal(await page.evaluate(()=>AtriumExtensions.list().find(row=>row.id==="test.startup-command").status),"inactive");
+    await waitForFunction(page,()=>WaffleNavHost.doc().kind==="pcb"&&!WaffleStartPage.isOpen()&&
+      WaffleExtensions.list().some(row=>row.id==="test.startup-board"&&row.status==="active"));
+    assert.equal(await page.evaluate(()=>WaffleExtensions.execute("startup.board")),"ran");
+    assert.equal(await page.evaluate(()=>WaffleExtensions.list().find(row=>row.id==="test.startup-command").status),"inactive");
     await page.locator("#canvas").focus();
     await page.keyboard.press("Alt+Shift+F7");
-    await waitForFunction(page,()=>AtriumExtensions.list().some(row=>row.id==="test.startup-command"&&row.status==="active"));
-    assert.equal(await page.evaluate(()=>AtriumExtensions.execute("startup.command")),"ran");
+    await waitForFunction(page,()=>WaffleExtensions.list().some(row=>row.id==="test.startup-command"&&row.status==="active"));
+    assert.equal(await page.evaluate(()=>WaffleExtensions.execute("startup.command")),"ran");
     assert.deepEqual(errors,[]);
   }finally{await page.close();}
 }
@@ -372,16 +372,16 @@ async function firstUseDialogs(browser){
     await prefsPage.addInitScript(()=>localStorage.setItem("atrium.prefs",JSON.stringify({format:"atrium-prefs",version:1,values:{"general.startPage":"never","general.efficiency":"always"}})));
     await prefsPage.route(/\/(camera|prefs-storage)\.js$/,async route=>{await settingsReady;await route.continue();});
     await prefsPage.goto(pathToFileURL(path.join(__dirname,"..","app","index.html")).href, {waitUntil:"domcontentloaded"});
-    await waitForFunction(prefsPage,()=>!!globalThis.AtriumPrefs&&!!globalThis.AtriumNavHost);
+    await waitForFunction(prefsPage,()=>!!globalThis.WafflePrefs&&!!globalThis.WaffleNavHost);
     const menu=prefsPage.locator('.work-menu[data-menu="file"]');
     const save=menu.locator('[data-action="save"]'), undo=prefsPage.locator('.work-menu[data-menu="edit"] [data-action="undo"]');
-    await prefsPage.evaluate(()=>AtriumKeymap.setBindings("save",["Mod+Alt+9"]));
+    await prefsPage.evaluate(()=>WaffleKeymap.setBindings("save",["Mod+Alt+9"]));
     assert.equal(await save.getAttribute("aria-description"),null,"changing a shortcut leaves closed File rows untouched");
     await menu.locator("summary").press("ArrowDown");
-    const shortcut=key=>prefsPage.evaluate(key=>[AtriumKeymap.display(key),AtriumKeymap.display(key,true)],key);
+    const shortcut=key=>prefsPage.evaluate(key=>[WaffleKeymap.display(key),WaffleKeymap.display(key,true)],key);
     const saveLabel=()=>save.evaluate(button=>[button.dataset.hint,button.getAttribute("aria-description")]);
     assert.deepEqual(await saveLabel(),await shortcut("Mod+Alt+9"),"cold keyboard open presents the current binding");
-    await prefsPage.evaluate(()=>AtriumKeymap.setBindings("save",["Mod+Shift+Y"]));
+    await prefsPage.evaluate(()=>WaffleKeymap.setBindings("save",["Mod+Shift+Y"]));
     assert.deepEqual(await saveLabel(),await shortcut("Mod+Shift+Y"),"the active menu's visual and spoken bindings change together");
     assert.equal(await undo.getAttribute("aria-description"),null,"Edit stays untouched while File is open");
     await menu.locator('[data-action="preferences"]').click();
@@ -392,7 +392,7 @@ async function firstUseDialogs(browser){
     await waitFor(prefs.getByRole("button",{name:"Mouse and Camera"}));
     await waitFor(prefs.getByRole("button",{name:"Reset all settings…"}));
     assert.ok(await interval.evaluate(input=>document.activeElement===input&&input.value==="9"),"late pages preserve the unfinished edit and focus");
-    assert.equal(await prefsPage.evaluate(()=>!!globalThis.AtriumThemePicker),false,"General leaves the Appearance gallery unloaded");
+    assert.equal(await prefsPage.evaluate(()=>!!globalThis.WaffleThemePicker),false,"General leaves the Appearance gallery unloaded");
     await search.press("ArrowDown");await prefsPage.keyboard.press("ArrowDown");
     assert.ok(await prefs.getByRole("button",{name:"Appearance",exact:true}).evaluate(b=>b===document.activeElement&&b.getAttribute("aria-current")==="page"));
     await search.fill("unpacked");await prefs.getByRole("button",{name:"Extensions and Tools",exact:true}).click();
@@ -420,37 +420,37 @@ async function firstUseDialogs(browser){
       await page.goto(pathToFileURL(path.join(__dirname,"..","app","index.html")).href);
       await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
       await waitFor(page.locator("#doc-name").filter({hasText:"Sensor board"}));
-      assert.deepEqual(await page.evaluate(()=>[!!globalThis.AtriumEditorKeyDialogs,!!globalThis.AtriumDocumentInspector,!!globalThis.AtriumSchObjectForms]),[false,false,false]);
+      assert.deepEqual(await page.evaluate(()=>[!!globalThis.WaffleEditorKeyDialogs,!!globalThis.WaffleDocumentInspector,!!globalThis.WaffleSchObjectForms]),[false,false,false]);
       if(!changeSheets){
-        const boardGrid=()=>page.evaluate(()=>AtriumNavHost.doc().grid);
+        const boardGrid=()=>page.evaluate(()=>WaffleNavHost.doc().grid);
         const initialGrid=await boardGrid();
-        await page.evaluate(()=>AtriumNavHost.executeKey("grid-custom"));
+        await page.evaluate(()=>WaffleNavHost.executeKey("grid-custom"));
         const grid=page.getByRole("dialog",{name:"PCB snap grid",exact:true});
         await grid.getByLabel(/Custom grid spacing/).fill("0.4mm");await grid.getByRole("button",{name:"Apply"}).click();
         // Numeric submission may await its evaluator before the form commits and closes.
         await grid.waitFor({state:"hidden"});
         assert.equal(await boardGrid(),.4);
-        await page.evaluate(()=>AtriumNavHost.act("undo"));
+        await page.evaluate(()=>WaffleNavHost.act("undo"));
         assert.equal(await boardGrid(),initialGrid);
-        await page.evaluate(()=>AtriumNavHost.act("redo"));
+        await page.evaluate(()=>WaffleNavHost.act("redo"));
         assert.equal(await boardGrid(),.4);
-        await page.evaluate(()=>AtriumNavHost.act("shortcuts"));
+        await page.evaluate(()=>WaffleNavHost.act("shortcuts"));
         const reference=page.getByRole("dialog",{name:"Keyboard shortcuts",exact:true});
         await reference.getByRole("button",{name:"Close keyboard shortcuts"}).click();
         await reference.waitFor({state:"hidden"});
-        assert.equal(await page.evaluate(()=>!!globalThis.AtriumPCBSelectionInspector),false);
+        assert.equal(await page.evaluate(()=>!!globalThis.WafflePCBSelectionInspector),false);
         await page.getByRole("button",{name:"Snap options",exact:true}).click();
         const snaps=page.getByRole("dialog",{name:"Snap options",exact:true});
         const distance=snaps.getByLabel("Snap distance in pixels");
         await distance.fill("11");await distance.press("Tab");
-        assert.equal(await page.evaluate(()=>AtriumPCBEdit.snapPrefs.radius),11);
+        assert.equal(await page.evaluate(()=>WafflePCBEdit.snapPrefs.radius),11);
         await snaps.locator("input").first().press("Escape");
-        const via=await page.evaluate(()=>{const h=AtriumNavHost,item=h.doc().items.find(i=>i.kind==="via");h.select([item.id]);return {id:item.id,net:item.net};});
+        const via=await page.evaluate(()=>{const h=WaffleNavHost,item=h.doc().items.find(i=>i.kind==="via");h.select([item.id]);return {id:item.id,net:item.net};});
         const net=page.locator('#inspector [aria-label="Net"]').first();
         await net.fill("TEST_VIA");await net.press("Tab");
-        assert.equal(await page.evaluate(id=>AtriumNavHost.doc().items.find(i=>i.id===id).net,via.id),"TEST_VIA");
-        await page.evaluate(()=>AtriumNavHost.act("undo"));assert.equal(await net.inputValue(),via.net);
-        await page.evaluate(()=>AtriumNavHost.act("find-similar"));
+        assert.equal(await page.evaluate(id=>WaffleNavHost.doc().items.find(i=>i.id===id).net,via.id),"TEST_VIA");
+        await page.evaluate(()=>WaffleNavHost.act("undo"));assert.equal(await net.inputValue(),via.net);
+        await page.evaluate(()=>WaffleNavHost.act("find-similar"));
         await page.getByRole("dialog",{name:"Find Similar Objects"}).getByRole("button",{name:"Cancel",exact:true}).click();
       }
       const sheet=page.locator("#documents button").filter({hasText:"Analog front end"});
@@ -472,17 +472,17 @@ async function firstUseDialogs(browser){
       await waitFor(orientation);
       const initial=await orientation.inputValue(),other=initial==="landscape"?"portrait":"landscape";
       await orientation.selectOption(other);
-      assert.equal(await page.evaluate(()=>AtriumNavHost.doc().sheet.orientation),other);
-      await page.evaluate(()=>AtriumNavHost.act("undo"));assert.equal(await orientation.inputValue(),initial);
+      assert.equal(await page.evaluate(()=>WaffleNavHost.doc().sheet.orientation),other);
+      await page.evaluate(()=>WaffleNavHost.act("undo"));assert.equal(await orientation.inputValue(),initial);
       if(changeSheets){
-        await page.evaluate(()=>AtriumNavHost.act("sch-sheet-symbol"));
+        await page.evaluate(()=>WaffleNavHost.act("sch-sheet-symbol"));
         const symbol=page.getByRole("dialog",{name:"Place sheet symbol"});
         await waitFor(symbol.getByLabel("Child sheet"));await symbol.getByRole("button",{name:"Cancel"}).click();
-        await page.evaluate(()=>AtriumNavHost.act("sch-text"));
+        await page.evaluate(()=>WaffleNavHost.act("sch-text"));
         const form=page.getByRole("dialog",{name:"Place text"});await form.getByLabel("Text",{exact:true}).fill("Cold form text");
         await form.getByRole("button",{name:"OK"}).click();
         await page.locator("#canvas").click({position:{x:180,y:120}});
-        assert.ok(await page.evaluate(()=>AtriumNavHost.doc().items.some(i=>i.text==="Cold form text")));
+        assert.ok(await page.evaluate(()=>WaffleNavHost.doc().items.some(i=>i.text==="Cold form text")));
       }
       assert.deepEqual(errors,[]);
     }finally{await context.close();}
@@ -503,6 +503,7 @@ async function accessibility(browser, screenshotDir){
 
 async function importSurfaces(browser){
   await require("./formats/browser-import-demand.js")(browser);
+  await require("./formats/browser-import-report-only.js")(browser);
   await require("./pcb/browser-pour-open-connectivity.js")(browser);
   await require("./formats/browser-translator-surfaces.js")(browser);
   await require("./pcb/browser-placement-identity.js")(browser);
@@ -580,6 +581,9 @@ async function main(){
     if(process.argv.includes("--welcome-only")){await require("./project/browser-welcome-open.js")(browser);return;}
     if(process.argv.includes("--frames-only")){await require("./notebook/browser-infinite-frames.js")(browser);return;}
     if(process.argv.includes("--editing-only")){await require("./editor/browser-editing-input.js")(browser);return;}
+    if(process.argv.includes("--cold-drag-reroute-only")){await require("./pcb/browser-cold-drag-reroute.js")(browser);return;}
+    if(process.argv.includes("--track-slide-only")){await require("./pcb/browser-track-slide.js")(browser);return;}
+    if(process.argv.includes("--bus-reroute-only")){await require("./pcb/browser-bus-reroute.cjs")(browser);return;}
     if(process.argv.includes("--schematic-terminal-drag-only")){await require("./schematic/browser-sch-terminal-drag.js")(browser);return;}
     const zoomCase=["settle","surfaces"].find(name=>process.argv.includes("--zoom-"+name+"-only"));
     if(zoomCase){await require("./canvas/browser-zoom-geometry.js")([zoomCase]);return;}
@@ -656,10 +660,10 @@ async function main(){
     });
     if(snapshot)await page.screenshot({path:snapshot});
     const initial=await page.evaluate(async()=>{
-      const D=globalThis.AtriumDiagnostics;
+      const D=globalThis.WaffleDiagnostics;
       const off=D.performanceSnapshot(), enabledWhileOff=D.performance!==null;
-      const loadedWhileOff=!!globalThis.AtriumPerformanceDiagnostics;
-      await AtriumLazy.need("AtriumPerformanceDiagnostics");
+      const loadedWhileOff=!!globalThis.WafflePerformanceDiagnostics;
+      await WaffleLazy.need("WafflePerformanceDiagnostics");
       globalThis.demoPerformanceLease=D.startPerformance();
       return {off,enabledWhileOff,loadedWhileOff,active:D.performanceSnapshot()};
     });
@@ -667,18 +671,18 @@ async function main(){
     assert.equal(initial.enabledWhileOff,false);
     assert.equal(initial.loadedWhileOff,false,"the recorder stays unloaded during ordinary Demo startup");
     assert.deepEqual(initial.active,{version:1,recording:true,rows:[]});
-    assert.deepEqual(await page.evaluate(()=>[!!globalThis.AtriumPCBTextInspector,!!globalThis.AtriumPCBSelectionInspector,
-      !!globalThis.AtriumSchObjectInspector,!!globalThis.AtriumSheetInspector]),[false,false,false,false]);
+    assert.deepEqual(await page.evaluate(()=>[!!globalThis.WafflePCBTextInspector,!!globalThis.WafflePCBSelectionInspector,
+      !!globalThis.WaffleSchObjectInspector,!!globalThis.WaffleSheetInspector]),[false,false,false,false]);
     const pcbText=await page.evaluate(async()=>{
-      const host=AtriumNavHost,[first,second]=host.doc().items.filter(i=>i.kind==="label");
+      const host=WaffleNavHost,[first,second]=host.doc().items.filter(i=>i.kind==="label");
       host.select([first.id]);
       const stale=document.querySelector("#inspector .pcbtext-inspector");
-      const requested=["AtriumPCBTextInspector","AtriumPCBSelectionInspector"].every(n=>AtriumLazy.pending(n));
+      const requested=["WafflePCBTextInspector","WafflePCBSelectionInspector"].every(n=>WaffleLazy.pending(n));
       const clipboard=new DataTransfer();
       document.querySelector("#canvas").dispatchEvent(new ClipboardEvent("copy",{bubbles:true,cancelable:true,clipboardData:clipboard}));
-      const copied=JSON.parse(clipboard.getData(AtriumSelectionClipboard.mime)).items[0];
+      const copied=JSON.parse(clipboard.getData(WaffleSelectionClipboard.mime)).items[0];
       host.select([second.id]);
-      await AtriumLazy.need("AtriumPCBTextInspector");
+      await WaffleLazy.need("WafflePCBTextInspector");
       return {id:second.id,text:second.text,requested,staleEmpty:!stale.children.length,copiedFirst:copied.id===first.id};
     });
     assert.ok(pcbText.requested && pcbText.staleEmpty,"first PCB text selection requests controls and a superseded selection gets none");
@@ -686,11 +690,11 @@ async function main(){
     const silk=page.locator('#inspector .pcbtext-inspector [aria-label="Text"]');
     assert.equal(await silk.inputValue(),pcbText.text);
     await silk.fill("Assembly\nA");await silk.press("Tab");
-    assert.equal(await page.evaluate(id=>AtriumNavHost.doc().items.find(i=>i.id===id).text,pcbText.id),"Assembly\nA");
+    assert.equal(await page.evaluate(id=>WaffleNavHost.doc().items.find(i=>i.id===id).text,pcbText.id),"Assembly\nA");
     await action("undo");assert.equal(await silk.inputValue(),pcbText.text);
     const tracks=await page.evaluate(async()=>{
-      const host=AtriumNavHost,ids=host.doc().items.filter(i=>i.kind==="track").slice(0,2).map(i=>i.id);
-      await AtriumLazy.need("AtriumRules");
+      const host=WaffleNavHost,ids=host.doc().items.filter(i=>i.kind==="track").slice(0,2).map(i=>i.id);
+      await WaffleLazy.need("WaffleRules");
       host.select(ids);
       return ids;
     });
@@ -699,16 +703,16 @@ async function main(){
     await page.getByRole("dialog",{name:"Design rule check"}).getByRole("button",{name:"Cancel"}).click();
     const lock=page.locator('#inspector [aria-label="Locked"]');
     await lock.check();
-    assert.ok(await page.evaluate(ids=>ids.every(id=>AtriumNavHost.doc().items.find(i=>i.id===id).locked),tracks));
+    assert.ok(await page.evaluate(ids=>ids.every(id=>WaffleNavHost.doc().items.find(i=>i.id===id).locked),tracks));
     await action("undo");assert.equal(await lock.isChecked(),false);
-    await page.evaluate(()=>AtriumNavHost.select([]));
-    const priorDrc=await page.evaluate(()=>AtriumDiagnostics.performanceSnapshot().rows.find(
+    await page.evaluate(()=>WaffleNavHost.select([]));
+    const priorDrc=await page.evaluate(()=>WaffleDiagnostics.performanceSnapshot().rows.find(
       row=>row.component==="drc" && row.operation==="publish")?.counts.completed ?? 0);
     await action("drc");
     const messages=page.getByRole("region",{name:"Messages",exact:true});
     await waitForFunction(page,prior=>{
-      const row=AtriumDiagnostics.performanceSnapshot().rows.find(row=>row.component==="drc" && row.operation==="publish");
-      return row?.counts.completed>prior && globalThis.AtriumMessages?.messages().some(m=>m.group==="DRC" && m.source==="Rule summary");
+      const row=WaffleDiagnostics.performanceSnapshot().rows.find(row=>row.component==="drc" && row.operation==="publish");
+      return row?.counts.completed>prior && globalThis.WaffleMessages?.messages().some(m=>m.group==="DRC" && m.source==="Rule summary");
     },priorDrc);
     const messagesTab=page.getByRole("tab",{name:"Messages",exact:true});
     const dock=page.locator("#properties .dock-group").filter({has:messagesTab});
@@ -724,7 +728,7 @@ async function main(){
     await closeMessages.click();
     await waitFor(messages,{state:"hidden"});
     await waitFor(messagesTab,{state:"hidden"});
-    await waitForFunction(page,()=>!AtriumMessages.isOpen() &&
+    await waitForFunction(page,()=>!WaffleMessages.isOpen() &&
       document.activeElement?.matches('#properties [data-dock-tab="properties"][aria-selected="true"]'));
     await page.locator("#project-name").click({button:"right"});
     await waitFor(page.getByRole("menuitem",{name:"Add Existing to Project…",exact:true}));
@@ -735,30 +739,30 @@ async function main(){
     await waitFor(page.getByRole("menuitem",{name:/Rename/}));
     assert.equal(await page.getByRole("menuitem",{name:/^Validate Project \(ERC\)/}).getAttribute("data-menu-action"),"compile");
     await page.keyboard.press("Escape");
-    assert.deepEqual(await page.evaluate(()=>[!!globalThis.AtriumNetsTable,!!globalThis.AtriumPartInspector]),[false,false]);
+    assert.deepEqual(await page.evaluate(()=>[!!globalThis.WaffleNetsTable,!!globalThis.WafflePartInspector]),[false,false]);
     for(const panel of ["nets","library"]){
       await windowPanel(page,panel);
       await waitFor(page.locator('#properties .dock-tabs [aria-selected="true"]').filter({hasText:new RegExp(panel,"i")}));
-      if(panel==="nets")await waitForFunction(page,()=>AtriumNetsPanel.rows().some(r=>r.name==="VIN"));
+      if(panel==="nets")await waitForFunction(page,()=>WaffleNetsPanel.rows().some(r=>r.name==="VIN"));
     }
     await sheet.click();
     await showPanel(page,"properties");
     const settings=page.locator('#inspector summary').filter({hasText:"Document settings"});
-    assert.equal(await page.evaluate(()=>!!globalThis.AtriumSheetInspector),false);
+    assert.equal(await page.evaluate(()=>!!globalThis.WaffleSheetInspector),false);
     await settings.click();
     const orientation=page.locator('#inspector [aria-label="Orientation"]');
     const originalOrientation=await orientation.inputValue(),other=originalOrientation==="portrait"?"landscape":"portrait";
     await orientation.selectOption(other);
-    assert.equal(await page.evaluate(()=>AtriumNavHost.doc().sheet.orientation),other);
+    assert.equal(await page.evaluate(()=>WaffleNavHost.doc().sheet.orientation),other);
     await action("undo");assert.equal(await orientation.inputValue(),originalOrientation);
     assert.ok(await page.evaluate(async()=>{
-      const host=AtriumNavHost,first=host.doc().items.find(i=>i.kind==="part" && i.id!=="s-R1");
+      const host=WaffleNavHost,first=host.doc().items.find(i=>i.kind==="part" && i.id!=="s-R1");
       host.select([first.id]);
-      const requested=AtriumLazy.pending("AtriumSchObjectInspector");
-      AtriumNavHost.select(["s-R1"]);
+      const requested=WaffleLazy.pending("WaffleSchObjectInspector");
+      WaffleNavHost.select(["s-R1"]);
       const input=document.querySelector('#inspector [aria-label="Comment"]');
       input.focus();
-      await AtriumLazy.need(["AtriumPartInspector","AtriumSchObjectInspector"]);
+      await WaffleLazy.need(["WafflePartInspector","WaffleSchObjectInspector"]);
       return requested && document.activeElement===input && !!document.querySelector('#inspector [aria-label="Show designator"]') &&
         document.querySelectorAll("#inspector .sch-params").length===1;
     }),"first-use fields preserve input focus and attach only to the current schematic part");
@@ -766,19 +770,19 @@ async function main(){
     await page.locator('#parts [data-part="s-R1"]').click();
     await showPanel(page,"properties");
     const value=page.getByRole("textbox",{name:"Comment",exact:true});
-    const readComment=()=>page.evaluate(()=>AtriumNavHost.doc().items.find(i=>i.id==="s-R1")?.value);
+    const readComment=()=>page.evaluate(()=>WaffleNavHost.doc().items.find(i=>i.id==="s-R1")?.value);
     const orig=await value.inputValue(), updatedComment="47 kΩ";
     await value.fill(updatedComment);await value.press("Tab");
-    await waitForFunction(page,expected=>AtriumNavHost.doc().items.find(i=>i.id==="s-R1")?.value===expected,updatedComment);
+    await waitForFunction(page,expected=>WaffleNavHost.doc().items.find(i=>i.id==="s-R1")?.value===expected,updatedComment);
     await action("undo");assert.equal(await value.inputValue(),orig);assert.equal(await readComment(),orig);
     await action("redo");assert.equal(await value.inputValue(),updatedComment);assert.equal(await readComment(),updatedComment);
     await action("eco");
     await page.getByRole("button",{name:/^Execute \d+ Changes?$/}).click();
     const confirm=page.getByRole("button",{name:"Execute anyway",exact:true});
     if(await confirm.isVisible())await confirm.click();
-    await waitForFunction(page,()=>globalThis.AtriumNavHost.doc().kind==="pcb");
+    await waitForFunction(page,()=>globalThis.WaffleNavHost.doc().kind==="pcb");
     await showPanel(page,"components");
-    const boardRef=await page.evaluate(()=>AtriumNavHost.doc().items.find(i=>i.kind==="part"&&i.ref==="R1").id);
+    const boardRef=await page.evaluate(()=>WaffleNavHost.doc().items.find(i=>i.kind==="part"&&i.ref==="R1").id);
     await page.locator('#parts [data-part="'+boardRef+'"]').click();
     await showPanel(page,"properties");
     assert.equal(await value.inputValue(),updatedComment);
@@ -795,21 +799,21 @@ async function main(){
     await page.locator("#library-list button").filter({hasText:/Test point/i}).first().click();
     const canvas=page.locator("#canvas");await canvas.click({position:{x:60,y:100}});
     const [start,end]=await page.evaluate(()=>{
-      const h=AtriumNavHost, part=h.doc().items.find(i=>i.kind==="part"&&i.ref==="J1");
-      const pad=Atrium.pins(part,h.defs().get(part.def),"pcb").find(p=>part.pinNets[p.number]);
+      const h=WaffleNavHost, part=h.doc().items.find(i=>i.kind==="part"&&i.ref==="J1");
+      const pad=Waffle.pins(part,h.defs().get(part.def),"pcb").find(p=>part.pinNets[p.number]);
       const to=[pad.at[0]+3,pad.at[1]],view=h.view();
       view.restoreCamera({...view.camera(),cx:pad.at[0]+1.5,cy:pad.at[1],scale:40});h.redraw();
       return [pad.at,to].map(p=>{const [x,y]=view.worldToScreen(p);return {x,y};});
     });
     await action("route");
     await canvas.click({position:start});
-    await waitForFunction(page,()=>!!AtriumNavHost.liveRoute());
+    await waitForFunction(page,()=>!!WaffleNavHost.liveRoute());
     await canvas.click({position:end});await canvas.press("Escape");
     const after=await save(), count=(p,kind)=>board(p).items.filter(i=>i.kind===kind).length;
     assert.equal(count(after,"part"),count(before,"part")+1,"placed Test point");
     assert.ok(count(after,"track")>count(before,"track"),"committed copper from J1");
     const capture=await page.evaluate(()=>{
-      const D=globalThis.AtriumDiagnostics, running=D.performanceSnapshot();
+      const D=globalThis.WaffleDiagnostics, running=D.performanceSnapshot();
       const stopped=globalThis.demoPerformanceLease.stop();
       delete globalThis.demoPerformanceLease;
       return {running,stopped,retained:D.performanceSnapshot()};
@@ -836,7 +840,7 @@ async function main(){
     await page.locator("#library-search").press("Escape");
     await page.locator("#library-search").press("Escape");
     const afterStop=await page.evaluate(async()=>{
-      const D=globalThis.AtriumDiagnostics, R=await AtriumLazy.need("AtriumRecover");
+      const D=globalThis.WaffleDiagnostics, R=await WaffleLazy.need("WaffleRecover");
       return {snapshot:D.performanceSnapshot(), disabled:D.performance===null,
         shareable:D.performanceSnapshot({shareable:true}), report:JSON.parse(await R.report()).performance.activity};
     });
@@ -850,16 +854,16 @@ async function main(){
     const popup=page.waitForEvent("popup");
     await page.getByRole("button",{name:"Open in new window"}).click();
     const second=await popup;
-    await waitForFunction(second,name=>globalThis.AtriumNavHost?.project().name==="Second project" &&
-      AtriumNavHost.importSession()?.sourceLabel===name,sibling,{timeout:10000}).catch(async error=>{
+    await waitForFunction(second,name=>globalThis.WaffleNavHost?.project().name==="Second project" &&
+      WaffleNavHost.importSession()?.sourceLabel===name,sibling,{timeout:10000}).catch(async error=>{
       const details=await Promise.all([page,second].map(p=>p.evaluate(()=>({
-        project:globalThis.AtriumNavHost?.project().name,status:document.querySelector("#status")?.textContent,
-        dialog:document.querySelector("dialog[open]")?.textContent?.slice(0,150),explicitOpen:!!window.__atriumOpeningProject
+        project:globalThis.WaffleNavHost?.project().name,status:document.querySelector("#status")?.textContent,
+        dialog:document.querySelector("dialog[open]")?.textContent?.slice(0,150),explicitOpen:!!window.__waffleOpeningProject
       }))));
       throw Error(error.message+" "+JSON.stringify({windows:details,errors}));
     });
     assert.equal(await second.locator("dialog.sp-dialog[open]").count(),0);
-    assert.equal(await page.evaluate(()=>AtriumNavHost.project().name),after.name);
+    assert.equal(await page.evaluate(()=>WaffleNavHost.project().name),after.name);
     await second.close();
     assert.deepEqual(errors,[]);
     console.log("PASS browser canvas pixels, schematic edits, undo/redo, DRC, ECO, cross-probe, placement, routing, downloads, shared performance capture, explorer menus, panels, Escape, and separate project windows");
@@ -876,11 +880,16 @@ async function main(){
     await require("./checks/browser-drc-messages.js")(browser);
     await require("./checks/browser-show-in-messages.js")(browser);
     await require("./canvas/browser-schematic-net-navigation.js")(browser);
+    await require("./canvas/browser-minimap-clusters.js")(browser);
     await require("./editor/browser-schematic-worker.cjs")(browser);
     await require("./canvas/browser-view3d-open.js")(browser,["navigation","open","folder"]);
     await require("./editor/browser-editing-input.js")(browser);
     await require("./schematic/browser-sch-terminal-drag.js")(browser);
     await require("./pcb/browser-route-no-op.cjs")(browser);
+    await require("./pcb/browser-cold-drag-reroute.js")(browser);
+    await require("./pcb/browser-track-slide.js")(browser);
+    await require("./pcb/browser-bus-reroute.cjs")(browser);
+    await require("./pcb/browser-route-corridor.js")(browser);
     await require("./canvas/browser-dense-edit-refresh.js")(browser);
   }
 
@@ -930,6 +939,7 @@ async function main(){
     await require("./editor/browser-inspector-layout.js")(browser);
     await require("./checks/browser-class-filter.js")(browser);
     await require("./formats/browser-bom-ui.js")(browser);
+    await require("./formats/browser-gerber-tools.js")(browser);
     await require("./editor/browser-interface-field-alignment.js")(browser);
     await require("./editor/browser-workbench-tree.js")(browser);
     await require("./editor/browser-panels-menu.js")(browser);

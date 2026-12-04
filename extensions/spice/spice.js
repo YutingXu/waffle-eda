@@ -1,5 +1,5 @@
 "use strict";
-// AtriumSpice: a small clean-room SPICE netlist parser and modified-nodal-analysis simulator.
+// WaffleSpice: a small clean-room SPICE netlist parser and modified-nodal-analysis simulator.
 // DOM-free and dependency-free: it runs in the SPICE extension's sandboxed worker, under Node or
 // JavaScriptCore (tests/spice.cjs, cli.js) and anywhere else plain JavaScript runs.
 //   Devices:  R C L V I, E (VCVS) F (CCCS) G (VCCS) H (CCVS), D (Shockley + RS, CJO, BV),
@@ -66,8 +66,32 @@
     if (s.dc != null && !Number.isFinite(s.dc)) fail(where + ": bad DC value.");
     return s;
   }
+  function line1CardWarning(text) {
+    const rawFirst = (String(text).replace(/\r\n?/g, "\n").split("\n")[0] || "").trim();
+    if (!rawFirst || rawFirst[0] === "*") return null;
+    let looksCard = /^\.(?:op|dc|ac|tran|model|subckt|ends|param|ic|options?|probe|print|plot|save|include|lib|end)\b/i.test(rawFirst);
+    if (!looksCard) {
+      const stripped = rawFirst.replace(/;.*$/, "").replace(/\s\$.*$/, "").trim();
+      const tk = tokens(stripped);
+      const prosePrep = /^(?:is|are|was|with|and|or|for|to|of)$/i;
+      const proseTail = /^(?:and|or|the|test|circuit|clamp|stage|filter)$/i;
+      looksCard = tk.length >= 4 && (
+        (/^B\w*$/i.test(tk[0]) && /^[VIQ]=/i.test(tk[3])) ||
+        (/^[VI](?:\d[A-Za-z0-9_]*|[A-Za-z0-9_]{0,3})$/i.test(tk[0]) && (isNum(tk[3]) || /^(dc|ac|pulse|sin|exp|pwl)$/i.test(tk[3]))) ||
+        (/^[RCL]\d+[A-Za-z0-9_]*$/i.test(tk[0]) && isNum(tk[3])) ||
+        (/^D\d+[A-Za-z0-9_]*$/i.test(tk[0]) && !prosePrep.test(tk[1]) && !prosePrep.test(tk[2]) && (isNum(tk[3]) || !proseTail.test(tk[3]))) ||
+        (tk.length >= 5 && /^[QM]\d+[A-Za-z0-9_]*$/i.test(tk[0]) && !prosePrep.test(tk[1]) && !prosePrep.test(tk[2]) && !proseTail.test(tk[3])) ||
+        (tk.length >= 5 && /^[EG]\d+[A-Za-z0-9_]*$/i.test(tk[0]) && isNum(tk[4])) ||
+        (tk.length >= 5 && /^[FH]\d+[A-Za-z0-9_]*$/i.test(tk[0]) && /^[VI]\w*$/i.test(tk[3]) && isNum(tk[4]))
+      );
+    }
+    if (!looksCard) return null;
+    return "line 1 was read as the SPICE title card (\"" + rawFirst.slice(0, 80) + "\") and ignored as a circuit element; prepend a title line (e.g. \"* Circuit\") if this was meant to be a netlist card.";
+  }
   function parse(text) {
     const all = cards(text), deck = {title: all[0]?.title || "", elements: [], models: {}, subckts: {}, analyses: [], ic: {}, options: {}, params: {}, probes: [], warnings: []};
+    const line1Warn = line1CardWarning(text);
+    if (line1Warn) deck.warnings.push(line1Warn);
     let target = deck.elements, sub = null;
     for (const c of all.slice(1)) {
       const t = c.text, where = "line " + c.line;
@@ -115,7 +139,7 @@
   }
 
   // Bname n+ n- V=expr | I=expr | Q=expr, the expression bare, in {braces} or in 'quotes'.
-  const EX = () => (typeof require === "function" ? require("./expr.js") : globalThis.AtriumSpiceExpr) || fail("expr.js is not loaded.");
+  const EX = () => (typeof require === "function" ? require("./expr.js") : globalThis.WaffleSpiceExpr) || fail("expr.js is not loaded.");
   function behaviouralCard(t, where) {
     const m = /^(\S+)\s+(\S+)\s+(\S+)\s+([viq])\s*=\s*([^]+)$/i.exec(t) || fail(where + ": a B source reads Bname n+ n- V=expr, I=expr or Q=expr.");
     let src = m[5].trim();
@@ -735,5 +759,5 @@
   }
   const api = {version: "1.0.0", VT, num, eng, parse, simulate, signal, mag, db, phase, at, solveReal, solveComplex};
   if (typeof module === "object" && module && module.exports) module.exports = api;
-  if (typeof globalThis === "object" && globalThis) globalThis.AtriumSpice = api;
+  if (typeof globalThis === "object" && globalThis) globalThis.WaffleSpice = api;
 })();

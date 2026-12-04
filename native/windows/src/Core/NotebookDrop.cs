@@ -39,17 +39,46 @@ namespace Waffle.Windows
 
         TypedDropOffer typedDrop;
         internal bool ButterDropEnabled { get; private set; }
+        static bool IsGerberExtension(string ext)
+        {
+            switch (ext)
+            {
+                case ".gbr": case ".gtl": case ".gbl": case ".gto": case ".gbo": case ".gts": case ".gbs":
+                case ".gtp": case ".gbp": case ".gko": case ".gm1": case ".gml": case ".gd1": case ".gd2":
+                case ".gp1": case ".drl": case ".xln": case ".ncd": return true;
+                default:
+                    if (ext.Length >= 3 && ext.Length <= 4 && ext[0] == '.' && ext[1] == 'g' &&
+                        int.TryParse(ext.Substring(2), out int layer) && layer >= 1 && layer <= 30) return true;
+                    return false;
+            }
+        }
+
         internal string TypedDropMime(string path)
         {
             if (!ButterDropEnabled || !fs.IsAbsolute(path)) return null;
-            switch (Path.GetExtension(path).ToLowerInvariant())
+            var ext = Path.GetExtension(path).ToLowerInvariant();
+            switch (ext)
             {
                 case ".step": case ".stp": return "model/step";
                 case ".csv": return "text/csv";
-                case ".wlib": case ".atrlib": case ".schlib": case ".pcblib":
-                case ".kicad_sym": case ".kicad_mod": return "application/octet-stream";
-                default: return PromisedDrop.Media(Path.GetFileName(path));
+                case ".gif": return "image/gif";
+                case ".bmp": return "image/bmp";
+                case ".wlib": case ".atrlib": case ".schlib": case ".pcblib": case ".intlib":
+                case ".kicad_sym": case ".kicad_mod": case ".lbr": return "application/octet-stream";
+                default: return IsGerberExtension(ext) ? "application/octet-stream" : PromisedDrop.Media(Path.GetFileName(path));
             }
+        }
+
+        internal void NotifyDropHover(string phase, double x, double y, List<object> files)
+        {
+            if (!ButterDropEnabled) return;
+            ui.Post(Json.Write(new Map { ["type"] = "butterDropHover", ["phase"] = phase, ["x"] = x, ["y"] = y, ["files"] = files }));
+        }
+
+        internal void NotifyUnsupportedDrop(List<object> files, int accepted)
+        {
+            if (files == null || files.Count == 0) return;
+            ui.Post(Json.Write(new Map { ["type"] = "butterDropUnsupported", ["files"] = files, ["accepted"] = accepted }));
         }
 
         internal bool OfferTypedDrop(string path, Func<CancellationToken, byte[]> load, double x, double y,

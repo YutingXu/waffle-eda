@@ -1,5 +1,5 @@
 "use strict";
-// Every literal name the app passes to AtriumLazy.need() can load. need() loads a registered
+// Every literal name the app passes to WaffleLazy.need() can load. need() loads a registered
 // module; for any other name lazy.js load() resolves only when the global already exists and
 // otherwise rejects "<name> is not available in this build." So a name must be one of:
 //   - a module registered at startup (lazy.js, an inline index.html script or an eager script);
@@ -14,7 +14,7 @@
 // the file order of every module that loads it.
 // The calls: X.need(), X.need?.(), appendOnLoad() and prefetch() (both load through need()),
 // lazy.js's own need(), appendOnLoad() and prefetch(), and local loader bindings: wrappers such as
-// const need = name => G[name] || G.AtriumLazy.need(name), aliases and destructured methods.
+// const need = name => G[name] || G.WaffleLazy.need(name), aliases and destructured methods.
 // A name is a string in any quote form or a template literal without substitutions: the argument,
 // an element of an array literal, or a branch of ?:, || or ?? in either.
 // Runs under Node and under JavaScriptCore (scripts/test-jsc.sh lazy-need-names).
@@ -206,9 +206,9 @@ function structure(tok) {
   }
   // Whether the statement starting at token s always runs once the code around it does, up to the
   // bracket stop: it starts a statement, and no block around it belongs to if, else, a loop,
-  // switch or catch. if (G.AtriumLazy?.register) {…} does not count: without the loader no
+  // switch or catch. if (G.WaffleLazy?.register) {…} does not count: without the loader no
   // need() call runs either.
-  const loaderTest = (a, b) => /^(?:[A-Za-z_$][\w$]*(?:\?\.|\.))?AtriumLazy(?:(?:\?\.|\.)(?:register|need))?$/.test(tok.slice(a + 1, b).map(t => t.v).join(""));
+  const loaderTest = (a, b) => /^(?:[A-Za-z_$][\w$]*(?:\?\.|\.))?WaffleLazy(?:(?:\?\.|\.)(?:register|need))?$/.test(tok.slice(a + 1, b).map(t => t.v).join(""));
   const conditional = o => {
     if (I(o - 1, "else")) return true;
     if (!P(o - 1, ")") || match[o - 1] < 0 || !I(match[o - 1] - 1) || !BLOCK_HEAD.has(tok[match[o - 1] - 1].v)) return false;
@@ -228,11 +228,11 @@ const METHODS = new Set(["need", "appendOnLoad", "prefetch"]);
 // methods, and wrappers (a function whose first parameter reaches the loader's need()). Name -> method.
 function loaderBindings(tok, S, file) {
   const {match, fns, P, I} = S, out = new Map(file === LOADER ? [...METHODS].map(m => [m, m]) : []);
-  const lazy = new Set(["AtriumLazy"]);
-  // The start of a receiver chain such as G.AtriumLazy or globalThis?.AtriumLazy that ends at k.
+  const lazy = new Set(["WaffleLazy"]);
+  // The start of a receiver chain such as G.WaffleLazy or globalThis?.WaffleLazy that ends at k.
   const chainStart = k => { while ((P(k - 1, ".") || P(k - 1, "?.")) && I(k - 2)) k -= 2; return k; };
   const free = k => !P(k, ".") && !P(k, "?.") && !P(k, "(") && !P(k, "[");
-  for (let k = 0; k < tok.length; k++) if (I(k, "AtriumLazy") && free(k + 1)) { const s = chainStart(k); if (P(s - 1, "=") && I(s - 2)) lazy.add(tok[s - 2].v); }
+  for (let k = 0; k < tok.length; k++) if (I(k, "WaffleLazy") && free(k + 1)) { const s = chainStart(k); if (P(s - 1, "=") && I(s - 2)) lazy.add(tok[s - 2].v); }
   // The argument range [from, to) of a call to the loader's need() at k, or null.
   const needArgs = k => {
     if (!I(k, "need") || !(P(k - 1, ".") || P(k - 1, "?.")) || !I(k - 2) || !lazy.has(tok[k - 2].v)) return null;
@@ -275,7 +275,7 @@ function loaderBindings(tok, S, file) {
     if (f && !f.cls) { if (wrapper(f)) out.set(tok[k].v, "need"); continue; }
     // const load = L.need (or L.need.bind(L))
     if (I(k) && P(k + 1, "=") && I(k + 2) && lazy.has(tok[k + 2].v) && (P(k + 3, ".") || P(k + 3, "?.")) && I(k + 4) && METHODS.has(tok[k + 4].v) && !P(k + 5, "(")) out.set(tok[k].v, tok[k + 4].v);
-    // const {need, prefetch: warm} = G.AtriumLazy
+    // const {need, prefetch: warm} = G.WaffleLazy
     if (P(k, "{") && match[k] > k && P(match[k] + 1, "=")) {
       let e = match[k] + 2; while ((P(e + 1, ".") || P(e + 1, "?.")) && I(e + 2)) e += 2;
       if (!I(e) || !lazy.has(tok[e].v) || !free(e + 1)) continue;
@@ -373,41 +373,41 @@ function inOrders(orders, file, name, provides, strict) {
 {
   const got = (src, file = "x.js") => calls(src, file).map(c => c.name + (c.evaluating ? "!" : ""));
   const cases = [
-    ['AtriumLazy.need("A"); G.AtriumLazy?.need?.([\'B\', `C`, c ? "D" : "E"])', ["A!", "B!", "C!", "D!", "E!"]],
+    ['WaffleLazy.need("A"); G.WaffleLazy?.need?.([\'B\', `C`, c ? "D" : "E"])', ["A!", "B!", "C!", "D!", "E!"]],
     ['need("A"); prefetch(["B"]); x.appendOnLoad("C", p, b)', ["C!"]],
-    ['AtriumLazy.need("A" + x); AtriumLazy.need(`A${x}`); AtriumLazy.need([f("A"), m["A"]]); AtriumLazy.need({a: "A"}); AtriumLazy.need(x, "A"); AtriumLazy.need(c === "A")', []],
-    ['AtriumLazy.need(n || "A"); AtriumLazy.need(c ? \'B\' : `C`); AtriumLazy.need(["D", ...(c ? ["E"] : []), (c ? "F" : "G")], {measure: false})', ["A!", "B!", "C!", "D!", "E!", "F!", "G!"]],
-    ['// AtriumLazy.need("A")\n/* need("B") */ const s = "AtriumLazy.need(\'C\')", r = /need\\("D"\\)/; AtriumLazy.need("E")', ["E!"]],
-    ['(function () { AtriumLazy.need("A"); })(); (() => AtriumLazy.need("B"))(); !function () { AtriumLazy.need("C"); }(); (function () { AtriumLazy.need("D"); }).call(this)', ["A!", "B!", "C!", "D!"]],
-    ['if (x) { AtriumLazy.need("A"); } else AtriumLazy.need("B")\nconst h = x => x\nAtriumLazy.need("C")', ["A!", "B!", "C!"]],
+    ['WaffleLazy.need("A" + x); WaffleLazy.need(`A${x}`); WaffleLazy.need([f("A"), m["A"]]); WaffleLazy.need({a: "A"}); WaffleLazy.need(x, "A"); WaffleLazy.need(c === "A")', []],
+    ['WaffleLazy.need(n || "A"); WaffleLazy.need(c ? \'B\' : `C`); WaffleLazy.need(["D", ...(c ? ["E"] : []), (c ? "F" : "G")], {measure: false})', ["A!", "B!", "C!", "D!", "E!", "F!", "G!"]],
+    ['// WaffleLazy.need("A")\n/* need("B") */ const s = "WaffleLazy.need(\'C\')", r = /need\\("D"\\)/; WaffleLazy.need("E")', ["E!"]],
+    ['(function () { WaffleLazy.need("A"); })(); (() => WaffleLazy.need("B"))(); !function () { WaffleLazy.need("C"); }(); (function () { WaffleLazy.need("D"); }).call(this)', ["A!", "B!", "C!", "D!"]],
+    ['if (x) { WaffleLazy.need("A"); } else WaffleLazy.need("B")\nconst h = x => x\nWaffleLazy.need("C")', ["A!", "B!", "C!"]],
     // Callbacks of any call may run at once: array methods, Array.from, sort, a Promise executor, an event bus.
-    ['["x"].forEach(n => AtriumLazy.need("A")); new Promise(r => { AtriumLazy.need("B"); r(); }); Array.from(xs, () => AtriumLazy.need("C")); xs.sort(() => AtriumLazy.need("D")); xs.findLast(() => AtriumLazy.need("E")); bus.on("x", () => AtriumLazy.need("F"))', ["A!", "B!", "C!", "D!", "E!", "F!"]],
+    ['["x"].forEach(n => WaffleLazy.need("A")); new Promise(r => { WaffleLazy.need("B"); r(); }); Array.from(xs, () => WaffleLazy.need("C")); xs.sort(() => WaffleLazy.need("D")); xs.findLast(() => WaffleLazy.need("E")); bus.on("x", () => WaffleLazy.need("F"))', ["A!", "B!", "C!", "D!", "E!", "F!"]],
     // Microtasks run before the next injected script: code after await, then() and queueMicrotask callbacks.
-    ['(async () => { await AtriumLazy.need("A"); AtriumLazy.need("B"); })(); AtriumLazy.need("C").then(() => AtriumLazy.need("D")); queueMicrotask(() => AtriumLazy.need("E"))', ["A!", "B!", "C!", "D!", "E!"]],
+    ['(async () => { await WaffleLazy.need("A"); WaffleLazy.need("B"); })(); WaffleLazy.need("C").then(() => WaffleLazy.need("D")); queueMicrotask(() => WaffleLazy.need("E"))', ["A!", "B!", "C!", "D!", "E!"]],
     // Named functions run when evaluating code calls them: by name, as a method, through call()/apply(), new, or passed on.
-    ['init(); function init() { AtriumLazy.need("A"); boot(); } const boot = () => AtriumLazy.need("B"), cb = () => AtriumLazy.need("C"); list.forEach(cb)', ["A!", "B!", "C!"]],
-    ['const api = {init() { AtriumLazy.need("A"); }, run: () => AtriumLazy.need("B"), stop() { AtriumLazy.need("C"); }}; api.init(); api.run()', ["A!", "B!", "C"]],
-    ['const f = function g() { AtriumLazy.need("A"); }; f.call(this); function k() { AtriumLazy.need("B"); } k.apply(null, []); class W { constructor() { AtriumLazy.need("C"); } m() { AtriumLazy.need("D"); } f = AtriumLazy.need("E") } new W()', ["A!", "B!", "C!", "D", "E!"]],
+    ['init(); function init() { WaffleLazy.need("A"); boot(); } const boot = () => WaffleLazy.need("B"), cb = () => WaffleLazy.need("C"); list.forEach(cb)', ["A!", "B!", "C!"]],
+    ['const api = {init() { WaffleLazy.need("A"); }, run: () => WaffleLazy.need("B"), stop() { WaffleLazy.need("C"); }}; api.init(); api.run()', ["A!", "B!", "C"]],
+    ['const f = function g() { WaffleLazy.need("A"); }; f.call(this); function k() { WaffleLazy.need("B"); } k.apply(null, []); class W { constructor() { WaffleLazy.need("C"); } m() { WaffleLazy.need("D"); } f = WaffleLazy.need("E") } new W()', ["A!", "B!", "C!", "D", "E!"]],
     // Later entry points: events, timers, frames, idle, observers, and functions nothing calls at load.
-    ['addEventListener("click", () => AtriumLazy.need("A")); setTimeout(() => AtriumLazy.need("B"), 0); el.addEventListener("x", handler); function handler() { AtriumLazy.need("C"); } requestAnimationFrame(tick); function tick() { AtriumLazy.need("D"); } new MutationObserver(() => AtriumLazy.need("E")); const o = {m() { AtriumLazy.need("F"); }}; globalThis.X = {open: () => AtriumLazy.need("G")}; class C { m() { AtriumLazy.need("H"); } }', ["A", "B", "C", "D", "E", "F", "G", "H"]],
-    ['const need = names => { const L = G.AtriumLazy, miss = [].concat(names).filter(n => !G[n]); return L.need(miss); }; need(["A"]); function f() { need(\'B\'); }', ["A!", "B"]],
-    ['const {need: load, prefetch} = globalThis.AtriumLazy; load("A"); prefetch(["B"]); const L = AtriumLazy, warm = L.prefetch; warm(["C"])', ["A!", "B", "C"]],
-    ['async function need(n) { return AtriumLazy.need(n); }\nneed("A"); const tell = (el, t) => AtriumLazy.need("T").then(x => x.show(el, t)); tell("Hi", 1)', ["A!", "T!"]],
+    ['addEventListener("click", () => WaffleLazy.need("A")); setTimeout(() => WaffleLazy.need("B"), 0); el.addEventListener("x", handler); function handler() { WaffleLazy.need("C"); } requestAnimationFrame(tick); function tick() { WaffleLazy.need("D"); } new MutationObserver(() => WaffleLazy.need("E")); const o = {m() { WaffleLazy.need("F"); }}; globalThis.X = {open: () => WaffleLazy.need("G")}; class C { m() { WaffleLazy.need("H"); } }', ["A", "B", "C", "D", "E", "F", "G", "H"]],
+    ['const need = names => { const L = G.WaffleLazy, miss = [].concat(names).filter(n => !G[n]); return L.need(miss); }; need(["A"]); function f() { need(\'B\'); }', ["A!", "B"]],
+    ['const {need: load, prefetch} = globalThis.WaffleLazy; load("A"); prefetch(["B"]); const L = WaffleLazy, warm = L.prefetch; warm(["C"])', ["A!", "B", "C"]],
+    ['async function need(n) { return WaffleLazy.need(n); }\nneed("A"); const tell = (el, t) => WaffleLazy.need("T").then(x => x.show(el, t)); tell("Hi", 1)', ["A!", "T!"]],
     ['const need = (n, what) => globalThis[n] || fail(what); need("A", "a")', []],
-    ['const L = G.AtriumLazy, view = f => L.need(FEATURES[f]), load = n => L.need(n ? [n] : []); view("links"); load("A")', ["A!"]],
+    ['const L = G.WaffleLazy, view = f => L.need(FEATURES[f]), load = n => L.need(n ? [n] : []); view("links"); load("A")', ["A!"]],
   ];
   for (const [src, want] of cases) assert.deepEqual(got(src), want, src);
   assert.deepEqual(got('need("A"); prefetch(["B"]); appendOnLoad("C", p, b)', LOADER), ["A!", "B", "C!"]);
-  assert.deepEqual(calls('x\n\nAtriumLazy.need("A")', "x.js", 10).map(c => c.line), [13]);
+  assert.deepEqual(calls('x\n\nWaffleLazy.need("A")', "x.js", 10).map(c => c.line), [13]);
   // A name the file provides counts only once the registration or assignment has finished.
   const before = src => calls(src, "x.js").map(c => c.name + (c.before ? "<" : ""));
   const order = [
-    ['globalThis.X = (() => { AtriumLazy.need("X"); return {}; })(); AtriumLazy.need("X")', ["X", "X<"]],
-    ['function setup() { globalThis.X = 1; } AtriumLazy.need("X"); setup()', ["X"]],
-    ['init(); globalThis.X = 1; function init() { AtriumLazy.need("X"); }', ["X"]],
-    ['AtriumLazy.register("X", {scripts: []}); AtriumLazy.need("X"); const G = globalThis; G.Y = 1; (function () { AtriumLazy.need("Y"); })()', ["X<", "Y<"]],
-    ['if (x) globalThis.X = 1; AtriumLazy.need("X"); if (y) { globalThis.Y = 1; } AtriumLazy.need("Y")', ["X", "Y"]],
-    ['if (globalThis.AtriumLazy?.register) { AtriumLazy.register("X", {scripts: []}); } else { globalThis.Y = 1; } G.AtriumLazy?.need?.(["X", "Y"])', ["X<", "Y"]],
+    ['globalThis.X = (() => { WaffleLazy.need("X"); return {}; })(); WaffleLazy.need("X")', ["X", "X<"]],
+    ['function setup() { globalThis.X = 1; } WaffleLazy.need("X"); setup()', ["X"]],
+    ['init(); globalThis.X = 1; function init() { WaffleLazy.need("X"); }', ["X"]],
+    ['WaffleLazy.register("X", {scripts: []}); WaffleLazy.need("X"); const G = globalThis; G.Y = 1; (function () { WaffleLazy.need("Y"); })()', ["X<", "Y<"]],
+    ['if (x) globalThis.X = 1; WaffleLazy.need("X"); if (y) { globalThis.Y = 1; } WaffleLazy.need("Y")', ["X", "Y"]],
+    ['if (globalThis.WaffleLazy?.register) { WaffleLazy.register("X", {scripts: []}); } else { globalThis.Y = 1; } G.WaffleLazy?.need?.(["X", "Y"])', ["X<", "Y"]],
     ['function f() { if (!x) return; L.register("X", {scripts: []}); L.need("X"); } f()', ["X<"]],
     ['function f() { if (x) { L.register("X", {scripts: []}); } L.need("X"); } function g() { L.register("Y", {scripts: []}); } function h() { L.need("Y"); } f(); g(); h()', ["X", "Y"]],
   ];
@@ -423,7 +423,7 @@ function inOrders(orders, file, name, provides, strict) {
 
 // ---- The app ---------------------------------------------------------------------------------
 require("../../app/lazy.js");
-const L = globalThis.AtriumLazy;
+const L = globalThis.WaffleLazy;
 const BUILT_IN = new Set(L.modules());
 // The page's scripts in order; comments become blank lines so line numbers hold.
 const html = read("index.html").replace(/<!--[\s\S]*?-->/g, c => c.replace(/[^\n]/g, " "));
@@ -463,22 +463,21 @@ const orders = L.modules().map(n => L.files([n]));
 // Names that resolve for a reason this check cannot see. Key: "caller file|name".
 const SAFE = {
   // collab-presence.js registers the pairing engine itself, in a loop at load.
-  "project/collab-presence.js|AtriumCollabPair": "registered by this file at load",
-  // modules() first awaits AtriumOutputJobs, whose output-jobs.js registers AtriumReleaseUI.
-  "project/revisions-ui.js|AtriumReleaseUI": "registered by output-jobs.js, awaited first",
-  // The palette's Library tab action first awaits AtriumLibrary, whose library-panel.js registers AtriumLibraryView.
-  "editor/palette.js|AtriumLibraryView": "registered by library-panel.js, awaited first",
-  // "Move to New Window" is listed only once AtriumProjectWindowClient exists, and its file registers AtriumWindowsUI.
-  "editor/context-menu.js|AtriumWindowsUI": "registered by project-window-client.js, which the menu requires",
-  // prefs.js registers AtriumVSCode; index.html requests AtriumPrefs at DOMContentLoaded, before the
+  "packages/collab-ui/collab-presence.js|WaffleCollabPair": "registered by this file at load",
+  // modules() first awaits WaffleOutputJobs, whose output-jobs.js registers WaffleReleaseUI.
+  "packages/history-diff-merge/revisions-ui.js|WaffleReleaseUI": "registered by output-jobs.js, awaited first",
+  // The palette's Library tab action first awaits WaffleLibrary, whose library-panel.js registers WaffleLibraryView.
+  "shell/palette-search/palette.js|WaffleLibraryView": "registered by library-panel.js, awaited first",
+  // "Move to New Window" is listed only once WaffleProjectWindowClient exists, and its file registers WaffleWindowsUI.
+  "shell/workbench/context-menu.js|WaffleWindowsUI": "registered by project-window-client.js, which the menu requires",
+  // prefs.js registers WaffleVSCode; index.html requests WafflePrefs at DOMContentLoaded, before the
   // theme picker or the extension manager (both opened by the user) can run.
-  "editor/theme-library.js|AtriumVSCode": "registered by prefs.js, loaded at startup",
-  "extension-host/extensions.js|AtriumVSCode": "registered by prefs.js, loaded at startup",
-  // Every path that loads AtriumLinksDesktop first needs links on in AtriumPrefs, and prefs.js inserts
-  // editor-command-host.js whenever a Butter feature is on; it registers both for each feature that is on.
+  "shell/prefs-theme-i18n/theme-library.js|WaffleVSCode": "registered by prefs.js, loaded at startup",
+  "shell/extension-host/extensions.js|WaffleVSCode": "registered by prefs.js, loaded at startup",
+  // Every path that loads WaffleLinksDesktop first needs links on in WafflePrefs, and prefs.js inserts
+  // editor-command-host.js whenever a Butter feature is on; it registers WaffleIntelUI for each feature that is on.
   // Lazy scripts run in insertion order, so links-desktop.js cannot run first (browser-links-open.cjs checks it).
-  "native-bridge/links-desktop.js|AtriumDatasheetReader": "registered by editor-command-host.js, which runs before this file",
-  "native-bridge/links-desktop.js|AtriumIntelUI": "registered by editor-command-host.js, which runs before this file",
+  "shell/project-io-staging/links-desktop.js|WaffleIntelUI": "registered by editor-command-host.js, which runs before this file",
 };
 
 // Whether a call's name loads. x is the caller's place on the page, for a page script. A page
@@ -501,7 +500,7 @@ const scripts = [...page.flatMap((e, x) => e.body == null ? [] : [{file: e.file,
   ...files.map(f => ({file: f, x: pageIndex.get(f)}))];
 for (const script of scripts) {
   const {file, body, line0} = script, text = body ?? source(file);
-  if (!/\b(?:need|appendOnLoad|prefetch|AtriumLazy)\b/.test(text)) continue;
+  if (!/\b(?:need|appendOnLoad|prefetch|WaffleLazy)\b/.test(text)) continue;
   const mine = body == null ? analysisOf(file) : analyze(body, file, line0);
   for (const call of mine.calls) {
     if (resolves(script, mine, call)) continue;

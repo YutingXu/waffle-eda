@@ -1,11 +1,11 @@
 "use strict";
 const assert=require("node:assert/strict");
 const {now,checkThroughput}=require("../analysis/timing-check.js");
-require("../../app/core/model.js");require("../../app/library/parts.js");require("../../app/schematic/sch-objects.js");require("../../app/checks/altium-rules.js");require("../../app/checks/net-intent.js");require("../../app/core/signals.js");require("../../app/checks/rules.js");require("../../app/pcb/pcb-appearance.js");require("../../app/pcb/pcb-edit.js");require("../../app/schematic/eco.js");require("../../app/schematic/sch-author.js");
-const A=Atrium,E=AtriumECO;
+require("../../app/kernel/model/model.js");require("../../app/packages/library/parts.js");require("../../app/packages/schematic-authoring/sch-objects.js");require("../../app/packages/drc/altium-rules.js");require("../../app/packages/insights/net-intent.js");require("../../app/kernel/model/signals.js");require("../../app/packages/drc/rules.js");require("../../app/packages/pcb-editing/pcb-appearance.js");require("../../app/packages/pcb-editing/pcb-edit.js");require("../../app/packages/eco-netlist/eco.js");require("../../app/packages/schematic-authoring/sch-author.js");
+const A=Waffle,E=WaffleECO;
 assert.equal(E.serialize({z:["b","a"],a:{k:1,b:3}}),E.serialize({a:{b:3,k:1},z:["b","a"]}));
 assert.deepEqual(JSON.parse(E.serialize({z:["b","a"]})).z,["b","a"]);
-const p=AtriumParts.example(),[s,b]=p.documents;
+const p=WaffleParts.example(),[s,b]=p.documents;
 const source=s.items.find(i=>i.ref==="R1"),target=b.items.find(i=>i.ref==="R1");
 const all=()=>E.preview(p,"*",b.id);
 const routed=b.items.filter(i=>i.kind==="track"||i.kind==="via");
@@ -40,15 +40,15 @@ assert.ok(!ambiguous.eco.rows.some(r=>r.link===source.link));
 b.items.pop();const current=all().eco;
 const bad={...current,rows:current.rows.map(r=>({...r,field:"__proto__"}))};
 assert.throws(()=>E.apply(p,bad),/Invalid/);
-const alien=AtriumParts.example();assert.throws(()=>E.apply(alien,current),/Choose/);
+const alien=WaffleParts.example();assert.throws(()=>E.apply(alien,current),/Choose/);
 console.log("PASS v1: deterministic Git serialization; selective ECO transfer and portable replay; immutable routed copper; stale, ambiguous, invalid and conflicting changes rejected atomically");
 
 // ---------------------------------------------------------------- ECO v2
-const W=AtriumSchAuthor;
+const W=WaffleSchAuthor;
 const byAction=(plan,a)=>plan.changes.filter(c=>c.action===a);
 const parts=d=>d.items.filter(i=>i.kind==="part");
 function scratch(){
-  const p=A.project("Scratch",AtriumParts.catalogue),[sch,pcb]=p.documents;
+  const p=A.project("Scratch",WaffleParts.catalogue),[sch,pcb]=p.documents;
   pcb.outline=[[0,0],[30,0],[30,20],[0,20]];
   const j=W.placePart(p,{def:"std-j2",x:0,y:0}),r=W.placePart(p,{def:"Resistor",x:20.32,y:0,value:"1 kΩ"}),c=W.placePart(p,{def:"std-c",x:40.64,y:0});
   W.addWire(p,{from:{designator:j.ref,pin:"1"},to:{designator:r.ref,pin:"1"}});
@@ -130,7 +130,7 @@ function scratch(){
 }
 // 4. Multi-gate parts: the gates are one footprint; pins take the net of the gate that owns them.
 {
-  const p=A.project("Gates",AtriumParts.catalogue),[sch,pcb]=p.documents;
+  const p=A.project("Gates",WaffleParts.catalogue),[sch,pcb]=p.documents;
   const g=s=>[[-2,0],[2,0]].map(([x,y],k)=>({number:String(s*2+k-1),name:"P"+(s*2+k-1),x:x*1.27,y,part:s}));
   p.library.push({id:"dual",name:"Dual",prefix:"U",value:"Dual",symbol:{parts:2,pins:[...g(1),...g(2),{number:"5",name:"V",x:0,y:2.54,part:0}],shapes:[]},
     footprint:{name:"DUAL",shapes:[],pads:[1,2,3,4,5].map(n=>({number:String(n),x:n,y:0,w:.6,h:.6,shape:"rect",angle:0}))}});
@@ -156,8 +156,8 @@ function scratch(){
   const plan=E.plan(p,{board:pcb.id});
   assert.ok(!plan.changes.some(x=>x.action==="netClass"||x.action==="diffPair"),"no class or pair rows");
   E.execute(p,plan);
-  assert.deepEqual(AtriumRules.netClasses(pcb,{project:p}).HS,["USB_N","USB_P"]);
-  assert.deepEqual(AtriumRules.diffPairs(pcb,{project:p}).map(x=>[x.name,x.positive,x.negative]),[["USB","USB_P","USB_N"]]);
+  assert.deepEqual(WaffleRules.netClasses(pcb,{project:p}).HS,["USB_N","USB_P"]);
+  assert.deepEqual(WaffleRules.diffPairs(pcb,{project:p}).map(x=>[x.name,x.positive,x.negative]),[["USB","USB_P","USB_N"]]);
   assert.equal(pcb.rules,undefined,"nothing was copied into the board rules");
   A.validate(p);
   assert.ok(!E.plan(p,{board:pcb.id}).changes.some(x=>x.action==="netClass"||x.action==="diffPair"));
@@ -166,7 +166,7 @@ function scratch(){
   W.addNetLabel(q,{text:"LINK_A",at:{designator:qr.ref,pin:"1"},diffPair:"LINK"});
   W.addNetLabel(q,{text:"LINK_B",at:{designator:qc.ref,pin:"2"},diffPair:"LINK"});
   E.execute(q,E.plan(q,{board:qb.id}));
-  assert.deepEqual(AtriumRules.diffPairs(qb,{project:q}).map(x=>[x.positive,x.negative]),[["LINK_A","LINK_B"]]);
+  assert.deepEqual(WaffleRules.diffPairs(qb,{project:q}).map(x=>[x.positive,x.negative]),[["LINK_A","LINK_B"]]);
   assert.ok([...E.plan(q,{board:qb.id}).issues].some(t=>/Polarity of LINK was assumed/.test(t)));
 }
 // 6. Update Schematic from PCB: designator swaps, comments and footprints flow back.
@@ -224,7 +224,7 @@ console.log("PASS v2: schematic from scratch to board in one ECO, dependencies, 
 }
 // H1 (gates). Scoped to one sheet, a part whose other gate is on another sheet keeps that gate's nets.
 {
-  const p=A.project("Gates2",AtriumParts.catalogue),[s1,pcb]=p.documents,s2=A.sheet("schematic","Two");p.documents.push(s2);
+  const p=A.project("Gates2",WaffleParts.catalogue),[s1,pcb]=p.documents,s2=A.sheet("schematic","Two");p.documents.push(s2);
   const g=k=>[[-2,0],[2,0]].map(([x,y],j)=>({number:String(k*2+j-1),name:"P",x:x*1.27,y,part:k}));
   p.library.push({id:"dual",name:"Dual",prefix:"U",value:"Dual",symbol:{parts:2,pins:[...g(1),...g(2)],shapes:[]},footprint:{name:"D",shapes:[],pads:[1,2,3,4].map(n=>({number:String(n),x:n,y:0,w:.6,h:.6,shape:"rect",angle:0}))}});
   W.placePart(p,{sheet:s1.id,def:"dual",x:0,y:0,designator:"U1"});W.placePart(p,{sheet:s2.id,def:"dual",x:0,y:0,designator:"U1B"});
@@ -234,7 +234,7 @@ console.log("PASS v2: schematic from scratch to board in one ECO, dependencies, 
 }
 // H2. add_wire never shorts what its route passes over: the other elbow, else a refusal.
 {
-  const p=A.project("Short",AtriumParts.catalogue),sch=p.documents[0],defs=()=>new Map(p.library.map(d=>[d.id,d]));
+  const p=A.project("Short",WaffleParts.catalogue),sch=p.documents[0],defs=()=>new Map(p.library.map(d=>[d.id,d]));
   const r1=W.placePart(p,{def:"std-r",x:0,y:0}),r3=W.placePart(p,{def:"std-r",x:15.24,y:0}),r2=W.placePart(p,{def:"std-r",x:20.32,y:10.16});
   W.addPowerPort(p,{net:"GND",at:{designator:r3.ref,pin:"1"}});
   const w=W.addWire(p,{from:{designator:r1.ref,pin:"2"},to:{designator:r2.ref,pin:"1"}});
@@ -253,7 +253,7 @@ console.log("PASS v2: schematic from scratch to board in one ECO, dependencies, 
 // M1. A footprint change on the bottom side uses the mirrored definition.
 {
   const {p,sch,pcb}=scratch();E.update(p,{board:pcb.id});
-  const bR=parts(pcb).find(i=>i.ref==="R1");AtriumPCBEdit.flip(pcb,p,[bR.id]);assert.equal(bR.layer,"Bottom");
+  const bR=parts(pcb).find(i=>i.ref==="R1");WafflePCBEdit.flip(pcb,p,[bR.id]);assert.equal(bR.layer,"Bottom");
   const big={...A.clone(p.library.find(d=>d.id==="std-r")),id:"r-1206",name:"R 1206"};big.footprint.name="R_1206";p.library.push(big);
   sch.items.find(i=>i.ref==="R1").def="r-1206";
   E.execute(p,E.plan(p,{board:pcb.id}));
@@ -286,7 +286,7 @@ console.log("PASS v2: schematic from scratch to board in one ECO, dependencies, 
 }
 // M6. Rooms need at least one added footprint and are not duplicated (rooms.js).
 {
-  require("../../app/pcb/rooms.js");
+  require("../../app/packages/pcb-editing/rooms.js");
   try{
     const {p,pcb}=scratch(),plan=E.plan(p,{board:pcb.id,rooms:true}),rooms=()=>pcb.rooms||[];
     for(const c of byAction(plan,"addComponent"))c.selected=false;
@@ -296,11 +296,11 @@ console.log("PASS v2: schematic from scratch to board in one ECO, dependencies, 
     const r2=E.execute(p,E.plan(p,{board:pcb.id,rooms:true}));
     assert.equal(rooms().length,1,"the sheet's room takes the new footprint");assert.equal(rooms()[0].members.length,4);
     assert.ok(/added to room/.test(r2.rows.find(x=>x.action==="room").message));A.validate(p);
-  }finally{delete globalThis.AtriumRooms;}
+  }finally{delete globalThis.WaffleRooms;}
 }
 // L1. "U1B" places gate B of U1.
 {
-  const p=A.project("Gate",AtriumParts.catalogue);
+  const p=A.project("Gate",WaffleParts.catalogue);
   const g=s=>[[-2,0],[2,0]].map(([x,y],k)=>({number:String(s*2+k-1),name:"P",x:x*1.27,y,part:s}));
   p.library.push({id:"dual",name:"Dual",prefix:"U",value:"Dual",symbol:{parts:2,pins:[...g(1),...g(2)],shapes:[]},footprint:{name:"D",shapes:[],pads:[1,2,3,4].map(n=>({number:String(n),x:n,y:0,w:.6,h:.6,shape:"rect",angle:0}))}});
   W.placePart(p,{def:"dual",x:0,y:0,designator:"U1"});
@@ -313,10 +313,10 @@ console.log("PASS v2: schematic from scratch to board in one ECO, dependencies, 
 {
   const {p,sch,pcb}=scratch();
   for(const l of sch.items)if(l.kind==="netlabel"&&l.text==="VOUT")l.netClass="PWR";
-  assert.deepEqual(AtriumRules.netClasses(pcb,{project:p}).PWR,["VOUT"],"live, without an update");
+  assert.deepEqual(WaffleRules.netClasses(pcb,{project:p}).PWR,["VOUT"],"live, without an update");
   for(const l of sch.items)if(l.kind==="netlabel"&&l.text==="VOUT")l.text="VSENSE";
   const r=E.update(p,{board:pcb.id});assert.equal(r.report.failed,0,JSON.stringify(r.report.rows.filter(x=>x.state==="failed")));
-  assert.deepEqual(AtriumRules.netClasses(pcb,{project:p}).PWR,["VSENSE"]);
+  assert.deepEqual(WaffleRules.netClasses(pcb,{project:p}).PWR,["VSENSE"]);
   assert.equal(E.plan(p,{board:pcb.id}).changes.length,0);
 }
 // L5. Giving an unlinked schematic part a link keeps its assembly-variant entry.
@@ -336,7 +336,7 @@ console.log("PASS v2: schematic from scratch to board in one ECO, dependencies, 
 }
 // M4. A board with 2,000 parts and 20,000 tracks validates within the test budget.
 {
-  const p=A.project("Big",AtriumParts.catalogue),[sch,pcb]=p.documents;
+  const p=A.project("Big",WaffleParts.catalogue),[sch,pcb]=p.documents;
   for(let n=0;n<2000;n++){const r=W.placePart(p,{def:"std-r",x:(n%40)*12.7,y:Math.floor(n/40)*7.62,designator:"R"+(n+1)});
     W.addNetLabel(p,{text:"N"+(n%700),at:{designator:r.ref,pin:"1"}});W.addNetLabel(p,{text:"M"+((n+1)%700),at:{designator:r.ref,pin:"2"}});}
   E.update(p,{board:pcb.id});
@@ -351,5 +351,31 @@ console.log("PASS v2: schematic from scratch to board in one ECO, dependencies, 
     return {ms};
   },"ECO validation took",1000);
   console.log("perf: plan "+planned.toFixed(1)+" ms, validate "+validated.toFixed(1)+" ms for "+plan.changes.length+" changes");
+}
+// Footprint-owned vias (kind: "via") and thermal vias (thermalVia: true) are excluded from ECO pad matching.
+{
+  const p=A.project("FootprintVias",WaffleParts.catalogue),[sch,pcb]=p.documents;
+  pcb.outline=[[0,0],[30,0],[30,20],[0,20]];
+  p.library.push({
+    id:"fp-via-part",name:"FPViaPart",prefix:"U",value:"FPVia",
+    symbol:{pins:[{number:"1",name:"A",x:-2.54,y:0},{number:"2",name:"B",x:2.54,y:0}],shapes:[]},
+    footprint:{name:"FP_VIA",shapes:[],pads:[
+      {number:"1",x:-2,y:0,w:.8,h:.8,shape:"rect",angle:0},
+      {number:"2",x:2,y:0,w:.8,h:.8,shape:"rect",angle:0},
+      {kind:"via",number:"9",x:0,y:0,w:.6,h:.6,diameter:.6,drill:.3,shape:"round",layer:"Multi",net:"GND"},
+      {number:"2",x:0,y:1,w:.6,h:.6,drill:.3,shape:"circle",layer:"Multi",thermalVia:true,net:"OTHER"}
+    ]}
+  });
+  const u=W.placePart(p,{def:"fp-via-part",x:0,y:0});
+  W.addNetLabel(p,{text:"SIG_A",at:{designator:u.ref,pin:"1"}});
+  W.addNetLabel(p,{text:"SIG_B",at:{designator:u.ref,pin:"2"}});
+  const plan=E.plan(p,{board:pcb.id});
+  assert.deepEqual([...plan.issues],[]);
+  const res=E.execute(p,plan);
+  assert.equal(res.failed,0,JSON.stringify(res.rows.filter(x=>x.state==="failed")));
+  assert.deepEqual(parts(pcb)[0].pinNets,{"1":"SIG_A","2":"SIG_B"});
+  assert.equal(E.plan(p,{board:pcb.id}).changes.length,0);
+  assert.deepEqual(E.preview(p,"*",pcb.id).issues,[]);
+  void sch;
 }
 console.log("PASS review fixes: scoped ECO keeps other nets (H1), wires refuse unintended joins (H2), bottom-side footprints mirror, pad rows wait for footprints, renames keep disconnected pads, rooms, gate designators, net classes follow renames, variants re-keyed, cutouts kept");

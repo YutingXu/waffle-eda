@@ -7,15 +7,15 @@ const url=pathToFileURL(path.resolve(__dirname,"../../app/index.html")).href;
 const source=fs.readFileSync(path.join(__dirname,"../fixtures/import/review/proto/p.kicad_pcb"),"utf8");
 async function ready(page) {
   await page.goto(url);
-  await page.waitForFunction(()=>!!globalThis.AtriumNavHost);
+  await page.waitForFunction(()=>!!globalThis.WaffleNavHost);
   await page.evaluate(async()=>{
-    await AtriumLazy.need("AtriumForeignDrafts");
+    await WaffleLazy.need("WaffleForeignDrafts");
     const h=globalThis.qaHost={revision:()=>h.rev,project:()=>h.model,importSession:()=>h.pending,
       isDirty:()=>h.dirty,info:()=>{},rev:0,dirty:true,saves:0,
-      async saveProject(){h.saves++;if(h.saveResult){await AtriumForeignDrafts.retire(h.pending);h.pending=null;h.dirty=false;}return h.saveResult;},
+      async saveProject(){h.saves++;if(h.saveResult){await WaffleForeignDrafts.retire(h.pending);h.pending=null;h.dirty=false;}return h.saveResult;},
       async restoreImportSession({pending,model,entries}){
         h.model=model;h.pending=pending;h.entries=entries;
-        AtriumImportReports.installRetained(AtriumNavHost.fileSession(),entries);return true;
+        WaffleImportReports.installRetained(WaffleNavHost.fileSession(),entries);return true;
       }};
   });
 }
@@ -23,41 +23,41 @@ module.exports=async function run(browser) {
   const context=await browser.newContext(), first=await context.newPage();
   try {
     await ready(first);
-    assert.equal(await first.evaluate(()=>typeof globalThis.AtriumFolderCopperWorkerSource),"undefined");
+    assert.equal(await first.evaluate(()=>typeof globalThis.WaffleFolderCopperWorkerSource),"undefined");
     const begun=await first.evaluate(async text=>{
-      const parser=await AtriumLazy.need("AtriumTranslatorClient"), data=new TextEncoder().encode(text);
+      const parser=await WaffleLazy.need("WaffleTranslatorClient"), data=new TextEncoder().encode(text);
       const parsed=await parser.import([{name:"Source.kicad_pcb",bytes:data}],{translator:"kicad"});
-      await AtriumLazy.need("AtriumPerformanceDiagnostics");
-      const recording=AtriumDiagnostics.startPerformance();
+      await WaffleLazy.need("WafflePerformanceDiagnostics");
+      const recording=WaffleDiagnostics.startPerformance();
       const ids=parsed.model.documents.map(d=>d.id), scopes=[], writes=[];
-      const storage=AtriumFolderDrafts.storage, write=storage.write.bind(storage);
+      const storage=WaffleFolderDrafts.storage, write=storage.write.bind(storage);
       storage.write=(...args)=>{writes.push((args[4] || []).filter(row=>row.id.endsWith("/source")).length);return write(...args);};
       for(const id of ["draft-alpha","draft-bravo"]) {
         const pending={id,kind:"foreign",sourceKey:"same-source",nativeKey:"opaque-binding",sourceLabel:"Source.kicad_pcb",state:"unsaved",name:"Same",translator:"kicad",formatLabel:"KiCad",grant:"never-store"};
         const entry={id,scopeId:id,adopted:true,names:["Source.kicad_pcb"],documents:ids,report:parsed.report,provenance:parsed.provenance};
-        const model={...parsed.model,name:"Same"}, stamp=await AtriumForeignDrafts.begin({pending,model,entries:[entry]});
+        const model={...parsed.model,name:"Same"}, stamp=await WaffleForeignDrafts.begin({pending,model,entries:[entry]});
         scopes.push(stamp);
         if(id==="draft-bravo"){
           qaHost.pending=pending;qaHost.model=model;qaHost.entries=[entry];
-          AtriumImportReports.installRetained(AtriumNavHost.fileSession(),[entry]);
+          WaffleImportReports.installRetained(WaffleNavHost.fileSession(),[entry]);
           model.documents[0].name="Edited before crash";qaHost.rev++;
-          await AtriumForeignDrafts.flush(qaHost);
-          const prefs=await AtriumLazy.need("AtriumPrefs"), timer=globalThis.setTimeout, delays=[];
+          await WaffleForeignDrafts.flush(qaHost);
+          const prefs=await WaffleLazy.need("WafflePrefs"), timer=globalThis.setTimeout, delays=[];
           try {
             globalThis.setTimeout=(_fn,ms)=>{delays.push(ms);return 0;};
-            prefs.set("general.autosaveMinutes",7);AtriumForeignDrafts.schedule(qaHost);
-            prefs.set("general.autosaveMinutes",1);AtriumForeignDrafts.configure(qaHost);
-            prefs.set("general.autosave",false);AtriumForeignDrafts.configure(qaHost);
+            prefs.set("general.autosaveMinutes",7);WaffleForeignDrafts.schedule(qaHost);
+            prefs.set("general.autosaveMinutes",1);WaffleForeignDrafts.configure(qaHost);
+            prefs.set("general.autosave",false);WaffleForeignDrafts.configure(qaHost);
             if(delays.length!==2 || delays[0]<410000 || delays[0]>420000 || delays[1]<50000 || delays[1]>60000)
               throw Error("Pending foreign edits did not follow the live autosave interval and enable switch: "+delays);
           } finally {
             globalThis.setTimeout=timer;prefs.set("general.autosaveMinutes",5);prefs.set("general.autosave",true);
           }
-          const earlier=await AtriumForeignDrafts.resolveClose(qaHost,pending,"discard",true);
-          if(!earlier || !await AtriumForeignDrafts.finishReview(qaHost,pending.id,false))throw Error("Canceling aggregate Quit failed");
+          const earlier=await WaffleForeignDrafts.resolveClose(qaHost,pending,"discard",true);
+          if(!earlier || !await WaffleForeignDrafts.finishReview(qaHost,pending.id,false))throw Error("Canceling aggregate Quit failed");
         }
       }
-      const editor=AtriumNavHost, previous=editor.project(), originalPost=Worker.prototype.postMessage;
+      const editor=WaffleNavHost, previous=editor.project(), originalPost=Worker.prototype.postMessage;
       let cancelled=false;
       Worker.prototype.postMessage=function(message,...transfer) {
         const sent=originalPost.call(this,message,...transfer);
@@ -74,8 +74,8 @@ module.exports=async function run(browser) {
       } finally {
         Worker.prototype.postMessage=originalPost;
       }
-      const heads=await AtriumFolderDrafts.storage.list("foreign-import-v1");
-      const counts=AtriumDiagnostics.performanceSnapshot().rows.find(r=>r.component==="autosave" && r.operation==="save")?.counts;
+      const heads=await WaffleFolderDrafts.storage.list("foreign-import-v1");
+      const counts=WaffleDiagnostics.performanceSnapshot().rows.find(r=>r.component==="autosave" && r.operation==="save")?.counts;
       recording.stop();
       return {writes,scopes,counts,ids:heads.map(h=>h.writer).sort(),safe:heads.every(h=>!("grant" in h.pending) && !("sourceFile" in h.pending))};
     },source);
@@ -84,24 +84,24 @@ module.exports=async function run(browser) {
     assert.equal(begun.counts.cancelled,1,"aborted foreign capture does not finish as a private write");
     assert.equal(begun.counts.durable,0);
     assert.equal(new Set(begun.scopes).size,2);assert.deepEqual(begun.ids,["draft-alpha","draft-bravo"]);assert.ok(begun.safe);
-    assert.equal(await first.evaluate(()=>typeof globalThis.AtriumFolderCopperWorkerSource),"string");
+    assert.equal(await first.evaluate(()=>typeof globalThis.WaffleFolderCopperWorkerSource),"string");
     await first.evaluate(()=>{for(const key of Object.keys(localStorage)) if(key.startsWith("waffle-foreign-draft:")) localStorage.removeItem(key);});
     await first.close();
     const page=await context.newPage();await ready(page);
     const result=await page.evaluate(async()=>{
-      const D=AtriumForeignDrafts,h=qaHost,heads=await AtriumAutosave.foreignHeads(),outcome=[];
+      const D=WaffleForeignDrafts,h=qaHost,heads=await WaffleAutosave.foreignHeads(),outcome=[];
       if(heads.length!==2)throw Error("IndexedDB discovery did not recover both imports after local storage was cleared");
       const first=heads.find(row=>row.writer==="draft-alpha");
       // Display metadata is never trusted as restored source or grant authority.
       const tampered={...first,pending:{...first.pending,sourceKey:"a-forged-offer"}};
-      await AtriumLazy.need("AtriumPerformanceDiagnostics");
-      const recording=AtriumDiagnostics.startPerformance();
+      await WaffleLazy.need("WafflePerformanceDiagnostics");
+      const recording=WaffleDiagnostics.startPerformance();
       if(!await D.restore(tampered,h))throw Error("Untouched import could not recover");
-      const load=AtriumDiagnostics.performanceSnapshot().rows.find(r=>r.component==="project" && r.operation==="load")?.counts;
+      const load=WaffleDiagnostics.performanceSnapshot().rows.find(r=>r.component==="project" && r.operation==="load")?.counts;
       recording.stop();
       const baseline={name:h.model.documents[0].name,key:h.pending.sourceKey,original:h.entries[0].provenance.files[0].sha256,
-        raw:await AtriumImportSidecars.sha(h.entries[0].provenance.files[0].bytes),status:AtriumForeignDraftUI.status(h.pending)};
-      const known=()=>AtriumFolderDrafts.storage.list("foreign-import-v1");
+        raw:await WaffleImportSidecars.sha(h.entries[0].provenance.files[0].bytes),status:WaffleForeignDraftUI.status(h.pending)};
+      const known=()=>WaffleFolderDrafts.storage.list("foreign-import-v1");
       h.saveResult=false;
       const one=D.review(h),two=D.review(h);
       if(one!==two)throw Error("Double quit prompted twice");
@@ -131,7 +131,7 @@ module.exports=async function run(browser) {
     assert.equal(result.load.completed,1);
     assert.equal(result.load.visible,0,"a restored project is ready before any view is measured");
     assert.deepEqual(result.outcome,[false,false,1,2,false,1,1,true,0,2]);
-    assert.equal(await page.evaluate(()=>typeof globalThis.AtriumFolderCopperWorkerSource),"undefined");
+    assert.equal(await page.evaluate(()=>typeof globalThis.WaffleFolderCopperWorkerSource),"undefined");
   } finally {await context.close();}
 };
 if(require.main===module) (async()=>{

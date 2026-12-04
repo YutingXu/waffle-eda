@@ -16,7 +16,7 @@
   "stores/theme-v1.atrium-theme.json": "1073117b39c2d3b2e1d300e2499dbdb41cd962f37196afa5a02dbaedf06dd6c8"
  },
  "folder": {
-  "contract": "b97dd1f21ec1e21e4c92a9a7472011c6802affed79d930f8c762318fc57e4e5d",
+  "contract": "174c6eaa980483fa742e19da2cfd1ba49ea7a9f59ad0495edf1633cc5e3c0f90",
   "files": {
    "native/tests/folder-transaction/additive.json": "717b36e415c53491c0cbfc97b67414278fa68edc7bd846dcebfafbcc5a76f45c",
    "tests/fixtures/format-2/apricot-rule-scope-freeze.json": "f46d86e31ce382a003c33f7d78d9a46e9e9645897a0008ffc0d9c68f630736b2",
@@ -159,6 +159,16 @@
    "contract": "b97dd1f21ec1e21e",
    "version": "2.0",
    "why": "optional schematic curve and directive fields; schematic-curves fixture"
+  },
+  {
+   "contract": "7574d21ae1c5beb6",
+   "version": "2.0",
+   "why": "rename Atrium code globals to Waffle in the guarded sources; native bytes, schema and fixtures unchanged"
+  },
+  {
+   "contract": "174c6eaa980483fa",
+   "version": "2.0",
+   "why": "move the guarded format-2 and records sources into app/kernel/ and app/packages/; native bytes, schema and fixtures unchanged"
   }
  ],
  "history": [

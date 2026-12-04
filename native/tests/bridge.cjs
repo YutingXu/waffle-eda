@@ -13,18 +13,18 @@ async function main() {
   const bridgeSource = fs.readFileSync(path.join(__dirname, "../bridge.js"), "utf8");
   const child = {...window, top: window};
   vm.runInNewContext(bridgeSource, {window: child, File, atob, btoa, Uint8Array, CustomEvent});
-  assert.equal(child.AtriumHost, undefined, "the WebKit bridge is available only to the top frame");
+  assert.equal(child.WaffleHost, undefined, "the WebKit bridge is available only to the top frame");
   window.top = window;
   vm.runInNewContext(bridgeSource, {window, File, atob, btoa, Uint8Array, CustomEvent});
   const gtk = {...window};
-  delete gtk.AtriumHost;
+  delete gtk.WaffleHost;
   gtk.top = gtk;
   const authenticated = [];
   vm.runInNewContext(bridgeSource, {window: gtk, File, atob, btoa, Uint8Array, CustomEvent, __waffleTopFramePost: s => authenticated.push(JSON.parse(s))});
-  gtk.AtriumHost.setDirty(true, "Fixture");
+  gtk.WaffleHost.setDirty(true, "Fixture");
   assert.equal(authenticated[0].action, "dirty", "GTK sends top-frame requests on its bound native channel");
-  const host = window.AtriumHost;
-  const reply = (result,error) => window.__atriumReceive(calls.at(-1).id,result,error);
+  const host = window.WaffleHost;
+  const reply = (result,error) => window.__waffleReceive(calls.at(-1).id,result,error);
 
   assert.equal(calls.length,0);
   const diagnostics=host.supportDiagnostics();
@@ -103,8 +103,8 @@ async function main() {
   const staleCompare=host.gitHead(),lookupId=calls.at(-1).id;assert.equal(calls.at(-1).token,"copy");
   const late=host.folderAdopt({grant:"stale-selected-copy"}),saveId=calls.at(-1).id;
   host.clearProjectPath();assert.equal(calls.at(-1).action,"clearGitProject");
-  window.__atriumReceive(lookupId,{revision:commit},null);await assert.rejects(staleCompare,/active project changed/);
-  window.__atriumReceive(saveId,true,null);await assert.rejects(late,/active project changed/);
+  window.__waffleReceive(lookupId,{revision:commit},null);await assert.rejects(staleCompare,/active project changed/);
+  window.__waffleReceive(saveId,true,null);await assert.rejects(late,/active project changed/);
   assert.equal(host.folderGitGrant,null);
 
   const denied=host.folderAdopt({grant:"unselected"});reply(null,"Folder grant expired.");

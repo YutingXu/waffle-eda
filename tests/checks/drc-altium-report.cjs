@@ -6,7 +6,7 @@
 // readings are in altium-reports-reva.json (tests/support/altium-reports.cjs).
 //
 // The board is imported as File › Import › Altium does (PrjPcb + SchDoc + PcbDoc) with "Use the
-// board's rules", and checked as Tools › Design Rule Check does (AtriumDRC.batch, the imported batch
+// board's rules", and checked as Tools › Design Rule Check does (WaffleDRC.batch, the imported batch
 // check selection, plus the editor's extra checks from drc-fixes.js). Then, per rule of Altium's report:
 //   1. the rule maps to one source rule record and to the Waffle rule converted from it;
 //   2. the converted parameters equal the ones Altium printed (Gap, Min, Max, Preferred, Minimum ...);
@@ -19,14 +19,14 @@
 // (or a new divergence) fails until the list is updated.
 // Run: node tests/checks/drc-altium-report.cjs   (or scripts/test-jsc.sh drc-altium-report)
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
-globalThis.CFB = require("../../app/vendor/cfb.min.js");
+globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 const {appFile} = require("../support/app-source-paths.cjs");
 for (const f of ["model", "parts", "spatial", "sch-objects", "hierarchy", "net-ties", "multichannel", "messages", "erc", "board-shape", "board-shape-sources",
   "stackup", "impedance", "pcb-pours", "pcb-appearance", "pcb-text-rich", "pcb-text", "rigid-flex", "altium-rules", "pcb-draw", "component-classes",
   "net-intent", "signals", "query", "rules", "viastack", "polygon-pour", "import-link", "source-file", "sch-import", "pcb-import", "io", "connectivity",
   "import-rules", "drc", "drc-pours", "drc-fixes", "mask-openings", "dfm"]) require(appFile(f + ".js"));
-const REPORTS = require("../support/altium-reports.cjs"), MIL = REPORTS.MIL, A = Atrium;
+const REPORTS = require("../support/altium-reports.cjs"), MIL = REPORTS.MIL, A = Waffle;
 const ref = REPORTS.reference();
 const FIX = path.join(__dirname, "../fixtures/altium/pidp11-io-expander");
 
@@ -62,19 +62,19 @@ const KNOWN = {
 
 // ---------------------------------------------------------------- import and check as the editor does
 const FILES = ["PCB-PiDP11IOExpander.PrjPcb", "PiDP11IOExpander.SchDoc", "PiDP11IOExpander.PcbDoc"];
-const read = FILES.map(name => AtriumIO.read(name, new Uint8Array(fs.readFileSync(path.join(FIX, name)))));
+const read = FILES.map(name => WaffleIO.read(name, new Uint8Array(fs.readFileSync(path.join(FIX, name)))));
 const p = A.project("PiDP-11 I/O Expander"); p.documents = []; p.library = [];
 for (const r of read) { p.documents.push(...(r.documents || [])); p.library.push(...(r.library || [])); }
 const manifest = read.find(r => r.manifest)?.manifest;
 if (manifest?.parameters) p.parameters = {...manifest.parameters};
-AtriumImportLink.reconcile(p, p.documents);
+WaffleImportLink.reconcile(p, p.documents);
 A.validate(p);
 const pcb = p.documents.find(d => d.kind === "pcb"), defs = new Map(p.library.map(d => [d.id, d]));
 assert.equal(pcb.sourceSha256, "1ff7234670ec5e20092d23ecf0cd5e7380e842ef7efff2b5cb992f53f84c9c69", "the board Altium checked");
-AtriumImportRules.apply(pcb, p, defs);
-const rules = AtriumRules.stored(pcb, p);
-const result = AtriumDRC.batch(pcb, defs, rules, {connections: () => AtriumConnectivity.inspect(pcb, defs, undefined, {project: p}), project: p, limit: 5000});
-AtriumDRCFixes.augment(result, pcb, defs, {limit: 5000});
+WaffleImportRules.apply(pcb, p, defs);
+const rules = WaffleRules.stored(pcb, p);
+const result = WaffleDRC.batch(pcb, defs, rules, {connections: () => WaffleConnectivity.inspect(pcb, defs, undefined, {project: p}), project: p, limit: 5000});
+WaffleDRCFixes.augment(result, pcb, defs, {limit: 5000});
 
 // ---------------------------------------------------------------- 1. map report rows to source records and Waffle rules
 const KIND = {"Clearance Constraint": "Clearance", "Short-Circuit Constraint": "ShortCircuit", "Un-Routed Net Constraint": "UnRoutedNet",
@@ -138,7 +138,7 @@ assert.deepEqual(extra.map(r => r.id).sort(), Object.keys(KNOWN.waffleOnly).sort
 for (const r of extra) assert.equal(r.count, 0, KNOWN.waffleOnly[r.id] + " finds nothing Altium would flag: " + r.count);
 for (const [type, title] of Object.entries(KNOWN.optIn)) {
   const asked = {rules: [], violations: [], total: 0, stats: {ms: 0}};
-  AtriumDRCFixes.augment(asked, pcb, defs, {types: [type], limit: 5000});
+  WaffleDRCFixes.augment(asked, pcb, defs, {types: [type], limit: 5000});
   assert.ok(asked.rules.some(r => r.id === "atrium-" + type), title + " runs when asked for");
   assert.equal(asked.violations.length, 0, title + " finds nothing Altium would flag: " + JSON.stringify(asked.violations.map(v => v.title)));
 }
@@ -152,7 +152,7 @@ const altiumSlivers = ref.drc.listed.filter(v => v.rule === "Minimum Solder Mask
 assert.equal(altiumSlivers.length, 15); assert.ok(altiumSlivers.every(v => v.waived && v.limitMil === sliverGap));
 const pairKey = (a, b, side) => [a, b].sort().join(" ") + " " + side;
 const want = new Map(altiumSlivers.map(v => [pairKey(v.objects[0].name, v.objects[1].name, /Bottom/.test(v.objects[0].layer) ? "bottom" : "top"), v.actualMil]));
-const dfm = AtriumDFM.run(pcb, defs, {maskWeb: sliverGap * MIL}, {checks: ["maskWeb"], project: p});
+const dfm = WaffleDFM.run(pcb, defs, {maskWeb: sliverGap * MIL}, {checks: ["maskWeb"], project: p});
 const have = new Map(dfm.issues.map(i => {
   const m = /between Pad (\S+) and Pad (\S+) on the (top|bottom)/.exec(i.text);
   assert.ok(m, "mask web message names two pads: " + i.text);
@@ -166,7 +166,7 @@ assert.deepEqual(sliverDiffs, [], "mask slivers differ from Altium's report");
 assert.equal((pcb.drcWaivers || []).length, KNOWN.waiversImported, "Altium's saved waivers on import");
 
 // ---------------------------------------------------------------- 6. ERC
-const erc = AtriumERC.run(p);
+const erc = WaffleERC.run(p);
 assert.deepEqual(ref.erc.messages, []); assert.ok(ref.erc.notes.some(n => /No Violations Found/.test(n)));
 assert.equal(erc.counts.Fatal + erc.counts.Error + erc.counts.Warning, ref.erc.messages.length,
   "ERC: Altium found no violations; Waffle: " + JSON.stringify(erc.messages.filter(m => m.class !== "Info").map(m => [m.class, m.check, m.text])));

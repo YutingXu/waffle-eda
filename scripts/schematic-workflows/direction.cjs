@@ -20,15 +20,15 @@ async function edit(page, source) {
   assert.deepEqual(choices.slice().sort(), ["bidirectional", "input", "output", "unspecified"]);
   await field.selectOption("output");
   const state = await page.evaluate(async source => {
-    await AtriumLazy.need("AtriumAltiumExport");
-    const h = AtriumNavHost, item = h.doc().items.find(i => i.id === source.item);
-    const r = AtriumAltiumExport.exportSchematic(h.project(), h.doc());
+    await WaffleLazy.need("WaffleAltiumExport");
+    const h = WaffleNavHost, item = h.doc().items.find(i => i.id === source.item);
+    const r = WaffleAltiumExport.exportSchematic(h.project(), h.doc());
     return {kind: item.kind, io: item.io, reported: r.diagnostics.some(n => /off-sheet connector direction output was dropped/i.test(n))};
   }, source);
   assert.deepEqual(state, {kind: "offsheet", io: "output", reported: true});
   await field.selectOption("unspecified");
   assert.ok(await page.evaluate(id => {
-    const item = AtriumNavHost.doc().items.find(i => i.id === id);
+    const item = WaffleNavHost.doc().items.find(i => i.id === id);
     return item && !Object.hasOwn(item, "io");
   }, source.item), "The neutral direction did not restore the optional default on the same object.");
   return {ioEdit: true, altiumDirectionLoss: true};

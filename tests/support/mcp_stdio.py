@@ -85,7 +85,7 @@ class Client:
 
     def initialize(self):
         result = self.request("initialize", {"protocolVersion": "2025-06-18",
-                              "clientInfo": {"name": "AtriumTests", "version": "1"},
+                              "clientInfo": {"name": "WaffleTests", "version": "1"},
                               "capabilities": {}})["result"]
         self.assertEqual(result["protocolVersion"], "2025-06-18")
         self.assertIn("tools", result["capabilities"])
@@ -285,7 +285,7 @@ class StdioReaderTests(unittest.TestCase):
         self.assertEqual(messages, [
             {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
                 "protocolVersion": "2025-06-18",
-                "clientInfo": {"name": "AtriumTests", "version": "1"},
+                "clientInfo": {"name": "WaffleTests", "version": "1"},
                 "capabilities": {}}},
             {"jsonrpc": "2.0", "method": "notifications/initialized"},
         ])

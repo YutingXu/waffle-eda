@@ -1,10 +1,10 @@
 "use strict";
-// Lasso selection (app/editor/lasso.js): fully-inside test for concave outlines, the selection filter, and Shift/Ctrl modes.
+// Lasso selection (app/packages/editor-tools/lasso.js): fully-inside test for concave outlines, the selection filter, and Shift/Ctrl modes.
 const assert = require("node:assert/strict");
-require("../../app/core/model.js");
-require("../../app/core/geometry.js");
-require("../../app/editor/lasso.js");
-const L = globalThis.AtriumLasso;
+require("../../app/kernel/model/model.js");
+require("../../app/shared/geometry-graphics/geometry.js");
+require("../../app/packages/editor-tools/lasso.js");
+const L = globalThis.WaffleLasso;
 // A "C" shape: concave on the right.
 const C = [[0, 0], [10, 0], [10, 3], [3, 3], [3, 7], [10, 7], [10, 10], [0, 10]];
 assert.ok(L.contains(C, [1, 5]) && !L.contains(C, [6, 5]) && L.contains(C, [8, 1]));

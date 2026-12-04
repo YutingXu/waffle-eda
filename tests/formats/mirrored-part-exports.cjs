@@ -1,12 +1,12 @@
 "use strict";
 // A PCB part's own `mirror` flag reflects its footprint about local Y (pcb-appearance.js padTurn,
-// Atrium.drillCore). Every writer that places footprint-local geometry must put each pad, slot,
+// Waffle.drillCore). Every writer that places footprint-local geometry must put each pad, slot,
 // curved region, text anchor and body where the board draws it: KiCad, IPC-2581, STEP, EasyEDA
 // Standard and Pro, Altium and IDF. The mirror keeps lettering readable: the board moves only the
 // text anchor (pcb-appearance.js placeText). Each check runs with the part at 0°, 30° and 90°.
 // At 0° the part has a pad at local x = +4 placed at x = 20 and mirrored, so its copper is at x = 16.
 const assert = require("node:assert/strict");
-globalThis.CFB = require("../../app/vendor/cfb.min.js");
+globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const n of ["model", "parts", "sch-objects", "hierarchy", "spatial", "board-shape", "board-shape-editing", "board-shape-sources",
   "net-intent", "signals", "altium-rules", "pcb-draw", "component-classes", "query", "rules", "project-rules", "pcb-pours", "pcb-appearance", "stackup",
@@ -14,7 +14,7 @@ for (const n of ["model", "parts", "sch-objects", "hierarchy", "spatial", "board
   "pcb-import", "sexpr", "import-easyeda", "import-link", "io", "import-rules", "translator-table", "translator-registry", "translator-provenance",
   "translator-adapters", "translators", "zip", "fab-outputs", "ipc2581", "step-export", "kicad-export", "export-easyeda", "export-easyeda-standard",
   "export-easyeda-pro", "altium-export", "pcb-edit", "mcad-xml", "mcad", "mcad-idx", "mcad-idf"]) require(require("../support/app-source-paths.cjs").appFile(n + ".js"));
-const A = Atrium, L = AtriumResolvedLand, S = AtriumBoardShape, PCB = AtriumPCBAppearance;
+const A = Waffle, L = WaffleResolvedLand, S = WaffleBoardShape, PCB = WafflePCBAppearance;
 const near = (a, b, tol = 1e-4) => assert.ok(Math.abs(a - b) <= tol, a + " differs from " + b);
 const nearPoint = (p, q, tol) => { near(p[0], q[0], tol); near(p[1], q[1], tol); };
 const turn = a => ((a % 360) + 360) % 360;
@@ -79,7 +79,7 @@ for (const angle of [0, 30, 90]) {
 
   // ---- KiCad: footprint-local pads (no mirror flag), oval drills and readable text ----------------
   {
-    const text = AtriumKiCad.exportBoard(project, doc).content;
+    const text = WaffleKiCad.exportBoard(project, doc).content;
     const fpAt = /\(footprint[^\n]*\n\s*\(at ([-\d.]+) ([-\d.]+)(?: ([-\d.]+))?\)/.exec(text), origin = {x: +fpAt[1], y: +fpAt[2], angle: -(+fpAt[3] || 0)};
     const padOf = number => {
       const line = new RegExp('\\(pad "' + number + '" [^\\n]*').exec(text)[0];
@@ -104,14 +104,14 @@ for (const angle of [0, 30, 90]) {
     assert.doesNotMatch(label[0], /\bmirror\b/, at + "the mirrored part's text stays readable");
     // Axis-aligned slots keep the pad rotation and size the oval along the matching pad axis.
     if (!angle) for (const [slotAngle, drill] of [[0, "(drill oval 3 0.6)"], [90, "(drill oval 0.6 3)"], [-90, "(drill oval 0.6 3)"], [180, "(drill oval 3 0.6)"]]) {
-      const d = design(false, slotAngle), out = AtriumKiCad.exportBoard(d.project, d.doc).content;
+      const d = design(false, slotAngle), out = WaffleKiCad.exportBoard(d.project, d.doc).content;
       assert.match(out, new RegExp('\\(pad "2" thru_hole oval \\(at -4 0\\) \\(size 4 2\\) ' + drill.replace(/[()]/g, "\\$&")), "a capsule is KiCad's oval");
     }
   }
 
   // ---- IPC-2581: the placed package pins land on the pad features -------------------------------
   {
-    const X = AtriumIPC2581, r = X.build(project, doc, {date: new Date(2026, 0, 1)});
+    const X = WaffleIPC2581, r = X.build(project, doc, {date: new Date(2026, 0, 1)});
     assert.ok(X.check(r.content).ok, JSON.stringify(X.check(r.content).errors));
     const tree = X.parse(r.content), all = (node, name, out = []) => { if (node.name === name) out.push(node); for (const c of node.children) all(c, name, out); return out; };
     const child = (node, name) => node.children.find(c => c.name === name), loc = node => [+child(node, "Location").attrs.x, +child(node, "Location").attrs.y];
@@ -128,13 +128,13 @@ for (const angle of [0, 30, 90]) {
 
   // ---- STEP: the generated body is the reflected package outline --------------------------------
   {
-    const part = AtriumSTEP.model(project, doc.id, {}).parts.find(p => p.id === "p1"), m = part.matrix;
+    const part = WaffleSTEP.model(project, doc.id, {}).parts.find(p => p.id === "p1"), m = part.matrix;
     const corners = part.body.loops[0].flatMap(e => [e.a, e.b]).map(([x, y]) => [m[0] * x + m[4] * y + m[12], -(m[1] * x + m[5] * y + m[13])]);
     A.bounds(corners).forEach((v, k) => near(v, pkg[k]));
   }
 
   // ---- EasyEDA Standard and Pro ------------------------------------------------------------------
-  const files = edition => AtriumEasyEDAExport.export(project, {edition, scope: "document", documentId: doc.id}, {add() {}}).files;
+  const files = edition => WaffleEasyEDAExport.export(project, {edition, scope: "document", documentId: doc.id}, {add() {}}).files;
   {
     const std = JSON.parse(files("standard").find(f => f.name.endsWith(".json")).text), U = .254;
     const origin = std.canvas.split("~").slice(16, 18).map(Number), mm = (x, y) => [(+x - origin[0]) * U, (+y - origin[1]) * U];
@@ -145,7 +145,7 @@ for (const angle of [0, 30, 90]) {
     sameAngle(-(+stdPads.find(f => f[8] === "3")[11]), placed[2].angle);
   }
   {
-    const zip = AtriumImportFormats.unzip(files("pro")[0].bytes), rows = name => AtriumImportFormats.utf8(zip.get(name)).trim().split("\n").map(l => JSON.parse(l));
+    const zip = WaffleImportFormats.unzip(files("pro")[0].bytes), rows = name => WaffleImportFormats.utf8(zip.get(name)).trim().split("\n").map(l => JSON.parse(l));
     const board = rows([...zip.keys()].find(k => k.endsWith(".epcb"))).find(r => r[0] === "COMPONENT"), footprint = [...zip.keys()].find(k => k.endsWith(".efoo"));
     // Pro angles are counter-clockwise with Y up.
     sameAngle(-board[6], angle);
@@ -161,7 +161,7 @@ for (const angle of [0, 30, 90]) {
 
   // ---- Altium PcbDoc: pads, holes, the exact curved region and readable text ----------------------
   {
-    const out = AtriumAltiumExport.exportBoard(project, doc), MIL = .0254, val = s => parseFloat(s);
+    const out = WaffleAltiumExport.exportBoard(project, doc), MIL = .0254, val = s => parseFloat(s);
     const xy = (x, y) => [val(x) * MIL - out.offset[0], -(val(y) * MIL + out.offset[1])];
     const pins = records(out.content, "Pad");
     for (const [i, p] of pads.entries()) {
@@ -193,18 +193,18 @@ for (const angle of [0, 30, 90]) {
 
   // ---- IDF: the package outline of a mirrored part is reflected ----------------------------------
   {
-    const w = AtriumIDF.write(project, doc, {date: "2026-11-19T12:00:00Z"});
+    const w = WaffleIDF.write(project, doc, {date: "2026-11-19T12:00:00Z"});
     const place = /"FP" "(d1[^"]*)" "U1"\n([-\d.]+) ([-\d.]+) 0 ([-\d.]+) TOP/.exec(w.emn.text);
     assert.match(place[1], /_mirrored$/, at + "the reflected outline is its own package");
     const body = new RegExp('\\.ELECTRICAL\\n"FP" "' + place[1] + '" MM [\\d.]+\\n([\\s\\S]*?)\\.END_ELECTRICAL').exec(w.emp.text)[1];
     const frame = {x: +place[2], y: -place[3], angle: -place[4]};
     const corners = body.trim().split("\n").map(l => l.trim().split(/\s+/).map(Number)).map(r => A.world([r[1], -r[2]], frame));
     A.bounds(corners).forEach((v, k) => near(v, pkg[k], 1e-3));
-    assert.deepEqual(AtriumMCAD.compare(project, doc, AtriumIDF.read(w.emn.text, w.emp.text)).map(x => x.label), [], at + "reading it back proposes nothing");
+    assert.deepEqual(WaffleMCAD.compare(project, doc, WaffleIDF.read(w.emn.text, w.emp.text)).map(x => x.label), [], at + "reading it back proposes nothing");
     // IDX uses the same reflected outline (mcad-idx.js footprintOutline).
-    const idx = AtriumIDX.footprintOutline({defs: new Map([["d1", project.library[0]]])}, {def: "d1", ref: "U1", mirror: true});
+    const idx = WaffleIDX.footprintOutline({defs: new Map([["d1", project.library[0]]])}, {def: "d1", ref: "U1", mirror: true});
     A.bounds(idx.map(([x, y]) => A.world([x, y], {x: item.x, y: item.y, angle}))).forEach((v, k) => near(v, pkg[k], 1e-3));
-    assert.deepEqual(AtriumMCAD.compare(project, doc, AtriumIDX.read(AtriumIDX.baseline(project, doc, {date: "2026-11-19T12:00:00"}).text)).map(x => x.label), []);
+    assert.deepEqual(WaffleMCAD.compare(project, doc, WaffleIDX.read(WaffleIDX.baseline(project, doc, {date: "2026-11-19T12:00:00"}).text)).map(x => x.label), []);
   }
 }
 
@@ -216,11 +216,11 @@ for (const angle of [0, 30, 90]) {
     {number: "1", x: 1, y: 1, w: 1, h: 1, shape: "rect", layer: "Top"}],
     shapes: [{kind: "path", style: "package", closed: true, points: [[1, 2], [5, 2], [5, 4], [1, 4]], width: .1}]}});
   doc.items.push({id: "u1", kind: "part", def: "asym", ref: "U1", value: "", x: 20, y: 15, angle: 30, layer: "Top", pinNets: {}});
-  AtriumPCBEdit.flip(doc, p, ["u1"]);
+  WafflePCBEdit.flip(doc, p, ["u1"]);
   doc.items.push({id: "u2", kind: "part", def: doc.items[0].def, ref: "U2", value: "", x: 35, y: 25, angle: 30, layer: "Bottom", mirror: true, pinNets: {}});
   const defs = new Map(p.library.map(d => [d.id, d]));
-  const idx = AtriumIDX.baseline(p, doc, {date: "2026-11-19T12:00:00"}).text;
-  const x = AtriumXML, tree = x.parse(idx), body = x.child(tree, "Body");
+  const idx = WaffleIDX.baseline(p, doc, {date: "2026-11-19T12:00:00"}).text;
+  const x = WaffleXML, tree = x.parse(idx), body = x.child(tree, "Body");
   const byId = new Map();
   for (const ch of body.children) if (ch.attrs.id) byId.set(ch.attrs.id, ch);
   const items = x.children(body, "Item");
@@ -243,7 +243,7 @@ for (const angle of [0, 30, 90]) {
     const placedIdx = pts.map(([px, py]) => [xx * px + xy * py + tx, -(yx * px + yy * py + ty)]);
     A.bounds(placedIdx).forEach((v, k) => near(v, expected[k], 1e-3, part.ref + " IDX outline bound " + k));
   }
-  const idf = AtriumIDF.write(p, doc, {date: "2026-11-19T12:00:00Z"});
+  const idf = WaffleIDF.write(p, doc, {date: "2026-11-19T12:00:00Z"});
   for (const part of doc.items) {
     const fp = defs.get(part.def).footprint;
     const expected = A.bounds(fp.shapes[0].points.map(q => A.world(q, part)));
@@ -264,7 +264,7 @@ for (const angle of [0, 30, 90]) {
   for (const angle of [0, 30, 90]) {
     const {project, doc, item, fp} = design(true, 30, angle), outline = S.placeContour(contour, p => A.world(p, item), angle, true);
     fp.bodies3d = [body];
-    const out = AtriumAltiumExport.exportBoard(project, doc), MIL = .0254, val = s => parseFloat(s);
+    const out = WaffleAltiumExport.exportBoard(project, doc), MIL = .0254, val = s => parseFloat(s);
     const xy = (x, y) => [val(x) * MIL - out.offset[0], -(val(y) * MIL + out.offset[1])];
     const rec = records(out.content, "ComponentBody")[0], k = outline.findIndex(g => g.kind === "arc"), g = outline[k];
     nearPoint(xy(rec["MODEL.2D.X"], rec["MODEL.2D.Y"]), A.world(body.at, item), 2e-4);
@@ -276,10 +276,10 @@ for (const angle of [0, 30, 90]) {
     // A STEP body keeps un-negated MODEL.2D.ROTATION on mirrored parts (matching step-export.js).
     fp.bodies3d = [{...body, type: "step", contour: undefined}];
     fp.bodyModels = [{id: "m1", file: "m1.step"}];
-    const stepOut = AtriumAltiumExport.exportBoard(project, doc), stepRec = records(stepOut.content, "ComponentBody")[0];
+    const stepOut = WaffleAltiumExport.exportBoard(project, doc), stepRec = records(stepOut.content, "ComponentBody")[0];
     sameAngle(val(stepRec["MODEL.2D.ROTATION"]), body.angle - angle);
     // A STEP body drawn as its envelope (3D collision checks) is the reflected outline.
-    const part = AtriumSTEP.model(project, doc.id, {bodyEnvelopes: true, models: false}).parts.find(p => p.id === "p1" && p.source === "envelope"), m = part.matrix;
+    const part = WaffleSTEP.model(project, doc.id, {bodyEnvelopes: true, models: false}).parts.find(p => p.id === "p1" && p.source === "envelope"), m = part.matrix;
     const corners = part.body.loops[0].flatMap(e => [e.a, e.b]).map(([x, y]) => [m[0] * x + m[4] * y + m[12], -(m[1] * x + m[5] * y + m[13])]);
     A.bounds(corners).forEach((v, n) => near(v, A.bounds(regionPoints.map(p => A.world(p, item)))[n], 1e-3));
   }

@@ -3,7 +3,7 @@
 // extensions, proposals and other versioned stores are covered by compat-stores.cjs.
 const assert = require("node:assert/strict");
 const {nativeRecords, nativeCAD} = require("../support/native-cad.cjs");
-const M = AtriumFormat2Model, F = AtriumFormat2;
+const M = WaffleFormat2Model, F = WaffleFormat2;
 const error = code => value => value?.code === code;
 
 const {manifest} = nativeRecords("design-diff");

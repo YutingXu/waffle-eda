@@ -11,7 +11,7 @@ INVENTORY = ROOT / "docs/dialog-inventory.md"
 CONSTRUCTOR = re.compile(r"""(?<![\w$])(?:createElement|el|element|mk|node)\(\s*["']dialog["']""")
 ROLE = re.compile(r"""setAttribute\(\s*["']role["']\s*,\s*["']dialog["']""")
 STATIC = re.compile(r"^\s*(<dialog\b[^>]*>)", re.M)
-SHELL = re.compile(r"""\b(?:AtriumShell|AtriumUI|Shell|S)\.dialog\(\s*\{""")
+SHELL = re.compile(r"""\b(?:WaffleShell|WaffleUI|Shell|S)\.dialog\(\s*\{""")
 DOCK = re.compile(r"\bdialog\(\s*\{title:")
 LIBRARY = re.compile(r"\b(?:ui|U)\.dialog\(")
 
@@ -20,7 +20,7 @@ PANEL_ELEMENT = re.compile(r"""\b(?:createElement|el|element|mk|node)\(\s*["']se
 PANEL_HTML = re.compile(r"""<section\b[^>]*\bclass\s*=\s*["']([^"']+)["']""")
 PANEL_CLASS = re.compile(r"""\.className\s*=\s*["']([^"']+)["']""")
 PANEL_SPEC = re.compile(r"\{([^{}]+)\}")
-DOCK_REGISTER = re.compile(r"\bAtriumDock(?:\?\.|\.)register(?:\?\.)?\(\s*(\{[^{}]+\}|[\w$]+)")
+DOCK_REGISTER = re.compile(r"\bWaffleDock(?:\?\.|\.)register(?:\?\.)?\(\s*(\{[^{}]+\}|[\w$]+)")
 
 
 def location(source, kind, script, start, template=None):
@@ -66,11 +66,11 @@ def dock_registrations(source, script):
 
 def field_surfaces():
     """Collect the shipped Dock surface IDs, including panels adopted when first opened."""
-    source = "app/editor/dock.js"
+    source = "app/shell/workbench/dock.js"
     dock = (ROOT / source).read_text()
     known = re.search(r"\bconst KNOWN\s*=\s*\[(.*?)\];", dock, re.S)
     if not known:
-        raise SystemExit("Cannot read AtriumDock.KNOWN for field coverage.")
+        raise SystemExit("Cannot read WaffleDock.KNOWN for field coverage.")
     panels = {}
     selectors = set()
     for spec in PANEL_SPEC.finditer(known[1]):
@@ -81,7 +81,7 @@ def field_surfaces():
         panels[panel] = {"id": panel, "selector": selector, "action": string_property(spec[1], "action"),
                          **location(source, "panel", dock, known.start(1) + spec.start())}
     if not panels:
-        raise SystemExit("AtriumDock.KNOWN has no panels to exercise.")
+        raise SystemExit("WaffleDock.KNOWN has no panels to exercise.")
     for file in sorted((ROOT / "app").rglob("*")):
         if file.suffix not in {".js", ".html"} or file.name.endswith("worker-source.js") or "vendor" in file.parts:
             continue
@@ -137,15 +137,15 @@ def main():
                 if not re.search(r'\bclass="[^"]*\bui-dialog\b', declaration):
                     missing.append(f"{source} is missing shared dialog styling in {declaration.strip()}.")
             continue
-        shell = DOCK if source == "app/editor/dock.js" else SHELL
+        shell = DOCK if source == "app/shell/workbench/dock.js" else SHELL
         for kind, pattern in (("element", CONSTRUCTOR), ("popover", ROLE), ("shell", shell), ("library", LIBRARY)):
             matches = list(pattern.finditer(script))
             if matches:
                 found[source, kind] = len(matches)
                 locations.extend(location(source, kind, script, match.start()) for match in matches)
-                shared = {"element": r"ui-dialog|adoptDialog|AtriumShell\.dialog|Atrium(?:Shell|UI)\.openDialog",
+                shared = {"element": r"ui-dialog|adoptDialog|WaffleShell\.dialog|Waffle(?:Shell|UI)\.openDialog",
                           "popover": r"ui-popover",
-                          "shell": r"\bdialog\(" if source == "app/editor/dock.js" else r"\.dialog\(",
+                          "shell": r"\bdialog\(" if source == "app/shell/workbench/dock.js" else r"\.dialog\(",
                           "library": r"\.show\("}
                 if not re.search(shared[kind], script):
                     missing.append(f"{source} is missing shared {kind} styling or construction.")

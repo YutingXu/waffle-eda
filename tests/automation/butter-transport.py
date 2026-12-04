@@ -14,7 +14,7 @@ _test_sys.path.insert(0, str((_TestPath(__file__).resolve().parent / "../support
 from native_sample import ROOT, authored_files, make_sample
 from butter_commands import descriptor
 
-FEATURE = """AtriumButter.register("probe", {
+FEATURE = """WaffleButter.register("probe", {
   async inspect(_, {project, sourceRevision}) {
     await Promise.resolve();
     return {x:project.documents.find(d=>d.kind==="pcb").items.find(i=>i.kind==="part").x, sourceRevision};
@@ -62,15 +62,15 @@ def write_fixture(folder):
     specs[3]["outputKind"] = "butter-probe"
     specs[5]["surfaces"] = ["editor"]
     specs[6]["invokesCommands"] = True
-    editor_actions = [dict(id="open-view", title="Open view", module="AtriumProbeView")]
+    editor_actions = [dict(id="open-view", title="Open view", module="WaffleProbeView")]
     (folder / "butter-probe.json").write_text(json.dumps(dict(
         feature="probe", title="Test probe", commands=specs, editorActions=editor_actions)))
     (folder / "butter-probe.js").write_text(FEATURE)
-    (folder / "butter.js").symlink_to(ROOT / "app/automation/command-broker.js")
+    (folder / "butter.js").symlink_to(ROOT / "app/shell/commands-keymap/command-broker.js")
     for feature in ("companion", "spare"):
         spec = dict(id="inspect", title="Inspect", kind="read", properties={}, required=[])
         (folder / f"butter-{feature}.json").write_text(json.dumps(dict(feature=feature, title=feature, commands=[spec])))
-    (folder / "butter-companion.js").write_text('AtriumButter.register("companion",{inspect:()=>({loaded:true})});')
+    (folder / "butter-companion.js").write_text('WaffleButter.register("companion",{inspect:()=>({loaded:true})});')
     (folder / "butter-spare.js").write_text('throw Error("An unrelated Butter feature was loaded.");')
 
 

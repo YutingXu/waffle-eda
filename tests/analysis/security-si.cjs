@@ -4,13 +4,13 @@
 const assert = require("node:assert/strict");
 for (const m of ["model", "parts", "spatial", "altium-rules", "connectivity", "rules", "dfa", "rooms", "pcb-appearance", "stackup", "autorouter", "fanout",
   "autoplace", "route-planner", "plane-planner", "eco", "annotate", "polygon-pour", "bom", "length-tuning", "proposal", "atrium-api", "field-solver"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const A = Atrium, API = AtriumAPI, FS = AtriumFieldSolver;
+const A = Waffle, API = WaffleAPI, FS = WaffleFieldSolver;
 
-// AtriumWorkerPool.blobWorker revokes each Blob URL 30 s later through the global URL, after these
+// WaffleWorkerPool.blobWorker revokes each Blob URL 30 s later through the global URL, after these
 // tests have restored it. JavaScriptCore has no URL, so a revoke-only stand-in answers that late call.
 const restoreURL = saved => { globalThis.URL = saved || {revokeObjectURL() {}}; };
 
-// P3 (Medium): api.simulation.fieldSolve(geom) runs AtriumFieldSolver.async in a worker. When the
+// P3 (Medium): api.simulation.fieldSolve(geom) runs WaffleFieldSolver.async in a worker. When the
 // worker took longer than 10 s, async() terminated it, marked the worker broken and solved the same
 // cross-section again synchronously on the UI thread. A 1.5 KB generic cross-section (40 thin
 // conductors) solves for minutes, so any extension with read:project froze the editor, and every
@@ -67,7 +67,7 @@ async function fieldSolvesShareOneWorker() {
 // touched === "all"). The host-feature edits (annotate, pour, route, fanout, AI planning) compute on a
 // fork and must not write anything into the live project before the user approves. Declined here.
 async function featureEditsDoNotWriteThrough() {
-  const base = AtriumParts.example(), pcb = base.documents.find(d => d.kind === "pcb");
+  const base = WaffleParts.example(), pcb = base.documents.find(d => d.kind === "pcb");
   pcb.items = pcb.items.filter(i => i.kind !== "track" && i.kind !== "via");
   for (const i of base.documents.flatMap(d => d.items)) if (i.ref) i.ref = i.ref.replace(/\d+$/, "?");
   base.simulation = {models: {}, settings: {probe: {a: 1}}};

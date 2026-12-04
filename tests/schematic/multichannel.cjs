@@ -2,17 +2,17 @@
 // Multichannel design and rooms (multichannel.js, rooms.js): channel instances and naming,
 // per-channel nets, ERC/BOM/ECO/netlist over expanded channels, board sync with rooms,
 // the Room Definition check, room moves and Copy Room Formats (replicate layout).
-// Fixture: synthetic, built from the built-in example (AtriumParts.example) — the analog
+// Fixture: synthetic, built from the built-in example (WaffleParts.example) — the analog
 // front end sheet repeated four times by one sheet symbol, Repeat(CH,1,4).
 const assert = require("node:assert/strict");
-for (const m of ["model", "parts", "sch-objects", "hierarchy", "rules", "messages", "erc", "eco", "bom", "annotate", "multichannel", "rooms"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const A = Atrium, S = AtriumSchObjects, H = AtriumHierarchy, M = AtriumMultichannel, RM = AtriumRooms;
+for (const m of ["model", "parts", "sch-objects", "hierarchy", "rules", "messages", "erc", "eco", "bom", "annotate", "multichannel", "rooms", "pcb-draw"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+const A = Waffle, S = WaffleSchObjects, H = WaffleHierarchy, M = WaffleMultichannel, RM = WaffleRooms;
 // The integration patch (multichannel-integration.py) wires these modules into the shared
 // files; without it only the module-level checks run.
-const integrated = /AtriumMultichannel/.test(H.instances.toString());
+const integrated = /WaffleMultichannel/.test(H.instances.toString());
 
 function fourChannels() {
-  const p = AtriumParts.example(), child = p.documents[0], board = p.documents[1];
+  const p = WaffleParts.example(), child = p.documents[0], board = p.documents[1];
   const top = A.sheet("schematic", "Top"); p.documents.unshift(top);
   top.items.push(S.make("sheetsymbol", [40, 0], {name:"Repeat(CH,1,4)", sheet:child.id}));
   return {p, top, child, board, defs:new Map(p.library.map(d => [d.id, d]))};
@@ -36,12 +36,12 @@ const byRef = (d, ref) => parts(d).find(i => i.ref === ref);
   assert.throws(() => M.validate({naming:"custom", template:"no tokens"}));
   assert.equal(M.designator(M.settings(p), "R?", {suffix:"_CH1", ordinal:1}), "R?_CH1", "unannotated parts keep a suffix");
   // Several sheet symbols on one child: one channel each, named by the symbol.
-  const q = AtriumParts.example(), qc = q.documents[0], qt = A.sheet("schematic", "Top"); q.documents.unshift(qt);
+  const q = WaffleParts.example(), qc = q.documents[0], qt = A.sheet("schematic", "Top"); q.documents.unshift(qt);
   qt.items.push(S.make("sheetsymbol", [0, 0], {name:"U_Left", sheet:qc.id}), S.make("sheetsymbol", [40, 0], {name:"U_Right", sheet:qc.id}));
   assert.deepEqual(M.channels(q).map(c => c.label), ["U_Left", "U_Right"]);
   assert.deepEqual(M.sheetParts(q, qc).filter(v => v.mcSource.ref === "R1").map(v => v.ref), ["R1_U_Left", "R1_U_Right"]);
   // A sheet that is not a channel keeps its own parts.
-  assert.equal(M.sheetParts(AtriumParts.example(), AtriumParts.example().documents[0]), null);
+  assert.equal(M.sheetParts(WaffleParts.example(), WaffleParts.example().documents[0]), null);
 }
 
 // 2. Per-channel nets: labels are local to a channel, power ports stay shared.
@@ -53,9 +53,9 @@ if (integrated) {
   assert.ok(net("GND").pins.length > 4 * 3, "GND joins every channel");
   assert.deepEqual(net("VIN_CH2").pins.map(x => x.ref).sort(), ["J1_CH2", "R1_CH2"]);
   // ERC sees 28 distinct components, BOM counts all four channels, the netlist lists them.
-  const erc = AtriumERC.run(p);
+  const erc = WaffleERC.run(p);
   assert.ok(!erc.messages.some(m => m.check === "duplicateDesignators"), "channel designators are unique");
-  const bom = AtriumBOM.collect(p, {source:"schematic"});
+  const bom = WaffleBOM.collect(p, {source:"schematic"});
   assert.equal(bom.parts.filter(e => /^R1_CH\d$/.test(e.ref)).length, 4);
   assert.equal(bom.parts.length, 28);
   const nl = M.netlist(p);
@@ -94,14 +94,14 @@ var world = fourChannels();
   assert.ok(parts(board).filter(i => !/_CH1$/.test(i.ref)).every(i => i.x > outline[2]));
   if (integrated) {
     // ECO compares every channel and sees nothing left to do.
-    const pre = AtriumECO.preview(p, "*", board.id);
+    const pre = WaffleECO.preview(p, "*", board.id);
     assert.equal(pre.eco.rows.length, 0, JSON.stringify(pre.eco.rows.slice(0, 3)));
     assert.ok(!pre.issues.some(i => /first channel/.test(i)));
-    if (AtriumECO.plan) {
-      const v2 = AtriumECO.plan(p, {board:board.id});
+    if (WaffleECO.plan) {
+      const v2 = WaffleECO.plan(p, {board:board.id});
       assert.equal(v2.changes.filter(c => c.action === "addComponent" || c.action === "removeComponent").length, 0);
     }
-    const erc = AtriumERC.run(p);
+    const erc = WaffleERC.run(p);
     assert.ok(!erc.messages.some(m => m.check === "boardMismatch"), erc.messages.filter(m => m.check === "boardMismatch").map(m => m.text).join("; "));
   }
 }
@@ -115,11 +115,11 @@ var world = fourChannels();
   assert.equal(v.length, 1);
   assert.match(v[0].title, /C2_CH2 is outside room CH2/);
   if (integrated) {
-    const drc = AtriumRules.drc(board, defs);
+    const drc = WaffleRules.drc(board, defs);
     const room = drc.rules.find(r => r.type === "roomDefinition");
     assert.equal(room.count, 1);
     assert.ok(drc.violations.some(x => x.type === "roomDefinition" && x.id === c2.id));
-    assert.equal(AtriumRules.types.roomDefinition.title, "Room Definition");
+    assert.equal(WaffleRules.types.roomDefinition.title, "Room Definition");
   }
   [c2.x, c2.y] = was;
 }
@@ -195,9 +195,9 @@ var world = fourChannels();
   assert.ok(byRef(board, "R9_CH2") && byRef(board, "R9_CH4") && !byRef(board, "R1_CH2"));
   if (integrated) {
     r1.ref = "R?";
-    const plan = AtriumAnnotate.plan(p, {action:"annotate"});
+    const plan = WaffleAnnotate.plan(p, {action:"annotate"});
     assert.equal(plan.changes.length, 1);
-    AtriumAnnotate.apply(p, plan, {boards:"*"});
+    WaffleAnnotate.apply(p, plan, {boards:"*"});
     const fresh = r1.ref, names = parts(board).map(i => i.ref);
     assert.ok(/^R\d+$/.test(fresh) && byRef(board, fresh + "_CH4"), fresh + ": " + names.join(","));
     assert.equal(new Set(names).size, names.length);
@@ -227,10 +227,251 @@ var world = fourChannels();
 
 }
 
+// 10. Hand-drawn rooms: add with each binding, reshape and delete (model), and Delete Room on the canvas.
+{
+  const part = (id, x, y) => ({id, kind:"part", ref:id.toUpperCase(), def:"d", x, y, angle:0});
+  const board = {...A.sheet("pcb", "Rooms"), items:[part("u1", 2, 2), part("r1", 8, 8), part("c1", 50, 50)]};
+  const sq = [[0, 0], [10, 0], [10, 10], [0, 10]], bow = [[0, 0], [10, 10], [10, 0], [0, 10]];
+  const inside = RM.add(board, {points:sq});
+  assert.deepEqual([...inside.members].sort(), ["r1", "u1"], "no binding: the parts whose origin is inside");
+  assert.equal(inside.name, "Room");
+  const listed = RM.add(board, {points:sq, members:["c1"], name:"Room"});
+  assert.equal(listed.name, "Room_2", "names stay unique");
+  assert.deepEqual(RM.members(board, listed).map(p => p.id), ["c1"]);
+  const cls = RM.add(board, {points:sq, componentClass:"Power"});
+  assert.equal(cls.componentClass, "Power"); assert.ok(!cls.members, "a class room lists no members");
+  const chan = RM.add(board, {points:sq, channel:"top/ch1", name:"CH"});
+  assert.equal(chan.channel, "top/ch1"); assert.ok(!chan.members);
+  const empty = RM.add(board, {points:[[20, 20], [30, 20], [30, 30], [20, 30]]});
+  assert.ok(!empty.members && RM.members(board, empty).length === 0, "nothing inside: an empty room");
+  assert.ok(!RM.add(board, {points:sq, members:[]}).members, "members:[] asks for an empty room");
+  assert.throws(() => RM.add(board, {points:bow}), /cross itself/);
+  assert.throws(() => RM.add(board, {points:[[0, 0], [1, 1]]}), /three vertices/);
+  RM.validate(board.rooms);
+  // Reshape: an outline that crosses itself is refused and leaves the room as it was.
+  assert.throws(() => RM.setPoints(board, empty, bow), /cross itself/);
+  assert.deepEqual(empty.points, [[20, 20], [30, 20], [30, 30], [20, 30]]);
+  RM.setPoints(board, empty, [[20, 20], [40, 20], [40, 30], [20, 30]]);
+  assert.deepEqual(RM.bbox(empty.points), [20, 20, 40, 30]);
+  // Delete: only the rooms go; the last one takes doc.rooms with it.
+  assert.deepEqual(RM.remove(board, [listed.id, "nope"]).map(r => r.id), [listed.id]);
+  assert.equal(board.items.length, 3, "components stay");
+  RM.remove(board, RM.list(board).map(r => r.id));
+  assert.ok(!("rooms" in board), "no empty rooms list is stored");
+
+  // Delete Room through the editor action: the selected parts' rooms, one undo step; locked rooms refused.
+  const acts = {}, msgs = [], undo = [], sel = [];
+  const host = {registerAction:(a, f) => {acts[a] = f;}, addRenderer() {}, on() {}, doc:() => board, selection:() => sel, defs:() => new Map(), project:() => ({documents:[board]}),
+    tool:() => "select", redraw() {}, info:m => msgs.push(m), edit:fn => {undo.push(JSON.stringify(board.rooms ?? null)); fn();}};
+  RM.install(host);
+  acts["room-delete"]();
+  assert.match(msgs.at(-1), /no rooms/);
+  const a = RM.add(board, {points:sq, name:"A"}), b = RM.add(board, {points:[[20, 20], [30, 20], [30, 30], [20, 30]], name:"B"});
+  sel.push("u1"); a.locked = true;
+  acts["room-delete"]();
+  assert.match(msgs.at(-1), /Room A is locked/); assert.equal(undo.length, 0, "a locked room is not deleted");
+  delete a.locked;
+  acts["room-delete"]();
+  assert.equal(undo.length, 1); assert.deepEqual(RM.list(board).map(r => r.name), ["B"]); assert.match(msgs.at(-1), /Deleted room A/);
+  board.rooms = JSON.parse(undo.pop());
+  assert.deepEqual(RM.list(board).map(r => r.name), ["A", "B"], "undo restores the room");
+  sel.length = 0; sel.push("u1");
+  RM.remove(board, [b.id]);
+  acts["room-delete"]();
+  assert.ok(!("rooms" in board), "deleting the last room drops doc.rooms");
+  board.rooms = [{id:"c", name:"CH1", points:sq, channel:"top/ch1"}]; sel.length = 0; sel.push("u1");
+  acts["room-delete"]();
+  assert.match(msgs.at(-1), /Deleted room CH1 · Update Board from Channels adds channel rooms back/);
+}
+
+// 11. One definition of a room's parts and of the room a selection means (contents, roomFor), and the
+// checks on a hand-made room's class or channel.
+{
+  const part = (id, x, y) => ({id, kind:"part", ref:id.toUpperCase(), def:"d", x, y, angle:0});
+  const board = {...A.sheet("pcb", "Contents"), items:[part("a1", 2, 2), part("a2", 8, 8), part("b1", 50, 50), part("x1", 4, 4)]};
+  const loose = {id:"A", name:"A", points:[[0, 0], [10, 0], [10, 10], [0, 10]]};
+  const bound = {id:"B", name:"B", points:[[40, 40], [60, 40], [60, 60], [40, 60]], members:["x1", "a9"]};
+  board.rooms = [loose, bound];
+  assert.deepEqual(RM.contents(board, loose).map(p => p.id), ["a1", "a2", "x1"], "an unbound room holds the parts inside it");
+  assert.deepEqual(RM.contents(board, bound).map(p => p.id), ["x1"], "a bound room: its member outside it, not the non-member inside");
+  assert.equal(RM.members(board, loose).length, 0, "members stays the binding");
+  assert.equal(RM.roomFor(board, {selection:["x1"]}).id, "B", "membership wins over position");
+  assert.equal(RM.roomFor(board, {selection:["a1"]}).id, "A", "else the room around the part's origin");
+  assert.equal(RM.roomFor(board, {point:[55, 45]}).id, "B");
+  assert.equal(RM.roomFor(board, {selection:[], point:[30, 30]}), null);
+  // A class or channel the project lacks is refused when its module can tell.
+  globalThis.WaffleComponentClasses = {names:() => ["Power"], map:() => new Map([["Power", new Set()]])};
+  try {
+    assert.throws(() => RM.add(board, {points:loose.points, componentClass:"Nope"}), /no component class Nope/);
+    assert.equal(RM.add(board, {points:loose.points, componentClass:"Power", members:["a1"]}).componentClass, "Power", "members and a class together");
+  } finally {delete globalThis.WaffleComponentClasses;}
+}
+// 12. A hand-made room bound to a channel takes the channel's sheet, so Copy Room Formats sees it.
+if (integrated) {
+  const {p, board, defs} = fourChannels();
+  M.applySync(p, M.syncPlan(p, board.id, defs));
+  const ch1 = RM.list(board).find(r => r.name === "CH1");
+  RM.remove(board, [ch1.id]);
+  assert.throws(() => RM.add(board, {points:ch1.points, channel:"nochannel", project:p}), /no channel nochannel/);
+  const hand = RM.add(board, {points:ch1.points, channel:ch1.channel, name:"Hand", project:p});
+  assert.equal(hand.sheet, ch1.sheet, "the sheet as channel sync gives it");
+  const plan = M.replicatePlan(p, board.id, defs, {reference:"CH2"});
+  assert.ok(plan.rooms.some(r => r.room === hand.id && r.placed > 0), "Copy Room Formats targets the hand-made channel room");
+}
+
 // 9. Validation of stored rooms.
 assert.throws(() => RM.validate([{id:"a", name:"x", points:[[0, 0], [1, 1]]}]));
 assert.throws(() => RM.validate([{id:"a", name:"x", points:[[0, 0], [1, 0], [1, 1]]}, {id:"a", name:"y", points:[[0, 0], [1, 0], [1, 1]]}]));
 if (integrated) assert.throws(() => A.validate({...world.p, documents:world.p.documents.map(d => d.kind === "schematic" ? {...d, rooms:[]} : d)}));
 
+// 13. Copy Room Formats turned and mirrored: an L-shaped CH1 room on a four-layer board, its copies
+// turned 90° and 270° and mirrored onto the bottom; arcs, a blind via, inner-layer copper and a
+// curved pour come along. Detected from the room outlines, or given per room.
+if (integrated) {
+  const paths = require("../support/app-source-paths.cjs");
+  for (const m of ["pcb-appearance", "pcb-edit", "board-shape", "impedance", "stackup", "connectivity"]) require(paths.appFile(m + ".js"));
+  const BS = WaffleBoardShape, ST = WaffleStackup, C = WaffleConnectivity;
+  const near = (a, b, m) => assert.ok(Math.abs(a - b) < 1e-6, m + ": " + a + " ≠ " + b);
+  const centre = pts => {const b = RM.bbox(pts); return [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2];};
+  const {p, board} = fourChannels();
+  M.applySync(p, M.syncPlan(p, board.id, new Map(p.library.map(d => [d.id, d]))));
+  board.stackup = ST.build(["Signal", "Signal", "Signal", "Signal"]);
+  const room = n => RM.list(board).find(r => r.name === n), ch1 = room("CH1"), [x0, y0, x1, y1] = RM.bbox(ch1.points), xm = x0 + 8;
+  const L = [[x0, y0], [x1, y0], [x1, y1], [xm, y1], [xm, y1 + 6], [x0, y1 + 6]];
+  ch1.points = L.map(q => [...q]);
+  // Copper in the L's leg: an arc track, a blind via (Top to Inner 1), an inner track and a curved pour on Bottom.
+  const arc = {kind:"arc", c:[x0 + 4, y1 + 3], r:1.5, start:0, end:180, ccw:true};
+  const outer = BS.rect({x:0, y:0, width:4, height:3, corners:{tl:{style:"radius", size:1}}}), ob = RM.bbox(BS.flattenContour(outer.contour));
+  const moved = BS.translate(outer, x0 + 1 - ob[0], y1 + 1 - ob[1]), polyPts = BS.flattenContour(moved.contour);
+  board.items.push({id:"arc1", kind:"track", layer:"Top", net:"GND", width:.2, arc, points:A.arcProjection(arc)},
+    {id:"bv1", kind:"via", net:"GND", x:x0 + 2, y:y1 + 1.5, diameter:.6, drill:.3, fromLayer:"Top", toLayer:"Inner 1"},
+    {id:"in1", kind:"track", layer:"Inner 1", net:"GND", width:.2, points:[[x0 + 2, y1 + 1.5], [x0 + 6.5, y1 + 1.5]]},
+    {id:"pour1", kind:"polygon", layer:"Bottom", net:"GND", points:polyPts, regionShape:{...moved, sig:BS.signature(polyPts)}});
+  assert.ok(A.pathArc(board.items.at(-4)) && BS.regionOf(board.items.at(-1)), "the fixture's arc and curved pour are current");
+  const refCopper = RM.copperIn(board, ch1);
+  assert.ok(["arc1", "bv1", "in1", "pour1"].every(id => refCopper.some(i => i.id === id)), "the leg's copper is in CH1");
+  // The target rooms: CH1's outline turned 90° and 270° and mirrored, far from the board.
+  const turns = {CH2:[90, false], CH3:[270, false], CH4:[0, true]};
+  for (const [n, [r, m], k] of Object.entries(turns).map((e, k) => [...e, k])) room(n).points = L.map(A.boardTransform(centre(L), [120 + 70 * k, 120], r, m).at);
+  // Detection: an L turned 90° and a mirrored L are recognised; a square picks the identity; another size none.
+  assert.deepEqual(M.detectTurn(ch1, room("CH2")), {rotation:90, mirror:false, matches:1});
+  assert.deepEqual(M.detectTurn(ch1, room("CH4")), {rotation:0, mirror:true, matches:1});
+  const sq = {points:RM.rectPoints(0, 0, 10, 10)}, sq2 = {points:RM.rectPoints(50, 50, 60, 60)};
+  assert.deepEqual(M.detectTurn(sq, sq2), {rotation:0, mirror:false, matches:8}, "a square: the identity first");
+  assert.equal(M.detectTurn(sq, {points:RM.rectPoints(0, 0, 12, 10)}), null, "another size matches no turn");
+  const before = JSON.stringify(p);
+  const plan = M.replicatePlan(p, board.id, new Map(p.library.map(d => [d.id, d])), {reference:"CH1"});
+  assert.equal(JSON.stringify(p), before, "planning changes nothing (the dialog plans outside the edit)");
+  assert.deepEqual(plan.rooms.map(r => [r.name, r.rotation, r.mirror, r.turn, r.skipped]),
+    [["CH2", 90, false, "outline", null], ["CH3", 270, false, "outline", null], ["CH4", 0, true, "outline", null]]);
+  assert.ok(M.replicateIssues(plan).includes("CH4: mirrored to match its outline"));
+  // Text rows follow every side change: R1_CH4's board labels, C1_CH4's annotation rows.
+  const label = {field:"ref", text:"X", at:[.5, -1], angle:0, size:1, layer:"Silk", mirrored:false}, flipped = {...label, at:[-.5, -1], layer:"Bottom silk", mirrored:true};
+  const r1c4 = byRef(board, "R1_CH4"), c1c4 = byRef(board, "C1_CH4"), rows = () => board.pcbDrawing.annotations["components6/data#7"];
+  r1c4.boardLabels = [{...label}]; c1c4.sourceRecord = "components6/data#7"; (board.pcbDrawing ||= {}).annotations = {...board.pcbDrawing.annotations, "components6/data#7":[{...label}]};
+  const libBefore = p.library.length;
+  M.applyReplicate(p, plan, new Map(p.library.map(d => [d.id, d]))); A.validate(p);
+  assert.deepEqual([r1c4.boardLabels, rows()], [[flipped], [flipped]], "a mirrored copy mirrors the labels and annotation rows");
+  const defs = new Map(p.library.map(d => [d.id, d]));
+  const check = (n, rot, mirror) => {
+    const t = room(n), T = A.boardTransform(centre(L), centre(t.points), rot, mirror), k = n.slice(2);
+    for (const [q, w] of L.map(T.at).map((q, i) => [q, t.points[i]])) {near(q[0], w[0], n + " shape"); near(q[1], w[1], n + " shape");}
+    for (const base of ["R1", "C1", "U1", "R2", "J1", "J2", "C2"]) {
+      const a = byRef(board, base + "_CH1"), b = byRef(board, base + "_CH" + k), at = T.at([a.x, a.y]);
+      near(b.x, at[0], base + " " + n + " x"); near(b.y, at[1], base + " " + n + " y");
+      const turn = (((b.angle || 0) - T.angle(a.angle)) % 360 + 360) % 360; near(Math.min(turn, 360 - turn), 0, base + " " + n + " angle");
+      assert.equal(b.layer || "Top", mirror ? "Bottom" : a.layer || "Top", base + " " + n + " side");
+      if (mirror) assert.equal(defs.get(b.def).mirrorOf, a.def, base + " " + n + " uses the mirrored footprint");
+      else assert.equal(b.def, a.def);
+    }
+    const copper = RM.copperIn(board, t);
+    assert.equal(copper.length, refCopper.length, n + " copper");
+    assert.ok(board.items.filter(i => /^(track|via|polygon)$/.test(i.kind) && i.net && /_CH/.test(i.net) && i.net.endsWith("_CH" + k)).every(i => copper.includes(i)), n + ": no copied copper outside the room");
+    const arcCopy = copper.find(i => i.arc), pour = copper.find(i => i.kind === "polygon"), bv = copper.find(i => i.kind === "via" && i.fromLayer);
+    assert.ok(A.pathArc(arcCopy), n + ": the arc stays a true arc"); assert.ok(BS.regionOf(pour), n + ": the pour keeps its curved outline");
+    for (let i = 0; i < arc.c.length; i++) near(arcCopy.arc.c[i], T.at(arc.c)[i], n + " arc centre");
+    assert.deepEqual([bv.fromLayer, bv.toLayer], mirror ? ["Bottom", "Inner 2"] : ["Top", "Inner 1"], n + " blind via span");
+    assert.equal(copper.find(i => i.kind === "track" && /^Inner/.test(i.layer)).layer, mirror ? "Inner 2" : "Inner 1");
+    assert.equal(pour.layer, mirror ? "Top" : "Bottom");
+    const side = {Top:"Bottom", Bottom:"Top", "Inner 1":"Inner 2", "Inner 2":"Inner 1"}, layers = list => list.map(i => i.kind + ":" + (i.layer || "")).sort();
+    assert.deepEqual(layers(copper), layers(refCopper.map(i => ({kind:i.kind, layer:mirror ? side[i.layer] ?? i.layer : i.layer}))), n + " copper on the mirrored layers");
+  };
+  check("CH2", 90, false); check("CH3", 270, false); check("CH4", 0, true);
+  assert.ok(p.library.length > libBefore && p.library.filter(d => d.mirrorOf).length === p.library.length - libBefore, "mirrored footprints were made in the same edit");
+  assert.equal(RM.check(board, defs).length, 0, "Room Definition passes");
+  // The copies connect the same pads: each channel has as many unrouted connections and shorts as CH1.
+  const conn = C.inspect(board, defs), per = (list, k) => list.filter(x => (x.net ? [x.net] : x.nets || []).some(v => v.endsWith("_CH" + k))).length;
+  for (const k of [2, 3, 4]) {assert.equal(per(conn.airwires, k), per(conn.airwires, 1), "CH" + k + " airwires"); assert.equal(per(conn.shorts, k), per(conn.shorts, 1), "CH" + k + " shorts");}
+  // Applying again changes nothing but the copper's ids.
+  const state = () => JSON.stringify({parts:parts(board), rooms:board.rooms, lib:p.library.length, notes:board.pcbDrawing.annotations,
+    copper:board.items.filter(i => i.kind !== "part").map(({id, ...rest}) => JSON.stringify(rest)).sort()});
+  const once = state();
+  M.applyReplicate(p, M.replicatePlan(p, board.id, defs, {reference:"CH1"}), defs);
+  assert.equal(state(), once, "idempotent");
+  // Turns given per room override the outline: CH2 half a turn, CH3 mirrored and turned 90°.
+  const given = M.replicatePlan(p, board.id, defs, {reference:"CH1", transforms:{CH2:{rotation:180}, CH3:{rotation:90, mirror:true}}});
+  assert.deepEqual(given.rooms.map(r => [r.name, r.rotation, r.mirror, r.turn]), [["CH2", 180, false, "given"], ["CH3", 90, true, "given"], ["CH4", 0, true, "outline"]]);
+  M.applyReplicate(p, given, defs);
+  const defs2 = new Map(p.library.map(d => [d.id, d]));
+  check("CH2", 180, false); check("CH3", 90, true);
+  assert.equal(RM.check(board, defs2).length, 0);
+  assert.throws(() => M.replicatePlan(p, board.id, defs2, {reference:"CH1", transforms:{CH2:{rotation:45}}}), /0, 90, 180 or 270/);
+  assert.throws(() => M.replicatePlan(p, board.id, defs2, {reference:"CH1", targets:["CH2"], transforms:{CH3:{rotation:90}}}), /CH3 is not a target/);
+  // Back to unmirrored copies, then a stack the copy cannot mirror: refused per room with a reason.
+  const flat = {CH2:{rotation:90}, CH3:{rotation:270}, CH4:{rotation:0}};
+  M.applyReplicate(p, M.replicatePlan(p, board.id, defs2, {reference:"CH1", transforms:flat}), defs2);
+  assert.ok(parts(board).every(i => i.layer !== "Bottom"), "unmirrored copies return to the top");
+  assert.ok(parts(board).every(i => !p.library.find(d => d.id === i.def)?.mirrorOf), "with their own footprints");
+  assert.deepEqual([r1c4.boardLabels, rows()], [[label], [label]], "back on the top, labels and annotation rows read as before");
+  // A target flipped by hand takes an unturned copy through the flip too (labels follow it back).
+  WafflePCBEdit.flip(board, p, [r1c4.id, c1c4.id], {about:"each"});
+  assert.deepEqual([r1c4.layer, r1c4.boardLabels, rows()], ["Bottom", [flipped], [flipped]]);
+  M.applyReplicate(p, M.replicatePlan(p, board.id, defs2, {reference:"CH1", transforms:flat}), defs2);
+  assert.deepEqual([r1c4.layer, r1c4.def, r1c4.boardLabels, rows()], [undefined, byRef(board, "R1_CH1").def, [label], [label]]);
+  board.stackup = ST.build(["Signal", "Plane", "Signal", "Signal"]);
+  const odd = M.replicatePlan(p, board.id, defs2, {reference:"CH1", transforms:{CH4:{mirror:true}}});
+  assert.match(odd.rooms.find(r => r.name === "CH4").skipped, /CH4 cannot take a mirrored copy: the layer stack is not symmetric: Inner 1 is a plane layer, Inner 2 a signal layer/);
+  assert.ok(!odd.moves.some(m => m.side || m.pre), "a refused room is left alone");
+  // A stack that cannot be read, or no stack module, refuses a mirror rather than guess the layers.
+  const stack = board.stackup; board.stackup = {version:1, layers:"unreadable"};
+  assert.match(M.replicatePlan(p, board.id, defs2, {reference:"CH1", transforms:{CH4:{mirror:true}}}).rooms.find(r => r.name === "CH4").skipped, /its layer stack cannot be read/);
+  board.stackup = stack; delete globalThis.WaffleStackup;
+  try {assert.match(M.replicatePlan(p, board.id, defs2, {reference:"CH1", transforms:{CH4:{mirror:true}}}).rooms.find(r => r.name === "CH4").skipped, /stack module \(stackup.js\) is not loaded/);}
+  finally {globalThis.WaffleStackup = ST;}
+  board.stackup = {...ST.build(["Signal", "Signal", "Signal", "Signal"]), drillPairs:[{from:"Top", to:"Inner 1"}]};
+  const pairless = M.replicatePlan(p, board.id, defs2, {reference:"CH1", transforms:{CH4:{mirror:true}}});
+  assert.match(pairless.rooms.find(r => r.name === "CH4").skipped, /no Inner 2 – Bottom drill pair for the mirrored Top – Inner 1 vias/);
+  board.stackup.drillPairs.push({from:"Inner 2", to:"Bottom"});
+  assert.equal(M.replicatePlan(p, board.id, defs2, {reference:"CH1", transforms:{CH4:{mirror:true}}}).rooms.find(r => r.name === "CH4").skipped, null);
+  // A different-sized room keeps today's unturned copy, without a note; a hand-drawn channel room is a target, and
+  // an extra vertex on a straight edge or a repeated closing vertex does not hide its turn.
+  room("CH2").points = RM.rectPoints(200, 0, 260, 30);
+  const ch3 = room("CH3"); RM.remove(board, [ch3.id]);
+  const handPts = L.map(A.boardTransform(centre(L), [190, 120], 180, false).at);
+  const hand = RM.add(board, {points:[handPts[0], handPts[0].map((v, i) => (v + handPts[1][i]) / 2), ...handPts.slice(1)], channel:ch3.channel, name:"Hand", project:p});
+  hand.points.push([...hand.points[0]]);
+  const last = M.replicatePlan(p, board.id, defs2, {reference:"CH1"});
+  assert.deepEqual(last.rooms.map(r => [r.name, r.rotation, r.mirror, r.turn, r.ambiguous]), [["CH2", 0, false, "none", false], ["CH4", 0, false, "outline", false], ["Hand", 180, false, "outline", false]]);
+  assert.ok(!M.replicateIssues(last).some(t => /^CH2:/.test(t)), "no note for an unturned copy");
+  assert.ok(last.rooms.find(r => r.room === hand.id).placed === 7);
+  // MCP replicate_layout: the turn per room is reported; transforms override it.
+  require("../../mcp/headless.js");
+  const mcp = (op, args, payload) => {const r = JSON.parse(WaffleHeadless(JSON.stringify({op, args}), payload)); if (r.error) throw Error(r.error); return r.result ?? r;};
+  mcp("load", {digest:"room-formats"}, JSON.stringify(p));
+  const auto = mcp("replicate_layout", {document_id:board.id, reference:"CH1"});
+  assert.deepEqual(auto.rooms.map(r => [r.room, r.rotation, r.mirror, r.turn]), [["CH2", 0, false, "none"], ["CH4", 0, false, "outline"], ["Hand", 180, false, "outline"]]);
+  const forced = mcp("replicate_layout", {document_id:board.id, reference:"CH1", transforms:{Hand:{rotation:0, mirror:false}, CH4:{rotation:90, mirror:true}}});
+  assert.deepEqual(forced.rooms.map(r => [r.room, r.rotation, r.mirror, r.turn]), [["CH2", 0, false, "none"], ["CH4", 90, true, "given"], ["Hand", 0, false, "given"]]);
+  // A rectangle fits several turns: the preferred one is used and the room says others fit too.
+  const box = RM.rectPoints(...RM.bbox(L));
+  room("CH1").points = box; room("CH2").points = box.map(A.boardTransform(centre(box), [200, 200], 90, false).at);
+  room("CH4").points = box.map(A.boardTransform(centre(box), [300, 200], 180, false).at);
+  const rect = M.replicatePlan(p, board.id, defs2, {reference:"CH1", targets:["CH2", "CH4"]});
+  assert.deepEqual(rect.rooms.map(r => [r.name, r.rotation, r.mirror, r.turn, r.ambiguous]), [["CH2", 90, false, "outline", true], ["CH4", 0, false, "outline", true]]);
+  assert.deepEqual(M.replicateIssues(rect).filter(t => /turn/.test(t)), ["CH2: turned 90° to match its outline (other turns fit this outline too)", "CH4: not turned (other turns fit this outline too)"]);
+  mcp("load", {digest:"room-formats-rect"}, JSON.stringify(p));
+  assert.deepEqual(mcp("replicate_layout", {document_id:board.id, reference:"CH1", targets:["CH2", "CH4"]}).rooms.map(r => r.ambiguous), [true, true]);
+}
+
 console.log("Multichannel tests passed" + (integrated ? "" : " (module checks only; integration patch not applied)") +
-  ": channels and naming, per-channel nets, ERC/BOM/ECO/netlist, board sync and rooms, Room Definition DRC, Copy Room Formats, room moves, annotation.");
+  ": channels and naming, per-channel nets, ERC/BOM/ECO/netlist, board sync and rooms, Room Definition DRC, Copy Room Formats (turned, mirrored, detected), room moves, annotation.");

@@ -44,7 +44,7 @@ FAKE_HOST = r"""
   const api = (path, body) => fetch("/fs/" + path, {method: "POST", body: JSON.stringify({session, ...body})}).then(r => r.json()).then(r => { if (r && r.error) throw Error(r.error); return r; });
   let projectPath = null;
   const PATH = "/shared/Sensor.waffle";
-  window.AtriumHost = {
+  window.WaffleHost = {
     get projectPath() { return projectPath; }, get baseToken() { return null; }, get savedToken() { return null; },
     acceptProject() { projectPath = PATH; dispatchEvent(new CustomEvent("atrium-host-project", {detail: {path: PATH}})); },
     clearProjectPath() { projectPath = null; },
@@ -245,65 +245,65 @@ BAR = "(() => { const b = document.querySelector('.collab-bar'); return b && !b.
 def lock_demo(cdp, out):
     print("Document locking and presence (shared folder)")
     for i in (0, 1):
-        wait(cdp, i, "globalThis.AtriumNavHost && globalThis.AtriumLazy", "editor %d" % i)
-        cdp.run(i, "await AtriumLazy.need('AtriumCollabLock'); await AtriumLazy.need('AtriumCollabPresence'); return true;")
+        wait(cdp, i, "globalThis.WaffleNavHost && globalThis.WaffleLazy", "editor %d" % i)
+        cdp.run(i, "await WaffleLazy.need('WaffleCollabLock'); await WaffleLazy.need('WaffleCollabPresence'); return true;")
     # This demo needs the named sensor board that the participants visit in the screenshots.
-    cdp.run(0, "if (!globalThis.AtriumParts) await AtriumLazy.need('AtriumParts'); await AtriumNavHost.replaceProject(AtriumParts.example(), {force: true, copy: true, dirty: false}); globalThis.AtriumStartPage?.close?.(); return true;")
+    cdp.run(0, "if (!globalThis.WaffleParts) await WaffleLazy.need('WaffleParts'); await WaffleNavHost.replaceProject(WaffleParts.example(), {force: true, copy: true, dirty: false}); globalThis.WaffleStartPage?.close?.(); return true;")
     # Alice saves the project into the shared folder; Bob opens it.
-    cdp.run(0, "const ok = await AtriumIO.save(AtriumNavHost.project(), {as: true}); return ok;")
-    wait(cdp, 0, "AtriumCollabLock.manager() && AtriumCollabLock.manager().held().length", "Alice's lock")
-    board = cdp.run(0, "const h = AtriumNavHost, b = h.project().documents.find(d => d.kind === 'pcb'); h.selectDocument(b.id); await AtriumCollabLock.take(b.id); return b.id;")
-    cdp.run(1, "const f = await AtriumHost.openRecent(); await AtriumNavHost.openFiles(f); return true;")
-    wait(cdp, 1, "AtriumCollabLock.manager()", "Bob's manager")
-    cdp.run(1, "AtriumNavHost.selectDocument(%s); await AtriumCollabLock.take(%s); await AtriumCollabLock.manager().tick(); return true;" % (json.dumps(board), json.dumps(board)))
+    cdp.run(0, "const ok = await WaffleIO.save(WaffleNavHost.project(), {as: true}); return ok;")
+    wait(cdp, 0, "WaffleCollabLock.manager() && WaffleCollabLock.manager().held().length", "Alice's lock")
+    board = cdp.run(0, "const h = WaffleNavHost, b = h.project().documents.find(d => d.kind === 'pcb'); h.selectDocument(b.id); await WaffleCollabLock.take(b.id); return b.id;")
+    cdp.run(1, "const f = await WaffleHost.openRecent(); await WaffleNavHost.openFiles(f); return true;")
+    wait(cdp, 1, "WaffleCollabLock.manager()", "Bob's manager")
+    cdp.run(1, "WaffleNavHost.selectDocument(%s); await WaffleCollabLock.take(%s); await WaffleCollabLock.manager().tick(); return true;" % (json.dumps(board), json.dumps(board)))
     try:
         wait(cdp, 1, BAR + ".includes('Alice is editing')", "Bob's read-only bar")
     except AssertionError:
-        print(cdp.run(1, "const M = AtriumCollabLock.manager(); return {bar: " + BAR + ", cur: AtriumNavHost.currentId(), board: %s, state: M && M.docState(%s), recs: M && M.records().map(r => [r.key, r.name, r.session]), me: M && M.session(), err: window.__errors};" % (json.dumps(board), json.dumps(board))))
+        print(cdp.run(1, "const M = WaffleCollabLock.manager(); return {bar: " + BAR + ", cur: WaffleNavHost.currentId(), board: %s, state: M && M.docState(%s), recs: M && M.records().map(r => [r.key, r.name, r.session]), me: M && M.session(), err: window.__errors};" % (json.dumps(board), json.dumps(board))))
         cdp.shot(out / "debug.png")
         raise
     check("read-only" in cdp.run(1, "return " + BAR), "Bob sees “Alice is editing … read-only”")
-    check(cdp.run(1, "return AtriumCollabLock.manager().blocked(%s);" % json.dumps(board)), "Bob is read-only on the board")
+    check(cdp.run(1, "return WaffleCollabLock.manager().blocked(%s);" % json.dumps(board)), "Bob is read-only on the board")
     # Bob tries to edit: refused, nothing changes.
-    before = cdp.run(1, "return JSON.stringify(AtriumNavHost.doc().items.length);")
-    cdp.run(1, "AtriumNavHost.edit(() => AtriumNavHost.doc().items.push({id: 'x1', kind: 'via', x: 1, y: 1, diameter: .6})); return true;")
-    check(cdp.run(1, "return JSON.stringify(AtriumNavHost.doc().items.length);") == before, "an edit on the locked board is refused")
+    before = cdp.run(1, "return JSON.stringify(WaffleNavHost.doc().items.length);")
+    cdp.run(1, "WaffleNavHost.edit(() => WaffleNavHost.doc().items.push({id: 'x1', kind: 'via', x: 1, y: 1, diameter: .6})); return true;")
+    check(cdp.run(1, "return JSON.stringify(WaffleNavHost.doc().items.length);") == before, "an edit on the locked board is refused")
     # Presence badges on tabs and the tree, both ways.
-    cdp.run(0, "await AtriumCollabLock.manager().beat(); await AtriumCollabLock.manager().tick(); AtriumCollabPresence.paintBadges(); return true;")
-    cdp.run(1, "await AtriumCollabLock.manager().beat(); await AtriumCollabLock.manager().tick(); AtriumCollabPresence.paintBadges(); return true;")
+    cdp.run(0, "await WaffleCollabLock.manager().beat(); await WaffleCollabLock.manager().tick(); WaffleCollabPresence.paintBadges(); return true;")
+    cdp.run(1, "await WaffleCollabLock.manager().beat(); await WaffleCollabLock.manager().tick(); WaffleCollabPresence.paintBadges(); return true;")
     wait(cdp, 0, "document.querySelector('#document-tabs .collab-badge.is-viewing, #documents .collab-badge.is-viewing')", "Alice sees Bob viewing")
     wait(cdp, 1, "document.querySelector('#documents .collab-badge.is-editing')", "Bob sees Alice's lock badge")
     check(True, "presence badges on both windows' tabs and Projects tree")
     wait(cdp, 0, "document.querySelector('#collab-faces .collab-person-tip')?.textContent.includes('Viewing Sensor board')", "Bob's open shared-folder document")
     check(cdp.run(0, "return document.querySelector('#collab-faces button').getAttribute('aria-label') === 'Bob';"), "the toolbar shows the other shared-folder editor")
     # Per-document: Bob takes the schematic while Alice keeps the board.
-    sch = cdp.run(1, "const s = AtriumNavHost.project().documents.find(d => d.kind === 'schematic'); const r = await AtriumCollabLock.take(s.id); AtriumNavHost.selectDocument(%s); return [s.id, r.state];" % json.dumps(board))
+    sch = cdp.run(1, "const s = WaffleNavHost.project().documents.find(d => d.kind === 'schematic'); const r = await WaffleCollabLock.take(s.id); WaffleNavHost.selectDocument(%s); return [s.id, r.state];" % json.dumps(board))
     check(sch[1] == "held", "Bob locks the schematic while Alice holds the board")
     time.sleep(.6)
     cdp.shot(out / "collab-lock-readonly.png")
     # Alice saves a board change; Bob's read-only board reloads.
-    cdp.run(0, "const d = AtriumNavHost.doc(); AtriumNavHost.edit(() => d.items.push({id: 'via-from-alice', kind: 'via', x: 4, y: 4, diameter: .6})); await AtriumIO.save(AtriumNavHost.project(), {}); return true;")
-    cdp.run(1, "await AtriumCollabLock.manager().tick(); return true;")
-    wait(cdp, 1, "AtriumNavHost.project().documents.some(d => d.items.some(i => i.id === 'via-from-alice'))", "Bob's live reload")
+    cdp.run(0, "const d = WaffleNavHost.doc(); WaffleNavHost.edit(() => d.items.push({id: 'via-from-alice', kind: 'via', x: 4, y: 4, diameter: .6})); await WaffleIO.save(WaffleNavHost.project(), {}); return true;")
+    cdp.run(1, "await WaffleCollabLock.manager().tick(); return true;")
+    wait(cdp, 1, "WaffleNavHost.project().documents.some(d => d.items.some(i => i.id === 'via-from-alice'))", "Bob's live reload")
     check(True, "Bob's read-only copy reloads when Alice saves")
     # Bob edits and saves his schematic; Alice's save afterwards merges it (no overwrite).
-    cdp.run(1, "const s = AtriumNavHost.project().documents.find(d => d.id === %s); AtriumNavHost.selectDocument(s.id); AtriumNavHost.edit(() => s.items.push({id: 'label-from-bob', kind: 'netlabel', text: 'BOB', x: 10, y: 10})); return await AtriumIO.save(AtriumNavHost.project(), {});" % json.dumps(sch[0]))
-    cdp.run(0, "const d = AtriumNavHost.project().documents.find(d => d.kind === 'pcb'); AtriumNavHost.edit(() => d.items.push({id: 'via-2', kind: 'via', x: 6, y: 4, diameter: .6})); return await AtriumIO.save(AtriumNavHost.project(), {});")
-    disk = json.loads(cdp.run(1, "const f = await AtriumHost.openRecent(); return await f[0].text();"))
+    cdp.run(1, "const s = WaffleNavHost.project().documents.find(d => d.id === %s); WaffleNavHost.selectDocument(s.id); WaffleNavHost.edit(() => s.items.push({id: 'label-from-bob', kind: 'netlabel', text: 'BOB', x: 10, y: 10})); return await WaffleIO.save(WaffleNavHost.project(), {});" % json.dumps(sch[0]))
+    cdp.run(0, "const d = WaffleNavHost.project().documents.find(d => d.kind === 'pcb'); WaffleNavHost.edit(() => d.items.push({id: 'via-2', kind: 'via', x: 6, y: 4, diameter: .6})); return await WaffleIO.save(WaffleNavHost.project(), {});")
+    disk = json.loads(cdp.run(1, "const f = await WaffleHost.openRecent(); return await f[0].text();"))
     ids = {i["id"] for d in disk["documents"] for i in d["items"]}
     check({"label-from-bob", "via-2", "via-from-alice"} <= ids, "per-document merge on save: both people's saved work is in the file")
     if not {"label-from-bob", "via-2", "via-from-alice"} <= ids:
         print(sorted(i for i in ids if "-" in i and len(i) < 20), cdp.run(0, "return " + BAR), cdp.run(1, "return " + BAR))
     # Ask to edit, then hand over.
-    cdp.run(1, "AtriumNavHost.selectDocument(%s); await AtriumCollabLock.ask(%s); return true;" % (json.dumps(board), json.dumps(board)))
-    cdp.run(0, "await AtriumCollabLock.manager().tick(); AtriumCollabPresence.paintBar(); return true;")
+    cdp.run(1, "WaffleNavHost.selectDocument(%s); await WaffleCollabLock.ask(%s); return true;" % (json.dumps(board), json.dumps(board)))
+    cdp.run(0, "await WaffleCollabLock.manager().tick(); WaffleCollabPresence.paintBar(); return true;")
     wait(cdp, 0, BAR + ".includes('asks to edit')", "Alice sees Bob's request")
     check(True, "Alice sees “Bob asks to edit Board”")
     cdp.shot(out / "collab-lock-ask.png")
     cdp.run(0, "[...document.querySelectorAll('.collab-bar button')].find(b => b.textContent === 'Hand Over').click(); return true;")
-    wait(cdp, 0, "!AtriumCollabLock.manager().held().includes(%s)" % json.dumps(board), "Alice releases")
-    cdp.run(1, "await AtriumCollabLock.manager().tick(); return true;")
-    wait(cdp, 1, "AtriumCollabLock.manager().held().includes(%s)" % json.dumps(board), "Bob receives the board")
+    wait(cdp, 0, "!WaffleCollabLock.manager().held().includes(%s)" % json.dumps(board), "Alice releases")
+    cdp.run(1, "await WaffleCollabLock.manager().tick(); return true;")
+    wait(cdp, 1, "WaffleCollabLock.manager().held().includes(%s)" % json.dumps(board), "Bob receives the board")
     check(True, "hand-over: Bob holds the board lock")
     time.sleep(.5)
     cdp.shot(out / "collab-lock-handover.png")
@@ -314,13 +314,13 @@ def lock_demo(cdp, out):
 def simultaneous_drag(cdp):
     # Hold just the two outgoing claims until both windows have really begun the same drag.
     for i in (0, 1):
-        cdp.run(i, "AtriumNavHost.select([], null); return true;")
+        cdp.run(i, "WaffleNavHost.select([], null); return true;")
     for i in (0, 1):
-        wait(cdp, i, "!AtriumCollabLive.peers().some(p => p.lock?.length)", "previous drag released")
+        wait(cdp, i, "!WaffleCollabLive.peers().some(p => p.lock?.length)", "previous drag released")
     ids = []
     for i in (0, 1):
         ids.append(cdp.run(i, """
-          const h=AtriumNavHost, s=AtriumCollabLive.session(), send=s.t.send.bind(s.t);
+          const h=WaffleNavHost, s=WaffleCollabLive.session(), send=s.t.send.bind(s.t);
           let claim;
           s.t.send=(kind,body)=>{ if(kind==='cursor' && body.lock.length){claim=body;return Promise.resolve();}return send(kind,body); };
           window.releaseClaim=()=>{s.t.send=send;return send('cursor',claim);};
@@ -331,17 +331,17 @@ def simultaneous_drag(cdp):
     for i in (0, 1):
         cdp.run(i, "await releaseClaim(); return true;")
     for i in (0, 1):
-        wait(cdp, i, "AtriumCollabLive.peers().some(p => p.lock?.includes('live-via'))", "crossed claims delivered")
+        wait(cdp, i, "WaffleCollabLive.peers().some(p => p.lock?.includes('live-via'))", "crossed claims delivered")
     winner = ids.index(min(ids))
-    edit = "const v=AtriumNavHost.doc().items.find(x=>x.id==='live-via'); AtriumNavHost.edit(()=>{v.x=%d;}); return true;"
-    x = "AtriumNavHost.doc().items.find(x=>x.id==='live-via').x"
+    edit = "const v=WaffleNavHost.doc().items.find(x=>x.id==='live-via'); WaffleNavHost.edit(()=>{v.x=%d;}); return true;"
+    x = "WaffleNavHost.doc().items.find(x=>x.id==='live-via').x"
     cdp.run(1-winner, edit % 19)
     wait(cdp, 1-winner, x + " === 13", "losing drag reverted")
     cdp.run(winner, edit % 14)
     wait(cdp, 1-winner, x + " === 14", "winning drag converged")
     check(cdp.run(winner, "return " + x + " === 14;"), "simultaneous claims allow one drag and converge on the same position")
     for i in (0, 1):
-        cdp.run(i, "AtriumNavHost.act('select'); AtriumNavHost.select([],null); return true;")
+        cdp.run(i, "WaffleNavHost.act('select'); WaffleNavHost.select([],null); return true;")
 
 
 def badge_offset(cdp, selector):
@@ -375,10 +375,10 @@ def badge_offset(cdp, selector):
 def waypoint_demo(cdp):
     # Drive normal pointer events through the editor. Count presence messages at the
     # transport boundary, then check the last world position in the other live editor.
-    cdp.run(0, "AtriumNavHost.act('select'); AtriumNavHost.select([], null); return true;")
+    cdp.run(0, "WaffleNavHost.act('select'); WaffleNavHost.select([], null); return true;")
     sample = cdp.run(0, """
-      const h = AtriumNavHost, canvas = h.canvas(), box = canvas.getBoundingClientRect();
-      const session = AtriumCollabLive.session(), transport = session.t, send = transport.send;
+      const h = WaffleNavHost, canvas = h.canvas(), box = canvas.getBoundingClientRect();
+      const session = WaffleCollabLive.session(), transport = session.t, send = transport.send;
       const frames = [], events = 181;
       transport.send = function(kind, body) {
         if (kind === 'cursor') frames.push(body);
@@ -405,7 +405,7 @@ def waypoint_demo(cdp):
     check(sample["ended"] and 1 < sample["compact"] <= sample["total"] < sample["events"] / 4,
           "%d canvas moves over %.2f s sent %d cursor messages (%d position-only), including the exact stop" %
           (sample["events"], sample["elapsed"] / 1000, sample["total"], sample["compact"]))
-    position = "AtriumCollabLive.peers().find(p => p.id === %s)?.at" % json.dumps(sample["id"])
+    position = "WaffleCollabLive.peers().find(p => p.id === %s)?.at" % json.dumps(sample["id"])
     expected = json.dumps(sample["expected"])
     wait(cdp, 1, "%s?.every((v,i)=>Math.abs(v-%s[i])<1e-6)" % (position, expected), "guest cursor at the final design point")
     check(True, "a guest receives the exact final waypoint over the encrypted relay")
@@ -413,8 +413,8 @@ def waypoint_demo(cdp):
 
 def overlapping_placements(cdp):
     for i in (0, 1):
-        wait(cdp, i, "AtriumCollabLive.peers().length === 1", "two regular participants")
-        cdp.run(i, "const h = AtriumNavHost; h.selectDocument(h.project().documents.find(d => d.kind === 'pcb').id); return true;")
+        wait(cdp, i, "WaffleCollabLive.peers().length === 1", "two regular participants")
+        cdp.run(i, "const h = WaffleNavHost; h.selectDocument(h.project().documents.find(d => d.kind === 'pcb').id); return true;")
     # Make an ordinary guest edit just as the incoming host edit finishes decryption,
     # before the guest's normal local-commit timer can fire.
     cdp.run(1, """
@@ -423,7 +423,7 @@ def overlapping_placements(cdp):
         const plain = await decrypt(...args), frame = JSON.parse(new TextDecoder().decode(plain));
         if (frame.t === 'ops' && frame.b.ops.some(op => op.o === 'overlap-host-via')) {
           delete sub.decrypt;
-          const h = AtriumNavHost;
+          const h = WaffleNavHost;
           h.edit(() => h.doc().items.push({id:'overlap-guest-via', kind:'via', x:10, y:9, diameter:.8}));
         }
         return plain;
@@ -431,8 +431,8 @@ def overlapping_placements(cdp):
       return true;
     """)
     try:
-        cdp.run(0, "const h = AtriumNavHost; h.edit(() => h.doc().items.push({id:'overlap-host-via', kind:'via', x:8, y:9, diameter:.8})); return true;")
-        both = "['overlap-host-via','overlap-guest-via'].every(id => AtriumNavHost.doc().items.some(i => i.id === id))"
+        cdp.run(0, "const h = WaffleNavHost; h.edit(() => h.doc().items.push({id:'overlap-host-via', kind:'via', x:8, y:9, diameter:.8})); return true;")
+        both = "['overlap-host-via','overlap-guest-via'].every(id => WaffleNavHost.doc().items.some(i => i.id === id))"
         for i in (0, 1):
             wait(cdp, i, both, "both overlapping placements")
         menu = "document.querySelector('.work-menu[data-menu=edit]')"
@@ -443,8 +443,8 @@ def overlapping_placements(cdp):
               b.click(); return true;""")
         assert choose("undo"), "Undo is available in the Edit menu"
         for i in (0, 1):
-            wait(cdp, i, "!AtriumNavHost.doc().items.some(i => i.id === 'overlap-guest-via')", "personal undo of overlapping placement")
-        check(all(cdp.run(i, "return AtriumNavHost.doc().items.some(i => i.id === 'overlap-host-via');") for i in (0, 1)),
+            wait(cdp, i, "!WaffleNavHost.doc().items.some(i => i.id === 'overlap-guest-via')", "personal undo of overlapping placement")
+        check(all(cdp.run(i, "return WaffleNavHost.doc().items.some(i => i.id === 'overlap-host-via');") for i in (0, 1)),
               "overlapping placements survive and guest Undo preserves the host's placement")
         assert choose("redo"), "Redo is available in the Edit menu"
         for i in (0, 1):
@@ -456,7 +456,7 @@ def overlapping_placements(cdp):
 
 def people_demo(cdp, out, url, key):
     # Alice sees Bob move between documents even while she stays on the board.
-    select = "const d = AtriumNavHost.project().documents.find(d => d.kind === %s); AtriumNavHost.selectDocument(d.id); return d.name;"
+    select = "const d = WaffleNavHost.project().documents.find(d => d.kind === %s); WaffleNavHost.selectDocument(d.id); return d.name;"
     schematic = cdp.run(1, select % "'schematic'")
     bob = "document.querySelector('#collab-faces button[aria-label=\"Bob\"]')"
     card = bob + ".nextElementSibling"
@@ -467,15 +467,15 @@ def people_demo(cdp, out, url, key):
     check(cdp.run(0, "return document.activeElement === " + bob + " && " + card + ".getClientRects().length > 0;"), "the focused avatar updates its document without losing focus")
 
     # Three additional encrypted clients exercise the overflow and same-name case on the relay.
-    extra = cdp.run(0, "return AtriumCollabLive.session().url === " + json.dumps(url) + ";")
+    extra = cdp.run(0, "return WaffleCollabLive.session().url === " + json.dumps(url) + ";")
     def add_people(names):
         cdp.run(1, """
           window.demoGuests ||= [];
           for (const name of %s) {
-            const t = await AtriumCollabTransport.connect({url: %s, roomKey: %s, salt: AtriumCollabLive.session()?.salt});
+            const t = await WaffleCollabTransport.connect({url: %s, roomKey: %s, salt: WaffleCollabLive.session()?.salt});
             demoGuests.push(t);
             await t.send('hello', {name, has: true});
-            await t.send('cursor', {doc: AtriumNavHost.currentId()});
+            await t.send('cursor', {doc: WaffleNavHost.currentId()});
           }
           return true;""" % (json.dumps(names), json.dumps(url), json.dumps(key)))
     if extra:
@@ -501,7 +501,7 @@ def people_demo(cdp, out, url, key):
     wait(cdp, 0, card + ".getClientRects().length > 0", "avatar card on focus")
     check(True, "keyboard focus shows the participant's current document")
     for theme in ("dark", "light"):
-        cdp.run(0, "AtriumTheme.set({preset:%s}, {persist:false}); return true;" % json.dumps(theme))
+        cdp.run(0, "WaffleTheme.set({preset:%s}, {persist:false}); return true;" % json.dumps(theme))
         time.sleep(.3)
         clip = dict(x=origin[2] - 405, y=origin[1], width=405, height=108, scale=1.5)
         shot = cdp.call("Page.captureScreenshot", format="png", clip=clip)
@@ -510,15 +510,15 @@ def people_demo(cdp, out, url, key):
             offsets = [badge_offset(cdp, s) for s in ['#collab-faces button[aria-label="Bob"]',
                        '#collab-faces button[aria-label="Casey Lee"]', '#collab-more', '#documents .collab-badge.is-live']]
             check(all(abs(value) <= .75 for pair in offsets for value in pair), "%s theme centres initials and +1 %s" % (theme, offsets))
-    cdp.run(0, "AtriumTheme.set({preset:'dark'},{persist:false}); return true;")
+    cdp.run(0, "WaffleTheme.set({preset:'dark'},{persist:false}); return true;")
     if extra:
         add_people(["Visitor " + str(n) for n in range(9)])
         wait(cdp, 0, "document.querySelector('#collab-more').textContent === '+10'", "double-digit overflow")
         offset = badge_offset(cdp, "#collab-more")
         check(max(map(abs, offset)) <= .75, "double-digit count is centred %s" % offset)
-        prior = cdp.run(0, "const {fontSize,density}=AtriumTheme.get();return {fontSize,density};")
+        prior = cdp.run(0, "const {fontSize,density}=WaffleTheme.get();return {fontSize,density};")
         for font, density in ((12, 'default'), (14, 'comfortable')):
-            cdp.run(0, "AtriumTheme.set({fontSize:%d,density:%s},{persist:false});return true;" % (font, json.dumps(density)))
+            cdp.run(0, "WaffleTheme.set({fontSize:%d,density:%s},{persist:false});return true;" % (font, json.dumps(density)))
             fits = []
             for width in (770, 950, 951, 1024):
                 cdp.eval("document.querySelector('iframe').style.width='%dpx'" % width)
@@ -526,7 +526,7 @@ def people_demo(cdp, out, url, key):
                 fits.append(cdp.run(0, """const b=document.querySelector('#collab-share'), r=b.getBoundingClientRect();
                   return r.left>=0 && r.right<=innerWidth && document.elementFromPoint(r.right-2,r.top+r.height/2)?.closest('button')===b;"""))
             check(all(fits), "Share stays fully visible and clickable with a crowded toolbar and %dpx %s text" % (font, density))
-        cdp.run(0, "AtriumTheme.set(%s,{persist:false});return true;" % json.dumps(prior))
+        cdp.run(0, "WaffleTheme.set(%s,{persist:false});return true;" % json.dumps(prior))
         cdp.eval("document.querySelector('iframe').style.removeProperty('width')")
         cdp.run(1, "await Promise.all(demoGuests.map(t=>t.send('bye',{}))); return true;")
         wait(cdp, 0, "document.querySelector('#collab-more').hidden", "overflow disappears as people leave")
@@ -537,11 +537,11 @@ def snapshot_requests(cdp, url, key):
     # Older editors broadcast duplicate discovery messages. Two seeded replicas must
     # choose one responder. A later connection of the same requester must still sync.
     counts = cdp.run(0, """
-      const T = AtriumCollabTransport, roomKey = %s, url = %s, owner = AtriumCollabLive.session().me;
+      const T = WaffleCollabTransport, roomKey = %s, url = %s, owner = WaffleCollabLive.session().me;
       const counts = {legacy: 0, first: 0, rejoin: 0};
       let opened, received, timer, phase = 'legacy';
       const ready = new Promise(r => opened = r);
-      const t = await T.connect({url, roomKey, salt: AtriumCollabLive.session().salt, peer: 'joining-editor',
+      const t = await T.connect({url, roomKey, salt: WaffleCollabLive.session().salt, peer: 'joining-editor',
         onState(s) { if (s === 'open') opened(); },
         onMessage(kind, body) {
           if (kind === 'snapshot') { counts[phase]++; received?.(); }
@@ -558,7 +558,7 @@ def snapshot_requests(cdp, url, key):
           const hello = {has: false, name: 'Older editor', vv: {}};
           await t.send('hello', hello); await t.send('hello', hello); await t.send('want', {});
         });
-        await t.send('hello', {has: true, name: 'Older editor', vv: AtriumCollabLive.session().r.vv()});
+        await t.send('hello', {has: true, name: 'Older editor', vv: WaffleCollabLive.session().r.vv()});
         for (const [name, joinRound] of [['first', 1], ['rejoin', 2]]) {
           phase = name;
           await request(async () => {
@@ -576,9 +576,9 @@ def snapshot_requests(cdp, url, key):
 def remote_object_demo(cdp):
     # Compare pixels on the receiving editor with hit-testing against the actual project.
     cdp.run(1, """
-      const h=AtriumNavHost, view=h.view(), canvas=h.canvas(), id='remote-motion-via', y=70;
-      const a=80, b=88, prior=view.camera(), motion=AtriumTheme.get().motion;
-      AtriumTheme.set({motion:'full'},{persist:false});
+      const h=WaffleNavHost, view=h.view(), canvas=h.canvas(), id='remote-motion-via', y=70;
+      const a=80, b=88, prior=view.camera(), motion=WaffleTheme.get().motion;
+      WaffleTheme.set({motion:'full'},{persist:false});
       view.restoreCamera({...prior,cx:(a+b)/2,cy:y,scale:12,flipped:false});h.redraw();
       const next=()=>new Promise(requestAnimationFrame);await next();await next();
       const scale=canvas.width/canvas.clientWidth, at=x=>view.worldToScreen([x,y]).map(v=>Math.round(v*scale));
@@ -637,12 +637,12 @@ def remote_object_demo(cdp):
           throw Error('The remote edit did not arrive and settle.');
         })();
       }
-      window.testRemoteMotion={arm,restore(){view.restoreCamera(prior);h.redraw();AtriumTheme.set({motion},{persist:false});}};
+      window.testRemoteMotion={arm,restore(){view.restoreCamera(prior);h.redraw();WaffleTheme.set({motion},{persist:false});}};
       return true;""")
 
     def paint(action, target, interact=False):
         cdp.run(1, "testRemoteMotion.arm(%s,%s);return true;" % (json.dumps(target), json.dumps(interact)))
-        cdp.run(0, """const h=AtriumNavHost, board=h.project().documents.find(d=>d.kind==='pcb'), id='remote-motion-via';
+        cdp.run(0, """const h=WaffleNavHost, board=h.project().documents.find(d=>d.kind==='pcb'), id='remote-motion-via';
           h.edit(()=>{%s});return true;""" % action)
         return cdp.run(1, "return await testMotionFrames;")
 
@@ -664,20 +664,20 @@ def remote_object_demo(cdp):
         ink = [s["ink"] for s in deleted["samples"]]
         check(not deleted["hit"] and deleted["b"] == 0 and len(ink) >= 2 and ink[-1] < max(ink),
               "a remote deletion leaves a fading, non-selectable image that clears")
-        cdp.run(1, "AtriumTheme.set({motion:'reduce'},{persist:false});return true;")
+        cdp.run(1, "WaffleTheme.set({motion:'reduce'},{persist:false});return true;")
         reduced_add = paint(add, 80)
         reduced_move = paint(move, 88)
         check(bool(reduced_add["samples"]) and all(abs(s["progress"])<.08 for s in reduced_add["samples"]) and
               not reduced_move["samples"] and reduced_move["hit"] and reduced_move["b"] > 0,
               "reduced motion retains the appearance cue and moves the object immediately")
         paint(remove, None)
-        cdp.run(1, "AtriumTheme.set({motion:'off'},{persist:false});return true;")
+        cdp.run(1, "WaffleTheme.set({motion:'off'},{persist:false});return true;")
         off_add = paint(add, 80)
         check(not off_add["samples"] and off_add["a"] > 0, "turning motion off paints incoming edits immediately")
-        cdp.run(1, "AtriumTheme.set({motion:'full'},{persist:false});return true;")
+        cdp.run(1, "WaffleTheme.set({motion:'full'},{persist:false});return true;")
         edited = paint(move, 88, interact=True)
         if edited["clicked"]:
-            wait(cdp, 0, "AtriumNavHost.project().documents.some(d=>d.items.some(i=>i.id==='remote-motion-via'&&i.x===92))", "local revision during a remote glide")
+            wait(cdp, 0, "WaffleNavHost.project().documents.some(d=>d.items.some(i=>i.id==='remote-motion-via'&&i.x===92))", "local revision during a remote glide")
         check(edited["clicked"] and not edited["ghostAfterEdit"], "editing the moving object locally clears its remote animation")
         paint(remove, None)
     finally:
@@ -687,11 +687,11 @@ def remote_object_demo(cdp):
 def live_demo(cdp, out, relay_port):
     print("Real-time co-editing through a local relay")
     for i in (0, 1):
-        wait(cdp, i, "globalThis.AtriumNavHost && globalThis.AtriumLazy", "editor %d" % i)
-        cdp.run(i, "await AtriumLazy.need('AtriumCollabLock'); await AtriumLazy.need(['AtriumCollabPresence', 'AtriumCollabCRDT', 'AtriumCollabTransport']); return true;")
+        wait(cdp, i, "globalThis.WaffleNavHost && globalThis.WaffleLazy", "editor %d" % i)
+        cdp.run(i, "await WaffleLazy.need('WaffleCollabLock'); await WaffleLazy.need(['WaffleCollabPresence', 'WaffleCollabCRDT', 'WaffleCollabTransport']); return true;")
     # Exercise delivery order with real Web Crypto. Delay the first decrypt in this idle editor.
     check(cdp.run(0, """
-      const T=AtriumCollabTransport, roomKey=T.newRoomKey(), seen=[];
+      const T=WaffleCollabTransport, roomKey=T.newRoomKey(), seen=[];
       let start, release, finish, ready, timer, decrypts=0;
       const first=new Promise(r=>start=r), hold=new Promise(r=>release=r), done=new Promise(r=>finish=r), bound=new Promise(r=>ready=r);
       const sub=crypto.subtle, decrypt=sub.decrypt.bind(sub);
@@ -709,7 +709,7 @@ def live_demo(cdp, out, relay_port):
       } finally { clearTimeout(timer); release(); delete sub.decrypt; editor.close(); t.close(); }
     """), "a cursor arriving during a slow edit cannot skip the edit")
     check(cdp.run(0, """
-      const T = AtriumCollabTransport, roomKey = T.newRoomKey(), seen = [];
+      const T = WaffleCollabTransport, roomKey = T.newRoomKey(), seen = [];
       let done, timer;
       const delivered = new Promise(r => done = r);
       const viewer = await T.connect({url: 'local', roomKey, onMessage(kind, body) {
@@ -725,7 +725,7 @@ def live_demo(cdp, out, relay_port):
       } finally { clearTimeout(timer); editor.close(); viewer.close(); }
     """), "busy senders coalesce intermediate positions and keep turns, stops and edits in order")
     check(cdp.run(0, """
-      const T = AtriumCollabTransport, roomKey = T.newRoomKey();
+      const T = WaffleCollabTransport, roomKey = T.newRoomKey();
       let entered, release, calls = 0, delivered = 0, timer;
       const first = new Promise(r => entered = r), hold = new Promise(r => release = r);
       const viewer = await T.connect({url:'local', roomKey, onMessage() { delivered++; }});
@@ -740,14 +740,14 @@ def live_demo(cdp, out, relay_port):
         return calls >= 1 && delivered === 0;
       } finally { clearTimeout(timer); release(); delete sub.decrypt; editor.close(); viewer.close(); }
     """), "leaving cancels pending reads and discards the frame already being decrypted")
-    key = cdp.run(0, "return AtriumCollabTransport.newRoomKey();")
+    key = cdp.run(0, "return WaffleCollabTransport.newRoomKey();")
     url = "ws://127.0.0.1:%d" % relay_port
-    check(cdp.run(0, "const b = document.querySelector('#collab-share'); b.click(); const d = document.querySelector('dialog.collab-dialog[open]'); d.close(); return b.textContent.trim() === 'Share' && !AtriumCollabLive.active();"), "Share opens the session controls without starting a session")
-    host = cdp.run(0, "const b = AtriumNavHost.project().documents.find(d => d.kind === 'pcb'); AtriumNavHost.selectDocument(b.id); const s = await AtriumCollabLive.start(%s, %s); return {host: s.host, salt: s.salt};" % (json.dumps(url), json.dumps(key)))
+    check(cdp.run(0, "const b = document.querySelector('#collab-share'); b.click(); const d = document.querySelector('dialog.collab-dialog[open]'); d.close(); return b.textContent.trim() === 'Share' && !WaffleCollabLive.active();"), "Share opens the session controls without starting a session")
+    host = cdp.run(0, "const b = WaffleNavHost.project().documents.find(d => d.kind === 'pcb'); WaffleNavHost.selectDocument(b.id); const s = await WaffleCollabLive.start(%s, %s); return {host: s.host, salt: s.salt};" % (json.dumps(url), json.dumps(key)))
     wait(cdp, 0, "document.querySelector('#collab-share').textContent.trim() === 'Sharing'", "host's sharing indicator")
     check(cdp.run(0, "return !document.querySelector('#collab-faces button');"), "Sharing is visible before the first guest arrives")
     cdp.run(0, """
-      const t = AtriumCollabLive.session().t, send = t.send;
+      const t = WaffleCollabLive.session().t, send = t.send;
       let count = 0;
       t.send = (kind, body) => { if (kind === 'snapshot') count++; return send(kind, body); };
       window.finishSnapshotCount = () => { t.send = send; return count; };
@@ -759,69 +759,69 @@ def live_demo(cdp, out, relay_port):
         for(const r of records) for(const n of r.addedNodes) if(n.matches?.('.collab-object-motion'))initialEditLayers++;
       });
       initialEditObserver.observe(document.getElementById('editor-panes'),{childList:true,subtree:true});
-      return !!await AtriumCollabLive.join(%s, %s, %s);""" % (json.dumps(url), json.dumps(key), json.dumps(host)))  # {host, salt}
-    wait(cdp, 1, "AtriumCollabLive.session()?.r && AtriumNavHost.project().documents.some(d => d.kind === 'pcb')", "Bob receives the project", 30)
-    same = cdp.run(1, "return AtriumNavHost.project().documents.map(d => d.id).join();") == cdp.run(0, "return AtriumNavHost.project().documents.map(d => d.id).join();")
+      return !!await WaffleCollabLive.join(%s, %s, %s);""" % (json.dumps(url), json.dumps(key), json.dumps(host)))  # {host, salt}
+    wait(cdp, 1, "WaffleCollabLive.session()?.r && WaffleNavHost.project().documents.some(d => d.kind === 'pcb')", "Bob receives the project", 30)
+    same = cdp.run(1, "return WaffleNavHost.project().documents.map(d => d.id).join();") == cdp.run(0, "return WaffleNavHost.project().documents.map(d => d.id).join();")
     check(same, "Bob joined with Alice's project (snapshot over the relay, end-to-end encrypted)")
     check(cdp.run(1, "await new Promise(requestAnimationFrame);initialEditObserver.disconnect();return initialEditLayers===0;"),
           "opening the initial shared project paints it immediately")
     remote_object_demo(cdp)
     # Alice places a via; Bob sees it.
-    cdp.run(0, "const d = AtriumNavHost.doc(); AtriumNavHost.edit(() => d.items.push({id: 'live-via', kind: 'via', x: 12, y: 8, diameter: .8})); return true;")
-    wait(cdp, 1, "AtriumNavHost.project().documents.some(d => d.items.some(i => i.id === 'live-via'))", "Alice's via on Bob's side")
+    cdp.run(0, "const d = WaffleNavHost.doc(); WaffleNavHost.edit(() => d.items.push({id: 'live-via', kind: 'via', x: 12, y: 8, diameter: .8})); return true;")
+    wait(cdp, 1, "WaffleNavHost.project().documents.some(d => d.items.some(i => i.id === 'live-via'))", "Alice's via on Bob's side")
     check(True, "an edit reaches the other window live")
     check(cdp.run(0, "return finishSnapshotCount();") == 1, "the first guest receives one project snapshot and subsequent edits")
     snapshot_requests(cdp, url, key)
     # Bob moves to the board and edits a different object; concurrent edits converge.
-    cdp.run(1, "const b = AtriumNavHost.project().documents.find(d => d.kind === 'pcb'); AtriumNavHost.selectDocument(b.id); AtriumNavHost.edit(() => b.items.push({id: 'bob-via', kind: 'via', x: 16, y: 8, diameter: .8})); return true;")
-    cdp.run(0, "const d = AtriumNavHost.doc(); const v = d.items.find(i => i.id === 'live-via'); AtriumNavHost.edit(() => { v.x = 13; }); return true;")
-    wait(cdp, 0, "AtriumNavHost.project().documents.some(d => d.items.some(i => i.id === 'bob-via'))", "Bob's via on Alice's side")
-    wait(cdp, 1, "AtriumNavHost.project().documents.some(d => d.items.some(i => i.id === 'live-via' && i.x === 13))", "Alice's move on Bob's side")
-    canon = "return AtriumCollabCRDT.canon(AtriumCollabLive.session().r.project());"
+    cdp.run(1, "const b = WaffleNavHost.project().documents.find(d => d.kind === 'pcb'); WaffleNavHost.selectDocument(b.id); WaffleNavHost.edit(() => b.items.push({id: 'bob-via', kind: 'via', x: 16, y: 8, diameter: .8})); return true;")
+    cdp.run(0, "const d = WaffleNavHost.doc(); const v = d.items.find(i => i.id === 'live-via'); WaffleNavHost.edit(() => { v.x = 13; }); return true;")
+    wait(cdp, 0, "WaffleNavHost.project().documents.some(d => d.items.some(i => i.id === 'bob-via'))", "Bob's via on Alice's side")
+    wait(cdp, 1, "WaffleNavHost.project().documents.some(d => d.items.some(i => i.id === 'live-via' && i.x === 13))", "Alice's move on Bob's side")
+    canon = "return WaffleCollabCRDT.canon(WaffleCollabLive.session().r.project());"
     time.sleep(.5)
     check(cdp.run(0, canon) == cdp.run(1, canon), "both replicas converge")
     # Per-user undo: Bob's undo removes Bob's via only.
-    cdp.run(1, "AtriumNavHost.act('undo'); return true;")
-    wait(cdp, 0, "!AtriumNavHost.project().documents.some(d => d.items.some(i => i.id === 'bob-via'))", "Bob's undo on Alice's side")
-    check(cdp.run(0, "return AtriumNavHost.project().documents.some(d => d.items.some(i => i.id === 'live-via' && i.x === 13));"), "per-user undo: Bob's undo leaves Alice's work")
+    cdp.run(1, "WaffleNavHost.act('undo'); return true;")
+    wait(cdp, 0, "!WaffleNavHost.project().documents.some(d => d.items.some(i => i.id === 'bob-via'))", "Bob's undo on Alice's side")
+    check(cdp.run(0, "return WaffleNavHost.project().documents.some(d => d.items.some(i => i.id === 'live-via' && i.x === 13));"), "per-user undo: Bob's undo leaves Alice's work")
     # Alice selects the via and drags it: Bob sees her cursor, selection and activity, and a soft lock.
     cdp.run(0, """
-      const h = AtriumNavHost, v = h.doc().items.find(i => i.id === 'live-via');
+      const h = WaffleNavHost, v = h.doc().items.find(i => i.id === 'live-via');
       h.centerOn([v.x, v.y]);
       h.beginStickyMove(v, [v.x, v.y]); h.select([v.id], v.id);
       const canvas = h.canvas(), box = canvas.getBoundingClientRect(), [x,y] = h.view().worldToScreen([v.x + 1.5, v.y + 1]);
       canvas.dispatchEvent(new PointerEvent('pointermove', {bubbles: true, clientX: box.left + x, clientY: box.top + y}));
       return true;""")
-    wait(cdp, 1, "AtriumCollabLive.peers().some(p => p.at && p.act.startsWith('moving') && p.lock?.includes('live-via'))", "Bob sees Alice's activity")
+    wait(cdp, 1, "WaffleCollabLive.peers().some(p => p.at && p.act.startsWith('moving') && p.lock?.includes('live-via'))", "Bob sees Alice's activity")
     check(True, "Bob sees Alice's cursor, selection and “moving” activity")
-    cdp.run(1, "const v = AtriumNavHost.project().documents.flatMap(d => d.items).find(i => i.id === 'live-via'); AtriumNavHost.edit(() => { v.x = 30; }); AtriumCollabLive.session(); return true;")
+    cdp.run(1, "const v = WaffleNavHost.project().documents.flatMap(d => d.items).find(i => i.id === 'live-via'); WaffleNavHost.edit(() => { v.x = 30; }); WaffleCollabLive.session(); return true;")
     time.sleep(.3)
-    check(cdp.run(1, "return AtriumNavHost.project().documents.flatMap(d => d.items).find(i => i.id === 'live-via').x;") == 13, "soft lock: Bob's change to the object Alice is dragging is undone")
-    cdp.run(1, "const v = AtriumNavHost.project().documents.flatMap(d => d.items).find(i => i.id === 'live-via'); AtriumNavHost.centerOn([v.x, v.y]); AtriumNavHost.redraw(); return true;")
-    cdp.run(0, "AtriumNavHost.redraw(); return true;")
+    check(cdp.run(1, "return WaffleNavHost.project().documents.flatMap(d => d.items).find(i => i.id === 'live-via').x;") == 13, "soft lock: Bob's change to the object Alice is dragging is undone")
+    cdp.run(1, "const v = WaffleNavHost.project().documents.flatMap(d => d.items).find(i => i.id === 'live-via'); WaffleNavHost.centerOn([v.x, v.y]); WaffleNavHost.redraw(); return true;")
+    cdp.run(0, "WaffleNavHost.redraw(); return true;")
     time.sleep(.8)
     cdp.shot(out / "collab-live.png")
-    cdp.run(0, "AtriumNavHost.act('select'); AtriumNavHost.select([],null); return true;")
+    cdp.run(0, "WaffleNavHost.act('select'); WaffleNavHost.select([],null); return true;")
     simultaneous_drag(cdp)
     people_demo(cdp, out, url, key)
     waypoint_demo(cdp)
     overlapping_placements(cdp)
     # Save once, then make the next change entirely on the guest. The normal Save action
     # must still write that edit in the host's existing file.
-    assert cdp.run(0, "const h=AtriumNavHost; await h.saveProject({as:true}); return !h.isDirty() && !!AtriumHost.projectPath;")
-    cdp.run(1, """const h=AtriumNavHost; h.edit(()=>h.doc().items.push({id:'guest-disk-via',kind:'via',x:3,y:4,diameter:.8})); return true;""")
-    wait(cdp, 0, "AtriumNavHost.isDirty() && AtriumNavHost.doc().items.some(v=>v.id==='guest-disk-via')", "a guest edit marks the host file as unsaved")
-    check(cdp.run(0, """await AtriumNavHost.saveProject(); const files=await AtriumHost.openRecent();
+    assert cdp.run(0, "const h=WaffleNavHost; await h.saveProject({as:true}); return !h.isDirty() && !!WaffleHost.projectPath;")
+    cdp.run(1, """const h=WaffleNavHost; h.edit(()=>h.doc().items.push({id:'guest-disk-via',kind:'via',x:3,y:4,diameter:.8})); return true;""")
+    wait(cdp, 0, "WaffleNavHost.isDirty() && WaffleNavHost.doc().items.some(v=>v.id==='guest-disk-via')", "a guest edit marks the host file as unsaved")
+    check(cdp.run(0, """await WaffleNavHost.saveProject(); const files=await WaffleHost.openRecent();
       const saved=JSON.parse(await files[0].text());
-      return !AtriumNavHost.isDirty() && saved.documents.some(d=>d.items.some(v=>v.id==='guest-disk-via'));"""),
+      return !WaffleNavHost.isDirty() && saved.documents.some(d=>d.items.some(v=>v.id==='guest-disk-via'));"""),
           "Save writes an edit made entirely by the guest into the host's existing file")
     # Follow mode.
-    cdp.run(1, "AtriumCollabLive.follow(AtriumCollabLive.peers()[0].id); return true;")
-    check(cdp.run(1, "return AtriumCollabLive.session().followed !== null;"), "follow mode")
+    cdp.run(1, "WaffleCollabLive.follow(WaffleCollabLive.peers()[0].id); return true;")
+    check(cdp.run(1, "return WaffleCollabLive.session().followed !== null;"), "follow mode")
     errors = [cdp.run(i, "return window.__errors;") for i in (0, 1)]
     check(not any(errors), "no page errors (%s)" % errors)
     for i in (0, 1):
-        cdp.run(i, "await AtriumCollabLive.leave(); return true;")
+        cdp.run(i, "await WaffleCollabLive.leave(); return true;")
     wait(cdp, 0, "document.querySelector('#collab-share').textContent.trim() === 'Share' && !document.querySelector('#collab-faces button, .collab-cursors')", "session cleanup")
     check(True, "leaving clears live avatars, cursors and sharing status")
     session_boundaries(cdp, url)
@@ -830,53 +830,53 @@ def live_demo(cdp, out, relay_port):
 
 def shared_versions(cdp, url):
     prepare_editors(cdp)
-    cdp.run(0, """const h=AtriumNavHost; window.testForeign=await (await AtriumLazy.need('AtriumHistoryPanel')).checkpoint();
+    cdp.run(0, """const h=WaffleNavHost; window.testForeign=await (await WaffleLazy.need('WaffleHistoryPanel')).checkpoint();
       await h.replaceProject(structuredClone(h.project()),{force:true,copy:true,dirty:false});return true;""")
-    args = json.dumps(url) + ", " + json.dumps(cdp.run(0, "return AtriumCollabTransport.newRoomKey();"))
-    host = cdp.run(0, "const s = await AtriumCollabLive.start(" + args + "); return {host: s.host, salt: s.salt};")
-    cdp.run(1, "return !!await AtriumCollabLive.join(" + args + ", " + json.dumps(host) + ");")
-    wait(cdp, 1, "AtriumCollabLive.session()?.r", "guest receives versioned design")
+    args = json.dumps(url) + ", " + json.dumps(cdp.run(0, "return WaffleCollabTransport.newRoomKey();"))
+    host = cdp.run(0, "const s = await WaffleCollabLive.start(" + args + "); return {host: s.host, salt: s.salt};")
+    cdp.run(1, "return !!await WaffleCollabLive.join(" + args + ", " + json.dumps(host) + ");")
+    wait(cdp, 1, "WaffleCollabLive.session()?.r", "guest receives versioned design")
     cdp.run(1, "testAddVia('retained-guest-object');return true;")
     wait(cdp, 0, "testHasVia('retained-guest-object')", "guest-created object in checkpoint")
-    check(cdp.run(0, """try {await AtriumCollabLive.prepareRestore({id:testForeign.id,snapshot:testForeign});return false;}
+    check(cdp.run(0, """try {await WaffleCollabLive.prepareRestore({id:testForeign.id,snapshot:testForeign});return false;}
       catch(e){return /another project/.test(e.message);}"""), "a private project with matching document IDs cannot be restored into the session")
     for i in (0, 1):
         cdp.run(i, """document.querySelector('#collab-share').click();
           testClick(document.querySelector('dialog.collab-dialog[open]'),'Version history');return true;""")
         wait(cdp, i, "document.querySelector('.hist-timeline button')", "session version history")
         cdp.run(i, "testClick(document.querySelector('.hist-timeline'),'Save checkpoint');return true;")
-        wait(cdp, i, "AtriumHistoryPanel.timeline()?.some(e=>e.snapshot?.reason==='checkpoint')", "local checkpoint")
-        cdp.run(i, """window.testVersion=AtriumHistoryPanel.timeline().find(e=>e.snapshot?.reason==='checkpoint');
+        wait(cdp, i, "WaffleHistoryPanel.timeline()?.some(e=>e.snapshot?.reason==='checkpoint')", "local checkpoint")
+        cdp.run(i, """window.testVersion=WaffleHistoryPanel.timeline().find(e=>e.snapshot?.reason==='checkpoint');
           window.testVersionRow=()=>[...document.querySelectorAll('.hist-time')].find(row=>row.querySelector('.hist-label')?.textContent==='Checkpoint');return true;""")
-    check(cdp.run(1, """try {await AtriumCollabLive.prepareRestore(testVersion);return false;} catch {}
+    check(cdp.run(1, """try {await WaffleCollabLive.prepareRestore(testVersion);return false;} catch {}
         return testVersionRow().textContent.includes('Restore copy') && !testVersionRow().textContent.includes('Review restore');"""),
           "guests can restore a private copy and cannot publish a shared restore")
-    cdp.run(0, "window.testStaleReview=await AtriumCollabLive.prepareRestore(testVersion);return true;")
+    cdp.run(0, "window.testStaleReview=await WaffleCollabLive.prepareRestore(testVersion);return true;")
     cdp.run(1, "testAddVia('guest-after-checkpoint');return true;")
     wait(cdp, 0, "testHasVia('guest-after-checkpoint')", "guest edit after the host's checkpoint")
     check(cdp.run(0, """try {await testStaleReview.apply();return false;} catch(e) {return /changed/.test(e.message) && testHasVia('guest-after-checkpoint');}"""),
           "a collaborator's edit invalidates an older restore review")
-    cdp.run(1, """const h=AtriumNavHost,v=h.doc().items.find(i=>i.id==='guest-after-checkpoint');
+    cdp.run(1, """const h=WaffleNavHost,v=h.doc().items.find(i=>i.id==='guest-after-checkpoint');
       h.beginStickyMove(v,[v.x,v.y]);return true;""")
-    check(cdp.run(0, """try {const review=await AtriumCollabLive.prepareRestore(testVersion);await review.apply();return false;}
+    check(cdp.run(0, """try {const review=await WaffleCollabLive.prepareRestore(testVersion);await review.apply();return false;}
       catch(e){return /editing/.test(e.message) && testHasVia('guest-after-checkpoint');}"""), "a guest's unfinished drag stops the restore")
-    cdp.run(1, "AtriumNavHost.act('select');return true;")
+    cdp.run(1, "WaffleNavHost.act('select');return true;")
     cdp.run(0, "testClick(testVersionRow(),'Review restore…');return true;")
-    wait(cdp, 0, "globalThis.AtriumDiffView?.session()?.reviewButton?.disabled===false", "completed visual comparison")
-    check(cdp.run(0, """const {a,b}=AtriumDiffView.session(), has=side=>side.project.documents.some(d=>d.items.some(i=>i.id==='guest-after-checkpoint'));
+    wait(cdp, 0, "globalThis.WaffleDiffView?.session()?.reviewButton?.disabled===false", "completed visual comparison")
+    check(cdp.run(0, """const {a,b}=WaffleDiffView.session(), has=side=>side.project.documents.some(d=>d.items.some(i=>i.id==='guest-after-checkpoint'));
         return has(b) && !has(a);"""), "Review Changes compares the shared project to the exact proposed version")
     confirm = """document.querySelector('dialog[aria-label="Restore for everyone?"][open]')"""
-    cdp.run(0, "AtriumDiffView.session().reviewButton.click();testClick(" + confirm + ",'Cancel');return true;")
+    cdp.run(0, "WaffleDiffView.session().reviewButton.click();testClick(" + confirm + ",'Cancel');return true;")
     check(cdp.run(1, "return testHasVia('guest-after-checkpoint');"), "canceling the restore keeps the guest's work")
-    cdp.run(0, "AtriumDiffView.session().reviewButton.click();testClick(" + confirm + ",'Restore for everyone');return true;")
+    cdp.run(0, "WaffleDiffView.session().reviewButton.click();testClick(" + confirm + ",'Restore for everyone');return true;")
     wait(cdp, 1, "!testHasVia('guest-after-checkpoint') && !document.querySelector('dialog[aria-label=\"Restoring shared version\"][open]')", "restored shared project")
-    wait(cdp, 0, "!AtriumDiffView.session()", "completed host restore")
-    check(cdp.run(0, """const m=(await AtriumAutosave.list()).find(m=>m.reason==='before-restore');
-          const p=JSON.parse((await AtriumAutosave.read(m.id)).text);
-          return AtriumNavHost.isDirty() && p.documents.some(d=>d.items.some(i=>i.id==='guest-after-checkpoint')) &&
-            (await AtriumAutosave.read(testVersion.id)).meta.reason==='checkpoint';"""),
+    wait(cdp, 0, "!WaffleDiffView.session()", "completed host restore")
+    check(cdp.run(0, """const m=(await WaffleAutosave.list()).find(m=>m.reason==='before-restore');
+          const p=JSON.parse((await WaffleAutosave.read(m.id)).text);
+          return WaffleNavHost.isDirty() && p.documents.some(d=>d.items.some(i=>i.id==='guest-after-checkpoint')) &&
+            (await WaffleAutosave.read(testVersion.id)).meta.reason==='checkpoint';"""),
           "shared rollback keeps both the target and a readable checkpoint containing the guest's work")
-    check(cdp.run(1, """const s=AtriumCollabLive.session();AtriumNavHost.act('undo');AtriumNavHost.act('undo');AtriumNavHost.act('redo');
+    check(cdp.run(1, """const s=WaffleCollabLive.session();WaffleNavHost.act('undo');WaffleNavHost.act('undo');WaffleNavHost.act('redo');
       return !s.r.canUndo() && !s.r.canRedo() && testHasVia('retained-guest-object') && !testHasVia('guest-after-checkpoint');"""),
           "pre-restore personal Undo and Redo cannot remove a guest-created object kept by the host")
     shared_large_reconnect(cdp)
@@ -884,75 +884,75 @@ def shared_versions(cdp, url):
     confirm_copy = """[...document.querySelectorAll('dialog[open]')].find(d=>/^(Replace current project\\?|Save changes to .* before closing\\?)$/.test(d.querySelector('h2')?.textContent))"""
     wait(cdp, 1, confirm_copy, "confirm leaving the room to open a private copy")
     cdp.run(1, "testClick(" + confirm_copy + ",['Replace project','Don\u2019t Save']);return true;")
-    wait(cdp, 1, "!AtriumCollabLive.active() && AtriumNavHost.project().name.endsWith(' (recovered)')", "private copy")
-    check(cdp.run(0, "return AtriumCollabLive.active() && !AtriumNavHost.project().name.endsWith(' (recovered)');"),
+    wait(cdp, 1, "!WaffleCollabLive.active() && WaffleNavHost.project().name.endsWith(' (recovered)')", "private copy")
+    check(cdp.run(0, "return WaffleCollabLive.active() && !WaffleNavHost.project().name.endsWith(' (recovered)');"),
           "opening a private copy leaves the host's shared project intact")
     for i in (0, 1):
-        cdp.run(i, "AtriumHistoryPanel.toggle(false);AtriumCollabLive.leave();return true;")
+        cdp.run(i, "WaffleHistoryPanel.toggle(false);WaffleCollabLive.leave();return true;")
 
 
 def shared_large_reconnect(cdp):
     # Nine 1 MB project fields force several ordinary operation batches and transport pages.
-    cdp.run(0, """const h=AtriumNavHost,hp=h.project();h.edit(()=>{for(let i=0;i<9;i++)hp['historyTest'+i]='x'.repeat(1000000);});
-      AtriumCollabLive.flush();window.testLargeVersion=await (await AtriumLazy.need('AtriumHistoryPanel')).checkpoint();return true;""")
-    wait(cdp, 1, "AtriumNavHost.project().historyTest8?.length===1000000", "large shared version", 45)
-    cdp.run(0, """const h=AtriumNavHost;h.edit(()=>{for(let i=0;i<9;i++)delete h.project()['historyTest'+i];});AtriumCollabLive.flush();return true;""")
-    wait(cdp, 1, "AtriumNavHost.project().historyTest0===undefined", "large fields removed")
-    cdp.run(0, """const s=AtriumCollabLive.session(), send=s.t.send;
+    cdp.run(0, """const h=WaffleNavHost,hp=h.project();h.edit(()=>{for(let i=0;i<9;i++)hp['historyTest'+i]='x'.repeat(1000000);});
+      WaffleCollabLive.flush();window.testLargeVersion=await (await WaffleLazy.need('WaffleHistoryPanel')).checkpoint();return true;""")
+    wait(cdp, 1, "WaffleNavHost.project().historyTest8?.length===1000000", "large shared version", 45)
+    cdp.run(0, """const h=WaffleNavHost;h.edit(()=>{for(let i=0;i<9;i++)delete h.project()['historyTest'+i];});WaffleCollabLive.flush();return true;""")
+    wait(cdp, 1, "WaffleNavHost.project().historyTest0===undefined", "large fields removed")
+    cdp.run(0, """const s=WaffleCollabLive.session(), send=s.t.send;
       window.testResumeVersion=()=>{s.t.send=send;};window.testDroppedPages=0;
       s.t.send=(kind,b)=>{if(kind==='ops'&&b.page>0){testDroppedPages++;return Promise.resolve();}
         return send(kind,b);};
-      const review=await AtriumCollabLive.prepareRestore({id:testLargeVersion.id,snapshot:testLargeVersion});
+      const review=await WaffleCollabLive.prepareRestore({id:testLargeVersion.id,snapshot:testLargeVersion});
       await review.apply();return true;""")
-    wait(cdp, 1, "AtriumCollabLive.session()?.incomingVersions?.size && !AtriumCollabLive.session().restoreHold", "interrupted restore transfer", 40)
-    check(cdp.run(0, "return testDroppedPages>0;") and cdp.run(1, """return !Object.keys(AtriumNavHost.project()).some(k=>k.startsWith('historyTest')) &&
-         !Object.keys(AtriumCollabLive.session().r.project()).some(k=>k.startsWith('historyTest'));"""),
+    wait(cdp, 1, "WaffleCollabLive.session()?.incomingVersions?.size && !WaffleCollabLive.session().restoreHold", "interrupted restore transfer", 40)
+    check(cdp.run(0, "return testDroppedPages>0;") and cdp.run(1, """return !Object.keys(WaffleNavHost.project()).some(k=>k.startsWith('historyTest')) &&
+         !Object.keys(WaffleCollabLive.session().r.project()).some(k=>k.startsWith('historyTest'));"""),
           "losing later pages of a large restore never partially applies the shared design")
-    cdp.run(1, "testAddVia('local-after-transfer-loss');AtriumCollabLive.flush();return true;")
+    cdp.run(1, "testAddVia('local-after-transfer-loss');WaffleCollabLive.flush();return true;")
     # Advance the operation log beyond its retention window, forcing full snapshot recovery.
-    cdp.run(0, """const s=AtriumCollabLive.session(),h=AtriumNavHost,base=s.r.stats().clock;
+    cdp.run(0, """const s=WaffleCollabLive.session(),h=WaffleNavHost,base=s.r.stats().clock;
       const ops=Array.from({length:4200},(_,i)=>({t:'meta',k:'historyCounter',v:i,ts:{r:'sync-test',c:base+i+1},n:i+1}));
       const {touched}=s.r.receive({ops});s.applying=true;try{h.derive(()=>s.r.patch(h.project(),touched));}finally{s.applying=false;}
       s.r.trim();testResumeVersion();return true;""")
-    cdp.run(1, """const s=AtriumCollabLive.session();await s.t.send('hello',{name:'Bob',has:true,vv:s.r.vv(),personalUndo:2,sharedRestore:'guest',joinRound:++s.joinRound});return true;""")
-    wait(cdp, 1, "AtriumNavHost.project().historyTest8?.length===1000000 && AtriumNavHost.project().historyCounter===4199", "paged snapshot catch-up", 55)
-    check(cdp.run(1, """const p=AtriumNavHost.project();return Array.from({length:9},(_,i)=>p['historyTest'+i]?.length===1000000).every(Boolean) &&
-      testHasVia('local-after-transfer-loss') && AtriumCollabLive.session().r.canUndo();"""),
+    cdp.run(1, """const s=WaffleCollabLive.session();await s.t.send('hello',{name:'Bob',has:true,vv:s.r.vv(),personalUndo:2,sharedRestore:'guest',joinRound:++s.joinRound});return true;""")
+    wait(cdp, 1, "WaffleNavHost.project().historyTest8?.length===1000000 && WaffleNavHost.project().historyCounter===4199", "paged snapshot catch-up", 55)
+    check(cdp.run(1, """const p=WaffleNavHost.project();return Array.from({length:9},(_,i)=>p['historyTest'+i]?.length===1000000).every(Boolean) &&
+      testHasVia('local-after-transfer-loss') && WaffleCollabLive.session().r.canUndo();"""),
           "snapshot catch-up installs the whole large restore and preserves the guest's newer edit and personal Undo")
-    cdp.run(0, """const s=AtriumCollabLive.session(),send=s.t.send;window.testLegacyCatchup=0;
+    cdp.run(0, """const s=WaffleCollabLive.session(),send=s.t.send;window.testLegacyCatchup=0;
       s.t.send=(kind,b)=>{if(kind==='snapshot'||kind==='ops')testLegacyCatchup++;return send(kind,b);};return true;""")
-    cdp.run(1, "const s=AtriumCollabLive.session();await s.t.send('hello',{name:'Bob',has:true,vv:{}});return true;")
-    wait(cdp, 0, "AtriumCollabLive.peers().some(p=>p.rejoinNotice)", "older participant needs to rejoin")
+    cdp.run(1, "const s=WaffleCollabLive.session();await s.t.send('hello',{name:'Bob',has:true,vv:{}});return true;")
+    wait(cdp, 0, "WaffleCollabLive.peers().some(p=>p.rejoinNotice)", "older participant needs to rejoin")
     check(cdp.run(0, "return testLegacyCatchup===0;"), "an older editor gets a rejoin notice when its history is too far behind")
 
 
 def prepare_editors(cdp):
     for i in (0, 1):
-        wait(cdp, i, "globalThis.AtriumNavHost && globalThis.AtriumLazy", "editor %d" % i)
+        wait(cdp, i, "globalThis.WaffleNavHost && globalThis.WaffleLazy", "editor %d" % i)
         cdp.run(i, """
-          await AtriumLazy.need(['AtriumCollabPresence','AtriumCollabCRDT','AtriumCollabTransport']);
-          await AtriumNavHost.replaceProject(AtriumParts.example(), {force:true, copy:true, dirty:false});
+          await WaffleLazy.need(['WaffleCollabPresence','WaffleCollabCRDT','WaffleCollabTransport']);
+          await WaffleNavHost.replaceProject(WaffleParts.example(), {force:true, copy:true, dirty:false});
           window.testClick = (d, label) => [...d.querySelectorAll('button')].find(b => [].concat(label).includes(b.textContent)).click();
-          window.testAddVia = id => { const h=AtriumNavHost, b=h.project().documents.find(d=>d.kind==='pcb');
+          window.testAddVia = id => { const h=WaffleNavHost, b=h.project().documents.find(d=>d.kind==='pcb');
             h.edit(()=>b.items.push({id,kind:'via',x:8,y:12,diameter:.8})); };
-          window.testHasVia = id => AtriumNavHost.project().documents.some(d=>d.items.some(i=>i.id===id));
+          window.testHasVia = id => WaffleNavHost.project().documents.some(d=>d.items.some(i=>i.id===id));
           return true;""")
 
 
 def session_boundaries(cdp, url):
     """Use two editors to check when an existing local design can enter or leave a room."""
     prepare_editors(cdp)
-    key = cdp.run(0, "return AtriumCollabTransport.newRoomKey();")
+    key = cdp.run(0, "return WaffleCollabTransport.newRoomKey();")
     # A room key typed by hand on both sides (Share › Use a room key instead): no session salt.
     args = json.dumps(url) + ", " + json.dumps(key) + ", " + json.dumps({"manual": True})
-    cdp.run(1, "return !!await AtriumCollabLive.join(" + args + ");")
+    cdp.run(1, "return !!await WaffleCollabLive.join(" + args + ");")
     wait(cdp, 1, "document.querySelector('#collab-share').textContent.trim()==='Waiting…'", "guest waits for the shared project")
-    check(cdp.run(1, "return !document.querySelector('#collab-share').classList.contains('is-sharing') && !AtriumCollabLive.session().r;"),
+    check(cdp.run(1, "return !document.querySelector('#collab-share').classList.contains('is-sharing') && !WaffleCollabLive.session().r;"),
           "joining an empty room keeps the local project private")
     cdp.run(1, "testAddVia('private-while-waiting'); return true;")
-    cdp.run(0, "return !!await AtriumCollabLive.start(" + args + ");")
-    wait(cdp, 1, "!AtriumCollabLive.active()", "late edits cancel project adoption")
-    check(cdp.run(1, "return testHasVia('private-while-waiting') && AtriumNavHost.isDirty();") and
+    cdp.run(0, "return !!await WaffleCollabLive.start(" + args + ");")
+    wait(cdp, 1, "!WaffleCollabLive.active()", "late edits cancel project adoption")
+    check(cdp.run(1, "return testHasVia('private-while-waiting') && WaffleNavHost.isDirty();") and
           not cdp.run(0, "return testHasVia('private-while-waiting');"), "a guest keeps edits made while waiting")
 
     def join_dialog():
@@ -967,22 +967,22 @@ def session_boundaries(cdp, url):
     wait(cdp, 1, save_dialog, "offer to save the dirty guest project")
     cdp.run(1, "testClick(" + save_dialog + ",'Cancel');return true;")
     wait(cdp, 1, "!document.querySelector('dialog.collab-dialog[open]')", "return to editing")
-    check(cdp.run(1, "return !AtriumCollabLive.active() && testHasVia('private-while-waiting');"), "declining to save keeps the guest's project")
+    check(cdp.run(1, "return !WaffleCollabLive.active() && testHasVia('private-while-waiting');"), "declining to save keeps the guest's project")
     join_dialog()
     cdp.run(1, "testClick(" + save_dialog + ",'Save and Join');return true;")
-    wait(cdp, 1, "AtriumCollabLive.session()?.r", "saved guest joins")
-    check(cdp.run(1, """const [f]=await AtriumHost.openRecent();const p=JSON.parse(await f.text());
+    wait(cdp, 1, "WaffleCollabLive.session()?.r", "saved guest joins")
+    check(cdp.run(1, """const [f]=await WaffleHost.openRecent();const p=JSON.parse(await f.text());
           return p.documents.some(d=>d.items.some(i=>i.id==='private-while-waiting')) && !testHasVia('private-while-waiting');"""),
           "Save and Join preserves the local file before opening the shared copy")
     cdp.run(0, "testAddVia('same-project-undo');return true;")
     wait(cdp, 1, "testHasVia('same-project-undo')", "ordinary shared edit")
-    cdp.run(0, "AtriumNavHost.act('undo');return true;")
-    wait(cdp, 1, "!testHasVia('same-project-undo') && AtriumCollabLive.active()", "same-project undo stays in the session")
+    cdp.run(0, "WaffleNavHost.act('undo');return true;")
+    wait(cdp, 1, "!testHasVia('same-project-undo') && WaffleCollabLive.active()", "same-project undo stays in the session")
     check(True, "same-project edits and undo remain collaborative")
 
     # File > Open uses a deliberate copy with identical document IDs.
     open_file = """
-      const p=structuredClone(AtriumNavHost.project());p.name='Private file';
+      const p=structuredClone(WaffleNavHost.project());p.name='Private file';
       const dt=new DataTransfer();dt.items.add(new File([JSON.stringify(p)],'private.waffle'));
       const input=document.querySelector('#file-input');input.files=dt.files;input.dispatchEvent(new Event('change'));return true;"""
     cdp.run(0, open_file)
@@ -990,58 +990,58 @@ def session_boundaries(cdp, url):
     wait(cdp, 0, replace_dialog, "unsaved host can cancel opening the file")
     cdp.run(0, "testClick(" + replace_dialog + ",'Cancel');return true;")
     wait(cdp, 0, "!document.querySelector('.import-cancel')", "cancelled file open finishes")
-    check(cdp.run(0, "return AtriumCollabLive.active();"), "canceling File > Open preserves the original session")
+    check(cdp.run(0, "return WaffleCollabLive.active();"), "canceling File > Open preserves the original session")
     cdp.run(0, open_file)
     wait(cdp, 0, replace_dialog, "unsaved host can replace its file")
     cdp.run(0, "testClick(" + replace_dialog + ",['Replace project','Don\u2019t Save']);return true;")
-    wait(cdp, 0, "AtriumNavHost.project().name==='Private file' && !AtriumCollabLive.active()", "opening a file ends hosting")
-    wait(cdp, 1, "AtriumCollabLive.peers().length===0", "guest observes host leave")
-    check(cdp.run(1, "return AtriumNavHost.project().name!=='Private file';"), "a different file with the same document IDs stays private")
+    wait(cdp, 0, "WaffleNavHost.project().name==='Private file' && !WaffleCollabLive.active()", "opening a file ends hosting")
+    wait(cdp, 1, "WaffleCollabLive.peers().length===0", "guest observes host leave")
+    check(cdp.run(1, "return WaffleNavHost.project().name!=='Private file';"), "a different file with the same document IDs stays private")
 
-    cdp.run(1, """testAddVia('unsaved-guest-work');AtriumNavHost.act('new');
+    cdp.run(1, """testAddVia('unsaved-guest-work');WaffleNavHost.act('new');
       const d=[...document.querySelectorAll('dialog[open]')].find(d=>d.querySelector('h2')?.textContent==='New project');
       d.querySelector('input').value='Guest private project';
       d.querySelector('form').requestSubmit();return true;""")
     confirm_new = "[...document.querySelectorAll('dialog[open]')].find(d=>/^(Replace current project\\?|Save changes to .* before closing\\?)$/.test(d.querySelector('h2')?.textContent))"
     wait(cdp, 1, confirm_new, "unsaved guest can choose whether to create a new project")
-    check(cdp.run(1, "return AtriumCollabLive.active() && testHasVia('unsaved-guest-work');"),
+    check(cdp.run(1, "return WaffleCollabLive.active() && testHasVia('unsaved-guest-work');"),
           "File > New keeps the guest's session and local edits until confirmation")
     cdp.run(1, "testClick(" + confirm_new + ",['Replace project','Don\u2019t Save']);return true;")
-    wait(cdp, 1, "AtriumNavHost.project().name==='Guest private project' && !AtriumCollabLive.active()", "guest leaves when creating a new project")
+    wait(cdp, 1, "WaffleNavHost.project().name==='Guest private project' && !WaffleCollabLive.active()", "guest leaves when creating a new project")
     check(True, "File > New disconnects a guest before replacing its shared copy")
-    cdp.run(0, "return !!await AtriumCollabLive.start(" + args + ");")
-    cdp.run(0, "const p=AtriumParts.example(); return await AtriumNavHost.replaceProject(p,{force:true,copy:true,dirty:true});")
-    check(cdp.run(0, "return !AtriumCollabLive.active() && AtriumNavHost.isDirty();"), "restoring an independent copy ends its predecessor's session")
+    cdp.run(0, "return !!await WaffleCollabLive.start(" + args + ");")
+    cdp.run(0, "const p=WaffleParts.example(); return await WaffleNavHost.replaceProject(p,{force:true,copy:true,dirty:true});")
+    check(cdp.run(0, "return !WaffleCollabLive.active() && WaffleNavHost.isDirty();"), "restoring an independent copy ends its predecessor's session")
 
     # A drag may have moved the on-screen item before creating an undo step or marking the file dirty.
-    cdp.run(1, """const p=AtriumParts.example(), b=p.documents.find(d=>d.kind==='pcb');
+    cdp.run(1, """const p=WaffleParts.example(), b=p.documents.find(d=>d.kind==='pcb');
       b.items.push({id:'waiting-drag',kind:'via',x:8,y:8,diameter:.8});
-      return await AtriumNavHost.replaceProject(p,{force:true,copy:true,dirty:false});""")
-    cdp.run(1, "return !!await AtriumCollabLive.join(" + args + ");")
-    wait(cdp, 1, "AtriumCollabLive.session()?.connection==='open'", "guest ready to start dragging")
-    cdp.run(1, "const h=AtriumNavHost,item=h.doc().items.find(i=>i.id==='waiting-drag');h.beginStickyMove(item,[item.x,item.y]);return true;")
-    cdp.run(0, "return !!await AtriumCollabLive.start(" + args + ");")
-    wait(cdp, 1, "!AtriumCollabLive.active()", "keep the guest's active tool")
-    check(cdp.run(1, "return !!AtriumNavHost.drag()?.sticky && !AtriumNavHost.isDirty() && testHasVia('waiting-drag');"), "an uncommitted drag survives late project delivery")
-    cdp.run(0, "AtriumCollabLive.leave();return true;")
+      return await WaffleNavHost.replaceProject(p,{force:true,copy:true,dirty:false});""")
+    cdp.run(1, "return !!await WaffleCollabLive.join(" + args + ");")
+    wait(cdp, 1, "WaffleCollabLive.session()?.connection==='open'", "guest ready to start dragging")
+    cdp.run(1, "const h=WaffleNavHost,item=h.doc().items.find(i=>i.id==='waiting-drag');h.beginStickyMove(item,[item.x,item.y]);return true;")
+    cdp.run(0, "return !!await WaffleCollabLive.start(" + args + ");")
+    wait(cdp, 1, "!WaffleCollabLive.active()", "keep the guest's active tool")
+    check(cdp.run(1, "return !!WaffleNavHost.drag()?.sticky && !WaffleNavHost.isDirty() && testHasVia('waiting-drag');"), "an uncommitted drag survives late project delivery")
+    cdp.run(0, "WaffleCollabLive.leave();return true;")
 
     # Restore an older private file from a history branch, even though both files share document IDs.
-    cdp.run(0, """const h=AtriumNavHost, p=structuredClone(h.project());p.name='Private history file';
+    cdp.run(0, """const h=WaffleNavHost, p=structuredClone(h.project());p.name='Private history file';
       await h.replaceProject(p,{force:true,copy:true,dirty:false});h.act('undo');testAddVia('public-history-edit');
-      window.testPrivateTip=AtriumUndoStore.branches().at(-1).trees.at(-1);
+      window.testPrivateTip=WaffleUndoStore.branches().at(-1).trees.at(-1);
       return true;""")
-    host = cdp.run(0, "const s = await AtriumCollabLive.start(" + args + "); return {host: s.host, salt: s.salt};")
-    cdp.run(1, "await AtriumNavHost.replaceProject(AtriumParts.example(),{force:true,copy:true,dirty:false});return !!await AtriumCollabLive.join(" + json.dumps(url) + ", " + json.dumps(key) + ", " + json.dumps(host) + ");")
-    wait(cdp, 1, "AtriumCollabLive.session()?.r && testHasVia('public-history-edit')", "guest sees only the shared branch")
-    cdp.run(0, "AtriumNavHost.historyGo(1,testPrivateTip);return true;")
-    wait(cdp, 0, "AtriumNavHost.project().name==='Private history file' && !AtriumCollabLive.active()", "history switched away from the shared scope")
-    wait(cdp, 1, "AtriumCollabLive.peers().length===0", "history switch disconnects")
-    check(cdp.run(1, "return AtriumNavHost.project().name!=='Private history file' && testHasVia('public-history-edit');"), "a private history branch never reaches the guest")
-    cdp.run(1, "AtriumPrefs.open('collaboration');return true;")
+    host = cdp.run(0, "const s = await WaffleCollabLive.start(" + args + "); return {host: s.host, salt: s.salt};")
+    cdp.run(1, "await WaffleNavHost.replaceProject(WaffleParts.example(),{force:true,copy:true,dirty:false});return !!await WaffleCollabLive.join(" + json.dumps(url) + ", " + json.dumps(key) + ", " + json.dumps(host) + ");")
+    wait(cdp, 1, "WaffleCollabLive.session()?.r && testHasVia('public-history-edit')", "guest sees only the shared branch")
+    cdp.run(0, "WaffleNavHost.historyGo(1,testPrivateTip);return true;")
+    wait(cdp, 0, "WaffleNavHost.project().name==='Private history file' && !WaffleCollabLive.active()", "history switched away from the shared scope")
+    wait(cdp, 1, "WaffleCollabLive.peers().length===0", "history switch disconnects")
+    check(cdp.run(1, "return WaffleNavHost.project().name!=='Private history file' && testHasVia('public-history-edit');"), "a private history branch never reaches the guest")
+    cdp.run(1, "WafflePrefs.open('collaboration');return true;")
     wait(cdp, 1, "document.getElementById('prf-collab-realtime')", "live preference")
     cdp.run(1, "const box=document.getElementById('prf-collab-realtime');box.click();box.closest('dialog').close();return true;")
-    check(cdp.run(1, "return !AtriumCollabLive.active() && AtriumPref.get('collab.realtime')===false;"), "disabling live sessions in Preferences immediately leaves")
-    cdp.run(1, "AtriumPref.set('collab.realtime',false);return true;")
+    check(cdp.run(1, "return !WaffleCollabLive.active() && WafflePref.get('collab.realtime')===false;"), "disabling live sessions in Preferences immediately leaves")
+    cdp.run(1, "WafflePref.set('collab.realtime',false);return true;")
 
 def main():
     parser = argparse.ArgumentParser()

@@ -7,15 +7,15 @@
 const assert = require("node:assert/strict");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of ["model", "altium-rules", "rules", "connectivity", "drc", "messages", "erc", "parts", "spatial", "pcb-appearance", "pcb-pours", "stackup", "board-shape",
-  "rigid-flex", "zip", "fab-outputs", "fab-presets", "fab-presets/jlcpcb", "fab-profiles", "bom", "bom-optimiser", "step-export", "kicad-export", "kicad-schematic", "ipc2581", "panel", "output-jobs",
+  "rigid-flex", "zip", "fab-outputs", "fab-presets", "packages/fab-outputs/presets/jlcpcb", "fab-profiles", "bom", "bom-optimiser", "step-export", "kicad-export", "kicad-schematic", "ipc2581", "panel", "output-jobs",
   "library-panel", "footprint-wizard", "starter-library"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const O = AtriumBOMOptimiser, J = AtriumOutputJobs, A = Atrium;
+const O = WaffleBOMOptimiser, J = WaffleOutputJobs, A = Waffle;
 const text = d => typeof d === "string" ? d : new TextDecoder().decode(d);
 const date = new Date(Date.UTC(2026, 10, 18, 12, 0, 0));
 
 const run = async () => {
   // ---- Starter parts are generic: no part numbers, and they say they need sourcing.
-  for (const d of AtriumStarterLibrary.defs()) {
+  for (const d of WaffleStarterLibrary.defs()) {
     assert.equal(d.parameters["LCSC #"], "", d.id + " ships without an LCSC number");
     assert.match(d.description, /^Generic .*Not a specific part: choose one and fill in its LCSC # \(or MPN\) before ordering\./, d.id);
   }
@@ -35,7 +35,7 @@ const run = async () => {
   O.register({id: "mock-supplier", name: "Mock supplier", network: true, fields: [{key: "apiKey", label: "API key"}], configured: s => !!s?.apiKey,
     async search(q, ctx) { return (await (await ctx.fetch("https://mock.invalid/search", {method: "POST", body: JSON.stringify(q)})).json()).parts; }});
 
-  const p = AtriumParts.example(), before = JSON.stringify(p);
+  const p = WaffleParts.example(), before = JSON.stringify(p);
   const analysis = O.analyse(p, {source: "schematic"});
   const lines = O.optimisedLines(analysis, []);
 
@@ -73,7 +73,7 @@ const run = async () => {
   assert.equal(O.assignments(p, O.analyse(p, {source: "schematic"}), costing).changes.length, 0);
   assert.throws(() => O.assign(p, plan), /changed since the lookup/);
   // Existing numbers are never overwritten unless asked.
-  const q = AtriumParts.example();
+  const q = WaffleParts.example();
   for (const i of q.documents.flatMap(d => d.items)) if (i.ref === "R1") i.parameters = {"LCSC #": "C123"};
   const keep = O.assignments(q, O.analyse(q, {source: "schematic"}), costing);
   assert.ok(!keep.changes.some(c => c.ref === "R1" && c.key === "LCSC #"));
@@ -90,7 +90,7 @@ const run = async () => {
   for (const ref of ["C1", "U1", "J1", "J2", "R2"]) assert.ok(warn.includes(ref), ref + " named in: " + warn);
   assert.match(warn, /Starter parts are generic/);
   // Without any lookup data: no Basic/Extended column, every line named.
-  const plain = J.run(AtriumParts.example(), job, {date});
+  const plain = J.run(WaffleParts.example(), job, {date});
   assert.equal(text(plain.files.find(f => /BOM\.csv$/.test(f.name)).data).split("\r\n")[0], "Comment,Designator,Footprint,LCSC Part #");
   assert.match(plain.report.outputs[0].warnings.find(w => /no LCSC/.test(w)), /^7 of 7 BOM lines/);
 
@@ -98,7 +98,7 @@ const run = async () => {
   const csvText = "LCSC Part,First Category,MFR.Part,Package,Solder Joint,Manufacturer,Library Type,Description,Stock,Price\n" +
     "C900010,Resistors,MOCK-RC0603-10K,0603,2,Mockfab,Basic,10kΩ ±1% 100mW 0603 Thick Film Resistor,500000,1-199:0.0005\n" +
     "C900011,Capacitors,MOCK-CC0603-10N,0603,2,Mockfab,Extended,10nF 50V X7R 0603 MLCC,20000,1-199:0.002\n";
-  const fresh = AtriumParts.example(), fa = O.analyse(fresh, {source: "schematic"}), fl = O.optimisedLines(fa, []);
+  const fresh = WaffleParts.example(), fa = O.analyse(fresh, {source: "schematic"}), fl = O.optimisedLines(fa, []);
   const cat = O.jlcCatalogue(csvText);
   const offline = O.provider("jlc-library", {settings: {catalogue: cat}});
   assert.equal(offline.network, false);
@@ -109,7 +109,7 @@ const run = async () => {
   assert.deepEqual(fresh.documents.flatMap(d => d.items.filter(i => i.ref === "R1")).map(i => [i.parameters["LCSC #"], i.parameters["JLC Part Type"]]), [["C900010", "Basic"], ["C900010", "Basic"]]);
 
   // The report's own default columns are unchanged (the BOM grid adds Supplier Part Number when parts carry an LCSC #).
-  assert.ok(!AtriumBOM.defaults.columns.includes("supplierPn"));
+  assert.ok(!WaffleBOM.defaults.columns.includes("supplierPn"));
   console.log("SHIM-OK jlc-bom");
 };
 run().catch(e => { console.log("SHIM-FAIL " + e.message + "\n" + e.stack); });

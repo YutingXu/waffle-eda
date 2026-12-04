@@ -1,5 +1,5 @@
 "use strict";
-// Poured copper in the design diff (app/history/diff.js pourChanges): copper is compared by geometry
+// Poured copper in the design diff (app/packages/history-diff-merge/diff.js pourChanges): copper is compared by geometry
 // within copperTolerance, per (board, layer, net, polygon). The same copper stored another way
 // (rotated rings, reversed ring / hole / region order, extra collinear vertices, ±30 nm float
 // noise, regions split differently, other signatures) is no change and no suppressed difference;
@@ -13,7 +13,7 @@ for (const m of ["model", "parts", "spatial", "pcb-appearance", "pcb-pours", "bo
   require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 try { require("../../app/engine-core.js"); } catch { /* JS core */ }
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
-const D = AtriumDiff, PP = AtriumPolygonPour, P = AtriumPCBPours;
+const D = WaffleDiff, PP = WafflePolygonPour, P = WafflePCBPours;
 const clone = v => JSON.parse(JSON.stringify(v));
 const now = () => performance.now();
 let seed = 7;
@@ -147,7 +147,7 @@ for (const [name, edit] of Object.entries(cases)) {
 // ------------------------------------------------------------------ the dense board: time
 {
   require("../pcb/dense-board.js");
-  const {d, defs} = makeAtriumBenchmarkBoard(160);
+  const {d, defs} = makeWaffleBenchmarkBoard(160);
   const W = 160 * 2.3, H = 160 * 1.72, nets = ["GND", "VCC", "V3", "V5", "AGND"];
   // Ten pours: five strips on each copper layer, alternate nets.
   for (let k = 0; k < 10; k++) {
@@ -157,7 +157,7 @@ for (const [name, edit] of Object.entries(cases)) {
   const t0 = now();
   PP.apply(d, defs, {});
   const tPour = now() - t0;
-  const p = {format: "atrium", version: 1, name: "Dense", library: AtriumParts.catalogue, documents: [d]};
+  const p = {format: "atrium", version: 1, name: "Dense", library: WaffleParts.catalogue, documents: [d]};
   let vertices = 0; for (const r of d.pcbDrawing.pours) for (const xy of P.contours(r)) vertices += xy.length >> 1;
   const q = clone(p); reencode(q.documents[0]);
   // The copper comparison alone, then the whole diff.

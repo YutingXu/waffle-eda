@@ -14,9 +14,9 @@ if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of ["model", "parts", "spatial", "pcb-pours", "pcb-appearance", "pcb-text-rich", "pcb-text", "stackup", "rules", "viastack", "board-shape", "polygon-pour"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const mode = globalThis.ATRIUM_ENGINE ?? globalThis.process?.env?.ATRIUM_ENGINE;
 if (mode !== "js") { try { require("../../app/engine-core.js"); } catch { /* the JS core */ } }
-const PP = AtriumPolygonPour, engine = globalThis.AtriumEngine?.available && mode !== "js" ? globalThis.AtriumEngine : null;
+const PP = WafflePolygonPour, engine = globalThis.WaffleEngine?.available && mode !== "js" ? globalThis.WaffleEngine : null;
 if (mode === "wasm") assert.ok(engine, "the Rust/WebAssembly core loads");
-const withEngine = (on, f) => { const e = globalThis.AtriumEngine; globalThis.AtriumEngine = on || undefined; try { return f(); } finally { globalThis.AtriumEngine = e; } };
+const withEngine = (on, f) => { const e = globalThis.WaffleEngine; globalThis.WaffleEngine = on || undefined; try { return f(); } finally { globalThis.WaffleEngine = e; } };
 const rect = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
 const defs = new Map();
 function board(items) { return {kind: "pcb", name: "B", items, outline: rect(0, 0, 50, 40), rules: {format: "atrium-rules", version: 1, units: "mm", defaults: {clearance: .2, trackWidth: .15, viaDrill: .3}, nets: {}}}; }
@@ -111,14 +111,14 @@ const pour = (fields, extra) => { const b = necked(fields, extra); const r = PP.
 {
   for (const m of ["insights", "insights-pcb"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
   const isDead = x => x.check === "deadCopper" || String(x.id || "").startsWith("deadCopper");
-  const b = pour({neckWidth: .2, removeDeadCopper: false}, [via("g", 10, 20, "GND")]), p = Atrium.project("Dead"); p.documents = [b.d];
-  const dead = AtriumInsights.analyze(p, b.d, defs).insights.filter(isDead);
+  const b = pour({neckWidth: .2, removeDeadCopper: false}, [via("g", 10, 20, "GND")]), p = Waffle.project("Dead"); p.documents = [b.d];
+  const dead = WaffleInsights.analyze(p, b.d, defs).insights.filter(isDead);
   assert.equal(dead.length, 1, JSON.stringify(dead.map(x => x.message)));
   assert.match(dead[0].message, /An island of the GND on .* pour \(\d+(\.\d+)? mm²\) touches nothing on GND\./);
   const at = dead[0].at || dead[0].raw?.at;
   assert.ok(at && at[0] > 20 && at[0] < 45 && at[1] > 5 && at[1] < 35, "located on the far half: " + JSON.stringify(at));
   // Remove Dead Copper on: nothing to report.
-  const c = pour({neckWidth: .2, removeDeadCopper: true}, [via("g", 10, 20, "GND")]), q = Atrium.project("Clean"); q.documents = [c.d];
-  assert.equal(AtriumInsights.analyze(q, c.d, defs).insights.filter(isDead).length, 0);
+  const c = pour({neckWidth: .2, removeDeadCopper: true}, [via("g", 10, 20, "GND")]), q = Waffle.project("Clean"); q.documents = [c.d];
+  assert.equal(WaffleInsights.analyze(q, c.d, defs).insights.filter(isDead).length, 0);
   console.log("ok - Design Insights lists the dead island that stays, at " + at.map(v => v.toFixed(1)).join(", "));
 }

@@ -3,10 +3,10 @@
 // skew and uncoupled length, walkaround and push as a unit, layer changes.
 const assert = require("node:assert/strict");
 const {pointSeg, segSeg} = require("../support/segment-distance.cjs");
-require("../../app/core/model.js");
-require("../../app/pcb/router.js");
-require("../../app/pcb/diffpair.js");
-const DP = globalThis.AtriumDiffPair, R = globalThis.AtriumRouter;
+require("../../app/kernel/model/model.js");
+require("../../app/packages/pcb-routing/router.js");
+require("../../app/packages/pcb-routing/diffpair.js");
+const DP = globalThis.WaffleDiffPair, R = globalThis.WaffleRouter;
 const cases = [];
 const test = (name, run) => cases.push({name, run});
 
@@ -37,9 +37,9 @@ const open = (board, o = {}) => DP.begin(board, new Map(), {net:"USB_P", layer:"
 
 test("pairs are found from rules, the board, or net names", () => {
   assert.deepEqual(DP.pairs(pads()).map(p => [p.name, p.positive, p.negative]), [["USB", "USB_P", "USB_N"]]);
-  const saved = globalThis.AtriumRules;
-  globalThis.AtriumRules = {diffPairs:() => [{name:"LVDS0", positive:"A+", negative:"A-"}]};
-  try { assert.equal(DP.find({kind:"pcb", items:[]}, "A-").name, "LVDS0"); } finally { globalThis.AtriumRules = saved; }
+  const saved = globalThis.WaffleRules;
+  globalThis.WaffleRules = {diffPairs:() => [{name:"LVDS0", positive:"A+", negative:"A-"}]};
+  try { assert.equal(DP.find({kind:"pcb", items:[]}, "A-").name, "LVDS0"); } finally { globalThis.WaffleRules = saved; }
   assert.equal(DP.find({kind:"pcb", items:[{net:"CLK+"}, {net:"CLK-"}]}, "CLK+").negative, "CLK-");
 });
 
@@ -131,6 +131,28 @@ test("push shoves other-net copper away from both traces", () => {
   assert.ok(s.click().anchored);
   const plan = s.commit();
   assert.deepEqual(plan.modify.map(m => m.id).sort(), ["t", "v"]);
+});
+
+test("push keeps pushing after anchored corners: the pair's own earlier copper is not a corridor wall", () => {
+  // The pair's earlier legs are scene keep-outs owned by no item (diffpair.js selfObstacles); route corridor
+  // walls must stay distinguishable from them (router.js WALL), or push falls back to walkaround here.
+  for (const [name, track, clicks, to] of [
+    ["after a corner", [[3, 7], [9, 7]], [[6, 0], [6, 4]], [6, 10]],
+    ["U-turn over the pair's own leg", [[3, 2], [3, 9]], [[6, 0], [6, 5]], [1, 5]],
+    ["third segment", [[10, 3], [16, 3]], [[6, 0], [12, 0]], [12, 6]]]) {
+    const board = {kind:"pcb", items:[
+      {id:"pp", kind:"pad", x:0, y:-.2, w:.3, h:.3, shape:"round", layer:"Top", net:"USB_P"},
+      {id:"pn", kind:"pad", x:0, y:.2, w:.3, h:.3, shape:"round", layer:"Top", net:"USB_N"},
+      {id:"t", kind:"track", points:track, width:.25, layer:"Top", net:"VCC"}], outline:[[-3, -8], [26, -8], [26, 11], [-3, 11]]};
+    const s = DP.begin(board, new Map(), {net:"USB_P", layer:"Top", start:[0, -.2], gap:GAP, width:W, rules:{clearance:.2}, mode:"push", moveBudgetMs:1e5, pushBudgetMs:1e5});
+    for (const c of clicks) { s.move(c); s.click(); }
+    const r = s.move(to);
+    assert.equal(r.status, "pushed", name);
+    assert.deepEqual(r.pushed.map(p => p.id), ["t"], name);
+    const moved = new Map(r.pushed.map(p => [p.id, p]));
+    const traces = r.preview.map(p => ({kind:"track", points:p.points, width:W, net:p.net}));
+    assert.ok(audit([...board.items.filter(i => i.kind !== "pad").map(i => moved.has(i.id) ? {...i, ...moved.get(i.id)} : i), ...traces], .2) >= -1e-6, name);
+  }
 });
 
 // Advance one logical tick per routing clock read so the geometry tests control the deadline.
@@ -400,8 +422,8 @@ test("gloss tapers width steps and smooths lateral jogs", () => {
 });
 
 test("impedance-profile rule values (min/preferred/max per layer) bound auto-shrink and width presets", () => {
-  const saved = globalThis.AtriumRules;
-  globalThis.AtriumRules = {types:{diffPairsRouting:{}, clearance:{}}, resolver:() => (t, ctx) => t === "diffPairsRouting" ? {widthMin:.12, widthPreferred:.2, widthMax:.24, gapMin:.11, gapPreferred:.2, gapMax:.3, impedance:{profile:"z90"}} : t === "clearance" ? {gap:.2} : null};
+  const saved = globalThis.WaffleRules;
+  globalThis.WaffleRules = {types:{diffPairsRouting:{}, clearance:{}}, resolver:() => (t, ctx) => t === "diffPairsRouting" ? {widthMin:.12, widthPreferred:.2, widthMax:.24, gapMin:.11, gapPreferred:.2, gapMax:.3, impedance:{profile:"z90"}} : t === "clearance" ? {gap:.2} : null};
   try {
     const board = slot(.55);
     const s = DP.begin(board, new Map(), {net:"USB_P", layer:"Top", start:[0, -.5]});
@@ -410,7 +432,7 @@ test("impedance-profile rule values (min/preferred/max per layer) bound auto-shr
     const r = s.move([14, 0]);
     assert.ok(r.shrink.active && r.shrink.width >= .12 - 1e-9 && r.shrink.gap >= .11 - 1e-9, JSON.stringify(r.shrink));
     assert.ok(s.presets().widths.every(w => w >= .12 - 1e-9 && w <= .24 + 1e-9), JSON.stringify(s.presets().widths));
-  } finally { globalThis.AtriumRules = saved; }
+  } finally { globalThis.WaffleRules = saved; }
 });
 
 let failed = 0;

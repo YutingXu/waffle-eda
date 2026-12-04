@@ -1,6 +1,6 @@
 # Scripting
 
-The **Scripting Console** (Tools › Scripting Console) runs short JavaScript against the open design with the same API extensions use, [AtriumAPI v1](extension-api.md). Use it for one-off jobs: renumbering, selecting, measuring, exporting, bulk edits. When a script becomes something you run every day, turn it into an extension ([extensions.md](extensions.md)).
+The **Scripting Console** (Tools › Scripting Console) runs short JavaScript against the open design with the same API extensions use, [WaffleAPI v1](extension-api.md). Use it for one-off jobs: renumbering, selecting, measuring, exporting, bulk edits. When a script becomes something you run every day, turn it into an extension ([extensions.md](extensions.md)).
 
 ## The console
 
@@ -87,7 +87,7 @@ return hits.map(p => p.ref);
 The same text runs without the editor, on a copy of the project:
 
 ```js
-const r = await AtriumScripting.runHeadless(projectJsonOrObject, code, {timeoutMs: 5000, documentId, args});
+const r = await WaffleScripting.runHeadless(projectJsonOrObject, code, {timeoutMs: 5000, documentId, args});
 // {ok, project /* the edited copy */, log: [{level, text}], result, error, transactions, steps}
 ```
 

@@ -51,10 +51,10 @@ async function openDemo(browser, profile, flags = []) {
   await page.getByRole("button", {name:"Try the Demo", exact:true}).click();
   await page.locator("#doc-name", {hasText:"Sensor board"}).waitFor();
   await page.evaluate(async flags => {
-    for (const flag of flags) AtriumPrefs.set("butter." + flag, true);
-    await AtriumLazy.need("AtriumButterEditor");
+    for (const flag of flags) WafflePrefs.set("butter." + flag, true);
+    await WaffleLazy.need("WaffleButterEditor");
   }, flags);
-  await page.waitForFunction(flags => flags.every(f => globalThis.AtriumIntelUI && AtriumKeymap.command?.({
+  await page.waitForFunction(flags => flags.every(f => globalThis.WaffleIntelUI && WaffleKeymap.command?.({
     ai:"assist.ask-ai", query:"assist.design-query", macros:"assist.macros", links:"assist.open-link"
   }[f])), flags, {timeout:5000});
   return {page, errors};
@@ -84,9 +84,9 @@ module.exports.respond = async input => {
 }
 async function installProvider(page, {consent = true} = {}) {
   await page.evaluate(async ({pkg, consent}) => {
-    const host = AtriumNavHost;
-    await AtriumLazy.need("AtriumExtensions");
-    const X = AtriumExtensions;
+    const host = WaffleNavHost;
+    await WaffleLazy.need("WaffleExtensions");
+    const X = WaffleExtensions;
     X.attach({project:host.project, documentId:host.currentId, revision:host.revision, selection:() => new Set(host.selection()), info:host.info},
       {consent:request => request.kind === "install" ? (consent ? {"ai:provider":true, "propose:edits":true} : {}) : true});
     await X.install(pkg);

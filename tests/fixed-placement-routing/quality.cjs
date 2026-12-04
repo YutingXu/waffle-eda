@@ -1,7 +1,7 @@
 "use strict";
 const {definitions} = require("./runtime.cjs");
 const {obstacle} = require("./strip.cjs");
-const R = AtriumRules, shape = AtriumBoardShape, C = AtriumConnectivity;
+const R = WaffleRules, shape = WaffleBoardShape, C = WaffleConnectivity;
 const byType = violations => {
   const counts = {};
   for (const v of violations) counts[v.type] = (counts[v.type] || 0) + 1;
@@ -35,13 +35,13 @@ function fixedObstacleViolations(doc, defs, project, rules) {
         points=Array.from({length:n},(_,k)=>[s.x+s.r*Math.cos(k*2*Math.PI/n),s.y+s.r*Math.sin(k*2*Math.PI/n)]);
       }
       if(points?.length)restrictions.push({...s,id:part.id+"/restriction/"+j,kind:"graphic",keepout:true,
-        closed:s.kind==="circle"||s.closed,points:points.map(q=>Atrium.world(q,part))});
+        closed:s.kind==="circle"||s.closed,points:points.map(q=>Waffle.world(q,part))});
     }
   }
   const out=[];
   if(restrictions.length && emitted.size) {
     const ids=new Set(restrictions.map(i=>i.id));
-    for(const v of AtriumPCBDraw.keepoutViolations({...doc,items:doc.items.concat(restrictions)},defs,{limit:Infinity})) {
+    for(const v of WafflePCBDraw.keepoutViolations({...doc,items:doc.items.concat(restrictions)},defs,{limit:Infinity})) {
       if(ids.has(v.otherId)&&emitted.has(v.id))out.push({...v,type:"footprintKeepout"});
     }
   }
@@ -68,12 +68,12 @@ function inspect(p) {
   const checked = R.drc(doc, defs, rules, {project: p, connections:connectivity, limit: Infinity});
   const violations = checked.violations.filter(v => v.type !== "unrouted").concat(fixedObstacleViolations(doc,defs,p,rules));
   const rings = [doc.outline, ...shape.holes(doc)];
-  if (!Atrium.validOutline(doc.outline)) throw Error("Reference lacks a valid physical outline");
+  if (!Waffle.validOutline(doc.outline)) throw Error("Reference lacks a valid physical outline");
   let vias = 0, length = 0;
   for (const i of doc.items) {
     if (!["track", "via"].includes(i.kind) || obstacle(i)) continue;
     if (!copperOnBoard(i, doc, rings)) violations.push({type: "physicalBoundary", id: i.id});
-    if (i.kind === "via") vias++; else length += Atrium.pathLength(i);
+    if (i.kind === "via") vias++; else length += Waffle.pathLength(i);
   }
   for (const s of connectivity.shorts) violations.push({type: "physicalShort", nets: s.nets, id: s.fromId, otherId: s.toId});
   // Account for an existing physical issue by identity and severity, never by subtracting group totals.

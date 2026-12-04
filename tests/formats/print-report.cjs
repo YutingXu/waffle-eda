@@ -1,10 +1,10 @@
 "use strict";
-// Report printing (app/formats/print-report.js): tables laid out as PDF pages with repeated header rows,
+// Report printing (app/packages/fab-outputs/print-report.js): tables laid out as PDF pages with repeated header rows,
 // fitted and wrapped columns, page numbers and the automatic orientation, and the BOM and Messages
 // reports that use it.
 const assert = require("node:assert/strict");
-for (const m of ["model", "parts", "pcb-text", "path-record", "pdf", "vendor/dejavu-sans", "pdf-fonts", "print", "print-report"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const R = AtriumPrintReport, MM = 72 / 25.4;
+for (const m of ["model", "parts", "pcb-text", "path-record", "pdf", "shared/pdf-fonts/vendor/dejavu-sans", "pdf-fonts", "print", "print-report"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+const R = WafflePrintReport, MM = 72 / 25.4;
 const date = new Date(Date.UTC(2026, 10, 22));
 const texts = page => page.list.filter(op => op.k === "t").map(op => op.u ?? op.s ?? "");
 const has = (page, s) => texts(page).some(t => t.includes(s));
@@ -100,10 +100,10 @@ const rows = Array.from({length: 240}, (_, i) => [i + 1, "10k", "Thick film resi
 
 // The BOM's printable report and Messages' report go through the same layout.
 {
-  require("../../app/project/variants.js"); require("../../app/schematic/multichannel.js"); require("../../app/formats/bom.js");
-  const p = AtriumParts.example(), b = AtriumBOM.report(p, {now: date});
-  const spec = AtriumBOM.printable(b);
-  assert.equal(spec.name, AtriumBOM.fileName(p.name, "pdf"));
+  require("../../app/packages/editor-tools/variants.js"); require("../../app/packages/schematic-authoring/multichannel.js"); require("../../app/packages/bom/bom.js");
+  const p = WaffleParts.example(), b = WaffleBOM.report(p, {now: date});
+  const spec = WaffleBOM.printable(b);
+  assert.equal(spec.name, WaffleBOM.fileName(p.name, "pdf"));
   assert.ok(spec.subtitle.includes(b.date));
   const r = R.layout(spec, {date});
   assert.ok(has(r.pages[0], "Bill of Materials") && has(r.pages[0], b.columns[0].label));

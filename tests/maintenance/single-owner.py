@@ -6,38 +6,38 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-CURVES = "app/pcb/resolved-geometry-curves.js"
-MODEL = "app/core/model.js"
-FAB = "app/formats/fab-outputs.js"
-KICAD = "app/formats/import-kicad.js"
-APPEARANCE = "app/pcb/pcb-appearance.js"
-CONNECTIVITY = "app/checks/connectivity.js"
+CURVES = "app/kernel/geometry/resolved-geometry-curves.js"
+MODEL = "app/kernel/model/model.js"
+FAB = "app/packages/fab-outputs/fab-outputs.js"
+KICAD = "app/packages/import-export-kicad/import-kicad.js"
+APPEARANCE = "app/packages/pcb-editing/pcb-appearance.js"
+CONNECTIVITY = "app/packages/connectivity/connectivity.js"
 G02 = {
-    "app/pcb/resolved-geometry.js": [(("graphic",), "region(toLines(shape.points,true))")],
-    "app/checks/rules.js": [(("legendInk",), "elsefill(points);"), (("extract","silk"), "Math.PI/12")],
-    "app/formats/fab-outputs.js": [(("analyse", "graphic"), "if(s.fill&&pts.length>=3)")],
-    "app/pcb/pcb-draw.js": [(("graphicFeatures",), "filled=!!i.fill&&pts.length>2")],
+    "app/kernel/geometry/resolved-geometry.js": [(("graphic",), "region(toLines(shape.points,true))")],
+    "app/packages/drc/rules.js": [(("legendInk",), "elsefill(points);"), (("extract","silk"), "Math.PI/12")],
+    "app/packages/fab-outputs/fab-outputs.js": [(("analyse", "graphic"), "if(s.fill&&pts.length>=3)")],
+    "app/packages/pcb-editing/pcb-draw.js": [(("graphicFeatures",), "filled=!!i.fill&&pts.length>2")],
     CONNECTIVITY: [(("builder", "graphic"), "s.fill&&s.points?.length>2")],
-    "app/checks/dfm.js": [(("silkShape",), "Math.PI/12")],
-    "app/history/revision-geometry.js": [(("project", "artwork"), "A.world(p,parent)")],
+    "app/packages/dfm-dfa/dfm.js": [(("silkShape",), "Math.PI/12")],
+    "app/packages/review/revision-geometry.js": [(("project", "artwork"), "A.world(p,parent)")],
 }
 G03 = {
-    "app/checks/rules.js": "legendArcPoints",
-    "app/core/model.js": "",
-    "app/formats/dxf.js": "arcSamples",
-    "app/formats/fab-outputs.js": "",
-    "app/formats/import-easyeda.js": "",
-    "app/formats/import-kicad.js": "",
-    "app/formats/mcad-idf.js": "",
-    "app/formats/mcad-idx.js": "",
-    "app/formats/pcb-import.js": "",
-    "app/formats/sexpr.js": "arcPoints",
-    "app/formats/step-export.js": "arcSteps",
-    "app/pcb/board-shape-core.js": "",
-    "app/pcb/board-shape-editing.js": "",
-    "app/pcb/pcb-draw.js": "arcPoints",
-    "app/pcb/polygon-pour.js": "circleTemplate",
-    "app/pcb/router.js": "",
+    "app/packages/drc/rules.js": "legendArcPoints",
+    "app/kernel/model/model.js": "",
+    "app/packages/mcad-dxf/dxf.js": "arcSamples",
+    "app/packages/fab-outputs/fab-outputs.js": "",
+    "app/packages/import-export-eagle-easyeda/import-easyeda.js": "",
+    "app/packages/import-export-kicad/import-kicad.js": "",
+    "app/packages/mcad-dxf/mcad-idf.js": "",
+    "app/packages/mcad-dxf/mcad-idx.js": "",
+    "app/packages/import-export-altium/pcb-import.js": "",
+    "app/shared/parsers/sexpr.js": "arcPoints",
+    "app/packages/mcad-dxf/step-export.js": "arcSteps",
+    "app/kernel/geometry/board-shape-core.js": "",
+    "app/packages/pcb-editing/board-shape-editing.js": "",
+    "app/packages/pcb-editing/pcb-draw.js": "arcPoints",
+    "app/packages/pcb-pours/polygon-pour.js": "circleTemplate",
+    "app/packages/pcb-routing/router.js": "",
 }
 T01 = {f"tests/pcb/{path}.cjs": "pointSeg segSeg" for path in (
     "bus-route", "diffpair", "dp-entry", "drag-reroute", "multi-route", "route-drag", "router"
@@ -47,15 +47,17 @@ T01.update({
     "tests/pcb/polygon-pour.cjs": "segDist segSeg",
 })
 T02 = {f"tests/pcb/{path}.cjs": "prims inside audit" for path in ("drag-reroute", "route-drag")}
-HISTORY_PANEL = "app/history/history-panel.js"
-GIT_PICKER = "app/history/git-picker.js"
-MCAD_PANEL = "app/formats/mcad-panel.js"
-FILE_HISTORY = "app/history/file-history.js"
+HISTORY_PANEL = "app/packages/history-diff-merge/history-panel.js"
+GIT_PICKER = "app/packages/history-diff-merge/git-picker.js"
+MCAD_PANEL = "app/packages/mcad-dxf/mcad-panel.js"
+FILE_HISTORY = "app/packages/history-diff-merge/file-history.js"
 MOTION_INSPECTOR = "extensions/developer/motion-inspector"
 REMOVED = {
-    "SUI07": ("app/editor/motion-inspector.js", "app/editor/motion-inspector.css"),
-    "SUI04": ("app/history/review-diff.js",),
-    "SUI05": ("app/history/project-history.js", "app/history/project-history.css"),
+    "SUI07": ("app/editor/motion-inspector.js", "app/editor/motion-inspector.css",
+              "app/shell/workbench/motion-inspector.js", "app/shell/workbench/motion-inspector.css"),
+    "SUI04": ("app/history/review-diff.js", "app/packages/history-diff-merge/review-diff.js"),
+    "SUI05": ("app/history/project-history.js", "app/history/project-history.css",
+              "app/packages/history-diff-merge/project-history.js", "app/packages/history-diff-merge/project-history.css"),
     "M3": (
         "tests/canvas/browser-frame-pour-composition.js",
         *(f"tests/canvas/browser-view3d-{case}.js" for case in ("demand", "folder", "navigation")),
@@ -67,8 +69,8 @@ REMOVED = {
 HISTORY_SHELLS = {
     FILE_HISTORY: "open",
     HISTORY_PANEL: "",
-    "app/history/blame.js": "showHistory",
-    "app/history/git.css": "",
+    "app/packages/history-diff-merge/blame.js": "showHistory",
+    "app/packages/history-diff-merge/git.css": "",
     "app/lazy.js": "",
 }
 REVIEW_CALLERS = {
@@ -76,43 +78,43 @@ REVIEW_CALLERS = {
     MCAD_PANEL: ("review",),
     HISTORY_PANEL: ("compare", "reviewRestore"),
 }
-FILM = "app/pcb/mask-openings.js"
+FILM = "app/kernel/geometry/mask-openings.js"
 DELEGATES = {
-    "G05": {CONNECTIVITY: (("builder",), "padPlanes"), "app/pcb/pcb-draw.js": (("padFeatures",), "padPlanes"),
-            "app/checks/dfm.js": (("itemFeatures",), "padPlanes"),
-            "app/pcb/land-contours.js": (("placedCopper",), "padPlanes"),
-            "app/pcb/length-tuning.js": (("padRecord",), "padPlanes"),
-            "app/pcb/router.js": (("addItem",), "padPlanes"),
-            "app/pcb/autorouter.js": (("eachCopper", "pad"), "padPlanes"),
-            "app/canvas/canvas-board-batches.js": (("batchPad",), "hasPadRows"),
-            "app/canvas/canvas-gpu.js": (("stacked",), "hasPadRows")},
-    "G09": {"app/checks/dfm.js": (("maskCandidates",), "maskSeeds"), FAB: (("analyse",), "maskSeeds")},
+    "G05": {CONNECTIVITY: (("builder",), "padPlanes"), "app/packages/pcb-editing/pcb-draw.js": (("padFeatures",), "padPlanes"),
+            "app/packages/dfm-dfa/dfm.js": (("itemFeatures",), "padPlanes"),
+            "app/kernel/geometry/land-contours.js": (("placedCopper",), "padPlanes"),
+            "app/packages/pcb-routing/length-tuning.js": (("padRecord",), "padPlanes"),
+            "app/packages/pcb-routing/router.js": (("addItem",), "padPlanes"),
+            "app/packages/pcb-autorouter/autorouter.js": (("eachCopper", "pad"), "padPlanes"),
+            "app/shell/canvas-host/canvas-board-batches.js": (("batchPad",), "hasPadRows"),
+            "app/shell/canvas-host/canvas-gpu.js": (("stacked",), "hasPadRows")},
+    "G09": {"app/packages/dfm-dfa/dfm.js": (("maskCandidates",), "maskSeeds"), FAB: (("analyse",), "maskSeeds")},
 }
 ROWS = {
-    "G01": {MODEL: "", "app/pcb/router.js": "triangulate", "app/canvas/canvas-gpu.js": "triangulate", CONNECTIVITY: "", "app/checks/rules.js": ""},
+    "G01": {MODEL: "", "app/packages/pcb-routing/router.js": "triangulate", "app/shell/canvas-host/canvas-gpu.js": "triangulate", CONNECTIVITY: "", "app/packages/drc/rules.js": ""},
     "G02": dict.fromkeys((CURVES, *G02), ""),
     "G03": G03,
     "G05": dict.fromkeys((APPEARANCE, *DELEGATES["G05"]), ""),
     "G09": dict.fromkeys((FILM, *DELEGATES["G09"]), ""),
-    "G17": {**{f"app/pcb/{name}.js": "segSeg2 segSeg" for name in ("router", "autorouter", "length-tuning", "polygon-pour")},
-            "app/canvas/canvas.js": "inside", "app/checks/rules.js": "insidePolygon"},
-    "G08": {APPEARANCE: "", CONNECTIVITY: "layerIndex", "app/pcb/length-tuning.js": "layerIndex"},
+    "G17": {**{f"app/packages/{pkg}.js": "segSeg2 segSeg" for pkg in ("pcb-routing/router", "pcb-autorouter/autorouter", "pcb-routing/length-tuning", "pcb-pours/polygon-pour")},
+            "app/shell/canvas-host/canvas.js": "inside", "app/packages/drc/rules.js": "insidePolygon"},
+    "G08": {APPEARANCE: "", CONNECTIVITY: "layerIndex", "app/packages/pcb-routing/length-tuning.js": "layerIndex"},
     "T01": T01, "T02": T02,
     "T03": {"tests/formats/fab-outputs.cjs": "gerber excellon"},
     "T04": {f"tests/formats/{path}.cjs": "check" for path in ("step-export", "step-fold")},
-    "SUI01": {"app/editor/theme-picker.js": "openDialog", "app/editor/theme.css": ""},
+    "SUI01": {"app/shell/prefs-theme-i18n/theme-picker.js": "openDialog", "app/shell/prefs-theme-i18n/theme.css": ""},
     "SUI02": {
-        "app/editor/editor-key-dialogs.js": "help", "app/editor/editor-keys.js": "help",
-        "app/editor/editor-keys.css": "", "app/editor/editor.js": "", "app/index.html": "",
+        "app/shell/commands-keymap/editor-key-dialogs.js": "help", "app/shell/commands-keymap/editor-keys.js": "help",
+        "app/shell/commands-keymap/editor-keys.css": "", "app/shell/workbench/editor.js": "", "app/index.html": "",
     },
-    "SUI03": dict.fromkeys(("app/editor/prefs.js", "app/editor/editor.js", "app/checks/drc-inspector.js", "app/checks/drc-view.js"), ""),
-    "SUI04": dict.fromkeys((*REMOVED["SUI04"], *REVIEW_CALLERS, "app/history/review.css", "app/lazy.js"), ""),
+    "SUI03": dict.fromkeys(("app/shell/prefs-theme-i18n/prefs.js", "app/shell/workbench/editor.js", "app/packages/drc/drc-inspector.js", "app/packages/drc/drc-view.js"), ""),
+    "SUI04": dict.fromkeys((*REMOVED["SUI04"], *REVIEW_CALLERS, "app/packages/review/review.css", "app/lazy.js"), ""),
     "SUI05": {**HISTORY_SHELLS, **dict.fromkeys(REMOVED["SUI05"], "")},
-    "SUI07": dict.fromkeys((*REMOVED["SUI07"], "app/automation/editor-command-host.js", "app/editor/theme-picker.js",
+    "SUI07": dict.fromkeys((*REMOVED["SUI07"], "app/shell/commands-keymap/editor-command-host.js", "app/shell/prefs-theme-i18n/theme-picker.js",
                             "app/lazy.js", MOTION_INSPECTOR + "/main.js", MOTION_INSPECTOR + "/waffle-extension.json"), ""),
     "M3": dict.fromkeys(REMOVED["M3"], ""),
     "F03": {HISTORY_PANEL: "paintLegacy"},
-    "D04": {"app/checks/drc.js": "openDialog", "app/checks/drc-view.js": "", "app/checks/rules-editor.css": ""},
+    "D04": {"app/packages/drc/drc.js": "openDialog", "app/packages/drc/drc-view.js": "", "app/packages/drc/rules-editor.css": ""},
 }
 
 
@@ -121,72 +123,74 @@ def adapter_sites(owner, retired, paths):
     return dict.fromkeys(paths.split(), (owner, re.compile(retired, re.MULTILINE)))
 
 
-SOLVER_LISTENER = r"\bAtriumThermalServe\b|\.\s*on(?:message|error)\s*="
-PDN = "app/analysis/pdn.js"
-ADAPTER_OWNERS = {("BR01", PDN): ("AtriumPDNServe", "AtriumSolverClient")}
-ADAPTER_OWNERS["LA04", "app/notebook/table-visual.js"] = ("projectedCell",)
+SOLVER_LISTENER = r"\bWaffleThermalServe\b|\.\s*on(?:message|error)\s*="
+COPPER_SOLVER = "app/shared/geometry-graphics/copper-solver.js"
+PDN = "app/packages/pdn/pdn.js"
+ADAPTER_OWNERS = {("BR01", COPPER_SOLVER): ("WaffleSolverServe", "WaffleSolverClient")}
+ADAPTER_OWNERS["LA04", "app/packages/tables/table-visual.js"] = ("projectedCell",)
 
-LIBRARY_PANEL = "app/library/library-panel.js"
-RELEASE = "app/formats/release.js"
+LIBRARY_PANEL = "app/packages/library/library-panel.js"
+RELEASE = "app/shell/project-io-staging/release.js"
 PORTABLE_PROJECTION = r"\b(?:inflate|portableModels|portableSource)\s*\(|\bmirrorSig\b"
 ADAPTER_SCOPES = {
     ("PF02", RELEASE): ("generate", "release"),
     ("LA02", LIBRARY_PANEL): ("openLibraryFile", "reloadLibraryFile"),
     ("LA03", LIBRARY_PANEL): ("libraryFile", "saveToLibrary"),
-    ("LA03", "app/library/library-sources.js"): ("saveReviewed",),
-    ("LA03", "app/library/group-library.js"): ("propose",),
-    ("LA03", "app/formats/translator-exports.js"): ("exportLibrary",),
+    ("LA03", "app/packages/library/library-sources.js"): ("saveReviewed",),
+    ("LA03", "app/packages/group-library/group-library.js"): ("propose",),
+    ("LA03", "app/packages/translator-worker/translator-exports.js"): ("exportLibrary",),
 }
 
 
 ADAPTERS = {
-    "M2STEP": {**adapter_sites("AtriumGeometry.inFlatRing(", r"\bfunction\s+(?:inPoly|segDist|boxXform)\b|\bconst x(?:form|dir)\s*=|const P = a => \[c\[0\] \+ r \* Math\.cos", "app/formats/step-export.js"), **adapter_sites("AtriumGeometry.affine3D", r"\bfunction boxXform\b|\bconst x(?:form|dir)\s*=|\bget boxXform\b|for \(let c = 0; c < 8;", "app/canvas/view3d.js app/canvas/collision-3d.js"), **adapter_sites("C.hull(b)", r"\bconst hull = \[\]|hull\.push\(M\[0\]", "app/formats/mcad-step.js")},
-    "M2Panel": adapter_sites("AtriumGeometry.segmentDistance(", r"\bfunction\s+(?:polyArea|inPoly|cross|b64)\b|const\s+(?:segDist|segSeg|POUR_UNIT)\s*=", "app/pcb/panel.js"),
-    "M2IPC": adapter_sites('shapeLoop(outer, "Polygon")', r'xy\(outer\[0\]\.a\)|outer\.map\(edge\s*=>', "app/formats/ipc2581.js"),
-    "M2Bounds": {**adapter_sites("C.edgeBounds(", r"\bfunction edgeBounds\b|\bconst mapArea\b", "app/pcb/resolved-geometry.js"), **adapter_sites("placeArea(ink.aperture", r"\bfunction (?:edgeBounds|placedArea|inside)\b|let winding = 0;", "app/pcb/geometry-material.js")},
-    "M2ODB": adapter_sites("orient(e.a,e.b,b.a)", r"\bconst turn=\(a,b,c\)=>", "app/formats/odb.js"),
-    "M2STEPFaces": {**adapter_sites("triangulateFace(rings)", r"\bfunction earcut\b|if \(left >= 3\)", "app/formats/step-import.js"), **adapter_sites("{triangulate, TriangulationError} = reader", r"\bfunction triangulate\b", "app/formats/step-export.js")},
-    "M2Path": adapter_sites(".pathPoints(", r"\bcurves\.flatten\(\[curves\.arcEdge\(|\binsidePolygon\s*\(", "app/canvas/canvas-gpu.js app/checks/connectivity.js app/checks/dfm.js app/checks/rules.js app/pcb/autorouter.js app/pcb/router.js"),
-    "M2Print": adapter_sites("AtriumStackup.copperLayers(doc,", r"\bfunction innerLayers\b", "app/formats/print.js"),
-    "M2PrintCopper": adapter_sites("M.clip(stock,cutters,z)", r"\bfunction\s+(?:hiddenFor|layersOf)\b", "app/formats/print.js"),
-    "M2Captions": {**adapter_sites("opts.netNames", r"\bopts\.padNets\b", "app/canvas/canvas.js app/canvas/canvas-gpu.js app/pcb/pcb-appearance.js"), **adapter_sites("netNames:false", r"\bpadNets\s*:", "app/formats/print.js app/history/history-artwork.js")},
-    "M2Assembly": adapter_sites("S.placeContour(contour, place", r"\bA\.transformArc\((?:g, place|arc, p => A\.world)|bodyPts\.push\(A\.world", "app/formats/fab-outputs.js"),
-    "M2PadCaptionPose": {**adapter_sites("AtriumResolvedLand.place(g,parent)", r"\blocalAngle\b", "app/canvas/canvas.js"), **adapter_sites("I.padText(ctx, p, g,", r"parent\?\.mirror\s*\?\s*g\s*:\s*p\b|\bPCB\.padTurn\(p,parent\)", "app/canvas/canvas-gpu.js")},
-    "M2PourPath": {**adapter_sites(".arcRuns(", r"\bfunction (?:base64|unbase64|rings|encode|edgeIndex)\b", "app/pcb/polygon-pour.js"), **adapter_sites("P().edgeBands(", r"\bfunction bandsOf\b", "app/checks/drc-pours.js")},
-    "M2Drill": adapter_sites("material.visitPad(pad, parent, stack", r"\bdrillOperations\([vp], parent, \(member, bore,", "app/formats/fab-outputs.js"),
+    "M2STEP": {**adapter_sites("WaffleGeometry.inFlatRing(", r"\bfunction\s+(?:inPoly|segDist|boxXform)\b|\bconst x(?:form|dir)\s*=|const P = a => \[c\[0\] \+ r \* Math\.cos", "app/packages/mcad-dxf/step-export.js"), **adapter_sites("WaffleGeometry.affine3D", r"\bfunction boxXform\b|\bconst x(?:form|dir)\s*=|\bget boxXform\b|for \(let c = 0; c < 8;", "app/packages/view3d/view3d.js app/packages/view3d/collision-3d.js"), **adapter_sites("C.hull(b)", r"\bconst hull = \[\]|hull\.push\(M\[0\]", "app/packages/mcad-dxf/mcad-step.js")},
+    "M2Panel": adapter_sites("WaffleGeometry.segmentDistance(", r"\bfunction\s+(?:polyArea|inPoly|cross|b64)\b|const\s+(?:segDist|segSeg|POUR_UNIT)\s*=", "app/packages/panelize/panel.js"),
+    "M2IPC": adapter_sites('shapeLoop(outer, "Polygon")', r'xy\(outer\[0\]\.a\)|outer\.map\(edge\s*=>', "app/packages/fab-outputs/ipc2581.js"),
+    "M2Bounds": {**adapter_sites("C.edgeBounds(", r"\bfunction edgeBounds\b|\bconst mapArea\b", "app/kernel/geometry/resolved-geometry.js"), **adapter_sites("placeArea(ink.aperture", r"\bfunction (?:edgeBounds|placedArea|inside)\b|let winding = 0;", "app/kernel/geometry/geometry-material.js")},
+    "M2ODB": adapter_sites("orient(e.a,e.b,b.a)", r"\bconst turn=\(a,b,c\)=>", "app/packages/fab-outputs/odb.js"),
+    "M2STEPFaces": {**adapter_sites("triangulateFace(rings)", r"\bfunction earcut\b|if \(left >= 3\)", "app/packages/mcad-dxf/step-import.js"), **adapter_sites("{triangulate, TriangulationError} = reader", r"\bfunction triangulate\b", "app/packages/mcad-dxf/step-export.js")},
+    "M2Path": adapter_sites(".pathPoints(", r"\bcurves\.flatten\(\[curves\.arcEdge\(|\binsidePolygon\s*\(", "app/shell/canvas-host/canvas-gpu.js app/packages/connectivity/connectivity.js app/packages/dfm-dfa/dfm.js app/packages/drc/rules.js app/packages/pcb-autorouter/autorouter.js app/packages/pcb-routing/router.js"),
+    "M2Print": adapter_sites("WaffleStackup.copperLayers(doc,", r"\bfunction innerLayers\b", "app/packages/fab-outputs/print.js"),
+    "M2PrintCopper": adapter_sites("M.clip(stock,cutters,z)", r"\bfunction\s+(?:hiddenFor|layersOf)\b", "app/packages/fab-outputs/print.js"),
+    "M2Captions": {**adapter_sites("opts.netNames", r"\bopts\.padNets\b", "app/shell/canvas-host/canvas.js app/shell/canvas-host/canvas-gpu.js app/packages/pcb-editing/pcb-appearance.js"), **adapter_sites("netNames:false", r"\bpadNets\s*:", "app/packages/fab-outputs/print.js app/packages/history-diff-merge/history-artwork.js")},
+    "M2Assembly": adapter_sites("S.placeContour(contour, place", r"\bA\.transformArc\((?:g, place|arc, p => A\.world)|bodyPts\.push\(A\.world", "app/packages/fab-outputs/fab-outputs.js"),
+    "M2PadCaptionPose": {**adapter_sites("WaffleResolvedLand.place(g,parent)", r"\blocalAngle\b", "app/shell/canvas-host/canvas.js"), **adapter_sites("WaffleResolvedLand.place(g, parent)", r"parent\?\.mirror\s*\?\s*g\s*:\s*p\b|\bPCB\.padTurn\(p,parent\)", "app/shell/canvas-host/canvas-gpu.js")},
+    "M2PourPath": {**adapter_sites(".arcRuns(", r"\bfunction (?:base64|unbase64|rings|encode|edgeIndex)\b", "app/packages/pcb-pours/polygon-pour.js"), **adapter_sites("P().edgeBands(", r"\bfunction bandsOf\b", "app/packages/drc/drc-pours.js")},
+    "M2Drill": adapter_sites("material.visitPad(pad, parent, stack", r"\bdrillOperations\([vp], parent, \(member, bore,", "app/packages/fab-outputs/fab-outputs.js"),
     "PF01": adapter_sites("createPreparation(",
         r"\b(?:ctx|scope)\.(?:writers|panelPreparation)\b|\bscope\.(?:boards|panel)\b|\bmodelWithoutIsolatedLands\b|\.\s*(?:analyse|prepare)\(\s*(?:ctx\.)?project\b",
-        "app/formats/output-jobs.js app/formats/translator-manufacturing.js"),
+        "app/shell/project-io-staging/output-jobs.js app/packages/translator-worker/translator-manufacturing.js"),
     "PF02": adapter_sites("captureRun(",
         r"\b(?:currentDesign|interceptor|workerFor)\s*\(|\bJ\(\)\.(?:runAsync|settle)\s*(?:\?\.)?\(",
         RELEASE),
     "LA03": {
         **adapter_sites("portableDefinition(", PORTABLE_PROJECTION, LIBRARY_PANEL),
         **adapter_sites(".portableDefinition(", r"\bmirrorSig\b|\b(?:inflate|portableSource)\s*\(",
-            "app/library/library-sources.js app/library/group-library.js"),
-        **adapter_sites("AtriumLibrary.libraryFile(", r"\bAtriumLibraryStore\.(?:inflate|hoisted)\s*\(",
-            "app/formats/translator-exports.js"),
+            "app/packages/library/library-sources.js app/packages/group-library/group-library.js"),
+        **adapter_sites("WaffleLibrary.libraryFile(", r"\bWaffleLibraryStore\.(?:inflate|hoisted)\s*\(",
+            "app/packages/translator-worker/translator-exports.js"),
     },
     "XF01": adapter_sites("readWriter(",
         r"\bfunction\s+(?:splitData|parseBody)\s*\(|\.search\s*\(\s*/\\bDATA\\s\*;|\b(?:Bad enumeration at|Unterminated string)\b",
-        "app/formats/step-export.js"),
+        "app/packages/mcad-dxf/step-export.js"),
     "XF05": adapter_sites("projectCam(", r"\b(?:ox|oy)\b|\b(?:origin|datum)\[\s*1\s*\]\s*-|\bpickPlaceJLC\b",
-        FAB + " app/formats/odb.js app/formats/ipc2581.js"),
+        FAB + " app/packages/fab-outputs/odb.js app/packages/fab-outputs/ipc2581.js"),
     "XF03": adapter_sites("xml.parse(",
         r"""\.indexOf\s*\(\s*["']<["']|\b(?:duplicate attribute|unterminated start tag)\b""",
-        "app/formats/ipc2581.js"),
+        "app/packages/fab-outputs/ipc2581.js"),
     "BR01": {
-        **adapter_sites("AtriumSolverClient(j, options", SOLVER_LISTENER, PDN),
-        **adapter_sites("runSolver(", SOLVER_LISTENER, "app/analysis/thermal.js"),
-        **adapter_sites("AtriumPDNServe(self, AtriumThermalCore", SOLVER_LISTENER, "app/workers/thermal-worker.js"),
-        **adapter_sites("AtriumPDNServe(self, AtriumThermalCore", r"\bAtriumThermalServe\b", "tests/workers/worker-start-probe.js"),
+        **adapter_sites("WaffleSolverServe(", SOLVER_LISTENER, COPPER_SOLVER),
+        **adapter_sites("runSolver(", SOLVER_LISTENER, f"{PDN} app/packages/thermal/thermal.js"),
+        **adapter_sites("WaffleSolverServe(self, WafflePDNCore", SOLVER_LISTENER, "app/packages/pdn/pdn-worker.js"),
+        **adapter_sites("WaffleSolverServe(self, WaffleThermalCore", SOLVER_LISTENER, "app/packages/thermal/thermal-worker.js"),
+        **adapter_sites("WaffleSolverServe(self, WaffleThermalCore", r"\bWaffleThermalServe\b", "tests/workers/worker-start-probe.js"),
     },
     "MH04": adapter_sites("hoverStatus(", r"(?<![\w-])(?:status-drc-hover|drc-hovering)(?![\w-])",
-        "app/checks/drc-markers.js app/schematic/sch-markers.js"),
+        "app/packages/drc/drc-markers.js app/packages/schematic-authoring/sch-markers.js"),
     "BR03": adapter_sites("pipe-frames.js", r'\b(?:readSync|writeSync)\s*\(',
         """mcp/board-runner.js mcp/headless.js"""),
-    "CQ01": adapter_sites("sharedGroups", r"""\[\s*["']P W["']\s*,\s*["']route["']""", "app/editor/keymap-presets.js"),
-    "HS06": adapter_sites("labelTranslator", r'\bfunction\s+t\s*\(', "app/editor/theme-editor.js"),
+    "CQ01": adapter_sites("sharedGroups", r"""\[\s*["']P W["']\s*,\s*["']route["']""", "app/shell/commands-keymap/keymap-presets.js"),
+    "HS06": adapter_sites("labelTranslator", r'\bfunction\s+t\s*\(', "app/shell/prefs-theme-i18n/theme-editor.js"),
     "QA01": adapter_sites("chrome_cdp", r'Sec-WebSocket-Key|\b0x81\b',
         """scripts/collab-demo.py scripts/gpu-pixels.sh scripts/perf-canvas.sh scripts/perf-gpu.sh
            scripts/perf-pour.sh scripts/perf-route.py scripts/perf-sch.sh scripts/perf-ui.sh
@@ -221,98 +225,98 @@ ADAPTERS = {
            tests/checks/browser-butter-query-ui.cjs tests/project/browser-butter-links-ui.cjs"""),
     "QT03": adapter_sites("sampleHistoryScroll", r'\bsamples\.push\s*\(\s*stamp\s*-\s*last\s*\)',
         """tests/history/browser-butter-history.cjs tests/history/browser-project-history.js"""),
-    "UI01": adapter_sites("AtriumUI.searchField(", r'\bfunction\s+(?:searchBox|searchField)\s*\(|\badoptSearch\s*\(',
-        """app/checks/constraints.js app/checks/rules.js app/editor/keymap-editor.js app/editor/prefs.js
-           app/editor/signals-panel.js app/editor/start-page.js app/editor/theme-editor.js
-           app/editor/vscode-keys.js app/formats/bom.js app/history/diff-view.js app/history/git-picker.js
-           app/history/review-comments.js app/library/component-swap.js
-           app/notebook/calculation-sheet.js app/project/variants.js app/schematic/eco.js"""),
-    "UI03": adapter_sites("AtriumUI.nativeButton(", r'\bfunction\s+button\s*\(',
-        """app/analysis/pdn-view.js app/analysis/si.js app/analysis/stress.js app/analysis/thermal-view.js
-           app/editor/start-page.js app/editor/welcome.js app/formats/fab-profiles.js
-           app/formats/release-ui.js app/pcb/board-shape-ui.js app/pcb/stackup.js"""),
+    "UI01": adapter_sites("WaffleUI.searchField(", r'\bfunction\s+(?:searchBox|searchField)\s*\(|\badoptSearch\s*\(',
+        """app/packages/drc/constraints.js app/packages/drc/rules.js app/shell/commands-keymap/keymap-editor.js app/shell/prefs-theme-i18n/prefs.js
+           app/packages/editor-tools/signals-panel.js app/shell/workbench/start-page.js app/shell/prefs-theme-i18n/theme-editor.js
+           app/packages/onboarding-compat/vscode-keys.js app/packages/bom/bom.js app/packages/history-diff-merge/diff-view.js app/packages/history-diff-merge/git-picker.js
+           app/packages/review/review-comments.js app/packages/library/component-swap.js
+           app/packages/calculations/calculation-sheet.js app/packages/editor-tools/variants.js app/packages/eco-netlist/eco.js"""),
+    "UI03": adapter_sites("WaffleUI.nativeButton(", r'\bfunction\s+button\s*\(',
+        """app/packages/pdn/pdn-view.js app/packages/si/si.js app/packages/stress/stress.js app/packages/thermal/thermal-view.js
+           app/shell/workbench/start-page.js app/packages/onboarding-compat/welcome.js app/packages/fab-outputs/fab-profiles.js
+           app/shell/project-io-staging/release-ui.js app/packages/pcb-editing/board-shape-ui.js app/packages/pcb-stackup/stackup.js"""),
 }
 
 ADAPTERS["BR03"].update(adapter_sites("_frame_header(", r"""struct\.(?:unpack|pack)\(\s*["']<3I["']""", "mcp/board_runner.py"))
-ADAPTERS["UI03"].update(adapter_sites("AtriumUI.nativeButton(", r"""\bel\(\s*["']button["']\s*,\s*["']ui-button["']""", "app/ui/kit.js"))
+ADAPTERS["UI03"].update(adapter_sites("WaffleUI.nativeButton(", r"""\bel\(\s*["']button["']\s*,\s*["']ui-button["']""", "app/shell/ui/kit.js"))
 
 
 ADAPTERS.update({
     "RT01": adapter_sites("inventoryFrom(", r'\bconst\s+moved\s*=', "tests/support/app-source-paths.cjs"),
-    "ED01": adapter_sites("AtriumFindSimilarDialog.open(", r'\bpcb-edit-similar-grid\b',
-        "app/pcb/pcb-selection-inspector.js app/schematic/sch-similar.js"),
-    "ED02": adapter_sites(".strictCrossing(", r'\bfunction\s+crosses\s*\(', "app/editor/lasso.js"),
+    "ED01": adapter_sites("WaffleFindSimilarDialog.open(", r'\bpcb-edit-similar-grid\b',
+        "app/packages/pcb-editing/pcb-selection-inspector.js app/packages/schematic-authoring/sch-similar.js"),
+    "ED02": adapter_sites(".strictCrossing(", r'\bfunction\s+crosses\s*\(', "app/packages/editor-tools/lasso.js"),
     "HS02": adapter_sites(".openPrivateCopy(", r'\.replaceProject\(\s*(?:p|project)\s*,\s*\{\s*copy:\s*true,\s*dirty:\s*true',
-        "app/history/history-panel.js app/history/source-history.js"),
+        "app/packages/history-diff-merge/history-panel.js app/packages/history-diff-merge/source-history.js"),
     "PF05": adapter_sites("joinIslandLinks(", r'\bif\s*\(\s*copper(?:\?|)\.length\s*\)',
-        "app/checks/connectivity.js app/checks/connectivity-live.js"),
+        "app/packages/connectivity/connectivity.js app/packages/connectivity/connectivity-live.js"),
     "PK01": adapter_sites("with staged_output(", r'\bNamedTemporaryFile\s*\(',
         "scripts/build-deb.py scripts/package-release.py"),
     "QT01": {
         **adapter_sites("docking(", r'\b(?:panelTabs|showPanel)\b', "tests/editor/browser-editing-input.js"),
-        **adapter_sites("editorChrome(", r'\b(?:panelChecked|AtriumPCBList)\b', "tests/editor/browser-workbench-tree.js"),
+        **adapter_sites("editorChrome(", r'\b(?:panelChecked|WafflePCBList)\b', "tests/editor/browser-workbench-tree.js"),
     },
     "QT02": adapter_sites("editorChrome(", r'\b(?:tabFills|splitRight)\b', "tests/editor/browser-workbench-tree.js"),
     "QT04": adapter_sites("propertiesChrome(", r"""["']Close pane 2["']""", "tests/editor/browser-editing-input.js"),
-    "UI05": adapter_sites("AtriumUIKit.nullableNumber(", r'\bfunction\s+numInput\s*\(',
-        "app/analysis/pdn-view.js app/analysis/thermal-view.js"),
+    "UI05": adapter_sites("WaffleUIKit.nullableNumber(", r'\bfunction\s+numInput\s*\(',
+        "app/packages/pdn/pdn-view.js app/packages/thermal/thermal-view.js"),
 })
 
 ADAPTERS.update({
-    "BR02": adapter_sites("AtriumWorkerPool.blobWorker(", r'\bURL\.revokeObjectURL\s*\(',
-        "app/analysis/field-solver.js app/analysis/pdn.js app/analysis/thermal.js"
-        " app/formats/step-import.js app/formats/step-export.js"),
+    "BR02": adapter_sites("WaffleWorkerPool.blobWorker(", r'\bURL\.revokeObjectURL\s*\(',
+        "app/packages/impedance/field-solver.js app/packages/pdn/pdn.js app/packages/thermal/thermal.js"
+        " app/packages/mcad-dxf/step-import.js app/packages/mcad-dxf/step-export.js"),
     "LA04": {
         **adapter_sites("V.projectedCell(", r'\bT\.merged\(\s*state\s*,\s*row\.id\s*,\s*col\.id',
-            "app/notebook/table-editor.js"),
-        **adapter_sites("projectedCell(", r'\bT\.merged\(', "app/notebook/table-visual.js"),
+            "app/packages/tables/table-editor.js"),
+        **adapter_sites("projectedCell(", r'\bT\.merged\(', "app/packages/tables/table-visual.js"),
     },
     "CQ02": {
-        **adapter_sites("AtriumKeymap.documentFitEntry(", r'\[\s*"Fit Document"\s*,\s*"(?:fit|fit-document)"',
-            "app/editor/context-menu.js"),
-        **adapter_sites("AtriumKeymap.documentFitRegistration(", r'\bcommand\(view,\s*"Fit Document"|appendingPathComponent\("editor/keymap\.js"\)',
+        **adapter_sites("WaffleKeymap.documentFitEntry(", r'\[\s*"Fit Document"\s*,\s*"(?:fit|fit-document)"',
+            "app/shell/workbench/context-menu.js"),
+        **adapter_sites("WaffleKeymap.documentFitRegistration(", r'\bcommand\(view,\s*"Fit Document"|appendingPathComponent\("shell/commands-keymap/keymap\.js"\)',
             "native/macos/main.swift"),
     },
     "ED04": adapter_sites("A.moveItem(", r'\b\w+\.item\.(?:points|arc|x|y)\s*=(?!=)',
-        "app/editor/edit-selection.js"),
+        "app/shell/workbench/edit-selection.js"),
     "CQ04": adapter_sites("projectSimilar(", r'\bpropValue\s*\(|\badd\(\s*"drill"\s*,\s*"Drill"\s*,\s*item\.drill\s*\|\|\s*0',
-        "app/pcb/pcb-edit.js"),
-    "CQ06": adapter_sites("ui.probe(", r'\b(?:resolveLocal|activateInstance)\s*\(', "app/editor/palette.js"),
+        "app/packages/pcb-editing/pcb-edit.js"),
+    "CQ06": adapter_sites("ui.probe(", r'\b(?:resolveLocal|activateInstance)\s*\(', "app/shell/palette-search/palette.js"),
     "HS01": {
-        **adapter_sites(".envelope(storage)", r'JSON\.parse\(storage\?\.getItem\(STORE\)', "app/editor/prefs.js"),
-        **adapter_sites("?.legacyValue?.(", r"""localStorage\?\.getItem\(["']atrium\.prefs["']""", "app/pcb/route-feel.js"),
-        **adapter_sites(".legacyValue(key, storage)", r"""storage\?\.getItem\(["']atrium\.prefs["']""", "app/history/clip-history.js"),
+        **adapter_sites(".envelope(storage)", r'JSON\.parse\(storage\?\.getItem\(STORE\)', "app/shell/prefs-theme-i18n/prefs.js"),
+        **adapter_sites("?.legacyValue?.(", r"""localStorage\?\.getItem\(["']atrium\.prefs["']""", "app/packages/pcb-routing/route-feel.js"),
+        **adapter_sites(".legacyValue(key, storage)", r"""storage\?\.getItem\(["']atrium\.prefs["']""", "app/packages/editor-tools/clip-history.js"),
     },
     "MH01": {
         **adapter_sites("I.exposedPanStrips(", r'vx\s*\+\s*W|\bconst top\s*=\s*ay\s*>\s*0\s*\?\s*ay',
-            "app/canvas/canvas-gpu.js"),
-        **adapter_sites("I.exposedPanStrips(", r'if\s*\(ay\s*[<>]\s*0\)\s*paint\(', "app/canvas/canvas.js"),
+            "app/shell/canvas-host/canvas-gpu.js"),
+        **adapter_sites("I.exposedPanStrips(", r'if\s*\(ay\s*[<>]\s*0\)\s*paint\(', "app/shell/canvas-host/canvas.js"),
     },
     "MH02": {
-        **adapter_sites(".firstFit(", r'\bconst horizontal\s*=\s*\[bounds\.left', "app/ui/tooltip.js"),
-        **adapter_sites(".firstFit(", r'\bconst sides\s*=\s*\(base, ends\)', "app/checks/problem-hover.js"),
-        **adapter_sites(".firstFit(", r'\bconst choices\s*=\s*\[\[r\s*\+\s*gap', "app/schematic/connection-preview.js"),
+        **adapter_sites(".firstFit(", r'\bconst horizontal\s*=\s*\[bounds\.left', "app/shell/ui/tooltip.js"),
+        **adapter_sites(".firstFit(", r'\bconst sides\s*=\s*\(base, ends\)', "app/shell/problems-diagnostics/problem-hover.js"),
+        **adapter_sites(".firstFit(", r'\bconst choices\s*=\s*\[\[r\s*\+\s*gap', "app/packages/schematic-authoring/connection-preview.js"),
     },
     "MH03": adapter_sites("appendMarkerInterior(", r'\bctx\.arc\(at\[0\], at\[1\], r, 0|const inner = st\.sev',
-        "app/checks/drc-markers.js"),
-    "UI02": adapter_sites("AtriumShell.openDialog(", r'\bd\.showModal\s*\(',
-        """app/editor/about.js app/formats/altium-project-export.js app/formats/fab-presets.js app/formats/fab-profiles.js
-           app/formats/mcad-panel.js app/history/diff-view.js app/history/git-picker.js app/history/merge-ui.js"""),
+        "app/packages/drc/drc-markers.js"),
+    "UI02": adapter_sites("WaffleShell.openDialog(", r'\bd\.showModal\s*\(',
+        """app/shell/workbench/about.js app/packages/import-export-altium/altium-project-export.js app/packages/fab-outputs/fab-presets.js app/packages/fab-outputs/fab-profiles.js
+           app/packages/mcad-dxf/mcad-panel.js app/packages/history-diff-merge/diff-view.js app/packages/history-diff-merge/git-picker.js app/packages/history-diff-merge/merge-ui.js"""),
     "UI04": {
-        **adapter_sites("AtriumUIKit.analysisTable(", r'colspan:\s*String\(cols\.length\)',
-            "app/analysis/pdn-view.js app/analysis/si.js app/analysis/thermal-view.js"),
-        **adapter_sites("AtriumUIKit.analysisTable(", r"""\bconst thead = el\(["']thead["']\)""",
-            "app/analysis/stress.js"),
+        **adapter_sites("WaffleUIKit.analysisTable(", r'colspan:\s*String\(cols\.length\)',
+            "app/packages/pdn/pdn-view.js app/packages/si/si.js app/packages/thermal/thermal-view.js"),
+        **adapter_sites("WaffleUIKit.analysisTable(", r"""\bconst thead = el\(["']thead["']\)""",
+            "app/packages/stress/stress.js"),
     },
     "UI06": {
-        **adapter_sites("ui/history-panels.css", r'ui/history-close\.css', "app/lazy.js"),
-        **adapter_sites(".clip-item", r'\.ui-dock-panel\b[^{}]*\{\s*display\s*:\s*flex', "app/history/clip-history.css"),
-        **adapter_sites(".hist-row", r'\.ui-dock-panel\b[^{}]*\{\s*display\s*:\s*flex', "app/history/history-panel.css"),
-        **adapter_sites(".rc-thread", r'\.ui-dock-panel\b[^{}]*\{\s*display\s*:\s*flex', "app/history/review.css"),
+        **adapter_sites("shell/ui/history-panels.css", r'ui/history-close\.css', "app/lazy.js"),
+        **adapter_sites(".clip-item", r'\.ui-dock-panel\b[^{}]*\{\s*display\s*:\s*flex', "app/packages/editor-tools/clip-history.css"),
+        **adapter_sites(".hist-row", r'\.ui-dock-panel\b[^{}]*\{\s*display\s*:\s*flex', "app/packages/history-diff-merge/history-panel.css"),
+        **adapter_sites(".rc-thread", r'\.ui-dock-panel\b[^{}]*\{\s*display\s*:\s*flex', "app/packages/review/review.css"),
     },
     "XF02": {
-        **adapter_sites("AtriumAltiumRecords.frame(", r'\bconst (?:kind = data\.getUint16|n=view\(bytes\)|header=view\.getUint32|frame=view\.getUint32|size=data\.getUint32\(pos,true\)&0xffffff)',
-            "app/checks/altium-rules.js app/formats/pcb-import.js app/formats/pcb-patch.js app/formats/sch-import.js app/formats/sch-patch.js"),
+        **adapter_sites("WaffleAltiumRecords.frame(", r'\bconst (?:kind = data\.getUint16|n=view\(bytes\)|header=view\.getUint32|frame=view\.getUint32|size=data\.getUint32\(pos,true\)&0xffffff)',
+            "app/packages/drc/altium-rules.js app/packages/import-export-altium/pcb-import.js app/packages/import-export-altium/pcb-patch.js app/packages/import-export-altium/sch-import.js app/packages/import-export-altium/sch-patch.js"),
     },
 })
 
@@ -327,29 +331,29 @@ ADAPTERS.update({
         **adapter_sites("INV.keymap_commands(", r"const CLASSIC=", "scripts/reachability.py"),
     },
     "CQ05": adapter_sites(".projectOwner(", r"\b(?:projection|D)\.(?:netNames|terminalSubjects)\(",
-        "app/checks/design-query-index.js app/checks/query.js"),
-    "HS03": adapter_sites(".reviewedRestore(", r"\.preserveLine\(", "app/history/history-session.js app/history/visual-history.js"),
-    "HS04": adapter_sites(".recoverySnapshots?", r"titles\s*=\s*\{saved:", "app/history/history-panel.js app/history/history-view.js"),
+        "app/packages/query/design-query-index.js app/packages/query/query.js"),
+    "HS03": adapter_sites(".reviewedRestore(", r"\.preserveLine\(", "app/packages/history-diff-merge/history-session.js app/packages/history-diff-merge/visual-history.js"),
+    "HS04": adapter_sites(".recoverySnapshots?", r"titles\s*=\s*\{saved:", "app/packages/history-diff-merge/history-panel.js app/packages/history-diff-merge/history-view.js"),
     "HS05": adapter_sites("netTransition(", r"""\b(?:objects\.push|e\.objects\.push)\([^\n]*["'] joined["']""",
-        "app/history/blame.js"),
-    "MH05": adapter_sites(".badgeAt", r"\.badgeUnder\s*\(", "app/checks/problem-hover.js app/schematic/sch-markers.js"),
-    "MH06": adapter_sites(".paintBadges(", r"\b(?:M|P\(\))\.badge\(ctx, a, b\.at", "app/checks/checks-cross.js app/schematic/sch-markers.js"),
-    "PF03": adapter_sites(".reportInput(", r"\bconst run = globalThis\.AtriumDRC\?", "app/formats/output-jobs.js app/formats/release.js"),
+        "app/packages/history-diff-merge/blame.js"),
+    "MH05": adapter_sites(".badgeAt", r"\.badgeUnder\s*\(", "app/shell/problems-diagnostics/problem-hover.js app/packages/schematic-authoring/sch-markers.js"),
+    "MH06": adapter_sites(".paintBadges(", r"\b(?:M|P\(\))\.badge\(ctx, a, b\.at", "app/shell/problems-diagnostics/checks-cross.js app/packages/schematic-authoring/sch-markers.js"),
+    "PF03": adapter_sites(".reportInput(", r"\bconst run = globalThis\.WaffleDRC\?", "app/shell/project-io-staging/output-jobs.js app/shell/project-io-staging/release.js"),
     "PK03": {
         **adapter_sites("first_matching_row(", r"csv\.DictReader\(", "scripts/format-2-qa/archive.py"),
         **adapter_sites("input_table(", r"csv\.DictReader\(", "scripts/format-2-qa/prepare.py scripts/format-2-qa/reimport.py scripts/format-2-qa/sidecars.py"),
     },
-    "LA11": adapter_sites(".calculatorPresets", r"""\[\[["']voltage_divider["']""", "app/notebook/sheet-widget-editor.js"),
+    "LA11": adapter_sites(".calculatorPresets", r"""\[\[["']voltage_divider["']""", "app/packages/widgets/sheet-widget-editor.js"),
     "XF06": adapter_sites("completedDocument(", r"""countWritten\([^\n]*["'](?:KiCad|Altium)["']\)""",
-        "app/formats/translator-exports.js"),
+        "app/packages/translator-worker/translator-exports.js"),
     "LA02": adapter_sites("projectOpenedRegistry(", r'\bif\s*\(read\.(?:componentFamilies|tombstones)\)|\.showImportReport\?\.\(',
-        "app/library/library-panel.js"),
-    "LA10": adapter_sites("AtriumElectricalMaterial.deratedPower(", r'\b(?:ambient|v\.ambient)\s*<=\s*(?:v\.)?knee',
-        "app/analysis/calculators.js app/analysis/stress.js"),
+        "app/packages/library/library-panel.js"),
+    "LA10": adapter_sites("WaffleElectricalMaterial.deratedPower(", r'\b(?:ambient|v\.ambient)\s*<=\s*(?:v\.)?knee',
+        "app/packages/calculators/calculators.js app/packages/stress/stress.js"),
     "BR05": adapter_sites("S.headlessStart(", r'\bjobs\s*=\s*new Map\(',"mcp/headless.js"),
     "PF04": {
-        **adapter_sites("AtriumRuleScopeDemand", r'\bconst disabled\s*=\s*new Set', "app/lazy.js"),
-        **adapter_sites("AtriumRuleScopeDemand", r'\bconst simple\s*=\s*s=>!s\|\|s\.kind', "app/pcb/polygon-pour.js"),
+        **adapter_sites("WaffleRuleScopeDemand", r'\bconst disabled\s*=\s*new Set', "app/lazy.js"),
+        **adapter_sites("WaffleRuleScopeDemand", r'\bconst simple\s*=\s*s=>!s\|\|s\.kind', "app/packages/pcb-pours/polygon-pour.js"),
     },
     "PK04": {
         **adapter_sites("package_payload.py", r'\bcp\b[^\n]*\bimport_export\.py|WaffleMcp\s+Include',
@@ -360,55 +364,55 @@ ADAPTERS.update({
     },
     "PK05": adapter_sites('stage, cwd=source', r'\b(?:tarfile\.open|archive\.extractfile)\s*\(',
         "scripts/release-preview.py"),
-    "LA01": adapter_sites("AtriumLibraryPairing.difference(", r'\b(?:noPad|noPin)\s*=\s*[^\n]*\.filter\(',
-        """app/library/library-import-altium.js app/library/library-import-kicad.js app/library/library-panel.js
-           app/library/library-store.js app/library/symbol-wizard.js"""),
+    "LA01": adapter_sites("WaffleLibraryPairing.difference(", r'\b(?:noPad|noPin)\s*=\s*[^\n]*\.filter\(',
+        """app/packages/import-export-altium/library-import-altium.js app/packages/import-export-kicad/library-import-kicad.js app/packages/library/library-panel.js
+           app/packages/library/library-store.js app/packages/library/symbol-wizard.js"""),
     "LA05": {
-        **adapter_sites(".rebaseTarget(", r'\binstanceIds\?\.forTarget\?\.\(',"app/notebook/notebook.js"),
-        **adapter_sites(".rebaseTarget(", r'\binstances\.forTarget\(',"app/notebook/calculation-records.js"),
-        **adapter_sites(".rebaseTarget(", r'\binstances\?\.forTarget\?\.\(',"app/notebook/sheet-widgets.js"),
+        **adapter_sites(".rebaseTarget(", r'\binstanceIds\?\.forTarget\?\.\(',"app/kernel/records/notebook.js"),
+        **adapter_sites(".rebaseTarget(", r'\binstances\.forTarget\(',"app/kernel/records/calculation-records.js"),
+        **adapter_sites(".rebaseTarget(", r'\binstances\?\.forTarget\?\.\(',"app/packages/widgets/sheet-widgets.js"),
     },
     "ED03": adapter_sites(".hits(", r'\bout\.length\s*<\s*limit.*?\bv\.hit\(',
-        "app/editor/editor.js"),
+        "app/shell/workbench/editor.js"),
     "LA09": {
-        **adapter_sites("AtriumElectricalMaterial", r'\b1\.7241e-[58]\b|\bALPHA\s*=\s*0\.00393\b',
-            "app/analysis/calculators.js app/analysis/pdn.js app/analysis/thermal.js"),
+        **adapter_sites("WaffleElectricalMaterial", r'\b1\.7241e-[58]\b|\bALPHA\s*=\s*0\.00393\b',
+            "app/packages/calculators/calculators.js app/shared/geometry-graphics/copper-solver.js app/packages/pdn/pdn.js app/packages/thermal/thermal.js"),
     },
     "LA07": {
-        **adapter_sites(".platedBarrelArea(", r'\bPI\s*\*\s*\(drill\s*\+\s*plating', "app/analysis/ipc2152.js"),
-        **adapter_sites("core.platedBarrelArea(", r'\bMath\.PI\s*\*\s*\((?:p\.)?drill\s*\+\s*tp', "app/analysis/pdn.js"),
-        **adapter_sites(".platedBarrelArea(", r'\bMath\.PI\s*\*\s*\(v\.drill\s*\+\s*tp', "app/analysis/thermal.js"),
+        **adapter_sites(".platedBarrelArea(", r'\bPI\s*\*\s*\(drill\s*\+\s*plating', "app/packages/thermal/ipc2152.js"),
+        **adapter_sites("core.platedBarrelArea(", r'\bMath\.PI\s*\*\s*\((?:p\.)?drill\s*\+\s*tp', "app/packages/pdn/pdn.js"),
+        **adapter_sites(".platedBarrelArea(", r'\bMath\.PI\s*\*\s*\(v\.drill\s*\+\s*tp', "app/packages/thermal/thermal.js"),
     },
     "LA08": {
         **adapter_sites(".ipc2221Current(", r"0?\.024\s*:\s*0?\.048|current:\s*\(aMil2, dT, internal\)\s*=>\s*kOf\(internal\)",
-            "app/analysis/ipc2152.js"),
-        **adapter_sites("ipc2221Current(areaMM2", r"0?\.048\s*\*\s*Math\.pow\(dT", "app/analysis/pdn.js"),
+            "app/packages/thermal/ipc2152.js"),
+        **adapter_sites("ipc2221Current(areaMM2", r"0?\.048\s*\*\s*Math\.pow\(dT", "app/packages/pdn/pdn.js"),
     },
     "LA06": adapter_sites(".paletteRamp(", r'\bt\s*=\s*!\(t\s*>\s*0\)\s*\?\s*0|\bfunction ramp\(t, dark',
-        "app/analysis/thermal.js"),
+        "app/packages/thermal/thermal.js"),
     "PF06": adapter_sites("forwardMarkPrerequisites(ctx.list", r'(?<!\.)\bdeps\[j\]\.some\(i\s*=>\s*(?:ctx\.unavailable|held\.has|dirty\.has)',
-        "app/pcb/polygon-pour.js"),
+        "app/packages/pcb-pours/polygon-pour.js"),
     "PK02": adapter_sites("materialize_choices(", r'\bchoices\.append\(\{"name":\s*name,\s*"selectedPath"',
         "scripts/format-2-qa/archive.py scripts/format-2-qa/sidecars.py"),
-    "CR01": adapter_sites("AtriumSHA256", r'\b0x6a09e667\b|\bfunction\s+sha256\s*\(',
-        "app/extension-host/extensions.js app/extension-host/extension-registry.js"),
+    "CR01": adapter_sites("WaffleSHA256", r'\b0x6a09e667\b|\bfunction\s+sha256\s*\(',
+        "app/shell/extension-host/extensions.js app/shell/extension-host/extension-registry.js"),
     "CR02": {
-        **adapter_sites("AtriumBase64", r'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789\+/|\bfunction\s+(?:toBase64|fromBase64)\s*\(',
-            "app/extension-host/extensions.js app/native-bridge/external-tools.js app/history/diff.js app/notebook/datasheet-commands.js app/notebook/math-font.js app/notebook/notebook-fonts.js"
-            " app/formats/pdf-fonts.js app/formats/sexpr.js app/formats/format-2-model.js app/pcb/pcb-pours.js app/notebook/notebook-media.js"),
-        **adapter_sites("AtriumBase64.pngDataUri", r'0x49484452|IHDR',
-            "app/editor/palette-view.js app/editor/start-page.js app/extension-host/extension-palette-view.js"),
+        **adapter_sites("WaffleBase64", r'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789\+/|\bfunction\s+(?:toBase64|fromBase64)\s*\(',
+            "app/shell/extension-host/extensions.js app/shell/project-io-staging/external-tools.js app/packages/history-diff-merge/diff.js app/packages/datasheets/datasheet-commands.js app/packages/notebook-authoring/math-font.js app/packages/notebook-authoring/notebook-fonts.js"
+            " app/shared/pdf-fonts/pdf-fonts.js app/shared/parsers/sexpr.js app/kernel/format2/format-2-model.js app/packages/pcb-pours/pcb-pours.js app/packages/notebook-authoring/notebook-media.js"),
+        **adapter_sites("WaffleBase64.pngDataUri", r'0x49484452|IHDR',
+            "app/shell/palette-search/palette-view.js app/shell/workbench/start-page.js app/shell/extension-host/extension-palette-view.js"),
     },
     "M2Geom": {
-        **adapter_sites("AtriumGeometry", r'\bfunction\s+(?:inside|inPoly|insidePoly|insidePolygon|segDist|segSeg|segSeg2)\s*\(',
-            "app/analysis/return-path.js app/checks/query.js app/checks/drc-fixes.js app/checks/drc-pours.js app/checks/z-clearance.js app/formats/drawing-views.js app/formats/drawing.js app/history/diff.js app/history/review-annotate.js app/pcb/designator-plan.js app/pcb/teardrops.js app/pcb/via-stubs.js app/pcb/arrange.js app/pcb/autoplace.js app/pcb/route-suggest-engine.js"),
-        **adapter_sites("AtriumGeometry", r'\bfunction\s+inside\s*\(', "app/analysis/si.js"),
-        **adapter_sites("AtriumGeometry", r'\bfunction\s+segSeg\s*\(', "app/checks/insights.js"),
-        **adapter_sites("AtriumGeometry", r'\bfunction\s+ptSeg\s*\(|\bconst\s+segSeg\s*=', "app/schematic/altium-tools.js"),
-        **adapter_sites("AtriumGeometry", r'\bfunction\s+segSegDist\s*\(', "app/pcb/rigid-flex.js"),
+        **adapter_sites("WaffleGeometry", r'\bfunction\s+(?:inside|inPoly|insidePoly|insidePolygon|segDist|segSeg|segSeg2)\s*\(',
+            "app/packages/si/return-path.js app/packages/query/query.js app/packages/drc/drc-fixes.js app/packages/drc/drc-pours.js app/packages/drc/z-clearance.js app/packages/drawings/drawing-views.js app/packages/drawings/drawing.js app/packages/history-diff-merge/diff.js app/packages/review/review-annotate.js app/packages/pcb-placement/designator-plan.js app/packages/pcb-editing/teardrops.js app/packages/pcb-stackup/via-stubs.js app/packages/pcb-placement/arrange.js app/packages/pcb-placement/autoplace.js app/packages/pcb-routing/route-suggest-engine.js"),
+        **adapter_sites("WaffleGeometry", r'\bfunction\s+inside\s*\(', "app/packages/si/si.js"),
+        **adapter_sites("WaffleGeometry", r'\bfunction\s+segSeg\s*\(', "app/packages/insights/insights.js"),
+        **adapter_sites("WaffleGeometry", r'\bfunction\s+ptSeg\s*\(|\bconst\s+segSeg\s*=', "app/packages/schematic-authoring/altium-tools.js"),
+        **adapter_sites("WaffleGeometry", r'\bfunction\s+segSegDist\s*\(', "app/packages/pcb-stackup/rigid-flex.js"),
     },
-    "UI07": adapter_sites("AtriumUIKit.adoptStepper(", r'\bfunction\s+stepNumber\s*\(',
-        "app/editor/prefs-controls.js"),
+    "UI07": adapter_sites("WaffleUIKit.adoptStepper(", r'\bfunction\s+stepNumber\s*\(',
+        "app/shell/prefs-theme-i18n/prefs-controls.js"),
 })
 
 ROWS.update({row: dict.fromkeys(sites, "") for row, sites in ADAPTERS.items()})
@@ -421,43 +425,43 @@ ENFORCED.update({row: tuple(sites) for row, sites in ADAPTERS.items()})
 ENFORCED["SUI04"] = tuple(ROWS["SUI04"])
 ENFORCED["SUI07"] = tuple(ROWS["SUI07"])
 ENFORCED["G03"] = (
-    "app/checks/rules.js",
+    "app/packages/drc/rules.js",
     MODEL,
-    "app/formats/dxf.js",
+    "app/packages/mcad-dxf/dxf.js",
     FAB,
-    "app/formats/import-easyeda.js",
+    "app/packages/import-export-eagle-easyeda/import-easyeda.js",
     KICAD,
-    "app/formats/mcad-idf.js",
-    "app/formats/mcad-idx.js",
-    "app/formats/pcb-import.js",
-    "app/formats/sexpr.js",
-    "app/formats/step-export.js",
-    "app/pcb/board-shape-core.js",
-    "app/pcb/board-shape-editing.js",
-    "app/pcb/pcb-draw.js",
-    "app/pcb/polygon-pour.js",
-    "app/pcb/router.js",
+    "app/packages/mcad-dxf/mcad-idf.js",
+    "app/packages/mcad-dxf/mcad-idx.js",
+    "app/packages/import-export-altium/pcb-import.js",
+    "app/shared/parsers/sexpr.js",
+    "app/packages/mcad-dxf/step-export.js",
+    "app/kernel/geometry/board-shape-core.js",
+    "app/packages/pcb-editing/board-shape-editing.js",
+    "app/packages/pcb-editing/pcb-draw.js",
+    "app/packages/pcb-pours/polygon-pour.js",
+    "app/packages/pcb-routing/router.js",
 )
 
 # Exact expression boundaries. These loops author native vertices, independent
 # hole placements or a fixed lattice. Winding, import grammar and output
 # opcodes remain free to use trig for analytic parameters without sampling.
 OTHER_BOUNDARIES = {
-    "app/formats/import-easyeda.js": (
+    "app/packages/import-export-eagle-easyeda/import-easyeda.js": (
         "Array.from({length:49},(_,i)=>[c[0]+rx*Math.cos(i*Math.PI/24),c[1]+ry*Math.sin(i*Math.PI/24)])",  # schematic only
     ),
-    "app/pcb/board-shape-editing.js": (
+    "app/packages/pcb-editing/board-shape-editing.js": (
         "holes.push({x:c[0]+rr*Math.cos(a),y:c[1]-rr*Math.sin(a),d:+o.holeDiameter||3.2})",
     ),
-    "app/formats/fab-outputs.js": (
+    "app/packages/fab-outputs/fab-outputs.js": (
         "for(letk=0;k<=n;k++){consta=(start+360*k/n)*Math.PI/180;pts.push([Math.cos(a),-Math.sin(a)]);}",  # drill symbol polygon
     ),
-    "app/pcb/polygon-pour.js": (
+    "app/packages/pcb-pours/polygon-pour.js": (
         "consta=(base+k*90)*Math.PI/180,u=[Math.cos(a),Math.sin(a)];",  # authored thermal spoke directions
         # An integer-grid template for neck removal and outline morphology.
         "x=Math.round(R*Math.cos(a)),y=Math.round(R*Math.sin(a));t[2*i]=x;t[2*i+1]=y;t[2*(i+h)]=-x;t[2*(i+h)+1]=-y;",
     ),
-    "app/pcb/router.js": ("c[i]=Math.cos(2*Math.PI*i/k);s[i]=Math.sin(2*Math.PI*i/k);",),
+    "app/packages/pcb-routing/router.js": ("c[i]=Math.cos(2*Math.PI*i/k);s[i]=Math.sin(2*Math.PI*i/k);",),
 }
 # Source Copy for a pre-versioned Altium archive reproduces its originally
 # authored track vertices. Require the exact legacy branch as well as its
@@ -512,8 +516,8 @@ def function_scope(source, names):
 def piece_owner(path, source):
     if path == MODEL:
         function_scope(source, ("triangulateRing",))
-    elif path in ("app/pcb/router.js", "app/canvas/canvas-gpu.js"):
-        if "Atrium.triangulateRing(" not in space.sub("", source):
+    elif path in ("app/packages/pcb-routing/router.js", "app/shell/canvas-host/canvas-gpu.js"):
+        if "Waffle.triangulateRing(" not in space.sub("", source):
             yield 0, "route obstacles and GPU fills must use the shared polygon triangulation"
     else:
         at, body = function_scope(source, ("fillPieces",))
@@ -591,7 +595,7 @@ def samplers(path, source, authored=None):
             continue
         if authored and authored[0] <= loop.start() < authored[1] and compact.startswith(MODEL_VERTICES):
             continue
-        if path == "app/formats/pcb-import.js" and compact.startswith(ALTIUM_VERTICES):
+        if path == "app/packages/import-export-altium/pcb-import.js" and compact.startswith(ALTIUM_VERTICES):
             preceding = space.sub("", source[max(0, loop.start() - 160):loop.start()])
             if preceding.endswith(ALTIUM_ARCHIVE):
                 continue
@@ -608,15 +612,15 @@ def ui_findings(row, path, source, uncommented):
         else:
             patterns = {
                 "retired shortcut reference dialog": r"(?<![\w-])keys-dialog(?![\w-])",
-                "retired shortcut reference route": r"\bAtriumEditorKeys\s*(?:\?\.|\.)\s*help\b",
+                "retired shortcut reference route": r"\bWaffleEditorKeys\s*(?:\?\.|\.)\s*help\b",
             }
     elif row == "SUI03":
         patterns = {"retired violation-details policy": r"\bviolationDetails\b"}
     elif row == "SUI05":
         patterns = {
             "retired history dialog class": r"(?<![\w-])(?:fh-dialog|blame-dialog)(?![\w-])",
-            "retired file history dialog route": r"""\bAtriumFileHistory\s*(?:(?:\?\.)?\[\s*['"]open['"]\s*\]|(?:\?\.|\.)\s*open\b)""",
-            "retired direct Blame route": r"""\bAtriumBlame\s*(?:(?:\?\.)?\[\s*['"]showHistory['"]\s*\]|(?:\?\.|\.)\s*showHistory\b)""",
+            "retired file history dialog route": r"""\bWaffleFileHistory\s*(?:(?:\?\.)?\[\s*['"]open['"]\s*\]|(?:\?\.|\.)\s*open\b)""",
+            "retired direct Blame route": r"""\bWaffleBlame\s*(?:(?:\?\.)?\[\s*['"]showHistory['"]\s*\]|(?:\?\.|\.)\s*showHistory\b)""",
             "retired project history asset": r"\bhistory/project-history\.(?:js|css)\b",
         }
     elif row == "SUI07":
@@ -631,7 +635,7 @@ def ui_findings(row, path, source, uncommented):
             return
         if path == MOTION_INSPECTOR + "/main.js":
             return
-        patterns = {"retired built-in Motion Inspector": r"\bAtriumMotionInspector\b|\beditor/motion-inspector\.(?:js|css)\b"}
+        patterns = {"retired built-in Motion Inspector": r"\bWaffleMotionInspector\b|\beditor/motion-inspector\.(?:js|css)\b"}
     elif row == "F03":
         patterns = {
             "retired plain Undo dispatcher": r"\bpaintLegacy\s*(?:\?\.)?\s*\(",
@@ -641,12 +645,12 @@ def ui_findings(row, path, source, uncommented):
     elif row == "D04":
         patterns = {
             "retired standalone DRC results panel": r"(?<![\w-])drc-panel(?![\w-])",
-            "retired standalone DRC results route": r"\bAtriumDRC\s*(?:\?\.|\.)\s*openDialog\b",
+            "retired standalone DRC results route": r"\bWaffleDRC\s*(?:\?\.|\.)\s*openDialog\b",
         }
     elif row == "SUI04":
         patterns = {
             "retired review dialog or overlay": r"(?<![\w-])rd-(?:bar|chips?|current|dialog|form|intro|nav|note|range|status|title)(?![\w-])",
-            "retired inline review module": r"\bhistory/review-diff\.js\b|\bAtriumReviewDiff\b",
+            "retired inline review module": r"\bhistory/review-diff\.js\b|\bWaffleReviewDiff\b",
             "retired inline review fallback": r"\bstartInline\b",
         }
         if path == GIT_PICKER and len(re.findall(r"\bfunction\s+openComparison\s*\(", source)) != 1:
@@ -675,9 +679,9 @@ def ui_findings(row, path, source, uncommented):
                     last = end_of(body, calls[0].end() - 1, ")")
                     body = body[:first] + blank(body[first:last]) + body[last:]
                     with_literals = with_literals[:first] + blank(with_literals[first:last]) + with_literals[last:]
-            elif not re.search(r"\bAtriumGit\s*(?:\?\.|\.)\s*compare\s*(?:\?\.)?\s*\(", body):
-                yield headers[0].start(), f"{name} must delegate to AtriumGit.compare"
-            if re.search(r"\bAtriumDiffView\b", uncommented[start:end]) or re.search(
+            elif not re.search(r"\bWaffleGit\s*(?:\?\.|\.)\s*compare\s*(?:\?\.)?\s*\(", body):
+                yield headers[0].start(), f"{name} must delegate to WaffleGit.compare"
+            if re.search(r"\bWaffleDiffView\b", uncommented[start:end]) or re.search(
                 r"(?:\.|\?\.)\s*(?:start|sinceSave)\s*(?:\?\.)?\s*\(", body
             ) or re.search(r"""\[\s*(['"])(?:start|sinceSave)\1\s*\]\s*(?:\?\.)?\s*\(""", with_literals):
                 yield headers[0].start(), f"{name} bypasses git-picker.openComparison"
@@ -712,7 +716,7 @@ def curve_findings(path, source):
             for hit in re.finditer(r"\barcProjection\b", source):
                 yield hit.start(), "fabrication must project grid-collapse arcs through GeometryCurves"
             at, body = function_scope(source, ("gerber", "arcStroke"))
-            if not re.search(r"\b(?:C|AtriumGeometryCurves)\s*\.\s*project\s*\(", body):
+            if not re.search(r"\b(?:C|WaffleGeometryCurves)\s*\.\s*project\s*\(", body):
                 yield at, "Gerber grid-collapse fallback must use the shared projector"
             if not re.search(r"\bdrawArc\s*\(", body):
                 yield at, "representable Gerber arcs must retain exact opcodes"
@@ -803,7 +807,7 @@ def finds(row, path, raw):
 
 
 def controls():
-    step = "app/formats/step-export.js"
+    step = "app/packages/mcad-dxf/step-export.js"
     model = "function arcProjection(s) { return " + MODEL_VERTICES + "; }"
     kicad = "function trackArc() { A.arcProjection(arc); } function pts() { G().arc3(a, m, b); }"
     cases = (
@@ -817,9 +821,9 @@ def controls():
         (step, "function arcSteps(s, tolerance) { return 16; }", True),
         (step, "const pts = Array.from({length:24}, (_, i) => [r*Math.cos(i*.25), r*Math.sin(i*.25)]);", True),
         (step, "for (let j=0; j<=24; j++) { const t=j*.25; pts.push([Math.cos(t), Math.sin(t)]); }", True),
-        ("app/formats/pcb-import.js", "const {center, start, sweep} = readArc(record); return {kind:'arc', center, start, sweep};", False),
-        ("app/formats/pcb-import.js", "if (legacy) { const w=sweep(start,end), n=Math.max(2,Math.ceil(w/6)); return path(" + ALTIUM_VERTICES + ",l,width); }", False),
-        ("app/formats/pcb-import.js", "return path(" + ALTIUM_VERTICES + ",l,width);", True),
+        ("app/packages/import-export-altium/pcb-import.js", "const {center, start, sweep} = readArc(record); return {kind:'arc', center, start, sweep};", False),
+        ("app/packages/import-export-altium/pcb-import.js", "if (legacy) { const w=sweep(start,end), n=Math.max(2,Math.ceil(w/6)); return path(" + ALTIUM_VERTICES + ",l,width); }", False),
+        ("app/packages/import-export-altium/pcb-import.js", "return path(" + ALTIUM_VERTICES + ",l,width);", True),
         (step, "const x = r*Math.cos(end), y = r*Math.sin(end); return encodeNativeArc(x, y);", False),
         (step, "for (let i=0; i<parts.length; i++) { const t=parts[i].angle; setFrame(Math.cos(t), Math.sin(t)); }", False),
         (step, "// function arcSteps(s, tolerance) {}\nconst word = 'function arcSteps()';", False),
@@ -828,20 +832,20 @@ def controls():
         if bool(list(finds("G03", path, source))) != reject:
             raise SystemExit(f"single-owner control failed: {source}")
     print("single-owner controls: rejected restored name and anonymous loop/array samplers; accepted native arcs and import grammar")
-    fab = "app/formats/fab-outputs.js"
+    fab = "app/packages/fab-outputs/fab-outputs.js"
     span = "function copperSpan(i) { if (i.single) return [n,n]; return PCB.copperSpan(i); }"
     builder = "function builder() { function addEntity(i, parent) { const declared = padLayer(parent,i); } }"
     owners = (
         ("G05", CONNECTIVITY, "function builder() { padPlanes(p); }", False),
         ("G05", CONNECTIVITY, "function builder() { padPlanes(p); if (p.padStack && p.stackMode) select(); }", True),
-        ("G05", "app/canvas/canvas-gpu.js", 'function stacked(p) { return PCB.hasPadRows(p) || p.kind === "via" && p.stackMode && p.stackMode !== "simple"; }', False),
-        ("G05", "app/canvas/canvas-gpu.js", 'function stacked(p) { return PCB.hasPadRows(p) || p.stackMode && p.stackMode !== "simple" && (p.padStack || p.kind === "via"); }', True),
-        ("G05", "app/pcb/autorouter.js", "function eachCopper() { function pad(p) { padPlanes(p); } } function other(q) { return q.padStack &&\n q.stackMode; }", True),
-        ("G09", "app/checks/dfm.js", "function maskCandidates() { M.maskSeeds(p); }", False),
-        ("G09", "app/checks/dfm.js", "function maskCandidates() { M.maskSeeds(p); M.padLand(p); }", True),
+        ("G05", "app/shell/canvas-host/canvas-gpu.js", 'function stacked(p) { return PCB.hasPadRows(p) || p.kind === "via" && p.stackMode && p.stackMode !== "simple"; }', False),
+        ("G05", "app/shell/canvas-host/canvas-gpu.js", 'function stacked(p) { return PCB.hasPadRows(p) || p.stackMode && p.stackMode !== "simple" && (p.padStack || p.kind === "via"); }', True),
+        ("G05", "app/packages/pcb-autorouter/autorouter.js", "function eachCopper() { function pad(p) { padPlanes(p); } } function other(q) { return q.padStack &&\n q.stackMode; }", True),
+        ("G09", "app/packages/dfm-dfa/dfm.js", "function maskCandidates() { M.maskSeeds(p); }", False),
+        ("G09", "app/packages/dfm-dfa/dfm.js", "function maskCandidates() { M.maskSeeds(p); M.padLand(p); }", True),
         ("G01", CONNECTIVITY, "function fillPieces(p) { return A.triangulateRing(p,a,true); }", False),
         ("G01", CONNECTIVITY, "function fillPieces(p) { A.triangulateRing(p,a,true); idx.splice(i,1); }", True),
-        ("G01", "app/pcb/router.js", "function triangulate(p) { return Atrium.triangulateRing(p); }", True),
+        ("G01", "app/packages/pcb-routing/router.js", "function triangulate(p) { return Waffle.triangulateRing(p); }", True),
         ("G02", fab, "function analyse() { function graphic() { artworkInk(s); } }", False),
         ("G02", fab, "function analyse() { function graphic() { artworkInk(s); pathArc(s); } }", True),
         ("G02", fab, "function analyse() { function graphic() { if(s.fill&&pts.length>=3) plot(s); artworkInk(s); } }", True),
@@ -855,44 +859,44 @@ def controls():
         if bool(list(finds(row, path, source))) != reject:
             raise SystemExit(f"single-owner {row} control failed: {source}")
     print("single-owner controls: rejected restored polygonal ink and span decisions; accepted exact arc and backdrill policies")
-    git_owner = ("function openComparison(open) { return open(AtriumDiffView); }"
+    git_owner = ("function openComparison(open) { return open(WaffleDiffView); }"
                  "function reviewChanges() { return openComparison(viewer => viewer.sinceSave()); }")
     ui = (
-        ("SUI01", "app/editor/theme-picker.js", 'function openDialog() { return el("dialog", "thp-dialog"); }', True),
-        ("SUI01", "app/editor/theme-picker.js", 'attach("theme-gallery", () => Pref.show("appearance"));', False),
-        ("SUI02", "app/editor/editor-key-dialogs.js", 'function help() { return container("keys-dialog"); }', True),
-        ("SUI02", "app/editor/editor.js", 'case "cheatsheet": return AtriumEditorKeys.help(doc.kind);', True),
-        ("SUI02", "app/editor/editor.js", 'registerAction("cheatsheet", () => ShortcutReference.open());', False),
+        ("SUI01", "app/shell/prefs-theme-i18n/theme-picker.js", 'function openDialog() { return el("dialog", "thp-dialog"); }', True),
+        ("SUI01", "app/shell/prefs-theme-i18n/theme-picker.js", 'attach("theme-gallery", () => Pref.show("appearance"));', False),
+        ("SUI02", "app/shell/commands-keymap/editor-key-dialogs.js", 'function help() { return container("keys-dialog"); }', True),
+        ("SUI02", "app/shell/workbench/editor.js", 'case "cheatsheet": return WaffleEditorKeys.help(doc.kind);', True),
+        ("SUI02", "app/shell/workbench/editor.js", 'registerAction("cheatsheet", () => ShortcutReference.open());', False),
         ("SUI02", "app/index.html", '<button data-action = "cheatsheet">Keyboard Cheat Sheet</button>', True),
         ("SUI02", "app/index.html", '<!-- deleted data-action="cheatsheet" --><button data-action="shortcuts">Keyboard Shortcuts</button>', False),
-        ("SUI03", "app/editor/prefs.js", 'if (key === "pcb.violationDetails") return "click";', True),
-        ("SUI03", "app/editor/prefs.js", 'if (!(key in DEFAULTS)) return v; // keeps legacy pcb.violationDetails too', False),
+        ("SUI03", "app/shell/prefs-theme-i18n/prefs.js", 'if (key === "pcb.violationDetails") return "click";', True),
+        ("SUI03", "app/shell/prefs-theme-i18n/prefs.js", 'if (!(key in DEFAULTS)) return v; // keeps legacy pcb.violationDetails too', False),
         ("SUI05", FILE_HISTORY, 'function open(h) { make("dialog", "fh-dialog"); }', True),
-        ("SUI05", "app/history/blame.js", 'function run() { G.AtriumFileHistory?.["open"](host); }', True),
+        ("SUI05", "app/packages/history-diff-merge/blame.js", 'function run() { G.WaffleFileHistory?.["open"](host); }', True),
         ("SUI05", "app/lazy.js", 'register("history", spec, ["project-history", "file-history", "object-history"]);', False),
         ("SUI05", FILE_HISTORY, 'return {mount}; // .fh-dialog retired', False),
-        ("SUI05", HISTORY_PANEL, 'return G.AtriumBlame?.showHistory(host, target);', True),
-        ("SUI05", HISTORY_PANEL, 'return G.AtriumBlame.inspector(box, host, target);', False),
-        ("SUI07", "app/automation/editor-command-host.js", 'L.need("AtriumMotionInspector").then(M => M.open());', True),
-        ("SUI07", "app/lazy.js", 'register("AtriumMotionDiagnostics", spec);', False),
+        ("SUI05", HISTORY_PANEL, 'return G.WaffleBlame?.showHistory(host, target);', True),
+        ("SUI05", HISTORY_PANEL, 'return G.WaffleBlame.inspector(box, host, target);', False),
+        ("SUI07", "app/shell/commands-keymap/editor-command-host.js", 'L.need("WaffleMotionInspector").then(M => M.open());', True),
+        ("SUI07", "app/lazy.js", 'register("WaffleMotionDiagnostics", spec);', False),
         ("SUI07", MOTION_INSPECTOR + "/waffle-extension.json", '{"main":"main.js","enabledByDefault":false}', False),
         ("SUI07", MOTION_INSPECTOR + "/waffle-extension.json", '{"main":"main.js","enabledByDefault":true}', True),
         ("F03", HISTORY_PANEL, 'function paintLegacy() {}', True),
         ("F03", HISTORY_PANEL, 'function paint() { if (!visual) return paintLegacy(); }', True),
         ("F03", HISTORY_PANEL, 'function update() { if (Labs.butterEnabled("visualHistory")) return; }', True),
         ("F03", HISTORY_PANEL, 'Prefs.on("butter.clipHistory", paint); view.update(states());', False),
-        ("SUI05", HISTORY_PANEL, 'view = G.AtriumFileHistory.mount(box, host);', False),
-        ("D04", "app/checks/drc.js", 'function openDialog() { return getDialog("drc-panel"); }', True),
-        ("D04", "app/checks/drc-view.js", 'if (unavailable) return G.AtriumDRC?.openDialog(ctx);', True),
-        ("D04", "app/checks/rules-editor.css", ".rules-editor, .drc-panel {inset:0}", True),
-        ("D04", "app/checks/drc.js", 'function open(ctx) { return G.AtriumDRCView.run(ctx); }', False),
-        ("D04", "app/checks/rules-editor.css", ".rules-editor .drc-list {gap:var(--s-2)}", False),
-        ("SUI04", "app/history/review.css", ".rd-bar {position:absolute}", True),
-        ("SUI04", MCAD_PANEL, 'const V = G.AtriumDiffView; function review() { return V.start?.(b,a); }', True),
-        ("SUI04", MCAD_PANEL, 'const V = G.AtriumDiffView; function review() { return V?.["start"](b,a); }', True),
-        ("SUI04", HISTORY_PANEL, 'function compare(a,b) { return G.AtriumGit.compare(a,b); } function reviewRestore(e) { return G.AtriumGit.compare(e); } function confirmRestore() { G.AtriumDiffView.close(); }', False),
-        ("SUI04", GIT_PICKER, 'async function compare(b, a, o = {}) { const V = await L.need("AtriumDiffView"); return V.start(b,a,o); }' + git_owner, True),
-        ("SUI04", GIT_PICKER, 'function compare(b, a) { return openComparison(viewer => viewer.start(b,a)); } function unrelated() { return AtriumDiffView.start(a,b); }' + git_owner, False),
+        ("SUI05", HISTORY_PANEL, 'view = G.WaffleFileHistory.mount(box, host);', False),
+        ("D04", "app/packages/drc/drc.js", 'function openDialog() { return getDialog("drc-panel"); }', True),
+        ("D04", "app/packages/drc/drc-view.js", 'if (unavailable) return G.WaffleDRC?.openDialog(ctx);', True),
+        ("D04", "app/packages/drc/rules-editor.css", ".rules-editor, .drc-panel {inset:0}", True),
+        ("D04", "app/packages/drc/drc.js", 'function open(ctx) { return G.WaffleDRCView.run(ctx); }', False),
+        ("D04", "app/packages/drc/rules-editor.css", ".rules-editor .drc-list {gap:var(--s-2)}", False),
+        ("SUI04", "app/packages/review/review.css", ".rd-bar {position:absolute}", True),
+        ("SUI04", MCAD_PANEL, 'const V = G.WaffleDiffView; function review() { return V.start?.(b,a); }', True),
+        ("SUI04", MCAD_PANEL, 'const V = G.WaffleDiffView; function review() { return V?.["start"](b,a); }', True),
+        ("SUI04", HISTORY_PANEL, 'function compare(a,b) { return G.WaffleGit.compare(a,b); } function reviewRestore(e) { return G.WaffleGit.compare(e); } function confirmRestore() { G.WaffleDiffView.close(); }', False),
+        ("SUI04", GIT_PICKER, 'async function compare(b, a, o = {}) { const V = await L.need("WaffleDiffView"); return V.start(b,a,o); }' + git_owner, True),
+        ("SUI04", GIT_PICKER, 'function compare(b, a) { return openComparison(viewer => viewer.start(b,a)); } function unrelated() { return WaffleDiffView.start(a,b); }' + git_owner, False),
         ("SUI04", GIT_PICKER, 'function compare(b, a) { if (other) return V.start(b,a); return openComparison(viewer => viewer.start(b,a)); }' + git_owner, True),
     )
     for row, path, source, reject in ui:
@@ -901,36 +905,36 @@ def controls():
     print("single-owner controls: rejected retired history surfaces and comparison bypasses, preserved compatibility routes")
 
     behavior = (
-        ("LA04", "app/notebook/table-editor.js", "const span=V.projectedCell(state,visibleRows,r,c,touched);",
+        ("LA04", "app/packages/tables/table-editor.js", "const span=V.projectedCell(state,visibleRows,r,c,touched);",
          "const m=T.merged(state,row.id,col.id);"),
-        ("LA04", "app/notebook/table-visual.js",
+        ("LA04", "app/packages/tables/table-visual.js",
          "function projectedCell(s,rows,r,c){return T.merged(s,rows[r].id,s.columns[c].id);} function draw(){return projectedCell(s,rows,r,c);}",
          "const merge=T.merged(s,shown.rows[r].id,s.columns[c].id);"),
-        ("CQ02", "app/editor/context-menu.js", "AtriumKeymap.documentFitEntry()",
+        ("CQ02", "app/shell/workbench/context-menu.js", "WaffleKeymap.documentFitEntry()",
          '["Fit Document", "fit-document"]'),
-        ("CQ02", "native/macos/main.swift", 'webView.evaluateJavaScript("window.AtriumKeymap.documentFitRegistration()")',
+        ("CQ02", "native/macos/main.swift", 'webView.evaluateJavaScript("window.WaffleKeymap.documentFitRegistration()")',
          'command(view, "Fit Document", "0", "fit")'),
-        ("ED04", "app/editor/edit-selection.js", "for (const v of owned) A.moveItem(v.item,dx,dy,v);",
+        ("ED04", "app/shell/workbench/edit-selection.js", "for (const v of owned) A.moveItem(v.item,dx,dy,v);",
          "for (const v of owned) { if (v.points) v.item.points = v.points.map(move); else v.item.x = v.x + dx; }"),
-        ("CQ04", "app/pcb/pcb-edit.js", "return projectSimilar(doc, defs, item, fields);",
+        ("CQ04", "app/packages/pcb-editing/pcb-edit.js", "return projectSimilar(doc, defs, item, fields);",
          "function propValue(doc, defs, i, key) { return read(i, key); }"),
-        ("CQ04", "app/pcb/pcb-edit.js", "return projectSimilar(doc, defs, item, fields);",
+        ("CQ04", "app/packages/pcb-editing/pcb-edit.js", "return projectSimilar(doc, defs, item, fields);",
          'function padDrill(item) { add("drill", "Drill", item.drill || 0); }'),
-        ("PF01", "app/formats/output-jobs.js", "const preparation = F.createPreparation(); return preparation.board(ctx.project,ctx.board,options);",
+        ("PF01", "app/shell/project-io-staging/output-jobs.js", "const preparation = F.createPreparation(); return preparation.board(ctx.project,ctx.board,options);",
          "function localModel(ctx) { return F.analyse(ctx.project,ctx.board,options); }"),
         ("XF01", step, "const parseBody = src => reader.readWriter(src, limits, true);",
          r"function findRecords(text) { return text.search(/\bDATA\s*;/); }"),
-        ("XF03", "app/formats/ipc2581.js", 'return xml.parse(String(text), {profile:"ipc"});',
+        ("XF03", "app/packages/fab-outputs/ipc2581.js", 'return xml.parse(String(text), {profile:"ipc"});',
          'function nextTag(text, i) { return text.indexOf("<", i); }'),
-        ("BR01", PDN, "function AtriumPDNServe(scope) { scope.onmessage = receive; } "
-         "function AtriumSolverClient(worker) { worker.onerror = fail; } "
-         "function run(j, options) { return AtriumSolverClient(j, options, {makeWorker}); }",
+        ("BR01", COPPER_SOLVER, "function WaffleSolverServe(scope) { scope.onmessage = receive; } "
+         "function WaffleSolverClient(worker) { worker.onerror = fail; } "
+         "runSolver: WaffleSolverClient;",
          "function runLocally(worker) { worker.onmessage = receive; }"),
-        ("BR01", "app/analysis/thermal.js", "return AtriumPDN.runSolver(j, options, {transfers(plain) { return plain.q.map(a => a.buffer); }});",
+        ("BR01", "app/packages/thermal/thermal.js", "return WaffleCopperSolver.runSolver(j, options, {transfers(plain) { return plain.q.map(a => a.buffer); }});",
          "function useLocalWorker(active) { active.onerror = fail; }"),
-        ("BR01", "app/workers/thermal-worker.js", "AtriumPDNServe(self, AtriumThermalCore(AtriumPDNCore()));",
-         "function AtriumThermalServe(scope) { scope.onmessage = receive; }"),
-        ("MH04", "app/checks/drc-markers.js", 'P.hoverStatus("drc", busy(host) ? null : statusText(item, "mm"));',
+        ("BR01", "app/packages/thermal/thermal-worker.js", "WaffleSolverServe(self, WaffleThermalCore(WaffleCopperRasterCore()));",
+         "function WaffleThermalServe(scope) { scope.onmessage = receive; }"),
+        ("MH04", "app/packages/drc/drc-markers.js", 'P.hoverStatus("drc", busy(host) ? null : statusText(item, "mm"));',
          'function writeStatus(text) { document.querySelector(".status-drc-hover").textContent = text; }'),
     )
     for row, path, delegate, restored in behavior:
@@ -942,7 +946,7 @@ def controls():
     if list(finds("PF02", RELEASE, preview + package)) or not list(finds("PF02", RELEASE, restored + package)):
         raise SystemExit("single-owner PF02 release lifecycle control failed")
     save = "function saveReviewed(lib, def, project) { const ref = def.libraryRef; return Lib().portableDefinition(project, def); }"
-    path = "app/library/library-sources.js"
+    path = "app/packages/library/library-sources.js"
     restored = save.replace("const ref", "const old = Store().inflate(project, def); const ref")
     if list(finds("LA03", path, save)) or not list(finds("LA03", path, restored)):
         raise SystemExit("single-owner LA03 folder projection control failed")

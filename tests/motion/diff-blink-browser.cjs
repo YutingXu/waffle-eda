@@ -12,12 +12,12 @@ async function checkDiffBlink(browser, root = path.resolve(__dirname, "../..")) 
     await page.goto(pathToFileURL(path.join(root, "app/index.html")).href);
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
     await page.evaluate(async () => {
-      await AtriumLazy.need("AtriumDiffView");
-      AtriumPower.setMode("off");
-      AtriumTheme.set({motion: "full"});
-      const after = AtriumNavHost.project(), before = Atrium.clone(after);
+      await WaffleLazy.need("WaffleDiffView");
+      WafflePower.setMode("off");
+      WaffleTheme.set({motion: "full"});
+      const after = WaffleNavHost.project(), before = Waffle.clone(after);
       before.documents[0].items.find(item => item.ref).ref += "9";
-      await AtriumDiffView.start({project: before, label: "Before"}, {project: after, label: "After"});
+      await WaffleDiffView.start({project: before, label: "Before"}, {project: after, label: "After"});
     });
     const pane = page.locator(".dv-pane.dv-before");
     const auto = page.locator(".dv-blink input");
@@ -45,7 +45,7 @@ async function checkDiffBlink(browser, root = path.resolve(__dirname, "../..")) 
     }
     const setOccluded = occluded => page.evaluate(value => dispatchEvent(new CustomEvent("atrium-power", {detail: {occluded: value}})), occluded);
     await advances();
-    await page.evaluate(() => AtriumPower.setMode("always"));
+    await page.evaluate(() => WafflePower.setMode("always"));
     await holds("Efficiency holds the displayed revision");
     assert.equal(await auto.isChecked(), true, "Efficiency preserves the Auto selection");
     const beforeFlip = await pane.evaluate(node => node.classList.contains("is-off"));
@@ -53,10 +53,10 @@ async function checkDiffBlink(browser, root = path.resolve(__dirname, "../..")) 
     await page.keyboard.press("Space");
     assert.equal(await pane.evaluate(node => node.classList.contains("is-off")), !beforeFlip,
       "Space still flips the visible revision in Efficiency");
-    await page.evaluate(() => AtriumPower.setMode("off"));
+    await page.evaluate(() => WafflePower.setMode("off"));
     await advances();
     await setOccluded(true);
-    assert.equal(await page.evaluate(() => AtriumPower.visible()), false);
+    assert.equal(await page.evaluate(() => WafflePower.visible()), false);
     await holds("occlusion holds the displayed revision");
     await setOccluded(false);
     await advances();

@@ -5,20 +5,20 @@
 const args = process.argv.slice(2), dirs = args.filter(a => a !== "--ledger" && a !== "--parity");
 if (dirs.length === 2) {
   const fs=require("node:fs"),path=require("node:path"),assert=require("node:assert/strict");
-  globalThis.CFB=require("../../app/vendor/cfb.min.js");
+  globalThis.CFB=require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
   for (const f of ["model","parts","sch-objects","hierarchy","multichannel","board-shape","stackup","polygon-pour","import-link","source-file",
     "altium-ids","sch-import","altium-rules","pcb-pours","pcb-import","io","import-worker-client","diff","eco"]) require(require("../support/app-source-paths.cjs").appFile(f+".js"));
   function read(dir) {
     const files=fs.readdirSync(dir).sort().filter(n=>/\.(prjpcb|schdoc|pcbdoc)$/i.test(n))
       .map(name=>({name,bytes:new Uint8Array(fs.readFileSync(path.join(dir,name)))}));
     assert.ok(files.some(f=>/\.schdoc$/i.test(f.name))&&files.some(f=>/\.pcbdoc$/i.test(f.name)),"Expected schematic and board snapshots");
-    const records=files.map(f=>AtriumIO.read(f.name,f.bytes));
-    return Atrium.validate(AtriumImport.assemble(records,files,Atrium.project("Revision",AtriumParts.catalogue),null).after);
+    const records=files.map(f=>WaffleIO.read(f.name,f.bytes));
+    return Waffle.validate(WaffleImport.assemble(records,files,Waffle.project("Revision",WaffleParts.catalogue),null).after);
   }
   function counts(p,kind) {
     return p.documents.filter(d=>d.kind===kind).reduce((n,d)=>n+d.items.filter(i=>i.kind==="part").length,0);
   }
-  const before=read(dirs[0]),after=read(dirs[1]),m=AtriumDiff.match(before,after);
+  const before=read(dirs[0]),after=read(dirs[1]),m=WaffleDiff.match(before,after);
   const output={compare:m.componentStats,documents:{},updatePCB:[]};
   const ids=new Set();
   for (const r of m.components.filter(r=>r.after)) {
@@ -33,7 +33,7 @@ if (dirs.length === 2) {
       added:counts(after,kind)-pairs.length,removed:counts(before,kind)-pairs.length};
   }
   for (const p of [before,after]) {
-    const u=AtriumECO.plan(p),n=act=>u.changes.filter(c=>c.action===act).length;
+    const u=WaffleECO.plan(p),n=act=>u.changes.filter(c=>c.action===act).length;
     output.updatePCB.push({matched:u.matches.length,review:u.review.sources.length,new:n("addComponent"),remove:n("removeComponent")});
   }
   if (args.includes("--ledger")) {
@@ -55,11 +55,11 @@ if (dirs.length === 2) {
   }
   async function verify() {
     if (args.includes("--parity")) {
-      const sliced = await AtriumDiff.compareAsync(before,after,{worker:false});
+      const sliced = await WaffleDiff.compareAsync(before,after,{worker:false});
       assert.deepEqual(sliced.components,m.components);
       assert.deepEqual(sliced.stats.components,m.componentStats);
       for (const p of [before,after]) {
-        const sync = AtriumECO.plan(p), background = await AtriumECO.planAsync(p);
+        const sync = WaffleECO.plan(p), background = await WaffleECO.planAsync(p);
         assert.deepEqual(background.matches,sync.matches);
         assert.deepEqual(background.review,sync.review);
       }

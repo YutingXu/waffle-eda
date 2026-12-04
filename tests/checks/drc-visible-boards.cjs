@@ -1,24 +1,24 @@
 "use strict";
 // A split pane can display a PCB while the user edits a different sheet or its shared library.
 const assert = require("node:assert/strict");
-for (const m of ["model","nav-common","spatial","connectivity","rules","drc","checks","drc-view","checks/problem-marks","drc-markers","drc-certs","waivers",
+for (const m of ["model","nav-common","spatial","connectivity","rules","drc","checks","drc-view","shell/problems-diagnostics/problem-marks","drc-markers","drc-certs","waivers",
   "drc-waivers","undo-store","pcb-appearance","stackup","viastack","board-shape","pcb-pours","polygon-pour","stroke-font","vectorize",
-  "pcb-text-rich","pcb-text","pcb-draw","pcb/mask-openings","pcb/resolved-geometry-curves","pcb/geometry-material","pcb/resolved-geometry"])
+  "pcb-text-rich","pcb-text","pcb-draw","kernel/geometry/mask-openings","kernel/geometry/resolved-geometry-curves","kernel/geometry/geometry-material","kernel/geometry/resolved-geometry"])
   require(require("../support/app-source-paths.cjs").appFile(m+".js"));
-const V = globalThis.AtriumDRCView, U = globalThis.AtriumUndoStore, rules = globalThis.AtriumRules;
+const V = globalThis.WaffleDRCView, U = globalThis.WaffleUndoStore, rules = globalThis.WaffleRules;
 const setTimer = globalThis.setTimeout, clearTimer = globalThis.clearTimeout;
 const timers = new Map(), jobs = new Map(), events = new Map(), repaints = [], camera={cx:0,cy:0,scale:12};
-const material=AtriumGeometryMaterial, certs=AtriumDRCCerts;
+const material=WaffleGeometryMaterial, certs=WaffleDRCCerts;
 let resolutions=0, certificateEdits=0;
-globalThis.AtriumGeometryMaterial={...material,collect(ctx){resolutions++;return material.collect(ctx);}};
-globalThis.AtriumDRCCerts={...certs,*building(...args){
+globalThis.WaffleGeometryMaterial={...material,collect(ctx){resolutions++;return material.collect(ctx);}};
+globalThis.WaffleDRCCerts={...certs,*building(...args){
   const store=yield* certs.building(...args);
   return store&&{...store,update(...edit){certificateEdits++;return store.update(...edit);}};
 }};
 let serial = 0, visible = true, visibleChanged;
 globalThis.setTimeout = (fn, delay) => {const id = ++serial; timers.set(id, {fn, delay}); return id;};
 globalThis.clearTimeout = id => timers.delete(id);
-globalThis.AtriumPower = {visible:() => visible, onChange:fn => {visibleChanged = fn;}};
+globalThis.WafflePower = {visible:() => visible, onChange:fn => {visibleChanged = fn;}};
 const board = id => ({kind:"pcb", id, name:id, outline:[[-15,-15],[15,-15],[15,15],[-15,15]], items:[
   {kind:"part", id:"p", def:"pkg", ref:"U1", x:0, y:0, angle:0, layer:"Top", pinNets:{"1":"A"}},
   {kind:"track", id:"t", net:"B", width:.2, layer:"Top", points:[[.4,-.25],[.4,.25]]}
@@ -33,14 +33,15 @@ let project = {id:"split",format:"atrium", name:"Split", library, documents:[she
 const defs = () => new Map(project.library.map(def => [def.id, def]));
 const host = {project:() => project, doc:() => panes[0], panes:() => panes.map(d => ({docId:d.id})),
   docById:id => project.documents.find(d => d.id === id), defs, invalidate() {}, invalidateDocument(id) {repaints.push(id);}, registerAction() {}, addRenderer() {},
-  view:()=>({camera:()=>camera}), boardGeometry:root=>AtriumResolvedGeometry.read({kind:"editor",project,root}),
-  on(name, fn) {events.set(name, fn);},
+  view:()=>({camera:()=>camera}), boardGeometry:root=>WaffleResolvedGeometry.read({kind:"editor",project,root}),
+  // Every listener hears an event, as on the editor host (the check scheduler and the DRC view both listen).
+  on(name, fn) {const prev = events.get(name); events.set(name, prev ? (...a) => {prev(...a); fn(...a);} : fn);},
   stageEdit(phase, key, fn) {
     const job = {phase, key, fn}; jobs.set(key, job);
     return {cancel() {if (jobs.get(key) === job) jobs.delete(key);}};
   }};
 const types = V.online().types(), signature = list => list.map(v => JSON.stringify(v)).sort();
-const batch = d => AtriumDRCWaivers.split(d,rules.drc(d,defs(),rules.stored(d,project)||rules.defaults(),{types,limit:5000,project}).violations).active;
+const batch = d => WaffleDRCWaivers.split(d,rules.drc(d,defs(),rules.stored(d,project)||rules.defaults(),{types,limit:5000,project}).violations).active;
 const same = d => assert.deepEqual(signature(V.violations(d.id)), signature(batch(d)), d.id + " matches an independent full check");
 const edit = fn => {fn(); U.touch(project); U.sync(project); events.get("change")();};
 function debounce() {
@@ -60,13 +61,30 @@ try {
   assert.ok(V.violations(first.id).some(v => v.type === "clearance"));
   assert.deepEqual(V.violations(hidden.id), []);
   assert.ok(resolutions>0,"the scheduler seeded its index from resolved physical owners");
+  {
+    // A shown board keeps its findings, marked pending, until its check publishes. If the board
+    // leaves the view first, no check comes and the findings are withdrawn.
+    const K=WaffleChecks, store=()=>K.violations({scope:first.id,source:"drc"}).length, held=store(), original=first.items[1].points, shown=panes;
+    assert.ok(held>0);
+    edit(()=>{first.items[1].points=[[6,-.25],[6,.25]];});
+    assert.equal(store(),held,"the previous findings stay while the check is coming");
+    assert.equal(K.meta(first.id,"drc")?.pending,true);
+    panes=[sheet,second]; events.get("panes")?.(); events.get("document")?.();
+    for(let i=0;i<5&&jobs.size;i++)finish();
+    assert.equal(store(),0,"a board that left the view before its check withdraws the kept findings");
+    assert.equal(V.status(),null);
+    panes=shown; events.get("panes")?.(); events.get("document")?.();
+    edit(()=>{first.items[1].points=original;});
+    for(let i=0;i<5&&jobs.size;i++)finish();
+    same(first); assert.equal(store(),held);
+  }
 
   const clearance=d=>V.violations(d.id).filter(v=>v.type==="clearance");
-  edit(()=>AtriumDRCWaivers.add(first,clearance(first)[0],{note:"Review fixture"}));
+  edit(()=>WaffleDRCWaivers.add(first,clearance(first)[0],{note:"Review fixture"}));
   finish(); same(first); assert.deepEqual(clearance(first),[]);
   const history=[], future=[], cursor=()=>U.mark(project,{current:first.id});
   const moving=first.items[1], before=cursor();
-  const scheduler=AtriumChecks.scheduler;
+  const scheduler=WaffleChecks.scheduler;
   scheduler.queue("drc-certs",first,"idle");
   for(let i=0;jobs.size&&i<30;i++)finish();
   edit(()=>{moving.points=[[8.4,-.25],[8.4,.25]];moving.layer="Bottom";});
@@ -149,6 +167,7 @@ try {
   U.touch(project); U.sync(project); V.check();
   const count = () => V.violations(dense.id).filter(v => v.type === "clearance").length;
   assert.equal(count(), 2);
+  const published = WaffleChecks.violations({scope:dense.id, source:"drc"}).length;
   for (const item of moved) item.y = 4;
   U.touch(project); U.sync(project);
   const partial = V.check({timeRemaining:() => 0}, dense);
@@ -156,7 +175,9 @@ try {
   V.refresh();
   assert.equal(V.status(), "Checking…", "an incomplete revision has a neutral status");
   assert.equal(count(), 0, "a waiver refresh cannot republish findings from a prior revision");
-  assert.equal(AtriumChecks.violations({scope:dense.id, source:"drc"}).length, 0);
+  // The check store keeps the previous findings, marked pending, until the new result publishes.
+  assert.equal(WaffleChecks.violations({scope:dense.id, source:"drc"}).length, published);
+  assert.equal(WaffleChecks.meta(dense.id, "drc")?.pending, true);
   finish(); same(dense); assert.equal(count(), 0); assert.equal(V.status(), null);
   edit(()=>rules.store(dense,project,rules.create()));
   V.check(undefined,dense);finish();
@@ -173,14 +194,14 @@ try {
   assert.ok(resolutions>beforeFilm,"a changed film rule refreshes physical owner extents");
   console.log("PASS online DRC journal, clearance certificates, waivers, old/new layers and extents, idle cancellation and cold fallback");
 } finally {
-  U.reset(); globalThis.setTimeout = setTimer; globalThis.clearTimeout = clearTimer; delete globalThis.AtriumPower;
-  globalThis.AtriumGeometryMaterial=material; globalThis.AtriumDRCCerts=certs;
+  U.reset(); globalThis.setTimeout = setTimer; globalThis.clearTimeout = clearTimer; delete globalThis.WafflePower;
+  globalThis.WaffleGeometryMaterial=material; globalThis.WaffleDRCCerts=certs;
 }
 
 // The manufacturing report keeps waived width findings and counts a stale pour.
 {
   require(require("../support/app-source-paths.cjs").appFile("design-query.js"));
-  const Q = AtriumDesignQueryRecord, P = AtriumPolygonPour;
+  const Q = WaffleDesignQueryRecord, P = WafflePolygonPour;
   const rect = (x, y, w, h) => [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
   const track = (id, net, width, y) => ({id, kind:"track", layer:"Top", net, width, points:[[1, y], [6, y]]});
   const book = {format:"atrium-rules", version:2, units:"mm", list:[
@@ -196,14 +217,14 @@ try {
   P.apply(board, defs, {project, reuse:false});
   stale.points = rect(2.4, 8, 8, 6);
   const found = rules.drc(board, defs, book, {project, checkMode:"all", limit:2000});
-  AtriumDRCWaivers.add(board, found.violations.find(v => v.id === "track-thin"), {note:"accepted"});
+  WaffleDRCWaivers.add(board, found.violations.find(v => v.id === "track-thin"), {note:"accepted"});
   const ids = list => [...list].map(v => v.id).sort();
   const limits = [];
   let passed, inspects = 0;
-  const run = AtriumDRC.run, batch = AtriumDRC.batch, inspect = AtriumConnectivity.inspect, savedW = AtriumDRCWaivers;
-  AtriumConnectivity.inspect = () => { inspects++; return {shorts:[], airwires:[], ties:[]}; };
-  AtriumDRC.batch = () => { throw Error("The manufacturing check retains its existing DRC entry point."); };
-  AtriumDRC.run = function(doc, lib, set, options) {
+  const run = WaffleDRC.run, batch = WaffleDRC.batch, inspect = WaffleConnectivity.inspect, savedW = WaffleDRCWaivers;
+  WaffleConnectivity.inspect = () => { inspects++; return {shorts:[], airwires:[], ties:[]}; };
+  WaffleDRC.batch = () => { throw Error("The manufacturing check retains its existing DRC entry point."); };
+  WaffleDRC.run = function(doc, lib, set, options) {
     passed = options; limits.push(options.limit); assert.equal(options.checkMode, "all");
     return run.call(this, doc, lib, set, options);
   };
@@ -228,18 +249,18 @@ try {
     assert.equal(inspects, 2, "the gate reuses its own connection");
     assert.deepEqual(limits, [2000, 200]);
     let calls = 0;
-    AtriumDRCWaivers = {...savedW, apply(...args) { calls++; return savedW.apply(...args); }};
+    WaffleDRCWaivers = {...savedW, apply(...args) { calls++; return savedW.apply(...args); }};
     const clean = rules.reportInput({...board, drcWaivers:[]}, {project, limit:2000});
     assert.equal(calls, 0, "an empty waiver list leaves apply uncalled");
     assert.deepEqual(ids(clean.result.violations), ["pour-stale", "track-thin"]);
     assert.deepEqual(clean.waived, []); assert.deepEqual(clean.warnings, []);
-    AtriumDRCWaivers = {...savedW, apply:undefined};
+    WaffleDRCWaivers = {...savedW, apply:undefined};
     const hidden = rules.reportInput(board, {project, limit:2000});
     assert.deepEqual(hidden.warnings, ["DRC waivers are not loaded: waived violations are counted."]);
     assert.deepEqual(ids(hidden.result.violations), ids(hidden.all.violations));
     assert.equal(hidden.waived.length, 0);
   } finally {
-    AtriumDRC.batch = batch; AtriumDRC.run = run; AtriumConnectivity.inspect = inspect; AtriumDRCWaivers = savedW;
+    WaffleDRC.batch = batch; WaffleDRC.run = run; WaffleConnectivity.inspect = inspect; WaffleDRCWaivers = savedW;
   }
   console.log("PASS physical DRC findings: scoped width, stale pour, waived error");
 }

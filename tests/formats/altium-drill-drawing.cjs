@@ -3,10 +3,10 @@
 // The plotted Gerber is decoded independently of the manufacturing writer.
 const assert = require("node:assert/strict");
 const C = require("./gerber-compare.cjs");
-globalThis.CFB = require("../../app/vendor/cfb.min.js");
+globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const k of ["model", "parts", "spatial", "pcb-pours", "pcb-appearance", "pcb-text", "stackup", "rules", "viastack",
     "board-shape", "fab-outputs", "source-file", "altium-ids", "pcb-import", "pcb-patch", "source-copy", "io", "import-link", "import-worker-client"]) require(require("../support/app-source-paths.cjs").appFile(k + ".js"));
-const A = Atrium, F = AtriumFabOutputs, unit = .00000254, tick = mm => Math.round(mm / unit);
+const A = Waffle, F = WaffleFabOutputs, unit = .00000254, tick = mm => Math.round(mm / unit);
 const word = n => { const b = Buffer.alloc(4); b.writeUInt32LE(n, 0); return b; };
 const block = b => Buffer.concat([word(b.length), b]);
 const prop = text => block(Buffer.from("|" + text + "\0"));
@@ -50,8 +50,8 @@ const job = (size, board = "Board.PcbDoc", mode = "GraphicsSymbol") => "Configur
   "|DrillDrawingSymbolSize=" + size + "|DocumentPath=Example\\" + board;
 function open(bytes, plot = job(200000)) {
   const files = [{name: "Board.PrjPcb", bytes: new TextEncoder().encode("[Document1]\nDocumentPath=Board.PcbDoc\n[OutputGroup2]\n" + plot)}, board(bytes)];
-  const all = files.map(f => AtriumIO.read(f.name, f.bytes));
-  return A.validate(JSON.parse(JSON.stringify(AtriumImport.assemble(all, files, A.project("Test", AtriumParts.catalogue), null).after)));
+  const all = files.map(f => WaffleIO.read(f.name, f.bytes));
+  return A.validate(JSON.parse(JSON.stringify(WaffleImport.assemble(all, files, A.project("Test", WaffleParts.catalogue), null).after)));
 }
 const date = new Date(2025, 0, 1), options = {date, origin: "absolute"};
 const pcb = p => p.documents.find(d => d.kind === "pcb");
@@ -72,16 +72,16 @@ for (const [pad, length] of [[pads[2], 1], [pads[3], 1.5]]) {
 // A previous save without drill metadata keeps its content IDs and binary-copy
 // compatibility when reopened with the new reader.
 {
-  const original = board(packet), current = AtriumIO.read(original.name, original.bytes);
+  const original = board(packet), current = WaffleIO.read(original.name, original.bytes);
   const legacy = JSON.parse(JSON.stringify(current.documents[0]));
   delete legacy.sourceDrillDrawing;
   for (const item of legacy.items) delete item.sourceDrillTool;
   for (const d of [current.documents[0], legacy]) {
-    const copy = AtriumSourceCopy.prepare(d, current.library, original.bytes);
+    const copy = WaffleSourceCopy.prepare(d, current.library, original.bytes);
     assert.deepEqual(Array.from(copy.bytes), Array.from(original.bytes));
   }
-  const owner = AtriumAltiumIds.scope("board").content("via", {x:1, sourceDrillTool:2});
-  assert.equal(owner, AtriumAltiumIds.scope("board").content("via", {x:1}));
+  const owner = WaffleAltiumIds.scope("board").content("via", {x:1, sourceDrillTool:2});
+  assert.equal(owner, WaffleAltiumIds.scope("board").content("via", {x:1}));
 }
 const result = emit(p), map = C.parseGerber(file(result, "drillmap"));
 assert.equal(map.attributes.file[".FileFunction"], "Drillmap");
@@ -123,8 +123,8 @@ assert.match(emit(alternative).files.find(f => f.kind === "drillmap").title, /dr
 const unsupported = clone(p);
 pcb(unsupported).sourceDrillDrawing.tools[0].mark = 13;
 assert.match(emit(unsupported).files.find(f => f.kind === "drillmap").title, /drill table/);
-assert.equal(AtriumPCB.drillPlots("[OutputGroup1]\n" + job(200000) + "|PlotUsedDrillDrawingLayerPairs=False|PlotDrillDrawingLayerPair0_Checked=False")[0].size, null);
-assert.equal(AtriumPCB.drillPlots("[OutputGroup1]\n" + job(200000) + "|MirrorDrillDrawingPlots=TRUE")[0].size, null);
+assert.equal(WafflePCB.drillPlots("[OutputGroup1]\n" + job(200000) + "|PlotUsedDrillDrawingLayerPairs=False|PlotDrillDrawingLayerPair0_Checked=False")[0].size, null);
+assert.equal(WafflePCB.drillPlots("[OutputGroup1]\n" + job(200000) + "|MirrorDrillDrawingPlots=TRUE")[0].size, null);
 assert.equal(pcb(open(packet.subarray(0, packet.length - 1))).sourceDrillDrawing, undefined);
 assert.equal(pcb(open(manager([...rows, {mark: 1, pads: [0]}]))).sourceDrillDrawing, undefined);
 assert.equal(pcb(open(manager([{mark: 0, pads: [99]}]))).sourceDrillDrawing, undefined);
@@ -138,23 +138,23 @@ console.log("altium-drill-drawing: source tool ownership, actual Gerber symbols,
   for(const name of ["translator-provenance","import-sidecars"]) require(require("../support/app-source-paths.cjs").appFile(name+".js"));
   const provenance={version:1,files:[
     board(packet),{name:"Board.PrjPcb",bytes:new TextEncoder().encode("[Document1]\nDocumentPath=Board.PcbDoc\n[OutputGroup2]\n"+job(200000))}
-  ].map(source=>({...source,sha256:AtriumFormat2.sha256(source.bytes)}))};
-  const model=AtriumTranslatorProvenance.separate(clone(p),provenance), doc=pcb(model);
-  const stored=AtriumImportSidecars.prepareSync([{scopeId:"drill-tools",documents:[doc.id],names:[doc.name],
+  ].map(source=>({...source,sha256:WaffleFormat2.sha256(source.bytes)}))};
+  const model=WaffleTranslatorProvenance.separate(clone(p),provenance), doc=pcb(model);
+  const stored=WaffleImportSidecars.prepareSync([{scopeId:"drill-tools",documents:[doc.id],names:[doc.name],
     report:{translator:"altium",kinds:["pcb"]},provenance}]);
-  const ref=stored.refs[0], index=AtriumImportSidecars.parse(stored.files.get(ref.path),ref);
-  const restored=AtriumImportSidecars.restore(index), native=nativeRoundTrip({model,provenance});
+  const ref=stored.refs[0], index=WaffleImportSidecars.parse(stored.files.get(ref.path),ref);
+  const restored=WaffleImportSidecars.restore(index), native=nativeRoundTrip({model,provenance});
   assert.ok(sortedPads(native).every(pad=>pad.sourceDrillTool===undefined));
-  const bindings=AtriumImportSidecars.manufacturingProvenance([restored.provenance],doc.id);
+  const bindings=WaffleImportSidecars.manufacturingProvenance([restored.provenance],doc.id);
   assert.deepEqual(Object.keys(bindings[0]),["drillDrawings"],"the plotter needs no original files or unrelated source metadata");
-  assert.deepEqual(AtriumImportSidecars.manufacturingProvenance([restored.provenance],"other-board"),[]);
+  assert.deepEqual(WaffleImportSidecars.manufacturingProvenance([restored.provenance],"other-board"),[]);
   const plot=(project,groups=bindings)=>F.build(project,pcb(project),{...options,provenance:groups});
   const saved=plot(native);
   for(const name of ["translator-table","translator-registry","translator-manufacturing","translators"]) require(require("../support/app-source-paths.cjs").appFile(name+".js"));
   const requested={documentId:doc.id,provenance:bindings,date:options.date.toISOString(),origin:options.origin};
-  const gerber=AtriumTranslators.export("gerber",native,{...requested,include:["drillmap"]});
+  const gerber=WaffleTranslators.export("gerber",native,{...requested,include:["drillmap"]});
   assert.equal(gerber.files[0].text,file(result,"drillmap"),"normal Gerber output uses the retained documentary binding");
-  const nc=AtriumTranslators.export("excellon",native,requested);
+  const nc=WaffleTranslators.export("excellon",native,requested);
   assert.deepEqual(nc.files.map(f=>[f.name,f.text]),machineFiles(result));
   assert.equal(file(saved,"drillmap"),file(result,"drillmap"),"all six precise original drill marks, sizes and positions");
   assert.equal(file(saved,"drillreport"),file(result,"drillreport"));
@@ -178,12 +178,12 @@ console.log("altium-drill-drawing: source tool ownership, actual Gerber symbols,
   const original=sortedPads(placed)[0], placedBoard=pcb(placed);
   placed.library.push({id:"drilled-footprint",name:"Drilled connector",prefix:"J",footprint:{pads:[land],shapes:[]}});
   placedBoard.items[placedBoard.items.findIndex(i=>i.id===original.id)]={id:"owner",kind:"part",def:"drilled-footprint",ref:"J1",x:original.x,y:original.y};
-  const placedSource={version:1}, clean=AtriumTranslatorProvenance.separate(placed,placedSource);
+  const placedSource={version:1}, clean=WaffleTranslatorProvenance.separate(placed,placedSource);
   const current=nativeRoundTrip({model:clean,provenance:placedSource});
-  const restoredPlacement=AtriumTranslatorProvenance.toLegacy(current,placedSource), restarted=clone(placedSource);
-  AtriumTranslatorProvenance.separate(restoredPlacement,restarted);
+  const restoredPlacement=WaffleTranslatorProvenance.toLegacy(current,placedSource), restarted=clone(placedSource);
+  WaffleTranslatorProvenance.separate(restoredPlacement,restarted);
   assert.equal(restarted.drillDrawings.length,1,"a repeated source conversion keeps one documentary binding per board");
-  const group=AtriumImportSidecars.manufacturingProvenance(placedSource,placedBoard.id);
+  const group=WaffleImportSidecars.manufacturingProvenance(placedSource,placedBoard.id);
   assert.equal(file(plot(current,group),"drillmap"),file(result,"drillmap"));
   assert.match(plot(current,[...group,...group]).files.find(f=>f.kind==="drillmap").title,/drill table/,"ambiguous source metadata falls back to current physical holes");
   const placement=pcb(current).items.find(i=>i.id==="owner");

@@ -6,10 +6,10 @@ const fs = require("node:fs/promises");
 const {pathToFileURL} = require("node:url");
 const {fields, measureFieldText, fieldTextResults, failures} = require("../support/dialog-geometry.cjs");
 
-const providers = ["AtriumCanvasGPUPref", "AtriumExtensionDev", "AtriumCollabPresence", "AtriumCamera", "AtriumChecks",
-  "AtriumExternalTools", "AtriumInsightsUI", "AtriumRouteSuggest", "AtriumClipHistory", "AtriumHistoryPanel", "AtriumThemePicker"];
+const providers = ["WaffleCanvasGPUPref", "WaffleExtensionDev", "WaffleCollabPresence", "WaffleCamera", "WaffleChecks",
+  "WaffleExternalTools", "WaffleInsightsUI", "WaffleRouteSuggest", "WaffleClipHistory", "WaffleHistoryPanel", "WaffleThemePicker"];
 const routes = ["general", "schematic", "pcb", "routing", "checks", "insights", "appearance", "display", "mouse", "keyboard", "toolbars",
-  "extensions", "library", "collaboration", "labs"];
+  "extensions", "library", "collaboration"];
 const legacySections = {search:"keyboard", "route-suggestions":"routing", clipboard:"general", history:"general",
   energy:"display", "external-tools":"extensions", "extension-dev":"extensions"};
 const closeEnough = (actual, expected, name) => assert.ok(Math.abs(actual - expected) < 0.6, `${name}: expected ${expected}px, got ${actual}px`);
@@ -193,14 +193,14 @@ async function checkExternalToolsFirstOpen(browser) {
   try {
     await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
     await page.locator("dialog.sp-dialog[open]").waitFor();
-    assert.equal(await page.evaluate(() => !!globalThis.AtriumExternalTools), false);
+    assert.equal(await page.evaluate(() => !!globalThis.WaffleExternalTools), false);
     await page.evaluate(() => {
-      AtriumStartPage.close();
-      AtriumPrefs.open("external-tools");
+      WaffleStartPage.close();
+      WafflePrefs.open("external-tools");
     });
     const section = page.getByRole("dialog", {name:"Preferences", exact:true}).getByRole("group", {name:"External Tools", exact:true});
     await section.getByText("Running external tools needs the Waffle desktop app.", {exact:true}).waitFor();
-    assert.equal(await page.evaluate(() => AtriumLazy.has("AtriumExternalTools")), true);
+    assert.equal(await page.evaluate(() => WaffleLazy.has("WaffleExternalTools")), true);
     console.log("PASS opening External Tools directly loads its provider on first use");
   } finally { await page.close(); }
 }
@@ -212,8 +212,8 @@ async function checkSwitchMotion(browser) {
   try {
     await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
     await openDemo(page);
-    await page.evaluate(async () => { await AtriumLazy.need("AtriumPrefs"); AtriumTheme.set({motion:"full"}, {persist:false}); AtriumPrefs.open("general"); });
-    await page.waitForFunction(() => globalThis.AtriumPrefsControls);
+    await page.evaluate(async () => { await WaffleLazy.need("WafflePrefs"); WaffleTheme.set({motion:"full"}, {persist:false}); WafflePrefs.open("general"); });
+    await page.waitForFunction(() => globalThis.WafflePrefsControls);
     const toggle = page.getByRole("switch", {name:"Autosave recovery snapshots while editing",exact:true});
     const motion = () => toggle.evaluate(input => {
       const label = input.closest("label"), knob = getComputedStyle(label, "::after"), track = getComputedStyle(input);
@@ -299,24 +299,23 @@ module.exports = async function preferencesLayout(browser) {
       await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
       await openDemo(page);
       await page.evaluate(async ({providers,name}) => {
-        await AtriumLazy.need("AtriumPrefs");
-        await Promise.all(providers.map(module => AtriumLazy.need(module)));
-        AtriumTheme.set({preset:name === "dark" ? "dark" : "light", followSystem:false, motion:"off"});
-        AtriumPrefs.set("labs.notebook", true);
+        await WaffleLazy.need("WafflePrefs");
+        await Promise.all(providers.map(module => WaffleLazy.need(module)));
+        WaffleTheme.set({preset:name === "dark" ? "dark" : "light", followSystem:false, motion:"off"});
       }, {providers,name});
-      assert.equal(await page.evaluate(() => !!globalThis.AtriumPrefsControls), false, "opening the editor does not load Settings controls");
+      assert.equal(await page.evaluate(() => !!globalThis.WafflePrefsControls), false, "opening the editor does not load Settings controls");
       const file = page.locator('.work-menu[data-menu="file"]');
       await file.locator("summary").click();
       assert.equal(await file.locator('[data-action="preferences"]').count(), 1);
       assert.equal(await file.locator("#sub-file-settings").count(), 0);
       await file.locator('[data-action="preferences"]').click();
-      await page.waitForFunction(() => globalThis.AtriumPrefsControls);
+      await page.waitForFunction(() => globalThis.WafflePrefsControls);
       const dialog = page.getByRole("dialog", {name:"Preferences",exact:true});
       const nav = dialog.getByRole("navigation", {name:"Preference pages"});
       const picker = nav.getByRole("combobox", {name:"Preference page",exact:true});
       assert.equal(await dialog.evaluate(node => node.matches(":modal")), false);
       assert.equal(await dialog.getByRole("button", {name:"Done",exact:true}).count(), 0);
-      const catalog = await page.evaluate(() => AtriumPrefs.pages());
+      const catalog = await page.evaluate(() => WafflePrefs.pages());
       assert.deepEqual(catalog.map(x => x.id), routes);
       const touch = name === "touch";
       const show = title => touch ? picker.selectOption({label:title}) : nav.getByRole("button", {name:title,exact:true}).click();
@@ -364,8 +363,8 @@ module.exports = async function preferencesLayout(browser) {
       const {type:nativeType, ...unfocusedFace} = await face();
       await replaceNumber(page, stepInput, 0.005);
       assert.equal(await stepInput.inputValue(), "0.005");
-      if (await page.evaluate(() => typeof AtriumLazy.numericField === "function")) {
-        await page.waitForFunction(() => Boolean(globalThis.AtriumNumericFields));
+      if (await page.evaluate(() => typeof WaffleLazy.numericField === "function")) {
+        await page.waitForFunction(() => Boolean(globalThis.WaffleNumericFields));
         const {type:editingType, ...focusedFace} = await face();
         assert.equal(nativeType,"number");
         assert.equal(editingType,"text","expressions use the existing stepper's editor");
@@ -379,7 +378,7 @@ module.exports = async function preferencesLayout(browser) {
         assert.equal(wrapped.unit,long);
         assert.ok(wrapped.lines > 1);
         checkUnits([wrapped], "narrow translated unit");
-        const scale = fontSize => page.evaluate(value => AtriumTheme.set({fontSize:value},{persist:false}),fontSize);
+        const scale = fontSize => page.evaluate(value => WaffleTheme.set({fontSize:value},{persist:false}),fontSize);
         await scale(14);
         try {
           const scaled = (await measureUnits(pane)).find(row => row.id === "prf-pcb-grid");
@@ -389,9 +388,9 @@ module.exports = async function preferencesLayout(browser) {
         } finally { await scale(12); }
       }
       await stepInput.press("Enter");
-      assert.equal(await page.evaluate(() => AtriumPrefs.get("pcb.grid")), 0.005);
+      assert.equal(await page.evaluate(() => WafflePrefs.get("pcb.grid")), 0.005);
       if (name === "light") for (const [alias,parent] of Object.entries(legacySections)) {
-        await page.evaluate(id => AtriumPrefs.open(id), alias);
+        await page.evaluate(id => WafflePrefs.open(id), alias);
         await pane.locator(`[data-prf-section="${alias}"]`).waitFor();
         assert.equal(await pane.getAttribute("data-shown"), parent);
         await page.waitForFunction(id => document.activeElement?.closest("[data-prf-section]")?.dataset.prfSection === id, alias);
@@ -445,7 +444,7 @@ module.exports = async function preferencesLayout(browser) {
         assert.equal(await dialog.isVisible(), true, "Escape dismisses the dropdown before Preferences");
       }
       const number = dialog.getByRole("spinbutton", {name:"Autosave interval",exact:true});
-      const interval = () => page.evaluate(() => AtriumPrefs.get("general.autosaveMinutes"));
+      const interval = () => page.evaluate(() => WafflePrefs.get("general.autosaveMinutes"));
       await replaceNumber(page, number, 7, {commit:true}); assert.equal(await interval(), 7);
       await number.press("+"); assert.equal(await interval(), 8);
       await number.press("-"); assert.equal(await interval(), 7);
@@ -465,7 +464,7 @@ module.exports = async function preferencesLayout(browser) {
       await toggle.press("Space"); assert.equal(await toggle.isChecked(), false);
       const offKnob = await toggle.evaluate(node => getComputedStyle(node.closest("label"),"::after").backgroundColor);
       assert.equal(offKnob,"rgb(255, 255, 255)","the unchecked switch also has a white knob");
-      await page.evaluate(() => AtriumPrefs.set({
+      await page.evaluate(() => WafflePrefs.set({
         "pcb.snapObjects":false, "general.efficiency":"always",
         "clipboard.historySize":45, "clipboard.keepHistory":true, "history.undoBudgetMB":128
       }));
@@ -476,10 +475,10 @@ module.exports = async function preferencesLayout(browser) {
       await dialog.getByRole("button", {name:"Restore Defaults…",exact:true}).click();
       confirmation = page.getByRole("dialog", {name:"Restore defaults for General?",exact:true});
       await confirmation.getByRole("button", {name:"Restore Defaults",exact:true}).click();
-      await page.waitForFunction(() => AtriumPrefs.get("general.autosaveMinutes") === 5);
+      await page.waitForFunction(() => WafflePrefs.get("general.autosaveMinutes") === 5);
       assert.equal(await toggle.isChecked(), true);
-      assert.equal(await page.evaluate(() => AtriumPrefs.get("pcb.snapObjects")), false);
-      const savedSettings = await page.evaluate(() => AtriumPrefs.changed());
+      assert.equal(await page.evaluate(() => WafflePrefs.get("pcb.snapObjects")), false);
+      const savedSettings = await page.evaluate(() => WafflePrefs.changed());
       for (const key of ["clipboard.historySize","clipboard.keepHistory","history.undoBudgetMB"])
         assert.equal(savedSettings[key], undefined, key + " restores with General");
       assert.equal(savedSettings["general.efficiency"], "always", "efficiency restores with its Display page");
@@ -490,7 +489,7 @@ module.exports = async function preferencesLayout(browser) {
         await file.locator("summary").click();
       }
       await show("PCB");
-      const visibleConnections = () => page.evaluate(() => AtriumNavHost.showUnrouted());
+      const visibleConnections = () => page.evaluate(() => WaffleNavHost.showUnrouted());
       const connections = dialog.getByRole("switch", {name:"Show connection lines (ratsnest)",exact:true});
       const beforeConnections = await visibleConnections();
       await connections.press("Space");
@@ -538,24 +537,24 @@ module.exports = async function preferencesLayout(browser) {
       const close = dialog.getByRole("button", {name:"Close Preferences",exact:true});
       if (touch) await close.tap(); else await close.click();
       await dialog.waitFor({state:"hidden"});
-      await page.evaluate(() => { AtriumNavHost.canvas().focus(); AtriumPrefs.open("general"); });
+      await page.evaluate(() => { WaffleNavHost.canvas().focus(); WafflePrefs.open("general"); });
       await search.focus(); await search.press("Escape");
       await dialog.waitFor({state:"hidden"});
-      assert.equal(await page.evaluate(() => document.activeElement === AtriumNavHost.canvas()), true);
+      assert.equal(await page.evaluate(() => document.activeElement === WaffleNavHost.canvas()), true);
       if (!touch) {
         const appearance = dialog.getByRole("radiogroup", {name:"Color theme",exact:true});
         for (const action of ["theme-preferences", "theme-gallery"]) {
           await page.evaluate(action => {
             const item = document.querySelector(`[data-action="${action}"]`);
-            if (item) item.click(); else AtriumNavHost.act(action);
+            if (item) item.click(); else WaffleNavHost.act(action);
           }, action);
           await appearance.waitFor();
           await close.click();
         }
-        await page.evaluate(() => { AtriumTheme.setPreset("dark"); AtriumNavHost.act("theme-picker"); });
+        await page.evaluate(() => { WaffleTheme.setPreset("dark"); WaffleNavHost.act("theme-picker"); });
         const picker = page.locator("dialog.thq-dialog[open]");
-        const theme = () => page.evaluate(() => AtriumTheme.get().preset);
-        const stored = () => page.evaluate(() => localStorage.getItem(AtriumTheme.STORE));
+        const theme = () => page.evaluate(() => WaffleTheme.get().preset);
+        const stored = () => page.evaluate(() => localStorage.getItem(WaffleTheme.STORE));
         const before = await stored(), input = picker.getByRole("combobox");
         await input.press("ArrowUp");
         const preview = await theme();
@@ -564,28 +563,28 @@ module.exports = async function preferencesLayout(browser) {
         await input.press("Escape");
         await picker.waitFor({state:"hidden"});
         assert.equal(await theme(), "dark");
-        await page.evaluate(() => AtriumNavHost.act("theme-picker"));
+        await page.evaluate(() => WaffleNavHost.act("theme-picker"));
         await input.press("ArrowUp");
         await input.press("Enter");
         assert.equal(await theme(), preview);
         assert.equal(JSON.parse(await stored()).preset, preview);
-        await page.evaluate(() => AtriumNavHost.act("theme-picker"));
+        await page.evaluate(() => WaffleNavHost.act("theme-picker"));
         await picker.getByRole("button", {name:"Appearance Settings…",exact:true}).click();
         await picker.waitFor({state:"hidden"});
         await appearance.waitFor();
         await close.click();
-        await page.evaluate(() => AtriumNavHost.act("theme-editor"));
+        await page.evaluate(() => WaffleNavHost.act("theme-editor"));
         const editor = page.locator("dialog.the-dialog[open]");
         await editor.getByRole("heading", {name:"Customize Theme",exact:true}).waitFor();
         await page.keyboard.press("Escape");
         await editor.waitFor({state:"hidden"});
         await page.evaluate(async () => {
-          const loader = AtriumLazy, prefs = AtriumPrefs;
-          globalThis.AtriumPrefs = undefined;
-          globalThis.AtriumLazy = {...loader, need: name => name === "AtriumPrefs"
+          const loader = WaffleLazy, prefs = WafflePrefs;
+          globalThis.WafflePrefs = undefined;
+          globalThis.WaffleLazy = {...loader, need: name => name === "WafflePrefs"
             ? Promise.reject(Error("Preferences load test")) : loader.need(name)};
-          try { await AtriumTheme.open(); }
-          finally { globalThis.AtriumLazy = loader; globalThis.AtriumPrefs = prefs; }
+          try { await WaffleTheme.open(); }
+          finally { globalThis.WaffleLazy = loader; globalThis.WafflePrefs = prefs; }
         });
         assert.match(await page.locator("#status").innerText(), /Preferences load test/);
         assert.equal(await page.locator("dialog[open]").count(), 0);

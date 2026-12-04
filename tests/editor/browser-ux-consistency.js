@@ -10,7 +10,7 @@ module.exports = async function uxConsistency(browser) {
       await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
       await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
       await page.locator("#doc-name").filter({hasText:"Sensor board"}).waitFor();
-      await page.evaluate(theme => AtriumTheme.set({preset:theme, followSystem:false}, {persist:false}), theme);
+      await page.evaluate(theme => WaffleTheme.set({preset:theme, followSystem:false}, {persist:false}), theme);
       const choose = async (name, action) => {
         const menu = page.locator('details[data-menu="' + name + '"]');
         await menu.locator(":scope > summary").click();
@@ -22,8 +22,8 @@ module.exports = async function uxConsistency(browser) {
       const pours = page.locator(".panel-pours"), bulk = pours.getByRole("toolbar");
       await pours.getByText(/no polygon pours/).waitFor();
       await page.evaluate(() => {
-        const h = AtriumNavHost, points = [[3,3],[9,3],[9,9],[3,9]];
-        h.edit(() => h.doc().items.push(AtriumPolygonPour.make(points, {name:"Isolated test plane", net:"ISOLATED", layer:"Top", removeDeadCopper:true})));
+        const h = WaffleNavHost, points = [[3,3],[9,3],[9,9],[3,9]];
+        h.edit(() => h.doc().items.push(WafflePolygonPour.make(points, {name:"Isolated test plane", net:"ISOLATED", layer:"Top", removeDeadCopper:true})));
       });
       await bulk.getByRole("button", {name:"Repour All"}).click();
       const option = pours.getByRole("option", {name:/Isolated test plane/});
@@ -62,7 +62,7 @@ module.exports = async function uxConsistency(browser) {
         await page.locator(".panel-properties:visible").waitFor();
         assert.equal(await page.locator(".layer-bar:visible").count(), kind === "pcb" ? 1 : 0);
 
-        await page.evaluate(() => AtriumNavHost.act("rules"));
+        await page.evaluate(() => WaffleNavHost.act("rules"));
         const rules = page.getByRole("dialog", {name:"Rules and Constraints Editor",exact:true});
         await rules.waitFor();
         assert.equal(await stripWidth(), beforeHistory, "Rules keeps the design tab strip width");

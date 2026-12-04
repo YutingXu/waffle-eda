@@ -18,7 +18,7 @@ function stylesheetPolicies() {
   const FIELDS = /(textarea|input|\[contenteditable)/;
   const problems = [];
   const files = [...fs.readdirSync(APP).filter(f => f.endsWith(".css")).map(f => path.join(APP, f)),
-    ...fs.readdirSync(path.join(APP, "ui")).filter(f => f.endsWith(".css")).map(f => path.join(APP, "ui", f))];
+    ...fs.readdirSync(path.join(APP, "shell", "ui")).filter(f => f.endsWith(".css")).map(f => path.join(APP, "shell", "ui", f))];
   for (const file of files) {
     const css = fs.readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
     for (const match of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
@@ -72,7 +72,7 @@ module.exports = async function noQuirks(browser) {
     const base = await page.evaluate(() => {
       const css = node => getComputedStyle(node), html = css(document.documentElement);
       const pick = sel => [...document.querySelectorAll(sel)].find(n => n.getClientRects().length && getComputedStyle(n).visibility === "visible");
-      const chrome = ["#status", ".appbar", ".document-tab", ".pane-heading h2", "#documents button, #documents summary", "#coord-x", "#zoom-value", "button"]
+      const chrome = ["#status", ".appbar", ".document-tab", ".dock-tab", ".pane-heading h2", "#documents button, #documents summary", "#coord-x", "#zoom-value", "button"]
         .map(sel => [sel, pick(sel)]).filter(([, n]) => n);
       const area = document.body.appendChild(document.createElement("textarea")), pre = document.body.appendChild(document.createElement("pre"));
       const out = {
@@ -96,7 +96,8 @@ module.exports = async function noQuirks(browser) {
     assert.equal(base.titles, 0, "no element keeps a native title tooltip");
 
     // Double- and triple-click on chrome select nothing.
-    for (const sel of ["#status", ".pane-heading h2", ".document-tab"]) {
+    // Every docked panel is titled by its tab (2026-12-01); a panel heading shows only beside other controls.
+    for (const sel of ["#status", ".dock-tab", ".document-tab"]) {
       const box = await page.locator(sel).filter({visible:true}).first().boundingBox();
       await page.mouse.click(box.x + 6, box.y + box.height / 2, {clickCount:3});
       assert.equal(await page.evaluate(() => getSelection().toString()), "", "triple-click on " + sel + " selects no text");
@@ -143,7 +144,7 @@ module.exports = async function noQuirks(browser) {
     const shortcut = (key, o = {}) => page.evaluate(([key, o]) => {
       const target = o.field ? Object.assign(document.createElement("input"), {type:"text"}) : document.body;
       const event = {key, metaKey:!!o.meta, ctrlKey:!!o.ctrl, altKey:!!o.alt, shiftKey:!!o.shift, target};
-      return AtriumShell.browserShortcut(event);
+      return WaffleShell.browserShortcut(event);
     }, [key, o]);
     const mac = await page.evaluate(() => /Mac/i.test(navigator.platform)), mod = mac ? {meta:true} : {ctrl:true};
     for (const key of ["r", "f", "g", "[", "]", "p", "s", "o", "l", "d", "j", "=", "-", "0"])
@@ -227,7 +228,7 @@ module.exports = async function noQuirks(browser) {
     await page.keyboard.press("ControlOrMeta+Shift+P");
     await page.waitForFunction(() => document.querySelector("dialog[open]:not(.sp-dialog), #palette[open]"));
     await page.keyboard.press("Escape");
-    await page.waitForFunction(() => !document.querySelector("dialog[open]:not(.sp-dialog), #palette[open]") && document.activeElement === AtriumNavHost.canvas());
+    await page.waitForFunction(() => !document.querySelector("dialog[open]:not(.sp-dialog), #palette[open]") && document.activeElement === WaffleNavHost.canvas());
     await noRing(page, "Escape from the command palette");
     // Tab still shows a ring.
     await page.locator('.work-menu[data-menu="file"] > summary').evaluate(node => node.focus());

@@ -1,8 +1,8 @@
 "use strict";
 
 const assert = require("node:assert/strict");
-for (const name of ["zip", "source-file", "sexpr", "vendor/zipjs-deflate", "format-2-models"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
-const {encode, decode, verify} = AtriumFormat2Models, {sha256} = AtriumSourceFile;
+for (const name of ["zip", "source-file", "sexpr", "shared/encoding-crypto/vendor/zipjs-deflate", "format-2-models"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
+const {encode, decode, verify} = WaffleFormat2Models, {sha256} = WaffleSourceFile;
 const hex = bytes => Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
 const step = new TextEncoder().encode("ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n");
 const ref = {byteLength: 62, sha256: "26bc00aab228090c3200c04badb0b00620df848f2fef515cd61dff8a07e85a7c"};
@@ -12,10 +12,10 @@ assert.deepEqual(decode(gzip, ref), step);
 const storedBlock = Uint8Array.of(...gzip.subarray(0, 10), 1, 62, 0, 193, 255, ...step, ...gzip.subarray(-8));
 assert.deepEqual(decode(storedBlock, ref), step, "decode also accepts a bounded RFC 1951 stored block");
 const legacy = Uint8Array.of(0x78, 0xda, ...gzip.subarray(10, -8), 0xc2, 0x4f, 0x0e, 0x08);
-assert.deepEqual(AtriumFormat2Models.inflateLegacy(legacy), step);
-assert.throws(() => AtriumFormat2Models.inflateLegacy(Uint8Array.of(...legacy, ...legacy)), /trailing/);
+assert.deepEqual(WaffleFormat2Models.inflateLegacy(legacy), step);
+assert.throws(() => WaffleFormat2Models.inflateLegacy(Uint8Array.of(...legacy, ...legacy)), /trailing/);
 const corruptLegacy = legacy.slice(); corruptLegacy[corruptLegacy.length - 1] ^= 1;
-assert.throws(() => AtriumFormat2Models.inflateLegacy(corruptLegacy), /checksum/);
+assert.throws(() => WaffleFormat2Models.inflateLegacy(corruptLegacy), /checksum/);
 assert.equal(hex(encode(new ArrayBuffer(0))), "1f8b08000000000002ff03000000000000000000");
 
 // Independently compressed by stock zlib 1.2.12, level 9, 15-bit window and memory level 8.

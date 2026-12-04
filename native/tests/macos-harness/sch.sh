@@ -15,7 +15,7 @@ HARNESS_OUT=$W/build HARNESS_INSTALL=$I $H/build.sh >/dev/null || exit 2
 # SCH_APP=/path/to/app runs another app folder (an A/B baseline) in the same harness build.
 if [[ -n ${SCH_APP:-} ]]; then rm -rf $I/WaffleHarness.app/Contents/Resources/app; cp -R ${SCH_APP:A} $I/WaffleHarness.app/Contents/Resources/app; fi
 only=${ONLY:+$(print -r -- "${(j:",":)${(s:,:)ONLY}}")}
-print -r -- "globalThis.__uiProbes = {run: async () => { try { return 'SCH ' + JSON.stringify(await atriumSchProbe({sheets: ${SCH_SHEETS:-30}${ONLY:+, only: [\"$only\"]}})); } catch (e) { return 'JSERROR ' + e.message + ' ' + e.stack; } }};" > $W/sch-run.js
+print -r -- "globalThis.__uiProbes = {run: async () => { try { return 'SCH ' + JSON.stringify(await waffleSchProbe({sheets: ${SCH_SHEETS:-30}${ONLY:+, only: [\"$only\"]}})); } catch (e) { return 'JSERROR ' + e.message + ' ' + e.stack; } }};" > $W/sch-run.js
 log=$W/sch.log
 HARNESS_SUITE=ui HARNESS_EPHEMERAL=1 HARNESS_PROBES=$ROOT/tests/schematic/sch-bench-project.js:$ROOT/tests/integration/perf-sch.js:$W/sch-run.js HARNESS_WORK=$W/run \
   timeout ${SCH_TIMEOUT:-900} $I/WaffleHarness.app/Contents/MacOS/Waffle 2>&1 | grep --line-buffered -E "^(PASS|FAIL|NOTE|RESULT)" > $log

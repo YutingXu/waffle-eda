@@ -12,11 +12,11 @@ async function open(browser, theme) {
   await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
   await page.locator("#doc-name", {hasText: "Sensor board"}).waitFor();
   await page.evaluate(t => {
-    AtriumTheme.set({preset: t}, {persist: false});
-    const h = AtriumNavHost; h.selectDocument(h.project().documents.find(d => d.kind === "schematic").id);
+    WaffleTheme.set({preset: t}, {persist: false});
+    const h = WaffleNavHost; h.selectDocument(h.project().documents.find(d => d.kind === "schematic").id);
   }, theme);
-  await page.waitForFunction(theme => AtriumNavHost.doc().kind === "schematic" &&
-    document.documentElement.dataset.theme === theme && !globalThis.AtriumMotion?.active(), theme);
+  await page.waitForFunction(theme => WaffleNavHost.doc().kind === "schematic" &&
+    document.documentElement.dataset.theme === theme && !globalThis.WaffleMotion?.active(), theme);
   return {page, errors};
 }
 
@@ -34,8 +34,8 @@ const at = (data, w, x, y) => data.slice((y * w + x) * 4, (y * w + x) * 4 + 3);
 const near = (a, b, d = 70) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) <= d;
 
 async function composer(page, theme) {
-  await page.evaluate(() => AtriumNavHost.act("comment-mode"));
-  await page.waitForFunction(() => globalThis.AtriumReviewAnnotate?.isOn?.());
+  await page.evaluate(() => WaffleNavHost.act("comment-mode"));
+  await page.waitForFunction(() => globalThis.WaffleReviewAnnotate?.isOn?.());
   const box = await page.locator("#canvas").boundingBox(), x0 = box.x + box.width * .62, y0 = box.y + box.height * .18;
   await page.mouse.move(x0, y0); await page.mouse.down(); await page.mouse.move(x0 + 120, y0 + 80, {steps: 6}); await page.mouse.up();
   const root = page.locator(".ann-composer[role=dialog]:visible"); await root.waitFor();
@@ -63,21 +63,21 @@ async function composer(page, theme) {
   const heights = await root.locator("button").evaluateAll(b => b.map(x => x.getBoundingClientRect().height));
   assert.ok(heights.every(h => h === heights[0]), "buttons share one height: " + heights);
   // The author comes from Preferences › Collaboration › display name.
-  await page.evaluate(() => AtriumPref.set("collab.displayName", "Board reviewer"));
+  await page.evaluate(() => WafflePref.set("collab.displayName", "Board reviewer"));
   await page.keyboard.type("Check the decoupling here " + theme);
   await page.keyboard.press("Meta+Enter");
   await root.waitFor({state: "hidden"});
-  const made = await page.evaluate(() => { const h = AtriumNavHost; return AtriumReviewComments.threads(h.project(), {doc: h.doc().id, status: "all"}).at(-1); });
+  const made = await page.evaluate(() => { const h = WaffleNavHost; return WaffleReviewComments.threads(h.project(), {doc: h.doc().id, status: "all"}).at(-1); });
   assert.match(made.text, /Check the decoupling here/, "⌘↩ posts the comment");
   assert.equal(made.author, "Board reviewer");
-  await page.evaluate(() => AtriumPref.set("collab.displayName", ""));
+  await page.evaluate(() => WafflePref.set("collab.displayName", ""));
   return made;
 }
 
 async function pin(page, made) {
-  await page.waitForFunction(() => !globalThis.AtriumMotion?.active());
+  await page.waitForFunction(() => !globalThis.WaffleMotion?.active());
   const geo = await page.evaluate(id => {
-    const h = AtriumNavHost, C = AtriumReviewComments, t = C.thread(h.project(), id), a = C.locate(h.doc(), h.defs(), t).at;
+    const h = WaffleNavHost, C = WaffleReviewComments, t = C.thread(h.project(), id), a = C.locate(h.doc(), h.defs(), t).at;
     const s = h.view().worldToScreen(a), r = h.canvas().getBoundingClientRect();
     return {x: Math.round(r.left + s[0]), y: Math.round(r.top + s[1]), head: 11 * C.PIN_HEAD, reach: C.PIN_REACH,
       accent: getComputedStyle(document.documentElement).getPropertyValue("--accent").trim()};
@@ -94,25 +94,24 @@ async function pin(page, made) {
   for (let y = cy - 4; y <= cy + 4; y++) for (let x = tipX - 3; x <= tipX + 3; x++) if (!near(at(data, w, x, y), accent, 120)) ink++;
   assert.ok(ink >= 4, "the number sits in the head centre (" + ink + " ink pixels)");
   // The hit target is the head.
-  assert.ok(await page.evaluate(({x, y}) => { const h = AtriumNavHost, p = h.panes().find(q => q.active); return !!AtriumReviewComments.pinAt(p, x, y); }, {x: geo.x, y: cy + clip.y}));
+  assert.ok(await page.evaluate(({x, y}) => { const h = WaffleNavHost, p = h.panes().find(q => q.active); return !!WaffleReviewComments.pinAt(p, x, y); }, {x: geo.x, y: cy + clip.y}));
 }
 
 async function noteHover(page) {
-  await page.evaluate(() => { if (AtriumReviewAnnotate?.isOn?.()) AtriumReviewAnnotate.exit(); });
+  await page.evaluate(() => { if (WaffleReviewAnnotate?.isOn?.()) WaffleReviewAnnotate.exit(); });
   // A sticky note like the beta tester's "Power switch" note, in the middle of the view.
   await page.evaluate(async () => {
-    if (!AtriumLabs.notebookEnabled()) AtriumPref.set("labs.notebook", true);   // notes are a Labs preview before Apricot
-    await AtriumLazy.need("AtriumMarkup");
-    const h = AtriumNavHost, d = h.doc(), p = h.project(), c = h.canvas();
+    await WaffleLazy.need("WaffleMarkup");
+    const h = WaffleNavHost, d = h.doc(), p = h.project(), c = h.canvas();
     const at = h.view().screenToWorld([c.clientWidth * .3, c.clientHeight * .7]).map(v => Math.round(v));
-    h.edit(() => { d.items.push(AtriumMarkup.card("sticky", at, "Power switch", "amber", p, d, {docId: d.id, at: [...at]})); }, "Place note");
+    h.edit(() => { d.items.push(WaffleMarkup.card("sticky", at, "Power switch", "amber", p, d, {docId: d.id, at: [...at]})); }, "Place note");
     h.redraw(true);
   });
   const spot = await page.evaluate(() => {
-    const h = AtriumNavHost, n = h.doc().items.find(i => i.text === "Power switch"), r = h.canvas().getBoundingClientRect();
+    const h = WaffleNavHost, n = h.doc().items.find(i => i.text === "Power switch"), r = h.canvas().getBoundingClientRect();
     h.select([]);
     const s = h.view().worldToScreen([n.x + n.w / 2, n.y + n.h / 2]);
-    const part = h.doc().items.find(i => i.kind === "part"), b = Atrium.bounds(Atrium.itemPoints(part, h.defs().get(part.def), "schematic"));
+    const part = h.doc().items.find(i => i.kind === "part"), b = Waffle.bounds(Waffle.itemPoints(part, h.defs().get(part.def), "schematic"));
     const ps = h.view().worldToScreen([(b[0] + b[2]) / 2, (b[1] + b[3]) / 2]);
     return {note: [r.left + s[0], r.top + s[1]], part: [r.left + ps[0], r.top + ps[1]]};
   });
@@ -128,7 +127,7 @@ async function noteHover(page) {
 
 async function filterComments(page) {
   await page.evaluate(() => {
-    const h = AtriumNavHost, review = AtriumReviewComments, project = h.project();
+    const h = WaffleNavHost, review = WaffleReviewComments, project = h.project();
     const doc = project.documents.find(d => d.kind === "pcb").id, anchor = {kind:"point", at:[0, 0]};
     const thread = review.add(project, {doc, anchor, text:"Check the board footprint"});
     review.reply(project, thread.id, {text:"調査済み"});

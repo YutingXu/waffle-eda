@@ -14,47 +14,47 @@ async function open(browser) {
   await page.route("**/context-menu.js", async route => { await menuLoad; await route.continue(); });
   await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
   await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
-  await page.waitForFunction(() => !!globalThis.AtriumNavHost && AtriumNavHost.doc().kind === "pcb");
+  await page.waitForFunction(() => !!globalThis.WaffleNavHost && WaffleNavHost.doc().kind === "pcb");
   return {page, errors, releaseTextMenu};
 }
 const act = (page, a) => page.evaluate(a => window.dispatchEvent(new CustomEvent("atrium-command", {detail: a})), a);
 async function toKind(page, kind) {
   await page.evaluate(async k => {
-    const h = AtriumNavHost;
+    const h = WaffleNavHost;
     await h.selectDocument(h.project().documents.find(d => d.kind === k).id);
     h.setTool("select");
     await h.prepareLaunch();
   }, kind);
-  return page.evaluate(() => { const r = AtriumNavHost.canvas().getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; });
+  return page.evaluate(() => { const r = WaffleNavHost.canvas().getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; });
 }
 
 async function coldTextMenu(page, release) {
   try {
     await toKind(page, "schematic");
-    await page.evaluate(() => AtriumNavHost.select(["s-R1"]));
+    await page.evaluate(() => WaffleNavHost.select(["s-R1"]));
     const field = page.getByRole("textbox", {name:"Comment", exact:true});
     await field.click();
     const original = await field.inputValue(), input = await field.elementHandle();
     await input.evaluate(node => node.select());
-    assert.equal(await page.evaluate(() => Boolean(globalThis.AtriumContextMenu)), false, "the first text context menu starts cold");
+    assert.equal(await page.evaluate(() => Boolean(globalThis.WaffleContextMenu)), false, "the first text context menu starts cold");
     const requested = page.waitForRequest("**/context-menu.js");
     await page.keyboard.press("Shift+F10");
     await requested;
-    assert.equal(await page.evaluate(() => Boolean(globalThis.AtriumContextMenu)), false, "the menu module is still held during composition");
+    assert.equal(await page.evaluate(() => Boolean(globalThis.WaffleContextMenu)), false, "the menu module is still held during composition");
 
     const cdp = await page.context().newCDPSession(page), text = "抵抗 Ω";
     await cdp.send("Input.imeSetComposition", {text, selectionStart:text.length, selectionEnd:text.length});
     release();
-    await page.evaluate(() => AtriumLazy.need("AtriumContextMenu"));
+    await page.evaluate(() => WaffleLazy.need("WaffleContextMenu"));
     const menu = page.getByRole("menu", {name:"Text", exact:true});
     assert.equal(await menu.count(), 0, "a queued context menu does not interrupt active composition");
     assert.ok(await input.evaluate(node => node === document.activeElement));
     assert.equal(await input.inputValue(), text);
     await cdp.send("Input.insertText", {text});
     await page.keyboard.press("Tab");
-    await page.waitForFunction(value => AtriumNavHost.doc().items.find(item => item.id === "s-R1")?.value === value, text);
+    await page.waitForFunction(value => WaffleNavHost.doc().items.find(item => item.id === "s-R1")?.value === value, text);
     assert.equal(await field.inputValue(), text);
-    await page.evaluate(() => AtriumNavHost.act("undo"));
+    await page.evaluate(() => WaffleNavHost.act("undo"));
     assert.equal(await field.inputValue(), original);
 
     await field.click(); await page.keyboard.press("Shift+F10");
@@ -131,7 +131,7 @@ async function findReplaceReopening(page) {
   const boardHit = rows.filter({hasText:"Sensor board"});
   await boardHit.click();
   assert.equal(await boardHit.getAttribute("aria-current"), "true");
-  assert.deepEqual(await page.evaluate(() => AtriumNavHost.selection()), ["b-R1"], "the result selects the object on its own document");
+  assert.deepEqual(await page.evaluate(() => WaffleNavHost.selection()), ["b-R1"], "the result selects the object on its own document");
   await scope.selectOption("selection");
   await rows.first().waitFor();
   assert.deepEqual(await rows.locator(".fr-doc").allTextContents(), ["Sensor board"]);
@@ -158,15 +158,15 @@ async function findReplaceReopening(page) {
     input.dispatchEvent(new InputEvent("input", {bubbles:true}));
     Array.from(node.querySelectorAll("button")).find(b => b.textContent === "Replace").click();
   });
-  await page.waitForFunction(() => AtriumNavHost.doc().items.find(item => item.id === "b-R2")?.ref === "R99");
-  assert.deepEqual(await page.evaluate(() => ["b-R1", "b-R2"].map(id => AtriumNavHost.doc().items.find(item => item.id === id).ref)),
+  await page.waitForFunction(() => WaffleNavHost.doc().items.find(item => item.id === "b-R2")?.ref === "R99");
+  assert.deepEqual(await page.evaluate(() => ["b-R1", "b-R2"].map(id => WaffleNavHost.doc().items.find(item => item.id === id).ref)),
     ["R1", "R99"], "Replace uses the latest input even before the next frame");
   await closeNative();
-  await page.evaluate(() => AtriumNavHost.act("undo"));
+  await page.evaluate(() => WaffleNavHost.act("undo"));
 
   const owners = await page.evaluate(async () => {
-    const h = AtriumNavHost, p = h.project(), first = p.documents.find(doc => doc.kind === "schematic");
-    const other = Atrium.sheet("schematic", "Find and Replace fixture");
+    const h = WaffleNavHost, p = h.project(), first = p.documents.find(doc => doc.kind === "schematic");
+    const other = Waffle.sheet("schematic", "Find and Replace fixture");
     await h.selectDocument(first.id);
     const term = "WORKER_RENAME_SOURCE";
     h.edit(() => {
@@ -183,26 +183,31 @@ async function findReplaceReopening(page) {
   await dialog.getByLabel("Replace with", {exact:true}).fill("WORKER_RENAME_RESULT");
   await dialog.getByRole("button", {name:"Replace All",exact:true}).click();
   const termsAre = term => page.waitForFunction(({owners, term}) => {
-    const h = AtriumNavHost;
+    const h = WaffleNavHost;
     return h.docById(owners[0])?.items.find(i => i.id === "rename-net-label")?.text === term &&
       h.docById(owners[1])?.items.find(i => i.id === "rename-sheet-port")?.text === term;
   }, {owners, term});
   await termsAre("WORKER_RENAME_RESULT");
   await page.waitForFunction(() => document.querySelector(".fr-summary")?.textContent === "2 fields replaced.");
-  await page.evaluate(() => AtriumNavHost.act("undo"));
+  await page.evaluate(() => WaffleNavHost.act("undo"));
   await termsAre("WORKER_RENAME_SOURCE");
   await rows.nth(1).waitFor();
-  await page.evaluate(() => AtriumNavHost.act("redo"));
+  await page.evaluate(() => WaffleNavHost.act("redo"));
   await termsAre("WORKER_RENAME_RESULT");
   await page.waitForFunction(() => document.querySelector(".fr-summary")?.textContent === "0 matches");
   await closeNative();
-  await page.evaluate(() => {AtriumNavHost.act("undo");AtriumNavHost.act("undo");});
+  await page.evaluate(() => {WaffleNavHost.act("undo");WaffleNavHost.act("undo");});
 }
 
 async function contextSelectNet(page) {
   await toKind(page, "pcb");
-  const fixture = await page.evaluate(() => {
-    const h = AtriumNavHost, doc = h.doc(), canvas = h.canvas(), rect = canvas.getBoundingClientRect();
+  const fixture = await page.evaluate(async () => {
+    const h = WaffleNavHost, doc = h.doc(), canvas = h.canvas(), rect = canvas.getBoundingClientRect();
+    // The test tracks are stubs, so the DRC worker marks them as antennae, sometimes before the right
+    // click lands, and a marker under the pointer opens its own menu. This check is about the track's menu.
+    await WaffleLazy.need("WaffleDRCMarkers");
+    const markersVisible = WaffleDRCMarkers.visible();
+    WaffleDRCMarkers.setVisible(false, h);
     const points = [];
     for (let y = 90; y < rect.height - 60 && points.length < 3; y += 75) {
       for (let x = 48; x < rect.width - 55 && points.length < 3; x += 90) {
@@ -212,27 +217,28 @@ async function contextSelectNet(page) {
     if (points.length !== 3) throw Error("Expected room for three isolated test tracks.");
     const vcc = "VCC-CONTEXT", gnd = "GND-CONTEXT", before = h.selection();
     const tracks = points.map(([x,y],index) => ({
-      id:Atrium.id(), kind:"track", layer:"Top", net:index === 0 ? vcc : gnd, width:.25,
+      id:Waffle.id(), kind:"track", layer:"Top", net:index === 0 ? vcc : gnd, width:.25,
       points:[h.view().screenToWorld([x-12,y]), h.view().screenToWorld([x+12,y])]
     }));
     h.edit(() => doc.items.push(...tracks));
     h.select(tracks.slice(0,2).map(item => item.id));
     const [x,y] = points[1], at = [rect.left+x,rect.top+y];
     if (h.hit(canvas,...at)?.item?.id !== tracks[1].id) throw Error("Expected the clicked track on "+gnd);
-    return {at, before, ids:tracks.map(item => item.id)};
+    return {at, before, markersVisible, ids:tracks.map(item => item.id)};
   });
   try {
     await page.mouse.click(...fixture.at, {button:"right"});
     const action = page.locator('.nav-menu-portal [data-menu-action="select-net"]');
     assert.match(await action.innerText(), /GND-CONTEXT/);
     await action.click();
-    const selection = await page.evaluate(() => Array.from(AtriumNavHost.selection()));
+    const selection = await page.evaluate(() => Array.from(WaffleNavHost.selection()));
     assert.deepEqual(selection.sort(), fixture.ids.slice(1).sort(), "Select Net expands the clicked GND track");
   } finally {
-    await page.evaluate(({before,ids}) => {
-      const h=AtriumNavHost;
+    await page.evaluate(({before,ids,markersVisible}) => {
+      const h=WaffleNavHost;
       h.edit(() => {h.doc().items=h.doc().items.filter(item=>!ids.includes(item.id));});
       h.select(before);
+      WaffleDRCMarkers.setVisible(markersVisible, h);
     }, fixture);
   }
 }
@@ -241,14 +247,14 @@ async function contextSelectNet(page) {
 async function canvasContextMenu(page) {
   await toKind(page, "pcb");
   await page.waitForFunction(() => {
-    const checks = globalThis.AtriumChecks?.live();
-    return checks?.project === AtriumNavHost.project() && checks.result && !globalThis.AtriumDRCView?.status();
+    const checks = globalThis.WaffleChecks?.live();
+    return checks?.project === WaffleNavHost.project() && checks.result && !globalThis.WaffleDRCView?.status();
   });
   const {parts, empty, markersVisible} = await page.evaluate(async () => {
-    const h = AtriumNavHost;
-    await AtriumLazy.need(["AtriumCrossProbe", "AtriumDRCMarkers"]);
-    const markersVisible = AtriumDRCMarkers.visible();
-    AtriumDRCMarkers.setVisible(false, h);
+    const h = WaffleNavHost;
+    await WaffleLazy.need(["WaffleCrossProbe", "WaffleDRCMarkers"]);
+    const markersVisible = WaffleDRCMarkers.visible();
+    WaffleDRCMarkers.setVisible(false, h);
     const c = h.canvas(), r = c.getBoundingClientRect(), parts = [];
     for (const item of h.doc().items) {
       if (item.kind !== "part") continue;
@@ -272,7 +278,7 @@ async function canvasContextMenu(page) {
     // Unlock) finish first. On mains power Design Insights run 400 ms after an edit and repaint the
     // overlay when they finish, which a draw counter running at that moment would blame on the menu.
     await page.waitForFunction(() => {
-      const S = AtriumChecks.scheduler, d = AtriumNavHost.doc();
+      const S = WaffleChecks.scheduler, d = WaffleNavHost.doc();
       return S.clients().every(id => !S.pending(id, d)) && !S.running();
     });
     await page.evaluate(async () => {
@@ -283,7 +289,7 @@ async function canvasContextMenu(page) {
       }));
       await nextPaint();
       await nextPaint();
-      const h = AtriumNavHost, v = h.view(), panel = document.getElementById("inspector");
+      const h = WaffleNavHost, v = h.view(), panel = document.getElementById("inspector");
       const render = v.render, content = panel.firstElementChild;
       let draws = 0;
       v.render = (...args) => {draws++; return render.apply(v, args);};
@@ -317,40 +323,40 @@ async function canvasContextMenu(page) {
     assert.equal(await menu.locator("[role=menuitem]:focus").count(), 1);
     await page.keyboard.press("Escape");
     await menu.waitFor({state:"hidden"});
-    assert.equal(await page.evaluate(() => document.activeElement === AtriumNavHost.canvas()), true);
+    assert.equal(await page.evaluate(() => document.activeElement === WaffleNavHost.canvas()), true);
 
     const changed = await show(second.at);
     assert.deepEqual(changed, {draws:0, selection:[second.id], rebuilt:true, finalDraws:1});
     const lock = menu.locator("[data-menu-action=lock]");
     await lock.click();
-    await page.waitForFunction(id => AtriumNavHost.doc().items.find(i => i.id === id)?.locked, second.id);
+    await page.waitForFunction(id => WaffleNavHost.doc().items.find(i => i.id === id)?.locked, second.id);
     await menu.waitFor({state:"hidden"});
     await page.keyboard.press("Shift+F10");
     await menu.locator("[data-menu-action=unlock]").waitFor();
     // A keyboard menu opens at the middle of the selection, with no pointer inset.
     const centre = await page.evaluate(id => {
-      const h = AtriumNavHost, d = h.doc(), b = h.canvas().getBoundingClientRect();
-      const box = AtriumNavCommon.itemBox(d, h.defs(), d.items.find(item => item.id === id));
+      const h = WaffleNavHost, d = h.doc(), b = h.canvas().getBoundingClientRect();
+      const box = WaffleNavCommon.itemBox(d, h.defs(), d.items.find(item => item.id === id));
       const s = h.view().worldToScreen([(box[0] + box[2]) / 2, (box[1] + box[3]) / 2]);
       return [b.left + s[0], b.top + s[1]];
     }, second.id);
     assert.deepEqual(await placed(), await fitted(centre), "a Shift+F10 canvas menu opens at the selection with no pointer inset");
     await menu.locator("[data-menu-action=unlock]").click();
-    await page.waitForFunction(id => !AtriumNavHost.doc().items.find(i => i.id === id)?.locked, second.id);
+    await page.waitForFunction(id => !WaffleNavHost.doc().items.find(i => i.id === id)?.locked, second.id);
     await menu.waitFor({state:"hidden"});
 
     assert.deepEqual(await show(empty), {draws:0, selection:[second.id], rebuilt:false, finalDraws:0});
     await page.keyboard.press("Escape");
     await menu.waitFor({state:"hidden"});
 
-    await page.evaluate(() => AtriumNavHost.setTool("measure"));
+    await page.evaluate(() => WaffleNavHost.setTool("measure"));
     await page.mouse.click(...empty, {button:"right"});
     await menu.waitFor();
-    assert.equal(await page.evaluate(() => AtriumNavHost.tool()), "select");
+    assert.equal(await page.evaluate(() => WaffleNavHost.tool()), "select");
     await page.keyboard.press("Escape");
     await menu.waitFor({state:"hidden"});
 
-    const camera = () => page.evaluate(() => AtriumNavHost.view().camera());
+    const camera = () => page.evaluate(() => WaffleNavHost.view().camera());
     const initial = await camera();
     const pan = async () => {
       await page.mouse.move(...empty);
@@ -365,11 +371,11 @@ async function canvasContextMenu(page) {
     assert.notEqual(plain.cy, initial.cy);
     assert.equal(plain.scale, initial.scale);
     await page.evaluate(pose => {
-      const h = AtriumNavHost;
+      const h = WaffleNavHost;
       h.view().restoreCamera(pose);
       h.redraw();
     }, initial);
-    const selection = await page.evaluate(() => AtriumNavHost.selection());
+    const selection = await page.evaluate(() => WaffleNavHost.selection());
     await page.keyboard.down("Control");
     try {
       assert.deepEqual(await show(empty), {draws:0, selection, rebuilt:false, finalDraws:0});
@@ -381,7 +387,7 @@ async function canvasContextMenu(page) {
       await page.keyboard.up("Control");
     }
   } finally {
-    await page.evaluate(visible => AtriumDRCMarkers.setVisible(visible, AtriumNavHost), markersVisible);
+    await page.evaluate(visible => WaffleDRCMarkers.setVisible(visible, WaffleNavHost), markersVisible);
   }
 }
 
@@ -396,7 +402,7 @@ async function marquee(page) {
       const [x, y] = await toKind(page, kind);
       await page.mouse.move(x + 40, y + 120); await page.mouse.down(); await page.mouse.move(x + 400, y + 330, {steps: 4});
       const edge = await page.evaluate(([kind]) => {
-        const c = AtriumNavHost.canvas(), k = c.width / c.getBoundingClientRect().width, ink = kind === "pcb" ? AtriumPCBAppearance.system.marquee : AtriumSchAppearance.marquee;
+        const c = WaffleNavHost.canvas(), k = c.width / c.getBoundingClientRect().width, ink = kind === "pcb" ? WafflePCBAppearance.system.marquee : WaffleSchAppearance.marquee;
         const want = [1, 3, 5].map(i => parseInt(ink.slice(i, i + 2), 16));
         // Along the top edge (y = 120 CSS px), the row nearest the edge must carry the ink exactly.
         const rows = [];
@@ -419,7 +425,7 @@ async function escape(page) {
     const dialogs = [...document.querySelectorAll("dialog[open]")].map(d => d.id || d.className);
     const floats = [...document.querySelectorAll(".vc-panel, .dock-float")].filter(e => e.getClientRects().length).length;
     const library = !!document.querySelector(".panel-library")?.getClientRects().length;
-    const focus = document.activeElement === AtriumNavHost.canvas();
+    const focus = document.activeElement === WaffleNavHost.canvas();
     return !dialogs.length && !floats && !library && focus && {dialogs, floats, library, focus};
   };
   const common = [
@@ -435,11 +441,11 @@ async function escape(page) {
       const target = page.locator(selector);
       // An inactive tab can still be open. Close it before exercising the command's open path.
       if (dock) {
-        await page.evaluate(id => { if (AtriumDock.reveal(id)) AtriumDock.toggle(id); }, dock);
-        await page.waitForFunction(id => !AtriumDock.panels().find(p => p.id === id)?.open, dock);
+        await page.evaluate(id => { if (WaffleDock.reveal(id)) WaffleDock.toggle(id); }, dock);
+        await page.waitForFunction(id => !WaffleDock.panels().find(p => p.id === id)?.open, dock);
       }
       await target.waitFor({state:"hidden"});
-      await page.evaluate(() => AtriumNavHost.canvas().focus());
+      await page.evaluate(() => WaffleNavHost.canvas().focus());
       await act(page, a);
       await target.waitFor();
       if (reference) await target.locator(reference).focus();
@@ -448,9 +454,9 @@ async function escape(page) {
         const focus = await search.evaluate(async input => {
           const panel = input.closest("[data-dock-panel]");
           input.focus();
-          AtriumDock.toggle("library");
+          WaffleDock.toggle("library");
           const closed = panel.hidden;
-          await AtriumNavHost.act("library-panel");
+          await WaffleNavHost.act("library-panel");
           input.focus();
           const reopened = !panel.hidden && document.activeElement === input;
           // The earlier close has queued its focus restore for this frame.
@@ -478,8 +484,8 @@ async function escape(page) {
 async function propertiesChrome(page) {
   // The wire-drag fixture uses an empty PCB. Start the selection filter with the
   // stock demo so it has both real board tracks and schematic wires to deselect.
-  await page.evaluate(() => AtriumNavHost.replaceProject(AtriumParts.example(), {force:true, dirty:false}));
-  const tabs = page.locator("#properties .editor-chrome-tabs");
+  await page.evaluate(() => WaffleNavHost.replaceProject(WaffleParts.example(), {force:true, dirty:false}));
+  const tabs = page.locator("#properties .dock-tabs");
   const props = page.getByRole("tab", {name:"Properties",exact:true});
   const components = page.getByRole("tab", {name:"Components",exact:true});
   await props.click();
@@ -492,7 +498,7 @@ async function propertiesChrome(page) {
     });
     assert.deepEqual(metrics,[32,"2px","8px",32],kind + " exposes matching tab and section metrics");
     const selected = await page.evaluate(object => {
-      const h = AtriumNavHost, fixture = h.doc().items.find(item => item.kind === object);
+      const h = WaffleNavHost, fixture = h.doc().items.find(item => item.kind === object);
       if (!fixture) throw Error("The demo has no " + object + " to select.");
       h.select([fixture.id]);
       return h.selection().includes(fixture.id);
@@ -509,7 +515,7 @@ async function propertiesChrome(page) {
     assert.equal(await chip.getAttribute("aria-pressed"),"false");
     assert.equal((await chip.boundingBox()).width,width,"filter state does not resize its chip");
     assert.ok(await chip.evaluate(element => element === document.activeElement),"filter retains focus after pruning the selection");
-    assert.deepEqual(await page.evaluate(() => AtriumNavHost.selection()),[]);
+    assert.deepEqual(await page.evaluate(() => WaffleNavHost.selection()),[]);
     const all = header.getByRole("link", {name:"Select all",exact:true});
     await all.hover();
     assert.equal(await all.evaluate(element => getComputedStyle(element).textDecorationLine),"underline");
@@ -560,14 +566,14 @@ async function propertiesChrome(page) {
 // One docking convention: every browse panel opened from a rail button, menu or key docks in the right side
 // bar (with Properties), never a dialog or the left bar; the project tree and Navigator stay on the left.
 async function docking(page) {
-  await page.waitForFunction(() => !!globalThis.AtriumDock?.current?.());
+  await page.waitForFunction(() => !!globalThis.WaffleDock?.current?.());
   for (const kind of ["schematic", "pcb"]) {
     await toKind(page, kind);
     for (const a of ["nets-panel", "library-panel", "query-panel", "comments-panel", "signals-panel", "navigator-panel"]) {
       await act(page, a);
-      await page.waitForFunction(a => AtriumLazy.has(AtriumLazy.forAction(a, AtriumNavHost.doc().kind) || []), a);
+      await page.waitForFunction(a => WaffleLazy.has(WaffleLazy.forAction(a, WaffleNavHost.doc().kind) || []), a);
       const where = await page.evaluate(() => {
-        const L = AtriumDock.current(), out = {}, dialogs = document.querySelectorAll("dialog[open]").length;
+        const L = WaffleDock.current(), out = {}, dialogs = document.querySelectorAll("dialog[open]").length;
         for (const [area, groups] of Object.entries(L.areas)) for (const g of groups) for (const id of g.panels) out[id] = area;
         return {out, dialogs};
       });
@@ -584,7 +590,7 @@ async function gridLod(page) {
   const r = await page.evaluate(() => {
     const c = document.createElement("canvas"); c.style.cssText = "position:fixed;left:-500px;top:0;width:300px;height:200px"; document.body.append(c);
     try {
-      const v = AtriumCanvas.create(c), g = c.getContext("2d"), defs = new Map(), out = {};
+      const v = WaffleCanvas.create(c), g = c.getContext("2d"), defs = new Map(), out = {};
       for (const kind of ["pcb", "schematic"]) {
         const d = {id: "lod-" + kind, kind, grid: 1, items: [], outline: []}, opts = {grid: true, origin: false, noReuse: true};
         // The pitch doubles below 12 px on boards and below 8 px (sheet grid 2.54 mm) on sheets.
@@ -614,7 +620,7 @@ async function gridLod(page) {
 // anchor (the lower-left hotspot) on the wire it is dropped on and joins that net.
 async function wireEnds(page) {
   const setup = () => page.evaluate(async () => {
-    const h = AtriumNavHost, p = Atrium.project("Wire ends"), d = p.documents[0];
+    const h = WaffleNavHost, p = Waffle.project("Wire ends"), d = p.documents[0];
     d.grid = 2.54;
     d.items = [{id: "a", kind: "wire", points: [[0, 0], [25.4, 0]]}, {id: "b", kind: "wire", points: [[25.4, 0], [25.4, 10.16]]},
       {id: "c", kind: "wire", points: [[0, 15.24], [25.4, 15.24]]}, {id: "L", kind: "netlabel", text: "SIG", x: 5.08, y: 0}];
@@ -623,19 +629,19 @@ async function wireEnds(page) {
     await h.prepareLaunch();
     h.view().restoreCamera({...h.view().camera(), cx: 12.7, cy: 7, scale: 18}); h.redraw();
   });
-  const at = w => page.evaluate(w => { const c = AtriumNavHost.canvas().getBoundingClientRect(), s = AtriumNavHost.view().worldToScreen(w); return [c.left + s[0], c.top + s[1]]; }, w);
+  const at = w => page.evaluate(w => { const c = WaffleNavHost.canvas().getBoundingClientRect(), s = WaffleNavHost.view().worldToScreen(w); return [c.left + s[0], c.top + s[1]]; }, w);
   const drag = async (from, to) => { await page.mouse.move(...await at(from)); await page.mouse.down(); const b = await at(to); await page.mouse.move(b[0], b[1], {steps: 6}); await page.mouse.up(); };
   const state = () => page.evaluate(() => {
-    const h = AtriumNavHost, items = h.doc().items, nets = Atrium.connectivity(h.doc(), h.defs()).byWire, L = items.find(i => i.id === "L");
+    const h = WaffleNavHost, items = h.doc().items, nets = Waffle.connectivity(h.doc(), h.defs()).byWire, L = items.find(i => i.id === "L");
     return {a: items.find(i => i.id === "a").points, b: items.find(i => i.id === "b").points, nets: Object.fromEntries(["a", "b", "c"].map(id => [id, nets.get(id)])), label: [L.x, L.y]};
   });
   for (const selected of [false, true]) {
-    await setup(); if (selected) await page.evaluate(() => AtriumNavHost.select(["a"]));
+    await setup(); if (selected) await page.evaluate(() => WaffleNavHost.select(["a"]));
     await drag([25.4, 0], [30.48, -5.08]);
     const s = await state();
     assert.deepEqual([s.a.at(-1), s.b[0]], [[30.48, -5.08], [30.48, -5.08]], `the joint follows a ${selected ? "selected" : "directly grabbed"} wire end`);
     assert.equal(s.nets.b, s.nets.a, "the joined wires stay one net");
-    await page.evaluate(() => AtriumNavHost.act("undo"));
+    await page.evaluate(() => WaffleNavHost.act("undo"));
     const u = await state();
     assert.deepEqual([u.a, u.b], [[[0, 0], [25.4, 0]], [[25.4, 0], [25.4, 10.16]]], "one undo step restores both wires");
   }
@@ -649,7 +655,7 @@ async function wireEnds(page) {
 // A bend made by a component drag remains elastic across committed edits.
 async function wireStretch(page) {
   await page.evaluate(async () => {
-    const A = Atrium, h = AtriumNavHost, def = AtriumParts.catalogue.find(d => d.id === "std-c");
+    const A = Waffle, h = WaffleNavHost, def = WaffleParts.catalogue.find(d => d.id === "std-c");
     const p = A.project("Stretchable wires", [def]), d = p.documents[0];
     d.grid = 1;
     const part = A.instantiate(p, def, [0, 0], 90);
@@ -666,12 +672,12 @@ async function wireStretch(page) {
     h.view().restoreCamera({...h.view().camera(), cx:0, cy:0, scale:23}); h.redraw();
   });
   const state = () => page.evaluate(() => {
-    const h = AtriumNavHost, d = h.doc(), nets = Atrium.connectivity(d, h.defs());
+    const h = WaffleNavHost, d = h.doc(), nets = Waffle.connectivity(d, h.defs());
     return {items:d.items, nets:[...nets.byPin, ...nets.byWire].sort(), selection:h.selection(), steps:h.undoSteps().history.length};
   });
   const move = async at => {
     const [x, y] = await page.evaluate(at => {
-      const h = AtriumNavHost, r = h.canvas().getBoundingClientRect(), [x, y] = h.view().worldToScreen(at);
+      const h = WaffleNavHost, r = h.canvas().getBoundingClientRect(), [x, y] = h.view().worldToScreen(at);
       return [r.left + x, r.top + y];
     }, at);
     await page.mouse.move(x, y, {steps:6});
@@ -696,9 +702,9 @@ async function wireStretch(page) {
   assert.deepEqual(item(away, "tap"), item(before, "tap"));
   assert.deepEqual(item(away, "straight").points.at(-1), item(before, "straight").points.at(-1));
   assert.deepEqual(item(away, "bent").points.slice(0, 2), item(before, "bent").points.slice(0, 2));
-  await page.evaluate(() => AtriumNavHost.act("undo"));
+  await page.evaluate(() => WaffleNavHost.act("undo"));
   assert.deepEqual(await state(), before);
-  await page.evaluate(() => AtriumNavHost.act("redo"));
+  await page.evaluate(() => WaffleNavHost.act("redo"));
   assert.deepEqual(await state(), away);
   const edited = await drag([-8, -8], [-8, -10]);
   assert.notDeepEqual(item(edited, "unrelated"), item(before, "unrelated"));
@@ -708,26 +714,26 @@ async function wireStretch(page) {
   assert.deepEqual(back.nets, before.nets);
   assert.deepEqual(back.selection, before.selection);
   assert.equal(back.steps, edited.steps + 1);
-  await page.evaluate(() => AtriumNavHost.act("undo"));
+  await page.evaluate(() => WaffleNavHost.act("undo"));
   assert.deepEqual((await state()).items, edited.items);
-  await page.evaluate(() => AtriumNavHost.act("redo"));
+  await page.evaluate(() => WaffleNavHost.act("redo"));
   assert.deepEqual(await state(), back);
 }
 
 async function fitDocument(page) {
   await page.evaluate(async () => {
-    await AtriumLazy.need(["AtriumCamera", "AtriumContextMenu"]);
-    AtriumCamera.setPref("camera.animate", false);
-    const host = AtriumNavHost, project = Atrium.project("Document fit");
+    await WaffleLazy.need(["WaffleCamera", "WaffleContextMenu"]);
+    WaffleCamera.setPref("camera.animate", false);
+    const host = WaffleNavHost, project = Waffle.project("Document fit");
     const board = project.documents.find(d => d.kind === "pcb");
     board.outline = [[0, 0], [20, 0], [20, 10], [0, 10]];
     board.items = [{id: "outlying-silk", kind: "graphic", layer: "Silk", width: 10, points: [[39, 4], [40, 4]]}];
     await host.replaceProject(project, {force: true, dirty: false});
     host.selectDocument(board.id);
   });
-  const read = () => page.evaluate(() => AtriumNavHost.view().camera());
+  const read = () => page.evaluate(() => WaffleNavHost.view().camera());
   const reset = () => page.evaluate(() => {
-    const host = AtriumNavHost, view = host.view();
+    const host = WaffleNavHost, view = host.view();
     view.restoreCamera({...view.camera(), cx: 0, cy: 0, scale: 8});
     host.redraw();
   });
@@ -748,7 +754,7 @@ async function fitDocument(page) {
   assert.deepEqual(await read(), expected);
   await reset();
   const canvas = await page.evaluate(() => {
-    const rect = AtriumNavHost.canvas().getBoundingClientRect();
+    const rect = WaffleNavHost.canvas().getBoundingClientRect();
     return [rect.left + 20, rect.top + 20];
   });
   await page.mouse.click(...canvas, {button: "right"});
@@ -756,22 +762,22 @@ async function fitDocument(page) {
   await page.locator('.nav-menu-portal [data-menu-action="fit-document"]').click();
   assert.deepEqual(await read(), expected);
   await reset();
-  await page.evaluate(() => AtriumNavHost.act("command-palette"));
-  const palette = page.getByRole("dialog", {name: "Command palette"});
+  await page.evaluate(() => WaffleNavHost.act("command-palette"));
+  const palette = page.getByRole("dialog", {name: "Quick Search"});
   await palette.getByRole("combobox").fill("Fit Document");
   await palette.getByRole("option").filter({hasText: "Fit Document"}).click();
   await palette.waitFor({state: "hidden"});
   assert.deepEqual(await read(), expected);
 
-  const registration = await page.evaluate(() => AtriumKeymap.documentFitRegistration());
+  const registration = await page.evaluate(() => WaffleKeymap.documentFitRegistration());
   assert.deepEqual(registration, {title: "Fit Document", key: "0", action: "fit-document"});
   assert.deepEqual(await call(registration.action), expected, "the native bridge action reaches the document camera");
 
-  await page.evaluate(() => AtriumLazy.need("AtriumKeymapPresets"));
+  await page.evaluate(() => WaffleLazy.need("WaffleKeymapPresets"));
   const shortcut = async preset => {
     await reset();
     await page.evaluate(preset => {
-      const keymap = AtriumKeymap, canvas = AtriumNavHost.canvas();
+      const keymap = WaffleKeymap, canvas = WaffleNavHost.canvas();
       keymap.setPlatform(true);
       keymap.setPreset(preset);
       canvas.focus();
@@ -781,19 +787,19 @@ async function fitDocument(page) {
   };
   for (const preset of ["altium", "classic", "kicad", "vscode", "allegro", "modern"])
     assert.deepEqual(await shortcut(preset), expected, preset + " uses the document camera");
-  await page.evaluate(() => AtriumKeymap.setBindings("fit", ["Meta+0"]));
+  await page.evaluate(() => WaffleKeymap.setBindings("fit", ["Meta+0"]));
   try {
     assert.equal((await shortcut("altium")).cx, 20, "the native keyboard equivalent still honors user bindings");
   } finally {
-    await page.evaluate(() => AtriumKeymap.resetCommand("fit"));
+    await page.evaluate(() => WaffleKeymap.resetCommand("fit"));
   }
 }
 
 async function regionDrag(page) {
   await page.evaluate(async () => {
-    const host = AtriumNavHost, project = Atrium.project("Curved region drag");
+    const host = WaffleNavHost, project = Waffle.project("Curved region drag");
     const board = project.documents.find(d => d.kind === "pcb");
-    const shape = AtriumBoardShape;
+    const shape = WaffleBoardShape;
     const outline = [shape.arc([0, 0], 2, 0, 0, true)];
     const holes = [[shape.arc([0, 0], .5, 0, 0, false)]];
     const points = shape.flattenContour(outline);
@@ -803,19 +809,19 @@ async function regionDrag(page) {
     await host.replaceProject(project, {force: true, dirty: false});
     host.selectDocument(board.id);
     host.setPref("pcb.smartGuides", false);
-    await AtriumLazy.need("AtriumPCBEdit");
-    AtriumPCBEdit.setSnap("grid", true);
-    AtriumPCBEdit.setSnap("objects", false);
+    await WaffleLazy.need("WafflePCBEdit");
+    WafflePCBEdit.setSnap("grid", true);
+    WafflePCBEdit.setSnap("objects", false);
     host.select(["region"]);
   });
 
   const state = () => page.evaluate(() => {
-    const host = AtriumNavHost, region = host.doc().items[0];
-    return {region, exact: AtriumBoardShape.regionOf(region), steps: host.undoSteps().history.length};
+    const host = WaffleNavHost, region = host.doc().items[0];
+    return {region, exact: WaffleBoardShape.regionOf(region), steps: host.undoSteps().history.length};
   });
   const move = async at => {
     const [x, y] = await page.evaluate(at => {
-      const host = AtriumNavHost, box = host.canvas().getBoundingClientRect();
+      const host = WaffleNavHost, box = host.canvas().getBoundingClientRect();
       const [x, y] = host.view().worldToScreen(at);
       return [box.left + x, box.top + y];
     }, at);
@@ -836,19 +842,19 @@ async function regionDrag(page) {
   await page.mouse.up();
   const after = await state();
   const authored = await page.evaluate(({region}) => {
-    Atrium.moveItem(region, 3, 2);
+    Waffle.moveItem(region, 3, 2);
     return region;
   }, before);
   assert.equal(after.steps, before.steps + 1);
   assert.deepEqual(after.region.points, authored.points);
-  await page.evaluate(() => AtriumNavHost.act("undo"));
+  await page.evaluate(() => WaffleNavHost.act("undo"));
   assert.deepEqual(await state(), before, "Undo restores the entire exact region");
   assert.deepEqual(after.exact, authored.regionShape, "the dragged arc and cutout match the one-shot move");
 }
 
 async function findSimilarProjection(page) {
   await page.evaluate(async () => {
-    const host = AtriumNavHost, project = Atrium.project("Find Similar");
+    const host = WaffleNavHost, project = Waffle.project("Find Similar");
     const board = project.documents.find(d => d.kind === "pcb");
     board.outline = [[-10, -10], [10, -10], [10, 10], [-10, 10]];
     board.items = [
@@ -863,12 +869,12 @@ async function findSimilarProjection(page) {
   });
   const dialog = page.getByRole("dialog", {name: "Find Similar Objects"});
   async function open(id) {
-    await page.evaluate(id => { AtriumNavHost.select([id]); AtriumNavHost.act("find-similar"); }, id);
+    await page.evaluate(id => { WaffleNavHost.select([id]); WaffleNavHost.act("find-similar"); }, id);
     await dialog.waitFor();
   }
   async function choose() {
     await dialog.getByRole("button", {name: "Select", exact: true}).click();
-    return page.evaluate(() => AtriumNavHost.selection());
+    return page.evaluate(() => WaffleNavHost.selection());
   }
   await open("layerless");
   const layer = dialog.getByRole("combobox", {name: "Layer match"});

@@ -9,7 +9,7 @@ const assert = require("node:assert/strict");
 for (const m of ["model", "parts", "pcb-appearance", "pcb-pours", "stackup", "board-shape", "rigid-flex", "zip", "fab-outputs", "step-export", "flex-fold", "step-import", "collision-3d",
   "pcb-edit", "mcad-xml", "mcad", "mcad-idx", "mcad-step"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 require("./mcad-board.js");
-const S = AtriumSTEP, MC = AtriumMCAD, ST = AtriumMCADStep;
+const S = WaffleSTEP, MC = WaffleMCAD, ST = WaffleMCADStep;
 const L = (a, b) => ({a, b});
 const rect = (x0, y0, x1, y1, ccw = true) => { const P = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], Q = ccw ? P : P.slice().reverse(); return Q.map((p, i) => L(p, Q[(i + 1) % 4])); };
 
@@ -86,7 +86,7 @@ assert.ok(enc.triangles > 50 && enc.bbox[0] === -3 && enc.bbox[5] === 11, JSON.s
   assert.deepEqual(MC.compare(p, d, same).map(x => x.label), []);
   // The ME widens the board to 70 mm, moves the 3.2 mm hole and adds a 2.5 mm hole.
   const q = mcadBoard(), e = q.documents[0];
-  AtriumBoardShape.apply(e, {contour: [AtriumBoardShape.line([0, 0], [70, 0]), AtriumBoardShape.line([70, 0], [70, 40]), AtriumBoardShape.line([70, 40], [0, 40]), AtriumBoardShape.line([0, 40], [0, 0])],
+  WaffleBoardShape.apply(e, {contour: [WaffleBoardShape.line([0, 0], [70, 0]), WaffleBoardShape.line([70, 0], [70, 40]), WaffleBoardShape.line([70, 40], [0, 40]), WaffleBoardShape.line([0, 40], [0, 0])],
     cutouts: d.boardShape.cutouts}, "mcad");
   e.items.find(i => i.id === "h1").x = 6;
   e.items.push({id: "h7", kind: "pad", number: "", x: 66, y: 20, w: 2.5, h: 2.5, drill: 2.5, shape: "round", layer: "Multi", net: "", plated: false});

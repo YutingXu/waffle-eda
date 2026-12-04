@@ -1,5 +1,5 @@
 "use strict";
-// Generic parts (app/library/generic-parts.js) and parametric connectors (app/library/connector-gen.js):
+// Generic parts (app/packages/library/generic-parts.js) and parametric connectors (app/packages/library/connector-gen.js):
 // 1. engineering-notation values and E-series hints;
 // 2. footprint and IPC goldens for representative packages (tests/goldens/generic-parts.json);
 // 3. deterministic definitions, shared per package, and identical Gerber / BOM / pick-and-place
@@ -12,19 +12,19 @@
 // 9. the MCP entry point (headless).
 // Fixtures: synthetic, built here. Golden refresh: GENERIC_GOLDEN=emit prints the file to stdout.
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
-globalThis.CFB = require("../../app/vendor/cfb.min.js");
+globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const m of ["model", "parts", "sch-objects", "hierarchy", "board-shape", "board-shape-sources", "stackup", "query", "viastack", "rooms", "component-classes", "pcb-pours", "polygon-pour",
   "rules", "pcb-text-rich", "pcb-text", "pcb-draw", "pcb-appearance", "zip", "import-link", "source-file", "sch-import", "altium-rules", "pcb-import", "io",
   "library-panel", "footprint-wizard", "footprint-packages", "dynamic-symbol", "bom", "fab-outputs", "kicad-export", "kicad-schematic", "sexpr", "import-kicad", "altium-export",
   "generic-parts", "connector-gen"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const A = Atrium, GP = AtriumGenericParts, CG = AtriumConnectorGen, DS = AtriumDynamicSymbol, B = AtriumBOM, F = AtriumFabOutputs;
+const A = Waffle, GP = WaffleGenericParts, CG = WaffleConnectorGen, DS = WaffleDynamicSymbol, B = WaffleBOM, F = WaffleFabOutputs;
 {
   const d = GP.make({family: "connector", type: "jst", rows: 2, cols: 3, pitch: 2, orientation: "right-angle", mount: "smd"});
   const pads = d.footprint.pads.filter(p => p.number);
   const centres = pads.map(p => p.x + "," + p.y + "," + (p.layer || "Top"));
   assert.equal(pads.length, 6);
   assert.equal(new Set(centres).size, pads.length);
-  assert.equal(AtriumLibrary.checkFootprint(d.footprint).filter(i => i.level === "error").length, 0);
+  assert.equal(WaffleLibrary.checkFootprint(d.footprint).filter(i => i.level === "error").length, 0);
   for (const pad of pads) assert.ok(pad.y-pad.h/2>=d.footprint.courtyard[1],"courtyard covers both rows");
 }
 
@@ -71,7 +71,7 @@ const CONNECTORS = [{type: "header", rows: 1, cols: 6}, {type: "header", rows: 2
 const fpSummary = fp => JSON.parse(JSON.stringify({name: fp.name, height: fp.height ?? null, courtyard: fp.courtyard, pads: fp.pads.map(p => [p.number, p.x, p.y, p.w, p.h, p.drill || 0, p.shape, p.layer || ""]),
   ipc: fp.ipc ? {name: fp.ipc.name, family: fp.ipc.family, Z: fp.ipc.Z, G: fp.ipc.G, X: fp.ipc.X} : null, body: !!fp.shapes.find(s => s.layer === "Mechanical 13" && (s.closed || s.kind === "circle"))}));
 {
-  const L = AtriumLibrary;
+  const L = WaffleLibrary;
   for (const fam of GP.ORDER) for (const pkg of GP.FAMILIES[fam].packages) {
     const d = GP.make({family: fam, package: pkg});
     assert.ok(L.validateDef(d, {footprintWarnings: false}).ok, fam + " " + pkg);
@@ -90,8 +90,8 @@ const fpSummary = fp => JSON.parse(JSON.stringify({name: fp.name, height: fp.hei
     assert.equal(d.symbol.pins.length, c.rows === undefined ? (c.type === "box" ? 2 : 1) * c.cols : c.rows * c.cols);
   }
   // Generated silk clears every built-in fab preset's minimum line (DFM "Small silkscreen").
-  require("../../app/formats/fab-presets.js"); require("../../app/fab-presets/jlcpcb.js"); require("../../app/formats/fab-profiles.js");
-  for (const f of AtriumFabProfiles.list().filter(f => f.builtin)) assert.ok(GP.SILK_W >= (f.silkWidth || 0), "silk width vs " + f.id);
+  require("../../app/packages/fab-outputs/fab-presets.js"); require("../../app/packages/fab-outputs/presets/jlcpcb.js"); require("../../app/packages/fab-outputs/fab-profiles.js");
+  for (const f of WaffleFabProfiles.list().filter(f => f.builtin)) assert.ok(GP.SILK_W >= (f.silkWidth || 0), "silk width vs " + f.id);
   // silkWidth: raised from 0.12 to 0.18 mm on 2026-11-19 so new boards pass DFM on JLCPCB (0.153) and
   // Eurocircuits class 6 (0.17); the pad, courtyard and IPC goldens did not change.
   const golden = {silkWidth: GP.SILK_W, packages: REPRESENTATIVE.map(([f, p]) => ({family: f, package: p, id: GP.make({family: f, package: p}).id, ...fpSummary(GP.make({family: f, package: p}).footprint)})),
@@ -259,7 +259,7 @@ function board() {
   d.footprint.pads[0].w += .1;
   assert.equal(GP.check(back).find(c => c.def_id === d.id).state, "customised");
   // Export as ordinary components.
-  const K = AtriumKiCad, KS = AtriumKiCadSchematic, I = AtriumImportFormats;
+  const K = WaffleKiCad, KS = WaffleKiCadSchematic, I = WaffleImportFormats;
   const brd = K.exportBoard(p, p.documents[1]).content, sheet = KS.exportSheet(p, p.documents[0]).content;
   assert.ok(brd.includes("RESC1608X55N") && sheet.includes("4.7 kΩ"));
   assert.ok(!/generic/.test(brd.replace(/Generic/g, "")), "nothing generator-specific in the KiCad board");
@@ -268,9 +268,9 @@ function board() {
   assert.equal(rb.documents[0].items.filter(i => i.kind === "part").length, 8);
   assert.equal(rs.documents[0].items.filter(i => i.kind === "part").length, 8);
   assert.ok(rs.documents[0].items.some(i => i.kind === "part" && i.value === "4.7 kΩ"));
-  const X = AtriumAltiumExport.exportProject(p);
+  const X = WaffleAltiumExport.exportProject(p);
   assert.ok(X.files.length >= 2);
-  const again = AtriumAltiumExport.exportProject(p);
+  const again = WaffleAltiumExport.exportProject(p);
   assert.deepEqual(again.files.map(f => f.content), X.files.map(f => f.content), "Altium export is deterministic");
 }
 
@@ -293,7 +293,7 @@ function board() {
 }
 // ------------------------------------------------------------ placement: the definition only stays when a part uses it
 {
-  require("../../app/library/generic-parts-ui.js");
+  require("../../app/packages/library/generic-parts-ui.js");
   const sheet = A.sheet("schematic", "Sheet 1"), p = {format: "atrium", version: 1, name: "Place", units: "mm", library: [], documents: [sheet]};
   let tool = "select";
   const host = {project: () => p, doc: () => sheet, derive(fn) { fn(); }, info() {}, tool: () => tool, selectDocument() {}, placeDef() { tool = "place"; return true; }};
@@ -301,7 +301,7 @@ function board() {
     let check;
     const schedule = globalThis.setTimeout;
     globalThis.setTimeout = callback => { check = callback; return 1; };
-    try { AtriumGenericPartsUI.startPlace(host, {family: "resistor", value: "4k7", package: "0603"}); }
+    try { WaffleGenericPartsUI.startPlace(host, {family: "resistor", value: "4k7", package: "0603"}); }
     finally { globalThis.setTimeout = schedule; }
     assert.equal(p.library.length, 1, "the ghost needs the definition while placing");
     if (placed) sheet.items.push({...A.instantiate(p, p.library[0], [10, 10]), kind: "part"});
@@ -313,8 +313,8 @@ function board() {
 }
 // ------------------------------------------------------------ polarity marks and library health of every generator output
 {
-  require("../../app/library/library-store.js");
-  const S = AtriumLibraryStore;
+  require("../../app/packages/library/library-store.js");
+  const S = WaffleLibraryStore;
   // A polarised part's silk marks pad 1: mirroring the silk across the axis between pads 1 and 2 must not give it back.
   // The 0603 LED named pin 1 K with both ends drawn alike; tantalum chips (pin 1 +) had no mark either.
   const key = s => JSON.stringify(s.kind === "circle" ? ["c", +s.x.toFixed(3), +s.y.toFixed(3), s.r] : ["p", s.points.map(q => [+q[0].toFixed(3), +q[1].toFixed(3)]).sort((a, b) => a[0] - b[0] || a[1] - b[1])]);

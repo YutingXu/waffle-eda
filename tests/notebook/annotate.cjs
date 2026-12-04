@@ -2,8 +2,8 @@
 // Annotate Schematics: ordering, incremental/reset/duplicate handling, locks,
 // sheet options, multi-unit packages and back-annotation to the linked board.
 const assert=require("node:assert/strict");
-require("../../app/core/model.js");require("../../app/library/parts.js");require("../../app/schematic/eco.js");require("../../app/notebook/annotate.js");
-const A=Atrium,N=AtriumAnnotate,E=AtriumECO;
+require("../../app/kernel/model/model.js");require("../../app/packages/library/parts.js");require("../../app/packages/eco-netlist/eco.js");require("../../app/packages/annotate/annotate.js");
+const A=Waffle,N=WaffleAnnotate,E=WaffleECO;
 const parts=d=>d.items.filter(i=>i.kind==="part");
 const byRef=(d,ref)=>parts(d).find(i=>i.ref===ref);
 const seq=r=>r.rows.map(x=>x.current+">"+x.proposed).join(" ");
@@ -14,7 +14,7 @@ assert.equal(N.prefixOf("R4_B",null,"_B"),"R");assert.equal(N.prefixOf("",{prefi
 
 // The sample is already annotated: an incremental update proposes nothing.
 {
-  const p=AtriumParts.example(),r=N.plan(p,{});
+  const p=WaffleParts.example(),r=N.plan(p,{});
   assert.equal(r.rows.length,7);assert.equal(r.changes.length,0);assert.deepEqual(r.duplicates,[]);
   // Designator locations use model coordinates, where y grows down the screen.
   const loc=Object.fromEntries(r.rows.map(x=>[x.current,x.location]));
@@ -40,7 +40,7 @@ assert.equal(N.prefixOf("R4_B",null,"_B"),"R");assert.equal(N.prefixOf("",{prefi
 
 // Order semantics on a 3 × 3 grid, one part per zone.
 function grid(){
-  const p=A.project("Grid",AtriumParts.catalogue),[s]=p.documents;
+  const p=A.project("Grid",WaffleParts.catalogue),[s]=p.documents;
   for(const x of [20,60,100])for(const y of [20,60,100])
     s.items.push({id:"p"+x+"-"+y,kind:"part",def:"std-r",ref:"R?",value:"1k",x,y,angle:0,refAt:[0,0],link:"l"+x+"-"+y,pinNets:{}});
   return p;
@@ -88,7 +88,7 @@ function grid(){
 
 // Duplicates: the first part in processing order keeps its designator.
 {
-  const p=AtriumParts.example(),[s]=p.documents;
+  const p=WaffleParts.example(),[s]=p.documents;
   byRef(s,"R2").ref="R1";byRef(s,"C2").ref="C1";
   const r=N.plan(p,{action:"none"});
   assert.deepEqual(r.duplicates,["C1","R1"]);
@@ -107,7 +107,7 @@ function grid(){
 
 // Accepting renames the schematic and back-annotates linked board footprints in one mutation.
 {
-  const p=AtriumParts.example(),[s,b]=p.documents;
+  const p=WaffleParts.example(),[s,b]=p.documents;
   const r=N.plan(p,{order:"across-down",action:"annotate"});
   assert.deepEqual(r.changes.map(x=>x.current+">"+x.proposed),["C2>C1","C1>C2"]);
   const back=N.backAnnotation(p,r.changes,b.id);
@@ -136,7 +136,7 @@ function grid(){
 
 // Board renames that would collide are dropped with a note; "?" never reaches the board.
 {
-  const p=AtriumParts.example(),[s,b]=p.documents;
+  const p=WaffleParts.example(),[s,b]=p.documents;
   b.items.find(i=>i.id==="b-C2").designatorLocked=true;
   const r=N.plan(p,{order:"across-down",action:"annotate"}),back=N.backAnnotation(p,r.changes,"*");
   assert.deepEqual(back.rows,[]);
@@ -155,7 +155,7 @@ function grid(){
 
 // Multi-unit packages (optional item.unit, def.unitCount).
 {
-  const p=A.project("Units",AtriumParts.catalogue),[s]=p.documents,def=p.library.find(d=>d.id==="std-opamp");def.unitCount=2;
+  const p=A.project("Units",WaffleParts.catalogue),[s]=p.documents,def=p.library.find(d=>d.id==="std-opamp");def.unitCount=2;
   const add=(id,ref,unit,x)=>s.items.push({id,kind:"part",def:"std-opamp",ref,value:"",x,y:20,angle:0,refAt:[0,0],unit,pinNets:{}});
   add("a","U?",1,10);add("b","U?",2,20);add("c","U?",1,80);
   assert.deepEqual(N.plan(p,{order:"across-down"}).rows.map(x=>x.proposed),["U1","U1","U2"]);

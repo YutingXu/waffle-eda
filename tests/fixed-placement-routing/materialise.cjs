@@ -6,5 +6,5 @@ const {strip} = require("./strip.cjs");
 const [id, output] = process.argv.slice(2), entry = entries.find(b => b.id === id);
 if (!entry || !output?.endsWith(".waffle")) throw Error("Usage: node materialise.cjs BOARD NEW_FILE.waffle");
 const p = strip(imported(read(entry),id));
-Atrium.validate(p);
+Waffle.validate(p);
 fs.writeFileSync(output,JSON.stringify(p,null,2)+"\n",{flag:"wx"});

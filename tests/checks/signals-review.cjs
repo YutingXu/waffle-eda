@@ -5,7 +5,7 @@
 // old regexes knew stay rails; undo across adoption; the cost of a rule query with a store (headless).
 const assert = require("node:assert/strict");
 for (const f of ["model", "net-intent", "query", "rules", "signals"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
-const S = AtriumSignals, R = AtriumRules;
+const S = WaffleSignals, R = WaffleRules;
 const part = (ref, pinNets) => ({id: "p-" + ref, kind: "part", ref, def: "d", value: "", x: 0, y: 0, pinNets});
 const ic = (ref, nets) => part(ref, Object.fromEntries(nets.map((n, i) => [String(i + 1), n])));
 const mk = () => ({id: "b1", kind: "pcb", name: "B", items: [ic("U1", ["USB_P", "USB_N", "X", "Y", "Z"]), ic("J1", ["USB_P", "USB_N", "X", "Y", "Z"])]});
@@ -13,7 +13,7 @@ const rules = extra => R.validate(R.normalize({...R.migrate(null), ...extra}));
 const proj = b => S.attach({format: "atrium", documents: [b], library: []});
 const adopt = p => S.edit(p, st => { st.tags.push({name: "Other"}); });
 
-// Class edits (an importer's or an editor's class view) go through AtriumSignals.applyClasses.
+// Class edits (an importer's or an editor's class view) go through WaffleSignals.applyClasses.
 const classes = (p, b, keys) => S.applyClasses(p, b, keys);
 {
   // #1 A net class and a pair class of one name are one tag; adding a net to the net class keeps the pair
@@ -81,7 +81,7 @@ const classes = (p, b, keys) => S.applyClasses(p, b, keys);
   assert.deepEqual(M.signals.find(s => s.name === "S2").legs[0].nets, ["SIG2"], "VBATT is a rail");
   assert.deepEqual(M.signals.find(s => s.name === "D").legs[0].nets, ["D1"], "a bussed network (pin 1 on VIO) joins nothing");
   assert.deepEqual(S.series(b.items.find(i => i.ref === "RN1")), []);
-  for (const n of ["VBATT", "V_BAT", "+BATT", "VUSB", "V_USB", "VIO"]) assert.ok(AtriumNetIntent.isRail(n), n);
+  for (const n of ["VBATT", "V_BAT", "+BATT", "VUSB", "V_USB", "VIO"]) assert.ok(WaffleNetIntent.isRail(n), n);
 }
 {
   // Undo across adoption: the project as it was (no store) reads as before and saves as is.

@@ -3,7 +3,7 @@
 // rounded corner and a rectangular cutout, three components (one on the bottom, one locked), a plated
 // and a non-plated mounting hole, a component keep-out with a height and a copper keep-out.
 globalThis.mcadBoard = function mcadBoard() {
-  const A = Atrium, BS = AtriumBoardShape;
+  const A = Waffle, BS = WaffleBoardShape;
   const body = (w, h, height) => ({kind: "path", layer: "Mechanical 13", closed: true, points: [[-w / 2, -h / 2], [w / 2, -h / 2], [w / 2, h / 2], [-w / 2, h / 2]]});
   const lib = [
     {id: "res", name: "R0603", prefix: "R", footprint: {name: "R0603", pads: [{number: "1", x: -0.8, y: 0, w: 0.8, h: 0.9}, {number: "2", x: 0.8, y: 0, w: 0.8, h: 0.9}], shapes: [body(1.6, 0.8)], height: 0.5}},

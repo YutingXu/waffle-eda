@@ -1,7 +1,7 @@
 "use strict";
 const assert=require("node:assert/strict");
 for(const m of ["model","parts","sch-objects","mcad-xml","notebook-image-format","notebook-images"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
-const I=AtriumNotebookImages, F=AtriumNotebookImageFormat;
+const I=WaffleNotebookImages, F=WaffleNotebookImageFormat;
 const ref={sha256:"a".repeat(64),mediaType:"image/png",byteLength:10};
 const row={id:"photo",kind:"image",x:13,y:-4,w:33,h:17,extent:[300,210],name:"Board.png",asset:ref,crop:[100000,120000,700000,870000],angle:30};
 assert(I.valid(row));
@@ -26,9 +26,9 @@ assert(I.valid(unknownExtent));
 for(const extent of [null,[0,210],[NaN,210]])assert(!I.valid({...unknownExtent,extent}));
 const pdf={...ref,mediaType:"application/pdf"},clip={source:pdf,page:2,name:"Datasheet.pdf",region:[100000,200000,400000,600000]};
 assert(I.valid({...row,clip}));assert(!I.valid({...row,clip:{...clip,page:0}}));
-const model=AtriumParts.example(),sheet=model.documents.find(d=>d.kind==="schematic"),defs=new Map(model.library.map(d=>[d.id,d]));
-const pins=()=>JSON.stringify([...Atrium.connectivity(sheet,defs).byPin]);
-const before=pins();sheet.items.push(row,mark);Atrium.validate(model);assert.equal(pins(),before);
+const model=WaffleParts.example(),sheet=model.documents.find(d=>d.kind==="schematic"),defs=new Map(model.library.map(d=>[d.id,d]));
+const pins=()=>JSON.stringify([...Waffle.connectivity(sheet,defs).byPin]);
+const before=pins();sheet.items.push(row,mark);Waffle.validate(model);assert.equal(pins(),before);
 const svg=t=>new TextEncoder().encode(t);
 const ns=' xmlns="http://www.w3.org/2000/svg" width="40" height="10"';
 const safe=F.info(svg('<svg'+ns+'><rect width="40" height="10" fill="#dd2244"/></svg>'));assert.deepEqual(safe.extent,[40,10]);
@@ -50,8 +50,8 @@ async function pinnedSession(){
     return Promise.resolve({assetRef,bytes:new Uint8Array(assetRef.byteLength)});
   }};
   let current=initiating;
-  globalThis.AtriumNavHost={folderProject:()=>current};
-  globalThis.AtriumNotebookMedia={decode:async(bytes,assetRef)=>({
+  globalThis.WaffleNavHost={folderProject:()=>current};
+  globalThis.WaffleNotebookMedia={decode:async(bytes,assetRef)=>({
     width:1,height:1,bitmap:{},rgba:new Uint8Array(4),close:()=>released.push(assetRef.sha256)
   })};
   const project={documents:[{id:"sheet",items:[row,{...row,id:"second",asset:secondRef}]}]};

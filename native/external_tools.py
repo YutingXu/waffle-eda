@@ -1,7 +1,7 @@
 """External programs for run:external connector extensions (Linux host; macOS and Windows mirror it).
 
 The user chooses each program: a native file picker, or a detected install path confirmed in a native
-dialog (app/native-bridge/external-tools.js lists the candidates; probe() only says which exist). The page names a
+dialog (app/shell/project-io-staging/external-tools.js lists the candidates; probe() only says which exist). The page names a
 tool by id and never passes a path to run.
 
 Approval (approval_needed / record_approval; the window shows the dialog). An approval is kept for one
@@ -148,7 +148,7 @@ def probe(paths):
 
 
 def check_run(run):
-    """Validate a run request from the page (AtriumAPI.cleanExternalRun already checked it there)."""
+    """Validate a run request from the page (WaffleAPI.cleanExternalRun already checked it there)."""
     if not isinstance(run, dict):
         raise ToolError("Invalid external tool request.")
     tool_id = _text(run.get("tool"), 64)

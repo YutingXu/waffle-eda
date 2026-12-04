@@ -6,13 +6,13 @@
 // test adds real Worker isolation and termination of synchronous infinite loops.
 const assert=require("node:assert/strict");
 const fs=require("node:fs");
-require("../../app/core/model.js");require("../../app/library/parts.js");require("../../app/core/spatial.js");require("../../app/checks/altium-rules.js");
-require("../../app/checks/rules.js");require("../../app/checks/connectivity.js");require("../../app/core/zip.js");require("../../app/editor/keymap.js");require("../../app/automation/proposal.js");
-require("../../app/core/atrium-api.js");require("../../app/workers/extension-host-worker.js");require("../../app/extension-host/extensions.js");require("../../app/automation/scripting.js");
+require("../../app/kernel/model/model.js");require("../../app/packages/library/parts.js");require("../../app/kernel/model/spatial.js");require("../../app/packages/drc/altium-rules.js");
+require("../../app/packages/drc/rules.js");require("../../app/packages/connectivity/connectivity.js");require("../../app/shared/encoding-crypto/zip.js");require("../../app/shell/commands-keymap/keymap.js");require("../../app/kernel/transactions/proposal.js");
+require("../../app/kernel/runtime/atrium-api.js");require("../../app/kernel/runtime/extension-host-worker.js");require("../../app/shell/extension-host/extensions.js");require("../../app/shell/commands-keymap/scripting.js");
 require("../../app/extensions/manifests.js");
-require("../../app/checks/diagnostics.js");
-const A=Atrium,X=AtriumExtensions;
-const loadedBuiltins=()=>AtriumBuiltinExtensionManifests.map(({manifest})=>manifest.id).filter(id=>
+require("../../app/shell/problems-diagnostics/diagnostics.js");
+const A=Waffle,X=WaffleExtensions;
+const loadedBuiltins=()=>WaffleBuiltinExtensionManifests.map(({manifest})=>manifest.id).filter(id=>
   !!require.cache[require.resolve("../../app/extensions/packages/"+id+".js")]);
 const root=__dirname+"/../../extensions/examples/";
 const read=p=>String(fs.readFileSync(root+p,"utf8"));
@@ -23,7 +23,7 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
 const {realmWorker,realms,__enc,__dec}=require("./extension-realm.js");
 
 // ----------------------------------------------- an editor-like host and a consent stub
-let project=AtriumParts.example(),current=project.documents.find(d=>d.kind==="pcb").id,selection=new Set(),revision=0;
+let project=WaffleParts.example(),current=project.documents.find(d=>d.kind==="pcb").id,selection=new Set(),revision=0;
 const history=[],messages=[],exported=[],actions=[],prompts=[];
 let savedTarget;
 const host={
@@ -69,10 +69,10 @@ const done=(async()=>{
   assert.deepEqual(loadedBuiltins(),[],"manifest registration does not read any built-in package");
   const builtin=X.list().find(e=>e.id==="waffle.calculators");
   assert.ok(builtin&&builtin.origin==="builtin"&&builtin.enabled&&builtin.status==="inactive","built-ins register from the manifest index and await activation");
-  for(const {manifest} of AtriumBuiltinExtensionManifests){
+  for(const {manifest} of WaffleBuiltinExtensionManifests){
     assert.deepEqual(X.permissions(manifest.id).declared,manifest.permissions);
     assert.deepEqual(X.commands().filter(c=>c.owner===manifest.id).map(c=>c.id),manifest.contributes.commands.map(c=>c.command));
-    for(const key of manifest.contributes.keybindings||[])assert.ok(AtriumKeymap.command(key.command),"keybindings register before loading package source");
+    for(const key of manifest.contributes.keybindings||[])assert.ok(WaffleKeymap.command(key.command),"keybindings register before loading package source");
   }
   await X.install(sample("renumber-by-x"));
   assert.deepEqual(prompts,["install:atrium-samples.renumber-by-x"],"permissions are shown at install");
@@ -81,7 +81,7 @@ const done=(async()=>{
   assert.equal(listed("atrium-samples.renumber-by-x").status,"inactive");
   assert.deepEqual(X.workers,[],"installing does not load extension code");
   assert.ok(X.commands().some(c=>c.id==="renumber.byX"&&c.owner==="atrium-samples.renumber-by-x"),"contributed commands exist before activation");
-  assert.deepEqual(AtriumKeymap.bindingsFor("renumber.byX").map(b=>b.key),["Ctrl+Alt+R"],"keybindings join the editor keymap");
+  assert.deepEqual(WaffleKeymap.bindingsFor("renumber.byX").map(b=>b.key),["Ctrl+Alt+R"],"keybindings join the editor keymap");
   answers.install=null;
   await assert.rejects(X.install(pkg({id:"test.declined",permissions:["read:project"]},"")),/cancelled/,"declining the install prompt installs nothing");
   assert.ok(!X.list().some(e=>e.id==="test.declined"));
@@ -167,16 +167,16 @@ const done=(async()=>{
        try { g.onmessage = () => { intercepted = true; }; } catch {}
        return {
          types: [typeof document, typeof window, typeof parent, typeof localStorage, typeof fetch, typeof XMLHttpRequest, typeof WebSocket,
-           typeof importScripts, typeof indexedDB, typeof AtriumHost, typeof webkit, typeof Atrium, typeof AtriumAPI, typeof AtriumExtensions,
+           typeof importScripts, typeof indexedDB, typeof WaffleHost, typeof webkit, typeof Waffle, typeof WaffleAPI, typeof WaffleExtensions,
            typeof postMessage, typeof g.postMessage, typeof g.fetch, typeof g.close],
-         atriumGlobals: names.filter(n => /^Atrium|^__/.test(n)),
-         escape: (() => {}).constructor("return [typeof Atrium, typeof document, typeof localStorage]")(),
+         waffleGlobals: names.filter(n => /^Waffle|^__/.test(n)),
+         escape: (() => {}).constructor("return [typeof Waffle, typeof document, typeof localStorage]")(),
          readable, intercepted, frozen: Object.isFrozen(api)
        };
      });`));
   const probe=await X.execute("probe.run");
   assert.deepEqual(probe.types,Array(18).fill("undefined"),"no DOM, storage, network, bridge, editor globals or raw messaging");
-  assert.deepEqual(probe.atriumGlobals,[],"the realm holds no editor modules, only the facade the host built");
+  assert.deepEqual(probe.waffleGlobals,[],"the realm holds no editor modules, only the facade the host built");
   assert.deepEqual(probe.escape,["undefined","undefined","undefined"],"the Function constructor reaches only the sandbox realm");
   assert.match(probe.readable,/read:project/,"undeclared capabilities are refused by the host");
   assert.equal(probe.frozen,true);
@@ -299,7 +299,7 @@ const done=(async()=>{
   const vias=await X.execute("stitching.add",{net:"GND",pitch:3,clearance:.4});
   const stitched=board().items.filter(i=>i.stitching);
   assert.ok(vias>0&&stitched.length===vias,"stitching vias: "+vias);
-  const g=AtriumAPI.facade(()=>{},{commands:new Map(),listeners:new Map()}).geometry;
+  const g=WaffleAPI.facade(()=>{},{commands:new Map(),listeners:new Map()}).geometry;
   for(const v of stitched){
     assert.equal(v.net,"GND");assert.ok(g.pointInPolygon([v.x,v.y],board().outline));
     for(const t of board().items.filter(i=>i.kind==="track"&&!i.teardrop))
@@ -384,10 +384,10 @@ const done=(async()=>{
 
   // --------------------------------------------- scripts: one undo step, own worker
   const hist=history.length;
-  const performanceLease=AtriumDiagnostics.startPerformance(), privateArgument="DEVELOPER_SCRIPT_PRIVATE_MARKER";
+  const performanceLease=WaffleDiagnostics.startPerformance(), privateArgument="DEVELOPER_SCRIPT_PRIVATE_MARKER";
   assert.equal((await X.runScript("return args",{args:privateArgument})).value,privateArgument);
   performanceLease.stop();
-  const performanceSnapshot=AtriumDiagnostics.performanceSnapshot();
+  const performanceSnapshot=WaffleDiagnostics.performanceSnapshot();
   const scriptTiming=performanceSnapshot.rows.find(row=>row.component==="automation"&&row.operation==="command");
   assert.equal(scriptTiming.counts.completed,1);
   assert.equal(scriptTiming.counts.started,1);
@@ -402,7 +402,7 @@ const done=(async()=>{
   assert.equal(history.length,hist+1,"a script's transactions form one undo step");
   assert.deepEqual(r.logs,[{level:"info",text:"moved 2"}]);
   assert.ok(!X.workers.some(w=>w.pool.startsWith("script")),"each script run gets a fresh worker that ends with it");
-  r=await X.runScript("return [typeof document, typeof localStorage, typeof Atrium, typeof AtriumHost, typeof fetch, Object.getOwnPropertyNames(Function('return this')()).filter(n => /^Atrium/.test(n)).length]");
+  r=await X.runScript("return [typeof document, typeof localStorage, typeof Waffle, typeof WaffleHost, typeof fetch, Object.getOwnPropertyNames(Function('return this')()).filter(n => /^Waffle/.test(n)).length]");
   assert.deepEqual(r.value,["undefined","undefined","undefined","undefined","undefined",0],"console scripts have no ambient authority either");
   r=await X.runScript("await api.transaction(tx => tx.add({kind: 'blob'}));");
   assert.equal(r.ok,false);assert.match(r.error.message,/unknown object kind/);
@@ -411,13 +411,13 @@ const done=(async()=>{
   r=await X.runScript("return new Promise(() => {})",{timeoutMs:100});
   assert.equal(r.ok,false);assert.match(r.error.message,/time limit/);
   const text="return (await api.items.list({kind: 'part'})).length";
-  assert.equal((await X.runScript(text)).value,(await AtriumScripting.runHeadless(project,text)).result,"the same text runs headlessly");
+  assert.equal((await X.runScript(text)).value,(await WaffleScripting.runHeadless(project,text)).result,"the same text runs headlessly");
 
   // ----------------------------------------------- disable releases the worker
   for(const e of X.list())if(e.enabled)await X.setEnabled(e.id,false);
   assert.deepEqual(X.workers,[],"no enabled extensions, no extension worker");
   await assert.rejects(X.execute("renumber.byX"),/Unknown command/);
-  assert.equal(AtriumKeymap.command("renumber.byX"),null,"disabling removes keymap entries");
+  assert.equal(WaffleKeymap.command("renumber.byX"),null,"disabling removes keymap entries");
   await X.setEnabled("atrium-samples.renumber-by-x",true);
   assert.deepEqual(await X.execute("renumber.byX"),{changed:0});
   await X.uninstall("test.probe");assert.ok(!X.list().some(e=>e.id==="test.probe"));assert.equal(X.permissions("test.probe"),null);
@@ -478,7 +478,7 @@ const done=(async()=>{
   assert.throws(()=>X.validateManifest({...ok,timeoutMs:300000},{"main.js":""}),/dedicated worker/);
 
   // ------------------------------------------------------------- ZIP packages
-  const zip=AtriumZip.create([{name:"renumber/waffle-extension.json",data:sample("renumber-by-x")["waffle-extension.json"]},{name:"renumber/main.js",data:sample("renumber-by-x")["main.js"]},{name:"renumber/icon.png",data:"x"}]);
+  const zip=WaffleZip.create([{name:"renumber/waffle-extension.json",data:sample("renumber-by-x")["waffle-extension.json"]},{name:"renumber/main.js",data:sample("renumber-by-x")["main.js"]},{name:"renumber/icon.png",data:"x"}]);
   const files=await X.readZip(zip);
   assert.deepEqual(Object.keys(files).sort(),["renumber/main.js","renumber/waffle-extension.json"]);
   const fake=(name,bytes)=>({name,arrayBuffer:async()=>bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength),text:async()=>new TextDecoder().decode(bytes)});
@@ -598,7 +598,7 @@ const done=(async()=>{
       return api.proposals.submit({format: "atrium-ai", version: 2, project: info.name, ops: [{op: "set", target: "project", path: [${JSON.stringify(field)}], after: [{name: "x", code: "1"}]}]});`);
     assert.equal(r.ok,false);assert.match(r.error.message,/code/,field+" is refused");
   }
-  assert.throws(()=>AtriumProposal.inspect({format:"atrium-ai",version:2,project:project.name,ops:[{op:"set",target:"project",path:["scripts"],after:[]}]},project),/holds code/);
+  assert.throws(()=>WaffleProposal.inspect({format:"atrium-ai",version:2,project:project.name,ops:[{op:"set",target:"project",path:["scripts"],after:[]}]},project),/holds code/);
   assert.equal(project.scripts,undefined);
 
   // Finding 8: revoking read:project stops event delivery.
@@ -617,7 +617,7 @@ const done=(async()=>{
   assert.equal(okRun.ok,true);
 
   // Finding 10: ZIP sizes are checked before anything inflates.
-  const zbytes=AtriumZip.create([{name:"waffle-extension.json",data:"{}"},{name:"main.js",data:"x"}]);
+  const zbytes=WaffleZip.create([{name:"waffle-extension.json",data:"{}"},{name:"main.js",data:"x"}]);
   const zdv=new DataView(zbytes.buffer,zbytes.byteOffset,zbytes.byteLength);
   for(let i=zbytes.length-22;i>=0;i--)if(zdv.getUint32(i,true)===0x06054b50){let q=zdv.getUint32(i+16,true);for(let n=0;n<2;n++){zdv.setUint32(q+24,400e6,true);q+=46+zdv.getUint16(q+28,true)+zdv.getUint16(q+30,true)+zdv.getUint16(q+32,true);}break;}
   await assert.rejects(X.readZip(zbytes),/limited to 32 MB/,"a declared 400 MB entry is refused before inflating");
@@ -652,7 +652,7 @@ const done=(async()=>{
   for (const name of ["board-shape", "stackup", "pcb-pours", "pcb-appearance", "pcb-draw",
     "viastack", "polygon-pour", "drc-pours", "drc"]) require(require("../support/app-source-paths.cjs").appFile(name+".js"));
   project=A.project("Poured board");
-  const d=board(), pour=AtriumPolygonPour;
+  const d=board(), pour=WafflePolygonPour;
   current=d.id;
   d.outline=[[0,0],[30,0],[30,20],[0,20]];
   d.items=[

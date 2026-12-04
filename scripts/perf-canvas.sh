@@ -40,10 +40,10 @@ h=open(app+"/index.html").read()
 h=h.replace("<head>",'<head><base href="file://%s/"><script>window.__errs=[];addEventListener("error",e=>__errs.push(e.message+" @"+(e.filename||"").split("/").pop()+":"+e.lineno));</script>'%app,1)
 probe=r'''
 function probe(){
-  const H=AtriumNavHost,out={};
+  const H=WaffleNavHost,out={};
   const pct=(a,p)=>{const s=[...a].sort((x,y)=>x-y);return +s[Math.min(s.length-1,Math.floor(p*(s.length-1)))].toFixed(2);};
   const stat=a=>({p50:pct(a,.5),p95:pct(a,.95)});
-  const {d}=makeAtriumBenchmarkBoard();out.items=d.items.length;
+  const {d}=makeWaffleBenchmarkBoard();out.items=d.items.length;
   H.edit(()=>{H.project().documents.push(d);});H.selectDocument(d.id);
   window.dispatchEvent(new CustomEvent("atrium-command",{detail:"fit"}));
   const v=H.view(),c=H.canvas?H.canvas():document.getElementById("canvas"),ctx=c.getContext("2d");
@@ -71,7 +71,7 @@ function probe(){
   return out;
 }
 '''
-h=h.replace("</body>",'<script src="canvas/canvas-board-batches.js"></script><script src="../tests/pcb/dense-board.js"></script><script>%s\nlet r;try{r=JSON.stringify(probe())}catch(e){r="ERR "+e.message+" "+e.stack}const p=document.createElement("pre");p.id="MEASURE";p.textContent=r+"\\n"+JSON.stringify(__errs);document.body.append(p)</script></body>'%probe)
+h=h.replace("</body>",'<script src="shell/canvas-host/canvas-board-batches.js"></script><script src="../tests/pcb/dense-board.js"></script><script>%s\nlet r;try{r=JSON.stringify(probe())}catch(e){r="ERR "+e.message+" "+e.stack}const p=document.createElement("pre");p.id="MEASURE";p.textContent=r+"\\n"+JSON.stringify(__errs);document.body.append(p)</script></body>'%probe)
 open(out,"w").write(h)
 PY
 for n in {1..${RUNS:-3}}; do
@@ -136,11 +136,11 @@ def run_once():
         def call(method, **params):
             return wire.raw_reply(method, params, 1)
         for _ in range(100):
-            r = call("Runtime.evaluate", expression="typeof atriumInteractionProbe==='function'&&!!globalThis.AtriumNavHost", returnByValue=True)
+            r = call("Runtime.evaluate", expression="typeof waffleInteractionProbe==='function'&&!!globalThis.WaffleNavHost", returnByValue=True)
             if r.get("result", {}).get("result", {}).get("value"): break
             time.sleep(.1)
         time.sleep(1.5)
-        r = call("Runtime.evaluate", expression="atriumInteractionProbe({markers:false}).then(o=>JSON.stringify(o)).catch(e=>'ERR '+e.message+' '+e.stack)", awaitPromise=True, returnByValue=True)
+        r = call("Runtime.evaluate", expression="waffleInteractionProbe({markers:false}).then(o=>JSON.stringify(o)).catch(e=>'ERR '+e.message+' '+e.stack)", awaitPromise=True, returnByValue=True)
         v = r.get("result", {}).get("result", {}).get("value")
         errs = call("Runtime.evaluate", expression="JSON.stringify(window.__errs)", returnByValue=True)["result"]["result"]["value"]
         if not v or v.startswith("ERR"): print("interaction probe failed:", v or r); sys.exit(2)

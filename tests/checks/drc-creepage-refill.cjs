@@ -1,5 +1,5 @@
 "use strict";
-// Online Creepage Distance after a refill (app/checks/drc-view.js with app/checks/creepage.js): creepage measures poured
+// Online Creepage Distance after a refill (app/packages/drc/drc-view.js with app/packages/drc/creepage.js): creepage measures poured
 // copper (pcbDrawing.pours, creepage.js regionFeatures), so a refill must re-run it like the other checks
 // that read pours. Deleting a track lets a 400 V pour refill closer to a ground track; the online marker
 // appears with the refill, without another edit, and equals a full check.
@@ -7,16 +7,16 @@
 const assert = require("node:assert/strict");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of ["model", "parts", "nav-common", "spatial", "connectivity", "sch-objects", "hierarchy", "net-intent", "altium-rules", "query", "signals", "rules", "project-rules",
-  "stroke-font","vectorize","pcb-text-rich","pcb-text","pcb/mask-openings","pcb/resolved-geometry-curves","pcb/geometry-material","pcb/resolved-geometry",
+  "stroke-font","vectorize","pcb-text-rich","pcb-text","kernel/geometry/mask-openings","kernel/geometry/resolved-geometry-curves","kernel/geometry/geometry-material","kernel/geometry/resolved-geometry",
   "pcb-pours", "stackup", "board-shape", "pcb-appearance", "pcb-draw", "component-classes", "viastack", "polygon-pour", "net-intent-index", "erc", "drc", "checks", "drc-pours", "creepage", "drc-view", "undo-store"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const A = Atrium, V = AtriumDRCView, R = AtriumRules, PR = AtriumProjectRules, PP = AtriumPolygonPour;
+const A = Waffle, V = WaffleDRCView, R = WaffleRules, PR = WaffleProjectRules, PP = WafflePolygonPour;
 const rect = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
 const track = (id, net, points) => ({id, kind: "track", net, layer: "Top", width: .3, points});
 const p = A.project("Creepage refill", []), pcb = p.documents[1], defs = new Map();
 pcb.outline = rect(0, 0, 60, 40);
 // DCLINK is confirmed 400 V (a tag with a voltage): IEC 62368-1 asks 4 mm creepage to ground.
 p.signals = {version: 1, signals: [], tags: [{name: "HV", params: {voltage: 400}}], nets: {DCLINK: {tags: ["HV"]}}};
-AtriumSignals.attach(p);
+WaffleSignals.attach(p);
 pcb.items.push(
   {id: "hv", kind: "polygon", net: "DCLINK", layer: "Top", points: rect(5, 5, 45, 25), clearance: .5, removeDeadCopper: true},
   track("feed", "DCLINK", [[10, 10], [40, 10]]),
@@ -35,11 +35,11 @@ const creep = list => list.filter(v => v.type === "creepage");
 const fullCheck = () => creep(R.drc(pcb, defs, rules, {types: V.online().types(), limit: 5000}).violations);
 assert.equal(fullCheck().length, 0, "with the track in place, the pour keeps 4.3 mm to ground");
 
-const E=V.online(), U=AtriumUndoStore;
+const E=V.online(), U=WaffleUndoStore;
 function update(){
   U.record(p);
   const v=U.documentVersions(pcb,p,true), from=E.at(), {seq,ids,items}=U.recordedChanges(pcb,from);
-  const geometry=AtriumResolvedGeometry.read({kind:"editor",project:p,root:pcb});
+  const geometry=WaffleResolvedGeometry.read({kind:"editor",project:p,root:pcb});
   return E.update(pcb,defs,rules,{from,to:seq,ids,items,outer:[v.floor,v.outer,v.project,v.library].join("/"),
     library:v.library,floor:v.floor,pours:v.pours,project:p,journal:U,geometry});
 }

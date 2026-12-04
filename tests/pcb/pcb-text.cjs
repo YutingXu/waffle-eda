@@ -4,7 +4,7 @@
 // primitives that match fab-outputs, KiCad mapping and validation.
 const assert=require("node:assert/strict");
 for(const m of ["model","parts","pcb-pours","pcb-appearance","zip","vectorize","pcb-text-rich","pcb-text","fab-outputs"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
-const A=Atrium,T=AtriumPCBText,R=AtriumPCBTextRich,F=AtriumFabOutputs,V=AtriumVectorize;
+const A=Waffle,T=WafflePCBText,R=WafflePCBTextRich,F=WaffleFabOutputs,V=WaffleVectorize;
 const now=()=>typeof performance!=="undefined"?performance.now():Date.now();
 const close=(a,b,e=1e-9,m="")=>assert.ok(Math.abs(a-b)<=e,m+" "+a+" vs "+b);
 const pts=l=>l.strokes.flatMap(s=>s.points);
@@ -112,9 +112,9 @@ for(const [text,at,angle,size,align,mirror] of [["R12",[10,20],0,1,"left",false]
 
 // ---- Gerber output through fab-outputs ---------------------------------------
 // A board with stroke, inverted, barcode and footprint text plots identically
-// whether fab-outputs uses its own glyphs or AtriumPCBText.toPrimitives.
+// whether fab-outputs uses its own glyphs or WafflePCBText.toPrimitives.
 {
-  const p=A.project("Text",AtriumParts.catalogue),pcb=p.documents.find(d=>d.kind==="pcb");
+  const p=A.project("Text",WaffleParts.catalogue),pcb=p.documents.find(d=>d.kind==="pcb");
   pcb.outline=[[0,0],[40,0],[40,30],[0,30]];
   pcb.items.push({id:"l1",kind:"label",text:"ATRIUM v1.0",x:5,y:10,size:1.5,layer:"Silk"},
     {id:"l2",kind:"label",text:"BOTTOM",x:30,y:20,size:1,layer:"Bottom silk"});
@@ -129,8 +129,8 @@ for(const [text,at,angle,size,align,mirror] of [["R12",[10,20],0,1,"left",false]
 // ---- Placed project text preserves its authored film geometry through Undo/Redo.
 {
   const {parseGerber}=require("../formats/gerber-compare.cjs");
-  require("../../app/history/undo-store.js");
-  const undo=AtriumUndoStore, history=[], future=[];
+  require("../../app/kernel/transactions/undo-store.js");
+  const undo=WaffleUndoStore, history=[], future=[];
   const label={kind:"text",text:".Build",x:2,y:1,style:"silk",justify:"bottom-left",size:1.2,width:.2};
   const def={id:"label",footprint:{name:"Marking",pads:[],shapes:[label]}};
   const p=A.project("Marking",[def]), board=p.documents.find(d=>d.kind==="pcb");
@@ -285,11 +285,11 @@ for(const [text,at,angle,size,align,mirror] of [["R12",[10,20],0,1,"left",false]
     holes:p.holes.map(h=>h.map(put))}));
   assert.deepEqual(T.toPrimitives(bottom,{frame:parent,layer:bottom.layer,keepHoles:true}).polygons,expected,
     "Rotated and mirrored knockout keeps its counter and nested island");
-  const project=A.project("Nested text regions",AtriumParts.catalogue), board=project.documents.find(d=>d.kind==="pcb");
+  const project=A.project("Nested text regions",WaffleParts.catalogue), board=project.documents.find(d=>d.kind==="pcb");
   board.outline=[[0,0],[40,0],[40,30],[0,30]];
   board.items.push({...bottom,x:18,y:14});
   let bridgesWithHoles=0;
-  globalThis.AtriumVectorize={...V,bridge(p) {
+  globalThis.WaffleVectorize={...V,bridge(p) {
     if (p.holes.length) bridgesWithHoles++;
     return V.bridge(p);
   }};
@@ -297,7 +297,7 @@ for(const [text,at,angle,size,align,mirror] of [["R12",[10,20],0,1,"left",false]
     const regions=F.analyse(project,board).layers.get("Bottom silk").filter(f=>f.t==="region");
     assert.deepEqual(regions.map(f=>f.holes?.length??0),[1,0]);
     assert.equal(bridgesWithHoles,0,"Manufacturing can use the original rings directly");
-  } finally {globalThis.AtriumVectorize=V;}
+  } finally {globalThis.WaffleVectorize=V;}
   // Frame adds one closed stroke around the text.
   const fr=T.layout("AB",{height:1,frame:true,margin:.2});
   assert.equal(fr.strokes.length,T.layout("AB",{height:1}).strokes.length+1);
@@ -369,23 +369,23 @@ for(const [text,at,angle,size,align,mirror] of [["R12",[10,20],0,1,"left",false]
   const k=T.kicad({text:"A",size:1,justify:"top-right",layer:"Bottom silk"});
   assert.equal(k.mode,"text");assert.equal(k.justify,"right top mirror");close(k.thickness,1/6);
   assert.equal(T.kicad({text:"A",justify:"center"}).justify,"");
-  require("../../app/formats/kicad-export.js");
+  require("../../app/packages/import-export-kicad/kicad-export.js");
   const project=A.project("Placed lettering"),doc=project.documents.find(d=>d.kind==="pcb");
   const part={id:"placed",kind:"part",def:"part",ref:"R1",value:"H",sourceRecord:"components6/data#0",layer:"Top",x:10,y:8,angle:90,pinNets:{}};
   const annotation={at:[2,3],angle:-90,field:"value",layer:"Bottom silk",size:1,width:.2,mirrored:true,justify:"center",
     sourceTextBox:{mode:"ink",text:"H",size:1,width:1.5,height:1.1,font:"stroke",strokeWidth:.2,strokeFont:"default"}};
   doc.items=[part];doc.pcbDrawing={annotations:{[part.sourceRecord]:[annotation]}};
   project.library=[{id:"part",footprint:{name:"Part",pads:[],shapes:[]}}];
-  const file=AtriumKiCad.exportBoard(project,doc).content;
+  const file=WaffleKiCad.exportBoard(project,doc).content;
   assert.match(file,/fp_text reference "R1"[^\n]* hide /,"native visibility suppresses the automatic reference");
   assert.match(file,/fp_text value "H"[^\n]* hide /);
   const emitted=[...file.matchAll(/\(fp_line \(start ([-.\d]+) ([-.\d]+)\) \(end ([-.\d]+) ([-.\d]+)\) \(layer "B.SilkS"\) \(width ([-.\d]+)\)/g)];
-  const shape=AtriumPCBAppearance.annotationText(part,annotation),ink=T.toPrimitives(shape).strokes;
+  const shape=WafflePCBAppearance.annotationText(part,annotation),ink=T.toPrimitives(shape).strokes;
   assert.equal(emitted.length,ink.length);
   emitted.forEach((m,i)=>[...ink[i].points.flat(),ink[i].width].forEach((n,k)=>close(Number(m[k+1]),n,.000001)));
-  require("../../app/pcb/designator-place.js");
+  require("../../app/packages/pcb-placement/designator-place.js");
   part.designator={x:1,y:2,height:1,angle:0};part.showValue=false;
-  const auto=AtriumKiCad.exportBoard(project,doc).content;
+  const auto=WaffleKiCad.exportBoard(project,doc).content;
   assert.match(auto,/\(fp_line[^\n]*"F.SilkS"/,"auto-placed reference plotted on its board side");
   assert.doesNotMatch(auto,/\(fp_line[^\n]*"B.SilkS"/,"hidden native value omitted");
   assert.ok(T.valid({text:"x",font:"barcode",barcode:{type:"qr",ecc:"H"}}));
@@ -415,20 +415,20 @@ for(const [text,at,angle,size,align,mirror] of [["R12",[10,20],0,1,"left",false]
 // ---- pcb-text-rich.js is lazy: until it loads, such text is stroke text, uncached --------
 {
   T.clearCache();
-  const rich=globalThis.AtriumPCBTextRich,asked=[];
-  globalThis.AtriumLazy={need:n=>{asked.push(n);return new Promise(()=>{});}};
-  delete globalThis.AtriumPCBTextRich;
+  const rich=globalThis.WafflePCBTextRich,asked=[];
+  globalThis.WaffleLazy={need:n=>{asked.push(n);return new Promise(()=>{});}};
+  delete globalThis.WafflePCBTextRich;
   try{
     const qr={id:"q",kind:"label",text:"SN1",font:"barcode",barcode:{type:"qr"},size:4},inv={id:"i",kind:"label",text:"O",size:3,inverted:true};
     const l=T.layoutItem(qr);
     assert.equal(l.pending,true);assert.equal(l.font,"stroke");assert.equal(l.polygons.length,0);
     assert.equal(T.layoutItem(inv).pending,true);assert.equal(T.layoutItem(inv).polygons.length,0,"knockout waits for the module");
     assert.notEqual(T.layoutItem(qr),l,"a pending layout is not cached");
-    assert.deepEqual(asked,["AtriumPCBTextRich"],"the module is requested once");
+    assert.deepEqual(asked,["WafflePCBTextRich"],"the module is requested once");
     assert.equal(T.layoutItem({kind:"label",text:"R1",size:1}).pending,undefined,"stroke text needs nothing");
-    globalThis.AtriumPCBTextRich=rich;
+    globalThis.WafflePCBTextRich=rich;
     assert.ok(T.layoutItem(qr).polygons.length>10,"the QR code once the module is there");
-  }finally{globalThis.AtriumPCBTextRich=rich;delete globalThis.AtriumLazy;}
+  }finally{globalThis.WafflePCBTextRich=rich;delete globalThis.WaffleLazy;}
 }
 // The bounds-only path for ordinary stroke labels must match the vector geometry used at editing zoom.
 for (const text of ["R12345", "pQgj", " A B ", "Ωµ", "éþ", "🔩", "   ", ""]) {
@@ -451,13 +451,13 @@ for (const text of ["R12345", "pQgj", " A B ", "Ωµ", "éþ", "🔩", "   ", ""
 }
 // The same implicit reference is read for ordering and painting at successive cameras.
 {
-  const P=AtriumPCBAppearance, doc={kind:"pcb"}, part={ref:"R103",x:3.125,y:-17.3,angle:33.7,layer:"Top"};
+  const P=WafflePCBAppearance, doc={kind:"pcb"}, part={ref:"R103",x:3.125,y:-17.3,angle:33.7,layer:"Top"};
   const def={footprint:{pads:[{x:-1.25,y:3.5,w:2.5,h:.75},{x:2,y:-.5,w:.4,h:1.2}]}};
-  const world=A.world, placement=A.placement, journal=globalThis.AtriumUndoStore;
+  const world=A.world, placement=A.placement, journal=globalThis.WaffleUndoStore;
   let transforms=0, library=0, editing=false;
   A.world=(point,item)=>{if(item===part)transforms++;return world(point,item);};
   A.placement=(item,...args)=>{if(item===part)transforms++;return placement(item,...args);};
-  globalThis.AtriumUndoStore={libraryVersion:()=>library,unrecorded:()=>editing};
+  globalThis.WaffleUndoStore={libraryVersion:()=>library,unrecorded:()=>editing};
   const reference=()=>[...P.partText(doc,part,def)][0].text;
   function referenceFromCorners() {
     const [left,top,right,bottom]=A.bounds(A.symbolPoints(def.footprint));
@@ -489,14 +489,14 @@ for (const text of ["R12345", "pQgj", " A B ", "Ωµ", "éþ", "🔩", "   ", ""
     const explicit=reference();
     assert.deepEqual([explicit.x,explicit.y],world(part.refAt,part),"an authored position is still used");
   } finally {
-    A.world=world; A.placement=placement; globalThis.AtriumUndoStore=journal;
+    A.world=world; A.placement=placement; globalThis.WaffleUndoStore=journal;
   }
 }
 // Ordering and visibility need the painter's layer sequence, including source
 // fields revealed by the user, without resolving any of their text geometry.
 {
   require(require("../support/app-source-paths.cjs").appFile("designator-place.js"));
-  const pcb=AtriumPCBAppearance, def={footprint:{pads:[],shapes:[]}};
+  const pcb=WafflePCBAppearance, def={footprint:{pads:[],shapes:[]}};
   const row=(field,layer)=>({field,layer,at:[.3,-.7],angle:45,size:1});
   const ref=row("ref","Mechanical 2"), value=row("value","Bottom paste");
   const sourceRecord="components6/data#17";

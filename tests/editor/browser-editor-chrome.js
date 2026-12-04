@@ -16,14 +16,14 @@ const topControls = {
 async function measure(page,{peers = 0} = {}) {
   return page.evaluate(({top,peers}) => {
     if (peers) {
-      const lock = globalThis.AtriumCollabLock, current = AtriumNavHost.currentId();
+      const lock = globalThis.WaffleCollabLock, current = WaffleNavHost.currentId();
       // Feed presence data through the real renderer without starting a network session.
-      globalThis.AtriumCollabLock = {manager:()=>({
+      globalThis.WaffleCollabLock = {manager:()=>({
         docState:()=>({viewers:[]}),
         people:()=>Array.from({length:peers},(_,index)=>({session:"fixture-"+index,name:"Reviewer "+index,viewing:[current],editing:[]}))
       })};
-      try {AtriumCollabPresence.paintBadges();}
-      finally {globalThis.AtriumCollabLock = lock;}
+      try {WaffleCollabPresence.paintBadges();}
+      finally {globalThis.WaffleCollabLock = lock;}
     }
     const one = selector => document.querySelector(selector);
     const box = element => {
@@ -59,6 +59,10 @@ async function measure(page,{peers = 0} = {}) {
     const propertyTab = one('[data-dock-tab="properties"]');
     const propertyHeading = box(propertyTab) ? propertyTab.closest(".dock-tabs") : one("#properties > .pane-heading");
     const propertyTitle = box(propertyTab) ? propertyTab : propertyHeading?.querySelector("h2");
+    // Projects is titled by its dock tab once the dock loads (every docked panel is a tab, 2026-12-01).
+    const projectTab = one('[data-dock-tab="projects"]');
+    const projectHeading = box(projectTab) ? projectTab.closest(".dock-tabs") : one(".panel-projects > .pane-heading");
+    const projectTitle = box(projectTab) ? projectTab : projectHeading?.querySelector("h2");
     const tabRow = one(".editor-tabbar");
     const strip = one(".layer-bar"), activeLayer = one('.layer-tab.copper[aria-pressed="true"]');
     const tree = all(".project-tree > summary,.tree-folder > summary,#documents .doc-row",node => {
@@ -156,7 +160,7 @@ async function measure(page,{peers = 0} = {}) {
       geometry:{
         menu:sizing(".appbar"),mark:sizing(".appbar .brand-mark"),brand:(node=>node && {...pick(node),tag:node.localName,label:node.getAttribute("aria-label"),role:node.getAttribute("role"),
           parent:box(node.parentElement),ink:getComputedStyle(node).stroke,color:getComputedStyle(node.parentElement).color})(one(".appbar .brand-wordmark")),
-        project:sizing(".panel-projects > .pane-heading"),projectTitle:sizing(".panel-projects > .pane-heading h2"),
+        project:pick(projectHeading,["border-radius","font-size","font-weight","border-top-width","border-left-width"]),projectTitle:pick(projectTitle,["border-radius","font-size","font-weight","border-top-width","border-left-width"]),
         properties:pick(propertyHeading),propertiesTitle:pick(propertyTitle,["font-size"]),
         tabs:box(tabRow),status:sizing(".statusbar"),
         bar:pick(one("#tools"),["padding","border-radius"]),split:sizing(".editor-tabbar .split-button")
@@ -208,10 +212,15 @@ async function measure(page,{peers = 0} = {}) {
         divider:layerDivider && {box:box(layerDivider),previous:box(layerDivider.previousElementSibling),next:box(layerDivider.nextElementSibling),
           hidden:layerDivider.getAttribute("aria-hidden")},
         swatches:all(".layer-bar .layer-swatch",node=>box(node)),
+        swatchAlignment:all(".layer-bar .layer-tab",node=>{
+          const sw=node.querySelector(".layer-swatch"),sp=node.querySelector("span"),tb=box(node),sb=box(sw),lb=box(sp);
+          if(!tb||!sb||!lb)return null;
+          return {layer:node.dataset.layer,tabMid:tb.y+tb.h/2,swatchMid:sb.y+sb.h/2,labelMid:lb.y+lb.h/2};
+        }).filter(Boolean),
         active:styles(activeLayer,["outline-width","outline-color","border-top-width","border-top-color","box-shadow"])},
       insert:box(one(".palette-insert-launch"))
     };
-    if (peers) AtriumCollabPresence.paintBadges();
+    if (peers) WaffleCollabPresence.paintBadges();
     return metrics;
   },{top:topControls,peers});
 }
@@ -416,7 +425,11 @@ function geometryProblems(m) {
       else dimension(gap,4,"ordinary layer pill gap");
     }
     for (const pill of layer?.pills || []) rect(pill,null,22,"layer pill");
-    for (const swatch of layer?.swatches || []) rect(swatch,9,9,"layer swatch");
+    for (const swatch of layer?.swatches || []) rect(swatch,10,10,"layer swatch");
+    for (const item of layer?.swatchAlignment || []) {
+      dimension(item.swatchMid,item.tabMid,item.layer+" swatch centered in tab");
+      dimension(item.swatchMid,item.labelMid,item.layer+" swatch centered with label");
+    }
     check(layer?.active && (parseFloat(layer.active["outline-width"])===1 ||
       parseFloat(layer.active["border-top-width"])===1 || /\b1px\b/.test(layer.active["box-shadow"])),
     "active layer has a one-pixel outline",layer?.active);
@@ -486,15 +499,15 @@ async function switchTo(page,kind,touch = false) {
   const target = page.locator(`#document-tabs [data-kind="${kind}"]`).first();
   if (touch) await target.tap();
   else await target.click();
-  await page.waitForFunction(kind=>document.body.dataset.kind===kind && AtriumNavHost.doc().kind===kind,kind);
+  await page.waitForFunction(kind=>document.body.dataset.kind===kind && WaffleNavHost.doc().kind===kind,kind);
   await settle(page);
 }
 
 async function menuScopeRefresh(page) {
   await switchTo(page,"schematic");
   const result=await page.evaluate(()=>{
-    const host=AtriumNavHost,view=document.querySelector('.menubar .work-menu[data-menu="view"]');
-    const refresh=()=>AtriumWorkbench.sync(host.project().documents,host.currentId(),host.selectDocument,host.doc().grid,host.units());
+    const host=WaffleNavHost,view=document.querySelector('.menubar .work-menu[data-menu="view"]');
+    const refresh=()=>WaffleWorkbench.sync(host.project().documents,host.currentId(),host.selectDocument,host.doc().grid,host.units());
     refresh();
     const query=view.querySelectorAll;
     let walks=0;
@@ -567,12 +580,12 @@ async function controlsWork(page) {
   await picking.setFiles([]);
   const before = await measure(page);
   const identity = await page.evaluate(()=>{
-    const host=AtriumNavHost, item=host.doc().items.find(item=>item.kind==="part"&&!item.locked);
+    const host=WaffleNavHost, item=host.doc().items.find(item=>item.kind==="part"&&!item.locked);
     const x=item.x;
     host.edit(()=>{item.x+=1;},"Chrome fixture move");
     return {id:item.id,x};
   });
-  const position = () => page.evaluate(id=>AtriumNavHost.doc().items.find(item=>item.id===id).x,identity.id);
+  const position = () => page.evaluate(id=>WaffleNavHost.doc().items.find(item=>item.id===id).x,identity.id);
   const moved = await measure(page);
   assert.deepEqual(fixedProblems(before.tops,moved.tops),[],"enabling Undo never shifts controls");
   await page.locator(topControls.undo).click();
@@ -580,10 +593,10 @@ async function controlsWork(page) {
   await page.locator(topControls.redo).click();
   assert.equal(await position(),identity.x+1);
   assert.deepEqual(fixedProblems(moved.tops,(await measure(page)).tops),[],"Undo/Redo availability never shifts controls");
-  await page.evaluate(async()=>{if (!await AtriumNavHost.saveAll({download:false})) throw Error("Scratch project save failed");});
-  await page.evaluate(()=>AtriumNavHost.edit(()=>{AtriumNavHost.doc().name+=" edited";}));
+  await page.evaluate(async()=>{if (!await WaffleNavHost.saveAll({download:false})) throw Error("Scratch project save failed");});
+  await page.evaluate(()=>WaffleNavHost.edit(()=>{WaffleNavHost.doc().name+=" edited";}));
   await page.locator(topControls.save).click();
-  await page.waitForFunction(()=>!AtriumNavHost.isDirty());
+  await page.waitForFunction(()=>!WaffleNavHost.isDirty());
   await page.locator(topControls.share).click();
   const sharing = page.getByRole("dialog",{name:/live session|share/i}).first();
   await sharing.waitFor();
@@ -593,7 +606,7 @@ async function controlsWork(page) {
 
 function mockMacShortcutHost() {
   Object.defineProperty(navigator,"platform",{value:"MacIntel"});
-  document.documentElement.dataset.atriumNativeTitlebar="macos";
+  document.documentElement.dataset.waffleNativeTitlebar="macos";
   document.documentElement.style.setProperty("--macos-caption-inset","78px");
   // Replay an AppKit-sized mask through the real host bridge and shared presentation.
   const bitmap=document.createElement("canvas");
@@ -607,7 +620,7 @@ function mockMacShortcutHost() {
     if (id==null) return;
     const value=action==="macShortcutGlyphs" ? Object.fromEntries(labels.filter(label=>widths[label]).map(label=>
       [label,{png,width:widths[label],height:1.25,descent:.25}])) : null;
-    window.__atriumReceive(id,value,null);
+    window.__waffleReceive(id,value,null);
   }}}};
 }
 
@@ -626,7 +639,6 @@ async function verifyNativeSearch(browser,viewport,errors) {
     const body = html.replace("<head>", `<head><script>(${mockMacShortcutHost})();
 ${bridge}</script>`);
     await page.route(url, route=>route.fulfill({contentType:"text/html; charset=utf-8",body}), {times:1});
-    await require("../fixtures/notebook-labs.cjs").profile(page);
     await page.goto(url);
     const welcome = page.locator("dialog.sp-dialog[open]");
     await welcome.locator("[data-start-action=demo]").click();
@@ -661,9 +673,9 @@ ${bridge}</script>`);
 
 async function zeroProblems(page) {
   await page.evaluate(async()=>{
-    const host=AtriumNavHost;
-    await host.replaceProject(Atrium.project("No problems",[]),{force:true,dirty:false});
-    await AtriumLazy.need("AtriumChecks");
+    const host=WaffleNavHost;
+    await host.replaceProject(Waffle.project("No problems",[]),{force:true,dirty:false});
+    await WaffleLazy.need("WaffleChecks");
   });
   await page.locator('#status-problems[data-state="ok"]').waitFor();
   const {zero,success}=(await measure(page)).snapColors;
@@ -725,12 +737,11 @@ module.exports = async function editorChrome(browser,{report} = {}) {
       page.on("pageerror", error=>errors.push(error.message));
       page.on("console", message=>{if (message.type()==="error") errors.push(message.text());});
       await page.addInitScript(()=>{Object.defineProperty(navigator,"platform",{value:"MacIntel"});});
-      await require("../fixtures/notebook-labs.cjs").profile(page);
       try {
         await page.goto(url);
         await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
-        await page.waitForFunction(()=>!!AtriumNavHost.project()?.documents.length);
-        await page.evaluate(theme=>AtriumTheme.set({preset:theme,followSystem:false},{persist:false}),theme);
+        await page.waitForFunction(()=>!!WaffleNavHost.project()?.documents.length);
+        await page.evaluate(theme=>WaffleTheme.set({preset:theme,followSystem:false},{persist:false}),theme);
         const selectionFilter = page.locator("#inspector .pcb-edit-filter-section .section-toggle");
         await selectionFilter.waitFor();
         assert.equal(await selectionFilter.getAttribute("aria-expanded"), "false", "Properties initially collapses the Selection Filter");
@@ -748,7 +759,7 @@ module.exports = async function editorChrome(browser,{report} = {}) {
           failures.push(...problems.map(message=>title+" "+kind+" "+message));
         }
         if (!touch && theme==="light") {
-          await page.evaluate(()=>AtriumLazy.need("AtriumCollabPresence"));
+          await page.evaluate(()=>WaffleLazy.need("WaffleCollabPresence"));
           const withPeople = await measure(page,{peers:5});
           assert.equal(withPeople.peerCount,3,"real presence renderer shows three avatars");
           assert.ok(withPeople.more,"presence overflow control is visible");

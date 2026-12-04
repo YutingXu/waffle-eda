@@ -2,11 +2,11 @@
 // Polygon pours read the Clearance rule's object-kind matrix (Polygon row: track-poly, via-poly,
 // smd-poly, th-poly, ...). Boards without Polygon cells pour and fingerprint exactly as before, so
 // their pours stay current; a board whose Polygon cells change the effective clearance goes stale.
-// Also: stored (imported) fill adoption, and repouring one pour (AtriumPolygonPour.repourOne).
+// Also: stored (imported) fill adoption, and repouring one pour (WafflePolygonPour.repourOne).
 const assert = require("node:assert/strict");
 for (const m of ["model", "spatial", "pcb-appearance", "pcb-pours", "query", "stackup", "polygon-pour", "rules", "connectivity"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 if (!globalThis.performance) globalThis.performance = require("node:perf_hooks").performance;
-const PP = AtriumPolygonPour, RU = AtriumRules;
+const PP = WafflePolygonPour, RU = WaffleRules;
 const rect = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
 let nid = 0; const id = () => "o" + (++nid);
 const via = (x, y, net) => ({id:id(), kind:"via", x, y, diameter:.6, drill:.3, layer:"Multi", net});
@@ -43,9 +43,9 @@ function scopedBoard(source){
   const base=doc.rules.list.find(r=>r.type==="clearance");
   base.priority=2;
   doc.rules.list.unshift({...base,id:"guarded-track",priority:1,gap:1,
-    scope:AtriumDesignQueryRecord.create(source),
-    scope2:AtriumDesignQueryRecord.create("polygon")});
-  const project=Atrium.project("Query clearance",[]);project.documents=[doc];project.rules=doc.rules;delete doc.rules;
+    scope:WaffleDesignQueryRecord.create(source),
+    scope2:WaffleDesignQueryRecord.create("polygon")});
+  const project=Waffle.project("Query clearance",[]);project.documents=[doc];project.rules=doc.rules;delete doc.rules;
   return {doc,p,trace,project};
 }
 // A rule can depend on an editable field that is not itself a copper dimension.
@@ -56,7 +56,7 @@ function scopedBoard(source){
   PP.apply(doc,null,{project});
   const {nativeRoundTrip}=require("../support/native-cad.cjs"),saved=nativeRoundTrip(project);
   const reopened=saved.documents[0],edited=reopened.items.find(i=>i.id===trace.id),opts={project:saved};
-  assert.ok(AtriumUUID.isV7(saved.rules.list.find(r=>r.type==="clearance"&&r.priority===1).id));
+  assert.ok(WaffleUUID.isV7(saved.rules.list.find(r=>r.type==="clearance"&&r.priority===1).id));
   assert.equal(reopened.pcbDrawing.pourSignatures,undefined);
   const before=PP.outputCopper(reopened,null,{...opts,solve:false});
   assert.equal(before.state,"current");
@@ -79,28 +79,28 @@ function scopedBoard(source){
   const {doc,p,project,trace}=scopedBoard('track where comment = "guard"'),defs=new Map(),opts={project};
   doc.pcbDrawing={annotations:{},sourceFill:true,pours:PP.pour(doc,defs,p,opts).map(r=>({...r,source:"altium",links:[]}))};
   try{
-    globalThis.AtriumPolygonPour=undefined;
-    AtriumPCBPours.storeSignature(doc,defs,project);
+    globalThis.WafflePolygonPour=undefined;
+    WafflePCBPours.storeSignature(doc,defs,project);
     assert.match(doc.sourcePourSignature,/^[0-9a-f]{16}$/);
-    assert.equal(AtriumPCBPours.matchesSignature(doc,defs,project),false,"the file reader alone cannot certify a physical query");
-  }finally{globalThis.AtriumPolygonPour=PP;}
-  assert.equal(AtriumPCBPours.matchesSignature(doc,defs,project),false,"an unstamped physical decision cannot be adopted later");
-  AtriumPCBPours.storeSignature(doc,defs,project);
-  assert.ok(AtriumPCBPours.matchesSignature(doc,defs,project));
+    assert.equal(WafflePCBPours.matchesSignature(doc,defs,project),false,"the file reader alone cannot certify a physical query");
+  }finally{globalThis.WafflePolygonPour=PP;}
+  assert.equal(WafflePCBPours.matchesSignature(doc,defs,project),false,"an unstamped physical decision cannot be adopted later");
+  WafflePCBPours.storeSignature(doc,defs,project);
+  assert.ok(WafflePCBPours.matchesSignature(doc,defs,project));
   trace.comment="guard";
-  assert.equal(AtriumPCBPours.matchesSignature(doc,defs,project),false);
+  assert.equal(WafflePCBPours.matchesSignature(doc,defs,project),false);
   const out=PP.outputCopper(doc,defs,opts);
   assert.deepEqual(out.filled,[p.id]);
   assert.ok(!copperAt(20,15.8,out.regions));
   delete trace.comment;
   assert.equal(PP.outputCopper(doc,defs,opts).state,"current","restoring the original input accepts the verified source artwork");
-  assert.ok(AtriumPCBPours.matchesSignature(doc,defs,project),"the adopted board retains its regular artwork stamp");
+  assert.ok(WafflePCBPours.matchesSignature(doc,defs,project),"the adopted board retains its regular artwork stamp");
 }
 // A live editor journal owns the actual board, while fabrication calculates on a copy.
 {
   const {doc,p,project}=scopedBoard("track near origin of U3 within 16 mm"),defs=new Map(),opts={project};
   const anchor={id:"external-anchor",kind:"part",ref:"U3",x:60,y:15,angle:0};doc.items.push(anchor);
-  require("../../app/history/undo-store.js");const U=AtriumUndoStore;
+  require("../../app/kernel/transactions/undo-store.js");const U=WaffleUndoStore;
   U.reset();U.touch(project);U.sync(project);
   PP.apply(doc,defs,opts);
   assert.ok(copperAt(20,15.8,doc.pcbDrawing.pours));
@@ -143,9 +143,9 @@ function scopedBoard(source){
 {
   const p = PP.make(rect(0, 0, 20, 20), {net:"GND", layer:"Top"}), v = via(5, 5, "GND"), t = track([[10, 2], [10, 18]], "GND");
   const doc = {id:"s", kind:"pcb", items:[v, t, via(15, 15, "SIG"), p], outline:rect(0, 0, 20, 20)};
-  const island = AtriumPCBPours.region([rect(1, 1, 19, 19), [[14, 14], [16, 14], [16, 16], [14, 16]]], "Top", "GND", {polygon:p.id, links:[]});
+  const island = WafflePCBPours.region([rect(1, 1, 19, 19), [[14, 14], [16, 14], [16, 16], [14, 16]]], "Top", "GND", {polygon:p.id, links:[]});
   doc.pcbDrawing = {annotations:{}, pours:[island], sourceFill:true};
-  doc.sourcePourSignature = AtriumPCBPours.signature(doc, new Map());
+  doc.sourcePourSignature = WafflePCBPours.signature(doc, new Map());
   assert.ok(PP.adopt(doc,new Map(),{},false));
   assert.equal(PP.state(doc, null), "source");
   assert.ok(!doc.pcbDrawing.sourceFill && doc.pcbDrawing.pourSignatures[p.id], "adopted: signature recorded");

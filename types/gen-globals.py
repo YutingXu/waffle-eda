@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
 """Generate member lists for Waffle's internal JavaScript globals, and check that types/globals.d.ts declares them all.
 
-    python3 types/gen-globals.py OUT.d.ts   # write `interface AtriumGenerated {...}` to OUT.d.ts
-    python3 types/gen-globals.py --check    # every globalThis.AtriumX in app/ is declared in globals.d.ts
-    python3 types/gen-globals.py --add      # add the missing ones to globals.d.ts (as AtriumGen)
+    python3 types/gen-globals.py OUT.d.ts   # write `interface WaffleGenerated {...}` to OUT.d.ts
+    python3 types/gen-globals.py --check    # every globalThis.WaffleX in app/ is declared in globals.d.ts
+    python3 types/gen-globals.py --add      # add the missing ones to globals.d.ts (as WaffleGen)
     python3 types/gen-globals.py --draft    # print a `declare var` line for every global (first draft)
 
 Each app/*.js module is a "use strict" IIFE that ends `return {a, b, c: ..., d() {...}};` (or
 `return Object.freeze({...})`). The member names of that object are read here, so a typed
-caller that misspells `AtriumBOM.normaliseView` fails the type check. Members are typed `any`;
+caller that misspells `WaffleBOM.normaliseView` fails the type check. Members are typed `any`;
 modules that matter get a hand-written interface in types/*.d.ts instead. A module whose
 export cannot be read this way (a spread, a variable, Object.assign...) is left out and its
-global stays `any` (see AtriumGen in globals.d.ts).
+global stays `any` (see WaffleGen in globals.d.ts).
 
 scripts/typecheck.sh runs this into a temporary folder on every check, so the lists can never
 go stale and nothing is written into the repository.
@@ -26,16 +26,21 @@ APP = os.path.join(ROOT, "app")
 # Generated bundles that repeat other modules' globals.
 SKIP = {"worker-source.js"}
 # A global set at the top level (members read from its IIFE) or inside a function (declared only).
-ASSIGN = re.compile(r'^([ \t]*)globalThis\.(Atrium\w*)\s*=(?!=)\s*(\(\s*\(\s*\)\s*=>\s*\{|\(function\s*\(\s*\)\s*\{)?', re.M)
+ASSIGN = re.compile(r'^([ \t]*)globalThis\.(Waffle\w*)\s*=(?!=)\s*(\(\s*\(\s*\)\s*=>\s*\{|\(function\s*\(\s*\)\s*\{)?', re.M)
 
 
 def scan_globals():
-    """[(name, file, start offset of the IIFE body or None)] for every top-level globalThis.AtriumX = ..."""
+    """[(name, file, src, start offset of the IIFE body or None)] for every top-level globalThis.WaffleX = ..."""
     out = []
-    directories = ('', 'analysis', 'automation', 'canvas', 'checks', 'core', 'editor', 'extension-host', 'formats', 'history', 'library', 'native-bridge', 'notebook', 'pcb', 'project', 'schematic', 'ui', 'workers')
-    paths = [path for folder in directories for path in glob.glob(os.path.join(APP, folder, "*.js"))]
+    skip_dirs = {"vendor", "pdfjs", "notebook-fonts", "presets", "locales", "fab-presets", "node_modules", "extensions"}
+    paths = []
+    for root, dirs, files in os.walk(APP):
+        dirs[:] = sorted(d for d in dirs if d not in skip_dirs)
+        for name in sorted(files):
+            if name.endswith(".js"):
+                paths.append(os.path.join(root, name))
     for path in sorted(paths):
-        base = os.path.relpath(path, APP)
+        base = os.path.relpath(path, APP).replace(os.sep, "/")
         if base in SKIP:
             continue
         src = open(path, encoding="utf-8").read()
@@ -208,42 +213,42 @@ def generate():
     checks = []
     for name, iface in sorted(hand_typed().items()):
         if name in seen and any(l.startswith(f"  {name}: ") for l in "\n".join(lines).split("\n")):
-            checks.append(f'type AtriumExportCheck_{name} = [\n'
-                          f'  AtriumExpectNone<"{name} exports members {iface} lacks", Exclude<keyof AtriumGenerated["{name}"], keyof {iface}>>,\n'
-                          f'  AtriumExpectNone<"{iface} declares members {name} does not export", Exclude<AtriumKnownKeys<{iface}>, keyof AtriumGenerated["{name}"]>>];')
-    # The native bridge (native/bridge.js) must not gain a member AtriumHostAPI lacks. Members only
+            checks.append(f'type WaffleExportCheck_{name} = [\n'
+                          f'  WaffleExpectNone<"{name} exports members {iface} lacks", Exclude<keyof WaffleGenerated["{name}"], keyof {iface}>>,\n'
+                          f'  WaffleExpectNone<"{iface} declares members {name} does not export", Exclude<WaffleKnownKeys<{iface}>, keyof WaffleGenerated["{name}"]>>];')
+    # The native bridge (native/bridge.js) must not gain a member WaffleHostAPI lacks. Members only
     # some hosts provide (openURL, launchDiff...) are optional there, so the other direction is free.
     bridge = os.path.join(ROOT, "native", "bridge.js")
     if os.path.exists(bridge):
         bsrc = open(bridge, encoding="utf-8").read()
-        m = re.search(r'window\.AtriumHost\s*=\s*Object\.freeze\(\{', bsrc)
+        m = re.search(r'window\.WaffleHost\s*=\s*Object\.freeze\(\{', bsrc)
         end = match_brace(bsrc, m.end() - 1) if m else -1
         names = members(bsrc[m.end():end]) if end > 0 else None
         if names:
             union = " | ".join(f'"{n}"' for n in names)
-            checks.append(f'type AtriumExportCheck_AtriumHost = AtriumExpectNone<"native/bridge.js provides members AtriumHostAPI lacks", '
-                          f'Exclude<{union}, keyof AtriumHostAPI>>;')
+            checks.append(f'type WaffleExportCheck_WaffleHost = WaffleExpectNone<"native/bridge.js provides members WaffleHostAPI lacks", '
+                          f'Exclude<{union}, keyof WaffleHostAPI>>;')
     # Globals not yet in globals.d.ts are declared here so a new module never breaks the check;
     # --check (a note in scripts/typecheck.sh) and --add list and add them.
     have = declared()
-    missing = [f'declare var {n}: AtriumGen<"{n}">; // app/{b}, not yet in types/globals.d.ts'
+    missing = [f'declare var {n}: WaffleGen<"{n}">; // app/{b}, not yet in types/globals.d.ts'
                for n, b in sorted({(n, b) for n, b, _, _ in scan_globals() if n not in have})]
     return ("// Generated by types/gen-globals.py from the app/*.js exports. Do not edit.\n"
             + "\n".join(missing) + "\n"
-            "interface AtriumGenerated {\n" + "\n".join(lines) + "\n}\n"
-            "type AtriumKnownKeys<T> = keyof {[K in keyof T as string extends K ? never : number extends K ? never : K]: 0};\n"
-            "type AtriumExpectNone<Message extends string, Keys extends never> = [Message, Keys];\n" + "\n".join(checks) + "\n")
+            "interface WaffleGenerated {\n" + "\n".join(lines) + "\n}\n"
+            "type WaffleKnownKeys<T> = keyof {[K in keyof T as string extends K ? never : number extends K ? never : K]: 0};\n"
+            "type WaffleExpectNone<Message extends string, Keys extends never> = [Message, Keys];\n" + "\n".join(checks) + "\n")
 
 
 def hand_typed():
-    """{global: interface} for globals declared with their own interface rather than AtriumGen."""
+    """{global: interface} for globals declared with their own interface rather than WaffleGen."""
     text = "\n".join(open(p, encoding="utf-8").read() for p in glob.glob(os.path.join(ROOT, "types", "*.d.ts")))
-    return {n: t for n, t in re.findall(r'^\s*declare\s+var\s+(Atrium\w*)\s*:\s*(\w+)\s*;', text, re.M) if n != "AtriumHost"}
+    return {n: t for n, t in re.findall(r'^\s*declare\s+var\s+(Waffle\w*)\s*:\s*(\w+)\s*;', text, re.M) if n != "WaffleHost"}
 
 
 def declared():
     text = "\n".join(open(p, encoding="utf-8").read() for p in glob.glob(os.path.join(ROOT, "types", "*.d.ts")))
-    return set(re.findall(r'^\s*(?:declare\s+)?var\s+(Atrium\w*)\s*:', text, re.M))
+    return set(re.findall(r'^\s*(?:declare\s+)?var\s+(Waffle\w*)\s*:', text, re.M))
 
 
 def main():
@@ -251,11 +256,11 @@ def main():
     if args == ["--check"]:
         have = declared()
         globals_found = scan_globals()
-        if not any(name == "Atrium" for name, _, _, _ in globals_found):
-            sys.exit("gen-globals: could not find the core JavaScript namespace in app/core/model.js")
+        if not any(name == "Waffle" for name, _, _, _ in globals_found):
+            sys.exit("gen-globals: could not find the core JavaScript namespace in app/kernel/model/model.js")
         missing = sorted({(n, b) for n, b, _, _ in globals_found if n not in have})
         for n, b in missing:
-            print(f'types/globals.d.ts lacks app/{b}\'s global; add:  declare var {n}: AtriumGen<"{n}">;')
+            print(f'types/globals.d.ts lacks app/{b}\'s global; add:  declare var {n}: WaffleGen<"{n}">;')
         if missing:
             sys.exit(1)
         print(f"gen-globals: every app global is declared ({len(have)})")
@@ -268,11 +273,11 @@ def main():
             print("gen-globals: nothing to add")
             return
         anchors = [(i, match[1].lower()) for i, line in enumerate(text)
-                   if (match := re.match(r'declare var (Atrium\w*): .*// app/', line))]
+                   if (match := re.match(r'declare var (Waffle\w*): .*// app/', line))]
         insertions = {}
         for name, source in sorted(new, key=lambda item: item[0].lower()):
             index = next((i for i, existing in anchors if existing > name.lower()), anchors[-1][0] + 1)
-            insertions.setdefault(index, []).append(f'declare var {name}: AtriumGen<"{name}">; // app/{source}')
+            insertions.setdefault(index, []).append(f'declare var {name}: WaffleGen<"{name}">; // app/{source}')
         for index, declarations in sorted(insertions.items(), reverse=True):
             text[index:index] = declarations
         open(path, "w", encoding="utf-8").write("\n".join(text))
@@ -282,7 +287,7 @@ def main():
         for n, b, _, _ in scan_globals():
             if n not in done:
                 done.add(n)
-                print(f'declare var {n}: AtriumGen<"{n}">; // app/{b}')
+                print(f'declare var {n}: WaffleGen<"{n}">; // app/{b}')
     elif len(args) == 1 and not args[0].startswith("-"):
         with open(args[0], "w", encoding="utf-8") as f:
             f.write(generate())

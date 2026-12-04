@@ -2,7 +2,8 @@
 const assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path");
 const {reopenAltium}=require("../support/altium-folder.cjs");
 const end=require("../support/import-worker.cjs")({client:true});
-const C=AtriumTranslatorClient;
+require(require("../support/app-source-paths.cjs").appFile("pcb-edit.js"));
+const C=WaffleTranslatorClient;
 const name="PiDP11IOExpander.PcbDoc";
 const original={name,bytes:new Uint8Array(fs.readFileSync(path.join(__dirname,"../fixtures/altium/pidp11-io-expander",name)))};
 
@@ -43,7 +44,7 @@ async function main(){
   const changedTerminal=structuredClone(project), placed=board.items.find(i=>i.ref==="J4");
   const definition=changedTerminal.library.find(row=>row.id===placed.def);
   definition.footprint.pads[0].w+=0.0254;
-  await assert.rejects(()=>copy(changedTerminal),/library definition for J4 differs from the source/);
+  await assert.rejects(()=>copy(changedTerminal),/library definition for Component J4 .* differs from the source/);
   const polygonEdit=structuredClone(project), polygon=polygonEdit.documents.find(d=>d.id===board.id)
     .items.find(i=>i.kind==="polygon" && i.copperBasis);
   assert.ok(polygon?.points?.length,"the fixture contains a certified filled polygon");
@@ -75,15 +76,15 @@ async function main(){
   const records=Array.from(output.details.records);
   assert.equal(records.filter(r=>r.startsWith("tracks6/data#")).length,1);
   assert.ok(records.some(r=>r.startsWith("regions6/data#"))&&records.every(r=>/^(?:tracks6|regions6|shapebasedregions6)\/data#\d+$/.test(r)),records.join(" "));
-  const before=AtriumSourceFile.open(original.bytes), after=AtriumSourceFile.open(output.files[0].bytes);
-  const changedStreams=before.paths().filter(p=>AtriumSourceFile.sha256(before.read(p))!==AtriumSourceFile.sha256(after.read(p)));
+  const before=WaffleSourceFile.open(original.bytes), after=WaffleSourceFile.open(output.files[0].bytes);
+  const changedStreams=before.paths().filter(p=>WaffleSourceFile.sha256(before.read(p))!==WaffleSourceFile.sha256(after.read(p)));
   assert.ok(changedStreams.map(p=>p.toLowerCase()).every(p=>/^(?:tracks6\/data|(?:shapebased)?regions6\/(?:data|header))$/.test(p)),changedStreams.join(" "));
   assert.ok(output.details.diagnostics.some(line=>/pour fill was written/.test(line)));
   {
     const key=r=>[r.layer,r.net||"",r.count,r.data].join("|");
     // The engine pours the editor project, as the outputs do.
-    const legacy=AtriumTranslatorProvenance.toLegacy(structuredClone(moved),[saved.retained]),doc=legacy.documents.find(d=>d.id===board.id);
-    const poured=AtriumPolygonPour.outputCopper(doc,new Map(legacy.library.map(d=>[d.id,d])),{project:legacy,evaluatedOnly:true}).regions.filter(r=>r.polygon!=null);
+    const legacy=WaffleTranslatorProvenance.toLegacy(structuredClone(moved),[saved.retained]),doc=legacy.documents.find(d=>d.id===board.id);
+    const poured=WafflePolygonPour.outputCopper(doc,new Map(legacy.library.map(d=>[d.id,d])),{project:legacy,evaluatedOnly:true}).regions.filter(r=>r.polygon!=null);
     const reread=received(await C.import([{name,bytes:output.files[0].bytes}],{translator:"altium"})).model.documents.find(d=>d.kind==="pcb");
     const stored=reread.pcbDrawing.pours.filter(r=>r.polygon!=null);
     // A fresh import names the polygons anew; this board has one pour per layer.
@@ -106,9 +107,9 @@ async function pairedRepour() {
   const polygon=pcb.items.find(i=>i.kind==="polygon" && i.layer===trace.layer && !i.shelved && !i.cutout);
   assert.ok(polygon);
   const defs=new Map(working.library.map(d=>[d.id,d]));
-  AtriumPolygonPour.adoptSourceCopper(working);
+  WafflePolygonPour.adoptSourceCopper(working);
   trace.width=.1778;
-  AtriumPolygonPour.apply(pcb,defs,{project:working,only:[polygon.id]});
+  WafflePolygonPour.apply(pcb,defs,{project:working,only:[polygon.id]});
   assert.ok(pcb.pcbDrawing.pours.some(r=>r.polygon===polygon.id && !Object.hasOwn(r,"source")));
   assert.ok(pcb.pcbDrawing.pours.some(r=>r.polygon!==polygon.id && r.source==="altium"));
   const copy=(model,proof)=>C.export("altium-source-copy",model,{documentId:pcb.id,provenance:[proof],original});
@@ -142,11 +143,41 @@ async function pairedRepour() {
   await assert.rejects(()=>copy(saved.model,older.retained),/retained precision/,
     "a proof from the edited conversion cannot impersonate the source");
   await emptyStoredPolygon(dir);
+  await advancedEdits(dir);
   console.log("PASS paired Altium source and native repour keep independent precision, certified contours, owner and original bytes");
+}
+async function advancedEdits(dir) {
+  const inputs=["PCB-PiDP11IOExpander.PrjPcb","PiDP11IOExpander.SchDoc","PiDP11IOExpander.PcbDoc"].map(n=>({name:n,bytes:new Uint8Array(fs.readFileSync(path.join(dir,n)))}));
+  const imp=received(await C.import(inputs,{translator:"altium"})),saved=reopenAltium(imp,original,undefined,{loadModels:false});
+  const flipModel=structuredClone(saved.model),flipPcb=flipModel.documents.find(d=>d.kind==="pcb"),defsF=new Map(flipModel.library.map(d=>[d.id,d]));
+  const u1=flipPcb.items.find(i=>i.kind==="part"&&i.ref==="U1");
+  WafflePCBEdit.applyFlip(flipPcb,flipModel,WafflePCBEdit.flipPlan(flipPcb,defsF,[u1.id]),defsF);
+  WafflePolygonPour.adoptSourceCopper(flipModel);
+  WafflePolygonPour.apply(flipPcb,defsF,{project:flipModel});
+  const flipped=await C.export("altium-source-copy",flipModel,{documentId:flipPcb.id,provenance:[saved.retained],original});
+  const flipRe=received(await C.import([{name,bytes:flipped.files[0].bytes}],{translator:"altium"}));
+  assert.equal(flipRe.model.documents[0].items.find(i=>i.kind==="part"&&i.ref==="U1").layer,"Bottom");
+  const delModel=structuredClone(saved.model),delPcb=delModel.documents.find(d=>d.kind==="pcb");
+  const delPart=delPcb.items.find(i=>i.kind==="part"&&i.ref==="U1");
+  delPcb.items.splice(delPcb.items.indexOf(delPart),1);
+  WafflePolygonPour.adoptSourceCopper(delModel);
+  WafflePolygonPour.apply(delPcb,new Map(delModel.library.map(d=>[d.id,d])),{project:delModel});
+  const deleted=await C.export("altium-source-copy",delModel,{documentId:delPcb.id,provenance:[saved.retained],original});
+  const delRe=received(await C.import([{name,bytes:deleted.files[0].bytes}],{translator:"altium"}));
+  assert.equal(delRe.model.documents[0].items.find(i=>i.kind==="part"&&i.ref==="U1"),undefined);
+  assert.equal(delRe.model.documents[0].items.filter(i=>i.kind==="part").length,flipPcb.items.filter(i=>i.kind==="part").length-1);
+  const uModel=structuredClone(saved.model),uPcb=uModel.documents.find(d=>d.kind==="pcb");
+  const tr=uPcb.items.find(i=>i.kind==="track"&&!i.sourcePour&&!i.unionId),part=uPcb.items.find(i=>i.kind==="part"&&!i.unionId);
+  tr.unionId="union:worker-test";part.unionId="union:worker-test";
+  const unioned=await C.export("altium-source-copy",uModel,{documentId:uPcb.id,provenance:[saved.retained],original});
+  const uRe=received(await C.import([{name,bytes:unioned.files[0].bytes}],{translator:"altium"}));
+  assert.ok(uRe.model.documents[0].items.find(i=>i.kind==="part"&&i.ref===part.ref).unionId);
+  assert.equal(uRe.model.documents[0].items.find(i=>i.kind==="part"&&i.ref===part.ref).unionId,
+    uRe.model.documents[0].items.find(i=>i.id!==part.id&&i.unionId&&i.unionId===uRe.model.documents[0].items.find(x=>x.kind==="part"&&x.ref===part.ref).unionId).unionId);
 }
 async function emptyStoredPolygon(dir) {
   // If another polygon on the board had 0 stored islands and gains copper after an edit, it stays retained/stale instead of aborting the copy.
-  const file=AtriumSourceFile.open(original.bytes),replacements=new Map();
+  const file=WaffleSourceFile.open(original.bytes),replacements=new Map();
   for(const pathKey of ["Regions6/Data","ShapeBasedRegions6/Data"]){
     const bytes=file.read(pathKey),v=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength),kept=[];
     let count=0;
@@ -166,9 +197,9 @@ async function emptyStoredPolygon(dir) {
   const imp=received(await C.import(inputs,{translator:"altium"})),saved=reopenAltium(imp,thinned,undefined,{loadModels:false});
   const pcb=saved.model.documents.find(d=>d.kind==="pcb"),defs=new Map(saved.model.library.map(d=>[d.id,d]));
   const field=imp.provenance.fields.find(r=>r.type==="item"&&r.values.sourceRecord==="tracks6/data#131");
-  AtriumPolygonPour.adoptSourceCopper(saved.model);
+  WafflePolygonPour.adoptSourceCopper(saved.model);
   pcb.items.find(i=>i.id===field.id).width=.1778;
-  AtriumPolygonPour.apply(pcb,defs,{project:saved.model});
+  WafflePolygonPour.apply(pcb,defs,{project:saved.model});
   const out=await C.export("altium-source-copy",saved.model,{documentId:pcb.id,provenance:[saved.retained],original:thinned});
   assert.ok(out.details.diagnostics.some(line=>/has no stored fill record/.test(line)),out.details.diagnostics.join("\n"));
 }

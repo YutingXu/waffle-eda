@@ -80,9 +80,9 @@ function installDOM() {
   return body;
 }
 const body = installDOM();
-require("../../app/editor/nav-common.js");
-require("../../app/ui/dialog.js");
-require("../../app/editor/shell.js");
+require("../../app/shell/workbench/nav-common.js");
+require("../../app/shell/ui/dialog.js");
+require("../../app/shell/workbench/shell.js");
 const realTimers = {set: globalThis.setTimeout, clear: globalThis.clearTimeout};
 
 // ------------------------------------------------------------------ 1. keymap-editor.js
@@ -90,11 +90,11 @@ const realTimers = {set: globalThis.setTimeout, clear: globalThis.clearTimeout};
 // api.display), so the first key pressed threw a ReferenceError and nothing was recorded.
 {
   globalThis.setTimeout = () => 0; globalThis.clearTimeout = () => {};
-  require("../../app/editor/keymap.js");
-  require("../../app/ui/shortcut.js");
-  require("../../app/ui/kit.js"); // AtriumKeymapEditor depends on AtriumUIKit (lazy.js) for its icon buttons
-  require("../../app/editor/keymap-editor.js");
-  const keymap = globalThis.AtriumKeymap;
+  require("../../app/shell/commands-keymap/keymap.js");
+  require("../../app/shell/ui/shortcut.js");
+  require("../../app/shell/ui/kit.js"); // WaffleKeymapEditor depends on WaffleUIKit (lazy.js) for its icon buttons
+  require("../../app/shell/commands-keymap/keymap-editor.js");
+  const keymap = globalThis.WaffleKeymap;
   for (const mac of [false, true]) {
     keymap.setPlatform(mac);
     const bindings = [{key: "Mod+S", when: "", index: 0}];
@@ -110,8 +110,8 @@ const realTimers = {set: globalThis.setTimeout, clear: globalThis.clearTimeout};
       importJSON: () => [], exportJSON: () => "{}"};
     const I = {setOpen() {}, presetName: () => "atrium", presetTitle: () => "Waffle", userCount: () => 0,
       effective: () => ({source: "default"})};
-    globalThis.AtriumKeymap = api;
-    const d = AtriumKeymapEditor.open(api, I, {});
+    globalThis.WaffleKeymap = api;
+    const d = WaffleKeymapEditor.open(api, I, {});
     assert.ok(body.children.includes(d), "the dialog opens");
     assert.ok(d.classList.contains("ui-dialog") && d.querySelector("h2").classList.contains("ui-dialog-title"),
       "the real shell adopts the shortcut editor");
@@ -130,7 +130,7 @@ const realTimers = {set: globalThis.setTimeout, clear: globalThis.clearTimeout};
     assert.deepEqual(added, ["Mod+K"], "Enter saves the recorded chord");
     d.close();
   }
-  delete globalThis.AtriumKeymap;
+  delete globalThis.WaffleKeymap;
   globalThis.setTimeout = realTimers.set; globalThis.clearTimeout = realTimers.clear;
 }
 
@@ -139,7 +139,7 @@ const realTimers = {set: globalThis.setTimeout, clear: globalThis.clearTimeout};
 // (the board is live()), so the import options vanished behind a ReferenceError.
 async function importDXF() {
   for (const f of ["model.js", "board-shape.js", "board-shape-sources.js", "pcb-draw.js", "dxf.js", "board-shape-ui.js"]) require(require("../support/app-source-paths.cjs").appFile(f));
-  const p = Atrium.project("DXF"), board = p.documents.find(d => d.kind === "pcb");
+  const p = Waffle.project("DXF"), board = p.documents.find(d => d.kind === "pcb");
   board.items.push({id: "silk1", kind: "graphic", layer: "Mechanical 7", points: [[0, 0], [5, 0]], width: .1},
     {id: "silk2", kind: "graphic", layer: "Top Overlay", points: [[0, 1], [5, 1]], width: .1});
   const dxf = ["0", "SECTION", "2", "ENTITIES",
@@ -151,7 +151,7 @@ async function importDXF() {
   const infos = [];
   const ctx = {doc: board, project: p, defs: new Map(), currentProject: () => p, info: t => infos.push(t), edit: fn => fn(), selection: () => [],
     pickFile: async () => ({name: "board.dxf", text: async () => dxf})};
-  const d = AtriumBoardShapeUI.open(ctx, {tab: "import"});
+  const d = WaffleBoardShapeUI.open(ctx, {tab: "import"});
   assert.ok(d, "the Board Shape dialog opens on a board");
   const footer = d.querySelector(".ui-dialog-actions");
   assert.equal(footer.children.find(n => n.textContent === "Close").dataset.variant, "secondary", "the real shell adopts the Board Shape actions");
@@ -174,37 +174,37 @@ async function sharedPerformanceOwners() {
   const {appFile} = require("../support/app-source-paths.cjs");
   for (const file of ["diagnostics", "erc", "connectivity", "router", "autorouter", "pdn", "impedance", "field-solver", "hierarchy", "bom"])
     require(appFile(file + ".js"));
-  const D = AtriumDiagnostics, secret = "fixture private project";
-  const project = Atrium.project(secret), defs = new Map();
+  const D = WaffleDiagnostics, secret = "fixture private project";
+  const project = Waffle.project(secret), defs = new Map();
   const sheet = project.documents.find(d => d.kind === "schematic"), board = project.documents.find(d => d.kind === "pcb");
   sheet.items.push({id:"wire", kind:"wire", net:secret, points:[[0, 0], [1, 0]]});
-  const graph = () => Atrium.connectivity(sheet, defs);
+  const graph = () => Waffle.connectivity(sheet, defs);
   assert.equal(graph().byWire.get("wire"), secret);
   assert.deepEqual(D.performanceSnapshot().rows, [], "ordinary work leaves the recorder off");
 
   const lease = D.startPerformance();
   try {
     assert.equal(graph().byWire.get("wire"), secret);
-    assert.ok(AtriumERC.run(project).messages);
+    assert.ok(WaffleERC.run(project).messages);
     const builds = () => D.performanceSnapshot().rows.find(row =>
       row.component === "schematic" && row.operation === "build")?.counts.completed || 0;
     const before = builds();
-    assert.ok(AtriumHierarchy.compile(project).instances.length);
+    assert.ok(WaffleHierarchy.compile(project).instances.length);
     assert.equal(builds(), before + 1, "direct hierarchy assembly is observable independently of ERC");
-    assert.deepEqual(AtriumBOM.build(AtriumBOM.collect(project)), []);
-    const route = AtriumRouter.begin(board, defs, {net:secret, start:[0, 0], layer:"Top"});
+    assert.deepEqual(WaffleBOM.build(WaffleBOM.collect(project)), []);
+    const route = WaffleRouter.begin(board, defs, {net:secret, start:[0, 0], layer:"Top"});
     const preview = route.move([1, 0]);
     assert.equal(route.move([1, 0]), preview, "snap-cell memo hits do no routing work");
-    const batch = AtriumAutorouter.prepare(board, defs, {}).job;
-    assert.ok((await AtriumAutorouter.run(batch, {foreground:true}).promise).stats);
+    const batch = WaffleAutorouter.prepare(board, defs, {}).job;
+    assert.ok((await WaffleAutorouter.run(batch, {foreground:true}).promise).stats);
 
     const adapt = {compute: job => ({value: job.input}), makeWorker: () => null};
-    const finished = AtriumPDN.runSolver({input:7}, {foreground:true}, adapt);
-    const cancelled = AtriumPDN.runSolver({input:9}, {foreground:true}, adapt);
+    const finished = WafflePDN.runSolver({input:7}, {foreground:true}, adapt);
+    const cancelled = WafflePDN.runSolver({input:9}, {foreground:true}, adapt);
     cancelled.cancel();
     await assert.rejects(cancelled.promise, /Cancelled/);
     assert.equal((await finished.promise).value, 7);
-    assert.ok((await AtriumFieldSolver.async({structure:"microstrip", w:1, h:1, er:1})).ok);
+    assert.ok((await WaffleFieldSolver.async({structure:"microstrip", w:1, h:1, er:1})).ok);
 
     const snapshot = D.performanceSnapshot();
     const counts = (component, operation) => snapshot.rows.find(row => row.component === component && row.operation === operation)?.counts;

@@ -1,13 +1,13 @@
 "use strict";
-// Altium SchLib + PcbLib pairs into complete components (app/library/library-import-altium.js): symbols join the
+// Altium SchLib + PcbLib pairs into complete components (app/packages/import-export-altium/library-import-altium.js): symbols join the
 // footprint their PCB model names inside the selected files only, with provenance (file, SHA-256, entry)
 // and draft state; ambiguous, unmatched and unused entries and pin/pad mismatches are reported; a
 // re-import of the same files is nothing new. Fixtures: tests/fixtures/library (ASCII SchLib/PcbLib).
 const assert = require("node:assert/strict"), fs = require("node:fs");
-for (const m of ["vendor/cfb.min", "model", "parts", "sch-import", "altium-rules", "pcb-pours", "pcb-import", "source-file", "io", "library-import-altium", "library-store", "library-panel"]) require(require("../support/app-source-paths.cjs").appFile(m));
-const A = Atrium, P = AtriumLibraryImportAltium, S = AtriumLibraryStore;
+for (const m of ["shared/encoding-crypto/vendor/cfb.min", "model", "parts", "sch-import", "altium-rules", "pcb-pours", "pcb-import", "source-file", "io", "library-import-altium", "library-store", "library-panel"]) require(require("../support/app-source-paths.cjs").appFile(m));
+const A = Waffle, P = WaffleLibraryImportAltium, S = WaffleLibraryStore;
 const dir = __dirname + "/../fixtures/library/";
-const read = names => names.map(n => { const bytes = new Uint8Array(fs.readFileSync(dir + n)); return {name: n, sha256: AtriumSourceFile.sha256(bytes), library: AtriumIO.read(n, bytes).library}; });
+const read = names => names.map(n => { const bytes = new Uint8Array(fs.readFileSync(dir + n)); return {name: n, sha256: WaffleSourceFile.sha256(bytes), library: WaffleIO.read(n, bytes).library}; });
 
 {
   const files = read(["Lab.SchLib", "Lab.PcbLib"]);
@@ -64,22 +64,25 @@ const read = names => names.map(n => { const bytes = new Uint8Array(fs.readFileS
 }
 {
   // A two-part SchLib symbol (dual op-amp): both parts are gates, shared power pins (part 0) on each,
-  // the De Morgan display mode left out; it pairs with its SOIC-8 and places as U1A and U1B.
+  // De Morgan alternate view retained under shape.alt + symbol.alternate; it pairs with SOIC-8.
   const files = read(["Dual.SchLib", "Dual.PcbLib"]);
   const sym = files[0].library[0];
   assert.equal(sym.symbol.parts, 2, "two gates");
+  assert.equal(sym.symbol.alternate, true, "De Morgan flag set");
   const gate = n => sym.symbol.pins.filter(q => (q.part || 0) === n).map(q => q.number).sort();
   assert.deepEqual([gate(1), gate(2), gate(0)], [["1", "2", "3"], ["5", "6", "7"], ["4", "8"]]);
   assert.ok(sym.symbol.shapes.some(s => s.part === 1) && sym.symbol.shapes.some(s => s.part === 2), "body graphics per gate");
-  assert.equal(sym.symbol.shapes.filter(s => s.kind === "path" && s.closed && s.part === 1).length, 1, "the De Morgan view is not mixed in");
+  assert.equal(A.gate(sym.symbol, {unit: 1, alt: false}).shapes.filter(s => s.kind === "path" && s.closed && s.part === 1).length, 1, "normal view keeps gate 1 shape");
+  assert.equal(A.gate(sym.symbol, {unit: 1, alt: true}).shapes.filter(s => s.kind === "path" && s.closed && s.alt).length, 1, "De Morgan view shows alternate shape");
+  assert.equal(A.gate(sym.symbol, {unit: 1, alt: true}).pins.filter(q => (q.part || 0) === 1 || !q.part).length, 5, "shared pins remain active in De Morgan view");
   assert.ok((sym.schDrawing?.pins || []).every(t => t.part === undefined || t.part === 1 || t.part === 2));
-  assert.ok(AtriumLibrary.validateDef(sym).ok, AtriumLibrary.validateDef(sym).errors.join("; "));
+  assert.ok(WaffleLibrary.validateDef(sym).ok, WaffleLibrary.validateDef(sym).errors.join("; "));
   assert.equal(A.gate(sym.symbol, {unit: 2}).pins.filter(q => q.part === 2).length, 3);
   assert.ok(!A.gate(sym.symbol, {unit: 2}).pins.some(q => q.part === 1), "gate B shows only its own pins and the shared ones");
   const {library, report} = P.pair(files);
   assert.equal(report.paired, 1); assert.deepEqual(report.mismatches, []);
   assert.equal(library[0].footprint.pads.length, 8);
-  console.log("PASS multi-part SchLib symbols import every part as a gate, shared pins on each, pairing with the footprint");
+  console.log("PASS multi-part SchLib symbols import every part as a gate + De Morgan alternate view, shared pins on each, pairing with footprint");
 }
 
 // Equal pad geometry cannot resolve a choice between different source bodies.
@@ -87,6 +90,6 @@ const read = names => names.map(n => { const bytes = new Uint8Array(fs.readFileS
   const files = read(["Lab.SchLib", "Lab.PcbLib", "Extra.PcbLib"]);
   const hit = files.find(f => f.name === "Extra.PcbLib").library.find(d => d.footprint?.name === "SOT23-5");
   hit.footprint.bodies3d = [{type: "extruded", minZ: 0, maxZ: 2, rings: [[[0,0],[2,0],[0,2]]]}];
-  const result = AtriumLibraryImportAltium.pair(files);
+  const result = WaffleLibraryImportAltium.pair(files);
   assert.ok(result.report.ambiguous.some(r => r.footprint === "SOT23-5"));
 }

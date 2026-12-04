@@ -3,16 +3,16 @@
 
 English is the source. This script reads the shell's English text where it is written
 (app/index.html, the keymap's command titles, the files and call patterns in SOURCES below,
-and AtriumI18n.define({...}) tables in any app/*.js) and writes:
+and WaffleI18n.define({...}) tables in any app/*.js) and writes:
 
   app/locales/en.json        the English catalogue: "namespace.key": "English text"
   app/locales/en-XA.json     the pseudo-locale, generated from en.json (accents, ~35% longer, [brackets])
   app/locales/<id>.js        a loader per locale (the app loads scripts, not JSON, so it works from file://)
-  app/editor/i18n-core.js           the AVAILABLE locale list between the "i18n-extract:" markers
-  app/editor/i18n.js                REAL, the non-English locale ids the eager shim checks "System" against
+  app/shell/prefs-theme-i18n/i18n-core.js           the AVAILABLE locale list between the "i18n-extract:" markers
+  app/shell/prefs-theme-i18n/i18n.js                REAL, the non-English locale ids the eager shim checks "System" against
 
 Keys are "<namespace>.<slug of the English text>" for strings found in markup and literals
-(app/editor/i18n-dom.js matches rendered text against them), "cmd.<id>[.<kind>|.short]" for command
+(app/shell/prefs-theme-i18n/i18n-dom.js matches rendered text against them), "cmd.<id>[.<kind>|.short]" for command
 titles, and the key as written for define() tables (used through t(key, params)).
 
 Usage:
@@ -43,103 +43,103 @@ PSEUDO = "en-XA"
 # ---------------------------------------------------------------------------------------- sources
 # Files whose string literals are UI text (mode "literals": every literal that looks like prose,
 # see ui_like(); "a" + b concatenation fragments are counted as remaining instead), or call patterns
-# whose first group is UI text. Add your module here, and its DOM root with AtriumI18n.scope().
+# whose first group is UI text. Add your module here, and its DOM root with WaffleI18n.scope().
 STR = r'"((?:[^"\\\n]|\\.)*)"'
 MENU_ITEM = r'menuItem\??\.?\(\s*(?:"[\w-]+"|\w+)\s*,\s*(?:"[\w-]+"|\w+)\s*,\s*' + STR
 SOURCES = [
     # (glob, namespace, pattern, "literals" or "status-choices")
-    ("app/editor/prefs.js", "prefs", "literals"),
-    ("app/editor/prefs-controls.js", "prefs", r'(?:\bstatus\(|\bhost\?\.info\?\.\()\s*' + STR),
-    ("app/editor/prefs-routing.js", "prefs", "literals"),
-    ("app/editor/start-page.js", "start", "literals"),
-    ("app/editor/welcome.js", "start", "literals"),
-    ("app/project/templates.js", "start", "literals"),
+    ("app/shell/prefs-theme-i18n/prefs.js", "prefs", "literals"),
+    ("app/shell/prefs-theme-i18n/prefs-controls.js", "prefs", r'(?:\bstatus\(|\bhost\?\.info\?\.\()\s*' + STR),
+    ("app/shell/prefs-theme-i18n/prefs-routing.js", "prefs", "literals"),
+    ("app/shell/workbench/start-page.js", "start", "literals"),
+    ("app/packages/onboarding-compat/welcome.js", "start", "literals"),
+    ("app/packages/editor-tools/templates.js", "start", "literals"),
     ("app/*.js", "menu", MENU_ITEM),
     ("app/lazy.js", "menu", r'\[\s*"[a-z]+"\s*,\s*"[\w-]+"\s*,\s*' + STR + r'\s*,\s*\{'),
-    ("app/editor/nav-common.js", "shell", r'"nav-command-centre", ' + STR),
-    ("app/editor/nav-common.js", "shell", r'cc\.append\(svg, el\("span", ' + STR + r'\)'),
-    ("app/editor/editor.js", "status", r'\binfo\(\s*' + STR + r'\s*\)'),
-    ("app/pcb/smart-guides.js", "status", r'\binfo\(\s*' + STR + r'\s*\)'),
-    ("app/schematic/sch-place.js", "status", r'(?<!\.)\binfo\(\s*' + STR + r'\s*\)'),
-    ("app/project/editor-files.js", "status", r'\binfo\(\s*' + STR + r'\s*\)'),
-    ("app/formats/design-reader.js", "status", r'\binfo\(\s*' + STR + r'\s*\)'),
-    ("app/pcb/rigid-flex.js", "status", r'\binfo\(\s*' + STR + r'\s*\)'),
+    ("app/shell/workbench/nav-common.js", "shell", r'"nav-command-centre", ' + STR),
+    ("app/shell/workbench/nav-common.js", "shell", r'cc\.append\(svg, el\("span", ' + STR + r'\)'),
+    ("app/shell/workbench/editor.js", "status", r'\binfo\(\s*' + STR + r'\s*\)'),
+    ("app/packages/pcb-editing/smart-guides.js", "status", r'\binfo\(\s*' + STR + r'\s*\)'),
+    ("app/packages/schematic-authoring/sch-place.js", "status", r'(?<!\.)\binfo\(\s*' + STR + r'\s*\)'),
+    ("app/shell/project-io-staging/editor-files.js", "status", r'\binfo\(\s*' + STR + r'\s*\)'),
+    ("app/shell/project-io-staging/design-reader.js", "status", r'\binfo\(\s*' + STR + r'\s*\)'),
+    ("app/packages/pcb-stackup/rigid-flex.js", "status", r'\binfo\(\s*' + STR + r'\s*\)'),
     # The full-board pour and the drawing tool share this outline prerequisite.
-    ("app/pcb/polygon-pour.js", "status", r'if \(!doc\.outline\?\.length\) \{ info\(\s*' + STR + r'\s*\)'),
-    ("app/pcb/length-tuning.js", "status", r'\binfo\(\s*' + STR + r'\s*\)'),
-    ("app/pcb/route-feel.js", "status", "status-choices"),
+    ("app/packages/pcb-pours/polygon-pour.js", "status", r'if \(!doc\.outline\?\.length\) \{ info\(\s*' + STR + r'\s*\)'),
+    ("app/packages/pcb-routing/length-tuning.js", "status", r'\binfo\(\s*' + STR + r'\s*\)'),
+    ("app/packages/pcb-routing/route-feel.js", "status", "status-choices"),
     # Length Manager and interactive pattern properties, including their accessible names.
-    ("app/pcb/length-tuning.js", "tuning", r'(?:\b(?:field|labelled|button)\(|setAttribute\("aria-label", |\.title = |el\("(?:h2|button|span)", )' + STR),
-    ("app/pcb/length-tuning.js", "tuning", r'(?:\b(?:accordion|trombone|sawtooth|mitered|arcs|rounded|label): |\["(?:1|2|target|tolerance|distance|amplitude|gap)", )' + STR),
-    ("app/pcb/length-tuning.js", "tuning", r'button\(timed \? ' + STR + ' : ' + STR),
-    ("app/editor/editor.js", "status", r'const overview=\(\)=>pcb\(\)\?' + STR + ':' + STR),
-    ("app/editor/editor.js", "status", r'u\.textContent=' + STR),
-    ("app/editor/workbench.js", "status", r'\binfo\(\s*' + STR + r'\s*\)'),
-    ("app/editor/shell.js", "status", r'\binfo\(\s*' + STR + r'\s*\)'),
+    ("app/packages/pcb-routing/length-tuning.js", "tuning", r'(?:\b(?:field|labelled|button)\(|setAttribute\("aria-label", |\.title = |el\("(?:h2|button|span)", )' + STR),
+    ("app/packages/pcb-routing/length-tuning.js", "tuning", r'(?:\b(?:accordion|trombone|sawtooth|mitered|arcs|rounded|label): |\["(?:1|2|target|tolerance|distance|amplitude|gap)", )' + STR),
+    ("app/packages/pcb-routing/length-tuning.js", "tuning", r'button\(timed \? ' + STR + ' : ' + STR),
+    ("app/shell/workbench/editor.js", "status", r'const overview=\(\)=>pcb\(\)\?' + STR + ':' + STR),
+    ("app/shell/workbench/editor.js", "status", r'u\.textContent=' + STR),
+    ("app/shell/workbench/workbench.js", "status", r'\binfo\(\s*' + STR + r'\s*\)'),
+    ("app/shell/workbench/shell.js", "status", r'\binfo\(\s*' + STR + r'\s*\)'),
     # menus/i18n pass (2026-11-19): object context menus; status messages first so they land in "status".
-    ("app/editor/context-menu.js", "status", r'\binfo\(\s*' + STR + r'\s*\)'),
-    ("app/editor/context-menu.js", "menu", "literals"),
+    ("app/shell/workbench/context-menu.js", "status", r'\binfo\(\s*' + STR + r'\s*\)'),
+    ("app/shell/workbench/context-menu.js", "menu", "literals"),
     # menus/i18n pass: HDI via setup, update check, extension developer mode (compat.js uses define() only).
-    ("app/pcb/hdi.js", "hdi", "literals"),
-    ("app/pcb/hdi.js", "status", r'\binfo\?\.\(\s*' + STR + r'\s*\)'),
-    ("app/editor/update-check.js", "update", "literals"),
-    ("app/editor/update-check.js", "update", r'\bError\(\s*' + STR + r'\s*\)'),
-    ("app/extension-host/extension-dev.js", "prefs", "literals"),
+    ("app/packages/pcb-stackup/hdi.js", "hdi", "literals"),
+    ("app/packages/pcb-stackup/hdi.js", "status", r'\binfo\?\.\(\s*' + STR + r'\s*\)'),
+    ("app/shell/workbench/update-check.js", "update", "literals"),
+    ("app/shell/workbench/update-check.js", "update", r'\bError\(\s*' + STR + r'\s*\)'),
+    ("app/shell/extension-host/extension-dev.js", "prefs", "literals"),
     # energy: Preferences › Energy (power.js registers the page).
-    ("app/core/power.js", "prefs", r'(?:api\.el\("(?:label|small)", "prf-(?:label|help)", |api\.group\(c, |\["(?:auto|always|off)", |textContent = efficient\(\) \? |: )' + STR),
-    ("app/extension-host/extension-dev.js", "prefs", r'\bError\(\s*' + STR + r'\s*\)'),
+    ("app/kernel/runtime/power.js", "prefs", r'(?:api\.el\("(?:label|small)", "prf-(?:label|help)", |api\.group\(c, |\["(?:auto|always|off)", |textContent = efficient\(\) \? |: )' + STR),
+    ("app/shell/extension-host/extension-dev.js", "prefs", r'\bError\(\s*' + STR + r'\s*\)'),
     # menus/i18n pass: themes (picker, editor, library names, presets) and VS Code keys.
-    ("app/editor/theme-picker.js", "themes", "literals"),
-    ("app/editor/theme-editor.js", "themes", "literals"),
-    ("app/editor/theme-library.js", "themes", r'\{id: "[\w-]+", name: ' + STR + r', type: "[\w-]+", description: ' + STR),
-    ("app/editor/theme.js", "themes", r'\blabel:' + STR),
-    ("app/editor/vscode-keys.js", "keys", "literals"),
+    ("app/shell/prefs-theme-i18n/theme-picker.js", "themes", "literals"),
+    ("app/shell/prefs-theme-i18n/theme-editor.js", "themes", "literals"),
+    ("app/shell/prefs-theme-i18n/theme-library.js", "themes", r'\{id: "[\w-]+", name: ' + STR + r', type: "[\w-]+", description: ' + STR),
+    ("app/shell/prefs-theme-i18n/theme.js", "themes", r'\blabel:' + STR),
+    ("app/packages/onboarding-compat/vscode-keys.js", "keys", "literals"),
     # menus/i18n pass: compare view, diff report (all T()), review annotations; diff-model labels the view shows.
-    ("app/history/diff-view.js", "diff", "literals"),
-    ("app/library/component-match.js", "diff", "literals"),
-    ("app/history/diff-props.js", "diff", "literals"),
-    ("app/native-bridge/external-tools.js", "prefs", "literals"),
-    ("app/history/diff-view.js", "status", r'\b(?:say|info)\??\.?\(\s*' + STR + r'\s*\)'),
-    ("app/history/diff-model.js", "diff", r'\b\w+: ' + STR),
-    ("app/history/review-annotate.js", "review", "literals"),
-    ("app/history/review-annotate.js", "status", r'\bhost\.info\(\s*' + STR + r'\s*\)'),    # ECAD-MCAD exchange: the MCAD panel (proposals, enclosure, clearance) and its status messages.
-    ("app/formats/mcad-panel.js", "mcad", "literals"),
+    ("app/packages/history-diff-merge/diff-view.js", "diff", "literals"),
+    ("app/packages/library/component-match.js", "diff", "literals"),
+    ("app/packages/history-diff-merge/diff-props.js", "diff", "literals"),
+    ("app/shell/project-io-staging/external-tools.js", "prefs", "literals"),
+    ("app/packages/history-diff-merge/diff-view.js", "status", r'\b(?:say|info)\??\.?\(\s*' + STR + r'\s*\)'),
+    ("app/packages/history-diff-merge/diff-model.js", "diff", r'\b\w+: ' + STR),
+    ("app/packages/review/review-annotate.js", "review", "literals"),
+    ("app/packages/review/review-annotate.js", "status", r'\bhost\.info\(\s*' + STR + r'\s*\)'),    # ECAD-MCAD exchange: the MCAD panel (proposals, enclosure, clearance) and its status messages.
+    ("app/packages/mcad-dxf/mcad-panel.js", "mcad", "literals"),
     # preview polish (2026-11-19): dialogs and panels of the last wave. Their DOM roots are scoped in
-    # app/editor/i18n-dom.js (SCOPES), which loads only for other locales, so English pays nothing.
-    ("app/formats/fab-presets.js", "fab", "literals"),
-    ("app/formats/fab-presets-start.js", "fab", "literals"),
-    ("app/checks/dfm.js", "dfm", "literals"),
-    ("app/analysis/thermal-view.js", "thermal", "literals"),
-    ("app/analysis/thermal.js", "thermal", "literals"),
-    ("app/analysis/si.js", "si", "literals"),
+    # app/shell/prefs-theme-i18n/i18n-dom.js (SCOPES), which loads only for other locales, so English pays nothing.
+    ("app/packages/fab-outputs/fab-presets.js", "fab", "literals"),
+    ("app/packages/fab-outputs/fab-presets-start.js", "fab", "literals"),
+    ("app/packages/dfm-dfa/dfm.js", "dfm", "literals"),
+    ("app/packages/thermal/thermal-view.js", "thermal", "literals"),
+    ("app/packages/thermal/thermal.js", "thermal", "literals"),
+    ("app/packages/si/si.js", "si", "literals"),
     ("extensions/si/main.js", "si", "literals"),
-    ("app/library/generic-parts-ui.js", "generic", "literals"),
-    ("app/library/generic-parts.js", "generic", r'\{title: ' + STR),
-    ("app/library/generic-parts.js", "generic", r'\[' + STR + r', ' + STR + r', (?:\w+|\[|null)'),
+    ("app/packages/library/generic-parts-ui.js", "generic", "literals"),
+    ("app/packages/library/generic-parts.js", "generic", r'\{title: ' + STR),
+    ("app/packages/library/generic-parts.js", "generic", r'\[' + STR + r', ' + STR + r', (?:\w+|\[|null)'),
     # footprint wizard (2026-11-19): the dialog, and the package families' titles, field labels and choices.
-    ("app/library/footprint-wizard.js", "fpwizard", "literals"),
-    ("app/library/footprint-packages.js", "fpwizard", r'\b(?:fam|termFamily|connectorFamily)\(\s*"[\w-]+",\s*' + STR),
-    ("app/library/footprint-packages.js", "fpwizard", r'\b(?:tol|num|int)Field\(\s*"[\w.]+",\s*' + STR),
-    ("app/library/footprint-packages.js", "fpwizard", r'\["[\w.-]+", ' + STR + r'(?:\]|, \[\[|, "text"\])'),
-    ("app/editor/command-bar.js", "cmdbar", "literals"),
-    ("app/checks/rule-sets.js", "rules", "literals"),
-    ("app/checks/rule-groups.js", "rules", "literals"),
-    ("app/library/related-parts.js", "related", "literals"),
-    ("app/pcb/route-habits.js", "prefs", "literals"),
-    ("app/canvas/canvas-gpu-pref.js", "prefs", r'(?:now\.textContent = .*? \? |actual\.startsWith\("2D:"\) \? )' + STR),
-    ("app/canvas/camera.js", "prefs", r'(?:title: |group\(|(?:select|range|check)\(\w+, "[\w.]+", )' + STR),
-    ("app/canvas/camera.js", "prefs", r'check\(\w+, "[\w.]+", "[^"\n]+", ' + STR),
-    ("app/project/collab-presence.js", "prefs", r'(?:api\.group\(c, |title: |(?:check|field)\(PREF_\w+, )' + STR),
-    ("app/project/collab-presence.js", "prefs", r'(?:render\(PREF_NAME, label, input, |check\(PREF_\w+, "[^"\n]+", |field\(PREF_\w+, "[^"\n]+", (?:input|path), )' + STR),
+    ("app/packages/library/footprint-wizard.js", "fpwizard", "literals"),
+    ("app/packages/library/footprint-packages.js", "fpwizard", r'\b(?:fam|termFamily|connectorFamily)\(\s*"[\w-]+",\s*' + STR),
+    ("app/packages/library/footprint-packages.js", "fpwizard", r'\b(?:tol|num|int)Field\(\s*"[\w.]+",\s*' + STR),
+    ("app/packages/library/footprint-packages.js", "fpwizard", r'\["[\w.-]+", ' + STR + r'(?:\]|, \[\[|, "text"\])'),
+    ("app/packages/editor-tools/command-bar.js", "cmdbar", "literals"),
+    ("app/packages/drc/rule-sets.js", "rules", "literals"),
+    ("app/packages/drc/rule-groups.js", "rules", "literals"),
+    ("app/packages/library/related-parts.js", "related", "literals"),
+    ("app/packages/pcb-routing/route-habits.js", "prefs", "literals"),
+    ("app/shell/canvas-host/canvas-gpu-pref.js", "prefs", r'(?:now\.textContent = .*? \? |actual\.startsWith\("2D:"\) \? )' + STR),
+    ("app/shell/canvas-host/camera.js", "prefs", r'(?:title: |group\(|(?:select|range|check)\(\w+, "[\w.]+", )' + STR),
+    ("app/shell/canvas-host/camera.js", "prefs", r'check\(\w+, "[\w.]+", "[^"\n]+", ' + STR),
+    ("app/packages/collab-ui/collab-presence.js", "prefs", r'(?:api\.group\(c, |title: |(?:check|field)\(PREF_\w+, )' + STR),
+    ("app/packages/collab-ui/collab-presence.js", "prefs", r'(?:render\(PREF_NAME, label, input, |check\(PREF_\w+, "[^"\n]+", |field\(PREF_\w+, "[^"\n]+", (?:input|path), )' + STR),
     *((source, "prefs", r'(?:title: |api\.group\(c, |api\.el\("(?:label|small)", "prf-(?:label|help)", )' + STR) for source in
-      ("app/canvas/canvas-gpu-pref.js", "app/history/clip-history.js", "app/history/history-panel.js")),
-    ("app/editor/messages.js", "messages", "literals"),
-    ("app/editor/editor.js", "props", r'\bsection\(\s*panel\s*,\s*(?:pcb\(\)\s*\?\s*' + STR + r'\s*:\s*)?' + STR + r'\s*\)'),
-    ("app/editor/editor.js", "props", r'\b(?:disclosure|documentControls)\(\s*\w+\s*,\s*' + STR),
+      ("app/shell/canvas-host/canvas-gpu-pref.js", "app/packages/editor-tools/clip-history.js", "app/packages/history-diff-merge/history-panel.js")),
+    ("app/shell/problems-diagnostics/messages.js", "messages", "literals"),
+    ("app/shell/workbench/editor.js", "props", r'\bsection\(\s*panel\s*,\s*(?:pcb\(\)\s*\?\s*' + STR + r'\s*:\s*)?' + STR + r'\s*\)'),
+    ("app/shell/workbench/editor.js", "props", r'\b(?:disclosure|documentControls)\(\s*\w+\s*,\s*' + STR),
     *((source, "props", r'\b(?:row|field)\(\s*s\s*,\s*' + STR) for source in
-      ("app/editor/editor.js", "app/*-inspector.js")),
+      ("app/shell/workbench/editor.js", "app/*-inspector.js")),
     ("app/*-inspector.js", "status", r'\binfo\(\s*' + STR + r'\s*\)'),
-    ("app/editor/editor-workflows.js", "status", r'\binfo\(\s*' + STR + r'\s*\)'),
+    ("app/shell/workbench/editor-workflows.js", "status", r'\binfo\(\s*' + STR + r'\s*\)'),
 ]
 # Shared dialog buttons: every scope, every dialog.
 COMMON = ["OK", "Cancel", "Apply", "Close", "Yes", "No", "Save", "Don’t Save", "Done", "Reset", "Back", "Next", "Continue",
@@ -334,7 +334,7 @@ class Shell(html.parser.HTMLParser):
 
 
 def harvest_keymap(cat):
-    p = os.path.join(APP, "editor/keymap.js"); src = open(p, encoding="utf-8").read(); r = rel(p)
+    p = os.path.join(APP, "shell/commands-keymap/keymap.js"); src = open(p, encoding="utf-8").read(); r = rel(p)
     a = src.index("const BUILTIN=["); b = src.index("const CATEGORIES=", a)
     block = src[a:b]
     titles, ids = {}, set()
@@ -365,7 +365,7 @@ def harvest_keymap(cat):
 
 # A define({...}) table up to its closing "})": strings (either quote, with escapes) and comments are
 # skipped whole, so "Filters ({count})" or a "}" inside a value does not end the table (tests/maintenance/i18n-extract.py).
-DEFINE = re.compile(r"AtriumI18n\??\.define\??\.?\(\s*\{((?:\"(?:[^\"\\\n]|\\.)*\"|'(?:[^'\\\n]|\\.)*'|//[^\n]*|/\*.*?\*/|[^\"'}/]|/(?![/*]))*)\}\s*\)", re.S)
+DEFINE = re.compile(r"WaffleI18n\??\.define\??\.?\(\s*\{((?:\"(?:[^\"\\\n]|\\.)*\"|'(?:[^'\\\n]|\\.)*'|//[^\n]*|/\*.*?\*/|[^\"'}/]|/(?![/*]))*)\}\s*\)", re.S)
 
 
 def project_command_labels(source, titles):
@@ -427,7 +427,7 @@ def harvest(cat):
         uses[r] = src
         harvest_plurals(cat, src, r, claimed)
     # Remaining: UI-like literals nothing above claimed (and concatenation fragments anywhere).
-    keymap = rel(os.path.join(APP, "editor/keymap.js"))
+    keymap = rel(os.path.join(APP, "shell/commands-keymap/keymap.js"))
     fixed_texts = {v[0] for v in cat.fixed.values()}
     for p in files:
         r = rel(p); name = app_source_name(APP, p)
@@ -444,10 +444,10 @@ def harvest(cat):
     return uses, shell
 
 
-# Local plural helpers that route through AtriumI18n.plural (i18n-core.js): each call with literal
+# Local plural helpers that route through WaffleI18n.plural (i18n-core.js): each call with literal
 # words becomes "plural.<slug>": "{count, plural, one {# word} other {# words}}". The slug matches
 # the JS one in i18n-core.js (lower case, runs of other characters become "_").
-PLURAL_HELPER = re.compile(r"(?:const|let)\s+(\w+)\s*=\s*\(([^)]*)\)\s*=>\s*globalThis\.AtriumI18n\?\.plural\?\.")
+PLURAL_HELPER = re.compile(r"(?:const|let)\s+(\w+)\s*=\s*\(([^)]*)\)\s*=>\s*globalThis\.WaffleI18n\?\.plural\?\.")
 
 
 def plural_key(one):
@@ -494,7 +494,7 @@ def status_choices(src):
 def harvest_plurals(cat, src, r, claimed):
     helpers = [(d.group(1), '.replace(/(s|x|ch)$/, "$1e")' in d.group(2)) for d in PLURAL_HELPER.finditer(src)]
     # The selection inspector receives pcb-edit's plural function from its host.
-    if r == "app/pcb/pcb-selection-inspector.js":
+    if r == "app/packages/pcb-editing/pcb-selection-inspector.js":
         helpers.append(("plural", False))
     for name, es in helpers:
         for m in re.finditer(r"(?<![\w.])" + name + r"\(", src):
@@ -603,7 +603,7 @@ def dump(obj):
 def loader(lid, data):
     msgs = {k: v for k, v in data.items() if not k.startswith("@")}
     return ('"use strict";\n// Generated by scripts/i18n-extract.py from %s.json: edit the JSON (or, for English, the source) and run the script.\n'
-            "globalThis.AtriumI18n?.add(%s, %s);\n" % (lid, json.dumps(lid), json.dumps(msgs, ensure_ascii=False, indent=0)))
+            "globalThis.WaffleI18n?.add(%s, %s);\n" % (lid, json.dumps(lid), json.dumps(msgs, ensure_ascii=False, indent=0)))
 
 
 def available(locales):
@@ -636,10 +636,10 @@ def generate():
     for lid, data in locales.items():
         files[os.path.join(LOCALES, lid + ".json")] = dump(data)
         files[os.path.join(LOCALES, lid + ".js")] = loader(lid, data)
-    core = os.path.join(APP, "editor/i18n-core.js"); src = open(core, encoding="utf-8").read()
+    core = os.path.join(APP, "shell/prefs-theme-i18n/i18n-core.js"); src = open(core, encoding="utf-8").read()
     a = src.index("// i18n-extract:available"); a = src.index("\n", a) + 1; b = src.index("  // i18n-extract:end", a)
     files[core] = src[:a] + available(locales) + src[b:]
-    shim = os.path.join(APP, "editor/i18n.js"); src = open(shim, encoding="utf-8").read()
+    shim = os.path.join(APP, "shell/prefs-theme-i18n/i18n.js"); src = open(shim, encoding="utf-8").read()
     real = " ".join(sorted(lid for lid, d in locales.items() if lid != "en" and not d.get("@pseudo")))
     files[shim] = re.sub(r'REAL = "[^"]*"', lambda m: 'REAL = "%s"' % real, src, count=1)
     return cat, en, locales, files, uses

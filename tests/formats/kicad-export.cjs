@@ -1,7 +1,7 @@
 "use strict";
 const assert=require("node:assert/strict"),crypto=require("node:crypto"),fs=require("node:fs"),os=require("node:os"),path=require("node:path"),cp=require("node:child_process");
-require("../../app/core/model.js");require("../../app/library/parts.js");require("../../app/formats/kicad-export.js");
-const A=Atrium,K=AtriumKiCad;
+require("../../app/kernel/model/model.js");require("../../app/packages/library/parts.js");require("../../app/packages/import-export-kicad/kicad-export.js");
+const A=Waffle,K=WaffleKiCad;
 function parse(text){
   const tokens=text.match(/\(|\)|"(?:\\.|[^"\\])*"|[^()\s]+/g),stack=[[]];
   for(const t of tokens){
@@ -13,7 +13,7 @@ function parse(text){
 }
 const items=(v,name)=>v.filter(i=>Array.isArray(i)&&i[0]===name);
 const one=(v,name)=>items(v,name)[0];
-const project=AtriumParts.example(),doc=project.documents[1];
+const project=WaffleParts.example(),doc=project.documents[1];
 const frozen=JSON.stringify(project),result=K.exportBoard(project,doc);
 assert.equal(JSON.stringify(project),frozen);
 assert.equal(result.content,K.exportBoard(project,doc.id).content);
@@ -24,7 +24,7 @@ const stamps=[...result.content.matchAll(/\(tstamp ([0-9a-f-]+)\)/g)].map(m=>m[1
 assert.equal(new Set(stamps).size,stamps.length);
 const expected=crypto.createHash("sha1").update(Buffer.from("2777f222749b4685a1d84996d0fa5821","hex")).update(doc.id+"\u001fb-J1/footprint").digest().subarray(0,16);
 expected[6]=expected[6]&15|80;expected[8]=expected[8]&63|128;assert.equal(one(items(tree,"footprint")[0],"tstamp")[1].replaceAll("-",""),expected.toString("hex"));
-const synthetic=A.project("Interop",AtriumParts.catalogue),b=synthetic.documents[1];
+const synthetic=A.project("Interop",WaffleParts.catalogue),b=synthetic.documents[1];
 b.outline=[[1,3],[8,3],[8,15],[1,15],[1,3]];
 const def=A.clone(synthetic.library[0]);def.id="custom";def.footprint.name='quoted "part"';
 def.footprint.pads[0]={number:"P",name:"A",x:-1,y:2,w:1.6,h:.9,drill:0,shape:"octagonal",angle:22,layer:"Bottom"};
@@ -56,8 +56,8 @@ const csv=K.exportBOM(synthetic,b).content;assert.ok(csv.includes('"R""1","10k",
 }
 { // A stored fill too large for the curve engine to follow its arcs (resolved-geometry-curves.js MAX_POINTS) is still
   // saved: that ring keeps its stored vertices, and the report names the pour. Never a dropped fill.
-  require("../../app/pcb/resolved-geometry-curves.js");require("../../app/pcb/pcb-pours.js");
-  const p=A.project("Notched",AtriumParts.catalogue),d=p.documents[1],N=500,R=1,S=10,ring=[],arcs=[];
+  require("../../app/kernel/geometry/resolved-geometry-curves.js");require("../../app/packages/pcb-pours/pcb-pours.js");
+  const p=A.project("Notched",WaffleParts.catalogue),d=p.documents[1],N=500,R=1,S=10,ring=[],arcs=[];
   d.outline=[[-1,-2],[2*N+1,-2],[2*N+1,8],[-1,8],[-1,-2]];
   // N semicircular notches of radius 1 along y=0, each stored as S chords over a true-arc run.
   for(let k=0;k<N;k++){
@@ -66,11 +66,11 @@ const csv=K.exportBOM(synthetic,b).content;assert.ok(csv.includes('"R""1","10k",
   }
   ring.push([2*N,0],[2*N,5],[0,5]);
   d.items=[{id:"notched",kind:"polygon",name:"Notched plane",layer:"Top",net:"GND",points:[[0,0],[2*N,0],[2*N,5],[0,5]]}];
-  d.pcbDrawing={pours:[AtriumPCBPours.region([ring],"Top","GND",{polygon:"notched",arcs})]};
-  AtriumPCBPours.storeSignature(d,new Map(p.library.map(x=>[x.id,x])),p);
-  const edges=AtriumPCBPours.contourEdges(d.pcbDrawing.pours[0])[0];
+  d.pcbDrawing={pours:[WafflePCBPours.region([ring],"Top","GND",{polygon:"notched",arcs})]};
+  WafflePCBPours.storeSignature(d,new Map(p.library.map(x=>[x.id,x])),p);
+  const edges=WafflePCBPours.contourEdges(d.pcbDrawing.pours[0])[0];
   assert.equal(edges.filter(e=>e.kind==="arc").length,N);
-  assert.throws(()=>AtriumGeometryCurves.project(edges,.0005),/budget/,"the ring is over the curve engine's point limit");
+  assert.throws(()=>WaffleGeometryCurves.project(edges,.0005),/budget/,"the ring is over the curve engine's point limit");
   const out=K.exportBoard(p,d),zone=items(parse(out.content),"zone").find(z=>one(z,"name")?.[1]==="Notched plane"),fill=one(zone,"filled_polygon");
   assert.ok(fill,"the fill is written");
   assert.equal(items(one(fill,"pts"),"xy").length,ring.length,"from its stored vertices");

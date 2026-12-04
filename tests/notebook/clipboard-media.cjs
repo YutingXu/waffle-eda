@@ -1,8 +1,8 @@
 "use strict";
 const assert=require("node:assert/strict");
-globalThis.AtriumClipHistory={contains:()=>true,persistMedia:()=>false};
-require("../../app/notebook/clipboard-media.js");
-const M=AtriumClipboardMedia, sha="0".repeat(64),ref={sha256:sha,mediaType:"image/png",size:3};
+globalThis.WaffleClipHistory={contains:()=>true,persistMedia:()=>false};
+require("../../app/packages/editor-tools/clipboard-media.js");
+const M=WaffleClipboardMedia, sha="0".repeat(64),ref={sha256:sha,mediaType:"image/png",size:3};
 const bytes=new Uint8Array([2,3,5]),source={id:"a"},target={id:"b"};
 const clip={items:[{kind:"image",asset:ref}]},staged=[],freed=[];
 let doc=target;
@@ -11,7 +11,7 @@ const dest={grant:"g",stageAttachment:r=>staged.push(r),releaseAsset:async r=>fr
 const host={folderProject:()=>dest,doc:()=>doc};
 globalThis.File ||= class File {constructor(parts,name,{type}){this.parts=parts;this.type=type;}};
 let waiting,blocked=false;
-globalThis.AtriumHost={notebookTransfer:async({grant,ownerId,mediaType,file})=>{
+globalThis.WaffleHost={notebookTransfer:async({grant,ownerId,mediaType,file})=>{
   assert.equal(grant,"g");assert.equal(ownerId,"b");assert.equal(mediaType,ref.mediaType);assert.equal(file.type,mediaType);
   if(blocked)await new Promise(resolve=>{waiting=resolve;});
   return {assetRef:ref,assetToken:"original",ownerId};

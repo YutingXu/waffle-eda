@@ -4,16 +4,16 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const quick = process.argv.includes("--quick");
 const root = path.resolve(__dirname,"..");
-for (const name of ["core/model","library/parts","core/spatial","pcb/board-shape","pcb/viastack","checks/rules","checks/dfa","history/undo-store","checks/design-query-geometry"])
+for (const name of ["kernel/model/model","packages/library/parts","kernel/model/spatial","packages/pcb-editing/board-shape","packages/pcb-stackup/viastack","packages/drc/rules","packages/dfm-dfa/dfa","kernel/transactions/undo-store","packages/query/design-query-geometry"])
   require(path.join(root,"app",name+".js"));
-require(path.join(root,"app/checks/design-query.js"));
+require(path.join(root,"app/packages/query/design-query.js"));
 require(path.join(root,"tests/pcb/dense-board.js"));
 
-const Q = AtriumDesignQuery, I = AtriumDesignQueryIndex, K = AtriumRules.kit, U = AtriumUndoStore;
+const Q = WaffleDesignQuery, I = WaffleDesignQueryIndex, K = WaffleRules.kit, U = WaffleUndoStore;
 const anchorAt = 80 * 160 + 76;
 const optionsOf = ({project,doc}, revision = 1) => ({project,documentId:doc.id,revision});
 const fixture = () => {
-  const {d:doc,defs} = makeAtriumBenchmarkBoard();
+  const {d:doc,defs} = makeWaffleBenchmarkBoard();
   return {project:{id:"dense",documents:[doc],library:[...defs.values()]},doc,defs};
 };
 const lanes = [
@@ -27,8 +27,8 @@ function oracle(board, kind) {
   const {doc,defs} = board;
   const target = doc.items[anchorAt];
   assert.equal(target.ref,"R12877");
-  assert.equal(AtriumDFA.outlineEvidence(defs.get(target.def)).courtyardSource,"courtyard");
-  const reviewed = AtriumDFA.record(target,defs,{measure:"courtyard"});
+  assert.equal(WaffleDFA.outlineEvidence(defs.get(target.def)).courtyardSource,"courtyard");
+  const reviewed = WaffleDFA.record(target,defs,{measure:"courtyard"});
   const surface = K.feature({},reviewed.poly,0);
   const data = K.extract(doc,defs,{physical:true});
   const features = kind === "pad" ? data.pads.filter(f => !f.maskOnly && f.span?.[0] <= 0 && f.span[1] >= 0)
@@ -102,8 +102,8 @@ async function controls(board,lane,expected) {
     revision:1,authority:{documentIds:new Set()}};
   assert.equal((await Q.count(source,deniedOpts)).diagnostic.code,"denied");
 
-  const descriptor = Object.getOwnPropertyDescriptor(globalThis,"AtriumDesignQueryGeometry");
-  Object.defineProperty(globalThis,"AtriumDesignQueryGeometry",{configurable:true,get() {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis,"WaffleDesignQueryGeometry");
+  Object.defineProperty(globalThis,"WaffleDesignQueryGeometry",{configurable:true,get() {
     throw Error("A non-spatial or denied count loaded geometry");
   }});
   try {
@@ -111,7 +111,7 @@ async function controls(board,lane,expected) {
     const width = await Q.count("track where width > 1 mm",opts);
     assert.equal(width.complete,true,JSON.stringify(width.diagnostic));
     assert.equal(width.count,0);
-  } finally { Object.defineProperty(globalThis,"AtriumDesignQueryGeometry",descriptor); }
+  } finally { Object.defineProperty(globalThis,"WaffleDesignQueryGeometry",descriptor); }
 
   const unmeasured = {id:"elsewhere",kind:"part",ref:"U5",def:"unavailable",x:123,y:45};
   const doc = {id:"small",kind:"pcb",items:[board.doc.items[anchorAt],unmeasured]};

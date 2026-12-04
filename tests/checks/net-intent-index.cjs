@@ -1,12 +1,12 @@
 "use strict";
-// Net intent index (app/checks/net-intent-index.js): project facts (names, pins,
+// Net intent index (app/packages/insights/net-intent-index.js): project facts (names, pins,
 // two-pin parts, two names on one net), suggestions (pairs, buses, rails, grounds) and what accepting or
 // declining one writes, the project dictionary and conventions (learning, keep, forget, never), name
 // completion, the journal-driven incremental facts against a fresh build, and the per-bucket suggestions.
 // Run: node tests/checks/net-intent-index.cjs   (or scripts/test-jsc.sh net-intent-index)
 const assert = require("node:assert/strict");
 for (const m of ["model", "parts", "sch-objects", "hierarchy", "net-intent", "altium-rules", "query", "signals", "rules", "net-intent-index"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const A = Atrium, X = AtriumNetIntentIndex, S = AtriumSignals;
+const A = Waffle, X = WaffleNetIntentIndex, S = WaffleSignals;
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log("ok - " + name); };
 const def = (id, pins, prefix = "U") => ({id, name: id, prefix, symbol: {pins: pins.map((n, i) => ({number: String(i + 1), name: n, x: 0, y: -i * 2.54})), shapes: []}});
@@ -155,9 +155,9 @@ test("completion: the missing partner, the next and missing bus member, rails in
 test("incremental: the journal patches a board part and skips a sheet's non-electrical edits; suggestions recompute only touched buckets", () => {
   const D = design([{def: "conn", ref: "J1", nets: ["USB_DP", "USB_DM", "VBUS", "GND"]}], {labels: ["D0", "D1", "D2", "A0", "A1", "A2"]});
   for (let k = 0; k < 40; k++) D.pcb.items.push({id: "b" + k, kind: "part", def: "two", ref: "R" + k, x: k, y: 0, angle: 0, pinNets: {1: "N" + k + "_P", 2: "N" + k + "_N"}});
-  // A minimal undo store: the journal of changed ids per document, as AtriumUndoStore.changed reports it.
+  // A minimal undo store: the journal of changed ids per document, as WaffleUndoStore.changed reports it.
   let seq = 0, lib = 0; const log = [];
-  globalThis.AtriumUndoStore = {
+  globalThis.WaffleUndoStore = {
     documentVersions: (doc) => ({seq, items: log.filter(e => e.doc === doc).length, library: lib}),
     changed(doc, since) { const ids = new Set(), items = new Map(); for (const e of log.slice(since)) if (e.doc === doc) { ids.add(e.id); const live = doc.items.find(i => i.id === e.id); if (live) items.set(e.id, live); } return {seq, ids, items}; }
   };
@@ -178,14 +178,57 @@ test("incremental: the journal patches a board part and skips a sheet's non-elec
     assert.deepEqual([st1.patched, st1.sheets, st1.boards], [1, 0, 0]);
     const s1 = X.suggest(D.p);
     assert.ok(X.stats().buckets <= 3, "only the touched stems: " + X.stats().buckets);
-    globalThis.AtriumUndoStore = undefined;
+    globalThis.WaffleUndoStore = undefined;
     const fresh = X.facts(D.p);
     const flat = F => JSON.stringify([...F.names].map(([n, e]) => [n, e.n, e.board]).sort(), null, 0) + JSON.stringify([...F.boardPins].map(([n, s]) => [n, [...s].map(p => p.ref + p.number).sort()]).sort());
     assert.ok(flat(F1) === flat(fresh), "the patched facts equal a fresh build");
     assert.deepEqual(kinds(s1), kinds(X.suggest(D.p)));
     assert.ok(kinds(s1).includes("diff:M3") && !kinds(s1).includes("diff:N3") && !kinds(s1).includes("diff:N6"));
     assert.ok(s0.length > 0);
-  } finally { globalThis.AtriumUndoStore = undefined; }
+  } finally { globalThis.WaffleUndoStore = undefined; }
+});
+
+test("netless board edits preserve the merged facts with a complete journal", () => {
+  const D = design([{def:"two",ref:"R1",nets:["+48V","GND"]}]);
+  require(require("../support/app-source-paths.cjs").appFile("undo-store.js"));
+  const U = globalThis.WaffleUndoStore;
+  const track = {id:"loose",kind:"track",layer:"Top",width:.2,points:[[2,2],[10,2]]};
+  const project = D.p, board = D.pcb;
+  const edit = fn => { U.mark(project); fn(); U.touch(project); U.sync(project); };
+  const counts = F => [...F.names].map(([net, entry]) => [net, entry.n, entry.board]).sort();
+  const current = () => {
+    const F = X.facts(project);
+    assert.deepEqual(counts(F), counts(X.facts(structuredClone(project))));
+    return F;
+  };
+  U.reset(); U.touch(project); U.sync(project);
+  try {
+    const first = current();
+    edit(() => board.items.push(track));
+    assert.equal(current(), first, "a pasted netless track leaves the project facts valid");
+    edit(() => { track.id = "renamed-loose"; track.points = [[4,2],[12,2]]; });
+    assert.equal(current(), first, "renaming or moving a netless track leaves the project facts valid");
+    edit(() => { track.net = "SENSE"; });
+    const connected = current();
+    assert.notEqual(connected, first);
+    assert.equal(connected.names.get("SENSE").board, 1);
+    edit(() => { track.id = "renamed-connected"; });
+    const renamed = current();
+    assert.notEqual(renamed, connected);
+    assert.equal(renamed.names.get("SENSE").board, 1, "a netted ID change removes the old contribution");
+    edit(() => { delete track.net; });
+    const cleared = current();
+    assert.ok(!cleared.names.has("SENSE"));
+    edit(() => { board.items.pop(); });
+    assert.equal(current(), cleared, "removing a netless track leaves the project facts valid");
+    edit(() => { track.net = "FEEDBACK"; board.items.push(track); });
+    assert.equal(current().names.get("FEEDBACK").board, 1);
+    edit(() => { board.items.pop(); });
+    assert.ok(!current().names.has("FEEDBACK"), "removing a netted track removes its fact");
+    const recorded = current();
+    globalThis.WaffleUndoStore = {...U, changed: () => ({ids:null})};
+    assert.notEqual(current(), recorded, "an unavailable change journal rebuilds the facts");
+  } finally { U.reset(); globalThis.WaffleUndoStore = undefined; }
 });
 
 test("MCP: conventions and completion read as the Naming view does", () => {

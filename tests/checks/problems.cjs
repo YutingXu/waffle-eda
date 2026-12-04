@@ -8,7 +8,7 @@
 // Run: scripts/test-jsc.sh problems   (or node tests/checks/problems.cjs)
 const assert = require("node:assert/strict");
 for (const m of ["model", "nav-common", "parts", "sch-objects", "hierarchy", "net-ties", "messages", "erc", "undo-store", "problem-marks", "checks", "sch-markers", "waivers", "drc-inspector"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const K = AtriumChecks, M = AtriumMessages, E = AtriumERC, W = AtriumWaivers, I = AtriumDRCInspector;
+const K = WaffleChecks, M = WaffleMessages, E = WaffleERC, W = WaffleWaivers, I = WaffleDRCInspector;
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log("ok - " + name); };
 const res = {id: "res", name: "R", prefix: "R", symbol: {shapes: [], pins: [{number: "1", name: "1", x: 0, y: 0, electrical: 4}, {number: "2", name: "2", x: 10, y: 0, electrical: 4}]}};
@@ -18,7 +18,7 @@ const project = {format: "atrium", name: "P", library: [res], documents: [sheet,
 const infos = [];
 const host = {project: () => project, doc: () => sheet, docById: id => project.documents.find(d => d.id === id), currentId: () => "s", panes: () => [], defs: () => new Map([[res.id, res]]),
   info: t => infos.push(t), invalidate() {}, on() {}, addRenderer() {}, registerAction() {}, units: () => "mm", zoomTo() {}, select() {}, edit: fn => fn(), messageContext: () => ({project})};
-AtriumNavCommon.hostReady(host);
+WaffleNavCommon.hostReady(host);
 
 test("Compile publishes at the configured severity; a check group opens Problems on its domain", () => {
   const r = E.run(project);

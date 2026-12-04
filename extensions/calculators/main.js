@@ -73,10 +73,18 @@ exports.math = {trackWidth, viaCurrent, series, nearest, divider, parseValue, fo
 // window, menu entries, selection and undo belong to the editor's Calculators panel.
 exports.activate = function (api) {
   const inputs = {track: {current: 1, rise: 10, copper: 1, layer: "external"}, via: {drill: 0.3, plating: 25, rise: 10},
-    eseries: {value: "4k7", series: "E24"}, divider: {vout: 3.3, vref: 0.8, series: "E96"}};
+    eseries: {value: "4k7", series: "E24"}, divider: {vout: 3.3, vref: 0.8, series: "E96", prefer: 10000}};
   function compute(kind, values = {}) {
-    if (!Object.hasOwn(inputs, kind)) throw Error("Unknown calculator " + kind + ".");
-    const v = inputs[kind] = {...inputs[kind], ...values};
+    if (typeof kind !== "string" || !Object.hasOwn(inputs, kind))
+      throw Error("Unknown calculator " + (typeof kind === "string" ? JSON.stringify(kind) : typeof kind) + ". Valid calculators: " + Object.keys(inputs).join(", ") + ".");
+    if (values != null && (typeof values !== "object" || Array.isArray(values)))
+      throw Error("Calculator " + kind + " inputs must be an object.");
+    const allowed = Object.keys(inputs[kind]);
+    const given = values || {};
+    const unknown = Object.keys(given).filter(k => !Object.hasOwn(inputs[kind], k));
+    if (unknown.length)
+      throw Error("Unknown input key(s) for calculator " + kind + ": " + unknown.join(", ") + ". Valid keys: " + allowed.join(", ") + ".");
+    const v = inputs[kind] = {...inputs[kind], ...given};
     if (kind === "track") return trackWidth(v);
     if (kind === "via") return viaCurrent(v);
     if (kind === "divider") return divider(v);

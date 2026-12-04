@@ -7,7 +7,7 @@
 - [ ] `scripts/test-jsc.sh` (or `node tests/run.cjs`) passes for the touched modules
 - [ ] `scripts/click-through.sh` passes if menus or actions changed
 - [ ] `scripts/startup-budget.sh --static` stays within budget if eager scripts changed
-- [ ] `python3 scripts/gen-shortcuts.py --check` if `app/editor/keymap.js` changed
+- [ ] `python3 scripts/gen-shortcuts.py --check` if `app/shell/commands-keymap/keymap.js` changed
 - [ ] `tests/automation/headless-parity.py` if a menu action was added (headless path or documented exception)
 - [ ] Screenshots for visible UI changes (dark and light theme)
 

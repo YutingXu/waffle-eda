@@ -5,7 +5,7 @@ const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
 const {pathToFileURL} = require("node:url");
-require("../../app/core/zip.js");
+require("../../app/shared/encoding-crypto/zip.js");
 
 module.exports = async function extensionThemes(browser, appURL = pathToFileURL(path.join(__dirname, "../../app/index.html")).href) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "waffle-extension-themes-"));
@@ -19,12 +19,12 @@ module.exports = async function extensionThemes(browser, appURL = pathToFileURL(
     const button = (scope, name) => scope.getByRole("button", {name, exact: true});
     async function openEditor() {
       const welcome = page.getByRole("button", {name: "Continue to editor", exact: true});
-      await page.waitForFunction(() => globalThis.AtriumStartPage?.isOpen() || globalThis.AtriumExtensions?.attached);
+      await page.waitForFunction(() => globalThis.WaffleStartPage?.isOpen() || globalThis.WaffleExtensions?.attached);
       if (await welcome.isVisible()) await welcome.click();
-      await page.waitForFunction(() => globalThis.AtriumExtensions?.attached);
+      await page.waitForFunction(() => globalThis.WaffleExtensions?.attached);
     }
     async function openManager() {
-      await page.evaluate(() => AtriumExtensions.openManager());
+      await page.evaluate(() => WaffleExtensions.openManager());
       await dialog("Extensions").waitFor();
       return dialog("Extensions");
     }
@@ -56,10 +56,10 @@ module.exports = async function extensionThemes(browser, appURL = pathToFileURL(
       try {
         let input;
         if (format === "dev") {
-          await page.evaluate(async () => (await AtriumLazy.need("AtriumExtensionDev")).setMode(true));
+          await page.evaluate(async () => (await WaffleLazy.need("WaffleExtensionDev")).setMode(true));
           await page.reload();
           await openEditor();
-          await page.evaluate(() => AtriumLazy.need("AtriumExtensionDev").then(() => true));
+          await page.evaluate(() => WaffleLazy.need("WaffleExtensionDev").then(() => true));
         }
         if (format === "folder" || format === "dev") {
           input = path.join(root, name);
@@ -68,7 +68,7 @@ module.exports = async function extensionThemes(browser, appURL = pathToFileURL(
           for (const [file, data] of Object.entries(packageFiles)) await fs.writeFile(path.join(input, file), data);
         } else if (format === "zip") {
           const entries = Object.entries(packageFiles).map(([name, data]) => ({name: "nested/" + name, data}));
-          input = {name: "theme.zip", mimeType: "application/zip", buffer: Buffer.from(AtriumZip.create(entries))};
+          input = {name: "theme.zip", mimeType: "application/zip", buffer: Buffer.from(WaffleZip.create(entries))};
         } else {
           input = {name: "theme.waffle-extension", mimeType: "application/json", buffer: Buffer.from(JSON.stringify({manifest, files}))};
         }
@@ -86,13 +86,13 @@ module.exports = async function extensionThemes(browser, appURL = pathToFileURL(
         } else {
           await manager.getByText(name + " 1.0.0 installed.", {exact: true}).waitFor();
         }
-        await page.waitForFunction(({id, themeId}) => globalThis.AtriumThemes?.has(themeId) ||
-          AtriumExtensions.logs(id).some(row => row.level === "error"), {id, themeId});
+        await page.waitForFunction(({id, themeId}) => globalThis.WaffleThemes?.has(themeId) ||
+          WaffleExtensions.logs(id).some(row => row.level === "error"), {id, themeId});
         const registration = await page.evaluate(({id, themeId}) => ({
-          registered: globalThis.AtriumThemes?.list().find(theme => theme.id === themeId)?.ext,
-          errors: AtriumExtensions.logs(id).filter(row => row.level === "error").map(row => row.text),
-          permission: AtriumExtensions.permissions(id),
-          started: AtriumExtensions.workers.some(worker => worker.members.includes(id))
+          registered: globalThis.WaffleThemes?.list().find(theme => theme.id === themeId)?.ext,
+          errors: WaffleExtensions.logs(id).filter(row => row.level === "error").map(row => row.text),
+          permission: WaffleExtensions.permissions(id),
+          started: WaffleExtensions.workers.some(worker => worker.members.includes(id))
         }), {id, themeId});
         assert.equal(registration.registered, id, JSON.stringify(registration));
         assert.deepEqual(registration.errors, []);
@@ -107,21 +107,21 @@ module.exports = async function extensionThemes(browser, appURL = pathToFileURL(
         if (format === "folder" && suffix === "jsonc") {
           await page.reload();
           await openEditor();
-          await page.waitForFunction(themeId => globalThis.AtriumThemes?.has(themeId), themeId);
+          await page.waitForFunction(themeId => globalThis.WaffleThemes?.has(themeId), themeId);
           await openManager();
           await dialog("Extensions").locator(".ext-cards").getByText(name, {exact: true}).click();
         }
         assert.equal(await page.evaluate(themeId => {
-          AtriumThemes.select(themeId);
-          return AtriumTheme.effectivePreset();
+          WaffleThemes.select(themeId);
+          return WaffleTheme.effectivePreset();
         }, themeId), themeId);
         if (format === "dev") await button(dialog("Extensions"), "Unload").click();
         else {
           await button(dialog("Extensions"), "Uninstall").click();
           await button(dialog("Uninstall " + name), "Uninstall").click();
         }
-        await page.waitForFunction(({id, themeId}) => !AtriumExtensions.list().some(e => e.id === id)
-          && !AtriumThemes.has(themeId) && AtriumTheme.effectivePreset() !== themeId, {id, themeId});
+        await page.waitForFunction(({id, themeId}) => !WaffleExtensions.list().some(e => e.id === id)
+          && !WaffleThemes.has(themeId) && WaffleTheme.effectivePreset() !== themeId, {id, themeId});
         assert.equal(await storedPackage(id), null);
         console.log("PASS extension theme " + format + " " + suffix + ": selected, applied and removed without starting code");
       } catch (error) {

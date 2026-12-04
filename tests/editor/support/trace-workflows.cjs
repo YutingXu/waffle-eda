@@ -18,14 +18,14 @@ async function shellInputs(page, measure) {
   await measure("canvas-context-menu", () => canvas.click({button:"right", position:{x:40, y:40}}));
   await page.locator(".nav-menu:visible").first().waitFor();
   await page.keyboard.press("Escape");
-  const sheets = await page.evaluate(() => AtriumNavHost.project().documents.filter(d => d.kind === "schematic").slice(0, 4).map(d => d.id));
+  const sheets = await page.evaluate(() => WaffleNavHost.project().documents.filter(d => d.kind === "schematic").slice(0, 4).map(d => d.id));
   for (const id of sheets.slice(1)) {
     await measure("project-tree-switch", () => page.locator('#documents [data-doc="' + id + '"]:not([data-port])').click());
-    assert.equal(await page.evaluate(() => AtriumNavHost.currentId()), id);
+    assert.equal(await page.evaluate(() => WaffleNavHost.currentId()), id);
   }
   for (const id of [sheets[1], sheets[2], sheets[0], sheets[3]]) {
     await measure("document-tab-switch", () => page.locator('#document-tabs [data-tab="' + id + '"]').click());
-    assert.equal(await page.evaluate(() => AtriumNavHost.currentId()), id);
+    assert.equal(await page.evaluate(() => WaffleNavHost.currentId()), id);
   }
   await canvas.focus();
   await measure("palette-shortcut-open", () => page.keyboard.press("ControlOrMeta+Shift+p"));
@@ -39,7 +39,7 @@ async function shellInputs(page, measure) {
   await measure("palette-close", () => page.keyboard.press("Escape"));
   await palette.waitFor({state:"hidden"});
   await menu("view").locator(":scope > summary").click();
-  await measure("quick-open", () => menu("view").locator('[data-action="quick-open"]').click());
+  await measure("quick-open", () => menu("view").locator('[data-action="search"]').click());
   await query.waitFor();
   await measure("quick-open-search", () => page.keyboard.type("Module", {delay:23}));
   await palette.getByRole("option", {name:/Module/i}).first().waitFor();
@@ -73,14 +73,14 @@ async function shellInputs(page, measure) {
   assert.equal(await find.inputValue(), "resistor");
   const resistor = library.locator('.lib-row[data-def="std-r"]');
   await resistor.waitFor();
-  const parts = () => page.evaluate(() => AtriumNavHost.doc().items.filter(i => i.kind === "part").length);
+  const parts = () => page.evaluate(() => WaffleNavHost.doc().items.filter(i => i.kind === "part").length);
   const before = await parts(), target = await canvas.boundingBox();
   const destX = target.x + target.width / 2, destY = target.y + target.height / 2;
   await resistor.hover();
   await measure("library-drag-place", async () => {
     await page.mouse.down();
     await page.mouse.move(destX - 30, destY, {steps:16});
-    await page.waitForFunction(() => AtriumNavHost.placing());
+    await page.waitForFunction(() => WaffleNavHost.placing());
     await page.keyboard.press("Space");
     await page.mouse.move(destX, destY, {steps:4});
     await page.mouse.up();
@@ -141,10 +141,10 @@ async function bomInputs(page, measure) {
 
 async function notebookInputs(page, cdp, measure) {
   const fixture = await page.evaluate(async () => {
-    const h = AtriumNavHost;
+    const h = WaffleNavHost;
     h.selectDocument("trace-notebook");
-    const doc = h.doc(), editor = await AtriumLazy.need("AtriumTableEditor"), T = AtriumTableData;
-    const table = AtriumSheetWidgets.make("table", [5, 35]);
+    const doc = h.doc(), editor = await WaffleLazy.need("WaffleTableEditor"), T = WaffleTableData;
+    const table = WaffleSheetWidgets.make("table", [5, 35]);
     const state = T.create(1000, 50);
     table.widget.state = T.batch(state, state.rows.map((r, i) => ({rowId:r.id, columnId:state.columns[0].id,
       content:{kind:"literal", text:(i % 4 ? "Offset " : "Gain ") + i}})));
@@ -188,8 +188,8 @@ async function notebookInputs(page, cdp, measure) {
   await measure("notebook-formula-commit", () => page.keyboard.press("Enter"));
   await grid.getByRole("gridcell", {name:"7", exact:true}).first().waitFor();
   assert.equal(await page.evaluate(({tableId,rowId,secondColumn}) => {
-    const table = AtriumNavHost.doc().items.find(i => i.id === tableId);
-    return AtriumTableData.get(table.widget.state, rowId, secondColumn).content.source;
+    const table = WaffleNavHost.doc().items.find(i => i.id === tableId);
+    return WaffleTableData.get(table.widget.state, rowId, secondColumn).content.source;
   }, fixture), "=2*3+1");
   await measure("notebook-grid-keys", async () => {
     for (let i = 0; i < 12; i++) await page.keyboard.press("ArrowDown");
@@ -207,9 +207,9 @@ async function notebookInputs(page, cdp, measure) {
   await measure("notebook-table-close", () => dialog.getByRole("button", {name:"Done", exact:true}).click());
 
   const noteId = await page.evaluate(async () => {
-    const h = AtriumNavHost, rich = await AtriumLazy.need("AtriumRichText");
+    const h = WaffleNavHost, rich = await WaffleLazy.need("WaffleRichText");
     const item = await rich.insert({context:{host:h,docId:h.currentId(),point:[8,7]},argument:"Measurements"}, "paragraph");
-    const editor = await AtriumLazy.need("AtriumRichTextEditor");
+    const editor = await WaffleLazy.need("WaffleRichTextEditor");
     await editor.open(h, item); return item.id;
   });
   const note = page.getByRole("textbox", {name:"Engineering note"});
@@ -221,14 +221,14 @@ async function notebookInputs(page, cdp, measure) {
   });
   assert.match(await note.innerText(), /Second readin/);
   await measure("note-commit", () => page.getByRole("button", {name:"Finish editing"}).click());
-  assert.ok(await page.evaluate(id => JSON.stringify(AtriumNavHost.doc().items.find(i => i.id === id).richText).includes("Second readin"), noteId));
+  assert.ok(await page.evaluate(id => JSON.stringify(WaffleNavHost.doc().items.find(i => i.id === id).richText).includes("Second readin"), noteId));
 
   const canvas = page.locator("#canvas");
   await canvas.focus(); await page.keyboard.press("/");
   const palette = page.locator("dialog.nav-palette[open]");
   await palette.getByRole("combobox").fill("Sketch");
   await measure("notebook-sketch-open", () => palette.getByRole("option", {name:/Sketch/i}).first().click());
-  await page.waitForFunction(() => AtriumNavHost.tool() === "sketch");
+  await page.waitForFunction(() => WaffleNavHost.tool() === "sketch");
   const box = await canvas.boundingBox(), x = box.x + box.width / 3, y = box.y + box.height / 2;
   const pen = (type, step, buttons) => cdp.send("Input.dispatchMouseEvent", {type, pointerType:"pen",
     x:x + step * 3, y:y + 12 * Math.sin(step / 4), force:buttons ? .2 + step / 60 : 0, buttons,
@@ -240,13 +240,13 @@ async function notebookInputs(page, cdp, measure) {
     await pen("mouseReleased", 36, 0);
   });
   const stroke = await page.evaluate(() => {
-    const ink = AtriumNavHost.doc().items.filter(i => i.ink);
-    return ink.length === 1 ? AtriumMarkup.points(ink[0]) : [];
+    const ink = WaffleNavHost.doc().items.filter(i => i.ink);
+    return ink.length === 1 ? WaffleMarkup.points(ink[0]) : [];
   });
   assert.ok(stroke.length > 2 && new Set(stroke.map(p => p[2])).size > 1, "the recorded ink carries pen pressure");
   await canvas.focus();
   await measure("notebook-stroke-undo", () => page.keyboard.press("ControlOrMeta+z"));
-  assert.ok(await page.evaluate(() => !AtriumNavHost.doc().items.some(i => i.ink)));
+  assert.ok(await page.evaluate(() => !WaffleNavHost.doc().items.some(i => i.ink)));
   return {tableRows:1000, tableColumns:50, populatedLabels:1000, filteredRows:250, filterEdits, renderedCellsAfterScroll:rendered, strokeVertices:stroke.length};
 }
 

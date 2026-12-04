@@ -3,16 +3,66 @@
 // reorder, a removed frame, the presentation bar with notes, return on End, and the empty deck.
 const assert = require("node:assert/strict");
 const S = require("../support/docs-family-ui.cjs");
+const {openPanelsMenu, windowPanel} = require("../support/window-panels.cjs");
 
 module.exports = async function slidesUI(browser) {
   const page = await S.editor(browser);
   try {
     await S.slidesProject(page);
-    assert.deepEqual(await S.commands(page, "butter.slides."), [], "flag off registers nothing");
-    await S.enable(page, ["savedViews", "slides"]);
-    await S.run(page, "butter.slides.panel");
+    await page.waitForFunction(() => globalThis.WafflePrefs?.get("butter.slides") === true &&
+      WaffleKeymap.commands().some(c => c.id.startsWith("butter.slides.")));
+    assert.ok(!page.scripts.includes("views-panel.js"), "the panel loads only when opened");
+
+    // Window › Panels shows "Slides" when butter.savedViews is off; clicking it opens the standalone Slides panel.
+    const sub = await openPanelsMenu(page);
+    const panelEntry = sub.locator('[data-dock-target="views"]');
+    await panelEntry.waitFor();
+    assert.equal(await panelEntry.textContent(), "Slides");
+    await page.keyboard.press("Escape"); await page.keyboard.press("Escape");
+
+    // Quick Search hides argument-only butter.slides.* commands while WaffleKeymap.commands() keeps them all.
+    await page.locator('.work-menu[data-menu="view"] > summary').click();
+    await page.locator('.work-menu[data-menu="view"] [data-action="search"]').click();
+    const paletteInput = page.locator("#palette").getByRole("combobox");
+    const slideTitles = await page.evaluate(() => {
+      const specs = WaffleButterCatalog.slides.commands, needsArgs = spec => !!WaffleButter.argumentSchema(spec).required?.length;
+      return {zeroArg: specs.filter(spec => !needsArgs(spec)).map(spec => spec.title), withArgs: specs.filter(needsArgs).map(spec => spec.title)};
+    });
+    assert.ok(slideTitles.zeroArg.includes("List Slides") && slideTitles.zeroArg.includes("Start Slide Presentation"));
+    assert.ok(slideTitles.withArgs.includes("Add Slide") && slideTitles.withArgs.includes("Go to Slide"));
+    await paletteInput.fill(">butter.slides.");
+    // Wait for the filtered results, not just the list: every zero-argument command is offered.
+    await page.waitForFunction(titles => {
+      const shown = new Set([...document.querySelectorAll("#palette [role=option]")].map(r => r.textContent.trim()));
+      return titles.every(t => shown.has(t));
+    }, slideTitles.zeroArg);
+    const paletteRows = await page.locator("#palette [role=option]").evaluateAll(rows => rows.map(r => r.textContent.trim()));
+    assert.deepEqual(paletteRows.filter(t => slideTitles.withArgs.includes(t)), [], "argument-only slide commands stay out of Quick Search: " + paletteRows.join(", "));
+    await page.keyboard.press("Escape");
+
+    await windowPanel(page, "views");
     const panel = page.locator(".panel-views"), pane = panel.locator("[data-pane=slides]");
     const tiles = pane.locator(".docs-strip .ui-thumb");
+    await tiles.first().waitFor();
+    assert.equal(await panel.locator("#views-heading").textContent(), "Slides");
+    assert.equal(await panel.locator(".ui-tabs").isHidden(), true, "standalone Slides hides the tab strip");
+
+    // Toggling butter.savedViews updates the Window › Panels item and panel heading to "Views", and back to "Slides".
+    await S.enable(page, ["savedViews"]);
+    assert.equal(await panel.locator("#views-heading").textContent(), "Views");
+    assert.equal(await panel.locator(".ui-tabs").isHidden(), false);
+    assert.equal(await panel.getByRole("tab", {name:"Slides"}).getAttribute("aria-selected"), "true");
+    assert.equal(await page.locator('#sub-window-panels [data-dock-target="views"]').textContent(), "Views");
+
+    // Explicit opt-out disables Slides cleanly and removes the Window › Panels entry when Saved Views is also off.
+    await page.evaluate(() => { WafflePrefs.set("butter.savedViews", false); WafflePrefs.set("butter.slides", false); });
+    await panel.waitFor({state:"hidden"});
+    assert.deepEqual(await S.commands(page, "butter.slides."), [], "explicit false unregisters slides commands");
+    assert.equal(await page.locator('#sub-window-panels [data-dock-target="views"]').count(), 0);
+    await S.enable(page, ["slides"]);
+    assert.equal(await page.locator('#sub-window-panels [data-dock-target="views"]').textContent(), "Slides");
+    await S.enable(page, ["savedViews"]);
+    await S.run(page, "butter.slides.panel");
     await tiles.first().waitFor();
     assert.equal(await panel.getByRole("tab", {name:"Slides"}).getAttribute("aria-selected"), "true");
     assert.equal(await tiles.count(), 3);
@@ -21,8 +71,8 @@ module.exports = async function slidesUI(browser) {
 
     // The shared strip keeps one tab stop through selection, replacement, and an empty list.
     const states = await page.evaluate(async () => {
-      const kit = await AtriumLazy.need("AtriumUIKit"), picks = [];
-      const strip = AtriumDocsFamily.strip(kit, {onPick: id => picks.push(id)});
+      const kit = await WaffleLazy.need("WaffleUIKit"), picks = [];
+      const strip = WaffleDocsFamily.strip(kit, {onPick: id => picks.push(id)});
       const rows = ["a", "b", "c"].map(id => ({id, label: id}));
       document.body.append(strip.node);
       const state = () => [strip.node.querySelector("[tabindex='0']")?.dataset.id, strip.node.querySelector("[aria-current=true]")?.dataset.id];
@@ -54,16 +104,16 @@ module.exports = async function slidesUI(browser) {
     const title = pane.getByRole("textbox", {name:"Slide title"});
     await title.fill("Sensor input, close");
     await title.press("Enter");
-    await page.waitForFunction(() => AtriumNavHost.project().slides[1].name === "Sensor input, close");
+    await page.waitForFunction(() => WaffleNavHost.project().slides[1].name === "Sensor input, close");
     await pane.getByRole("button", {name:"16:9", exact:true}).click();
-    await page.waitForFunction(() => AtriumNavHost.project().slides[1].aspect === "16:9");
+    await page.waitForFunction(() => WaffleNavHost.project().slides[1].aspect === "16:9");
 
     // Reorder from the keyboard: ⌥→ moves the current slide later.
     await tiles.nth(1).focus();
     await page.keyboard.press("Alt+ArrowRight");
-    await page.waitForFunction(() => AtriumNavHost.project().slides[2].name === "Sensor input, close");
-    await page.evaluate(() => AtriumNavHost.act("undo"));
-    await page.waitForFunction(() => AtriumNavHost.project().slides[1].name === "Sensor input, close");
+    await page.waitForFunction(() => WaffleNavHost.project().slides[2].name === "Sensor input, close");
+    await page.evaluate(() => WaffleNavHost.act("undo"));
+    await page.waitForFunction(() => WaffleNavHost.project().slides[1].name === "Sensor input, close");
     // The tile menu shows the strip's keys from the keymap.
     await tiles.nth(1).click({button:"right"});
     const menu = page.locator(".nav-menu[role=menu]").last();
@@ -99,7 +149,7 @@ module.exports = async function slidesUI(browser) {
     }
 
     // Presentation: chrome hides, the bar steps, notes show as text, End returns the camera.
-    const before = await page.evaluate(() => ({doc:AtriumNavHost.currentId(), cx:AtriumNavHost.view().camera().cx}));
+    const before = await page.evaluate(() => ({doc:WaffleNavHost.currentId(), cx:WaffleNavHost.view().camera().cx}));
     await pane.getByRole("button", {name:"Present", exact:true}).click();
     const bar = page.locator(".docs-stage-bar");
     await page.waitForFunction(() => document.querySelector(".docs-stage-bar .ui-pager-position")?.textContent === "1 of 3");
@@ -121,27 +171,58 @@ module.exports = async function slidesUI(browser) {
     await notes.waitFor({state:"detached"}).catch(() => notes.waitFor({state:"hidden"}));
     await page.keyboard.press("Escape");
     await bar.waitFor({state:"detached"});
-    await page.waitForFunction(b => AtriumNavHost.currentId() === b.doc, before);
+    await page.waitForFunction(b => WaffleNavHost.currentId() === b.doc, before);
     assert.equal(await page.locator(".appbar").isVisible(), true);
 
     // A removed frame marks its tile and offers a new source.
     await page.evaluate(() => {
-      const h = AtriumNavHost, d = h.project().documents[0], f = d.items.find(i => i.kind === "textframe" && i.role === "frame");
+      const h = WaffleNavHost, d = h.project().documents[0], f = d.items.find(i => i.kind === "textframe" && i.role === "frame");
       h.edit(() => d.items.splice(d.items.indexOf(f), 1), "Delete frame", new Set([f.id]));
     });
     await pane.locator(".docs-strip .ui-thumb[data-state=failed]").waitFor();
     await tiles.first().click();
     await pane.getByRole("button", {name:"Change source…"}).waitFor();
-    await page.evaluate(() => AtriumNavHost.act("undo"));
+    await page.evaluate(() => WaffleNavHost.act("undo"));
     await pane.locator(".docs-strip .ui-thumb[data-state=failed]").waitFor({state:"detached"});
 
+    // Export… dropdown opens and toggles closed with Export PDF… and Export PowerPoint (.pptx)… entries.
+    const exportBtn = pane.getByRole("button", {name:"Export…", exact:true});
+    await exportBtn.click();
+    const exportDropdown = page.locator(".nav-menu.action-menu[role=menu]").last();
+    await exportDropdown.waitFor();
+    assert.equal(await exportBtn.getAttribute("aria-expanded"), "true");
+    await exportDropdown.getByRole("menuitem", {name:"Export PDF…", exact:true}).waitFor();
+    const pptxItem = exportDropdown.getByRole("menuitem", {name:"Export PowerPoint (.pptx)…", exact:true});
+    await pptxItem.waitFor();
+    // The bundled PowerPoint Export is on by default, so its entry is enabled and no Enable entry shows.
+    assert.equal(await page.evaluate(() => WaffleExtensions.list().find(e => e.id === "waffle.pptx")?.enabled), true);
+    assert.equal(await pptxItem.isEnabled(), true);
+    assert.equal(await exportDropdown.getByRole("menuitem", {name:"Enable PowerPoint Export…"}).count(), 0);
+    await exportBtn.click();
+    await exportDropdown.waitFor({state:"hidden"});
+    assert.equal(await exportBtn.getAttribute("aria-expanded"), "false");
+    // Turned off, the entry is disabled and the menu offers to enable it.
+    await page.evaluate(() => WaffleExtensions.setEnabled("waffle.pptx", false));
+    await exportBtn.click();
+    await exportDropdown.waitFor();
+    assert.equal(await exportDropdown.getByRole("menuitem", {name:"Export PowerPoint (.pptx)…", exact:true}).isDisabled(), true);
+    await exportDropdown.getByRole("menuitem", {name:"Enable PowerPoint Export…", exact:true}).waitFor();
+    await page.keyboard.press("Escape");
+    await exportDropdown.waitFor({state:"hidden"});
+    assert.equal(await exportBtn.getAttribute("aria-expanded"), "false");
+    await page.evaluate(() => WaffleExtensions.setEnabled("waffle.pptx", true));
+
     // Empty deck: navigation and export disabled, a first-slide action offered.
-    await page.evaluate(async () => { for (const s of [...AtriumNavHost.project().slides]) await AtriumButterEditor.apply("butter.slides.remove", {id:s.id}); });
+    await page.evaluate(async () => { for (const s of [...WaffleNavHost.project().slides]) await WaffleButterEditor.apply("butter.slides.remove", {id:s.id}); });
     await pane.locator(".ui-empty", {hasText:"No slides"}).waitFor();
     assert.equal(await pane.getByRole("button", {name:"Present", exact:true}).isDisabled(), true);
-    assert.equal(await pane.getByRole("button", {name:"Export PDF…"}).isDisabled(), true);
+    assert.equal(await exportBtn.isDisabled(), true);
+    await page.evaluate(() => WafflePrefs.set("butter.savedViews", false));
+    await page.waitForFunction(() => document.querySelector(".panel-views #views-heading")?.textContent === "Slides");
+    await pane.getByRole("button", {name:"Add saved view…"}).waitFor({state:"detached"});
+    assert.doesNotMatch(await pane.locator(".ui-empty").textContent(), /save a view|saved view/i);
     await pane.getByRole("button", {name:"Add current frame"}).click();
-    await page.waitForFunction(() => AtriumNavHost.project().slides.length === 1);
+    await page.waitForFunction(() => WaffleNavHost.project().slides.length === 1);
     assert.deepEqual(page.errors, []);
     console.log("PASS slides tab: cold default, strip and inspector, reorder, presentation with notes and return, removed frame, empty deck");
   } finally { await page.close(); }

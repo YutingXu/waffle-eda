@@ -21,9 +21,11 @@ async function record(browser, url, suite, directory) {
   page.setDefaultTimeout(10000);
   try {
     await page.addInitScript(observeInput);
-    if (suite === "notebook") await require("../tests/fixtures/notebook-labs.cjs").profile(page, {"butter.tables":true});
+    if (suite === "notebook") await page.addInitScript(() => {
+      localStorage.setItem("atrium.prefs", JSON.stringify({format:"atrium-prefs",version:1,values:{"butter.tables":true}}));
+    });
     await page.goto(url);
-    await page.waitForFunction(() => !!globalThis.AtriumNavHost && document.readyState === "complete");
+    await page.waitForFunction(() => !!globalThis.WaffleNavHost && document.readyState === "complete");
     await page.addScriptTag({path:path.join(root, "tests/schematic/sch-bench-project.js")});
     const workload = await prepareProject(page);
     const cdp = await page.context().newCDPSession(page);
@@ -32,7 +34,7 @@ async function record(browser, url, suite, directory) {
     const components = {};
     async function measure(name, action, ready) {
       await page.evaluate(name => {
-        window.traceLease = AtriumDiagnostics.startPerformance();
+        window.traceLease = WaffleDiagnostics.startPerformance();
         window.waffleTraceActive = name;
         performance.mark("waffle.start." + name);
       }, name);
@@ -48,7 +50,7 @@ async function record(browser, url, suite, directory) {
           performance.mark("waffle.end." + name);
           window.waffleTraceActive = false;
           window.traceLease.stop();
-          return AtriumDiagnostics.performanceSnapshot().rows;
+          return WaffleDiagnostics.performanceSnapshot().rows;
         }, name);
         (components[name] ??= []).push(rows);
       }

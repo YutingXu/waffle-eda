@@ -8,14 +8,14 @@ const wait = async (test, why, timeout = 25000) => {
   while (!test()) { if (performance.now() > end) throw Error(typeof why === "function" ? why() : why); await Promise.race([frame(), pause(100)]); }
 };
 const stamp = () => performance.now();
-const h = AtriumNavHost;
+const h = WaffleNavHost;
 await wait(() => document.visibilityState === "visible", "hidden native editor", 5000);
-AtriumPower.host({occluded: false});
+WafflePower.host({occluded: false});
 const starter = h.project();
-const prefs = await AtriumLazy.need("AtriumPrefs");
+const prefs = await WaffleLazy.need("WafflePrefs");
 // The benchmark's own data store starts at File Open. An automatic Home may still be queued.
 prefs.set("general.startPage", "never");
-const start = await AtriumLazy.need("AtriumStartPage");
+const start = await WaffleLazy.need("WaffleStartPage");
 start.close();
 await frame(); await frame();
 await native("open");
@@ -23,7 +23,7 @@ await wait(() => h.project() !== starter && h.project().documents.some(d => d.ki
   () => "Native File Open did not supply the populated board: " + JSON.stringify({starter: h.isStarter(), docs: h.project().documents.length, dialog: document.querySelector("dialog[open]")?.textContent?.slice(0, 250)}));
 await native("finishOpen");
 const pcb = h.project().documents.find(d => d.kind === "pcb");
-await wait(() => !!globalThis.AtriumImportReports?.recent(pcb.id), "Open did not finish the import report");
+await wait(() => !!globalThis.WaffleImportReports?.recent(pcb.id), "Open did not finish the import report");
 const tab = () => [...document.querySelectorAll("#document-tabs [data-tab]")].find(t => t.dataset.tab === pcb.id);
 await wait(tab, "Board tab did not open");
 tab().click();
@@ -56,10 +56,10 @@ proto.drawElementsInstanced = function(...args) {
   if (this.canvas.classList.contains("v3d-canvas")) issued++;
   return draws.apply(this, args);
 };
-const viewer = () => globalThis.Atrium3D && [...Atrium3D.viewers.values()][0];
+const viewer = () => globalThis.Waffle3D && [...Waffle3D.viewers.values()][0];
 function detailState() {
   const s = viewer()?.scene?.();
-  const steps = assets.map(a => globalThis.AtriumSTEPImport?.cachedAsset(a));
+  const steps = assets.map(a => globalThis.WaffleSTEPImport?.cachedAsset(a));
   const loaded = new Set(assets.filter((a, i) => steps[i]?.parts.length).map(a => a.id));
   const expected = new Set(pcb.items.flatMap(i => (i.bodies3d || []).filter(b => b.type === "step" && loaded.has(b.modelId))
     .map(b => i.id + "|" + b.sourceRecord)));
@@ -78,13 +78,13 @@ async function enter() {
   // The nonactivating test window can receive its native occlusion update after File Open.
   // Establish the visible-view condition at the start of each measurement.
   check(document.visibilityState === "visible", "Native WebKit document is hidden");
-  AtriumPower.host({occluded: false});
-  check(AtriumPower.visible(), "Visible-view measurement could not start");
+  WafflePower.host({occluded: false});
+  check(WafflePower.visible(), "Visible-view measurement could not start");
   const t = stamp();
   const presented = new Promise(resolve => { coldResolve = resolve; });
   h.act("view-3d");
-  await wait(() => glRef && typeof firstClear === "number", () => "No real WebGL2 board draw: " + JSON.stringify({api: !!globalThis.Atrium3D,
-    power: AtriumPower.state(), visibility: document.visibilityState, canvas: !!document.querySelector(".v3d-canvas"),
+  await wait(() => glRef && typeof firstClear === "number", () => "No real WebGL2 board draw: " + JSON.stringify({api: !!globalThis.Waffle3D,
+    power: WafflePower.state(), visibility: document.visibilityState, canvas: !!document.querySelector(".v3d-canvas"),
     hud: document.querySelector(".v3d-hud")?.textContent, stats: viewer()?.stats?.()}));
   const submitted = firstClear - t;
   const first = await presented;
@@ -97,7 +97,7 @@ async function enter() {
   return {submitMs: submitted, firstPresentMs: first - t, detailPresentMs, ...v.stats(),
     detail, layers: scene.hasLayers};
 }
-const initiallyLoaded = !!globalThis.Atrium3D;
+const initiallyLoaded = !!globalThis.Waffle3D;
 const cold = await enter();
 h.act("view-2d");
 await wait(() => !document.querySelector(".v3d-canvas"), "3D canvas did not close");
@@ -168,7 +168,7 @@ for (const mode of ["orbit", "pan", "zoom"]) {
     check(after.dist !== before.dist, "Mouse wheel did not zoom: " + JSON.stringify([before.dist, after.dist, used[0]]));
     check(zoomAnchor && used.every(atPointer),
       "Wheel missed the off-centre pointer: " + JSON.stringify({wanted: [x, y], actual: [used[0], used.at(-1)]}));
-    const m = Atrium3D.math, projected = m.project(m.matrices(after, rect.width / rect.height, v.scene().sphere).vp, zoomAnchor, rect.width, rect.height);
+    const m = Waffle3D.math, projected = m.project(m.matrices(after, rect.width / rect.height, v.scene().sphere).vp, zoomAnchor, rect.width, rect.height);
     zoomErrorPx = Math.hypot(projected[0] - (used[0].x - rect.left), projected[1] - (used[0].y - rect.top));
     check(zoomErrorPx < 2, "Zoom moved the pointer anchor: " + zoomErrorPx);
   }
@@ -200,17 +200,17 @@ const reusable = scene.batches.filter(b => b.kind === "board" || b.kind === "com
   .map(b => ({positions: b.positions, buffer: b.gl?.pos}));
 check(track && pcb.outline?.length && reusable.length && reusable.every(b => b.buffer), "Missing incremental test geometry");
 const matchingCopper = new Set(scene.batches.filter(b => b.kind === "copper").map(b => b.positions));
-AtriumPower.host({occluded: true});
+WafflePower.host({occluded: true});
 const hideTime = stamp(), hiddenIssued = issued;
 clears = []; inPhase = true;
-check(!AtriumPower.visible() && h.edit(() => { track.width += .05; }, "Widen a track", [track]), "Hidden track edit failed");
+check(!WafflePower.visible() && h.edit(() => { track.width += .05; }, "Widen a track", [track]), "Hidden track edit failed");
 await pause(500);
 const hidden = {elapsedMs: stamp() - hideTime, draws: clears.length, instancedCalls: issued - hiddenIssued};
-check(!AtriumPower.visible() && !hidden.draws && !hidden.instancedCalls && v.scene() === scene,
+check(!WafflePower.visible() && !hidden.draws && !hidden.instancedCalls && v.scene() === scene,
   "An occluded viewer drew or rebuilt its scene");
 clears = [];
 const revealTime = stamp();
-AtriumPower.host({occluded: false});
+WafflePower.host({occluded: false});
 await wait(() => v.scene() !== scene && v.scene().hasLayers && v.scene().batches.some(b => b.kind === "copper" && !matchingCopper.has(b.positions)),
   "The track edit did not reach the shown viewer");
 await wait(() => clears.length, "The shown viewer did not draw the track edit");

@@ -1,10 +1,10 @@
 "use strict";
 // Layer Stack Manager model: defaults, presets, edits, blocked removal, drill
-// pairs, Altium import and the delay from AtriumImpedance.
+// pairs, Altium import and the delay from WaffleImpedance.
 const assert=require("node:assert/strict");
-globalThis.CFB=require("../../app/vendor/cfb.min.js");
+globalThis.CFB=require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for(const m of ["model","altium-rules","pcb-import","impedance","stackup","undo-store"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
-const S=AtriumStackup,A=Atrium;
+const S=WaffleStackup,A=Waffle;
 const close=(a,b,eps=1e-6,m)=>assert.ok(Math.abs(a-b)<=eps,(m?m+": ":"")+a+" differs from "+b);
 const board=()=>A.sheet("pcb","Board");
 const types=stack=>stack.layers.map(l=>l.type);
@@ -169,17 +169,17 @@ assert.equal(S.preset(4).layers.find(l=>l.key==="Inner 1").name,"GND");
   close(S.layerInfo(doc,"Bottom silk").z,S.thickness(doc));
 }
 
-// Impedance and delay come from AtriumImpedance only. The IPC-2141 copy that stackup.js kept
-// (AtriumStackup.impedance) was removed: its geometry() gave a dielectric with no Dk 4.8 where
-// AtriumImpedance gives 4.4, so length-tuning's delay disagreed with the Layer Stack Manager.
+// Impedance and delay come from WaffleImpedance only. The IPC-2141 copy that stackup.js kept
+// (WaffleStackup.impedance) was removed: its geometry() gave a dielectric with no Dk 4.8 where
+// WaffleImpedance gives 4.4, so length-tuning's delay disagreed with the Layer Stack Manager.
 {
   assert.equal(S.impedance,undefined,"no second impedance model");
-  const I=AtriumImpedance,L4=S.preset(4).layers,board={kind:"pcb",items:[],stackup:{version:1,layers:L4}};
+  const I=WaffleImpedance,L4=S.preset(4).layers,board={kind:"pcb",items:[],stackup:{version:1,layers:L4}};
   const g=I.geometry(L4,"Top");assert.equal(g.structure,"microstrip");close(g.h,.2);
   close(S.delay(board,"Top",.2),I.solve({...g,w:.2}).delay,1e-12,"Top delay is the solver's");
   const bare=L4.map(l=>l.type==="Dielectric"?{...l,dk:undefined}:l);
   close(I.geometry(bare,"Top").er,4.4,1e-12,"a dielectric without a Dk is FR-4 4.4");
-  // No reference plane: the one fallback (AtriumImpedance.delayFallback), with the layer's Dk and height.
+  // No reference plane: the one fallback (WaffleImpedance.delayFallback), with the layer's Dk and height.
   close(S.delay(board,"Inner 7",.2),I.PS_PER_MM*Math.sqrt(4.2),1e-12,"a layer not in the stack: inner, Dk 4.2");
   close(I.delayFallback({outer:true,w:.2}).ee,I.models.microstrip(.2,.2,.035,4.2).ee,1e-12,"outer: the solver's microstrip model");
   close(I.delayFallback({outer:false,er:4}).delay,I.PS_PER_MM*2,1e-12,"inner layer: sqrt(er)/c");
@@ -225,7 +225,7 @@ assert.equal(S.preset(4).layers.find(l=>l.key==="Inner 1").name,"GND");
     if(next)fields.push("LAYER"+id+"DIELHEIGHT=10mil|LAYER"+id+"DIELCONST=4.3|LAYER"+id+"DIELMATERIAL="+(i%2?"FR-4":"PP 2116")+"|LAYER"+id+"DIELTYPE="+(i%2?1:2));
   });
   const streams=new Map([["board6/data",props(fields.join("|"))],["tracks6/data",Buffer.concat([track(2),track(3),track(1),track(32)])]]);
-  const out=AtriumPCB.read("Six.PcbDoc",streams,null),doc=out.documents[0];
+  const out=WafflePCB.read("Six.PcbDoc",streams,null),doc=out.documents[0];
   assert.ok(doc.stackup);assert.equal(doc.stackup.source,"Altium");
   const stack=S.normalize(doc.stackup),cu=stack.layers.filter(S.isCopper);
   assert.deepEqual(cu.map(l=>[l.key,l.name,l.type]),[["Top","Top Layer","Signal"],["Inner 1","GND","Plane"],["Inner 2","Inner Sig 1","Signal"],
@@ -241,14 +241,14 @@ assert.equal(S.preset(4).layers.find(l=>l.key==="Inner 1").name,"GND");
   assert.deepEqual(S.copperLayers(doc),["Top","Inner 1","Inner 2","Inner 3","Inner 4","Bottom"]);
   close(S.thickness(doc),.0127+.01016+(.7*4+1.4*2)*.0254+5*.254,1e-6,"top mask from TOPHEIGHT, bottom mask default");
   // A board record without stack keys stays as before; a broken chain is ignored.
-  const plain=AtriumPCB.read("Plain.PcbDoc",new Map([["board6/data",props("VX0=0mil|VY0=0mil")]]),null).documents[0];
+  const plain=WafflePCB.read("Plain.PcbDoc",new Map([["board6/data",props("VX0=0mil|VY0=0mil")]]),null).documents[0];
   assert.equal(plain.stackup,undefined);
   const broken=fields.map(f=>f.replace("LAYER40NEXT=32","LAYER40NEXT=7"));
-  assert.equal(AtriumPCB.read("Broken.PcbDoc",new Map([["board6/data",props(broken.join("|"))]]),null).documents[0].stackup,undefined);
+  assert.equal(WafflePCB.read("Broken.PcbDoc",new Map([["board6/data",props(broken.join("|"))]]),null).documents[0].stackup,undefined);
   // A plain two-layer Altium stack needs no renumbering.
   const two=["VX0=0mil|VY0=0mil","LAYER1NAME=Top|LAYER1NEXT=32|LAYER1COPTHICK=1.4mil|LAYER1DIELHEIGHT=62mil|LAYER1DIELCONST=4.8",
     "LAYER32NAME=Bottom|LAYER32NEXT=0|LAYER32PREV=1|LAYER32COPTHICK=1.4mil"].join("|");
-  const d2=AtriumPCB.read("Two.PcbDoc",new Map([["board6/data",props(two)],["tracks6/data",track(1)]]),null).documents[0];
+  const d2=WafflePCB.read("Two.PcbDoc",new Map([["board6/data",props(two)],["tracks6/data",track(1)]]),null).documents[0];
   assert.deepEqual(S.copperLayers(d2),["Top","Bottom"]);assert.ok(!d2.notes.some(n=>/renumbered/.test(n)));
   close(S.thickness(d2),2*.01016+2*1.4*.0254+62*.0254,1e-6);
   assert.equal(S.stored(d2).layers[3].dielectric,"Core");
@@ -270,7 +270,7 @@ assert.equal(S.preset(4).layers.find(l=>l.key==="Inner 1").name,"GND");
   // Fab policy: the same solved width, a ±5 % warning band inside the ±10 % flag band.
   const f50=at(mk("single",50,{policy:"fab"}));close(f50.width,l50.width,1e-9);assert.equal(f50.minWidth,l50.minWidth);
   assert.equal(f50.window,5);assert.ok(f50.minWidth<f50.warnMinWidth&&f50.warnMinWidth<f50.width&&f50.width<f50.warnMaxWidth&&f50.warnMaxWidth<f50.maxWidth);
-  for(const [w,z] of [[f50.warnMinWidth,52.5],[f50.warnMaxWidth,47.5]])close(AtriumImpedance.solve({...f50.geom,w}).z,z,.05,"window edge "+z);
+  for(const [w,z] of [[f50.warnMinWidth,52.5],[f50.warnMaxWidth,47.5]])close(WaffleImpedance.solve({...f50.geom,w}).z,z,.05,"window edge "+z);
   assert.deepEqual([f50.limits.track,f50.limits.space,f50.limits.source],[.1,.1,"default"]);
   assert.equal(at(mk("single",50,{policy:"fab",window:2})).window,2,"explicit window");
   assert.equal(at(mk("single",50,{window:3})).window,3,"a legacy profile honours an explicit window");
@@ -284,7 +284,7 @@ assert.equal(S.preset(4).layers.find(l=>l.key==="Inner 1").name,"GND");
   close(at(mk("diff",90,{policy:"fab"}),{clearance:.25}).gap,.25,1e-9,"clearance floors the gap");
   close(at(mk("diff",90,{policy:"fab"}),{limits:{track:.1,space:.3}}).gap,.3,1e-9,"min space floors the gap");
   const f150=at(mk("diff",150,{policy:"fab"}));assert.equal(f150.step,"pin-width");close(f150.width,.1,1e-9);assert.ok(f150.gap>.2);
-  close(AtriumImpedance.solve({...f150.geom}).zdiff,150,.01,"pinned width, widened gap hits the target");
+  close(WaffleImpedance.solve({...f150.geom}).zdiff,150,.01,"pinned width, widened gap hits the target");
   close(at(mk("diff",90,{policy:"fab"},{gap:.15})).gap,.15,1e-9,"a fixed gap is kept");
   // 3. Unreachable: the reason and the width the target needs.
   const u=at(mk("single",95,{policy:"fab"}));assert.equal(u.unreachable,true);assert.equal(u.reason,"width");assert.ok(u.need<.1);assert.match(u.error,/below the fab minimum width 0\.1 mm/);
@@ -297,10 +297,10 @@ assert.equal(S.preset(4).layers.find(l=>l.key==="Inner 1").name,"GND");
   // profileValues: the board's fab limits (fab-presets.js absent here: the default) are part of the cache.
   const doc=board();doc.stackup={...JSON.parse(JSON.stringify(st)),impedanceProfiles:[mk("single",80,{policy:"fab"})]};
   close(S.profileValues(doc,"p","Top").minWidth,.1,1e-9);assert.equal(S.fabLimits(doc).source,"default");
-  globalThis.AtriumFabPresets={limits:()=>({track:.12,space:.11,preset:"test-fab"})};
+  globalThis.WaffleFabPresets={limits:()=>({track:.12,space:.11,preset:"test-fab"})};
   doc.fabPreset={id:"test-fab"};
   try{const v=S.profileValues(doc,"p","Top");close(v.minWidth,.12,1e-9,"preset limits after doc.fabPreset changes");assert.equal(v.limits.source,"test-fab");}
-  finally{delete globalThis.AtriumFabPresets;}
+  finally{delete globalThis.WaffleFabPresets;}
 }
 // Revision counter: derived values (profile table, delay, signature) are cached per stack
 // revision, not per JSON text. apply() and touch() bump it, a replaced doc.stackup is a new
@@ -328,7 +328,7 @@ assert.equal(S.preset(4).layers.find(l=>l.key==="Inner 1").name,"GND");
   const plan=S.plan(doc,defs,layers);assert.equal(plan.ok,true,plan.problems?.join(" "));S.apply(doc,defs,plan);
   assert.ok(S.revision(doc)>before);close(S.profileValues(doc,"z50","Top",defs).width,v1.width,1e-9);
   // Undo and redo patch the stack in place (identity kept); the undo store bumps the revision.
-  const U=AtriumUndoStore;U.reset();
+  const U=WaffleUndoStore;U.reset();
   const project=A.project("Rev");project.documents.push(doc);
   const history=[],future=[],stackObj=doc.stackup;
   const mark=()=>U.mark(project,{current:doc.id});
@@ -347,8 +347,8 @@ assert.equal(S.preset(4).layers.find(l=>l.key==="Inner 1").name,"GND");
 // A derived stack follows the journal: a board without inner layers stays two layers while edits
 // use none, and grows (then shrinks) as soon as an edit uses one.
 {
-  require("../../app/history/undo-store.js");
-  const U=AtriumUndoStore,project=A.project("Derived"),doc=board();project.documents.push(doc);
+  require("../../app/kernel/transactions/undo-store.js");
+  const U=WaffleUndoStore,project=A.project("Derived"),doc=board();project.documents.push(doc);
   const t={id:"t",kind:"track",layer:"Top",width:.2,points:[[0,0],[1,0]]};doc.items.push(t,{id:"v",kind:"via",x:2,y:2,layer:"Multi"});
   U.reset();U.record(project);
   const copper=()=>S.copperLayers(doc,new Map()).length,edit=fn=>{fn();U.record(project);};

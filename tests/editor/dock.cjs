@@ -1,5 +1,5 @@
 "use strict";
-// Panel docking and workspace layouts (app/editor/dock.js): the pure layout model, the built-in layouts,
+// Panel docking and workspace layouts (app/shell/workbench/dock.js): the pure layout model, the built-in layouts,
 // and the wiring in the shared files (the eager snippet, the lazy registration, Window › Layouts,
 // keys, preferences, headless coverage). The DOM side is checked in headless Chrome and WKWebView
 //.
@@ -7,8 +7,8 @@
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 const root = path.join(__dirname, "../.."), read = f => fs.readFileSync(path.join(root, f), "utf8");
 
-require("../../app/editor/dock.js");
-const D = globalThis.AtriumDock;
+require("../../app/shell/workbench/dock.js");
+const D = globalThis.WaffleDock;
 const ids = L => Object.fromEntries(["left", "right", "bottom"].map(a => [a, L.areas[a].map(g => g.panels.join("+"))]));
 const previousDefault = {v:1, name:"Default", custom:false, areas:{
   left:[{panels:["projects"], auto:true}, {panels:["components", "library"]}], right:[{panels:["properties"]}],
@@ -20,6 +20,14 @@ const previousDefault = {v:1, name:"Default", custom:false, areas:{
   assert.deepEqual(ids(def), {left: ["projects"], right: ["properties+components+library+nets+messages+pcb-list+scripting"], bottom: []});
   assert.deepEqual(ids(D.restoreLayout(previousDefault)), ids(def), "untouched preview layouts gain the right-hand panels");
   assert.equal(D.locate(D.restoreLayout({...previousDefault, name:"My layout"}), "library").where, "left", "saved custom placements survive");
+  // An older version's Default stacked Components in a half-height group of its own under Properties (saved
+  // custom, since that moves a startup panel): it joins Properties as a tab again. A layout the user arranged keeps it.
+  const stacked = {v:1, name:"Default", custom:true, areas:{left:[{panels:["projects"], auto:true}], right:[{panels:["properties"]}, {panels:["components"]}]}};
+  assert.deepEqual(ids(D.restoreLayout(stacked)).right, ["properties+components+library+nets"], "an old Default's lone Components group rejoins Properties");
+  assert.equal(D.restoreLayout(stacked).custom, false);
+  assert.deepEqual(ids(D.restoreLayout({...stacked, name:null})).right, ["properties", "components"], "an arranged layout keeps its own Components group");
+  assert.deepEqual(ids(D.restoreLayout({...stacked, areas:{...stacked.areas, right:[{panels:["properties"]}]}, floats:[{panels:["components"], x:10, y:10, w:300, h:300}]})).right,
+    ["properties+library+nets"], "a floating Components stays floating");
   assert.equal(def.name, "Default"); assert.equal(def.custom, false, "Default keeps the startup panels where index.html has them");
   assert.equal(def.areas.left[0].auto, true, "Projects sizes to its tree");
   for (const k of ["schematic", "pcb", "review"]) {
@@ -41,7 +49,7 @@ const previousDefault = {v:1, name:"Default", custom:false, areas:{
 {
   const L = D.normalize({areas: {left: [{panels: ["navigator", "navigator", 7, ""]}, {panels: []}], right: [{panels: ["navigator", "filter"], active: "zzz", size: 5}]},
     sizes: {left: 20, right: "300", bottom: "x"}, hide: {left: 1, bottom: true}, floats: [{panels: ["calc"], x: -50, w: 10}]});
-  assert.deepEqual(L.areas.left.map(g => g.panels), [["projects"], ["navigator"]], "duplicates and junk dropped; core panels restored");
+  assert.deepEqual(L.areas.left.map(g => g.panels), [["projects"], ["navigator"]], "duplicates and junk dropped; startup panels restored");
   assert.deepEqual(L.areas.right[0].panels, ["properties", "filter", "components"]);
   assert.equal(L.areas.right[0].active, "filter", "an unknown active tab falls back to the group's first panel (Properties joins after)");
   assert.equal(L.areas.right[0].size, D.MIN.group, "group sizes clamp");
@@ -51,6 +59,13 @@ const previousDefault = {v:1, name:"Default", custom:false, areas:{
   assert.equal(L.custom, true);
   assert.deepEqual(D.normalize(null).areas.right[0].panels, ["properties", "components"], "anything normalizes");
   assert.deepEqual(D.normalize(JSON.parse(JSON.stringify(D.builtin("review")))), D.builtin("review"), "idempotent");
+  // Closed startup panels: only Projects, Properties and Components are listed (the others close with their modules).
+  const closed = D.normalize({...D.builtin("default"), closed:["components", "nets", "components", "projects", 3]});
+  assert.deepEqual(closed.closed, ["projects", "components"], "closed lists startup panels once each, in a fixed order");
+  assert.equal(closed.custom, true, "a closed startup panel hides the side bars until dock.js has closed it (no flash at startup)");
+  assert.ok(D.locate(closed, "components"), "a closed startup panel keeps its place to reopen in");
+  assert.equal("closed" in D.normalize({...D.builtin("default"), closed:["nets"]}), false);
+  assert.ok(D.KNOWN.filter(k => k.startup).map(k => k.id).sort().join() === "components,projects,properties" && !D.KNOWN.some(k => k.core), "every panel closes; three open at startup");
 }
 
 // ---- move / remove / place / activate ----------------------------------------------------------------
@@ -79,7 +94,7 @@ const previousDefault = {v:1, name:"Default", custom:false, areas:{
   assert.equal(L.custom, true, "Properties in the left side bar needs the module before first paint");
   assert.deepEqual(ids(L).right, []);
   L = D.remove(L, "properties");
-  assert.deepEqual(ids(L).right, ["properties"], "core panels cannot be removed");
+  assert.deepEqual(ids(L).right, ["properties"], "startup panels keep a place in the layout (closing one hides it there)");
   assert.equal(D.move(L, "navigator", {area: "nowhere"}).areas.left.length, L.areas.left.length, "an unknown area changes nothing");
   assert.equal(D.locate(L, "missing"), null);
 }
@@ -91,16 +106,16 @@ const previousDefault = {v:1, name:"Default", custom:false, areas:{
   assert.ok(eager, "eager snippet before first paint");
   assert.ok(eager[0].length < 1200, "the eager snippet stays tiny: " + eager[0].length);
   assert.ok(html.indexOf(eager[0]) < html.indexOf('<main id="workbench"'), "it runs before the workbench is parsed");
-  assert.ok(/AtriumLazy\.register\("AtriumDock",\{scripts:\["editor\/dock\.js"\],css:\["editor\/dock\.css"\](?:,deps:\[[^\]]+\])?\}/.test(html), "dock.js is lazy");
+  assert.ok(/WaffleLazy\.register\("WaffleDock",\{scripts:\["shell\/workbench\/dock\.js"\],css:\["shell\/workbench\/dock\.css"\](?:,deps:\[[^\]]+\])?\}/.test(html), "dock.js is lazy");
   for (const a of ["layout-save", "layout-manage", "layout-default", "layout-schematic", "layout-pcb", "layout-review", "layout-auto", "move-panel", "zen-mode", "focus-pane-other"])
     assert.ok(html.includes('data-action="' + a + '"'), "Window menu has " + a);
   assert.ok(html.includes("<hr data-dock-user>"), "saved layouts have a place in Window › Layouts");
-  const km = read("app/editor/keymap.js");
+  const km = read("app/shell/commands-keymap/keymap.js");
   assert.ok(km.includes('["F6","focus-part-next"],["Shift+F6","focus-part-prev"],["Mod+K Z","zen-mode"]'));
   assert.ok(!/\["F6","focus-pane-other"\]/.test(km), "F6 cycles parts (panes included), not only panes");
-  const dock = read("app/editor/dock.js");
-  assert.ok(dock.includes('"general.layoutByKind"') && read("app/editor/prefs.js").includes('"general.layoutByKind": ["editor/dock.js"]'), "Preferences reader for the auto switch");
+  const dock = read("app/shell/workbench/dock.js");
+  assert.ok(dock.includes('"general.layoutByKind"') && read("app/shell/prefs-theme-i18n/prefs.js").includes('"general.layoutByKind": ["shell/workbench/dock.js"]'), "Preferences reader for the auto switch");
   for (const a of ["move-panel", "zen-mode", "layout-save", "focus-part-next"]) assert.ok(read("mcp/commands.py").includes('"' + a + '": I(VIEW)'), "headless coverage: " + a);
-  assert.ok(!/#[0-9a-f]{3,8}\b|rgba?\(/i.test(read("app/editor/dock.css")), "dock.css uses tokens only");
+  assert.ok(!/#[0-9a-f]{3,8}\b|rgba?\(/i.test(read("app/shell/workbench/dock.css")), "dock.css uses tokens only");
 }
 console.log("dock ok");

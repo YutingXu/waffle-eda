@@ -7,8 +7,8 @@ function rasterBackend() {
 }
 
 async function image(raw, {pixels, mediaType}) {
-  require("../app/notebook/notebook-image-format.js");
-  const format = globalThis.AtriumNotebookImageFormat;
+  require("../app/packages/notebook-authoring/notebook-image-format.js");
+  const format = globalThis.WaffleNotebookImageFormat;
   if (!["image/png","image/jpeg"].includes(mediaType) || format.sniff(raw) !== mediaType ||
       !Number.isInteger(pixels) || pixels < 1 || pixels > 4096) throw Error("Invalid image inputs.");
   const {extent} = format.info(raw);
@@ -48,7 +48,7 @@ async function run(op, args, raw, engine) {
 (async function main() {
   const op = process.argv[2];
   try {
-    const engine = op === "image" ? null : await import("../app/notebook/datasheet-document.mjs");
+    const engine = op === "image" ? null : await import("../app/packages/datasheets/datasheet-document.mjs");
     const args = JSON.parse(process.argv[3]), chunks = [];
     if (!["info","search","snip","text","pin-table","image"].includes(op)) throw Error("Invalid operation.");
     let size = 0;

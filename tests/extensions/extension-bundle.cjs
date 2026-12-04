@@ -6,7 +6,7 @@ const payload = __dirname + "/../../app/extensions";
 const canonical = __dirname + "/../../extensions";
 
 require("../../app/extensions/manifests.js");
-const manifests = globalThis.AtriumBuiltinExtensionManifests;
+const manifests = globalThis.WaffleBuiltinExtensionManifests;
 const bundle = require("../../app/extensions/bundled.js");
 assert.deepEqual(bundle.map(entry => entry.path), manifests.map(entry => entry.path));
 assert.ok(bundle.length > 0);

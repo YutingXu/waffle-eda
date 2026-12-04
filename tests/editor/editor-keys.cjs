@@ -1,9 +1,9 @@
 "use strict";
 const assert=require("node:assert/strict");
-require("../../app/editor/keymap.js");
-require("../../app/editor/editor-keys.js");
+require("../../app/shell/commands-keymap/keymap.js");
+require("../../app/shell/commands-keymap/editor-keys.js");
 const events=[],hints=[];
-const handle=AtriumEditorKeys.create((a,p)=>events.push([a,p]),v=>hints.push(v));
+const handle=WaffleEditorKeys.create((a,p)=>events.push([a,p]),v=>hints.push(v));
 const state={documentId:"s",kind:"schematic",canvas:true,tool:"select"};
 function key(key,flags={},s=state,target={closest:()=>null}){
   const e={key,target,...flags,preventDefault(){this.defaultPrevented=true;}};handle.handle(e,s);return e;
@@ -65,7 +65,7 @@ async function editor(){
   function command(a){document.querySelector('[data-action="'+a+'"]').click();}
   async function until(test){const stop=Date.now()+3000;while(!test()){assert.ok(Date.now()<stop,document.body.textContent.slice(-500));await new Promise(r=>setTimeout(r,5));}}
   async function save(){const n=writes.length;command("save");await until(()=>writes.length>n);return JSON.parse(writes.at(-1).text);}
-  const design=Atrium.project("Shortcut fixture",AtriumParts.catalogue);files.set("Board.waffle",JSON.stringify(design));send("o",{ctrlKey:true});
+  const design=Waffle.project("Shortcut fixture",WaffleParts.catalogue);files.set("Board.waffle",JSON.stringify(design));send("o",{ctrlKey:true});
   await until(()=>document.querySelector("#project-name").textContent===design.name);
   const doc=p=>p.documents[0];
   send("p");send("w");assert.equal(document.querySelector('[data-action="route"][aria-pressed="true"]')!==null,true);

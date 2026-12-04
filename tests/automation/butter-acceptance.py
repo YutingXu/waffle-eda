@@ -69,7 +69,7 @@ def inventory(features):
     app = ROOT / "app"
     bindings = {feature: feature_paths(app, feature) for feature in FEATURES}
     known_paths = {binding[0] for binding in bindings.values() if binding is not None}
-    unexpected = set((app / "automation/descriptors").glob("*.json")) - known_paths
+    unexpected = set((app / "shell/commands-keymap/descriptors").glob("*.json")) - known_paths
     assert not unexpected, f"Unrecognized Butter descriptors: {sorted(unexpected)}"
     html = (ROOT / "app/index.html").read_text(encoding="utf-8")
     eager = set(re.findall(r'<script\b[^>]*\bsrc=["\']([^"\']+)["\']', html, re.I))
@@ -166,9 +166,9 @@ def graduated_features():
     """Features out of beta: on in every workspace. The MCP list must match the editor's (prefs.js)."""
     sys.path.insert(0, str(ROOT / "mcp"))
     from server import GRADUATED_BUTTER
-    prefs = (ROOT / "app/editor/prefs.js").read_text(encoding="utf-8")
+    prefs = (ROOT / "app/shell/prefs-theme-i18n/prefs.js").read_text(encoding="utf-8")
     listed = re.search(r"const GRADUATED = Object\.freeze\(\[([^\]]*)\]\);", prefs)
-    assert listed, "app/editor/prefs.js declares GRADUATED"
+    assert listed, "app/shell/prefs-theme-i18n/prefs.js declares GRADUATED"
     editor = {name for name in re.findall(r'"([a-z][A-Za-z0-9]*)"', listed[1])}
     assert editor == set(GRADUATED_BUTTER), ("editor and MCP graduated features differ", sorted(editor), sorted(GRADUATED_BUTTER))
     assert editor <= set(FEATURES), editor
@@ -185,7 +185,7 @@ def default_commands():
 
 def verify_listing(client, current):
     current = {**default_commands(), **current}
-    discovered = client.check_tool("list_commands", {})
+    discovered = client.check_tool("list_commands", {"detail": "full"})
     rows = {row["command"]: row for row in discovered["commands"] if row["command"].startswith("butter.")}
     assert set(rows) == set(current), (sorted(rows), sorted(current))
     for name, spec in current.items():
@@ -248,6 +248,8 @@ def run_dynamic_feature(feature, specs, fixture):
     assert set(coverage) == set(names), (feature, "Dynamic command receipt mismatch", sorted(set(coverage) ^ set(names)))
     for name, spec in names.items():
         required = {"off", "read", "cliRead"} if spec["kind"] == "read" else {"off", "plan", "cliPlan", "denied", "write"}
+        if feature in GRADUATED:
+            required.discard("off")
         if spec["kind"] == "edit":
             required.add("proposal")
         if name in session_cli:

@@ -1,7 +1,7 @@
 "use strict";
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path"), vm = require("node:vm");
 const {createHash} = require("node:crypto");
-const worker = require.resolve("../../app/workers/diff-worker.js");
+const worker = require.resolve("../../app/packages/history-diff-merge/diff-worker.js");
 globalThis.self = globalThis;
 globalThis.importScripts = (...names) => {
   for (const name of names) {
@@ -28,6 +28,6 @@ assert.notEqual(first,again);
 assert.deepEqual(first,again);
 assert.equal(first.documents[0].items.length,1);
 assert.notEqual(first.documents[0].items[0].id,second.documents[0].items[0].id);
-assert.throws(()=>Atrium.withRevisionIds(board(0).blob,()=>{throw Error("read failed");}),/read failed/);
-assert.ok(!Atrium.id().startsWith("history-"));
+assert.throws(()=>Waffle.withRevisionIds(board(0).blob,()=>{throw Error("read failed");}),/read failed/);
+assert.ok(!Waffle.id().startsWith("history-"));
 console.log("PASS stable regenerated IDs within one immutable source snapshot and independent ordinary editor IDs");

@@ -1,0 +1,79 @@
+.ui-shortcut {
+  position:relative;
+  display:inline-flex;
+  flex:none;
+  align-items:center;
+  /* Steps of single keys (P, then W) sit as close as the keys of a chord (⌃W): every two-cap shortcut has one
+     width, so end-aligned shortcuts form one column (approved 2026-12-01). The spoken label says "then". */
+  gap:var(--s-4);
+  direction:ltr;
+  color:var(--shortcut-ink,var(--muted));
+  font:var(--fw-medium) var(--fs-11)/1 var(--font-ui);
+  letter-spacing:normal;
+  white-space:nowrap;
+  vertical-align:baseline;
+}
+.ui-shortcut:empty {display:none}
+.ui-shortcut-step {display:inline-flex;align-items:center;gap:var(--s-4)}
+/* A sequence of chords (⌘K, then ⌘S) keeps a wider gap between its steps, so it never reads as one chord. */
+.ui-shortcut:has(> .ui-shortcut-step > .ui-shortcut-cap + .ui-shortcut-cap) {gap:var(--s-8)}
+.ui-shortcut-cap {display:inline-flex;align-items:center;justify-content:center}
+.ui-shortcut-glyph {display:inline-block}
+.ui-shortcut:is([data-variant=keycap],[data-variant=inline-keycap]) .ui-shortcut-cap {
+  box-sizing:border-box;
+  min-inline-size:var(--ui-keycap-size,var(--keycap-size));
+  min-block-size:var(--ui-keycap-size,var(--keycap-size));
+  padding:var(--s-2) var(--keycap-padding);
+  border:1px solid var(--line);
+  border-radius:var(--keycap-radius);
+  background:var(--field);
+  box-shadow:var(--keycap-shadow);
+  color:var(--text);
+  font-variant-numeric:tabular-nums;
+}
+/* A one-glyph cap is a square of exactly the cap size, whatever the glyph's width (W, M, ⌘, ⏎ are wider
+   than P or 1), so a row of caps keeps one rhythm and end-aligned shortcuts line up in a column. A
+   surface that wants smaller caps sets --ui-keycap-size; the single-glyph caps stay square at that size. */
+.ui-shortcut:is([data-variant=keycap],[data-variant=inline-keycap]) .ui-shortcut-cap[data-single] {inline-size:var(--ui-keycap-size,var(--keycap-size));padding-inline:0}
+
+/* A compact keycap shares the surrounding text baseline. */
+.ui-shortcut[data-variant=inline-keycap],
+.ui-shortcut[data-variant=inline-keycap] :is(.ui-shortcut-step,.ui-shortcut-cap) {align-items:baseline}
+.ui-shortcut[data-variant=inline-keycap] {--ui-keycap-size:var(--s-16)}
+.ui-shortcut[data-variant=inline-keycap] .ui-shortcut-cap {padding:var(--s-2) var(--s-4) 0}
+
+/* Shortcut editor faces (Preferences › Keyboard Shortcuts). A binding is a .ui-chip whose key button
+   (.ui-shortcut-edit) records a new key; data-invalid on the chip marks a conflict and the button's title
+   says why. The recorder shows the keys pressed so far and how to finish. A command with no key says so. */
+.ui-shortcut-chip {padding-inline:0 var(--s-6)}
+.ui-shortcut-chip > .ui-shortcut-edit {display:inline-flex;align-items:center;align-self:stretch;margin:0;padding:0 var(--s-6);
+  border:0;border-radius:inherit;background:transparent;color:inherit;font:inherit;cursor:default}
+.ui-shortcut-chip > .ui-shortcut-edit:hover {background:var(--button-face-hover)}
+.ui-shortcut-chip > :is(.ui-shortcut-edit,.ui-chip-remove) {min-block-size:0}
+.ui-shortcut-chip > .ui-chip-remove {block-size:var(--s-16)}
+.ui-shortcut-chip[data-invalid=true] .ui-shortcut {--shortcut-ink:var(--error)}
+.ui-shortcut-recorder {display:inline-flex;flex-wrap:wrap;align-items:center;gap:var(--s-2) var(--s-6);padding-block:var(--s-2);min-block-size:var(--ctl-h-sm);padding-inline:var(--s-8);
+  border:1px solid var(--focus);border-radius:var(--chrome-control-radius);background:var(--tint-accent);color:var(--ink);outline:none}
+.ui-shortcut-recorder > span:empty {display:none}
+.ui-shortcut-recorder > small {display:inline-flex;align-items:center;flex-wrap:wrap;gap:var(--s-4);color:var(--muted);font-size:var(--fs-11);line-height:var(--lh-tight)}
+.ui-shortcut-none {color:var(--faint)}
+
+/* AppKit ink sits on the same text baseline without changing the reserved width. */
+.ui-shortcut-cap[data-native-rendered] .ui-shortcut-visual {visibility:hidden}
+.native-shortcut-baseline {position:relative;display:inline-block;inline-size:0;block-size:0;vertical-align:baseline}
+.native-shortcut-ink {
+  position:absolute;inset-inline-end:0;inset-block-end:calc(-1 * var(--shortcut-descent));
+  inline-size:var(--shortcut-width);block-size:var(--shortcut-height);
+  background:currentColor;pointer-events:none;
+  -webkit-mask:var(--shortcut-image) no-repeat center / contain;
+  mask:var(--shortcut-image) no-repeat center / contain;
+}
+/* In a keycap, AppKit's ink is centred in the cap, not hung on the text baseline: its box is the
+   font's ascent plus descent, so centring the box centres the symbol and letters alike. */
+.ui-shortcut[data-variant=keycap] .ui-shortcut-cap[data-native-rendered] {position:relative}
+.ui-shortcut[data-variant=keycap] .ui-shortcut-cap[data-native-rendered] .native-shortcut-baseline {position:static}
+.ui-shortcut[data-variant=keycap] .ui-shortcut-cap[data-native-rendered] .native-shortcut-ink {inset:0;margin:auto}
+@media (forced-colors:active) {
+  .ui-shortcut-cap[data-native-rendered] .ui-shortcut-visual {visibility:visible}
+  .native-shortcut-ink {display:none}
+}

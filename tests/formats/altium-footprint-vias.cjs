@@ -11,10 +11,10 @@
 //    edge as a screen hairline, and a filled one with no edge (keep-outs, footprint polygon
 //    cutouts, regions), the rule 2d00bf08 set for pour outlines.
 const assert = require("node:assert/strict");
-globalThis.CFB = require("../../app/vendor/cfb.min.js");
+globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const name of ["model", "board-shape", "altium-ids", "pcb-pours", "pcb-import", "io", "stackup", "polygon-pour",
   "pcb-appearance", "spatial", "connectivity", "pcb-draw", "netlist", "canvas"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
-const A = Atrium, U = .00000254, none = 65535, tick = x => Math.round(x / U), mm = n => n * U;
+const A = Waffle, U = .00000254, none = 65535, tick = x => Math.round(x / U), mm = n => n * U;
 
 function props(text) {
   const v = Buffer.from("|" + text + "\0", "latin1"), n = Buffer.alloc(4);
@@ -42,7 +42,7 @@ const streams = new Map([
   ["components6/data", props("SOURCEDESIGNATOR=U1|PATTERN=QFN|X=6mm|Y=6mm|LAYER=TOP|ROTATION=30")],
   ["vias6/data", Buffer.concat(vias.map(via))],
 ]);
-const input = AtriumPCB.read("Vias.PcbDoc", streams, null), doc = input.documents[0], defs = new Map(input.library.map(d => [d.id, d]));
+const input = WafflePCB.read("Vias.PcbDoc", streams, null), doc = input.documents[0], defs = new Map(input.library.map(d => [d.id, d]));
 const near = (a, b, what, eps = 1e-6) => assert.ok(Math.abs(a - b) <= eps, what + ": " + a + " differs from " + b);
 const free = doc.items.filter(i => i.kind === "via");
 assert.equal(free.length, 1, "only the free via is a board item");
@@ -73,10 +73,10 @@ const board = {id: "b", kind: "pcb", items: [
   {id: "u", kind: "part", def: "qfn", ref: "U1", x: 10, y: 10, angle: 0, pinNets: {"1": "SIG"}},
   {id: "r1", kind: "part", def: "r", ref: "R1", x: 20, y: 10, angle: 0, pinNets: {"1": "GND", "2": "SIG"}},
 ]};
-const n = AtriumNetlist.extract({name: "t", documents: [board], library: [lib, r1]}, {source: "pcb", board: "b"});
+const n = WaffleNetlist.extract({name: "t", documents: [board], library: [lib, r1]}, {source: "pcb", board: "b"});
 const gnd = n.nets.find(x => x.name === "GND");
 assert.deepEqual(gnd.nodes.map(x => x.ref + "-" + x.pin).sort(), ["R1-1", "U1-"], "GND holds the exposed pad, not the vias");
-assert.match(AtriumNetlist.protel(n), /\r\nU1-\r\n/, "the Protel netlist names the unnumbered pad U1-");
+assert.match(WaffleNetlist.protel(n), /\r\nU1-\r\n/, "the Protel netlist names the unnumbered pad U1-");
 
 // ------------------------------------------------------------------ 3. zero-width regions draw as hairlines
 function recorder() {
@@ -97,7 +97,7 @@ const shapes = [
 const fpDef = {id: "f", name: "F", footprint: {pads: [], shapes}};
 const host = {id: "p", kind: "part", def: "f", ref: "C9", x: 5, y: 5, angle: 0};
 const pcb = {id: "d", kind: "pcb", items: [region, filled, keepout, track, host]}, fdefs = new Map([["f", fpDef]]);
-const view = AtriumCanvas.create({getContext: () => ({})}), I = view.internals();
+const view = WaffleCanvas.create({getContext: () => ({})}), I = view.internals();
 for (const scale of [4, 40, 400]) {
   const px = ctx => ctx.strokes.map(w => w * scale);
   for (const item of [region, keepout]) {

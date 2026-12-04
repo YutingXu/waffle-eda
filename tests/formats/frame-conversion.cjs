@@ -2,7 +2,7 @@
 const assert = require("node:assert/strict");
 for (const m of ["model","design-query-record","parts","sch-appearance","sch-objects","hierarchy","multichannel","erc","netlist","component-match","diff","undo-store","altium-export","kicad-export","kicad-schematic","frame-conversion"])
   require(require("../support/app-source-paths.cjs").appFile(m+".js"));
-const A=Atrium, S=AtriumSchObjects, H=AtriumHierarchy, F=AtriumFrameConversion;
+const A=Waffle, S=WaffleSchObjects, H=WaffleHierarchy, F=WaffleFrameConversion;
 const def = {id:"one",name:"Input",prefix:"U",footprint:{name:"Pin",pads:[],shapes:[]},symbol:{shapes:[],pins:[{x:0,y:0,number:"1",name:"Pin",electrical:0}]}};
 const output = {...def,id:"out",symbol:{shapes:[],pins:[{...def.symbol.pins[0],electrical:2}]}};
 const bidir = {...def,id:"io",symbol:{shapes:[],pins:[{...def.symbol.pins[0],electrical:1}]}};
@@ -13,11 +13,11 @@ const pin = (d,ref,x,y,lib=def) => add(d,{kind:"part",id:A.id(),ref,value:"",x,y
 const frame = (d,x=-10,y=-10,w=20,h=20,text="Module") => add(d,{kind:"textframe",role:"frame",id:A.id(),x,y,w,h,text});
 function project(scope) {
   const p=A.project("Extraction",[def,output,bidir]);
-  p.rules={list:[{id:"scope",type:"ercNetScope",enabled:true,scope:AtriumDesignQueryRecord.selector("all"),netScope:scope}]};
+  p.rules={list:[{id:"scope",type:"ercNetScope",enabled:true,scope:WaffleDesignQueryRecord.selector("all"),netScope:scope}]};
   return p;
 }
-const netlist = p => AtriumNetlist.extract(p,{source:"schematic"}).nets;
-const diff = (a,b) => AtriumDiff.compare(a,b,{schematicNets:"compiled",ignoreAutoNetNames:false}).changes.filter(c => c.category==="connectivity");
+const netlist = p => WaffleNetlist.extract(p,{source:"schematic"}).nets;
+const diff = (a,b) => WaffleDiff.compare(a,b,{schematicNets:"compiled",ignoreAutoNetNames:false}).changes.filter(c => c.category==="connectivity");
 function convert(p,d,f,scope,options={}) {
   const ref=A.clone(p), before=JSON.stringify(p), oldIds=new Set(d.items.map(i=>i.id));
   const result=F.plan(p,d.id,f.id,{scope,...options});
@@ -141,13 +141,13 @@ for (const busFirst of [false,true]) {
   const f=frame(nested);pin(nested,"U1",1,0);add(nested,S.make("port",[1,0],{text:"PAD",io:"input"}));pin(nested,"U2",20,0,output);
   wire(nested,[1,0],[20,0]);
   const source=nested.items.find(i=>i.ref==="U1"),board=p.documents[1],channels=H.instances(p).instances.filter(i=>i.doc===nested);
-  const bp=channels.map((i,k)=>add(board,{kind:"part",id:A.id(),def:source.def,value:"",ref:i.designator(source),link:AtriumMultichannel.chLink(source.link,i),
+  const bp=channels.map((i,k)=>add(board,{kind:"part",id:A.id(),def:source.def,value:"",ref:i.designator(source),link:WaffleMultichannel.chLink(source.link,i),
     sourceLink:source.link,channel:i.channelScope,x:20*k,y:0,angle:0,pinNets:{}}));
   board.sync={locations:Object.fromEntries(bp.map((b,k)=>[b.id,{sheet:nested.id,channel:channels[k].id,x:1,y:0}]))};
   p.variants=[{id:"v",name:"Assembly",parts:{[bp[0].link]:{fitted:false}}}];
   const r=convert(p,nested,f,"hierarchical");
   const next=H.instances(p).instances.filter(i=>i.doc===r.child);
-  assert.deepEqual(bp.map(b=>b.link),next.map(i=>AtriumMultichannel.chLink(source.link,i)));
+  assert.deepEqual(bp.map(b=>b.link),next.map(i=>WaffleMultichannel.chLink(source.link,i)));
   assert.ok(bp.every(b=>board.sync.locations[b.id].sheet===r.child.id));assert.ok(p.variants[0].parts[bp[0].link]);
   assert.equal(H.compile(p).instances.filter(i=>i.doc.id===r.child.id).length,4);
   assert.ok(nested.items.some(i=>i.kind==="port"&&i.text==="PAD"));
@@ -189,10 +189,10 @@ for (const style of ["hyphen","underscore"]) {
   assert.deepEqual(naming?.autoName,{part:source.id,pin:"1",style});
   const literal=A.clone(p);
   for (const d of literal.documents) for (const i of d.items) delete i.autoName;
-  const partition=proj=>AtriumNetlist.extract(proj,{source:"schematic"}).nets.map(n=>n.nodes.map(p=>p.ref+"."+p.pin).sort().join(",")).sort();
+  const partition=proj=>WaffleNetlist.extract(proj,{source:"schematic"}).nets.map(n=>n.nodes.map(p=>p.ref+"."+p.pin).sort().join(",")).sort();
   assert.deepEqual(partition(literal),partition(old),"a reader of literal labels preserves separate channel pins");
-  assert.ok(AtriumAltiumExport.exportSchematic(p,r.child).diagnostics.some(s=>s.includes("literal net labels")));
-  assert.ok(AtriumKiCadSchematic.exportSheet(p,r.child).diagnostics.some(s=>s.includes("literal net labels")));
+  assert.ok(WaffleAltiumExport.exportSchematic(p,r.child).diagnostics.some(s=>s.includes("literal net labels")));
+  assert.ok(WaffleKiCadSchematic.exportSheet(p,r.child).diagnostics.some(s=>s.includes("literal net labels")));
   source.ref="B3";
   const expected=style==="hyphen" ? "Net-B3_CH2-1" : "NetB3_CH2_1";
   assert.ok(H.compile(p).nets.some(n=>n.name===expected),"stable pin reference follows re-annotation");
@@ -206,7 +206,7 @@ for (const style of ["hyphen","underscore"]) {
 // schematic. The comparison's existing annotation fallback still sees parent and child.
 {
   const p=project("global"),d=p.documents[0],f=frame(d);pin(d,"U1",0,0).pinNets={"1":"SENSE"};pin(d,"U2",22,0).pinNets={"1":"SENSE"};
-  const before=A.clone(p);convert(p,d,f,"global");const normal=AtriumDiff.compare(before,p);
+  const before=A.clone(p);convert(p,d,f,"global");const normal=WaffleDiff.compare(before,p);
   assert.deepEqual(normal.changes.filter(c=>c.category==="connectivity").map(c=>c.text),[]);
 }
 
@@ -234,13 +234,13 @@ for (const m of ["note-fields","notebook","calculation-records","widget-catalogu
   const project={documents:[{items:[note,calc,todo]}]};
   const view=i=>[note.richText.blocks[0].runs[i].binding,calc.bindings[i].target,calc.assertions[0].bindings[i].target,todo.widget.state.rows[i].link];
   const every=(i,f)=>view(i).every(f);
-  AtriumNotebook.moveBindings(project,child,parent,moved,inst);
+  WaffleNotebook.moveBindings(project,child,parent,moved,inst);
   assert.ok(every(0,v=>v.docId===parent&&v.instanceId===out)&&every(1,v=>v.docId===parent&&v.instanceId===out),"local target and positive sibling");
   assert.ok(every(2,v=>v.docId===ext&&v.instanceId==="occ-external")&&every(3,v=>v.docId===child&&v.instanceId===occ)&&every(4,v=>v.docId===parent&&v.instanceId===occ),"external, left-behind and missing occurrence");
   assert.deepEqual(view(5).map(v=>v.instanceId), ["from-get","occ-stale","occ-stale","from-get"], "only rich text and widgets fall back to the map");
   assert.deepEqual(view(6).map(v=>v.docId), [parent,child,child,child], "only rich text rebases detached targets");
   assert.equal(note.richText.blocks[0].runs[7].binding,null); assert.equal(calc.bindings[7].target,null); assert.equal(todo.widget.state.rows[7].link,null);
-  AtriumNotebook.moveBindings(project,parent,child,moved,inst);
+  WaffleNotebook.moveBindings(project,parent,child,moved,inst);
   assert.ok(every(0,v=>v.docId===child&&v.instanceId===occ)&&every(1,v=>v.docId===child&&v.instanceId===occ)&&every(4,v=>v.docId===child&&v.instanceId===occ),"Undo restores moved targets");
   assert.ok(every(2,v=>v.docId===ext&&v.instanceId==="occ-external")&&every(3,v=>v.docId===child&&v.instanceId===occ));
 }

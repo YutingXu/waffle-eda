@@ -8,23 +8,22 @@ const {execFileSync} = require("node:child_process");
 const arg = name => { const at = process.argv.indexOf(name); return at < 0 ? null : process.argv[at + 1]; };
 
 async function nativeDetail(P, files) {
-  (await AtriumLazy.need("AtriumPrefs")).set("labs.notebook",true);
   const post = (op, options = {}) => webkit.messageHandlers.harness.postMessage({op, ...options});
   const find = async (f, error) => { const result = await P.until(10000, f); if (!result) throw Error(error); return result; };
   const click = el => { const r = el.getBoundingClientRect(); return P.mouse(r.left + r.width / 2, r.top + r.height / 2); };
   await P.run("__boot_only__");
   try {
-    await P.log(!globalThis.AtriumMath, "native extension Detail keeps equation typesetting off startup");
-    await find(() => globalThis.AtriumExtensions?.attached, "Extension host did not attach.");
-    const install = AtriumExtensions.install(files);
+    await P.log(!globalThis.WaffleMath, "native extension Detail keeps equation typesetting off startup");
+    await find(() => globalThis.WaffleExtensions?.attached, "Extension host did not attach.");
+    const install = WaffleExtensions.install(files);
     const confirm = await find(() => [...document.querySelectorAll("dialog.ext-prompt[open] button")].find(b => b.textContent.trim() === "Install"), "Install prompt did not open.");
     await click(confirm); await install;
-    await AtriumLazy.need("AtriumPalette");
+    await WaffleLazy.need("WafflePalette");
     for (const theme of ["light", "dark"]) {
-      AtriumTheme.setPreset(theme);
+      WaffleTheme.setPreset(theme);
       await find(() => document.documentElement.dataset.theme === theme, "Native theme did not apply.");
       await new Promise(r => setTimeout(r, 300)); // Finish the application’s page-wide colour transition before its snapshot.
-      AtriumPalette.open("command", null, {entryKey: "command:ext:example.divider:divider"});
+      WafflePalette.open("command", null, {entryKey: "command:ext:example.divider:divider"});
       const form = await find(() => document.querySelector("#palette[open] .nav-palette-screen form"), "Calculator Form did not open.");
       await click(form.querySelector('button[type="submit"]'));
       const canvas = await find(() => document.querySelector("#palette[open] [role=math] canvas"), "Equation did not render.");
@@ -38,14 +37,14 @@ async function nativeDetail(P, files) {
       }
       const result = {theme, display: screen.querySelector(".nav-palette-screen-copy")?.textContent, ink, inkRed,
         aria: canvas.parentElement.getAttribute("aria-label"), labels: [...screen.querySelectorAll("strong")].map(n => n.textContent.trim()),
-        worker: AtriumCalculations.stats()};
+        worker: WaffleCalculations.stats()};
       await P.log(result.display === "3.333 V" && ink > 60 && result.aria.includes("V") && result.labels.join(",") === "Input,Upper,Lower" &&
         result.worker.started > 0 && result.worker.local === 0 && (theme === "light" ? inkRed < 100 : inkRed > 180), "native extension Detail with the real worker in " + theme, result);
       const motions = document.querySelector("#palette").getAnimations({subtree:true}).filter(a => a.effect?.getTiming().iterations !== Infinity);
       await Promise.race([Promise.allSettled(motions.map(a => a.finished)), new Promise(r => setTimeout(r, 450))]);
       await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
       await post("shot", {name: "extension-detail-" + theme});
-      AtriumPalette.close(false);
+      WafflePalette.close(false);
     }
     const remote = performance.getEntriesByType("resource").map(e => e.name).filter(name => /^https?:/i.test(name));
     await P.log(remote.length === 0, "native extension Detail uses only bundled resources", remote);

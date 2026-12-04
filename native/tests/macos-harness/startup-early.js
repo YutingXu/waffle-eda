@@ -12,7 +12,7 @@
   });
   const observed = new MutationObserver(() => {
     const modal = document.querySelector("dialog[open]");
-    const host = globalThis.AtriumNavHost;
+    const host = globalThis.WaffleNavHost;
     const surface = modal?.matches(".sp-dialog") ? "welcome" : modal ? "prompt" :
       host?.isStarter?.() === false ? host.doc().kind : null;
     if (!surface) return;

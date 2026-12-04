@@ -2,8 +2,8 @@
 // Design rule sets: starter sets from fab profiles, save/activate, JSON export and
 // import with a schema check, set names in DRC reports and model validation.
 const assert = require("node:assert/strict");
-for (const m of ["model", "parts", "stackup", "altium-rules", "net-intent", "signals", "rules", "viastack", "fab-presets", "fab-presets/jlcpcb", "fab-profiles", "rule-sets", "connectivity", "drc"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const A = Atrium, RS = AtriumRuleSets, R = AtriumRules;
+for (const m of ["model", "parts", "stackup", "altium-rules", "net-intent", "signals", "rules", "viastack", "fab-presets", "packages/fab-outputs/presets/jlcpcb", "fab-profiles", "rule-sets", "connectivity", "drc"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+const A = Waffle, RS = WaffleRuleSets, R = WaffleRules;
 
 // ---- starter sets ------------------------------------------------------------------------
 const starters = RS.starters();
@@ -15,11 +15,11 @@ for (const s of starters) {
   assert.ok(s.rules.list.some(r => r.type === "boardOutlineClearance"), s.name + " has a board outline clearance rule");
 }
 const jlc = starters[0];
-assert.equal(jlc.rules.list.find(r => r.type === "clearance").gap, AtriumFabProfiles.get("jlcpcb-2l").space);
-assert.equal(jlc.rules.list.find(r => r.type === "boardOutlineClearance").gap, AtriumFabProfiles.get("jlcpcb-2l").edgeClearance);
+assert.equal(jlc.rules.list.find(r => r.type === "clearance").gap, WaffleFabProfiles.get("jlcpcb-2l").space);
+assert.equal(jlc.rules.list.find(r => r.type === "boardOutlineClearance").gap, WaffleFabProfiles.get("jlcpcb-2l").edgeClearance);
 
 // ---- project store, activate, label --------------------------------------------------------
-const project = AtriumParts.example(), doc = project.documents[1];
+const project = WaffleParts.example(), doc = project.documents[1];
 assert.equal(RS.label(project, doc), "");
 assert.equal(RS.list(project).length, 3);
 R.store(doc, project, {...R.migrate(R.create()), netClasses: {Power: ["VDD", "GND"]}});
@@ -42,7 +42,7 @@ assert.ok(A.validate(JSON.parse(JSON.stringify(project))));
 // Already-saved library templates can still contain old opaque IDs. Selecting
 // such a set is read-only. Activating it creates a distinct native board rule.
 {
-  const legacy = AtriumParts.example(), target = legacy.documents[1];
+  const legacy = WaffleParts.example(), target = legacy.documents[1];
   const width = R.create().list.find(r => r.type === "width");
   legacy.rules = {format: "atrium-rules", version: 3, units: "mm", list: [{...width, id: "board-width"}]};
   legacy.ruleSets = {version: 1, sets: [{name: "Legacy house rules", rules: R.normalize({
@@ -53,7 +53,7 @@ assert.ok(A.validate(JSON.parse(JSON.stringify(project))));
   assert.equal(legacy.rules.list[0].id, "board-width");
   RS.activate(legacy, target, "Legacy house rules");
   const [installed] = legacy.rules.list;
-  assert.ok(AtriumUUID.isV7(installed.id));
+  assert.ok(WaffleUUID.isV7(installed.id));
   assert.equal(installed.min, .24);
   assert.deepEqual(legacy.ruleSets.sets, savedTemplate);
   RS.activate(legacy, target, "Legacy house rules");
@@ -61,10 +61,10 @@ assert.ok(A.validate(JSON.parse(JSON.stringify(project))));
 }
 
 // ---- DRC report names the set -----------------------------------------------------------------
-const result = AtriumDRC.run(doc, new Map(project.library.map(d => [d.id, d])), R.stored(doc, project));
-const html = AtriumDRC.report(result, {board: doc.name, project: project.name, rules: R.effective(doc, project), ruleSet: RS.label(project, doc), date: new Date(0)});
+const result = WaffleDRC.run(doc, new Map(project.library.map(d => [d.id, d])), R.stored(doc, project));
+const html = WaffleDRC.report(result, {board: doc.name, project: project.name, rules: R.effective(doc, project), ruleSet: RS.label(project, doc), date: new Date(0)});
 assert.match(html, /rule set House rules/);
-assert.doesNotMatch(AtriumDRC.report(result, {board: doc.name, date: new Date(0)}), /rule set/);
+assert.doesNotMatch(WaffleDRC.report(result, {board: doc.name, date: new Date(0)}), /rule set/);
 
 // ---- export and import ---------------------------------------------------------------------------
 const text = RS.exportText(RS.get(project, "House rules"));

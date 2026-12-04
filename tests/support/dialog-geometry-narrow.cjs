@@ -9,27 +9,27 @@ const narrow = {width:390, height:844};
 function cases(page) {
   const dialog = name => page.getByRole("dialog", {name, exact:typeof name === "string"});
   const action = id => page.evaluate(async id => {
-    const host = AtriumNavHost, dependencies = AtriumLazy.forAction(id, host.doc()?.kind);
-    if (dependencies) await AtriumLazy.need(dependencies);
+    const host = WaffleNavHost, dependencies = WaffleLazy.forAction(id, host.doc()?.kind);
+    if (dependencies) await WaffleLazy.need(dependencies);
     host.act(id);
   }, id);
   const board = async () => {
     await page.setViewportSize(narrow);
     await page.evaluate(async () => {
-      const host = AtriumNavHost, ref = host.documentRefs().find(doc => doc.kind === "pcb");
+      const host = WaffleNavHost, ref = host.documentRefs().find(doc => doc.kind === "pcb");
       await host.selectDocument(ref.id);
       host.select([]);
     });
   };
   const canvas = () => page.evaluate(() => {
-    const box = AtriumNavHost.canvas().getBoundingClientRect();
+    const box = WaffleNavHost.canvas().getBoundingClientRect();
     return {left:box.left, top:box.top, right:box.right, bottom:box.bottom};
   });
   // A comparison of the working board with an earlier copy that moved a track and renamed a part.
   const comparison = async () => {
     await board();
     await page.evaluate(async () => {
-      const view = await AtriumLazy.need("AtriumDiffView"), host = AtriumNavHost;
+      const view = await WaffleLazy.need("WaffleDiffView"), host = WaffleNavHost;
       if (view.session()) return;
       const before = structuredClone(host.project()), sheet = host.doc(), schematic = before.documents.find(doc => doc.kind === "schematic");
       before.documents.find(doc => doc.id === sheet.id).items.find(item => item.kind === "track").points.at(-1)[0] += 2;
@@ -39,7 +39,7 @@ function cases(page) {
       await view.start({project:before, label:"Before"}, {project:host.project(), label:"Working design", working:true}, {doc:sheet.id});
     });
   };
-  const closeComparison = () => page.evaluate(() => globalThis.AtriumDiffView?.close());
+  const closeComparison = () => page.evaluate(() => globalThis.WaffleDiffView?.close());
   const chip = async name => {
     await comparison();
     await page.getByRole("button", {name, exact:true}).click();
@@ -63,7 +63,7 @@ function cases(page) {
     {name:"Narrow Library parameter filters", async open() {
       await page.setViewportSize(narrow);
       await page.evaluate(async () => {
-        const host = AtriumNavHost, ref = host.documentRefs().find(doc => doc.kind === "schematic");
+        const host = WaffleNavHost, ref = host.documentRefs().find(doc => doc.kind === "schematic");
         await host.selectDocument(ref.id);
       });
       const panel = page.locator(".panel-library:visible");

@@ -8,8 +8,8 @@ globalThis.__uiProbes = {async run(only, config) {
 }};
 
 async function nativeLabelFeel({display, hz, repetitions, lowPower, layerMode, crossView, settleMs, drawWork}) {
-  const H = AtriumNavHost, W = window;
-  const [C, G, M] = await AtriumLazy.need(["AtriumCamera", "AtriumCanvasGPU", "AtriumMotion", "AtriumCanvasInput"]);
+  const H = WaffleNavHost, W = window;
+  const [C, G, M] = await WaffleLazy.need(["WaffleCamera", "WaffleCanvasGPU", "WaffleMotion", "WaffleCanvasInput"]);
   const post = (op, args = {}) => webkit.messageHandlers.harness.postMessage({op, ...args});
   const now = () => performance.now();
   const pause = ms => new Promise(resolve => W.__rawTimeout(resolve, ms));
@@ -64,8 +64,8 @@ async function nativeLabelFeel({display, hz, repetitions, lowPower, layerMode, c
       return now() - since >= 150;
     }, "GPU did not submit a stable exact camera");
   }
-  const physical = await post("power"), priorPower = AtriumPower.state();
-  if (lowPower) AtriumPower.host({...priorPower, lowPower: true});
+  const physical = await post("power"), priorPower = WafflePower.state();
+  if (lowPower) WafflePower.host({...priorPower, lowPower: true});
   C.setPref("camera.animate", true);
   C.setPref("mouse.wheel", "zoom");
   C.setPref("mouse.zoomAt", "pointer");
@@ -336,12 +336,12 @@ async function nativeLabelFeel({display, hz, repetitions, lowPower, layerMode, c
     return {native, nativeEnd, nativeEndOK: displayOK(nativeEnd) && nativeEnd.backingScale === native.backingScale, engine,
       viewport, normalRenderer, counts, beforeItems, layerMode: lastOptions?.layerMode, activeLayer: lastOptions?.layer, settleMs, drawWork,
       power: {physical, requestedLowPowerSimulation: lowPower,
-        actualPriorState: priorPower, measured: AtriumPower.state()}, operations, idle,
+        actualPriorState: priorPower, measured: WafflePower.state()}, operations, idle,
       documentUnchanged: H.doc() === doc && H.authoredRevision() === revision && H.isDirty() === dirty && doc.items.length === beforeItems};
   } finally {
     Object.assign(v, original);
     context.getImageData = getImage;
     delete W.__observeCanvasUpload;
-    if (lowPower) AtriumPower.host(priorPower);
+    if (lowPower) WafflePower.host(priorPower);
   }
 }

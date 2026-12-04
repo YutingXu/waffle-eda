@@ -48,7 +48,7 @@ module.exports=async function welcomeOpen(browser){
     await action("import").click();
     const chooser=await choosing;
     await chooser.setFiles(["PCB-PiDP11IOExpander.PrjPcb","PiDP11IOExpander.SchDoc","PiDP11IOExpander.PcbDoc"].map(n=>path.join(directory,n)));
-    await page.waitForFunction(()=>globalThis.AtriumNavHost?.project().name==="PCB-PiDP11IOExpander",null,{timeout:30000});
+    await page.waitForFunction(()=>globalThis.WaffleNavHost?.project().name==="PCB-PiDP11IOExpander",null,{timeout:30000});
     await page.waitForFunction(()=>!document.querySelector(".status-progress"));
     assert.equal(await welcome(),false,"Welcome closes once the project opens");
     const states=await page.evaluate(()=>__progress);
@@ -73,7 +73,7 @@ module.exports=async function welcomeOpen(browser){
       assert.equal(s.color,s.accent,"the bar fills with the accent colour");
       assert.equal(s.foot,24);assert.equal(s.height,4);assert.equal(s.top,Math.round(s.top));assert.equal(s.events,"none");
     }
-    const documentId = await page.evaluate(() => AtriumNavHost.currentId());
+    const documentId = await page.evaluate(() => WaffleNavHost.currentId());
     const help = page.locator('details[data-menu="help"]');
     await help.locator("summary").click();
     await help.getByRole("menuitem", {name:"Customise Waffle",exact:true}).click();
@@ -82,7 +82,7 @@ module.exports=async function welcomeOpen(browser){
     await finish.waitFor();
     assert.equal(await setup.getByRole("navigation", {name:"Start",exact:true}).count(), 0,
       "Help opens setup without project navigation");
-    await page.evaluate(() => AtriumNavHost.act("start-page"));
+    await page.evaluate(() => WaffleNavHost.act("start-page"));
     await action("customise").click();
     const startSetup = page.locator("dialog.sp-dialog[open] .wl-panel");
     await startSetup.waitFor({timeout:3000});
@@ -92,7 +92,7 @@ module.exports=async function welcomeOpen(browser){
     await startSetup.waitFor({state:"detached"});
     await page.keyboard.press("Escape");
     assert.equal(await welcome(),false,"closing Start returns to the project");
-    assert.equal(await page.evaluate(() => AtriumNavHost.currentId()), documentId);
+    assert.equal(await page.evaluate(() => WaffleNavHost.currentId()), documentId);
     assert.deepEqual(errors,[]);
   }finally{await page.close();}
 };

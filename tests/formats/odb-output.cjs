@@ -8,14 +8,14 @@ const date = new Date("2026-11-22T12:00:00Z");
 const fixtures = process.argv.includes("--public") || process.argv.includes("--ipc356") ? JSON.parse(fs.readFileSync(0,"utf8")) : null;
 const names = ["uuid-v7","model","parts","source-file","spatial","connectivity","pcb-pours","pcb-appearance","zip",
   "vectorize","pcb-text-rich","pcb-text","stackup","impedance","rigid-flex","rules","viastack","board-shape",
-  "board-shape-editing","board-shape-sources","polygon-pour","bom","netlist","variants","fab-outputs","panel","vendor/zipjs-deflate","odb-eda","odb"];
+  "board-shape-editing","board-shape-sources","polygon-pour","bom","netlist","variants","fab-outputs","panel","shared/encoding-crypto/vendor/zipjs-deflate","odb-eda","odb"];
 
 if (fixtures) for (const [name, file] of fixtures.modules) {
   if (name === "cfb") globalThis.CFB = require(file);
   else require(file);
 }
 for (const name of names) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
-const G = globalThis, F = G.AtriumFabOutputs, A = G.Atrium;
+const G = globalThis, F = G.WaffleFabOutputs, A = G.Waffle;
 const sorted = (values) => values.map(value => JSON.stringify(value)).sort();
 const matrixName = name => name.toLowerCase().replace(/[^a-z0-9_+.-]+/g, "_").replace(/^[^a-z0-9]+|[._-]+$/g, "");
 const byRole = {"outline":"profile_rout","Top mask":"solder_mask_top","Bottom mask":"solder_mask_bottom",
@@ -72,14 +72,14 @@ function drillsFromOdb(assembly, step) {
 }
 
 function nativeConnectivity(project, board, pcbStep) {
-  const reference = G.AtriumNetlist.extract(project,{source:"pcb",board:board.id});
+  const reference = G.WaffleNetlist.extract(project,{source:"pcb",board:board.id});
   // Compare pin identity and logical partitioning even when a native net label must
   // be encoded to a restricted ODB++ identifier. Check its CAD testpoint as well.
   const names = reference.nets.filter(net => net.nodes.length).map(net => sorted(net.nodes.map(node => [node.ref,node.pin])).join("|")).sort();
   const actual = new Map(), physical = new Set(pcbStep.electrical.points.map(p => [p.net,p.x.toFixed(5),p.y.toFixed(5)].join("|")));
   for (const component of [...pcbStep.components.T,...pcbStep.components.B]) for (const pin of component.pins.values()) {
     if (pin.net === "$NONE$") continue;
-    const identity = [decodeURIComponent(component.ref),decodeURIComponent(pin.name)];
+    const identity = [decodeURIComponent(component.ref),pin.name === "$NONE$" ? "" : decodeURIComponent(pin.name)];
     assert.ok(physical.has([pin.net,pin.x.toFixed(5),pin.y.toFixed(5)].join("|")), "Missing CADNET test point " + JSON.stringify(identity));
     if (!actual.has(pin.net)) actual.set(pin.net,new Map());
     actual.get(pin.net).set(JSON.stringify(identity),identity);
@@ -94,7 +94,7 @@ function verify(project, board, extra = {}) {
   const options = {date,origin:"absolute",drillOrigin:"shared",drillDrawing:false,drillReport:false,
     pnp:false,assemblyTop:false,assemblyBottom:false,readme:false,layers:Object.fromEntries(layers.map(l => [l.ext,true])),...extra};
   const plan = F.plan(model,options), started = performance.now();
-  const built = G.AtriumODB.build(project,board.id,options), ms = performance.now() - started, result = R.read(built.bytes);
+  const built = G.WaffleODB.build(project,board.id,options), ms = performance.now() - started, result = R.read(built.bytes);
   if (process.env.WAFFLE_ODB_ARTIFACTS) {
     const folder = path.join(process.env.WAFFLE_ODB_ARTIFACTS,matrixName(board.name));
     fs.mkdirSync(folder,{recursive:true});
@@ -126,9 +126,9 @@ function verify(project, board, extra = {}) {
     bitmapDiff(plot(actual),plot(expected),group + " drill/rout");
   }
   const electrical = nativeConnectivity(project,board,pcb);
-  const same = G.AtriumODB.build(project,board.id,options);
+  const same = G.WaffleODB.build(project,board.id,options);
   assert.ok(toArray(same.bytes).equals(toArray(built.bytes)), "Identical input and creation date must be byte deterministic");
-  const revisited = R.unpack(G.AtriumODB.build(project,board.id,{...options,date:new Date(+date+1000)}).bytes);
+  const revisited = R.unpack(G.WaffleODB.build(project,board.id,{...options,date:new Date(+date+1000)}).bytes);
   const withoutTimestamps = items => [...items].map(([name,value]) => [name,name === "misc/info" ?
     value.replace(/^(CREATION_DATE|SAVE_DATE)=\d{8}\.\d{6}$/gm,"$1=TIME") : value]);
   assert.notEqual(revisited.entries.get("misc/info"),result.entries.get("misc/info"),"Writer must accept the explicit creation date");
@@ -137,9 +137,9 @@ function verify(project, board, extra = {}) {
 }
 
 function synthetic() {
-  const project = A.project("ODB verification",G.AtriumParts.catalogue), board = project.documents.find(doc => doc.kind === "pcb");
+  const project = A.project("ODB verification",G.WaffleParts.catalogue), board = project.documents.find(doc => doc.kind === "pcb");
   board.outline = [[0,0],[18,0],[18,12],[0,12]];
-  board.stackup = {version:1,layers:G.AtriumStackup.preset("4").layers};
+  board.stackup = {version:1,layers:G.WaffleStackup.preset("4").layers};
   board.items.push(
     {id:"arc",kind:"track",layer:"Top",net:"ARC",width:.25,maskExpansion:.15,pasteExpansion:.05,
       points:[[5,4],[4,3]],arc:{kind:"arc",c:[4,4],r:1,start:0,end:90,ccw:true}},
@@ -161,7 +161,7 @@ function synthetic() {
 function routedFilms(project, board, model, pcb) {
   require(require("../support/app-source-paths.cjs").appFile("ipc2581.js"));
   const settings = {date, origin:"absolute"};
-  const xml = G.AtriumIPC2581.build(project, board, {...settings, model}).content;
+  const xml = G.WaffleIPC2581.build(project, board, {...settings, model}).content;
   for (const [layer, odbLayer, ipcLayer, width] of [
     ["Top", "top", "TOP", .25], ["Top mask", "solder_mask_top", "SOLDERMASK_TOP", .55],
     ["Top paste", "paste_top", "SOLDERPASTE_TOP", .35]
@@ -188,21 +188,21 @@ function nativeFilmNoop() {
   delete board.boardShape;
   const nativeBytes = () => {
     let next = 0;
-    return G.AtriumFormat2.serialize(G.AtriumFormat2Model.createDocument(board, {allocate: () => "film-noop-" + (++next)}));
+    return G.WaffleFormat2.serialize(G.WaffleFormat2Model.createDocument(board, {allocate: () => "film-noop-" + (++next)}));
   };
-  const before = nativeBytes(), resolver = require("../../app/pcb/resolved-geometry.js");
+  const before = nativeBytes(), resolver = require("../../app/kernel/geometry/resolved-geometry.js");
   let views = 0;
-  G.AtriumResolvedGeometry = {...resolver, read(...args) { views++; return resolver.read(...args); }};
+  G.WaffleResolvedGeometry = {...resolver, read(...args) { views++; return resolver.read(...args); }};
   try {
     const model = F.analyse(project, board), settings = {date, origin:"absolute", model};
     const layer = F.gerberLayers(model).find(row => row.key === "Bottom");
     assert.equal(parseGerber(F.gerber(model, layer, F.settle(settings)).content).arcDrawCount, 0,
       "a legacy Boolean arc annotation is plotted with its authored chords");
-    G.AtriumODB.build(project, board, settings);
-    G.AtriumIPC2581.build(project, board, settings);
+    G.WaffleODB.build(project, board, settings);
+    G.WaffleIPC2581.build(project, board, settings);
     assert.equal(views, 1, "Gerber, ODB++ and IPC-2581 reuse the manufacturing snapshot");
     assert.deepEqual(nativeBytes(), before, "plotting preserves the native serialized board");
-  } finally { G.AtriumResolvedGeometry = resolver; }
+  } finally { G.WaffleResolvedGeometry = resolver; }
 }
 
 function signedFilms() {
@@ -215,12 +215,12 @@ function signedFilms() {
   const model = F.analyse(project, board), settings = {date, origin:"absolute", model};
   const layer = F.gerberLayers(model).find(row => row.key === "Top");
   const gerber = parseGerber(F.gerber(model, layer, F.settle(settings)).content);
-  const odb = R.read(G.AtriumODB.build(project, board, settings).bytes).steps.get("pcb");
+  const odb = R.read(G.WaffleODB.build(project, board, settings).bytes).steps.get("pcb");
   for (const {shapes} of [gerber, odb.layers.get("top")]) {
     const lit = (x, y) => rasterize(shapes, {x0:x-.05, y0:-y-.05, w:1, h:1, s:.1})[0];
     assert.deepEqual([lit(16.5,8.5), lit(18.5,8.5), lit(19.5,8.5)], [1,0,1], "authored clear removes copper until a later feature adds it again");
   }
-  const ipc = G.AtriumIPC2581.build(project, board, settings).content;
+  const ipc = G.WaffleIPC2581.build(project, board, settings).content;
   const layerXml = /<LayerFeature layerRef="TOP">([\s\S]*?)<\/LayerFeature>/.exec(ipc)[1];
   const sets = [...layerXml.matchAll(/<Set([^>]*)>\s*([\s\S]*?)<\/Set>/g)].map(([,attrs, body]) =>
     [attrs.includes('polarity="NEGATIVE"'), /<PolyBegin x="(\d+)"/.exec(body)?.[1]]);
@@ -233,7 +233,7 @@ function signedFilms() {
 }
 
 function analyticFilms(outlineOrder, positiveOutline = false) {
-  const S = G.AtriumBoardShape, project = A.project("Placed circular artwork"), board = project.documents.find(doc => doc.kind === "pcb");
+  const S = G.WaffleBoardShape, project = A.project("Placed circular artwork"), board = project.documents.find(doc => doc.kind === "pcb");
   board.outline = [[0,0],[30,0],[30,20],[0,20]];
   const region = (id, shape, polarity) => {
     const points = S.flattenContour(shape.contour);
@@ -267,7 +267,7 @@ function analyticFilms(outlineOrder, positiveOutline = false) {
     return F.gerber(model,layer,F.settle(options)).content;
   };
   const bottomGerber = artwork("Bottom");
-  const top = parseGerber(artwork("Top")), bottom = parseGerber(bottomGerber), odb = R.read(G.AtriumODB.build(project,board,options).bytes);
+  const top = parseGerber(artwork("Top")), bottom = parseGerber(bottomGerber), odb = R.read(G.WaffleODB.build(project,board,options).bytes);
   const step = odb.steps.get("pcb"), topODB = step.layers.get("top"), bottomODB = step.layers.get("bottom");
   const sample = (shapes, points) => points.map(([x,y]) => rasterize(shapes,{x0:x-.025,y0:-y-.025,w:1,h:1,s:.05})[0]);
   for (const {shapes} of [top,topODB])
@@ -286,7 +286,7 @@ function analyticFilms(outlineOrder, positiveOutline = false) {
   assert.ok(bottomODB.features.some(f => f.op === "A" && f.first[0] === 16 && f.first[1] === -9 && f.end[0] === 17 && f.end[1] === -10));
   assert.ok(bottomODB.features.some(f => f.op === "A" && f.first[0] === 4 && f.end[0] === 5 && f.end[1] === 0));
   assert.match(odb.entries.get("steps/pcb/layers/top/features"), /\nOC /,"ODB encodes native region arcs");
-  const ipc = G.AtriumIPC2581.build(project,board,options).content;
+  const ipc = G.WaffleIPC2581.build(project,board,options).content;
   const layer = name => new RegExp('<LayerFeature layerRef="'+name+'">([\\s\\S]*?)</LayerFeature>').exec(ipc)[1];
   assert.match(layer("TOP"), /polarity="NEGATIVE"[\s\S]*?<PolyStepCurve[\s\S]*?<Cutout>[\s\S]*?<PolyStepCurve/);
   if (outlineOrder) {
@@ -296,7 +296,7 @@ function analyticFilms(outlineOrder, positiveOutline = false) {
   if (positiveOutline) assert.match(layer("TOP"), /<Arc [^>]*centerX="24" centerY="-9"/);
   assert.match(layer("BOTTOM"), /<Arc startX="16" startY="-9" endX="17" endY="-10" centerX="16" centerY="-10" clockwise="true"/);
   assert.match(layer("BOTTOM"), /<Arc startX="4"[^>]* endX="5" endY="0"/);
-  const view = G.AtriumResolvedGeometry.read({kind:"snapshot",project,root:board,
+  const view = G.WaffleResolvedGeometry.read({kind:"snapshot",project,root:board,
     revision:{kind:"snapshot",projectId:project.id,rootId:board.id,generation:"placed-artwork"}});
   const {features} = view.owner({kind:"item",id:"part",documentId:board.id,instancePath:[]});
   const placedArc = features.find(f => f.key.member[1] === "2").ink.centerline[0];
@@ -304,7 +304,7 @@ function analyticFilms(outlineOrder, positiveOutline = false) {
 }
 
 function signedFootprints() {
-  const S = G.AtriumBoardShape, project = A.project("Signed footprint"), board = project.documents.find(doc => doc.kind === "pcb");
+  const S = G.WaffleBoardShape, project = A.project("Signed footprint"), board = project.documents.find(doc => doc.kind === "pcb");
   board.outline = [[0,0],[34,0],[34,20],[0,20]];
   const box = (x0,y0,x1,y1) => ({kind:"path",fill:true,closed:true,points:[[x0,y0],[x1,y0],[x1,y1],[x0,y1]]});
   const disk = S.circle(3,[0,0]), points = S.flattenContour(disk.contour);
@@ -330,7 +330,7 @@ function signedFootprints() {
     const layer = F.gerberLayers(model).find(row => row.key === name);
     return parseGerber(F.gerber(model,layer,F.settle(options)).content);
   };
-  const odb = R.read(G.AtriumODB.build(project,board,options).bytes).steps.get("pcb");
+  const odb = R.read(G.WaffleODB.build(project,board,options).bytes).steps.get("pcb");
   const sample = ({shapes}, points) => points.map(([x,y]) => rasterize(shapes,{x0:x-.025,y0:-y-.025,w:1,h:1,s:.05})[0]);
   const local = [[3,0],[0,1.1],[0,0],[1,0],[1.3,0],[2.8,1.8],[Math.SQRT2,-Math.SQRT2]];
   for (const [face,projectPoint,expected] of [
@@ -349,7 +349,7 @@ function signedFootprints() {
   ],"output source attribution retains shape order, owner and resolved face without a conductive clear net");
   for (const name of ["Top mask","Top paste"])
     assert.deepEqual(sample(gerber(name),[[10+Math.SQRT2,10-Math.SQRT2]]),[1],"derived openings keep their native positive default");
-  const xml = G.AtriumIPC2581.build(project,board,options).content;
+  const xml = G.WaffleIPC2581.build(project,board,options).content;
   for (const [name,expected] of [["TOP",[false,true,true,true,false]],["BOTTOM",[false,true,true,true,false,false]]]) {
     const layer = new RegExp('<LayerFeature layerRef="'+name+'">([\\s\\S]*?)</LayerFeature>').exec(xml)[1];
     assert.deepEqual([...layer.matchAll(/<Set([^>]*)>/g)].map(([,attrs]) => attrs.includes('polarity="NEGATIVE"')),expected);
@@ -370,7 +370,7 @@ function polygonalFilms() {
   const {files, warnings} = F.build(project, board, settings);
   assert.ok(warnings.some(note => note.includes("Zero-width lines were plotted at the default width")));
   const film = parseGerber(files.find(file => file.name.endsWith(".GTL")).content);
-  const odb = R.read(G.AtriumODB.build(project,board,settings).bytes).steps.get("pcb").layers.get("top");
+  const odb = R.read(G.WaffleODB.build(project,board,settings).bytes).steps.get("pcb").layers.get("top");
   for (const {shapes} of [film, odb]) {
     const lit = (x,y) => rasterize(shapes,{x0:x-.005,y0:-y-.005,w:1,h:1,s:.01})[0];
     assert.deepEqual([lit(2.92,3),lit(2.86,3),lit(4,3),lit(9,2.08),lit(13,2)], [1,0,1,1,0]);
@@ -379,16 +379,16 @@ function polygonalFilms() {
 }
 
 function panelCheck() {
-  const {project,board} = synthetic(), P = G.AtriumPanel;
+  const {project,board} = synthetic(), P = G.WafflePanel;
   // Use one rotated instance and one unrotated instance, with panel-local rails
   // and their independent fiducials and unplated tooling holes.
   const panel = P.create(project,{board:board.id,rows:1,cols:2,cells:{"0,1":{rotation:90}}});
   project.documents.push(panel);
-  const V = G.AtriumVariants, fitted = V.create(project,{name:"Production"}), unpopulated = V.create(project,{name:"Diagnostics"});
+  const V = G.WaffleVariants, fitted = V.create(project,{name:"Production"}), unpopulated = V.create(project,{name:"Diagnostics"});
   V.setParts(project,unpopulated.id,[V.keyOf(board.items.find(row => row.kind === "part"))],{fitted:false});
   V.setActive(project,fitted.id);
   const options = {date,origin:"absolute",drillOrigin:"shared",panelId:panel.id};
-  const archive = G.AtriumODB.build(project,board.id,options), product = R.read(archive.bytes);
+  const archive = G.WaffleODB.build(project,board.id,options), product = R.read(archive.bytes);
   const result = product.steps.get("panel"), single = product.steps.get("pcb");
   assert.deepEqual(result.repeat.map(row => [row.child,row.angle]),[["pcb",0],["pcb",90]]);
   assert.ok(result.profile.features[0].contours.length > 1,"Routed channels must remain profile cutouts");
@@ -446,17 +446,17 @@ function matrixCheck(product) {
 }
 
 function flexAndMixedStacks() {
-  const {project,board}=synthetic(), O=G.AtriumODB, S=G.AtriumStackup;
+  const {project,board}=synthetic(), O=G.WaffleODB, S=G.WaffleStackup;
   const other = JSON.parse(JSON.stringify(board));
   other.id="different-odb-board";
   other.name="Thicker dielectric";
   other.stackup.layers.find(layer => layer.type==="Dielectric").thickness = .36;
   project.documents.push(other);
-  const panel = G.AtriumPanel.create(project,{board:board.id,rows:1,cols:2,cells:{"0,1":{board:other.id}}});
+  const panel = G.WafflePanel.create(project,{board:board.id,rows:1,cols:2,cells:{"0,1":{board:other.id}}});
   project.documents.push(panel);
   assert.throws(() => O.build(project,board.id,{date,panelId:panel.id}), /Thicker dielectric have different physical stacks at layer/);
   other.stackup.layers.find(layer => layer.type==="Dielectric").thickness = .2;
-  const panelModel = G.AtriumPanel.analyse(project,panel.id,{date,odbRepeat:true});
+  const panelModel = G.WafflePanel.analyse(project,panel.id,{date,odbRepeat:true});
   assert.equal(panelModel.physicalStack,panelModel.odbBoards.get(board.id).physicalStack,"Panel foils use their base board's stack");
   assert.notEqual(panelModel.physicalStack,panelModel.odbBoards.get(other.id).physicalStack,"Each board resolves its own physical stack");
   const compatible = R.read(O.build(project,board.id,{date,panelId:panel.id}).bytes);
@@ -465,7 +465,7 @@ function flexAndMixedStacks() {
   const savedStack=board.stackup;
   delete board.stackup;
   delete other.stackup;
-  const derivedPanel=G.AtriumPanel.analyse(project,panel.id,{date,odbRepeat:true});
+  const derivedPanel=G.WafflePanel.analyse(project,panel.id,{date,odbRepeat:true});
   assert.ok([...derivedPanel.odbBoards.values()].every(model=>model.physicalStack.derived));
   assert.notEqual(derivedPanel.odbBoards.get(board.id).physicalStack,derivedPanel.odbBoards.get(other.id).physicalStack);
   board.stackup=savedStack;
@@ -503,12 +503,12 @@ function flexAndMixedStacks() {
 }
 
 function manufacturingReuse() {
-  require("../../app/formats/output-jobs.js");
-  const {project,board}=synthetic(), settings={date,odbEnabled:true}, J=G.AtriumOutputJobs;
+  require("../../app/shell/project-io-staging/output-jobs.js");
+  const {project,board}=synthetic(), settings={date,odbEnabled:true}, J=G.WaffleOutputJobs;
   const gerber={kind:"gerber",options:{drill:false,readme:false}};
   const odb={kind:"odb",options:{}};
   const calls=[];
-  G.AtriumFabOutputs={...F,analyse(project,board,options) {
+  G.WaffleFabOutputs={...F,analyse(project,board,options) {
     const model=F.analyse(project,board,options);
     calls.push(model);
     return model;
@@ -525,15 +525,15 @@ function manufacturingReuse() {
     for (const mode of [false,true]) {
       run({omitUnconnectedMidLayerPads:mode},{omitUnconnectedMidLayerPads:mode});
       assert.equal(calls.length,1,"Matching native fabrication outputs share one model");
-      assert.equal(calls[0].physicalStack.layers.filter(G.AtriumStackup.isCopper).length,4);
+      assert.equal(calls[0].physicalStack.layers.filter(G.WaffleStackup.isCopper).length,4);
       assert.ok(F.gerberLayers(calls[0]).some(layer=>layer.fileFunction==="Copper,L2,Inr,Plane"));
     }
     run({omitUnconnectedMidLayerPads:true},{omitUnconnectedMidLayerPads:false});
     assert.equal(calls.length,2,"Different isolated-land settings need separate models");
     run({},{},{...settings,provenance:{}});
     assert.equal(calls.length,2,"The retained-source ODB path owns its analysis");
-    const variant=G.AtriumVariants.create(project,{name:"Different assembly"});
-    const part=board.items.find(row=>row.kind==="part"), V=G.AtriumVariants;
+    const variant=G.WaffleVariants.create(project,{name:"Different assembly"});
+    const part=board.items.find(row=>row.kind==="part"), V=G.WaffleVariants;
     V.setParts(project,variant.id,[V.keyOf(part)],{fitted:false});
     run({variant:variant.id},{variant:variant.id});
     assert.equal(calls.length,1,"Matching variants may share the model");
@@ -549,7 +549,7 @@ function manufacturingReuse() {
     const outer=F.gerberLayers(calls[0]).find(layer=>layer.ext==="GTL");
     assert.equal(outer.fileFunction,"Copper,L1,Top","Derived stacks omit the optional copper type in Gerber");
   } finally {
-    G.AtriumFabOutputs=F;
+    G.WaffleFabOutputs=F;
   }
 }
 
@@ -571,7 +571,7 @@ function archiveStreaming() {
   const readApp = name => fs.readFileSync(require("../support/app-source-paths.cjs").appFile(name+".js"),"utf8");
   const zip = readApp("zip"), source = readApp("odb");
   const isolatedArchive = TextEncoder => {
-    const sandbox = vm.createContext({TextEncoder,AtriumZipDeflate:G.AtriumZipDeflate});
+    const sandbox = vm.createContext({TextEncoder,WaffleZipDeflate:G.WaffleZipDeflate});
     vm.runInContext(zip,sandbox);
     vm.runInContext(source.replace("Object.freeze({build})","Object.freeze({build,tgz})"),sandbox);
     return sandbox;
@@ -584,7 +584,7 @@ function archiveStreaming() {
   const longPath = "z/"+"a".repeat(95);
   const files = new Map([[longPath,"µ tall text\n"],["empty",""],["empty-folder",null],["a",data]]);
   const normal = isolatedArchive(TextEncoder);
-  const bytes = normal.AtriumODB.tgz("archive",files);
+  const bytes = normal.WaffleODB.tgz("archive",files);
   assert.equal(createHash("sha256").update(bytes).digest("hex"),
     "8fff4a101189cfe76a3e6a261970bb560e17efbab9a245ecf51518bb2ec5e67f","gzip bytes from the buffered 0a34b69c writer");
   const {entries} = R.unpack(bytes);
@@ -593,15 +593,15 @@ function archiveStreaming() {
     encode(text) {return new TextEncoder().encode(text);}
   }
   for (const Encoder of [undefined,EncodeOnly]) {
-    const fallback = isolatedArchive(Encoder).AtriumODB.tgz("archive",files);
+    const fallback = isolatedArchive(Encoder).WaffleODB.tgz("archive",files);
     assert.ok(toArray(fallback).equals(toArray(bytes)),"The UTF-8 fallback must produce identical archive bytes");
   }
-  assert.throws(() => normal.AtriumODB.tgz("archive",new Map([["x".repeat(101),""]])),/archive member name is too long/);
+  assert.throws(() => normal.WaffleODB.tgz("archive",new Map([["x".repeat(101),""]])),/archive member name is too long/);
   const block = "x".repeat(1024*1024), oversized = new Map(Array.from({length:192},(_,i)=>["member-"+i,block]));
-  normal.AtriumZipDeflate = class {
+  normal.WaffleZipDeflate = class {
     constructor() {throw Error("The size guard must run before allocating the compressor.");}
   };
-  assert.throws(() => normal.AtriumODB.tgz("archive",oversized),/exceeds the archive byte limit/);
+  assert.throws(() => normal.WaffleODB.tgz("archive",oversized),/exceeds the archive byte limit/);
 }
 
 function fontCheck(product) {
@@ -613,14 +613,14 @@ function fontCheck(product) {
   assert.ok(glyphs.get("g").some(stroke=>stroke.end[1]===0),"A lowercase descender reaches the font origin");
   for (const character of ["!","\"","#",";","_","~"]) assert.ok(glyphs.get(character).length,character);
   const source = product.entries.get("fonts/standard");
-  assert.equal(G.AtriumZip.crc32(G.AtriumZip.utf8(source)),0x2af003b2,"The complete ODB++ font keeps its established bytes");
+  assert.equal(G.WaffleZip.crc32(G.WaffleZip.utf8(source)),0x2af003b2,"The complete ODB++ font keeps its established bytes");
   assert.throws(() => R.standardFont(source.replace(/CHAR ~\n[\s\S]+$/,"")),/all 94/);
   assert.throws(() => R.standardFont(source.replace(" P R "," P X ")),/Invalid font line/);
   assert.throws(() => R.standardFont(source.trimEnd().replace(/\nECHAR$/,"")),/Invalid font line/);
 }
 
 function ipc356(project, board, source, pcbSource) {
-  const result = R.read(G.AtriumODB.build(project,board.id,{date,origin:"absolute"}).bytes), step = result.steps.get("pcb");
+  const result = R.read(G.WaffleODB.build(project,board.id,{date,origin:"absolute"}).bytes), step = result.steps.get("pcb");
   const unit = /^P\s+UNITS CUST ([01])$/m.exec(source)?.[1];
   assert.equal(unit,"0","The pinned external netlist uses 0.0001-inch coordinate increments");
   assert.ok(/^999$/m.test(source),"The external IPC-D-356 payload is complete");
@@ -692,21 +692,174 @@ function ipc356(project, board, source, pcbSource) {
     vias:viaChecks,unassigned,unassignedCad,mechanical,netGroups:names.size,maxPositionErrorMm:maxError}));
 }
 
+function profileNormalization() {
+  const O = G.WaffleODB, S = G.WaffleBoardShape;
+  const poly = pts => S.polySegments(pts, true);
+  const sample = (shapes, x, y) => rasterize(shapes, {x0:x-.005, y0:-y-.005, w:1, h:1, s:.01})[0];
+
+  // 1. Micro-hairpin corner artifact (7.8 um x 15 nm) + degenerate zero-length closing segment (oak-ng2092).
+  {
+    const {project, board} = synthetic();
+    const contour = [
+      S.line([0,2], [0,10]),
+      S.arc([2,10], 2, 180, 270, true),
+      S.line([2,12], [18,12]),
+      S.arc([18,10], 2, 270, 0, true),
+      S.line([20,10], [19.999985,10.0078]),
+      S.line([19.999985,10.0078], [19.999985,2]),
+      S.arc([18,2], 2, 0, 90, true),
+      S.line([18,0], [2,0]),
+      S.arc([2,2], 2, 90, 180, true),
+      {kind:"line", a:[0,2], b:[0,2]}
+    ];
+    board.outline = S.flattenContour(contour);
+    board.boardShape = {version:1, contour, sig:S.signature(board.outline)};
+    for (const units of ["mm", "in"]) {
+      const built = O.build(project, board.id, {date, origin:"absolute", units});
+      const read = R.read(built.bytes);
+      const contours = read.steps.get("pcb").profile.features[0].contours;
+      assert.equal(contours.length, 1);
+      assert.equal(contours[0].kind, "I");
+      assert.ok(Math.abs(Math.abs(S.polyArea(contours[0].points)) - Math.abs(S.signedArea(contour))) < 0.05, units);
+    }
+  }
+
+  // 2. Flush edge notches (mosaic-g5-smart) + overhanging edge cutout (antmicro-usp) + strictly-interior arc hole.
+  {
+    const {project, board} = synthetic();
+    board.outline = [[0,0],[24,0],[24,14],[0,14]];
+    const flushArcNotch = [
+      S.line([5,0], [8,0]),
+      S.arc([6.5,0], 1.5, 0, 180, false),
+    ];
+    // In Y-down: center [6.5,0], start=0 is [8,0], end=180 is [5,0], ccw=false goes through 270 ([6.5,1.5]) inside the board!
+    const flushRectNotch = poly([[10,14],[13,14],[13,11.5],[10,11.5]]);
+    const overhangCutout = poly([[-0.5,3.8],[3,3.8],[3,8.2],[-0.5,8.2]]);
+    const interiorCircle = [S.arc([18,7], 1.2, 0, 0, false)];
+    board.boardShape = S.normalize({
+      version:1,
+      contour:poly(board.outline),
+      cutouts:[flushArcNotch, flushRectNotch, overhangCutout, interiorCircle],
+      sig:S.signature(board.outline)
+    });
+    for (const units of ["mm", "in"]) {
+      const built = O.build(project, board.id, {date, origin:"absolute", units});
+      assert.ok(!built.warnings.some(w => w.includes("Intersecting cutout paths")), units);
+      const read = R.read(built.bytes);
+      const step = read.steps.get("pcb");
+      assert.deepEqual(step.profile.features[0].contours.map(c => c.kind), ["I", "H"], units);
+      assert.equal(read.entries.get("steps/pcb/profile").match(/^OC .* N$/gm)?.length, 3, "interior hole keeps 3 exact arcs");
+      const expectedIslandArea = 24 * 14 - (Math.PI * 1.5 * 1.5 / 2) - (3 * 2.5) - (3 * 4.4);
+      const actualIslandArea = Math.abs(S.polyArea(step.profile.features[0].contours[0].points));
+      assert.ok(Math.abs(actualIslandArea - expectedIslandArea) < 0.05, units + " notched island area: " + actualIslandArea);
+      const shapes = step.profile.shapes;
+      assert.deepEqual([
+        sample(shapes, 6.5, 0.8),  // inside flush arc notch -> void
+        sample(shapes, 11.5, 13),  // inside flush rect notch -> void
+        sample(shapes, 1.5, 6),    // inside overhanging cutout -> void
+        sample(shapes, 18, 7),     // inside circular hole -> void
+        sample(shapes, 15, 7),     // solid board interior
+      ], [0, 0, 0, 0, 1], units + " notches and interior hole are all void");
+    }
+  }
+
+  // 3. Genuine bowtie/figure-8 self-intersecting outline still throws.
+  {
+    const {project, board} = synthetic();
+    delete board.boardShape;
+    board.outline = [[0,0],[18,12],[18,0],[0,12]];
+    assert.throws(() => O.build(project, board.id, {date}), /The ODB\+\+ board outline crosses or touches itself/);
+  }
+
+  // 4. Loop-de-loop self-intersecting outline still throws (both opposite-handed and same-handed loops).
+  {
+    const {project, board} = synthetic();
+    delete board.boardShape;
+    board.outline = [[0,0],[20,0],[20,14],[0,14],[0,8],[10,8],[10,4],[6,4],[6,10],[0,10]];
+    assert.throws(() => O.build(project, board.id, {date}), /The ODB\+\+ board outline crosses or touches itself/);
+    board.outline = [[0,0],[20,0],[20,14],[0,14],[0,10],[6,10],[6,4],[10,4],[10,8],[0,8]];
+    assert.throws(() => O.build(project, board.id, {date}), /The ODB\+\+ board outline crosses or touches itself/);
+    board.outline = [[0,0],[20,0],[20,14],[0,14],[0,8.001],[9.8,8.001],[9.8,7.801],[10,7.801],[10,8.000],[0,8.000]];
+    assert.throws(() => O.build(project, board.id, {date}), /The ODB\+\+ board outline crosses or touches itself/);
+  }
+
+  // 5. Cutout bisecting the board into two material islands still throws.
+  {
+    const {project, board} = synthetic();
+    board.outline = [[0,0],[20,0],[20,12],[0,12]];
+    board.boardShape = S.normalize({
+      version:1, contour:poly(board.outline), cutouts:[poly([[9,-1],[11,-1],[11,13],[9,13]])], sig:S.signature(board.outline)
+    });
+    assert.throws(() => O.build(project, board.id, {date}), /material island/);
+  }
+
+  // 6. Stray cutout completely outside (or only grazing from outside) still throws.
+  {
+    const {project, board} = synthetic();
+    board.outline = [[0,0],[20,0],[20,12],[0,12]];
+    board.boardShape = S.normalize({
+      version:1, contour:poly(board.outline), cutouts:[poly([[25,2],[28,2],[28,6],[25,6]])], sig:S.signature(board.outline)
+    });
+    assert.throws(() => O.build(project, board.id, {date}), /An ODB\+\+ profile cutout must be inside the board outline/);
+    board.boardShape = S.normalize({
+      version:1, contour:poly(board.outline), cutouts:[poly([[20,2],[23,2],[23,6],[20,6]])], sig:S.signature(board.outline)
+    });
+    assert.throws(() => O.build(project, board.id, {date}), /An ODB\+\+ profile cutout must be inside the board outline/);
+  }
+
+  // 7. Transitive edge-notch cluster is folded into I without warning, while separate intersecting interior cutouts stay on profile_rout.
+  {
+    const {project, board} = synthetic();
+    board.outline = [[0,0],[24,0],[24,14],[0,14]];
+    const notch = poly([[3,-1],[7,-1],[7,4],[3,4]]);
+    const notchExtension = poly([[5,3],[9,3],[9,6],[5,6]]);
+    const interiorHole = [S.arc([13,7], 1, 0, 0, false)];
+    const pairA = poly([[17,3],[20,3],[20,6],[17,6]]);
+    const pairB = poly([[19,5],[22,5],[22,8],[19,8]]);
+    board.boardShape = S.normalize({
+      version:1, contour:poly(board.outline), cutouts:[notch, notchExtension, interiorHole, pairA, pairB], sig:S.signature(board.outline)
+    });
+    const built = O.build(project, board.id, {date, origin:"absolute"});
+    assert.equal(built.stats.steps.pcb.routedCutouts, 2);
+    assert.ok(built.warnings.some(w => w.includes("Intersecting cutout paths")));
+    const contours = R.read(built.bytes).steps.get("pcb").profile.features[0].contours;
+    assert.deepEqual(contours.map(c => c.kind), ["I", "H"]);
+  }
+
+  // 8. Wraparound duplicate vertices under imperial quantization do not drop both corner endpoints.
+  {
+    const {project, board} = synthetic();
+    board.outline = [[0,0],[100,0],[100,50],[0,50]];
+    board.boardShape = S.normalize({
+      version:1, contour:poly(board.outline),
+      cutouts:[poly([[-1,51],[-1,1e-5],[1e-5,1e-5],[20,20],[20,51]])],
+      sig:S.signature(board.outline)
+    });
+    for (const units of ["in", "mm"]) {
+      const built = O.build(project, board.id, {date, origin:"absolute", units});
+      const contours = R.read(built.bytes).steps.get("pcb").profile.features[0].contours;
+      assert.deepEqual(contours.map(c => c.kind), ["I"], units);
+      const area = Math.abs(S.polyArea(contours[0].points));
+      assert.ok(Math.abs(area - 4200) < 0.05, units + " area: " + area);
+    }
+  }
+}
+
 function main() {
   negativeReader();
   if (!fixtures) archiveStreaming();
   if (process.argv.includes("--ipc356")) {
     const boardSource = path.join(fixtures.directory,"video.kicad_pcb");
     const bytes = fs.readFileSync(boardSource);
-    const initial = G.AtriumTranslators.import([{name:"video.kicad_pcb",bytes}],{name:"Video"});
-    const project = A.validate(G.AtriumTranslatorProvenance.toLegacy(initial.model,initial.provenance));
+    const initial = G.WaffleTranslators.import([{name:"video.kicad_pcb",bytes}],{name:"Video"});
+    const project = A.validate(G.WaffleTranslatorProvenance.toLegacy(initial.model,initial.provenance));
     ipc356(project,project.documents.find(doc => doc.kind === "pcb"),fs.readFileSync(path.join(fixtures.directory,"video.d356"),"ascii"),bytes.toString("utf8"));
     return;
   }
   const designs = fixtures ? fixtures.projects.map(({fixture,directory,resources}) => {
     const files = resources.filter(file => file.role === "source").map(file => ({name:file.name,bytes:fs.readFileSync(path.join(directory,file.name))}));
-    const opened = G.AtriumTranslators.import(files,{name:fixture.name,source_rules:"use"});
-    const project = A.validate(G.AtriumTranslatorProvenance.toLegacy(opened.model,opened.provenance));
+    const opened = G.WaffleTranslators.import(files,{name:fixture.name,source_rules:"use"});
+    const project = A.validate(G.WaffleTranslatorProvenance.toLegacy(opened.model,opened.provenance));
     return {project,board:project.documents.find(doc => doc.kind === "pcb")};
   }) : [synthetic()];
   let metricFont;
@@ -740,6 +893,7 @@ function main() {
     panelCheck();
     flexAndMixedStacks();
     manufacturingReuse();
+    profileNormalization();
   }
 }
 

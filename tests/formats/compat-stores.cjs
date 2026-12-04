@@ -26,7 +26,7 @@ function load(files, extra = {}) {
 
 // ---- preferences: Preferences › Export (atrium-prefs 1) --------------------------------------------
 {
-  const local = storage(), {AtriumPrefs: P} = load(["theme.js", "prefs.js"], {localStorage: local});
+  const local = storage(), {WafflePrefs: P} = load(["theme.js", "prefs.js"], {localStorage: local});
   const r = P.importJSON(fixture("prefs-v1.atrium-prefs.json"));
   same(r.skipped, []);
   assert.equal(P.get("general.units"), "mil"); assert.equal(P.get("pcb.grid"), 0.127); assert.equal(P.get("pcb.hud"), true);
@@ -39,7 +39,7 @@ function load(files, extra = {}) {
 // ---- preferences a newer build stored: a choice this build doesn't know is not used, and is kept --------
 {
   const stored = {format: "atrium-prefs", version: 1, values: {"general.units": "um", "pcb.grid": 0.5, "future.flag": true}};
-  const local = storage({"atrium.prefs": JSON.stringify(stored)}), {AtriumPrefs: P} = load(["theme.js", "prefs.js"], {localStorage: local});
+  const local = storage({"atrium.prefs": JSON.stringify(stored)}), {WafflePrefs: P} = load(["theme.js", "prefs.js"], {localStorage: local});
   assert.equal(P.get("general.units"), "mm", "an unknown choice falls back to the default");
   P.set("pcb.grid", 0.127);
   same(JSON.parse(local.getItem("atrium.prefs")).values, {"general.units": "um", "pcb.grid": 0.127, "future.flag": true}, "saving another key keeps it unchanged");
@@ -49,13 +49,13 @@ function load(files, extra = {}) {
 
 // ---- settings bundle: File › Export Settings… (atrium-settings 1), and a newer one ------------------------
 {
-  const local = storage(), ctx = load(["theme.js", "keymap.js", "prefs.js"], {localStorage: local}), P = ctx.AtriumPrefs;
+  const local = storage(), ctx = load(["theme.js", "keymap.js", "prefs.js"], {localStorage: local}), P = ctx.WafflePrefs;
   const r = P.importSettings(fixture("settings-v1.atrium-settings.json"));
   assert.ok(r.applied.includes("preferences") && r.applied.includes("appearance") && r.applied.includes("key map"), JSON.stringify(r));
   assert.equal(P.get("general.units"), "mil"); assert.equal(P.get("pcb.smartGuides"), false);
   assert.equal(P.get("workbench.layouts")[0].name, "Mine", "saved layouts travel as preferences");
-  assert.equal(ctx.AtriumTheme.get().preset, "dark");
-  same(ctx.AtriumKeymap.bindingsFor("save").map(b => b.key), ["Mod+Shift+S"]);
+  assert.equal(ctx.WaffleTheme.get().preset, "dark");
+  same(ctx.WaffleKeymap.bindingsFor("save").map(b => b.key), ["Mod+Shift+S"]);
   // A preferences-only file (from older versions) imports through the settings importer too.
   same(P.importSettings(fixture("prefs-v1.atrium-prefs.json")).applied, ["preferences"]);
   const before = P.get("general.units");
@@ -65,7 +65,7 @@ function load(files, extra = {}) {
 
 // ---- key maps: *.waffle-keys version 1, and an older file with no format or version -----------------------
 {
-  const {AtriumKeymap: K} = load(["keymap.js"], {localStorage: storage()});
+  const {WaffleKeymap: K} = load(["keymap.js"], {localStorage: storage()});
   same(K.importJSON(fixture("keymap-v1.atrium-keys")), []);
   const out = JSON.parse(K.exportJSON());
   assert.equal(out.format, "atrium-keys"); assert.equal(out.version, 1);
@@ -77,7 +77,7 @@ function load(files, extra = {}) {
 // A rejected binding must leave the preset in effect across import and reload.
 {
   const local = storage(), state = {kind: "schematic", canvas: true, tool: "select"};
-  const fresh = () => load(["keymap.js"], {localStorage: local}).AtriumKeymap;
+  const fresh = () => load(["keymap.js"], {localStorage: local}).WaffleKeymap;
   const keymap = fresh(), importKeys = save => keymap.importJSON({format: "atrium-keys", version: 1, bindings: {save}});
   const stored = () => JSON.parse(local.getItem("atrium-keymap-v1")).bindings;
   same(importKeys(["Ctrl+NotAKey"]), ["save: Unknown key “NotAKey”."]);
@@ -99,7 +99,7 @@ function load(files, extra = {}) {
 
 // ---- themes: atrium-theme 1, an older file without the format key, and a newer format ----------------------
 {
-  const {AtriumTheme: T} = load(["theme.js"], {localStorage: storage()});
+  const {WaffleTheme: T} = load(["theme.js"], {localStorage: storage()});
   assert.equal(T.validate(JSON.parse(fixture("theme-v1.atrium-theme.json"))).ok, true);
   assert.equal(T.validate(JSON.parse(fixture("theme-unversioned.json"))).ok, true, "a theme with no format key is version 1");
   const newer = T.validate({...JSON.parse(fixture("theme-v1.atrium-theme.json")), "atrium-theme": 2});
@@ -108,7 +108,7 @@ function load(files, extra = {}) {
 
 // ---- workspace layouts (prefs workbench.layout): version 1, and an older shape without "v" -----------------
 {
-  const {AtriumDock: D} = load(["dock.js"]);
+  const {WaffleDock: D} = load(["dock.js"]);
   const v1 = D.normalize(JSON.parse(fixture("layout-v1.json")));
   assert.equal(v1.v, 1); assert.equal(v1.name, "Mine");
   const old = D.normalize(JSON.parse(fixture("layout-unversioned.json")));
@@ -122,7 +122,7 @@ function load(files, extra = {}) {
   const {webcrypto} = require("node:crypto");
   const ctx = load(["uuid-v7.js", "model.js", "parts.js", "edit-selection.js", "selection-clipboard.js", "clip-history.js"],
     {localStorage: local, document: {querySelector: () => null, addEventListener: () => {}}, window: {getSelection: () => ""}, crypto: webcrypto, __waffleUUIDSeed:globalThis.__waffleUUIDSeed, structuredClone, navigator: {}});
-  const H = ctx.AtriumClipHistory;
+  const H = ctx.WaffleClipHistory;
   assert.equal(H.restore(), 1, "a pinned version 1 entry is restored");
   assert.equal(H.list()[0].id, "c1");
   H.save();
@@ -134,8 +134,8 @@ function load(files, extra = {}) {
 {
   for (const f of ["model", "parts", "spatial", "altium-rules", "rules", "connectivity", "zip", "keymap", "proposal", "atrium-api", "extension-host-worker", "extensions"])
     require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
-  const X = AtriumExtensions, m = JSON.parse(fixture("extension-manifest-api1.json"));
-  assert.equal(AtriumAPI.VERSION, 1, "this build provides extension API 1 (update docs/upgrading.md when it changes)");
+  const X = WaffleExtensions, m = JSON.parse(fixture("extension-manifest-api1.json"));
+  assert.equal(WaffleAPI.VERSION, 1, "this build provides extension API 1 (update docs/upgrading.md when it changes)");
   assert.equal(X.validateManifest(m, {"main.js": ""}), m);
   assert.throws(() => X.validateManifest({...m, apiVersion: 2}, {"main.js": ""}), /apiVersion 2 is not supported \(this editor provides 1\)/);
 }
@@ -143,7 +143,7 @@ function load(files, extra = {}) {
 // The v1 fixture was written by the original folder reader for the matching KiCad footprint.
 for (const f of ["model", "parts", "library-store", "library-panel", "board-shape", "sexpr", "import-kicad", "library-import-kicad", "catalogue", "library-sources"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
 globalThis.__testDone = (async () => {
-  const S = AtriumLibrarySources, old = JSON.parse(fixture("library-folder-index-v1.json")), [file] = Object.keys(old.files);
+  const S = WaffleLibrarySources, old = JSON.parse(fixture("library-folder-index-v1.json")), [file] = Object.keys(old.files);
   const folder = {id: "legacy-library", name: "Test library"};
   const offline = await S.refresh(folder, null, {index: old});
   assert.equal(offline.library.defs[0].name, "TestPad_Test");

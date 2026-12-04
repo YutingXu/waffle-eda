@@ -1,8 +1,8 @@
 "use strict";
 
 const assert = require("node:assert/strict");
-require("../../app/core/model.js");
-const {create, isV7} = AtriumUUID;
+require("../../app/kernel/model/model.js");
+const {create, isV7} = WaffleUUID;
 const timestamp = id => parseInt(id.slice(0, 8) + id.slice(9, 13), 16);
 const maxTail = (1n << 74n) - 1n;
 
@@ -39,25 +39,25 @@ exhausted();
 assert.throws(exhausted, /No entropy/);
 assert.throws(exhausted, /No entropy/, "a failed seed leaves the clock and counter at their previous boundary");
 
-const ids = Array.from({length: 2048}, () => Atrium.id());
+const ids = Array.from({length: 2048}, () => Waffle.id());
 assert.ok(ids.every(isV7));
 assert.deepEqual(ids, [...new Set(ids)].sort());
 assert.ok(Math.abs(timestamp(ids[0]) - Date.now()) < 1000);
 
-const project = Atrium.project("Durable identity");
+const project = Waffle.project("Durable identity");
 assert.ok([project.id, ...project.documents.map(doc => doc.id)].every(isV7));
-const frame = {id: Atrium.id(), kind: "textframe", x: 0, y: 0, text: "Draft"};
+const frame = {id: Waffle.id(), kind: "textframe", x: 0, y: 0, text: "Draft"};
 project.documents[0].items.push(frame);
-const before = Atrium.clone(project);
+const before = Waffle.clone(project);
 frame.text = "Edited";
 assert.equal(frame.id, before.documents[0].items[0].id);
-assert.equal(Atrium.clone(before).documents[0].items[0].id, frame.id);
-assert.notEqual(Atrium.id(), frame.id, "an actual copy gets a new identity");
+assert.equal(Waffle.clone(before).documents[0].items[0].id, frame.id);
+assert.notEqual(Waffle.id(), frame.id, "an actual copy gets a new identity");
 
 const digest = "a".repeat(64);
-const snapshotIds = () => Atrium.withRevisionIds(digest, () => [Atrium.id(), Atrium.id()]);
+const snapshotIds = () => Waffle.withRevisionIds(digest, () => [Waffle.id(), Waffle.id()]);
 assert.deepEqual(snapshotIds(), snapshotIds(), "repeated read-only history projection remains deterministic");
-assert.throws(() => Atrium.withRevisionIds(digest, () => { throw Error("aborted"); }), /aborted/);
-assert.ok(isV7(Atrium.id()), "leaving the read-only revision restores the durable allocator");
+assert.throws(() => Waffle.withRevisionIds(digest, () => { throw Error("aborted"); }), /aborted/);
+assert.ok(isV7(Waffle.id()), "leaving the read-only revision restores the durable allocator");
 
 console.log("UUIDv7 layout, ordering, rollback, overflow, fresh durable identities and history separation passed");

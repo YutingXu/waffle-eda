@@ -4,8 +4,8 @@ for (const file of ["model", "source-file", "sexpr", "format-2-codec", "format-2
   "design-query-record", "format-2-model", "import-sidecars", "import-reports", "undo-store"])
   require(require("../support/app-source-paths.cjs").appFile(file + ".js"));
 const cleanup = require("../support/import-worker.cjs")({client:true});
-const C = AtriumTranslatorClient, M = AtriumFormat2Model, F = AtriumFormat2, S = AtriumImportSidecars, R = AtriumImportReports;
-const enc = new TextEncoder(), dec = new TextDecoder(), xml = AtriumSexpr;
+const C = WaffleTranslatorClient, M = WaffleFormat2Model, F = WaffleFormat2, S = WaffleImportSidecars, R = WaffleImportReports;
+const enc = new TextEncoder(), dec = new TextDecoder(), xml = WaffleSexpr;
 
 // The fixtures are genuine foreign records. The first board rotation has a fractional
 // nanodegree. Altium's 59 native ticks are 149.86 nm, on the low side of a KiCad sheet tie.
@@ -46,7 +46,7 @@ function reopen(result) {
   return project;
 }
 async function nestedFields(source) {
-  const design = Atrium.clone(source.model), d = design.documents[0];
+  const design = Waffle.clone(source.model), d = design.documents[0];
   const fp = design.library[0].footprint, part = d.items.find(i => i.kind === "part");
   part.angle = 0;
   const width = .2540037;
@@ -55,14 +55,14 @@ async function nestedFields(source) {
   const track = d.items.find(i=>i.kind==="track");
   track.points[0][0] = width;
   design.rules = {format:"atrium-rules",version:3,units:"mm",list:[{id:"stable-limit",type:"clearance",
-    name:"Precision gap",priority:1,enabled:true,scope:AtriumDesignQueryRecord.selector("all"),scope2:AtriumDesignQueryRecord.selector("all"),gap:width}]};
+    name:"Precision gap",priority:1,enabled:true,scope:WaffleDesignQueryRecord.selector("all"),scope2:WaffleDesignQueryRecord.selector("all"),gap:width}]};
   design.rules.list.push({...design.rules.list[0],id:"companion-limit",name:"Companion resolution",priority:2,gap:.2539022});
   const saved = M.fromEditor({model:design,provenance:source.provenance}), model = reopen(saved), board = model.documents[0];
   const rows = saved.residuals, group = {...source.provenance,
     precision:{version:1,scopeId:"nested",documents:[board.id],rows}};
   assert.ok(rows.some(r=>r.id==="stable-pad"&&r.property==="/w"&&r.recordKind==="pad"));
   const precisionRule = model.rules.list.find(rule => rule.name === "Precision gap");
-  assert.ok(AtriumUUID.isV7(precisionRule.id));
+  assert.ok(WaffleUUID.isV7(precisionRule.id));
   assert.ok(rows.some(r=>r.id===precisionRule.id&&r.property==="/gap"&&r.recordKind==="rule"));
   const pad = model.library[0].footprint.pads.find(p=>p.id==="stable-pad");
   async function emitted(provenance) {
@@ -108,11 +108,11 @@ async function main() {
   const saved = await S.prepare(entries), session = {};
   const restored = saved.refs.map(ref=>S.restore(S.parse(saved.files.get(ref.path),ref)));
   const folder = {ensureImportReports:async()=>R.installRetained(session,restored)};
-  const lazy = globalThis.AtriumLazy;
-  globalThis.AtriumLazy = {...lazy, need:async name => name === "AtriumProjectArchiveUI" ?
+  const lazy = globalThis.WaffleLazy;
+  globalThis.WaffleLazy = {...lazy, need:async name => name === "WaffleProjectArchiveUI" ?
     {originalFiles:binding => S.originalFiles(binding, row => saved.files.get(row.sourcePath))} : lazy.need(name)};
-  globalThis.AtriumNavHost = {folderProject:()=>folder,project:()=>project,fileSession:()=>session,edit:f=>f(),on(){},registerAction(){}};
-  R.attach(AtriumNavHost);
+  globalThis.WaffleNavHost = {folderProject:()=>folder,project:()=>project,fileSession:()=>session,edit:f=>f(),on(){},registerAction(){}};
+  R.attach(WaffleNavHost);
 
   async function outputs() {
     const k = boardFields(await C.export("kicad",project,scope(board)));
@@ -138,7 +138,7 @@ async function main() {
   assert.equal(Number(field(labelLine,"LOCATION.X_FRAC"))%100000,59);
   assert.equal(Number(field(labelLine,"LOCATION.Y_FRAC"))%100000,1);
 
-  const history=[], redo=[], U=AtriumUndoStore;
+  const history=[], redo=[], U=WaffleUndoStore;
   U.reset();const mark=U.mark(project,{current:board.id});
   part.angle=-13.987654321;part.x=8.000003;
   U.checkpoint(history,redo,mark,"Rotate and move");U.touch(project);

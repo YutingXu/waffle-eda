@@ -2,19 +2,19 @@
 // Net ties (allowed shorts): library flags, connectivity, ratsnest, DRC and ERC.
 const assert = require("node:assert/strict");
 for (const m of ["model", "net-ties", "parts", "connectivity", "connectivity-live", "undo-store", "altium-rules", "rules", "drc", "messages", "erc"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const A = Atrium, NT = AtriumNetTies, C = AtriumConnectivity, R = AtriumRules;
+const A = Waffle, NT = WaffleNetTies, C = WaffleConnectivity, R = WaffleRules;
 
 // ---- starter library item -------------------------------------------------------------
-const tie = AtriumParts.catalogue.find(d => d.id === "std-nettie-2");
+const tie = WaffleParts.catalogue.find(d => d.id === "std-nettie-2");
 assert.ok(tie, "the starter catalogue has the net tie");
 assert.equal(tie.name, "Net Tie 2-pad 0.25 mm");
 assert.ok(NT.isTieDef(tie) && NT.tieFootprint(tie) && NT.tieSymbol(tie));
 assert.deepEqual(NT.groups(tie, "pcb"), [["1", "2"]]);
 assert.deepEqual(NT.check(tie), [], "the starter tie is valid");
 assert.equal(tie.footprint.shapes.find(s => s.layer === "Top").width, .25, "0.25 mm bridge");
-assert.ok(!AtriumParts.example().library.some(d => d.id === "std-nettie-2"), "the sample project is unchanged");
+assert.ok(!WaffleParts.example().library.some(d => d.id === "std-nettie-2"), "the sample project is unchanged");
 assert.ok(NT.check({id: "x", name: "x", footprint: {netTie: true, pads: [{number: "1", x: 0, y: 0, w: 1, h: 1}], shapes: []}}).length >= 2, "a one-pad tie without copper is reported");
-assert.ok(A.validate(A.project("Ties", AtriumParts.catalogue)), "projects with the tie validate");
+assert.ok(A.validate(A.project("Ties", WaffleParts.catalogue)), "projects with the tie validate");
 
 // ---- a board with net tie NT1 between AGND and DGND --------------------------------------
 const pad = (id, net, x, y) => ({id, kind: "pad", number: "1", x, y, w: .8, h: .8, drill: 0, shape: "rect", layer: "Top", net});
@@ -36,8 +36,8 @@ const defs = new Map([[tie.id, tie]]);
 }
 {
   // Without the module the same copper is a short (connectivity stays usable without net-ties.js).
-  const keep = globalThis.AtriumNetTies; delete globalThis.AtriumNetTies;
-  try { assert.equal(C.inspect(board(), defs).shorts.length, 1); } finally { globalThis.AtriumNetTies = keep; }
+  const keep = globalThis.WaffleNetTies; delete globalThis.WaffleNetTies;
+  try { assert.equal(C.inspect(board(), defs).shorts.length, 1); } finally { globalThis.WaffleNetTies = keep; }
 }
 {
   // A third net on the bridge is a short through the tie.
@@ -80,7 +80,7 @@ const defs = new Map([[tie.id, tie]]);
 // A moved footprint bridge can join routes without either pad. Separate pieces can do the
 // same through unassigned board copper. Exercise the edit journal and the staged check path.
 {
-  const U = AtriumUndoStore, Live = AtriumConnectivityLive, tied = ["AGND", "DGND"];
+  const U = WaffleUndoStore, Live = WaffleConnectivityLive, tied = ["AGND", "DGND"];
   const results = {};
   function checkHistory(name, build, edit) {
     const doc = board(), project = A.project("Net tie contact", [A.clone(tie)]), def = project.library[0];
@@ -96,8 +96,8 @@ const defs = new Map([[tie.id, tie]]);
       while (!state.done) state = work.next();
       assert.deepEqual(near, full, name + " editor and cold connectivity agree");
       assert.deepEqual(state.value, full, name + " staged and cold connectivity agree");
-      const report = AtriumDRC.batch(doc, defs, rules, {connections: () => near});
-      const cold = AtriumDRC.batch(doc, defs, rules);
+      const report = WaffleDRC.batch(doc, defs, rules, {connections: () => near});
+      const cold = WaffleDRC.batch(doc, defs, rules);
       assert.deepEqual(report.violations, cold.violations, name + " editor and cold DRC agree");
       assert.deepEqual(report.notes, cold.notes);
       assert.deepEqual(near.airwires, []);
@@ -150,26 +150,26 @@ const defs = new Map([[tie.id, tie]]);
 
 // ---- ERC -------------------------------------------------------------------------------------
 {
-  const p = A.project("Tie ERC", AtriumParts.catalogue), sch = p.documents[0], pdefs = new Map(p.library.map(d => [d.id, d]));
+  const p = A.project("Tie ERC", WaffleParts.catalogue), sch = p.documents[0], pdefs = new Map(p.library.map(d => [d.id, d]));
   const nt = {id: A.id(), kind: "part", def: tie.id, ref: "NT1", value: "Net Tie", link: "l1", x: 50, y: 50, angle: 0, pinNets: {}};
   sch.items.push(nt);
   const [p1, p2] = A.pins(nt, pdefs.get(tie.id), "schematic").map(q => q.at);
   sch.items.push({id: A.id(), kind: "wire", points: [[40, 50], p1]}, {id: A.id(), kind: "wire", points: [p2, [60, 50]]},
     {id: A.id(), kind: "netlabel", text: "AGND", x: 40, y: 50}, {id: A.id(), kind: "netlabel", text: "DGND", x: 60, y: 50});
   const ties = r => r.messages.filter(m => m.check === "netTies");
-  assert.deepEqual(ties(AtriumERC.run(p)), [], "a tie between two nets is fine");
+  assert.deepEqual(ties(WaffleERC.run(p)), [], "a tie between two nets is fine");
   // A wire joining AGND to DGND elsewhere is a short outside the tie.
   sch.items.push({id: A.id(), kind: "wire", points: [[40, 50], [40, 60]]}, {id: A.id(), kind: "netlabel", text: "DGND", x: 40, y: 60});
-  const short = ties(AtriumERC.run(p));
+  const short = ties(WaffleERC.run(p));
   assert.equal(short.length, 1);
   assert.match(short[0].text, /Nets AGND and DGND are shorted outside net tie NT1/);
   assert.equal(short[0].class, "Error");
   // A tie whose pins share one net ties it to itself.
-  const q = A.project("Self", AtriumParts.catalogue), s2 = q.documents[0], qdefs = new Map(q.library.map(d => [d.id, d]));
+  const q = A.project("Self", WaffleParts.catalogue), s2 = q.documents[0], qdefs = new Map(q.library.map(d => [d.id, d]));
   const n2 = {id: A.id(), kind: "part", def: tie.id, ref: "NT2", value: "Net Tie", link: "l2", x: 50, y: 50, angle: 0, pinNets: {}};
   s2.items.push(n2);
   const [a1, a2] = A.pins(n2, qdefs.get(tie.id), "schematic").map(x => x.at);
   s2.items.push({id: A.id(), kind: "wire", points: [a1, [a1[0], 40], [a2[0], 40], a2]}, {id: A.id(), kind: "netlabel", text: "GND", x: a1[0], y: 40});
-  assert.match(ties(AtriumERC.run(q))[0].text, /Net tie NT2 connects net GND to itself/);
+  assert.match(ties(WaffleERC.run(q))[0].text, /Net tie NT2 connects net GND to itself/);
 }
 console.log("net ties: library, connectivity, ratsnest, DRC and ERC OK");

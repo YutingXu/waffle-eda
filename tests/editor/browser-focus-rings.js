@@ -37,7 +37,7 @@ module.exports = async function focusRings(browser) {
       let reads = 0;
       const getClientRects = Element.prototype.getClientRects;
       Element.prototype.getClientRects = function() {
-        if (document.currentScript?.src?.endsWith("/editor/shell.js") &&
+        if (document.currentScript?.src?.endsWith("/shell/workbench/shell.js") &&
             this.closest("[role=toolbar],#projects-tree")) reads++;
         return getClientRects.call(this);
       };
@@ -61,9 +61,9 @@ module.exports = async function focusRings(browser) {
     const canvas = page.locator("#canvas"), palette = page.locator("#palette");
     const switcher = page.locator(".vsk-switch");
     async function shortcut(keys) {
-      const before = await page.evaluate(() => AtriumNavHost.currentId());
+      const before = await page.evaluate(() => WaffleNavHost.currentId());
       await page.keyboard.press(keys);
-      if (keys !== "Escape") await page.waitForFunction(id => AtriumNavHost.currentId() !== id, before);
+      if (keys !== "Escape") await page.waitForFunction(id => WaffleNavHost.currentId() !== id, before);
       await switcher.waitFor({state:"detached"});
     }
 
@@ -72,21 +72,13 @@ module.exports = async function focusRings(browser) {
       await page.waitForFunction(() => !document.getElementById("palette").open && document.activeElement?.id === "canvas");
       await noRing(page, label);
     };
-    // Labs off: / opens the palette with no filter (2026-11-23); closing it leaves no stray ring on the canvas.
-    assert.equal(await page.evaluate(() => AtriumLabs.notebookEnabled()), false);
+    // / opens the palette cleanly, and Escape returns focus without a stray ring.
     await canvas.click({position:{x:520, y:360}});
-    await page.keyboard.press("/");
-    await page.waitForFunction(() => document.getElementById("palette").open);
-    await closePalette("Escape after / with Labs off");
-
-    // Labs on: / opens the palette at the pointer, and Escape returns focus without a ring.
-    await page.evaluate(async () => { await AtriumLazy.need("AtriumPrefs"); AtriumPrefs.set("labs.notebook", true); });
-    await page.waitForFunction(() => AtriumLabs.notebookEnabled());
     await page.mouse.move(520, 360);
     await page.keyboard.press("/");
     await page.waitForFunction(() => document.getElementById("palette").open);
     const box = await palette.boundingBox();
-    assert.ok(box && Math.abs(box.x - 520) < box.width && Math.abs(box.y - 360) < 400, "the insert palette opens near the pointer");
+    assert.ok(box && Math.abs(box.x - 520) < box.width && Math.abs(box.y - 360) < 400, "the / palette opens within bounds");
     await closePalette("Escape from the / palette");
 
     // Clicking a tab, then a tab-switch shortcut, leaves no ring on the tab or canvas.

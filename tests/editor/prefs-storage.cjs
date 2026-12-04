@@ -1,5 +1,5 @@
 "use strict";
-// AtriumPrefsStorage: tools' own localStorage keys in Settings sync and Reset all settings.
+// WafflePrefsStorage: tools' own localStorage keys in Settings sync and Reset all settings.
 //  - export → Reset all → import round-trips every registered "setting" key exactly;
 //  - Reset all clears every registered key ("state" too) and leaves user content alone;
 //  - every localStorage key in app/ is registered or deliberately left out (the list below).
@@ -9,10 +9,10 @@ const store=new Map();
 const storage={getItem:k=>store.has(k)?store.get(k):null,setItem:(k,v)=>store.set(k,String(v)),removeItem:k=>store.delete(k),
   key:i=>[...store.keys()][i]??null,get length(){return store.size;}};
 Object.defineProperty(globalThis,"localStorage",{value:storage,configurable:true,writable:true});
-require("../../app/core/model.js");
-require("../../app/editor/prefs.js");
-require("../../app/editor/prefs-storage.js");
-const P=AtriumPrefs,S=AtriumPrefsStorage;
+require("../../app/kernel/model/model.js");
+require("../../app/shell/prefs-theme-i18n/prefs.js");
+require("../../app/shell/prefs-theme-i18n/prefs-storage.js");
+const P=WafflePrefs,S=WafflePrefsStorage;
 
 // Kinds, prefixes and registration.
 assert.equal(S.kind("waffle.si.options"),"setting");
@@ -34,7 +34,7 @@ S.register("waffle.test.tool.v1","state");assert.equal(S.kind("waffle.test.tool.
 S.register("atrium.test.tool.v1","setting");assert.equal(S.kind("atrium.test.tool.v1"),"setting");
 
 // Every registered key gets a distinctive value (prefixes get two members).
-const SOURCE=fs.readFileSync(path.join(__dirname,"../../app/editor/prefs-storage.js"),"utf8");
+const SOURCE=fs.readFileSync(path.join(__dirname,"../../app/shell/prefs-theme-i18n/prefs-storage.js"),"utf8");
 const registered=[...new Set([...SOURCE.matchAll(/"((?:atrium|waffle)[.\-][A-Za-z0-9._:\-]*)"/g)].map(m=>m[1]))].filter(k=>S.kind(k));
 registered.push("atrium.test.tool.v1");
 assert.ok(registered.length>=45,"registered keys found: "+registered.length);
@@ -107,7 +107,7 @@ const LEFT_OUT={
   "atrium.ai.project.":"per-project AI permission policy, never exported","atrium.kicad-model-folders.v1":"this machine's folders",
   "atrium-diagnostics-v1":"legacy diagnostic migration","atrium-diagnostics-counts-v1":"legacy undated diagnostic counts",
   "atrium-diagnostics-counts-v2":"local rolling diagnostic counts","atrium-diagnostics-clear-v2":"diagnostic clear generation",
-  "atrium.":"review.author fallback before AtriumPref (eager) existed"};
+  "atrium.":"review.author fallback before WafflePref (eager) existed"};
 const app=path.join(__dirname,"../../app");
 // Every app module that touches localStorage, found by scanning, so a new tool cannot be missed.
 // The shared app inventory is the same walk under Node and JavaScriptCore, which cannot list a directory.
@@ -122,9 +122,9 @@ for(const {file,src} of SOURCES){
   for(const line of src.split("\n"))if(cand.test(line))for(const m of line.matchAll(lit)){const k=m[1];if(!S.kind(k)&&!(k in LEFT_OUT))missing.push(file+": "+k);}
 }
 if(missing.length)console.log("MISSING "+missing.join(" | "));
-assert.deepEqual(missing,[],"register these in app/editor/prefs-storage.js or list them in LEFT_OUT");
+assert.deepEqual(missing,[],"register these in app/shell/prefs-theme-i18n/prefs-storage.js or list them in LEFT_OUT");
 // Every current key has a producer. Older path-indexed Git history remains eligible for reset.
-const all=SOURCES.filter(m=>m.file!=="editor/prefs-storage.js").map(m=>m.src).join("\n");
+const all=SOURCES.filter(m=>m.file!=="shell/prefs-theme-i18n/prefs-storage.js").map(m=>m.src).join("\n");
 assert.ok(!all.includes('"'+gitSeenV1+'"'),"the old path-indexed history is retained only for reset");
 for(const k of registered)if(k!=="atrium.test.tool.v1"&&k!==gitSeenV1)assert.ok(all.includes('"'+k+'"'),k+" is registered but no module uses it");
 console.log("SHIM-OK prefs-storage");

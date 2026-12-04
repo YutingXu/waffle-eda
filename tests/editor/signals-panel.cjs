@@ -1,11 +1,11 @@
 "use strict";
-// Signals panel (app/editor/signals-panel.js): the headless view model (signals with legs, nets and crossed parts,
+// Signals panel (app/packages/editor-tools/signals-panel.js): the headless view model (signals with legs, nets and crossed parts,
 // tags, suggestions, issues; filtering) and the actions behind the toolbar, each one store edit: declare,
 // make differential, flip, tag, rename, split at a part, merge, remove, accept / decline a suggestion and
 // detach a schematic directive.
 const assert = require("node:assert/strict");
 for (const f of ["model", "parts", "sch-objects", "hierarchy", "net-intent", "altium-rules", "query", "signals", "rules", "signals-panel"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
-const S = AtriumSignals, P = AtriumSignalsPanel, R = AtriumRules;
+const S = WaffleSignals, P = WaffleSignalsPanel, R = WaffleRules;
 const part = (ref, pinNets) => ({id: "p-" + ref, kind: "part", ref, def: "d", value: "", x: 0, y: 0, pinNets});
 const ic = (ref, nets) => part(ref, Object.fromEntries(nets.map((n, i) => [String(i + 1), n])));
 const b = {id: "b1", kind: "pcb", name: "Board", grid: 1, outline: [], notes: [], items: [
@@ -53,7 +53,7 @@ R.validate(R.effective(b, p));
 assert.equal(S.effective(p), p.signals);
 {
   // Detach a schematic directive: the signal becomes stored and the directive fields go.
-  const q = AtriumParts.example(), sch = q.documents.find(d => d.kind === "schematic"), pcb = q.documents.find(d => d.kind === "pcb");
+  const q = WaffleParts.example(), sch = q.documents.find(d => d.kind === "schematic"), pcb = q.documents.find(d => d.kind === "pcb");
   const label = sch.items.find(i => i.kind === "netlabel" && i.text === "BUF");
   label.signal = "OUT"; label.tags = ["Analog"];
   const row = P.rows(q, pcb, {filter: "single"}).find(r => r.name === "OUT");
@@ -71,8 +71,8 @@ assert.equal(S.effective(p), p.signals);
   try { ({parseHTML} = require("linkedom")); } catch { console.log("SKIP signals panel DOM: linkedom is not installed"); return; }
   const {document, window} = parseHTML('<html><body><aside id="properties"></aside></body></html>');
   globalThis.document = document; globalThis.window = window;
-  require("../../app/editor/nav-common.js");
-  require("../../app/ui/dialog.js");
+  require("../../app/shell/workbench/nav-common.js");
+  require("../../app/shell/ui/dialog.js");
   let edits = 0, info = "";
   const host = {project: () => p, doc: () => b, defs: () => new Map(), edit: fn => { edits++; fn(); }, info: m => { info = m; }, selection: () => [], setHighlight() {}, zoomTo() {},
     registerAction() {}, on() {}, canvas: () => null};

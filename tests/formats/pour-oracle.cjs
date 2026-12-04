@@ -96,7 +96,7 @@ function lands(board, defs) {
   for (const i of board.items) {
     if (i.kind === "pad") out.push({ref: "", number: String(i.number ?? ""), at: [i.x, i.y], r: Math.max(+i.w || 0, +i.h || 0) / 2});
     else if (i.kind === "part") for (const p of defs.get(i.def)?.footprint?.pads || [])
-      out.push({ref: i.ref || "", number: String(p.number ?? ""), at: Atrium.world([p.x, p.y], i), r: Math.max(+p.w || +p.diameter || 0, +p.h || +p.diameter || 0) / 2});
+      out.push({ref: i.ref || "", number: String(p.number ?? ""), at: Waffle.world([p.x, p.y], i), r: Math.max(+p.w || +p.diameter || 0, +p.h || +p.diameter || 0) / 2});
   }
   return out;
 }

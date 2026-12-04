@@ -3,7 +3,7 @@
 // resulting tracks and vias with the independently extracted DRC subjects.
 const assert = require("node:assert/strict");
 for (const name of ["model", "stackup", "viastack", "rules", "router", "route-suggest-engine"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
-const R = AtriumRules, Router = AtriumRouter, E = AtriumRouteSuggestEngine, Q = AtriumDesignQueryRecord;
+const R = WaffleRules, Router = WaffleRouter, E = WaffleRouteSuggestEngine, Q = WaffleDesignQueryRecord;
 const defs = new Map(), start = [5, 10], transition = [20, 10], target = [35, 10];
 const rule = (type, id, priority, source, limits) => ({
   id, name: id, type, enabled: true, priority, comment: "", scope: Q.create(source), ...limits
@@ -15,7 +15,7 @@ const viaStyle = (diameterMin, diameterPreferred, diameterMax, holeMin, holePref
 const blind = {diameter: .30, drill: .15}, through = {diameter: .80, drill: .40};
 
 function board({forbidInner = false} = {}) {
-  const stackup = AtriumStackup.build(["Signal", "Signal", "Signal", "Signal"]);
+  const stackup = WaffleStackup.build(["Signal", "Signal", "Signal", "Signal"]);
   stackup.drillPairs = [{from: "Top", to: "Inner 1"}];
   return {
     kind: "pcb", id: "board", stackup, outline: [[0, 0], [40, 0], [40, 20], [0, 20]],

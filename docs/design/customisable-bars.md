@@ -1,7 +1,7 @@
 # Customisable bars
 
 Status: design approved by the owner on 2026-11-27 with the recommended choices below. Phase 1 is
-built (`app/editor/bars.js`, `app/editor/toolbars-page.js`); where the build differs from the first
+built (`app/shell/workbench/bars.js`, `app/shell/workbench/toolbars-page.js`); where the build differs from the first
 draft of this note, the sections below say so. Scope for Butter is the Active Bar. The same model is
 meant to carry the other bars in Coconut.
 
@@ -19,7 +19,7 @@ The Active Bar hard-codes three things in markup and constants. Each already has
 | --- | --- | --- |
 | What a button does, its name and its shortcut | `data-action` plus `title` in `app/index.html` | The command registry, `AtriumKeymap.command(id)`: `title`, `short`, `action`, shortcut via `hintKey` |
 | When a button shows | `data-scope="pcb"` on the button; `when` on extension buttons | The command's compiled `when` test, plus the document kind |
-| Which commands share a flyout | The `GROUPS` constant in `app/editor/active-bar-menu.js` | Bar data (below); `GROUPS` stays as the default |
+| Which commands share a flyout | The `GROUPS` constant in `app/shell/workbench/active-bar-menu.js` | Bar data (below); `GROUPS` stays as the default |
 | Where the choice is stored | Nowhere | `AtriumPrefs`, as the dock does with `workbench.layout` |
 | Export, import, reset, unknown-key safety | — | The existing settings bundle and Restore Defaults, which already cover every preference |
 | Customise UI | — | A Preferences page built from `AtriumUIKit` (`search`, `list`, `row`, `dragHandle`, `segmented`) |
@@ -106,7 +106,7 @@ it cannot take and is not rewritten on every drawing.
 
 ## Macros
 
-Saved macros need no extra mechanism. `app/automation/macro-service.js` already registers each one in
+Saved macros need no extra mechanism. `app/packages/macros/macro-service.js` already registers each one in
 the command registry as `butter.macros.alias.<alias>`, with the macro's name as the title, the
 category **Macros**, and `when: "selection"` for macros that need a selection. So macros appear in
 the Toolbars page's search under Macros and sit on a bar like any other command.
@@ -115,7 +115,7 @@ the Toolbars page's search under Macros and sit on a bar like any other command.
   alias id, so the button shows in every workspace that has a macro with that alias and is simply
   not drawn elsewhere (the unknown-id rule above).
 - **Parameters.** A macro with parameters opens the existing **Run…** dialog from
-  `app/automation/macros-ui.js` when its button is pressed; one without runs at once. Edits still
+  `app/packages/macros/macros-ui.js` when its button is pressed; one without runs at once. Edits still
   arrive through the existing guarded run and its receipt.
 - **Face.** Macros have no icon, so they use the text face with the macro's name.
 - **Gate.** Macros are registered only while `butter.macros` is on, so macro buttons follow that
@@ -153,14 +153,14 @@ markup like every other default button.
   catalogue the "/" insert palette shows (`palette-actions.js` insert rows and the `sheet-widgets`
   provider in `widget-catalogue.js`), the way `AtriumDrawing.toolGroups` already supplies groups for
   drawings. Choosing an entry runs the palette entry's own `run`, at the point Insert at pointer uses
-  from the keyboard (the canvas centre). The button is hidden while the notebook is off, through the
-  existing `data-notebook-action` attribute. Until a face is chosen, a plain click on Widgets opens
+  from the keyboard (the canvas centre). Until a face is chosen, a plain click on Widgets opens
   the "/" insert palette (`insert-palette`). With sticky flyouts, choosing Widgets › Text block turns
   the button into Text block.
 - **GND** and **VDD** power ports, on schematic sheets. They use the existing `power:<net>` key that
   the palette, aliases and shortcut hints already understand (`palette.js`, `palette-personal.js`,
-  `keymap.js`), so a bar item may be a command id or one of these existing keys. Their faces are
-  drawn from the power-port symbol geometry the schematic already renders, not from new artwork.
+  `keymap.js`), so a bar item may be a command id or one of these existing keys. `#i-power-gnd` and
+  `#i-power-bar` follow the schematic power-port glyph geometry; `#i-power-vdd` pairs the `VDD`
+  label above the bar T, following Altium.
 
 ## Customise UI
 

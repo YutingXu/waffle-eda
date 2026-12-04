@@ -5,12 +5,12 @@
 const assert = require("node:assert/strict");
 const {F4,F5,mirroredLandPoint,mirroredTopRow,landContacts}=require("../support/a1-geometry.cjs");
 const {segSeg:segDist} = require("../support/segment-distance.cjs");
-require("../../app/core/model.js");
-require("../../app/library/parts.js");
-require("../../app/checks/net-intent.js");
-require("../../app/core/signals.js");
-require("../../app/pcb/length-tuning.js");
-const L = globalThis.AtriumLength, A = globalThis.Atrium;
+require("../../app/kernel/model/model.js");
+require("../../app/packages/library/parts.js");
+require("../../app/packages/insights/net-intent.js");
+require("../../app/kernel/model/signals.js");
+require("../../app/packages/pcb-routing/length-tuning.js");
+const L = globalThis.WaffleLength, A = globalThis.Waffle;
 const bench = (globalThis.process?.argv || []).includes("--bench");
 const now = () => globalThis.performance.now();
 const close = (a, b, eps, msg) => assert.ok(Math.abs(a - b) <= eps, (msg || "") + " " + a + " vs " + b);
@@ -43,7 +43,7 @@ const via = (net, x, y) => ({id: id(), kind: "via", net, x, y, diameter: .6, dri
 function board(items) { const d = A.sheet("pcb", "Test"); d.items.push(...items); return d; }
 
 test("net length on the sample board matches a hand calculation", () => {
-  const p = AtriumParts.example(), pcb = p.documents[1], lib = new Map(p.library.map(d => [d.id, d]));
+  const p = WaffleParts.example(), pcb = p.documents[1], lib = new Map(p.library.map(d => [d.id, d]));
   const tracks = net => pcb.items.filter(i => i.kind === "track" && i.net === net);
   const vout = L.netLength(pcb, lib, "VOUT");
   assert.equal(vout.mode, "path");
@@ -498,14 +498,14 @@ if (bench) {
   console.log("session begin " + beginMs.toFixed(1) + " ms on 25k objects; move worst " + worst.toFixed(2) + " ms; 60 mm drag among 4000 vias: worst move " + worst2.toFixed(2) + " ms");
 }
 test("a differential pair's members are timed in odd mode (its gap and profile)", () => {
-  require("../../app/checks/rules.js"); require("../../app/pcb/stackup.js"); require("../../app/analysis/impedance.js");
-  const p = A.project("Odd", AtriumParts.catalogue), b = p.documents.find(d => d.kind === "pcb"), D = new Map(p.library.map(d => [d.id, d]));
+  require("../../app/packages/drc/rules.js"); require("../../app/packages/pcb-stackup/stackup.js"); require("../../app/packages/impedance/impedance.js");
+  const p = A.project("Odd", WaffleParts.catalogue), b = p.documents.find(d => d.kind === "pcb"), D = new Map(p.library.map(d => [d.id, d]));
   const tr = (id, net, y) => ({id, kind: "track", net, layer: "Top", width: .15, points: [[0, y], [20, y]]});
   b.items = [tr("a", "D_P", 0), tr("b", "D_N", .3), tr("c", "X", 5)]; A.validate(p);
   const se = L.netLength(b, D, "X").delay;
   close(L.netLength(b, D, "D_P").delay, se, 1e-9, "not a pair yet: single-ended");
-  globalThis.AtriumSignals.edit(p, st => { st.signals.push({id: "d", name: "D", kind: "diff", legs: [{polarity: 1, nets: ["D_P"]}, {polarity: -1, nets: ["D_N"]}]}); });
-  const gap = g => { const set = JSON.parse(JSON.stringify(AtriumRules.stored(b, p))), r = set.list.find(x => x.type === "diffPairsRouting"); r.gapPreferred = r.gapMin = g; if (r.gapMax != null && r.gapMax < g) r.gapMax = g; AtriumRules.store(b, p, set); };
+  globalThis.WaffleSignals.edit(p, st => { st.signals.push({id: "d", name: "D", kind: "diff", legs: [{polarity: 1, nets: ["D_P"]}, {polarity: -1, nets: ["D_N"]}]}); });
+  const gap = g => { const set = JSON.parse(JSON.stringify(WaffleRules.stored(b, p))), r = set.list.find(x => x.type === "diffPairsRouting"); r.gapPreferred = r.gapMin = g; if (r.gapMax != null && r.gapMax < g) r.gapMax = g; WaffleRules.store(b, p, set); };
   gap(.15);
   const odd = L.netLength(b, D, "D_P").delay;
   assert.ok(odd < se - 1, "odd mode is faster on a microstrip: " + odd + " < " + se);
@@ -524,7 +524,7 @@ test("tuning uses a placed copper row for contact and clearance", () => {
     const target=mirroredLandPoint(local,row), anchor=mirroredLandPoint([local[0]+.7,local[1]+.5],row);
     localDef.footprint.pads=[{...F4.pad,number:"1",layer:"Top",drill:0,...pad}];
     const d=board([source,{...end,layer},track("T",layer,[target,[-8,-5]],.04),track("T",layer,tail,.04)]);
-    d.stackup=AtriumStackup.build(Array(4).fill("Signal"));
+    d.stackup=WaffleStackup.build(Array(4).fill("Signal"));
     const result=L.netLength(d,lib,"T");
     assert.equal(result.mode,connected?"path":"total",label+" electrical contact");
     assert.equal(result.unrouted,!connected,label+" pad-to-pad path");
@@ -549,6 +549,214 @@ test("tuning uses a placed copper row for contact and clearance", () => {
   probe({...pad,padStack:{Top:{w:0}}},[.75,.22],{},false,"explicit zero");
   probe(pad,[.556,.3],mirroredTopRow,true,"track edge reaches the land");
   probe(pad,[.57,.3],mirroredTopRow,false,"track electrical allowance ends",true);
+});
+
+test("parametric meanders: store, detect staleness, retune up/down/collapse, and remove", () => {
+  const b = board([
+    part("U1", "pad1", 0, 0, {"1": "SIG"}), part("U2", "pad1", 30, 0, {"1": "SIG"}),
+    track("SIG", "Top", [[0, 0], [30, 0]])
+  ]);
+  const tr = b.items[2];
+  const r1 = L.tuneNet(b, defs, "SIG", {target: 36, style: "accordion", amplitude: 1.0, gap: 0.3});
+  assert.ok(r1.ok && r1.plan.meanders.set.length === 1);
+  L.applyPlan(b, r1.plan);
+  assert.equal(L.meanders(b).length, 1);
+  const m0 = L.meanders(b)[0];
+  assert.equal(m0.kind, "single");
+  assert.equal(m0.source.origin, "waffle");
+  assert.equal(m0.source.trackId, tr.id);
+  assert.deepEqual(m0.source.a, [0, 0]);
+  assert.deepEqual(m0.source.b, [30, 0]);
+  assert.equal(L.meanderOfItem(b, tr), m0.id);
+  assert.equal(L.meanderOfSelection(b, [tr.id]), m0.id);
+  assert.equal(L.meanderStatus(b, defs)[0].stale, false);
+  close(L.netLength(b, defs, "SIG").length, 36, .02);
+
+  // Manual edit to the track marks the meander stale.
+  const savedPts = tr.points.map(p => [...p]);
+  tr.points[2][1] += 0.5;
+  assert.equal(L.meanderStatus(b, defs)[0].stale, true);
+  tr.points = savedPts;
+  assert.equal(L.meanderStatus(b, defs)[0].stale, false);
+
+  // Retune to a larger target and different style/sides without stacking meanders.
+  const r2 = L.retune(b, defs, [m0.id], {target: 40, style: "accordion", sides: 2, amplitude: 1.2, gap: 0.35});
+  assert.equal(r2.failed.length, 0);
+  L.applyPlan(b, r2);
+  assert.equal(L.meanders(b).length, 1, "reuses existing meander definition");
+  assert.equal(L.meanders(b)[0].id, m0.id);
+  assert.equal(L.meanders(b)[0].params.sides, 2);
+  assert.equal(L.meanderStatus(b, defs)[0].stale, false);
+  close(L.netLength(b, defs, "SIG").length, 40, .02);
+
+  // Shrink target from 40 mm down to 33 mm cleanly.
+  const r3 = L.retune(b, defs, [m0.id], {target: 33});
+  assert.equal(r3.failed.length, 0);
+  L.applyPlan(b, r3);
+  close(L.netLength(b, defs, "SIG").length, 33, .02);
+
+  // Collapse target below baseline (28 mm < 30 mm) restores straight baseline and removes definition.
+  const r4 = L.retune(b, defs, [m0.id], {target: 28});
+  assert.equal(r4.failed.length, 0);
+  assert.deepEqual(r4.meanders.remove, [m0.id]);
+  L.applyPlan(b, r4);
+  assert.equal(L.meanders(b).length, 0);
+  assert.deepEqual(tr.points, [[0, 0], [30, 0]]);
+
+  // Interactive begin() stores meander and re-editing it updates in-place.
+  const s1 = L.begin(b, defs, {trackId: tr.id, at: [2, .5], target: 35, style: "accordion", amplitude: 1.5});
+  s1.move([28, 1]);
+  L.applyPlan(b, s1.commit());
+  assert.equal(L.meanders(b).length, 1);
+  const mid = L.meanders(b)[0].id;
+  close(L.netLength(b, defs, "SIG").length, 35, .05);
+  const s2 = L.begin(b, defs, {trackId: tr.id, at: tr.points[2], target: 38});
+  s2.move([28, 1]);
+  L.applyPlan(b, s2.commit());
+  assert.equal(L.meanders(b).length, 1);
+  assert.equal(L.meanders(b)[0].id, mid);
+  close(L.netLength(b, defs, "SIG").length, 38, .05);
+
+  // Explicit removal restores straight baseline.
+  L.applyPlan(b, L.removeMeanderPlan(b, [mid]));
+  assert.equal(L.meanders(b).length, 0);
+  assert.deepEqual(tr.points, [[0, 0], [30, 0]]);
+});
+
+test("autoTune stores and retunes group meanders on target raise and shrink", () => {
+  const d = .35;
+  const b = board([
+    part("A0", "pad1", 0, 0, {"1": "D0"}), part("B0", "pad1", 20, 0, {"1": "D0"}), track("D0", "Top", [[0, 0], [20, 0]]),
+    part("A1", "pad1", 0, 8, {"1": "D1"}), part("B1", "pad1", 30, 8, {"1": "D1"}), track("D1", "Top", [[0, 8], [30, 8]]),
+    part("P1", "pad1", 0, 16, {"1": "CLK_P"}), part("P2", "pad1", 24, 16, {"1": "CLK_P"}), track("CLK_P", "Top", [[0, 16], [24, 16]]),
+    part("N1", "pad1", 0, 16 + d, {"1": "CLK_N"}), part("N2", "pad1", 24, 16 + d, {"1": "CLK_N"}), track("CLK_N", "Top", [[0, 16 + d], [24, 16 + d]])
+  ]);
+  b.lengthTuning = {version: 1, groups: [{name: "Bus", members: ["D0", "D1", "CLK_P", "CLK_N"], tolerance: .1, pairTolerance: .02}], targets: {}};
+
+  const first = L.autoTune(b, defs, {style: "accordion", amplitude: 1.2, maxAmplitude: 2.5, gap: .3});
+  assert.equal(first.failed.length, 0, JSON.stringify(first.failed));
+  L.applyPlan(b, first.plan);
+  assert.ok(L.meanders(b).some(m => m.kind === "single" && m.net === "D0"));
+  assert.ok(L.meanders(b).some(m => m.kind === "pair" && m.net === "CLK_P"));
+  close(L.netLength(b, defs, "D0").length, 30, .1);
+  close(L.netLength(b, defs, "CLK_P").length, 30, .1);
+
+  // Raise explicit target to 33 mm -> retunes both D0 and pair CLK_P/N without stacking.
+  b.lengthTuning.targets["group:Bus"] = 33;
+  const raised = L.autoTune(b, defs, {style: "accordion", amplitude: 1.2, maxAmplitude: 2.5, gap: .3});
+  assert.equal(raised.failed.length, 0, JSON.stringify(raised.failed));
+  L.applyPlan(b, raised.plan);
+  close(L.netLength(b, defs, "D0").length, 33, .1);
+  close(L.netLength(b, defs, "CLK_P").length, 33, .1);
+  close(L.netLength(b, defs, "CLK_N").length, 33, .1);
+
+  // Shrink explicit target to 26 mm -> D0 shrinks from 33 to 26 cleanly; CLK_P/N shrinks to 26 cleanly!
+  b.lengthTuning.targets["group:Bus"] = 26;
+  b.items.find(i => i.net === "D1" && i.kind === "track").points = [[0, 8], [26, 8]];
+  b.items.find(i => i.ref === "B1").x = 26;
+  L.invalidate(b);
+  const shrunk = L.autoTune(b, defs, {style: "accordion", amplitude: 1.2, maxAmplitude: 2.5, gap: .3});
+  assert.equal(shrunk.failed.length, 0, JSON.stringify(shrunk.failed));
+  L.applyPlan(b, shrunk.plan);
+  close(L.netLength(b, defs, "D0").length, 26, .1);
+  close(L.netLength(b, defs, "CLK_P").length, 26, .1);
+});
+
+test("retune failure is atomic and autoTune removes stripped waffle pair meander when retune falls back to another segment", () => {
+  // 1. Atomic failed retune preserves copper and meander definition
+  const b1 = board([
+    part("A", "pad1", 0, 0, {"1": "SIG"}), part("B", "pad1", 30, 0, {"1": "SIG"}),
+    track("SIG", "Top", [[0, 0], [30, 0]])
+  ]);
+  const init = L.tuneNet(b1, defs, "SIG", {target: 35, style: "accordion", amplitude: 1.5, gap: .3});
+  assert.equal(init.ok, true);
+  L.applyPlan(b1, init.plan);
+  const mSingle = L.meanders(b1)[0];
+  const pointsBefore = JSON.parse(JSON.stringify(b1.items.find(i => i.id === mSingle.source.trackId).points));
+
+  b1.items.push(
+    track("OBS", "Top", [[2, .5], [28, .5]], .4),
+    track("OBS", "Top", [[2, -.5], [28, -.5]], .4)
+  );
+  L.invalidate(b1);
+  const failedRetune = L.retune(b1, defs, [mSingle.id], {target: 38, amplitude: 1.5});
+  assert.equal(failedRetune.failed.length, 1);
+  assert.equal(failedRetune.add.length, 0);
+  assert.equal(failedRetune.remove.length, 0);
+  assert.equal(failedRetune.modify.length, 0);
+  assert.equal(failedRetune.meanders.set.length, 0);
+  assert.equal(failedRetune.meanders.remove.length, 0);
+  assert.deepEqual(b1.items.find(i => i.id === mSingle.source.trackId).points, pointsBefore);
+  assert.equal(L.meanders(b1).length, 1);
+
+  // 2. Waffle pair meander: first coupled segment becomes obstructed -> autoTune tunes second segment and removes old meander id (no orphan)
+  const d = .35;
+  const b2 = board([
+    part("P1", "pad1", 0, 0, {"1": "CLK_P"}), part("P2", "pad1", 36, 0, {"1": "CLK_P"}),
+    part("N1", "pad1", 0, d, {"1": "CLK_N"}), part("N2", "pad1", 36, d, {"1": "CLK_N"}),
+    // Segment 1 (x=0..18), corner/jog, Segment 2 (x=18..36, y=12)
+    track("CLK_P", "Top", [[0, 0], [18, 0]]),
+    track("CLK_P", "Top", [[18, 0], [18, 12]]),
+    track("CLK_P", "Top", [[18, 12], [36, 12]]),
+    track("CLK_N", "Top", [[0, d], [18 - d, d]]),
+    track("CLK_N", "Top", [[18 - d, d], [18 - d, 12 + d]]),
+    track("CLK_N", "Top", [[18 - d, 12 + d], [36, 12 + d]])
+  ]);
+  b2.items[b2.items.findIndex(i => i.ref === "P2")].y = 12;
+  b2.items[b2.items.findIndex(i => i.ref === "N2")].y = 12 + d;
+  b2.lengthTuning = {version: 1, groups: [{name: "DP", members: ["CLK_P", "CLK_N"], tolerance: .1, pairTolerance: .02}], targets: {"group:DP": 53}};
+
+  const pairInit = L.autoTune(b2, defs, {style: "accordion", amplitude: 1.2, maxAmplitude: 2.5, gap: .3});
+  assert.equal(pairInit.failed.length, 0, JSON.stringify(pairInit.failed));
+  L.applyPlan(b2, pairInit.plan);
+  const oldPair = L.meanders(b2).find(m => m.kind === "pair");
+  assert.ok(oldPair);
+  const oldAnchorY = oldPair.source.a[1];
+
+  // Block the segment where oldPair sits so retuneOneOnShadow cannot regenerate there, while the other segment remains clear
+  const blockY = oldAnchorY < 6 ? [0, d] : [12, 12 + d];
+  const blockX = oldAnchorY < 6 ? [1, 16] : [20, 34];
+  b2.items.push(
+    track("OBS", "Top", [[blockX[0], blockY[0] - .5], [blockX[1], blockY[0] - .5]], .4),
+    track("OBS", "Top", [[blockX[0], blockY[1] + .5], [blockX[1], blockY[1] + .5]], .4)
+  );
+  b2.lengthTuning.targets["group:DP"] = 55;
+  L.invalidate(b2);
+
+  const pairFallback = L.autoTune(b2, defs, {style: "accordion", amplitude: 1.2, maxAmplitude: 2.5, gap: .3});
+  assert.equal(pairFallback.failed.length, 0, JSON.stringify(pairFallback.failed));
+  L.applyPlan(b2, pairFallback.plan);
+  const pairAfter = L.meanders(b2).filter(m => m.kind === "pair");
+  assert.equal(pairAfter.length, 1, "no orphaned waffle pair meander remains after fallback retune");
+  assert.notEqual(pairAfter[0].id, oldPair.id);
+  close(L.netLength(b2, defs, "CLK_P").length, 55, .15);
+  close(L.netLength(b2, defs, "CLK_N").length, 55, .15);
+});
+
+test("stripMeanderOnShadow validates partner segment before mutating primary track", () => {
+  const b = board([
+    part("P1", "pad1", 0, 0, {"1": "DP_P"}), part("P2", "pad1", 20, 0, {"1": "DP_P"}),
+    part("N1", "pad1", 0, .35, {"1": "DP_N"}), part("N2", "pad1", 20, .35, {"1": "DP_N"}),
+    part("S1", "pad1", 0, 10, {"1": "SIG"}), part("S2", "pad1", 20, 10, {"1": "SIG"}),
+    track("DP_P", "Top", [[0, 0], [20, 0]]),
+    track("DP_N", "Top", [[0, .35], [20, .35]]),
+    track("SIG", "Top", [[0, 10], [20, 10]])
+  ]);
+  b.lengthTuning = {version: 1, groups: [{name: "DP", members: ["DP_P", "DP_N"], tolerance: .1, pairTolerance: .02}], targets: {"group:DP": 24}};
+  const r = L.autoTune(b, defs, {style: "accordion", amplitude: 1.2, gap: .3});
+  assert.equal(r.failed.length, 0, JSON.stringify(r.failed));
+  L.applyPlan(b, r.plan);
+  const m = L.meanders(b).find(x => x.kind === "pair");
+  assert.ok(m);
+  const primary = b.items.find(i => i.id === m.source.trackId);
+  const primaryPts = JSON.parse(JSON.stringify(primary.points));
+  // Delete partner track so partner lookup fails during autoTune strip while another net (SIG) still tunes cleanly.
+  b.items.splice(b.items.findIndex(i => i.id === m.source.partnerTrackId), 1);
+  b.lengthTuning.targets = {"group:DP": 25, SIG: 24};
+  L.invalidate(b);
+  const res = L.autoTune(b, defs, {style: "accordion", amplitude: 1.2, gap: .3});
+  L.applyPlan(b, res.plan);
+  assert.deepEqual(b.items.find(i => i.id === primary.id).points, primaryPts);
 });
 
 console.log("PASS " + passed + " length-tuning tests");

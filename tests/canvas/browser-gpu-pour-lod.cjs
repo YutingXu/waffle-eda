@@ -47,14 +47,14 @@ async function testPourLOD({requireHardware = false} = {}) {
 }
 
 async function pourLOD() {
-  await AtriumLazy.need(["AtriumCanvasGPU","AtriumPolygonPour"]);
-  const G = AtriumCanvasGPU, P = AtriumPCBPours, hardware = AtriumCanvasGPUPref.decision(true);
+  await WaffleLazy.need(["WaffleCanvasGPU","WafflePolygonPour"]);
+  const G = WaffleCanvasGPU, P = WafflePCBPours, hardware = WaffleCanvasGPUPref.decision(true);
   if (!hardware.use || hardware.software) return {skip:hardware.reason || "no hardware WebGL2"};
   const cv = document.createElement("canvas");
   cv.style.cssText = "position:fixed;left:20px;top:20px;width:360px;height:260px";
   document.body.append(cv);
-  const view = AtriumCanvas.create(cv), I = view.internals(), defs = new Map();
-  const board = Atrium.sheet("pcb","Copper mesh rotation");
+  const view = WaffleCanvas.create(cv), I = view.internals(), defs = new Map();
+  const board = Waffle.sheet("pcb","Copper mesh rotation");
   board.outline = [[-28,-22],[28,-22],[28,22],[-28,22]];
   const polygon = x => P.region([
     Array.from({length:2400},(_,i) => {
@@ -120,12 +120,12 @@ async function pourLOD() {
     const ring = (x,y) => [[x-1,y-2],[x+1,y-2],[x+1,y+2],[x-1,y+2]];
     const zones = [-6,-2,2,6].map(x => P.region([ring(x,0)],"Top","GND"));
     const track = {id:"after-fans",kind:"track",layer:"Top",width:.5,points:[[-4,4],[4,4]]};
-    const previousAnim = globalThis.AtriumPourAnim;
+    const previousAnim = globalThis.WafflePourAnim;
     const result = {fans:0,stencilStarts:0,stencilEnds:0,opacity:false,track:false};
     board.items.push(track); board.pcbDrawing.pours = zones;
     board.sourcePourSignature = P.signature(board,defs);
     view.invalidate(board);
-    globalThis.AtriumPourAnim = {active: doc => doc === board, gpu(r,cam,width) {
+    globalThis.WafflePourAnim = {active: doc => doc === board, gpu(r,cam,width) {
       if (r === zones[1]) return {x0:0,x1:width,alpha:.35};
       return null;
     }};
@@ -147,20 +147,20 @@ async function pourLOD() {
       const ordinary = {...options,grid:true,hidden:new Set(["Board","Source pours"])};
       const expected = draw(20,true,ordinary), before = glCanvas();
       let injected = false;
-      globalThis.AtriumPourAnim = {active: doc => doc === board, gpu(r) {
+      globalThis.WafflePourAnim = {active: doc => doc === board, gpu(r) {
         if (r === zones[1]) { injected = true; throw Error("interrupted pour pass"); }
         return null;
       }};
       draw(20,false);
       const status = G.status(I);
       const fallback = status.renderer === "2d" && /interrupted pour pass/.test(status.reason) && G.composite(I) === null;
-      globalThis.AtriumPourAnim = previousAnim;
+      globalThis.WafflePourAnim = previousAnim;
       G.enable(null);
       const pixels = equal(expected,draw(20,true,ordinary));
       retried = {injected,fallback,pixels,freshCanvas:glCanvas() !== before};
     } finally {
       Object.assign(gl,{enable,disable,drawElements});
-      globalThis.AtriumPourAnim = previousAnim;
+      globalThis.WafflePourAnim = previousAnim;
       board.items.pop(); board.pcbDrawing.pours = [region];
       board.sourcePourSignature = P.signature(board,defs);
       view.invalidate(board);
@@ -235,15 +235,15 @@ async function pourLOD() {
     const fallbackPixels = fresh(6), lowBytes = G.diagnosticState(I).activeBytes;
     const highPixels = fresh(10), highBytes = G.diagnosticState(I).activeBytes;
     const photos = equal(initial.a,fallbackPixels) && equal(initial.b,highPixels);
-    globalThis.__atriumGpuFault = "pourLodReuse";
+    globalThis.__waffleGpuFault = "pourLodReuse";
     G.release(I);
     const fault = reversals().metrics;
-    delete globalThis.__atriumGpuFault;
+    delete globalThis.__waffleGpuFault;
     const saved = {...region};
     draw(6); draw(10);
     const beforeEdit = counters();
     Object.assign(region,polygon(4));
-    AtriumCanvas.edited(false);
+    WaffleCanvas.edited(false);
     await prepare();
     const moved = draw(6), afterEdit = counters();
     const edited = {changed:!equal(moved,fallbackPixels),fresh:equal(moved,fresh(6)),
@@ -251,23 +251,23 @@ async function pourLOD() {
     draw(10);
     const beforeUndo = counters();
     Object.assign(region,saved);
-    AtriumCanvas.edited(false);
+    WaffleCanvas.edited(false);
     await prepare();
     const undonePixels = draw(10);
     const undone = {matches:equal(undonePixels,highPixels),reuploaded:counters().pourUploads > beforeUndo.pourUploads};
     board.pcbDrawing.pours = [];
-    AtriumCanvas.edited(false);
+    WaffleCanvas.edited(false);
     draw(6);
     const {pourBytes,pourCacheBytes} = counters(), removed = {pourBytes,pourCacheBytes};
     board.pcbDrawing.pours = [region];
-    AtriumCanvas.edited(false);
-    globalThis.__atriumGpuCapMB = (Math.max(lowBytes,highBytes) + 1) / 1048576;
+    WaffleCanvas.edited(false);
+    globalThis.__waffleGpuCapMB = (Math.max(lowBytes,highBytes) + 1) / 1048576;
     fresh(6); draw(10);
     const cap = {gpu:G.status(I).renderer === "gpu",evicted:counters().pourCacheBytes === 0};
-    G.release(I); globalThis.__atriumGpuCapMB = .000001;
+    G.release(I); globalThis.__waffleGpuCapMB = .000001;
     draw(6,false);
     cap.rejected = G.status(I).renderer === "2d" && /GPU memory/.test(G.status(I).reason);
-    delete globalThis.__atriumGpuCapMB;
+    delete globalThis.__waffleGpuCapMB;
     fresh(6); draw(10);
     const old = glCanvas(), extension = old.getContext("webgl2").getExtension("WEBGL_lose_context");
     if (!extension) throw Error("The hardware probe cannot exercise real context loss");
@@ -284,8 +284,8 @@ async function pourLOD() {
       reuploaded:firstRestored.pourUploads > beforeLoss.pourUploads && firstRestored.pourCacheBytes === 0};
     return {device:hardware.device,levels,photos,warm,cold,cover,group,retriedGroup,long,fault,edited,undone,removed,cap,restored,driverOOM:await driverOOM()};
   } finally {
-    delete globalThis.__atriumGpuFault;
-    delete globalThis.__atriumGpuCapMB;
+    delete globalThis.__waffleGpuFault;
+    delete globalThis.__waffleGpuCapMB;
     G.release(I); G.enable(null); cv.remove();
   }
 }

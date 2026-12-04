@@ -1,5 +1,5 @@
 "use strict";
-// The live-session transport (app/project/collab-transport.js) with real Web Crypto, an in-process relay
+// The live-session transport (app/packages/collab-ui/collab-transport.js) with real Web Crypto, an in-process relay
 // that speaks the relay's protocol (collab/relay/waffle_relay.py) and an in-process WebRTC stand-in:
 //   * the relay queue's wire budget (pacing across the relay's rate window);
 //   * identity: a peer id is bound to its connection only by a signature, so nobody can speak as
@@ -12,8 +12,8 @@ const assert = require("node:assert/strict");
 const {webcrypto} = require("node:crypto");
 if (!webcrypto?.subtle) throw Error("This suite measures wire sizes using Web Crypto.");
 Object.defineProperty(globalThis, "crypto", {value: webcrypto, configurable: true});
-require("../../app/project/collab-transport.js");
-const T = globalThis.AtriumCollabTransport;
+require("../../app/packages/collab-ui/collab-transport.js");
+const T = globalThis.WaffleCollabTransport;
 const realTimeout = setTimeout, realClear = clearTimeout;
 const tick = (ms = 0) => new Promise(r => realTimeout(r, ms));
 async function until(test, what, ms = 4000) {
@@ -375,13 +375,13 @@ async function testStalledPeerAndForcedRelay() {
 
 // Bad networks: a stalled relay socket is found within two beats of its keepalive and replaced;
 // messages for everyone wait while disconnected and arrive in order; a network change (online) or
-// the window coming back (AtriumPower) redials at once instead of on the backoff; an older relay that
+// the window coming back (WafflePower) redials at once instead of on the backoff; an older relay that
 // does not answer the keepalive is never declared dead.
 async function testStallAndRetry() {
   const target = new EventTarget(), power = new Set();
   let visible = true;
   Object.assign(globalThis, {addEventListener: target.addEventListener.bind(target), removeEventListener: target.removeEventListener.bind(target),
-    AtriumPower: {visible: () => visible, onChange(fn) { power.add(fn); return () => power.delete(fn); }}});
+    WafflePower: {visible: () => visible, onChange(fn) { power.add(fn); return () => power.delete(fn); }}});
   try {
     const key = T.newRoomKey(), relay = fakeRelay(), beat = 120, beats = [];
     const o = {RTCPeerConnection: null, beat, heartbeat: beat * 4, onBeat: () => beats.push(Date.now())};
@@ -466,7 +466,7 @@ async function testStallAndRetry() {
       assert.ok(beats.length >= 2 && beats.length <= 4, "local heartbeat: " + beats.length);
       L.close();
     }
-  } finally { delete globalThis.addEventListener; delete globalThis.removeEventListener; delete globalThis.AtriumPower; }
+  } finally { delete globalThis.addEventListener; delete globalThis.removeEventListener; delete globalThis.WafflePower; }
 }
 
 // A relay drop keeps working data channels at both ends: the editors keep exchanging messages in
@@ -546,11 +546,11 @@ async function testChannelsOutliveRelay() {
 
 async function testGroupLibrary() {
   for (const m of ["model", "library-store", "library-panel", "group-library", "group-library-sync"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-  const info = {id: "group-encrypted", name: "Test group"}, actor = {...await AtriumGroupLibrary.newSigningKey(), name: "Fixture"}, relay = fakeRelay(), roomKey = T.newRoomKey();
+  const info = {id: "group-encrypted", name: "Test group"}, actor = {...await WaffleGroupLibrary.newSigningKey(), name: "Fixture"}, relay = fakeRelay(), roomKey = T.newRoomKey();
   const make = async () => {
-    const group = AtriumGroupLibrary.create(info), errors = [];
+    const group = WaffleGroupLibrary.create(info), errors = [];
     let t;
-    const sync = AtriumGroupSync.create({current: () => group, accept: (_, items) => group.receive(items),
+    const sync = WaffleGroupSync.create({current: () => group, accept: (_, items) => group.receive(items),
       send: body => t.send("group-library", body), error: m => errors.push(m)});
     t = await T.connect({url: "wss://relay.test", roomKey, path: "relay", WebSocket: relay.WebSocket,
       onMessage(kind, body, from) { if (kind === "group-library" && (!body.to || body.to === t.peer)) sync.receive(body, from); }});
@@ -573,10 +573,10 @@ async function testGroupLibrary() {
 
   // The separate library-only room uses the local, encrypted carrier. Ordinary project
   // invitations are incompatible. A component above the page limit arrives intact.
-  const rooms = [], groups = [AtriumGroupLibrary.create(info), AtriumGroupLibrary.create(info)];
+  const rooms = [], groups = [WaffleGroupLibrary.create(info), WaffleGroupLibrary.create(info)];
   const connects = [], received = [], problems = [];
   for (let i = 0; i < 2; i++) {
-    const sync = AtriumGroupSync.create({current: () => groups[i], accept: (_, es) => groups[i].receive(es),
+    const sync = WaffleGroupSync.create({current: () => groups[i], accept: (_, es) => groups[i].receive(es),
       send: body => rooms[i]?.send(body), error: m => problems.push(m)});
     connects.push(sync);
     received.push({receive(msg, from) { if (msg.op === "piece") pieces++; return sync.receive(msg, from); },
@@ -586,13 +586,13 @@ async function testGroupLibrary() {
   try {
     const rev = await groups[0].propose({id: "package", name: "Large synthetic package", symbol: {pins: [], shapes: []},
       model3d: {file: "fixture.step", stepText: "test model".repeat(70000)}}, {author: actor, note: "Model"});
-    rooms[0] = await AtriumGroupSync.room(info, null, received[0]);
-    const invite = AtriumGroupSync.parseInvitation(rooms[0].invitation);
+    rooms[0] = await WaffleGroupSync.room(info, null, received[0]);
+    const invite = WaffleGroupSync.parseInvitation(rooms[0].invitation);
     assert.deepEqual(invite.info, info);
     assert.equal(T.parseInvitation(rooms[0].invitation), null);
-    assert.throws(() => AtriumGroupSync.parseInvitation(T.invitation({relay: "local", roomKey}).text));
+    assert.throws(() => WaffleGroupSync.parseInvitation(T.invitation({relay: "local", roomKey}).text));
     connects[0].select(info.id);
-    rooms[1] = await AtriumGroupSync.room(info, invite, received[1]); connects[1].select(info.id);
+    rooms[1] = await WaffleGroupSync.room(info, invite, received[1]); connects[1].select(info.id);
     await until(() => groups[1].events.has(rev.key), "library-only room with paged 3D model");
     assert.equal(groups[1].pending()[0].def.model3d.stepText, rev.def.model3d.stepText); assert.ok(pieces >= 2);
     assert.deepEqual(problems, []); assert.equal(groups[1].heads.size, 0);

@@ -4,10 +4,10 @@
 // the tool armed without a dialog and exposes the floating object).
 const assert = require("node:assert/strict");
 for (const m of ["model", "parts", "sch-objects", "sch-object-tools", "hierarchy", "kicad-export", "kicad-schematic", "sch-place"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const A = Atrium, S = AtriumSchObjects, P = AtriumSchPlace;
-const R = AtriumParts.catalogue.find(d => d.id === "std-r"), C = AtriumParts.catalogue.find(d => d.id === "std-c");
+const A = Waffle, S = WaffleSchObjects, P = WaffleSchPlace;
+const R = WaffleParts.catalogue.find(d => d.id === "std-r"), C = WaffleParts.catalogue.find(d => d.id === "std-c");
 const defsFor = p => new Map(p.library.map(d => [d.id, d]));
-function blank() {const p = A.project("SCH", AtriumParts.catalogue); return {p, sch:p.documents[0]};}
+function blank() {const p = A.project("SCH", WaffleParts.catalogue); return {p, sch:p.documents[0]};}
 const pinAt = (part, def, n) => A.pins(part, def, "schematic").find(q => q.number === String(n)).at.map(v => +v.toFixed(4));
 const near = (a, b, msg) => assert.ok(Math.hypot(a[0] - b[0], a[1] - b[1]) < 1e-6, msg + ": " + JSON.stringify(a) + " vs " + JSON.stringify(b));
 
@@ -167,7 +167,7 @@ for (const [side, axis] of [["top", "x"], ["bottom", "x"], ["left", "x"], ["righ
   const at = S.entryPoint(ss, ss.entries[0]), out = {left:[-10, 0], right:[10, 0], top:[0, -10], bottom:[0, 10]}[side], end = [at[0] + out[0], at[1] + out[1]];
   const wire = {id:A.id(), kind:"wire", points:[at, end]};
   sch.items.push(ss, wire, {id:A.id(), kind:"netlabel", x:end[0], y:end[1], text:"EN_PARENT"});
-  const net = () => AtriumHierarchy.compile(p, {defs, scope:"hierarchical"}).netOf(child.id, r.id, "1");
+  const net = () => WaffleHierarchy.compile(p, {defs, scope:"hierarchical"}).netOf(child.id, r.id, "1");
   assert.equal(net(), "EN_PARENT");
   const touched = new Set();
   P.mirrorItems(sch, defs, [ss.id], axis, undefined, touched);
@@ -205,7 +205,7 @@ for (const [side, axis] of [["top", "x"], ["bottom", "x"], ["left", "x"], ["righ
     return new Map([...out].map(([pin, net]) => [pin, nets.get(net).sort().join(" ")]));
   };
   for (const [ref, axis] of [["R1", "x"], ["R2", "x"]]) {
-    const p = AtriumParts.example(), doc = p.documents.find(d => d.kind === "schematic"), defs = defsFor(p);
+    const p = WaffleParts.example(), doc = p.documents.find(d => d.kind === "schematic"), defs = defsFor(p);
     const part = doc.items.find(i => i.ref === ref), before = groups(doc, defs);
     assert.equal(P.mirrorItems(doc, defs, new Set([part.id]), axis), 1);
     assert.deepEqual(groups(doc, defs), before, ref + " mirrored " + axis + " keeps every net of the example");
@@ -216,7 +216,7 @@ for (const [side, axis] of [["top", "x"], ["bottom", "x"], ["left", "x"], ["righ
   // body while its label/branch geometry leaves no clear channel; and in the frame-channel
   // fixtures a half turn or X mirror lands R1 pin 1 on the label and wire pin 2 left behind.
   const fs = require("node:fs"), path = require("node:path"), dir = path.join(__dirname, "../fixtures/compat/projects");
-  const projects = [["example", AtriumParts.example()], ["ddr4", JSON.parse(fs.readFileSync(path.join(__dirname, "../fixtures/bus/ddr4-byte-lane.atrium"), "utf8"))],
+  const projects = [["example", WaffleParts.example()], ["ddr4", JSON.parse(fs.readFileSync(path.join(__dirname, "../fixtures/bus/ddr4-byte-lane.atrium"), "utf8"))],
     // Listed by name: the JavaScriptCore shim cannot enumerate fixture directories.
     ...["v1.4-calculation-frame", "v1.4-frame-channel-net-hyphen", "v1.4-frame-channel-net-underscore", "v1.4-notebook",
       "v1.4-schematic-canvas", "v1.5-altium-geometry", "v1.5-altium-source-metadata", "v1.5-imported-rule-ledger",
@@ -297,7 +297,7 @@ for (const [side, axis] of [["top", "x"], ["bottom", "x"], ["left", "x"], ["righ
   const a = A.instantiate(p, R, [0, 0]); sch.items.push(a);
   const b = A.instantiate(p, R, [20, 0]); sch.items.push(b);
   P.mirrorItems(sch, defsFor(p), [b.id], "x");
-  const out = AtriumKiCadSchematic.exportSheet(p, sch.id).content;
+  const out = WaffleKiCadSchematic.exportSheet(p, sch.id).content;
   const libs = new Set(out.match(/\(symbol "[^"\s]+_[0-9a-f]{8}"/g) || []);
   assert.equal(libs.size, 2, "plain and mirrored resistors get their own embedded symbols");
 }

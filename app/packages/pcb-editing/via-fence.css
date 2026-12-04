@@ -1,0 +1,35 @@
+/* Via Fencing dialog (WaffleViaFence.open). Uses shared .ui-split-dialog / .ui-split-workspace primitives. */
+.via-fence-panel.ui-dialog {
+  --ui-dialog-width:min(840px,calc(100vw - 32px));
+  --ui-dialog-max-height:min(86vh,720px);
+  --ui-workspace-side:440px;
+  --ui-dock-width:410px;
+  z-index:var(--z-popover);
+}
+.via-fence-panel .vf-form .ui-prop-row {
+  grid-template-columns:100px minmax(0,1fr);align-items:center;min-block-size:var(--field-height);padding-block:0;
+}
+.via-fence-panel .vf-pair {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:var(--s-8);min-inline-size:0}
+.via-fence-panel .vf-pair > select.ui-field {inline-size:100%;min-inline-size:0}
+.via-fence-panel .vf-pick {display:block;min-inline-size:0}
+.via-fence-panel .vf-pick > select {inline-size:100%;min-inline-size:0}
+.via-fence-panel .vf-checks {display:flex;flex-direction:column;gap:var(--s-2);padding-inline-start:108px}
+.via-fence-panel .vf-checks .ui-checkbox-row {min-block-size:var(--ctl-h);font-size:var(--fs-12)}
+.via-fence-panel .vf-note {display:block;margin:0;padding-inline-start:108px;font-size:var(--fs-11);color:var(--muted);line-height:var(--lh)}
+.via-fence-panel .vf-canvas {display:block;inline-size:100%;block-size:218px}
+.via-fence-panel .vf-reason {margin:0;font-size:var(--fs-11);color:var(--muted);line-height:var(--lh)}
+.via-fence-panel .vf-reason[data-state=error] {color:var(--error)}
+.via-fence-panel .vf-existing {border-block-start:1px solid var(--line);padding-block-start:var(--s-8)}
+.via-fence-panel .vf-existing > summary {
+  display:inline-flex;align-items:center;gap:var(--s-4);font-size:var(--fs-11);font-weight:var(--fw-semibold);
+  color:var(--muted);cursor:default;list-style:none;padding:var(--s-2) 0;
+}
+.via-fence-panel .vf-existing > summary::-webkit-details-marker {display:none}
+.via-fence-panel .vf-table {inline-size:100%;margin-block-start:var(--s-6);border-collapse:collapse;font-size:var(--fs-11)}
+.via-fence-panel .vf-table td {vertical-align:middle;white-space:nowrap}
+.via-fence-panel .vf-table td:last-child {text-align:end}
+.via-fence-panel .vf-row-acts {display:inline-flex;align-items:center;gap:var(--s-4)}
+.via-fence-panel[data-docked=true] :is(.ui-workspace-stage-hd,.ui-cad-well) {display:none}
+@media (max-width:720px) {
+  .via-fence-panel .vf-checks,.via-fence-panel .vf-note {padding-inline-start:0}
+}

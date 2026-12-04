@@ -8,9 +8,9 @@ globalThis.__uiProbes = {async run(only, config) {
 async function nativeFeel({kind, renderer, zoom = 4, ack = 5, proof = false, idle = false, motion = "full", preference = "zoom", anchorAt = "pointer", requireSameFrame = false, sourceHz, monitor = false}) {
   const post = (op, data = {}) => webkit.messageHandlers.harness.postMessage({op: "feel-" + op, ...data});
   const wait = ms => new Promise(r => window.__rawTimeout(r, ms)), frame = () => new Promise(r => requestAnimationFrame(r));
-  const H = AtriumNavHost, C = await AtriumLazy.need("AtriumCamera");
-  await AtriumLazy.need(["AtriumCanvasInput", "AtriumCanvasGPU", "AtriumMotion", "AtriumCanvasFast"]);
-  const p = Atrium.project("Dense native input", AtriumParts.catalogue), {d} = makeAtriumBenchmarkBoard();
+  const H = WaffleNavHost, C = await WaffleLazy.need("WaffleCamera");
+  await WaffleLazy.need(["WaffleCanvasInput", "WaffleCanvasGPU", "WaffleMotion", "WaffleCanvasFast"]);
+  const p = Waffle.project("Dense native input", WaffleParts.catalogue), {d} = makeWaffleBenchmarkBoard();
   p.documents = [d];
   await H.replaceProject(p, {force: true, dirty: false});
   for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
@@ -19,7 +19,7 @@ async function nativeFeel({kind, renderer, zoom = 4, ack = 5, proof = false, idl
   C.setPref("camera.animate", true);
   C.setPref("mouse.wheel", preference);
   C.setPref("mouse.zoomAt", anchorAt);
-  const G = AtriumCanvasGPU, v = H.view(), canvas = H.canvas(), I = v.internals();
+  const G = WaffleCanvasGPU, v = H.view(), canvas = H.canvas(), I = v.internals();
   G.enable(renderer === "gpu");
   const native = await post("state");
   if (!native.requestedDisplayMatched) throw Error("Requested NATIVE_FEEL_DISPLAY_ID is not the test window display");
@@ -121,7 +121,7 @@ async function nativeFeel({kind, renderer, zoom = 4, ack = 5, proof = false, idl
     const actualPoint = v.worldToScreen(world);
     const operativeSent = sent.filter(e => e.dx || e.dy).length;
     const result = {kind, renderer, zoom, preference, anchorAt, native, documentVisibility: document.visibilityState,
-      visibilityOverride: true, motion: AtriumMotion.describePolicy(), engine: gpu?.renderer ?? renderer, boardItems: d.items.length,
+      visibilityOverride: true, motion: WaffleMotion.describePolicy(), engine: gpu?.renderer ?? renderer, boardItems: d.items.length,
       sourceHz: 1000 / ms, physicalRefreshIntervalMs: interval, idleRAF: stats(differences(idleTicks)),
       events: {sent: sent.length, arrived: events.length, trusted: events.filter(e => e.trusted).length, operativeSent, operative: operative.length,
         fewerDeliveredSamples: Math.max(0, operativeSent - operative.length), canvasTargets: events.filter(e => e.target === canvas.id).length,
@@ -144,10 +144,10 @@ async function nativeFeel({kind, renderer, zoom = 4, ack = 5, proof = false, idl
     if (idle) {
       await wait(425);
       const at = performance.now(), rendered = draws.length, uploads = window.__uploads;
-      const notes = historySettles.length, trackCount = AtriumMotion.active();
+      const notes = historySettles.length, trackCount = WaffleMotion.active();
       await wait(400);
       result.idle = {firstMsAfterLastDOM: last ? at - last.at : null, durationMs: performance.now() - at,
-        motionTracks: [trackCount, AtriumMotion.active()], renderCalls: draws.length - rendered, uploadedBytes: window.__uploads - uploads,
+        motionTracks: [trackCount, WaffleMotion.active()], renderCalls: draws.length - rendered, uploadedBytes: window.__uploads - uploads,
         historySettlesFromLastInputMs: last ? historySettles.filter(t => t >= last.at).map(t => t - last.at) : [],
         historySettledDuringIdle: historySettles.length - notes, savedViewWrites: savedViewWrites.length,
         revisionUnchanged: H.revision() === revision, dirtyBefore: wasDirty, dirtyAfter: H.isDirty()};
@@ -177,7 +177,7 @@ async function nativeFeel({kind, renderer, zoom = 4, ack = 5, proof = false, idl
       v.invalidate(); v.settle();
       render.call(v, latestArgs[0], latestArgs[1], {...latestArgs[2], noReuse: true});
       const fresh = pixels();
-      const SHA = await AtriumLazy.need("AtriumSHA256");
+      const SHA = await WaffleLazy.need("WaffleSHA256");
       const hash = rgba => SHA.bytes(new Uint8Array(rgba.buffer, rgba.byteOffset, rgba.byteLength));
       result.freshFrame = {bytes: fresh.length, bytesDifferent: fresh.reduce((n, b, i) => n + (b !== settled[i]), 0),
         settledSHA256: hash(settled), freshSHA256: hash(fresh), replay};

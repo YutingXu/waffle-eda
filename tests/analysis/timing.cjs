@@ -1,21 +1,21 @@
 "use strict";
-// Timing Vision and time-domain tuning (app/pcb/timing-vision.js): delay model with vias,
+// Timing Vision and time-domain tuning (app/packages/pcb-routing/timing-vision.js): delay model with vias,
 // delay-based matched groups, delay targets for the tuner, DRC delay rules, Constraint
 // Manager delay columns, the status map Timing Vision colours tracks with, and the HUD.
 // Node: node tests/analysis/timing.cjs   JSC: scripts/test-jsc.sh timing
 const assert = require("node:assert/strict");
-require("../../app/core/model.js");
-require("../../app/library/parts.js");
-require("../../app/checks/connectivity.js");
-require("../../app/pcb/stackup.js");
-require("../../app/analysis/impedance.js");
-require("../../app/checks/rules.js");
-require("../../app/pcb/timing-vision.js");
-require("../../app/pcb/length-tuning.js");
-require("../../app/checks/dfa.js");
-require("../../app/checks/constraints.js");
-const T = globalThis.AtriumTiming, L = globalThis.AtriumLength, R = globalThis.AtriumRules, A = globalThis.Atrium, CM = globalThis.AtriumConstraints;
-const selectScope = AtriumDesignQueryRecord.selector;
+require("../../app/kernel/model/model.js");
+require("../../app/packages/library/parts.js");
+require("../../app/packages/connectivity/connectivity.js");
+require("../../app/packages/pcb-stackup/stackup.js");
+require("../../app/packages/impedance/impedance.js");
+require("../../app/packages/drc/rules.js");
+require("../../app/packages/pcb-routing/timing-vision.js");
+require("../../app/packages/pcb-routing/length-tuning.js");
+require("../../app/packages/dfm-dfa/dfa.js");
+require("../../app/packages/drc/constraints.js");
+const T = globalThis.WaffleTiming, L = globalThis.WaffleLength, R = globalThis.WaffleRules, A = globalThis.Waffle, CM = globalThis.WaffleConstraints;
+const selectScope = WaffleDesignQueryRecord.selector;
 const close = (a, b, eps, msg) => assert.ok(Math.abs(a - b) <= eps, (msg || "") + " " + a + " vs " + b);
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log("ok - " + name); };
@@ -65,8 +65,8 @@ test("net delay follows the layer mix and counts vias with the via model", () =>
   close(t.delay, want, 0.05, "delay");
   close(T.netDelay(b, defs, "S"), t.delay, 1e-9);
   // Without the length engine the fallback agrees on the same simple net.
-  const save = globalThis.AtriumLength; globalThis.AtriumLength = undefined;
-  try { close(T.netTiming(b, defs, "S").delay, want, .3, "fallback"); } finally { globalThis.AtriumLength = save; }
+  const save = globalThis.WaffleLength; globalThis.WaffleLength = undefined;
+  try { close(T.netTiming(b, defs, "S").delay, want, .3, "fallback"); } finally { globalThis.WaffleLength = save; }
   // speed and lengthFor invert each other.
   const target = t.delay + 30, len = T.lengthFor(b, defs, "S", target);
   close(t.length + (target - t.delay) / T.speedOf(b, defs, "S"), len, 1e-9);
@@ -213,8 +213,8 @@ test("Constraint Manager: delay min/max columns, delay matches DRC", () => {
 
 test("concrete net scopes agree in DRC, Timing Vision, the tuner and the Constraint Manager", () => {
   const b = board([...line("A", 0, 20), ...line("B", 3, 30), ...line("C", 6, 25)]);
-  const project = AtriumSignals.attach({documents: [b], library: [...defs.values()]});
-  const query = AtriumDesignQueryRecord.create;
+  const project = WaffleSignals.attach({documents: [b], library: [...defs.values()]});
+  const query = WaffleDesignQueryRecord.create;
   R.store(b, project, rules([
     rule("length", "Run", {min: 24, max: 26, scope: query('net where name = "A"')}),
     rule("delay", "Clock", {min: 230, max: 240, scope: query('net where name = "B" and length > 25 mm')})

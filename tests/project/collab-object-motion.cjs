@@ -1,14 +1,14 @@
 "use strict";
 const assert = require("node:assert/strict");
-require("../../app/project/collab-object-motion.js");
+require("../../app/packages/collab-ui/collab-object-motion.js");
 
 // Deterministic display frames, with the same base-render → frame-notification
 // order as editor.js. Record the actual items passed to the pane's shape painter.
 let now = 0, sequence = 0, level = "full", editorFrames = 0;
 const frames = new Map(), dirty = new Set(), events = new Map(), renderers = new Set();
-globalThis.AtriumMotion = {level: () => level};
+globalThis.WaffleMotion = {level: () => level};
 let saveEnergy = false, onPower;
-globalThis.AtriumPower = {idle: () => saveEnergy, onChange(fn) { onPower = fn; return () => { onPower = null; }; }};
+globalThis.WafflePower = {idle: () => saveEnergy, onChange(fn) { onPower = fn; return () => { onPower = null; }; }};
 Object.defineProperty(globalThis, "performance", {value: {now: () => now}, configurable: true});
 globalThis.requestAnimationFrame = fn => { frames.set(++sequence, fn); return sequence; };
 globalThis.cancelAnimationFrame = id => frames.delete(id);
@@ -52,7 +52,7 @@ function frame(time) {
   }
   for (const id of display) { const fn = frames.get(id); if (fn) { frames.delete(id); fn(now); } }
 }
-const live = AtriumCollabObjectMotion.create(host);
+const live = WaffleCollabObjectMotion.create(host);
 const item = (x, y = 5) => ({id: "V1", kind: "via", x, y, diameter: 1});
 const ink = p => p.canvas.surface.ctx.ink[0];
 function update(docId, a, b) {
@@ -86,7 +86,7 @@ frame(600); assert.ok(ink(sheet).x > 0 && ink(sheet).x < 8);
 update("sheet", line(8), {...line(8), points: [[8, 2], [23, 7]]}); frame(620);
 assert.ok(sheet.canvas.surface.removed, "a stretch releases the committed shape");
 update("sheet", line(8), line(12)); frame(621);
-const large = {...line(12), points: Array.from({length: AtriumCollabObjectMotion.limits.points + 1}, (_, i) => [i, 3])};
+const large = {...line(12), points: Array.from({length: WaffleCollabObjectMotion.limits.points + 1}, (_, i) => [i, 3])};
 // The capture path skips copying this geometry and releases its earlier moving shape.
 live.cancel("sheet", large.id); docs.get("sheet").items = [large]; frame(622);
 assert.ok(sheet.canvas.surface.removed); assert.equal(sheet.hidden.size, 0);

@@ -1,18 +1,18 @@
 "use strict";
 const assert = require("node:assert/strict"), fs = require("node:fs"), os = require("node:os"), path = require("node:path");
-globalThis.CFB = require("../../app/vendor/cfb.min.js");
+globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const name of ["model","sch-objects","hierarchy","board-shape","board-shape-sources","stackup",
   "net-intent","signals","altium-rules","pcb-draw","component-classes","query","rules","project-rules","pcb-pours",
   "pcb-appearance","viastack","spatial","polygon-pour","pdf-fonts","altium-typefaces","altium-ids","source-file",
   "sch-import","pcb-import","library-import-altium","sexpr","import-kicad","import-eagle","sch-appearance","import-link",
   "io","import-rules","translator-table","translator-registry","translator-provenance","translator-adapters","translators",
-  "format-2-codec","format-2-units","format-2-values","zip","vendor/zipjs-deflate","format-2-models","format-2-model","import-sidecars"])
+  "format-2-codec","format-2-units","format-2-values","zip","shared/encoding-crypto/vendor/zipjs-deflate","format-2-models","format-2-model","import-sidecars"])
   require(require("../support/app-source-paths.cjs").appFile(name+".js"));
-const F = AtriumFormat2, M = AtriumFormat2Model, S = AtriumImportSidecars, P = AtriumProjectRules;
+const F = WaffleFormat2, M = WaffleFormat2Model, S = WaffleImportSidecars, P = WaffleProjectRules;
 const names = ["PCB-PiDP11IOExpander.PrjPcb","PiDP11IOExpander.SchDoc","PiDP11IOExpander.PcbDoc"];
 const fixture = path.join(__dirname,"../fixtures/altium/pidp11-io-expander");
 const originals = names.map(name => ({name,bytes:new Uint8Array(fs.readFileSync(path.join(fixture,name)))}));
-const imported = AtriumTranslators.import(originals,{source_rules:"use"});
+const imported = WaffleTranslators.import(originals,{source_rules:"use"});
 const physical = M.fromEditor(imported,{projectId:"pidp-native-scopes"});
 const refs = S.prepareSync([{scopeId:"public-pidp",names,documents:imported.model.documents.map(d=>d.id),
   report:imported.report,provenance:imported.provenance,residuals:physical.residuals}]);
@@ -20,8 +20,8 @@ const raw = group => group.fields.find(f => f.values?.sourceRules)?.values.sourc
 const originalLines = raw(imported.provenance);
 assert.equal(originalLines.length,41);
 const originalSides = originalLines.flatMap(line => {
-  const row = AtriumAltiumRules.describe(line);
-  return [row.first,row.second].map(side => AtriumQueryExchange.fromAltium(side));
+  const row = WaffleAltiumRules.describe(line);
+  return [row.first,row.second].map(side => WaffleQueryExchange.fromAltium(side));
 });
 assert.equal(originalSides.filter(s=>s.ok).length,79);
 const actualScopes = p => p.rules.list.map(r=>[r.id,r.scope,r.scope2]);
@@ -41,7 +41,7 @@ const opened = () => {
   return {file,project,board:project.documents.find(d=>d.kind==="pcb")};
 };
 const selected = (p,doc,scope) => {
-  const match = AtriumQuery.run(p,doc,scope.source);
+  const match = WaffleQuery.run(p,doc,scope.source);
   return [...match.ids,...match.subs.map(sub=>sub.id)].sort();
 };
 const board = imported.model.documents.find(d=>d.kind==="pcb");
@@ -57,18 +57,18 @@ try {
   assert.deepEqual(actualScopes(old.project),actualScopes(imported.model));
   const sources = new Map();
   for (const [,first,second] of actualScopes(old.project)) for (const scope of [first,second].filter(Boolean)) {
-    assert.equal(AtriumDesignQueryRecord.valid(scope),true);
+    assert.equal(WaffleDesignQueryRecord.valid(scope),true);
     if (!sources.has(scope.source)) sources.set(scope.source,scope);
   }
   for (const scope of sources.values()) {
-    const compiled = AtriumDesignQuery.compile(scope,AtriumDesignQuery.context(old.project,old.board));
+    const compiled = WaffleDesignQuery.compile(scope,WaffleDesignQuery.context(old.project,old.board));
     assert.equal(compiled.ok,true,JSON.stringify(compiled.diagnostics));
     assert.deepEqual(selected(old.project,old.board,scope),selected(imported.model,board,scope),scope.source);
   }
-  const active = AtriumRules.normalize(P.forBoard(old.project,old.board));
+  const active = WaffleRules.normalize(P.forBoard(old.project,old.board));
   const two = active.list.find(r=>r.type==="clearance");
-  two.scope = AtriumDesignQueryRecord.create('object in class "1A"');
-  two.scope2 = AtriumDesignQueryRecord.create("via");
+  two.scope = WaffleDesignQueryRecord.create('object in class "1A"');
+  two.scope2 = WaffleDesignQueryRecord.create("via");
   assert.equal(selected(old.project,old.board,two.scope).length,41);
   assert.equal(selected(old.project,old.board,two.scope2).length,59);
   P.store(old.project,old.board,active);

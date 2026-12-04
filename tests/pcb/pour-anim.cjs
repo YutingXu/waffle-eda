@@ -1,9 +1,9 @@
 "use strict";
-// Repour All animation (app/pcb/pour-anim.js) on a stand-in editor host and clock: when a run animates
+// Repour All animation (app/packages/pcb-pours/pour-anim.js) on a stand-in editor host and clock: when a run animates
 // (estimate, Animations preference, Efficiency mode), reveals in pour order (a pour done early waits),
 // old copper until its reveal, the sweep's alpha and clip (2D and GPU scissor), Reduced motion's
 // cross-fade, the board shown exactly as stored once a committed run ends, abandoned runs, previews,
-// no frames while nothing moves. Also the display LOD ring simplification (app/pcb/pcb-pours.js).
+// no frames while nothing moves. Also the display LOD ring simplification (app/packages/pcb-pours/pcb-pours.js).
 // Runs under Node and JavaScriptCore (scripts/test-jsc.sh pour-anim).
 const assert = require("node:assert/strict");
 
@@ -18,7 +18,7 @@ globalThis.setTimeout = (f, ms = 0) => { const t = {f, due: clock + ms}; timers.
 globalThis.clearTimeout = t => { const i = timers.indexOf(t); if (i >= 0) timers.splice(i, 1); };
 globalThis.getComputedStyle = () => ({getPropertyValue: () => "#f0a32e"});
 globalThis.document = {documentElement: {getAttribute: k => (k === "data-motion" ? attr : null)}};
-globalThis.AtriumPower = {efficient: () => efficient, frame: f => requestAnimationFrame(f)};
+globalThis.WafflePower = {efficient: () => efficient, frame: f => requestAnimationFrame(f)};
 // Advance `ms` at a time: due timers, then the frame queue, `n` steps.
 function step(ms = 16, n = 1) {
   for (let k = 0; k < n; k++) {
@@ -39,14 +39,14 @@ const board = {id: "pcb1", kind: "pcb", items: [
   {id: "b", kind: "polygon", points: [[20, 0], [30, 0], [30, 10], [20, 10]]},
   {id: "c", kind: "polygon", points: [[60, 0], [70, 0], [70, 10], [60, 10]]}],
   pcbDrawing: {pours: [oldA, oldB, other]}};
-globalThis.AtriumNavHost = {
+globalThis.WaffleNavHost = {
   addRenderer: f => { renderers.push(f); return () => {}; }, on: (t, f) => { (listeners[t] ||= []).push(f); return () => {}; },
   doc: () => board, defs: () => new Map(), view: () => ({pourState: () => "source"}),
   redraw: () => { redraws++; }, redrawOverlay: () => { overlays++; },
 };
-require("../../app/editor/editor-motion.js");
-require("../../app/pcb/pour-anim.js");
-const A = globalThis.AtriumPourAnim;
+require("../../app/shell/workbench/editor-motion.js");
+require("../../app/packages/pcb-pours/pour-anim.js");
+const A = globalThis.WafflePourAnim;
 const ids = ["a", "b", "c"];
 const shown = () => A.display(board, board.pcbDrawing.pours);
 
@@ -67,10 +67,14 @@ const shown = () => A.display(board, board.pcbDrawing.pours);
   assert.equal(A.begin({doc: board, ids, estimateMs: Infinity, token: tok}), true);
   assert.ok(A.active(board) && A.active());
   assert.ok(idle(), "begun, nothing solving: no frames");
+  assert.equal(A.needsPreview(tok, "a"), false, "already visible copper supplies the waiting frame");
+  assert.equal(A.needsPreview(tok, "c"), true, "a first fill needs a preview");
+  const boardFrames = redraws;
   A.solving(tok, "a"); A.solving(tok, "b");
   assert.ok(frames.length || timers.length, "outline frames while solving");
   step(16, 6);
   assert.ok(overlays > 0, "the outline highlight redraws the overlay only");
+  assert.equal(redraws, boardFrames, "an outline tick does not invalidate the board layer");
   const ov = renderers.at(-1)(board, {active: true});
   assert.equal(typeof ov?.overlay, "function", "the overlay renderer");
   assert.equal(renderers.at(-1)({id: "other"}, {active: true}), null, "not on another document");
@@ -173,8 +177,8 @@ const shown = () => A.display(board, board.pcbDrawing.pours);
 // ---- display LOD: ring simplification (pcb-pours.js) -------------------------------------------------
 {
   globalThis.TextDecoder ??= class { decode() { return ""; } };
-  require("../../app/pcb/pcb-pours.js");
-  const P = globalThis.AtriumPCBPours;
+  require("../../app/packages/pcb-pours/pcb-pours.js");
+  const P = globalThis.WafflePCBPours;
   // A circle of 400 vertices (r = 1 mm) and a 4-vertex square.
   const circle = new Float64Array(800);
   for (let i = 0; i < 400; i++) { circle[2 * i] = Math.cos(i / 400 * 2 * Math.PI); circle[2 * i + 1] = Math.sin(i / 400 * 2 * Math.PI); }

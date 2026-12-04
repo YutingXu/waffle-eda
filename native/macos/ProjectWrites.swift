@@ -67,7 +67,7 @@ enum ProjectWrites {
     }
 
     static func failure(_ message: String, code: Int = 3) -> NSError {
-        NSError(domain: "AtriumProject", code: code, userInfo: [NSLocalizedDescriptionKey: message])
+        NSError(domain: "WaffleProject", code: code, userInfo: [NSLocalizedDescriptionKey: message])
     }
 
     /// Write all bytes to an open descriptor. The caller owns flushing and closing it.
@@ -186,12 +186,12 @@ final class AltiumCopySource {
         guard selected.standardizedFileURL != url, destination != canonicalURL,
               !originalPathNowAliasesDestination,
               !(exists && existing.st_dev == device && existing.st_ino == inode) else {
-            throw NSError(domain: "AtriumSource", code: 1, userInfo: [
+            throw NSError(domain: "WaffleSource", code: 1, userInfo: [
                 NSLocalizedDescriptionKey: "Choose a different destination. This is the original Altium source."
             ])
         }
         guard selected.pathExtension.lowercased() == url.pathExtension.lowercased() else {
-            throw NSError(domain: "AtriumSource", code: 2, userInfo: [
+            throw NSError(domain: "WaffleSource", code: 2, userInfo: [
                 NSLocalizedDescriptionKey: "The exported copy must have the same extension as its source."
             ])
         }

@@ -11,10 +11,10 @@ function load(names) {
 
 load(["model", "parts", "spatial", "pcb-appearance", "pcb-pours", "board-shape", "polygon-pour"]);
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
-const PP = AtriumPolygonPour, A = Atrium;
+const PP = WafflePolygonPour, A = Waffle;
 const rect = (x0, y0, x1, y1) => [[x0,y0],[x1,y0],[x1,y1],[x0,y1]];
 const rules = {format:"atrium-rules",version:1,units:"mm",defaults:{clearance:.2,trackWidth:.15,viaDrill:.3},nets:{}};
-const catalogue = new Map(AtriumParts.catalogue.map(p => [p.id,p]));
+const catalogue = new Map(WaffleParts.catalogue.map(p => [p.id,p]));
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 const regionsOf = (doc, id) => (doc.pcbDrawing?.pours || []).filter(region => region.polygon === id);
 
@@ -74,7 +74,7 @@ const TILE_FIXTURES = {
 
 async function tileEditor(name, id, {addItems, settleTiles = settle} = {}) {
   const {title, count, xStep, y, yStep, pours} = TILE_FIXTURES[name];
-  const project = A.project(title, AtriumParts.catalogue), pcb = project.documents.find(d => d.kind === "pcb");
+  const project = A.project(title, WaffleParts.catalogue), pcb = project.documents.find(d => d.kind === "pcb");
   pcb.outline = rect(0,0,40,25);
   pcb.rules = rules;
   pcb.items = Array.from({length:count}, (_, k) => via(id(), 3+k*xStep, y+(k%3)*yStep, k%2?"SIG":"GND"));
@@ -301,13 +301,13 @@ async function speculate() {
   assert.equal(S.stats.started,started,"a weak intent cancelled by an edit never starts");
 
   // Efficiency pauses speculation even when a saved preference opts in.
-  globalThis.AtriumPower={efficient:()=>true};
+  globalThis.WafflePower={efficient:()=>true};
   const sp=S.stats.skippedPower;S.intent("submenu",true);await idle();
   assert.equal(S.stats.started,started,"no speculation in Efficiency mode");assert.equal(S.stats.skippedPower,sp+1);
   S.setMode("always");S.intent("submenu",true);await idle();
   assert.equal(S.stats.started,started,"Efficiency still pauses opted-in speculation");
   S.setMode("off");S.intent("submenu",true);await idle();assert.equal(S.stats.started,started,"off");
-  S.setMode(null);delete globalThis.AtriumPower;
+  S.setMode(null);delete globalThis.WafflePower;
   // Live mode: the live repour does this work already.
   PP.live.setMode("live");const st=S.stats.started;S.intent("submenu",true);await idle();assert.equal(S.stats.started,st,"not in live mode");
   console.log("repour-speculate: "+JSON.stringify(S.stats));
@@ -324,8 +324,8 @@ async function fadeHold() {
   const arrival = before => until(() => patchRegion() && patchRegion() !== before, "a fresh tile patch was prepared", {poll:1, attempts:400});
 
   const fades=[];
-  globalThis.AtriumMotion={level:()=>"full",animate(o){fades.push(o);return {cancel(){}};}};
-  globalThis.AtriumCanvasFast={lastBoardMs:()=>20};
+  globalThis.WaffleMotion={level:()=>"full",animate(o){fades.push(o);return {cancel(){}};}};
+  globalThis.WaffleCanvasFast={lastBoardMs:()=>20};
   globalThis.requestAnimationFrame=f=>{frames.push(f);return frames.length;};
   const {H} = await tileEditor("hold", itemIds("h"), {settleTiles: settleFrames});
   const v=H.doc().items.find(i=>i.kind==="via"&&i.net==="SIG");
@@ -355,16 +355,17 @@ async function fadeHold() {
   await settleFrames();
 
   // 4. A fast board fades as before (motion.js).
-  globalThis.AtriumCanvasFast={lastBoardMs:()=>2};
+  globalThis.WaffleCanvasFast={lastBoardMs:()=>2};
   last=patchRegion();H.edit(()=>{v.x+=.3;});await arrival(last);
   assert.equal(fades.length,1,"a fast board cross-fades");
+  assert.equal(fades[0].fromInput,true,"the first frame can show the time elapsed since the patch arrived");
   assert.equal(patched(H.doc()),true,"the fading patch is drawn");
   await settleFrames();
   console.log("pour-fade-hold: slow boards hold new patches one frame, earlier patches stay, fast boards fade");
 }
 
 async function exactTiles() {
-  const {check} = require("../formats/gerber-check.cjs"), F = AtriumFabOutputs;
+  const {check} = require("../formats/gerber-check.cjs"), F = WaffleFabOutputs;
   function arcsOf(regs){const out=[];for(const r of regs)if(r.arcs)for(let k=0;k<r.arcs.length;k+=5)out.push({region:r,ring:r.arcs[k],i0:r.arcs[k+1],i1:r.arcs[k+2],c:[r.arcs[k+3],r.arcs[k+4]]});return out;}
   const radius=a=>{const ring=PP.rings(a.region)[a.ring],w=a.i0%(ring.length>>1);return Math.hypot(ring[2*w]-a.c[0],ring[2*w+1]-a.c[1]);};
   const strip=rs=>JSON.stringify(rs.map(r=>({layer:r.layer,net:r.net,polygon:r.polygon,count:r.count,data:r.data,arcs:r.arcs||null,links:r.links})));
@@ -470,9 +471,9 @@ async function exactTiles() {
       jobs.set(key,job);
       return job;
     };
-    const raf=globalThis.requestAnimationFrame,motion=globalThis.AtriumMotion;
+    const raf=globalThis.requestAnimationFrame,motion=globalThis.WaffleMotion;
     globalThis.requestAnimationFrame=fn=>frames.push(fn);
-    globalThis.AtriumMotion={level:()=>"reduced",animate(){}};
+    globalThis.WaffleMotion={level:()=>"reduced",animate(){}};
     H.edit(()=>{track.points[0][1]+=.25;seq++;});
     assert.ok(!PP.displayPours(H.doc()).some(r=>r.patch),"the first edit frame retains the previous fill");
     jobs.get("live-pour-tiles").run();
@@ -480,7 +481,7 @@ async function exactTiles() {
     assert.ok(PP.displayPours(H.doc()).some(r=>r.patch),"post-paint tile output appears in the next available draw");
     assert.equal(frames.length,0,"the patch does not reserve an extra frame");
     globalThis.requestAnimationFrame=raf;
-    globalThis.AtriumMotion=motion;
+    globalThis.WaffleMotion=motion;
     jobs.get("exact-pour").run();
     delete H.stageEdit;
     await settle();
@@ -490,7 +491,7 @@ async function exactTiles() {
   }
   {
     const turns=[];
-    const pipeline=AtriumEditPipeline.create({afterFrame:fn=>turns.push(fn)},()=>true,fn=>turns.push(fn));
+    const pipeline=WaffleEditPipeline.create({afterFrame:fn=>turns.push(fn)},()=>true,fn=>turns.push(fn));
     H.stageEdit=pipeline.stage;
     const settleSave=pipeline.holdFrom("pours");
     const previous=strip(H.doc().pcbDrawing.pours),track=H.doc().items.find(i=>i.kind==="track");
@@ -521,10 +522,10 @@ async function pooled() {
       if (gate) gate.then(go); else go();
     });
   }, stats: () => ({workerMs: 0})};
-  globalThis.AtriumWorkerPool = {get: () => pool, find: () => pool};
+  globalThis.WaffleWorkerPool = {get: () => pool, find: () => pool};
 
   function board() {
-    const {d, defs} = makeAtriumBenchmarkBoard(36), p = A.project("Pooled"); p.documents = [d]; p.library = [...defs.values()];
+    const {d, defs} = makeWaffleBenchmarkBoard(36), p = A.project("Pooled"); p.documents = [d]; p.library = [...defs.values()];
     let k = 0;
     for (const i of d.items) { if (i.kind === "part") i.pinNets = {"1": "N" + (k % 16), "2": "N" + ((k + 1) % 16)}; else if (i.kind !== "track") i.net = "N" + (k % 16); k++; }
     const b = A.bounds(d.outline), w = b[2] - b[0], h = b[3] - b[1];
@@ -545,6 +546,34 @@ async function pooled() {
     for (const input of [task, {...task,...final}]) {
       assert.deepEqual(core.solve(core.pack(input).task).islands,core.solve(input).islands,"packing preserves " + poly.net);
     }
+  }
+  // The first Repour Selected on a saved import verifies sibling artwork and publishes
+  // exactly the signatures of the synchronous edit, even when the source stamp is stale.
+  for (const verified of [true, false]) {
+    const project = A.project("Imported polygons"), doc = project.documents.find(d => d.kind === "pcb");
+    const defs = new Map(), selected = PP.make(rect(1,1,9,9), {net:"GND",layer:"Top"}),
+      sibling = PP.make(rect(11,1,19,9), {net:"VCC",layer:"Bottom"});
+    doc.outline = rect(0,0,20,10);
+    doc.items = [selected, sibling, via("v1", 5, 5, "SIG"), via("v2", 15, 5, "VCC")];
+    const pours = PP.repourAll(doc, defs, {project, reuse:false}).regions;
+    assert.ok(pours.some(r => r.polygon === sibling.id));
+    doc.pcbDrawing = {annotations:{}, sourceFill:true, pours:pours.map(r => ({...r, links:[]}))};
+    WafflePCBPours.storeSignature(doc, defs, project);
+    if (!verified) doc.items[2].x += .5;
+    const ref = JSON.parse(JSON.stringify(project)), other = ref.documents.find(d => d.kind === "pcb");
+    PP.apply(other, defs, {project:ref, only:[selected.id], reuse:false});
+    const host = editor(project, defs, {emitChanges:false}), actions = new Map();
+    host.registerAction = (name, run) => actions.set(name, run);
+    host.setDrag(null, [selected.id]);
+    PP.live.reset(); PP.live.setMode("manual"); PP.live.attach(host);
+    const jobs = pool.jobs;
+    await actions.get("repour-selected")();
+    assert.ok(pool.jobs > jobs);
+    assert.equal(host.history, 1);
+    assert.deepEqual(doc.pcbDrawing, other.pcbDrawing);
+    assert.equal(doc.sourcePourSignature, other.sourcePourSignature);
+    assert.deepEqual(selected.copperBasis, other.items[0].copperBasis);
+    assert.equal(Object.hasOwn(doc.pcbDrawing.pourSignatures, sibling.id), verified);
   }
   const {p, defs} = board(), H = editor(p, defs, {emitChanges:false});
   PP.live.reset(); PP.live.setMode("manual"); PP.speculation?.setMode?.("off"); PP.live.attach(H);
@@ -609,8 +638,29 @@ async function pooled() {
     assert.ok(PP.live.last?.slices?.some(x => x[0] === "pool"), "live pours ran on the pool: " + JSON.stringify(PP.live.last));
   }
   assert.ok(pool.jobs > jobs0, "solves on the pool");
+
+  // Readers of the stored revision can overlap a live solve. It resumes the same
+  // job after both readers finish, including when one check fails.
+  gate = new Promise(r => {open = r;});
+  H.edit(() => {vias()[7].x += .1;});
+  PP.live.schedule();
+  await until(() => pool.active, "live job reached the solver");
+  const job = PP.live.running, revision = H.revision();
+  let finishRead, failRead;
+  const first = PP.live.readStored(H.doc(), () => new Promise(r => {finishRead = r;}));
+  const second = PP.live.readStored(H.doc(), () => new Promise((_r, reject) => {failRead = reject;}));
+  open(); gate = null;
+  await until(() => !pool.active, "already submitted solves returned");
+  finishRead(); await first;
+  assert.equal(PP.live.running, job);
+  assert.equal(H.revision(), revision);
+  failRead(Error("check failed"));
+  await assert.rejects(second, /check failed/);
+  await until(() => !PP.live.busy && !PP.stale(H.doc(),H.defs(),{project:p}).length, "refill resumed after its last reader");
+  assert.equal(json(H.doc()), expected(p));
+
   let visible = false, changePower;
-  globalThis.AtriumPower = {visible: () => visible, efficient: () => true, onChange(fn) { changePower=fn; return () => {}; }};
+  globalThis.WafflePower = {visible: () => visible, efficient: () => true, onChange(fn) { changePower=fn; return () => {}; }};
   PP.live.attach(H);
   const hiddenJobs = pool.jobs;
   H.edit(() => { for (const v of vias()) v.y += .01; });
@@ -643,8 +693,11 @@ async function taskLifetime() {
   PP.noteView([16, 1, 37, 24], 14, doc);
   const control = {}, inputs = new Map(), dispatched = [], done = [], progress = [];
   let current, ownerReply, parked = false, cancelled = 0;
+  const transfers = structuredClone(new Int32Array(1)) instanceof Int32Array;
   const pool = {size:1, run(task, transfer) {
-    const input = structuredClone(task, {transfer});
+    // The standalone JSC shell has a JSON clone shim. Copy the packed
+    // buffers there so the simulated worker receives the same integer task.
+    const input = transfers ? structuredClone(task, {transfer}) : {...task, head:task.head.slice(), data:task.data.slice()};
     let reject;
     const reply = new Promise((resolve, no) => {
       reject = no;
@@ -689,7 +742,7 @@ async function taskLifetime() {
 
 async function idleSolve() {
   const {core:CORE, MAIN} = PP._internal;
-  const wasm = !!globalThis.AtriumEngine?.available && engineMode !== "js";
+  const wasm = !!globalThis.WaffleEngine?.available && engineMode !== "js";
   function board() {
     const d = {kind: "pcb", name: "B", id: "b1", items: [], outline: rect(0, 0, 60, 40), rules};
     for (let k = 0; k < 40; k++) d.items.push(via("v" + k, 3 + (k % 10) * 5.5, 4 + Math.floor(k / 10) * 9, k % 3 ? "GND" : "SIG"));
@@ -717,10 +770,10 @@ async function idleSolve() {
   }
   // ---- 2. the cooperative scheduler (checks.js): an edit's re-plan neither drops nor restarts it
   {
-    const S = AtriumChecks.scheduler, handlers = {};
+    const S = WaffleChecks.scheduler, handlers = {};
     S.reset();
     S.attach({on: (ev, f) => { (handlers[ev] ||= []).push(f); }, project: () => null});
-    globalThis.AtriumNavHost = {drag: () => dragging ? {kind: "move"} : null};
+    globalThis.WaffleNavHost = {drag: () => dragging ? {kind: "move"} : null};
     let dragging = true;
     const t = taskOf(board()), want = clean(CORE.solve(t));
     const p = PP.mainSolve(t);
@@ -732,7 +785,7 @@ async function idleSolve() {
     dragging = false;
     assert.equal(clean(await p), want);
     assert.ok(S.stats().last["pour-solve"], "it ran as a scheduler client");
-    S.reset(); delete globalThis.AtriumNavHost;
+    S.reset(); delete globalThis.WaffleNavHost;
     console.log("ok - no worker, check scheduler: held during the drag, kept across an edit, same answer");
   }
   // ---- 3. cancel
@@ -847,7 +900,7 @@ const CASES = {
 };
 
 async function run(cases = Object.keys(CASES)) {
-  const mocked = ["AtriumCanvasFast", "AtriumMotion", "AtriumNavHost", "AtriumPower", "AtriumWorkerPool", "requestAnimationFrame"];
+  const mocked = ["WaffleCanvasFast", "WaffleMotion", "WaffleNavHost", "WafflePower", "WaffleWorkerPool", "requestAnimationFrame"];
   for (const name of cases) {
     assert.ok(Object.hasOwn(CASES, name), "Unknown live pour case: " + name);
     const {run, modules = [], engine} = CASES[name];

@@ -2,12 +2,12 @@
 
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 const {nativeRoundTrip} = require("../support/native-cad.cjs");
-globalThis.CFB = require("../../app/vendor/cfb.min.js");
+globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const name of ["model", "source-file", "pcb-import", "io", "pcb-appearance", "pcb-draw", "fab-outputs", "altium-export", "output-jobs"]) {
   require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 }
 const {parseGerber, parseExcellon} = require("./gerber-compare.cjs");
-const F = AtriumFabOutputs, date = new Date("2026-01-01T00:00:00Z");
+const F = WaffleFabOutputs, date = new Date("2026-01-01T00:00:00Z");
 
 const perimeter = "|VX0=12mm|VY0=16mm|VX1=35mm|VY1=16mm|VX2=35mm|VY2=29mm|VX3=12mm|VY3=29mm";
 const originFields = "|ORIGINX=400mil|ORIGINY=15mm";
@@ -16,7 +16,7 @@ const text = fields => [
   "|RECORD=Component|ID=0|SOURCEDESIGNATOR=J1|PATTERN=Connector|X=20mm|Y=25mm|LAYER=TOP",
   "|RECORD=Pad|COMPONENT=0|NAME=1|X=20mm|Y=25mm|LAYER=MULTILAYER|XSIZE=2mm|YSIZE=2mm|HOLESIZE=1mm|SHAPE=ROUND",
 ].join("\r\n");
-const ascii = fields => AtriumIO.read("Origin.PcbDoc", new TextEncoder().encode(text(fields)));
+const ascii = fields => WaffleIO.read("Origin.PcbDoc", new TextEncoder().encode(text(fields)));
 
 const {documents: [board], library} = ascii(originFields);
 assert.deepEqual(board.origin, [10.16, -15], "uses the source's separate relative origin and flips Y");
@@ -27,15 +27,15 @@ const record = new TextEncoder().encode(perimeter + originFields + "\0");
 const stream = new Uint8Array(4 + record.length);
 new DataView(stream.buffer).setUint32(0, record.length, true);
 stream.set(record, 4);
-assert.deepEqual(AtriumPCB.read("Binary.PcbDoc", new Map([["board6/data", stream]]), null).documents[0].origin, board.origin);
+assert.deepEqual(WafflePCB.read("Binary.PcbDoc", new Map([["board6/data", stream]]), null).documents[0].origin, board.origin);
 const pi = path.join(__dirname, "../fixtures/altium/pidp11-io-expander/PiDP11IOExpander.PcbDoc");
-assert.deepEqual(AtriumIO.read("PiDP11IOExpander.PcbDoc", new Uint8Array(fs.readFileSync(pi))).documents[0].origin, [0, 0], "an explicit zero remains a datum");
+assert.deepEqual(WaffleIO.read("PiDP11IOExpander.PcbDoc", new Uint8Array(fs.readFileSync(pi))).documents[0].origin, [0, 0], "an explicit zero remains a datum");
 
 for (const fields of ["", "|ORIGINX=400mil", "|ORIGINX=400mil|ORIGINY=bad", "|ORIGINX=1e309mm|ORIGINY=1mm"]) {
   assert.equal(ascii(fields).documents[0].origin, undefined, "an incomplete or unreadable pair supplies no datum");
 }
 
-const project = Atrium.validate({...Atrium.project("Origin", library), documents: [board]});
+const project = Waffle.validate({...Waffle.project("Origin", library), documents: [board]});
 function points(result) {
   const gerber = ext => parseGerber(result.files.find(f => f.name.endsWith(ext)).content);
   const drills = parseExcellon(result.files.find(f => f.kind === "drill").content).hits;
@@ -61,9 +61,9 @@ verify(project, board, "absolute", [20, 25]);
 
 const saved = JSON.stringify(project);
 function roundTrip(source) {
-  const [d] = source.documents, written = AtriumAltiumExport.exportBoard(source, d);
-  const recovered = AtriumIO.read(written.name, written.bytes);
-  const [r] = recovered.documents, reimported = {...Atrium.project("Reimported", recovered.library), documents: [r]};
+  const [d] = source.documents, written = WaffleAltiumExport.exportBoard(source, d);
+  const recovered = WaffleIO.read(written.name, written.bytes);
+  const [r] = recovered.documents, reimported = {...Waffle.project("Reimported", recovered.library), documents: [r]};
   // The ASCII writer quantizes both placement and relative origin to 1/10000 mil.
   verify(reimported, r, "auto", [9.84, 10], .00000304);
   return written.offset;
@@ -88,7 +88,7 @@ verify(native, native.documents[0], "auto", [8, 9]);
 const multiple = JSON.parse(saved), first = multiple.documents[0];
 first.items.push({id: "tooling", kind: "pad", layer: "Multi", number: "", net: "", x: 24, y: -22, w: 1.8, h: 1.8,
   shape: "round", drill: 1.8, plated: false});
-const second = Atrium.sheet("pcb", "Second");
+const second = Waffle.sheet("pcb", "Second");
 second.origin = [28, -20];
 second.outline = [[29, -21], [40, -21], [40, -30], [29, -30]];
 second.items.push({id: "via", kind: "via", layer: "Multi", x: 31, y: -25, diameter: .75, drill: .35, net: "GND"});
@@ -124,7 +124,7 @@ assert.deepEqual(viewDrills(secondDefault.files)[0].hits.map(q => [q.x, q.y]), [
 const secondSeparate = F.build(multiple, second.id, {date, origin: "absolute", drillOrigin: "auto"});
 assert.deepEqual(viewDrills(secondSeparate.files)[0].hits.map(q => [q.x, q.y]), [[3,5]]);
 
-const jobs = AtriumOutputJobs;
+const jobs = WaffleOutputJobs;
 for (const [board, options] of [[first, {drillOrigin: "absolute", profileWidth: .0254}], [second, {}]]) {
   jobs.save(multiple, {name: board.name, board: board.id, outputs: [{kind: "gerber", options}]});
 }

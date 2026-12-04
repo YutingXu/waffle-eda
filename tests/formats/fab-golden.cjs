@@ -3,7 +3,7 @@
 // Fabrication Outputs dialog writes (Gerber, NC drill, drill drawing and
 // report, pick and place, assembly drawing, readme) is generated for three
 // boards and compared with tests/goldens/fab/:
-//   sample   AtriumParts.example() (the shipped sample board); full text kept in goldens/fab/sample/
+//   sample   WaffleParts.example() (the shipped sample board); full text kept in goldens/fab/sample/
 //   dense    the 25,600-object board (tests/pcb/dense-board.js); SHA-256 and size only (about 8 MB)
 //   pidp11   the real Altium fixture as imported (tests/fixtures/altium/pidp11-io-expander)
 // Outputs are normalised first: dates and times become <date>, so the files do
@@ -12,31 +12,31 @@
 //   scripts/update-goldens.sh        (then review `git diff tests/goldens`)
 // Run: scripts/test-jsc.sh fab-golden   (or node tests/formats/fab-golden.cjs); --emit prints the new goldens.
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
-globalThis.CFB = require("../../app/vendor/cfb.min.js");
+globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const f of ["model", "parts", "spatial", "sch-objects", "hierarchy", "board-shape", "board-shape-sources", "stackup", "impedance", "pcb-pours", "pcb-appearance", "zip", "vectorize",
   "pcb-text-rich", "pcb-text", "rigid-flex", "altium-rules", "pcb-draw", "component-classes", "rules", "viastack", "polygon-pour", "import-link", "source-file", "sch-import", "pcb-import",
   "io", "connectivity", "bom", "fab-outputs"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
 require("../pcb/dense-board.js");
-const A = Atrium, F = AtriumFabOutputs, DIR = path.join(__dirname, "../goldens/fab"), EMIT = process.argv.includes("--emit");
+const A = Waffle, F = WaffleFabOutputs, DIR = path.join(__dirname, "../goldens/fab"), EMIT = process.argv.includes("--emit");
 const DATE = new Date(Date.UTC(2026, 5, 15, 12));
 
 // ISO date-times (with or without a zone), bare ISO dates, and the Altium-style
 // pick-and-place header's "Date: dd/mm/yy" and "Time: hh:mm" lines.
 const normalise = text => text.replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:?\d\d)?/g, "<date>").replace(/\b\d{4}-\d\d-\d\d\b/g, "<date>")
   .replace(/^(Date:\s*)\d\d\/\d\d\/\d\d(\d\d)?/gm, "$1<date>").replace(/^(Time:\s*)\d\d:\d\d(:\d\d)?/gm, "$1<time>");
-const sha = text => AtriumSourceFile.sha256(new TextEncoder().encode(text));
+const sha = text => WaffleSourceFile.sha256(new TextEncoder().encode(text));
 const boards = {
-  sample() { const p = AtriumParts.example(); return {p, doc: p.documents.find(d => d.kind === "pcb")}; },
-  dense() { const {d, defs} = makeAtriumBenchmarkBoard(160), p = A.project("Dense"); p.documents = [d]; p.library = [...defs.values()]; return {p, doc: d}; },
+  sample() { const p = WaffleParts.example(); return {p, doc: p.documents.find(d => d.kind === "pcb")}; },
+  dense() { const {d, defs} = makeWaffleBenchmarkBoard(160), p = A.project("Dense"); p.documents = [d]; p.library = [...defs.values()]; return {p, doc: d}; },
   pidp11() {
     const fix = path.join(__dirname, "../fixtures/altium/pidp11-io-expander"), p = A.project("PiDP-11 I/O Expander");
     p.documents = []; p.library = [];
     for (const name of ["PCB-PiDP11IOExpander.PrjPcb", "PiDP11IOExpander.SchDoc", "PiDP11IOExpander.PcbDoc"]) {
-      const r = AtriumIO.read(name, new Uint8Array(fs.readFileSync(path.join(fix, name))));
+      const r = WaffleIO.read(name, new Uint8Array(fs.readFileSync(path.join(fix, name))));
       p.documents.push(...(r.documents || [])); p.library.push(...(r.library || []));
     }
-    AtriumImportLink.reconcile(p, p.documents); A.validate(p);
+    WaffleImportLink.reconcile(p, p.documents); A.validate(p);
     return {p, doc: p.documents.find(d => d.kind === "pcb")};
   }};
 // Verify the 1 nm legend grid against source integers independently of the PCB importer.
@@ -45,8 +45,8 @@ const boards = {
 function checkLegendPrecision(files) {
   const fixture = path.join(__dirname, "../fixtures/altium/pidp11-io-expander");
   const bytes = fs.readFileSync(path.join(fixture, "PiDP11IOExpander.PcbDoc"));
-  assert.equal(AtriumSourceFile.sha256(bytes), "1ff7234670ec5e20092d23ecf0cd5e7380e842ef7efff2b5cb992f53f84c9c69");
-  const source = AtriumSourceFile.open(bytes), parse = require("./gerber-compare.cjs").parseGerber;
+  assert.equal(WaffleSourceFile.sha256(bytes), "1ff7234670ec5e20092d23ecf0cd5e7380e842ef7efff2b5cb992f53f84c9c69");
+  const source = WaffleSourceFile.open(bytes), parse = require("./gerber-compare.cjs").parseGerber;
   const view = name => { const data = source.read(name + "/Data"); return new DataView(data.buffer, data.byteOffset, data.byteLength); };
   const arcs = view("Arcs6"), texts = view("Texts6"), title = 16821;
   const widths = [5, 70, 135].map(start => arcs.getInt32(start + 41, true));

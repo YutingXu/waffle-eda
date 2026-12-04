@@ -2,7 +2,7 @@
 const assert = require("node:assert/strict");
 for (const f of ["model","parts","sch-objects","hierarchy","board-shape","stackup","altium-rules","pcb-appearance","pcb-pours","polygon-pour","rules","signals"]) require(require("../support/app-source-paths.cjs").appFile(f+".js"));
 const {nativeCAD,nativeRecords,nativeRoundTrip} = require("../support/native-cad.cjs");
-const A=Atrium, S=AtriumSignals, F=AtriumFormat2, M=AtriumFormat2Model;
+const A=Waffle, S=WaffleSignals, F=WaffleFormat2, M=WaffleFormat2Model;
 const board=p=>p.documents.find(d=>d.kind==="pcb");
 {
   const project=A.validate(nativeCAD("signal-board")), b=board(project), model=S.model(project,b);
@@ -10,7 +10,7 @@ const board=p=>p.documents.find(d=>d.kind==="pcb");
   assert.deepEqual(model.stages().map(x=>x.name),["LINK","LINK_C"]);
   assert.ok(model.legacy().xSignals.length>0 && b.lengthTuning?.xSignals===undefined);
   assert.deepEqual(S.xsView(b,project).xSignals,model.legacy().xSignals);
-  assert.deepEqual(AtriumRules.netClasses(b,{project}).HS,["TX_N","TX_N_C","TX_P","TX_P_C"]);
+  assert.deepEqual(WaffleRules.netClasses(b,{project}).HS,["TX_N","TX_N_C","TX_P","TX_P_C"]);
   assert.deepEqual(nativeRoundTrip(project).signals,project.signals,"every path and intent survives native storage");
 }
 for (const name of ["sample-sensor","eco-benchmark"]) {
@@ -21,7 +21,7 @@ for (const name of ["sample-sensor","eco-benchmark"]) {
 {
   const record=nativeRecords("signal-board").manifest;
   const futureHeader={...record.header,formatVersion:"2.1"};
-  const rows=Array.from(record.records(),row=>Atrium.clone(row));
+  const rows=Array.from(record.records(),row=>Waffle.clone(row));
   const signal=rows.find(row=>row.kind==="signal"), settings=rows.find(row=>row.kind==="projectSetting"&&row.key==="signals");
   signal.value.futureField={value:1}; settings.value.future={note:"a newer signal setting"};
   const render=rows=>[F.canonical(futureHeader),...rows.map(row=>F.canonical(row))].join("\n")+"\n";
@@ -39,7 +39,7 @@ for (const name of ["sample-sensor","eco-benchmark"]) {
 }
 {
   const p=nativeCAD("signal-board"),b=board(p);
-  S.applyClasses(p,b,{netClasses:{...AtriumRules.effective(b,p).netClasses,Power:["GND","VDD"]}});
+  S.applyClasses(p,b,{netClasses:{...WaffleRules.effective(b,p).netClasses,Power:["GND","VDD"]}});
   assert.deepEqual(S.model(p,b).legacy().netClasses.Power,["GND","VDD"]);
   const saved=nativeRoundTrip(p);
   assert.deepEqual(saved.signals,p.signals);

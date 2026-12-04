@@ -2,7 +2,7 @@
 // Load only the trusted installed SI engine from its built-in extension package.
 // The browser still loads the same package through the extension sandbox.
 (() => {
-  const packages = globalThis.AtriumBuiltinExtensionPackages;
+  const packages = globalThis.WaffleBuiltinExtensionPackages;
   const files = typeof module === "object" && module.exports
     ? require("../app/extensions/packages/waffle.si.js")
     : packages?.["waffle.si"];

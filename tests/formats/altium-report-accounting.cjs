@@ -5,11 +5,11 @@
 // part is placed somewhere in the project, and dropped when it is not. Alternate footprints stay dropped.
 // Fixtures: synthetic ASCII SchDocs built below.
 const assert = require("node:assert/strict");
-globalThis.CFB = require("../../app/vendor/cfb.min.js");
+globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const name of ["model","sch-objects","hierarchy","board-shape","board-shape-sources","net-intent","signals","altium-rules","pcb-draw","component-classes","query","rules","project-rules","pcb-pours","stackup",
   "pdf-fonts","altium-typefaces","altium-ids","source-file","sch-import","pcb-import","pcb-appearance","library-import-altium",
   "sexpr","import-kicad","import-eagle","sch-appearance","import-link","io","import-rules","translator-table","translator-registry","translator-provenance","translator-adapters","translators"]) require(require("../support/app-source-paths.cjs").appFile(name+".js"));
-const T = AtriumTranslators, R = AtriumTranslatorRegistry;
+const T = WaffleTranslators, R = WaffleTranslatorRegistry;
 const encoded = (name, text) => ({name, bytes: new TextEncoder().encode(text)});
 // Records in order; a child names its owner by key and belongs to part 1 unless it says otherwise.
 function schDoc(records) {

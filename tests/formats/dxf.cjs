@@ -4,7 +4,7 @@
 // 100k-entity file.
 const assert=require("node:assert/strict");
 for(const m of ["model","board-shape","board-shape-editing","board-shape-sources","dxf"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
-const X=AtriumDXF,S=AtriumBoardShape,A=Atrium;
+const X=WaffleDXF,S=WaffleBoardShape,A=Waffle;
 const close=(a,b,eps=1e-6,m)=>assert.ok(Math.abs(a-b)<=eps,(m?m+": ":"")+a+" differs from "+b);
 // Build DXF text from [code, value] pairs.
 const dxf=(...sections)=>sections.flat().map(([c,v])=>c+"\n"+v).join("\n")+"\n0\nEOF\n";

@@ -1,8 +1,8 @@
 "use strict";
 const assert=require("node:assert/strict");
 const fs=require("node:fs");
-require("../../app/notebook/notebook-image-format.js");
-const dimensions=bytes=>AtriumNotebookImageFormat.info(bytes).extent;
+require("../../app/packages/notebook-authoring/notebook-image-format.js");
+const dimensions=bytes=>WaffleNotebookImageFormat.info(bytes).extent;
 const u16=n=>{const b=new Uint8Array(2);new DataView(b.buffer).setUint16(0,n);return b;};
 const u32=n=>{const b=new Uint8Array(4);new DataView(b.buffer).setUint32(0,n);return b;};
 function box(type,...parts){

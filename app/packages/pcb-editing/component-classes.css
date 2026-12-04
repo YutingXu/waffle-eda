@@ -1,0 +1,44 @@
+/* Component classes (component-classes.js) and dynamic connector pins (dynamic-symbol.js). */
+.cc-dialog.ui-dialog {
+  --ui-dialog-width:min(820px,calc(100vw - 32px));
+  --ui-dialog-max-height:min(86vh,680px);
+  --ui-manager-side:240px;
+  --ui-dock-width:440px;
+  z-index:var(--z-popover);
+}
+.cc-row {display:flex;align-items:center;gap:var(--s-6);min-inline-size:0}
+.cc-row-name {flex:1 1 auto;min-inline-size:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:var(--fw-medium)}
+.cc-row .ui-badge,.cc-row .ui-row-meta {flex:none}
+.cc-bar-left {display:flex;align-items:center;gap:var(--s-8);flex-wrap:wrap;min-inline-size:0}
+.cc-bar-acts {display:flex;align-items:center;gap:var(--s-4);flex:none}
+.cc-detail-title {font-size:var(--fs-13);font-weight:var(--fw-semibold);color:var(--ink)}
+.cc-map-band {padding:var(--s-12) var(--s-16) 0;flex:none}
+.cc-canvas {display:block;inline-size:100%;block-size:118px}
+.cc-filter-bar {gap:var(--s-8)}
+.cc-search {flex:0 1 260px;min-inline-size:0}
+.cc-picker {
+  display:flex;flex-direction:column;gap:var(--s-6);flex:none;
+  padding:var(--s-8) var(--s-16);border-block-end:1px solid var(--line);background:var(--soft);
+}
+.cc-picker-hd {display:flex;align-items:center;justify-content:space-between;gap:var(--s-8);font-size:var(--fs-11);font-weight:var(--fw-semibold);color:var(--muted)}
+.cc-picker-list {display:flex;flex-wrap:wrap;gap:var(--s-6);max-block-size:96px;overflow:auto}
+.cc-ro-note {font-size:var(--fs-11);color:var(--muted);flex:0 1 auto;min-inline-size:0;text-align:end}
+.cc-table td {vertical-align:middle;white-space:nowrap}
+.cc-mono {font-family:var(--mono);font-size:var(--fs-11)}
+.cc-muted {color:var(--muted)}
+.cc-table tr[aria-selected=true] td {background:color-mix(in srgb,var(--selection) 42%,var(--field));color:var(--ink)}
+.cc-status {font-size:var(--fs-11);color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cc-dialog[data-docked=true] .cc-map-band {display:none}
+.cc-dialog[data-docked=true] .ui-manager-side {max-block-size:180px}
+
+/* Dynamic connector pins (dynamic-symbol.js). */
+.ds-help {margin:0 0 8px;color:var(--muted);font-size:var(--fs-12)}
+.ds-side {color:var(--muted);font-size:var(--fs-11)}
+.ds-empty {margin:8px;color:var(--muted)}
+.ds-status {min-height:1.2em;margin:8px 0 0;color:var(--muted)}
+.ds-dialog {width:min(520px,calc(100vw - 32px))}
+.ds-head {margin:0 0 6px;font-weight:600}
+.ds-pins {display:flex;flex-direction:column;gap:4px;max-height:46vh;overflow:auto}
+.ds-row {display:grid;grid-template-columns:3em 1fr 4em auto auto;gap:6px;align-items:center}
+.ds-number {text-align:right;font-variant-numeric:tabular-nums}
+.ds-rows {display:flex;align-items:center;gap:6px;margin-top:8px}

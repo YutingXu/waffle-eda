@@ -2,11 +2,11 @@
 // Exercise the same lexer, evaluator, unit propagation and formatter as a notebook block.
 // Independent standard/table checkpoints are linked in docs/calculation-helpers.md.
 const assert = require("node:assert/strict");
-require("../../app/notebook/calculation-intent.js");
-require("../../app/notebook/calculation-core.js");
-require("../../app/analysis/calculators.js");
-require("../../app/notebook/calculation-helpers.js");
-const E = globalThis.AtriumCalculationCore, H = globalThis.AtriumCalculationHelpers;
+require("../../app/packages/calculations/calculation-intent.js");
+require("../../app/packages/calculations/calculation-core.js");
+require("../../app/packages/calculators/calculators.js");
+require("../../app/packages/calculations/calculation-helpers.js");
+const E = globalThis.WaffleCalculationCore, H = globalThis.WaffleCalculationHelpers;
 let checks = 0;
 function evaluate(text, options) {
   const r = E.evaluate(text, options);

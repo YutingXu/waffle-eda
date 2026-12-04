@@ -1,5 +1,5 @@
 "use strict";
-// One set of JLCPCB numbers (consolidation audit §7): the sourced fab presets (app/fab-presets/jlcpcb.json)
+// One set of JLCPCB numbers (consolidation audit §7): the sourced fab presets (app/packages/fab-outputs/presets/jlcpcb.json)
 // are canonical, and fab-profiles.js, the project templates and the rule-set starters read them. Before the
 // fix fab-profiles.js kept its own jlcpcb-2l (via 0.3/0.5, ring 0.1, min hole 0.2, hole-to-hole 0.45,
 // preferred width 0.2) while jlcpcb.json says 0.15/0.25, 0.05, 0.15, 0.2 and 0.25, so File › New gave a
@@ -7,8 +7,8 @@
 // retired profile id jlcpcb-4-6l keep resolving (no file-format change).
 const assert = require("node:assert/strict");
 for (const m of ["model", "connectivity", "parts", "impedance", "stackup", "viastack", "polygon-pour", "query", "altium-rules", "rules", "rule-groups", "rigid-flex",
-  "fab-presets", "fab-presets/jlcpcb", "fab-profiles", "rule-sets", "templates", "fab-presets-start"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const F = AtriumFabProfiles, FP = AtriumFabPresets, T = AtriumTemplates, RS = AtriumRuleSets, R = AtriumRules, A = Atrium;
+  "fab-presets", "packages/fab-outputs/presets/jlcpcb", "fab-profiles", "rule-sets", "templates", "fab-presets-start"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+const F = WaffleFabProfiles, FP = WaffleFabPresets, T = WaffleTemplates, RS = WaffleRuleSets, R = WaffleRules, A = Waffle;
 const COVERED = new Set(FP.ruleRecords(FP.get("jlcpcb-2l")).map(r => r.type));
 // The board's fab rules without ids that only differ by origin: what DRC checks.
 const fabRules = rules => R.normalize(rules).list.filter(r => COVERED.has(r.type) && /^fp-/.test(R.presetRuleKey(r)))

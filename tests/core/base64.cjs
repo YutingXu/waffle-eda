@@ -1,7 +1,7 @@
 "use strict";
 const assert = require("node:assert/strict");
-require("../../app/core/base64.js");
-const {encode, decode, pngDataUri} = AtriumBase64;
+require("../../app/shared/encoding-crypto/base64.js");
+const {encode, decode, pngDataUri} = WaffleBase64;
 const png1x1 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jfL8AAAAASUVORK5CYII=";
 const withPngIhdr = (w, h, {sig = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], len = 13} = {}) => {
   const bytes = new Uint8Array(24);

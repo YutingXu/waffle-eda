@@ -3,11 +3,11 @@
 // ordinary findings and no marker painter to pull in the worker's dependency.
 const assert = require("node:assert/strict");
 for (const m of ["model", "nav-common", "spatial", "connectivity", "connectivity-live", "pcb-appearance", "pcb-text", "vectorize",
-  "pcb-text-rich", "designator-place", "pcb/mask-openings", "rules", "drc", "checks", "drc-fixes", "drc-view", "problem-marks", "drc-markers", "drc-inspector", "length-tuning", "undo-store"]) {
+  "pcb-text-rich", "designator-place", "kernel/geometry/mask-openings", "rules", "drc", "checks", "drc-fixes", "drc-view", "problem-marks", "drc-markers", "drc-inspector", "length-tuning", "undo-store"]) {
   require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 }
-const V = AtriumDRCView, K = AtriumChecks, U = AtriumUndoStore, fixes = AtriumDRCFixes;
-const inspector = AtriumDRCInspector, markers = AtriumDRCMarkers, length = AtriumLength;
+const V = WaffleDRCView, K = WaffleChecks, U = WaffleUndoStore, fixes = WaffleDRCFixes;
+const inspector = WaffleDRCInspector, markers = WaffleDRCMarkers, length = WaffleLength;
 const deck = id => ({kind:"pcb", id, name:id, outline:[[-10, -10], [20, -10], [20, 20], [-10, 20]], items:[
   {kind:"track", id:"end", layer:"Top", net:"OPEN", width:.25, points:[[0, 0], [3, 0]]}
 ]});
@@ -24,20 +24,20 @@ const host = {project:() => project, doc:() => panes[0], panes:() => panes.map(d
   docById:id => project.documents.find(d => d.id === id), defs:() => defs, units:() => "mm", invalidate() {}, invalidateDocument() {},
   registerAction() {}, addRenderer(fn) {paint = fn;}, info() {},
   on(name, fn) {if (!events.has(name)) events.set(name, []); events.get(name).push(fn);},
-  connections:() => AtriumConnectivity.inspect(panes[0], defs),
+  connections:() => WaffleConnectivity.inspect(panes[0], defs),
   stageEdit(phase, key, fn) {
     const job = {key, fn}; jobs.set(key, job);
     return {cancel() {if (jobs.get(key) === job) jobs.delete(key);}};
   }};
-globalThis.AtriumStartPage = {isOpen:() => home};
-globalThis.AtriumLazy = {modules:() => ["AtriumDRCFixes"], need(name) {
-  assert.equal(name, "AtriumDRCFixes"); requested++;
+globalThis.WaffleStartPage = {isOpen:() => home};
+globalThis.WaffleLazy = {modules:() => ["WaffleDRCFixes"], need(name) {
+  assert.equal(name, "WaffleDRCFixes"); requested++;
   return new Promise(resolve => {release = () => {
-    globalThis.AtriumDRCFixes = fixes;
+    globalThis.WaffleDRCFixes = fixes;
     resolve(fixes);
   };});
 }};
-const cold = () => {delete globalThis.AtriumDRCFixes;};
+const cold = () => {delete globalThis.WaffleDRCFixes;};
 const yieldLoad = async () => {release(); await Promise.resolve();};
 const finish = () => {
   for (const job of [...jobs.values()]) {jobs.delete(job.key); job.fn(() => true, {timeRemaining:() => 100});}
@@ -45,7 +45,7 @@ const finish = () => {
 async function test() {
   install(document); cold();
   globalThis.document = {getElementById:id => id === "status-problems" ? badge : null, addEventListener() {}, removeEventListener() {}};
-  globalThis.AtriumPrefs = {registerPage() {}};
+  globalThis.WafflePrefs = {registerPage() {}};
   K.scheduler.attach(host); V.attach(host); inspector.attach(host);
   assert.equal(V.check(), null);
   assert.equal(requested, 0, "Home does not demand diagnostics");
@@ -95,7 +95,7 @@ async function test() {
   let itemReads = 0, eligibilityScans = 0, paints = 0, hits = 0;
   Object.defineProperty(document, "items", {configurable:true, get() {itemReads++; return items;}});
   findings.some = function (...args) {eligibilityScans++; return Array.prototype.some.apply(this, args);};
-  globalThis.AtriumDRCMarkers = {
+  globalThis.WaffleDRCMarkers = {
     renderFor() {paints++; return overlay;},
     groupAt() {hits++; return hit;}
   };
@@ -117,7 +117,7 @@ async function manualOnlineSelection() {
   const extras = ["netAntennae", "courtyard"];
   board.ruleCheckSelection = {online:extras, batch:[...extras, "viaStyle"]};
   panes = [board]; install(board);
-  project.rules = AtriumRules.create();
+  project.rules = WaffleRules.create();
   project.rules.list.find(r => r.type === "viaStyle").holeMin = .25;
   U.record(project);
   jobs.clear();
@@ -143,14 +143,14 @@ async function manualOnlineSelection() {
   assert.deepEqual(V.violations(board.id), complete, "the reusable seed holds the same findings");
 
   board.ruleCheckSelection.batch = [...extras, "viaStyle"];
-  globalThis.AtriumUndoStore = undefined;
+  globalThis.WaffleUndoStore = undefined;
   try {
     const withoutJournal = await V.run();
     assert.equal(hasViaStyle(withoutJournal.violations), false);
     assert.ok(K.scheduler.pending("drc", board), "a host without a journal still queues its online check");
     finish();
     assert.ok(hasViaStyle(V.violations(board.id)));
-  } finally {globalThis.AtriumUndoStore = U;}
+  } finally {globalThis.WaffleUndoStore = U;}
   console.log("PASS manual batch selection restores online-only findings through the scheduler");
 }
 async function manualPublicationContinues() {
@@ -160,20 +160,23 @@ async function manualPublicationContinues() {
   const extras = ["netAntennae", "courtyard"];
   board.ruleCheckSelection = {online:extras, batch:[...extras, "viaStyle"]};
   panes = [board]; install(board);
-  const R = AtriumRules;
+  const R = WaffleRules;
   project.rules = R.create();
   project.rules.list.find(r => r.type === "viaStyle").holeMin = .25;
   project.rules.list.push({id:"length", type:"length", name:"Trace length", comment:"", enabled:true,
-    priority:1, scope:AtriumDesignQueryRecord.selector("all"), max:20});
+    priority:1, scope:WaffleDesignQueryRecord.selector("all"), max:20});
   U.record(project);
   emit("document");
 
-  const savedLazy = globalThis.AtriumLazy;
-  globalThis.AtriumDRCMarkers = markers;
-  let releaseLength;
-  globalThis.AtriumLazy = {modules:() => ["AtriumLength"], need(name) {
-    assert.equal(name, "AtriumLength");
-    return new Promise(resolve => {releaseLength = () => {globalThis.AtriumLength = length; resolve(length);};});
+  const savedLazy = globalThis.WaffleLazy;
+  globalThis.WaffleDRCMarkers = markers;
+  let releaseLength, lengthFails = true, manualNotes;
+  globalThis.WaffleLazy = {modules:() => ["WaffleLength"], need(name) {
+    assert.equal(name, "WaffleLength");
+    // Manual DRC loads the length module its rules use first. Here that load fails once: the
+    // manual check still completes and notes the missing module, and does not ask again.
+    if (lengthFails) {lengthFails = false; return Promise.reject(Error("Injected length load failure"));}
+    return new Promise(resolve => {releaseLength = () => {globalThis.WaffleLength = length; resolve(length);};});
   }};
   const publish = () => ({count:K.problemReport(project).total, busy:badge["aria-busy"], status:badge.textContent,
     state:badge.dataset.state, pending:K.meta(board.id, "drc")?.pending, inspector:inspector.current()});
@@ -181,10 +184,11 @@ async function manualPublicationContinues() {
   const stop = K.on(() => held.push(publish()));
   const visible = () => V.violations(board.id);
   async function start() {
-    delete globalThis.AtriumLength;
+    delete globalThis.WaffleLength;
     releaseLength = null;
     jobs.clear();
-    await V.run();
+    manualNotes = (await V.run()).notes;
+    assert.equal(releaseLength, null, "Manual DRC does not wait on a module that failed to load");
     const original = visible();
     const width = original.find(v => v.type === "width");
     assert.ok(width, "manual result includes the narrow track");
@@ -203,6 +207,7 @@ async function manualPublicationContinues() {
   }
   try {
     const {before, original, width} = await start();
+    assert.ok(manualNotes.some(n => /length module/.test(n)), "the manual result notes the module it ran without");
     finish();
     await Promise.resolve();
     assert.deepEqual(publish(), before, "Problems and the open inspector survive the same-stamp wait");
@@ -240,13 +245,13 @@ async function manualPublicationContinues() {
     assert.ok(!visible().some(v => v.type === "width"), "the interrupted follow-up cannot republish the obsolete width finding");
   } finally {
     stop(); inspector.close();
-    globalThis.AtriumLength = length; globalThis.AtriumLazy = savedLazy;
-    delete globalThis.document; delete globalThis.AtriumPrefs;
+    globalThis.WaffleLength = length; globalThis.WaffleLazy = savedLazy;
+    delete globalThis.document; delete globalThis.WafflePrefs;
   }
   console.log("PASS manual DRC rows, Problems and the open inspector persist through a same-revision recheck");
 }
 async function stagedColdShorts() {
-  const board = deck("cold-shorts"), R = AtriumRules, live = AtriumConnectivityLive;
+  const board = deck("cold-shorts"), R = WaffleRules, live = WaffleConnectivityLive;
   board.outline = [[-10,-10], [200,-10], [200,300], [-10,300]];
   board.items[0].width = .07;
   const cross = {kind:"track", id:"cross", layer:"Top", net:"SHORT", width:.25, points:[[1,-1],[1,1]]};
@@ -261,7 +266,7 @@ async function stagedColdShorts() {
   const original = R.drc;
   let rulesPasses = 0;
   R.drc = (...args) => {rulesPasses++; return original(...args);};
-  globalThis.AtriumConnectivityLive = {...live, *stages(...args) {
+  globalThis.WaffleConnectivityLive = {...live, *stages(...args) {
     starts++;
     const work = live.stages(...args);
     let completed = false;
@@ -333,16 +338,16 @@ async function stagedColdShorts() {
   } finally {
     inspector.close();
     delete globalThis.document;
-    globalThis.AtriumConnectivityLive = live; R.drc = original;
+    globalThis.WaffleConnectivityLive = live; R.drc = original;
   }
   console.log("PASS cold Online DRC yields during connectivity, cancels stale work and publishes the complete findings");
 }
 function checkRuleScopes() {
   const app = require("../support/app-source-paths.cjs").appFile;
-  const saved = globalThis.AtriumLazy;
+  const saved = globalThis.WaffleLazy;
   require(app("lazy.js")); require(app("project-rules.js")); require(app("polygon-pour.js"));
-  const lazy = globalThis.AtriumLazy, reader = globalThis.AtriumDesignQueryRecord;
-  globalThis.AtriumDesignQueryRecord=undefined;
+  const lazy = globalThis.WaffleLazy, reader = globalThis.WaffleDesignQueryRecord;
+  globalThis.WaffleDesignQueryRecord=undefined;
   const simple = {languageVersion:1, bindings:[], source:" Object "};
   const scope = {languageVersion:1, bindings:[], source:"track where width < 2 mm"};
   const scoped = (where, extra) => ({version:2, list:[{type:"clearance", scope:where, ...extra}]});
@@ -355,16 +360,21 @@ function checkRuleScopes() {
   ];
   try {
     for (const [rules, eager, detached] of cases) {
-      globalThis.AtriumLazy=lazy;
-      assert.equal(lazy.validatorsFor({rules, documents:[]}).includes("AtriumDesignQuery"), eager);
-      assert.equal(AtriumPolygonPour.queryPending(deck("scope"), {rules}), eager, "eager " + JSON.stringify(rules));
-      globalThis.AtriumLazy=undefined;
-      assert.equal(AtriumPolygonPour.queryPending(deck("scope"), {rules}), detached, "detached " + JSON.stringify(rules));
+      globalThis.WaffleLazy=lazy;
+      assert.equal(lazy.validatorsFor({rules, documents:[]}).includes("WaffleDesignQuery"), eager);
+      assert.equal(WafflePolygonPour.queryPending(deck("scope"), {rules}), eager, "eager " + JSON.stringify(rules));
+      globalThis.WaffleLazy=undefined;
+      assert.equal(WafflePolygonPour.queryPending(deck("scope"), {rules}), detached, "detached " + JSON.stringify(rules));
     }
     assert.equal(lazy.needsRuleQuery(cases[0][0], "schematic"), false);
-    globalThis.AtriumDesignQueryRecord=reader;
-    assert.equal(AtriumPolygonPour.queryPending(deck("scope"), {rules:cases.at(-1)[0]}), true);
-  } finally { globalThis.AtriumLazy=saved; globalThis.AtriumDesignQueryRecord=reader; }
+    globalThis.WaffleDesignQueryRecord=reader;
+    assert.equal(WafflePolygonPour.queryPending(deck("scope"), {rules:cases.at(-1)[0]}), true);
+  } finally { globalThis.WaffleLazy=saved; globalThis.WaffleDesignQueryRecord=reader; }
   console.log("PASS rule scopes: cold validators and detached pour retain version, disabled-set and severity policy");
 }
-test().then(manualOnlineSelection).then(manualPublicationContinues).then(stagedColdShorts).then(checkRuleScopes).then(() => { console.log("SHIM-OK"); }, e => { console.error(e); if (typeof process !== "undefined") process.exitCode = 1; });
+let completed = false;
+// A scenario waiting on a promise that never settles would otherwise end the process quietly.
+if (typeof process !== "undefined") process.on("exit", () => {
+  if (!completed && !process.exitCode) {console.error("drc-demand stopped before its last scenario"); process.exitCode = 1;}
+});
+test().then(manualOnlineSelection).then(manualPublicationContinues).then(stagedColdShorts).then(checkRuleScopes).then(() => { completed = true; console.log("SHIM-OK"); }, e => { console.error(e); if (typeof process !== "undefined") process.exitCode = 1; });

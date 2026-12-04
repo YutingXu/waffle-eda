@@ -41,15 +41,14 @@ def coverage(project, pdf, identity, definition):
         "list-annotations": ({"id":identity}, "read"),
         "snip": (crop, "plan"),
     }
-    descriptor = json.loads((ROOT / "app/automation/descriptors/datasheets.json").read_text())
+    descriptor = json.loads((ROOT / "app/shell/commands-keymap/descriptors/datasheets.json").read_text())
     kinds = {entry["id"]:entry["kind"] for entry in descriptor["commands"]}
     assert set(cases) == set(kinds)
     prior = A["authored_files"](project.parent)
     modes = {}
-    flags = ("--enable-butter","datasheets","--datasheet-input","benchmark=" + str(pdf))
-    with A["Stdio"](A["server"](project)) as disabled, A["Stdio"](A["server"](project,*flags)) as client:
+    flags = ("--datasheet-input","benchmark=" + str(pdf))
+    with A["Stdio"](A["server"](project,*flags)) as client:
         for name,(args,mode) in cases.items():
-            assert run(disabled,name,args,mode,True)["code"] == "butter_disabled"
             command = "butter.datasheets." + name
             unavailable = name == "snip" and not os.environ.get("WAFFLE_PDF_CANVAS_ROOT")
             call = {"command":command,"args":args,"mode":mode}
@@ -58,10 +57,10 @@ def coverage(project, pdf, identity, definition):
                                  text=True,capture_output=True,timeout=25)
             if unavailable:
                 assert result["code"] == "pdf_raster_unavailable" and cli.returncode == 1
-                modes[name] = ["off"]
+                modes[name] = []
             else:
                 assert cli.returncode == 0 and result["command"] == command and json.loads(cli.stdout)["command"] == command, cli.stderr
-                modes[name] = ["off",mode,"cli" + mode.title()]
+                modes[name] = [mode,"cli" + mode.title()]
             if kinds[name] in ("edit","output"):
                 assert run(client,name,args,"write",True)["code"] == "write_not_allowed"
                 modes[name].append("denied")
@@ -82,16 +81,16 @@ def coverage(project, pdf, identity, definition):
 def verify_portable(project, digest, original):
     code = r'''
 const fs = require("node:fs/promises"), path = require("node:path"), assert = require("node:assert/strict");
-for (const name of ["core/model","project/source-file","formats/sexpr","project/revisions",
-  "formats/format-2-codec","formats/format-2-units","formats/format-2-values","formats/format-2-model",
-  "formats/format-2-closure","formats/import-sidecars","core/zip","project/project-archive"]) {
+for (const name of ["kernel/model/model","kernel/format2/source-file","shared/parsers/sexpr","packages/history-diff-merge/revisions",
+  "kernel/format2/format-2-codec","kernel/format2/format-2-units","kernel/format2/format-2-values","kernel/format2/format-2-model",
+  "kernel/format2/format-2-closure","packages/translator-worker/import-sidecars","shared/encoding-crypto/zip","shell/project-io-staging/project-archive"]) {
   require("./app/"+name+".js");
 }
 (async () => {
   const [manifest, original, digest] = process.argv.slice(1);
-  const file="assets/"+digest, archive=AtriumProjectArchive;
-  const read = async member => member === AtriumImportSidecars.IGNORE
-    ? new TextEncoder().encode(AtriumImportSidecars.ignoreText) : fs.readFile(path.join(path.dirname(manifest), member));
+  const file="assets/"+digest, archive=WaffleProjectArchive;
+  const read = async member => member === WaffleImportSidecars.IGNORE
+    ? new TextEncoder().encode(WaffleImportSidecars.ignoreText) : fs.readFile(path.join(path.dirname(manifest), member));
   const checked = await archive.verifyClosure({manifestPath:path.basename(manifest),read});
   assert.ok(checked.members.some(member=>member.path===file));
   const portable = await archive.archive({...checked,read});
@@ -114,6 +113,7 @@ def fixture(root):
 
 
 def main():
+    subprocess.run(["node", "tests/notebook/datasheet-search.mjs"], cwd=ROOT, check=True, timeout=60)
     with tempfile.TemporaryDirectory(prefix="waffle-datasheets-") as scratch:
         top = Path(scratch).resolve()
         os.environ["XDG_CACHE_HOME"] = str(top / "private-cache")
@@ -127,11 +127,10 @@ def main():
         root = top / "reference"
         project = fixture(root)
         initial = A["authored_files"](root)
-        with A["Stdio"](A["server"](project)) as disabled:
-            assert run(disabled, "list", denied=True)["code"] == "butter_disabled"
+        with A["Stdio"](A["server"](project)) as default_client:
+            assert run(default_client, "list")["total"] == 0
         assert not Path(os.environ["XDG_CACHE_HOME"]).exists()
-        with A["Stdio"](A["server"](project, *FLAGS, "--enable-butter", "links",
-                                    "--datasheet-input", "benchmark=" + str(pdf))) as client:
+        with A["Stdio"](A["server"](project, "--allow-write", "--datasheet-input", "benchmark=" + str(pdf))) as client:
             assert run(client, "list")["total"] == 0
             assert run(client, "reference", {"path": str(pdf)}, "write", True)["code"] == "invalid_arguments"
             assert run(client, "reference", {"grant": "foreign"}, "write", True)["code"] == "datasheet_grant_required"
@@ -161,6 +160,8 @@ def main():
             link = data(run(client, "assign-part", {"id":identity,"definitionId":existing["def_id"]}, "write"), "record")
             assert link["target"]["objectId"] == identity and link["target"]["fragment"] == "datasheet:page=1"
             assert [r["page"] for r in data(run(client, "search", {"id": identity, "query": "ground", "maxPages": 2}), "matches")] == [1]
+            resumed = run(client, "search", {"id": identity, "query": "ground", "start": 1, "offset": 1, "maxPages": 2})
+            assert resumed["nextPage"] == 3 and resumed["nextOffset"] == 0 and data(resumed, "matches") == []
             url = data(run(client, "page-link", {"id": identity, "page": 1}), "url")
             assert url.endswith(identity + "#datasheet:page=1")
             page_three = data(run(client,"page-link",{"id":identity,"page":3}),"url")

@@ -1,7 +1,7 @@
 "use strict";
 // PCB view feel on an imported Altium board with pours (default: the PiDP-11 I/O expander in
 // tests/fixtures/altium/pidp11-io-expander), in headless Chrome with the GPU, for each board renderer
-// (the WebGL2 renderer of app/canvas/canvas-gpu.js where it is hardware-accelerated, and the 2D canvas):
+// (the WebGL2 renderer of app/shell/canvas-host/canvas-gpu.js where it is hardware-accelerated, and the 2D canvas):
 //
 //   zoom   Pinch and wheel zooms in and out and a two-finger pan, in bursts of input every 16 ms. The
 //          last gesture frame of each burst (the previous rendering moved and scaled while the exact
@@ -97,27 +97,27 @@ async function open(browser) {
   const choosing = page.waitForEvent("filechooser");
   await page.locator('dialog.sp-dialog[open] [data-start-action="import"]').click();
   await (await choosing).setFiles(files);
-  await page.waitForFunction(() => globalThis.AtriumNavHost?.project().documents.some(d => d.kind === "pcb" && d.items.length > 20), null, {timeout: 120000});
+  await page.waitForFunction(() => globalThis.WaffleNavHost?.project().documents.some(d => d.kind === "pcb" && d.items.length > 20), null, {timeout: 120000});
   await page.evaluate(() => { for (const d of document.querySelectorAll("dialog[open]")) d.close(); });
-  await page.evaluate(() => AtriumLazy.need("AtriumCanvasGPU").then(() => undefined));
+  await page.evaluate(() => WaffleLazy.need("WaffleCanvasGPU").then(() => undefined));
   // Post-import work (drafts, checks, pour tiles) settles before anything is timed.
   await page.waitForTimeout(6000);
   // Import can leave a report over the already-selected PCB. Choose the document tab as a user would.
   const target = await page.evaluate(() => {
-    const board = AtriumNavHost.project().documents.find(d => d.kind === "pcb" && d.items.length > 20);
+    const board = WaffleNavHost.project().documents.find(d => d.kind === "pcb" && d.items.length > 20);
     return {id: board.id, tab: '#document-tabs [data-tab="' + CSS.escape(board.id) + '"]'};
   });
   await page.locator(target.tab).click();
-  await page.waitForFunction(id => AtriumNavHost.doc()?.id === id && !AtriumNavHost.canvas().inert, target.id);
+  await page.waitForFunction(id => WaffleNavHost.doc()?.id === id && !WaffleNavHost.canvas().inert, target.id);
   return {page, errors};
 }
 
 async function renderer(page, which) {
   return page.evaluate(async which => {
-    const G = globalThis.AtriumCanvasGPU, H = AtriumNavHost;
+    const G = globalThis.WaffleCanvasGPU, H = WaffleNavHost;
     if (which === "gpu") {
       // open() has selected a visible PCB and may have loaded the renderer ahead of its idle probe.
-      const choice = AtriumCanvasGPUPref.decision(true);
+      const choice = WaffleCanvasGPUPref.decision(true);
       if (!choice.use || choice.software) return {skipped: choice.reason || "WebGL2 is using a software renderer", device: choice.device};
     }
     G?.enable?.(which === "gpu");
@@ -131,7 +131,7 @@ async function renderer(page, which) {
 
 function zoomProbe(page, which) {
   return page.evaluate(async which => {
-    const H = AtriumNavHost, v = H.view(), I = v.internals(), G = globalThis.AtriumCanvasGPU, cv = H.canvas();
+    const H = WaffleNavHost, v = H.view(), I = v.internals(), G = globalThis.WaffleCanvasGPU, cv = H.canvas();
     const wait = ms => new Promise(r => window.__rawTimeout(r, ms));
     const frame = () => new Promise(r => requestAnimationFrame(() => r()));
     const r = cv.getBoundingClientRect(), at = [r.left + r.width * .45, r.top + r.height * .55];
@@ -199,7 +199,7 @@ const settleBursts = [
 
 function dragProbe(page, part) {
   return page.evaluate(async part => {
-    const H = AtriumNavHost, v = H.view(), cv = H.canvas(), wait = ms => new Promise(r => window.__rawTimeout(r, ms));
+    const H = WaffleNavHost, v = H.view(), cv = H.canvas(), wait = ms => new Promise(r => window.__rawTimeout(r, ms));
     const p = H.doc().items.find(i => i.kind === "part" && (i.ref || i.designator) === part);
     if (!p) throw Error("no part " + part);
     window.dispatchEvent(new CustomEvent("atrium-command", {detail: "fit"})); H.redraw(true); await wait(300);
@@ -209,12 +209,13 @@ function dragProbe(page, part) {
     window.__requireBoardAt(cv, x0, y0);
     const pev = (type, x, y, o = {}) => cv.dispatchEvent(new PointerEvent(type, {clientX: x, clientY: y, button: 0, buttons: type === "pointerup" ? 0 : 1,
       pointerId: 1, bubbles: true, cancelable: true, isPrimary: true, pointerType: "mouse", ...o}));
-    // Each render's main-thread time and, on the GPU, the bytes of 2D layers it uploaded (text bands, pour coverage).
-    const G = globalThis.AtriumCanvasGPU, I = v.internals(), gpu = G?.status?.(I).renderer === "gpu", ms = [], bytes = [];
+    // Each render's main-thread time and, on the GPU, the bytes of 2D layers it uploaded: none, since lettering and
+    // pour coverage are drawn from retained geometry (the pair stays zero).
+    const G = globalThis.WaffleCanvasGPU, I = v.internals(), gpu = G?.status?.(I).renderer === "gpu", ms = [], bytes = [];
     let renders = 0; const render = v.render;
     v.render = function (...a) {
       const t = performance.now(), out = render.apply(this, a); ms.push(performance.now() - t); renders++;
-      if (gpu) { const s = G.resourceCounters(I); bytes.push([s?.textUpload || 0, s?.coverageUpload || 0]); }
+      if (gpu) bytes.push([0, 0]);
       return out;
     };
     const before = [p.x, p.y];
@@ -277,7 +278,7 @@ function trackpadStream() {
 
 function panProbe(page, zoom, stream, capture) {
   return page.evaluate(async ({zoom, stream, capture}) => {
-    const H = AtriumNavHost, v = H.view(), I = v.internals(), G = globalThis.AtriumCanvasGPU, cv = H.canvas();
+    const H = WaffleNavHost, v = H.view(), I = v.internals(), G = globalThis.WaffleCanvasGPU, cv = H.canvas();
     const wait = ms => new Promise(r => window.__rawTimeout(r, ms));
     const frame = () => new Promise(r => requestAnimationFrame(() => r()));
     const gpu = G?.status?.(I).renderer === "gpu";

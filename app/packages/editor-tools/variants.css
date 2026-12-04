@@ -1,0 +1,49 @@
+/* Assembly variants: status-bar switcher and the Variant Management dialog. Colours come from theme tokens. */
+.statusbar .variant-switch {display:flex;align-items:center;height:100%}
+.statusbar .variant-switch[hidden] {display:none}
+.statusbar .variant-switch-label {display:none}
+.statusbar .variant-switch select {field-sizing:content;max-inline-size:112px;text-overflow:ellipsis;cursor:default}
+.statusbar .variant-switch.has-variant select {color:var(--ink)}
+@media (max-width:620px) {.statusbar .variant-switch select {max-width:11ch}}
+
+.variants-dialog.ui-dialog {
+  --ui-dialog-width:min(880px,calc(100vw - 32px));
+  --ui-dialog-max-height:min(86vh,720px);
+  --ui-manager-side:240px;
+}
+.variants-dialog [hidden] {display:none !important}
+.variants-dialog textarea {resize:vertical;inline-size:100%}
+.variants-dialog input[type=checkbox] {margin:0}
+
+.vr-row {display:flex;align-items:center;gap:var(--s-6);min-inline-size:0}
+.vr-row-name {flex:1 1 auto;min-inline-size:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:var(--fw-medium)}
+.vr-row .ui-badge,.vr-row .ui-row-meta {flex:none}
+.vr-bar-left {display:flex;align-items:center;gap:var(--s-8);flex-wrap:wrap;min-inline-size:0}
+.vr-bar-right {display:flex;align-items:center;gap:var(--s-6);flex-wrap:wrap}
+.vr-title {font-size:var(--fs-13);font-weight:var(--fw-semibold);color:var(--ink)}
+.vr-search {inline-size:176px;min-inline-size:120px}
+
+.variants-panel {
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:var(--s-8) var(--s-12);align-items:start;
+  flex:none;padding:var(--s-12) var(--s-16);border-block-end:1px solid var(--line);background:var(--soft);
+}
+.variants-panel > strong {grid-column:1 / -1;font-size:var(--fs-12)}
+.variants-field {display:flex;flex-direction:column;gap:var(--s-4);font-size:var(--fs-11);color:var(--muted)}
+.variants-field small {font-size:var(--fs-10)}
+.variants-panel-actions {grid-column:1 / -1;display:flex;justify-content:flex-end;gap:var(--s-6)}
+.variants-confirm {grid-column:1 / -1;display:flex;align-items:center;gap:var(--s-8);font-size:var(--fs-12)}
+.variants-confirm span {flex:1 1 auto}
+
+.vr-table td {vertical-align:middle;white-space:nowrap}
+.vr-table tr[aria-selected=true] td {background:color-mix(in srgb,var(--selection) 42%,var(--field));color:var(--ink)}
+.vr-table tr[data-diff=true] td {background:var(--tint-warning)}
+.vr-mono {font-family:var(--mono);font-size:var(--fs-11)}
+.vr-muted {color:var(--muted)}
+.vr-state {display:inline-flex;align-items:center;gap:var(--s-4)}
+
+.vr-compare-pane {display:flex;flex-direction:column;flex:1 1 auto;min-block-size:0;overflow:hidden;background:var(--surface)}
+.vr-cmp-bar {display:flex;align-items:center;gap:var(--s-8);flex-wrap:wrap}
+.vr-cmp-bar select {inline-size:150px}
+.vr-lbl {font-size:var(--fs-11);color:var(--muted);white-space:nowrap}
+.vr-bulk {display:flex;align-items:center;gap:var(--s-6);flex-wrap:wrap}
+.vr-status {font-size:var(--fs-11);color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

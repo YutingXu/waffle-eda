@@ -2,15 +2,15 @@
 // Navigation and verification modules, headless: command palette search, cross-probe
 // resolution, Nets panel summary, PCB List bulk edit, online DRC, shortcut contexts.
 const assert=require("node:assert/strict");
-require("../../app/core/model.js");require("../../app/library/parts.js");require("../../app/formats/import-link.js");require("../../app/checks/connectivity.js");
-require("../../app/checks/rules.js");require("../../app/checks/drc.js");require("../../app/editor/keymap.js");require("../../app/pcb/length-tuning.js");
-require("../../app/editor/keymap-editor.js");
-require("../../app/editor/nav-common.js");require("../../app/editor/palette.js");require("../../app/editor/crossprobe.js");
-require("../../app/checks/drc-view.js");require("../../app/editor/nets-panel.js");require("../../app/pcb/pcb-list.js");
+require("../../app/kernel/model/model.js");require("../../app/packages/library/parts.js");require("../../app/packages/translator-worker/import-link.js");require("../../app/packages/connectivity/connectivity.js");
+require("../../app/packages/drc/rules.js");require("../../app/packages/drc/drc.js");require("../../app/shell/commands-keymap/keymap.js");require("../../app/packages/pcb-routing/length-tuning.js");
+require("../../app/shell/commands-keymap/keymap-editor.js");
+require("../../app/shell/workbench/nav-common.js");require("../../app/shell/palette-search/palette.js");require("../../app/shell/navigation/crossprobe.js");
+require("../../app/packages/drc/drc-view.js");require("../../app/shell/navigation/nets-panel.js");require("../../app/packages/pcb-editing/pcb-list.js");
 require("../support/drc-geometry.cjs");
-const A=Atrium,C=AtriumNavCommon,P=AtriumPalette,X=AtriumCrossProbe,N=AtriumNetsPanel,L=AtriumPCBList,D=AtriumDRCView;
+const A=Waffle,C=WaffleNavCommon,P=WafflePalette,X=WaffleCrossProbe,N=WaffleNetsPanel,L=WafflePCBList,D=WaffleDRCView;
 const now=()=>globalThis.performance?.now?.()??Date.now();
-const project=AtriumParts.example(),defs=new Map(project.library.map(d=>[d.id,d]));
+const project=WaffleParts.example(),defs=new Map(project.library.map(d=>[d.id,d]));
 const sch=project.documents.find(d=>d.kind==="schematic"),pcb=project.documents.find(d=>d.kind==="pcb");
 const part=(d,ref)=>d.items.find(i=>i.kind==="part"&&i.ref===ref);
 
@@ -33,7 +33,7 @@ assert.equal(P.search(entries,"tools")[0].key,"cmd:drc","detail text matches too
 assert.equal(P.search(entries,"",{recent:["cmd:nets"]})[0].key,"cmd:nets","recently used first");
 assert.equal(P.search(entries,"design",{recent:["cmd:rules"]})[0].key,"cmd:rules","recent boosts ranking");
 // Every keymap command is offered, extension commands included.
-AtriumKeymap.registerCommand({id:"ext.hello",title:"Say hello",run(){}});
+WaffleKeymap.registerCommand({id:"ext.hello",title:"Say hello",run(){}});
 P.attach({doc:()=>pcb,registerAction(){},on(){}});
 const cmds=P.entries(">");
 assert.ok(cmds.some(e=>e.label==="Say hello"),"registered commands appear automatically");
@@ -84,12 +84,12 @@ assert.deepEqual(X.mirror(project,defs,sch.id,[u1s.id,part(sch,"R1").id],pcb.id)
 assert.ok(X.mirror(project,defs,pcb.id,[vin.id],sch.id).includes(wire.id));
 
 // ------------------------------------------------------------ Nets panel summary
-const conn=AtriumConnectivity.inspect(pcb,defs);
+const conn=WaffleConnectivity.inspect(pcb,defs);
 let rows=N.summary(pcb,defs,{connections:conn,classes:{Power:["VIN","GND"],"All Nets":["VIN"]}});
 const vinRow=rows.find(x=>x.name==="VIN");
 assert.equal(vinRow.cls,"Power");assert.ok(vinRow.nodes>=2);assert.equal(typeof vinRow.unrouted,"number");
 assert.equal(rows.reduce((n,x)=>n+x.unrouted,0),conn.airwires.length,"unrouted counts add up to the ratsnest");
-const lengths=AtriumRules.netLengths(pcb,defs);
+const lengths=WaffleRules.netLengths(pcb,defs);
 rows=N.summary(pcb,defs,{connections:conn,lengths});
 assert.ok(Math.abs(rows.find(x=>x.name==="VIN").length-lengths.get("VIN").length)<1e-9,"routed length");
 assert.deepEqual(rows.map(x=>x.name),[...rows.map(x=>x.name)].sort(new Intl.Collator("en",{numeric:true}).compare),"sorted naturally");
@@ -138,8 +138,8 @@ const label=sheet.items.find(i=>i.kind==="netlabel");
 if(label){assert.equal(L.apply(sheet,defs,[label.id],"name","NEWNET").changed,1);assert.equal(label.text,"NEWNET");}
 
 // ------------------------------------------------------------ DRC → Messages, online DRC
-const rules=AtriumRules.defaults();
-const full=AtriumRules.drc(pcb,defs,rules);
+const rules=WaffleRules.defaults();
+const full=WaffleRules.drc(pcb,defs,rules);
 const msgs=D.toMessages(full,{doc:pcb,unit:"mm"});
 assert.equal(msgs.filter(m=>m.drc).length,full.violations.length);
 assert.ok(msgs.some(m=>m.source==="Rule summary"),"rule summary rows");
@@ -160,7 +160,7 @@ o=eng.update(work,defs,rules);
 assert.equal(o.mode,"incremental");assert.equal(o.dirty,1);
 assert.ok(o.violations.length>base,"the edit is flagged");
 assert.ok(o.violations.some(v=>v.id===tr.id||v.otherId===tr.id));
-const fresh=AtriumRules.drc(work,defs,rules,{types:eng.types()});
+const fresh=WaffleRules.drc(work,defs,rules,{types:eng.types()});
 const key=v=>v.ruleId+"|"+[v.id,v.otherId].sort().join("/");
 assert.deepEqual([...new Set(o.violations.map(key))].sort(),[...new Set(fresh.violations.map(key))].sort(),"incremental result equals a full run");
 console.log("online DRC: incremental "+o.ms.toFixed(2)+" ms ("+o.checked+" of "+work.items.length+" objects re-checked)");
@@ -170,7 +170,7 @@ o=eng.update(work,defs,rules);assert.equal(o.violations.length,base,"undoing the
 assert.notEqual(D.signature({kind:"track",points:[[0,0],[1,1]]}),D.signature({kind:"track",points:[[0,0],[1,2]]}));
 
 // ------------------------------------------------------------ shortcut contexts in words (keymap patch)
-const KM=AtriumKeymap;
+const KM=WaffleKeymap;
 if(KM.describeWhen){
   assert.equal(KM.describeWhen("pcb && routing"),"On boards, while routing");
   assert.equal(KM.describeWhen("!placing && selection"),"Not placing, something selected");
@@ -188,8 +188,8 @@ if(KM.describeWhen){
 
 // The navigation consumers share net geometry during a committed editor revision.
 {
-  require("../../app/history/undo-store.js");
-  const U=AtriumUndoStore, p=A.project("Net navigation",[{id:"driver",footprint:{pads:[
+  require("../../app/kernel/transactions/undo-store.js");
+  const U=WaffleUndoStore, p=A.project("Net navigation",[{id:"driver",footprint:{pads:[
     {number:"1",x:0,y:0,w:1,h:1}, {number:"2",x:2,y:0,w:1,h:1,net:"Pad fallback"}
   ]}}]);
   const [sheet,board]=p.documents, second=A.sheet("pcb","Second board");

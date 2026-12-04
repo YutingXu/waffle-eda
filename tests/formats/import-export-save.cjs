@@ -4,20 +4,20 @@
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
 for (const m of ['model','i18n','i18n-core','translator-table','translator-registry','import-export','import-link']) require(require("../support/app-source-paths.cjs").appFile(m+'.js'));
 const cleanup = require('../support/import-worker.cjs')({client:true});
-const E = AtriumImportExport, C = AtriumTranslatorClient;
+const E = WaffleImportExport, C = WaffleTranslatorClient;
 const root = path.join(__dirname,'../fixtures/import'), bytes = name => new Uint8Array(fs.readFileSync(path.join(root,name)));
 const file = {name:'demo.kicad_pcb',bytes:bytes('demo.kicad_pcb')};
 async function test() {
   const original = await C.import([file]), p = original.model, board = p.documents[0];
-  const placeholder = AtriumImportLink.placeholder('schematic','Schematic'); p.documents.push(placeholder);
+  const placeholder = WaffleImportLink.placeholder('schematic','Schematic'); p.documents.push(placeholder);
   const wire = board.items.find(i => i.kind === 'track'); assert.ok(wire);
   let revision=0, open=true, target=null, cancel=false, duringReview, duringWrite;
   const session = {sourceKey:'verified-demo',name:'Demo',sourceFile:file,sourceFiles:[file],translator:original.report.translator,
     entry:original,current:()=>open,revision:()=>revision};
   p.bomViews = [{id:'bench',name:'Bench purchasing'}];
   const reviewed = [], writes = [], remembers=[];
-  globalThis.AtriumImportSaveView = {async report(o) { reviewed.push(o); duringReview?.(); return {proceed:!cancel,remember:true}; }};
-  globalThis.AtriumHost = {platform:'test', recalledImportExport:async()=>target,
+  globalThis.WaffleImportSaveView = {async report(o) { reviewed.push(o); duringReview?.(); return {proceed:!cancel,remember:true}; }};
+  globalThis.WaffleHost = {platform:'test', recalledImportExport:async()=>target,
     async writeImportExport(request){
       assert.strictEqual(request.file,file); assert.strictEqual(request.sources[0],file);
       if (request.destination) assert.equal(request.destination,target.destination);
@@ -37,8 +37,8 @@ async function test() {
   assert.ok(!before.lost.some(row=>row.label==='Output job'));
   assert.ok(!before.kept.some(row=>row.label==='Schematic document'));
   assert.ok(!before.kept.some(row=>row.label.startsWith('KiCad ')));
-  assert.ok(writes[0].files.some(f=>f.name.endsWith('.kicad_pro')));
-  const primary = write => write.files.find(f=>f.name.endsWith('.kicad_pcb'));
+  assert.ok(!writes[0].files && writes[0].name.endsWith('.kicad_pcb') && writes[0].bytes instanceof Uint8Array);
+  const primary = write => write.files ? write.files.find(f=>f.name.endsWith('.kicad_pcb')) : {name:write.name,bytes:write.bytes};
   const savedTrack = async row => (await C.import([{name:row.name,bytes:row.bytes}])).model.documents[0].items.find(i=>i.kind==='track');
   const firstTrack=await savedTrack(primary(writes[0])); assert.equal(firstTrack.width,wire.width);
   wire.width = .729; revision++;
@@ -46,15 +46,21 @@ async function test() {
   assert.equal(second.status,'exported');assert.equal(writes.length,2);assert.equal(reviewed.length,previouslyReviewed);
   assert.equal(writes[1].destination,'separate-grant');assert.equal((await savedTrack(primary(writes[1]))).width,.729);
   assert.equal(remembers.length,1); assert.equal(new TextDecoder().decode(file.bytes),fs.readFileSync(path.join(root,file.name),'utf8'));
+  // Multi-file KiCad projects keep ZIP output with .kicad_pro.
+  const multiSession={...session,sourceKey:'verified-multi',sourceFiles:[file,{name:'demo.kicad_pro',bytes:new TextEncoder().encode('{}')}]};
+  const multiWrite=await E.exportImported({session:multiSession,project:p,choice:'export'});
+  assert.equal(multiWrite.status,'exported');
+  assert.ok(writes.at(-1).files.some(f=>f.name.endsWith('.kicad_pro')));
+  writes.pop(); target={destination:'separate-grant',name:'Demo export'};
   duringWrite=()=>revision++;
   const third=await E.exportImported({session,project:p});assert.equal(third.revision,revision-1);duringWrite=null;
   const duplicate=await Promise.all([E.exportImported({session,project:p}),E.exportImported({session,project:p})]);
   assert.deepEqual(duplicate[0],duplicate[1]);assert.equal(writes.length,4);
-  const committed=AtriumHost.writeImportExport;
-  AtriumHost.writeImportExport=async request=>({...await committed(request),preferenceError:'Preference store unavailable'});
+  const committed=WaffleHost.writeImportExport;
+  WaffleHost.writeImportExport=async request=>({...await committed(request),preferenceError:'Preference store unavailable'});
   const partial=await E.exportImported({session,project:p});
   assert.equal(partial.status,'exported');assert.equal(partial.remembered,false);assert.match(partial.preferenceError,/Preference store unavailable/);
-  AtriumHost.writeImportExport=committed;
+  WaffleHost.writeImportExport=committed;
   const altered={...session,translator:'altium'};assert.equal((await E.exportImported({session:altered,project:p,choice:'export'})).status,'unavailable');
   open=false;assert.equal((await E.exportImported({session,project:p,choice:'export'})).status,'stale');open=true;
   placeholder.name='User sheet';assert.equal(E.snapshot(p).documents.length,2);
@@ -62,7 +68,7 @@ async function test() {
 
   // Altium uses its live ASCII project writer. The real wire is retained while the
   // actual output-only connector direction and project BOM view are counted separately.
-  const a=Atrium.project('Lab'), sheet=a.documents[0];a.documents=[sheet];
+  const a=Waffle.project('Lab'), sheet=a.documents[0];a.documents=[sheet];
   sheet.items.push({id:'edge',kind:'offsheet',text:'LINK',x:2,y:3,angle:0,io:'input'},
     {id:'w',kind:'wire',points:[[0,3],[2,3]]},{id:'frame',kind:'textframe',role:'frame',text:'Inputs',x:0,y:0,w:10,h:8});
   a.bomViews=[{id:'v',name:'Inspection'}];
@@ -77,7 +83,7 @@ async function test() {
   const definition=p.library.find(def=>def.id===placed.def);
   const artworkLayer='Mechanical 17';
   const footprint={...definition.footprint,shapes:[{kind:'path',layer:artworkLayer,points:[[0,0],[1,0]],width:.1}]};
-  const artworkProject=Atrium.project('Footprint artwork');
+  const artworkProject=Waffle.project('Footprint artwork');
   artworkProject.documents=artworkProject.documents.filter(d=>d.kind==='pcb');
   artworkProject.documents[0].items=[placed];
   artworkProject.library=[{...definition,footprint}];
@@ -111,28 +117,28 @@ async function test() {
     assert.ok(reopened.model.documents.find(d=>d.kind==='pcb').items.some(i=>i.kind==='track' && Math.abs(i.width-.6813)<.0002));
     if (edition==='standard') {
       const flex=source.model.rules.list.find(r=>r.type==='flexVias');
-      assert.ok(AtriumUUID.isV7(flex.id));
+      assert.ok(WaffleUUID.isV7(flex.id));
       assert.equal(flex.origin.kind,'default');assert.equal(flex.origin.key,'flexVias-1');
       flex.name='Checked fabrication rule';
       const changed=await E.prepare({format:source.report.translator,project:source.model,provenance:source.provenance});
       assert.equal(changed.summary.lost.filter(r=>/flex/i.test(r.label)).length,1);
     }
   }
-  const files=[std[0],pro], mixed=await C.import(files), originalHost=AtriumHost;
-  globalThis.AtriumHost={platform:'test',writeImportExport:async input=>({destination:'chosen-target',name:input.name})};
+  const files=[std[0],pro], mixed=await C.import(files), originalHost=WaffleHost;
+  globalThis.WaffleHost={platform:'test',writeImportExport:async input=>({destination:'chosen-target',name:input.name})};
   for (const [primary,edition,converted] of [[std[0],'Standard',2],[pro,'Pro',1]]) {
     const session={sourceKey:'mixed',sourceFile:primary,sourceFiles:files,entry:mixed,translator:mixed.report.translator};
     assert.equal((await E.exportImported({session,project:mixed.model,choice:'export'})).status,'exported');
     assert.equal(reviewed.at(-1).formatLabel,'EasyEDA '+edition);
     assert.equal(reviewed.at(-1).converted.find(r=>r.label==='EasyEDA document edition').count,converted);
   }
-  globalThis.AtriumHost=originalHost;
+  globalThis.WaffleHost=originalHost;
 
   // The writers may emit required target defaults even when none were chosen. Source-explicit
   // equal-to-stock values, edited names, disabled rules and newly authored rules do belong here.
-  const bare=Atrium.project('Single track');bare.library=[];bare.documents=bare.documents.filter(d=>d.kind==='pcb');
+  const bare=Waffle.project('Single track');bare.library=[];bare.documents=bare.documents.filter(d=>d.kind==='pcb');
   bare.documents[0].items.push({id:'t',kind:'track',width:.25,points:[[0,0],[5,0]],layer:'Top'});
-  const pads=Atrium.project('Standalone pads');pads.library=[];pads.documents=pads.documents.filter(d=>d.kind==='pcb');
+  const pads=Waffle.project('Standalone pads');pads.library=[];pads.documents=pads.documents.filter(d=>d.kind==='pcb');
   const pad={kind:'pad',w:1,h:1,layer:'Top',shape:'round'};
   pads.documents[0].items.push({...pad,id:'usable',x:0,y:0},{...pad,id:'omitted',x:3,y:0,drill:2});
   const padPlan=await E.prepare({format:'kicad',project:pads});
@@ -141,7 +147,7 @@ async function test() {
   assert.ok(!Object.values(padPlan.summary).flat().some(row=>row.label==='Footprint pad'));
   const boardText=padPlan.files.find(f=>f.name.endsWith('.kicad_pcb')).text;
   assert.equal(boardText.match(/\(footprint\s/g).length,1);
-  const artwork=Atrium.project('Two fabrication layers');
+  const artwork=Waffle.project('Two fabrication layers');
   artwork.documents=[{...bare.documents[0],items:Array.from({length:18},(_,i)=>({id:'fab-'+i,kind:'graphic',
     points:[[i,0],[i,1]],width:.1,layer:i===0?'Mechanical 14':'Mechanical 13'}))}];
   artwork.library=[];
@@ -150,7 +156,7 @@ async function test() {
   assert.deepEqual(graphics,[{label:'Graphic',count:18,
     detail:'×17 Graphic on unsupported layer Mechanical 13 omitted. · ×1 Graphic on unsupported layer Mechanical 14 omitted.'}]);
   // A board read from KiCad: its Mechanical 13 and 14 are the importer's F.Fab and B.Fab, and go back there.
-  const kicadArtwork=Atrium.clone(artwork);kicadArtwork.documents[0].sourceName='fab.kicad_pcb';
+  const kicadArtwork=Waffle.clone(artwork);kicadArtwork.documents[0].sourceName='fab.kicad_pcb';
   const kicadFab=await E.prepare({format:'kicad',project:kicadArtwork});
   assert.deepEqual(kicadFab.summary.lost.filter(row=>row.label==='Graphic'),[]);
   const fabText=kicadFab.files.find(f=>f.name.endsWith('.kicad_pcb')).text;
@@ -162,11 +168,11 @@ async function test() {
     {status:'dropped',reason:'Layer A',count:4},{status:'dropped',reason:'Layer B',grouped:true,count:5000},
     {status:'dropped',reason:'Layer A',count:8},{status:'dropped',reason:'Layer C',count:7},{status:'dropped',count:2}
   ]}]}).lost;
-  assert.deepEqual(packedReasons,[{label:'Graphic',count:5021,detail:'×'+AtriumI18n.number(5000)+' Layer B · ×12 Layer A',additionalDetails:['×7 Layer C']}]);
+  assert.deepEqual(packedReasons,[{label:'Graphic',count:5021,detail:'×'+WaffleI18n.number(5000)+' Layer B · ×12 Layer A',additionalDetails:['×7 Layer C']}]);
   const usedRules=plan=>Object.values(plan.summary).flat().filter(r=>r.label==='Design rule').reduce((n,r)=>n+r.count,0);
   for (const format of ['kicad','altium','eagle','easyeda']) assert.equal(usedRules(await E.prepare({format,project:bare})),0,format);
-  require('../../app/checks/rules.js');
-  const book=AtriumRules.migrate(null);
+  require('../../app/packages/drc/rules.js');
+  const book=WaffleRules.migrate(null);
   bare.rules={format:book.format,version:3,units:book.units,list:book.list};
   const clearance=book.list.find(r=>r.type==='clearance');
   clearance.name='Renamed exact stock value';
@@ -184,7 +190,7 @@ async function test() {
   for (const format of ['kicad','altium'])
     assert.equal(usedRules(await E.prepare({format,project:sourceRule.model,provenance:sourceRule.provenance})),1,
       'Source provided the stock clearance, while the importer supplied width and pad-only drill defaults.');
-  const editedDefault=Atrium.clone(sourceRule.model);
+  const editedDefault=Waffle.clone(sourceRule.model);
   const padLimit=editedDefault.rules.list.find(rule=>rule.type==='holeSize');
   assert.equal(padLimit.scope.source,'pad');
   padLimit.name='Authored pad drill';
@@ -198,10 +204,10 @@ async function test() {
   }
 
   // The actual catalog formatter receives stable feature and diagnostic keys.
-  AtriumI18n.add('en-XA',{'import_feature.track':'[Trace]','import_feature.bomView':'[Parts view]',
+  WaffleI18n.add('en-XA',{'import_feature.track':'[Trace]','import_feature.bomView':'[Parts view]',
     'import_export.originalEagle':'[Original {record}]','import_export.missingDefinition':'[Native definition omitted]',
     'import_export.sourceMissing':'[Choose source again]'});
-  await AtriumI18n.setLocale('en-XA');
+  await WaffleI18n.setLocale('en-XA');
   const localized=E.summary(eagle.report);
   assert.ok(localized.kept.some(row=>row.label==='[Trace]'));
   assert.ok(localized.kept.some(row=>row.label.startsWith('[Original ')) ||

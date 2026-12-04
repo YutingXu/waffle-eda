@@ -1,6 +1,7 @@
 "use strict";
 const assert = require("node:assert/strict"), path = require("node:path");
 const {pathToFileURL} = require("node:url");
+const {openDocument} = require("../support/open-document.cjs");
 
 module.exports = async function terminalDrag(browser) {
   const page = await browser.newPage({viewport: {width: 1280, height: 880}}), errors = [];
@@ -10,28 +11,30 @@ module.exports = async function terminalDrag(browser) {
     const choose = page.waitForEvent("filechooser");
     await page.locator('dialog.sp-dialog[open] [data-start-action="import"]').click();
     await (await choose).setFiles(path.join(__dirname, "../fixtures/altium/terminal-drag/Terminal drag.SchDoc"));
-    await page.locator("button.document-tab", {hasText: "Terminal drag"}).first().click();
+    // The import shows only its report: the sheet opens from the Projects panel.
+    await page.locator(".import-report").waitFor();
+    await openDocument(page, {kind: "schematic"});
     await page.evaluate(async () => {
-      await AtriumLazy.need(["AtriumUndoStore", "AtriumWireEdit"]);
-      const h = AtriumNavHost, p = h.doc().items.find(i => i.ref === "R1");
+      await WaffleLazy.need(["WaffleUndoStore", "WaffleWireEdit"]);
+      const h = WaffleNavHost, p = h.doc().items.find(i => i.ref === "R1");
       h.zoomTo([p.x - 16, p.y - 16, p.x + 20, p.y + 17], {margin: .02});
       globalThis.ATRIUM_UNDO_VERIFY = true;
     });
     await page.waitForFunction(() => {
-      if (globalThis.AtriumMotion?.active()) return false;
-      const h = AtriumNavHost, p = h.doc().items.find(i => i.ref === "R1");
+      if (globalThis.WaffleMotion?.active()) return false;
+      const h = WaffleNavHost, p = h.doc().items.find(i => i.ref === "R1");
       const box = h.canvas().getBoundingClientRect(), [x, y] = h.view().worldToScreen([p.x,p.y]);
       return h.view().scale() > 12 && document.elementFromPoint(x + box.left, y + box.top) === h.canvas();
     });
     const state = () => page.evaluate(() => {
-      const h = AtriumNavHost, doc = h.doc(), defs = h.defs(), p = doc.items.find(i => i.ref === "R1");
-      const graph = Atrium.connectivity(doc, defs), pins = Atrium.pins(p, defs.get(p.def), "schematic");
+      const h = WaffleNavHost, doc = h.doc(), defs = h.defs(), p = doc.items.find(i => i.ref === "R1");
+      const graph = Waffle.connectivity(doc, defs), pins = Waffle.pins(p, defs.get(p.def), "schematic");
       return {part: [p.x, p.y, p.angle], nets: pins.map(pin => graph.byPin.get(p.id + "/" + pin.number) ?? null),
         dots: doc.items.filter(i => i.kind === "junction").map(i => [i.x, i.y]),
         wires: doc.items.filter(i => i.kind === "wire").map(i => i.points), content: JSON.stringify(doc.items)};
     });
     const body = () => page.evaluate(() => {
-      const h = AtriumNavHost, p = h.doc().items.find(i => i.ref === "R1"), r = h.canvas().getBoundingClientRect();
+      const h = WaffleNavHost, p = h.doc().items.find(i => i.ref === "R1"), r = h.canvas().getBoundingClientRect();
       const point = [p.x, p.y + .95];
       const [x, y] = h.view().worldToScreen(point);
       return {hit: h.hitAt(point)?.ref, x: r.left + x, y: r.top + y, step: h.doc().grid * h.view().scale()};
@@ -58,18 +61,18 @@ module.exports = async function terminalDrag(browser) {
     assert.deepEqual(after.dots[1], initial.dots[1], "the stationary junction stays on the bend");
     assert.notDeepEqual(after.dots[0], initial.dots[0], "the one-arm dot follows the other pin");
     assert.equal(after.wires.length, 3);
-    await page.evaluate(() => AtriumNavHost.act("undo"));
+    await page.evaluate(() => WaffleNavHost.act("undo"));
     assert.equal((await state()).content, initial.content);
-    await page.evaluate(() => AtriumNavHost.act("redo"));
+    await page.evaluate(() => WaffleNavHost.act("redo"));
     assert.equal((await state()).content, after.content);
     assert.equal((await drag(-1, -4)).after.content, initial.content, "a later drag collapses the lead and restores all original objects");
     assert.equal((await drag(2, 4, {cancel: true})).after.content, initial.content, "Escape removes the live lead");
     assert.equal((await drag(2, 4, {returnWithin: true})).after.content, initial.content, "returning within the gesture removes the live lead");
-    await page.evaluate(() => AtriumNavHost.act("undo"));
+    await page.evaluate(() => WaffleNavHost.act("undo"));
     assert.equal((await state()).content, after.content, "neither cancelled nor zero-displacement drags add an undo step");
-    await page.evaluate(() => AtriumNavHost.act("redo"));
+    await page.evaluate(() => WaffleNavHost.act("redo"));
     const {x, y, step} = await body();
-    await page.evaluate(() => AtriumNavHost.act("move-object"));
+    await page.evaluate(() => WaffleNavHost.act("move-object"));
     await page.mouse.click(x,y);
     await page.keyboard.press("Space");
     await page.mouse.click(x - 3 * step, y + 5 * step);
@@ -79,7 +82,7 @@ module.exports = async function terminalDrag(browser) {
     assert.deepEqual(rotated.wires[1], initial.wires[1]);
     assert.deepEqual(rotated.dots[1], initial.dots[1]);
     assert.deepEqual(errors, []);
-    assert.equal(await page.evaluate(() => AtriumUndoStore.stats().mismatch), 0);
+    assert.equal(await page.evaluate(() => WaffleUndoStore.stats().mismatch), 0);
     console.log("PASS imported schematic terminal drag through trusted pointer movement, undo, redo, cancellation and rotated placement");
   } finally { await page.close(); }
 };

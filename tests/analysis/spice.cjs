@@ -282,17 +282,17 @@ const done = (async () => {
   require(appFile("variants.js")); require(appFile("bom.js"));
   require(appFile("atrium-api.js")); require(appFile("extension-host-worker.js")); require(appFile("extensions.js"));
   require(appFile("extensions/manifests.js"));
-  const E = AtriumExtensions;
+  const E = WaffleExtensions;
   const {realmWorker} = require("../extensions/extension-realm.js");
   // The sample design as an RC low-pass (R1 10 kΩ, C1 10 nF) driving a follower (U1) and R2 to VOUT.
-  let project = AtriumParts.example();
+  let project = WaffleParts.example();
   const sheet = project.documents.find(d => d.kind === "schematic"), part = r => sheet.items.find(i => i.ref === r);
   part("J1").parameters = {"Spice.Prefix": "V", "Spice.Pins": "2 3", DC: "0", AC: "1", PULSE: "0 1 0 1n 1n 1 2"};
   part("U1").parameters = {Spice: "OPAMP"};
   let current = project.documents.find(d => d.kind === "pcb").id, selection = new Set(); // a board is active: parts are read per sheet
   const exported = [], renderers = new Set(), reviews = [];
   let revision = 0, accept = true;
-  globalThis.AtriumNavHost = {addRenderer(f) { renderers.add(f); return () => renderers.delete(f); }, invalidate() {}};
+  globalThis.WaffleNavHost = {addRenderer(f) { renderers.add(f); return () => renderers.delete(f); }, invalidate() {}};
   const host = {project: () => project, documentId: () => current, revision: () => revision, selection: () => selection,
     select(ids) { selection = new Set(ids); E.notify("selectionChanged"); }, edit(fn) { fn(); revision++; E.notify("documentChanged"); },
     info() {}, activate(id) { current = id; }, locate() {}, exportFile: (name, text) => { exported.push({name, text}); return true; }};
@@ -333,7 +333,7 @@ const done = (async () => {
   assert.match(texts(), /Variant: base design · 7 simulated parts|Variant: base design · \d+ simulated parts/);
   current = sheet.id;
   // Probe a wire on the sheet: its net becomes a probe.
-  const conn = AtriumAPI.headless(project, {extension: {id: "t", permissions: AtriumAPI.SCRIPT_PERMISSIONS}}).api.query.connectivity({doc: sheet.id});
+  const conn = WaffleAPI.headless(project, {extension: {id: "t", permissions: WaffleAPI.SCRIPT_PERMISSIONS}}).api.query.connectivity({doc: sheet.id});
   const wire = Object.entries(conn.byWire).find(([, n]) => n === "FILTER")[0];
   host.select([wire, part("R2").id]);
   const nets = await E.execute("spice.probeSelection");
@@ -439,16 +439,16 @@ const done = (async () => {
   assert.ok(nodes < 2000, nodes + " nodes with the coverage report");
   void sim;
 
-  // A real placeholder (app/library/placeholder-parts.js through generic-parts.js, not a synthetic def): the
+  // A real placeholder (app/packages/library/placeholder-parts.js through generic-parts.js, not a synthetic def): the
   // extension reads its pin functions from the JSON netlist and orders the op-amp template's
   // nodes by them; the netlist names the placeholder as the model's source.
   for (const m of ["component-families", "library-store", "library-panel", "footprint-wizard", "symbol-wizard", "generic-parts", "placeholder-parts"]) require(appFile(m + ".js"));
   {
-    const {def, part: ph} = AtriumGenericParts.place(project, sheet, [203.2, 152.4], {family: "opamp", params: {units: 1}, package: "SOT-23-5", designator: "U9"});
+    const {def, part: ph} = WaffleGenericParts.place(project, sheet, [203.2, 152.4], {family: "opamp", params: {units: 1}, package: "SOT-23-5", designator: "U9"});
     assert.equal(def.generic.role, "placeholder");
     const fnPin = fn => def.symbol.pins.find(q => q.fn === fn);
-    const at = fn => Atrium.pins(ph, def, "schematic").find(q => String(q.number) === String(fnPin(fn).number)).at;
-    const label = (p, text) => sheet.items.push({id: Atrium.id(), kind: "wire", points: [p, [p[0] - 5.08, p[1]]]}, {id: Atrium.id(), kind: "netlabel", text, x: p[0] - 5.08, y: p[1]});
+    const at = fn => Waffle.pins(ph, def, "schematic").find(q => String(q.number) === String(fnPin(fn).number)).at;
+    const label = (p, text) => sheet.items.push({id: Waffle.id(), kind: "wire", points: [p, [p[0] - 5.08, p[1]]]}, {id: Waffle.id(), kind: "netlabel", text, x: p[0] - 5.08, y: p[1]});
     label(at("IN+"), "PH_IN"); label(at("IN-"), "PH_OUT"); label(at("OUT"), "PH_OUT"); label(at("V+"), "PH_VCC"); label(at("V-"), "GND");
     exported.length = 0;
     await E.execute("spice.exportNetlist");
@@ -488,7 +488,7 @@ const done = (async () => {
       u.parameters = {Spice: "BUFFER", "Spice.Lib": ".subckt BUFFER OUT PLUS MINUS|Ebuf OUT 0 PLUS MINUS 2|.ends BUFFER",
         "Spice.Pins": "1 3 4"};
     });
-    const pins = () => AtriumAPI.headless(project, {extension: {id: "test", permissions: AtriumAPI.SCRIPT_PERMISSIONS}}).api
+    const pins = () => WaffleAPI.headless(project, {extension: {id: "test", permissions: WaffleAPI.SCRIPT_PERMISSIONS}}).api
       .project.netlist({format: "json"}).components.find(c => c.ref === "U1").pins;
     assert.deepEqual(pins().filter(pin => pin.name === "OUT").map(pin => [pin.number, pin.net]), [["1", "BUF"], ["4", "BUF"]]);
     await E.execute("spice.analysis", "op");

@@ -17,15 +17,15 @@ async function run() {
     await page.goto(pathToFileURL(path.resolve(foundation, "app/index.html")).href);
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
     await page.locator("#document-tabs [data-kind=schematic]").first().click();
-    await page.waitForFunction(() => globalThis.AtriumNavHost?.doc().kind === "schematic");
-    await page.evaluate(() => AtriumLazy.need(["AtriumCamera", "AtriumCanvasInput"]).then(() => true));
-    await page.evaluate(fs.readFileSync(path.join(__dirname, "../../app/notebook/sch-note-ink.js"), "utf8"));
+    await page.waitForFunction(() => globalThis.WaffleNavHost?.doc().kind === "schematic");
+    await page.evaluate(() => WaffleLazy.need(["WaffleCamera", "WaffleCanvasInput"]).then(() => true));
+    await page.evaluate(fs.readFileSync(path.join(__dirname, "../../app/packages/notebook-authoring/sch-note-ink.js"), "utf8"));
     const proof = await page.evaluate(() => {
-      const canvas = AtriumNavHost.canvas(), box = canvas.getBoundingClientRect();
-      const before = JSON.stringify(AtriumNavHost.doc()), traces = [], completed = [], drafts = new Map(), erasers = new Map();
+      const canvas = WaffleNavHost.canvas(), box = canvas.getBoundingClientRect();
+      const before = JSON.stringify(WaffleNavHost.doc()), traces = [], completed = [], drafts = new Map(), erasers = new Map();
       let eraserHits = 0;
       const x = box.left + box.width / 2, y = box.top + box.height / 2;
-      AtriumCanvasInput.setSketchActive(canvas, true);
+      WaffleCanvasInput.setSketchActive(canvas, true);
       canvas.addEventListener("waffle-sketch-input", e => {
         const d = e.detail; traces.push([d.pointerType, d.pointerId, d.phase]);
         if (d.phase === "start" && d.eraser) {
@@ -34,7 +34,7 @@ async function run() {
         const erase = erasers.get(d.pointerId);
         if (erase) {
           for (const s of d.samples) {
-            for (const stroke of completed) if (AtriumSchNoteInk.hit(stroke.points, {width: .48, brush: "pen"}, erase.last, s.world, .25)) erase.hits.add(stroke);
+            for (const stroke of completed) if (WaffleSchNoteInk.hit(stroke.points, {width: .48, brush: "pen"}, erase.last, s.world, .25)) erase.hits.add(stroke);
             erase.last = s.world;
           }
           if (d.phase === "end") eraserHits = erase.hits.size;
@@ -43,7 +43,7 @@ async function run() {
         }
         if (d.phase === "start") {
           e.preventDefault();
-          drafts.set(d.pointerId, AtriumSchNoteInk.capture(d.pointerType, .48));
+          drafts.set(d.pointerId, WaffleSchNoteInk.capture(d.pointerType, .48));
         }
         const draft = drafts.get(d.pointerId);
         if (d.phase === "end") {
@@ -67,14 +67,14 @@ async function run() {
       send(5, "touch", "down", 0, .5); send(5, "touch", "move", 6, .5);
       send(6, "touch", "down", 18, .5); send(6, "touch", "up", 18, 0); send(5, "touch", "up", 6, 0);
       send(7, "pen", "down", 0, .6, true); send(7, "pen", "move", 10, .8, true); send(7, "pen", "up", 12, 0, true);
-      AtriumCanvasInput.setSketchActive(canvas, false);
+      WaffleCanvasInput.setSketchActive(canvas, false);
 
       const surface = document.createElement("canvas"); surface.width = 64; surface.height = 64;
       const ctx = surface.getContext("2d", {willReadFrequently: true});
-      AtriumSchNoteInk.draw(ctx, [[8,8,10],[56,56,200],[8,56,100],[56,8,240]], {brush: "highlighter", width: 6}, "#ffd020");
+      WaffleSchNoteInk.draw(ctx, [[8,8,10],[56,56,200],[8,56,100],[56,8,240]], {brush: "highlighter", width: 6}, "#ffd020");
       const alpha = (a, b) => ctx.getImageData(a, b, 1, 1).data[3];
       const centreAlpha = alpha(32, 32), singleAlpha = alpha(18, 18), outsideAlpha = alpha(4, 24);
-      const timings = [], benchmark = AtriumSchNoteInk.capture("pen", .48), brush = {brush: "pen", width: .48};
+      const timings = [], benchmark = WaffleSchNoteInk.capture("pen", .48), brush = {brush: "pen", width: .48};
       for (let batch = 0; batch < 256; batch++) {
         const samples = Array.from({length: 16}, (_, i) => {
           const t = batch * 16 + i;
@@ -82,12 +82,12 @@ async function run() {
         });
         const start = performance.now(), first = benchmark.append(samples);
         const wet = benchmark.points.slice(first); wet.push(benchmark.tip);
-        AtriumSchNoteInk.draw(ctx, wet, brush, "#285b81");
+        WaffleSchNoteInk.draw(ctx, wet, brush, "#285b81");
         ctx.getImageData(32, 32, 1, 1);
         timings.push(performance.now() - start);
       }
       timings.sort((a, b) => a - b);
-      return {traces, completed, eraserHits, pending: drafts.size + erasers.size, circuitUnchanged: JSON.stringify(AtriumNavHost.doc()) === before,
+      return {traces, completed, eraserHits, pending: drafts.size + erasers.size, circuitUnchanged: JSON.stringify(WaffleNavHost.doc()) === before,
         centreAlpha, singleAlpha, outsideAlpha, wetBatchMs: {p95: +timings[243].toFixed(2), max: +timings.at(-1).toFixed(2)}};
     });
     assert.deepEqual(proof.completed.map(s => s.type), ["pen", "mouse", "touch"]);

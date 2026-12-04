@@ -1,12 +1,12 @@
 "use strict";
-// Autosave and crash recovery v2 (app/project/autosave.js): snapshot retention, the startup decision,
+// Autosave and crash recovery v2 (app/shell/project-io-staging/autosave.js): snapshot retention, the startup decision,
 // IndexedDB and localStorage storage, rewriting the newest snapshot while editing, quota
 // handling, isolated native folders, restore / open as copy and recent projects.
 // Runs under Node and under JavaScriptCore (scripts/test-jsc.sh autosave). No DOM is needed.
 const assert = require("node:assert/strict");
-require("../../app/core/model.js");
-require("../../app/project/autosave.js");
-const AS = globalThis.AtriumAutosave, {KEEP, MAX_PER_SLOT} = AS.constants;
+require("../../app/kernel/model/model.js");
+require("../../app/shell/project-io-staging/autosave.js");
+const AS = globalThis.WaffleAutosave, {KEEP, MAX_PER_SLOT} = AS.constants;
 const MIN = 60000, HOUR = 60 * MIN, DAY = 24 * HOUR;
 
 // ---- retention -----------------------------------------------------------------------------
@@ -103,9 +103,9 @@ function fakeIDB() {
 }
 const structuredCloneish = v => JSON.parse(JSON.stringify(v));
 function project(name, docs = 2, items = 3) {
-  const p = Atrium.project(name);
+  const p = Waffle.project(name);
   p.documents = Array.from({length:docs}, (_, d) => ({
-    ...Atrium.sheet(d ? "pcb" : "schematic", "Doc " + d), id:name + "-d" + d,
+    ...Waffle.sheet(d ? "pcb" : "schematic", "Doc " + d), id:name + "-d" + d,
     items:Array.from({length:items}, (_, i) => ({id:"i" + d + "-" + i, kind:"label", text:"A", x:i, y:d}))
   }));
   return p;
@@ -119,7 +119,7 @@ function fakeHost(p) {
 async function nativeLaunchRecovery(now) {
   const fs = require("node:fs"), path = require("node:path"), vm = require("node:vm");
   const read = name => fs.readFileSync(path.join(__dirname, "../..", name), "utf8");
-  const swift = read("native/macos/main.swift"), autosave = read("app/project/autosave.js");
+  const swift = read("native/macos/main.swift"), autosave = read("app/shell/project-io-staging/autosave.js");
   const launch = swift.match(/static let launchSettleScript = """([\s\S]*?)"""/)?.[1];
   assert.ok(launch, "the native launch script is available to the test");
   // WKWebView presentation itself is exercised by the native first-frame suite. Pin the
@@ -144,15 +144,15 @@ async function nativeLaunchRecovery(now) {
     };
     const document = {readyState: "interactive", body: {}, querySelector: () => dialog};
     const context = vm.createContext({
-      ...eventTarget, document, Atrium, clearTimeout,
+      ...eventTarget, document, Waffle, clearTimeout,
       Event: class { constructor(type) { this.type = type; } },
-      AtriumPref: {get: () => mode}, AtriumNavHost: host,
+      WafflePref: {get: () => mode}, WaffleNavHost: host,
       window: {...eventTarget, webkit: {messageHandlers: {atriumHost: {postMessage: text => messages.push(JSON.parse(text).action)}}}},
       MutationObserver: class { constructor(callback) { mutation = callback; } observe() {} disconnect() { mutation = null; } },
       setTimeout: callback => { poll = callback; }
     });
     vm.runInContext(autosave, context);
-    const recovery = context.AtriumAutosave = context.AtriumAutosave.create({indexedDB: null, localStorage: storage, now, schedule() {}});
+    const recovery = context.WaffleAutosave = context.WaffleAutosave.create({indexedDB: null, localStorage: storage, now, schedule() {}});
     recovery.attach(host);
     return {recovery, messages,
       watch() { vm.runInContext(launch, context); document.readyState = "complete"; },
@@ -284,8 +284,8 @@ async function main() {
 
   // Explicit checkpoints (history-panel.js, lazy) wait for an in-flight autosave, even within the
   // same millisecond, and "before shared restore" stays pinned past ordinary retention.
-  require("../../app/history/history-panel.js");
-  const HP = globalThis.AtriumHistoryPanel;
+  require("../../app/packages/history-diff-merge/history-panel.js");
+  const HP = globalThis.WaffleHistoryPanel;
   {
     const idb = fakeIDB(), a = AS.create({indexedDB: idb, localStorage: fakeStorage(), now, schedule: cb => cb()});
     const h = fakeHost(project("Shared")); a.attach(h); await a.boot();
@@ -332,9 +332,9 @@ async function main() {
     await A.boot(); await A.save();
     // Simulated separate processes: the crashed one cannot hold a real Node Web Lock.
     clock += 5 * MIN;
-    globalThis.__atriumOpeningProject = true;
+    globalThis.__waffleOpeningProject = true;
     const external = AS.create({indexedDB: idb, localStorage: ls, now, schedule: cb => cb(), locks: null});
-    delete globalThis.__atriumOpeningProject;
+    delete globalThis.__waffleOpeningProject;
     const fileHost = fakeHost(project("Opened from Finder")); external.attach(fileHost);
     assert.equal((await external.boot()).openingFile, true, "the native launch intent survives binding the file");
     assert.equal(fileHost.replaced.length, 0, "an explicit file never adopts the other window's recovery");
@@ -400,7 +400,7 @@ async function main() {
       await B.boot();
       const other = await B.save();
       assert.notEqual(board.id, other.id);
-      globalThis.__atriumRendererRestart = {session: A.session};
+      globalThis.__waffleRendererRestart = {session: A.session};
       const fresh = AS.create(settings), editor = fakeHost(project("Starter"));
       fresh.attach(editor);
       const choice = await fresh.boot();
@@ -415,7 +415,7 @@ async function main() {
       assert.equal(editor.p.name, "Board");
       assert.equal(fresh.slot(), board.slot);
       assert.equal(JSON.parse((await fresh.read(other.id)).text).name, "Other window");
-    } finally { delete globalThis.__atriumRendererRestart; }
+    } finally { delete globalThis.__waffleRendererRestart; }
   }
 
   // A pre-release workspace cannot become the current unsaved draft, even when flagged dirty.
@@ -453,9 +453,9 @@ async function main() {
     assert.equal(h.p.name,"Untitled");
   }
   {
-    require("../../app/checks/diagnostics.js");
-    const recording = AtriumDiagnostics.startPerformance();
-    const counts = component => AtriumDiagnostics.performanceSnapshot().rows.find(row => row.component === component)?.counts;
+    require("../../app/shell/problems-diagnostics/diagnostics.js");
+    const recording = WaffleDiagnostics.startPerformance();
+    const counts = component => WaffleDiagnostics.performanceSnapshot().rows.find(row => row.component === component)?.counts;
     const A = AS.create({indexedDB:null,localStorage:fakeStorage(),now,serializer:null,schedule() {}});
     const host = fakeHost(project("Private snapshot witness"));
     A.attach(host);

@@ -1,5 +1,5 @@
 "use strict";
-// The design-diff engine (app/history/diff.js, AtriumDiff): the paired-design corpus with golden change
+// The design-diff engine (app/packages/history-diff-merge/diff.js, WaffleDiff): the paired-design corpus with golden change
 // sets (tests/fixtures/diff/corpus.json, built by make-corpus.py), matching when ids differ
 // (re-import, a KiCad round trip), connectivity semantics, noise rules, rules / DRC deltas,
 // reports with hostile design text, the incremental session, the adapters that call the engine
@@ -9,7 +9,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 for (const m of ["model", "parts", "sch-objects", "hierarchy", "altium-rules", "pcb-draw", "component-classes", "rules", "project-rules", "revision-review", "diff"])
   require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const D = AtriumDiff;
+const D = WaffleDiff;
 const {nativeCAD} = require("../support/native-cad.cjs");
 const design = revision => nativeCAD("design-diff", revision);
 const clone = v => JSON.parse(JSON.stringify(v));
@@ -175,31 +175,31 @@ for (const c of corpus) {
     assert.equal(!find(D.compare(p, q), "net.renamed"), hidden, from + " -> " + to + (hidden ? " is not a rename" : " is a rename"));
   }
   for (const name of ["Net-R1-1", "Net-U1A-B3", "Net-R?-2", "Net-7", "NetC1_2", "NetU3_A14", "Net-(R1-Pad2)", "unconnected-(U1-PA3)", "N$12", "N00012", "N_4", "$$$1234", "$1N5"])
-    assert.ok(Atrium.isAutoNetName(name), name + " is generated");
+    assert.ok(Waffle.isAutoNetName(name), name + " is generated");
   for (const name of ["Net-3V3", "Net-5V", "Net-USB-DP", "NetCLK_IN", "NET5", "SENSE", "Net-", "unconnected-", "N$", "VCC", "", null, 5])
-    assert.ok(!Atrium.isAutoNetName(name), String(name) + " is named");
+    assert.ok(!Waffle.isAutoNetName(name), String(name) + " is named");
   // Every name Waffle generates: designators without a number (J, TP) or none, pins with hyphens, the
   // hierarchy's suffix for a name two nets share; and a name spelled as one of the net's own pins.
   for (const name of ["Net-J-1", "Net-TP-1", "Net--1", "Net-R1-PAD-1", "Net-U1_CH1-1", "Net-U1-~RESET", "Net-Q1-S/D", "Net-Ω1-1", "NetJ_1", "NetU1_CH1_1", "Net-R1-2_Sheet_2", "Net-J-1_2", "Net-7_2"])
-    assert.ok(Atrium.isAutoNetName(name), name + " is generated");
-  for (const name of ["Net-VCC-3V3", "Net-LED", "Net-USB-DP_N", "NetVCC_IN"]) assert.ok(!Atrium.isAutoNetName(name), name + " is named");
-  assert.ok(!Atrium.isAutoNetName("Net-U1-1 2") && Atrium.isAutoNetName("Net-U1-1 2", [["U1", "1 2"]]) && Atrium.isAutoNetName("Net-USB-DP", [["R1", "1"], ["USB", "DP"]]));
-  assert.ok(!Atrium.isAutoNetName("Net-USB-DP", [["R1", "1"]]) && !Atrium.isAutoNetName("Net-USB-DP", {autoNames: new Set(["Net-USB-DM"])}));
+    assert.ok(Waffle.isAutoNetName(name), name + " is generated");
+  for (const name of ["Net-VCC-3V3", "Net-LED", "Net-USB-DP_N", "NetVCC_IN"]) assert.ok(!Waffle.isAutoNetName(name), name + " is named");
+  assert.ok(!Waffle.isAutoNetName("Net-U1-1 2") && Waffle.isAutoNetName("Net-U1-1 2", [["U1", "1 2"]]) && Waffle.isAutoNetName("Net-USB-DP", [["R1", "1"], ["USB", "DP"]]));
+  assert.ok(!Waffle.isAutoNetName("Net-USB-DP", [["R1", "1"]]) && !Waffle.isAutoNetName("Net-USB-DP", {autoNames: new Set(["Net-USB-DM"])}));
   {
     // The unlabelled example sheet under odd designators and pin numbers: connectivity names every net, and every name counts as generated.
-    const ex = AtriumParts.example(), sheet = ex.documents.find(d => d.kind === "schematic"), defs = new Map(ex.library.map(d => [d.id, d]));
+    const ex = WaffleParts.example(), sheet = ex.documents.find(d => d.kind === "schematic"), defs = new Map(ex.library.map(d => [d.id, d]));
     sheet.items = sheet.items.filter(i => i.kind !== "netlabel");
     const refs = sheet.items.filter(i => i.kind === "part"), numbers = ex.library.flatMap(d => d.symbol?.pins || []);
     for (const [ref, pin] of [[(r, k) => r.ref.replace(/\d+$/, ""), n => n], [() => "", n => n], [r => r.ref, n => "PAD-" + n], [r => r.ref, n => n + " B"], [r => r.ref.replace(/\d+$/, ""), n => "P" + n]]) {
       const P = clone({refs: refs.map(r => r.ref), numbers: numbers.map(p => p.number)});
       refs.forEach((r, k) => { r.ref = ref(r, k); }); numbers.forEach(p => { p.number = pin(String(p.number)); });
-      const conn = Atrium.connectivity(sheet, defs);
-      assert.ok(conn.nets.length > 2 && conn.nets.every(n => Atrium.isAutoNetName(n.name, conn)), conn.nets.map(n => n.name).join());
+      const conn = Waffle.connectivity(sheet, defs);
+      assert.ok(conn.nets.length > 2 && conn.nets.every(n => Waffle.isAutoNetName(n.name, conn)), conn.nets.map(n => n.name).join());
       refs.forEach((r, k) => { r.ref = P.refs[k]; }); numbers.forEach((p, k) => { p.number = P.numbers[k]; });
     }
     sheet.items.push({id: "named", kind: "netlabel", text: "Net-USB-DP", x: 0, y: 0});
-    const named = Atrium.connectivity(sheet, defs);
-    assert.ok(!named.autoNames.has("Net-USB-DP") && !Atrium.isAutoNetName("Net-USB-DP", named), "a label nowhere near a pin's name stays named");
+    const named = Waffle.connectivity(sheet, defs);
+    assert.ok(!named.autoNames.has("Net-USB-DP") && !Waffle.isAutoNetName("Net-USB-DP", named), "a label nowhere near a pin's name stays named");
   }
   // Regenerated pour fill and imported caches are ignored by default.
   const f = clone(a); f.documents[1].items.find(i => i.id === "gndpour").pourIndex = 3;
@@ -212,8 +212,8 @@ for (const c of corpus) {
 
 // ------------------------------------------------------------------ rules, stack-up and the DRC delta
 {
-  // The project rule book (project.rules, app/checks/project-rules.js): a rule edit and a book setting.
-  const a = base(); a.rules = clone(AtriumProjectRules.book(a));
+  // The project rule book (project.rules, app/kernel/records/project-rules.js): a rule edit and a book setting.
+  const a = base(); a.rules = clone(WaffleProjectRules.book(a));
   const b = clone(a);
   b.rules.list.find(x => x.type === "clearance").gap = 0.25;
   b.rules.keys = {...(b.rules.keys || {}), netCurrents: {VIN: 2}};
@@ -257,9 +257,9 @@ for (const c of corpus) {
 // Independent foreign reads allocate fresh document and item IDs. A hierarchy target follows the
 // matched child sheet, and stacked same-net zones retain their distinct fabrication priorities.
 {
-  const old = Atrium.project("Reimport");
-  const root = Atrium.sheet("schematic", "Root"), child = Atrium.sheet("schematic", "Power"), other = Atrium.sheet("schematic", "Inputs");
-  const board = Atrium.sheet("pcb", "Board");
+  const old = Waffle.project("Reimport");
+  const root = Waffle.sheet("schematic", "Root"), child = Waffle.sheet("schematic", "Power"), other = Waffle.sheet("schematic", "Inputs");
+  const board = Waffle.sheet("pcb", "Board");
   old.documents = [root, child, other, board]; old.library = [];
   root.items.push({id: "symbol-old", kind: "sheetsymbol", x: 5, y: 8, w: 12, h: 6, name: "Power", sheet: child.id, entries: []});
   const zone = (id, rank) => ({id, kind: "polygon", layer: "Top", net: "GND", points: [[0,0],[5,0],[5,5]], closed: true, pourIndex: rank});
@@ -271,7 +271,7 @@ for (const c of corpus) {
   const symbol = current.documents[0].items[0]; symbol.id = "symbol-new"; symbol.sheet = current.documents[1].id;
   const [first, second, forward, reversed] = current.documents[3].items; first.id = "a-first"; second.id = "z-second";
   forward.id = "a-forward"; reversed.id = "z-reversed";
-  const rows = () => AtriumRevisionReview.compare(old, current, {match: true}).rows;
+  const rows = () => WaffleRevisionReview.compare(old, current, {match: true}).rows;
   assert.equal(rows().length, 0, "matched sheet and zone references survive re-import");
   assert.equal(D.compare(old, current).summary.total, 0);
   symbol.sheet = current.documents[2].id; first.pourIndex = -3;
@@ -296,8 +296,8 @@ async function api() {
   const re = design("reimport-new-ids");
   const M = D.match(a, re);
   assert.equal(M.items.size, a.documents.reduce((n, d) => n + d.items.length, 0));
-  assert.throws(() => AtriumRevisionReview.compare(a, re), /share no document IDs/);
-  const rows = AtriumRevisionReview.compare(a, re, {match: true}).rows;
+  assert.throws(() => WaffleRevisionReview.compare(a, re), /share no document IDs/);
+  const rows = WaffleRevisionReview.compare(a, re, {match: true}).rows;
   assert.ok(rows.every(row => row.status === "Changed"), rows.map(x => x.status + " " + x.name).slice(0, 5).join());
   // The VS Code summary is computed by the engine.
   const V = require("../../integrations/vscode/lib/diff.js");
@@ -311,9 +311,9 @@ function kicad() {
     try { require(require("../support/app-source-paths.cjs").appFile(f + ".js")); } catch { return console.log("SKIP kicad round trip: " + f + ".js did not load"); }
   }
   const a = base(), pcbOnly = p => ({...p, documents: p.documents.filter(d => d.kind === "pcb")});
-  const out = AtriumKiCad.exportBoard(a, "amwmqqymcb98cj7osact");
-  const results = AtriumImportFormats.readSet([{name: out.name, bytes: new TextEncoder().encode(out.content)}]);
-  const b = Atrium.project("Imported"); b.documents = results.flatMap(r => r.documents); b.library = results.flatMap(r => r.library);
+  const out = WaffleKiCad.exportBoard(a, "amwmqqymcb98cj7osact");
+  const results = WaffleImportFormats.readSet([{name: out.name, bytes: new TextEncoder().encode(out.content)}]);
+  const b = Waffle.project("Imported"); b.documents = results.flatMap(r => r.documents); b.library = results.flatMap(r => r.library);
   const r = D.compare(pcbOnly(a), pcbOnly(b), {validate: false});
   const parts = a.documents[1].items.filter(i => i.kind === "part").length;
   assert.ok(r.stats.matched.designator >= parts, JSON.stringify(r.stats.matched));
@@ -324,8 +324,8 @@ function kicad() {
 // ------------------------------------------------------------------ the 25.6k-object board
 function dense() {
   require("../pcb/dense-board.js");
-  const {d} = makeAtriumBenchmarkBoard(160); d.id = "pcb-perf";
-  const P = Atrium.project("Dense", AtriumParts.catalogue); P.documents = [d];
+  const {d} = makeWaffleBenchmarkBoard(160); d.id = "pcb-perf";
+  const P = Waffle.project("Dense", WaffleParts.catalogue); P.documents = [d];
   const before = clone(P), after = clone(P), items = after.documents[0].items;
   for (let k = 0; k < items.length; k += 97) { const i = items[k]; if (i.kind === "track") i.width = .3; else if (i.kind === "part") i.x += 1; else if (i.kind === "via") i.drill = .25; }
   const times = [];

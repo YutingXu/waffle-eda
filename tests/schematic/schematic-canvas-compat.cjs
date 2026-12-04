@@ -3,10 +3,10 @@ const assert = require("node:assert/strict");
 const {nativeCAD,nativeRecords,nativeRoundTrip} = require("../support/native-cad.cjs");
 for (const file of ["sch-objects","sch-appearance","hierarchy","multichannel","netlist","messages","erc","output-jobs"])
   require(require("../support/app-source-paths.cjs").appFile(file+".js"));
-const A=Atrium, S=AtriumSchObjects, F=AtriumFormat2, M=AtriumFormat2Model;
+const A=Waffle, S=WaffleSchObjects, F=WaffleFormat2, M=WaffleFormat2Model;
 const known=()=>nativeCAD("infinite-canvas");
 const findGenerated=p=>p.documents.flatMap(d=>d.items).find(i=>i.autoName);
-const compiled=p=>AtriumNetlist.extract(p,{source:"schematic"}).nets.map(n=>({
+const compiled=p=>WaffleNetlist.extract(p,{source:"schematic"}).nets.map(n=>({
   name:n.name,nodes:n.nodes.map(pin=>pin.ref+"."+pin.pin).sort()
 })).sort((a,b)=>a.nodes[0].localeCompare(b.nodes[0]));
 function nextVersion(file, mutate) {
@@ -18,7 +18,7 @@ function nextVersion(file, mutate) {
 
 {
   const p=A.validate(nativeCAD("imported-captions"));
-  const flags=AtriumERC.run(p).messages.filter(m=>m.check==="floatingPower").map(m=>m.objectId).sort();
+  const flags=WaffleERC.run(p).messages.filter(m=>m.check==="floatingPower").map(m=>m.objectId).sort();
   assert.deepEqual(flags,["item-2"],"the isolated VOUT is flagged, and the cross-sheet SDA connector is valid");
 }
 for (const explicit of [false,true]) {
@@ -35,7 +35,7 @@ for (const explicit of [false,true]) {
   assert.deepEqual(S.hotspots(rectangle),[]);
   first.sheet.params.Title="Revised title";
   second.items.find(i=>i.id==="ordinary-note").x+=1.27;
-  AtriumOutputJobs.save(p,{...p.outputJobs[0],description:"Review copy"});
+  WaffleOutputJobs.save(p,{...p.outputJobs[0],description:"Review copy"});
   initial.documents[0].sheet.params.Title="Revised title";
   initial.documents[1].items.find(i=>i.id==="ordinary-note").x+=1.27;
   initial.outputJobs[0].description="Review copy";
@@ -59,8 +59,8 @@ for (const explicit of [false,true]) {
     Object.assign(options,{infiniteLayout:"foldout",fold:{axis:"y"}});
   });
   const p=M.manifest(future).project, job=p.outputJobs[0],source=Array.from(future.records()).find(r=>r.kind==="outputJob");
-  const edited=AtriumOutputJobs.save(p,{...job,description:"Keep future options"});
-  const updated=F.edit(future,{put:[{...source,value:AtriumFormat2Values.encode(edited)}]});
+  const edited=WaffleOutputJobs.save(p,{...job,description:"Keep future options"});
+  const updated=F.edit(future,{put:[{...source,value:WaffleFormat2Values.encode(edited)}]});
   const saved=M.manifest(M.parse(F.serialize(updated))).project.outputJobs[0];
   assert.deepEqual(saved.outputs[0].options,{infiniteLayout:"foldout",fold:{axis:"y"}});
   assert.equal(saved.description,"Keep future options");
@@ -114,8 +114,8 @@ for(const style of ["hyphen","underscore","future"]) {
 
   const p = known(), d = p.documents[1], frame = p.documents[0].items[0];
   delete p.documents[0].sheet.titleBlock;
-  assert.equal(AtriumSchAppearance.sheetOf(p.documents[0]).titleBlock, "none");
-  assert.equal(AtriumSchAppearance.sheetOf(d).titleBlock, "standard");
+  assert.equal(WaffleSchAppearance.sheetOf(p.documents[0]).titleBlock, "none");
+  assert.equal(WaffleSchAppearance.sheetOf(d).titleBlock, "standard");
   assert.ok(S.isFrame(frame));
   assert.ok(!S.isFrame(d.items.find(i => i.id === "ordinary-note")));
   const absent = S.make("offsheet", [0, 0]);

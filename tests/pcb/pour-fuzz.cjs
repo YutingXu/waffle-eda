@@ -22,7 +22,7 @@ if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of ["model", "parts", "spatial", "pcb-pours", "pcb-appearance", "pcb-text-rich", "pcb-text", "stackup", "rules", "viastack", "board-shape", "polygon-pour"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 try { require("../../app/engine-core.js"); } catch { /* the JS core alone */ }
 require("./pour-reference.js");
-const PP = AtriumPolygonPour, REF = AtriumPourReference, engine = globalThis.AtriumEngine;
+const PP = WafflePolygonPour, REF = WafflePourReference, engine = globalThis.WaffleEngine;
 const core = PP._internal.PourCore();
 
 // The cores every task runs on: JS, then each WebAssembly build that loads here.
@@ -31,7 +31,7 @@ if (engine?.available && env("ATRIUM_ENGINE") !== "js") {
   for (const kind of engine.candidates || []) { try { const k = engine.create(kind); if (k.available) kernels.push([kind, k]); } catch { /* not here */ } }
   if (!kernels.length) kernels.push([engine.variant, engine]);
 }
-const withEngine = (on, f) => { const e = globalThis.AtriumEngine; globalThis.AtriumEngine = on || undefined; try { return f(); } finally { globalThis.AtriumEngine = e; } };
+const withEngine = (on, f) => { const e = globalThis.WaffleEngine; globalThis.WaffleEngine = on || undefined; try { return f(); } finally { globalThis.WaffleEngine = e; } };
 const jsSolve = task => withEngine(null, () => core.solve(task));
 const clean = r => r && r.islands.map(i => ({ring: Array.from(i.ring), tags: Array.from(i.tags), links: Array.from(i.links),
   holes: i.holes.map(h => ({ring: Array.from(h.ring), tags: Array.from(h.tags)}))}));
@@ -238,6 +238,33 @@ console.log("pour-fuzz: " + regressions.length + " regression fixtures pass (" +
   assert.equal(exterior.holes.length, 1, "the linked obstacles form one exterior hole");
   assert.ok(islands.every(i => i === exterior || (i.ring.length === 8 && core.area2(i.ring) === 18)),
     "all interior cells are exact 3 × 3 squares");
+}
+
+// The coincident strokes have 1,056,000 crossing incidences at one point.
+// Their complete split is planar. Checking a partially split stroke would
+// falsely report a T-junction. The two optional triangles, in a disjoint
+// area, really do need snap rounding. Both cases enter the dense split check.
+for (const withCrossing of [false, true]) {
+  const horizontal = 550, vertical = 960, isolated = 2600;
+  const n = horizontal + vertical + isolated + (withCrossing ? 6 : 0);
+  const e = {X1: new Int32Array(n), Y1: new Int32Array(n), X2: new Int32Array(n), Y2: new Int32Array(n),
+    C: new Uint8Array(n), S: new Int8Array(n).fill(1), T: new Int32Array(n).fill(-1)};
+  let row = 0;
+  function add(ax, ay, bx, by) { e.X1[row] = ax; e.Y1[row] = ay; e.X2[row] = bx; e.Y2[row++] = by; }
+  if (withCrossing) {
+    for (const r of [[5,8,3,4,7,0], [8,2,10,0,5,7]]) {
+      for (let i = 0; i < 6; i += 2) add(r[i] - 30, r[i+1] - 30, r[(i+2)%6] - 30, r[(i+3)%6] - 30);
+    }
+  }
+  for (let i = 0; i < horizontal; i++) add(-1, 0, 1, 0);
+  for (let i = 0; i < vertical; i++) add(0, -1, 0, 1);
+  for (let i = 0; i < isolated; i++) {
+    const x = 10 + 4 * (i % 64), y = 10 + 4 * Math.floor(i / 64);
+    add(x, y, x + 1, y);
+  }
+  const stats = {}, split = core.planarize(e, stats);
+  assert.equal(stats.passes, withCrossing ? 13 : 2);
+  assert.equal(split.X1.length, 2 * (horizontal + vertical) + isolated + (withCrossing ? 12 : 0));
 }
 
 // ---------------------------------------------------------------- 2. dense fans

@@ -7,16 +7,16 @@ Fails when feature code adds an ad hoc control instead of using the library in a
             *-button, *-close, *-chip, *-badge, *-pill, *-tag, *-toggle, *-switch, *-segment, *-tab);
   elevation a drop shadow that is not --elev-1/2/3 (inset rings and focus shadows are fine);
   cursor    cursor:pointer or grab/grabbing on anything except a link (a[href], role=link, *-link);
-  select    a select opts out of AtriumSelectPopup ([data-native-select]) or a stylesheet restyles
+  select    a select opts out of WaffleSelectPopup ([data-native-select]) or a stylesheet restyles
             a select's appearance;
-  listbox   a script builds its own option list or dropdown (role "listbox") outside ui/select-popup.js.
+  listbox   a script builds its own option list or dropdown (role "listbox") outside shell/ui/select-popup.js.
             The library contract passes: the listbox element is a .ui-list (with .ui-row options) or a
             .ui-select-list (with .ui-select-option rows), created within the three lines before the role;
   raw-css   a script assigns a face (background, border, borderRadius, boxShadow) through .style, or sets one
             with .style.setProperty. A data colour (a net, layer, theme or authored colour) sets the --swatch
             custom property instead, and the stylesheet paints var(--swatch) (docs/ui-library.md › Data colours).
   menu      a script or index.html marks a button as opening a menu (aria-haspopup "menu" or "true") but does not
-            open it through the shared menu helpers, AtriumContextMenu.dropdown or AtriumNavCommon.actionMenu
+            open it through the shared menu helpers, WaffleContextMenu.dropdown or WaffleNavCommon.actionMenu
             (or, in index.html, a menu bar summary, a submenu trigger, the Projects menu buttons or an
             Active Bar tool group). The helpers make every menu button toggle: a second press closes the menu
             and it stays closed, in WebKit too (tests/editor/browser-menu-toggle.js). MENU_OK lists the few
@@ -50,7 +50,7 @@ APP = ROOT / "app"
 LEGACY = ROOT / "tests/maintenance/ui-library-legacy.json"
 DATASHEET_BUNDLE = "app/datasheet-worker-source.js"
 # The library itself, theme token blocks and generated or vendored sources.
-LIBRARY = {"ui"}
+LIBRARY = ("shell", "ui")
 SKIP_FILES = {"theme.css", "worker-source.js", "engine-core.js", "engine-mvp.js", "engine-simd128.js"}
 CONTROL_CLASS = re.compile(r"\.[\w-]+-(?:btn|button|close|chip|badge|pill|tag|toggle|switch|segment|tab)s?(?![\w-])")
 CONTROL_ELEMENT = re.compile(r"(?:^|[\s>+~(,])(?:button|select|summary|input(?:\[type=(?:button|submit|reset)\])?)(?![\w-])|\[role=button\]")
@@ -92,7 +92,7 @@ def css_rules(text):
 # Fixed surfaces at the top of the window that are fine, and why. (file, selector) -> reason.
 # Menu buttons that open a menu of their own, reviewed: file -> reason.
 MENU_OK = {
-    "app/editor/palette-view.js": "the command palette's Actions button switches the palette's own list to its actions view (Mod+K) and back",
+    "app/shell/palette-search/palette-view.js": "the command palette's Actions button switches the palette's own list to its actions view (Mod+K) and back",
 }
 MENU_HELPERS = {"context-menu.js", "nav-common.js"}
 MENU_ATTR = re.compile(r"""aria-haspopup["']?\s*(?:,|=)\s*["'](?:menu|true)["']""")
@@ -119,15 +119,14 @@ def menu_findings(rel, text, html=False):
 
 
 TITLEBAR_OK = {
-    ("app/ui/components.css", ":is(.ui-fullwindow)"): "the full-window library part; its .ui-fullwindow-bar takes the caption insets",
-    ("app/formats/bom.css", ".bom-clip"): "an off-screen, transparent clipboard helper (left:-9999px)",
-    ("app/history/history-artwork.css", ".history-art-stage"): "an off-screen, hidden render stage (left:-10000px)",
-    ("app/project/view-config.css", ".vc-picker"): "a 1 px transparent anchor for the native colour picker",
-    ("app/editor/dock.css", ".dock-ghost"): "drag feedback that a transform moves with the pointer",
-    ("app/project/split-view.css", ".split-drop"): "a drop preview that script sizes and places over the target pane",
+    ("app/shell/ui/components.css", ":is(.ui-fullwindow)"): "the full-window library part; its .ui-fullwindow-bar takes the caption insets",
+    ("app/packages/bom/bom.css", ".bom-clip"): "an off-screen, transparent clipboard helper (left:-9999px)",
+    ("app/packages/history-diff-merge/history-artwork.css", ".history-art-stage"): "an off-screen, hidden render stage (left:-10000px)",
+    ("app/shell/navigation/view-config.css", ".vc-picker"): "a 1 px transparent anchor for the native colour picker",
+    ("app/shell/workbench/dock.css", ".dock-ghost"): "drag feedback that a transform moves with the pointer",
+    ("app/shell/navigation/split-view.css", ".split-drop"): "a drop preview that script sizes and places over the target pane",
     ("app/style.css", ".window-controls"): "the window controls Waffle draws on Windows (native/windows/window-caption.js); the band is theirs",
     ("app/style.css", ".window-resize-edge"): "the top resizing edge Waffle draws on Windows; transparent, and hidden when maximised",
-    ("app/pcb/board-shape.css", ".bsh-dialog[open]:not(:modal)"): "centred with margin:auto and at most 86vh tall, so it starts 7vh (35 px) down at the smallest window",
 }
 CAPTION_PX = 32
 SAFE_TOP = re.compile(r"--(?:window-safe-top|dialog-safe-top|window-caption-height|macos-caption-height)\b")
@@ -164,7 +163,7 @@ def titlebar_findings():
     found = []
     for path in sorted(APP.rglob("*.css")):
         rel = str(path.relative_to(ROOT))
-        if path.relative_to(APP).parts[0] == "vendor":
+        if any(p in ("vendor", "pdfjs", "notebook-fonts", "presets") for p in path.relative_to(APP).parts):
             continue
         for sel, decls, _ in css_rules(path.read_text(encoding="utf-8")):
             props = dict(decls)
@@ -178,7 +177,7 @@ def titlebar_findings():
 
 # The swatch shows an authored layer colour. Its edge provides hover feedback while the fill
 # continues to show the exact colour the user is about to edit.
-HOVER_OK = {("app/project/view-config.css", ".vc-swatch:hover", "border-color")}
+HOVER_OK = {("app/shell/navigation/view-config.css", ".vc-swatch:hover", "border-color")}
 HOVER = re.compile(r":hover(?![\w-])", re.I)
 HOVER_BORDER = re.compile(r"border(?:-(?:top|right|bottom|left|block|inline)(?:-(?:start|end))?)?(?:-color)?$")
 HOVER_MOTION = re.compile(r"(?:-webkit-)?(?:transition|animation)(?:-(?:duration|delay))?$")
@@ -231,15 +230,19 @@ def hover_findings(stylesheets):
 def feature_css():
     for path in sorted(APP.rglob("*.css")):
         rel = path.relative_to(APP)
-        if rel.parts[0] in LIBRARY or rel.parts[0] == "vendor" or path.name in SKIP_FILES:
+        if rel.parts[:2] == LIBRARY or any(p in ("vendor", "pdfjs", "notebook-fonts", "presets") for p in rel.parts) or path.name in SKIP_FILES:
             continue
         yield path
 
 
 def feature_js():
-    directories = ('', 'analysis', 'automation', 'canvas', 'checks', 'core', 'editor', 'extension-host', 'formats', 'history', 'library', 'native-bridge', 'notebook', 'pcb', 'project', 'schematic', 'workers')
+    skip_dirs = {"vendor", "pdfjs", "notebook-fonts", "presets", "locales", "fab-presets", "node_modules", "extensions"}
     assets = runpy.run_path(str(ROOT / "scripts/prepare-assets.py"))["APP_ASSETS"]
-    paths = [p for folder in directories for ext in ("js", "mjs") for p in (APP / folder).glob("*." + ext)]
+    paths = [
+        p for ext in ("js", "mjs") for p in APP.rglob("*." + ext)
+        if not (set(p.relative_to(APP).parts[:-1]) & skip_dirs)
+        and p.relative_to(APP).parts[:2] != LIBRARY
+    ]
     for path in sorted(paths + [APP / "index.html"]):
         # The datasheet worker's authored modules are in this scan; its bundle also embeds pinned vendor code.
         if str(path.relative_to(ROOT)) == DATASHEET_BUNDLE and DATASHEET_BUNDLE in assets:
@@ -432,7 +435,7 @@ def main():
     for rel, sel in sorted(set(TITLEBAR_OK) - {(r, s) for r, s, _ in pinned}):
         problems.append(f"FAIL stale TITLEBAR_OK entry in tests/maintenance/ui-library-lint.py (the rule moved or changed): {rel} {sel}")
     authored_css = ((path.relative_to(ROOT).as_posix(), path.read_text(encoding="utf-8"))
-                    for path in sorted(APP.rglob("*.css")) if "vendor" not in path.relative_to(APP).parts)
+                    for path in sorted(APP.rglob("*.css")) if not any(p in ("vendor", "pdfjs", "notebook-fonts", "presets") for p in path.relative_to(APP).parts))
     hover = set()
     for rel, sel, prop, line, why in hover_findings(authored_css):
         entry = (rel, sel, prop)

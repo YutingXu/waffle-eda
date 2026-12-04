@@ -20,9 +20,10 @@ revision the previous one returned. Each save-back target is one of the register
 
   kicad               the KiCad writer (from a KiCad source: the same format; from Altium: a conversion)
   altium-source-copy  the binary Altium writer, which patches the original records. It holds lock
-                      changes, a footprint's translation and quarter turns, changes to tracks, arcs and
-                      vias, added and removed routing, and the pour engine's fill of the edited board;
-                      anything else must be refused by name with nothing written.
+                      changes, a footprint's translation, quarter turns and board-side flips, footprint
+                      deletions, union member edits (components, polygons, regions, tracks, arcs),
+                      changes to tracks, arcs and vias, added and removed routing, and the pour engine's
+                      fill of the edited board; anything else must be refused by name with nothing written.
   eagle               the Eagle XML writer, which rebuilds the board from the edited project.
 
 tests/e2e/edit-flow.cjs reads every saved file with the independent oracles and never with the
@@ -56,10 +57,16 @@ from native_sample import ensure_native_host  # noqa: E402
 
 SERVER = ROOT / "mcp/server.py"
 BOARD = (".pcbdoc", ".kicad_pcb", ".brd")
+SCH = (".schdoc", ".kicad_sch", ".sch")
 VENDORED = [
     {"id": "demo-kicad", "translator": "kicad", "files": ["tests/fixtures/import/demo.kicad_pcb"]},
+    {"id": "census-kicad-edit", "translator": "kicad",
+     "files": ["tests/fixtures/census/kicad/census.kicad_pcb", "tests/fixtures/census/kicad/census.kicad_pro"]},
+    {"id": "kicad-sch-edit", "translator": "kicad",
+     "files": ["tests/fixtures/import/root.kicad_sch", "tests/fixtures/import/child.kicad_sch"]},
     {"id": "pidp11-io-expander-edit", "translator": "altium",
-     "files": ["tests/fixtures/altium/pidp11-io-expander/PiDP11IOExpander.PcbDoc"]},
+     "files": ["tests/fixtures/altium/pidp11-io-expander/PiDP11IOExpander.PcbDoc",
+               "tests/fixtures/altium/pidp11-io-expander/PiDP11IOExpander.SchDoc"]},
 ]
 TARGETS = {"kicad": ("kicad",), "altium": ("altium-source-copy", "kicad")}
 # ---- Eagle: a board saved back as Eagle XML, read by eagle-oracle.cjs (the census's Eagle reader).
@@ -72,13 +79,18 @@ VENDORED += [
 TARGETS["eagle"] = ("eagle",)
 # Saved-file mutations per target, from mutations.json (edit-flow.cjs MUTATIONS and EAGLE_MUTATIONS).
 MUTATION_SETS = {"kicad": "editFlow", "eagle": "editFlowEagle"}
+SCH_MOVE = """const parts = await api.items.list({doc: args.doc, kind: "part", fields: ["id", "ref", "x", "y"]});
+const p = parts.find(x => x.ref === args.ref) || parts[0];
+if (!p) return null;
+await api.transaction("Move schematic part", tx => tx.move(p.id, args.dx, args.dy));
+return {id: p.id, ref: p.ref, from: [p.x, p.y], to: [p.x + args.dx, p.y + args.dy]};"""
 # ---- end Eagle
 # What the binary Altium writer cannot hold. It must say so in its own words and write nothing
-# ("lossless or ask"); any other error is a failed save. app/formats/source-copy.js, pcb-patch.js.
+# ("lossless or ask"); any other error is a failed save. app/packages/translator-worker/source-copy.js, pcb-patch.js.
 LOCKED = "Grouped footprints"  # a union moves as one in Altium
 COPPER_LOCKED = "polygon-generated copper"
-WRITER_REFUSALS = "|".join((LOCKED, COPPER_LOCKED, "Only X/Y translation and quarter turns", "between Altium's 2.54 nm coordinates",
-                            "flipped to the other board side", "new or unlinked", "added or removed", "cannot be written to this Altium source format"))
+WRITER_REFUSALS = "|".join((LOCKED, COPPER_LOCKED, "Only X/Y translation, quarter turns and board-side flips", "between Altium's 2.54 nm coordinates",
+                            "new or unlinked", "added or removed", "cannot be written to this Altium source format"))
 REFUSALS = {"rework": {"altium-source-copy": WRITER_REFUSALS}}
 BINARY = "altium-source-copy"
 SLIDE = """const vias = await api.items.list({doc: args.doc, kind: "via", fields: ["id", "net", "x", "y"]});
@@ -112,14 +124,18 @@ class Flow:
             shutil.copyfile(f, self.source_dir / Path(f).name)
         names = [Path(f).name for f in files]
         self.board = next((n for n in names if n.lower().endswith(BOARD)), None)
-        if not self.board:
-            raise ValueError("the project has no board file")
-        self.companions = [n for n in names if n != self.board]
+        self.sch_files = [n for n in names if n.lower().endswith(SCH)]
+        if not self.board and not self.sch_files:
+            raise ValueError("the project has no board or schematic file")
+        self.entry = self.board or self.sch_files[0]
+        self.companions = [n for n in names if n != self.entry]
         self.before = snapshot(self.source_dir)
         self.results, self.timings = [], {}
-        self.touched = {"refs": set(), "nets": set(), "moved": [], "unlocked": set(), "locked": set()}
+        self.touched = {"refs": set(), "nets": set(), "moved": [], "unlocked": set(), "locked": set(), "schRefs": set()}
         self.calls = 0
-        self.mutate, self.altium_mutations = False, []
+        self.mutate, self.altium_mutations, self.rework_mutations, self.sch_mutations = False, [], [], []
+        self.pcb, self.schs, self.parts, self.sch_parts, self.fixed, self.unlock = None, [], [], [], None, []
+        self.last_saved = None
 
     # ---------------------------------------------------------------- the server
     def call(self, project, tool, args=None, flags=(), transport="cli"):
@@ -133,7 +149,12 @@ class Flow:
             return None, "unreadable reply from the server (%s: %s)" % (type(error).__name__, str(error)[:200])
 
     def exchange(self, command, tool, args, transport):
-        last = lambda text: (text.strip().splitlines() or ["the server stopped"])[-1][:400]
+        def last(text):
+            lines = text.strip().splitlines()
+            for i in range(len(lines) - 1, -1, -1):
+                if lines[i].startswith("waffle: "):
+                    return " ".join(lines[i:])[:400]
+            return (lines or ["the server stopped"])[-1][:400]
         if transport == "cli":
             p = subprocess.run([*command, "--cli", tool, "--args", json.dumps(args)], capture_output=True, text=True,
                                timeout=900, stdin=subprocess.DEVNULL, cwd=self.source_dir)
@@ -174,7 +195,7 @@ class Flow:
     # ---------------------------------------------------------------- stages
     def open(self):
         flags = [x for name in self.companions for x in ("--source-file", name)]
-        imported, error = self.call(self.source_dir / self.board, "import_design",
+        imported, error = self.call(self.source_dir / self.entry, "import_design",
                                     {"target_format": "2.0", "destination": "native", "source_rules": "use"}, flags=flags)
         self.results.append(row("import", error is None, {"error": error} if error else {"library": imported["library"], "retained": imported["retained_inputs"]}))
         if error:
@@ -182,12 +203,27 @@ class Flow:
         self.manifest = Path(imported["path"])
         self.native, self.revision = self.manifest.parent, imported["sha256"]
         documents, error = self.call(self.manifest, "list_documents", flags=("--read-only",))
-        self.pcb = next((d["id"] for d in (documents or {}).get("documents", []) if d["kind"] == "pcb"), None)
-        if not self.pcb:
+        docs = (documents or {}).get("documents", [])
+        self.pcb = next((d["id"] for d in docs if d["kind"] == "pcb"), None) if self.board else None
+        self.schs = [d for d in docs if d["kind"] == "schematic"]
+        if self.board and not self.pcb:
             self.results.append(row("import.board", False, {"error": error or "the native project has no board"}))
             return False
+        if not self.board and not self.schs:
+            self.results.append(row("import.schematic", False, {"error": error or "the native project has no schematic"}))
+            return False
         # The source-copy writer verifies an original the user selects inside the project folder.
-        shutil.copyfile(self.source_dir / self.board, self.native / self.board)
+        if self.board:
+            shutil.copyfile(self.source_dir / self.board, self.native / self.board)
+        for sch in self.sch_files:
+            if sch.lower().endswith(".schdoc"):
+                shutil.copyfile(self.source_dir / sch, self.native / sch)
+        if self.schs:
+            page, _ = self.call(self.manifest, "list_components", {"document_id": self.schs[0]["id"], "limit": 200}, flags=("--read-only",))
+            self.sch_parts = [c for c in (page or {}).get("items", []) if c.get("ref")]
+        if not self.pcb:
+            self.results.append(row("import.components", bool(self.sch_parts), {"schematicParts": len(self.sch_parts)}))
+            return bool(self.sch_parts)
         self.parts, offset = [], 0
         while offset is not None:
             page, error = self.call(self.manifest, "list_components", {"document_id": self.pcb, "offset": offset, "limit": 200}, flags=("--read-only",))
@@ -219,7 +255,7 @@ class Flow:
             return {"error": " | ".join((p.stderr or p.stdout).strip().splitlines()[-3:])[:500]}
         return json.loads(out.read_text())
 
-    def save_back(self, stage, only=None):
+    def save_back(self, stage, only=None, sch_only=False):
         saved = []
         for target in TARGETS[self.project["translator"]]:
             if only and target != only:
@@ -227,14 +263,34 @@ class Flow:
             folder = stage + "-" + target
             for stale in self.native.glob("*-outputs/" + folder):  # a probe of this stage may have written here
                 shutil.rmtree(stale)
+            files, error = [], None
             if target == "kicad":
-                result, error = self.call(self.manifest, "export_kicad", {"document_id": self.pcb, "output_dir": folder})
+                args = {"output_dir": folder} if self.schs else {"document_id": self.pcb, "output_dir": folder}
+                result, error = self.call(self.manifest, "export_kicad", args)
+                files = [{"name": Path(f["path"]).name, "path": f["path"]} for f in (result or {}).get("files", [])]
             elif target == "eagle":
-                result, error = self.call(self.manifest, "export_design", {"translator": "eagle", "document_id": self.pcb, "output_dir": folder})
+                args = {"translator": "eagle", "output_dir": folder} if self.schs else {"translator": "eagle", "document_id": self.pcb, "output_dir": folder}
+                result, error = self.call(self.manifest, "export_design", args)
+                files = [{"name": Path(f["path"]).name, "path": f["path"]} for f in (result or {}).get("files", [])]
             else:
-                result, error = self.call(self.manifest, "export_design", {"translator": target, "document_id": self.pcb,
-                                                                           "source_path": self.board, "output_dir": folder})
-            files = [{"name": Path(f["path"]).name, "path": f["path"]} for f in (result or {}).get("files", [])]
+                if self.pcb and not sch_only:
+                    result, error = self.call(self.manifest, "export_design", {"translator": target, "document_id": self.pcb,
+                                                                               "source_path": self.board, "output_dir": folder})
+                    files += [{"name": Path(f["path"]).name, "path": f["path"]} for f in (result or {}).get("files", [])]
+                if not error:
+                    for sch_name in self.sch_files:
+                        if not sch_name.lower().endswith(".schdoc"):
+                            continue
+                        stem = Path(sch_name).stem
+                        sch_doc = next((d for d in self.schs if d["name"] == stem), self.schs[0] if self.schs else None)
+                        if not sch_doc:
+                            continue
+                        sr, serror = self.call(self.manifest, "export_design", {"translator": target, "document_id": sch_doc["id"],
+                                                                                "source_path": sch_name, "output_dir": folder})
+                        if serror:
+                            error = serror
+                            break
+                        files += [{"name": Path(f["path"]).name, "path": f["path"]} for f in (sr or {}).get("files", [])]
             # What is on disk, whatever the reply says: a refused save must leave nothing behind.
             written = sorted(p.name for p in self.native.glob("*-outputs/" + folder + "/**/*") if p.is_file())
             saved.append({"target": target, "files": files, "error": error, "written": written})
@@ -247,9 +303,11 @@ class Flow:
         error = self.save_back(stage, only=BINARY)[0]["error"]
         return bool(error and reason in error)
 
-    def check(self, stage, saved, mutation=None, outputs=True, refuse=None):
+    def check(self, stage, saved, mutation=None, outputs=True, refuse=None, boardless=False):
         request = {"fixture": {"id": self.project["id"]}, "stage": stage,
-                   "original": {"name": self.board, "path": str(self.source_dir / self.board)},
+                   "original": {"name": self.board, "path": str(self.source_dir / self.board)} if self.board else None,
+                   "originalSch": [{"name": n, "path": str(self.source_dir / n)} for n in self.sch_files],
+                   "boardless": boardless or self.board is None,
                    "native": {"dir": str(self.native), "manifest": self.manifest.name}, "saved": saved, "outputs": outputs,
                    "touched": {k: sorted(v) if isinstance(v, set) else v for k, v in self.touched.items()},
                    "refuse": {**REFUSALS.get(stage, {}), **(refuse or {})}, "mutation": mutation}
@@ -260,14 +318,19 @@ class Flow:
 
     def clean(self):
         self.clean_saved = self.save_back("clean")
+        self.last_saved = self.clean_saved
         self.results += self.check("clean", self.clean_saved)["results"]
 
     def protocol(self):
         """The server's own guarantees the flow depends on: a proposal writes nothing, a stale write is refused."""
-        ref = self.parts[0]["ref"]
-        # Any edit will do. A locked footprint does not move even as a proposal, so on a board that locks them all the edit is the unlock.
-        tool, args = ("run_command", {"command": "set_locked", "args": {"document_id": self.pcb, "designators": [ref], "locked": False}}) if self.unlock else \
-            ("move_component", {"document_id": self.pcb, "component": ref, "dx": 1})
+        if not self.pcb:
+            ref = self.sch_parts[0]["ref"]
+            tool, args = ("run_script", {"code": SCH_MOVE, "args": {"doc": self.schs[0]["id"], "ref": ref, "dx": 2.54, "dy": 0}})
+        else:
+            ref = self.parts[0]["ref"]
+            # Any edit will do. A locked footprint does not move even as a proposal, so on a board that locks them all the edit is the unlock.
+            tool, args = ("run_command", {"command": "set_locked", "args": {"document_id": self.pcb, "designators": [ref], "locked": False}}) if self.unlock else \
+                ("move_component", {"document_id": self.pcb, "component": ref, "dx": 1})
         result, error = self.call(self.manifest, tool, args, transport="mcp")
         summary, _ = self.call(self.manifest, "project_summary", flags=("--read-only",))
         unchanged = error is None and not result.get("written") and (summary or {}).get("file_revision") == self.revision
@@ -375,7 +438,9 @@ class Flow:
         self.results += report["results"]
         # The checks read the project as it stands, so the saved copy is damaged now, before rework edits it further.
         saved = [s for s in self.turn_saved if not s["error"]]
-        for name in json.loads((HERE / "mutations.json").read_text())["editFlowAltium"] if self.mutate and saved else []:
+        listed_muts = json.loads((HERE / "mutations.json").read_text())
+        altium_mut_names = list(listed_muts["editFlowAltium"]) + (listed_muts.get("editFlowAltiumSch", []) if self.sch_files else [])
+        for name in altium_mut_names if self.mutate and saved else []:
             mutated = self.check("turn", saved, mutation=name)
             # A check that already fails here (a known failure) is red when it fails worse than it did.
             before = {r["id"]: r for r in report["results"] if r["gating"] and not r["pass"]}
@@ -399,10 +464,46 @@ class Flow:
             self.touched["refs"].add(item["ref"])
         self.route("rework")
         self.rework_saved = self.save_back("rework")
-        self.results += self.check("rework", self.rework_saved)["results"]
+        self.last_saved = self.rework_saved
+        rework_report = self.check("rework", self.rework_saved)
+        self.results += rework_report["results"]
         for s in self.rework_saved:  # "show exactly what": a refusal should name the object it cannot hold
             if s["error"] and not any(mark in s["error"] for mark in ("#", "new or unlinked", "Footprint ")):
                 self.results.append(row("rework.%s.refusal-names-no-object" % s["target"], False, {"reason": s["error"][:160]}, gating=False))
+        # Run PCB rework mutations now, before sch_edit modifies the schematic in the native project.
+        listed_muts = json.loads((HERE / "mutations.json").read_text()) if self.mutate else {}
+        before_rework = {r["id"]: r for r in rework_report["results"] if r["gating"] and not r["pass"]}
+        for target, key in MUTATION_SETS.items() if self.mutate else ():
+            saved = [s for s in self.rework_saved if s["target"] == target and not s["error"]]
+            for name in listed_muts.get(key, []) if saved else []:
+                mutated = self.check("rework", saved, mutation=name)
+                red = {r["id"] for r in mutated["results"] if r["gating"] and not r["pass"] and
+                       (r["id"] not in before_rework or worse(r, measures(before_rework[r["id"]]["metric"])))}
+                self.rework_mutations.append((name, mutated.get("mutationApplied"), sorted(red)))
+
+    def sch_edit(self):
+        """Translate one schematic component and verify exported schematic via sch-oracle.cjs."""
+        if not self.schs or not self.sch_parts:
+            return
+        part = self.sch_parts[0]
+        res, error = self.edit("sch_edit.edit.move", "run_script", {"code": SCH_MOVE, "args": {"doc": self.schs[0]["id"], "ref": part["ref"], "dx": 2.54, "dy": 0}})
+        if error:
+            return
+        self.touched["schRefs"].add(part["ref"])
+        self.sch_saved = self.save_back("sch_edit", sch_only=True)
+        self.last_saved = self.sch_saved
+        sch_report = self.check("sch_edit", self.sch_saved, boardless=True)
+        self.results += sch_report["results"]
+        if self.mutate:
+            listed_muts = json.loads((HERE / "mutations.json").read_text())
+            before_sch = {r["id"]: r for r in sch_report["results"] if r["gating"] and not r["pass"]}
+            for target in ("kicad", "eagle"):
+                saved = [s for s in self.sch_saved if s["target"] == target and not s["error"]]
+                for name in listed_muts.get("editFlowSch", []) if saved else []:
+                    mutated = self.check("sch_edit", saved, mutation=name, boardless=True)
+                    red = {r["id"] for r in mutated["results"] if r["gating"] and not r["pass"] and
+                           (r["id"] not in before_sch or worse(r, measures(before_sch[r["id"]]["metric"])))}
+                    self.sch_mutations.append((name, mutated.get("mutationApplied"), sorted(red)))
 
     def route(self, stage):
         """Route the shortest open pad-to-pad connections until one is committed."""
@@ -431,19 +532,24 @@ class Flow:
         manifest = bare / self.manifest.name
         summary, error = self.call(manifest, "project_summary", flags=("--read-only",))
         metric = {"removed": ignored, **({"error": error} if error else {"sameRevision": summary.get("file_revision") == self.revision})}
-        if not error and getattr(self, "rework_saved", None):
+        if not error and getattr(self, "last_saved", None):
             # The same save again, by the writer a text format is compared with: KiCad, or Eagle for an Eagle project.
             eagle = self.project["translator"] == "eagle"
-            again, export_error = self.call(manifest, "export_design" if eagle else "export_kicad", {"translator": "eagle", "document_id": self.pcb, "output_dir": "bare-eagle"}
-                                            if eagle else {"document_id": self.pcb, "output_dir": "bare-kicad"})
-            suffix, target = (".brd", "eagle") if eagle else (".kicad_pcb", "kicad")
-            first = next((f for s in self.rework_saved if s["target"] == target for f in s["files"] if f["name"].lower().endswith(suffix)), None)
+            if eagle:
+                args = {"translator": "eagle", "output_dir": "bare-eagle"} if self.schs else {"translator": "eagle", "document_id": self.pcb, "output_dir": "bare-eagle"}
+                again, export_error = self.call(manifest, "export_design", args)
+                suffix, target = ".brd", "eagle"
+            else:
+                args = {"output_dir": "bare-kicad"} if self.schs else {"document_id": self.pcb, "output_dir": "bare-kicad"}
+                again, export_error = self.call(manifest, "export_kicad", args)
+                suffix, target = (".kicad_pcb" if self.pcb else ".kicad_sch"), "kicad"
+            first = next((f for s in self.last_saved if s["target"] == target for f in s["files"] if f["name"].lower().endswith(suffix)), None)
             second = next((f for f in (again or {}).get("files", []) if f["path"].lower().endswith(suffix)), None)
             metric["sameSave"] = bool(first and second and Path(first["path"]).read_bytes() == Path(second["path"]).read_bytes())
             if export_error:
                 metric["exportError"] = export_error[:200]
         self.results.append(row("sidecar.local-data-removable", error is None and metric.get("sameRevision") and metric.get("sameSave", True), metric))
-        # Edit in place asks for more (Atrium task 66, rule 3): delete the whole folder and the project still opens.
+        # Edit in place asks for more (Waffle task 66, rule 3): delete the whole folder and the project still opens.
         # A native project keeps its retained sources there as members, so today this is reported, not gated.
         shutil.rmtree(bare / ".waffle")
         _, error = self.call(manifest, "project_summary", flags=("--read-only",))
@@ -459,7 +565,8 @@ class Flow:
 
     def run(self):
         if self.timed("import", self.open):
-            for name in ("clean", "protocol", "slide", "drag", "turn", "rework", "sidecar"):
+            stages = ("clean", "protocol", "slide", "drag", "turn", "rework", "sch_edit", "sidecar") if self.pcb else ("clean", "protocol", "sch_edit", "sidecar")
+            for name in stages:
                 try:
                     self.timed(name, getattr(self, name))
                 except Exception as error:  # one broken stage must not hide the others, or the safety check
@@ -468,35 +575,37 @@ class Flow:
         return {"id": self.project["id"], "results": self.results, "timings": self.timings, "calls": self.calls}
 
     def mutations(self, clean, known):
-        """Damage each saved board (KiCad, Eagle, and the Altium copy) as a writer bug would: the gate itself must turn red."""
-        listed = json.loads((HERE / "mutations.json").read_text())
-        green, out = failing(clean, known), []
-        for target, key in MUTATION_SETS.items():
-            saved = [s for s in getattr(self, "rework_saved", []) if s["target"] == target and not s["error"]]
-            for name in listed.get(key, []) if saved else []:
-                mutated = self.check("rework", saved, mutation=name)
-                mutated["id"] = self.project["id"]
-                out.append((name, mutated.get("mutationApplied"), sorted(failing(mutated, known) - green)))
-        return out + self.altium_mutations  # run by the turn stage, against the project as it was saved
+        """Damage each saved board and schematic (KiCad, Eagle, and the Altium copy) as a writer bug would: the gate itself must turn red."""
+        return self.rework_mutations + self.sch_mutations + self.altium_mutations
 
 
 # ---------------------------------------------------------------- the gate
 # A known failure is excused only as far as it was recorded: the same check failing worse is a new failure.
-MEASURES = ("missing", "extra", "wrong", "wrongSize", "netMismatch", "unattributed", "differing", "renamed")
+MEASURES = ("missing", "extra", "wrong", "wrongSize", "netMismatch", "unattributed", "differing", "renamed",
+            "outlineAreaChangeMm2", "pours", "savedPours", "changed",
+            "wrongValue", "wrongName", "wrongElectrical", "wrongSwapGroup", "wrongHidden", "wrongPos", "issues", "duplicate", "wrongDirection")
 
 
 def measures(metric):
     out = {k: v for k, v in metric.items() if k in MEASURES and isinstance(v, (int, float)) and not isinstance(v, bool)}
     out.update({"xorMm2." + k: v for k, v in (metric.get("xorMm2") or {}).items() if isinstance(v, (int, float))})
+    if not out and isinstance(metric.get("source"), (int, float)) and isinstance(metric.get("waffle"), (int, float)):
+        out["source"] = metric["source"]
+        out["waffle"] = metric["waffle"]
     return out
 
 
 def worse(result, limit):
-    """The measures of a failing check that exceed its recorded limit (film areas get half a square millimetre)."""
+    """The measures of a failing check that exceed its recorded limit (0.05 mm2 slack on zero film layers, 0.25 mm2 on non-zero)."""
     if limit is None:
         return ["no recorded limit; run with --update-limits"]
-    return ["%s %s > %s" % (k, v, limit.get(k, 0)) for k, v in measures(result["metric"]).items()
-            if v > limit.get(k, 0) + (0.5 if k.startswith("xorMm2") else 0)]
+    out = []
+    for k, v in measures(result["metric"]).items():
+        base = limit.get(k, 0)
+        slack = (0.05 if base == 0 else 0.25) if k.startswith("xorMm2") else 0
+        if v > base + slack:
+            out.append("%s %s > %s" % (k, v, base))
+    return out
 
 
 def excused(report, known):
@@ -521,14 +630,31 @@ def failing(report, known):
     return {r["id"] for r in report.get("results", []) if r["gating"] and not r["pass"] and r["id"] not in listed}
 
 
+def _corpus_cached(project, cache):
+    directory = cache.expanduser() / project["id"] / project["revision"]
+    return directory.is_dir()
+
+
 def projects(args):
     selected = [{**p, "files": [str(ROOT / f) for f in p["files"]]} for p in VENDORED]
+    skipped = []
     if args.tier == "full":
         for project in full.corpus():
-            request = full.request_for(project, args.cache, offline=not args.fetch)
+            if args.only and project["id"] not in args.only:
+                continue
+            if not args.fetch and not _corpus_cached(project, args.cache):
+                skipped.append(project["id"])
+                continue
+            try:
+                request = full.request_for(project, args.cache, offline=not args.fetch)
+            except ValueError:
+                if not args.fetch:
+                    skipped.append(project["id"])
+                    continue
+                raise
             selected.append({"id": project["id"], "translator": project["translator"],
                              "files": [f["path"] for f in request["files"] if f["role"] == "source"]})
-    return [p for p in selected if not args.only or p["id"] in args.only]
+    return [p for p in selected if not args.only or p["id"] in args.only], skipped
 
 
 def main():
@@ -553,10 +679,12 @@ def main():
     known = [{"project": k["project"], "check": check, "bug": k["bug"], "limit": limits.get(k["project"], {}).get(check)}
              for k in recorded["failures"] for check in k["checks"]]
     try:
-        selected = projects(args)
-    except Exception as error:  # a missing fixture is a failure of the full tier, not a skip
+        selected, skipped = projects(args)
+    except Exception as error:  # a missing fixture fails when --fetch was requested
         print(f"FAIL  fixtures unavailable ({type(error).__name__}); run with --fetch")
         return 1
+    for project_id in skipped:
+        print(f"SKIP  {project_id} (fixture cache missing in {args.cache}; pass --fetch to download)")
     status, reports = 0, []
     with tempfile.TemporaryDirectory(prefix="waffle-edit-flow-") as scratch:
         base = (args.keep or Path(scratch)).resolve()

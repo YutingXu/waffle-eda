@@ -43,7 +43,7 @@ async function open(browser, viewport, {windows = true} = {}) {
   await page.goto(PAGE);
   // The launch Start Page is a modal dialog; the backdrop case below reopens it.
   await page.locator("dialog.sp-dialog[open]").waitFor();
-  await page.waitForFunction(() => globalThis.AtriumNavHost?.project()?.documents?.length > 0 && globalThis.AtriumNavHost.canvas());
+  await page.waitForFunction(() => globalThis.WaffleNavHost?.project()?.documents?.length > 0 && globalThis.WaffleNavHost.canvas());
   await page.evaluate(() => { for (const d of document.querySelectorAll("dialog.sp-dialog[open]")) d.close(); });
   await page.locator("dialog.sp-dialog[open]").waitFor({state:"hidden"});
   return {context, page, errors};
@@ -58,7 +58,7 @@ async function caption(browser, viewport) {
   const {context, page, errors} = await open(browser, viewport);
   const where = `${viewport.width}×${viewport.height}`;
   try {
-    assert.equal(await page.evaluate(() => document.documentElement.dataset.atriumNativeTitlebar), "windows", where + ": the root is marked as the Windows caption");
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.waffleNativeTitlebar), "windows", where + ": the root is marked as the Windows caption");
     const controls = page.locator(".window-controls");
     const buttons = controls.locator("button");
     assert.deepEqual(await buttons.evaluateAll(list => list.map(b => b.getAttribute("aria-label"))), ["Minimize", "Maximize", "Close"]);
@@ -96,12 +96,12 @@ async function caption(browser, viewport) {
     assert.equal(await page.locator(".nav-menu:visible").count(), 0, "no editor context menu opens on the caption");
 
     // The caption buttons send their commands and leave focus in the editor.
-    await page.evaluate(() => AtriumNavHost.canvas().focus());
+    await page.evaluate(() => WaffleNavHost.canvas().focus());
     for (const [label, command] of [["Minimize", "minimize"], ["Maximize", "maximize"], ["Close", "close"]]) {
       await controls.getByRole("button", {name:label, exact:true}).click();
       assert.deepEqual(await messages(page), [{action:"windowCaption", command}], where + ": " + label);
     }
-    assert.ok(await page.evaluate(() => document.activeElement === AtriumNavHost.canvas()), "the caption buttons leave focus in the editor");
+    assert.ok(await page.evaluate(() => document.activeElement === WaffleNavHost.canvas()), "the caption buttons leave focus in the editor");
 
     // The top edge resizes from its corners and middle.
     for (const [px, edge] of [[3, "top-left"], [Math.round(viewport.width / 2), "top"], [viewport.width - 3, "top-right"]]) {
@@ -133,7 +133,7 @@ async function caption(browser, viewport) {
 
     // Under a modal dialog the caption still belongs to the window; the dialog stays open.
     await controls.evaluate(el => { window.__raised = []; el.addEventListener("toggle", e => window.__raised.push(e.newState)); });
-    await page.evaluate(async () => (await AtriumLazy.need("AtriumStartPage")).open());
+    await page.evaluate(async () => (await WaffleLazy.need("WaffleStartPage")).open());
     const start = page.locator("dialog.sp-dialog[open]");
     await start.waitFor();
     assert.ok(await controls.evaluate(el => el.matches(":popover-open")), "the window controls are in the top layer");
@@ -173,7 +173,7 @@ async function caption(browser, viewport) {
 async function elsewhere(browser) {
   const {context, page, errors} = await open(browser, VIEWPORTS[0], {windows:false});
   try {
-    assert.equal(await page.evaluate(() => document.documentElement.dataset.atriumNativeTitlebar ?? null), null);
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.waffleNativeTitlebar ?? null), null);
     assert.equal(await page.locator(".window-caption").count(), 0, "no caption without the Windows host");
     assert.equal(await page.locator(".appbar-leading > [data-caption-drag]").isVisible(), false);
     assert.deepEqual(errors, []);

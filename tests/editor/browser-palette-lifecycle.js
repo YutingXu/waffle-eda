@@ -1,7 +1,6 @@
 "use strict";
 const assert = require("node:assert/strict");
 const serveApp = require("../support/browser-app-server.cjs");
-const {profile} = require("../fixtures/notebook-labs.cjs");
 
 const owner = "test.fable", peer = "test.cinder";
 const heldQuery = "lifecycle-pending";
@@ -90,7 +89,7 @@ module.exports = async function paletteLifecycle(browser) {
     const url = route.request().url();
     return url.startsWith(origin) || /^(data|blob):/.test(url) ? route.continue() : route.abort();
   });
-  await profile(page, {"general.startPage": "never"});
+  await page.addInitScript(() => { if (window === top) localStorage.setItem("atrium.prefs", JSON.stringify({format:"atrium-prefs", version:1, values:{"general.startPage":"never"}})); });
   await page.addInitScript(observeSandbox);
   const palette = page.locator("#palette"), screen = palette.locator(".nav-palette-screen:not([hidden])");
   const manager = page.getByRole("dialog", {name: "Extensions", exact: true});
@@ -102,15 +101,15 @@ module.exports = async function paletteLifecycle(browser) {
   const sent = key => page.waitForFunction(key => paletteLifecycle.packets.get(key)?.some(p => p.done), key);
   const release = key => page.evaluate(key => paletteLifecycle.release(key), key);
   const paint = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  const showManager = () => page.evaluate(() => AtriumExtensions.openManager());
-  const running = () => page.evaluate(() => AtriumExtensions.workers.map(w => w.pool).sort());
+  const showManager = () => page.evaluate(() => WaffleExtensions.openManager());
+  const running = () => page.evaluate(() => WaffleExtensions.workers.map(w => w.pool).sort());
   async function query(value) {
-    await page.evaluate(() => { globalThis.AtriumPalette?.close(false); AtriumNavHost.canvas().focus(); });
+    await page.evaluate(() => { globalThis.WafflePalette?.close(false); WaffleNavHost.canvas().focus(); });
     await page.keyboard.press("/");
     await palette.getByRole("combobox").fill(value);
   }
   async function install(id, label) {
-    const installation = page.evaluate(async files => { await AtriumExtensions.install(files); }, packageFiles(id, label));
+    const installation = page.evaluate(async files => { await WaffleExtensions.install(files); }, packageFiles(id, label));
     await button(page.locator("dialog.ext-prompt[open]"), "Install").click();
     await installation;
   }
@@ -140,7 +139,7 @@ module.exports = async function paletteLifecycle(browser) {
   const summary = {};
   try {
     await page.goto(server.url);
-    await page.waitForFunction(() => globalThis.AtriumNavHost && globalThis.AtriumExtensions?.attached);
+    await page.waitForFunction(() => globalThis.WaffleNavHost && globalThis.WaffleExtensions?.attached);
     await install(owner, "Fable");
     await install(peer, "Cinder");
 

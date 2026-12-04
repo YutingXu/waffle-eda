@@ -1,10 +1,10 @@
 "use strict";
-// Fab capability profiles (AtriumFabProfiles): built-in data, rule sets from a
+// Fab capability profiles (WaffleFabProfiles): built-in data, rule sets from a
 // profile, the board comparison and .waffle-fab import/export.
 const assert=require("node:assert/strict");
 const mem=new Map();globalThis.localStorage={getItem:k=>mem.has(k)?mem.get(k):null,setItem:(k,v)=>mem.set(k,String(v)),removeItem:k=>mem.delete(k)};
-for(const m of ["model","stackup","rules","viastack","fab-presets","fab-presets/jlcpcb","fab-profiles"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
-const F=AtriumFabProfiles,R=AtriumRules,V=AtriumViaStack;
+for(const m of ["model","stackup","rules","viastack","fab-presets","packages/fab-outputs/presets/jlcpcb","fab-profiles"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
+const F=WaffleFabProfiles,R=WaffleRules,V=WaffleViaStack;
 const board=(items,extra={})=>({kind:"pcb",name:"T",id:"b",grid:1,items,notes:[],outline:[[0,0],[60,0],[60,40],[0,40]],...extra});
 const track=(id,net,points,width=.2,layer="Top")=>({kind:"track",id,net,points,width,layer});
 const via=(id,net,x,y,diameter=.6,drill=.3,extra={})=>({kind:"via",id,net,x,y,diameter,drill,layer:"Multi",...extra});
@@ -29,7 +29,7 @@ const b=board(items),proj={name:"P",library:[],documents:[b]};   // installing w
 let res=F.applyProfile(b,"jlcpcb-2l",{mode:"replace",project:proj});
 R.validate(res.rules);
 const named=t=>res.rules.list.filter(r=>r.type===t);
-// The JLCPCB profiles are the sourced fab presets (app/fab-presets/jlcpcb.json): the same rules as Design › Fab Preset….
+// The JLCPCB profiles are the sourced fab presets (app/packages/fab-outputs/presets/jlcpcb.json): the same rules as Design › Fab Preset….
 for(const [type,label] of [["clearance","Clearance"],["width","Width"],["viaStyle","Routing Vias"],["holeSize","Hole Size"],["holeToHole","Hole To Hole"],["boardOutlineClearance","Board Outline Clearance"],["solderMask","Solder Mask Expansion"],["silkToMask","Silk To Mask"]]){
   assert.deepEqual(named(type).map(r=>r.name),["JLCPCB – "+label],type+" is replaced by the preset rule");
   assert.match(named(type)[0].comment,/From fab preset JLCPCB 2-layer \(cheapest\) \(2026\.11\.19\)/);
@@ -75,7 +75,7 @@ for(const p of F.BUILTIN)R.validate(F.applyProfile(board([]),p.id).rules);
 
 // ---- comparing a board -------------------------------------------------------------
 const cb=board([track("thin","A",[[5,5],[20,5]],.08),track("edge","B",[[0.1,20],[10,20]],.2),
-  via("small","A",30,20,.2,.1),via("vip","B",40,20,.6,.3,{viaInPad:true}),via("bl","C",45,20,.4,.15,{fromLayer:"Top",toLayer:"Inner 1"})],{stackup:{version:1,layers:AtriumStackup.preset("4").layers}});
+  via("small","A",30,20,.2,.1),via("vip","B",40,20,.6,.3,{viaInPad:true}),via("bl","C",45,20,.4,.15,{fromLayer:"Top",toLayer:"Inner 1"})],{stackup:{version:1,layers:WaffleStackup.preset("4").layers}});
 let cmp=F.compare(cb,"jlcpcb-2l");
 assert.equal(cmp.rows.find(r=>r.key==="track").status,"ok","stock rules 0.15 ≥ 0.1");
 assert.equal(cmp.rows.find(r=>r.key==="space").current,.2);

@@ -10,14 +10,14 @@
 // For each board (input.files: an Altium project's files as base64, or the PiDP-11 fixture), renderer
 // (gpu where WebGL2 is hardware-backed, then 2d) and zoom (fit, mid x4, close x14).
 globalThis.__uiProbes = {run: async (only, input) => {
-  try { return "PAN " + JSON.stringify(await atriumPanProbe(input || {})); }
+  try { return "PAN " + JSON.stringify(await wafflePanProbe(input || {})); }
   catch (e) { return "JSERROR " + e.message + " " + e.stack; }
 }};
-async function atriumPanProbe(input) {
+async function wafflePanProbe(input) {
   const post = (op, a = {}) => webkit.messageHandlers.harness.postMessage({op, ...a});
   const wait = ms => new Promise(r => window.__rawTimeout(r, ms));
   const frame = () => new Promise(r => requestAnimationFrame(() => r()));
-  const H = () => AtriumNavHost;
+  const H = () => WaffleNavHost;
   const pct = (a, f) => { if (!a.length) return null; const s = [...a].sort((x, y) => x - y); return +s[Math.min(s.length - 1, Math.floor(f * (s.length - 1)))].toFixed(2); };
   HTMLCanvasElement.prototype.setPointerCapture = function () {}; HTMLCanvasElement.prototype.releasePointerCapture = function () {};
   const refresh = await new Promise(done => { const t = []; const tick = ts => { t.push(ts); if (t.length < 91) requestAnimationFrame(tick); else {
@@ -53,7 +53,7 @@ async function atriumPanProbe(input) {
     // The import report opens as a view over the board: closed, so the board is on screen.
     for (const b of document.querySelectorAll(".view-tab-close")) b.click();
     H().selectDocument(pcb.id);
-    await AtriumLazy.need("AtriumCanvasGPU").catch(() => null);
+    await WaffleLazy.need("WaffleCanvasGPU").catch(() => null);
     await wait(6000);
     const B = out.boards[board.name] = {items: pcb.items.length};
     if (input.shots) await post("shot", {name: "pan-" + board.name});
@@ -73,8 +73,8 @@ async function atriumPanProbe(input) {
       B.target = [w?.[7], top?.tagName + "." + (top?.className?.baseVal ?? top?.className), cv().tagName + "." + cv().className, [...document.querySelectorAll("dialog[open], .sheet, [role=dialog]")].map(d => d.className).join("|")];
     }
     for (const which of input.renderers || ["gpu", "2d"]) {
-      const G = globalThis.AtriumCanvasGPU;
-      if (which === "gpu" && !(G && AtriumCanvasGPUPref?.decision?.().use)) { B[which] = {skipped: "no hardware-accelerated WebGL2"}; continue; }
+      const G = globalThis.WaffleCanvasGPU;
+      if (which === "gpu" && !(G && WaffleCanvasGPUPref?.decision?.().use)) { B[which] = {skipped: "no hardware-accelerated WebGL2"}; continue; }
       G?.enable?.(which === "gpu");
       const R = B[which] = [];
       for (const [name, zoom] of [["fit", 1], ["mid", 4], ["close", 14]].filter(([n]) => !input.zooms || input.zooms.includes(n))) {
@@ -152,7 +152,7 @@ async function atriumPanProbe(input) {
         R.push(row);
       }
     }
-    globalThis.AtriumCanvasGPU?.enable?.(null);
+    globalThis.WaffleCanvasGPU?.enable?.(null);
   }
   return out;
 }

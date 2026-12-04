@@ -7,27 +7,26 @@ const path = require("node:path");
 const {parseArgs} = require("node:util");
 const {startTrace, summarizeFile} = require("../../scripts/ci/interaction_trace.cjs");
 const serveApp = require("../support/browser-app-server.cjs");
-const {profile} = require("../fixtures/notebook-labs.cjs");
 const {installProbe, rendererProbes, rendererSourceProbes, observed} = require("./support/worker-probe.cjs");
 const {git} = require("./support/result-search.cjs");
 
 const queryEngine = [
-  "AtriumQueryService.search", "AtriumQueryService.selection", "AtriumQueryService.plan",
-  "AtriumDesignQuery.parse", "AtriumDesignQuery.prepare", "AtriumDesignQuery.compile",
-  "AtriumDesignQueryParser.parse", "AtriumDesignQueryIndex.runDocument", "AtriumQueryFields.complete"
+  "WaffleQueryService.search", "WaffleQueryService.selection", "WaffleQueryService.plan",
+  "WaffleDesignQuery.parse", "WaffleDesignQuery.prepare", "WaffleDesignQuery.compile",
+  "WaffleDesignQueryParser.parse", "WaffleDesignQueryIndex.runDocument", "WaffleQueryFields.complete"
 ];
 const findEngine = [
-  "AtriumFindReplace.search", "AtriumFindReplace.searchSteps",
-  "AtriumFindReplace.replacementPlan", "AtriumFindReplace.replace"
+  "WaffleFindReplace.search", "WaffleFindReplace.searchSteps",
+  "WaffleFindReplace.replacementPlan", "WaffleFindReplace.replace"
 ];
 
 async function search(page, cdp) {
   const intentProject = "worker-intent-project";
-  await rendererSourceProbes(cdp, "checks/net-intent-index.js", ["sheetFacts", "findRegulators"], intentProject);
+  await rendererSourceProbes(cdp, "packages/insights/net-intent-index.js", ["sheetFacts", "findRegulators"], intentProject);
   await page.addScriptTag({path:path.resolve(__dirname, "../schematic/sch-bench-project.js")});
   const {refs, revision, stats, intentDoc, jobsBeforeOpen} = await page.evaluate(async intentProject => {
-    const h = AtriumNavHost;
-    await AtriumLazy.need(["AtriumSchObjects", "AtriumInsightsUI"]);
+    const h = WaffleNavHost;
+    await WaffleLazy.need(["WaffleSchObjects", "WaffleInsightsUI"]);
     const {project, stats} = makeAtriumSchBenchProject({sheets:30, cells:80});
     project.id = intentProject;
     project.documents = project.documents.filter(doc => doc.kind === "schematic");
@@ -41,7 +40,7 @@ async function search(page, cdp) {
       const part = {id:id + "-part", kind:"part", ref, def:id, x, y:-80, angle:0, parameters};
       project.library.push(def);
       sheet.items.push(part);
-      Atrium.pins(part, def, "schematic").forEach((pin, i) => {
+      Waffle.pins(part, def, "schematic").forEach((pin, i) => {
         sheet.items.push({kind:"netlabel", id:id + "-net-" + pin.number,
           text:terms[i][1], x:pin.at[0], y:pin.at[1]});
       });
@@ -52,13 +51,13 @@ async function search(page, cdp) {
     stats.items += sheet.items.length - originalItems;
     const jobsBeforeOpen = waffleWorkerProbe.jobs.length;
     await h.replaceProject(project, {force:true});
-    globalThis.AtriumStartPage?.close();
+    globalThis.WaffleStartPage?.close();
     const refs = project.documents.at(-1).items.filter(item => item.kind === "part").slice(-4)
       .map(item => item.ref);
-    await AtriumLazy.need("AtriumButterEditor");
-    await (await AtriumLazy.need("AtriumQueryUI")).open();
+    await WaffleLazy.need("WaffleButterEditor");
+    await (await WaffleLazy.need("WaffleQueryUI")).open();
     // Keep the independent headless API loaded as a tripwire for a UI fallback.
-    await AtriumLazy.need(["AtriumQueryService", "AtriumFindReplace"]);
+    await WaffleLazy.need(["WaffleQueryService", "WaffleFindReplace"]);
     return {refs, revision:h.revision(), stats, intentDoc:sheet.id, jobsBeforeOpen};
   }, intentProject);
   const query = page.locator(".intel-query-source");
@@ -79,13 +78,13 @@ async function search(page, cdp) {
     const proof = await observed(page, "query-" + i, {operations:["query-search"], input:"input"}, async () => {
       await query.fill(source);
       await page.waitForFunction(({source,ref}) => {
-        const state = AtriumQueryUI.state();
+        const state = WaffleQueryUI.state();
         const row = document.querySelector('.intel-query-results [data-index="0"] .ui-row-title');
         return state.source === source && state.kind === "complete" && row?.textContent === ref && row.getClientRects().length;
       }, {source, ref});
     });
     sameProjection(proof, "query-search");
-    assert.equal(await page.evaluate(() => AtriumNavHost.revision()), revision);
+    assert.equal(await page.evaluate(() => WaffleNavHost.revision()), revision);
   }
   const fields = await observed(page, "query-field-completion", {operations:["query-fields"], input:"input"}, async () => {
     await query.fill("part where WorkerTol");
@@ -95,7 +94,7 @@ async function search(page, cdp) {
   });
   sameProjection(fields, "query-fields");
 
-  await page.evaluate(() => AtriumNavHost.act("find-replace"));
+  await page.evaluate(() => WaffleNavHost.act("find-replace"));
   const dialog = page.locator("dialog.fr-dialog[open]"), find = dialog.locator(".fr-find");
   await dialog.getByLabel("Scope", {exact:true}).selectOption("project");
   for (const [i, ref] of [refs[0], refs[2], refs[3], refs[2]].entries()) {
@@ -104,7 +103,7 @@ async function search(page, cdp) {
       await dialog.locator(".fr-hit mark").filter({hasText:new RegExp("^" + ref + "$")}).first().waitFor();
     });
     sameProjection(proof, "find-search");
-    assert.equal(await page.evaluate(() => AtriumNavHost.revision()), revision);
+    assert.equal(await page.evaluate(() => WaffleNavHost.revision()), revision);
   }
   await find.press("Escape");
   await verifyIntent(page, {intentProject, intentDoc, jobsBeforeOpen});
@@ -115,7 +114,7 @@ async function verifyIntent(page, {intentProject, intentDoc, jobsBeforeOpen}) {
   const prior = /U91000 pin VDD_1V8 .*INTENT_HEATER.*48 V from Vout on U90999/;
   const fresh = /U90999 pin VOUT supplies 48 V from Vout on U90999, but 1V8 is named for 1\.8 V/;
   async function hint(part, pattern) {
-    const ready = await page.waitForFunction(({part, source, doc}) => AtriumInsightsUI.current().some(row =>
+    const ready = await page.waitForFunction(({part, source, doc}) => WaffleInsightsUI.current().some(row =>
       row.check === "railPinMismatch" && row.doc === doc && row.objects.includes(part) && new RegExp(source).test(row.message)),
       {part, source:pattern.source, doc:intentDoc});
     await ready.dispose();
@@ -129,12 +128,12 @@ async function verifyIntent(page, {intentProject, intentDoc, jobsBeforeOpen}) {
   try {assert.deepEqual((await opened.jsonValue()).calls, [], "Opening the project ran the bulk intent index in the editor");}
   finally {await opened.dispose();}
   await hint("worker-intent-load-part", prior);
-  await page.evaluate(() => AtriumNavHost.act("insights-panel"));
+  await page.evaluate(() => WaffleNavHost.act("insights-panel"));
   const messages = page.locator(".msg-panel");
   await messages.locator("input[type=search]").fill("48 V from Vout");
   await messages.locator(".msg-col-text").filter({hasText:prior}).waitFor();
 
-  await page.evaluate(() => AtriumNavHost.act("find-replace"));
+  await page.evaluate(() => WaffleNavHost.act("find-replace"));
   const dialog = page.locator("dialog.fr-dialog[open]");
   await dialog.getByLabel("Scope", {exact:true}).selectOption("project");
   await dialog.locator(".fr-find").fill("INTENT_HEATER");
@@ -146,12 +145,12 @@ async function verifyIntent(page, {intentProject, intentDoc, jobsBeforeOpen}) {
     await dialog.locator(".fr-find").press("Escape");
     await messages.locator(".msg-col-text").filter({hasText:fresh}).waitFor();
     const names = await page.evaluate(doc => ["worker-intent-regulator-net-2", "worker-intent-load-net-1"]
-      .map(id => AtriumNavHost.docById(doc).items.find(item => item.id === id)?.text), intentDoc);
+      .map(id => WaffleNavHost.docById(doc).items.find(item => item.id === id)?.text), intentDoc);
     assert.deepEqual(names, ["1V8", "1V8"], "The labels on both real terminals were updated");
     assert.equal(await messages.locator(".msg-col-text").filter({hasText:prior}).count(), 0,
       "The previous load warning disappears when the new rail name reveals the regulator fault");
   });
-  await page.waitForFunction(() => !AtriumInsightsUI.running());
+  await page.waitForFunction(() => !WaffleInsightsUI.running());
   const renderer = await page.evaluate(id => waffleWorkerProbe.renderer.filter(call => call.projectId === id), intentProject);
   assert.deepEqual(renderer, [], "The project-open and net-edit Insights passes never ran the bulk intent index in the editor");
   console.log("Net intent shows the regulator evidence and replaces the old warning after a net edit");
@@ -159,19 +158,19 @@ async function verifyIntent(page, {intentProject, intentDoc, jobsBeforeOpen}) {
 
 async function fanoutProject(page) {
   await page.evaluate(async () => {
-    const h = AtriumNavHost;
-    AtriumPower.setMode("always");
-    const R = await AtriumLazy.need("AtriumDesignQueryRecord");
+    const h = WaffleNavHost;
+    WafflePower.setMode("always");
+    const R = await WaffleLazy.need("WaffleDesignQueryRecord");
     const terminal = {id:"worker-terminal", name:"Terminal", symbol:{
       pins:[{number:"1", name:"1", x:0, y:0, electrical:4}], shapes:[]
     }};
-    const project = Atrium.project("Worker fanout", [terminal]);
+    const project = Waffle.project("Worker fanout", [terminal]);
     project.rules = {format:"atrium-rules", version:3, units:"mm", list:[{
       id:"worker-global", type:"ercNetScope", name:"Net Identifier Scope", enabled:true,
       priority:1, where:"schematic", scope:R.selector("all"), netScope:"global"
     }]};
     project.documents = ["local", "remote"].map((id, sheet) => {
-      const d = {...Atrium.sheet("schematic", id), id};
+      const d = {...Waffle.sheet("schematic", id), id};
       for (let i = 0; i < 128; i++) {
         const number = i * 2 + 1 + sheet, x = i % 16 * 10, y = Math.floor(i / 16) * 10;
         d.items.push({kind:"part", id:"pin-" + number, ref:"TP" + number, def:terminal.id, x, y, angle:0, value:""});
@@ -179,26 +178,26 @@ async function fanoutProject(page) {
           points:[[(i - 1) % 16 * 10, Math.floor((i - 1) / 16) * 10], [x,y]]});
       }
       d.items.push({kind:"netlabel", id:id + "-label", text:"FANOUT_A", x:0, y:0});
-      d.items.push({...AtriumSchObjects.make("port", [20,100], {text:"WORKER_LINK", io:sheet ? "output" : "input"}),
+      d.items.push({...WaffleSchObjects.make("port", [20,100], {text:"WORKER_LINK", io:sheet ? "output" : "input"}),
         id:id + "-port"});
       return d;
     });
     await h.replaceProject(project, {force:true});
     h.selectDocument("local");
-    globalThis.AtriumStartPage?.close();
-    await AtriumLazy.need(["AtriumNavigatorPanel", "AtriumConnectionPreview", "AtriumChecks", "AtriumERC",
-      "AtriumFindReplace", "AtriumNetsPanel"]);
+    globalThis.WaffleStartPage?.close();
+    await WaffleLazy.need(["WaffleNavigatorPanel", "WaffleConnectionPreview", "WaffleChecks", "WaffleERC",
+      "WaffleFindReplace", "WaffleNetsPanel"]);
     h.act("navigator-panel");
-    AtriumChecks.scheduler.plan("erc", {now:true});
+    WaffleChecks.scheduler.plan("erc", {now:true});
     h.on("frame", () => { window.waffleWorkerFrame = {doc:h.currentId(), net:h.highlight(), selection:h.selection()}; });
   });
 }
 
 async function schematic(page, cdp) {
   await fanoutProject(page);
-  await rendererProbes(cdp, [...findEngine, "AtriumERC.runAsync", "AtriumERC.steps",
-    "AtriumHierarchy.compile", "AtriumHierarchy.compileCached", "AtriumSheetConnections.stages",
-    "AtriumNavigatorPanel.model", "AtriumNavigatorPanel.flatten", "AtriumNetsPanel.summary"]);
+  await rendererProbes(cdp, [...findEngine, "WaffleERC.runAsync", "WaffleERC.steps",
+    "WaffleHierarchy.compile", "WaffleHierarchy.compileCached", "WaffleSheetConnections.stages",
+    "WaffleNavigatorPanel.model", "WaffleNavigatorPanel.flatten", "WaffleNetsPanel.summary"]);
   const filter = page.getByRole("searchbox", {name:"Search the Navigator"});
   const net = name => page.locator('.navp-row[data-type="net"]').filter({has:page.getByText(name, {exact:true})});
   await filter.fill("FANOUT");
@@ -214,16 +213,16 @@ async function schematic(page, cdp) {
     await filter.fill("TP198");
     await filter.press("Enter");
     await tree.getByText("TP198", {exact:true}).waitFor();
-    await page.waitForFunction(() => AtriumNavHost.currentId() === "remote" && AtriumNavHost.selection().includes("pin-198"));
+    await page.waitForFunction(() => WaffleNavHost.currentId() === "remote" && WaffleNavHost.selection().includes("pin-198"));
     assert.equal(await tree.getByText("TP127", {exact:true}).count(),0);
   });
-  await page.evaluate(() => AtriumNavHost.selectDocument("local"));
+  await page.evaluate(() => WaffleNavHost.selectDocument("local"));
   await filter.fill("FANOUT_A");
   await page.locator('.navp-row[data-type="net"][aria-expanded="false"]').filter({hasText:"FANOUT_A"}).waitFor();
   await observed(page, "navigator-expand", {operations:[], input:"click"}, async () => {
     await net("FANOUT_A").locator(".navp-twisty").click();
     await page.getByText("TP2-1", {exact:true}).waitFor();
-    assert.equal(await page.evaluate(() => AtriumNavigatorPanel.rows().filter(row => row.type === "pin").length), 256);
+    assert.equal(await page.evaluate(() => WaffleNavigatorPanel.rows().filter(row => row.type === "pin").length), 256);
   });
   await observed(page, "navigator-remote-terminal", {operations:[], input:"click"}, async () => {
     await page.getByText("TP2-1", {exact:true}).click();
@@ -237,8 +236,8 @@ async function schematic(page, cdp) {
   // Efficiency mode leaves connections cold until a real canvas hover asks.
   // Put a separate port in view so pin highlights cannot obscure the test.
   const point = await page.evaluate(() => {
-    const h = AtriumNavHost, doc = h.doc(), port = doc.items.find(item => item.id === "remote-port");
-    AtriumCamera.land();
+    const h = WaffleNavHost, doc = h.doc(), port = doc.items.find(item => item.id === "remote-port");
+    WaffleCamera.land();
     h.view().restoreCamera({cx:port.x, cy:port.y, scale:16, referenceScale:16});
     h.redraw();
     const canvas = h.canvas(), rect = canvas.getBoundingClientRect();
@@ -254,9 +253,9 @@ async function schematic(page, cdp) {
     await page.mouse.move(...point);
     await page.locator('.sheet-connection-card .sheet-connection-target[data-item="local-port"]').waitFor();
   });
-  await page.evaluate(() => AtriumPower.setMode("off"));
+  await page.evaluate(() => WafflePower.setMode("off"));
 
-  await page.evaluate(() => AtriumNavHost.act("find-replace"));
+  await page.evaluate(() => WaffleNavHost.act("find-replace"));
   const dialog = page.locator("dialog.fr-dialog[open]");
   await dialog.getByLabel("Scope", {exact:true}).selectOption("project");
   await filter.fill("FANOUT");
@@ -264,24 +263,24 @@ async function schematic(page, cdp) {
     await dialog.locator(".fr-find").fill(before);
     await dialog.locator(".fr-replace").fill(after);
     await dialog.locator(".fr-hit").nth(1).waitFor();
-    const revision = await page.evaluate(() => AtriumNavHost.revision());
+    const revision = await page.evaluate(() => WaffleNavHost.revision());
     await observed(page, name, {operations:["find-replace", "schematic-live", ...operations], input:"click"}, async () => {
       await dialog.getByRole("button", {name:"Replace All", exact:true}).click();
       await displayed();
       await page.waitForFunction(({before,after}) => {
-        const names = AtriumChecks.live().result?.hierarchy.nets || [];
+        const names = WaffleChecks.live().result?.hierarchy.nets || [];
         return names.some(n => n.name === after && n.pins.length === 256) &&
           !names.some(n => n.name === before) &&
-          AtriumNavHost.project().documents.every(d => d.items.find(i => i.id === d.id + "-label").text === after);
+          WaffleNavHost.project().documents.every(d => d.items.find(i => i.id === d.id + "-label").text === after);
       }, {before,after});
     });
-    assert.ok(await page.evaluate(() => AtriumNavHost.revision()) > revision, "Rename commits an editor revision");
+    assert.ok(await page.evaluate(() => WaffleNavHost.revision()) > revision, "Rename commits an editor revision");
   }
   const navigatorCount = name => net(name).filter({hasText:"256 pins"}).waitFor();
   await rename("rename-0", "FANOUT_A", "FANOUT_B", ["schematic-navigator"], () => navigatorCount("FANOUT_B"));
   await rename("rename-1", "FANOUT_B", "FANOUT_A", ["schematic-navigator"], () => navigatorCount("FANOUT_A"));
 
-  await page.evaluate(() => AtriumNavHost.act("nets-panel"));
+  await page.evaluate(() => WaffleNavHost.act("nets-panel"));
   const grid = page.getByRole("grid", {name:"Nets", exact:true});
   await page.getByRole("searchbox", {name:"Filter nets"}).fill("FANOUT");
   const netRow = name => grid.getByRole("row").filter({has:page.getByRole("gridcell", {name, exact:true})});
@@ -293,21 +292,21 @@ async function schematic(page, cdp) {
     assert.equal(await netRow("FANOUT_A").count(), 0, "The open Nets table removes its old row");
   });
   await page.evaluate(async () => {
-    const h = AtriumNavHost, project = Atrium.project("Windowed Navigator", h.project().library);
+    const h = WaffleNavHost, project = Waffle.project("Windowed Navigator", h.project().library);
     document.querySelector("dialog.fr-dialog[open]").close();
-    const local = project.documents[0], remote = Atrium.sheet("schematic", "Windowed remote");
+    const local = project.documents[0], remote = Waffle.sheet("schematic", "Windowed remote");
     project.documents = [local,remote];
     for (let i=0;i<900;i++) local.items.push({kind:"part",id:"window-"+i,ref:"WINDOW"+(i+1),
       def:project.library[0].id,value:"Window fixture",x:i*3,y:0,angle:0});
-    remote.items.push({...AtriumSchObjects.make("port",[0,0],{text:"Last remote port"}),id:"last-port"});
+    remote.items.push({...WaffleSchObjects.make("port",[0,0],{text:"Last remote port"}),id:"last-port"});
     await h.replaceProject(project,{force:true});
-    if (!AtriumNavigatorPanel.isOpen()) h.act("navigator-panel");
+    if (!WaffleNavigatorPanel.isOpen()) h.act("navigator-panel");
   });
   await filter.fill("");
   const tree = page.getByRole("tree",{name:"Compiled design"});
   await tree.getByText("WINDOW1",{exact:true}).waitFor();
   const loaded = await page.evaluate(() => {
-    const rows=AtriumNavigatorPanel.rows();
+    const rows=WaffleNavigatorPanel.rows();
     return [rows.length,rows.filter(Boolean).length];
   });
   assert.ok(loaded[0]>900 && loaded[1]<=64, "A large tree receives one viewport of rows");
@@ -315,8 +314,120 @@ async function schematic(page, cdp) {
     await tree.press("End");
     await tree.press("Enter");
     await tree.locator('.navp-row[data-type="port"]').getByText("Last remote port",{exact:true}).waitFor();
-    await page.waitForFunction(() => AtriumNavHost.doc().name==="Windowed remote" && AtriumNavHost.selection().includes("last-port"));
+    await page.waitForFunction(() => WaffleNavHost.doc().name==="Windowed remote" && WaffleNavHost.selection().includes("last-port"));
   });
+}
+
+async function eco(page, cdp) {
+  await page.evaluate(() => WaffleLazy.need(["WaffleECO", "WaffleSyncStatus", "WaffleChecks", "WaffleDesignWorker"]));
+  await rendererProbes(cdp, ["WaffleECO.plan", "WaffleECO.planAsync"]);
+  const ready = (text, previousCount, removed) => page.waitForFunction(({text, previousCount, removed}) => {
+    const status = WaffleSyncStatus.state(), findings = WaffleChecks.violations({check:"cross.sync"});
+    return status.checked && status.count !== previousCount &&
+      findings.some(v => v.text.includes(text)) && (!removed || !findings.some(v => v.text.includes(removed)));
+  }, {text, previousCount, removed});
+  async function parity() {
+    const result = await page.evaluate(() => {
+      const p = WaffleNavHost.project(), board = p.documents.find(d => d.kind === "pcb");
+      const plan = WaffleECO.plan(p, {board:board.id, scope:"*", direction:"pcb"});
+      const expected = WaffleECOFindings.forBoard(p, board, plan).map(WaffleChecksCross.fromCross);
+      const actual = WaffleChecks.violations({source:"cross"}).filter(v => v.check === "cross.sync");
+      const {positionEvidence, ...summary} = WaffleECO.comparisonSummary(plan);
+      const status = WaffleSyncStatus.state();
+      return {expected, actual, summary, counts:Object.fromEntries(Object.keys(summary).map(key => [key, status[key]]))};
+    });
+    assert.deepEqual(result.actual, result.expected, "The online findings equal the full plan, including their locations");
+    assert.deepEqual(result.counts, result.summary, "The status counts equal the full plan");
+  }
+  async function check(name, text, action, removed) {
+    const previousCount = await page.evaluate(() => WaffleSyncStatus.state().count);
+    await observed(page, name, {operations:["eco-compare"]}, async () => {
+      await action();
+      await ready(text, previousCount, removed);
+    });
+    await parity();
+  }
+  await check("eco-project-open", "R900", () => page.evaluate(async () => {
+    const p = WaffleParts.example(), [sheet, board] = p.documents;
+    const resistor = {...Waffle.clone(p.library.find(d => d.id === "std-r")), id:"worker-board-resistor"};
+    p.library.push(resistor);
+    board.items.find(i => i.id === "b-R1").def = resistor.id;
+    sheet.items.push({...sheet.items.find(i => i.id === "s-R1"), id:"s-R900", ref:"R900", x:210, link:"link-R900"});
+    await WaffleNavHost.replaceProject(p, {force:true});
+    globalThis.WaffleStartPage?.close();
+  }));
+  await check("eco-schematic-edit", "Schematic comment edit", () => page.evaluate(() => {
+    const h = WaffleNavHost, sheet = h.project().documents.find(d => d.kind === "schematic");
+    h.edit(() => { sheet.items.find(i => i.id === "s-R2").value = "Schematic comment edit"; }, "Change schematic comment");
+  }));
+  await check("eco-board-edit", "Board comment edit", () => page.evaluate(() => {
+    const h = WaffleNavHost, board = h.project().documents.find(d => d.kind === "pcb");
+    h.edit(() => { board.items.find(i => i.id === "b-R1").value = "Board comment edit"; }, "Change board comment");
+  }));
+  await check("eco-library-edit", "Alternate footprint", () => page.evaluate(async () => {
+    const h = WaffleNavHost, p = h.project(), board = p.documents.find(d => d.kind === "pcb");
+    const request = WaffleDesignWorker.run(h, "eco-compare", {boardId:board.id});
+    h.edit(() => { p.library.find(d => d.id === "worker-board-resistor").footprint.name = "Alternate footprint"; }, "Change footprint definition");
+    if (await request.then(() => "", error => error.name) !== "AbortError") throw Error("The previous mirror request was still current.");
+  }));
+  await check("eco-library-undo", "Board comment edit", () => page.evaluate(async () => {
+    const h = WaffleNavHost;
+    await h.act("undo");
+    if (h.project().library.find(d => d.id === "worker-board-resistor").footprint.name === "Alternate footprint") throw Error("The footprint definition was not restored by Undo.");
+  }), "Alternate footprint");
+  // Problems reuses the comparison while its inputs hold: routing on a net that already has copper
+  // asks neither the worker nor the renderer for a plan. A new copper net and a new part compare again.
+  async function copper(name, net) {
+    await page.evaluate(name => waffleWorkerProbe.begin(name), name);
+    try {
+      await page.evaluate(({name, net}) => {
+        globalThis.waffleCrossRun = WaffleChecks.scheduler.stats().last.cross;
+        const h = WaffleNavHost, board = h.project().documents.find(d => d.kind === "pcb");
+        const id = name + "-" + board.items.length;
+        h.edit(() => { board.items.push({kind:"track", id, net:net ?? board.items.find(i => i.kind === "track" && i.net).net, layer:"Top", width:0.2, points:[[1, 1], [2, 2]]}); }, "Add track");
+      }, {name, net});
+      await page.waitForFunction(() => {
+        const stats = WaffleChecks.scheduler.stats();
+        return stats.last.cross !== globalThis.waffleCrossRun && !stats.armed.includes("cross");
+      });
+      await page.evaluate(() => WaffleSyncStatus.refresh());
+      return await page.evaluate(name => ({
+        requests:waffleWorkerProbe.jobs.filter(job => job.phase === name && job.operation === "eco-compare").length,
+        renderer:waffleWorkerProbe.renderer.filter(call => call.phase === name)
+      }), name);
+    } finally { await page.evaluate(name => waffleWorkerProbe.end(name), name); }
+  }
+  for (const step of ["eco-copper-1", "eco-copper-2", "eco-copper-3"]) {
+    assert.deepEqual(await copper(step), {requests:0, renderer:[]}, step + ": routing on an existing net compared again");
+    await parity();
+  }
+  const added = await copper("eco-copper-net", "ECO_NEW_COPPER");
+  assert.ok(added.requests >= 1, "A new copper net is compared again");
+  assert.deepEqual(added.renderer, [], "The worker compared the new copper net");
+  await parity();
+  await check("eco-schematic-part", "R901", () => page.evaluate(() => {
+    const h = WaffleNavHost, sheet = h.project().documents.find(d => d.kind === "schematic");
+    h.edit(() => { sheet.items.push({...sheet.items.find(i => i.id === "s-R1"), id:"s-R901", ref:"R901", x:230, link:"link-R901"}); }, "Place part");
+  }));
+  // A record the journal commits without an editor revision still moves the worker mirror.
+  const recorded = await page.evaluate(async () => {
+    const h = WaffleNavHost, p = h.project(), U = WaffleUndoStore, board = p.documents.find(d => d.kind === "pcb");
+    const revision = h.revision(), before = U.recordedVersion();
+    p.library.find(d => d.id === "worker-board-resistor").footprint.name = "Recorded footprint";
+    U.touch(p); U.sync(p);
+    const {findings} = await WaffleDesignWorker.run(h, "eco-compare", {boardId:board.id});
+    const plan = WaffleECO.plan(p, {board:board.id, scope:"*", direction:"pcb", layout:false});
+    return {revision:h.revision() === revision, moved:U.recordedVersion() !== before, findings, expected:WaffleECOFindings.forBoard(p, board, plan)};
+  });
+  assert.deepEqual([recorded.revision, recorded.moved], [true, true], "The definition edit was recorded without a revision");
+  assert.ok(recorded.expected.some(f => f.text.includes("Recorded footprint")), "The recorded definition is compared");
+  assert.deepEqual(recorded.findings, recorded.expected, "The worker mirror includes the recorded definition edit");
+  await page.evaluate(async () => {
+    const h = WaffleNavHost;
+    await h.replaceProject(Waffle.project("Empty replacement"), {force:true});
+  });
+  await page.waitForFunction(() => !WaffleChecks.violations({source:"cross"}).length &&
+    WaffleSyncStatus.state().checked && WaffleSyncStatus.state().count === 0);
 }
 
 async function busyGitSearch(page) {
@@ -370,8 +481,8 @@ async function busyGitSearch(page) {
 async function gitSearch(page, cdp) {
   await page.getByRole("button", {name:"Continue to editor", exact:true}).click();
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
-  await page.evaluate(() => AtriumLazy.need("AtriumCommitGraph"));
-  await rendererProbes(cdp, ["AtriumCommitGraph.revisionPage"]);
+  await page.evaluate(() => WaffleLazy.need("WaffleCommitGraph"));
+  await rendererProbes(cdp, ["WaffleCommitGraph.revisionPage"]);
   const cleanup = [];
   const clipboard = text => page.evaluate(value => navigator.clipboard.writeText(value), text);
   const repeat = 2;
@@ -413,8 +524,8 @@ async function gitSearch(page, cdp) {
   }
 }
 
-module.exports = async function run(browser, {suite = "search,schematic,git", trace:directory} = {}) {
-  const suites = {search, schematic, git:gitSearch}, names = suite.split(",");
+module.exports = async function run(browser, {suite = "search,schematic,eco,git", trace:directory} = {}) {
+  const suites = {search, schematic, eco, git:gitSearch}, names = suite.split(",");
   assert.ok(names.every(name => Object.hasOwn(suites,name)), "Unknown worker verification suite");
   const trace = directory && path.resolve(directory);
   if (trace) await fs.mkdir(trace, {recursive:true});
@@ -431,10 +542,10 @@ module.exports = async function run(browser, {suite = "search,schematic,git", tr
       const file = trace && path.join(trace, name + ".trace.json.gz");
       let stop;
       try {
-        await profile(page, {"butter.query":true});
+        await page.addInitScript(() => { if (window === top) localStorage.setItem("atrium.prefs", JSON.stringify({format:"atrium-prefs", version:1, values:{"butter.query":true}})); });
         await page.addInitScript(installProbe);
         await page.goto(server.url);
-        await page.waitForFunction(() => globalThis.AtriumNavHost && document.readyState === "complete");
+        await page.waitForFunction(() => globalThis.WaffleNavHost && document.readyState === "complete");
         const cdp = await page.context().newCDPSession(page);
         if (file) stop = await startTrace(cdp);
         await suites[name](page, cdp);

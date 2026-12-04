@@ -189,7 +189,7 @@ class LfsQueriesRunNoRepositoryCode(Scratch):
                          r"\ndef query\(project, op, args=None, output=None\):\n    args = validate_query\(op, args\)\n")
         self.assertIn("git_source and token == git_source[0] and op in SOURCE_QUERIES", gtk)
         self.assertTrue({"lfsStatus", "lfsLocks", "lfsLock", "lfsUnlock"} <= generic)
-        self.assertIn('gitQuery(op, op === "lfsStatus"', (ROOT / "app/project/collab-presence.js").read_text())
+        self.assertIn('gitQuery(op, op === "lfsStatus"', (ROOT / "app/packages/collab-ui/collab-presence.js").read_text())
 
 
 class ReadOnlyQueries(Scratch):

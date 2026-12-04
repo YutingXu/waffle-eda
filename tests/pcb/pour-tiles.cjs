@@ -16,8 +16,8 @@ const assert=require("node:assert/strict");
 for(const m of ["model","parts","spatial","pcb-appearance","pcb-pours","board-shape","polygon-pour"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
 try{require("../../app/engine-core.js");}catch{/* JS core */}
 if(!globalThis.performance)globalThis.performance={now:()=>Date.now()};
-const PP=AtriumPolygonPour,A=Atrium,I=PP._internal,CORE=I.core,EPS=1;
-const defs=new Map(AtriumParts.catalogue.map(p=>[p.id,p]));
+const PP=WafflePolygonPour,A=Waffle,I=PP._internal,CORE=I.core,EPS=1;
+const defs=new Map(WaffleParts.catalogue.map(p=>[p.id,p]));
 let seed=12345;const rnd=()=>{seed=(Math.imul(seed,1103515245)+12345)>>>0;return seed/4294967296;};
 const pick=a=>a[Math.floor(rnd()*a.length)];
 const rect=(x0,y0,x1,y1)=>[[x0,y0],[x1,y0],[x1,y1],[x0,y1]];
@@ -165,6 +165,46 @@ for(const variant of [0,1,2]){
   const d=PP.tiles.diff(doc,defs,st,{}),r=PP.tiles.message(E,{op:"update",diffs:d.diffs,order:st.ord,run:true}).msg;
   const ids=Object.keys(r.out);assert.ok(ids.length>=1,"changed pours reported");
   for(const id of ids){const o=r.out[id];assert.ok(o.changed.length&&o.tiles.length>=o.changed.length);assert.ok(o.tiles.every(t=>t.rings.every(f=>f instanceof Float64Array)));}
+}
+// One edit touches both ends of a single plane and an independent offscreen
+// plane. Every published tile and its display halo must match a completed solve.
+for(const removeDead of [false,true]){
+  const doc=A.sheet("pcb","Viewport");doc.outline=rect(0,0,140,40);
+  const plane=(id,points,layer,net,pourIndex,removeDeadCopper)=>PP.make(points,{id,layer,net,pourIndex,removeDeadCopper});
+  const via=(id,x,y,net)=>({id,kind:"via",x,y,net,diameter:.7,drill:.3,layer:"Multi"});
+  const near=via("near",15,12,"SIG"),far=via("far",120,14,"SIG"),anchor=via("anchor",110,21,"GND");
+  doc.items.push(plane("back",rect(80,2,138,38),"Bottom","B",0,false),
+    plane("first",rect(12,11,15,17),"Top","PWR",1,false),
+    plane("ground",rect(2,2,135,35),"Top","GND",2,removeDead),near,far,anchor);
+  const st=PP.tiles.build(doc,defs,{}),reference=PP.tiles.engine(),stream=PP.tiles.engine();
+  for(const e of [reference,stream])PP.tiles.message(e,{op:"init",list:st.specs,order:st.ord,run:true,quiet:true});
+  assert.ok(stream.kept("ground").length,"the remote anchor keeps the ground plane");
+  near.x+=.5;far.y+=.5;doc.items.splice(doc.items.indexOf(anchor),1);
+  const m={op:"update",diffs:PP.tiles.diff(doc,defs,st,{}).diffs,order:st.ord,run:true};
+  const expected=PP.tiles.message(reference,m).msg.out,early=[];
+  const final=PP.tiles.message(stream,{...m,view:[13,10,19,16]},p=>{
+    assert.ok(stream.session("back").dirty.size,"independent offscreen plane is still pending");
+    assert.ok(stream.session("ground").dirty.size,"distant tiles of the visible plane are still pending");
+    assert.equal(stream.session("first").dirty.size,0,"clearance prerequisite is complete");
+    early.push(p.msg.out);
+  }).msg.out;
+  assert.equal(early.length,removeDead?0:1,"a remote anchor removal holds back the entire overlapping layer");
+  if(early.length){
+    assert.ok(early[0].first&&early[0].ground,"both visible pours are ready");
+    assert.ok(!early[0].back,"offscreen plane is delivered later");
+  }
+  if(removeDead)assert.equal(stream.kept("ground").length,0,"removing the only anchor drops the distant copper");
+  for(const [id,want] of Object.entries(expected)){
+    const covered=new Set(),tiles=new Map(want.tiles.map(t=>[t.t,t.rings])),received=new Set();
+    for(const out of [...early,final]){
+      if(!out[id])continue;
+      assert.deepEqual(out[id].grid,want.grid);
+      for(const t of out[id].changed){assert.ok(!covered.has(t),"a changed tile is sent once");covered.add(t);}
+      for(const t of out[id].tiles){assert.deepEqual(t.rings,tiles.get(t.t),"delivered tile and halo rings are final");received.add(t.t);}
+    }
+    assert.deepEqual([...covered].sort((a,b)=>a-b),want.changed);
+    assert.equal(received.size,tiles.size);
+  }
 }
 console.log("pour-tiles: "+edits+" edits on 3 boards, worst XOR sliver "+worst.toFixed(3)+" unit(s), "+tilesSolved+" tiles re-solved in "+tileMs.toFixed(0)+" ms (full repour + compare "+fullMs.toFixed(0)+" ms)");
 // Per-item signature cache: after in-place changes (a point of a track, a pin net), the signatures

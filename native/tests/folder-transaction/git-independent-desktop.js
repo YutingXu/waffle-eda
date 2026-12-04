@@ -1,6 +1,6 @@
 "use strict";
 // Run by the real macOS editor. The external observer controls Git tracing and checks disk bytes.
-const h = AtriumNavHost;
+const h = WaffleNavHost;
 const native = (op, detail = {}) => webkit.messageHandlers.formatBenchmark.postMessage({op, ...detail});
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
@@ -15,12 +15,12 @@ async function until(test, message) {
 }
 
 await until(() => document.visibilityState === "visible", "The Waffle test window did not become visible");
-AtriumPower.host({occluded:false});
-const start = await AtriumLazy.need("AtriumStartPage");
+WafflePower.host({occluded:false});
+const start = await WaffleLazy.need("WaffleStartPage");
 start.open({launch:true});
 document.querySelector("dialog.sp-dialog[open] [data-start-action=close]").click();
 // Project-local collaboration heartbeats are separate from Save and recovery.
-AtriumPref.set("collab.locking", false);
+WafflePref.set("collab.locking", false);
 await native("open");
 await until(() => h.folderProject()?.hasPresented(h.currentId()) && h.doc()?.items.some(row => row.id === "reference-label"),
   "The fixture did not open and present its active sheet");
@@ -32,7 +32,7 @@ const recovery = () => [...document.querySelectorAll("dialog[open]")].find(d => 
 // Git discovery from ordinary Open remains useful. Exercise it while the command spy is
 // in the Open phase and allow the scheduled discovery and native watcher delivery to settle.
 await frame(); await frame();
-const git = await AtriumLazy.need("AtriumGitPicker").then(() => AtriumGit.status());
+const git = await WaffleLazy.need("WaffleGitPicker").then(() => WaffleGit.status());
 check(git.head === trial.head, "The fixture's Git repository did not bind to the real native host");
 await wait(500);
 await observe("start-saves");
@@ -82,7 +82,7 @@ for (let save = 1; save <= 50; save++) {
   check(trusted && receipt?.transaction && !savedTransactions.has(receipt.transaction) &&
     receipt.paths.length === 1 && receipt.paths[0] === "Schematic.wsch", "Expected a new native receipt for one active sheet");
   savedTransactions.add(receipt.transaction);
-  await until(async () => (await AtriumHost.folderStatus({grant:session.grant})).state === "settled", "The native transaction did not finish applying");
+  await until(async () => (await WaffleHost.folderStatus({grant:session.grant})).state === "settled", "The native transaction did not finish applying");
   await observe(save, {value, transaction:receipt.transaction});
 }
 await until(async () => !(await session.listDrafts()).length, "A recovered draft remained after its covered Save");

@@ -1,6 +1,6 @@
 "use strict";
 // Live sessions on bad networks, end to end in plain Node: two (or three) real session modules
-// (app/project/collab-presence.js with the real CRDT), each in its own V8 context with a minimal DOM,
+// (app/packages/collab-ui/collab-presence.js with the real CRDT), each in its own V8 context with a minimal DOM,
 // joined by a scripted network that can drop an editor, lose what is in flight, and bring it back.
 // The transport's own resilience (stalled sockets, retries, data channels outliving the relay) is in
 // tests/project/collab-transport.cjs; this suite checks what the session does with it:
@@ -15,7 +15,7 @@
 //     so, Save As offered; while unreachable the status says it is the host's computer;
 //   * hostile peers: only the verified host can confirm edits, end the session or say it relays;
 //   * energy: the heartbeat rides the transport's beat; an unchanged heartbeat draws nothing;
-//   * with the Undo journal (app/history/undo-store.js) in the editors: a guest's offline pastes,
+//   * with the Undo journal (app/kernel/transactions/undo-store.js) in the editors: a guest's offline pastes,
 //     deletes and personal undo publish from the journal (itemEdits {structure}) and still reach the
 //     host past the bounded log; a copy that no longer fits the session publishes nothing through the
 //     whole-project audit at save; Use the Host's Copy starts a replica whose kept view takes scoped
@@ -23,8 +23,8 @@
 const assert = require("node:assert/strict");
 const vm = require("node:vm"), fs = require("node:fs"), path = require("node:path");
 const root = path.resolve(__dirname, "../..");
-const FILES = ["app/core/uuid-v7.js", "app/core/model.js", "app/formats/format-2-codec.js", "app/project/collab-crdt.js", "app/editor/nav-common.js"];
-const code = Object.fromEntries([...FILES, "app/history/undo-store.js", "app/project/collab-presence.js"].map(f => [f, fs.readFileSync(path.join(root, f), "utf8")]));
+const FILES = ["app/shared/encoding-crypto/uuid-v7.js", "app/kernel/model/model.js", "app/kernel/format2/format-2-codec.js", "app/kernel/collab/collab-crdt.js", "app/shell/workbench/nav-common.js"];
+const code = Object.fromEntries([...FILES, "app/kernel/transactions/undo-store.js", "app/packages/collab-ui/collab-presence.js"].map(f => [f, fs.readFileSync(path.join(root, f), "utf8")]));
 const tick = () => new Promise(r => setImmediate(r));
 const paint = () => new Promise(r => setTimeout(r, 60));   // the bar repaints 30 ms after a change
 async function until(test, what, n = 400) { for (let i = 0; i < n; i++) { if (test()) return; await tick(); await new Promise(r => setTimeout(r, 2)); } throw Error("timed out: " + what); }
@@ -124,21 +124,21 @@ function editor(net, name, project, o = {}) {
     crypto: globalThis.crypto, document, window: null, MutationObserver: class { observe() {} }, requestAnimationFrame: f => setTimeout(f, 0), cancelAnimationFrame: clearTimeout});
   ctx.window = ctx;
   for (const f of FILES) vm.runInContext(code[f], ctx, {filename: f});
-  if (o.journal) { vm.runInContext(code["app/history/undo-store.js"], ctx, {filename: "app/history/undo-store.js"}); U = ctx.AtriumUndoStore; U.mark(current); }
+  if (o.journal) { vm.runInContext(code["app/kernel/transactions/undo-store.js"], ctx, {filename: "app/kernel/transactions/undo-store.js"}); U = ctx.WaffleUndoStore; U.mark(current); }
   const prefs = new Map([["collab.realtime", true], ["collab.displayName", name]]), stored = new Map();
-  Object.assign(ctx.AtriumNavCommon, {ready: fn => fn(host), toast() {}});
+  Object.assign(ctx.WaffleNavCommon, {ready: fn => fn(host), toast() {}});
   Object.assign(ctx, {
     localStorage: {getItem: k => stored.has(k) ? stored.get(k) : null, setItem: (k, v) => stored.set(k, String(v)), removeItem: k => stored.delete(k)},
-    AtriumPref: {get: (k, d) => prefs.has(k) ? prefs.get(k) : d, set: (k, v) => prefs.set(k, v)},
-    AtriumCollabCursors: {create: () => ({refresh() {}, request() { counts.request++; }, sample() { counts.sample++; }, stop() {}}), waypoints: () => ({move() {}, reset() {}})},
-    AtriumCollabObjectMotion: {create: () => ({change() {}, cancel() {}, localChange() {}, clear() {}, stop() {}}), limits: {items: 32, points: 2048}},
-    AtriumCollabTransport: net.transport(name)
+    WafflePref: {get: (k, d) => prefs.has(k) ? prefs.get(k) : d, set: (k, v) => prefs.set(k, v)},
+    WaffleCollabCursors: {create: () => ({refresh() {}, request() { counts.request++; }, sample() { counts.sample++; }, stop() {}}), waypoints: () => ({move() {}, reset() {}})},
+    WaffleCollabObjectMotion: {create: () => ({change() {}, cancel() {}, localChange() {}, clear() {}, stop() {}}), limits: {items: 32, points: 2048}},
+    WaffleCollabTransport: net.transport(name)
   });
-  vm.runInContext(code["app/project/collab-presence.js"], ctx, {filename: "app/project/collab-presence.js"});
-  const e = {name, id, ctx, up: true, notes, acts, counts, area, Live: ctx.AtriumCollabLive, parse: vm.runInContext("JSON.parse", ctx),
+  vm.runInContext(code["app/packages/collab-ui/collab-presence.js"], ctx, {filename: "app/packages/collab-ui/collab-presence.js"});
+  const e = {name, id, ctx, up: true, notes, acts, counts, area, Live: ctx.WaffleCollabLive, parse: vm.runInContext("JSON.parse", ctx),
     get project() { return current; }, set project(p) { current = p; },
-    session: () => ctx.AtriumCollabLive.session(),
-    edit(fn) { U?.mark(current); fn(current); U?.record(current); for (const f of listeners.get("change") || []) f(); ctx.AtriumCollabLive.flush(); },
+    session: () => ctx.WaffleCollabLive.session(),
+    edit(fn) { U?.mark(current); fn(current); U?.record(current); for (const f of listeners.get("change") || []) f(); ctx.WaffleCollabLive.flush(); },
     fire(type, ...args) { for (const f of listeners.get(type) || []) f(...args); },
     saved() { for (const f of folderListeners) f("saved"); },
     beat() { e.o?.onBeat?.(); },
@@ -149,7 +149,7 @@ function editor(net, name, project, o = {}) {
 }
 
 function fixture(vias = 0, o = {}) {
-  const A = globalThis.Atrium;
+  const A = globalThis.Waffle;
   const def = {id: "def-r", name: "Resistor", prefix: "R", symbol: {shapes: [], pins: [{x: -3, y: 0, number: "1"}, {x: 3, y: 0, number: "2"}]},
     footprint: {shapes: [], pads: [{x: -1, y: 0, w: .8, h: .9, number: "1"}, {x: 1, y: 0, w: .8, h: .9, number: "2"}]}};
   const p = A.project("Shared", [def]);
@@ -166,13 +166,13 @@ function fixture(vias = 0, o = {}) {
       {id: "hv", kind: "via", x: 1, y: 1, diameter: .5}]});
   return A.validate(p);
 }
-require("../../app/core/uuid-v7.js"); require("../../app/core/model.js");
+require("../../app/shared/encoding-crypto/uuid-v7.js"); require("../../app/kernel/model/model.js");
 const clone = v => JSON.parse(JSON.stringify(v));
 const kvCount = e => e.project.documents.find(d => d.id === "doc-pcb").items.filter(i => /^kv/.test(i.id)).length;
 const deleteKv = (e, n) => e.edit(p => { const d = p.documents.find(x => x.id === "doc-pcb"); let k = 0; d.items = d.items.filter(i => !(/^kv/.test(i.id) && k++ < n)); });
 
 async function pair(vias, o = {}) {
-  const net = network(), H = editor(net, "Host", fixture(vias, o), o), G = editor(net, "Guest", globalThis.Atrium.project("Mine", []), o);
+  const net = network(), H = editor(net, "Host", fixture(vias, o), o), G = editor(net, "Guest", globalThis.Waffle.project("Mine", []), o);
   for (const [e, f] of [[H, o.hostMute], [G, o.guestMute]]) if (f) e.mute = f;
   await H.Live.start("wss://relay.test", "ABCD-EFGH-JKMN-PQRS-TUVW-XYZ2-3456", o.start);
   await G.Live.join("wss://relay.test", "ABCD-EFGH-JKMN-PQRS-TUVW-XYZ2-3456", {host: H.id, salt: "S".repeat(22)});
@@ -201,7 +201,7 @@ async function lossScenario(variant) {
   H.beat(); await tick(); await tick();
   assert.equal(G.session().acked, G.session().r.ownSeq(), "the host confirmed all of them");
   G.beat();
-  assert.ok(G.session().r.stats().log <= G.ctx.AtriumCollabCRDT.LIMITS.log >> 1, "trimmed once confirmed");
+  assert.ok(G.session().r.stats().log <= G.ctx.WaffleCollabCRDT.LIMITS.log >> 1, "trimmed once confirmed");
   await paint();
   assert.equal(G.bar(), "", "no notice");
   H.Live.leave(); G.Live.leave();
@@ -234,7 +234,7 @@ async function journalScenario(variant) {
   net.online("Guest", true);
   await until(() => JSON.stringify(H.session().r.vv()) === JSON.stringify(G.session().r.vv()), variant + ": the vectors agree", 2000);
   assert.equal(H.session().r.vv()[G.id], G.session().r.ownSeq(), "the host holds every edit the guest made");
-  const C = H.ctx.AtriumCollabCRDT;
+  const C = H.ctx.WaffleCollabCRDT;
   assert.equal(C.canon(H.project), C.canon(G.project), variant + ": the editors converge");
   assert.equal(C.canon(H.project), C.canon(H.session().r.project()), "the host's editor matches its replica");
   assert.equal(pcb(H).items.filter(i => /^pasted/.test(i.id)).length, 4300);
@@ -242,7 +242,7 @@ async function journalScenario(variant) {
   assert.equal(pcb(H).items.find(i => i.id === "v1").x, 4.5);
   assert.equal(pcb(H).items.findIndex(i => i.id === "pasted0"), pcb(G).items.findIndex(i => i.id === "pasted0"), "the block sits where it was pasted");
   H.beat(); await tick(); await tick(); G.beat();
-  assert.ok(G.session().r.stats().log <= G.ctx.AtriumCollabCRDT.LIMITS.log >> 1, "trimmed once confirmed");
+  assert.ok(G.session().r.stats().log <= G.ctx.WaffleCollabCRDT.LIMITS.log >> 1, "trimmed once confirmed");
   H.Live.leave(); G.Live.leave();
 }
 
@@ -259,7 +259,7 @@ async function testReturnedSetAside() {
   G.edit(p => { p.name = "Valid again"; });
   assert.equal(G.session().r.hiddenCount(), 0, "the guest's edit makes the whole valid again");
   assert.equal(hatch(G)?.items.length, 3, "and its editor gets the returned board in the same step");
-  const C = G.ctx.AtriumCollabCRDT;
+  const C = G.ctx.WaffleCollabCRDT;
   assert.equal(C.canon(G.project), C.canon(G.session().r.project()), "the guest's editor matches its replica");
   const sentBefore = net.log.length;
   G.fire("dirty", false);   // saved: the whole-project audit
@@ -333,7 +333,7 @@ async function testCap() {
   assert.equal(G.bar(), "");
   assert.equal(G.project.documents.find(d => d.id === "doc-pcb").items.find(i => i.id === "v1").x, 9);
   // A new replica with its own view: the host's next edits patch it scoped, the old one is done.
-  const fresh = G.session().r, C = G.ctx.AtriumCollabCRDT;
+  const fresh = G.session().r, C = G.ctx.WaffleCollabCRDT;
   assert.notEqual(fresh, old, "Use the Host's Copy starts a new replica");
   assert.equal(C.canon(G.project), C.canon(fresh.project()), "the editor holds the new replica's view");
   const refreshed = fresh.stats().refreshed;
@@ -375,7 +375,7 @@ async function testHostEnds() {
 
 async function testHostile() {
   // Only the verified host confirms edits, ends the session or says its window is the relay.
-  const net = network(), H = editor(net, "Host", fixture(0)), G = editor(net, "Guest", globalThis.Atrium.project("Mine", [])), M = editor(net, "Mallory", globalThis.Atrium.project("Mine", []));
+  const net = network(), H = editor(net, "Host", fixture(0)), G = editor(net, "Guest", globalThis.Waffle.project("Mine", [])), M = editor(net, "Mallory", globalThis.Waffle.project("Mine", []));
   await H.Live.start("wss://relay.test", "ABCD-EFGH-JKMN-PQRS-TUVW-XYZ2-3456");
   await G.Live.join("wss://relay.test", "ABCD-EFGH-JKMN-PQRS-TUVW-XYZ2-3456", {host: H.id, salt: "S".repeat(22)});
   await until(() => G.session()?.r && G.session().peers.has(H.id), "the guest joined");
@@ -385,7 +385,7 @@ async function testHostile() {
   G.edit(p => { p.name = "offline edit"; });
   const acked = G.session().acked, mine = G.session().r.ownSeq();
   assert.ok(mine > acked);
-  const say = (kind, body) => G.session() && G.ctx.AtriumCollabLive && net.post(M, kind, JSON.stringify(body));
+  const say = (kind, body) => G.session() && G.ctx.WaffleCollabLive && net.post(M, kind, JSON.stringify(body));
   say("cursor", {doc: "doc-pcb", sel: [], act: "", lock: [], cam: {cx: 0, cy: 0, scale: 1}, ack: {[G.id]: mine + 1000}});
   say("hello", {name: "Mallory", has: true, vv: {[G.id]: mine + 1000}, personalUndo: 2, joinRound: 99, acks: 1, hub: 1});
   say("bye", {ended: true});

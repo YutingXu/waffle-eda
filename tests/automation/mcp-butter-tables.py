@@ -18,7 +18,7 @@ from native_sample import ensure_native_host
 from folder_files import FolderError, FolderFiles
 
 ROOT = Path(__file__).resolve().parents[2]
-COMMANDS = {c["id"]:c for c in json.loads((ROOT / "app/automation/descriptors/tables.json").read_text())["commands"]}
+COMMANDS = {c["id"]:c for c in json.loads((ROOT / "app/shell/commands-keymap/descriptors/tables.json").read_text())["commands"]}
 COMMAND_KINDS = {name: spec["kind"] for name, spec in COMMANDS.items()}
 
 
@@ -70,11 +70,13 @@ class TablesMCP(Client, unittest.TestCase):
             self.assertEqual(receipt["command"], command)
             return receipt
 
-        self.shared["verify_disabled"](self.disabled, request)
+        graduated = "tables" in self.shared["GRADUATED"]
+        if not graduated:
+            self.shared["verify_disabled"](self.disabled, request)
         if COMMAND_KINDS[name]=="read":
             self.assertEqual(self.enabled.check_tool("run_command",request),cli())
             self.assertEqual(files(self.directory),before)
-            self.coverage[name] = ["off","cliRead","read"]
+            self.coverage[name] = ["cliRead","read"] if graduated else ["off","cliRead","read"]
         else:
             self.assertEqual(mode,"write")
             plan = self.enabled.check_tool("run_command",{**request,"mode":"plan"})
@@ -91,7 +93,7 @@ class TablesMCP(Client, unittest.TestCase):
             self.assertEqual(hashlib.sha256(payload).hexdigest(),proposal["sha256"])
             self.assertEqual(json.loads(payload)["version"],2)
             self.assertEqual(files(self.directory), {**before, drafted.name:proposal["sha256"]})
-            self.coverage[name] = ["off","plan","cliPlan","denied","proposal","write"]
+            self.coverage[name] = ["plan","cliPlan","denied","proposal","write"] if graduated else ["off","plan","cliPlan","denied","proposal","write"]
 
     def test_native_feature_declaration_and_exact_undo(self):
         fixture = json.loads(subprocess.check_output(["node", str(ROOT / "tests/notebook/butter-tables-commands.cjs"),
@@ -162,7 +164,7 @@ class TablesMCP(Client, unittest.TestCase):
             return {**response, **response.get("untrusted_design_text", {})}
         return response
 
-    @unittest.skipUnless((ROOT / "app/checks/query-service.js").is_file(),"Build with the shared saved query service.")
+    @unittest.skipUnless((ROOT / "app/packages/query/query-service.js").is_file(),"Build with the shared saved query service.")
     def test_existing_saved_query_and_full_table_share_the_native_project(self):
         self.start(query=True)
 
@@ -246,9 +248,10 @@ class TablesMCP(Client, unittest.TestCase):
                 self.assertEqual(status["steps"][-1]["code"], "unsupported_surface")
 
     def test_all_through_an_actual_native_folder(self):
+        # Graduated tables are enabled by default without --enable-butter tables.
         self.start(enabled=False)
-        self.assertNotIn("butter.tables.", json.dumps(self.tool("list_commands")))
-        self.assertIn("disabled", self.command("list", {"documentId":self.doc}, error=True))
+        self.assertIn("butter.tables.", json.dumps(self.tool("list_commands")))
+        self.assertFalse(self.command("list", {"documentId":self.doc})["tables"][0]["full"])
         self.stop_server()
 
         self.start(writable=False)

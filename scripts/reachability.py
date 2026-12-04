@@ -54,14 +54,14 @@ PAGE = {"export-settings", "import-settings", "import-vscode-theme", "import-vsc
 
 # Actions that are keys inside a live session, pointer gestures or internal plumbing: they are not
 # meant to be on a menu, and the palette hides them.
-SESSION = re.compile(r"^(route-(arc|autoshrink|back|bend|conflict|layer-next|layer-prev|mode|transition|via|via-size|width)|length-(amplitude|gap|miter|rounding|properties|key)"
+SESSION = re.compile(r"^(route-(arc|autoshrink|back|bend|conflict|gloss-effort|layer-next|layer-prev|mode|transition|via|via-size|width)|length-(amplitude|gap|miter|rounding|properties|key)"
                      r"|route-suggest-(accept|next|prev|word|dismiss)$|cursor-|camera-pan-|nudge|zoom-at|zoom-(in|out)-pointer|pan-hold|keep-routing|prefix-cancel|escape|place-at-pointer|select-at-pointer|tool-properties|select$|deselect$"
                      r"|rotate-c|move-object|move-corner-mode|move-properties|swap-components-origin|swap-variant-back|close-dialog|view3d-|grid-(next|prev)$|context-menu$)")
 # Toggles: their menu item must show a check mark (data-checkable or role=menuitemcheckbox).
 TOGGLES = {"grid", "smart-guides", "sch-hop-overs", "hud", "snap-object", "drc-markers", "timing-vision", "timing-vision-live", "drc-online", "cross-select",
-           "dfa-live", "pour-live", "z-clearance-overlay", "rooms-show", "net-colours", "unrouted", "drag-reroute-toggle", "designators-follow",
+           "dfa-live", "pour-live", "z-clearance-overlay", "rooms-show", "net-colours", "unrouted", "drag-reroute-toggle", "route-corridor", "designators-follow",
            "sch-auto-increment", "messages", "toggle-left", "toggle-right", "nets-panel", "pcb-list", "scripting-console", "library-panel", "query-panel",
-           "navigator-panel", "calculators"}
+           "navigator-panel", "calculators", "gerber-overlay"}
 # Altium default shortcuts for actions that have one in Altium (PCB and schematic editors).
 # Ctrl+P (Print in Altium) is Quick open since 2026-11-23 (user decision); Print stays on File › Print….
 ALTIUM_KEYS = {"drc": "T D", "rules": "D R", "stackup": "D K", "eco": "D U", "component-classes": "D C", "annotate": "T A A", "cross-probe": "T C",
@@ -81,7 +81,7 @@ ALTIUM_KEYS = {"drc": "T D", "rules": "D R", "stackup": "D K", "eco": "D U", "co
                "unroute-component": "U U O", "unroute-room": "U U R", "align-left": "A L", "align-right": "A R", "align-top": "A T",
                "align-bottom": "A B", "align-hcenter": "A C", "align-vcenter": "A V", "distribute-h": "A D", "distribute-v": "A I", "align-grid": "A G",
                "layer-next": "+", "layer-prev": "-", "layer-signal-next": "*",
-               # Altium chords part 2 (app/schematic/altium-tools.js)
+               # Altium chords part 2 (app/packages/schematic-authoring/altium-tools.js)
                "select-touching": "S T", "select-connection": "S C", "select-physical": "S P", "align-dialog": "E G A", "autoroute-room": "U A M"}
 # "…" means a dialog follows (a <dialog>, a file picker, a save panel or the print dialog). These
 # actions open theirs only with a selection, a clipboard, a marker or a room, which the runtime scan
@@ -104,7 +104,7 @@ STATEFUL = {
     "git-commit": "Commit dialog for staged project members, exercised by tests/formats/browser-format-2-git.cjs",
 }
 # Context-menu entries that run their own function rather than the action (custom:true from
-# AtriumContextMenu.labels); the label describes that function. Checked by hand.
+# WaffleContextMenu.labels); the label describes that function. Checked by hand.
 CUSTOM_DIALOG = {"Pour Properties…": "the pour's properties dialog"}
 
 SMALL = {"a", "an", "and", "as", "at", "by", "for", "from", "in", "into", "of", "on", "or", "the", "to", "vs", "with", "within", "per", "via"}
@@ -115,7 +115,7 @@ const menuHidden=b=>b.hidden||!!b.closest("[hidden]")||getComputedStyle(b).displ
 function pathOf(b){const parts=[];let n=b.parentElement;while(n){if(n.classList?.contains("submenu"))parts.unshift((n.querySelector(":scope > .submenu-trigger")?.dataset.label||n.querySelector(":scope > .submenu-trigger")?.textContent||"").trim());
   if(n.classList?.contains("work-menu")){parts.unshift(n.querySelector("summary")?.textContent.trim()||n.dataset.menu);break;}n=n.parentElement;}return parts;}
 function menus(){const out=[];for(const b of document.querySelectorAll(".work-menu .menu-items [data-action]")){const m=b.closest(".work-menu");
-  out.push({action:b.dataset.action,label:AtriumNavCommon.menuLabel(b),path:pathOf(b),bar:!!b.closest(".menubar"),menu:m.dataset.menu,
+  out.push({action:b.dataset.action,label:WaffleNavCommon.menuLabel(b),path:pathOf(b),bar:!!b.closest(".menubar"),menu:m.dataset.menu,
     scope:b.dataset.scope||"",hidden:menuHidden(b),check:!!(b.dataset.checkable||/checkbox|radio/.test(b.getAttribute("role")||"")||b.matches('[data-action=grid],[data-action^=toggle-]')),
     hint:b.dataset.hint||""});}return out;}
 function topCounts(){const o={};for(const m of document.querySelectorAll(".menubar .work-menu")){const l=m.querySelector(".menu-items");if(!l)continue;
@@ -125,33 +125,33 @@ async function selectEditor(kind){
   if(!tab)throw Error("The demo is missing its "+kind+" editor tab");
   tab.click();
   await wait(5);
-  if(globalThis.AtriumNavHost.doc().kind!==kind)throw Error("Could not switch to the "+kind+" editor");
+  if(globalThis.WaffleNavHost.doc().kind!==kind)throw Error("Could not switch to the "+kind+" editor");
   return tab;
 }
 async function collect(kind){
   const tab=await selectEditor(kind);
   await wait(150);
-  const KM=globalThis.AtriumKeymap,P=globalThis.AtriumPalette;
+  const KM=globalThis.WaffleKeymap,P=globalThis.WafflePalette;
   const palette=(P?.entries?.(">")||[]).map(e=>({action:e.action||e.key,label:e.label,detail:e.detail||"",hint:e.hint||""}));
   const commands=KM?.commands?.()||[];
   const keys={};for(const c of commands){const h=KM.hintFor(c.id,kind);if(h)(keys[c.action]||(keys[c.action]=[])).push(h);}
   const bars=[...document.querySelectorAll(".statusbar [data-action],#tools [data-action],.view-palette [data-action],.layer-bar [data-action],.quick-access [data-action],.editor-tabbar [data-action],.appbar > button[data-action]")].filter(n=>!n.closest(".menu-items")&&!n.closest("[hidden]")).map(n=>n.dataset.action);
   bars.push(...commands.filter(c=>/^doc-tab-[1-9]$/.test(c.action)).map(c=>c.action));
-  const contextMenu=globalThis.AtriumContextMenu;
+  const contextMenu=globalThis.WaffleContextMenu;
   const ctx=contextMenu?.table?.(kind)||{};
   const ctxLabels=contextMenu?.labels?.(kind)||[];
   if(contextMenu?.explorer){
     const project=document.querySelector(".project-tree summary");
     if(!project)throw Error("The demo is missing its project explorer");
     for(const [type,target] of [["project",project],["document",tab]]){
-      const menu=contextMenu.explorer(globalThis.AtriumNavHost,target,0,0);
+      const menu=contextMenu.explorer(globalThis.WaffleNavHost,target,0,0);
       const buttons=[...menu.querySelectorAll("[data-menu-action]:not(:disabled)")];
       ctx[type]=[...new Set(buttons.map(b=>b.dataset.menuAction))];
       ctxLabels.push(...buttons.map(b=>({type,action:b.dataset.menuAction,label:b.firstElementChild.textContent})));
       contextMenu.close(false);
     }
   }
-  const active=[];for(const g of Object.values(globalThis.AtriumActiveBarMenu?.GROUPS||{}))for(const [action,label,scope] of g)if(!scope||scope===kind)active.push({action,label});
+  const active=[];for(const g of Object.values(globalThis.WaffleActiveBarMenu?.GROUPS||{}))for(const [action,label,scope] of g)if(!scope||scope===kind)active.push({action,label});
   return {menus:menus(),top:topCounts(),palette,keys,bars,context:ctx,ctxLabels,active};
 }
 // "…" audit: run every action that has a "…" label once and record whether a dialog opened.
@@ -160,7 +160,7 @@ const activeExports = new Set();
 function instrument(){
   // Keep each save picker with the action that launched it, including first-use worker startup.
   // The real worker and its file writer run unchanged; only the host save panel is intercepted.
-  const client = globalThis.AtriumTranslatorClient;
+  const client = globalThis.WaffleTranslatorClient;
   if(client){
     const wrapped = {...client, export(...args){
       const task = client.export(...args);
@@ -169,8 +169,8 @@ function instrument(){
       task.then(done,done);
       return task;
     }};
-    globalThis.AtriumTranslatorClient = wrapped;
-    if(globalThis.AtriumImport === client)globalThis.AtriumImport = wrapped;
+    globalThis.WaffleTranslatorClient = wrapped;
+    if(globalThis.WaffleImport === client)globalThis.WaffleImport = wrapped;
   }
 
   const P=HTMLDialogElement.prototype,sm=P.showModal,sh=P.show;
@@ -178,36 +178,36 @@ function instrument(){
   HTMLInputElement.prototype.click=function(){if(this.type==="file")opened.push("file picker");};
   window.print=()=>opened.push("print");
   const stub=(o,k,tag)=>{if(o&&typeof o[k]==="function")o[k]=()=>{opened.push(tag);return Promise.resolve(null);};};
-  stub(globalThis.AtriumIO,"pickFile","file picker");stub(globalThis.AtriumIO,"exportFile","save panel");stub(globalThis.AtriumIO,"exportBinaryCopy","save panel");
-  stub(globalThis.AtriumIO,"save","save panel");stub(globalThis.AtriumHost,"open","file picker");
+  stub(globalThis.WaffleIO,"pickFile","file picker");stub(globalThis.WaffleIO,"exportFile","save panel");stub(globalThis.WaffleIO,"exportBinaryCopy","save panel");
+  stub(globalThis.WaffleIO,"save","save panel");stub(globalThis.WaffleHost,"open","file picker");
 }
 // Floating panels with role=dialog (View Configuration) count as dialogs too.
 const floating=()=>[...document.querySelectorAll('[role="dialog"]:not(dialog)')].filter(n=>!n.hidden&&n.isConnected&&n.getClientRects().length);
 function settle(kind){
   for(const d of document.querySelectorAll("dialog[open]"))try{d.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true,cancelable:true}));if(d.open)d.close();}catch{}
   for(const d of document.querySelectorAll("details[open]"))d.open=false;
-  globalThis.AtriumContextMenu?.close?.(false);
+  globalThis.WaffleContextMenu?.close?.(false);
   for(const n of floating())n.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}));
   // An action that opened the 3D view (3D STEP…) would leave the next ones answering "Press 2".
   if(kind==="pcb")window.dispatchEvent(new CustomEvent("atrium-command",{detail:"view-2d"}));
   document.getElementById("canvas")?.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",code:"Escape",bubbles:true}));
 }
 async function prepareDialog(action){
-  const host=globalThis.AtriumNavHost;
+  const host=globalThis.WaffleNavHost;
   if(action==="discard-import-data"){
-    const reports=globalThis.AtriumImportReports, session=host.fileSession(), previous=reports.capture();
-    const client=await AtriumLazy.need("AtriumTranslatorClient");
+    const reports=globalThis.WaffleImportReports, session=host.fileSession(), previous=reports.capture();
+    const client=await WaffleLazy.need("WaffleTranslatorClient");
     const name="Reachability.kicad_sch", bytes=new TextEncoder().encode(
       '(kicad_sch (version 20231120) (generator eeschema) (paper "A4") (lib_symbols) (wire (pts (xy 10 10) (xy 20 10))))');
     const report=await client.import([{name,bytes}]);
     reports.remember(session,report,[host.currentId()],[name]);
     return ()=>reports.restore(session,previous);
   }
-  if(["save-as","save-project-zip"].includes(action) && !host.folderProject?.() && !globalThis.AtriumHost?.chooseProjectFolder){
+  if(["save-as","save-project-zip"].includes(action) && !host.folderProject?.() && !globalThis.WaffleHost?.chooseProjectFolder){
     // Observe the desktop picker without adopting a new project during the dialog audit.
-    const previous=globalThis.AtriumHost;
-    globalThis.AtriumHost={...previous,chooseProjectFolder:async()=>{opened.push("save panel");return null;}};
-    return ()=>{if(previous)globalThis.AtriumHost=previous;else delete globalThis.AtriumHost;};
+    const previous=globalThis.WaffleHost;
+    globalThis.WaffleHost={...previous,chooseProjectFolder:async()=>{opened.push("save panel");return null;}};
+    return ()=>{if(previous)globalThis.WaffleHost=previous;else delete globalThis.WaffleHost;};
   }
   if(action==="save-project-zip" && !host.isDirty()){
     host.edit(()=>host.doc().notes.push("Unsaved archive fixture"),"Unsaved archive fixture");
@@ -217,7 +217,7 @@ async function prepareDialog(action){
 async function dialogs(kind,data){
   const labels=[...data.menus.filter(m=>m.bar&&!m.hidden),...data.palette,...data.ctxLabels,...data.active];
   const acts=[...new Set(labels.filter(l=>/…|\.\.\./.test(l.label)).map(l=>l.action))].filter(a=>!/^view-3d$|^view3d-/.test(a));
-  const out={},cmds=globalThis.AtriumKeymap?.commands?.()||[];
+  const out={},cmds=globalThis.WaffleKeymap?.commands?.()||[];
   for(const a of acts){
     await selectEditor(kind);
     const cleanup=await prepareDialog(a);opened=[];
@@ -235,18 +235,18 @@ async function dialogs(kind,data){
   return out;
 }
 async function probe(){
-  const host=globalThis.AtriumNavHost;
+  const host=globalThis.WaffleNavHost;
   // The isolated profile has nothing to recover.
-  if(!host||!await host.replaceProject(globalThis.AtriumParts.example(),{force:true,copy:true,dirty:false})){
+  if(!host||!await host.replaceProject(globalThis.WaffleParts.example(),{force:true,copy:true,dirty:false})){
     throw Error("Could not load the Sensor interface demo");
   }
-  globalThis.AtriumStartPage?.close();
-  const L=globalThis.AtriumLazy;
+  globalThis.WaffleStartPage?.close();
+  const L=globalThis.WaffleLazy;
   // Load every lazy module so the menu items they add on load are present.
-  const skip=new Set(["AtriumExtensions"]);
+  const skip=new Set(["WaffleExtensions"]);
   for(const n of L?.modules?.()||[]){if(skip.has(n))continue;try{await L.need(n);}catch{}}
   await wait(300);for(const d of document.querySelectorAll("dialog[open]"))try{d.close();}catch{}
-  if(L?.has?.("AtriumContextMenu")===false)try{await L.need("AtriumContextMenu");}catch{}
+  if(L?.has?.("WaffleContextMenu")===false)try{await L.need("WaffleContextMenu");}catch{}
   const out={};for(const k of ["schematic","pcb"])out[k]=await collect(k);
   instrument();for(const k of ["schematic","pcb"])out[k].dialogs=await dialogs(k,out[k]);
   return out;
@@ -282,7 +282,7 @@ def runtime():
         try:
             tab.call("Emulation.setDeviceMetricsOverride", width=1440, height=900, deviceScaleFactor=1, mobile=False)
             for _ in range(300):
-                if tab.eval("typeof probe === 'function' && !!globalThis.AtriumNavHost && !!globalThis.AtriumLazy"):
+                if tab.eval("typeof probe === 'function' && !!globalThis.WaffleNavHost && !!globalThis.WaffleLazy"):
                     return tab.eval("probe()")
                 time.sleep(.1)
             raise RuntimeError("Chrome did not load the reachability fixture.")
@@ -301,7 +301,7 @@ def static(fixture=None):
                 menus.append({"action": r["action"], "label": (r["labels"] or [r["action"]])[0], "path": [m.capitalize()], "bar": m != "panels", "menu": m,
                               "scope": "", "hidden": False, "check": False, "hint": ""})
     keys = {}
-    # Default bindings from AtriumKeymap.bindingsFor. The keymap applies preset drops.
+    # Default bindings from WaffleKeymap.bindingsFor. The keymap applies preset drops.
     for row in INV.keymap_commands(fixture):
         if row.get("registration") == "extension":
             continue
@@ -310,13 +310,13 @@ def static(fixture=None):
             if binding["key"] not in keys[row["action"]]:
                 keys[row["action"]].append(binding["key"])
     ctx = {}
-    cm = APP / "editor/context-menu.js"
+    cm = APP / "shell/workbench/context-menu.js"
     if cm.is_file():
         src = cm.read_text(encoding="utf-8")
         for m in re.finditer(r'^\s{4}(\w+):\s*\[(.*?)^\s{4}\]', src, re.S | re.M):
             ctx[m.group(1)] = [a for _, a in re.findall(r'\["([^"]+)",\s*"([\w:-]+)"', m.group(2))]
     one = {"menus": menus, "top": {}, "palette": [{"action": r["action"], "label": (r["labels"] or [r["action"]])[0], "detail": "", "hint": ""} for r in rows
-                                                   if r["menus"] or any(s.startswith(("editor/keymap.js", "lazy.js")) or "registerCommand" in s for s in r["sources"])],
+                                                   if r["menus"] or any(s.startswith(("shell/commands-keymap/keymap.js", "lazy.js")) or "registerCommand" in s for s in r["sources"])],
            "keys": keys, "bars": [], "context": ctx or None}
     return {k: one for k in KINDS}
 

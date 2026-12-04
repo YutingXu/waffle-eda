@@ -10,7 +10,7 @@ function renderer() {
   const strokes = [];
   const ctx = new Proxy({}, {get:(target,key)=>target[key] ?? ((...args)=>strokes.push([key,...args]))});
   const canvas = {isConnected:true,getContext:()=>ctx,getBoundingClientRect:()=>({width:800,height:600})};
-  const view = AtriumCanvas.create(canvas);
+  const view = WaffleCanvas.create(canvas);
   return {canvas,view,I:view.internals(),strokes};
 }
 const defs = new Map(), opts = {grid:false,origin:false,layer:"Top",editorPane:true};
@@ -23,8 +23,8 @@ const big = board(20480), tiny = board(10,1000);
 const oracle = renderer(), shown = renderer();
 oracle.view.fit(big,defs);
 oracle.view.render(big,defs,{...opts,noReuse:true});
-const trace = AtriumDiagnostics.startPerformance();
-const recorded = kind => AtriumDiagnostics.performanceSnapshot().rows.find(row=>row.component===kind && row.operation==="draw")?.counts;
+const trace = WaffleDiagnostics.startPerformance();
+const recorded = kind => WaffleDiagnostics.performanceSnapshot().rows.find(row=>row.component===kind && row.operation==="draw")?.counts;
 shown.view.fit(big,defs);
 shown.view.onRepaint(()=>shown.view.render(big,defs,opts));
 shown.canvas.inert=true;
@@ -54,7 +54,7 @@ assert.equal(empty.strokes.length,0);
 assert.equal(recorded("pcb").visible,1,"a zero-size canvas submits no frame");
 assert.equal(recorded("pcb").cancelled,2);
 
-const diagram = renderer(), schematic = Atrium.sheet("schematic","Draw test");
+const diagram = renderer(), schematic = Waffle.sheet("schematic","Draw test");
 diagram.view.render(schematic,defs,opts);
 assert.ok(diagram.strokes.length);
 assert.equal(recorded("schematic").visible,1,"the schematic submits its own canvas draw");
@@ -72,7 +72,7 @@ diagram.view.render(schematic,defs,opts);
 assert.equal(recorded("schematic").visible,1,"disabled recording does not collect a draw");
 
 for(const recording of [false,true]){
-  const lease=recording ? AtriumDiagnostics.startPerformance() : null;
+  const lease=recording ? WaffleDiagnostics.startPerformance() : null;
   const prior=recorded("schematic"), motion=renderer();
   const move=()=>{motion.view.moving();motion.view.render(schematic,defs,opts);};
   try{
@@ -111,9 +111,9 @@ assert.equal(repaints,0,"an old board cannot request a replacement frame after a
 assert.equal(switched.I.frame()[0],tiny);
 {
   const fs=require("node:fs"), vm=require("node:vm"), {appFile}=require("../support/app-source-paths.cjs");
-  const source=fs.readFileSync(appFile("canvas-gpu.js"),"utf8"), fixture=vm.createContext({AtriumPCBAppearance});
+  const source=fs.readFileSync(appFile("canvas-gpu.js"),"utf8"), fixture=vm.createContext({WafflePCBAppearance});
   vm.runInContext(source.replace("Object.freeze({render, damage,","Object.freeze({render, damage, views,"),fixture);
-  const gpu=fixture.AtriumCanvasGPU, retained=renderer(), previous=globalThis.AtriumCanvasGPU;
+  const gpu=fixture.WaffleCanvasGPU, retained=renderer(), previous=globalThis.WaffleCanvasGPU;
   retained.view.fit(tiny,defs);retained.view.render(tiny,defs,opts);
   const parked=new Map(), values=parked.values.bind(parked);
   let driverReads=0, bufferWalks=0;
@@ -123,7 +123,7 @@ assert.equal(switched.I.frame()[0],tiny);
   gpu.stats(retained.I);
   assert.deepEqual([driverReads,bufferWalks],[2,1],"control exercises renderer stats");
   driverReads=bufferWalks=0;
-  globalThis.AtriumCanvasGPU={...gpu,render:()=>false};
+  globalThis.WaffleCanvasGPU={...gpu,render:()=>false};
   try {
     retained.view.onRepaint(()=>{});
     retained.view.fit(big,defs);retained.strokes.length=0;
@@ -131,6 +131,6 @@ assert.equal(switched.I.frame()[0],tiny);
     assert.equal(retained.I.openingOverview(),false,"a retained GPU view bypasses the coarse overview");
     assert.deepEqual(retained.strokes,oracle.strokes,"the cold document renders the same exact pixels");
     assert.deepEqual([driverReads,bufferWalks],[0,0],"view existence needs no GPU stats or driver reads");
-  } finally { globalThis.AtriumCanvasGPU=previous; }
+  } finally { globalThis.WaffleCanvasGPU=previous; }
 }
 console.log("PASS dense progressive artwork, exact final paint and first hit, covered report, and stale frame cancellation");

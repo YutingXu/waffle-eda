@@ -8,9 +8,9 @@ async function editor(browser) {
   page.setDefaultTimeout(7000);
   await page.goto(pathToFileURL(path.join(__dirname,"../../app/index.html")).href);
   await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
-  await page.waitForFunction(() => globalThis.AtriumNavHost?.doc()?.items?.length);
+  await page.waitForFunction(() => globalThis.WaffleNavHost?.doc()?.items?.length);
   // Canvas input loads on first demand; load it here so a synthetic wheel event is handled synchronously.
-  await page.evaluate(() => AtriumLazy.need(["AtriumMotion","AtriumCamera","AtriumCanvasInput","AtriumPrefs"]));
+  await page.evaluate(() => WaffleLazy.need(["WaffleMotion","WaffleCamera","WaffleCanvasInput","WafflePrefs"]));
   return page;
 }
 
@@ -53,9 +53,9 @@ async function cameraPolicy(page) {
     const raf = window.requestAnimationFrame, cancel = window.cancelAnimationFrame;
     let next = -1;
     const steps = new Map();
-    // Step only the shared AtriumMotion loop (app/editor/editor-motion.js) by hand; other frames run normally.
+    // Step only the shared WaffleMotion loop (app/shell/workbench/editor-motion.js) by hand; other frames run normally.
     window.requestAnimationFrame = callback => {
-      if ((new Error().stack.split("\n")[2] || "").includes("/editor/editor-motion.js:")) {
+      if ((new Error().stack.split("\n")[2] || "").includes("/shell/workbench/editor-motion.js:")) {
         const id = next--;
         steps.set(id,callback);
         return id;
@@ -63,7 +63,7 @@ async function cameraPolicy(page) {
       return raf(callback);
     };
     window.cancelAnimationFrame = id => {if (id < 0) steps.delete(id); else cancel(id);};
-    const H = AtriumNavHost;
+    const H = WaffleNavHost;
     H.selectDocument(H.project().documents.find(d=>d.kind==="pcb").id);
     const canvas = H.canvas(), view = H.view(), bounds = canvas.getBoundingClientRect();
     view.restoreCamera({...view.camera(),scale:2});
@@ -110,13 +110,13 @@ async function cameraPolicy(page) {
   await page.emulateMedia({reducedMotion:"reduce"});
   assert.equal(await page.evaluate(()=>{
     const c = window.motionCamera, before=c.camera().scale;
-    c.notch(); return c.camera().scale > before && c.size()===0 && AtriumMotionUI.enabled() && !AtriumMotionUI.moves();
+    c.notch(); return c.camera().scale > before && c.size()===0 && WaffleMotionUI.enabled() && !WaffleMotionUI.moves();
   }),true,"OS reduction keeps eligible fades, while wheel movement is direct");
   await page.emulateMedia({reducedMotion:"no-preference"});
   const ownership = await page.evaluate(async () => {
-    const H = AtriumNavHost, original = H.project(), p = structuredClone(original);
+    const H = WaffleNavHost, original = H.project(), p = structuredClone(original);
     const board = p.documents.find(d => d.kind === "pcb"), sheet = p.documents.find(d => d.kind === "schematic");
-    const twin = d => ({...structuredClone(d), id:Atrium.id(), name:d.name + " copy"});
+    const twin = d => ({...structuredClone(d), id:Waffle.id(), name:d.name + " copy"});
     const boardCopy = twin(board), sheetCopy = twin(sheet);
     p.documents.push(boardCopy, sheetCopy);
     await H.replaceProject(p, {force:true, dirty:false});
@@ -149,16 +149,16 @@ async function cameraPolicy(page) {
 
 async function themePolicy(page) {
   await page.evaluate(()=>{
-    const theme = AtriumTheme;
+    const theme = WaffleTheme;
     theme.set({preset:"light",systemLight:"light",systemDark:"dark",followSystem:false,motion:"off"},{persist:false});
     theme.set({motion:"full"},{persist:false});
     window.themeMotionEffect = () => document.getAnimations().find(a=>a.animationName==="atrium-theme-out");
   });
   if (!await page.evaluate(()=>typeof document.startViewTransition==="function")) {
-    assert.equal(await page.evaluate(()=>{AtriumTheme.toggle();return document.documentElement.dataset.theme;}),"dark");
+    assert.equal(await page.evaluate(()=>{WaffleTheme.toggle();return document.documentElement.dataset.theme;}),"dark");
     return;
   }
-  await page.evaluate(()=>AtriumTheme.toggle());
+  await page.evaluate(()=>WaffleTheme.toggle());
   await page.waitForFunction(()=>themeMotionEffect());
   const transition = await page.evaluate(()=>{
     const root=document.documentElement, effect=themeMotionEffect();
@@ -166,9 +166,9 @@ async function themePolicy(page) {
     effect.pause();
     effect.currentTime=70;
     const before=alpha();
-    AtriumTheme.toggle();
+    WaffleTheme.toggle();
     return {before,after:alpha(),same:effect===themeMotionEffect(),duration:effect.effect.getTiming().duration,
-      direction:effect.playbackRate,requested:AtriumTheme.get().preset,painted:root.dataset.theme,
+      direction:effect.playbackRate,requested:WaffleTheme.get().preset,painted:root.dataset.theme,
       properties:Object.keys(effect.effect.getKeyframes()[0]).filter(k=>!["offset","computedOffset","easing","composite"].includes(k))};
   });
   assert.ok(Number(transition.before)>0 && Number(transition.before)<1);
@@ -182,7 +182,7 @@ async function themePolicy(page) {
   await page.waitForFunction(()=>!document.documentElement.hasAttribute("data-theme-fading"));
   assert.equal(await page.evaluate(()=>document.documentElement.dataset.theme),"light");
 
-  await page.evaluate(()=>AtriumTheme.toggle());
+  await page.evaluate(()=>WaffleTheme.toggle());
   await page.waitForFunction(()=>themeMotionEffect());
   const third = await page.evaluate(()=>{
     const root=document.documentElement, effect=themeMotionEffect();
@@ -198,12 +198,12 @@ async function themePolicy(page) {
     effect.pause();
     effect.currentTime=100;
     const before=alpha();
-    AtriumTheme.setPreset("hc");
+    WaffleTheme.setPreset("hc");
     const earlier=root.dataset.theme;
-    AtriumTheme.setPreset("classic");
+    WaffleTheme.setPreset("classic");
     const overlay=document.getAnimations().find(a=>!a.animationName&&a.effect?.pseudoElement==="::view-transition-old(root)");
     const frames=overlay?.effect.getKeyframes() || [];
-    return {before,after:alpha(),requested:AtriumTheme.get().preset,earlier,painted:root.dataset.theme,
+    return {before,after:alpha(),requested:WaffleTheme.get().preset,earlier,painted:root.dataset.theme,
       cover:frames.filter(frame=>frame.opacity==="1").length,reveal:frames.at(-1)?.opacity,
       duration:overlay?.effect.getTiming().duration,same:effect===themeMotionEffect()};
   });
@@ -222,20 +222,20 @@ async function themePolicy(page) {
 
   async function startThird() {
     await page.evaluate(()=>{
-      AtriumTheme.set({preset:"light",motion:"off"},{persist:false});
-      AtriumTheme.set({motion:"full"},{persist:false});
-      AtriumTheme.setPreset("dark");
+      WaffleTheme.set({preset:"light",motion:"off"},{persist:false});
+      WaffleTheme.set({motion:"full"},{persist:false});
+      WaffleTheme.setPreset("dark");
     });
     await page.waitForFunction(()=>themeMotionEffect());
     await page.evaluate(()=>{
       themeMotionEffect().pause();
       themeMotionEffect().currentTime=100;
-      AtriumTheme.setPreset("classic");
+      WaffleTheme.setPreset("classic");
     });
   }
   await startThird();
   assert.equal(await page.evaluate(async()=>{
-    AtriumTheme.set({motion:"off"},{persist:false});
+    WaffleTheme.set({motion:"off"},{persist:false});
     await Promise.resolve();
     const root=document.documentElement;
     return root.dataset.theme==="classic" && !themeMotionEffect() && !root.hasAttribute("data-theme-fading");
@@ -247,7 +247,7 @@ async function themePolicy(page) {
     return root.dataset.theme==="classic" && !themeMotionEffect() && !root.hasAttribute("data-theme-fading");
   }),true,"keyboard interruption immediately lands the latest preset");
   assert.equal(await page.evaluate(()=>{
-    AtriumTheme.setPreset("dark");
+    WaffleTheme.setPreset("dark");
     return document.documentElement.dataset.theme==="dark" && !themeMotionEffect() &&
       !document.documentElement.hasAttribute("data-theme-fading");
   }),true,"keyboard intent applies the theme synchronously");
@@ -256,7 +256,7 @@ async function themePolicy(page) {
 async function instantEditorActions(page) {
   await page.mouse.click(8,8);
   const effectCount = await page.evaluate(()=>{
-    const host=AtriumNavHost;
+    const host=WaffleNavHost;
     const result=[];
     for (const tool of ["route","select"]) {
       host.setTool(tool);
@@ -266,7 +266,7 @@ async function instantEditorActions(page) {
   });
   assert.deepEqual(effectCount,[0,0],"switching editor tools is instantaneous");
   const statusEffects = await page.evaluate(async()=>{
-    const H=AtriumNavHost, status=document.getElementById("status");
+    const H=WaffleNavHost, status=document.getElementById("status");
     let effects=0;
     const watcher=new MutationObserver(()=> {effects+=status.getAnimations({subtree:true}).length;});
     watcher.observe(status,{childList:true,subtree:true,characterData:true});
@@ -285,7 +285,7 @@ async function instantEditorActions(page) {
 async function themePointerPolicy(page) {
   await page.mouse.click(8,8);
   const supported=await page.evaluate(()=>{
-    const H=AtriumNavHost, theme=AtriumTheme;
+    const H=WaffleNavHost, theme=WaffleTheme;
     H.selectDocument(H.project().documents.find(d=>d.kind==="schematic").id);
     H.setTool("select");
     theme.set({preset:"dark",motion:"off",followSystem:false},{persist:false});
@@ -299,7 +299,7 @@ async function themePointerPolicy(page) {
     const fade=themeMotionEffect();
     fade.pause();
     fade.currentTime=70;
-    const canvas=AtriumNavHost.canvas(), r=canvas.getBoundingClientRect();
+    const canvas=WaffleNavHost.canvas(), r=canvas.getBoundingClientRect();
     const x=r.left+40,y=r.top+120;
     const hit=node=>{
       const box=node.getBoundingClientRect();
@@ -314,19 +314,19 @@ async function themePointerPolicy(page) {
   await page.mouse.down();
   await page.mouse.move(where.x+300,where.y+180,{steps:4});
   assert.deepEqual(await page.evaluate(()=>({
-    drag:AtriumNavHost.drag()?.kind,fading:!!themeMotionEffect()
+    drag:WaffleNavHost.drag()?.kind,fading:!!themeMotionEffect()
   })),{drag:"box",fading:true},"a real canvas marquee starts during the live theme fade");
   await page.mouse.up();
-  await page.evaluate(()=>AtriumTheme.set({motion:"off"},{persist:false}));
+  await page.evaluate(()=>WaffleTheme.set({motion:"off"},{persist:false}));
 }
 
 async function ruleCloseKeepsMenu(page) {
   await page.emulateMedia({reducedMotion:"reduce"});
   const name = await page.evaluate(() => {
-    AtriumPower.setMode("off");
-    AtriumTheme.set({preset:"dark",motion:"off",followSystem:false},{persist:false});
-    AtriumTheme.set({motion:"full"},{persist:false});
-    const host = AtriumNavHost, board = host.project().documents.find(doc => doc.kind === "pcb");
+    WafflePower.setMode("off");
+    WaffleTheme.set({preset:"dark",motion:"off",followSystem:false},{persist:false});
+    WaffleTheme.set({motion:"full"},{persist:false});
+    const host = WaffleNavHost, board = host.project().documents.find(doc => doc.kind === "pcb");
     host.selectDocument(board.id);
     const name = board.name;
     host.edit(() => { board.name += " focus fixture"; }, "Rename for menu focus regression");
@@ -348,7 +348,7 @@ async function ruleCloseKeepsMenu(page) {
       window.heldRulesExit = fade;
     },{once:true});
     return {open:dialog.open, opacity:getComputedStyle(dialog).opacity,
-      fades:AtriumMotionUI.enabled("pointer"), travel:AtriumMotionUI.moves("pointer")};
+      fades:WaffleMotionUI.enabled("pointer"), travel:WaffleMotionUI.moves("pointer")};
   });
   assert.deepEqual(opened,{open:true,opacity:"1",fades:true,travel:false},
     "the Rules dialog is fully painted with reduced-motion fades enabled");
@@ -356,14 +356,14 @@ async function ruleCloseKeepsMenu(page) {
   assert.deepEqual(await page.evaluate(async () => {
     const fade = window.heldRulesExit;
     await fade?.ready;
-    return {state:fade?.playState,view:AtriumDocViews.isOpen("rules")};
+    return {state:fade?.playState,view:WaffleDocViews.isOpen("rules")};
   }),{state:"paused",view:true},"the old rules view still owns a delayed close callback");
 
   const edit = page.locator('.work-menu[data-menu="edit"]'), summary = edit.locator("summary");
   await summary.click();
   assert.equal(await summary.getAttribute("aria-expanded"),"true");
   await page.evaluate(() => window.heldRulesExit.finish());
-  await page.waitForFunction(() => !AtriumDocViews.isOpen("rules"));
+  await page.waitForFunction(() => !WaffleDocViews.isOpen("rules"));
   assert.ok(await summary.evaluate(element => document.activeElement === element),
     "the rules view lets the newer Edit menu keep focus after its fade ends");
   const undo = edit.getByRole("menuitem",{name:"Undo",exact:true});
@@ -372,13 +372,13 @@ async function ruleCloseKeepsMenu(page) {
     return button.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
   }),"the menu row receives hits after the old view has closed");
   await undo.click();
-  assert.equal(await page.evaluate(() => AtriumNavHost.doc().name),name,"the trusted menu click undoes the board edit");
+  assert.equal(await page.evaluate(() => WaffleNavHost.doc().name),name,"the trusted menu click undoes the board edit");
 
   await design.locator("summary").click();
   await design.locator('[data-action="rules"]').click();
   await close.focus();
   await page.keyboard.press("Enter");
-  await page.waitForFunction(() => !AtriumDocViews.isOpen("rules") && document.activeElement === AtriumNavHost.canvas());
+  await page.waitForFunction(() => !WaffleDocViews.isOpen("rules") && document.activeElement === WaffleNavHost.canvas());
 }
 
 module.exports = async function motionContract(browser) {

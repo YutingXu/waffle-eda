@@ -13,15 +13,15 @@ const assert = require("node:assert/strict"), fs = require("node:fs"), path = re
 for (const f of ["model", "parts", "sch-objects", "hierarchy", "board-shape", "board-shape-sources", "stackup", "query", "viastack", "rooms", "component-classes", "pcb-pours", "polygon-pour",
   "net-intent", "signals", "rules", "pcb-text-rich", "pcb-text", "pcb-draw", "teardrops", "zip", "kicad-export", "kicad-schematic", "import-link", "sexpr", "import-kicad"])
   require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
-const A = Atrium, K = AtriumKiCad, I = AtriumImportFormats, PP = AtriumPolygonPour, R = AtriumRules, D = AtriumPCBDraw, enc = new TextEncoder();
+const A = Waffle, K = WaffleKiCad, I = WaffleImportFormats, PP = WafflePolygonPour, R = WaffleRules, D = WafflePCBDraw, enc = new TextEncoder();
 const file = (name, text) => ({name, bytes: enc.encode(text)});
 const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol;
 const nearP = (p, q, tol = 1e-3) => near(p[0], q[0], tol) && near(p[1], q[1], tol);
 const defsOf = p => new Map(p.library.map(d => [d.id, d]));
 const area = r => { let s = 0; for (let i = 0; i < r.length; i++) { const a = r[i], b = r[(i + 1) % r.length]; s += a[0] * b[1] - b[0] * a[1]; } return s / 2; };
 // A region with true arcs (pcb-pours.js contourEdges) is measured along them, as the outputs plot it.
-const ringsOf = region => region.arcs?.length ? AtriumPCBPours.contourEdges(region).map(edges => AtriumGeometryCurves.project(edges, 1e-5).slice(0, -1)) :
-  AtriumPCBPours.contours(region).map(xy => { const r = []; for (let i = 0; i < xy.length; i += 2) r.push([xy[i], xy[i + 1]]); return r; });
+const ringsOf = region => region.arcs?.length ? WafflePCBPours.contourEdges(region).map(edges => WaffleGeometryCurves.project(edges, 1e-5).slice(0, -1)) :
+  WafflePCBPours.contours(region).map(xy => { const r = []; for (let i = 0; i < xy.length; i += 2) r.push([xy[i], xy[i + 1]]); return r; });
 // Copper area of a stored region: outline minus holes (or one fractured ring).
 const regionArea = region => { const rs = ringsOf(region), a = rs.map(r => Math.abs(area(r))), big = Math.max(...a); return rs.length === 1 ? a[0] : 2 * big - a.reduce((s, v) => s + v, 0); };
 function parse(text) {
@@ -37,7 +37,7 @@ const kids = (v, name) => v.filter(i => Array.isArray(i) && i[0] === name);
 function reimport(out) {
   const results = I.readSet([file(out.name, out.content), ...(out.files || []).filter(f => f.name.endsWith(".kicad_pro")).map(f => file(f.name, f.content))]);
   const p = A.project("Imported"); p.documents = results.flatMap(r => r.documents); p.library = results.flatMap(r => r.library);
-  AtriumImportLink.reconcile(p, p.documents); A.validate(p);
+  WaffleImportLink.reconcile(p, p.documents); A.validate(p);
   return {project: p, board: p.documents.find(d => d.kind === "pcb")};
 }
 const summary = doc => ({
@@ -75,16 +75,16 @@ const summary = doc => ({
     for(const [net,wanted] of [["POWER",[1.1,.45,.8,.37]],["SIGNAL",[.54,.28,.42,.24]]]){
       const {diameter,drill,minDiameter,minDrill}=resolve.viaLimits(net);
       assert.deepEqual([diameter,drill,minDiameter??0,minDrill],checks?wanted:[...wanted.slice(0,2),0,0]);
-      const placed=AtriumViaStack.place(doc,{id:"new-via",net,x:4,y:4},{...opts,obeyRules:true});
+      const placed=WaffleViaStack.place(doc,{id:"new-via",net,x:4,y:4},{...opts,obeyRules:true});
       assert.deepEqual([placed.diameter,placed.drill],wanted.slice(0,2));
     }
-    const plan=AtriumRouter.begin(doc,new Map(),{start:[3,2],layer:"Top",net:"POWER",project:p});
+    const plan=WaffleRouter.begin(doc,new Map(),{start:[3,2],layer:"Top",net:"POWER",project:p});
     assert.deepEqual(plan.state.via,{diameter:1.1,drill:.45});
     const result=R.drc(doc,new Map(),R.stored(doc,p),{...opts,types:["viaStyle","holeSize"],scopes:false});
     assert.deepEqual(result.violations.map(v=>[v.actual,v.required]).sort(),checks?[[.36,.37],[.76,.8]]:[]);
   }
   verify(native);
-  const M=AtriumFormat2Model, F=AtriumFormat2, stored=M.fromEditor(native);
+  const M=WaffleFormat2Model, F=WaffleFormat2, stored=M.fromEditor(native);
   const manifestBytes=F.serialize(stored.manifest), manifest=M.parse(manifestBytes), {project:read,members}=M.manifest(manifest);
   const boardBytes=F.serialize(stored.files.find(f=>f.path===members[0].path).file), boardFile=M.parse(boardBytes);
   const readBoard=M.document(boardFile,{name:members[0].name});
@@ -103,7 +103,7 @@ const summary = doc => ({
   // Use the real selected-file link path with the custom rules companion included.
   const linked=I.readSet(inputs), p=A.project("Imported Via classes");
   p.documents=linked.flatMap(r=>r.documents);p.library=linked.flatMap(r=>r.library);
-  AtriumImportLink.reconcile(p,p.documents);A.validate(p);
+  WaffleImportLink.reconcile(p,p.documents);A.validate(p);
   verify(p);
   assert.deepEqual(classRows(p),classRows(native),"assigned class and actual preferred dimensions survive exchange");
   const projectFile=JSON.parse(out.files.find(f=>f.name.endsWith(".kicad_pro")).content);
@@ -115,7 +115,7 @@ const summary = doc => ({
 }
 
 // ------------------------------------------------------------------ 1. a board with everything
-const project = AtriumParts.example(), board = project.documents.find(d => d.kind === "pcb"), defs = defsOf(project);
+const project = WaffleParts.example(), board = project.documents.find(d => d.kind === "pcb"), defs = defsOf(project);
 const o = board.outline;
 // Pours: a GND plane on Bottom over the whole board (thermal reliefs, poured around every
 // other-net pad, track and via, so its fill has holes), a VDD pour on Top with a higher
@@ -133,9 +133,9 @@ board.items.push({id: "ko-all", kind: "graphic", layer: "Keepout", points: [[30,
 board.items.push({id: "ko-top", kind: "graphic", layer: "Top", keepout: true, points: [[26, 2], [28, 2], [28, 4], [26, 4], [26, 2]], fill: true, closed: true, width: 0});
 board.items.push({id: "ko-line", kind: "graphic", layer: "Keepout", points: [[14, 20.5], [20, 20.5]], width: .4});
 // Teardrops on pads and vias (clearance checking needs the router; not loaded here).
-const drops = AtriumTeardrops.plan(board, defs, {clearance: false});
+const drops = WaffleTeardrops.plan(board, defs, {clearance: false});
 assert.ok(drops.add.length > 0, "teardrops planned");
-AtriumTeardrops.apply(board, drops);
+WaffleTeardrops.apply(board, drops);
 const teardrops = board.items.filter(i => i.teardrop === true || /^teardrop:/.test(i.groupId || ""));
 // A net-assigned copper fill, board text and dimensions.
 board.items.push({id: "fill-vin", kind: "graphic", layer: "Top", net: "VIN", points: [[1, 12], [3, 12], [3, 14], [1, 14], [1, 12]], fill: true, closed: true, width: 0});
@@ -228,7 +228,7 @@ const polys = b2.items.filter(i => i.kind === "polygon");
 const fillOf = (regions, id) => regions.filter(r => r.polygon === id).reduce((s, r) => s + regionArea(r), 0);
 // The saved fill_polygon holds each true arc as chords within 0.5 um of it (kicad-export.js FILL_CHORD).
 const chordSlack = (regions, id) => 5e-4 * regions.filter(r => r.polygon === id && r.arcs?.length)
-  .flatMap(r => AtriumPCBPours.contourEdges(r).flat()).filter(e => e.kind === "arc").reduce((s, e) => s + e.radius * Math.abs(e.sweep) * Math.PI / 180, 0);
+  .flatMap(r => WafflePCBPours.contourEdges(r).flat()).filter(e => e.kind === "arc").reduce((s, e) => s + e.radius * Math.abs(e.sweep) * Math.PI / 180, 0);
 const plotted = PP.outputCopper(board, defs, {project, evaluatedOnly: true});
 assert.ok(plotted.filled.includes(gnd.id), "the GND plane is out of date when it is saved");
 assert.ok(Math.abs(fillOf(plotted.regions, gnd.id) - fillOf(fills, gnd.id)) > 1, "the stale and the current GND fill differ");
@@ -284,7 +284,7 @@ console.log("PASS KiCad round trip: " + [s2.parts + " footprints", s2.tracks + "
   assert.ok(exact > 0 && Math.abs(got - exact) <= exact * 1e-5 + chordSlack(want, gnd.id), "saved fill after the move: " + exact + " -> " + got);
   // The repoured fill keeps its clearances as true arcs over sparse vertices; the Gerber plots the arcs. The saved
   // filled_polygon follows each arc to 0.5 um, where the sparse vertices alone leave chords up to 12 um inside a clearance.
-  const arcs = want.filter(r => r.polygon === gnd.id).flatMap(r => AtriumPCBPours.contourEdges(r).flat()).filter(e => e.kind === "arc");
+  const arcs = want.filter(r => r.polygon === gnd.id).flatMap(r => WafflePCBPours.contourEdges(r).flat()).filter(e => e.kind === "arc");
   const savedRings = m.board.pcbDrawing.pours.filter(r => r.polygon === mg.id).flatMap(ringsOf);
   let worst = 0;
   for (const e of arcs) for (let k = 1; k < 8; k++) {
@@ -305,8 +305,8 @@ console.log("PASS KiCad round trip: " + [s2.parts + " footprints", s2.tracks + "
     sourceTextBox: {font: "stroke", strokeFont: "default", strokeWidth: .1234, mode: "ink", size: .635, height: .761794, width: 1.184991,
       sourceJustify: "bottom-center", text: part.ref + "0", writingOffset: [-.529, -.1234]}};
   part.boardLabels = [label];
-  const text = AtriumPCBAppearance.annotationText(part, label), put = q => A.world(q, {x: text.x, y: text.y, angle: text.angle});
-  const want = AtriumPCBText.layoutItem(text, "Silk").strokes.flatMap(s => s.points.slice(1).map((q, i) => [put(s.points[i]), put(q)]));
+  const text = WafflePCBAppearance.annotationText(part, label), put = q => A.world(q, {x: text.x, y: text.y, angle: text.angle});
+  const want = WafflePCBText.layoutItem(text, "Silk").strokes.flatMap(s => s.points.slice(1).map((q, i) => [put(s.points[i]), put(q)]));
   const back = reimport({name: "renamed.kicad_pcb", content: K.exportBoard(p4, b4).content});
   const fp = back.board.items.find(i => i.kind === "part" && i.ref === part.ref), def = back.project.library.find(d => d.id === fp.def);
   const strokes = def.footprint.shapes.filter(s => s.kind === "path" && near(s.width, .1234, 1e-6));
@@ -410,7 +410,7 @@ console.log("PASS KiCad round trip: " + [s2.parts + " footprints", s2.tracks + "
   assert.ok(zipOut.bytes instanceof Uint8Array && zipOut.bytes[0] === 0x50 && zipOut.bytes[1] === 0x4b, "zip");
   // The root sheet and the board import as one linked project.
   const res = I.readSet(zipOut.files.filter(f => /\.kicad_(pcb|sch|pro)$/.test(f.name)).map(f => file(f.name, f.content)));
-  const p = A.project("Zip"); p.documents = res.flatMap(r => r.documents); p.library = res.flatMap(r => r.library); AtriumImportLink.reconcile(p, p.documents); A.validate(p);
+  const p = A.project("Zip"); p.documents = res.flatMap(r => r.documents); p.library = res.flatMap(r => r.library); WaffleImportLink.reconcile(p, p.documents); A.validate(p);
   const sch = p.documents.find(d => d.kind === "schematic"), pcb = p.documents.find(d => d.kind === "pcb");
   const linked = sch.items.filter(i => i.kind === "part").filter(s => pcb.items.some(b => b.kind === "part" && b.link === s.link)).length;
   assert.equal(linked, sch.items.filter(i => i.kind === "part").length, "every symbol links to its footprint");
@@ -422,7 +422,7 @@ console.log("PASS KiCad round trip: " + [s2.parts + " footprints", s2.tracks + "
 // the same object; an unlock made in Waffle leaves no lock in the file. A footprint's pads and
 // drawings have no lock of their own, so none is written there.
 {
-  const lp = AtriumParts.example(), lb = lp.documents.find(d => d.kind === "pcb"), ldefs = defsOf(lp);
+  const lp = WaffleParts.example(), lb = lp.documents.find(d => d.kind === "pcb"), ldefs = defsOf(lp);
   const pour = PP.make([[2, 2], [12, 2], [12, 10], [2, 10]], {net: "GND", layer: "Bottom", name: "Locked plane"});
   lb.items.push(pour,
     {id: "lock-ko", kind: "graphic", layer: "Top", keepout: true, points: [[26, 2], [28, 2], [28, 4], [26, 4], [26, 2]], fill: true, closed: true, width: 0},
@@ -509,6 +509,46 @@ console.log("PASS KiCad round trip: " + [s2.parts + " footprints", s2.tracks + "
   console.log("PASS KiCad footprint identity, attributes, text style, technical-layer drawings and keep-out restrictions round trip");
 }
 
+// Altium-imported rule bounds exceeding KiCad's +-2147.483647 mm range (e.g. 2540 mm = 100,000 mil)
+// omit out-of-range bounds or skip rules cleanly with diagnostics rather than throwing.
+{
+  const p = WaffleParts.example(), d = p.documents.find(x => x.kind === "pcb"), rset = R.create();
+  rset.list.push(
+    {id: "len-default", type: "length", name: "DefaultLength", comment: "", enabled: true, priority: 1, scope: {kind: "all"}, min: 0, max: 2540},
+    {id: "len-min", type: "length", name: "MinLength", comment: "", enabled: true, priority: 2, scope: {kind: "net", value: "VDD"}, min: 10, max: 2540},
+    {id: "w-unbounded", type: "width", name: "WideCap", comment: "", enabled: true, priority: 3, scope: {kind: "net", value: "GND"}, min: 0.2, preferred: 0.25, max: 3000}
+  );
+  R.store(d, p, rset);
+  const maskRule = p.rules.list.find(r => r.type === "solderMask");
+  maskRule.expansion = 2540;
+  const seen = [];
+  const observer = {
+    observed(doc, item, kind, status, reason) { seen.push({id: item.id, kind, status, reason}); },
+    items: (_, list) => list,
+    diagnostics: fn => fn
+  };
+  const out = K.exportBoard(p, d, observer);
+  const dru = out.files.find(f => f.name.endsWith(".kicad_dru")).content;
+  const druRules = kids(parse("(dru " + dru + ")"), "rule");
+  const byName = name => druRules.find(r => r[1] === name);
+  assert.ok(!byName("DefaultLength"), "rule with only out-of-range bound is omitted");
+  assert.deepEqual(kids(byName("MinLength"), "constraint")[0].slice(1).map(x => Array.isArray(x) ? x.join(" ") : x), ["length", "min 10mm"]);
+  assert.deepEqual(kids(byName("WideCap"), "constraint")[0].slice(1).map(x => Array.isArray(x) ? x.join(" ") : x), ["track_width", "min 0.2mm", "opt 0.25mm"]);
+  assert.equal(seen.find(s => s.id === "len-default")?.status, "dropped");
+  assert.match(seen.find(s => s.id === "len-default")?.reason || "", /2147\.483647/);
+  assert.equal(seen.find(s => s.id === "len-min")?.status, "approximated");
+  assert.equal(seen.find(s => s.id === "w-unbounded")?.status, "approximated");
+  assert.equal(seen.find(s => s.id === maskRule.id)?.status, "dropped");
+  assert.match(seen.find(s => s.id === maskRule.id)?.reason || "", /2147\.483647/);
+  assert.match(out.content, /\(pad_to_mask_clearance 0\)/);
+  assert.ok(out.diagnostics.some(m => /Solder mask expansion exceeds KiCad's ±2147\.483647 mm range/.test(m)));
+  assert.ok(out.diagnostics.some(m => /1 design rule not transferred: constraint bounds exceed KiCad's ±2147\.483647 mm range\./.test(m)));
+  assert.ok(out.diagnostics.some(m => /Constraint bounds exceeding KiCad's ±2147\.483647 mm range were omitted\./.test(m)));
+  const imported = reimport(out);
+  assert.ok(imported.board, "re-imports and validates cleanly");
+  console.log("PASS KiCad rule bounds exceeding ±2147.483647 mm omit/skip cleanly and re-import");
+}
+
 // ------------------------------------------------------------------ 4. real designs (optional)
 const at = process.argv.indexOf("--real");
 if (at >= 0) {
@@ -520,7 +560,7 @@ if (at >= 0) {
     const text = fs.readFileSync(f, "utf8"), pro = f.replace(/\.kicad_pcb$/, ".kicad_pro");
     const set = [file(path.basename(f), text)];
     if (fs.existsSync(pro)) set.push(file(path.basename(pro), fs.readFileSync(pro, "utf8")));
-    const res = I.readSet(set), p = A.project("Real"); p.documents = res.flatMap(r => r.documents); p.library = res.flatMap(r => r.library); AtriumImportLink.reconcile(p, p.documents);
+    const res = I.readSet(set), p = A.project("Real"); p.documents = res.flatMap(r => r.documents); p.library = res.flatMap(r => r.library); WaffleImportLink.reconcile(p, p.documents);
     const b = p.documents.find(d => d.kind === "pcb"), x = K.exportBoard(p, b), y = reimport(x), s = summary(b), t = summary(y.board);
     const fillArea = d => (d.pcbDrawing?.pours || []).reduce((sum, r) => sum + regionArea(r), 0);
     const fa = fillArea(b), fb = fillArea(y.board);

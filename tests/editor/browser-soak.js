@@ -40,10 +40,10 @@ async function soak(browser, seconds = +(process.env.SOAK_SECONDS || 20)) {
   const heap = async () => await collectHeap(cdp) / 1048576;
   try {
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
-    await page.waitForFunction(() => !!globalThis.AtriumNavHost && AtriumNavHost.doc().kind === "pcb");
+    await page.waitForFunction(() => !!globalThis.WaffleNavHost && WaffleNavHost.doc().kind === "pcb");
     // One round of edits; returns how many undo steps the editor holds.
     const round = n => page.evaluate(async n => {
-      const H = AtriumNavHost, frame = () => new Promise(r => requestAnimationFrame(() => r()));
+      const H = WaffleNavHost, frame = () => new Promise(r => requestAnimationFrame(() => r()));
       const docs = H.project().documents;
       for (let i = 0; i < 12; i++) {
         const pcb = docs.find(d => d.kind === "pcb"), sch = docs.find(d => d.kind === "schematic");

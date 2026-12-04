@@ -1,5 +1,5 @@
 "use strict";
-// AtriumSIChannel: routed copper → a segmented transmission-line model.
+// WaffleSIChannel: routed copper → a segmented transmission-line model.
 //
 // Input: what api.simulation.channel(net) returns for one or more nets (tracks with layer, width
 // and points; vias with span, stub and back-drill data; the pads of every part on the net; the
@@ -325,5 +325,5 @@
 
   const api = {version: "1.0.0", graph, merge, distances, crossSections, solverGeometry, xsKey, coupling, viaL, viaC, value, railVoltage, isGround, isRail};
   if (typeof module === "object" && module && module.exports) module.exports = api;
-  if (typeof globalThis === "object" && globalThis) globalThis.AtriumSIChannel = api;
+  if (typeof globalThis === "object" && globalThis) globalThis.WaffleSIChannel = api;
 })();

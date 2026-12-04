@@ -129,7 +129,7 @@ class TranslatorFiles:
     """The bundled registry is authoritative for native design Opens."""
 
     def __init__(self, path):
-        self.types = {".zip", ".waffle", *DOCUMENT_KINDS}
+        self.types = {".zip", ".waffle", ".stackup", ".rul", *DOCUMENT_KINDS}
         self.libraries = set()
         try:
             rows = json.loads(path.read_text(encoding="utf-8"))
@@ -633,7 +633,7 @@ class LibraryFolders:
         return True
 
 
-# ---- collab-locks (docs/collaboration.md, app/project/collab-lock.js) -----------------------------
+# ---- collab-locks (docs/collaboration.md, app/packages/collab-ui/collab-lock.js) -----------------------------
 # Document lock and presence sidecars beside the open project: "<name>.waffle.<key>.waffle-lock",
 # key 1-64 letters, digits, "-" or "_" starting with a letter or digit. The only names written,
 # always in the project's own folder, never through a final symlink. The host fills in a random
@@ -1183,7 +1183,7 @@ def main():
 
 
 class PowerSaver:
-    """Efficiency mode's signal for one editor page (app/core/power.js): lowPower is true in the
+    """Efficiency mode's signal for one editor page (app/kernel/runtime/power.js): lowPower is true in the
     Power Saver power mode. GLib's GPowerProfileMonitor (2.70 and later) follows power-profiles-daemon's
     "power-saver" profile (net.hadess.PowerProfiles, or the portal in a sandbox). Without it (an older
     GLib) nothing is reported and Automatic stays off. Running on battery alone is not a signal."""
@@ -1215,7 +1215,7 @@ class PowerSaver:
             return None
         self.sent = low
         state = json.dumps({"lowPower": low})
-        return ("globalThis.__atriumPowerState=" + state +
+        return ("globalThis.__wafflePowerState=" + state +
                 ";window.dispatchEvent(new CustomEvent('atrium-power',{detail:" + state + "}))")
 
     def push(self, force=False):
@@ -1382,11 +1382,11 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
     if workspace:
         bridge = "window.__waffleWorkspaceLaunch = true;\n" + bridge
     if initial_files or workspace:
-        bridge = "window.__atriumOpeningProject = true;\n" + bridge
-    bridge = "window.__atriumHostAccent = " + json.dumps(system_accent(Gtk.Button().get_style_context())) + ";\n" + bridge
+        bridge = "window.__waffleOpeningProject = true;\n" + bridge
+    bridge = "window.__waffleHostAccent = " + json.dumps(system_accent(Gtk.Button().get_style_context())) + ";\n" + bridge
     power = PowerSaver(power_profile_monitor())
     if power.monitor is not None:
-        bridge = "window.__atriumPowerState = " + power.state() + ";\n" + bridge
+        bridge = "window.__wafflePowerState = " + power.state() + ";\n" + bridge
     manager.add_script(WebKit2.UserScript.new(
         bridge, WebKit2.UserContentInjectedFrames.TOP_FRAME,
         WebKit2.UserScriptInjectionTime.START, None, None))
@@ -1717,7 +1717,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
                 return True
             if foreign_import_id:
                 closing["foreign"] = foreign_import_id
-                editor.run_javascript("window.__atriumReviewForeignClose(" + json.dumps(foreign_import_id)
+                editor.run_javascript("window.__waffleReviewForeignClose(" + json.dumps(foreign_import_id)
                                       + ",true); void 0", None, None, None)
                 return True
             alert = Gtk.MessageDialog(transient_for=window, modal=True, message_type=Gtk.MessageType.WARNING,
@@ -1737,7 +1737,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             if response == Gtk.ResponseType.ACCEPT:
                 if save_to_close.start():
                     editor.run_javascript(
-                        "window.__atriumSaveForClose ? window.__atriumSaveForClose(true) : "
+                        "window.__waffleSaveForClose ? window.__waffleSaveForClose(true) : "
                         "window.webkit.messageHandlers.atriumHost.postMessage(" + json.dumps(capability) + " + JSON.stringify({action:'saveForClose',saved:false}));"
                         " void 0", None, None, None)
                 return True
@@ -1750,7 +1750,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         if closed or renderer_failed:
             return
         args = ", ".join(json.dumps(v, ensure_ascii=True) for v in (request_id, value, error))
-        editor.run_javascript("window.__atriumReceive(" + args + ")", None, None, None)
+        editor.run_javascript("window.__waffleReceive(" + args + ")", None, None, None)
 
     def folder_event(grant, record, paths, overflow, status=None):
         if closed or renderer_failed or folders.get(grant) is not record or not (paths or overflow or status):
@@ -2463,11 +2463,11 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
                 arguments = GLib.Variant("a{sv}",args)
                 fields = "text,revision,path" + (",blob" if "blob" in args else "")
                 GLib.idle_add(deliver, lambda: editor.call_async_javascript_function(
-                    "window.__atriumReceive(id, {" + fields + "}, null)", -1,
+                    "window.__waffleReceive(id, {" + fields + "}, null)", -1,
                     arguments, None, None, None, None, None))
             else:
                 # Encode before crossing onto GTK, including large history listings.
-                script = "window.__atriumReceive(%d,%s,null)" % (request_id, json.dumps(value,ensure_ascii=True))
+                script = "window.__waffleReceive(%d,%s,null)" % (request_id, json.dumps(value,ensure_ascii=True))
                 GLib.idle_add(deliver, lambda: editor.run_javascript(script, None, None, None))
         except (OSError, ValueError, RuntimeError) as error:
             GLib.idle_add(deliver, reply, request_id, None, str(error))
@@ -3146,7 +3146,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         control = event.state & Gdk.ModifierType.CONTROL_MASK and event.state & Gdk.ModifierType.SHIFT_MASK
         # Ctrl+Shift+Escape: pause every extension, even while an extension dialog is open.
         if event.keyval == Gdk.KEY_Escape and control:
-            editor.run_javascript("globalThis.AtriumExtensions?.pauseAll?.(); void 0", None, None, None)
+            editor.run_javascript("globalThis.WaffleExtensions?.pauseAll?.(); void 0", None, None, None)
             return True
         if event.keyval in (Gdk.KEY_O, Gdk.KEY_o) and control:
             open_recent_menu(event)
@@ -3174,11 +3174,27 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             return pdf_drop
         return None
 
-    def drag_motion(_view, context, _x, _y, timestamp):
-        if not drop_target(context):
+    # GTK names uri-list files only once their data is requested at drop time, so only a raw
+    # PDF, whose kind is known, gets a hover preview. GTK repeats drag-motion while the pointer
+    # rests; only a move is forwarded.
+    hover_at = [None]
+
+    def drag_motion(view, context, _x, _y, timestamp):
+        target = drop_target(context)
+        if not target:
             return False
+        if butter_drop_enabled and target == pdf_drop and hover_at[0] != (_x, _y):
+            hover_at[0] = (_x, _y)
+            meta = [{"name": "Dropped.pdf", "mime": "application/pdf", "directory": False}]
+            drop_script(view, "window.__waffleNativeDropHover?.(...v);",
+                        ["over", _x / max(1, view.get_allocated_width()), _y / max(1, view.get_allocated_height()), meta])
         Gdk.drag_status(context, Gdk.DragAction.COPY, timestamp)
         return True
+
+    def drag_leave(view, _context, _timestamp):
+        hover_at[0] = None
+        if butter_drop_enabled:
+            drop_script(view, "window.__waffleNativeDropHover?.(...v);", ["leave", 0, 0, []])
 
     pending_drop = None
 
@@ -3191,15 +3207,15 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         _,grant,key,owner=intent
         script="""
             const [grant,key,ownerId,dropToken,x,y]=v, pending=globalThis.__waffleGtkDrop;
-            const discard=()=>dropToken&&globalThis.AtriumHost.notebookDrop({grant,ownerId,dropToken,discard:true}).catch(()=>{});
+            const discard=()=>dropToken&&globalThis.WaffleHost.notebookDrop({grant,ownerId,dropToken,discard:true}).catch(()=>{});
             if(pending?.key!==key){discard();return;}
             delete globalThis.__waffleGtkDrop;
             const scope=pending.scope;
             if(!dropToken||!scope?.current()){scope?.close();discard();return;}
             scope.signal.addEventListener("abort",discard,{once:true});
-            globalThis.AtriumLazy.need("AtriumNotebookImageUI").then(ui=>scope.current()&&
+            globalThis.WaffleLazy.need("WaffleNotebookImageUI").then(ui=>scope.current()&&
                 ui.dropCaptured(grant,dropToken,x,y,{signal:scope.signal})).then(placed=>{if(!placed)discard();},
-                error=>{discard();if(!scope.signal.aborted)globalThis.AtriumNavHost.info(error.message);})
+                error=>{discard();if(!scope.signal.aborted)globalThis.WaffleNavHost.info(error.message);})
                 .finally(()=>{scope.signal.removeEventListener("abort",discard);scope.close();});
         """
         drop_script(view,script,[grant,key,owner,token,x,y])
@@ -3268,15 +3284,20 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             GLib.timeout_add_seconds(12,expire)
         script = """
             Promise.resolve(globalThis.__waffleNativeDropOffer?.(...v)).then(handled =>
-              globalThis.AtriumHost?.finishTypedDrop?.(v[0],handled));
+              globalThis.WaffleHost?.finishTypedDrop?.(v[0],handled));
         """
         drop_script(view, script, [token,x/max(1,view.get_allocated_width()),y/max(1,view.get_allocated_height()),file])
 
+    gerber_extensions = {
+        ".gbr",".gtl",".gbl",".gto",".gbo",".gts",".gbs",".gtp",".gbp",".gko",".gm1",".gml",".gd1",".gd2",".gp1",".drl",".xln",".ncd",
+        *{f".g{layer}" for layer in range(1, 31)},
+    }
     typed_extensions = {
         ".step":"model/step",".stp":"model/step",".csv":"text/csv",".pdf":"application/pdf",
         ".png":"image/png",".jpg":"image/jpeg",".jpeg":"image/jpeg",".webp":"image/webp",
-        ".heic":"image/heic",".heif":"image/heif",".svg":"image/svg+xml",
-        **{suffix:"application/octet-stream" for suffix in (".wlib",".atrlib",".schlib",".pcblib",".kicad_sym",".kicad_mod")},
+        ".heic":"image/heic",".heif":"image/heif",".svg":"image/svg+xml",".gif":"image/gif",".bmp":"image/bmp",
+        **{suffix:"application/octet-stream" for suffix in (".wlib",".atrlib",".schlib",".pcblib",".intlib",".kicad_sym",".kicad_mod",".lbr")},
+        **{suffix:"application/octet-stream" for suffix in gerber_extensions},
     }
 
     def drag_drop(view, context, _x, _y, timestamp):
@@ -3294,10 +3315,10 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         intent=[context,folder_current,uuid.uuid4().hex,None]
         pending_drop=intent
         script="""
-            const h=globalThis.AtriumNavHost;
+            const h=globalThis.WaffleNavHost;
             globalThis.__waffleGtkDrop?.scope?.close();
             const scope=h?.doc()?.kind==="schematic"&&h.folderProject?.()?.grant===v[0]
-              ?globalThis.AtriumNotebookImageDrop?.capture(h):null;
+              ?globalThis.WaffleNotebookImageDrop?.capture(h):null;
             globalThis.__waffleGtkDrop={key:v[1],scope};
             return scope?.doc.id||"";
         """
@@ -3337,6 +3358,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         if intent:
             pending_drop=None
         paths = []
+        unsupported = []
         uris = data.get_uris() or []
         for uri in uris:
             try:
@@ -3381,7 +3403,11 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
                         paths.append(path)
                 elif path.is_dir() or ((TRANSLATORS.accepts(path) or native_project_name(path)) and path.is_file()):
                     paths.append(path)
+                elif path.name:
+                    unsupported.append(path.name)
         finish_notebook_drop(view,intent)
+        if unsupported:
+            drop_script(view, "window.__waffleNativeDropUnsupported?.(v[0], v[1]);", [unsupported, len(paths)])
         Gtk.drag_finish(context, bool(paths), False, timestamp)
         if project_open.has_project:
             documents = [path for path in paths if path.suffix.lower() in DOCUMENT_KINDS]
@@ -3391,14 +3417,14 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
                     drop_script(view, "window.__waffleCopyNativeDocuments?.(v);", rows)
                     paths = [path for path in paths if path not in documents]
                 except (OSError, ValueError) as failure:
-                    drop_script(view, "globalThis.AtriumNavHost?.info(v);", str(failure))
+                    drop_script(view, "globalThis.WaffleNavHost?.info(v);", str(failure))
                     return
         if paths:
             startup = paths
             view.run_javascript("window.dispatchEvent(new CustomEvent('atrium-command',{detail:'open'}))", None, None, None)
 
-    editor_handlers.extend([editor.connect("drag-motion", drag_motion), editor.connect("drag-drop", drag_drop),
-                            editor.connect("drag-data-received", drag_received)])
+    editor_handlers.extend([editor.connect("drag-motion", drag_motion), editor.connect("drag-leave", drag_leave),
+                            editor.connect("drag-drop", drag_drop), editor.connect("drag-data-received", drag_received)])
     window.set_opacity(0)
     launch_timer = GLib.timeout_add(15000 if workspace else 2000, launch_timeout)
     if map_on_reveal:

@@ -47,6 +47,7 @@ The Debian package also installs a `waffle-mcp` launcher. Existing client config
 - **Review and exchange:** `diff_designs`, `list_comments`, `add_comment`, `resolve_comment`, `list_translators`, `import_design`, `export_design`, `export_altium`, and ECAD-MCAD `mcad_status`, `import_mcad_changes`, `export_idx`. [ECAD-MCAD exchange](mcad.md)
 - **Any menu command:** `run_command` with `list_commands`. Every menu action is mapped in [headless-parity.md](headless-parity.md), and a test fails if a new action has no headless path.
 - **Links:** `run_command` also lists the `butter.links.*` commands, which resolve [`waffle://` links](links.md), list references and backlinks (`includeGit` searches commit messages) and create, rebind or remove stored links. They are on in every workspace; a read-only connection offers only their inspection modes.
+- **Design queries:** `run_command` lists the `butter.query.*` commands ([Design Query language v1](query-language.md)): the six read commands (`plan`, `search`, `count`, `list-saved`, `get-saved`, `rule-applicability`) and, in edit mode, `save-query` and `delete-saved`. They are on by default in every workspace (`--enable-butter query` is a no-op; `"butter.query": false` opts out in profile settings); `--read-only` exposes the six read commands and refuses `save-query` and `delete-saved`.
 
 When an Altium import adopts the source rules, `run_drc` follows the saved batch selection for represented checks on that board. Use `all_checks: true` to run every enabled native check, or pass `rules` to request specific checks. Release checks run every enabled native rule.
 
@@ -100,7 +101,7 @@ python3 mcp/server.py --project Controller.kicad_pcb --cli import_design --args 
 
 `export_design` takes a registry ID and writes the translated files to the output folder. The existing `export_kicad`, `export_altium`, `export_step` and `generate_fabrication` tools continue to accept their own options. A source copy requires an explicit project-relative `source_path` so the worker can verify the original. Source imports preserve their originals and reserve a new destination for each project. A repeated name gains a numeric suffix.
 
-Translation results include `report.kinds` with kept, approximated and dropped counts. A row also has a `notApplicable` count, present only when nonzero, for source records with no Waffle meaning; treat a missing count as 0. Each row's `referenceCount` gives the number of source references. The shared `AtriumTranslatorRegistry.references(row)` iterator expands the compact groups in large reports to individual references. For a particular slice, `AtriumTranslatorRegistry.referencePage(report, {kind, offset, limit})` returns up to 200 references. Reports and provenance contain design-derived text. Treat these fields as data.
+Translation results include `report.kinds` with kept, approximated and dropped counts. A row also has a `notApplicable` count, present only when nonzero, for source records with no Waffle meaning; treat a missing count as 0. Each row's `referenceCount` gives the number of source references. The shared `WaffleTranslatorRegistry.references(row)` iterator expands the compact groups in large reports to individual references. For a particular slice, `WaffleTranslatorRegistry.referencePage(report, {kind, offset, limit})` returns up to 200 references. Reports and provenance contain design-derived text. Treat these fields as data.
 
 When a saved output job runs a translator, the corresponding row in `report.outputs` includes its `translationReports`.
 
@@ -188,7 +189,7 @@ The job set name must match a saved set or a preset (`--cli run_output_job --arg
 
 ## Scripts and pipelines
 
-- `run_script` runs AtriumAPI v1 code (the same API as extensions) in a short-lived child process with a fresh JavaScriptCore context, a watchdog, a 1 GB memory guard and a wall-clock kill. Node is refused unless `ATRIUM_ALLOW_NODE_SCRIPTS=1` is set.
+- `run_script` runs WaffleAPI v1 code (the same API as extensions) in a short-lived child process with a fresh JavaScriptCore context, a watchdog, a 1 GB memory guard and a wall-clock kill. Node is refused unless `ATRIUM_ALLOW_NODE_SCRIPTS=1` is set.
 - `pipeline` runs up to 32 steps on one working copy, so DRC sees the result of an earlier repour. The steps finish as one proposal, or one write.
 
 ## The in-app AI Assistant

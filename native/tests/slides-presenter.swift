@@ -25,13 +25,13 @@ import WebKit
         authority.application(NSApp,openFiles:[manifest])
         guard let writer = authority.workspaceFixtureView else { throw CocoaError(.fileReadUnknown) }
         try await until("Native writer did not admit the slide fixture") {
-            (try? await self.run(writer,"return AtriumNavHost.folderProject() && AtriumNavHost.project().slides?.length === 3;")) as? Bool == true
+            (try? await self.run(writer,"return WaffleNavHost.folderProject() && WaffleNavHost.project().slides?.length === 3;")) as? Bool == true
         }
         let startedAt = Date()
         let started = try await run(writer, """
-            const h = AtriumNavHost;
-            AtriumPrefs.set('butter.windows',true); AtriumPrefs.set('butter.slides',true);
-            const B = await AtriumLazy.need('AtriumButterEditor');
+            const h = WaffleNavHost;
+            WafflePrefs.set('butter.windows',true); WafflePrefs.set('butter.slides',true);
+            const B = await WaffleLazy.need('WaffleButterEditor');
             const sensor = h.documentRefs().find(row => row.name === 'Sensor');
             await h.selectDocument(sensor.id);
             h.view().restoreCamera({...h.view().camera(),cx:12.125,cy:17.25,scale:8});
@@ -48,8 +48,8 @@ import WebKit
         }
         let provision = Date().timeIntervalSince(startedAt) * 1000
         let next = try await run(writer, """
-            const r = (await AtriumButterEditor.apply('butter.slides.step',{direction:1})).result;
-            return r.index === 1 && r.presenterWindow.status === 'open' && AtriumNavHost.doc().name === 'Sensor';
+            const r = (await WaffleButterEditor.apply('butter.slides.step',{direction:1})).result;
+            return r.index === 1 && r.presenterWindow.status === 'open' && WaffleNavHost.doc().name === 'Sensor';
             """) as? Bool
         if next != true { throw CocoaError(.validationMissingMandatoryProperty) }
         try await until("Presenter snapshot failed to follow a cross-document step") {
@@ -57,8 +57,8 @@ import WebKit
             return await self.projection(peer,index:1,notes:"Walk through the linked input.",next:true)
         }
         let stopped = try await run(writer, """
-            const r = (await AtriumButterEditor.apply('butter.slides.stop',{})).result;
-            const camera = AtriumNavHost.captureViewState();
+            const r = (await WaffleButterEditor.apply('butter.slides.stop',{})).result;
+            const camera = WaffleNavHost.captureViewState();
             return r.status === 'stopped' && r.restoredDocumentId === fixturePrior.documentId &&
               camera.camera.cx === fixturePrior.camera.cx && camera.camera.cy === fixturePrior.camera.cy;
             """) as? Bool
@@ -70,9 +70,9 @@ import WebKit
 
     func projection(_ peer: WKWebView, index: Int, notes: String, next: Bool) async -> Bool {
         let outcome = try? await run(peer, """
-            const model = globalThis.AtriumProjectWindowClient?.presenter();
+            const model = globalThis.WaffleProjectWindowClient?.presenter();
             return model ? {index:model.index, notes:model.notes, next:!!model.next, elapsed:model.elapsedMs,
-              measured:model.measuredAtUnixMs, hasGrant:!!AtriumNavHost.folderProject()} : null;
+              measured:model.measuredAtUnixMs, hasGrant:!!WaffleNavHost.folderProject()} : null;
             """)
         guard let value = outcome as? [String:Any] else { return false }
         return value["index"] as? Int == index && (value["notes"] as? String)?.contains(notes) == true &&

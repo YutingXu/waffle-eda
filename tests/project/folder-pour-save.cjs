@@ -5,10 +5,10 @@ const path = require("node:path");
 const app = path.join(__dirname,"../../app");
 require("../support/native-cad.cjs");
 require(path.join(app,"translator-worker-modules.js"));
-for (const name of AtriumTranslatorWorkerModules["polygon-pour"]) require(require("../support/app-source-paths.cjs").appFileFrom(app, name));
+for (const name of WaffleTranslatorWorkerModules["polygon-pour"]) require(require("../support/app-source-paths.cjs").appFileFrom(app, name));
 for (const name of ["format-2-closure","import-sidecars","project-archive","browser-project","folder-project-engine","folder-project"])
   require(require("../support/app-source-paths.cjs").appFileFrom(app, name+".js"));
-const F = AtriumFormat2, M = AtriumFormat2Model, P = AtriumPolygonPour, defs = new Map();
+const F = WaffleFormat2, M = WaffleFormat2Model, P = WafflePolygonPour, defs = new Map();
 const rect = (x,y,X,Y) => [[x,y],[X,y],[X,Y],[x,Y]];
 
 function board(doc, name) {
@@ -24,24 +24,24 @@ function board(doc, name) {
 const packed = regions => regions.map(row=>[row.polygon,row.layer,row.net,row.data,row.count,row.arcs||null]);
 
 async function main() {
-  const project = Atrium.project("Native Save copper"), a = project.documents.find(row=>row.kind==="pcb"), b = Atrium.sheet("pcb","Second");
+  const project = Waffle.project("Native Save copper"), a = project.documents.find(row=>row.kind==="pcb"), b = Waffle.sheet("pcb","Second");
   project.documents.push(b);
   board(a,"First");board(b,"Second");
-  AtriumSignals.attach(project);
+  WaffleSignals.attach(project);
   for (const doc of [a,b]) P.apply(doc,defs,{project,reuse:false});
   const initial = M.fromEditor(project,{entryDocument:a.id}), byPath = new Map(initial.files.map(m=>[m.path,m.file]));
   const aPath = M.manifest(initial.manifest).members.find(m=>m.id===a.id).path;
   const initialA = byPath.get(aPath), extension = {text:"Retain this native record field"};
   byPath.set(aPath,F.applyDelta(initialA,{put:[{...initialA.get("First-direct"),"x-qa":extension}]}).file);
-  const storage = AtriumBrowserProject.create(initial.manifestPath,new Map([...byPath].map(([name,file])=>[name,F.serialize(file)])));
-  const engine = AtriumFolderProjectEngine.create(), commits = [];
+  const storage = WaffleBrowserProject.create(initial.manifestPath,new Map([...byPath].map(([name,file])=>[name,F.serialize(file)])));
+  const engine = WaffleFolderProjectEngine.create(), commits = [];
   let barrier;
   const host = {...storage.host,async folderCommit(request) {
     commits.push(request.plan.map(row=>row.path));
     if (barrier) {barrier.enter();await barrier.release;}
     return storage.host.folderCommit(request);
   }};
-  const session = await AtriumFolderProject.open(storage,{host,workerFactory:()=>({
+  const session = await WaffleFolderProject.open(storage,{host,workerFactory:()=>({
     run:(op,message,read,readBatch)=>engine.run({op,...message,read,readBatch}),close(){}
   })});
   async function bytes(id) {
@@ -108,9 +108,9 @@ async function main() {
     const pad = one.items.find(row=>row.id==="First-pad");
     pad.name = "Display only";
     session.record([{id:one.id,kind:"pcb",put:[JSON.stringify(pad)]}]);
-    globalThis.AtriumPolygonPour = {...P,stale(){assert.fail("an unchanged accepted fill needs no rescan");}};
+    globalThis.WafflePolygonPour = {...P,stale(){assert.fail("an unchanged accepted fill needs no rescan");}};
     try {assert.equal((await session.save({documentId:one.id})).saved,true);}
-    finally {globalThis.AtriumPolygonPour = P;}
+    finally {globalThis.WafflePolygonPour = P;}
     checkSaved(await bytes(one.id),one,.28,packed(one.pcbDrawing.pours),stale);
     one.grid = .4;
     const {items,...settings} = one; void items;
@@ -119,7 +119,7 @@ async function main() {
     const afterSettings = await bytes(one.id);
     checkSaved(afterSettings,one,.28,packed(one.pcbDrawing.pours),stale);
     const drawing = M.document(M.parse(afterSettings)).pcbDrawing;
-    assert.deepEqual(AtriumPourMarker.read(drawing),stale,"a settings Save retains recorded stale copper");
+    assert.deepEqual(WafflePourMarker.read(drawing),stale,"a settings Save retains recorded stale copper");
     console.log("Native pour Save retains a coherent revision, writes only selected boards, and keeps quiet saves byte-identical.");
   } finally {await session.close();}
 }

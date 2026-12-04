@@ -4,9 +4,9 @@ const {appFile} = require("../support/app-source-paths.cjs");
 const assert = require("node:assert/strict");
 for (const name of ["model", "parts", "edit-selection", "blocks"]) require(appFile(name + ".js"));
 
-const A = Atrium, B = AtriumBlocks, E = AtriumEditSelection;
+const A = Waffle, B = WaffleBlocks, E = WaffleEditSelection;
 const defsOf = project => new Map(project.library.map(def => [def.id, def]));
-const example = AtriumParts.example();
+const example = WaffleParts.example();
 const definition = A.clone(defsOf(example).get("std-r"));
 definition.footprint.pads[0].id = "nested-pad";
 

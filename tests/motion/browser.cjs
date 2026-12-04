@@ -55,7 +55,7 @@ function instrument() {
         const sorted=[...values].sort((a,b)=>a-b),value=p=>+(sorted[Math.floor((sorted.length-1)*p)]||0).toFixed(3);
         return {n:sorted.length,p50:value(.5),p95:value(.95),p99:value(.99),max:value(1)};
       }
-      return {frameWorkMs:stats(work.values()),cadenceMs:stats(intervals),pendingMotion:AtriumMotion.active(),
+      return {frameWorkMs:stats(work.values()),cadenceMs:stats(intervals),pendingMotion:WaffleMotion.active(),
         gaps,longFrames,over16:[...work.values()].filter(n=>n>16).length,over8:[...work.values()].filter(n=>n>8).length};
     },
   };
@@ -63,7 +63,7 @@ function instrument() {
 
 async function position(page,kind) {
   return page.evaluate(kind=>{
-    const h=AtriumNavHost,doc=h.doc(),c=h.canvas(),r=c.getBoundingClientRect();
+    const h=WaffleNavHost,doc=h.doc(),c=h.canvas(),r=c.getBoundingClientRect();
     for (const item of doc.items.filter(i=>i.kind===kind)) {
       for(let j=1;j<(item.points?.length||0);j++) for(const f of [.38,.61,.21,.75]) {
         const a=item.points[j-1],b=item.points[j],p=a.map((v,n)=>v+(b[n]-v)*f);
@@ -85,17 +85,17 @@ async function start() {
     page.on("pageerror",error=>errors.push(error.message)); await page.addInitScript(instrument);
     await page.goto(pathToFileURL(path.join(root,"app/index.html")).href);
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
-    await page.waitForFunction(()=>globalThis.AtriumNavHost?.doc()?.kind==="pcb");
+    await page.waitForFunction(()=>globalThis.WaffleNavHost?.doc()?.kind==="pcb");
     await page.evaluate(async theme=>{
-      await AtriumLazy.need(["AtriumMotion","AtriumCamera","AtriumDock","AtriumPalette"]);
-      AtriumTheme.setPreset(theme); AtriumNavHost.act("fit");
+      await WaffleLazy.need(["WaffleMotion","WaffleCamera","WaffleDock","WafflePalette"]);
+      WaffleTheme.setPreset(theme); WaffleNavHost.act("fit");
     },theme);
     if(process.env.WAFFLE_MOTION_WARM_PALETTE) {
-      await page.evaluate(()=>AtriumNavHost.act("quick-open"));
+      await page.evaluate(()=>WaffleNavHost.act("quick-open"));
       await page.waitForFunction(()=>document.querySelector(".nav-palette [role=option]"));
       await page.keyboard.press("Escape");
     }
-    await page.waitForFunction(() => !globalThis.AtriumMotion?.active() && !document.querySelector("#palette[open]"));
+    await page.waitForFunction(() => !globalThis.WaffleMotion?.active() && !document.querySelector("#palette[open]"));
     const frames=[], cdp=await page.context().newCDPSession(page);
     const traceFile=process.env.WAFFLE_MOTION_TRACE;
     if(traceFile)await cdp.send("Tracing.start",{categories:"devtools.timeline,blink.user_timing,toplevel",transferMode:"ReturnAsStream"});
@@ -112,10 +112,10 @@ async function start() {
       });
       await cdp.send("Page.startScreencast",{format:"jpeg",quality:85,maxWidth:width,maxHeight:height,everyNthFrame:1});
     }
-    const act=id=>page.evaluate(id=>AtriumNavHost.act(id),id);
+    const act=id=>page.evaluate(id=>WaffleNavHost.act(id),id);
     const render=()=>page.evaluate(ms=>motionMeasure.advance(ms),sample);
     const click=selector=>page.evaluate(selector=>{const target=document.querySelector(selector);if(!target)throw Error(selector);target.click();},selector);
-    const boardData=()=>page.evaluate(id=>JSON.stringify(AtriumNavHost.doc().items.find(i=>i.id===id)?.points),board.id);
+    const boardData=()=>page.evaluate(id=>JSON.stringify(WaffleNavHost.doc().items.find(i=>i.id===id)?.points),board.id);
     // Each step addresses an ordinary editor command, control or trusted pointer gesture.
     const events=[
       [12,()=>click('.work-menu[data-menu="view"] > summary')],
@@ -128,7 +128,7 @@ async function start() {
       [187,()=>page.mouse.move(board.x+8,board.y+4)],
       [189,()=>page.mouse.move(board.x+16,board.y+9)],
       [192,()=>page.mouse.move(board.x+24,board.y+13)],
-      [195,async()=>{assert.ok(await page.evaluate(()=>!!AtriumNavHost.drag()),"PCB drag follows pointer");await page.mouse.up();}],
+      [195,async()=>{assert.ok(await page.evaluate(()=>!!WaffleNavHost.drag()),"PCB drag follows pointer");await page.mouse.up();}],
       [210,async()=>{assert.notEqual(await boardData(),board.points,"copper moved");await act("undo");assert.equal(await boardData(),board.points);}],
       [240,async()=>{await act("redo");assert.notEqual(await boardData(),board.points);}],
       [268,()=>click('.document-tab[data-kind="schematic"]')],
@@ -136,15 +136,15 @@ async function start() {
       [296,()=>page.mouse.move(wire.x+7,wire.y+4)],
       [298,()=>page.mouse.move(wire.x+14,wire.y+7)],
       [300,()=>page.mouse.move(wire.x+22,wire.y+10)],
-      [303,async()=>{assert.ok(await page.evaluate(()=>!!AtriumNavHost.drag()),"wire drag follows pointer");await page.mouse.up();}],
+      [303,async()=>{assert.ok(await page.evaluate(()=>!!WaffleNavHost.drag()),"wire drag follows pointer");await page.mouse.up();}],
       [316,()=>act("undo")],
       [342,()=>click('.dock-tab[data-dock-tab="components"]')],
       [373,()=>click('.dock-tab[data-dock-tab="properties"]')],
-      [390,()=>page.evaluate(()=>{const h=AtriumNavHost,part=h.doc().items.find(i=>i.kind==="part");h.select([part.id]);h.act("camera-zoom-selection");})],
+      [390,()=>page.evaluate(()=>{const h=WaffleNavHost,part=h.doc().items.find(i=>i.kind==="part");h.select([part.id]);h.act("camera-zoom-selection");})],
       [438,async()=>{
         dock=await page.evaluate(()=>{
           const tab=document.querySelector('.dock-tab[data-dock-tab="components"]').getBoundingClientRect();
-          const c=AtriumNavHost.canvas().getBoundingClientRect();
+          const c=WaffleNavHost.canvas().getBoundingClientRect();
           return {tab:[tab.left+tab.width/2,tab.top+tab.height/2],left:[c.left+5,c.top+c.height/2],bottom:[c.left+c.width/2,c.bottom-5]};
         });
         await page.mouse.move(...dock.tab);await page.mouse.down();
@@ -158,7 +158,7 @@ async function start() {
         assert.equal(await page.locator(".dock-ghost").count(),0,"drop completes on pointer release");
       }],
       [530,()=>act("camera-pan-right")],[542,()=>act("camera-pan-right")],
-      [576,()=>page.evaluate(()=>AtriumNavCommon.toast("View changed."))],
+      [576,()=>page.evaluate(()=>WaffleNavCommon.toast("View changed."))],
     ];
     const schedule=new Map(events);
     capture=true;await page.evaluate(c=>motionMeasure.start(c),controlled);

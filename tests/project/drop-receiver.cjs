@@ -1,7 +1,7 @@
 "use strict";
 const assert = require("node:assert/strict");
-require("../../app/project/drop-receiver.js");
-const D = AtriumDrop;
+require("../../app/shell/project-io-staging/drop-receiver.js");
+const D = WaffleDrop;
 const content = new TextEncoder().encode("%PDF-1.7\nexample");
 const source = (bytes = content) => ({files:[{name:"About PCB.pdf", mime:"application/pdf", size:bytes.length, bytes}]});
 const sheet = {kind:"sheet",id:"selected-sheet",point:[12,-2]};
@@ -24,6 +24,21 @@ async function main() {
   assert.throws(()=>D.describe({files:Array(33).fill(pdf)},sheet),code("resource_limit"));
   assert.equal(D.describe({kind:"bom-row",id:"row-5"},{kind:"board"}).route,"place-library");
   assert.equal(D.describe({kind:"net",id:"net-7"},{kind:"rule"}).route,"scope-rule");
+  // Expanded design and library extensions plus clear unsupported reasons.
+  for (const name of ["board.kicad_dru","board.sch","board.brd","board.epro","board.esch","board.epcb","board.eprj",
+      "board.json","outline.dxf","board.emn","board.idf","board.emp","board.idx","board.xml","board.net","board.frp",
+      "board.stackup","board.rul","parts.dblib","parts.svndblib","parts.xlsx","parts.tsv"]) {
+    assert.equal(D.fileMetadata({name, size:64}).kind, "design", name);
+    assert.equal(D.describe({files:[{name, size:64}]}, {kind:"workspace"}).route, "open-design", name);
+  }
+  for (const name of ["parts.lbr","parts.intlib","parts.schlib","parts.pcblib","parts.kicad_sym","parts.kicad_mod","parts.wlib","parts.atrlib"]) {
+    assert.equal(D.fileMetadata({name, size:64}).kind, "library", name);
+    assert.equal(D.describe({files:[{name, size:64}]}, {kind:"sheet", point:[0,0]}).route, "place-library", name);
+  }
+  assert.throws(()=>D.fileMetadata({name:"deck.pptx", size:64}), code("unsupported_type"));
+  assert.match(D.unsupportedReason("deck.pptx"), /exports PowerPoint \(\.pptx\).*cannot open \.pptx/i);
+  assert.match(D.unsupportedReason("top.gbr"), /Gerber Viewer/i);
+  assert.match(D.unsupportedReason("installer.dmg"), /cannot open \.dmg/i);
 
   let streamed = 0, stopped = 0;
   const stream = chunks => ({getReader(){

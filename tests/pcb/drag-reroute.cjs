@@ -1,21 +1,21 @@
 "use strict";
-// Dynamic re-route on component drag (app/pcb/drag-reroute.js, AtriumDragReroute). Clearances are verified
-// with an independent geometry checker; DRC runs AtriumRules.drc on the result.
+// Dynamic re-route on component drag (app/packages/pcb-routing/drag-reroute.js, WaffleDragReroute). Clearances are verified
+// with an independent geometry checker; DRC runs WaffleRules.drc on the result.
 const assert = require("node:assert/strict");
 const {audit} = require("../support/placed-route-clearance.cjs");
 const {pointSeg} = require("../support/segment-distance.cjs");
 const {publicPiDP} = require("../support/public-pidp.cjs");
-require("../../app/core/model.js");
-require("../../app/library/parts.js");
-require("../../app/checks/connectivity.js");
-require("../../app/checks/rules.js");
-require("../../app/checks/drc.js");
-require("../../app/pcb/router.js");
-require("../../app/pcb/diffpair.js");
-require("../../app/pcb/drag-reroute.js");
+require("../../app/kernel/model/model.js");
+require("../../app/packages/library/parts.js");
+require("../../app/packages/connectivity/connectivity.js");
+require("../../app/packages/drc/rules.js");
+require("../../app/packages/drc/drc.js");
+require("../../app/packages/pcb-routing/router.js");
+require("../../app/packages/pcb-routing/diffpair.js");
+require("../../app/packages/pcb-routing/drag-reroute.js");
 require("./dense-board.js");
 const {now: timer, retrySamples} = require("../analysis/timing-check.js");
-const R = globalThis.AtriumRouter, D = globalThis.AtriumDragReroute;
+const R = globalThis.WaffleRouter, D = globalThis.WaffleDragReroute;
 const cases = [];
 const test = (name, run) => cases.push({name, run});
 const clone = o => JSON.parse(JSON.stringify(o));
@@ -110,6 +110,33 @@ test("re-route keeps the layer, width and corner style, and clears other copper"
   assert.ok(connected(after, defs, "A") && connected(after, defs, "B"));
 });
 
+test("a part with a keep-out shape dragged in push mode re-routes and shoves exactly as before route corridors", () => {
+  // Recorded on main before route corridors (router.js WALL): the drag's moved keep-out and the shoved
+  // track must not be mistaken for corridor walls.
+  const kd = new Map([["dk", {id:"dk", footprint:{pads:[pad("1", -1, 0), pad("2", 1, 0)], shapes:[{layer:"Keepout", width:.1, closed:true, points:[[-.4, -.6], [.4, -.6], [.4, .6], [-.4, .6]]}]}}]]);
+  const board = {kind:"pcb", items:[
+    {id:"U1", kind:"part", def:"dk", x:0, y:0, angle:0, pinNets:{1:"A", 2:"B"}},
+    {id:"t", kind:"track", points:[[-1, 0], [-4, 0], [-8, 0]], width:.3, layer:"Top", net:"A"},
+    {id:"v", kind:"via", x:-8, y:0, diameter:.6, drill:.3, layer:"Multi", net:"A"},
+    {id:"b", kind:"track", points:[[1, 0], [6, 0]], width:.4, layer:"Top", net:"B"},
+    {id:"x", kind:"track", points:[[-6, 1.6], [-2, 1.6]], width:.25, layer:"Top", net:"C"},
+    {id:"y", kind:"track", points:[[2.5, -3], [2.5, 4]], width:.25, layer:"Top", net:"C"}
+  ], outline:[[-15, -10], [10, -10], [10, 10], [-15, 10]]};
+  const want = {
+    "0,2.5":[{id:"t", points:[[-1, 2.5], [-1, 1.927966], [-2.927966, 0], [-8, 0]]}, {id:"b", points:[[1, 2.5], [3.5, 0], [6, 0]]},
+      {id:"y", points:[[2.5, -3], [2.5, 0.257255], [3.282455, -0.5252], [6.217545, -0.5252], [6.5252, -0.217545], [6.5252, 0.217545], [6.217545, 0.5252], [3.717545, 0.5252], [2.5, 1.742745], [2.5, 4]]}, {id:"U1", x:0, y:2.5}],
+    "-1,3.2":[{id:"t", points:[[-2, 3.2], [-2, 2.272034], [-1.5248, 1.796834], [-1.5248, 1.403166], [-2.927966, 0], [-8, 0]]}, {id:"b", points:[[0, 3.2], [3.2, 0], [6, 0]]},
+      {id:"y", points:[[2.5, -3], [2.5, -0.042745], [2.982455, -0.5252], [6.217545, -0.5252], [6.5252, -0.217545], [6.5252, 0.217545], [6.217545, 0.5252], [3.417545, 0.5252], [2.5, 1.442745], [2.5, 4]]}, {id:"U1", x:-1, y:3.2}]};
+  for (const [key, modify] of Object.entries(want)) {
+    const s = D.dragSession(board, kd, ["U1"], {revision:1, depth:3, mode:"push"});
+    s.move(key.split(",").map(Number)); const r = s.flush();
+    assert.equal(r.statusText, "Drag re-route · 2 re-routed · 1 shoved", key);
+    const plan = s.commit();
+    assert.deepEqual([plan.add, plan.remove], [[], []], key);
+    assert.deepEqual(plan.modify, modify, key);
+  }
+});
+
 test("90° corner style and arcs come from the router's current style", () => {
   const board = {kind:"pcb", items:[
     {id:"U1", kind:"part", def:"d2", x:0, y:0, angle:0, pinNets:{1:"A", 2:"B"}},
@@ -176,9 +203,9 @@ test("the live cap is honoured: the rest show as connection lines and are routed
   const s2 = D.dragSession(board, qd, ["U1"], {cap:2}); s2.setMaxConnections(30); s2.move([.2, .2]);
   assert.equal(s2.flush().routed, 24); s2.cancel();
   // The preference wins over the editor's default.
-  globalThis.AtriumPref = {get:k => ({"routing.dragRerouteCap":7, "routing.dragRerouteDepth":1.5})[k]};
+  globalThis.WafflePref = {get:k => ({"routing.dragRerouteCap":7, "routing.dragRerouteDepth":1.5})[k]};
   try { const s3 = D.dragSession(board, qd, ["U1"], {maxConnections:32}); assert.equal(s3.state.cap, 7); assert.equal(s3.state.depth, 1.5); s3.cancel(); }
-  finally { delete globalThis.AtriumPref; }
+  finally { delete globalThis.WafflePref; }
 });
 
 test("each move stays inside its time slice; latest wins and nothing starves", () => {
@@ -306,7 +333,7 @@ test("On with Shift: tracks stretch until Shift is held, then re-route", () => {
 test("DRC is clean after the drop on fixtures (synthetic QFN, and the real Altium PiDP-11 import)", () => {
   // Synthetic: 40 escapes off a QFN-40 between neighbours' vias.
   const {board, defs:qd} = qfnBoard(10);
-  const drc = b => AtriumRules.drc(b, qd).violations.filter(v => ["clearance", "short", "width"].includes(v.type));
+  const drc = b => WaffleRules.drc(b, qd).violations.filter(v => ["clearance", "short", "width"].includes(v.type));
   assert.equal(drc(board).length, 0, "fixture starts clean");
   for (const d of [[.5, 0], [0, -.8], [1.1, .7], [-1.4, 1.2]]) {
     const s = D.dragSession(board, qd, ["U1"], {mode:"walkaround"}); s.move(d);
@@ -317,7 +344,7 @@ test("DRC is clean after the drop on fixtures (synthetic QFN, and the real Altiu
   // user's move); the re-routed tracks must add no clearance or short violations of their own.
   const project = publicPiDP();
   const pcb = project.documents.find(d => d.kind === "pcb"), lib = new Map((project.library || []).map(c => [c.id, c]));
-  const copper = b => AtriumRules.drc(b, lib, b.rules || undefined).violations.filter(v => ["clearance", "short"].includes(v.type));
+  const copper = b => WaffleRules.drc(b, lib, b.rules || undefined).violations.filter(v => ["clearance", "short"].includes(v.type));
   const before = copper(pcb);
   let dragged = 0, routed = 0;
   for (const part of pcb.items.filter(i => i.kind === "part").slice(0, 12)) {
@@ -336,8 +363,8 @@ test("DRC is clean after the drop on fixtures (synthetic QFN, and the real Altiu
 test("length-matched nets report their live Δ (label data), approximate until routed", () => {
   const {board, defs:qd} = qfnBoard(4);
   const targets = {S1:{target:6, tolerance:.1}, S2:{target:3, tolerance:.5}};
-  const L0 = globalThis.AtriumLength;
-  globalThis.AtriumLength = {targetFor:(b, d, net) => targets[net] || {target:null}, matchLength:(b, d, net) => ({length:b.items.filter(i => i.kind === "track" && i.net === net).reduce((s, t) => s + t.points.reduce((u, q, i, a) => i ? u + Math.hypot(q[0] - a[i - 1][0], q[1] - a[i - 1][1]) : 0, 0), 0)})};
+  const L0 = globalThis.WaffleLength;
+  globalThis.WaffleLength = {targetFor:(b, d, net) => targets[net] || {target:null}, matchLength:(b, d, net) => ({length:b.items.filter(i => i.kind === "track" && i.net === net).reduce((s, t) => s + t.points.reduce((u, q, i, a) => i ? u + Math.hypot(q[0] - a[i - 1][0], q[1] - a[i - 1][1]) : 0, 0), 0)})};
   try {
     const s = D.dragSession(board, qd, ["U1"], {lengths:true, depth:1});
     s.move([0, 1.5]); const r = s.flush();
@@ -348,15 +375,15 @@ test("length-matched nets report their live Δ (label data), approximate until r
     assert.ok(Math.abs(l1.delta - (len - 6)) < 1e-6); assert.equal(l1.band, Math.abs(l1.delta) <= .1 ? "ok" : Math.abs(l1.delta) <= .2 ? "close" : "out");
     assert.equal(l1.approx, false);
     const plan = s.commit(); assert.equal(plan.labels.length, 2);
-  } finally { globalThis.AtriumLength = L0; }
+  } finally { globalThis.WaffleLength = L0; }
 });
 
 test("a bus ribbon re-routes as a group through bus-route.js's API; without it, members re-route one by one", () => {
   const {board, defs:qd} = qfnBoard(4);
-  const B0 = globalThis.AtriumBusRoute, members = ["t1", "t2", "t3"];
+  const B0 = globalThis.WaffleBusRoute, members = ["t1", "t2", "t3"];
   let calls = 0;
   const rec = {ids:members.slice()};
-  globalThis.AtriumBusRoute = {owns:id => members.includes(id), recordOf:(b, id) => members.includes(id) ? rec : null,
+  globalThis.WaffleBusRoute = {owns:id => members.includes(id), recordOf:(b, id) => members.includes(id) ? rec : null,
     reroutePlan:(b, d, r) => { calls++; const u = b.items.find(i => i.id === "U1"); return {r:{plan:{add:r.ids.map((id, k) => ({id:"bus" + k, kind:"track", net:"S" + (k + 1), layer:"Top", width:.15, points:[[u.x, u.y], [u.x + 1, u.y]]})), modify:[]}}, remove:r.ids}; }};
   try {
     const s = D.dragSession(board, qd, ["U1"], {});
@@ -368,10 +395,10 @@ test("a bus ribbon re-routes as a group through bus-route.js's API; without it, 
     assert.ok(plan.add.some(i => i.id === "bus0" && i.points[0][0] === 1 && i.points[0][1] === 1), "routed from the moved part");
     assert.ok(!plan.modify.some(m => members.includes(m.id)), "members are not also re-routed one by one");
     // An older bus-route.js (owns only): members re-route as ordinary tracks.
-    globalThis.AtriumBusRoute = {owns:id => members.includes(id)};
+    globalThis.WaffleBusRoute = {owns:id => members.includes(id)};
     const s2 = D.dragSession(board, qd, ["U1"], {}); s2.move([1, 1]);
     const p2 = s2.commit(); assert.equal(p2.buses, 0); assert.ok(members.every(id => p2.modify.some(m => m.id === id)));
-  } finally { globalThis.AtriumBusRoute = B0; }
+  } finally { globalThis.WaffleBusRoute = B0; }
 });
 
 test("tracks between two moving parts translate rigidly; locked tracks are left in place", () => {
@@ -390,7 +417,7 @@ test("tracks between two moving parts translate rigidly; locked tracks are left 
 });
 
 function measureDenseDrag() {
-  const {d, defs:bd} = makeAtriumBenchmarkBoard();
+  const {d, defs:bd} = makeWaffleBenchmarkBoard();
   let k = 0; for (const i of d.items) if (i.kind === "via" || i.kind === "track") i.net = "N" + (k++ % 400);
   // A cleared pocket mid-board for the QFN and its escapes.
   const cx = 184, cy = 137, inPocket = p => Math.abs(p[0] - cx) < 10.5 && Math.abs(p[1] - cy) < 10.5;

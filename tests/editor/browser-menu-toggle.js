@@ -95,7 +95,7 @@ async function frames(page, n) {
 async function settleClosed(page, {keys = true} = {}) {
   // In a dialog, Escape would close the dialog too: close the menus directly.
   if (keys) for (let i = 0; i < 3; i++) await page.keyboard.press("Escape");
-  await page.evaluate(() => { globalThis.AtriumContextMenu?.close?.(false, true); globalThis.AtriumSelectPopup?.close?.(false); });
+  await page.evaluate(() => { globalThis.WaffleContextMenu?.close?.(false, true); globalThis.WaffleSelectPopup?.close?.(false); });
   const menus = ".work-menu[open] > .menu-items, .nav-menu, .ui-select-list";
   await page.locator(`:is(${menus}):not([inert], [inert] *):visible`).first().waitFor({state:"hidden"});
 }
@@ -130,7 +130,7 @@ async function fileMenuFocus(browser) {
       const press = () => touch ? file.tap() : file.click();
       await press();
       assert.equal(await file.getAttribute("aria-expanded"), "true");
-      assert.equal(await page.evaluate(() => !!globalThis.AtriumContextMenu), false, "the lazy menu module is still held");
+      assert.equal(await page.evaluate(() => !!globalThis.WaffleContextMenu), false, "the lazy menu module is still held");
       await page.keyboard.press("Escape");
       assert.equal(await file.getAttribute("aria-expanded"), "false", "Escape closes File on its first open");
       assert.ok(await file.evaluate(node => node === document.activeElement), "Escape gives focus back to File");
@@ -210,9 +210,9 @@ async function profileRun(browser, profile) {
     // The board editor with the docked panels that carry header menus.
     await sweep(page, profile, null, seen, failures, stats);
     for (const [action, id] of [["messages", "messages"], ["nets-panel", "nets"], ["library-panel", "library"], ["comments-panel", "comments"]]) {
-      const wasOpen = await page.evaluate(id => !!globalThis.AtriumDock?.panels().find(p => p.id === id)?.open, id);
-      await page.evaluate(a => globalThis.AtriumNavHost.act(a), action);
-      await page.waitForFunction(({id, wasOpen}) => !!globalThis.AtriumDock?.panels().find(p => p.id === id)?.open !== wasOpen, {id, wasOpen});
+      const wasOpen = await page.evaluate(id => !!globalThis.WaffleDock?.panels().find(p => p.id === id)?.open, id);
+      await page.evaluate(a => globalThis.WaffleNavHost.act(a), action);
+      await page.waitForFunction(({id, wasOpen}) => !!globalThis.WaffleDock?.panels().find(p => p.id === id)?.open !== wasOpen, {id, wasOpen});
       if (!wasOpen) await page.locator(`[data-dock-panel="${id}"]`).waitFor();
       await sweep(page, profile, null, seen, failures, stats);
     }
@@ -221,7 +221,7 @@ async function profileRun(browser, profile) {
     await page.locator("#doc-name", {hasText:"Analog front end"}).waitFor();
     await sweep(page, profile, null, seen, failures, stats);
     // Dialogs: Preferences and Release.
-    for (const open of [async () => { await AtriumLazy.need("AtriumPrefs"); AtriumPrefs.open("general"); }, () => AtriumNavHost.act("output-jobs")]) {
+    for (const open of [async () => { await WaffleLazy.need("WafflePrefs"); WafflePrefs.open("general"); }, () => WaffleNavHost.act("output-jobs")]) {
       await page.evaluate(open);
       const dialog = page.locator("dialog[open]").last();
       await dialog.locator("button:enabled").first().click({trial:true});
@@ -267,22 +267,22 @@ async function details(browser) {
       await settleClosed(page);
     }
     // Panel toggles: each Window › Panels command and the Problems count close an open panel for good.
-    const isOpen = id => page.evaluate(id => !!globalThis.AtriumDock.panels().find(p => p.id === id)?.open, id);
+    const isOpen = id => page.evaluate(id => !!globalThis.WaffleDock.panels().find(p => p.id === id)?.open, id);
     for (const [action, id] of [["messages", "messages"], ["nets-panel", "nets"], ["library-panel", "library"], ["pcb-list", "pcb-list"],
       ["navigator-panel", "navigator"], ["query-panel", "filter"], ["calculators", "calculators"], ["scripting-console", "scripting"]]) {
-      if (await isOpen(id)) await page.evaluate(a => globalThis.AtriumNavHost.act(a), action);
-      await page.evaluate(a => globalThis.AtriumNavHost.act(a), action);
-      await page.waitForFunction(id => globalThis.AtriumDock.panels().find(p => p.id === id)?.open, id);
-      await page.evaluate(a => globalThis.AtriumNavHost.act(a), action);
+      if (await isOpen(id)) await page.evaluate(a => globalThis.WaffleNavHost.act(a), action);
+      await page.evaluate(a => globalThis.WaffleNavHost.act(a), action);
+      await page.waitForFunction(id => globalThis.WaffleDock.panels().find(p => p.id === id)?.open, id);
+      await page.evaluate(a => globalThis.WaffleNavHost.act(a), action);
       for (let k = 0; k < 5; k++) { await frames(page, 2); assert.equal(await isOpen(id), false, action + " closes its open panel and it stays closed"); }
     }
     const problems = page.locator("#status-problems");
     await problems.click();
-    await page.waitForFunction(() => globalThis.AtriumMessages?.isOpen?.());
+    await page.waitForFunction(() => globalThis.WaffleMessages?.isOpen?.());
     await problems.click();
     for (let k = 0; k < 5; k++) { await frames(page, 2); assert.equal(await isOpen("messages"), false, "a second press on the Problems count closes Messages"); }
     await problems.click();
-    await page.waitForFunction(() => globalThis.AtriumMessages?.isOpen?.());
+    await page.waitForFunction(() => globalThis.WaffleMessages?.isOpen?.());
     assert.deepEqual(failures, [], "Escape closes each menu and returns focus to its button");
     assert.deepEqual(errors, [], "no page errors");
   } finally {
@@ -294,9 +294,9 @@ async function keyboardThenPointer(browser) {
   const {context, page, errors} = await boot(browser, {name:"keyboard then mouse"});
   try {
     await page.evaluate(async () => {
-      await AtriumLazy.need("AtriumPolygonPour");
-      const host = AtriumNavHost, board = host.doc();
-      const pour = AtriumPolygonPour.make([[4,4],[8,4],[8,8],[4,8]], {layer:"Top", net:"GND"});
+      await WaffleLazy.need("WafflePolygonPour");
+      const host = WaffleNavHost, board = host.doc();
+      const pour = WafflePolygonPour.make([[4,4],[8,4],[8,8],[4,8]], {layer:"Top", net:"GND"});
       host.edit(() => board.items.push(pour));
       await host.act("pour-manager");
     });
@@ -336,9 +336,79 @@ async function keyboardThenPointer(browser) {
   console.log("PASS action-menu focus follows the mouse after keyboard opening");
 }
 
+// Every menu has one active item. Opened from the keyboard, the pointer moving onto another row takes the
+// highlight (and focus) with it, and a key pressed while the pointer rests on a row moves the one highlight
+// on: never two lit rows. Covers each way menus are built (menu bar, context menu, Active Bar flyout, the
+// Quick Search Actions menu) and the component pick list, whose pointer moves the chosen row.
+async function oneActiveItem(browser) {
+  const {context, page, errors} = await boot(browser, {name:"one active item"});
+  const lit = scope => page.evaluate(scope => {
+    const root = scope === "library" ? document.getElementById("library-list") : document.activeElement?.closest("[role=menu]");
+    const rows = [...root.querySelectorAll(scope === "library" ? "button.library-row" : "[role^=menuitem]")].filter(row => row.getClientRects().length);
+    const face = getComputedStyle(root).backgroundColor;
+    return {focused:document.activeElement?.textContent.trim(), rows:rows.filter(row => !["rgba(0, 0, 0, 0)", face].includes(getComputedStyle(row).backgroundColor)).map(row => row.textContent.trim())};
+  }, scope);
+  const rowsOf = scope => scope === "library" ? page.locator("#library-list button.library-row") :
+    page.locator(":focus").locator("xpath=ancestor-or-self::*[@role='menu'][1]").locator(":scope > [role^=menuitem]:not(:disabled), :scope > * > [role^=menuitem]:not(:disabled):not(.submenu-trigger)");
+  async function check(label, scope = "menu") {
+    const before = await lit(scope);
+    assert.equal(before.rows.length, 1, label + ": one row is lit when it opens " + JSON.stringify(before));
+    const target = rowsOf(scope).nth(2), box = await target.boundingBox();
+    await page.mouse.move(box.x + 8, box.y + box.height / 2);
+    await page.mouse.move(box.x + 16, box.y + box.height / 2, {steps:3});
+    const hovered = await lit(scope);
+    assert.deepEqual(hovered.rows, [(await target.textContent()).trim()], label + ": the row under the pointer is the one lit row " + JSON.stringify(hovered));
+    await page.keyboard.press("ArrowDown");
+    const keyed = await lit(scope);
+    assert.equal(keyed.rows.length, 1, label + ": a key moves the one highlight away from the resting pointer " + JSON.stringify(keyed));
+    if (scope === "menu") assert.equal(keyed.rows[0], keyed.focused, label + ": the lit row is the focused row");
+  }
+  try {
+    await page.mouse.move(4, 400);
+    await page.locator('.work-menu[data-menu="edit"] > summary').focus();
+    await page.keyboard.press("ArrowDown");
+    await check("menu bar");
+    await page.keyboard.press("Escape");
+    await page.mouse.move(4, 400);
+    await page.locator("#canvas").focus();
+    await page.keyboard.press("Shift+F10");
+    await page.getByRole("menu").locator("[role^=menuitem]").first().waitFor();
+    await check("context menu");
+    await page.keyboard.press("Escape");
+    await page.mouse.move(4, 400);
+    await page.locator(".active-bar .tool[data-tool-group]").first().focus();
+    await page.keyboard.press("ArrowDown");
+    await page.locator("#active-bar-flyout [role=menuitem]").first().and(page.locator(":focus")).waitFor();
+    await check("Active Bar flyout");
+    await page.keyboard.press("Escape");
+    await page.mouse.move(4, 400);
+    await page.locator("#canvas").focus();
+    await page.keyboard.press("/");
+    const palette = page.locator("dialog.nav-palette[open]");
+    await palette.locator(".nav-palette-preview-content").waitFor({state:"attached"});
+    await palette.getByRole("combobox").fill(">route");
+    await palette.getByRole("option", {selected:true}).waitFor();
+    await page.keyboard.press(await page.evaluate(() => WaffleKeymap.mac ? "Meta+k" : "Control+k"));
+    await palette.getByRole("menu", {name:"Actions", exact:true}).getByRole("menuitem").first().and(page.locator(":focus")).waitFor();
+    await check("Quick Search actions");
+    await page.keyboard.press("Escape"); await page.keyboard.press("Escape");
+    await palette.waitFor({state:"hidden"});
+    await page.mouse.move(4, 400);
+    await page.evaluate(() => WaffleNavHost.act("library-catalogue"));
+    await page.locator("#library-dialog[open] #library-search").fill("r");
+    await page.locator("#library-list button.library-row[aria-selected=true]").waitFor();
+    await check("component pick list", "library");
+    assert.deepEqual(errors, []);
+  } finally {
+    await context.close();
+  }
+  console.log("PASS one active item in the menu bar, context menu, Active Bar flyout, Quick Search actions and component pick list");
+}
+
 module.exports = async function menuToggle(browser) {
   if (process.argv.includes("--file-focus-only")) { await fileMenuFocus(browser); return; }
   await keyboardThenPointer(browser);
+  await oneActiveItem(browser);
   if (process.argv.includes("--pointer-focus-only")) return;
   await fileMenuFocus(browser);
   const counts = [];

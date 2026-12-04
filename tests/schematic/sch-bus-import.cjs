@@ -6,12 +6,12 @@
 // assertions on the real designs cached by the importer validation when they are present
 // (optional ATRIUM_TEST_FIXTURES directory; skipped when missing).
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
-globalThis.CFB = require("../../app/vendor/cfb.min.js");
+globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const m of ["model", "parts", "sch-objects", "sch-object-tools", "hierarchy", "multichannel", "messages", "erc", "net-ties", "bom", "board-shape", "board-shape-sources", "stackup", "polygon-pour",
   "sexpr", "import-kicad", "import-eagle", "import-easyeda", "import-link", "source-file", "sch-import", "altium-rules", "pcb-pours", "pcb-import", "io", "connectivity"])
   require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const A = Atrium, S = AtriumSchObjects, H = AtriumHierarchy, E = AtriumERC;
-const R = AtriumParts.catalogue.find(d => d.id === "std-r");
+const A = Waffle, S = WaffleSchObjects, H = WaffleHierarchy, E = WaffleERC;
+const R = WaffleParts.catalogue.find(d => d.id === "std-r");
 const add = (doc, item) => {doc.items.push(item); return item;};
 const place = (doc, ref, x, y) => add(doc, {id:A.id(), kind:"part", def:R.id, ref, value:"10k", link:A.id(), x, y, angle:0, pinNets:{}});
 const pin = (part, n) => A.pins(part, R, "schematic").find(p => p.number === String(n)).at;
@@ -36,7 +36,7 @@ const label = (doc, text, at) => add(doc, {id:A.id(), kind:"netlabel", x:at[0], 
 // 2. Two differently named buses drawn as one bus join their members across the hierarchy
 //    (KiCad bus-to-bus renaming), for vectors and for groups.
 function aliasProject() {
-  const p = A.project("Bus alias", AtriumParts.catalogue), top = p.documents[0];
+  const p = A.project("Bus alias", WaffleParts.catalogue), top = p.documents[0];
   p.documents = [top];
   const childA = A.sheet("schematic", "A"), childB = A.sheet("schematic", "B");
   p.documents.push(childA, childB);
@@ -129,7 +129,7 @@ function aliasProject() {
 // 5. Place › Bus Entry meets the bus: it turns to reach the bus, or a click on the bus puts
 //    the bus end there.
 {
-  const p = A.project("Entry", AtriumParts.catalogue), sch = p.documents[0];
+  const p = A.project("Entry", WaffleParts.catalogue), sch = p.documents[0];
   add(sch, S.make("bus", [0, 0], {points:[[0, 0], [0, 50.8]]}));
   const ctx = {doc:() => sch, project:() => p, edit:fn => fn(), info() {}, redraw() {}, draw() {}, setTool() {}, tool() {}};
   S.command("sch-bus-entry", ctx);
@@ -173,7 +173,7 @@ function altiumAscii() {
   return L.join("\r\n");
 }
 {
-  const res = AtriumSCH.read("Kinds.SchDoc", null, altiumAscii());
+  const res = WaffleSCH.read("Kinds.SchDoc", null, altiumAscii());
   const doc = res.documents[0], defs = new Map(res.library.map(d => [d.id, d]));
   const byRef = ref => doc.items.find(i => i.kind === "part" && i.ref === ref), kind = ref => defs.get(byRef(ref).def).componentKind || "standard";
   assert.deepEqual(["LOGO1", "HS1", "R1", "NT1", "W1"].map(kind), ["graphical", "mechanical", "standard", "netTieNoBom", "jumper"]);
@@ -198,7 +198,7 @@ function altiumAscii() {
   assert.ok(!msgs.some(m => /LOGO1/.test(m.text)), "graphical parts are not annotated, footprinted or netlisted");
   assert.ok(msgs.some(m => m.check === "importNotice" && /harness ports/.test(m.text)), "ERC says harnesses were not imported");
   // BOM: graphical, mechanical and net tie (no BOM) parts are left out.
-  const c = AtriumBOM.collect(p, {source:"schematic"}), why = Object.fromEntries(c.excluded.map(e => [e.ref, e.reason]));
+  const c = WaffleBOM.collect(p, {source:"schematic"}), why = Object.fromEntries(c.excluded.map(e => [e.ref, e.reason]));
   assert.deepEqual(["LOGO1", "HS1", "NT1", "R1", "W1"].map(r => why[r] === "Not in BOM"), [true, true, true, false, false], JSON.stringify(why));
 }
 
@@ -230,7 +230,7 @@ function altiumAscii() {
     .replace("<elements>", '<elements>\n<element name="SJ1" library="atrium-test" package="SMT-JUMPER_2_NC_TRACE" value="" x="50" y="10"/>\n<element name="SJ3" library="atrium-test" package="SOLDERJUMPER_CLOSEDWIRE" value="" x="60" y="10"/>\n<element name="SJ2" library="atrium-test" package="SMT-JUMPER_2_NO" value="" x="70" y="10"/>')
     .replace('<signal name="SIG">', '<signal name="SIG">\n<contactref element="SJ1" pad="1"/><contactref element="SJ3" pad="1"/><contactref element="SJ2" pad="1"/>')
     .replace('<signal name="GND" class="1">', '<signal name="GND" class="1">\n<contactref element="SJ1" pad="2"/><contactref element="SJ3" pad="2"/><contactref element="SJ2" pad="2"/>');
-  const [rs, rb] = AtriumImportFormats.readSet([{name:"j.sch", bytes:enc.encode(sch)}, {name:"j.brd", bytes:enc.encode(brd)}]);
+  const [rs, rb] = WaffleImportFormats.readSet([{name:"j.sch", bytes:enc.encode(sch)}, {name:"j.brd", bytes:enc.encode(brd)}]);
   const sdefs = new Map(rs.library.map(d => [d.id, d])), bdefs = new Map(rb.library.map(d => [d.id, d]));
   const part = (r, ref) => r.documents.flatMap(d => d.items).find(i => i.kind === "part" && i.ref === ref);
   assert.deepEqual(sdefs.get(part(rs, "SJ1").def).symbol.netTieGroups, [["1", "2"]], "NC jumper symbol is a net tie");
@@ -242,14 +242,14 @@ function altiumAscii() {
   assert.ok(!bdefs.get(part(rb, "SJ2").def).footprint.netTie);
   assert.ok(rs.notes.some(n => /Normally closed solder jumpers import as net ties/.test(n)));
   // On the board, the closed jumpers' copper is an allowed short between SIG and GND.
-  const board = rb.documents[0], shorts = AtriumConnectivity.inspect(board, bdefs).shorts;
+  const board = rb.documents[0], shorts = WaffleConnectivity.inspect(board, bdefs).shorts;
   assert.ok(!shorts.some(s => /SJ[13]/.test(s.fromLabel + s.toLabel)), JSON.stringify(shorts.map(s => s.fromLabel + "~" + s.toLabel)));
 }
 
 // 8. KiCad: sheets always use hierarchical net scope now that bus groups expand.
 {
   const enc = new TextEncoder(), fx = n => fs.readFileSync(path.join(__dirname, "../fixtures/import", n), "utf8");
-  const [r] = AtriumImportFormats.readSet([{name:"root.kicad_sch", bytes:enc.encode(fx("root.kicad_sch").replace(/\(label "([^"]+)"/, '(label "G{A B}"'))}]);
+  const [r] = WaffleImportFormats.readSet([{name:"root.kicad_sch", bytes:enc.encode(fx("root.kicad_sch").replace(/\(label "([^"]+)"/, '(label "G{A B}"'))}]);
   assert.equal(r.documents[0].netScope, "hierarchical");
   assert.ok(!r.notes.some(n => /bus groups/.test(n)));
 }
@@ -270,11 +270,11 @@ function realSet(name) {
   if (!files.every(f => fs.existsSync(f))) return null;
   const p = A.project(name); p.documents = []; p.library = []; p.importNotes = [];
   const alt = files.filter(f => /\.(schdoc|pcbdoc)$/i.test(f)), other = files.filter(f => !alt.includes(f));
-  if (other.length) for (const r of AtriumImportFormats.readSet(other.map(f => ({name:path.basename(f), bytes:new Uint8Array(fs.readFileSync(f))})))) {
+  if (other.length) for (const r of WaffleImportFormats.readSet(other.map(f => ({name:path.basename(f), bytes:new Uint8Array(fs.readFileSync(f))})))) {
     p.documents.push(...r.documents); p.library.push(...r.library); p.importNotes.push(...(r.notes || []));
   }
-  for (const f of alt) {const r = AtriumIO.read(path.basename(f), new Uint8Array(fs.readFileSync(f))); p.documents.push(...(r.documents || [])); p.library.push(...(r.library || [])); p.importNotes.push(...(r.notes || []));}
-  AtriumImportLink.reconcile(p, p.documents); A.validate(p);
+  for (const f of alt) {const r = WaffleIO.read(path.basename(f), new Uint8Array(fs.readFileSync(f))); p.documents.push(...(r.documents || [])); p.library.push(...(r.library || [])); p.importNotes.push(...(r.notes || []));}
+  WaffleImportLink.reconcile(p, p.documents); A.validate(p);
   const defs = new Map(p.library.map(d => [d.id, d])), c = H.compile(p, {defs}), sch = new Map();
   for (const n of c.nets) for (const q of n.pins) sch.set(q.ref + "." + q.pin.number, n.name);
   const board = p.documents.find(d => d.kind === "pcb"), b2s = new Map();
@@ -284,7 +284,7 @@ function realSet(name) {
   }
   const ties = p.documents.flatMap(d => d.items.filter(i => i.kind === "part" && (defs.get(i.def)?.symbol?.netTie || defs.get(i.def)?.footprint?.netTie)).map(i => d.kind[0] + ":" + i.ref));
   return {p, defs, board, scope:c.effective, splits:[...b2s.values()].filter(v => v.size > 1).length, ties:ties.sort(),
-    shorts:board ? AtriumConnectivity.inspect(board, defs).shorts.length : 0, notes:[...new Set(p.importNotes)]};
+    shorts:board ? WaffleConnectivity.inspect(board, defs).shorts.length : 0, notes:[...new Set(p.importNotes)]};
 }
 let real = 0;
 {

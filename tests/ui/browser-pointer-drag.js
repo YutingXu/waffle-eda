@@ -1,8 +1,8 @@
 "use strict";
 
-// A pointer drag ends when its capture ends (ui/pointer-drag.js, docs/design-system.md › Layers).
+// A pointer drag ends when its capture ends (shell/ui/pointer-drag.js, docs/design-system.md › Layers).
 //
-// Stolen capture, for every handle that drags through AtriumPointerDrag.follow: the handle is dragged
+// Stolen capture, for every handle that drags through WafflePointerDrag.follow: the handle is dragged
 // with the mouse, another element takes the pointer's capture and the button is released over it, as
 // when a dialog or the system grabs the pointer mid-drag. The handle never hears that release. Moves
 // and a release sent to the handle afterwards (the pointer crossing it, a later click on it) must
@@ -27,15 +27,14 @@ const {pathToFileURL} = require("node:url");
 const APP = pathToFileURL(path.join(__dirname, "../../app/index.html")).href;
 const frames = page => page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
 
-async function demo(browser, {touch = false, notebook = false} = {}) {
+async function demo(browser, {touch = false} = {}) {
   const page = await browser.newPage({viewport:{width:1400, height:900}, reducedMotion:"reduce", hasTouch:touch});
   page.errors = [];
   page.on("pageerror", e => page.errors.push(e.message));
   page.setDefaultTimeout(15000);
-  if (notebook) await require("../fixtures/notebook-labs.cjs").profile(page);
   await page.goto(APP);
   await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
-  await page.waitForFunction(() => globalThis.AtriumNavHost?.doc()?.kind === "pcb" && !!globalThis.AtriumDock?.current?.() && !document.querySelector("dialog.sp-dialog[open]"));
+  await page.waitForFunction(() => globalThis.WaffleNavHost?.doc()?.kind === "pcb" && !!globalThis.WaffleDock?.current?.() && !document.querySelector("dialog.sp-dialog[open]"));
   // The element that takes the capture, away from every handle.
   await page.evaluate(() => {
     const t = Object.assign(document.createElement("div"), {id:"pd-thief"});
@@ -111,10 +110,10 @@ async function press(page, cdp, kind, {x, y}, [dx, dy]) {
 // The visual comparison of the working design against itself with one part moved.
 async function openCompare(page) {
   await page.evaluate(async () => {
-    const [V] = await Promise.all([AtriumLazy.need("AtriumDiffView"), AtriumLazy.need("AtriumGitPicker")]);
-    const h = AtriumNavHost, before = JSON.parse(JSON.stringify(h.project())), part = h.doc().items.find(i => i.kind === "part");
+    const [V] = await Promise.all([WaffleLazy.need("WaffleDiffView"), WaffleLazy.need("WaffleGitPicker")]);
+    const h = WaffleNavHost, before = JSON.parse(JSON.stringify(h.project())), part = h.doc().items.find(i => i.kind === "part");
     h.edit(() => { part.x += 1.27; }, "Move part", [part]);
-    const after = await AtriumGit.readSpec({type:"working"}, h);
+    const after = await WaffleGit.readSpec({type:"working"}, h);
     await V.start({project:before, label:"before"}, {project:after.project, label:after.label, working:true});
   });
   await page.waitForFunction(() => !!document.querySelector("section.dv .dv-side-sash")?.getClientRects().length);
@@ -123,9 +122,9 @@ async function openCompare(page) {
 // The notebook table editor on a schematic, upgraded to a full table.
 async function openTable(page) {
   await page.evaluate(async () => {
-    const h = AtriumNavHost; h.selectDocument(h.project().documents.find(d => d.kind === "schematic").id);
-    await AtriumLazy.need("AtriumSheetWidgetEditor"); const i = AtriumSheetWidgets.make("table", [12, 20]);
-    h.edit(() => { h.doc().items.push(i); }, "Place table", [i]); await AtriumPrefs.set("butter.tables", true); h.select([i.id], i.id); AtriumSheetWidgetEditor.open(i.id, h);
+    const h = WaffleNavHost; h.selectDocument(h.project().documents.find(d => d.kind === "schematic").id);
+    await WaffleLazy.need("WaffleSheetWidgetEditor"); const i = WaffleSheetWidgets.make("table", [12, 20]);
+    h.edit(() => { h.doc().items.push(i); }, "Place table", [i]); await WafflePrefs.set("butter.tables", true); h.select([i.id], i.id); WaffleSheetWidgetEditor.open(i.id, h);
   });
   await page.getByRole("button", {name:"Upgrade to full table"}).click();
   await page.getByRole("dialog", {name:"Edit table", exact:true}).getByRole("grid").waitFor();
@@ -142,7 +141,7 @@ async function pointerDrag(browser) {
 
     // The UI kit splitter between two panes.
     await page.evaluate(async () => {
-      const K = await AtriumLazy.need("AtriumUIKit");
+      const K = await WaffleLazy.need("WaffleUIKit");
       const row = Object.assign(document.createElement("div"), {id:"pd-row"});
       row.style.cssText = "position:fixed;left:200px;top:120px;width:600px;height:200px;display:flex;z-index:9;background:var(--panel-bg,#fff)";
       const left = Object.assign(document.createElement("div"), {id:"pd-left"}); left.style.cssText = "flex:none;width:200px";
@@ -156,23 +155,23 @@ async function pointerDrag(browser) {
     done(await stolen(page, "dock sash", ".dock-sash[data-sash=left], .dock-sash[data-sash=right]", [-30, 0]));
 
     // The split-pane sash between two editor panes.
-    await page.evaluate(() => AtriumNavHost.act("split-right"));
+    await page.evaluate(() => WaffleNavHost.act("split-right"));
     await page.waitForFunction(() => [...document.querySelectorAll(".split-sash")].some(s => s.getClientRects().length && s.checkVisibility()));
     done(await stolen(page, "split-pane sash", ".split-sash", [-40, 0]));
-    await page.evaluate(() => AtriumNavHost.act("split-toggle"));
+    await page.evaluate(() => WaffleNavHost.act("split-toggle"));
 
-    // A floating window's title bar.
+    // A floating window's title bar: its tab strip (the empty space between the tab and Dock).
     const id = await page.evaluate(() => document.getElementById("inspector").closest("[data-dock-panel]").dataset.dockPanel);
-    await page.evaluate(id => AtriumDock.moveTo(id, {area:"float", rect:{x:40, y:60, w:420, h:360}}), id);
+    await page.evaluate(id => WaffleDock.moveTo(id, {area:"float", rect:{x:40, y:60, w:420, h:360}}), id);
     await page.waitForFunction(() => !!document.getElementById("inspector").closest(".dock-float"));
-    done(await stolen(page, "floating window bar", ".dock-float .dock-float-bar", [60, 40]));
-    await page.evaluate(id => AtriumDock.moveTo(id, {area:"right", mode:"end"}), id);
+    done(await stolen(page, "floating window bar", ".dock-float > .dock-group > .dock-tabs", [60, 40], {where:"() => { const r = document.querySelector('.dock-float').getBoundingClientRect(); return Math.round(r.left) + ',' + Math.round(r.top); }"}));
+    await page.evaluate(id => WaffleDock.moveTo(id, {area:"right", mode:"end"}), id);
 
     // The Messages column grip, and its height grip (drawn when Messages stands on its own).
-    await page.evaluate(() => AtriumNavHost.act("messages"));
+    await page.evaluate(() => WaffleNavHost.act("messages"));
     await page.waitForFunction(() => !!document.querySelector(".msg-panel")?.closest("[data-dock-panel]"));
     // Wide enough for its table, whose header has the grips.
-    await page.evaluate(() => AtriumDock.moveTo(document.querySelector(".msg-panel").closest("[data-dock-panel]").dataset.dockPanel, {area:"bottom", mode:"end"}));
+    await page.evaluate(() => WaffleDock.moveTo(document.querySelector(".msg-panel").closest("[data-dock-panel]").dataset.dockPanel, {area:"bottom", mode:"end"}));
     await page.waitForFunction(() => [...document.querySelectorAll(".msg-col-grip")].some(g => g.getBoundingClientRect().width > 0));
     done(await stolen(page, "Messages column grip", ".msg-col-grip", [30, 0]));
     // A grip the dock hides is shown in place, so it can be dragged.
@@ -181,45 +180,45 @@ async function pointerDrag(browser) {
     await showGrip(".msg-panel > .msg-grip");
     done(await stolen(page, "Messages height grip", ".msg-panel > .msg-grip", [0, -30], {where:"() => document.querySelector('.msg-panel').style.height"}));
     await hideGrip(".msg-panel > .msg-grip");
-    await page.evaluate(() => AtriumNavHost.act("messages"));
+    await page.evaluate(() => WaffleNavHost.act("messages"));
 
     // The PCB List's height grip (drawn when the list stands on its own).
-    await page.evaluate(() => AtriumNavHost.act("pcb-list"));
+    await page.evaluate(() => WaffleNavHost.act("pcb-list"));
     await page.waitForFunction(() => !!document.querySelector(".pl-panel > .pl-grip"));
     await showGrip(".pl-panel > .pl-grip");
     done(await stolen(page, "PCB List grip", ".pl-panel > .pl-grip", [0, -30], {where:"() => document.querySelector('.pl-panel').style.height"}));
     await hideGrip(".pl-panel > .pl-grip");
-    await page.evaluate(() => AtriumNavHost.act("pcb-list"));
+    await page.evaluate(() => WaffleNavHost.act("pcb-list"));
 
     // The scripting console's top edge (drawn when the console stands on its own).
-    await page.evaluate(() => AtriumNavHost.act("scripting-console"));
+    await page.evaluate(() => WaffleNavHost.act("scripting-console"));
     await page.waitForFunction(() => !!document.querySelector(".script-console > .script-sash"));
     await showGrip(".script-console > .script-sash");
     done(await stolen(page, "scripting console sash", ".script-console > .script-sash", [0, -30], {where:"() => document.querySelector('.script-console').style.height"}));
     await hideGrip(".script-console > .script-sash");
-    await page.evaluate(() => AtriumNavHost.act("scripting-console"));
+    await page.evaluate(() => WaffleNavHost.act("scripting-console"));
 
     // The view configuration panel's title bar.
-    await page.evaluate(async () => { AtriumNavHost.canvas().focus(); (await AtriumLazy.need("AtriumViewConfig")).open(); });
+    await page.evaluate(async () => { WaffleNavHost.canvas().focus(); (await WaffleLazy.need("WaffleViewConfig")).open(); });
     await page.waitForFunction(() => !!document.querySelector(".vc-head")?.getClientRects().length);
     done(await stolen(page, "view configuration title bar", ".vc-head", [-60, 40]));
-    await page.evaluate(() => AtriumViewConfig.close());
+    await page.evaluate(() => WaffleViewConfig.close());
 
     // The minimap: dragging its view box moves the camera.
-    await page.evaluate(() => AtriumNavHost.act("minimap"));
+    await page.evaluate(() => WaffleNavHost.act("minimap"));
     await page.waitForFunction(() => !!document.querySelector(".cam-minimap-view")?.getClientRects().length);
-    const camera = "() => JSON.stringify(AtriumNavHost.view().camera())";
+    const camera = "() => JSON.stringify(WaffleNavHost.view().camera())";
     done(await stolen(page, "minimap", ".cam-minimap-view", [12, 8], {where:camera}));
 
     // The BOM: the Columns panel edge and a column grip.
-    await page.evaluate(() => AtriumNavHost.act("bom"));
+    await page.evaluate(() => WaffleNavHost.act("bom"));
     await page.waitForFunction(() => !!document.querySelector("dialog.bom-dialog[open] .bom-panel-edge")?.getClientRects().length);
     done(await stolen(page, "BOM Columns panel edge", "dialog.bom-dialog[open] .bom-panel-edge", [-40, 0]));
     done(await stolen(page, "BOM column grip", "dialog.bom-dialog[open] thead .ui-sheet-resize", [40, 0]));
     await page.evaluate(() => document.querySelector("dialog.bom-dialog[open]").close());
 
     // The Constraint Manager: a column grip and the panel's height grip.
-    await page.evaluate(() => AtriumNavHost.act("constraints"));
+    await page.evaluate(() => WaffleNavHost.act("constraints"));
     await page.waitForFunction(() => !!document.querySelector("dialog.cm-dialog[open] thead .ui-sheet-resize")?.getClientRects().length);
     done(await stolen(page, "Constraint Manager column grip", "dialog.cm-dialog[open] thead .ui-sheet-resize", [40, 0]));
     done(await stolen(page, "Constraint Manager height grip", "dialog.cm-dialog[open] .cm-grip", [0, -30], {where:"() => document.querySelector('dialog.cm-dialog[open]').style.height"}));
@@ -228,10 +227,10 @@ async function pointerDrag(browser) {
     // The visual comparison: the change-list sash and, in Swipe, the divider.
     await openCompare(page);
     done(await stolen(page, "comparison change-list sash", "section.dv .dv-side-sash", [-40, 0]));
-    await page.evaluate(() => AtriumDiffView.setMode("swipe"));
+    await page.evaluate(() => WaffleDiffView.setMode("swipe"));
     await page.waitForFunction(() => !!document.querySelector("section.dv .dv-handle")?.getClientRects().length);
     done(await stolen(page, "comparison swipe divider", "section.dv .dv-handle", [80, 0]));
-    await page.evaluate(() => { AtriumDiffView.setMode("side"); AtriumDiffView.close(); });
+    await page.evaluate(() => { WaffleDiffView.setMode("side"); WaffleDiffView.close(); });
 
     // The helper: a handle removed mid-drag ends its drag exactly once, on the release that lands elsewhere.
     await page.evaluate(() => {
@@ -239,7 +238,7 @@ async function pointerDrag(browser) {
       h.style.cssText = "position:fixed;left:300px;top:300px;width:40px;height:40px;z-index:9";
       document.body.append(h);
       globalThis.__pd = {moves:0, ends:[]};
-      h.addEventListener("pointerdown", e => AtriumPointerDrag.follow(h, e, {move: () => __pd.moves++, end: ev => __pd.ends.push(ev?.type || null)}));
+      h.addEventListener("pointerdown", e => WafflePointerDrag.follow(h, e, {move: () => __pd.moves++, end: ev => __pd.ends.push(ev?.type || null)}));
     });
     await page.mouse.move(320, 320); await page.mouse.down(); await page.mouse.move(330, 330, {steps:2});
     await page.evaluate(() => document.getElementById("pd-handle").remove());
@@ -250,7 +249,7 @@ async function pointerDrag(browser) {
     assert.ok(["pointerup", "lostpointercapture"].includes(removed.ends[0]), "it ends on the release or the lost capture: " + removed.ends[0]);
 
     // The notebook table's column grip resizes on release.
-    const table = await demo(browser, {notebook:true});
+    const table = await demo(browser);
     pages.push(table);
     await openTable(table);
     done(await stolen(table, "notebook table column grip", ".table-resize", [40, 0], {where:tableWidth, live:false}));
@@ -266,20 +265,20 @@ async function pointerDrag(browser) {
       const sash = await reach(p, "section.dv .dv-side-sash");
       const savedBefore = await p.evaluate(() => JSON.parse(localStorage.getItem("atrium.diff.prefs.v1") || "{}").sideW ?? null);
       await press(p, cdp, kind, sash, [-50, 0]);
-      const saved = await p.evaluate(() => ({width:AtriumDiffView.session().sideW, saved:JSON.parse(localStorage.getItem("atrium.diff.prefs.v1") || "{}").sideW}));
+      const saved = await p.evaluate(() => ({width:WaffleDiffView.session().sideW, saved:JSON.parse(localStorage.getItem("atrium.diff.prefs.v1") || "{}").sideW}));
       assert.notEqual(saved.saved, savedBefore, kind + ": the change list's new width is saved on release");
       assert.equal(saved.saved, saved.width, kind + ": the saved width is the one shown");
-      await p.evaluate(() => AtriumDiffView.close());
+      await p.evaluate(() => WaffleDiffView.close());
       // The minimap's view jump settles on release.
-      if (!(await p.evaluate(() => !!document.querySelector(".cam-minimap-view")?.getClientRects().length))) await p.evaluate(() => AtriumNavHost.act("minimap"));
+      if (!(await p.evaluate(() => !!document.querySelector(".cam-minimap-view")?.getClientRects().length))) await p.evaluate(() => WaffleNavHost.act("minimap"));
       await p.waitForFunction(() => !!document.querySelector(".cam-minimap-view")?.getClientRects().length);
-      await p.evaluate(() => { const C = AtriumCamera, settle = C.__pdSettle ||= C.settle; globalThis.__pdSettled = 0; C.settle = (...a) => { __pdSettled++; return settle(...a); }; });
+      await p.evaluate(() => { const C = WaffleCamera, settle = C.__pdSettle ||= C.settle; globalThis.__pdSettled = 0; C.settle = (...a) => { __pdSettled++; return settle(...a); }; });
       const view = await reach(p, ".cam-minimap-view");
-      const cam0 = await p.evaluate(() => JSON.stringify(AtriumNavHost.view().camera()));
+      const cam0 = await p.evaluate(() => JSON.stringify(WaffleNavHost.view().camera()));
       // Each kind lands somewhere new (the pen follows the mouse on the same page).
       const k = kind === "pen" ? -1 : 1;
       await press(p, cdp, kind, {x:view.x - 20 * k, y:view.y - 10 * k}, [30 * k, 16 * k]);
-      const mini = await p.evaluate(() => ({cam:JSON.stringify(AtriumNavHost.view().camera()), settled:__pdSettled}));
+      const mini = await p.evaluate(() => ({cam:JSON.stringify(WaffleNavHost.view().camera()), settled:__pdSettled}));
       assert.notEqual(mini.cam, cam0, kind + ": dragging the minimap moves the view");
       assert.ok(mini.settled >= 1, kind + ": the minimap's view jump settles on release");
       await cdp.detach();

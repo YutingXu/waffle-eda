@@ -31,7 +31,7 @@ ROOT = Path(__file__).resolve().parents[3]
 OBSERVE_WHEEL = """
   globalThis.__gtkZoomWheel = [];
   addEventListener("wheel", event => {
-    const canvas = globalThis.AtriumNavHost?.canvas();
+    const canvas = globalThis.WaffleNavHost?.canvas();
     if (event.isTrusted && canvas && event.composedPath().includes(canvas))
       __gtkZoomWheel.push({ctrl:event.ctrlKey, shift:event.shiftKey, x:event.deltaX, y:event.deltaY});
   }, {capture:true, passive:true});
@@ -41,11 +41,11 @@ OBSERVE_WHEEL = """
 class Geometry(Probe):
     def focus_board(self, window):
         wait_for("PCB document loaded by the native host", lambda: self.js(window, """
-          const H = globalThis.AtriumNavHost;
-          return !window.__atriumOpeningProject && H?.project()?.documents.some(d => d.kind === 'pcb' && d.items.length > 10);
+          const H = globalThis.WaffleNavHost;
+          return !window.__waffleOpeningProject && H?.project()?.documents.some(d => d.kind === 'pcb' && d.items.length > 10);
         """))
         assert self.js(window, """
-          const H = AtriumNavHost, board = H.project().documents.find(d => d.kind === 'pcb');
+          const H = WaffleNavHost, board = H.project().documents.find(d => d.kind === 'pcb');
           for (const report of document.querySelectorAll('.import-report[data-view]'))
             document.querySelector('.view-tab[data-view="' + CSS.escape(report.dataset.view) + '"] .view-tab-close')?.click();
           const tab = document.querySelector('[data-tab="' + CSS.escape(board.id) + '"]');
@@ -56,7 +56,7 @@ class Geometry(Probe):
 
         def hit():
             return self.js(window, """
-              const canvas = AtriumNavHost.canvas(), r = canvas.getBoundingClientRect();
+              const canvas = WaffleNavHost.canvas(), r = canvas.getBoundingClientRect();
               const x = r.left + r.width * .48, y = r.top + r.height * .46;
               return document.elementFromPoint(x,y) === canvas ? [x,y,devicePixelRatio] : null;
             """)
@@ -79,7 +79,7 @@ class Geometry(Probe):
         """)
 
         def state():
-            return self.js(window, "return {camera:AtriumNavHost.view().camera(), wheel:window.__gtkZoomWheel};")
+            return self.js(window, "return {camera:WaffleNavHost.view().camera(), wheel:window.__gtkZoomWheel};")
 
         def gesture(button, key, count, accepted):
             xdo("keydown", key)
@@ -168,12 +168,12 @@ class Geometry(Probe):
 
     def select_renderer(self, window, use_software):
         self.begin(window, """(async forced => {
-          await AtriumLazy.need(['AtriumPrefs', 'AtriumCanvasGPUPref', 'AtriumCanvasGPU']);
-          if (forced) AtriumPrefs.set(AtriumCanvasGPUPref.key, "gpu");
-          AtriumCanvasGPU.enable(null);
-          AtriumNavHost.redraw(true);
+          await WaffleLazy.need(['WafflePrefs', 'WaffleCanvasGPUPref', 'WaffleCanvasGPU']);
+          if (forced) WafflePrefs.set(WaffleCanvasGPUPref.key, "gpu");
+          WaffleCanvasGPU.enable(null);
+          WaffleNavHost.redraw(true);
           await new Promise(resolve => setTimeout(resolve, 450));
-          return AtriumCanvasGPUPref.decision();
+          return WaffleCanvasGPUPref.decision();
         })(""" + json.dumps(use_software) + ")")
         reply = self.result(window, "editor renderer preference")
         if "error" in reply:
@@ -199,7 +199,7 @@ class Geometry(Probe):
             options["nativeBoard"] = args.board.name
         self.begin(window, """(async options => {
           const h = window.webkit?.messageHandlers?.zoomGeometry;
-          return atriumZoomGeometry({...options, screen:h ? clip => h.postMessage(clip) : undefined});
+          return waffleZoomGeometry({...options, screen:h ? clip => h.postMessage(clip) : undefined});
         })(""" + json.dumps(options) + ")")
         reply = self.result(window, "shared PCB geometry", timeout=220)
         if "error" in reply:
@@ -245,7 +245,7 @@ def run(args, probe):
     if args.one_frame:
         wait_for("Start Page", lambda: probe.js(window, 'return !!document.querySelector("dialog.sp-dialog[open]");'))
         probe.js(window, 'document.querySelector("[data-start-action=demo]").click(); return true;')
-        wait_for("starter PCB", lambda: probe.js(window, 'return AtriumNavHost.doc()?.kind === "pcb";'))
+        wait_for("starter PCB", lambda: probe.js(window, 'return WaffleNavHost.doc()?.kind === "pcb";'))
         point = None
     else:
         point = probe.focus_board(window)

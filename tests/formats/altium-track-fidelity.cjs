@@ -9,10 +9,10 @@
 // so the canvas draws it as a screen hairline. At track width it read as stray tracks across pads
 // and nets on imported boards whose pours are narrow power strips.
 const assert = require("node:assert/strict");
-globalThis.CFB = require("../../app/vendor/cfb.min.js");
+globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const name of ["model", "board-shape", "altium-ids", "pcb-pours", "pcb-import", "io", "stackup", "polygon-pour",
   "pcb-appearance", "spatial", "connectivity", "canvas"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
-const A = Atrium, U = .00000254, none = 65535, tick = x => Math.round(x / U), mm = n => n * U;
+const A = Waffle, U = .00000254, none = 65535, tick = x => Math.round(x / U), mm = n => n * U;
 
 function props(text) {
   const v = Buffer.from("|" + text + "\0", "latin1"), n = Buffer.alloc(4);
@@ -70,7 +70,7 @@ const streams = new Map([
   ["tracks6/data", Buffer.concat([...tracks, owned, pourTrack].map(track))],
   ["arcs6/data", Buffer.concat([...arcs, ownedArc].map(arc))],
 ]);
-const input = AtriumPCB.read("Fidelity.PcbDoc", streams, null), doc = input.documents[0], defs = new Map(input.library.map(d => [d.id, d]));
+const input = WafflePCB.read("Fidelity.PcbDoc", streams, null), doc = input.documents[0], defs = new Map(input.library.map(d => [d.id, d]));
 const near = (a, b, what, eps = 1e-9) => assert.ok(Math.abs(a - b) <= eps, what + ": " + a + " differs from " + b);
 const point = (p, q, what) => { near(p[0], q[0], what + " x"); near(p[1], q[1], what + " y"); };
 const at = q => [mm(q[0]), -mm(q[1])];
@@ -133,7 +133,7 @@ function recorder() {
   const strokes = [], ctx = {strokes, lineWidth: 1, globalAlpha: 1, stroke() { strokes.push(this.lineWidth); }};
   return new Proxy(ctx, {get: (o, k) => k in o ? o[k] : () => {}, set: (o, k, v) => (o[k] = v, true)});
 }
-const view = AtriumCanvas.create({getContext: () => ({})}), I = view.internals();
+const view = WaffleCanvas.create({getContext: () => ({})}), I = view.internals();
 for (const scale of [4, 40, 400]) {
   const ctx = recorder();
   I.drawItem(ctx, pour, doc, defs, scale, {}, true);

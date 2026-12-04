@@ -3,7 +3,7 @@
 // impedance profiles through the rules resolver, and key remapping.
 const assert=require("node:assert/strict");
 for(const m of ["model","rules","impedance","stackup","rigid-flex"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
-const S=AtriumStackup,RF=AtriumRigidFlex,R=AtriumRules,A=Atrium;
+const S=WaffleStackup,RF=WaffleRigidFlex,R=WaffleRules,A=Waffle;
 const close=(a,b,eps=1e-9,m)=>assert.ok(Math.abs(a-b)<=eps,(m?m+": ":"")+a+" vs "+b);
 const now=()=>globalThis.performance?.now?performance.now():Date.now();
 
@@ -154,7 +154,7 @@ const doc=board(),defs=new Map();
   assert.ok(out.violations.length>0);assert.ok(ms<3000,"20k-track rigid-flex DRC took "+ms+" ms");
   console.log("rigid-flex DRC, 20k tracks: "+ms.toFixed(0)+" ms");
 }
-// Impedance profiles drive router widths through AtriumRules.resolver.
+// Impedance profiles drive router widths through WaffleRules.resolver.
 {
   const b=board();
   b.stackup.impedanceProfiles=[{id:"se50",name:"SE 50",type:"single",target:50,tolerance:10,layers:{Top:{enabled:true},Bottom:{enabled:true,width:.3}}},
@@ -245,7 +245,7 @@ const ids=(d,types=flexTypes,lib=new Map())=>R.drc(d,lib,R.create(),{types}).vio
   S.splitRegion(d,{a:[20,-1],b:[20,21]});const fr=RF.regions(d).find(g=>RF.geometry.inside([40,10],g.points));S.assignStack(d,fr.id,"flex");
   const main=S.profileValues(d,"se50","Top"),flex=S.profileValues(d,"se50","Top",undefined,"flex");
   assert.equal(main.stack,"main");assert.equal(flex.stack,"flex");close(flex.z,50,1e-6);assert.ok(flex.width<main.width/5);
-  const zMainOnFlex=AtriumImpedance.solve({...flex.geom,w:main.width}).z;close(zMainOnFlex,11.5,.05,"main-stack width on flex");
+  const zMainOnFlex=WaffleImpedance.solve({...flex.geom,w:main.width}).z;close(zMainOnFlex,11.5,.05,"main-stack width on flex");
   // Along a track: one entry per substack it passes through.
   const along=S.profileAlong(d,"se50","Top",[[5,5],[50,5]]);
   assert.deepEqual(along.map(a=>a.stack),["main","flex"]);assert.equal(along[1].values.width,flex.width);
@@ -257,7 +257,7 @@ const ids=(d,types=flexTypes,lib=new Map())=>R.drc(d,lib,R.create(),{types}).vio
   // #7 a fixed width outside tolerance never widens the window; it is flagged instead.
   const fixed=S.profileValues(d,"se50","Bottom");
   assert.equal(fixed.within,false);assert.ok(fixed.maxWidth<.6&&fixed.minWidth<fixed.maxWidth);assert.match(fixed.warning,/outside 50/);
-  close(AtriumImpedance.solve({...fixed.geom,w:fixed.maxWidth}).z,45,.01);close(AtriumImpedance.solve({...fixed.geom,w:fixed.minWidth}).z,55,.01);
+  close(WaffleImpedance.solve({...fixed.geom,w:fixed.maxWidth}).z,45,.01);close(WaffleImpedance.solve({...fixed.geom,w:fixed.minWidth}).z,55,.01);
   // #15 tolerance 0: a solved width is within.
   const t0=S.profileValues(d,"t0","Top");assert.equal(t0.within,true);assert.equal(t0.minWidth,t0.maxWidth);
   // #3 the stack-up signature (router rule cache key) changes on in-place edits, which call touch().

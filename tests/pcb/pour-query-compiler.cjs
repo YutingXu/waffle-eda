@@ -1,7 +1,7 @@
 "use strict";
 
 // Imported stored copper is verified under the rules it was poured with, scoped rules included.
-// A scoped rule ("in class", "in pair", an xSignal class) is compiled by AtriumDesignQuery, which
+// A scoped rule ("in class", "in pair", an xSignal class) is compiled by WaffleDesignQuery, which
 // the browser loads on demand. A verdict taken without it reads the scope as matching nothing: the
 // copper was signed fresh, the compiler loaded later, and the same unchanged board turned stale.
 // Connectivity then dropped every pour (GND showed as unrouted) until a repour, started by the
@@ -13,7 +13,7 @@ for (const name of ["model", "parts", "spatial", "sch-objects", "hierarchy", "bo
   "query", "net-intent", "signals", "rules", "viastack", "polygon-pour", "net-ties", "connectivity"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 const {board} = require("../support/stitched-ground.cjs");
 
-const P = AtriumPolygonPour, C = AtriumConnectivity, compiler = globalThis.AtriumDesignQuery;
+const P = WafflePolygonPour, C = WaffleConnectivity, compiler = globalThis.WaffleDesignQuery;
 assert.ok(compiler, "the scoped-rule compiler is loaded with the rules");
 const gnd = r => r.nets.find(n => n.name === "GND");
 
@@ -21,9 +21,9 @@ const gnd = r => r.nets.find(n => n.name === "GND");
 {
   const {project, doc, defs} = board();
   const signed = JSON.stringify(P.polygonSignatures(doc, defs, {project}));
-  delete globalThis.AtriumDesignQuery;
+  delete globalThis.WaffleDesignQuery;
   try {assert.notEqual(JSON.stringify(P.polygonSignatures(doc, defs, {project})), signed, "the fixture's copper depends on its scoped rule");}
-  finally {globalThis.AtriumDesignQuery = compiler;}
+  finally {globalThis.WaffleDesignQuery = compiler;}
 }
 
 (async () => {
@@ -32,11 +32,11 @@ const gnd = r => r.nets.find(n => n.name === "GND");
   assert.equal(doc.pcbDrawing.sourceFill, true);
   let release, requests = 0;
   const loaded = new Promise(resolve => {release = resolve;});
-  globalThis.AtriumLazy = {
+  globalThis.WaffleLazy = {
     needsRuleQuery: book => book.list.some(r => r.enabled !== false && [r.scope, r.scope2].some(s => s && !/^\s*object\s*$/i.test(s.source || ""))),
-    need(name) {assert.equal(name, "AtriumDesignQuery"); requests++; return loaded;}
+    need(name) {assert.equal(name, "WaffleDesignQuery"); requests++; return loaded;}
   };
-  delete globalThis.AtriumDesignQuery;
+  delete globalThis.WaffleDesignQuery;
   const verdicts = [P.state(doc, defs, {project})];
   assert.equal(verdicts[0], "stale", "without the compiler the stored copper is unverified, not fresh");
   assert.equal(doc.pcbDrawing.sourceFill, true, "nothing is signed under rules that cannot be compiled yet");
@@ -46,7 +46,7 @@ const gnd = r => r.nets.find(n => n.name === "GND");
   const concurrent = P.queryReady(doc, {project});
   await null;
   assert.equal(requests, 1, "explicit preparations share one compiler request");
-  globalThis.AtriumDesignQuery = compiler;
+  globalThis.WaffleDesignQuery = compiler;
   release();
   await Promise.all([preparing, concurrent]);
   assert.equal(P.inspectCopper(doc,defs,{project}).reason, "source-adoption");
@@ -59,7 +59,7 @@ const gnd = r => r.nets.find(n => n.name === "GND");
   const live = C.inspect(doc, defs), full = C.inspectFull(doc, defs);
   assert.equal(gnd(full).missing, 0, "ground is joined by the stored pour");
   assert.deepEqual(live.airwires, full.airwires);
-  delete globalThis.AtriumLazy;
+  delete globalThis.WaffleLazy;
 
   // A real break still shows: the far via leaves the pour.
   const {project:p2, doc:d2, defs:f2} = board();
@@ -74,32 +74,32 @@ const gnd = r => r.nets.find(n => n.name === "GND");
     const {project:p3, doc:d3, defs:f3} = board({imported:true});
     let unblock, asked = 0;
     const ready = new Promise(resolve => {unblock = resolve;});
-    globalThis.AtriumLazy = {needsRuleQuery: globalThis.AtriumLazy?.needsRuleQuery || (book => book.list.some(r => r.enabled !== false &&
+    globalThis.WaffleLazy = {needsRuleQuery: globalThis.WaffleLazy?.needsRuleQuery || (book => book.list.some(r => r.enabled !== false &&
       [r.scope, r.scope2].some(x => x && !/^\s*object\s*$/i.test(x.source || "")))), need() {asked++; return ready;}};
-    delete globalThis.AtriumDesignQuery;
+    delete globalThis.WaffleDesignQuery;
     const out = P.outputCopper(d3, f3, {project:p3, solve:false});
     assert.equal(out.state, "pending", "outputs report every pour pending while the compiler loads");
     assert.deepEqual(out.pending.sort(), ["pour-gnd"]);
     assert.throws(() => P.outputCopper(d3, f3, {project:p3}), /still loading/, "and never fill under unreadable rules");
     const signed = JSON.stringify(d3.pcbDrawing), committed = [];
-    const r = AtriumRules.adoptSourcePours(d3, p3, f3, () => committed.push(1));
+    const r = WaffleRules.adoptSourcePours(d3, p3, f3, () => committed.push(1));
     assert.deepEqual([r, committed.length], [{kept:0, repoured:0}, 1], "accepting source rules commits them but signs nothing yet");
     assert.equal(JSON.stringify(d3.pcbDrawing), signed);
     const settling = P.settle(d3, f3, {project:p3});
-    globalThis.AtriumDesignQuery = compiler;
+    globalThis.WaffleDesignQuery = compiler;
     unblock();
     const settled = await settling;
     assert.equal(settled.state, "pending", "detached settling waits for dependencies without adopting live contours");
     assert.equal(P.outputCopper(d3,f3,{project:p3}).state, "current");
     assert.equal(JSON.stringify(d3.pcbDrawing), signed, "detached output preparation leaves source artwork intact");
     assert.ok(asked >= 1);
-    delete globalThis.AtriumLazy;
+    delete globalThis.WaffleLazy;
   }
 
   // A pour the source left without copper is poured on its own when the source rules are accepted:
   // the later pour around it keeps the source's copper (it was repoured as "affected" before).
   {
-    const R = AtriumRules, {project:p4, doc:d4, defs:f4} = board({imported:true, barePour:true});
+    const R = WaffleRules, {project:p4, doc:d4, defs:f4} = board({imported:true, barePour:true});
     assert.ok(P.adopt(d4,f4,{project:p4},false));
     assert.equal(P.state(d4, f4, {project:p4}), "source");
     const gnd = () => JSON.stringify(d4.pcbDrawing.pours.filter(x => x.polygon === "pour-gnd"));

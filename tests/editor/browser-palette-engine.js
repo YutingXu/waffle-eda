@@ -7,7 +7,6 @@ const serveApp = require("../support/browser-app-server.cjs");
 async function standaloneMath(browser) {
   const page=await browser.newPage(), requested=new Set();
   page.on("request",r=>requested.add(new URL(r.url()).pathname.split("/").pop()));
-  await require("../fixtures/notebook-labs.cjs").profile(page);
   try {
     await page.goto(pathToFileURL(path.join(__dirname,"../../app/index.html")).href);
     await page.getByRole("button",{name:"Continue to editor",exact:true}).click();
@@ -31,9 +30,8 @@ module.exports = async function paletteEngine(browser) {
   await require("./browser-palette-labs.js")(browser);
   const page = await browser.newPage({viewport:{width:1400,height:920}});
   const paletteModule = Promise.withResolvers(), paletteView = Promise.withResolvers();
-  const held = new Map([["/editor/palette.js",paletteModule.promise],["/editor/palette-view.js",paletteView.promise]]);
+  const held = new Map([["/shell/palette-search/palette.js",paletteModule.promise],["/shell/palette-search/palette-view.js",paletteView.promise]]);
   const server = await serveApp({cacheControl:"no-store",beforeRead:pathname => held.get(pathname)});
-  await require("../fixtures/notebook-labs.cjs").profile(page);
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
   page.setDefaultTimeout(6000);
@@ -49,16 +47,16 @@ module.exports = async function paletteEngine(browser) {
     await page.keyboard.press("/");
     assert.equal(await box.evaluate(n => n === document.activeElement),true);
     assert.equal(await dialog.getAttribute("data-mode"),"search","/ opens the one palette unfiltered (insert stays on Place › Insert or Search…)");
-    assert.equal(await page.evaluate(() => typeof globalThis.AtriumPalette),"undefined");
+    assert.equal(await page.evaluate(() => typeof globalThis.WafflePalette),"undefined");
     await page.keyboard.type(">teardorps");
     paletteModule.resolve();
-    await page.waitForFunction(() => globalThis.AtriumPalette?.index()?.source("commands").length > 0);
-    assert.equal(await page.evaluate(() => typeof globalThis.AtriumPaletteView),"undefined");
+    await page.waitForFunction(() => globalThis.WafflePalette?.index()?.source("commands").length > 0);
+    assert.equal(await page.evaluate(() => typeof globalThis.WafflePaletteView),"undefined");
     assert.equal(await box.inputValue(),">teardorps","typing survives command indexing while the result view is cold");
     paletteView.resolve();
     await labels.filter({hasText:"Teardrops"}).first().waitFor();
     assert.equal(await box.inputValue(),"teardorps");
-    const scope = dialog.getByRole("button",{name:"Remove Commands scope",exact:true});
+    const scope = dialog.locator('.nav-palette-scopes [data-palette-filter="commands"][aria-pressed="true"]');
     assert.ok(await scope.isVisible());
     await box.fill("@U1-3");
     assert.equal(await scope.isVisible(),false);
@@ -76,43 +74,43 @@ module.exports = async function paletteEngine(browser) {
     await page.keyboard.press("F1");
     assert.equal(await dialog.getAttribute("data-mode"),"command");
     await box.fill(">save");
-    const rawSections=await page.evaluate(()=>AtriumPalette.searchAll("save",">").map(entry=>entry.detail?.split(" › ",1)[0]));
+    const rawSections=await page.evaluate(()=>WafflePalette.searchAll("save",">").map(entry=>entry.detail?.split(" › ",1)[0]));
     const viewRank=rawSections.indexOf("View");
     assert.ok(rawSections.indexOf("File") < viewRank && rawSections.lastIndexOf("File") > viewRank,
       "the underlying rank has a File/View/File interleave");
     const fileGroup=dialog.getByRole("group",{name:"File",exact:true});
     await fileGroup.getByRole("option",{name:/^Save Project/}).waitFor();
     assert.equal(await fileGroup.count(),1);
-    assert.deepEqual(await dialog.locator(".nav-palette-group").allTextContents().then(headings=>headings.slice(0,2)),["File","View"]);
-    await scope.click();
+    assert.deepEqual(await dialog.locator(".nav-palette-group > span:first-child").allTextContents().then(headings=>headings.slice(0,2)),["File","View"]);
+    await dialog.locator('.nav-palette-scopes [data-palette-filter=""]').click();
     assert.equal(await scope.isVisible(),false);
     assert.equal(await box.evaluate(node=>node===document.activeElement),true);
     await box.fill("@U1");
     await labels.filter({hasText:/^U1$/}).first().waitFor();
     await box.press("Escape");
-    // View › Search Everything… (the app bar has no Search field since 2026-11-23).
+    // View › Quick Search… (the app bar has no Search field since 2026-11-23).
     await page.locator('.work-menu[data-menu="view"] > summary').click(); await page.locator('.work-menu[data-menu="view"] [data-action="search"]').click();
     assert.equal(await dialog.getAttribute("data-mode"),"search");
     await box.fill("resistor");
-    await dialog.locator(".nav-palette-group").filter({hasText:/^Library$/}).waitFor();
-    assert.equal(await dialog.locator(".nav-palette-group").first().textContent(),"Top hit");
+    await dialog.locator(".nav-palette-group > span:first-child").filter({hasText:/^Library$/}).waitFor();
+    assert.equal(await dialog.locator(".nav-palette-group > span:first-child").first().textContent(),"Top hit");
     await box.press("Escape");
-    assert.equal(await page.evaluate(() => document.activeElement === AtriumNavHost.canvas()),true);
+    assert.equal(await page.evaluate(() => document.activeElement === WaffleNavHost.canvas()),true);
 
     // The contact classifier supplies a frozen world point. Further pointer motion and late provider
     // responses must never move the selection or change the target passed to a primary action.
     const claimed = await page.evaluate(() => {
-      const canvas = AtriumNavHost.canvas();
+      const canvas = WaffleNavHost.canvas();
       canvas.addEventListener("waffle-insert-request",e => e.preventDefault(),{once:true});
       const accepted = canvas.dispatchEvent(new CustomEvent("waffle-insert-request",{
-        bubbles:true,cancelable:true,detail:{source:"hold",pointerType:"touch",world:[31,27],docId:AtriumNavHost.currentId()}
+        bubbles:true,cancelable:true,detail:{source:"hold",pointerType:"touch",world:[31,27],docId:WaffleNavHost.currentId()}
       }));
-      return {accepted,open:AtriumPalette.isOpen()};
+      return {accepted,open:WafflePalette.isOpen()};
     });
     assert.deepEqual(claimed,{accepted:false,open:false});
     await page.evaluate(() => {
       window.paletteFixture = {started:{},ran:null};
-      AtriumPalette.registerProvider("fixture",{
+      WafflePalette.registerProvider("fixture",{
         entries:() => ["Alpha","Beta"].map((label,n) => ({
           key:"fixture:"+n, kind:"command",label:"Qfederation " + label,
           run:req => {window.paletteFixture.ran = {point:req.context.point,pointerType:req.context.pointerType};}
@@ -120,7 +118,7 @@ module.exports = async function paletteEngine(browser) {
         stream(req,emit) {window.paletteFixture.started[req.query] = {signal:req.signal,emit};}
       });
       document.getElementById("canvas").dispatchEvent(new CustomEvent("waffle-insert-request",{
-        bubbles:true,cancelable:true,detail:{source:"hold",pointerType:"pen",world:[73,41],docId:AtriumNavHost.currentId()}
+        bubbles:true,cancelable:true,detail:{source:"hold",pointerType:"pen",world:[73,41],docId:WaffleNavHost.currentId()}
       }));
     });
     await box.fill("qfederation");
@@ -147,12 +145,12 @@ module.exports = async function paletteEngine(browser) {
     await box.press("Enter");
     await page.waitForFunction(() => !!window.paletteFixture.ran);
     assert.deepEqual(await page.evaluate(() => window.paletteFixture.ran),{point:[73,41],pointerType:"pen"});
-    assert.equal(await page.evaluate(() => AtriumPalette.isOpen()),false);
+    assert.equal(await page.evaluate(() => WafflePalette.isOpen()),false);
 
-    if (await page.evaluate(() => AtriumLazy.modules().includes("AtriumCalculations"))) {
+    if (await page.evaluate(() => WaffleLazy.modules().includes("WaffleCalculations"))) {
       await page.locator('#document-tabs [data-kind="schematic"]').click();
       const revision = await page.evaluate(() => {
-        const h = AtriumNavHost, part = h.doc().items.find(i => i.ref === "R1");
+        const h = WaffleNavHost, part = h.doc().items.find(i => i.ref === "R1");
         h.select([part.id]); h.canvas().focus();
         Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:async value => {window.paletteFixture.copied = value;}}});
         return h.revision();
@@ -169,24 +167,24 @@ module.exports = async function paletteEngine(browser) {
         await menu.getByRole("menuitem",{name,exact:true}).waitFor();
       }
       await page.keyboard.press("Escape");
-      assert.equal(await page.evaluate(() => AtriumNavHost.revision()),revision);
+      assert.equal(await page.evaluate(() => WaffleNavHost.revision()),revision);
       await box.press("Enter");
       assert.equal(await page.evaluate(() => window.paletteFixture.copied),"330 Ω");
       await page.evaluate(() => {
-        const h = AtriumNavHost;
+        const h = WaffleNavHost;
         h.canvas().dispatchEvent(new CustomEvent("waffle-insert-request",{bubbles:true,cancelable:true,
           detail:{source:"hold",pointerType:"touch",world:[73,41],docId:h.currentId()}}));
       });
       await box.fill("50 mil in mm");
       await page.waitForFunction(() => document.querySelector("#palette .nav-palette-label")?.textContent === "1.27 mm");
       await box.press("Alt+Enter");
-      await page.waitForFunction(() => AtriumNavHost.doc().items.some(i => i.calculation && i.text === "50 mil in mm"));
-      const at = await page.evaluate(() => {const i=AtriumNavHost.doc().items.find(i => i.calculation);return [i.x,i.y];});
+      await page.waitForFunction(() => WaffleNavHost.doc().items.some(i => i.calculation && i.text === "50 mil in mm"));
+      const at = await page.evaluate(() => {const i=WaffleNavHost.doc().items.find(i => i.calculation);return [i.x,i.y];});
       assert.deepEqual(at,[73,41]);
-      await page.evaluate(() => AtriumNavHost.act("undo"));
-      assert.equal(await page.evaluate(() => AtriumNavHost.doc().items.some(i => i.calculation)),false);
+      await page.evaluate(() => WaffleNavHost.act("undo"));
+      assert.equal(await page.evaluate(() => WaffleNavHost.doc().items.some(i => i.calculation)),false);
       const saved = await page.evaluate(() => {
-        const h = AtriumNavHost, part = h.doc().items.find(i => i.ref === "R1");
+        const h = WaffleNavHost, part = h.doc().items.find(i => i.ref === "R1");
         h.select([part.id]); h.canvas().focus(); return part.value;
       });
       await canvas.press("/");
@@ -197,10 +195,10 @@ module.exports = async function paletteEngine(browser) {
       await review.getByLabel("Preferred value").selectOption("E24");
       await review.getByText("E24 preferred value").waitFor();
       await review.getByRole("button",{name:"Apply value",exact:true}).click();
-      assert.equal(await page.evaluate(() => AtriumNavHost.doc().items.find(i => i.ref === "R1").value),"330 Ω");
-      await page.evaluate(() => AtriumNavHost.act("undo"));
-      assert.equal(await page.evaluate(() => AtriumNavHost.doc().items.find(i => i.ref === "R1").value),saved);
-      if (await page.evaluate(() => AtriumLazy.modules().includes("AtriumConnectionPreview"))) await repeatedSheet(page,box);
+      assert.equal(await page.evaluate(() => WaffleNavHost.doc().items.find(i => i.ref === "R1").value),"330 Ω");
+      await page.evaluate(() => WaffleNavHost.act("undo"));
+      assert.equal(await page.evaluate(() => WaffleNavHost.doc().items.find(i => i.ref === "R1").value),saved);
+      if (await page.evaluate(() => WaffleLazy.modules().includes("WaffleConnectionPreview"))) await repeatedSheet(page,box);
     }
     assert.deepEqual(errors,[]);
   } finally {paletteModule.resolve(); paletteView.resolve(); await page.close(); await server.close();}
@@ -212,37 +210,37 @@ module.exports = async function paletteEngine(browser) {
 // the missing binding identity and changes independently of selection or project revision.
 async function repeatedSheet(page,box) {
   const fixture = await page.evaluate(async () => {
-    const h = AtriumNavHost, project = AtriumParts.example(), top = project.documents.find(d => d.kind === "schematic");
-    const child = Atrium.sheet("schematic","Amplifier channel"), def = project.library.find(d => d.id === "std-r");
-    top.items.push(AtriumSchObjects.make("sheetsymbol",[90,60],{sheet:child.id,name:"Repeat(AMP,1,2)"}));
-    const part = Atrium.instantiate(project,def,[20,20]);
+    const h = WaffleNavHost, project = WaffleParts.example(), top = project.documents.find(d => d.kind === "schematic");
+    const child = Waffle.sheet("schematic","Amplifier channel"), def = project.library.find(d => d.id === "std-r");
+    top.items.push(WaffleSchObjects.make("sheetsymbol",[90,60],{sheet:child.id,name:"Repeat(AMP,1,2)"}));
+    const part = Waffle.instantiate(project,def,[20,20]);
     part.ref = "R99"; part.value = "2k"; child.items.push(part); project.documents.push(child);
     await h.replaceProject(project,{force:true,copy:true,dirty:false});
     h.selectDocument(child.id); h.select([part.id]);
-    await AtriumLazy.need(["AtriumConnectionPreview","AtriumMultichannel"]);
-    const instances = AtriumHierarchy.instances(h.project()).instances.filter(i => i.doc.id === child.id).map(i => i.id);
-    AtriumConnectionPreview.activateInstance(child.id,instances[1]); h.canvas().focus();
+    await WaffleLazy.need(["WaffleConnectionPreview","WaffleMultichannel"]);
+    const instances = WaffleHierarchy.instances(h.project()).instances.filter(i => i.doc.id === child.id).map(i => i.id);
+    WaffleConnectionPreview.activateInstance(child.id,instances[1]); h.canvas().focus();
     return {docId:child.id,topId:top.id,instances};
   });
   assert.equal(fixture.instances.length,2);
   await page.keyboard.press("/");
-  assert.equal(await page.evaluate(() => AtriumPalette.context().instanceId),fixture.instances[1]);
+  assert.equal(await page.evaluate(() => WafflePalette.context().instanceId),fixture.instances[1]);
   await box.fill("R99.Value * 2");
   await page.waitForFunction(() => document.querySelector("#palette .nav-palette-label")?.textContent === "4 kΩ");
-  await page.evaluate(f => AtriumConnectionPreview.activateInstance(f.docId,f.instances[0]),fixture);
+  await page.evaluate(f => WaffleConnectionPreview.activateInstance(f.docId,f.instances[0]),fixture);
   await box.press("Alt+Enter");
-  assert.equal(await page.evaluate(() => AtriumNavHost.doc().items.some(i => i.calculation)),false);
-  await page.waitForFunction(id => AtriumPalette.context()?.instanceId === id &&
+  assert.equal(await page.evaluate(() => WaffleNavHost.doc().items.some(i => i.calculation)),false);
+  await page.waitForFunction(id => WafflePalette.context()?.instanceId === id &&
     document.querySelector("#palette .nav-palette-label")?.textContent === "4 kΩ",fixture.instances[0]);
   await box.press("Alt+Enter");
-  await page.waitForFunction(() => AtriumNavHost.doc().items.some(i => i.calculation));
-  const bound = await page.evaluate(() => AtriumNavHost.doc().items.find(i => i.calculation).calculation.bindings[0].target.instanceId);
+  await page.waitForFunction(() => WaffleNavHost.doc().items.some(i => i.calculation));
+  const bound = await page.evaluate(() => WaffleNavHost.doc().items.find(i => i.calculation).calculation.bindings[0].target.instanceId);
   assert.equal(bound,fixture.instances[0]);
   await page.evaluate(f => {
-    const h = AtriumNavHost; h.act("undo"); h.selectDocument(f.topId);
-    AtriumConnectionPreview.activateInstance(f.docId,f.instances[1]); h.canvas().focus();
+    const h = WaffleNavHost; h.act("undo"); h.selectDocument(f.topId);
+    WaffleConnectionPreview.activateInstance(f.docId,f.instances[1]); h.canvas().focus();
   },fixture);
   await page.keyboard.press("/");
-  assert.equal(await page.evaluate(() => AtriumPalette.context().instanceId),undefined);
+  assert.equal(await page.evaluate(() => WafflePalette.context().instanceId),undefined);
   await box.press("Escape");
 }

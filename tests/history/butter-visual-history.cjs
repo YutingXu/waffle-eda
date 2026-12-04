@@ -1,17 +1,17 @@
 "use strict";
 
 const assert = require("node:assert/strict");
-require("../../app/automation/command-broker.js");
+require("../../app/shell/commands-keymap/command-broker.js");
 for (const name of ["uuid-v7","model","proposal","undo-store","history-panel","history-edits",
     "visual-history","nav-common","history-session","selection-clipboard","paste-plan","edit-selection",
     "clip-history","butter-visualHistory"]) require(require("../support/app-source-paths.cjs").appFile(name+".js"));
-const descriptor = require("../../app/automation/descriptors/visual-history.json");
-const p = Atrium.project("Session test"), doc = p.documents[0], id = Atrium.id();
+const descriptor = require("../../app/shell/commands-keymap/descriptors/visual-history.json");
+const p = Waffle.project("Session test"), doc = p.documents[0], id = Waffle.id();
 doc.items.push({kind:"label", id, x:0, y:0, text:"Filter reference", size:2.5});
 const input = JSON.stringify(p);
 const scope = {}, byId = new Map(descriptor.commands.map(c=>[c.id,c]));
 function call(name,args={},mode) {
-  return AtriumButter.invoke(descriptor.feature,byId.get(name),args,
+  return WaffleButter.invoke(descriptor.feature,byId.get(name),args,
     {source:"mcp",scope,project:p,mode,allowWrite:true}, r=>r.result);
 }
 const write = (name,args) => call(name,args,"write");
@@ -118,8 +118,8 @@ write("session-close");
 assert.equal(JSON.stringify(p),input);
 
 async function crossDocumentPaste() {
-  require("../../app/notebook/clipboard-media.js");
-  const project=Atrium.project("Clipboard targets"), active=project.documents[0], target=Atrium.sheet("schematic","Another sheet");
+  require("../../app/packages/editor-tools/clipboard-media.js");
+  const project=Waffle.project("Clipboard targets"), active=project.documents[0], target=Waffle.sheet("schematic","Another sheet");
   project.documents.push(target);
   const ref={mediaType:"image/png",byteLength:3,sha256:"a".repeat(64)}, bytes=new Uint8Array([2,3,5]);
   const image={id:"test-image",name:"Image.png",kind:"image",asset:ref,x:0,y:0,w:3,h:2};
@@ -133,15 +133,15 @@ async function crossDocumentPaste() {
     stageAttachment:asset=>staged.push(asset),
     releaseAsset:async asset=>released.push(asset)
   };
-  globalThis.AtriumHost={notebookTransfer:async options=>{
+  globalThis.WaffleHost={notebookTransfer:async options=>{
     transfers.push(options);assert.equal(options.grant,session.grant);assert.equal(options.ownerId,target.id);
     return {assetRef:ref,assetToken:"verified-"+transfers.length,ownerId:options.ownerId};
   }};
   globalThis.File ||= class File {constructor(parts,name,{type}){this.type=type;}};
-  globalThis.AtriumLabs={butterEnabled:f=>f==="visualHistory",notebookEnabled:()=>true,notebookSignal:()=>null};
-  globalThis.AtriumLazy={need:async()=>AtriumClipboardMedia};
-  globalThis.AtriumCollabLock={guard:did=>did===target.id && locked};
-  globalThis.AtriumNavHost={
+  globalThis.WaffleLabs={butterEnabled:f=>f==="visualHistory"};
+  globalThis.WaffleLazy={need:async()=>WaffleClipboardMedia};
+  globalThis.WaffleCollabLock={guard:did=>did===target.id && locked};
+  globalThis.WaffleNavHost={
     project:()=>project, undoSteps:()=>({history:[],future:[]}), folderProject:()=>session,
     doc:()=>active, docById:id=>project.documents.find(d=>d.id===id),
     defs:()=>new Map(), edit(fn,label,touched,scope){
@@ -150,7 +150,7 @@ async function crossDocumentPaste() {
       fn();return true;
     }
   };
-  const call=(id,args)=>AtriumButter.invoke(descriptor.feature,byId.get(id),args,
+  const call=(id,args)=>WaffleButter.invoke(descriptor.feature,byId.get(id),args,
     {source:"editor",scope:project,project,mode:"write",allowWrite:true},r=>r.result);
   const copied=await call("clipboard-copy",{documentId:active.id,itemIds:[image.id]});
   const paste=()=>call("clipboard-paste",{entry:copied.id,documentId:target.id,x:10,y:20});
@@ -169,7 +169,7 @@ async function crossDocumentPaste() {
   assert.deepEqual(scopes.map(scope=>scope.documents),[[target.id],[target.id]]);
   assert.equal(active.items.length,1);
   assert.deepEqual([target.items[0].x,target.items[0].y],[10,20]);
-  AtriumClipHistory.clear(true);
+  WaffleClipHistory.clear(true);
   console.log("PASS session dependencies and reused journal offsets, explicit clipboard destination permissions and original-byte staging");
 }
 globalThis.__testDone=crossDocumentPaste().catch(e=>{console.error(e);process.exitCode=1;});

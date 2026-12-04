@@ -1,0 +1,216 @@
+/* Messages panel (WaffleMessages) and Project Options → Error Reporting (WaffleERC). */
+.msg-panel,.erc-options {
+  --msg-fatal:#d9453d;--msg-error:#e2655b;--msg-warning:var(--accent);--msg-info:var(--focus);
+  --erc-none:#3f5a3f;--erc-warning:#8a6a22;--erc-error:#94502a;--erc-fatal:#8f2f2f;
+}
+.msg-panel {
+  /* Docked like VS Code's bottom panel: it takes space in the body's flex column
+     (between the workbench and the status bar) so the editor shrinks instead of
+     being covered. */
+  position:relative;z-index:4;order:1;flex:none;height:min(30vh,280px);min-height:120px;max-height:70vh;
+  display:flex;flex-direction:column;background:var(--panel);color:var(--ink);border-top:1px solid var(--app);
+  font-size:calc(12px*var(--fs-scale));
+}
+.msg-panel[hidden] {display:none}
+.msg-grip {height:4px;flex:none;cursor:ns-resize;margin-top:-2px}
+.msg-context {color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;max-width:24ch}
+.msg-filters {display:flex;gap:1px;margin-left:6px}
+.msg-filter {display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 6px;border-radius:var(--r-sm);color:var(--muted);font:var(--fs-11) var(--font-ui);font-variant-numeric:tabular-nums}
+.msg-filter[aria-pressed=true] {background:var(--soft);color:var(--ink)}
+.msg-filter[aria-pressed=false] .msg-icon {opacity:.35}
+.msg-search {flex:none;width:150px;min-width:80px}
+.msg-extra {display:flex;align-items:center;gap:6px}
+.msg-extra:empty {display:none}
+.msg-close {font-size:var(--fs-14);line-height:1;width:22px;padding:0!important;color:var(--muted)!important}
+.msg-export {position:relative}
+.msg-export > summary {display:flex;align-items:center;list-style:none;cursor:default}
+.msg-export > summary::-webkit-details-marker {display:none}
+.msg-export > summary::after {content:"▾";margin-left:4px;font-size:var(--fs-10);color:var(--muted)}
+.msg-export-items {position:fixed;z-index:7;padding:4px;min-width:150px;border:1px solid var(--line-strong);border-radius:var(--r-sm);background:var(--chrome);box-shadow:var(--elev-2)}
+.msg-export-items button {display:block;width:100%;text-align:left;padding:4px 8px;color:var(--ink)}
+.msg-grid {flex:1;min-height:0;overflow:auto;outline:none;container-type:inline-size}
+:root[data-focus-nav=keys] .msg-grid:focus-visible {box-shadow:inset 0 0 0 1px var(--focus)}
+/* The keyboard focus can rest on the selected row (Show in Messages, the arrow keys): its ring, inside the row. */
+.msg-grid tbody tr[data-no]:focus {outline:none}
+:root[data-focus-nav=keys] .msg-grid tbody tr[data-no]:focus-visible {outline:var(--focus-w) solid var(--focus);outline-offset:calc(-1 * var(--focus-w))}
+.msg-grid table {width:100%;border-collapse:collapse;table-layout:fixed}
+.msg-grid thead th {position:sticky;top:0;z-index:1;background:var(--panel-head);border-bottom:1px solid var(--line);border-right:1px solid var(--line);padding:0;text-align:left;font-weight:500}
+.msg-grid thead button {display:block;width:100%;height:20px;padding:0 6px;text-align:left;color:var(--muted);font-size:var(--fs-11);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.msg-grid th[aria-sort=ascending] button::after {content:" ▴"}
+.msg-grid th[aria-sort=descending] button::after {content:" ▾"}
+.msg-grid th[aria-sort=ascending] button,.msg-grid th[aria-sort=descending] button {color:var(--ink)}
+.msg-grid td {height:20px;padding:0 6px;border-bottom:1px solid var(--soft);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:default}
+.msg-grid td.msg-col-time,.msg-grid td.msg-col-no {font-size:var(--fs-11);font-variant-numeric:tabular-nums;color:var(--muted)}
+.msg-grid td.msg-col-no {text-align:right}
+.msg-grid td.msg-col-class {display:flex;align-items:center;gap:4px}
+.msg-grid td.msg-col-document,.msg-grid td.msg-col-source {color:var(--muted)}
+.msg-grid.msg-with-pairs tr[data-no] td {height:max(24px,var(--ctl-h))}
+.msg-net-pair-line {display:flex;align-items:center;gap:8px}
+.msg-net-pair span {min-width:0;overflow:hidden;text-overflow:ellipsis}
+.msg-pair-toggle {flex:none;min-height:max(24px,var(--ctl-h));font-size:var(--fs-11)}
+.msg-grid td.msg-net-pair-child {padding-inline-start:16px}
+.msg-grid tbody tr:hover td {background:var(--hover)}
+.msg-grid tbody tr[aria-selected=true] td {background:var(--selection);color:var(--selection-ink)}
+.msg-grid tr.msg-empty td {color:var(--muted);padding:8px 8px;cursor:default;background:none}
+.msg-fatal .msg-col-class span,.msg-error .msg-col-class span {color:var(--msg-error)}
+.msg-warning .msg-col-class span {color:var(--msg-warning)}
+.msg-info .msg-col-class span {color:var(--msg-info)}
+.msg-grid tr[aria-selected=true] .msg-col-class span {color:inherit}
+.msg-icon {width:12px;height:12px;flex:none;overflow:visible}
+.msg-icon .msg-glyph {fill:none;stroke:var(--app);stroke-width:1.5;stroke-linecap:round}
+.msg-icon-fatal .msg-shape {fill:var(--msg-fatal)}
+.msg-icon-error .msg-shape {fill:var(--msg-error)}
+.msg-icon-warning .msg-shape {fill:var(--msg-warning);stroke:var(--msg-warning);stroke-linejoin:round}
+.msg-icon-info .msg-shape {fill:var(--msg-info)}
+/* Column widths live on <col> elements (messages.js, the user's widths); Message takes the rest. The
+   divider on a header cell's end edge resizes the column: a 6 px hit area, an accent rule while used. */
+.msg-grid thead th {position:sticky}
+.msg-col-grip {position:absolute;z-index:1;top:0;bottom:0;right:0;width:6px;cursor:col-resize;touch-action:none}
+.msg-col-grip[hidden] {display:none}
+
+/* Project Options dialog: two-pane sidebar over shared .ui-settings-group / .ui-settings-row. */
+.work-dialog.erc-options {
+  --erc-content:color-mix(in srgb,var(--panel) 70%,var(--app));
+  --ui-settings-gap:32px;
+  --ui-settings-title-size:var(--fs-16);
+  box-sizing:border-box;
+  container-type:inline-size;
+  inline-size:min(880px,var(--dialog-avail-w));
+  block-size:min(620px,var(--dialog-avail-h));
+  max-inline-size:var(--dialog-avail-w);
+  max-block-size:var(--dialog-avail-h);
+  padding:0;
+  overflow:hidden;
+  flex-direction:column;
+}
+:root[data-theme=dark] .work-dialog.erc-options {--erc-content:var(--app)}
+.erc-options[open] {display:flex}
+.erc-body {display:flex;flex:1;min-block-size:0;overflow:hidden}
+.erc-nav {
+  flex:none;inline-size:220px;box-sizing:border-box;
+  display:flex;flex-direction:column;overflow:hidden;padding:0 10px 12px;
+  background:var(--chrome);border-inline-end:1px solid var(--line);
+}
+.erc-window-head {display:flex;flex-direction:column;justify-content:center;gap:2px;flex:none;min-block-size:52px;padding:8px 8px 6px}
+.work-dialog.erc-options .erc-title {margin:0;font:600 var(--fs-13)/18px var(--font-ui);color:var(--ink)}
+.erc-project-name {font:var(--fs-11)/14px var(--font-ui);color:var(--muted);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.erc-search-box {flex:none}
+.erc-page-picker {display:none}
+.erc-page-groups {overflow:auto;min-block-size:0}
+.erc-nav ul {list-style:none;margin:0;padding:0}
+.erc-nav-label {padding:14px 8px 4px;color:var(--muted);font:600 var(--fs-11)/14px var(--font-ui)}
+.work-dialog .erc-nav .erc-nav-item {
+  --ui-control-focus:var(--focus);--ui-button-hover:var(--ui-button-fill);
+  display:flex;gap:8px;inline-size:100%;min-block-size:28px;padding:0 8px;
+  border:0;text-align:start;font-size:var(--fs-13);transition:none;
+}
+.erc-nav-item .icon {flex:none;inline-size:16px;block-size:16px;color:var(--muted)}
+.erc-nav-item span {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.erc-nav-item[aria-selected=true] .icon {color:inherit}
+
+.erc-page {flex:1;min-inline-size:0;overflow:auto;background:var(--erc-content);padding:28px 32px 32px}
+.erc-page-body {max-inline-size:600px;margin-inline:auto;display:grid;grid-template-columns:minmax(0,1fr)}
+.erc-page-body > :not(:first-child) {margin-block-start:var(--ui-settings-gap)}
+.erc-page-body > .erc-content-head + * {margin-block-start:var(--s-24)}
+.erc-content-head {display:flex;align-items:center;justify-content:space-between;gap:var(--s-12)}
+.erc-options .erc-page-title {margin:0;font:600 calc(var(--fs-20) * 1.1)/28px var(--font-ui);letter-spacing:-.01em;color:var(--ink)}
+.work-dialog .erc-page-reset {color:var(--accent-text);flex:none}
+.erc-calc-host {display:grid;grid-template-columns:minmax(0,1fr)}
+.erc-calc-host > :not(:first-child) {margin-block-start:var(--ui-settings-gap)}
+@media (hover:hover) and (pointer:fine) {
+  .work-dialog .erc-nav .erc-nav-item:not([aria-selected=true]) {--ui-button-hover:var(--hover)}
+}
+
+.erc-matrix {inline-size:auto;justify-self:start;border-collapse:separate;border-spacing:2px;margin:0 0 var(--s-16)}
+.erc-matrix th {font-weight:500;color:var(--muted);font-size:var(--fs-11);padding:2px 8px 2px 0;text-align:right;white-space:nowrap}
+.erc-matrix thead th {height:96px;vertical-align:bottom;padding:0 0 6px;width:var(--ctl-h);text-align:center}
+.erc-matrix thead th span {display:inline-block;writing-mode:vertical-rl;transform:rotate(180deg);text-align:left;line-height:1}
+.erc-matrix td {padding:0;width:var(--ctl-h);height:var(--ctl-h);line-height:0;text-align:center;vertical-align:middle}
+.erc-legend {display:flex;flex-wrap:wrap;gap:var(--s-16);color:var(--muted);font-size:var(--fs-11)}
+.erc-legend span {display:inline-flex;align-items:center;gap:var(--s-6)}
+
+.erc-calc-sheet {margin-block-start:var(--s-12)}
+.erc-calc-sheet:first-of-type {margin-block-start:0}
+.erc-calc-sheet-title {margin:0 0 var(--s-6);font:600 var(--fs-12)/18px var(--font-ui);color:var(--muted)}
+.erc-calc-table {inline-size:100%}
+.erc-calc-table td:first-child {inline-size:48px}
+.erc-calc-table td:nth-child(3) {inline-size:112px}
+.erc-calc-table td:last-child {inline-size:1%;white-space:nowrap}
+.erc-predicate {font:var(--fs-11)/1.4 var(--mono);color:var(--ink)}
+
+.work-dialog.erc-options > .erc-footer {
+  flex:none;display:flex;align-items:center;gap:var(--s-8);
+  margin:0;padding:var(--s-12) var(--s-16);
+  border-top:1px solid var(--line);background:var(--surface);
+  position:static;box-shadow:none;
+}
+.erc-footer-lead {display:flex;align-items:center;margin-inline-end:auto;min-inline-size:0}
+.work-dialog .erc-footer .erc-reset {color:var(--accent-text)}
+
+@container (max-width:680px) {
+  .erc-nav {inline-size:180px}
+  .erc-page {padding-inline:18px}
+}
+@container (max-width:560px) {
+  .erc-body {flex-direction:column}
+  .erc-nav {inline-size:auto;padding:8px 12px;border-inline-end:0;border-block-end:1px solid var(--line)}
+  .erc-window-head {min-block-size:32px;padding:0 0 4px}
+  .erc-nav .erc-page-groups {display:none}
+  .erc-page-picker {display:grid;margin-block-start:6px}
+  .erc-page-select {inline-size:100%}
+  .erc-page {padding:16px 12px}
+  .erc-options .ui-settings-row {grid-template-columns:minmax(0,1fr)}
+  .erc-options .ui-settings-row:has(> .ui-settings-reset:not([hidden])) {grid-template-columns:minmax(0,1fr) auto}
+  .erc-options .ui-settings-row:has(> .ui-settings-help) > .ui-settings-control {grid-row:3}
+  .erc-options .ui-settings-control {grid-column:1 / -1;grid-row:3;justify-content:flex-start}
+  .erc-options .ui-settings-reset {grid-column:2;grid-row:1;align-self:center}
+  .erc-options .ui-settings-row:has(> .ui-settings-help) > .ui-settings-reset {grid-row:1 / span 2}
+}
+@media (any-pointer:coarse) {
+  .work-dialog .erc-nav .erc-nav-item {min-block-size:var(--ctl-h-touch)}
+}
+
+/* Messages › Problems and Log (messages.js): the view tabs and the hint tier (a quiet violet, as Design Insights). */
+/* One face for the whole panel: the view tabs, the counters, the chips and every row use --font-ui (no mono). */
+.msg-chips {margin-left:4px;gap:var(--s-4)}
+.msg-grid tr[data-sev=hint] .msg-col-class {color:var(--insight-ink, var(--insight))}
+.msg-grid tr[data-sev=hint] .msg-icon .msg-shape {fill:var(--insight)}
+
+/* Narrow docks (messages.js fit()). msg-compact: the header no longer fits on one line, so it wraps into
+   32 px rows (view tabs and counters, then chips and the filter field) and its actions move into ⋯.
+   msg-list: the table becomes a list, the message on a 24 px first line and class · document · source
+   on a 16 px second line, each line ending in an ellipsis rather than a clipped word. */
+.msg-more {display:none}
+.msg-compact .msg-head {flex-wrap:wrap;overflow:visible;row-gap:0;column-gap:var(--s-4);min-height:var(--chrome-tab-height);padding-block:0}
+.msg-compact .msg-head > * {margin-block:calc((var(--chrome-tab-height) - var(--ctl-h)) / 2)}
+.msg-compact .msg-head > :is(.msg-context,.ui-toolbar-spacer,button:not(.msg-more,.msg-close),.msg-extra,.msg-export) {display:none}
+.msg-compact .msg-head > .msg-filters {margin-left:0}
+.msg-compact .msg-filters:not(.msg-tabs,.msg-chips) .msg-filter {gap:var(--s-2);padding:0 var(--s-4)}
+.msg-compact .msg-more {display:inline-flex;margin-left:auto;padding:0;width:var(--ctl-h);height:var(--ctl-h)}
+.msg-compact .msg-head > .msg-chips {order:1;flex-wrap:wrap}
+.msg-compact .msg-head > .msg-search {order:2;flex:1 1 100%;width:auto;min-width:0}
+.msg-compact .msg-hint {display:none}
+.msg-compact .msg-foot > span:first-child {min-width:0;overflow:hidden;text-overflow:ellipsis}
+
+.msg-list .msg-grid {container-type:normal}
+.msg-list .msg-grid :is(table,tbody) {display:block;width:100%}
+.msg-list .msg-grid :is(thead,colgroup) {display:none}
+.msg-list .msg-grid tbody > tr {display:block}
+.msg-list .msg-grid tbody > tr > td {display:block;height:auto;border:0}
+.msg-list .msg-grid tbody > tr[data-no] {display:grid;grid-template-columns:12px minmax(0,max-content) minmax(0,max-content) minmax(0,1fr);
+  grid-template-rows:24px 16px;column-gap:var(--s-6);align-items:center;padding:0 var(--s-8) var(--s-2);border-bottom:1px solid var(--soft)}
+.msg-list .msg-grid tbody > tr[data-no] > td {width:auto;padding:0;min-width:0;background:none}
+.msg-list .msg-grid tbody > tr[data-no] > td.msg-col-class {display:contents}
+.msg-list .msg-grid td.msg-col-class > .msg-icon {grid-area:1/1}
+.msg-list .msg-grid td.msg-col-class > span {grid-area:2/2;font-size:var(--fs-11);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* contain: the message's width does not stretch the second line's columns. */
+.msg-list .msg-grid td.msg-col-text {grid-area:1/2/2/-1;contain:inline-size}
+.msg-list .msg-grid td.msg-col-document {grid-area:2/3;font-size:var(--fs-11)}
+.msg-list .msg-grid td.msg-col-source {grid-area:2/4;font-size:var(--fs-11)}
+.msg-list .msg-grid td:is(.msg-col-document,.msg-col-source):not(:empty)::before {content:"· "}
+.msg-list .msg-grid td:is(.msg-col-time,.msg-col-no) {display:none}
+.msg-list .msg-grid td.msg-net-pair-child {padding-inline-start:var(--s-12)}
+.msg-list .msg-grid tbody > tr[data-no]:hover {background:var(--hover)}
+.msg-list .msg-grid tbody > tr[aria-selected=true] {background:var(--selection);color:var(--selection-ink)}
+.msg-list .msg-grid tbody > tr[aria-selected=true] td {color:inherit}
+.msg-list .msg-grid tr.msg-empty td {padding:var(--s-8)}

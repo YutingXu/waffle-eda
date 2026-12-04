@@ -1,7 +1,7 @@
 "use strict";
 // Independent minimal reader for KiCad 6+ boards (.kicad_pcb): the test oracle.
 //
-// It shares no code with app/formats/import-kicad.js or app/formats/sexpr.js. It reads only the copper the
+// It shares no code with app/packages/import-export-kicad/import-kicad.js or app/shared/parsers/sexpr.js. It reads only the copper the
 // end-to-end suite compares (pads with shape and corner ratio, segments, arcs, vias, zones),
 // footprint placement, pad nets and the Edge.Cuts outline. KiCad's frame is millimetres with
 // Y down; angles in the file are counter-clockwise as seen on screen. The rows it returns use
@@ -186,4 +186,9 @@ function chainOutline(pieces) {
   return rings.sort((x, y) => area(y) - area(x))[0] || [];
 }
 
-module.exports = {parse, readBoard, copper, padNetGroups, outline, chainOutline, circle};
+// KiCad text escapes ({slash}, {dblquote}, ...) and overbar markup (~{...}).
+const ESC = {dblquote:'"', quote:"'", lt:"<", gt:">", backslash:"\\", slash:"/", bar:"|", comma:",", colon:":", space:" ", dollar:"$", tab:"\t", return:"\n", brace:"{"};
+const unescape = s => String(s ?? "").replace(/\{(dblquote|quote|lt|gt|backslash|slash|bar|comma|colon|space|dollar|tab|return|brace)\}/g, (_, k) => ESC[k]);
+const plain = s => unescape(String(s ?? "").replace(/~\{([^}]*)\}/g, "$1"));
+
+module.exports = {parse, readBoard, copper, padNetGroups, outline, chainOutline, circle, unescape, plain};

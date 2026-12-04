@@ -1,10 +1,10 @@
 "use strict";
 const assert=require("node:assert/strict");
-require("../../app/core/model.js");
-require("../../app/library/parts.js");
-require("../../app/schematic/blocks.js");
-const A=Atrium, B=AtriumBlocks;
-const project=AtriumParts.example(), board=project.documents[1];
+require("../../app/kernel/model/model.js");
+require("../../app/packages/library/parts.js");
+require("../../app/packages/schematic-authoring/blocks.js");
+const A=Waffle, B=WaffleBlocks;
+const project=WaffleParts.example(), board=project.documents[1];
 const defs=new Map(project.library.map(d=>[d.id,d]));
 const original=JSON.stringify(project);
 const area=[[-1,-1],[37,23]];

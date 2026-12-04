@@ -20,12 +20,12 @@ async function run() {
       <div id="popover" class="ui-popover" hidden><button>Options</button></div>
       <div id="document-tabs"></div><div id="canvas-stage"></div>
     `);
-    for (const file of ["style.css", "editor/polish.css", "ui/controls.css"]) await page.addStyleTag({path:path.join(app,file)});
-    for (const file of ["ui/motion.js", "ui/surface-motion.js"]) await page.addScriptTag({path:path.join(app,file)});
+    for (const file of ["style.css", "shell/workbench/polish.css", "shell/ui/controls.css"]) await page.addStyleTag({path:path.join(app,file)});
+    for (const file of ["shell/ui/motion.js", "shell/ui/surface-motion.js"]) await page.addScriptTag({path:path.join(app,file)});
     const result = await page.evaluate(async () => {
       const dialog = document.getElementById("surface"), opener = document.getElementById("opener");
       const file = document.getElementById("file"), edit = document.getElementById("edit");
-      const pop = document.getElementById("popover"), M = AtriumSurfaceMotion;
+      const pop = document.getElementById("popover"), M = WaffleSurfaceMotion;
       const motion = element => element.getAnimations().find(effect => effect.constructor === Animation);
       const read = element => Number(getComputedStyle(element).opacity);
       const settle = () => new Promise(resolve => setTimeout(resolve, 250));
@@ -101,7 +101,7 @@ async function run() {
     assert.equal(result.menuIn, 120);
     assert.equal(result.menuOut, 80);
 
-    await page.addScriptTag({path:path.join(app,"editor/workbench.js")});
+    await page.addScriptTag({path:path.join(app,"shell/workbench/workbench.js")});
     const workbench = await page.evaluate(() => {
       delete document.documentElement.dataset.motion;
       const menus = [...document.querySelectorAll(".work-menu")], [file, edit] = menus;
@@ -111,7 +111,7 @@ async function run() {
       edit.querySelector("summary").click();
       const states = menus.map(menu => [menu.open, menu.querySelector("summary").getAttribute("aria-expanded"),
         menu.querySelector(".menu-items").getAnimations().length]);
-      AtriumWorkbench.dismiss();
+      WaffleWorkbench.dismiss();
       return {entering, states};
     });
     assert.ok(workbench.entering > 0);
@@ -163,10 +163,10 @@ async function run() {
     assert.deepEqual(reduced, {scales:false, fading:true, closed:true, focused:"opener"});
 
     await page.emulateMedia({reducedMotion:"no-preference"});
-    await page.addStyleTag({path:path.join(app,"ui/components.css")});
-    await page.addScriptTag({path:path.join(app,"editor/nav-common.js")});
+    await page.addStyleTag({path:path.join(app,"shell/ui/components.css")});
+    await page.addScriptTag({path:path.join(app,"shell/workbench/nav-common.js")});
     const toast = await page.evaluate(async () => {
-      const toast = AtriumToast.show("Design rule check complete", {ms:200});
+      const toast = WaffleToast.show("Design rule check complete", {ms:200});
       const transition = property => toast.getAnimations().find(effect => effect.transitionProperty === property);
       const tracks = (phase, properties) => properties.map(property => {
         const animation = transition(property);
@@ -184,7 +184,7 @@ async function run() {
       };
       const properties = ["transform", "opacity"];
       const enter = tracks("entrance", properties), inMs = durations(enter);
-      const reused = AtriumToast.show("Design rule check finished", {ms:200}) === toast &&
+      const reused = WaffleToast.show("Design rule check finished", {ms:200}) === toast &&
         properties.every((property, index) => transition(property) === enter[index]);
       const height = toast.getBoundingClientRect().height;
       const start = sample(enter, 0);

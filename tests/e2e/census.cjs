@@ -27,16 +27,16 @@
 //   FIXTURES                    [{id, files:[repository-relative paths], translator?}]
 //   census(files)               -> [{kind, id, fields:{name: value}}]   files: [{name, bytes}]
 //   account(entries, imported, files) -> [{id, pass, gating, metric, detail}]
-// where imported is AtriumTranslators.import's result ({model, report, provenance}). Row ids are
+// where imported is WaffleTranslators.import's result ({model, report, provenance}). Row ids are
 // "<kind>" for the objects of a kind and "<kind>.<field>" for one field of them, with metric
 // {source, held, reported, outside, lost, unmapped?, unplaced?} and the first failing ones in detail.
 // A row passes when lost and unmapped are both zero.
 //
-//   node tests/e2e/census.cjs [--verbose] [--json OUT] [--update-known] [--only FORMAT|FIXTURE ...]
+//   node tests/e2e/census.cjs [--tier fast|full] [--cache DIR] [--verbose] [--json OUT] [--update-known] [--only FORMAT|FIXTURE ...]
 // Exit status 1 when a gating row fails that census-known-failures.json does not list, or a listed
 // one now passes. --update-known rewrites that list from this run (every fixture; not with --only):
 // read the difference before committing it. Prepare app assets first with python3 scripts/prepare-assets.py.
-const fs = require("node:fs"), path = require("node:path");
+const fs = require("node:fs"), os = require("node:os"), path = require("node:path");
 const root = path.join(__dirname, "../..");
 require("./modules.cjs").load(root);
 
@@ -48,8 +48,11 @@ require("./modules.cjs").load(root);
   if (got.map(r => r.object + "=" + r.id).join(" ") !== "a#0=x a#1=p a#2=q a#3=r b=s") throw Error("census-report.cjs no longer unpacks grouped report references.");
 }
 
-const FORMATS = ["kicad", "altium", "eagle"];
-const args = process.argv.slice(2), flag = name => { const i = args.indexOf(name); return i < 0 ? null : args.splice(i, 2)[1]; };
+const FORMATS = ["kicad", "altium", "eagle", "kicad-sch", "altium-sch"];
+const args = process.argv.slice(2), flag = (name, def = null) => { const i = args.indexOf(name); return i < 0 ? def : args.splice(i, 2)[1]; };
+const tier = flag("--tier", "fast");
+if (tier !== "fast" && tier !== "full") { console.error("Unknown --tier: " + tier); process.exit(2); }
+const cacheDir = path.resolve(flag("--cache", path.join(os.homedir(), ".cache/waffle/altium-fidelity")));
 const jsonOut = flag("--json"), verbose = args.includes("--verbose") && !!args.splice(args.indexOf("--verbose"), 1);
 const update = args.includes("--update-known") && !!args.splice(args.indexOf("--update-known"), 1);
 const only = args[0] === "--only" ? new Set(args.slice(1)) : null;
@@ -57,18 +60,45 @@ const knownFile = path.join(__dirname, "census-known-failures.json"), knownList 
 const known = knownList.failures;
 if (update && only) { console.error("--update-known rewrites the whole list; run it without --only."); process.exit(2); }
 
+function cachedCorpusFixtures(format) {
+  if (tier !== "full") return [];
+  const corpus = JSON.parse(fs.readFileSync(path.join(__dirname, "corpus.json"), "utf8")).projects;
+  const altium = new Map(JSON.parse(fs.readFileSync(path.join(root, "tests/altium-fidelity/fixtures.json"), "utf8")).projects.map(p => [p.id, p]));
+  const out = [];
+  for (const entry of corpus) {
+    const p = entry.fixtures === "altium-fidelity" ? {translator: "altium", ...altium.get(entry.id)} : entry;
+    if (p.translator !== format) continue;
+    const rawItems = p.translator === "altium"
+      ? (p.assets || []).flatMap(a => a.members || [a])
+      : (p.files || []);
+    const files = rawItems
+      .filter(m => m.role === "source")
+      .map(m => path.join(cacheDir, p.id, p.revision, path.basename(m.path || decodeURIComponent(new URL(m.url).pathname))));
+    out.push({id: p.id, translator: p.translator, absFiles: files});
+  }
+  return out;
+}
+
 let status = 0;
 const reports = [];
 for (const format of FORMATS) {
   const file = path.join(__dirname, "census-" + format + ".cjs");
   if (!fs.existsSync(file)) continue;
   const Census = require(file);
-  for (const fixture of Census.FIXTURES) {
+  const fixtures = [
+    ...Census.FIXTURES.map(f => ({...f, absFiles: f.files.map(rel => path.join(root, rel))})),
+    ...cachedCorpusFixtures(format),
+  ];
+  for (const fixture of fixtures) {
     if (only && !only.has(format) && !only.has(fixture.id)) continue;
-    const files = fixture.files.map(f => ({name:path.basename(f), bytes:new Uint8Array(fs.readFileSync(path.join(root, f)))}));
+    if (fixture.absFiles.some(f => !fs.existsSync(f))) {
+      console.log("SKIP  " + format + " " + fixture.id + " (not cached in " + cacheDir + ")");
+      continue;
+    }
+    const files = fixture.absFiles.map(f => ({name:path.basename(f), bytes:new Uint8Array(fs.readFileSync(f))}));
     let rows;
     try {
-      const imported = AtriumTranslators.import(files, {name:fixture.id, source_rules:"use", ...(fixture.translator ? {translator:fixture.translator} : {})});
+      const imported = WaffleTranslators.import(files, {name:fixture.id, source_rules:"use", ...(fixture.translator ? {translator:fixture.translator} : {})});
       rows = Census.account(Census.census(files), imported, files);
     } catch (error) {
       rows = [{id:"census", pass:false, gating:true, metric:{error:String(error?.stack || error).split("\n").slice(0, 2).join(" | ").slice(0, 300)}, detail:[]}];

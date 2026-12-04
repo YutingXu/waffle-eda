@@ -1,10 +1,10 @@
 "use strict";
-// AtriumFieldSolver (2D finite-difference quasi-static solver) against exact and
-// published reference values, and against the closed-form AtriumImpedance models.
+// WaffleFieldSolver (2D finite-difference quasi-static solver) against exact and
+// published reference values, and against the closed-form WaffleImpedance models.
 const assert=require("node:assert/strict");
-require("../../app/analysis/impedance.js");
-require("../../app/analysis/field-solver.js");
-const F=AtriumFieldSolver,I=AtriumImpedance,mil=.0254;
+require("../../app/packages/impedance/impedance.js");
+require("../../app/packages/impedance/field-solver.js");
+const F=WaffleFieldSolver,I=WaffleImpedance,mil=.0254;
 const near=(a,b,rel,m)=>assert.ok(Math.abs(a-b)<=Math.abs(b)*rel,(m?m+": ":"")+a+" vs "+b+" (±"+(rel*100)+"%)");
 const ok=r=>{assert.ok(r.ok,r.error);return r;};
 
@@ -25,7 +25,7 @@ for(const [w,s] of [[.2,.1],[.5,.3],[1,.5]]){
 }
 // Wheeler (1978) thick-strip stripline (stated within 0.5 % for w/(b-t) > 0.1).
 for(const [w,t] of [[.2,.05],[.5,.1],[1,.2]])near(ok(F.solve({structure:"stripline",w,h1:(1-t)/2,h2:(1-t)/2,t,er:1})).z,I.models.stripWheeler(w,1,t),.015,"Wheeler thick w="+w+" t="+t);
-// Kirschning & Jansen (1984) coupled microstrip (t = 0) via AtriumImpedance.
+// Kirschning & Jansen (1984) coupled microstrip (t = 0) via WaffleImpedance.
 for(const [u,g,er] of [[.5,.5,4.3],[1,.3,4.3],[2,1,9.8],[.3,2,2.2]]){
   const c=F.compare({structure:"microstrip",w:u*.2,h:.2,s:g*.2,er});
   near(c.solver.zodd,c.closedForm.zodd,.02,"KJ odd u="+u);near(c.solver.zeven,c.closedForm.zeven,.02,"KJ even u="+u);
@@ -33,7 +33,7 @@ for(const [u,g,er] of [[.5,.5,4.3],[1,.3,4.3],[2,1,9.8],[.3,2,2.2]]){
   assert.ok(Math.abs(c.deltaPct.z)<2);
   assert.ok(c.solver.kb>0&&c.solver.kb<.5&&c.solver.kf<0,"microstrip FEXT is negative");
 }
-// Conductor-backed CPW (Ghione & Naldi, Wadell 3.4.3) via AtriumImpedance.
+// Conductor-backed CPW (Ghione & Naldi, Wadell 3.4.3) via WaffleImpedance.
 for(const [w,g,h] of [[.3,.15,.2],[.2,.1,.4],[.5,.2,.2]]){const c=F.compare({structure:"cpwg",w,g,h,er:4.3});near(c.solver.z,c.closedForm.z,.05,"CPWG w="+w);}
 // Solder mask lowers Z0 by 1-4 % (Polar AP8155); an etched (trapezoidal) strip has a higher Z0.
 {

@@ -23,7 +23,7 @@ except (ImportError, ValueError) as error:
 
 ERRORS = """window.__errs=[];addEventListener("error",e=>__errs.push(e.message+" @"+(e.filename||"").split("/").pop()+":"+e.lineno));
 addEventListener("unhandledrejection",e=>__errs.push("rejection: "+(e.reason&&e.reason.message||e.reason)));"""
-PROBE = """JSON.stringify({model:typeof Atrium==="object",host:typeof AtriumHost==="object",
+PROBE = """JSON.stringify({model:typeof Waffle==="object",host:typeof WaffleHost==="object",
 actions:document.querySelectorAll("[data-action]").length,errors:window.__errs||["no error hook"]})"""
 
 result = {}

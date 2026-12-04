@@ -45,7 +45,7 @@ function instrumentCallbacks() {
 // readback separate. Settle windows begin when the final synthetic input dispatch
 // returns. Each wrapped callback whose start is in the window contributes one sample.
 async function measureZoomSettle({bursts, events, quietMs, renderer, prepare}) {
-  const H = AtriumNavHost, view = H.view(), canvas = H.canvas(), I = view.internals(), G = globalThis.AtriumCanvasGPU;
+  const H = WaffleNavHost, view = H.view(), canvas = H.canvas(), I = view.internals(), G = globalThis.WaffleCanvasGPU;
   const wait = ms => new Promise(resolve => window.__rawTimeout(resolve, ms));
   const r = canvas.getBoundingClientRect();
   const x = r.width * .45, y = r.height * .55;
@@ -103,10 +103,10 @@ async function measureZoomSettle({bursts, events, quietMs, renderer, prepare}) {
             throw Error("Invalid GPU work counter: retainedFrames");
           work.gpu.retainedFrames = delta;
         }
-        for (const key of ["textSliceRows", "wideSliceRows", "textSliceWorkMs", "wideSliceWorkMs"]) {
+        for (const key of ["settleWorkMs", "wideWorkMs"]) {
           if (!(key in before) && !(key in after)) continue;
           const delta = after[key] - before[key];
-          if (!Number.isFinite(delta) || delta < 0) throw Error("Invalid text raster work counter: " + key);
+          if (!Number.isFinite(delta) || delta < 0) throw Error("Invalid settle work counter: " + key);
           work.gpu[key] = delta;
         }
       }
@@ -129,15 +129,15 @@ async function measureZoomSettle({bursts, events, quietMs, renderer, prepare}) {
 // backend. Check the frame delivered at rest against a forced exact render at
 // the same camera. The measurements above finish before any readback here.
 async function visibleSettledLettering() {
-  const G = AtriumCanvasGPU, canvas = document.createElement("canvas");
+  const G = WaffleCanvasGPU, canvas = document.createElement("canvas");
   const wait = ms => new Promise(resolve => window.__rawTimeout(resolve, ms));
   canvas.style.cssText = "position:fixed;left:10px;top:10px;width:420px;height:280px";
   document.body.append(canvas);
-  const view = AtriumCanvas.create(canvas), I = view.internals();
-  const doc = Atrium.sheet("pcb", "Zoom lettering witness"), defs = new Map();
+  const view = WaffleCanvas.create(canvas), I = view.internals();
+  const doc = Waffle.sheet("pcb", "Zoom lettering witness"), defs = new Map();
   doc.items = [{id:"zoom-lettering",kind:"label",x:0,y:0,text:"ZOOM INK",layer:"Silk",size:1.5,width:.16,justify:"center"}];
   const options = {reuseBase:false, grid:false, origin:false, showUnrouted:false};
-  const [red, green, blue] = AtriumPCBAppearance.color("Silk").slice(1).match(/../g).map(channel => parseInt(channel,16));
+  const [red, green, blue] = WafflePCBAppearance.color("Silk").slice(1).match(/../g).map(channel => parseInt(channel,16));
   const backend = typeof G.perfCounters === "function" ? "retained" : "legacy";
   const work = counters => counters && [counters.labelBuilds,counters.labelRasterizations,
     counters.labelTextureUploads,counters.labelBufferUploads,counters.wholeTextBandUploads];

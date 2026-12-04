@@ -1,5 +1,5 @@
 "use strict";
-// Motion system (app/editor/editor-motion.js, docs/motion.md): the JS tokens match style.css, the
+// Motion system (app/shell/workbench/editor-motion.js, docs/motion.md): the JS tokens match style.css, the
 // Full / Reduced / Off levels (data-motion and the system setting), easing curves, the shared frame
 // loop (interruptible, lands at once when Off, idle when nothing animates), canvas feedback and CSS.
 // Runs under Node and JavaScriptCore (scripts/test-jsc.sh motion).
@@ -25,11 +25,11 @@ function run(ms = 16, max = 200) {
   return n;
 }
 
-// ---- a stand-in editor host (AtriumNavHost) ------------------------------------------------------
+// ---- a stand-in editor host (WaffleNavHost) ------------------------------------------------------
 const listeners = {}, renderers = [];
 let overlayFrames = 0, selection = [];
 const box = (d, defs, i) => (Number.isFinite(i.x) ? [i.x, i.y, i.x + 2, i.y + 1] : null);
-globalThis.AtriumNavCommon = {itemBox: box, union: (a, b) => (!a ? b : !b ? a : [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])])};
+globalThis.WaffleNavCommon = {itemBox: box, union: (a, b) => (!a ? b : !b ? a : [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])])};
 const board = {id: "pcb1", kind: "pcb", items: [{id: "a", kind: "track", x: 0, y: 0}, {id: "b", kind: "part", x: 5, y: 5}]};
 let current = board;
 const host = {
@@ -38,15 +38,15 @@ const host = {
   doc: () => current, defs: () => new Map(), selection: () => selection, drag: () => null, liveRoute: () => null,
   canvas: () => null, view: () => ({camera: () => ({cx: 0, cy: 0, scale: 1})}), redrawOverlay: () => { overlayFrames++; },
 };
-globalThis.AtriumNavHost = host;
+globalThis.WaffleNavHost = host;
 const emit = (t, detail) => { for (const f of listeners[t] || []) f(detail); };
 
-require("../../app/editor/editor-motion.js");
-const M = globalThis.AtriumMotion;
+require("../../app/shell/workbench/editor-motion.js");
+const M = globalThis.WaffleMotion;
 
 const cssArg = process.argv.indexOf("--css-files");
 const styles = readStyles(path.join(__dirname, "../../app"), cssArg < 0 ? undefined : process.argv.slice(cssArg + 1));
-assert.ok(styles.has("style.css") && styles.has("ui/controls.css"), "scan includes root and nested app stylesheets");
+assert.ok(styles.has("style.css") && styles.has("shell/ui/controls.css"), "scan includes root and nested app stylesheets");
 
 // ---- token contract and safeguards for app/**/*.css -----------------------------------------------
 {
@@ -64,8 +64,8 @@ assert.ok(styles.has("style.css") && styles.has("ui/controls.css"), "scan includ
   for (const [name, target] of Object.entries(curves)) assert.deepEqual(numbers(token("ease-" + name)), target, "--ease-" + name);
   for (const name of ["accelerate", "spring"]) assert.equal(token("ease-" + name), "var(--ease-decelerate)", "--ease-" + name + " aliases ease-out");
   for (const [name, target] of Object.entries({...curves, accelerate:curves.decelerate, spring:curves.decelerate})) {
-    assert.deepEqual([...M.EASES[name]], target, "AtriumMotion.EASES." + name);
-    assert.deepEqual(numbers(M.cssEase(name)), target, "AtriumMotion.cssEase(" + name + ")");
+    assert.deepEqual([...M.EASES[name]], target, "WaffleMotion.EASES." + name);
+    assert.deepEqual(numbers(M.cssEase(name)), target, "WaffleMotion.cssEase(" + name + ")");
   }
   assert.deepEqual(roots.map(rule => rule.property).filter(name => name.startsWith("--ease-")).sort(),
     ["--ease-accelerate", "--ease-decelerate", "--ease-drawer", "--ease-spring", "--ease-standard"], "one set of shared curves");
@@ -127,11 +127,11 @@ assert.ok(styles.has("style.css") && styles.has("ui/controls.css"), "scan includ
   // The library's checkbox tick and radio dot may grow with background-size (an input has no pseudo-element
   // to scale); nothing else may, and the segmented thumb and the switch knob move with clip-path and transform.
   const glyphRule = ":where(.ui-checkbox,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,#inspector) input[type=checkbox]:not([role=switch],[data-checkbox-cells] input),:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,#inspector) input[type=radio]:not(.ui-segmented input,.ui-choice input,.thp-swatch input,.thg-card input),.ui-radio)";
-  assert.deepEqual(motionProblems(new Map([["ui/controls.css", tokensForFixtures +
+  assert.deepEqual(motionProblems(new Map([["shell/ui/controls.css", tokensForFixtures +
     `${glyphRule} {--ui-check-time:calc(140ms * var(--motion-move));transition:background-color var(--ui-check-time),background-size var(--ui-check-time)}`]])),
     [], "the library's input glyphs grow with background-size");
-  for (const [file, css] of [["ui/controls.css", ".ui-chip {transition:background-size 140ms}"], ["feature.css", `${glyphRule} {transition:background-size 140ms}`],
-    ["ui/controls.css", `${glyphRule} {transition:background-position 140ms}`], ["ui/controls.css", ".ui-segmented::before {transition:left 160ms,width 160ms}"]]) {
+  for (const [file, css] of [["shell/ui/controls.css", ".ui-chip {transition:background-size 140ms}"], ["feature.css", `${glyphRule} {transition:background-size 140ms}`],
+    ["shell/ui/controls.css", `${glyphRule} {transition:background-position 140ms}`], ["shell/ui/controls.css", ".ui-segmented::before {transition:left 160ms,width 160ms}"]]) {
     assert.match(motionProblems(new Map([[file, css]])).join("\n"), /transition property (background-size|background-position|left) is forbidden/, file + " " + css);
   }
   assert.match(motionProblems(new Map([["ungated.css", "@keyframes move {from {translate:0 calc(5% * var(--motion-move, 1))}}"]])).join("\n"),
@@ -145,25 +145,25 @@ assert.ok(styles.has("style.css") && styles.has("ui/controls.css"), "scan includ
   ]) assert.match(inspect(bad), diagnostic, bad);
   assert.equal(inspect(".ui-segmented::before {--time:calc(160ms * var(--motion-move));transition:clip-path var(--time),opacity 140ms}"), "",
     "a clip-path scaled by --motion-move through a variable");
-  assert.match(motionProblems(new Map([["ui/controls.css", `${glyphRule} {transition:background-size calc(140ms * var(--motion-move))}`]])).join("\n"),
+  assert.match(motionProblems(new Map([["shell/ui/controls.css", `${glyphRule} {transition:background-size calc(140ms * var(--motion-move))}`]])).join("\n"),
     /moves in a transition/, "--motion-move scaling needs both preference paths to set it to 0");
   // The shipped rules pass, and each loses its Reduced path when its --motion-move factor is dropped.
-  if (styles.has("style.css") && styles.has("ui/controls.css")) {
-    const controls = styles.get("ui/controls.css");
-    const shipped = new Map([["style.css", styles.get("style.css")], ["ui/controls.css", controls]]);
+  if (styles.has("style.css") && styles.has("shell/ui/controls.css")) {
+    const controls = styles.get("shell/ui/controls.css");
+    const shipped = new Map([["style.css", styles.get("style.css")], ["shell/ui/controls.css", controls]]);
     assert.deepEqual(motionProblems(shipped), [], "the shipped segmented slide and input glyphs pass");
     for (const [from, to, subject] of [
       ["transition:clip-path calc(var(--motion-toggle) * var(--motion-move))", "transition:clip-path var(--motion-toggle)", /\.ui-segmented\[data-sliding=go\]::before moves in a transition/],
       ["--ui-check-time:calc(var(--motion-fast) * var(--motion-move))", "--ui-check-time:var(--motion-fast)", /\.ui-radio\) moves in a transition/],
     ]) {
-      assert.ok(controls.includes(from), "ui/controls.css still has " + from);
-      const mutated = new Map(shipped).set("ui/controls.css", controls.replace(from, to));
+      assert.ok(controls.includes(from), "shell/ui/controls.css still has " + from);
+      const mutated = new Map(shipped).set("shell/ui/controls.css", controls.replace(from, to));
       assert.match(motionProblems(mutated).join("\n"), subject, "dropping --motion-move from " + from);
     }
   }
 
   // Decision 1 (2026-11-23): loading indicators may loop past 300 ms; Reduced and the system setting hold them still.
-  const loaderCss = body => motionProblems(new Map([["ui/components.css", tokensForFixtures + "\n" + body]])).join("\n");
+  const loaderCss = body => motionProblems(new Map([["shell/ui/components.css", tokensForFixtures + "\n" + body]])).join("\n");
   const still = `:root[data-motion=reduce] :is(.ui-spinner) {animation:none}
     @media (prefers-reduced-motion: reduce) {:is(.ui-spinner) {animation:none}}`;
   assert.equal(loaderCss(`:is(.ui-spinner) {animation:spin 800ms linear infinite} @keyframes spin {to {rotate:1turn}} ${still}`), "",
@@ -310,7 +310,7 @@ assert.ok(styles.has("style.css") && styles.has("ui/controls.css"), "scan includ
 // ---- the optional guide retargets its visible rectangle and immediate placement cancels it -------
 {
   assert.equal(M.butterEnabled(),false);
-  globalThis.AtriumLabs = {butterEnabled: feature => feature === "motion"};
+  globalThis.WaffleLabs = {butterEnabled: feature => feature === "motion"};
   assert.equal(M.butterEnabled(),true);
   const element = {style:{transformOrigin:"center"}}, box = left => ({left,top:0,width:120,height:30});
   const left = () => parseFloat(element.style.left) + Number(/translate\(([-\d.]+)px/.exec(element.style.transform)?.[1] ?? 0);
@@ -327,7 +327,7 @@ assert.ok(styles.has("style.css") && styles.has("ui/controls.css"), "scan includ
   assert.equal(frames.length,0);
   M.placeBox(element,null);
   assert.equal(element.style.transformOrigin,"center");
-  delete globalThis.AtriumLabs;
+  delete globalThis.WaffleLabs;
 }
 
 // ---- theme cross-fade leaves the fallback synchronous ---------------------------------------------
@@ -388,7 +388,7 @@ assert.ok(styles.has("style.css") && styles.has("ui/controls.css"), "scan includ
   host.canvas = () => canvas;
   globalThis.document.createElement = () => ({width: 0, height: 0, getContext: () => ({clearRect() {}, drawImage() {}})});
   const patches = new Map();
-  globalThis.AtriumPolygonPour = {tiles: {patches}};
+  globalThis.WafflePolygonPour = {tiles: {patches}};
   for (const k in fx) fx[k] = null;
   current = {id: "pcb1", kind: "pcb", items: board.items, pcbDrawing: {pours: [{polygon: "p"}]}};
   emit("document"); run(16, 60); for (const k in fx) fx[k] = null;
@@ -400,20 +400,20 @@ assert.ok(styles.has("style.css") && styles.has("ui/controls.css"), "scan includ
   assert.ok(fx.fade, "without tile patches the new copper cross-fades");
   run(16, 1);
   const before = overlayFrames;
-  globalThis.AtriumPower = {efficient: () => true};
+  globalThis.WafflePower = {efficient: () => true};
   M.syncPolicy();
   assert.equal(fx.fade, null, "Efficiency removes the painted snapshot");
   assert.equal(overlayFrames, before + 1, "clearing effects requests one final overlay repaint");
   assert.equal(frames.length, 0, "Efficiency leaves no animation callbacks pending");
   M.syncPolicy();
   assert.equal(overlayFrames, before + 1, "repeating the setting needs no repaint");
-  delete globalThis.AtriumPower;
+  delete globalThis.WafflePower;
   assert.ok(M.reveal(), "the canvas can start a later effect after leaving Efficiency");
   fx.fade.start = clock;   // its first frame has drawn
   current.items = [...current.items]; emit("change", {source: "edit"});
   assert.equal(fx.fade, null, "an edit ends the cross-fade in flight");
   run(16, 60);
-  delete globalThis.AtriumPolygonPour;
+  delete globalThis.WafflePolygonPour;
 }
 
 console.log("motion: ok");

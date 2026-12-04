@@ -24,16 +24,16 @@ import re
 from board_runner import MODULES, APP, HERE
 
 for _name, _spec in {
-    "starter-library": (APP / "library/starter-library.js", ("headless", "library", "footprint-wizard"), True),
-    "netlist-text": (APP / "schematic/netlist-text.js", ("netlist", "multichannel", "signals", "erc"), False),
-    "multi-route": (APP / "pcb/multi-route.js", ("headless", "router"), True),
-    "bus-route": (APP / "pcb/bus-route.js", ("headless", "router", "multi-route", "length", "pin-swap", "query"), True),
-    "pin-swap": (APP / "pcb/pin-swap.js", ("headless", "connectivity"), True),
+    "starter-library": (APP / "packages/library/starter-library.js", ("headless", "library", "footprint-wizard"), True),
+    "netlist-text": (APP / "packages/eco-netlist/netlist-text.js", ("netlist", "multichannel", "signals", "erc"), False),
+    "multi-route": (APP / "packages/pcb-routing/multi-route.js", ("headless", "router"), True),
+    "bus-route": (APP / "packages/pcb-routing/bus-route.js", ("headless", "router", "multi-route", "length", "pin-swap", "query"), True),
+    "pin-swap": (APP / "packages/pcb-editing/pin-swap.js", ("headless", "connectivity"), True),
     "authoring": (HERE / "authoring.js", ("headless", "sch-author", "starter-library", "netlist", "eco"), False),
 }.items():
     MODULES.setdefault(_name, _spec)
 
-NEW_TOOLS = ("find_parts", "connect", "read_netlist", "validate_netlist", "export_netlist", "import_netlist", "multi_route", "route_bus")
+NEW_TOOLS = ("find_parts", "add_library_part", "connect", "read_netlist", "validate_netlist", "export_netlist", "import_netlist", "multi_route", "route_bus")
 NETLIST_FILE = re.compile(r"\.(net|csv|txt|frp)$", re.I)
 MAX_NETLIST = 32 * 2**20
 
@@ -57,12 +57,16 @@ def tools(T, edit, author, page):
     sources = {"type": "array", "items": {"enum": ["project", "starter", "builtin"]}, "minItems": 1, "uniqueItems": True,
                "description": "Where to look (default all): the project library, the starter library (about 40 generic parts) and the built-in parts."}
     out = [t for t in T if t[0] != "place_part"]
-    out.append(("find_parts", "Search the parts that place_part can use: the project library, the starter library and the built-in parts, by query and "
-                "match (value, footprint, category, prefix, pins, part number). Lists ID, source, footprint, count of schematic pins (zero for footprint-only entries), "
+    out.append(("find_parts", "Search or browse the parts that place_part can use: the project library, the starter library and the built-in parts, by optional query and "
+                "match (value, footprint, category, prefix, pins, part number); pass {} to page all matching parts. Lists ID, source, footprint, count of schematic pins (zero for footprint-only entries), "
                 "count of physical pads and any part numbers the library "
                 "already holds. Generic parts carry no part number; Waffle never invents one." + note,
                 dict(query=query, match=match, sources=sources, placeable_only={"type": "boolean", "description": "Only parts with a schematic symbol (default true)."}, **page),
                 [], "read"))
+    out.append(("add_library_part", "Copy a part from the starter library or built-in parts into the project library by def (ID or name), query, or match, without placing it on a schematic sheet. "
+                "Idempotent when the definition is already in the project library." + note,
+                dict(**{"def": {"type": "string", "minLength": 1, "maxLength": 256}}, query=query, match=match, **author),
+                [], "edit"))
     old = next(t for t in T if t[0] == "place_part")
     props = dict(old[2], query=query, match=match)
     out.append(("place_part", "Place a component on a schematic sheet. Name it with def (a library ID or name, a starter part such as starter-led-0603, "
@@ -155,6 +159,12 @@ def find_parts(au, a):
     return dict(au.js("find_parts", a, modules=("authoring",))[0], file_revision=au.server.digest)
 
 
+def add_library_part(au, a):
+    if "def" not in a and "query" not in a and "match" not in a:
+        raise ValueError("Name the part with def, or find it with query or match.")
+    return _edit(au, "add_library_part", "add_library_part", a)
+
+
 def place_part(au, a):
     if "def" not in a and "query" not in a and "match" not in a:
         raise ValueError("Name the part with def, or find it with query or match.")
@@ -226,7 +236,7 @@ def import_netlist(au, a):
     return _edit(au, "import_netlist", "import_netlist", args, body=text)
 
 
-RUN = {"read_netlist": read_netlist, "validate_netlist": validate_netlist, "find_parts": find_parts, "place_part": place_part, "connect": connect, "multi_route": multi_route, "route_bus": route_bus,
+RUN = {"read_netlist": read_netlist, "validate_netlist": validate_netlist, "find_parts": find_parts, "add_library_part": add_library_part, "place_part": place_part, "connect": connect, "multi_route": multi_route, "route_bus": route_bus,
        "export_netlist": export_netlist, "import_netlist": import_netlist}
 
 

@@ -9,7 +9,7 @@ pressed and dragged with real Input.dispatchMouseEvent events at about 120 Hz on
 lines and are routed on the drop.
 
 Main-thread work is attributed to frames: every pointer handler (window capture to window bubble),
-every re-route slice (AtriumDragReroute.probe) and every animation-frame callback (the render plus a
+every re-route slice (WaffleDragReroute.probe) and every animation-frame callback (the render plus a
 getImageData raster flush) is timed, and each piece is charged to the frame that follows it.
 
   busy        p50/p95/max ms of main-thread work per frame while dragging     budget: p95 <= 8.3 (one 120 Hz frame)
@@ -43,15 +43,15 @@ Page = _ns["Page"]
 
 SETUP = r"""(async()=>{
 for(const d of document.querySelectorAll('dialog[open]'))d.close();
-const H=AtriumNavHost;
-await AtriumLazy.need("AtriumRules");await AtriumLazy.need("AtriumRouter");
+const H=WaffleNavHost;
+await WaffleLazy.need("WaffleRules");await WaffleLazy.need("WaffleRouter");
 // QFN-48 at 0.5 mm pitch (12 a side), escapes: pad -> 0.6 mm stub -> 45° fan -> via.
 const n=12,pitch=.5,half=(n-1)*pitch/2,edge=half+1,pads=[];let k=1;
 const side=(s,f)=>{for(let i=0;i<n;i++){const [x,y,w,h]=f(i);pads.push({number:String(k++),x,y,w,h,shape:"rect",layer:"Top",side:s});}};
 side("W",i=>[-edge,-half+i*pitch,.8,.25]);side("S",i=>[-half+i*pitch,edge,.25,.8]);side("E",i=>[edge,half-i*pitch,.8,.25]);side("N",i=>[half-i*pitch,-edge,.25,.8]);
 const def={id:"perf-qfn48",name:"QFN-48",prefix:"U",pins:pads.map(p=>({number:p.number,name:"P"+p.number})),footprint:{pads:pads.map(({side,...p})=>p),shapes:[{kind:"line",layer:"Top Overlay",points:[[-3.6,-3.6],[3.6,-3.6],[3.6,3.6],[-3.6,3.6],[-3.6,-3.6]],width:.15}]}};
-const p=Atrium.project("Drag",[...AtriumParts.catalogue,def]),old=p.documents.find(x=>x.kind==="pcb");
-const {d}=makeAtriumBenchmarkBoard();p.documents=p.documents.map(x=>x===old?d:x);
+const p=Waffle.project("Drag",[...WaffleParts.catalogue,def]),old=p.documents.find(x=>x.kind==="pcb");
+const {d}=makeWaffleBenchmarkBoard();p.documents=p.documents.map(x=>x===old?d:x);
 let q=0;for(const i of d.items){if(i.kind==="part")i.pinNets={"1":"N"+(q%64),"2":"N"+((q+1)%64)};else if(i.kind!=="track")i.net="N"+(q%64);q++;}
 const cx=184,cy=137,inP=pt=>Math.abs(pt[0]-cx)<10.5&&Math.abs(pt[1]-cy)<10.5;
 d.items=d.items.filter(i=>!(i.points||[[i.x,i.y]]).some(inP));
@@ -67,20 +67,20 @@ for(const pd of pads){
 d.items.push({id:"QFN",kind:"part",def:def.id,x:cx,y:cy,angle:0,ref:"U99",pinNets});
 // A net-wide rule (Matched Lengths, batch DRC only) scoped by component class, as imported Altium boards
 // have (InXSignalClass): online DRC must not turn the drop or its Undo into a whole-board check.
-{const R=AtriumRules,set=R.migrate(R.stored(d,p)||R.defaults());
+{const R=WaffleRules,set=R.migrate(R.stored(d,p)||R.defaults());
   set.list.push({id:"perf-matched",type:"matchedLengths",name:"Matched_Components",comment:"",enabled:true,
-    priority:1+set.list.filter(r=>r.type==="matchedLengths").length,scope:AtriumDesignQueryRecord.selector("componentclass","All Components"),tolerance:.5,withinPair:false,pairTolerance:.1});
+    priority:1+set.list.filter(r=>r.type==="matchedLengths").length,scope:WaffleDesignQueryRecord.selector("componentclass","All Components"),tolerance:.5,withinPair:false,pairTolerance:.1});
   R.store(d,p,set);}
 await H.replaceProject(p,{force:true});H.selectDocument(d.id);await new Promise(r=>setTimeout(r,400));
-await AtriumLazy.need("AtriumRouter");
+await WaffleLazy.need("WaffleRouter");
 // Whole-board online checks (every local type on the edited board itself, not a neighbourhood sub-board).
-{const R=AtriumRules,drc=R.drc;window.__full=0;R.drc=function(doc,defs,rules,o){if(doc===H.doc()&&o?.types?.includes("clearance"))__full++;return drc.apply(this,arguments);};}
+{const R=WaffleRules,drc=R.drc;window.__full=0;R.drc=function(doc,defs,rules,o){if(doc===H.doc()&&o?.types?.includes("clearance"))__full++;return drc.apply(this,arguments);};}
 window.__lt=[];try{new PerformanceObserver(l=>{for(const e of l.getEntries())__lt.push([e.startTime,e.duration]);}).observe({type:"longtask"});}catch{}
 const c=H.canvas(),ctx=c.getContext("2d"),raf=window.requestAnimationFrame.bind(window);
 window.__ev=[];window.__f=[];window.__sl=[];window.__live=[];
 addEventListener("pointermove",e=>{window.__h0=performance.now();},true);
 addEventListener("pointermove",e=>{if(window.__h0!=null)__ev.push([__h0,performance.now()-__h0]);window.__h0=null;});
-AtriumDragReroute.probe=(t0,ms)=>__sl.push([t0,ms]);
+WaffleDragReroute.probe=(t0,ms)=>__sl.push([t0,ms]);
 window.requestAnimationFrame=cb=>raf(ts=>{const t0=performance.now();cb(ts);ctx.getImageData(0,0,1,1);const t1=performance.now();__f.push([t0,t1-t0,ts]);
   const dr=H.drag?.();const pv=dr?.reroute?.preview?.();if(pv)__live.push([pv.routed,pv.rubber,pv.stale]);});
 return JSON.stringify({at:[cx,cy],tracks:48});})()"""
@@ -105,17 +105,17 @@ def run(tmp):
     p = Page("file://" + tmp + "/drag.html", tmp)
     try:
         for _ in range(100):
-            if p.eval("!!globalThis.AtriumNavHost&&typeof makeAtriumBenchmarkBoard==='function'"): break
+            if p.eval("!!globalThis.WaffleNavHost&&typeof makeWaffleBenchmarkBoard==='function'"): break
             time.sleep(.1)
         time.sleep(1.5)
         site = json.loads(p.eval(SETUP))
         scale = float(os.environ.get("DRAG_SCALE", 24))
-        p.eval("(()=>{const H=AtriumNavHost,v=H.view();v.restoreCamera({...v.camera(),cx:%f,cy:%f,scale:%f});H.select(['QFN']);H.redraw();return 1;})()" % (site["at"][0], site["at"][1], scale))
+        p.eval("(()=>{const H=WaffleNavHost,v=H.view();v.restoreCamera({...v.camera(),cx:%f,cy:%f,scale:%f});H.select(['QFN']);H.redraw();return 1;})()" % (site["at"][0], site["at"][1], scale))
         time.sleep(1.2)   # idle: the routing world is warmed for the selection
-        scr = lambda w: json.loads(p.eval("(()=>{const H=AtriumNavHost,b=H.canvas().getBoundingClientRect(),s=H.view().worldToScreen(%s);return JSON.stringify([s[0]+b.left,s[1]+b.top]);})()" % json.dumps(w)))
-        before = p.eval("JSON.stringify(AtriumNavHost.doc().items)")
+        scr = lambda w: json.loads(p.eval("(()=>{const H=WaffleNavHost,b=H.canvas().getBoundingClientRect(),s=H.view().worldToScreen(%s);return JSON.stringify([s[0]+b.left,s[1]+b.top]);})()" % json.dumps(w)))
+        before = p.eval("JSON.stringify(WaffleNavHost.doc().items)")
         # Press where the part itself is hit (its body, a pad or the outline), not a track over it.
-        grab = json.loads(p.eval("(()=>{const H=AtriumNavHost,[cx,cy]=%s;for(const [dx,dy] of [[0,0],[0,-3.6],[3.6,0],[-3.25,0],[0,3.25],[2,-3.6]]){const q=[cx+dx,cy+dy],h=H.hitAt(q);if(h?.id==='QFN')return JSON.stringify(q);}return JSON.stringify([cx,cy]);})()" % json.dumps(site["at"])))
+        grab = json.loads(p.eval("(()=>{const H=WaffleNavHost,[cx,cy]=%s;for(const [dx,dy] of [[0,0],[0,-3.6],[3.6,0],[-3.25,0],[0,3.25],[2,-3.6]]){const q=[cx+dx,cy+dy],h=H.hitAt(q);if(h?.id==='QFN')return JSON.stringify(q);}return JSON.stringify([cx,cy]);})()" % json.dumps(site["at"])))
         site["at"] = grab
         S = scr(site["at"])
         p.mouse("mouseMoved", S[0], S[1]); time.sleep(.1)
@@ -142,25 +142,25 @@ def run(tmp):
         # The longest main-thread task from the drop until 2 s later (online DRC, airwires, pours …).
         res["afterDrop"] = p.eval("+Math.max(0,...__lt.filter(([t])=>t>=window.__dropT).map(([,ms])=>ms)).toFixed(1)")
         res["dropStatus"] = p.eval("document.getElementById('status')?.textContent||''")
-        after = p.eval("JSON.stringify(AtriumNavHost.doc().items)")
+        after = p.eval("JSON.stringify(WaffleNavHost.doc().items)")
         res["changed"] = after != before
         if shots:
             shot.append(p.call("Page.captureScreenshot", format="png")["data"])
             os.makedirs(shots, exist_ok=True)
             for i, b in enumerate(shot): open(os.path.join(shots, "dense-drag-%d.png" % i), "wb").write(base64.b64decode(b))
         p.eval("window.__undoT=performance.now();window.dispatchEvent(new CustomEvent('atrium-command',{detail:'undo'}));0"); time.sleep(2)
-        res["undo"] = p.eval("JSON.stringify(AtriumNavHost.doc().items)") == before
+        res["undo"] = p.eval("JSON.stringify(WaffleNavHost.doc().items)") == before
         res["fullChecks"] = p.eval("__full")
         res["afterUndo"] = p.eval("+Math.max(0,...__lt.filter(([t,ms])=>t+ms>=window.__undoT).map(([,ms])=>ms)).toFixed(1)")
         # Esc during a second drag: exactly as before.
-        p.eval("AtriumNavHost.select(['QFN']);0"); time.sleep(.3)
+        p.eval("WaffleNavHost.select(['QFN']);0"); time.sleep(.3)
         p.mouse("mouseMoved", S[0], S[1]); p.mouse("mousePressed", S[0], S[1], button="left", buttons=1, clicks=1)
         for k in range(1, 40):
             x, y = scr([site["at"][0] + k * .05, site["at"][1] + k * .03]); p.mouse("mouseMoved", x, y, button="left", buttons=1); time.sleep(1 / 120)
         p.call("Input.dispatchKeyEvent", type="keyDown", key="Escape", code="Escape", windowsVirtualKeyCode=27)
         p.call("Input.dispatchKeyEvent", type="keyUp", key="Escape", code="Escape", windowsVirtualKeyCode=27)
         time.sleep(.2); p.mouse("mouseReleased", x, y, button="left", buttons=0, clicks=1); time.sleep(.3)
-        res["esc"] = p.eval("JSON.stringify(AtriumNavHost.doc().items)") == before
+        res["esc"] = p.eval("JSON.stringify(WaffleNavHost.doc().items)") == before
         res["errors"] = p.eval("__errs")
         return res
     finally:

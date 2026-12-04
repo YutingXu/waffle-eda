@@ -5,7 +5,7 @@
 const assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path");
 for(const m of ["model","parts","pcb-appearance","canvas","pcb-pours","stackup","board-shape","rigid-flex","zip","bom","variants","fab-outputs","step-export","step-import","undo-store","nav-common","view3d","diagnostics"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
 require("../support/3d-geometry.cjs");
-const A=Atrium,S=AtriumSTEP,V=Atrium3D,M=V.math;
+const A=Waffle,S=WaffleSTEP,V=Waffle3D,M=V.math;
 const log=(...a)=>(globalThis.console?.log||globalThis.print||(()=>{}))(...a);
 const near=(a,b,e=1e-6,msg)=>assert.ok(Math.abs(a-b)<=e,(msg||"")+" "+a+" ≉ "+b);
 const vnear=(a,b,e=1e-6,msg)=>a.forEach((v,i)=>near(v,b[i],e,msg));
@@ -67,7 +67,7 @@ const now=()=>globalThis.performance?.now?performance.now():Date.now();
 }
 
 // ---- scene, instancing, picking on the sample board ------------------------------
-const project=AtriumParts.example(),proj=project,board=project.documents.find(d=>d.kind==="pcb");
+const project=WaffleParts.example(),proj=project,board=project.documents.find(d=>d.kind==="pcb");
 
 {
   const model=S.model(proj,board,{}),meshed=S.mesh(model),scene=V.buildScene(meshed);
@@ -133,7 +133,7 @@ const project=AtriumParts.example(),proj=project,board=project.documents.find(d=
   const next=V.meshFor(p,doc,8,true);
   assert.notDeepEqual(next.layers,copper,"the next numeric revision contains the moved track");
   const inputRevision={kind:"snapshot",projectId:p.id,rootId:doc.id,generation:"reference"};
-  const geometryView=AtriumResolvedGeometry.read({kind:"snapshot",project:p,root:doc,revision:inputRevision});
+  const geometryView=WaffleResolvedGeometry.read({kind:"snapshot",project:p,root:doc,revision:inputRevision});
   const {layers}=S.layersFor(p,doc,S.model(p,doc,{geometryView}),{copper:true,silk:true,maskOpenings:true,geometryView});
   const fresh=S.mesh({board:{bodies:[]},parts:[],layers},{tolerance:.02,flatLayerCaps:true,skipInvalidLayerPrisms:true});
   assert.deepEqual(next.layers,fresh.parts,"numeric input uses the same material as a full detached view");
@@ -141,20 +141,20 @@ const project=AtriumParts.example(),proj=project,board=project.documents.find(d=
 
 // A fresh STEP build is the reference for both the reusable and invalidating paths.
 {
-  const U=AtriumUndoStore, P=AtriumPCBPours;
-  const p=JSON.parse(JSON.stringify(AtriumParts.example())), [sheet,layout]=p.documents;
+  const U=WaffleUndoStore, P=WafflePCBPours;
+  const p=JSON.parse(JSON.stringify(WaffleParts.example())), [sheet,layout]=p.documents;
   const part=layout.items.find(i=>i.kind==="part"&&i.ref==="R1"), mate=sheet.items.find(i=>i.link===part.link);
   const wire=sheet.items.find(i=>i.kind==="wire"), def=p.library.find(i=>i.id===part.def);
   const hist=[],future=[];let revision=1;
   const fill=x=>P.region([[[1,1],[x,1],[x,6],[1,6]]],"Top","GND");
-  layout.stackup=AtriumStackup.build(["Signal","Signal"]);
+  layout.stackup=WaffleStackup.build(["Signal","Signal"]);
   layout.pcbDrawing={pours:[fill(5)]};
   layout.sourcePourSignature=P.signature(layout,new Map(p.library.map(d=>[d.id,d])));
   U.record(p);
   function assertFresh(c, project, message) {
-    const geometryView=AtriumResolvedGeometry.read({kind:"editor", project, root:layout});
+    const geometryView=WaffleResolvedGeometry.read({kind:"editor", project, root:layout});
     const body=S.model(project,layout,{geometryView});
-    const full=S.mesh(body,{tolerance:0.02,modelMesh:text=>AtriumSTEPImport.cached(text)});
+    const full=S.mesh(body,{tolerance:0.02,modelMesh:text=>WaffleSTEPImport.cached(text)});
     const {layers:artwork}=S.layersFor(project,layout,body,{copper:true,silk:true,maskOpenings:true,geometryView});
     const layers=S.mesh({board:{bodies:[]},parts:[],layers:artwork},{tolerance:0.02,flatLayerCaps:true,skipInvalidLayerPrisms:true}).parts;
     assert.deepEqual(c.meshed.parts,full.parts,message+" body, placements and materials agree");
@@ -193,18 +193,18 @@ const project=AtriumParts.example(),proj=project,board=project.documents.find(d=
   assert.ok(!c.meshed.parts.some(i=>i.id===part.id),"unfitted body is absent");
   jump(-1,false,"undoing a fitted-state change restores the board component");
   assert.ok(c.meshed.parts.some(i=>i.id===part.id),"restored body is present");
-  const bom=globalThis.AtriumBOM;
+  const bom=globalThis.WaffleBOM;
   try {
-    globalThis.AtriumBOM=undefined;
+    globalThis.WaffleBOM=undefined;
     check(true,"switching to equivalent fitted-state rules keeps the mesh");
     change(()=>{mate.value="Optional (DNP)";},true,"fallback fitted-state rules still include the part");
-    globalThis.AtriumBOM=bom;
+    globalThis.WaffleBOM=bom;
     const ready=V.meshFor(p,layout,revision,true);
     assert.notEqual(ready,c,"newly available fitted-state rules can invalidate without a new edit");
     assert.ok(!ready.meshed.parts.some(i=>i.id===part.id),"the fitted-state reader excludes marked components");
     assertFresh(ready,p,"late fitted-state reader");c=ready;
     jump(-1,false,"undoing a fitted-state comment restores the part");
-  } finally {globalThis.AtriumBOM=bom;}
+  } finally {globalThis.WaffleBOM=bom;}
   const bodyOf=mesh=>mesh.meshed.parts.find(i=>i.id===part.id);
   const x=bodyOf(c).matrix[12], color=bodyOf(c).color;
   change(()=>{part.x+=1;part.ref="D1";},false,"a board placement and material change rebuilds");
@@ -227,7 +227,7 @@ const project=AtriumParts.example(),proj=project,board=project.documents.find(d=
   const stepText=S.export({name:solid.name,documents:[solid],library:[]},solid,{deterministic:true});
   change(()=>{part.model3d={stepText};},false,"an embedded STEP model replaces the generated body");
   assert.ok(bodyOf(c).boundsOnly,"a bounding box represents the model before tessellation");
-  assert.ok(AtriumSTEPImport.ensure(stepText).parts.length,"the embedded model tessellates");
+  assert.ok(WaffleSTEPImport.ensure(stepText).parts.length,"the embedded model tessellates");
   const detailed=V.meshFor(p,layout,revision,true);
   assert.notEqual(detailed,c,"ready STEP geometry invalidates a placeholder at the same revision");
   assert.ok(!bodyOf(detailed).boundsOnly,"the mesh now uses the actual STEP geometry");
@@ -398,7 +398,7 @@ assert.equal(typeof V.reducedMotion(),"boolean");
 // A real viewer using a minimal surface and recording GL context. A hidden edit
 // must leave both the CPU mesh and the uploaded scene at the last painted revision.
 async function viewerLifetime(){
-  const restored=new Map(), frames=new Map(), timers=new Map(), powerListeners=new Set(), observers=new Set(), mk=mockGL(2), U=AtriumUndoStore;
+  const restored=new Map(), frames=new Map(), timers=new Map(), powerListeners=new Set(), observers=new Set(), mk=mockGL(2), U=WaffleUndoStore;
   const install=(name,value)=>{if(!restored.has(name))restored.set(name,Object.getOwnPropertyDescriptor(globalThis,name));globalThis[name]=value;};
   let seq=0, shown=true, builds=0, gl=mk.gl, covered;
   const elt=()=>({style:{},dataset:{},children:[],attributes:new Map(),isConnected:true,clientWidth:500,clientHeight:360,
@@ -417,18 +417,18 @@ async function viewerLifetime(){
   install("cancelAnimationFrame",id=>frames.delete(id));
   install("setTimeout",fn=>{timers.set(++seq,fn);return seq;});
   install("clearTimeout",id=>timers.delete(id));
-  install("AtriumPower",{visible:()=>shown,onChange(fn){powerListeners.add(fn);return ()=>powerListeners.delete(fn);}});
+  install("WafflePower",{visible:()=>shown,onChange(fn){powerListeners.add(fn);return ()=>powerListeners.delete(fn);}});
   install("ResizeObserver",class {observe(){observers.add(this);} disconnect(){observers.delete(this);}});
   // One model per build: the board and bodies, or the copper and silk overlay (meshed in chunks).
-  install("AtriumSTEP",{...S,model(...args){builds++;return S.model(...args);},
+  install("WaffleSTEP",{...S,model(...args){builds++;return S.model(...args);},
     layerStepsFor(...args){builds++;return S.layerStepsFor(...args);}});
-  const project=AtriumParts.example(),[sheet,doc]=project.documents,stage=elt();let revision=1;
+  const project=WaffleParts.example(),[sheet,doc]=project.documents,stage=elt();let revision=1;
   const part=doc.items.find(i=>i.kind==="part"), wire=sheet.items.find(i=>i.kind==="wire");
   project.parameters={...project.parameters,Revision:"A"};
   doc.items.push({id:"revision-silk",kind:"label",layer:"Silk",x:6,y:8,text:".Revision",size:2});
   let v;
-  const trace=AtriumDiagnostics.startPerformance();
-  const measured=operation=>AtriumDiagnostics.performanceSnapshot().rows.find(row=>row.component==="3d"&&row.operation===operation).counts;
+  const trace=WaffleDiagnostics.startPerformance();
+  const measured=operation=>WaffleDiagnostics.performanceSnapshot().rows.find(row=>row.component==="3d"&&row.operation===operation).counts;
   try {
     covered=elt();covered.setAttribute("tabindex","0");
     U.record(project);v=V.open({doc,stage,project,revision:()=>revision});run(frames);
@@ -540,7 +540,7 @@ async function viewerLifetime(){
     {
       // C4: exercise the actual visible receiver, with the editor's committed
       // view and an independently seeded snapshot for every full comparison.
-      const R=AtriumResolvedGeometry, p=A.project("Physical redraw"), d=p.documents.find(d=>d.kind==="pcb");
+      const R=WaffleResolvedGeometry, p=A.project("Physical redraw"), d=p.documents.find(d=>d.kind==="pcb");
       d.outline=[[0,0],[40,0],[40,24],[0,24]];
       const track={id:"window-track",kind:"track",layer:"Top",width:.8,points:[[3,3],[7,3]]};
       const resistor=proj.library.find(def=>def.id==="std-r");
@@ -564,8 +564,8 @@ async function viewerLifetime(){
         });
         return views.get(view);
       }
-      globalThis.AtriumSTEP={...S,layerStepsFor(...args){layerReads.push(...args[3].layerKeys);return S.layerStepsFor(...args);}};
-      install("AtriumNavHost",{project:()=>p,boardGeometry:doc=>observe(current(doc)),
+      globalThis.WaffleSTEP={...S,layerStepsFor(...args){layerReads.push(...args[3].layerKeys);return S.layerStepsFor(...args);}};
+      install("WaffleNavHost",{project:()=>p,boardGeometry:doc=>observe(current(doc)),
         prepareBoardGeometry(){throw Error("ready shared input must not be loaded again");}});
       U.record(p);
       v=V.open({doc:d,stage,project:p,document:()=>active,selection:()=>selected,revision:()=>revision});
@@ -675,9 +675,9 @@ async function viewerLifetime(){
       assert.equal(deferred.live.size,0,"the deferred opening releases allocated GL objects");
       assert.deepEqual([frames.size,timers.size,powerListeners.size,observers.size],[0,0,0,0]);
     }
-    const previousHost=globalThis.AtriumNavHost;
+    const previousHost=globalThis.WaffleNavHost;
     let completeGeometry;
-    install("AtriumNavHost",{project:()=>project,boardGeometry:()=>null,
+    install("WaffleNavHost",{project:()=>project,boardGeometry:()=>null,
       prepareBoardGeometry:()=>new Promise(resolve=>{completeGeometry=resolve;})});
     gl=mockGL(2).gl;
     const beforeClose=measured("load");
@@ -687,7 +687,7 @@ async function viewerLifetime(){
     completeGeometry();await Promise.resolve();
     assert.deepEqual([measured("load").cancelled,measured("load").visible],[beforeClose.cancelled+1,beforeClose.visible],
       "a closed view does not publish late geometry");
-    globalThis.AtriumNavHost=previousHost;
+    globalThis.WaffleNavHost=previousHost;
     run(timers);
 
     gl=null;
@@ -698,7 +698,7 @@ async function viewerLifetime(){
 
     gl=mockGL(2).gl;
     const loads=[], ready=new Map(), flush=()=>new Promise(resolve=>nextTask(resolve,0));
-    install("AtriumSTEPImport",{cached:text=>ready.get(text),load(text){
+    install("WaffleSTEPImport",{cached:text=>ready.get(text),load(text){
       return new Promise(resolve=>loads.push({text,finish(){const result={parts:[]};ready.set(text,result);resolve(result);}}));
     }});
     const texts=doc.items.filter(i=>i.kind==="part").slice(0,3).map((part,i)=>{
@@ -719,11 +719,11 @@ async function viewerLifetime(){
     assert.deepEqual(loads.map(job=>job.text),texts.slice(0,2),"revealing the view resumes at the next body");
     v.close();loads[1].finish();await flush();
     assert.equal(loads.length,2,"settling an inline STEP decode after close queues no more work");
-    const fallbackProject=AtriumParts.example(), fallbackBoard=fallbackProject.documents.find(d=>d.kind==="pcb");
+    const fallbackProject=WaffleParts.example(), fallbackBoard=fallbackProject.documents.find(d=>d.kind==="pcb");
     const fallbackPart=fallbackBoard.items.find(i=>i.kind==="part");
     fallbackPart.model3d={stepText:texts[0]};
     let resolveModel;
-    install("AtriumSTEPImport",{cached:()=>null,load:()=>new Promise(resolve=>{resolveModel=resolve;})});
+    install("WaffleSTEPImport",{cached:()=>null,load:()=>new Promise(resolve=>{resolveModel=resolve;})});
     const beforeFallback=measured("load");
     v=V.open({doc:fallbackBoard,stage:elt(),project:fallbackProject});await flush();run(timers);run(frames);
     const boxScene=v.scene();
@@ -742,7 +742,7 @@ async function viewerLifetime(){
 
 // ---- lazy loading ---------------------------------------------------------------------
 {
-  const html=fs.readFileSync(path.join(__dirname,"../../app/index.html"),"utf8"),editor=fs.readFileSync(path.join(__dirname,"../../app/editor/editor.js"),"utf8");
+  const html=fs.readFileSync(path.join(__dirname,"../../app/index.html"),"utf8"),editor=fs.readFileSync(path.join(__dirname,"../../app/shell/workbench/editor.js"),"utf8");
   assert.ok(!/<script[^>]+view3d\.js/.test(html),"view3d.js is not loaded at startup");
   assert.ok(!/<link[^>]+view3d\.css/.test(html),"view3d.css is not loaded at startup");
   const at=editor.indexOf("function load3D(then){");
@@ -752,15 +752,15 @@ async function viewerLifetime(){
     let end=at,depth=0;for(let i=editor.indexOf("{",at);i<editor.length;i++){if(editor[i]==="{")depth++;else if(editor[i]==="}"&&--depth===0){end=i+1;break;}}
     const src=editor.slice(at,end),requests=[],notes=[];
     let ready=false;
-    const G={AtriumLazy:{
-      has:name=>name==="Atrium3D"&&ready,
+    const G={WaffleLazy:{
+      has:name=>name==="Waffle3D"&&ready,
       need:name=>({then:(resolve,reject)=>requests.push({name,resolve,reject})})
     }};
     const load=new Function("info","globalThis","let load3DBusy=false;"+src+";return load3D;")(text=>notes.push(text),G);
     let opened=0;
     load(()=>opened++);load(()=>opened++);
     assert.equal(requests.length,1,"one registry request while loading");
-    assert.equal(requests[0].name,"Atrium3D");
+    assert.equal(requests[0].name,"Waffle3D");
     requests[0].reject();
     assert.equal(opened,0,"a failed load never opens the scene");
     assert.match(notes.at(-1),/STEP/,"failure offers STEP export");

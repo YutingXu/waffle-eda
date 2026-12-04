@@ -1,12 +1,11 @@
 "use strict";
 const assert = require("node:assert/strict");
-require("../fixtures/notebook-labs.cjs").enable();
 const root = __dirname + "/../../extensions/examples/";
 const harness = require(root + "harness.cjs");
-require("../../app/extension-host/extension-palette.js");
-assert.equal(globalThis.AtriumExtensionPaletteView, undefined, "manifest declarations load without parsing palette views");
+require("../../app/shell/extension-host/extension-palette.js");
+assert.equal(globalThis.WaffleExtensionPaletteView, undefined, "manifest declarations load without parsing palette views");
 let provider, shown, handlers, invalidations = 0;
-globalThis.AtriumPalette = {
+globalThis.WafflePalette = {
   registerProvider(key, value) { assert.equal(key, "extensions"); provider = value; },
   invalidateProvider(key) { assert.equal(key, "extensions"); invalidations++; },
   present(model, calls) { shown = model; handlers = calls; }
@@ -19,7 +18,7 @@ const controller = () => {
 const req = (h, query, ctrl = controller()) => ({query, queryId: 1, signal: ctrl.signal, context: {kind: "pcb", docId: h.board().id, point: [13, 7], host: h.host, selection: ["private-object"]}});
 const pkg = (id, contributes, main, files = {}) => ({"waffle-extension.json": JSON.stringify({id, name: "Scope test", apiVersion: 1, version: "1.0.0", main: "main.js", permissions: ["ui:command", "network:parts.example", "network:other.example"], contributes}), "main.js": main, ...files});
 const run = async () => {
-  const h = await harness.setup(), X = h.X, P = globalThis.AtriumExtensionPalette;
+  const h = await harness.setup(), X = h.X, P = globalThis.WaffleExtensionPalette;
   assert.ok(provider);
   await h.installFolder(root + "palette-distributor", ["search.js", "parts.json"]);
   await h.installFolder(root + "palette-footprints", ["thumbnail.js"]);
@@ -27,7 +26,7 @@ const run = async () => {
   assert.ok(invalidations >= 3);
   assert.equal(h.realms.length, 0, "installing or indexing starts no workers");
   const request = req(h, "0603"), rows = provider.entries(request.context);
-  const keymap = globalThis.AtriumKeymap, shortcut = "command:ext:example.divider:divider", chord = "Ctrl+Alt+F9";
+  const keymap = globalThis.WaffleKeymap, shortcut = "command:ext:example.divider:divider", chord = "Ctrl+Alt+F9";
   assert.equal(P.shortcutId(shortcut), shortcut);
   keymap.setBindings(shortcut, [chord]);
   for (const kind of ["schematic", "pcb"]) assert.equal(keymap.resolve(chord,{kind,canvas:true}), shortcut);
@@ -35,7 +34,7 @@ const run = async () => {
   keymap.setBindings("ordinary-test-command", [chord]);
   assert.ok(keymap.conflicts().some(c => new Set([c.a.command,c.b.command]).has(shortcut) && new Set([c.a.command,c.b.command]).has("ordinary-test-command")));
   conflicting.dispose(); let opened;
-  globalThis.AtriumNavCommon = {openPalette(mode, chain, args){opened = [mode,chain,args];}};
+  globalThis.WaffleNavCommon = {openPalette(mode, chain, args){opened = [mode,chain,args];}};
   keymap.command(shortcut).run(); assert.deepEqual(opened, ["command",null,{source:"shortcut",entryKey:shortcut}]);
   const canvas = {closest:()=>null}, surface = {kind:"symbol",canvas};
   const keyboard = {key:"F9",code:"F9",ctrlKey:true,altKey:true,target:canvas,preventDefault(){},stopPropagation(){}};
@@ -85,7 +84,7 @@ const run = async () => {
   const [declaration] = P.mathFunctions();
   assert.equal(declaration.id, "example.divider.vout"); assert.match(declaration.packageDigest, /^sha256:[a-f0-9]{64}$/);
   let calls = 0;
-  globalThis.AtriumCalculations = {async evaluateExtensionFunction(d, args, opts) {
+  globalThis.WaffleCalculations = {async evaluateExtensionFunction(d, args, opts) {
     assert.deepEqual(d, declaration); assert.deepEqual(opts.functions, {});
     assert.deepEqual(args, [{value: 5, dimension: "voltage"}, {value: 1000, dimension: "resistance"}, {value: 2000, dimension: "resistance"}]);
     calls++; return {value: 10 / 3, dimension: "voltage", display: "3.333 V"};
@@ -97,7 +96,7 @@ const run = async () => {
   await assert.rejects(P.evaluateMath(declaration.id, "2.0.0", []), /unavailable/);
   await assert.rejects(P.evaluateMath(declaration.id, "1.0.0", [{dimension: "voltage", value: Infinity}]), /dimensions/);
   let validations = 0;
-  globalThis.AtriumCalculations.validateExtensionFunctions = async (defs, {functions}) => {
+  globalThis.WaffleCalculations.validateExtensionFunctions = async (defs, {functions}) => {
     validations++; assert.equal(defs.length, 1); assert.equal(functions[defs[0].id].packageDigest, defs[0].packageDigest);
     return defs[0].expression === "invalid body" ? {ok:false, diagnostic:{code:"syntax",message:"Invalid function syntax."}} : {ok:true};
   };
@@ -167,4 +166,4 @@ const run = async () => {
   await X.uninstall("example.divider"); assert.equal(keymap.command(shortcut),null); assert.equal(P.shortcutId(shortcut),null);
   X.shutdown(); console.log("palette extension contributions, three examples, scoped search, grants, cancellation, limits, math dispatch and one-step Undo passed");
 };
-globalThis.__testDone = run().catch(e => {console.error(e.stack || e); globalThis.AtriumExtensions?.shutdown(); if (globalThis.process) process.exitCode=1; throw e;});
+globalThis.__testDone = run().catch(e => {console.error(e.stack || e); globalThis.WaffleExtensions?.shutdown(); if (globalThis.process) process.exitCode=1; throw e;});

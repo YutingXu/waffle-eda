@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs"), path = require("node:path");
 for (const module of ["source-file", "format-2-codec", "format-2-units", "format-2-values", "format-2-model", "folder-project-engine"])
   require(require("../support/app-source-paths.cjs").appFile(module + ".js"));
-const F = AtriumFormat2, M = AtriumFormat2Model, Engine = AtriumFolderProjectEngine;
+const F = WaffleFormat2, M = WaffleFormat2Model, Engine = WaffleFolderProjectEngine;
 const root = "Forward.waffle", sheet = "Sensor.wsch", library = "libraries/Probe.wlib";
 const paths = [root, sheet, library];
 const fixtures = new Map(paths.map(file => [file, fs.readFileSync(path.join(__dirname, "../fixtures/format-2/forward-bytes", file), "utf8")]));

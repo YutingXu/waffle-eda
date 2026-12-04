@@ -61,7 +61,7 @@ def main():
                 else:
                     condition = "folder?.standalone?.id === " + wanted + " && !folder.standalone.readOnly"
                 loaded = wait_for("native document editor", lambda: probe.js(window,
-                    "const h=globalThis.AtriumNavHost,folder=h?.folderProject?.();"
+                    "const h=globalThis.WaffleNavHost,folder=h?.folderProject?.();"
                     "return (" + condition + ") ? {kind:folder.standalone?.kind || h.doc()?.kind,"
                     "grant:folder.standalone?.nativeGrant || folder.grant} : false;"))
                 assert loaded["grant"], loaded

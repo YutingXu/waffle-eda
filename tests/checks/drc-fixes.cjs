@@ -1,9 +1,9 @@
 "use strict";
-// Suggested DRC fixes (app/checks/drc-fixes.js): the net-antennae and missing-courtyard checks, and
+// Suggested DRC fixes (app/packages/drc/drc-fixes.js): the net-antennae and missing-courtyard checks, and
 // each fix verified by re-running the DRC on the previewed board.
 const assert = require("node:assert/strict");
 for (const m of ["model", "nav-common", "spatial", "connectivity", "pcb-appearance", "altium-rules", "rules", "drc", "pcb-edit", "drc-view", "problem-marks", "drc-markers", "drc-fixes"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const F = globalThis.AtriumDRCFixes, R = globalThis.AtriumRules, V = globalThis.AtriumDRCView;
+const F = globalThis.WaffleDRCFixes, R = globalThis.WaffleRules, V = globalThis.WaffleDRCView;
 const cases = [];
 const test = (name, run) => cases.push({name, run});
 
@@ -47,18 +47,18 @@ test("net antennae: a track ending on an unplated land of its net reaches it (la
 
 test("dangling contacts follow the placed land through preview, commit and Undo", () => {
   const {F4,F5,mirroredLandPoint,mirroredTopRow}=require("../support/a1-geometry.cjs");
-  require("../../app/pcb/stackup.js");
-  require("../../app/pcb/viastack.js");
-  require("../../app/history/undo-store.js");
-  const A=Atrium, U=AtriumUndoStore, history=[], future=[];
+  require("../../app/packages/pcb-stackup/stackup.js");
+  require("../../app/packages/pcb-stackup/viastack.js");
+  require("../../app/kernel/transactions/undo-store.js");
+  const A=Waffle, U=WaffleUndoStore, history=[], future=[];
   const d=board([]), row={...mirroredTopRow,shape:"ellipse",w:F5.w,h:F5.h};
-  d.stackup=AtriumStackup.build(Array(4).fill("Signal"));
+  d.stackup=WaffleStackup.build(Array(4).fill("Signal"));
   const def={id:"antenna-land",name:"Pad",footprint:{shapes:[],pads:[
     {...F4.pad,number:"1",layer:"Bottom",drill:0,stackMode:"full",padStack:{Bottom:row}}
   ]}};
   const p={format:"atrium",version:1,name:"Antennae",documents:[d],library:[def]}, lib=new Map([[def.id,def]]);
   const placed={...F4.part,angle:-F4.part.angle,id:"placed",kind:"part",def:def.id,ref:"U1",pinNets:{"1":"A"}};
-  d.items=[placed]; AtriumPCBEdit.applyFlip(d,p,AtriumPCBEdit.flipPlan(d,lib,[placed.id]),lib);
+  d.items=[placed]; WafflePCBEdit.applyFlip(d,p,WafflePCBEdit.flipPlan(d,lib,[placed.id]),lib);
   const empty=mirroredLandPoint(F5.witness,row), occupied=mirroredLandPoint([.5,.1],row);
   const endpoint=[-8,-2], target=pad("target","A",...endpoint);
   const feeder=track("feeder","A",[occupied,endpoint],.12);
@@ -112,7 +112,7 @@ test("Altium Net Antennae is retained separately from the native open-track warn
     assert.match(entry.reason, /separate warning for open track ends/);
     assert.match(entry.reason, /stub-length tolerance, and via-terminated stubs/);
 
-    const result = F.augment(AtriumDRC.batch(b, defs, adopted.set), b, defs);
+    const result = F.augment(WaffleDRC.batch(b, defs, adopted.set), b, defs);
     F.augment(result, b, defs);
     const warnings = V.toMessages(result, {doc:b}).filter(m => m.drc?.type === "netAntennae");
     assert.deepEqual(warnings.map(m => [m.class, m.drc.ruleId, m.drc.id, m.drc.at]),
@@ -131,20 +131,20 @@ test("missing courtyard: only footprints without one", () => {
 test("missing courtyard is off by default; asked for by type or turned on in Preferences", () => {
   const b = board([{kind: "part", id: "u", def: "r2", ref: "R1", x: 0, y: 0, angle: 0, pinNets: {}}]);
   const courtyards = (o = {}, d = b) => F.augment(R.drc(d, defs, rules, o), d, defs, o).violations.filter(v => v.type === "courtyard").map(v => v.id);
-  const previous = globalThis.AtriumPref;
+  const previous = globalThis.WafflePref;
   try {
-    delete globalThis.AtriumPref;
+    delete globalThis.WafflePref;
     assert.deepEqual(courtyards(), [], "batch DRC without the preference");
     assert.deepEqual(courtyards({checkMode: "online"}), [], "online DRC without the preference");
     assert.equal(R.checkSelected(b, "courtyard", {checkMode: "online"}), false);
     assert.equal(R.checkSelected(b, "netAntennae", {checkMode: "online"}), true, "net antennae stays on");
     assert.deepEqual(courtyards({types: ["courtyard"]}), ["u"], "asked for by type");
-    globalThis.AtriumPref = {get: (key, fallback) => key === "checks.courtyard" ? true : fallback};
+    globalThis.WafflePref = {get: (key, fallback) => key === "checks.courtyard" ? true : fallback};
     assert.deepEqual(courtyards(), ["u"], "turned on in Preferences");
     const excluded = {...b, ruleCheckSelection: {batch: ["courtyard"], online: []}};
     assert.deepEqual(courtyards({}, excluded), [], "a board's own exclusion still applies");
     assert.deepEqual(courtyards({checkMode: "online"}, excluded), ["u"]);
-  } finally { if (previous === undefined) delete globalThis.AtriumPref; else globalThis.AtriumPref = previous; }
+  } finally { if (previous === undefined) delete globalThis.WafflePref; else globalThis.WafflePref = previous; }
 });
 
 test("augment adds the extra checks and their rule rows to a DRC result", () => {

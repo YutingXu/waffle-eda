@@ -4,21 +4,21 @@ const wait = ms => new Promise(resolve=>setTimeout(resolve,ms));
 const evaluate = (client,fn,...args) => client.evaluate("(" + fn.toString() + ")(" + args.map(x=>JSON.stringify(x)).join(",") + ")");
 
 function armPointerControl(action) {
-  const H = AtriumNavHost, canvas = H.canvas(), view = H.view(), r = canvas.getBoundingClientRect();
+  const H = WaffleNavHost, canvas = H.canvas(), view = H.view(), r = canvas.getBoundingClientRect();
   const toolBefore = H.tool();
   H.setTool("select");
-  const pane = H.panes().find(p=>p.canvas===canvas), DRC = globalThis.AtriumDRCView;
-  const markers = globalThis.AtriumDRCMarkers;
+  const pane = H.panes().find(p=>p.canvas===canvas), DRC = globalThis.WaffleDRCView;
+  const markers = globalThis.WaffleDRCMarkers;
   const markerAt = ([x,y]) => pane && DRC && markers?.markerAt(H,pane,DRC.violations(pane.docId),x,y,DRC.waived(pane.docId));
-  const problems = globalThis.AtriumProblemMarks, cross = globalThis.AtriumChecksCross;
+  const problems = globalThis.WaffleProblemMarks, cross = globalThis.WaffleChecksCross;
   const badges = cross?.projected(H,H.doc()) || [];
   const badgeAt = ([x,y]) => pane && problems?.badgeUnder(pane,badges,"pcb",x-r.left,y-r.top);
-  const Insights = globalThis.AtriumInsightsUI;
+  const Insights = globalThis.WaffleInsightsUI;
   const insightAt = ([x,y]) => pane && Insights?.markerAt?.(pane,x,y);
   const markerName = marker => marker ? {id:marker.id,type:marker.type} : null;
   const partAt = id => {
     const item = H.doc().items.find(p=>p.id===id);
-    return item && AtriumNavCommon.itemBox(H.doc(),H.defs(),item);
+    return item && WaffleNavCommon.itemBox(H.doc(),H.defs(),item);
   };
   const {width,height} = r;
   let target = null;
@@ -158,10 +158,10 @@ async function pointerTrial(client,{action,sendNativePointer,verify}) {
     } else {
       if (!before.item || !after.item || same(before.item,after.item) || after.revision<=before.revision)
         throw Error("The trusted drop did not move and commit the selected footprint");
-      await client.evaluate('AtriumNavHost.act("undo")');
+      await client.evaluate('WaffleNavHost.act("undo")');
       const restored=await evaluate(client,id=>{
-        const H=AtriumNavHost,item=H.doc().items.find(p=>p.id===id);
-        return item && AtriumNavCommon.itemBox(H.doc(),H.defs(),item);
+        const H=WaffleNavHost,item=H.doc().items.find(p=>p.id===id);
+        return item && WaffleNavCommon.itemBox(H.doc(),H.defs(),item);
       },target.id);
       if (!same(before.item,restored)) throw Error("Undo did not restore the footprint");
       result.undo=true;
@@ -172,7 +172,7 @@ async function pointerTrial(client,{action,sendNativePointer,verify}) {
 }
 
 async function mountTwoPartBoard() {
-  const A=Atrium, H=AtriumNavHost, project=A.project("Native pointer control",AtriumParts.catalogue.filter(i=>i.id==="std-r"));
+  const A=Waffle, H=WaffleNavHost, project=A.project("Native pointer control",WaffleParts.catalogue.filter(i=>i.id==="std-r"));
   const board=project.documents.find(d=>d.kind==="pcb");
   board.outline=[[0,0],[46,0],[46,32],[0,32]];
   board.items=[[12,11],[31,20]].map(([x,y],i)=>({id:A.id(),kind:"part",def:"std-r",x,y,angle:0,ref:"R"+(i+1),value:"10 kΩ"}));
@@ -181,12 +181,12 @@ async function mountTwoPartBoard() {
   H.selectDocument(board.id);
   H.setTool("select");
   H.canvas().focus();
-  AtriumPrefs.set("display.renderer","2d");
+  WafflePrefs.set("display.renderer","2d");
   H.act("fit");
   H.redraw(true);
-  await AtriumLazy.need(["AtriumDRC","AtriumInsightsUI"]);
-  AtriumInsightsUI.schedule({now:true});
-  return {id:board.id,partCount:H.doc().items.length,rules:AtriumRules.drc(H.doc(),H.defs()).total};
+  await WaffleLazy.need(["WaffleDRC","WaffleInsightsUI"]);
+  WaffleInsightsUI.schedule({now:true});
+  return {id:board.id,partCount:H.doc().items.length,rules:WaffleRules.drc(H.doc(),H.defs()).total};
 }
 
 module.exports={pointerTrial,mountTwoPartBoard};

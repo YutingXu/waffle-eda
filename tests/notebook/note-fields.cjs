@@ -1,7 +1,7 @@
 "use strict";
 const assert=require("node:assert/strict");
 for(const file of ["model","sch-objects","hierarchy","multichannel","undo-store","note-fields"]) require(require("../support/app-source-paths.cjs").appFile(file+".js"));
-const F=AtriumNoteFields,A=Atrium,U=AtriumUndoStore,p=A.project("Preamp",[{id:"res",prefix:"R",value:"1k",parameters:{Tolerance:"1%",Power:"0.25 W"},description:"Thin film"}]);
+const F=WaffleNoteFields,A=Waffle,U=WaffleUndoStore,p=A.project("Preamp",[{id:"res",prefix:"R",value:"1k",parameters:{Tolerance:"1%",Power:"0.25 W"},description:"Thin film"}]);
 const doc=p.documents[0], child=A.sheet("schematic","Outputs");p.documents.push(child);
 doc.parameters=[{name:"Owner",value:"Bench"}];doc.sheet={params:{Title:"Quiet input"}};
 p.parameters={Revision:"C",Current:{value:"10mA",unit:"A"}};p.signals={version:1,signals:[{id:"rail",name:"VDD",kind:"single",legs:[{nets:["CORE"]}],intent:{voltage:3.3,confirmed:"2026-01-01"}},
@@ -27,7 +27,7 @@ U.jump(history,future,U.mark(p),-1);U.record(p);assert.equal(get("R1.Value",val.
 const rebased=F.remap(val.binding,{docIds:new Map([[doc.id,"d"]]),itemIds:{abc:"new"}},true);
 assert.equal(rebased.itemId,"new");assert.equal(rebased.docId,"d");assert.equal(rebased.detached,undefined);assert.ok(F.remap(val.binding,{},true).detached);
 const same={...r,id:"r2",value:"2k"};child.items.push(same);U.reset();assert.equal(get("R1.Value").code,"ambiguous");assert.equal(get("Outputs::R1.Value").raw,"2k");
-child.items.length=0;const s=AtriumSchObjects.make("sheetsymbol",[20,10],{sheet:child.id,name:"Repeat(OUT,1,2)"});doc.items.push(s);child.items.push({...u,id:"part-red",ref:"U4"});
+child.items.length=0;const s=WaffleSchObjects.make("sheetsymbol",[20,10],{sheet:child.id,name:"Repeat(OUT,1,2)"});doc.items.push(s);child.items.push({...u,id:"part-red",ref:"U4"});
 const amb=get("U4.Offset");assert.equal(amb.code,"ambiguous");assert.equal(amb.candidates.length,2);
 const picked=amb.candidates[1];assert.equal(get("U4.Offset",picked.binding).raw,"10mV");s.name="OUT";assert.ok(get("U4.Offset",picked.binding).broken);
 p.parameters=[{id:"vref",name:"Sense",value:"10mV",unit:"V"}];

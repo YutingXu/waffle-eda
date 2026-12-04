@@ -7,10 +7,10 @@ const {pathToFileURL} = require("node:url");
 // The bundled demo is clean under ERC. Supply two overlapping pin findings on the
 // same component and a board finding on its footprint so both renderers use real markers.
 function publishReviewMarkers(on) {
-  const h = AtriumNavHost, [sheet, board] = ["schematic", "pcb"].map(kind => h.project().documents.find(doc => doc.kind === kind));
+  const h = WaffleNavHost, [sheet, board] = ["schematic", "pcb"].map(kind => h.project().documents.find(doc => doc.kind === kind));
   const symbol = sheet.items.find(item => item.kind === "part" && item.ref === "U1");
   const footprint = board.items.find(item => item.kind === "part" && item.ref === symbol.ref);
-  const bounds = AtriumNavCommon.itemBox(sheet, h.defs(), symbol);
+  const bounds = WaffleNavCommon.itemBox(sheet, h.defs(), symbol);
   const pin = [bounds[2] + .7, bounds[3] + 1.4];
   const findings = ["Error", "Warning"].map((severity, index) => ({
     class:severity, check:"unconnected", text:"Pin " + (index + 1) + " needs review",
@@ -18,21 +18,21 @@ function publishReviewMarkers(on) {
   }));
   const violation = {type:"clearance", warning:true, title:"Footprint pad", id:footprint.id, at:[footprint.x,footprint.y]};
   const slot = "browser-marker-fixture";
-  AtriumChecks.publish(sheet.id, slot, on ? findings : [], row => AtriumChecks.fromERC(row));
-  AtriumChecks.publish(board.id, slot, on ? [violation] : [], row => AtriumChecks.fromDRC(row, board));
+  WaffleChecks.publish(sheet.id, slot, on ? findings : [], row => WaffleChecks.fromERC(row));
+  WaffleChecks.publish(board.id, slot, on ? [violation] : [], row => WaffleChecks.fromDRC(row, board));
   h.invalidate();
   return {pin, sheet:sheet.id, board:board.id};
 }
 
 async function markerInk(page, doc, point) {
   return page.evaluate(async ({doc,point}) => {
-    const h = AtriumNavHost;
+    const h = WaffleNavHost;
     if (h.currentId() !== doc) await h.selectDocument(doc);
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     const canvas = h.canvas(), ctx = canvas.getContext("2d"), view = h.view();
-    const at = point || AtriumChecksCross.projected(h,h.doc()).find(badge => badge.label === "U1")?.at;
+    const at = point || WaffleChecksCross.projected(h,h.doc()).find(badge => badge.label === "U1")?.at;
     if (!at) return null;
-    const badge = !point && AtriumProblemMarks.badgeAt(at,view.scale(),h.doc().kind);
+    const badge = !point && WaffleProblemMarks.badgeAt(at,view.scale(),h.doc().kind);
     const center = badge ? [badge.x,badge.y] : at;
     const [x,y] = view.worldToScreen(center).map(value => Math.round(value * devicePixelRatio));
     const half = Math.ceil(13 * devicePixelRatio);
@@ -41,7 +41,7 @@ async function markerInk(page, doc, point) {
 }
 
 async function checkRenderedMarkers(page) {
-  await page.evaluate(() => AtriumNavHost.act("drc-clear"));
+  await page.evaluate(() => WaffleNavHost.act("drc-clear"));
   const fixture = await page.evaluate(publishReviewMarkers,false);
   const clean = await markerInk(page,fixture.sheet,fixture.pin);
   await page.evaluate(publishReviewMarkers,true);
@@ -55,9 +55,9 @@ async function checkRenderedMarkers(page) {
 }
 
 async function snapGrid(page) {
-  const state = () => page.evaluate(() => AtriumNavHost.doc().grid);
+  const state = () => page.evaluate(() => WaffleNavHost.doc().grid);
   const open = async (kind, custom = false) => {
-    await page.evaluate(custom => AtriumNavHost.executeKey(custom ? "grid-custom" : "grid-picker"), custom);
+    await page.evaluate(custom => WaffleNavHost.executeKey(custom ? "grid-custom" : "grid-picker"), custom);
     const dialog = page.getByRole("dialog", {name:kind + " snap grid",exact:true});
     await dialog.waitFor();
     return dialog;
@@ -87,11 +87,11 @@ async function snapGrid(page) {
     await dialog.getByRole("button", {name:"Cancel"}).click();
   };
   const legacy = value => page.evaluate(value => {
-    const host = AtriumNavHost;
+    const host = WaffleNavHost;
     host.edit(() => {host.doc().grid = value;},"Load old spacing");
   },value);
   const original = await page.evaluate(async () => {
-    const host = AtriumNavHost, [sheet,board] = host.project().documents;
+    const host = WaffleNavHost, [sheet,board] = host.project().documents;
     await host.selectDocument(board.id);
     if (host.units() !== "mm") host.act("toggle-units");
     return {geometry:JSON.stringify(board.items),sheet:sheet.grid};
@@ -99,7 +99,7 @@ async function snapGrid(page) {
 
   await choose(.01);
   await choose(.025);
-  await page.evaluate(() => AtriumNavHost.act("undo"));
+  await page.evaluate(() => WaffleNavHost.act("undo"));
   assert.equal(await state(),.01);
   await choose(2.5);
   const view = page.locator('.menubar [data-menu="view"]');
@@ -108,7 +108,7 @@ async function snapGrid(page) {
   await view.getByRole("menuitem", {name:"Next Snap Grid",exact:true}).click();
   assert.equal(await state(),.01);
 
-  await page.evaluate(() => AtriumNavCommon.openPalette("search"));
+  await page.evaluate(() => WaffleNavCommon.openPalette("search"));
   const palette = page.locator("dialog#palette");
   await palette.getByRole("combobox").fill("Snap Grid 0.025mm");
   await palette.getByRole("listbox").getByText("Preferences: Snap Grid: 0.025 mm",{exact:true}).click();
@@ -122,7 +122,7 @@ async function snapGrid(page) {
     await apply(dialog);
     assert.equal(await state(),value);
   }
-  await page.evaluate(() => AtriumNavHost.act("toggle-units"));
+  await page.evaluate(() => WaffleNavHost.act("toggle-units"));
   await apply(await open("PCB",true));
   assert.equal(await state(),.0100000000005,"Applying the displayed conversion keeps the stored spacing.");
   await customBoardGrid("2.5");
@@ -133,18 +133,18 @@ async function snapGrid(page) {
   assert.equal(await state(),.001);
 
   await page.evaluate(() => {
-    AtriumNavHost.act("toggle-units");
-    AtriumNavHost.select([]);
+    WaffleNavHost.act("toggle-units");
+    WaffleNavHost.select([]);
   });
   const settings = page.locator("#inspector summary").filter({hasText:/^Document settings$/});
   if (!await settings.evaluate(node => node.parentElement.open)) await settings.click();
   const spacing = page.locator("#inspector").getByLabel("Grid (mm)", {exact:true});
   await spacing.fill("0.01mm");
   await spacing.press("Enter");
-  await page.waitForFunction(() => AtriumNavHost.doc().grid === .01);
+  await page.waitForFunction(() => WaffleNavHost.doc().grid === .01);
 
   const after = await page.evaluate(async () => {
-    const host = AtriumNavHost, [sheet,board] = host.project().documents;
+    const host = WaffleNavHost, [sheet,board] = host.project().documents;
     await host.selectDocument(sheet.id);
     return {geometry:JSON.stringify(board.items),sheet:sheet.grid};
   });
@@ -160,17 +160,17 @@ module.exports = async function statusBar(browser) {
   try {
     await page.goto(pathToFileURL(path.join(__dirname,"../../app/index.html")).href);
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
-    await page.waitForFunction(() => AtriumNavHost.doc().items.length);
+    await page.waitForFunction(() => WaffleNavHost.doc().items.length);
     await page.evaluate(async () => {
-      await AtriumLazy.need(["AtriumDRCView", "AtriumRevisionsUI", "AtriumMessages", "AtriumVariants"]);
-      AtriumDRCView.setEnabled(false);
-      AtriumChecks.clear();
+      await WaffleLazy.need(["WaffleDRCView", "WaffleRevisionsUI", "WaffleMessages", "WaffleVariants"]);
+      WaffleDRCView.setEnabled(false);
+      WaffleChecks.clear();
     });
     const bar = page.locator("footer.statusbar"), problems = bar.locator("#status-problems");
     for (const [kind, theme] of [["pcb","light"], ["schematic","dark"]]) {
       await page.evaluate(async ([kind, theme]) => {
-        AtriumTheme.set({preset:theme,followSystem:false,motion:"off"},{persist:false});
-        const host = AtriumNavHost, doc = host.documentRefs().find(doc => doc.kind === kind);
+        WaffleTheme.set({preset:theme,followSystem:false,motion:"off"},{persist:false});
+        const host = WaffleNavHost, doc = host.documentRefs().find(doc => doc.kind === kind);
         await host.selectDocument(doc.id);
       }, [kind, theme]);
       await page.mouse.move(10,300);
@@ -197,8 +197,8 @@ module.exports = async function statusBar(browser) {
       const canvas = await page.locator("#canvas").boundingBox(), coords = bar.locator("#coords");
       if (kind === "pcb") {
         await page.evaluate(() => {
-          const host = AtriumNavHost;
-          host.centerOn(globalThis.AtriumBoardShape?.fromUser(host.doc(), [20.7,10.2]) ?? [20.7,10.2]);
+          const host = WaffleNavHost;
+          host.centerOn(globalThis.WaffleBoardShape?.fromUser(host.doc(), [20.7,10.2]) ?? [20.7,10.2]);
         });
         assert.equal(await coords.textContent(), "X 20.70 mm Y 10.20 mm");
         assert.equal(await bar.locator("#grid-value").textContent(), "Grid 0.25 mm");
@@ -285,11 +285,11 @@ module.exports = async function statusBar(browser) {
       await bar.getByRole("button",{name:"Fit design",exact:true}).press("Enter");
       const variant = bar.getByRole("combobox",{name:"Active assembly variant",exact:true}), revision = bar.getByRole("button",{name:/Open Board Revisions/});
       const variantId = await page.evaluate(() => {
-        const h = AtriumNavHost;
+        const h = WaffleNavHost;
         let id;
         h.edit(() => {
-          id = AtriumVariants.create(h.project(), {name:"Bench"}).id;
-          AtriumRevisions.start(h.project(), {letter:"A"});
+          id = WaffleVariants.create(h.project(), {name:"Bench"}).id;
+          WaffleRevisions.start(h.project(), {letter:"A"});
         });
         return id;
       });
@@ -301,9 +301,9 @@ module.exports = async function statusBar(browser) {
       await revision.waitFor();
       assert.equal(await revision.textContent(), "Rev A · Draft");
       await page.evaluate(() => {
-        const h = AtriumNavHost;
+        const h = WaffleNavHost;
         h.edit(() => {
-          AtriumVariants.remove(h.project(),h.project().activeVariant);
+          WaffleVariants.remove(h.project(),h.project().activeVariant);
           delete h.project().revision;
         });
       });
@@ -312,11 +312,11 @@ module.exports = async function statusBar(browser) {
     }
 
     const narrowVariant = await page.evaluate(() => {
-      const host = AtriumNavHost;
+      const host = WaffleNavHost;
       let id;
       host.edit(() => {
-        id = AtriumVariants.create(host.project(), {name:"Bench production variant"}).id;
-        AtriumRevisions.start(host.project(), {letter:"A"});
+        id = WaffleVariants.create(host.project(), {name:"Bench production variant"}).id;
+        WaffleRevisions.start(host.project(), {letter:"A"});
       });
       return id;
     });
@@ -324,7 +324,7 @@ module.exports = async function statusBar(browser) {
     const revisionControl = bar.getByRole("button",{name:/Open Board Revisions/});
     await variantControl.waitFor();
     await revisionControl.waitFor();
-    await page.evaluate(() => AtriumNavHost.markUnsaved());
+    await page.evaluate(() => WaffleNavHost.markUnsaved());
     const unsaved = bar.locator("#unsaved");
     for (const width of [1000,800,621,620,390,320]) {
       await page.setViewportSize({width,height:840});
@@ -350,7 +350,7 @@ module.exports = async function statusBar(browser) {
       "the status menu opens above the bar");
     await overflow.getByRole("menuitem",{name:/Assembly variant/}).press("ArrowRight");
     await page.getByRole("menuitemradio",{name:"Bench production variant",exact:true}).press("Enter");
-    await page.waitForFunction(id => AtriumNavHost.project().activeVariant === id, narrowVariant);
+    await page.waitForFunction(id => WaffleNavHost.project().activeVariant === id, narrowVariant);
     await more.click();
     await overflow.getByRole("menuitem",{name:/Rev A · Draft/}).click();
     const revisions = page.getByRole("dialog",{name:"Board Revisions",exact:true});
@@ -362,15 +362,15 @@ module.exports = async function statusBar(browser) {
     await variantControl.waitFor();
     await revisionControl.waitFor();
     await page.evaluate(id => {
-      const host = AtriumNavHost;
+      const host = WaffleNavHost;
       host.edit(() => {
-        AtriumVariants.remove(host.project(),id);
+        WaffleVariants.remove(host.project(),id);
         delete host.project().revision;
       });
     }, narrowVariant);
 
     await snapGrid(page);
-    await page.evaluate(() => AtriumChecks.clear());
+    await page.evaluate(() => WaffleChecks.clear());
     await page.waitForFunction(() => document.getElementById("status-problems").dataset.state === "ok");
     assert.equal(await problems.textContent(), "0 problems");
     await problems.press("Enter");
@@ -378,23 +378,23 @@ module.exports = async function statusBar(browser) {
     await activeTab.waitFor();
     assert.equal(await activeTab.getAttribute("aria-selected"), "true");
     await page.evaluate(async () => {
-      AtriumMessages.close();
-      const h = AtriumNavHost, board = h.documentRefs().find(doc => doc.kind === "pcb");
+      WaffleMessages.close();
+      const h = WaffleNavHost, board = h.documentRefs().find(doc => doc.kind === "pcb");
       await h.selectDocument(board.id);
       const track = h.doc().items.find(item => item.kind === "track" && item.net);
       if (!track) throw Error("The demo board has no routed track for the overlap check");
-      h.edit(() => h.doc().items.push({...Atrium.clone(track), id:Atrium.id(), net:"QA_SHORT_PROBE"}));
-      await AtriumDRCView.run({});
+      h.edit(() => h.doc().items.push({...Waffle.clone(track), id:Waffle.id(), net:"QA_SHORT_PROBE"}));
+      await WaffleDRCView.run({});
     });
     await page.waitForFunction(() => document.getElementById("status-problems").dataset.state === "bad");
     assert.match(await problems.textContent(), /^[1-9][0-9]* problems?$/);
     // The count toggles Problems (as in VS Code): the check run may have opened it already, so start closed.
-    await page.evaluate(() => AtriumMessages.close());
+    await page.evaluate(() => WaffleMessages.close());
     await problems.click();
     assert.equal(await activeTab.getAttribute("aria-selected"), "true");
-    assert.equal(parseInt(await problems.textContent(),10), await page.evaluate(() => AtriumMessages.problems().length));
+    assert.equal(parseInt(await problems.textContent(),10), await page.evaluate(() => WaffleMessages.problems().length));
     await problems.click();
-    await page.waitForFunction(() => !AtriumMessages.isOpen());
+    await page.waitForFunction(() => !WaffleMessages.isOpen());
     await checkRenderedMarkers(page);
     assert.deepEqual(errors, []);
     console.log("PASS spaced units and fixed coordinates, Grid and 24px zoom controls, conditional project status, and live Problems states");

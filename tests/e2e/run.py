@@ -7,12 +7,19 @@ Optional private corpus: WAFFLE_E2E_PRIVATE names a local folder whose subfolder
 project (sources plus the original tool's outputs). It is run locally only; the report names
 those projects "private-N" and prints no paths or file names.
 
-  python3 tests/e2e/run.py [--fetch] [--only ID ...] [--mutations] [--json OUT]
+  python3 tests/e2e/run.py [--tier fast|full] [--fetch] [--only ID ...] [--mutations] [--update-limits] [--json OUT]
 Prepare app assets first with python3 scripts/prepare-assets.py.
   python3 tests/e2e/run.py --write-modules     regenerate only the fidelity module manifest
 
-Exit status 1 when a gating check fails that tests/e2e/known-failures.json does not list, or a
-listed failure now passes (remove it from the list).
+--tier fast runs only pidp11-io-expander (its fixtures must already be in the cache); --tier full
+(the default) runs the whole corpus. With --mutations on a subset (--tier fast or --only), a mutation
+that fits none of the boards that ran is noted, not failed; the full tier checks every selector.
+
+Exit status 1 when a gating check fails that tests/e2e/known-failures.json does not list, when a
+listed failure exceeds its recorded limit, or when a listed failure now passes (remove it from the list).
+--update-limits checks against the recorded limits first, then lowers each limit to the measured
+value where that is smaller. It never raises a limit: a metric above its limit is printed, left
+unwritten, and still exits 1.
 """
 import argparse
 import json
@@ -65,7 +72,7 @@ def private_projects():
     for i, folder in enumerate(folders or [base], 1):
         files = [p for p in folder.rglob("*") if p.is_file() and not any(part.startswith(".") for part in p.relative_to(folder).parts)]
         out.append({"id": f"private-{i}", "private": True, "origin": "auto", "dir": str(folder),
-                    "files": [{"name": p.name, "path": str(p), "role": classify(p.name)} for p in files]})
+                    "files": [{"name": p.name, "path": str(p), "role": classify(p.name, p)} for p in files]})
     return out
 
 
@@ -73,13 +80,26 @@ GERBER_KEYS = {"F_Cu": "GTL", "B_Cu": "GBL", "F_Mask": "GTS", "B_Mask": "GBS", "
                "F_Silkscreen": "GTO", "B_Silkscreen": "GBO", "F_SilkS": "GTO", "B_SilkS": "GBO", "Edge_Cuts": "profile"}
 
 
-def classify(name):
-    """Role of a file in an unlabelled (private) project folder, from its name only."""
+def _is_excellon_text(path):
+    try:
+        head = Path(path).read_bytes()[:4096].decode("latin1", "ignore")
+    except OSError:
+        return False
+    if re.search(r"^(?:%FS|%MO(?:MM|IN)\*%)|%TF\.FileFunction", head, re.M):
+        return False
+    return bool(re.search(r"^\s*M48\b|^[ \t]*(?:METRIC|INCH)(?:,(?:LZ|TZ))?[ \t\r]*$|^T\d+.*C[\d.]+", head, re.M))
+
+
+def classify(name, path=None):
+    """Role of a file in an unlabelled (private) project folder, from its name (and header for .txt)."""
     low = name.lower()
     ext = Path(name).suffix.upper().lstrip(".")
     if low.endswith((".pcbdoc", ".schdoc", ".prjpcb", ".pcblib", ".schlib", ".kicad_pcb", ".kicad_sch", ".kicad_pro")):
         return "source"
-    if re.fullmatch(r"G(TL|BL|TS|BS|TP|BP|TO|BO|\d+|P\d+)", ext):
+    gp = re.fullmatch(r"GP(\d+)", ext)
+    if gp:
+        return "gerber:G" + gp.group(1)
+    if re.fullmatch(r"G(TL|BL|TS|BS|TP|BP|TO|BO|\d+)", ext):
         return "gerber:" + ext
     if ext in ("GKO", "GM1", "GM"):
         return "gerber:profile"
@@ -88,9 +108,12 @@ def classify(name):
         key = m.group(1)
         inner = re.fullmatch(r"In(\d+)_Cu", key)
         return "gerber:" + ("G" + inner.group(1) if inner else GERBER_KEYS[key])
-    if ext in ("DRL", "XLN") or (ext == "TXT" and re.search(r"drill|\.txt$", low) and "pick" not in low and "bom" not in low):
+    if ext in ("DRL", "XLN", "NCD"):
         return "drill"
-    if re.search(r"pick.?place|-pos\.csv$|\.pos$|cpl", low):
+    if ext == "TXT" and not re.search(r"report|readme|license|notes|summary|manifest|pick|bom|netlist|(?<![a-z])cpl(?![a-z])", low):
+        if (path and _is_excellon_text(path)) or re.search(r"(?:^|[-_.\s])(?:drill|roundholes|slotholes|rectholes|plated|non[-_]?plated|pth|npth)(?:$|[-_.\s])", low):
+            return "drill"
+    if ext in ("CSV", "TXT", "POS", "MNT", "MNB", "XLSX") and re.search(r"pick.?place|-pos\.csv$|\.pos$|(?<![a-z])cpl(?![a-z])", low):
         return "pnp"
     if re.search(r"bom|bill.of.materials", low) and ext in ("CSV", "XLSX"):
         return "bom"
@@ -136,11 +159,13 @@ def scrub(text, project):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--tier", choices=("fast", "full"), default="full", help="fast runs only pidp11-io-expander (from the fixture cache, like full); full (default) runs every corpus project")
     parser.add_argument("--cache", type=Path, default=fetch.DEFAULT_CACHE)
     parser.add_argument("--node", default=shutil.which("node"))
     parser.add_argument("--fetch", action="store_true", help="download missing pinned fixtures (default: offline)")
     parser.add_argument("--only", nargs="*", help="project IDs to run")
     parser.add_argument("--mutations", action="store_true", help="also prove each mutation turns the suite red")
+    parser.add_argument("--update-limits", action="store_true", help="tighten tests/e2e/known-failures.json limits to the measured metrics (never loosens; a regression still exits 1)")
     parser.add_argument("--json", type=Path, help="write the full results here")
     parser.add_argument("--write-modules", action="store_true")
     args = parser.parse_args()
@@ -149,9 +174,18 @@ def main():
         return 0
     if not args.node:
         parser.error("Node.js 24 is required")
-    known = json.loads((HERE / "known-failures.json").read_text())["failures"]
-    projects = [p for p in corpus() + private_projects() if not args.only or p["id"] in args.only]
-    status, results = 0, []
+    known_path = HERE / "known-failures.json"
+    known_data = json.loads(known_path.read_text())
+    known = known_data["failures"]
+    projects = corpus() + private_projects()
+    if args.only:
+        projects = [p for p in projects if p["id"] in args.only]
+    elif args.tier == "fast":
+        projects = [p for p in projects if p["id"] == "pidp11-io-expander"]
+    all_mutations = json.loads((HERE / "mutations.json").read_text())["mutations"]
+    mutation_applied = {m: 0 for m in all_mutations}
+    non_private_ran = 0
+    status, results, limit_changes = 0, [], 0
     for project in projects:
         t0 = time.monotonic()
         try:
@@ -163,11 +197,23 @@ def main():
         report = run_one(args.node, request)
         report["seconds"] = round(time.monotonic() - t0, 1)
         results.append(report)
-        status |= summarise(report, known, project)
+        status |= summarise(report, known, project)  # always against the limits as recorded
+        if args.update_limits:
+            tightened, refused = tighten_limits(report, known, project["id"])
+            limit_changes += len(tightened)
+            for line in tightened:
+                print("      limit tightened: " + scrub(line, project))
+            for line in refused:
+                print("      limit NOT raised: " + scrub(line, project) + " (a regression; fix it, the limit only tightens)")
+            if refused:
+                status = 1
         if args.mutations and not project.get("private"):
-            for mutation in json.loads((HERE / "mutations.json").read_text())["mutations"]:
+            non_private_ran += 1
+            for mutation in all_mutations:
                 mutated = run_one(args.node, request, mutation)
                 applied = mutated.get("mutationApplied")
+                if applied is True:
+                    mutation_applied[mutation] += 1
                 red = newly_red(report, mutated)
                 if applied is None:
                     verdict = "FAIL: could not evaluate mutation"
@@ -181,12 +227,173 @@ def main():
                 if mutated.get("crash"):
                     print("          " + mutated["crash"])
                 results.append({"id": project["id"], "mutation": mutation, "applied": applied, "newFailures": red})
+    if args.mutations and non_private_ran:
+        status |= mutation_coverage(mutation_applied, subset=bool(args.only) or args.tier == "fast")
+    if args.update_limits:
+        if limit_changes:
+            known_path.write_text(json.dumps(known_data, indent=1) + "\n")
+        print(f"--update-limits: {limit_changes} limit(s) tightened" + ("" if limit_changes else "; known-failures.json unchanged"))
     if args.json:
         args.json.write_text(json.dumps([r for r in results if not str(r.get("id", "")).startswith("private-")], indent=1))
     return status
 
 
-WORSE = ("xorMm2", "missing", "extra", "wrong", "wrongSize", "netMismatch", "changed", "rewritten", "missingMm2", "addedMm2")
+def mutation_coverage(applied, subset):
+    """Status for mutations that applied nowhere. On the whole corpus that is a stale selector or a
+    refactored symbol. On a subset (--only, --tier fast) a mutation may simply not fit the boards
+    that ran; the full tier still checks its selector, so the subset only needs one that applied."""
+    status = 0
+    unapplied = [m for m, count in applied.items() if count == 0]
+    if not subset:
+        for mutation in unapplied:
+            print(f"FAIL  mutation {mutation}: applied on 0 projects (stale selector or refactored symbol)")
+            status = 1
+    elif len(unapplied) == len(applied):
+        print("FAIL  mutations: none applied on the projects that ran, so this run proves nothing")
+        status = 1
+    elif unapplied:
+        print(f"note  mutations not applicable on this subset (the full tier checks them): {', '.join(unapplied)}")
+    return status
+
+
+WORSE = ("xorMm2", "missing", "extra", "wrong", "wrongSize", "netMismatch", "changed", "rewritten", "missingMm2", "addedMm2", "errors")
+
+
+def extract_limit(metric):
+    """Extract regression-bound fields from a failing check's metric dict."""
+    out = {}
+    for k in WORSE:
+        v = metric.get(k)
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            out[k] = round(v, 3) if k.endswith("Mm2") and isinstance(v, float) else v
+        elif isinstance(v, dict):
+            sub = {sk: (round(sv, 3) if (k.endswith("Mm2") or sk.endswith("Mm2")) and isinstance(sv, float) else sv)
+                   for sk, sv in v.items() if isinstance(sv, (int, float)) and not isinstance(sv, bool)}
+            if sub:
+                out[k] = sub
+    return out
+
+
+def _num(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def _tighten(limit, metric, prefix, tightened, refused):
+    """Lower each numeric bound in limit (in place) to the measured value when that is smaller.
+    A measured value above its bound (or missing) is never written; it is returned in refused.
+    Every WORSE metric is higher-is-worse, as in worse(); a rise within worse()'s 0.05 mm2 slack
+    is neither a regression nor a tightening and leaves the bound as it is."""
+    for k, bound in list(limit.items()):
+        name = f"{prefix}{k}"
+        if isinstance(bound, dict):
+            sub = metric.get(k) if isinstance(metric, dict) else None
+            if not isinstance(sub, dict):
+                refused.append(f"{name} missing/null (limit {bound})")
+                continue
+            _tighten(bound, sub, name + ".", tightened, refused)
+            continue
+        if not _num(bound):
+            continue
+        val = metric.get(k) if isinstance(metric, dict) else None
+        if val is None and "." in k and isinstance(metric, dict):  # dotted bound, e.g. "xorMm2.GTL"
+            parent, child = k.split(".", 1)
+            sub = metric.get(parent)
+            val = sub.get(child) if isinstance(sub, dict) else None
+        mm2 = any(part.endswith("Mm2") for part in name.split("."))
+        if not _num(val):
+            refused.append(f"{name} missing/null (limit {bound})")
+            continue
+        new = round(val, 3) if mm2 and isinstance(val, float) else val
+        if val > bound + (0.05 if mm2 else 0):
+            refused.append(f"{name} {val} > {bound}")
+        elif new < bound:
+            tightened.append(f"{name} {bound} -> {new}")
+            limit[k] = new
+
+
+def tighten_limits(report, known, project_id):
+    """--update-limits: tighten the recorded limits of this project's failing known checks to the
+    measured metric. Returns (tightened, refused) description lists; refused bounds stay as they are.
+    An entry with no limit yet records its first one (worse() fails it until then)."""
+    tightened, refused = [], []
+    for r in report.get("results", []):
+        if not r.get("gating") or r.get("pass"):
+            continue
+        k = next((k for k in known if k["project"] == project_id and k["check"] == r["id"]), None)
+        if k is None:
+            continue
+        metric = r.get("metric", {})
+        if k.get("limit") is None:
+            k["limit"] = extract_limit(metric)
+            tightened.append(f"{r['id']}: recorded first limit {json.dumps(k['limit'])}")
+            continue
+        t, f = [], []
+        _tighten(k["limit"], metric, "", t, f)
+        tightened.extend(f"{r['id']}: {line}" for line in t)
+        refused.extend(f"{r['id']}: {line}" for line in f)
+    return tightened, refused
+
+
+def _check_extra_worse(prefix, val, limit, out):
+    """Check numeric leaves in val not explicitly bounded in limit against 0 (+0.05 mm2 slack)."""
+    if isinstance(val, (int, float)) and not isinstance(val, bool):
+        slack = 0.05 if prefix.endswith("Mm2") or prefix.split(".")[-1].endswith("Mm2") else 0
+        if val > slack:
+            out.append(f"{prefix} {val} > 0")
+    elif isinstance(val, dict):
+        for sk, sv in val.items():
+            sub_key = f"{prefix}.{sk}"
+            if sub_key not in limit:
+                _check_extra_worse(sub_key, sv, limit, out)
+
+
+def worse(metric, limit):
+    """Return regression descriptions when metric exceeds limit (0.05 mm2 slack on Mm2 keys)."""
+    if limit is None:
+        return ["no recorded limit; run with --update-limits"]
+    out = []
+    if "error" in metric and "error" not in limit:
+        out.append("error: " + str(metric["error"])[:120])
+    if "reason" in metric and "reason" not in limit:
+        out.append("reason: " + str(metric["reason"])[:120])
+    for k, bound in limit.items():
+        if isinstance(bound, dict):
+            sub = metric.get(k)
+            if not isinstance(sub, dict):
+                out.append(f"{k} missing/null (limit {bound})")
+                continue
+            for sk, b in bound.items():
+                if isinstance(b, (int, float)) and not isinstance(b, bool):
+                    sv = sub.get(sk)
+                    if not isinstance(sv, (int, float)) or isinstance(sv, bool):
+                        out.append(f"{k}.{sk} missing/null (limit {b})")
+                    else:
+                        slack = 0.05 if k.endswith("Mm2") or sk.endswith("Mm2") else 0
+                        if sv > b + slack:
+                            out.append(f"{k}.{sk} {sv} > {b}")
+            for sk, sv in sub.items():
+                if sk not in bound:
+                    _check_extra_worse(f"{k}.{sk}", sv, limit, out)
+        elif isinstance(bound, (int, float)) and not isinstance(bound, bool):
+            val = metric.get(k)
+            if val is None and "." in k:
+                parent, child = k.split(".", 1)
+                sub = metric.get(parent)
+                val = sub.get(child) if isinstance(sub, dict) else None
+                is_mm2 = parent.endswith("Mm2") or child.endswith("Mm2")
+            else:
+                is_mm2 = k.endswith("Mm2")
+            if not isinstance(val, (int, float)) or isinstance(val, bool):
+                out.append(f"{k} missing/null (limit {bound})")
+            else:
+                slack = 0.05 if is_mm2 else 0
+                if val > bound + slack:
+                    out.append(f"{k} {val} > {bound}")
+    for k in WORSE:
+        if k in limit:
+            continue
+        _check_extra_worse(k, metric.get(k), limit, out)
+    return out
 
 
 def newly_red(clean, mutated):
@@ -212,22 +419,28 @@ def summarise(report, known, project):
     lines = []
     for r in report["results"]:
         k = next((k for k in known if k["project"] in (pid, "*") and k["check"] == r["id"]), None)
+        over = worse(r.get("metric", {}), k.get("limit")) if (r["gating"] and not r["pass"] and k) else []
         if not r["gating"]:
             tag = "info"
         elif r["pass"] and k and k["project"] == pid:
             tag, status = "FIXED", 1
         elif r["pass"]:
             tag = "ok"
-        elif k:
+        elif k and not over:
             tag = "known"
         else:
             tag, status = "FAIL", 1
         metric = json.dumps(r["metric"], ensure_ascii=False)
-        lines.append(f"  {tag:<5} {r['id']:<28} {scrub(metric[:220], project) if tag != 'ok' else ''}")
+        shown = tag != "ok" or "note" in r["metric"]  # a passing check can still say what it could not compare
+        lines.append(f"  {tag:<5} {r['id']:<28} {scrub(metric[:220], project) if shown else ''}")
+        if over and not project.get("private"):
+            lines.append("          worse than limit: " + "; ".join(over[:4]))
         if tag in ("FAIL", "known") and r["detail"] and not project.get("private"):
             lines.extend("          " + d[:200] for d in r["detail"][:3])
         if tag == "known":
             lines.append("          known failure: " + k["bug"])
+        if tag == "FAIL" and k:
+            lines.append("          exceeded known-failure limit: " + k["bug"])
         if tag == "FIXED":
             lines.append("          now passes; remove it from tests/e2e/known-failures.json (" + k["bug"] + ")")
     timing = " ".join(f"{k}={v / 1000:.1f}s" for k, v in report.get("timings", {}).items())

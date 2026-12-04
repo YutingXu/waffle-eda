@@ -1,11 +1,11 @@
 "use strict";
 const assert=require("node:assert/strict");
-require("../../app/editor/labs.js");
-require("../../app/editor/keymap.js");
-require("../../app/editor/keymap-presets.js"); // Waffle Classic and KiCad-like (lazy in the app)
-require("../../app/editor/editor-keys.js");
+require("../../app/shell/prefs-theme-i18n/labs.js");
+require("../../app/shell/commands-keymap/keymap.js");
+require("../../app/shell/commands-keymap/keymap-presets.js"); // Waffle Classic and KiCad-like (lazy in the app)
+require("../../app/shell/commands-keymap/editor-keys.js");
 
-// Frozen copy of the pre-keymap handler (app/editor/editor-keys.js before the keymap refactor).
+// Frozen copy of the pre-keymap handler (app/shell/commands-keymap/editor-keys.js before the keymap refactor).
 // The keymap test replays every key in many editor states through both and compares.
 const legacy=(()=>{
   const chords=[
@@ -121,7 +121,7 @@ const legacy=(()=>{
 // ------------------------------------------------------------ equivalence with the legacy handler
 // The comparison runs against the "Waffle Classic" preset, which keeps the defaults from before the
 // Altium chord pass whole. The Altium-faithful default preset has its own assertions further down.
-const KM=AtriumKeymap;
+const KM=WaffleKeymap;
 KM.setPreset("classic");
 const keys=[..."abcdefghijklmnopqrstuvwxyz0123456789",..." ?+-=\\/,.",
   "Enter","Escape","Tab","Backspace","Delete","ArrowLeft","ArrowRight","ArrowUp","ArrowDown","PageUp","PageDown","Home","End","F1","F2","Shift","Control"];
@@ -191,7 +191,7 @@ function trial(factory,seq,s){
 }
 let compared=0,mismatches=[];
 function compare(seq,s){
-  const a=trial(legacy.create,seq,s),b=trial(AtriumEditorKeys.create,seq,s);compared++;
+  const a=trial(legacy.create,seq,s),b=trial(WaffleEditorKeys.create,seq,s);compared++;
   // The board Place hint gains the new P I and P G entries at its end.
   const hintOk=a.hint===b.hint||(s.kind==="schematic"&&!!a.hint&&b.hint.startsWith(a.hint))||(a.hint&&b.hint===a.hint+"   I Differential pair   G Polygon pour")||(a.hint&&b.hint===a.hint+"   B Flip board")||
     // Board P and D hints gain the draw-tool entries (pcb-draw.js); every legacy entry stays.
@@ -257,7 +257,7 @@ KM.setPreset("altium");
   KM.setPlatform(false);assert.equal(KM.hintFor("duplicate","pcb"),"Ctrl+D");assert.equal(KM.hintFor("select-net","pcb"),"Ctrl+H");
   KM.setPlatform(true);assert.equal(KM.hintFor("duplicate","pcb"),"⌘D");assert.equal(KM.hintFor("measure","pcb"),"⌃M");assert.equal(KM.hintFor("flip-board","pcb"),"V, B");KM.setPlatform(false);
   // Status-bar hints name the new prefixes.
-  const hk=[],hh=AtriumEditorKeys.create(()=>{},t=>hk.push(t));
+  const hk=[],hh=WaffleEditorKeys.create(()=>{},t=>hk.push(t));
   for(const [k,s,re] of [["r",P,/^Reports · M Measure distance   P Measure primitives   S Measure selected objects   B Bill of materials$/],["u",P,/^Route · .*A Auto Route….*U Un-Route…/],
     ["e",P,/^Edit · D Delete   S Select…   M Move…   G Align…$/],["a",S,/^Align · L Left/],["c",S,/^Project · C Compile   M Annotate \(comment mode\)$/]]){
     hh.handle(event(k,{},"canvas"),{...s,documentId:"h"+k});assert.match(hk.at(-1),re);hh.clear();
@@ -312,7 +312,7 @@ assert.equal(KM.hintFor("undo","pcb"),"Ctrl+Z");assert.equal(KM.hintFor("shortcu
 assert.equal(KM.resolve("T R",pcb),"length-tune");assert.equal(KM.resolve("T I",pcb),"length-tune-pair");assert.equal(KM.resolve("T R",sch),null);
 const tuning={...pcb,tool:"length-tune",interactive:true,tuning:true};
 for(const [k,p] of [["1","1"],["2","2"],["3","3"],["4","4"],[",",","],[".","."],["Tab","Tab"]]){
-  const ev=[],hk=AtriumEditorKeys.create((a,q)=>ev.push([a,q]),()=>{}),e=event(k==="Tab"?"Tab":k,{},"canvas");
+  const ev=[],hk=WaffleEditorKeys.create((a,q)=>ev.push([a,q]),()=>{}),e=event(k==="Tab"?"Tab":k,{},"canvas");
   hk.handle(e,{...tuning,documentId:"b"});assert.deepEqual(ev,[["length-key",p]]);assert.equal(e.defaultPrevented,true);
 }
 assert.equal(KM.resolve("1",{...tuning,tuning:false}),null);
@@ -360,12 +360,12 @@ KM.setPreset("altium");
   assert.equal(KM.resolve("Mod+P",{...pcb}),"quick-open");assert.deepEqual(KM.bindingsFor("print"),[],"print stays on File › Print…");
   KM.setPlatform(true);assert.equal(KM.resolve("Meta+W",pcb),"close-document","⌘W closes the document in the VS Code preset");assert.deepEqual(KM.conflicts(),[]);KM.setPlatform(false);
   for(const p of ["altium","kicad","vscode","rts"]){KM.setPreset(p);assert.ok(KM.resolve("Mod+?",pcb)==="cheatsheet","cheat sheet key in "+p);}
-  const D=globalThis.AtriumKeymapPresets.vscodeDecisions;assert.ok(D.length>=30&&D.every(r=>r.length===5),"every VS Code key decision is documented");
+  const D=globalThis.WaffleKeymapPresets.vscodeDecisions;assert.ok(D.length>=30&&D.every(r=>r.length===5),"every VS Code key decision is documented");
   KM.setPreset("altium");
 }
 // ------------------------------------------------------------ Allegro-like and Modern (Mac) presets
 {
-  const KP=globalThis.AtriumKeymapPresets,P={kind:"pcb",tool:"select",canvas:true},S={kind:"schematic",tool:"select",canvas:true};
+  const KP=globalThis.WaffleKeymapPresets,P={kind:"pcb",tool:"select",canvas:true},S={kind:"schematic",tool:"select",canvas:true};
   const routing={...P,tool:"route",interactive:true,canProperties:true},placing={...P,tool:"place",interactive:true,rotatable:true};
   const sel={...P,selected:true,selectionCount:1},schPlacing={...S,tool:"place",interactive:true,rotatable:true};
   // Zero conflicts on PC and Mac; every binding parses; every bound action exists.
@@ -419,7 +419,7 @@ KM.setPreset("altium");
   assert.equal(KM.leadOf(mk,P,true)?.id,"command-palette");assert.ok(KM.isPrefix(mk,P,true));
   KM.setPlatform(true);assert.equal(KM.hintFor("command-palette","pcb"),"⌘K");assert.equal(KM.hintFor("route","pcb"),"R");KM.setPlatform(false);
   {
-    const ev=[],hk=AtriumEditorKeys.create((a,q)=>ev.push(a),()=>{});
+    const ev=[],hk=WaffleEditorKeys.create((a,q)=>ev.push(a),()=>{});
     hk.handle(event("k",{metaKey:true},"canvas"),{...P,documentId:"lead"});assert.deepEqual(ev,["command-palette"],"⌘K opens the palette at once");
     hk.handle(event("t",{metaKey:true},"canvas"),{...P,documentId:"lead"});assert.deepEqual(ev,["command-palette","theme-picker"],"⌘K ⌘T still runs the chord");
   }
@@ -469,7 +469,7 @@ KM.useStorage(memory());
 // ------------------------------------------------------------ extension commands
 let ran=0;const reg=KM.registerCommand({id:"ext.hello",title:"Say hello",defaultKeys:"Alt+H",when:"pcb",run:()=>ran++});
 assert.equal(KM.resolve("Alt+H",pcb),"ext.hello");assert.equal(KM.resolve("Alt+H",sch),null);
-const h=AtriumEditorKeys.create(()=>{throw Error("extension commands run themselves");},()=>{});
+const h=WaffleEditorKeys.create(()=>{throw Error("extension commands run themselves");},()=>{});
 h.handle(event("h",{altKey:true},"canvas"),{...pcb,documentId:"b"});assert.equal(ran,1);
 assert.throws(()=>KM.registerCommand({id:"undo"}),/built in/);
 reg.dispose();assert.equal(KM.resolve("Alt+H",pcb),null);
@@ -485,19 +485,12 @@ KM.setBindings("fit",[{key:"F"}]);assert.notEqual(KM.table(),t1);KM.resetAll();
     ["multichannel:room-replicate","D M C","pcb"],["bus:neck","N","routing"],["bus:via-pattern","B","routing"],["bus:reverse","Alt+/","routing"]])
     if(!KM.command(id))KM.registerCommand({id,title:id,category:"Test",when,defaultKeys:[{key,when}]});
   for(const p of KM.presets()){KM.setPreset(p.id);for(const mac of [false,true]){KM.setPlatform(mac);assert.deepEqual(KM.conflicts().map(c=>c.message),[],p.id+" with lazy module keys ("+(mac?"Mac":"PC")+")");}}
-  const help = () => KM.cheatSheet("pcb").flatMap(group=>group.rows.map(row=>row.id));
-  for(const p of KM.presets()){
-    KM.setPreset(p.id);
-    assert.notEqual(KM.resolve("/",pcb),"insert-palette",p.id+" preserves the ordinary slash while Labs is off");
-    const rows=help();
-    assert.ok(rows.includes("command-palette") && !rows.includes("insert-palette"),p.id+" documents the available commands");
-  }
-  require("../fixtures/notebook-labs.cjs").enable();
   KM.setPreset("altium");
+  const help = () => KM.cheatSheet("pcb").flatMap(group=>group.rows.map(row=>row.id));
   const power=net=>({dataset:{action:"sch-power",powerNet:net}});
   assert.equal(KM.menuHintKey(power("GND"),"schematic"),"","a net placement cannot advertise the generic Power Port picker");
   let placed=0;
-  const port=KM.registerCommand({id:"power:GND",title:"Place Power Port: GND",defaultKeys:"Alt+F12",when:"schematic",notebook:true,run:()=>placed++});
+  const port=KM.registerCommand({id:"power:GND",title:"Place Power Port: GND",defaultKeys:"Alt+F12",when:"schematic",run:()=>placed++});
   assert.equal(KM.menuHintKey(power("GND"),"schematic"),"Alt+F12");
   assert.equal(KM.menuHintKey(power("VCC"),"schematic"),"");
   assert.ok(KM.hintKey("sch-power","schematic"),"the picker keeps its own shortcut");
@@ -508,7 +501,7 @@ KM.setBindings("fit",[{key:"F"}]);assert.notEqual(KM.table(),t1);KM.resetAll();
     // The default and the presets built on it search everything with / (insert-aware on notebook sheets); Classic keeps Insert.
     assert.ok(["insert-palette","search"].includes(KM.resolve("/",pcb)),p.id+" inserts at the pointer or searches");
     assert.equal(KM.resolve("F1",sch),"command-palette",p.id+" searches commands");
-    assert.ok(help().includes("insert-palette")||help().includes("search"),p.id+" documents Insert or Search when Labs is enabled");
+    assert.ok(help().includes("insert-palette")||help().includes("search"),p.id+" documents Insert or Search");
   }
   KM.setPlatform(false);KM.setPreset(before);
 }

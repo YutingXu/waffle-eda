@@ -5,13 +5,13 @@ const {menu, openProperties, zoom, screen} = require("./browser.cjs");
 
 async function chooseFrame(page) {
   return page.evaluate(async () => {
-    await AtriumLazy.need(["AtriumFrameConversion", "AtriumNetlist"]);
-    const h = AtriumNavHost, A = Atrium, S = AtriumSchObjects, p = h.project(), defs = h.defs();
+    await WaffleLazy.need(["WaffleFrameConversion", "WaffleNetlist"]);
+    const h = WaffleNavHost, A = Waffle, S = WaffleSchObjects, p = h.project(), defs = h.defs();
     const sheets = p.documents.filter(d => d.kind === "schematic");
     let tried = 0, rejected = 0;
     for (const doc of sheets) {
       const g = Math.max(doc.grid || .254, .254);
-      const local = AtriumHierarchy.local(doc, defs);
+      const local = WaffleHierarchy.local(doc, defs);
       for (const item of doc.items) {
         if (item.kind !== "part" || tried >= 6) continue;
         const pins = A.pins(item, defs.get(item.def), doc.kind);
@@ -30,7 +30,7 @@ async function chooseFrame(page) {
         const draft = {...p, documents: p.documents.map(d => d === doc ? {...d, items: [...d.items, probe]} : d)};
         tried++;
         try {
-          const plan = AtriumFrameConversion.plan(draft, doc.id, probe.id);
+          const plan = WaffleFrameConversion.plan(draft, doc.id, probe.id);
           if (plan.symbol.entries.length && plan.child.items.some(i => i.id === item.id)) {
             h.selectDocument(doc.id);
             h.select([]);
@@ -47,7 +47,7 @@ async function chooseFrame(page) {
     const g = Math.max(doc.grid || .254, .254);
     const snap = n => Math.round(n / g) * g;
     const x = snap(bounds[2] + 40), y = snap(bounds[1] + 30);
-    const def = AtriumParts.catalogue.find(d => d.id === "std-r");
+    const def = WaffleParts.catalogue.find(d => d.id === "std-r");
     const part = (ref, x) => ({id: A.id(), kind: "part", def: def.id, ref, value: "10k", x, y, angle: 0, pinNets: {}});
     const a = part("QA801", x), b = part("QA802", x + 40);
     const pinAt = (item, n) => A.pins(item, def, doc.kind).find(p => p.number === n).at;
@@ -74,65 +74,65 @@ async function placeFrame(page, plan) {
   await showSettings();
   const original = await size.inputValue();
   const before = await page.evaluate(() => {
-    const d = AtriumNavHost.doc();
-    return {grid: d.grid, paper: AtriumSchAppearance.pageBounds(d), drawing: JSON.stringify(d.schDrawing || null)};
+    const d = WaffleNavHost.doc();
+    return {grid: d.grid, paper: WaffleSchAppearance.pageBounds(d), drawing: JSON.stringify(d.schDrawing || null)};
   });
   assert.notEqual(original, "none");
   await size.selectOption("none");
-  await page.waitForFunction(() => AtriumSchAppearance.isInfinite(AtriumNavHost.doc()));
+  await page.waitForFunction(() => WaffleSchAppearance.isInfinite(WaffleNavHost.doc()));
   const after = await page.evaluate(() => {
-    const d = AtriumNavHost.doc();
+    const d = WaffleNavHost.doc();
     return {grid: d.grid, drawing: JSON.stringify(d.schDrawing || null)};
   });
   assert.deepEqual(after, {grid: before.grid, drawing: before.drawing});
   await size.selectOption(original);
-  await page.waitForFunction(() => !AtriumSchAppearance.isInfinite(AtriumNavHost.doc()));
-  const restored = await page.evaluate(() => AtriumSchAppearance.pageBounds(AtriumNavHost.doc()));
+  await page.waitForFunction(() => !WaffleSchAppearance.isInfinite(WaffleNavHost.doc()));
+  const restored = await page.evaluate(() => WaffleSchAppearance.pageBounds(WaffleNavHost.doc()));
   const dimensions = ([left, top, right, bottom]) => [right - left, bottom - top];
   assert.deepEqual(dimensions(restored), dimensions(before.paper), "Restoring the page changed its paper dimensions.");
   if (before.drawing !== "null") assert.deepEqual(restored, before.paper, "Restoring an explicit source page moved its origin.");
 
   await zoom(page, plan.box);
   await menu(page, "place", "sch-frame");
-  await page.waitForFunction(() => AtriumNavHost.tool() === "sch-place");
+  await page.waitForFunction(() => WaffleNavHost.tool() === "sch-place");
   for (const p of [plan.box.slice(0, 2), plan.box.slice(2)]) await page.mouse.click(...await screen(page, p));
   const dialog = page.getByRole("dialog", {name: "Place frame", exact: true});
   await dialog.getByRole("textbox", {name: "Name", exact: true}).fill("QA circuit");
   await dialog.getByRole("button", {name: "OK", exact: true}).click();
-  await page.waitForFunction(() => AtriumNavHost.doc().items.some(AtriumSchObjects.isFrame));
+  await page.waitForFunction(() => WaffleNavHost.doc().items.some(WaffleSchObjects.isFrame));
   const frame = await page.evaluate(() => {
-    const h = AtriumNavHost, item = h.doc().items.find(i => AtriumSchObjects.isFrame(i) && i.text === "QA circuit");
+    const h = WaffleNavHost, item = h.doc().items.find(i => WaffleSchObjects.isFrame(i) && i.text === "QA circuit");
     return item && {id: item.id, x: item.x, y: item.y, w: item.w, h: item.h};
   });
   assert.ok(frame, "The Frame command did not place a named frame on a fixed sheet.");
 
-  await page.evaluate(() => AtriumNavHost.select([]));
+  await page.evaluate(() => WaffleNavHost.select([]));
   await showSettings();
   await size.selectOption("none");
-  await page.waitForFunction(() => AtriumSchAppearance.isInfinite(AtriumNavHost.doc()));
+  await page.waitForFunction(() => WaffleSchAppearance.isInfinite(WaffleNavHost.doc()));
   await menu(page, "view", "fit-document");
-  assert.ok(await page.evaluate(() => Number.isFinite(AtriumNavHost.view().scale()) && AtriumNavHost.view().scale() > 0),
+  assert.ok(await page.evaluate(() => Number.isFinite(WaffleNavHost.view().scale()) && WaffleNavHost.view().scale() > 0),
     "Fit did not select a usable view on an infinite sheet.");
   await page.evaluate(() => {
-    const h = AtriumNavHost, board = h.project().documents.find(d => d.kind === "pcb");
+    const h = WaffleNavHost, board = h.project().documents.find(d => d.kind === "pcb");
     if (board) h.selectDocument(board.id);
   });
   await menu(page, "panels", "navigator-panel");
   await page.getByRole("searchbox", {name: "Search the Navigator", exact: true}).fill("QA circuit");
   await page.locator(".navp-count:visible").filter({hasText: /^1\/\d+$/}).waitFor();
   await page.locator('.navp-row[data-type="frame"]:visible').filter({hasText: "QA circuit"}).click();
-  await page.waitForFunction(({doc, id}) => AtriumNavHost.currentId() === doc && AtriumNavHost.selection().includes(id), {doc: plan.doc, id: frame.id});
+  await page.waitForFunction(({doc, id}) => WaffleNavHost.currentId() === doc && WaffleNavHost.selection().includes(id), {doc: plan.doc, id: frame.id});
   return frame;
 }
 
 async function snapshotNetlist(page, plan, frame) {
   await page.evaluate(async ({plan, frame}) => {
-    await AtriumLazy.need("AtriumDiff");
-    const h = AtriumNavHost;
+    await WaffleLazy.need("WaffleDiff");
+    const h = WaffleNavHost;
     function snapshot(p) {
-      const n = AtriumNetlist.extract(p, {source: "schematic"});
+      const n = WaffleNetlist.extract(p, {source: "schematic"});
       const pinNets = n.nets.map(net => [net.name, net.nodes.map(pin => [pin.ref, pin.pin]).sort()]).sort();
-      const compiled = AtriumHierarchy.compile(p);
+      const compiled = WaffleHierarchy.compile(p);
       const endpointGroups = compiled.nets.map(net => net.pins.map(c => [c.part.id, c.pin.number, c.ref]).sort())
         .filter(group => group.length).map(group => JSON.stringify(group)).sort();
       return {
@@ -144,7 +144,7 @@ async function snapshotNetlist(page, plan, frame) {
     const p = h.project();
     const schematicProject = p => ({...p, documents: p.documents.filter(d => d.kind === "schematic")});
     const original = schematicProject(p);
-    const copy = {...original, documents: Atrium.clone(original.documents), rules: original.rules && Atrium.clone(original.rules)};
+    const copy = {...original, documents: Waffle.clone(original.documents), rules: original.rules && Waffle.clone(original.rules)};
     window.__schematicWorkflows = {snapshot, before: snapshot(p), original: copy, schematicProject, plan, frame};
   }, {plan, frame});
 }
@@ -154,7 +154,7 @@ async function convert(page, plan, frame) {
   const {x, y, w, h} = frame;
   await zoom(page, [x, y, x + w, y + h]);
   const at = await page.evaluate(({x, y, w, h, id}) => {
-    const host = AtriumNavHost, canvas = host.canvas(), rect = canvas.getBoundingClientRect();
+    const host = WaffleNavHost, canvas = host.canvas(), rect = canvas.getBoundingClientRect();
     for (const t of [.2, .4, .6, .8, .5, .1, .9]) {
       for (const point of [[x + t * w, y], [x, y + t * h], [x + t * w, y + h], [x + w, y + t * h]]) {
         const [px, py] = host.view().worldToScreen(point);
@@ -170,7 +170,7 @@ async function convert(page, plan, frame) {
   const notice = page.locator("#project-scope-notice");
   await page.waitForFunction(() => {
     const n = document.querySelector("#project-scope-notice");
-    return AtriumNavHost.project().documents.length > window.__schematicWorkflows.before.docs || Boolean(n && n.getBoundingClientRect().width);
+    return WaffleNavHost.project().documents.length > window.__schematicWorkflows.before.docs || Boolean(n && n.getBoundingClientRect().width);
   }).catch(async () => {
     throw new Error("The frame conversion did not finish. " + (await page.locator("#status").textContent()));
   });
@@ -179,9 +179,9 @@ async function convert(page, plan, frame) {
     if (await keep.count()) await keep.click();
     else await notice.getByRole("button", {name: /^(Switch|Dismiss)/i}).click();
   }
-  await page.waitForFunction(() => AtriumNavHost.project().documents.length === window.__schematicWorkflows.before.docs + 1);
+  await page.waitForFunction(() => WaffleNavHost.project().documents.length === window.__schematicWorkflows.before.docs + 1);
   const after = await page.evaluate(() => {
-    const h = AtriumNavHost, p = h.project(), {snapshot, before, original, schematicProject, plan, frame} = window.__schematicWorkflows;
+    const h = WaffleNavHost, p = h.project(), {snapshot, before, original, schematicProject, plan, frame} = window.__schematicWorkflows;
     const parent = p.documents.find(d => d.id === plan.doc), symbol = parent.items.find(i => i.id === frame.id);
     const child = p.documents.find(d => d.id === symbol?.sheet), result = snapshot(p);
     const occurrences = ids => {
@@ -190,7 +190,7 @@ async function convert(page, plan, frame) {
       return counts;
     };
     const ids = occurrences(result.ids), previous = occurrences(before.ids);
-    const compared = AtriumDiff.compare(original, schematicProject(p), {schematicNets: "compiled", ignoreAutoNetNames: false});
+    const compared = WaffleDiff.compare(original, schematicProject(p), {schematicNets: "compiled", ignoreAutoNetNames: false});
     const electricalChanges = compared.changes.filter(change => change.category === "connectivity").length;
     return {
       entries: symbol?.entries?.length || 0, partMoved: Boolean(child?.items.some(i => i.id === plan.item)),
@@ -205,11 +205,11 @@ async function convert(page, plan, frame) {
   await menu(page, "edit", "undo");
   assert.ok(await page.evaluate(() => {
     const {before, snapshot, plan, frame} = window.__schematicWorkflows;
-    const p = AtriumNavHost.project(), after = snapshot(p);
+    const p = WaffleNavHost.project(), after = snapshot(p);
     return JSON.stringify(after.ids) === JSON.stringify(before.ids)
       && JSON.stringify(after.pinNets) === JSON.stringify(before.pinNets)
       && p.documents.length === before.docs
-      && p.documents.find(d => d.id === plan.doc)?.items.some(i => i.id === frame.id && AtriumSchObjects.isFrame(i));
+      && p.documents.find(d => d.id === plan.doc)?.items.some(i => i.id === frame.id && WaffleSchObjects.isFrame(i));
   }), "Undo did not restore the frame, original objects and original netlist.");
   return {entries: after.entries, sameNamedNetlist: true, samePinGroups: true, comparedElectricalChanges: 0, oneUndo: true};
 }
@@ -217,13 +217,13 @@ async function convert(page, plan, frame) {
 async function dragFrame(page, plan, frame) {
   const {x, y, w, h} = frame;
   const read = () => page.evaluate(({part, id}) => {
-    const d = AtriumNavHost.doc(), f = d.items.find(i => i.id === id), p = d.items.find(i => i.id === part);
+    const d = WaffleNavHost.doc(), f = d.items.find(i => i.id === id), p = d.items.find(i => i.id === part);
     return [f.x, f.y, p.x, p.y];
   }, {part: plan.item, id: frame.id});
   const base = await read();
   const modifier = process.platform === "darwin" ? "Meta" : "Control";
   for (const frameOnly of [false, true]) {
-    await page.evaluate(() => { AtriumNavHost.select([]); AtriumNavHost.setTool("select"); });
+    await page.evaluate(() => { WaffleNavHost.select([]); WaffleNavHost.setTool("select"); });
     await zoom(page, [x, y, x + w, y + h]);
     const start = await screen(page, [x, y + h * .32]);
     const end = await screen(page, [x + 5, y + h * .32 + 4]);

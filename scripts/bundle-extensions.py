@@ -53,17 +53,17 @@ def main():
         index.append({"path": path, "script": out.relative_to(ROOT).as_posix()})
         assets[out] = (HEADER + "(function (files) {\n"
                        "  if (typeof module === \"object\" && module.exports) module.exports = files;\n"
-                       "  else (globalThis.AtriumBuiltinExtensionPackages ??= Object.create(null))["
+                       "  else (globalThis.WaffleBuiltinExtensionPackages ??= Object.create(null))["
                        + json.dumps(identifier, ensure_ascii=True) + "] = files;\n"
                        "})(" + json.dumps(files, ensure_ascii=True, indent=1) + ");\n")
     assets[ROOT / "manifests.js"] = (
-        HEADER + "globalThis.AtriumBuiltinExtensionManifests = " + json.dumps(manifests, ensure_ascii=True, indent=1) + ";\n")
+        HEADER + "globalThis.WaffleBuiltinExtensionManifests = " + json.dumps(manifests, ensure_ascii=True, indent=1) + ";\n")
     assets[ROOT / "bundled.js"] = (
         HEADER + "(function (index) {\n"
         "  if (typeof module === \"object\" && module.exports) {\n"
         "    const entries = index.map(({path, script}) => ({path, get files() { return require(\"./\" + script); }}));\n"
-        "    module.exports = globalThis.AtriumBuiltinExtensions = entries;\n"
-        "  } else globalThis.AtriumBuiltinExtensionIndex = index;\n"
+        "    module.exports = globalThis.WaffleBuiltinExtensions = entries;\n"
+        "  } else globalThis.WaffleBuiltinExtensionIndex = index;\n"
         "})(" + json.dumps(index, ensure_ascii=True, indent=1) + ");\n")
     obsolete = set((ROOT / "packages").glob("*.js")) - assets.keys()
     if args.check:

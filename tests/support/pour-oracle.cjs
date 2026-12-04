@@ -19,26 +19,26 @@
 const files = ["model", "parts", "sch-objects", "hierarchy", "spatial", "board-shape", "board-shape-sources", "stackup", "pcb-pours",
   "pcb-appearance", "altium-rules", "component-classes", "net-intent", "signals", "query", "rules", "project-rules", "viastack",
   "polygon-pour", "import-link", "source-file", "sch-import", "pcb-import", "io", "connectivity", "import-rules", "sexpr", "import-kicad"];
-globalThis.CFB ??= require("../../app/vendor/cfb.min.js");
+globalThis.CFB ??= require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const f of files) require(require("./app-source-paths.cjs").appFile(f + ".js"));
-const P = AtriumPolygonPour, PP = AtriumPCBPours, A = Atrium;
+const P = WafflePolygonPour, PP = WafflePCBPours, A = Waffle;
 
 function load(input) {
-  const results = AtriumImportFormats.readSet(input);
+  const results = WaffleImportFormats.readSet(input);
   const project = A.project("Pour oracle");
   project.documents = results.flatMap(r => r.documents || []);
   project.library = results.flatMap(r => r.library || []);
-  if (globalThis.AtriumImportLink) AtriumImportLink.reconcile(project, project.documents);
+  if (globalThis.WaffleImportLink) WaffleImportLink.reconcile(project, project.documents);
   const board = project.documents.find(d => d.kind === "pcb"), defs = new Map(project.library.map(d => [d.id, d]));
   const stored = JSON.parse(JSON.stringify(board.pcbDrawing?.pours || []));
-  AtriumSignals?.attach?.(project);
+  WaffleSignals?.attach?.(project);
   // Altium boards bring their rules as source records; KiCad's importer converts them itself.
-  if (board.sourceRules?.length) AtriumImportRules.apply(board, project, defs);
+  if (board.sourceRules?.length) WaffleImportRules.apply(board, project, defs);
   return {project, board, defs, stored};
 }
 function repour({project, board}) {
   const copy = A.clone(project), b = copy.documents.find(d => d.id === board.id);
-  AtriumSignals?.attach?.(copy);
+  WaffleSignals?.attach?.(copy);
   P.apply(b, new Map(copy.library.map(d => [d.id, d])), {project: copy, reuse: false});
   return b.pcbDrawing?.pours || [];
 }

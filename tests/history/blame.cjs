@@ -1,12 +1,12 @@
 "use strict";
-// Semantic blame (app/history/blame.js engine): the per-object history walk over zero-context patches.
+// Semantic blame (app/packages/history-diff-merge/blame.js engine): the per-object history walk over zero-context patches.
 // Versions are written with the editor's serializer (one object per line); the hunks are what
 // `git log -p -U0` reports (computed here by a small line diff). Checks: last change per part,
 // track and net, added objects, comma-only neighbours, document fields, re-formatted objects,
 // minified files, field rows, and the speed of 200 commits of the 25.6k-object board.
 const assert = require("node:assert/strict"), path = require("node:path");
 for (const name of ["model", "parts", "eco", "blame", "import-reports"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
-const E = globalThis.AtriumBlame.engine;
+const E = globalThis.WaffleBlame.engine;
 const clone = v => JSON.parse(JSON.stringify(v));
 
 // Zero-context hunks old -> new: common prefix/suffix, then a greedy line match in between.
@@ -59,9 +59,9 @@ async function liveKiCadHistory() {
   const revisions = {a: revision("22k", .2), b: revision("10k", .25)};
   let reads = 0, session = {};
   const host = {project: () => project, doc: () => sheet, fileSession: () => session, on() {}, registerAction() {}, edit: fn => fn()};
-  AtriumImportReports.attach(host);
+  WaffleImportReports.attach(host);
   function remember(fields = rows, inputs = files) {
-    return AtriumImportReports.remember(session, {report: {translator: "kicad"}, provenance: {files: inputs, fields}},
+    return WaffleImportReports.remember(session, {report: {translator: "kicad"}, provenance: {files: inputs, fields}},
       [board.id, otherBoard.id], inputs.map(file => file.name));
   }
   function open(fields, inputs) {
@@ -77,8 +77,8 @@ async function liveKiCadHistory() {
     },
     async project(id) { return revisions[id]; }
   };
-  globalThis.AtriumHost = {historyPath: source};
-  const history = (item, doc = board) => AtriumBlame.sourceHistory(reader, host, {docId: doc.id, item}, true);
+  globalThis.WaffleHost = {historyPath: source};
+  const history = (item, doc = board) => WaffleBlame.sourceHistory(reader, host, {docId: doc.id, item}, true);
   async function unresolved(item, doc) {
     const before = reads;
     await assert.rejects(history(item, doc), /no unique source identifier/);
@@ -99,7 +99,7 @@ async function liveKiCadHistory() {
   // A later report in the same session is never authority for the file that opened it.
   remember([{type: "item", id: copy.id, values: {kicadSourceId: "original-part"}}]);
   await unresolved(copy);
-  AtriumImportReports.discard(session.imported.id);
+  WaffleImportReports.discard(session.imported.id);
   await unresolved(part);
   await unresolved(copy);
   // Duplicate live source owners, duplicate rows for the selected owner and uncertain files.
@@ -114,12 +114,12 @@ async function liveKiCadHistory() {
   delete copy.kicadSourceId;
   part.kicadSourceId = "original-part";
   assert.deepEqual((await history(part)).entries.map(entry => entry.status), ["modified", "added"]);
-  const result = await AtriumBlame.sourceHistory(reader, host, {net: "GND"}, true);
+  const result = await WaffleBlame.sourceHistory(reader, host, {net: "GND"}, true);
   assert.deepEqual(result.entries.map(entry => entry.objects.length), [2, 2]);
   revisions.b.documents[0].items[0].pinNets = {1:"VCC"};
-  const moved = await AtriumBlame.sourceHistory(reader, host, {net:"GND"}, true);
+  const moved = await WaffleBlame.sourceHistory(reader, host, {net:"GND"}, true);
   assert.deepEqual(moved.entries[0].objects.map(row=>row.label), ["R5 left","track"]);
-  delete globalThis.AtriumHost;
+  delete globalThis.WaffleHost;
   console.log("PASS live KiCad part and track history with scoped provenance, rejected copies and duplicates, legacy items and net history");
 }
 
@@ -143,7 +143,7 @@ function run() {
     assert.throws(() => get(b), /ambiguous/);
     assert.throws(() => get(b, {net: "USB"}), /ambiguous/);
   }
-  const S = AtriumECO.serialize, p = AtriumParts.example(), pcb = p.documents.find(d => d.kind === "pcb");
+  const S = WaffleECO.serialize, p = WaffleParts.example(), pcb = p.documents.find(d => d.kind === "pcb");
   const parts = pcb.items.filter(i => i.kind === "part"), track = pcb.items.find(i => i.kind === "track" && i.net);
   const key = i => E.itemKey(pcb.id, i.id);
   const v = [S(p)];
@@ -165,7 +165,7 @@ function run() {
   assert.equal(subject(w.last("documents/" + pcb.id).i), "v4", "document fields");
   const h = E.history(w, {key: key(parts[1])});
   assert.equal(h[0].status, "modified");
-  assert.deepEqual(h[0].fields, [{field: "Value", before: AtriumParts.example().documents.find(d => d.kind === "pcb").items.find(i => i.id === parts[1].id).value, after: "47k"}]);
+  assert.deepEqual(h[0].fields, [{field: "Value", before: WaffleParts.example().documents.find(d => d.kind === "pcb").items.find(i => i.id === parts[1].id).value, after: "47k"}]);
   assert.equal(h.at(-1).status, "created");
   const net = E.history(w, {net: track.net});
   const onNet = i => E.netsOf(i).has(track.net);
@@ -174,7 +174,7 @@ function run() {
 
   // An object re-written with the same content in another key order is not a change.
   {
-    const q = AtriumParts.example(), b = q.documents.find(d => d.kind === "pcb"), t1 = S(q);
+    const q = WaffleParts.example(), b = q.documents.find(d => d.kind === "pcb"), t1 = S(q);
     const lines = t1.split("\n"), at = lines.findIndex(l => l.includes('"id":"' + b.items[0].id + '"'));
     const obj = JSON.parse(lines[at].trim().replace(/,$/, ""));
     const shuffled = "{" + Object.keys(obj).reverse().map(k => JSON.stringify(k) + ":" + JSON.stringify(obj[k])).join(",") + "}";
@@ -186,7 +186,7 @@ function run() {
   }
   // A minified file (one line) falls back to comparing parsed versions.
   {
-    const q = AtriumParts.example(), b = q.documents.find(d => d.kind === "pcb"), m0 = JSON.stringify(q);
+    const q = WaffleParts.example(), b = q.documents.find(d => d.kind === "pcb"), m0 = JSON.stringify(q);
     b.items[0].x += 2; const m1 = JSON.stringify(q);
     const r = history([m0, m1]);
     assert.equal(r.w.last(E.itemKey(b.id, b.items[0].id)).status, "modified");
@@ -195,7 +195,7 @@ function run() {
   // Older layout: every key on its own line (JSON.stringify(sorted, null, 2)).
   {
     const pretty = x => { const s = o => Array.isArray(o) ? o.map(s) : o && typeof o === "object" ? Object.fromEntries(Object.keys(o).sort().map(k => [k, s(o[k])])) : o; return JSON.stringify(s(x), null, 2) + "\n"; };
-    const q = AtriumParts.example(), b = q.documents.find(d => d.kind === "pcb"), t0 = pretty(q);
+    const q = WaffleParts.example(), b = q.documents.find(d => d.kind === "pcb"), t0 = pretty(q);
     const y = b.items[3].y;
     b.items[3].y += 1; const r = history([t0, pretty(q)]);
     assert.equal(r.w.last(E.itemKey(b.id, b.items[3].id)).status, "modified");
@@ -219,9 +219,9 @@ function run() {
   // 200 commits of the 25.6k-object board.
   {
     require("../pcb/dense-board.js");
-    const {d} = makeAtriumBenchmarkBoard(160);
+    const {d} = makeWaffleBenchmarkBoard(160);
     d.id = "pcb-perf";
-    const big = Atrium.project("Dense", AtriumParts.catalogue); big.documents = [d];
+    const big = Waffle.project("Dense", WaffleParts.catalogue); big.documents = [d];
     const bp = d.items.filter(i => i.kind === "part");
     let seed = 7; const rnd = n => (seed = (seed * 1103515245 + 12345) % 2147483648) % n;
     const versions = [S(big)], commits = [], patches = new Map();
@@ -260,20 +260,20 @@ function run() {
 // project whose file Git tracks. Opening any Altium or KiCad file binds it for history, so the
 // inspector asks the repository once per binding and leaves the control out when there is no history.
 async function inspectorControl() {
-  const G = globalThis, saved = {host: G.AtriumHost, common: G.AtriumNavCommon, ui: G.AtriumUI};
+  const G = globalThis, saved = {host: G.WaffleHost, common: G.WaffleNavCommon, ui: G.WaffleUI};
   const node = (tag, cls) => ({tag, className: cls || "", hidden: false, dataset: {}, attrs: {}, kids: [], textContent: "", isConnected: true,
     append(...k) { this.kids.push(...k); }, setAttribute(k, v) { this.attrs[k] = v; }, remove() { this.isConnected = false; },
     get text() { return this.textContent + this.kids.map(k => k.text ?? "").join(""); }});
-  G.AtriumNavCommon = {el: (tag, text, cls) => { const n = node(tag, cls); if (text != null) n.textContent = text; return n; }, icon: name => ({tag: "svg", icon: name, text: ""})};
-  G.AtriumUI = {nativeButton: (text, act, cls, title, o) => { const n = node("button", "ui-button " + cls); n.dataset.variant = o.variant; n.dataset.size = o.size; return n; }};
+  G.WaffleNavCommon = {el: (tag, text, cls) => { const n = node(tag, cls); if (text != null) n.textContent = text; return n; }, icon: name => ({tag: "svg", icon: name, text: ""})};
+  G.WaffleUI = {nativeButton: (text, act, cls, title, o) => { const n = node("button", "ui-button " + cls); n.dataset.variant = o.variant; n.dataset.size = o.size; return n; }};
   const panel = {kids: [], querySelector: () => null, append(n) { this.kids.push(n); }};
   const host = {doc: () => ({id: "board"})}, item = {id: "r1", kind: "part", ref: "R1"};
   let asked = 0;
   try {
     for (const [generation, commits, shown] of [[1, [{revision: "a"}], true], [2, [], false]]) {
-      G.AtriumHost = {historyPath: "Board.PrjPcb", projectGeneration: generation, historyQuery: async op => { asked++; assert.equal(op, "sourceLog"); return {commits}; }};
+      G.WaffleHost = {historyPath: "Board.PrjPcb", projectGeneration: generation, historyQuery: async op => { asked++; assert.equal(op, "sourceLog"); return {commits}; }};
       panel.kids = [];
-      G.AtriumBlame.inspector(panel, host, item);
+      G.WaffleBlame.inspector(panel, host, item);
       const line = panel.kids[0];
       assert.ok(line && line.hidden, "the line waits for the repository answer");
       await new Promise(r => setTimeout(r, 0));
@@ -284,7 +284,7 @@ async function inspectorControl() {
       assert.equal(button.text, "Show history");
       // The answer is remembered for the binding: the next selection asks nothing and draws at once (or not at all).
       const before = asked; panel.kids = [];
-      G.AtriumBlame.inspector(panel, host, item);
+      G.WaffleBlame.inspector(panel, host, item);
       assert.equal(asked, before);
       assert.equal(panel.kids.length, shown ? 1 : 0);
       if (shown) assert.equal(panel.kids[0].hidden, false);
@@ -293,8 +293,8 @@ async function inspectorControl() {
     const now = Date.now;
     let commits = [], fail = false, clock = now();
     Date.now = () => clock;
-    G.AtriumHost = {historyPath: "Board.PrjPcb", projectGeneration: 3, historyQuery: async () => { asked++; if (fail) throw new Error("git busy"); return {commits}; }};
-    const select = async () => { panel.kids = []; G.AtriumBlame.inspector(panel, host, item); await new Promise(r => setTimeout(r, 0)); return !!panel.kids[0]?.isConnected && !panel.kids[0].hidden; };
+    G.WaffleHost = {historyPath: "Board.PrjPcb", projectGeneration: 3, historyQuery: async () => { asked++; if (fail) throw new Error("git busy"); return {commits}; }};
+    const select = async () => { panel.kids = []; G.WaffleBlame.inspector(panel, host, item); await new Promise(r => setTimeout(r, 0)); return !!panel.kids[0]?.isConnected && !panel.kids[0].hidden; };
     try {
       assert.equal(await select(), false, "no commit has the file yet");
       commits = [{revision: "b"}];
@@ -304,7 +304,7 @@ async function inspectorControl() {
       clock += 16000;
       assert.equal(await select(), true, "after the first commit, a later selection shows the control");
       // A failed read is not remembered: the next selection asks again.
-      G.AtriumHost = {...G.AtriumHost, projectGeneration: 4};
+      G.WaffleHost = {...G.WaffleHost, projectGeneration: 4};
       fail = true;
       assert.equal(await select(), false, "a failed read shows nothing");
       fail = false; before = asked;
@@ -312,7 +312,7 @@ async function inspectorControl() {
       assert.equal(asked, before + 1);
     } finally { Date.now = now; }
     console.log("PASS the Properties history control is a library button shown only for a project in Git.");
-  } finally { G.AtriumHost = saved.host; G.AtriumNavCommon = saved.common; G.AtriumUI = saved.ui; }
+  } finally { G.WaffleHost = saved.host; G.WaffleNavCommon = saved.common; G.WaffleUI = saved.ui; }
 }
 globalThis.__testDone = Promise.resolve().then(run).then(liveKiCadHistory).then(inspectorControl);
 globalThis.__testDone.catch(error => { console.error(error); process.exitCode = 1; });

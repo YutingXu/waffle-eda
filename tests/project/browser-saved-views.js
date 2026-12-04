@@ -2,8 +2,8 @@
 
 const assert = require("node:assert/strict"), fs = require("node:fs/promises"), path = require("node:path");
 const {pathToFileURL} = require("node:url");
-require("../../app/core/zip.js");
-require("../../app/formats/import-sidecars.js");
+require("../../app/shared/encoding-crypto/zip.js");
+require("../../app/packages/translator-worker/import-sidecars.js");
 
 const fixture = path.join(__dirname, "../fixtures/butter-acceptance/saved-views");
 async function entries(folder, prefix = "") {
@@ -27,20 +27,20 @@ module.exports = async function savedViews(browser) {
     await page.locator("dialog.sp-dialog[open]").getByRole("button", {name:"Continue to editor",exact:true}).click();
     const cold = await page.evaluate(() => ({readyMs:performance.now(),heap:performance.memory?.usedJSHeapSize ?? null}));
     assert.ok(!requests.some(name => name.startsWith("butter-") || name === "saved-views.js"), "default startup stays cold");
-    const {IGNORE,ignoreText} = AtriumImportSidecars;
-    const bytes = AtriumZip.create([...await entries(fixture), {name:IGNORE, data:ignoreText}]);
+    const {IGNORE,ignoreText} = WaffleImportSidecars;
+    const bytes = WaffleZip.create([...await entries(fixture), {name:IGNORE, data:ignoreText}]);
     await page.locator("#file-input").setInputFiles({name:"Study.zip",mimeType:"application/zip",buffer:Buffer.from(bytes)});
     await page.getByRole("dialog", {name:"Open project ZIP",exact:true}).getByRole("button", {name:"Open project",exact:true}).click();
-    await page.waitForFunction(() => AtriumNavHost.project().name === "Saved-view study");
-    await page.evaluate(() => AtriumLazy.need("AtriumPrefs").then(prefs => prefs.set("butter.savedViews",true)));
-    await page.waitForFunction(() => globalThis.AtriumButterEditor);
+    await page.waitForFunction(() => WaffleNavHost.project().name === "Saved-view study");
+    await page.evaluate(() => WaffleLazy.need("WafflePrefs").then(prefs => prefs.set("butter.savedViews",true)));
+    await page.waitForFunction(() => globalThis.WaffleButterEditor);
 
     const proof = await page.evaluate(async () => {
-      const host = AtriumNavHost, apply = (id, args) => AtriumButterEditor.apply("butter.savedViews." + id, args);
+      const host = WaffleNavHost, apply = (id, args) => WaffleButterEditor.apply("butter.savedViews." + id, args);
       const [board, schematic] = host.project().savedViews.map(view => view.id);
       const prior = {dirty:host.isDirty(), undo:host.undoSteps().history.length};
       const start = performance.now(), applied = (await apply("apply", {id:board})).result, firstApplyMs = performance.now() - start;
-      const {viewport,camera,layers} = host.captureViewState(), selection = host.selection(), filter = AtriumQuery.applied();
+      const {viewport,camera,layers} = host.captureViewState(), selection = host.selection(), filter = WaffleQuery.applied();
       const warmApplyMs = [];
       for (let n=0; n<8; n++) {
         const start = performance.now();
@@ -49,7 +49,7 @@ module.exports = async function savedViews(browser) {
       }
       await apply("present", {ids:[board,schematic]});
       const next = (await apply("step", {})).result;
-      const moving = {active:host.currentId(), filter: AtriumQuery.applied(), dirty:host.isDirty(), undo:host.undoSteps().history.length};
+      const moving = {active:host.currentId(), filter: WaffleQuery.applied(), dirty:host.isDirty(), undo:host.undoSteps().history.length};
       await apply("capture", {name:"Local live schematic"});
       const captured = host.project().savedViews.at(-1), undoDelta = host.undoSteps().history.length - moving.undo;
       host.act("undo");
@@ -75,8 +75,8 @@ module.exports = async function savedViews(browser) {
     assert.ok(proof.undone && proof.redone);
 
     const [download, exported] = await Promise.all([page.waitForEvent("download"), page.evaluate(() => {
-      const ids = AtriumNavHost.project().savedViews.slice(0,2).map(view => view.id);
-      return AtriumButterEditor.apply("butter.savedViews.export-pdf", {ids});
+      const ids = WaffleNavHost.project().savedViews.slice(0,2).map(view => view.id);
+      return WaffleButterEditor.apply("butter.savedViews.export-pdf", {ids});
     })]);
     assert.equal(exported.result.pageCount,2);
     assert.equal(exported.result.links,2);
@@ -87,13 +87,13 @@ module.exports = async function savedViews(browser) {
     assert.doesNotMatch(pdf,/\/Subtype \/Image\b/);
 
     const filters = await page.evaluate(async () => {
-      const host = AtriumNavHost;
-      await AtriumButterEditor.apply("butter.savedViews.apply",{id:host.project().savedViews[0].id});
-      const command = (name,args) => AtriumButterEditor.apply("butter.savedViews."+name,args);
+      const host = WaffleNavHost;
+      await WaffleButterEditor.apply("butter.savedViews.apply",{id:host.project().savedViews[0].id});
+      const command = (name,args) => WaffleButterEditor.apply("butter.savedViews."+name,args);
       const original = host.project().savedViews[0];
       const source = "pad near origin of TP1 within 1 mm";
-      AtriumPrefs.set("butter.query",true);
-      const named = (await AtriumButterEditor.apply("butter.query.save-query",
+      WafflePrefs.set("butter.query",true);
+      const named = (await WaffleButterEditor.apply("butter.query.save-query",
         {name:"Probe pad",source,scope:{documentId:original.documentId}})).result.record;
       const base = {documentId:original.documentId,camera:original.camera,viewport:original.viewport,selection:[]};
       const capture = async (name,scope) => (await command("capture",
@@ -107,12 +107,12 @@ module.exports = async function savedViews(browser) {
       const board = host.project().documents.find(doc => doc.id === original.documentId);
       const jobs = [original,bound].map(saved => {
         const resolved = saved === original ? {...saved,filter:undefined} : boundApplied;
-        return {...resolved,title:saved.name,camera:AtriumSavedViews.restore(saved.camera)};
+        return {...resolved,title:saved.name,camera:WaffleSavedViews.restore(saved.camera)};
       });
       jobs.push({...jobs[1],title:"Incomplete",filter:{...jobs[1].filter,status:"partial"}});
-      const [selected,masked,incomplete] = AtriumPrint.build(host.project(),{presentation:jobs,attachments:false}).pages;
+      const [selected,masked,incomplete] = WafflePrint.build(host.project(),{presentation:jobs,attachments:false}).pages;
       const colorSamples = [selected,...["grey","mono"].map(color =>
-        AtriumPrint.build(host.project(),{presentation:jobs.slice(0,1),attachments:false,color}).pages[0])];
+        WafflePrint.build(host.project(),{presentation:jobs.slice(0,1),attachments:false,color}).pages[0])];
       const item = board.items.find(item => item.id === "run");
       const segment = page => {
         const [a,b] = item.points.slice(0,2).map(page.map);
@@ -142,10 +142,10 @@ module.exports = async function savedViews(browser) {
     assert.equal(filters.incompleteDimmed,false);
 
     const point = await page.evaluate(async () => {
-      const host = AtriumNavHost, D = await AtriumLazy.need("AtriumDrawing");
+      const host = WaffleNavHost, D = await WaffleLazy.need("WaffleDrawing");
       await host.selectDocument("draw");
       const doc = host.doc(), box = D.contextFor(host.project(),doc);
-      const item = doc.drawing.views[0], bounds = AtriumDrawingViews.box(item,box), [x,y] = D.sheetOrigins(doc.drawing)[0];
+      const item = doc.drawing.views[0], bounds = WaffleDrawingViews.box(item,box), [x,y] = D.sheetOrigins(doc.drawing)[0];
       const cx = x + (bounds[0]+bounds[2])/2, cy = y + (bounds[1]+bounds[3])/2;
       const view = host.view();
       view.restoreCamera({...view.camera(),cx,cy,scale:12});
@@ -155,14 +155,14 @@ module.exports = async function savedViews(browser) {
     });
     await page.mouse.click(...point);
     const drawing = await page.evaluate(async () => {
-      const host = AtriumNavHost, apply = (name,args) => AtriumButterEditor.apply("butter.savedViews."+name,args);
+      const host = WaffleNavHost, apply = (name,args) => WaffleButterEditor.apply("butter.savedViews."+name,args);
       const [board,schematic] = host.project().savedViews;
       const captured = (await apply("capture",{name:"Drawing object"})).result.view;
       await apply("present",{ids:[board.id,schematic.id,captured.id]});
       await apply("remove",{id:schematic.id});
       const skipped = (await apply("step")).result;
       const reached = (await apply("step")).result;
-      return {captured:captured.selection,restored:AtriumDrawing.selection(),skipped:skipped.status,reached:reached.view.status};
+      return {captured:captured.selection,restored:WaffleDrawing.selection(),skipped:skipped.status,reached:reached.view.status};
     });
     assert.deepEqual(drawing,{captured:["view"],restored:["view"],skipped:"missing-view",reached:"ready"});
     assert.deepEqual(errors,[]);

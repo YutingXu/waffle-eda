@@ -23,10 +23,10 @@ async function memberBytes(root, prefix = "") {
 function cases(page) {
   const dialog = name => page.getByRole("dialog", {name, exact:typeof name === "string"});
   const button = (scope, name) => scope.getByRole("button", {name, exact:true});
-  const run = async action => page.evaluate(action => { AtriumNavHost.act(action); }, action);
+  const run = async action => page.evaluate(action => { WaffleNavHost.act(action); }, action);
   const select = async (kind, item = null) => {
     const changed = await page.evaluate(async ({kind, item}) => {
-      const host = AtriumNavHost, ref = host.documentRefs().find(doc => doc.kind === kind);
+      const host = WaffleNavHost, ref = host.documentRefs().find(doc => doc.kind === kind);
       if (!ref) return false;
       await host.selectDocument(ref.id);
       const doc = host.doc();
@@ -69,7 +69,7 @@ function cases(page) {
       if (layout.touch) assert.ok(layout.targetHeight >= 44, `${layout.name} touch label height`);
     }
   };
-  const hasReportPrint = existsSync(path.join(__dirname,"../../app/formats/print-report.js"));
+  const hasReportPrint = existsSync(path.join(__dirname,"../../app/packages/fab-outputs/print-report.js"));
   const reportPrint = {
     name:"Print a Bill of Materials using the shared report dialog",
     async open() {
@@ -211,10 +211,10 @@ function cases(page) {
       async open() {
         await select("pcb");
         await page.evaluate(() => {
-          const parts = AtriumNavHost.doc().items.filter(item => item.kind === "part").slice(0,2);
+          const parts = WaffleNavHost.doc().items.filter(item => item.kind === "part").slice(0,2);
           if (parts.length !== 2) throw Error("Align Objects needs two placed PCB parts.");
-          AtriumNavHost.select(parts.map(part => part.id));
-          AtriumNavHost.act("align-dialog");
+          WaffleNavHost.select(parts.map(part => part.id));
+          WaffleNavHost.act("align-dialog");
         });
         await dialog("Align Objects").getByRole("textbox", {name:/Horizontal spacing/}).waitFor();
       },
@@ -224,11 +224,11 @@ function cases(page) {
       async open() {
         await select("schematic", "part");
         await page.evaluate(async () => {
-          const swap = await AtriumLazy.need("AtriumSwap"), host = AtriumNavHost, id = host.selection()[0];
+          const swap = await WaffleLazy.need("WaffleSwap"), host = WaffleNavHost, id = host.selection()[0];
           const part = host.doc().items.find(item => item.id === id);
           if (!swap.libraryCandidates(host.doc(),host.defs(),id).length) {
             const replacement = structuredClone(host.defs().get(part.def));
-            replacement.id = Atrium.id(); replacement.name = "Compatible demo library part";
+            replacement.id = Waffle.id(); replacement.name = "Compatible demo library part";
             host.edit(() => host.project().library.push(replacement), "Add a compatible library part");
           }
           host.select([id]);
@@ -242,8 +242,8 @@ function cases(page) {
       async open() {
         await select("pcb");
         await page.evaluate(async () => {
-          const [rules, waiver] = await AtriumLazy.need(["AtriumRules", "AtriumDRCWaivers"]), host = AtriumNavHost;
-          const doc = host.doc(), id = Atrium.id();
+          const [rules, waiver] = await WaffleLazy.need(["WaffleRules", "WaffleDRCWaivers"]), host = WaffleNavHost;
+          const doc = host.doc(), id = Waffle.id();
           host.edit(() => doc.items.push({id,kind:"track",layer:"Top",net:"QA WIDTH",width:.025,points:[[4,2],[8,2]]}), "Add narrow test trace");
           const result = rules.drc(doc, host.defs(), rules.effective(doc,host.project()), {types:["width"],limit:100});
           const violation = result.violations.find(item => (item.id === id || item.otherId === id) && waiver.canWaive(item));
@@ -258,9 +258,9 @@ function cases(page) {
       async open() {
         await select("schematic", "part");
         await page.evaluate(async () => {
-          const [inspector, checks, erc] = await AtriumLazy.need(["AtriumDRCInspector", "AtriumChecks", "AtriumERC"]), host = AtriumNavHost;
+          const [inspector, checks, erc] = await WaffleLazy.need(["WaffleDRCInspector", "WaffleChecks", "WaffleERC"]), host = WaffleNavHost;
           const doc = host.doc(), part = doc.items.find(item => host.selection().includes(item.id) && item.kind === "part");
-          const duplicate = {...structuredClone(part),id:Atrium.id(),link:Atrium.id(),x:part.x+2*doc.grid,y:part.y+2*doc.grid};
+          const duplicate = {...structuredClone(part),id:Waffle.id(),link:Waffle.id(),x:part.x+2*doc.grid,y:part.y+2*doc.grid};
           host.edit(() => doc.items.push(duplicate), "Add repeated reference for a schematic check");
           const result = await erc.runAsync(host.project());
           const problems = result.messages.filter(item => item.documentId === doc.id).map(item => checks.fromERC(item));
@@ -277,10 +277,10 @@ function cases(page) {
       async open() {
         await select("schematic");
         await page.evaluate(async () => {
-          const extensions = await AtriumLazy.need("AtriumExtensions");
-          await AtriumLazy.need("AtriumSimMenu");
+          const extensions = await WaffleLazy.need("WaffleExtensions");
+          await WaffleLazy.need("WaffleSimMenu");
           extensions.setSafeMode(true);
-          AtriumNavHost.act("simulate");
+          WaffleNavHost.act("simulate");
         });
         await dialog("Simulate").getByRole("button", {name:"Resume Extensions", exact:true}).waitFor();
       },
@@ -289,8 +289,8 @@ function cases(page) {
       name:"What’s New with live keyboard hints",
       async open() {
         await page.evaluate(async () => {
-          await AtriumLazy.need("AtriumWhatsNew");
-          AtriumNavHost.act("whats-new");
+          await WaffleLazy.need("WaffleWhatsNew");
+          WaffleNavHost.act("whats-new");
         });
         await dialog("What’s New").getByRole("button", {name:"Close", exact:true}).waitFor();
       },
@@ -299,7 +299,7 @@ function cases(page) {
       name:"Getting started guide from the Welcome page",
       async open() {
         await page.evaluate(async () => {
-          const start = await AtriumLazy.need("AtriumStartPage");
+          const start = await WaffleLazy.need("WaffleStartPage");
           start.open();
         });
         const start = page.locator("dialog.sp-dialog[open]");
@@ -310,7 +310,7 @@ function cases(page) {
     {
       name:"Appearance preferences",
       async open() {
-        await page.evaluate(() => AtriumNavHost.act("theme-preferences"));
+        await page.evaluate(() => WaffleNavHost.act("theme-preferences"));
         await page.locator("dialog.prf-dialog[open]").getByRole("radiogroup", {name:"Color theme", exact:true}).waitFor();
       },
     },
@@ -320,7 +320,7 @@ function cases(page) {
         const name = "PCB-PiDP11IOExpander.PrjPcb";
         const data = (await fs.readFile(path.join(__dirname,"../fixtures/altium/pidp11-io-expander",name))).toString("base64");
         await page.evaluate(async ({name,data}) => {
-          const translator = await AtriumLazy.need("AtriumTranslatorClient");
+          const translator = await WaffleLazy.need("WaffleTranslatorClient");
           const bytes = Uint8Array.from(atob(data), char => char.charCodeAt(0));
           globalThis.geometryAltiumOpening = translator.projectFiles([new File([bytes],name)]);
         }, {name,data});
@@ -336,7 +336,7 @@ function cases(page) {
         await page.evaluate(async ({name,data}) => {
           await globalThis.geometryAltiumOpening;
           const bytes = Uint8Array.from(atob(data), char => char.charCodeAt(0));
-          globalThis.geometryManifestOpening = AtriumNavHost.openFiles([new File([bytes], name)]);
+          globalThis.geometryManifestOpening = WaffleNavHost.openFiles([new File([bytes], name)]);
         }, file);
         await dialog("Open project folder").getByRole("button", {name:"Choose folder…", exact:true}).waitFor();
       },
@@ -347,12 +347,12 @@ function cases(page) {
         const files = await memberBytes(workshop);
         await page.evaluate(async files => {
           await globalThis.geometryManifestOpening;
-          const zip = await AtriumLazy.need("AtriumZip");
+          const zip = await WaffleLazy.need("WaffleZip");
           const bytes = zip.create(files.map(file => ({
             name:"Workshop/" + file.name, data:Uint8Array.from(atob(file.data), char => char.charCodeAt(0)),
           })));
           globalThis.geometryZipResult = null;
-          AtriumNavHost.openFiles([new File([bytes], "Workshop.zip")]).then(result => {
+          WaffleNavHost.openFiles([new File([bytes], "Workshop.zip")]).then(result => {
             globalThis.geometryZipResult = {result};
           }, error => { globalThis.geometryZipResult = {error:error.message}; });
         }, files);
@@ -372,8 +372,8 @@ function cases(page) {
       async open() {
         const files = await memberBytes(workshop);
         await page.evaluate(async ({name, files}) => {
-          const browser = await AtriumLazy.need("AtriumBrowserProject");
-          const host = AtriumNavHost;
+          const browser = await WaffleLazy.need("WaffleBrowserProject");
+          const host = WaffleNavHost;
           await host.replaceProject(structuredClone(globalThis.geometryDemoProject), {force:true, dirty:false});
           const members = new Map(files.map(file => [file.name, Uint8Array.from(atob(file.data), char => char.charCodeAt(0))]));
           const folder = browser.create(name, members);

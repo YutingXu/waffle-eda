@@ -12,7 +12,7 @@ const assert = require("node:assert/strict");
 for (const m of ["model", "parts", "spatial", "connectivity", "sch-objects", "hierarchy", "multichannel", "rooms", "rules", "messages", "erc", "annotate",
   "eco", "insights", "insights-sch", "undo-store", "save-cache"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 require("./sch-bench-project.js");
-const A = Atrium, H = AtriumHierarchy, I = AtriumInsights, S2 = AtriumInsightsSch;
+const A = Waffle, H = WaffleHierarchy, I = WaffleInsights, S2 = WaffleInsightsSch;
 const now = () => globalThis.performance?.now?.() ?? Date.now();
 const SLOW = Number(globalThis.process?.env?.ATRIUM_PERF_SLACK || 1);
 const best = (f, n = 3) => { let b = Infinity, r; for (let k = 0; k < n; k++) { const t = now(); r = f(); b = Math.min(b, now() - t); } return [b, r]; };
@@ -41,7 +41,7 @@ test("bench projects: deterministic, valid, hierarchical with an 8-channel sheet
 // same names and counts.
 function referenceTypos(project, doc, defs) {
   const names = new Map(), nets = new Map();
-  const bus = t => AtriumSchObjects.isBus(t);
+  const bus = t => WaffleSchObjects.isBus(t);
   for (const d of project.documents) {
     if (d.kind !== "schematic") continue;
     const conn = A.connectivity(d, defs);
@@ -89,11 +89,11 @@ test("insights: net-name typo check matches the pairwise scan and is fast on 30 
 // eco.js cachedLocal keeps a sheet's own graph while the undo journal certifies the sheet
 // unchanged (the ECO status and Update PCB compile the project after every edit).
 test("hierarchy: compile with journal-cached sheet graphs equals a fresh compile through edits", () => {
-  const U = AtriumUndoStore, {project} = makeAtriumSchBenchProject({sheets: 30, name: "Cached"});
+  const U = WaffleUndoStore, {project} = makeAtriumSchBenchProject({sheets: 30, name: "Cached"});
   const summary = h => JSON.stringify(h.nets.map(n => [n.name, n.pins.map(p => p.ref + "." + p.pin.number).sort()]).sort((a, b) => a[0] < b[0] ? -1 : 1));
   const history = [], future = [];
   U.mark(project, {}); U.record(project);
-  const cached = AtriumECO.cachedLocal(project), sheet = id => project.documents.find(d => d.id === id);
+  const cached = WaffleECO.cachedLocal(project), sheet = id => project.documents.find(d => d.id === id);
   let builds = 0;
   const counting = (doc, build) => cached(doc, () => { builds++; return build(); });
   const check = label => assert.equal(summary(H.compile(project, {local: counting})), summary(H.compile(project)), label);
@@ -116,11 +116,11 @@ test("hierarchy: compile with journal-cached sheet graphs equals a fresh compile
 // save-cache.js job(p, {journal: true}) takes the cached text of every item on a sheet the undo journal
 // reports unchanged since the last pass, without stringifying it; the bytes must stay identical.
 test("save-cache: autosave passes certified by the undo journal are byte-identical and read only edited sheets", () => {
-  const U = AtriumUndoStore, SC = AtriumSaveCache, {project} = makeAtriumSchBenchProject({sheets: 30, name: "Autosave"});
+  const U = WaffleUndoStore, SC = WaffleSaveCache, {project} = makeAtriumSchBenchProject({sheets: 30, name: "Autosave"});
   const history = [], future = [], items = project.documents.reduce((n, d) => n + d.items.length, 0);
   U.mark(project, {}); U.record(project);
   const pass = () => { const j = SC.job(project, {journal: true}); while (!j.step(2)); return j.result(); };
-  const same = label => { const st = pass(); assert.ok(SC.text(st) === AtriumECO.serialize(project), label + ": identical to a full serialisation"); return SC.stats().certified; };
+  const same = label => { const st = pass(); assert.ok(SC.text(st) === WaffleECO.serialize(project), label + ": identical to a full serialisation"); return SC.stats().certified; };
   same("first pass");
   assert.equal(same("unchanged"), items, "every item certified");
   const edit = (fn, commit = true) => { const before = U.mark(project, {}); fn(); U.checkpoint(history, future, before); if (commit) U.record(project); else U.touch(project); };
@@ -134,13 +134,13 @@ test("save-cache: autosave passes certified by the undo journal are byte-identic
   U.record(project);
   assert.ok(U.jump(history, future, U.mark(project, {}), -2)); same("undo");
   // A full pass (explicit save) never relies on the journal.
-  const st = SC.state(project); assert.equal(SC.stats().certified, 0); assert.ok(SC.text(st) === AtriumECO.serialize(project));
+  const st = SC.state(project); assert.equal(SC.stats().certified, 0); assert.ok(SC.text(st) === WaffleECO.serialize(project));
 });
 
 // ------------------------------------------------------------ ECO status plan: the same changes without layout
 test("ECO: a plan without layout (the status bar's) lists the same changes as a full plan", () => {
   const {project} = makeAtriumSchBenchProject({sheets: 30, name: "Status"}), o = {board: "board", scope: "*", direction: "pcb"};
-  const [full, a] = best(() => AtriumECO.plan(project, o), 1), [quick, b] = best(() => AtriumECO.plan(project, {...o, layout: false}), 1);
+  const [full, a] = best(() => WaffleECO.plan(project, o), 1), [quick, b] = best(() => WaffleECO.plan(project, {...o, layout: false}), 1);
   const ids = p => p.changes.map(c => c.id + ":" + c.action + ":" + !!c.selected + ":" + !!c.conflict).join(",");
   assert.ok(a.changes.length > 3000, "every part is new on the empty board: " + a.changes.length);
   assert.equal(ids(b), ids(a));
@@ -159,9 +159,9 @@ test("whole-project passes stay within generous limits (30 and 100 sheets)", () 
     const cache = new Map(), opt = {defs, local: (doc, build) => { if (!cache.has(doc)) cache.set(doc, build()); return cache.get(doc); }};
     H.compile(project, opt);
     const [cached] = best(() => H.compile(project, opt), 3);
-    const [erc] = best(() => AtriumERC.run(project), 1);
-    const [annotate] = best(() => AtriumAnnotate.plan(project, {action: "annotate"}), 2);
-    const [serialize] = best(() => AtriumECO.serialize(project), 2);
+    const [erc] = best(() => WaffleERC.run(project), 1);
+    const [annotate] = best(() => WaffleAnnotate.plan(project, {action: "annotate"}), 2);
+    const [serialize] = best(() => WaffleECO.serialize(project), 2);
     Object.assign(timings, {["sheet" + tag]: +sheet.toFixed(2), ["local" + tag]: +local.toFixed(2), ["compile" + tag]: +compile.toFixed(1), ["compileCached" + tag]: +cached.toFixed(1),
       ["erc" + tag]: +erc.toFixed(1), ["annotate" + tag]: +annotate.toFixed(1), ["serialize" + tag]: +serialize.toFixed(1)});
     assert.ok(sheet < 25 * SLOW, "one 510-item sheet's connectivity " + sheet.toFixed(1) + " ms");

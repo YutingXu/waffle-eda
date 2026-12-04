@@ -1,14 +1,14 @@
 "use strict";
-// PCB place and draw tools (app/pcb/pcb-draw.js): item plans for pads, fills, regions, keep-outs,
+// PCB place and draw tools (app/packages/pcb-editing/pcb-draw.js): item plans for pads, fills, regions, keep-outs,
 // lines, arcs and dimensions; arc geometry; live and associative dimensions with export
 // primitives; Measure Primitives / Selected; keep-out violations and keep-outs as obstacles in
 // the router, autorouter and polygon pour; polygon vertex edits; key bindings and lazy loading.
 const assert = require("node:assert/strict");
 for (const m of ["lazy", "model", "parts", "spatial", "pcb-appearance", "pcb-pours", "pcb-text-rich", "pcb-text", "board-shape", "board-shape-editing", "polygon-pour", "keymap", "router", "autorouter", "pcb-edit",
   "connectivity", "rules", "zip", "stackup", "kicad-export", "fab-outputs", "canvas", "pcb-draw"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const A = Atrium, D = AtriumPCBDraw, PP = AtriumPolygonPour;
+const A = Waffle, D = WafflePCBDraw, PP = WafflePolygonPour;
 const close = (a, b, msg, eps = 1e-6) => assert.ok(Math.abs(a - b) <= eps, msg + ": " + a + " vs " + b);
-const board = () => { const p = AtriumParts.example(); return {p, d: p.documents.find(x => x.kind === "pcb"), defs: new Map(p.library.map(x => [x.id, x]))}; };
+const board = () => { const p = WaffleParts.example(); return {p, d: p.documents.find(x => x.kind === "pcb"), defs: new Map(p.library.map(x => [x.id, x]))}; };
 
 // ---------------------------------------------------------------- item plans
 {
@@ -58,12 +58,12 @@ const board = () => { const p = AtriumParts.example(); return {p, d: p.documents
   delete land.holeOnly; d.items.push(land);
   assert.deepEqual(D.keepoutViolations(d, defs).map(v => v.id), [land.id]);
   const stack = {...land, layer:"Multi", stackMode:"tmb", padStack:{Top:{w:0,h:0}, Mid:{w:2.1,h:2.1}, Bottom:{w:2.1,h:2.1}}};
-  d.stackup = AtriumStackup.preset(4); d.items = [stack, keeper];
+  d.stackup = WaffleStackup.preset(4); d.items = [stack, keeper];
   assert.deepEqual(D.keepoutViolations(d, defs).map(v => v.id), [stack.id]);
   d.items = [stack, {...keeper, layer:"Top"}];
   assert.equal(D.keepoutViolations(d, defs).length, 0);
   d.items = [{...hole, net:"A", w:4, h:4}, {...land, net:"B", x:5.5}];
-  assert.deepEqual(AtriumConnectivity.inspect(d, defs).shorts, [], "a selectable hole outline cannot short a routed net");
+  assert.deepEqual(WaffleConnectivity.inspect(d, defs).shorts, [], "a selectable hole outline cannot short a routed net");
 }
 
 // ---------------------------------------------------------------- arcs
@@ -161,10 +161,10 @@ const board = () => { const p = AtriumParts.example(); return {p, d: p.documents
   assert.deepEqual(hits, ["kt>" + ko.id, "kv>" + koBottom.id].sort(), "Top track in the all-layer keep-out, via through the Bottom keep-out; a Top track over a Bottom keep-out is fine");
   assert.ok(v.every(x => x.what === "Keep-out" && Array.isArray(x.at)));
   // Router: the all-layer keep-out is a KEEPOUT obstacle.
-  const W = AtriumRouter.world(d, defs);
+  const W = WaffleRouter.world(d, defs);
   assert.ok(W.owners.some(r => r.item === ko && r.kind === "keepout"), "router sees the keep-out");
   // Autorouter copper scan reports keep-outs as their own kind.
-  const kinds = new Map(); AtriumAutorouter.eachCopper(d, defs, o => { if (o.id === ko.id) kinds.set(o.kind, o.layers); });
+  const kinds = new Map(); WaffleAutorouter.eachCopper(d, defs, o => { if (o.id === ko.id) kinds.set(o.kind, o.layers); });
   assert.equal(kinds.get("keepout"), "all");
   // Polygon pour: a pour under a keep-out region leaves it empty.
   const pd = {kind: "pcb", items: [], outline: [[0, 0], [20, 0], [20, 20], [0, 20]], grid: .25};
@@ -230,7 +230,7 @@ const board = () => { const p = AtriumParts.example(); return {p, d: p.documents
 
 // ---------------------------------------------------------------- keys and lazy loading
 {
-  const KM = AtriumKeymap, pcb = {kind: "pcb", tool: "select", canvas: true}, sch = {kind: "schematic", tool: "select", canvas: true};
+  const KM = WaffleKeymap, pcb = {kind: "pcb", tool: "select", canvas: true}, sch = {kind: "schematic", tool: "select", canvas: true};
   const want = {"P P": "pcb-pad", "P F": "pcb-fill", "P R": "pcb-region", "P L": "pcb-line", "P A": "pcb-arc-center", "P E": "pcb-arc-edge", "P N": "pcb-arc-3pt",
     "P K T": "pcb-keepout-track", "P K A": "pcb-keepout-arc", "P K F": "pcb-keepout-fill", "P K R": "pcb-keepout-region",
     "P D L": "pcb-dim-linear", "P D G": "pcb-dim-aligned", "P D R": "pcb-dim-radial", "P D A": "pcb-dim-angular", "Ctrl+Shift+M": "measure-primitives",
@@ -240,11 +240,11 @@ const board = () => { const p = AtriumParts.example(); return {p, d: p.documents
   assert.equal(KM.resolve("P D L", sch), "sch-line"); assert.equal(KM.resolve("R", pcb), "prefix", "R is the Altium Reports prefix (rotation is on Space)");
   assert.deepEqual(KM.conflicts(), []);
   for (const a of D.ACTIONS) {
-    const needed = a === "board-edit-vertices" ? ["AtriumPCBDraw","AtriumBoardShapeEditing"] : ["AtriumPCBDraw"];
-    assert.deepEqual(AtriumLazy.forAction(a, "pcb"), needed, a + " loads its modules");
+    const needed = a === "board-edit-vertices" ? ["WafflePCBDraw","WaffleBoardShapeEditing"] : /^room-/.test(a) ? ["WafflePCBDraw","WaffleRooms"] : ["WafflePCBDraw"];
+    assert.deepEqual(WaffleLazy.forAction(a, "pcb"), needed, a + " loads its modules");
   }
-  assert.deepEqual(AtriumLazy.forAction("pcb-pad", "schematic"), ["AtriumPCBDraw"], "a schematic action switches to the board after loading");
-  assert.ok(AtriumLazy.files().includes("pcb/pcb-draw.js"));
+  assert.deepEqual(WaffleLazy.forAction("pcb-pad", "schematic"), ["WafflePCBDraw"], "a schematic action switches to the board after loading");
+  assert.ok(WaffleLazy.files().includes("packages/pcb-editing/pcb-draw.js"));
 }
 
 // ---------------------------------------------------------------- review fixes
@@ -255,21 +255,21 @@ const patched = (what, fns, mark) => { const ok = fns.some(f => String(f).includ
 const pcbDoc = items => ({...A.sheet("pcb", "T"), outline: [[0, 0], [40, 0], [40, 20], [0, 20]], items});
 const padAt = (id, net, x, y = 0) => ({id, kind: "pad", number: "1", net, x, y, w: 1, h: 1, shape: "round", layer: "Top"});
 // H1: a keep-out on one copper layer is not copper: no short, and a net it "joins" keeps its airwire.
-if (patched("H1 connectivity.js", [AtriumConnectivity.inspect], "keep-out on one copper layer is a rule")) {
+if (patched("H1 connectivity.js", [WaffleConnectivity.inspect], "keep-out on one copper layer is a rule")) {
   const ko = D.keepoutItem({type: "track", points: [[0, 0], [5, 0]]}, {layer: "Top", width: .3});
-  assert.deepEqual(AtriumConnectivity.inspect(pcbDoc([padAt("a", "A", 0), padAt("b", "B", 5), ko]), new Map()).shorts, [], "H1: no false short");
-  const same = AtriumConnectivity.inspect(pcbDoc([padAt("a", "A", 0), padAt("b", "A", 5), ko]), new Map());
+  assert.deepEqual(WaffleConnectivity.inspect(pcbDoc([padAt("a", "A", 0), padAt("b", "B", 5), ko]), new Map()).shorts, [], "H1: no false short");
+  const same = WaffleConnectivity.inspect(pcbDoc([padAt("a", "A", 0), padAt("b", "A", 5), ko]), new Map());
   assert.equal(same.airwires.length, 1, "H1: the net is still unrouted");
-  const drc = AtriumRules.drc(pcbDoc([padAt("a", "A", 0), padAt("b", "B", 5), ko]), new Map(), AtriumRules.defaults());
+  const drc = WaffleRules.drc(pcbDoc([padAt("a", "A", 0), padAt("b", "B", 5), ko]), new Map(), WaffleRules.defaults());
   assert.ok(!drc.violations.some(v => /short/i.test(v.type + " " + (v.title || ""))) && drc.violations.filter(v => v.what === "Keep-out").length === 2, "H1: DRC has keep-out rows, no short");
 }
 // H2: KiCad gets keep-out rule areas, never copper.
-if (patched("H2 kicad-export.js", [AtriumKiCad.exportBoard], "keep-out rule areas")) {
+if (patched("H2 kicad-export.js", [WaffleKiCad.exportBoard], "keep-out rule areas")) {
   const {p, d} = board();
   D.place(d, {type: "keepout", shape: "region", points: [[1, 1], [4, 1], [4, 4]], layer: "Top"});
   D.place(d, {type: "keepout", shape: "track", points: [[5, 5], [9, 5]], layer: "Bottom", width: .3});
   D.place(d, {type: "keepout", shape: "fill", a: [10, 10], b: [12, 12]});
-  const text = AtriumKiCad.exportBoard(p, d.id).content || "";
+  const text = WaffleKiCad.exportBoard(p, d.id).content || "";
   const zones = text.split("\n").filter(l => /\(zone .*\(keepout /.test(l));
   // Single-layer rule areas name their layer with (layer …); all-layer ones (layers "*.Cu").
   const on = (l, layer) => l.includes('(layer "' + layer + '")') || l.includes('(layers "' + layer + '")');
@@ -305,18 +305,18 @@ if (patched("H2 kicad-export.js", [AtriumKiCad.exportBoard], "keep-out rule area
   assert.deepEqual(D.affectedPours(d, cut).sort(), [a.id, b.id].sort(), "H3: a cutout edit repours the pours on its layer");
 }
 // H5: a dimension is found by the canvas index on its line and text, not only its measured points.
-if (patched("H5 canvas.js", [require("fs").readFileSync(__dirname + "/../../app/canvas/canvas.js", "utf8")], "AtriumPCBDraw.dimensionPoints(i)")) {
+if (patched("H5 canvas.js", [require("fs").readFileSync(__dirname + "/../../app/shell/canvas-host/canvas.js", "utf8")], "WafflePCBDraw.dimensionPoints(i)")) {
   const dim = D.dimensionItem("linear", [[5, 3], [15, 3]], {offset: -1.5}), d = pcbDoc([dim]);
-  const view = AtriumCanvas.create({getContext: () => ({}), getBoundingClientRect: () => ({width: 700, height: 400})});
+  const view = WaffleCanvas.create({getContext: () => ({}), getBoundingClientRect: () => ({width: 700, height: 400})});
   assert.ok(view.query(d, new Map(), [9.9, 1.4, 10.1, 1.6]).includes(dim), "H5: the index holds the dimension line");
   assert.ok(view.query(d, new Map(), [9.8, .4, 10.2, .9]).includes(dim), "H5: and its text");
 }
 // H6: a netless copper region over two nets is a short.
-if (patched("H6 connectivity.js", [AtriumConnectivity.inspect], "joins (and so shorts) every net")) {
+if (patched("H6 connectivity.js", [WaffleConnectivity.inspect], "joins (and so shorts) every net")) {
   const tracks = [{id: "t1", kind: "track", net: "A", layer: "Top", width: .25, points: [[2, 10], [20, 10]]}, {id: "t2", kind: "track", net: "B", layer: "Top", width: .25, points: [[2, 12], [20, 12]]}];
   for (const extra of [D.regionItem([[5, 9], [8, 9], [8, 13], [5, 13]], {layer: "Top"}), D.fillItem([5, 9], [8, 13], {layer: "Top"})]) {
-    assert.deepEqual(AtriumConnectivity.inspect(pcbDoc([...tracks, extra]), new Map()).shorts.map(x => x.nets.slice().sort()), [["A", "B"]], "H6: netless copper shorts A and B");
-    assert.ok(AtriumRules.drc(pcbDoc([...tracks, extra]), new Map(), AtriumRules.defaults()).violations.length > 0, "H6: DRC reports it");
+    assert.deepEqual(WaffleConnectivity.inspect(pcbDoc([...tracks, extra]), new Map()).shorts.map(x => x.nets.slice().sort()), [["A", "B"]], "H6: netless copper shorts A and B");
+    assert.ok(WaffleRules.drc(pcbDoc([...tracks, extra]), new Map(), WaffleRules.defaults()).violations.length > 0, "H6: DRC reports it");
   }
 }
 // M5 / L6: measurement and keep-out DRC use poured copper.
@@ -330,17 +330,17 @@ if (patched("H6 connectivity.js", [AtriumConnectivity.inspect], "joins (and so s
   assert.ok(D.keepoutViolations(d, new Map()).some(v => v.id === g.id), "L6: stale poured copper under a new keep-out is reported");
 }
 // M6: keep-out DRC and dimension output load with the rules and board modules.
-if (patched("M6 lazy.js", [AtriumLazy.board().join()], "AtriumPCBDraw")) {
-  assert.ok(AtriumLazy.board().includes("AtriumPCBDraw"), "M6: board prefetch includes the draw module");
+if (patched("M6 lazy.js", [WaffleLazy.board().join()], "WafflePCBDraw")) {
+  assert.ok(WaffleLazy.board().includes("WafflePCBDraw"), "M6: board prefetch includes the draw module");
 }
 // M7: a dimension on Mechanical 2 gets a GM2 file; on Mechanical 1 it is reported, not lost silently.
-if (patched("M7 fab-outputs.js", [AtriumFabOutputs.analyse], "have no Gerber layer")) {
+if (patched("M7 fab-outputs.js", [WaffleFabOutputs.analyse], "have no Gerber layer")) {
   const {p, d} = board();
   D.place(d, {type: "dimension", kind: "linear", points: [[0, 0], [10, 0]], offset: -3});
-  const m = AtriumFabOutputs.analyse(p, d.id);
-  assert.ok(m.layers.get("Mechanical 2")?.length > 5 && AtriumFabOutputs.gerberLayers(m).some(l => l.ext === "GM2"), "M7: GM2");
+  const m = WaffleFabOutputs.analyse(p, d.id);
+  assert.ok(m.layers.get("Mechanical 2")?.length > 5 && WaffleFabOutputs.gerberLayers(m).some(l => l.ext === "GM2"), "M7: GM2");
   D.place(d, {type: "dimension", kind: "linear", points: [[0, 0], [10, 0]], offset: -6, layer: "Mechanical"});
-  assert.ok([...AtriumFabOutputs.analyse(p, d.id).notes.keys()].some(n => /no Gerber layer/.test(n)), "M7: Mechanical 1 dimension noted");
+  assert.ok([...WaffleFabOutputs.analyse(p, d.id).notes.keys()].some(n => /no Gerber layer/.test(n)), "M7: Mechanical 1 dimension noted");
 }
 // M9: an attached dimension can be moved (the move becomes an offset) and follows a vertex by position.
 {
@@ -355,7 +355,7 @@ if (patched("M7 fab-outputs.js", [AtriumFabOutputs.analyse], "have no Gerber lay
 // L1: full circles fit.
 { const full = D.arcItem(D.arcFromCenter([0, 0], [2, 0], [2, 0]), {layer: "Silk"}); const f = D.arcFit(full.points); assert.ok(f && Math.abs(f.r - 2) < 1e-4 && Math.abs(f.sweep) === 360, "L1"); close(D.circleOf(full).r, 2, "L1 circleOf", 1e-4); }
 // L7: fills have their own selection-filter toggle.
-if (patched("L7 pcb-edit.js", [AtriumPCBEdit.kindOf], "fills")) assert.equal(AtriumPCBEdit.kindOf(D.fillItem([0, 0], [1, 1], {layer: "Top"})), "fills");
+if (patched("L7 pcb-edit.js", [WafflePCBEdit.kindOf], "fills")) assert.equal(WafflePCBEdit.kindOf(D.fillItem([0, 0], [1, 1], {layer: "Top"})), "fills");
 // Keep-out outlines for KiCad and the hatched painter.
 {
   assert.equal(D.keepoutOutlines(D.keepoutItem({type: "track", points: [[0, 0], [5, 0], [5, 5]]}, {layer: "Top", width: .4})).length, 2);
@@ -372,4 +372,190 @@ if (patched("L7 pcb-edit.js", [AtriumPCBEdit.kindOf], "fills")) assert.equal(Atr
 }
 if (pending.length) console.log("PENDING shared-file patches (draw-review-fixes.py): " + pending.join(", "));
 
-console.log("PASS pcb-draw: plans, arcs, dimensions, measurement, keep-outs, vertex edits, keys");
+// Non-signal active layers (Mechanical, Keepout): lines, arcs, fills, and regions follow the active layer.
+{
+  const {p, d, defs} = board();
+  let active = "Mechanical", tool = "select";
+  const hidden = new Set(["Keepout"]), listeners = new Map();
+  let inspected = 0;
+  const mockHost = {
+    doc: () => d, project: () => p, defs: () => defs,
+    activeLayer: () => active, copperLayers: () => ["Top", "Bottom"],
+    hiddenLayers: () => hidden,
+    tool: () => tool, setTool: t => { tool = t; },
+    pointer: () => [0, 0], snapAt: q => q,
+    units: () => "mm", info() {}, redraw() {}, inspect() { inspected++; },
+    canvas: () => ({focus() {}}),
+    view: () => ({scale: () => 10, worldToScreen: q => [q[0] * 10, q[1] * 10]}),
+    edit: fn => fn(),
+    registerAction() {}, addRenderer() {},
+    on: (ev, fn) => { if (!listeners.has(ev)) listeners.set(ev, []); listeners.get(ev).push(fn); }
+  };
+  const emit = ev => { for (const fn of listeners.get(ev) || []) fn(); };
+  D.install(mockHost);
+
+  D.prefs.line.layer = "Top";
+  D.prefs.copper.layer = "Top";
+  emit("layer");
+  assert.equal(D.prefs.line.layer, null, "switching layer tab clears explicit line layer override");
+  assert.equal(D.prefs.copper.layer, null, "switching layer tab clears explicit fill/region layer override");
+
+  const savedNav = globalThis.WaffleNavCommon, savedDoc = globalThis.document;
+  const makeNode = (tag, text, cls) => {
+    const attrs = {}, children = [];
+    const node = {
+      tagName: tag.toUpperCase(), textContent: text || "", className: cls || "",
+      dataset: {}, options: [], children,
+      matches: () => false,
+      classList: { add() {} },
+      setAttribute(k, v) { attrs[k] = String(v); },
+      getAttribute(k) { return Object.hasOwn(attrs, k) ? attrs[k] : null; },
+      add(opt) { node.options.push(opt); },
+      append(...kids) { children.push(...kids); },
+      replaceChildren(...kids) { children.length = 0; children.push(...kids); }
+    };
+    return node;
+  };
+  globalThis.WaffleNavCommon = {
+    el: (tag, text, cls) => makeNode(tag, text, cls),
+    elWithAttributes: (tag, text, cls, attrs) => { const n = makeNode(tag, text, cls); for (const [k, v] of Object.entries(attrs || {})) n.setAttribute(k, v); return n; },
+    measure: (inp, unit) => { const m = makeNode("span"); m.append(inp, makeNode("span", unit)); return m; }
+  };
+  globalThis.document = { getElementById: () => null, body: makeNode("body") };
+  globalThis.Option = function(text, value) { return {text, value}; };
+  try {
+    const inspectLabels = id => {
+      D.startAt(id, [0, 0]);
+      const panel = makeNode("div");
+      assert.equal(D.inspectTool(panel), true);
+      const sec = panel.children[0];
+      const rows = sec.children.filter(c => c.tagName === "LABEL");
+      const inputs = rows.map(r => r.children.flatMap(x => x.tagName === "SPAN" && x.children.length ? x.children : [x]).find(x => x.tagName === "SELECT" || x.tagName === "INPUT"));
+      return {
+        labels: inputs.map(i => i.getAttribute("aria-label")),
+        layerSelect: inputs.find(i => i.getAttribute("aria-label") === "Layer")
+      };
+    };
+    const lineInfo = inspectLabels("pcb-line");
+    assert.equal(lineInfo.layerSelect.value, "Mechanical", "pcb-line defaults to active Mechanical layer");
+    assert.ok(lineInfo.layerSelect.options.some(o => o.value === "Keepout"), "pcb-line offers Keepout");
+
+    active = "Keepout";
+    emit("layer");
+    const fillInfo = inspectLabels("pcb-fill");
+    assert.equal(fillInfo.layerSelect.value, "Keepout", "pcb-fill defaults to active Keepout layer");
+    assert.ok(fillInfo.layerSelect.options.some(o => o.value === "Mechanical"), "pcb-fill offers Mechanical");
+    assert.ok(!fillInfo.labels.includes("Net"), "pcb-fill hides Net on non-copper layers");
+    fillInfo.layerSelect.value = "Top";
+    fillInfo.layerSelect.onchange();
+    assert.ok(inspected > 0 && inspectLabels("pcb-fill").labels.includes("Net"), "switching pcb-fill to Top shows Net");
+    // A Layer preference left over from another board (here a 2-layer board has no Inner 2) is ignored.
+    D.prefs.copper.layer = "Inner 2"; D.prefs.line.layer = "Inner 2";
+    assert.equal(inspectLabels("pcb-fill").layerSelect.value, "Keepout", "fill ignores a layer this board lacks");
+    assert.equal(inspectLabels("pcb-line").layerSelect.value, "Keepout", "line ignores a layer this board lacks");
+    emit("layer");
+  } finally {
+    globalThis.WaffleNavCommon = savedNav;
+    if (savedDoc === undefined) delete globalThis.document; else globalThis.document = savedDoc;
+    delete globalThis.Option;
+  }
+
+  const keepFill = D.create({type: "fill", a: [0, 0], b: [2, 2], layer: "Keepout", net: "GND"});
+  assert.equal(keepFill.layer, "Keepout");
+  assert.equal(keepFill.net, undefined);
+  assert.ok(D.isKeepout(keepFill), "fill on Keepout counts as a keep-out");
+  const mechRegion = D.create({type: "region", points: [[0, 0], [3, 0], [3, 3]], layer: "Mechanical", net: "VCC"});
+  assert.equal(mechRegion.layer, "Mechanical");
+  assert.equal(mechRegion.net, undefined);
+}
+
+// Rooms: Place Rectangular / Polygonal Room (each binding), room vertex editing, and the room picks of
+// Delete / Move Room and Edit Room Vertices, driven through the canvas listeners of fresh module instances.
+// The host's pickPoint behaves as the editor's: a tool change resolves it with null.
+(async () => {
+  const {appFile} = require("../support/app-source-paths.cjs");
+  const saved = {window: globalThis.window, document: globalThis.document, D: globalThis.WafflePCBDraw};
+  const listeners = {}, msgs = [], undo = [];
+  globalThis.window = {addEventListener: (t, fn) => { (listeners[t] ||= []).push(fn); }};
+  globalThis.document = {querySelector: () => null, body: {}, documentElement: {}};
+  const file = appFile("pcb-draw.js");
+  require(appFile("rooms.js")); delete require.cache[require.resolve(file)]; require(file);
+  const RM = WaffleRooms, RD = globalThis.WafflePCBDraw, acts = {};
+  const part = (id, x, y) => ({id, kind: "part", ref: id.toUpperCase(), def: "d", x, y, angle: 0});
+  const d = {...A.sheet("pcb", "Rooms"), items: [part("u1", 2, 2), part("u2", 8, 3), part("u3", 30, 30)]};
+  let tool = "select", sel = [], ptr = [0, 0], pick = null;
+  const settle = () => new Promise(r => setImmediate(r));
+  const canvas = {focus() {}, setPointerCapture() {}, style: {}, getBoundingClientRect: () => ({left: 0, top: 0})};
+  const host = {doc: () => d, project: () => ({documents: [d], library: []}), defs: () => new Map(), selection: () => sel, currentId: () => d.id,
+    activeLayer: () => "Top", copperLayers: () => ["Top", "Bottom"], hiddenLayers: () => new Set(), tool: () => tool,
+    setTool: t => { tool = t; if (pick) { const r = pick; pick = null; r(null); } },
+    pickPoint: () => new Promise(r => { host.setTool("pick-point"); pick = r; }),
+    pointer: () => ptr, snapAt: q => q, units: () => "mm", info: m => msgs.push(m), redraw() {}, inspect() {}, canvas: () => canvas,
+    view: () => ({scale: () => 10, worldToScreen: q => [q[0] * 10, q[1] * 10], screenToWorld: q => [q[0] / 10, q[1] / 10]}),
+    edit: fn => { undo.push(JSON.stringify(d.rooms ?? null)); fn(); }, registerAction: (a, fn) => { acts[a] = fn; }, addRenderer() {}, on() {}};
+  const pickAt = async (x, y) => { ptr = [x, y]; const r = pick; pick = null; tool = "select"; r([x, y]); await settle(); };
+  const ev = (x, y, o = {}) => ({target: canvas, button: 0, clientX: x * 10, clientY: y * 10, pointerType: "mouse", altKey: false, preventDefault() {}, stopImmediatePropagation() {}, ...o});
+  const fire = (t, e) => { for (const fn of listeners[t] || []) fn(e); };
+  const clickAt = (x, y) => { fire("pointerdown", ev(x, y)); fire("pointerup", ev(x, y)); };
+  const drag = (a, b) => { fire("pointerdown", ev(...a)); fire("pointermove", ev(...b)); fire("pointerup", ev(...b)); };
+  const key = k => fire("keydown", {key: k, code: k, target: canvas, preventDefault() {}, stopImmediatePropagation() {}});
+  try {
+    RD.install(host); RM.install(host);
+    // Rectangle, nothing selected: the parts whose origin is inside become members.
+    acts["room-rect"](); clickAt(0, 0); clickAt(10, 10);
+    assert.equal(RM.list(d).length, 1); assert.deepEqual([...d.rooms[0].members].sort(), ["u1", "u2"]); assert.match(msgs.at(-1), /Room Room placed with 2 components/);
+    key("Escape");
+    // The selection at tool start binds the first room only; the next one takes the parts inside it.
+    sel = ["u3"]; acts["room-rect"](); sel = []; clickAt(0, 0); clickAt(5, 5); clickAt(0, 0); clickAt(10, 10);
+    assert.deepEqual(d.rooms[1].members, ["u3"]); assert.deepEqual([...d.rooms[2].members].sort(), ["u1", "u2"]); key("Escape");
+    d.rooms.splice(2, 1); undo.pop();
+    // Polygon on empty board space: an empty room; then one bound to a class through the Bind to choice.
+    acts["room-poly"](); for (const p of [[40, 40], [50, 40], [50, 50], [40, 40]]) clickAt(...p);
+    assert.equal(RM.list(d).length, 3); assert.ok(!d.rooms[2].members, "nothing inside: an empty room");
+    globalThis.WaffleComponentClasses = {names: () => ["Power"], map: () => new Map([["Power", new Set()]])};
+    RD.prefs.room.bind = "class:Power"; clickAt(60, 60); clickAt(70, 60); clickAt(70, 70); key("Enter");
+    assert.equal(d.rooms[3].componentClass, "Power"); RD.prefs.room.bind = ""; key("Escape");
+    assert.equal(undo.length, 4, "one undo step per room");
+    d.rooms.splice(1, 3); undo.length = 0;
+    const A0 = d.rooms[0], before = JSON.stringify(A0.points);
+
+    // Delete Room with nothing selected waits for a pick; starting Place Fill cancels it, so the click
+    // inside the room places the fill and deletes nothing (review finding: the armed pick was sticky).
+    acts["room-delete"](); assert.equal(tool, "pick-point");
+    acts["pcb-fill"](); await settle(); clickAt(2, 2); clickAt(4, 4);
+    assert.equal(RM.list(d).length, 1, "the room survives"); assert.ok(d.items.some(i => i.kind === "graphic" && i.fillRect), "the fill is placed");
+    key("Escape"); key("Escape"); d.items = d.items.filter(i => i.kind === "part"); undo.length = 0;
+    // Move Room: pick a room, it follows the pointer, a second pick places it; one undo step.
+    acts["room-move"](); await pickAt(5, 5); fire("pointermove", ev(8, 5)); await pickAt(8, 5);
+    assert.deepEqual(RM.bbox(A0.points), [3, 0, 13, 10]); assert.equal(undo.length, 1); assert.deepEqual([d.items[0].x, d.items[0].y], [5, 2]);
+    d.rooms = JSON.parse(undo.pop()).map(r => Object.assign(A0, r)); d.items[0].x = 2; d.items[1].x = 8;
+    acts["room-move"](); host.setTool("select"); await settle(); assert.equal(pick, null);
+    assert.equal(JSON.stringify(A0.points), before, "a cancelled Move Room moves nothing");
+
+    // Vertex editing on room A (0,0)-(10,10): nothing selected, so the room is picked through pickPoint.
+    acts["room-edit-vertices"](); assert.equal(tool, "pick-point"); await pickAt(5, 5);
+    assert.equal(RD.session.def.kind, "room"); assert.equal(RD.session.room, A0.id, "the pick chooses the room");
+    drag([10, 10], [12, 14]);                                         // move a vertex
+    assert.deepEqual(A0.points[2], [12, 14]); assert.equal(undo.length, 1);
+    d.rooms = JSON.parse(undo.pop()).map(r => Object.assign(A0, r)); assert.equal(JSON.stringify(A0.points), before, "undo restores the shape");
+    drag([5, 0], [5, -3]);                                            // a midpoint inserts a vertex
+    assert.equal(A0.points.length, 5); assert.deepEqual(A0.points[1], [5, -3]);
+    fire("pointermove", ev(5, -3)); key("Delete");                    // delete the hovered vertex
+    assert.equal(A0.points.length, 4); assert.equal(undo.length, 2);
+    drag([0, 10], [20, 0]);                                           // crossing the outline is refused
+    assert.match(msgs.at(-1), /cross itself. Nothing changed/); assert.equal(undo.length, 2); assert.equal(JSON.stringify(A0.points), before);
+    assert.throws(() => RD.deleteVertex([[0, 0], [1, 0], [1, 1]], 0), /three vertices/);
+    key("Escape"); assert.equal(RD.session, null);
+    // A selected member chooses its room directly; a locked room is refused.
+    A0.locked = true; sel = ["u1"]; acts["room-edit-vertices"](); await settle();
+    assert.match(msgs.at(-1), /Room Room is locked/); assert.equal(RD.session, null); sel = [];
+    // The DOM-free path: the shared vertex ops on room.points through WaffleRooms.setPoints.
+    delete A0.locked;
+    assert.throws(() => RM.setPoints(d, A0, RD.moveVertex(A0.points, 0, [5, 15])), /cross itself/);
+    RM.setPoints(d, A0, RD.insertVertex(A0.points, 0, [5, -1])); assert.equal(A0.points.length, 5);
+  } finally {
+    for (const k of ["window", "document"]) if (saved[k] === undefined) delete globalThis[k]; else globalThis[k] = saved[k];
+    delete globalThis.WaffleComponentClasses; globalThis.WafflePCBDraw = saved.D;
+  }
+  console.log("PASS pcb-draw: plans, arcs, dimensions, measurement, keep-outs, vertex edits, rooms, keys");
+})().catch(e => { console.error(e); process.exit(1); });

@@ -2,7 +2,7 @@
 // Census of KiCad boards (.kicad_pcb) and their project settings (.kicad_pro): see census.cjs.
 //
 // census() lists every object and every field the files hold, read with the oracle's
-// s-expression parser (kicad-oracle.cjs), which shares no code with app/formats/import-kicad.js.
+// s-expression parser (kicad-oracle.cjs), which shares no code with app/packages/import-export-kicad/import-kicad.js.
 // Nothing here requires or calls app code. An object is a list token (footprint, pad, segment,
 // zone...); its kind is the token path ("footprint/pad", "zone/filled_polygon",
 // "setup/stackup/layer"). Its fields are its positional atoms (a pad's number, type and shape)
@@ -21,7 +21,7 @@
 // "<token> <uuid> #<position>" below its parent), computed here from the file itself. A dropped
 // record reports everything below it. An approximated record reports a field only when its reason
 // names that field (a written REASON pattern below, or the field's own name in the reason text).
-const {parse, circle} = require("./kicad-oracle.cjs");
+const {parse, circle, unescape} = require("./kicad-oracle.cjs");
 const {references} = require("./census-report.cjs");
 
 const FIXTURES = [
@@ -168,8 +168,6 @@ function census(files) {
 
 // ------------------------------------------------------------------ the imported model
 
-const ESC = {dblquote:'"', quote:"'", lt:"<", gt:">", backslash:"\\", slash:"/", bar:"|", comma:",", colon:":", space:" ", dollar:"$", tab:"\t", return:"\n", brace:"{"};
-const unescape = s => String(s ?? "").replace(/\{(dblquote|quote|lt|gt|backslash|slash|bar|comma|colon|space|dollar|tab|return|brace)\}/g, (_, k) => ESC[k]);
 const N = v => Number(Array.isArray(v) ? v[0] : v);
 const near = (a, b, tol = 1e-3) => Number.isFinite(+a) && Number.isFinite(+b) && Math.abs(a - b) <= tol;
 const same = (p, q, tol = 1e-3) => !!p && !!q && near(p[0], q[0], tol) && near(p[1], q[1], tol);
@@ -746,11 +744,16 @@ KINDS.arc = {...KINDS.segment, fields:{...KINDS.segment.fields,
 // .kicad_pro: net classes become rules and tags; the rest is reported or outside.
 const UI = "Editor state: remembered folders, view presets and library-browser favourites.";
 const PROJECT = {
-  kicad_pro:{fields:{sheets:{outside:"The project's list of schematic sheets, a cache KiCad rebuilds from the sheet files."},
+  kicad_pro:{locate:() => ({}), fields:{sheets:{outside:"The project's list of schematic sheets, a cache KiCad rebuilds from the sheet files."},
     boards:{outside:"KiCad's list of board files in the project; the selection of files carries it."}}},
   "kicad_pro/meta":{outside:FORMAT}, "kicad_pro/board/design_settings/meta":{outside:FORMAT}, "kicad_pro/net_settings/meta":{outside:FORMAT},
   "kicad_pro/pcbnew/last_paths":{outside:UI}, "kicad_pro/libraries":{outside:UI},
-  "kicad_pro/board":{fields:{layer_presets:{outside:UI}, viewports:{outside:UI}}},
+  "kicad_pro/board":{locate:() => ({}), fields:{layer_presets:{outside:UI}, viewports:{outside:UI}}},
+  "kicad_pro/board/design_settings":{locate:() => ({})},
+  "kicad_pro/net_settings":{locate:() => ({}), fields:{
+    netclass_assignments:{held:v => v == null || typeof v === "object" && !Array.isArray(v) && !Object.keys(v).length},
+    netclass_patterns:{held:v => Array.isArray(v) && !v.length}
+  }},
   "kicad_pro/net_settings/classes":{
     locate:(e, ctx) => ({members:classMembers(e.fields.name, ctx), name:e.fields.name}),
     fields:{
@@ -813,7 +816,6 @@ function account(entries, imported) {
       if (t) { ctx.target.set(e, t); s = "held"; }
       else if (droppedAbove(e) || refsAt(e, e.address).some(x => x.status !== "kept") ||
         spec.reason && e.parent && refsAt(e, e.parent.address).some(x => x.status === "approximated" && matches(reasonOf(spec.reason, e), x.reason))) s = "reported";
-      else if (e.kind.startsWith("kicad_pro") && !spec.locate) s = "held";
       else s = "lost";
     }
     status.set(e, s);

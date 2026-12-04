@@ -1,19 +1,19 @@
-// Schematic Find Similar Objects (app/schematic/sch-similar.js): parts, pins, wires, net labels, ports and
+// Schematic Find Similar Objects (app/packages/schematic-authoring/sch-similar.js): parts, pins, wires, net labels, ports and
 // power ports, matched on library reference, comment, value, footprint, net and sheet; plus the
 // headless find_similar command on a schematic. Uses the shipped sample and the real Altium
 // fixture (tests/fixtures/altium/pidp11-io-expander, BSD-2-Clause; see its NOTICE).
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
-globalThis.CFB = require("../../app/vendor/cfb.min.js");
+globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const f of ["model", "parts", "sch-objects", "hierarchy", "sch-import", "pcb-pours", "pcb-import", "altium-rules", "source-file", "io",
-  "pcb-appearance", "rules", "pcb-edit", "automation/legacy-command-contract", "commands-headless", "sch-similar"])
+  "pcb-appearance", "rules", "pcb-edit", "legacy-command-contract", "commands-headless", "sch-similar"])
   require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
-const A = Atrium, S = AtriumSchSimilar;
+const A = Waffle, S = WaffleSchSimilar;
 const defsOf = p => new Map(p.library.map(d => [d.id, d]));
 const crit = (o = {}) => ({sheet: "same", ...o});
 
 // ---------------------------------------------------------------- sample project
 {
-  const p = AtriumParts.example(), defs = defsOf(p), sch = p.documents.find(d => d.kind === "schematic");
+  const p = WaffleParts.example(), defs = defsOf(p), sch = p.documents.find(d => d.kind === "schematic");
   const parts = sch.items.filter(i => i.kind === "part");
   const r = parts.find(i => /^R\d/.test(i.ref)) || parts[0];
   const props = S.props(p, sch, defs, r);
@@ -40,15 +40,15 @@ const crit = (o = {}) => ({sheet: "same", ...o});
   // Selection scope.
   assert.deepEqual(S.find(p, sch, defs, r, crit(), {within: [r.id]}).map(h => h.id), [r.id]);
   // Headless command on a schematic.
-  const out = AtriumCommandsHeadless.run(p, "find_similar", {document_id: sch.id, id: r.id, criteria: {libRef: "same"}});
+  const out = WaffleCommandsHeadless.run(p, "find_similar", {document_id: sch.id, id: r.id, criteria: {libRef: "same"}});
   assert.deepEqual(out.ids.slice().sort(), same); assert.equal(out.total, same.length);
-  assert.throws(() => AtriumCommandsHeadless.run(p, "find_similar", {document_id: sch.id, id: r.id, criteria: {width: "same"}}), /no property width/);
+  assert.throws(() => WaffleCommandsHeadless.run(p, "find_similar", {document_id: sch.id, id: r.id, criteria: {width: "same"}}), /no property width/);
 }
 
 // ---------------------------------------------------------------- real Altium schematic
 {
   const DIR = path.join(__dirname, "../fixtures/altium/pidp11-io-expander");
-  const r1 = AtriumIO.read("PiDP11IOExpander.SchDoc", new Uint8Array(fs.readFileSync(path.join(DIR, "PiDP11IOExpander.SchDoc"))));
+  const r1 = WaffleIO.read("PiDP11IOExpander.SchDoc", new Uint8Array(fs.readFileSync(path.join(DIR, "PiDP11IOExpander.SchDoc"))));
   const p = A.project("PiDP"); p.documents = r1.documents; p.library = r1.library; A.validate(p);
   const defs = defsOf(p), sch = p.documents[0], cn = A.connectivity(sch, defs);
   const parts = sch.items.filter(i => i.kind === "part");

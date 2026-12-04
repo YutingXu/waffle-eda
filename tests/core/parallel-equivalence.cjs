@@ -10,7 +10,7 @@ for (const f of ["model", "parts", "sch-objects", "hierarchy", "board-shape", "s
   "rules", "pcb-text-rich", "pcb-text", "pcb-draw", "zip", "kicad-export"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
 require("../pcb/dense-board.js");
 try { require("../../app/engine-core.js"); } catch { /* JS core only */ }
-const A = Atrium, K = AtriumKiCad, PP = AtriumPolygonPour;
+const A = Waffle, K = WaffleKiCad, PP = WafflePolygonPour;
 
 // ------------------------------------------------------------------ 1. fracture
 // The reference: the scan over every edge of the growing ring, one array copy per hole.
@@ -64,7 +64,7 @@ for (let c = 0; c < 40; c++) {
 cases.push([square(0, 0, 1)], [], [[[0, 0], [1, 1]]]);
 // Real copper: the pours of the benchmark board (one GND / VCC pair per side and six net pours).
 {
-  const {d, defs} = makeAtriumBenchmarkBoard(40), p = A.project("Fracture"); p.documents = [d]; p.library = [...defs.values()];
+  const {d, defs} = makeWaffleBenchmarkBoard(40), p = A.project("Fracture"); p.documents = [d]; p.library = [...defs.values()];
   let k = 0;
   for (const i of d.items) { if (i.kind === "part") i.pinNets = {"1": "N" + (k % 16), "2": "N" + ((k + 1) % 16)}; else if (i.kind !== "track") i.net = "N" + (k % 16); k++; }
   const b = A.bounds(d.outline), w = b[2] - b[0], h = b[3] - b[1];
@@ -74,7 +74,7 @@ cases.push([square(0, 0, 1)], [], [[[0, 0], [1, 1]]]);
   PP.apply(d, defs, {project: p});
   let holes = 0;
   for (const region of d.pcbDrawing.pours) {
-    const rings = AtriumPCBPours.contours(region).map(xy => { const r = []; for (let i = 0; i < xy.length; i += 2) r.push([xy[i], xy[i + 1]]); return r; });
+    const rings = WafflePCBPours.contours(region).map(xy => { const r = []; for (let i = 0; i < xy.length; i += 2) r.push([xy[i], xy[i + 1]]); return r; });
     holes += rings.length - 1; cases.push(rings);
   }
   assert.ok(holes > 100, "the benchmark pours have holes (" + holes + ")");
@@ -118,7 +118,7 @@ console.log("PASS fracture: " + cases.length + " ring sets identical to the refe
 // as the serial Repour All. The mock pools answer in shuffled order, as workers would.
 (async () => {
   const board = (size, polys) => {
-    const {d, defs} = makeAtriumBenchmarkBoard(size), p = A.project("Pours"); p.documents = [d]; p.library = [...defs.values()];
+    const {d, defs} = makeWaffleBenchmarkBoard(size), p = A.project("Pours"); p.documents = [d]; p.library = [...defs.values()];
     let k = 0;
     for (const i of d.items) { if (i.kind === "part") i.pinNets = {"1": "N" + (k % 16), "2": "N" + ((k + 1) % 16)}; else if (i.kind !== "track") i.net = "N" + (k % 16); k++; }
     const b = A.bounds(d.outline), w = b[2] - b[0], h = b[3] - b[1];
@@ -170,8 +170,8 @@ console.log("PASS fracture: " + cases.length + " ring sets identical to the refe
       assert.equal(json(e.d), json(a.d), label + ": " + n + " workers");
     }
     {
-      const e = copy(), engine = globalThis.AtriumEngine;
-      try { delete globalThis.AtriumEngine; PP.apply(e.d, e.defs, {project: e.p, reuse: false}); } finally { if (engine) globalThis.AtriumEngine = engine; }
+      const e = copy(), engine = globalThis.WaffleEngine;
+      try { delete globalThis.WaffleEngine; PP.apply(e.d, e.defs, {project: e.p, reuse: false}); } finally { if (engine) globalThis.WaffleEngine = engine; }
       assert.equal(json(e.d), json(a.d), label + ": JS core and " + (engine ? "WebAssembly core" : "JS core") + " agree");
     }
     // Partial repour (only some pours), as Repour Selected and live pours ask.

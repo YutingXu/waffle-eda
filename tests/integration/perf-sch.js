@@ -12,11 +12,11 @@
 //
 // options.board measures idle energy on the PCB benchmark board instead (scripts/perf-sch.sh --board).
 //
-// atriumSchProbe({sheets, files, only, mark, board, efficiency}) resolves to {metrics, checks, env}:
+// waffleSchProbe({sheets, files, only, mark, board, efficiency}) resolves to {metrics, checks, env}:
 //   metrics.name = ms, or {n, p50, p95, p99, max} for repeated samples.
 //   mark(tag): optional hook the driver uses to read the browser's CPU counters at phase edges
 //   (Runtime binding; see scripts/perf-sch.sh): "idle-start"/"idle-end", "edit-start"/"edit-end".
-globalThis.atriumSchProbe = function(options = {}) {
+globalThis.waffleSchProbe = function(options = {}) {
   return Promise.race([schProbe(options), new Promise((_, no) => setTimeout(() => no(Error("schematic probe timed out after 600 s")), 600000))]);
 };
 async function schProbe(options) {
@@ -53,7 +53,7 @@ async function schProbe(options) {
   // Frame callbacks (the canvas's renders): their time in all and the longest, since the last reset.
   const rafTime = {ms: 0, max: 0};
   const flushRAF = () => {for (let k = 0; k < 5 && RQ.length; k++) for (const {cb, s} of RQ.splice(0)) {count("raf", s); const t = performance.now(); cb(t); const d = performance.now() - t; rafTime.ms += d; rafTime.max = Math.max(rafTime.max, d);}};
-  const H = () => AtriumNavHost, cv = () => H().canvas(), g2 = () => cv().getContext("2d");
+  const H = () => WaffleNavHost, cv = () => H().canvas(), g2 = () => cv().getContext("2d");
   // Which edit-pipeline jobs are staged while counting (an idle window should stage none).
   {const st = H().stageEdit; if (st) H().stageEdit = (phase, key, cb, o) => {if (counting) wake.sources.set("stage " + phase + " " + (typeof key === "string" ? key : key?.constructor?.name || typeof key) + " " + site(), (wake.sources.get("stage " + phase + " " + key) || 0) + 1); return st(phase, key, cb, o);};}
   const pct = (a, p) => {const s = [...a].sort((x, y) => x - y); return +s[Math.min(s.length - 1, Math.ceil(p * s.length) - 1)].toFixed(2);};
@@ -72,7 +72,7 @@ async function schProbe(options) {
   // Waits until two seconds pass with no wake-up at all (timers, frames, idle callbacks), at most
   // 30 s; returns the time the editor kept working and the sources counted meanwhile.
   // o.armed: also wait while a check client has a timer armed (an Efficiency-mode heavy pass to come).
-  const armed = () => (globalThis.AtriumChecks?.scheduler?.stats?.().armed || []).length > 0;
+  const armed = () => (globalThis.WaffleChecks?.scheduler?.stats?.().armed || []).length > 0;
   const untilQuiet = async (o = {}) => {
     const q0 = performance.now(); let quietSince = q0, total = 0;
     wake.timeout = wake.interval = wake.raf = wake.idle = 0; wake.sources.clear(); counting = true;
@@ -97,7 +97,7 @@ async function schProbe(options) {
   const metrics = {}, checks = {errors};
   const closeDialogs = async () => {for (let i = 0; i < 3 && document.querySelector("dialog[open]"); i++) {for (const g of document.querySelectorAll("dialog[open]")) try {g.close();} catch {} await settle(60);}};
   await closeDialogs();
-  globalThis.AtriumDRCMarkers?.setVisible?.(false, H());
+  globalThis.WaffleDRCMarkers?.setVisible?.(false, H());
   await settle(300);
   metrics.heapBootMB = heap();
 
@@ -111,8 +111,8 @@ async function schProbe(options) {
   // polygons of tests/editor/perf-interact.js and pours them once (25,610 objects). Both then measure a
   // series of small edits (editSeries below).
   if (options.board) {
-    if (options.efficiency) globalThis.AtriumPower?.setMode?.(options.efficiency);
-    const {d, defs} = makeAtriumBenchmarkBoard(), p = Atrium.project("Dense signal board");
+    if (options.efficiency) globalThis.WafflePower?.setMode?.(options.efficiency);
+    const {d, defs} = makeWaffleBenchmarkBoard(), p = Waffle.project("Dense signal board");
     p.documents = [d]; p.library = [...defs.values()];
     const nets = options.board === "nets" || options.board === "pours", pours = options.board === "pours";
     if (nets) {
@@ -120,17 +120,17 @@ async function schProbe(options) {
       for (const i of d.items) {if (i.kind === "part") i.pinNets = {"1": "N" + (k % 64), "2": "N" + ((k + 1) % 64)}; else if (i.kind !== "track") i.net = "N" + (k % 64); k++;}
     }
     if (pours) {
-      await AtriumLazy.need("AtriumRules");
+      await WaffleLazy.need("WaffleRules");
       const rect = (a, b, c, e) => [[a, b], [c, b], [c, e], [a, e]];
       const polys = [["Top", "GND", rect(1, 1, 180, 270)], ["Top", "VCC", rect(180, 1, 367, 270)], ["Bottom", "GND", rect(1, 1, 367, 140)], ["Bottom", "VCC", rect(1, 140, 367, 270)]];
       for (let j = 0; j < 6; j++) polys.push([j % 2 ? "Top" : "Bottom", "N" + j, rect(10 + j * 55, 10, 50 + j * 55, 40)]);
-      polys.forEach(([layer, net, o], j) => d.items.push(AtriumPolygonPour.make(o, {layer, net, pourIndex: j, removeDeadCopper: false})));
+      polys.forEach(([layer, net, o], j) => d.items.push(WafflePolygonPour.make(o, {layer, net, pourIndex: j, removeDeadCopper: false})));
     }
     const t0 = performance.now();
     await H().replaceProject(p, {force: true}); H().selectDocument(d.id);
-    if (pours) H().edit(() => AtriumPolygonPour.apply(H().doc(), H().defs(), {project: H().project()}));
+    if (pours) H().edit(() => WafflePolygonPour.apply(H().doc(), H().defs(), {project: H().project()}));
     metrics.openMs = +(performance.now() - t0).toFixed(1);
-    checks.project = {sheets: 0, items: d.items.length, parts: d.items.filter(i => i.kind === "part").length, efficient: !!globalThis.AtriumPower?.efficient?.(),
+    checks.project = {sheets: 0, items: d.items.length, parts: d.items.filter(i => i.kind === "part").length, efficient: !!globalThis.WafflePower?.efficient?.(),
       board: options.board === true ? "plain" : options.board, regions: d.pcbDrawing?.pours?.length || 0};
     const quietWindow = async () => {
       wake.timeout = wake.interval = wake.raf = wake.idle = 0; wake.sources.clear();
@@ -167,35 +167,35 @@ async function schProbe(options) {
         ["redo", () => act("redo")]];
       const rows = [];
       // Per edit, the bytes it cost: the live pour worker's new copper received (live.last), autosave's
-      // fresh chunks written (AtriumAutosave stats), the Undo store's growth (stats().bytes), and the
+      // fresh chunks written (WaffleAutosave stats), the Undo store's growth (stats().bytes), and the
       // canvas: frame callbacks' time and longest (the edit's frame, the repour's and any later).
-      const autosaved = () => {const s = globalThis.AtriumAutosave?.stats?.() || {}; return {saves: s.saves || 0, written: s.written || 0, at: s.at || 0};};
-      const undoBytes = () => globalThis.AtriumUndoStore?.stats?.()?.bytes ?? null;
+      const autosaved = () => {const s = globalThis.WaffleAutosave?.stats?.() || {}; return {saves: s.saves || 0, written: s.written || 0, at: s.at || 0};};
+      const undoBytes = () => globalThis.WaffleUndoStore?.stats?.()?.bytes ?? null;
       for (const [name, run] of series) {
-        const k = rows.length, a0 = autosaved(), u0 = undoBytes(), l0 = AtriumPolygonPour?.live?.last;
+        const k = rows.length, a0 = autosaved(), u0 = undoBytes(), l0 = WafflePolygonPour?.live?.last;
         await markStart("ed" + k + "-start");
         rafTime.ms = rafTime.max = 0;
         const t = performance.now(), f = await dispatch(() => frame(run));
         const q = await untilQuiet({armed: true});
         // Autosave waits for its debounce: let it write before the next edit (not counted as quiet time).
-        if (globalThis.AtriumAutosave?.stats?.().pending) {const until = performance.now() + 8000; while (globalThis.AtriumAutosave.stats().pending && performance.now() < until) await wait(100); await idleFor(1500);}
+        if (globalThis.WaffleAutosave?.stats?.().pending) {const until = performance.now() + 8000; while (globalThis.WaffleAutosave.stats().pending && performance.now() < until) await wait(100); await idleFor(1500);}
         mark("ed" + k + "-end");
-        const L = longIn(t, performance.now()), a1 = autosaved(), u1 = undoBytes(), l1 = AtriumPolygonPour?.live?.last;
+        const L = longIn(t, performance.now()), a1 = autosaved(), u1 = undoBytes(), l1 = WafflePolygonPour?.live?.last;
         rows.push({name, frame: f, quietMs: q.ms, taskMax: L.max, longTasks: L.count, longMs: L.total,
           canvasMs: +rafTime.ms.toFixed(1), canvasMax: +rafTime.max.toFixed(1),
           pourBytes: l1 && l1 !== l0 ? l1.received ?? null : 0, pourRegions: l1 && l1 !== l0 ? [l1.regions, l1.kept] : null,
           autosaves: a1.saves - a0.saves, autosaveBytes: a1.saves > a0.saves ? a1.written : 0, undoBytes: u0 != null && u1 != null ? u1 - u0 : null});
       }
       checks.editSeries = rows;
-      checks.undo = globalThis.AtriumUndoStore?.stats?.();
+      checks.undo = globalThis.WaffleUndoStore?.stats?.();
       metrics.editSeriesFrame = Math.max(...rows.map(r => r.frame));
       metrics.editTaskMax = Math.max(...rows.map(r => r.taskMax));
       metrics.editSeriesQuietMs = Math.max(...rows.map(r => r.quietMs));
       metrics.editCanvasMax = Math.max(...rows.map(r => r.canvasMax));
     }
-    const pass = globalThis.AtriumInsightsUI?.lastPass?.();
+    const pass = globalThis.WaffleInsightsUI?.lastPass?.();
     checks.insights = pass && {mode: pass.mode, why: pass.why, ms: Math.round(pass.ms)};
-    checks.scheduler = globalThis.AtriumChecks?.scheduler?.stats?.();
+    checks.scheduler = globalThis.WaffleChecks?.scheduler?.stats?.();
     return {metrics, checks, env: {refreshHz, ua: navigator.userAgent, dpr: devicePixelRatio, canvas: [cv().width, cv().height]}};
   }
 
@@ -296,7 +296,7 @@ async function schProbe(options) {
   // A click on a check marker inspects it instead of selecting or dragging (sch-markers.js), and
   // "board out of sync" markers sit on part origins, so grab objects at a point that hits the object
   // and no marker.
-  const markerFree = i => {const M = globalThis.AtriumSchMarkers, pane = H().panes?.().find(p => p.canvas === cv()); if (!M?.markerAt || !pane) return true; const [x, y] = at([i.x, i.y]); try {return !M.markerAt(pane, x, y);} catch {return true;}};
+  const markerFree = i => {const M = globalThis.WaffleSchMarkers, pane = H().panes?.().find(p => p.canvas === cv()); if (!M?.markerAt || !pane) return true; const [x, y] = at([i.x, i.y]); try {return !M.markerAt(pane, x, y);} catch {return true;}};
   const grab = item => {
     for (const [dx, dy] of [[0, 0], [-1.5, 0], [1.5, 0], [0, 1.2], [-3, 0], [3, 0], [-1, 1], [0, -1.2], [-4.5, 0]]) {
       const w = {x: item.x + dx, y: item.y + dy};
@@ -438,24 +438,24 @@ async function schProbe(options) {
   (checks.heapMB ??= []).push(['before compile (ERC)', heap()]);
   // ---------------------------------------------------------------- compile (ERC), annotate, cross-probe, search
   if (want("compile")) {
-    await AtriumLazy.need("AtriumERC").catch(() => {});
+    await WaffleLazy.need("WaffleERC").catch(() => {});
     const t = performance.now();
-    const r = AtriumERC.run(H().project());
+    const r = WaffleERC.run(H().project());
     metrics.compileErc = +(performance.now() - t).toFixed(1);
     checks.ercCounts = r.counts;
     const t2 = performance.now(); act("compile"); flushRAF(); raster();
     metrics.compileAction = +(performance.now() - t2).toFixed(1);
     await settle(1500); await closeDialogs();
-    const tc = performance.now(); AtriumHierarchy.compile(H().project(), {defs: H().defs()});
+    const tc = performance.now(); WaffleHierarchy.compile(H().project(), {defs: H().defs()});
     metrics.hierarchyCompile = +(performance.now() - tc).toFixed(1);
   }
   if (want("annotate")) {
-    await AtriumLazy.need("AtriumAnnotate").catch(() => {});
-    if (globalThis.AtriumAnnotate) {
+    await WaffleLazy.need("WaffleAnnotate").catch(() => {});
+    if (globalThis.WaffleAnnotate) {
       const t = performance.now();
-      const plan = AtriumAnnotate.plan(H().project(), {action: "annotate", order: "across-down"});
+      const plan = WaffleAnnotate.plan(H().project(), {action: "annotate", order: "across-down"});
       metrics.annotatePlan = +(performance.now() - t).toFixed(1);
-      const prep = AtriumAnnotate.prepare(H().project(), plan, {});
+      const prep = WaffleAnnotate.prepare(H().project(), plan, {});
       metrics.annotateApply = frame(() => H().edit(prep.execute, "Annotate"));
       checks.annotateChanges = plan.changes.length;
       await settle(2500);
@@ -464,7 +464,7 @@ async function schProbe(options) {
     }
   }
   if (want("crossprobe")) {
-    const XP = globalThis.AtriumCrossProbe;
+    const XP = globalThis.WaffleCrossProbe;
     if (XP) {
       const part = partAt(7);
       const samples = [];
@@ -489,8 +489,8 @@ async function schProbe(options) {
     }
   }
   if (want("search")) {
-    await AtriumLazy.need("AtriumPalette").catch(() => {});
-    const P = globalThis.AtriumPalette;
+    await WaffleLazy.need("WafflePalette").catch(() => {});
+    const P = globalThis.WafflePalette;
     if (P) {
       const t = performance.now();
       try {P.startIndex?.(); for (let k = 0; k < 400 && !P.readyIndex?.(); k++) await wait(10);} catch {}
@@ -509,8 +509,8 @@ async function schProbe(options) {
   (checks.heapMB ??= []).push(['before save (incremental se', heap()]);
   // ---------------------------------------------------------------- save (incremental serialisation)
   if (want("save")) {
-    await AtriumLazy.need("AtriumSaveCache").catch(() => {});
-    const SC = globalThis.AtriumSaveCache;
+    await WaffleLazy.need("WaffleSaveCache").catch(() => {});
+    const SC = globalThis.WaffleSaveCache;
     if (SC) {
       const p = H().project();
       let t = performance.now(); const a = SC.state(p); metrics.saveStateFirst = +(performance.now() - t).toFixed(1);

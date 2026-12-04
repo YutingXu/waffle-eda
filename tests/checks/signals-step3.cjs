@@ -8,10 +8,10 @@ const T = {now: 0};
 globalThis.performance ||= {now: () => T.now};
 for (const f of ["model", "design-query-record", "parts", "net-intent", "signals", "rules", "stackup", "timing-vision", "length-tuning", "constraints", "signals-panel", "keymap", "context-menu", "route-feel"])
   require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
-const A = Atrium, S = AtriumSignals, R = AtriumRules, K = AtriumConstraints, SP = AtriumSignalsPanel, CM = AtriumContextMenu, RF = AtriumRouteFeel;
+const A = Waffle, S = WaffleSignals, R = WaffleRules, K = WaffleConstraints, SP = WaffleSignalsPanel, CM = WaffleContextMenu, RF = WaffleRouteFeel;
 const part = (ref, pinNets, x = 0) => ({id: "p-" + ref, kind: "part", ref, value: "", def: "std-r", x, y: 0, angle: 0, layer: "Top", pinNets});
 function project() {
-  const p = A.project("Step 3", AtriumParts.catalogue), b = p.documents.find(d => d.kind === "pcb");
+  const p = A.project("Step 3", WaffleParts.catalogue), b = p.documents.find(d => d.kind === "pcb");
   b.items = [part("U1", {1: "USB_P", 2: "USB_N", 3: "DATA_P", 4: "DATA_N", 5: "CLK"}), part("L1", {1: "USB_P", 2: "USB_N", 3: "USBC_N", 4: "USBC_P"}, 5),
     part("J1", {1: "USBC_P", 2: "USBC_N", 3: "DATA_P", 4: "DATA_N", 5: "CLK"}, 10)];
   A.validate(p);
@@ -35,7 +35,7 @@ const host = p => ({project: () => p, edit: fn => fn(), info: m => { host.said =
   assert.match(K.setCell(set, "tags", tag, "widthMin", .3, M), /Min width = 0.3 mm/);
   assert.match(K.setCell(set, "signals", sig, "clearance", .25, M), /0.25 mm/);
   R.store(b, p, set);
-  const stored=R.stored(b,p), record=AtriumDesignQueryRecord;
+  const stored=R.stored(b,p), record=WaffleDesignQueryRecord;
   const edited=(type,source)=>stored.list.find(r=>r.type===type && record.valid(r.scope) && r.scope.source===source);
   const width=edited("width",record.selector("tag","HS").source), clearance=edited("clearance",record.selector("signal","USB").source);
   assert.equal(width?.min,.3);
@@ -81,7 +81,7 @@ const host = p => ({project: () => p, edit: fn => fn(), info: m => { host.said =
   const saved = globalThis.document;
   globalThis.document = {getElementById: id => byId.get(id) || null, createElement: () => node(""), documentElement: {getAttribute: () => null}};
   const said = [];
-  globalThis.AtriumNavHost = {project: () => p, doc: () => b, edit: fn => fn(), info: m => said.push(m)};
+  globalThis.WaffleNavHost = {project: () => p, doc: () => b, edit: fn => fn(), info: m => said.push(m)};
   try {
     RF.pairOffer({pair: {name: "USB", positive: "USB_P", negative: "USB_N", source: "rules"}});
     assert.equal(byId.get("route-pair-offer"), undefined, "a declared pair needs no offer");

@@ -153,7 +153,7 @@ const transitionProperties = new Set([...frameProperties, "none", "color", "back
 // only when Reduced and the system setting both hold them still (Off stops every animation).
 const loaders = new Set([":is(.ui-spinner)", ":is(.ui-progress)[data-indeterminate]::before"]);
 // The library's checkbox tick and radio dot grow in with background-size (docs/motion.md › Which properties):
-// WebKit paints no pseudo-element on an input, so there is no layer to scale. Only this ui/controls.css rule.
+// WebKit paints no pseudo-element on an input, so there is no layer to scale. Only this shell/ui/controls.css rule.
 const inputGlyphs = new Set([":where(.ui-checkbox,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,#inspector) input[type=checkbox]:not([role=switch],[data-checkbox-cells] input),:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,#inspector) input[type=radio]:not(.ui-segmented input,.ui-choice input,.thp-swatch input,.thg-card input),.ui-radio)"]);
 const looping = value => split(value, ",").some(item => split(item, " ").some(word => /^infinite$/i.test(word) || /^(?:\d+\.?\d*|\.\d+)$/.test(word) && Number(word) > 1));
 const timingKeywords = /^(?:ease(?:-in|-out|-in-out)?|linear|step-start|step-end|normal|allow-discrete|inherit|initial|unset|revert|revert-layer)$/i;
@@ -277,7 +277,7 @@ function motionProblems(styles) {
       if (motion && !gated && !renderingReduced(rule, uses, rules)) report(rule, `moving keyframe ${frame[1]} needs a reduced-motion path`);
     }
     if (!controlMotion.test(property) && property !== "animation-iteration-count") continue;
-    const loader = rule.file === "ui/components.css" && selectors(rule).every(part => loaders.has(part));
+    const loader = rule.file === "shell/ui/components.css" && selectors(rule).every(part => loaders.has(part));
     if ((property === "animation" || property === "animation-iteration-count") && values.some(looping)) {
       if (!loader) report(rule, "only loading indicators (.ui-spinner, .ui-progress[data-indeterminate]) may loop an animation");
       else if (!renderingReduced(rule, [rule], rules)) report(rule, "a looping loader needs a still reduced-motion path");
@@ -289,7 +289,7 @@ function motionProblems(styles) {
         if (property === "transition" || property === "transition-property") {
           const target = words.find(word => /^[a-z-]+$/i.test(word) && !timingKeywords.test(word))?.toLowerCase();
           const disclosure = target === "grid-template-rows" && rule.file === "style.css" && selectors(rule).join(",") === ".ui-collapse";
-          const glyph = target === "background-size" && rule.file === "ui/controls.css" && selectors(rule).every(part => inputGlyphs.has(part));
+          const glyph = target === "background-size" && rule.file === "shell/ui/controls.css" && selectors(rule).every(part => inputGlyphs.has(part));
           if (target === "all") report(rule, "transition: all is forbidden");
           else if (target && !transitionProperties.has(target) && !disclosure && !glyph) report(rule, `transition property ${target} is forbidden`);
           else if (!target && property === "transition" && words.some(word => time.test(word))) {
@@ -302,7 +302,7 @@ function motionProblems(styles) {
         if (!duration) continue;
         const amount = math(duration);
         if (!Number.isFinite(amount)) report(rule, `cannot check motion duration ${duration}`);
-        // Camera flights read the camera token in app/canvas/camera.js, never in user-interface CSS.
+        // Camera flights read the camera token in app/shell/canvas-host/camera.js, never in user-interface CSS.
         if (amount >= 300 && !(loader && values.some(looping))) report(rule, `interface duration ${amount}ms must be below 300ms; ${cameraToken} is camera-only`);
       }
     }

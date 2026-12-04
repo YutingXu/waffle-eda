@@ -14,7 +14,7 @@ for (const [name, file] of modules) {
 for (const name of ["uuid-v7", "model", "parts", "source-file", "spatial", "connectivity", "pcb-pours",
   "pcb-appearance", "zip", "vectorize", "pcb-text-rich", "pcb-text", "stackup", "impedance", "rigid-flex", "rules",
   "viastack", "board-shape", "board-shape-editing", "polygon-pour", "bom", "netlist", "variants", "fab-outputs",
-  "panel", "vendor/zipjs-deflate", "odb-eda", "odb"]) require(require("./app-source-paths.cjs").appFile(name + ".js"));
+  "panel", "shared/encoding-crypto/vendor/zipjs-deflate", "odb-eda", "odb"]) require(require("./app-source-paths.cjs").appFile(name + ".js"));
 
 function publicComponents(componentFile, eda) {
   const names = [...eda.matchAll(/^NET\s+(\S+)/gm)].map(match => match[1]);
@@ -63,12 +63,12 @@ function compareComponents(reference, actual) {
   return {components:reference.length, pins:pinCount, nets:groups.size, maxPinErrorMm:maxPinError};
 }
 
-const {Atrium, AtriumTranslators, AtriumTranslatorProvenance, AtriumODB} = globalThis;
+const {Waffle, WaffleTranslators, WaffleTranslatorProvenance, WaffleODB} = globalThis;
 const files = Object.entries(sources).map(([name, text]) => ({name, bytes:Buffer.from(text)}));
-const imported = AtriumTranslators.import(files, {name:canary ? "CANary" : "FixturFab sample", source_rules:"use"});
-const project = Atrium.validate(AtriumTranslatorProvenance.toLegacy(imported.model, imported.provenance));
+const imported = WaffleTranslators.import(files, {name:canary ? "CANary" : "FixturFab sample", source_rules:"use"});
+const project = Waffle.validate(WaffleTranslatorProvenance.toLegacy(imported.model, imported.provenance));
 const doc = project.documents.find(row => row.kind === "pcb");
-const built = AtriumODB.build(project, doc.id, {date:new Date("2026-11-22T12:00:00Z"), origin:"absolute"});
+const built = WaffleODB.build(project, doc.id, {date:new Date("2026-11-22T12:00:00Z"), origin:"absolute"});
 const result = R.read(built.bytes), step = result.steps.get("pcb");
 const reference = file => entries["steps/pcb/" + file];
 

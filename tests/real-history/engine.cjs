@@ -6,7 +6,7 @@ const readline = require("node:readline");
 const vm = require("node:vm");
 const root = path.resolve(__dirname, "../../app");
 globalThis.self = globalThis;
-const worker = path.join(root, "workers/diff-worker.js");
+const worker = path.join(root, "packages/history-diff-merge/diff-worker.js");
 const load = file => vm.runInThisContext(fs.readFileSync(file, "utf8"), {filename: file});
 globalThis.importScripts = (...files) => files.forEach(file => load(path.resolve(path.dirname(worker), file)));
 load(worker);
@@ -30,7 +30,7 @@ function project(side) {
     try {
       const {before, after, comparison} = JSON.parse(line);
       const left = project(before), right = project(after);
-      if (!globalThis.AtriumHistorySummary) load(path.join(root, "history/project-history-summary.js"));
+      if (!globalThis.WaffleHistorySummary) load(path.join(root, "packages/history-diff-merge/project-history-summary.js"));
       if (comparison) {
         const reports = [[left,right],[right,left]].map(([a,b]) => {
           const r = request({before:a,after:b,opts:{}});
@@ -41,7 +41,7 @@ function project(side) {
         process.stdout.write(JSON.stringify(reports)+"\n");
         continue;
       }
-      const result = AtriumHistorySummary.fromProjects(left, right, 0, true);
+      const result = WaffleHistorySummary.fromProjects(left, right, 0, true);
       process.stdout.write(JSON.stringify(result) + "\n");
     } catch (e) { process.stdout.write(JSON.stringify({error: e.message}) + "\n"); }
   }

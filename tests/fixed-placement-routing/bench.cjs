@@ -12,7 +12,7 @@ const frozen = require("./models.json");
 function filledArea(doc) {
   const area={};
   for(const region of doc.pcbDrawing?.pours||[]) {
-    const rings=AtriumPCBPours.contours(region);
+    const rings=WafflePCBPours.contours(region);
     let filled=0;
     rings.forEach((ring,j)=>{
       let sum=0;
@@ -43,12 +43,12 @@ function runWorker(wire, methods, rescue) {
 
 function measure(entry, methods, rescue = false) {
   const p = imported(read(entry), entry.id), authored = p.documents[0], stripped = strip(p);
-  Atrium.validate(stripped);
+  Waffle.validate(stripped);
   const wire = JSON.stringify(stripped);
   const result = runWorker(wire,methods,rescue);
   // Original copper becomes visible only to the reference evaluation, after the independent router exits.
   const defs = definitions(p);
-  if (authored.pcbDrawing?.sourceFill === "pour") AtriumPolygonPour.adopt(authored,defs,{project:p});
+  if (authored.pcbDrawing?.sourceFill === "pour") WafflePolygonPour.adopt(authored,defs,{project:p});
   const r = inspect(p), b = inspect(stripped), source = fixture(entry);
   const planeNets = [...new Set(authored.items.filter(i=>i.kind==="polygon"&&i.net).map(i=>i.net))].sort();
   const trackedNets = new Set(authored.items.filter(i=>i.kind==="track"&&i.net).map(i=>i.net));

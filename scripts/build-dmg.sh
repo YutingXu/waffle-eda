@@ -15,7 +15,7 @@ out=$(mkdir -p "$out" && cd "$out" && pwd)
 version=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$app/Contents/Info.plist")
 release_version=$(python3 -B "$root/scripts/release-version.py" --check)
 [ "$version" = "$release_version" ] || { echo "App version differs from the release source" >&2; exit 1; }
-about=app/editor/about.js
+about=app/shell/workbench/about.js
 cmp "$root/$about" "$app/Contents/Resources/$about"
 release_name=$(python3 -B "$root/scripts/release-version.py" --name)
 identity=${ATRIUM_SIGN_IDENTITY:--}

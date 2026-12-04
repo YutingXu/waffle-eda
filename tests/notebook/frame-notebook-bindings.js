@@ -3,7 +3,7 @@
 const assert=require("node:assert/strict");
 for (const m of ["model","sch-appearance","sch-objects","hierarchy","multichannel","erc","frame-conversion","altium-rules","rules","project-rules",
   "note-fields","notebook","widget-catalogue","sheet-widgets","calculation-records","calculation-checks","calculations"]) require(require("../support/app-source-paths.cjs").appFile(m+".js"));
-const A=Atrium,S=AtriumSchObjects,H=AtriumHierarchy,W=AtriumSheetWidgets,C=AtriumCalculationRecords,F=AtriumFrameConversion;
+const A=Waffle,S=WaffleSchObjects,H=WaffleHierarchy,W=WaffleSheetWidgets,C=WaffleCalculationRecords,F=WaffleFrameConversion;
 const def={id:"res",name:"R",prefix:"R",symbol:{shapes:[],pins:[{number:"1",name:"1",x:0,y:0,electrical:4}]}};
 const p=A.project("Frame references",[def]),root=A.sheet("schematic","Root"),source=A.sheet("schematic","Analog"),deep=A.sheet("schematic","Inner");
 p.documents=[root,source,deep];const sheet=(owner,child,name,x)=>{const s=S.make("sheetsymbol",[x,0],{w:3,h:3,name,sheet:child.id});owner.items.push(s);return s;};
@@ -24,7 +24,7 @@ state.rows[0][W.keyFor(state.columns[0].id)]={kind:"field",expression:"R1.Value"
 state.rows[0][W.keyFor(state.columns[1].id)]={kind:"calculation",documentId:source.id,blockId:block.id,instanceId:other};
 const todo=add(root,W.make("todo",[20,40],{argument:"Inspect"}));todo.widget.state.rows[0].link={docId:source.id,itemId:pin.id};
 const map=add(root,W.make("pin-map",[60,40],{part:{docId:source.id,itemId:outside.id}}));
-AtriumCalculations.syncRules(p);const initial=JSON.stringify(p);
+WaffleCalculations.syncRules(p);const initial=JSON.stringify(p);
 const plan=F.plan(p,source.id,f.id,{scope:"hierarchical"});assert.equal(JSON.stringify(p),initial);
 plan.apply(p);
 const child=plan.child,after=H.instances(p).instances,inner=(old)=>after.find(i=>i.doc.id===child.id && i.parent.id===old).id;

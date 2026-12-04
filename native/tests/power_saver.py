@@ -44,7 +44,7 @@ class Monitor:
 
 
 def state_of(script):
-    head = "globalThis.__atriumPowerState="
+    head = "globalThis.__wafflePowerState="
     assert script.startswith(head), script
     state = json.loads(script[len(head):script.index(";")])
     assert "new CustomEvent('atrium-power',{detail:" + json.dumps(state) + "})" in script, script

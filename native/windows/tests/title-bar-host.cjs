@@ -94,14 +94,14 @@ async function main() {
   const page = await connect(target.webSocketDebuggerUrl);
   try {
     await page.send("Runtime.enable");
-    await poll(() => page.evaluate("!!globalThis.AtriumNavHost && document.querySelector('.window-controls') !== null"), "The page never drew the Windows caption");
+    await poll(() => page.evaluate("!!globalThis.WaffleNavHost && document.querySelector('.window-controls') !== null"), "The page never drew the Windows caption");
     // The page's geometry in CSS pixels, read fresh after each change.
     const layout = () => page.evaluate(`(() => {
       const rect = el => { const r = el?.getBoundingClientRect(); return r ? [r.left, r.top, r.width, r.height] : null; };
       const root = document.documentElement, controls = document.querySelector(".window-controls");
       const button = name => rect(controls.querySelector('[data-window-command="' + name + '"]'));
       return {dpr:devicePixelRatio, caption:parseFloat(getComputedStyle(root).getPropertyValue("--window-caption-height")),
-        mode:root.dataset.atriumNativeTitlebar, maximized:root.hasAttribute("data-window-maximized"),
+        mode:root.dataset.waffleNativeTitlebar, maximized:root.hasAttribute("data-window-maximized"),
         inactive:root.hasAttribute("data-window-inactive"), startPage:!!document.querySelector("dialog.sp-dialog[open]"),
         blank:rect(document.querySelector(".appbar-leading > [data-caption-drag]")), controls:rect(controls),
         minimize:button("minimize"), maximize:button("maximize"), close:button("close"),
@@ -120,7 +120,7 @@ async function main() {
 
     // Under the Start Page (a modal dialog), as at every launch; it opens just after the editor.
     if (!await poll(async () => (await layout()).startPage, "", 6000).catch(() => false))
-      await page.evaluate("(async () => (await AtriumLazy.need('AtriumStartPage')).open())()");
+      await page.evaluate("(async () => (await WaffleLazy.need('WaffleStartPage')).open())()");
     view = await poll(async () => { const v = await layout(); return v.startPage ? v : null; }, "The Start Page did not open");
     check("the window controls show above the Start Page", await page.evaluate("document.querySelector('.window-controls').matches(':popover-open')"), null);
     await capture("1-start-page");

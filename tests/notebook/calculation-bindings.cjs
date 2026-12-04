@@ -4,7 +4,7 @@ for (const file of ["model", "parts", "sch-objects", "hierarchy", "undo-store", 
   "checks", "erc", "waivers", "note-fields", "calculation-intent", "calculation-core", "calculators", "calculation-helpers", "calculation-records",
   "calculation-graph", "calculation-design", "calculation-checks", "calculations", "output-jobs", "release"]) require(require("../support/app-source-paths.cjs").appFile(file + ".js"));
 
-const A = Atrium, C = AtriumCalculations, E = AtriumERC, K = AtriumChecks, R = AtriumCalculationRecords, U = AtriumUndoStore;
+const A = Waffle, C = WaffleCalculations, E = WaffleERC, K = WaffleChecks, R = WaffleCalculationRecords, U = WaffleUndoStore;
 const resistor = {id: "res", name: "Resistor", category: "Resistors", prefix: "R", symbol: {shapes: [], pins: []}};
 const capacitor = {id: "cap", name: "Capacitor", category: "Capacitors", prefix: "C", symbol: {shapes: [], pins: []}};
 const assertResult = (p, id) => C.evaluateSnapshot(p).records.find(r => r.blockId === id);
@@ -48,7 +48,7 @@ async function futureAssertionScope() {
   assert.ok(previous.records.every(r=>r.assertions[0].status==="pass"));
   const scope={languageVersion:2,source:"object when future"};
   for (const pointer of pointers) {pointer.scope=scope; pointer.severity="warning";}
-  AtriumProjectRules.validate(project.rules);
+  WaffleProjectRules.validate(project.rules);
   const snapshot=C.evaluateSnapshot(project,{countSnapshot}), main=snapshot.records.find(r=>r.blockId===primary.id);
   assert.equal(reads,1,"unavailable assertion applicability prevents further query reads");
   assert.equal(main.result.diagnostic.code,"language-version");
@@ -73,11 +73,11 @@ async function futureAssertionScope() {
   const pending=E.run(project,{calculationSnapshot:{records:[]}});
   assert.equal(pending.complete,false); assert.equal(pending.messages.filter(m=>m.check==="ruleScope").length,2);
   const job={name:"Future rule coverage",outputs:[{id:"erc",kind:"erc",options:{format:"json"}}]};
-  const jobFile=AtriumOutputJobs.run(project,job).files[0].data;
+  const jobFile=WaffleOutputJobs.run(project,job).files[0].data;
   const report=JSON.parse(typeof jobFile==="string"?jobFile:new TextDecoder().decode(jobFile));
   assert.equal(report.complete,false); assert.equal(report.diagnostics.length,2);
-  for (const finding of calculationFindings(project)) AtriumWaivers.waive(project,finding,{note:"Old arithmetic waiver",holds:"always"});
-  assert.equal(AtriumRelease.preflight(project,job).checks.find(c=>c.id==="erc").status,"fail");
+  for (const finding of calculationFindings(project)) WaffleWaivers.waive(project,finding,{note:"Old arithmetic waiver",holds:"always"});
+  assert.equal(WaffleRelease.preflight(project,job).checks.find(c=>c.id==="erc").status,"fail");
   for (const pointer of pointers) pointer.enabled=false;
   assert.ok(C.evaluateSnapshot(project).records.every(r=>r.assertions[0].status==="disabled"));
   assert.equal(E.run(project).complete,true);
@@ -106,13 +106,13 @@ async function stableBindingsAndRules() {
   assert.deepEqual(finding.detail.actual, {min:3.4, max:3.4});
   assert.match(finding.text, /Fail.*3.4 V.*3.234 V.*3.366 V/);
   const job = {name:"Release check",outputs:[{id:"erc",kind:"erc",options:{format:"json"}}]};
-  const gate = () => AtriumRelease.preflight(project,job).checks.find(x => x.id === "erc");
+  const gate = () => WaffleRelease.preflight(project,job).checks.find(x => x.id === "erc");
   assert.equal(gate().status,"fail");
   assert.ok(gate().items.some(x => x.target.id === "corner"));
-  const report = AtriumOutputJobs.run(project,job).files[0].data;
+  const report = WaffleOutputJobs.run(project,job).files[0].data;
   assert.match(typeof report === "string" ? report : new TextDecoder().decode(report), /calculationAssertion/);
 
-  AtriumProjectRules.edit(project, book => {book.calculationTolerances = {resistor: .01};});
+  WaffleProjectRules.edit(project, book => {book.calculationTolerances = {resistor: .01};});
   const assumed = assertResult(project, "corner").result;
   assert.ok(assumed.warnings.includes("default tolerance: R5 (±1%)"));
   assert.ok(assumed.warnings.includes("tolerance unknown: C3"));
@@ -122,15 +122,15 @@ async function stableBindingsAndRules() {
   assert.equal(declared.warnings.length, 0);
   assert.ok(declared.worst.min < declared.value && declared.value < declared.worst.max);
 
-  AtriumWaivers.waive(project, finding, {note:"Fixture waiver", holds:"always"});
+  WaffleWaivers.waive(project, finding, {note:"Fixture waiver", holds:"always"});
   assert.ok(!gate().items.some(x => x.target.id === "corner"));
   note.x = 50;
   assert.equal(calculationFindings(project)[0].key, finding.key);
-  assert.equal(AtriumWaivers.match(project, calculationFindings(project)).waived.length, 1);
+  assert.equal(WaffleWaivers.match(project, calculationFindings(project)).waived.length, 1);
   note.calculation.assertions[1].source = "assert 3.5 V = 3.3 V ± 2%";
   const drift = calculationFindings(project)[0];
   assert.equal(drift.key, finding.key);
-  assert.equal(AtriumWaivers.match(project, [drift]).stale.length, 1, "new predicate invalidates the waiver's meaning");
+  assert.equal(WaffleWaivers.match(project, [drift]).stale.length, 1, "new predicate invalidates the waiver's meaning");
   assert.equal(gate().status,"fail");
 
   r.ref = "R6";
@@ -148,12 +148,12 @@ async function stableBindingsAndRules() {
   a.items.splice(a.items.indexOf(note), 1);
   b.items.push(note);
   for (const binding of note.calculation.assertions[0].bindings) {
-    binding.target = AtriumNoteFields.remap(binding.target, {docIds:new Map([[a.id,b.id]])});
+    binding.target = WaffleNoteFields.remap(binding.target, {docIds:new Map([[a.id,b.id]])});
   }
   C.syncRules(project);
   assert.deepEqual(pointers().map(x => x.id), [first.id, second.id]);
   assert.ok(pointers().every(x => x.origin.sheet === b.id));
-  AtriumProjectRules.edit(project, book => {book.list.find(x => x.id === second.id).enabled = false;});
+  WaffleProjectRules.edit(project, book => {book.list.find(x => x.id === second.id).enabled = false;});
   assert.equal(assertResult(project, "corner").assertions[1].status, "disabled");
   assert.equal(calculationFindings(project).length, 0);
 }
@@ -211,12 +211,12 @@ async function incremental() {
   await place(project, a, "leader", "LEADER = R5 + 0Ω");
   await place(project, b, "follower", "LEADER + 1Ω", ["assert LEADER > 1kΩ"]);
   for (let n = 0; n < 497; n++) (n % 2 ? a : b).items.push(R.backing({id:"independent-" + n, x:0, y:n, source:"2 + 2"}));
-  const D = AtriumCalculationDesign.create(project,U), history = [], future = [], mark = () => U.mark(project,{current:a.id});
+  const D = WaffleCalculationDesign.create(project,U), history = [], future = [], mark = () => U.mark(project,{current:a.id});
   mark();
   const read = revision => {
     D.sync(revision);
     const {request,selection} = D.plan();
-    const evaluated = AtriumCalculationGraph.task(request);
+    const evaluated = WaffleCalculationGraph.task(request);
     D.accept(evaluated);
     const snapshot = D.snapshot(selection,evaluated.stats,revision);
     assert.deepEqual(snapshot.records,C.evaluateSnapshot(project).records);
