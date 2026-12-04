@@ -347,8 +347,9 @@ globalThis.WaffleSymbolEditor = (() => {
     // Footprint assignments (active + alternates) are part of the edit state (undo, dirty mark,
     // discard prompt); footprint objects are kept by reference so STEP text is never serialised per step.
     const fpSnapshots = [];
-    const fpStamp = () => ({footprint: source.footprint || null, footprints: Array.isArray(source.footprints) ? source.footprints.slice() : null, activeFootprint: source.activeFootprint || null, footprintName: source.footprintName || null});
+    const fpStamp = () => ({footprint: source.footprint || null, footprints: Array.isArray(source.footprints) ? source.footprints.slice() : null, activeFootprint: source.activeFootprint || null, footprintName: source.footprintName || null, pinMap: source.pinMap ? clone(source.pinMap) : null});
     const sameFpSnap = (a, b) => a.footprint === b.footprint && a.activeFootprint === b.activeFootprint && a.footprintName === b.footprintName &&
+      JSON.stringify(a.pinMap) === JSON.stringify(b.pinMap) &&
       (a.footprints === b.footprints || (Array.isArray(a.footprints) && Array.isArray(b.footprints) && a.footprints.length === b.footprints.length && a.footprints.every((x, i) => x === b.footprints[i])));
     const fpIndex = () => {
       const cur = fpStamp();
@@ -371,6 +372,7 @@ globalThis.WaffleSymbolEditor = (() => {
       if (snap?.footprints) source.footprints = snap.footprints.slice(); else delete source.footprints;
       if (snap?.activeFootprint) source.activeFootprint = snap.activeFootprint; else delete source.activeFootprint;
       if (snap?.footprintName) source.footprintName = snap.footprintName; else delete source.footprintName;
+      if (snap?.pinMap) source.pinMap = clone(snap.pinMap); else delete source.pinMap;
       clearSel(); refresh();
     }
     function doUndo(back = true) { const f = back ? undo : redo, t = back ? redo : undo; if (!f.length) return; t.push(state()); restore(f.pop()); }

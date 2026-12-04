@@ -714,3 +714,117 @@ function makeDef(pins, shapes) {
   assert.ok(richReimp.library[0].symbol.shapes.some(s => s.ellipse), "Ellipse/elliptical arc preserved in Altium SchLib round-trip");
   console.log("PASS 5: Polygon, polyline, rounded rect, ellipse/arc, Bezier & pin array tools");
 }
+
+// =========================================================================
+// 6. Round-2 Findings A2 (buildPinsTable 2-mode "Both" vs 3-mode "All") & A3 (SymbolEditor pinMap undo/redo)
+// =========================================================================
+{
+  // A2: lightweight DOM shim works under both Node and JSC
+  const makeNode = tag => {
+    const n = {
+      tagName: String(tag).toUpperCase(),
+      children: [],
+      dataset: {},
+      className: "",
+      _text: "",
+      classList: {add(...cs) { n.className = [...new Set([...n.className.split(/\s+/).filter(Boolean), ...cs])].join(" "); }},
+      get textContent() { return n._text + n.children.map(c => c.textContent || "").join(""); },
+      set textContent(v) { n._text = String(v ?? ""); n.children = []; },
+      append(...a) { for (const x of a) if (x != null && x !== false) { if (typeof x === "string") n._text += x; else n.children.push(x); } },
+      setAttribute() {},
+      querySelectorAll(sel) {
+        const out = [];
+        const walk = (x, inBody) => {
+          for (const c of x.children || []) {
+            const nextBody = inBody || c.tagName === "TBODY";
+            if (sel === "tbody tr td:last-child" && inBody && c.tagName === "TR" && c.children.length) out.push(c.children[c.children.length - 1]);
+            else walk(c, nextBody);
+          }
+        };
+        walk(n, false);
+        return out;
+      }
+    };
+    return n;
+  };
+  const prevDoc = globalThis.document;
+  globalThis.document = {createElement: makeNode, createElementNS: (_ns, t) => makeNode(t)};
+  try {
+    require(appFile("shell/ui/kit.js"));
+    require(appFile("library-ui.js"));
+    const tbl2 = WaffleLibraryInspector.buildPinsTable({
+      symbol: {
+        alternate: true,
+        pins: [
+          {number: "1", name: "VDD", electrical: 7},
+          {number: "2", name: "Y", electrical: 2, alt: false},
+          {number: "2", name: "Y", electrical: 2, alt: true}
+        ]
+      }
+    });
+    assert.deepEqual(tbl2.querySelectorAll("tbody tr td:last-child").map(td => td.textContent), ["Both", "Normal", "De Morgan"], "2-mode De Morgan shared pin shows Both");
+    const tbl3 = WaffleLibraryInspector.buildPinsTable({
+      symbol: {
+        displayModes: ["Normal", "De Morgan", "IEEE"],
+        pins: [
+          {number: "1", name: "VDD", electrical: 7},
+          {number: "2", name: "Y", electrical: 2, displayMode: 0},
+          {number: "2", name: "Y", electrical: 2, displayMode: 1},
+          {number: "2", name: "Y", electrical: 2, displayMode: 2}
+        ]
+      }
+    });
+    assert.deepEqual(tbl3.querySelectorAll("tbody tr td:last-child").map(td => td.textContent), ["All", "Normal", "De Morgan", "IEEE"], "3-mode shared pin shows All");
+  } finally {
+    globalThis.document = prevDoc;
+  }
+  console.log("PASS 6a: LibraryInspector buildPinsTable shows Both for 2-mode De Morgan and All for 3+ modes");
+}
+
+// A3: SymbolEditor footprint switch undo/redo restores source.pinMap (Node + linkedom integration)
+async function testSymbolEditorPinMapUndo() {
+  let hasLinkedom = false;
+  if (typeof process?.versions?.node === "string") {
+    try { require.resolve("linkedom"); hasLinkedom = true; } catch { /* JSC or no linkedom */ }
+  }
+  if (!hasLinkedom) return;
+  const {setup} = require("../integration/integration.cjs");
+  await setup({demo: false});
+  await WaffleLazy.need(["WaffleLibrary", "WaffleSymbolEditor"]);
+  const def = {
+    id: "sym-pinmap-undo",
+    name: "PinMapUndo",
+    prefix: "U",
+    value: "PM1",
+    symbol: {
+      pins: [
+        {number: "1", name: "A", x: -5.08, y: 0, length: 2.54, orientation: "left", electrical: 4},
+        {number: "2", name: "B", x: 5.08, y: 0, length: 2.54, orientation: "right", electrical: 4}
+      ],
+      shapes: [{kind: "path", style: "body", closed: true, fill: true, points: [[-2.54, -2.54], [2.54, -2.54], [2.54, 2.54], [-2.54, 2.54]]}]
+    },
+    footprint: {name: "FP_1", pads: [{number: "1", x: -1, y: 0, w: 1, h: 1, drill: 0, shape: "rect", angle: 0}, {number: "2", x: 1, y: 0, w: 1, h: 1, drill: 0, shape: "rect", angle: 0}], shapes: [], pinMap: {"1": ["2"], "2": ["1"]}},
+    pinMap: {"1": ["2"], "2": ["1"]}
+  };
+  WaffleLibraryStore.addFootprint(def, {name: "FP_2", pads: [{number: "1", x: -2, y: 0, w: 1, h: 1, drill: 0, shape: "rect", angle: 0}, {number: "2", x: 2, y: 0, w: 1, h: 1, drill: 0, shape: "rect", angle: 0}], shapes: []});
+  const ed = WaffleSymbolEditor.open({def, library: [def]});
+  assert.deepEqual(ed.build().pinMap, {"1": ["2"], "2": ["1"]});
+  ed.setTab("footprint");
+  const fp2Row = [...ed.dialog.querySelectorAll(".ui-row")].find(r => r.textContent.includes("FP_2"));
+  assert.ok(fp2Row, "FP_2 row rendered in Symbol Editor Footprints tab");
+  fp2Row.click();
+  assert.equal(ed.build().footprint.name, "FP_2");
+  assert.equal(ed.build().pinMap, undefined, "switching to unmapped FP_2 clears pinMap");
+  // Trigger Undo (Ctrl+Z) and verify pinMap is restored!
+  const kd = (key, shiftKey = false) => ed.dialog.dispatchEvent(Object.assign(new Event("keydown", {bubbles: true, cancelable: true}), {key, ctrlKey: true, shiftKey}));
+  kd("z", false);
+  assert.equal(ed.build().footprint.name, "FP_1", "Undo restores FP_1");
+  assert.deepEqual(ed.build().pinMap, {"1": ["2"], "2": ["1"]}, "Undo restores source.pinMap");
+  // Trigger Redo (Ctrl+Shift+Z) and verify pinMap is cleared again!
+  kd("z", true);
+  assert.equal(ed.build().footprint.name, "FP_2", "Redo restores FP_2");
+  assert.equal(ed.build().pinMap, undefined, "Redo clears source.pinMap");
+  ed.dialog.close();
+  console.log("PASS 6b: SymbolEditor undo/redo preserves and restores source.pinMap across footprint switches");
+}
+globalThis.__testDone = testSymbolEditorPinMapUndo().catch(e => { console.error(e); process.exitCode = 1; });

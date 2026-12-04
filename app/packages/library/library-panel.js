@@ -904,18 +904,27 @@ globalThis.WaffleLibrary = (() => {
     if (a.prefix) def.prefix = String(a.prefix);
     if (a.value != null) def.value = String(a.value);
     if (isObj(a.parameters)) def.parameters = {...a.parameters};
+    const isMcp = !!(a._mcp || a.actor === "mcp");
     if (a.replace_def_id) {
       const old = project.library.find(d => d.id === a.replace_def_id) || (() => { throw Error("The library has no definition " + a.replace_def_id + "."); })();
       def.id = old.id;
       if (old.symbol && !a.add_symbol) { def.symbol = old.symbol; if (old.schDrawing) def.schDrawing = old.schDrawing; else delete def.schDrawing; }
       if (!a.name) def.name = old.name;
-      for (const k of ["prefix", "value", "category", "parameters", "description", "state", "verified"]) if (a[k] == null && old[k] != null) def[k] = old[k];
+      const keep = ["prefix", "value", "category", "parameters", "description", "model3d", "libraryRef", "footprints", "activeFootprint", "pinMap", "spiceModel", "ibisModel", "models", ...(isMcp ? [] : ["state", "verified", "releaseNote"])];
+      for (const k of keep) if (a[k] == null && old[k] != null) def[k] = typeof old[k] === "object" ? JSON.parse(JSON.stringify(old[k])) : old[k];
+      if (Array.isArray(def.footprints) && old.footprint?.name && !def.activeFootprint) def.activeFootprint = old.footprint.name;
+      globalThis.WaffleLibraryStore?.syncActiveFootprint?.(def);
+      if (isMcp) {
+        delete def.verified;
+        delete def.releaseNote;
+        def.state = "draft";
+      }
     } else {
       def.state = "draft";
     }
     if (a.state != null) {
       const S = globalThis.WaffleLibraryStore;
-      if (S?.setLifecycle) S.setLifecycle(def, a.state, {mcp: !!(a._mcp || a.actor === "mcp")});
+      if (S?.setLifecycle) S.setLifecycle(def, a.state, {mcp: isMcp});
       else def.state = String(a.state).trim().toLowerCase();
     }
     const report = replaceDef(project, def);
@@ -956,15 +965,21 @@ globalThis.WaffleLibrary = (() => {
       model = symbolFromGates(rows, a.gates);
     }
     const built = buildSymbol(model);
+    const isMcp = !!(a._mcp || a.actor === "mcp");
     const base = a.def_id ? project.library.find(d => d.id === a.def_id) || (() => { throw Error("The library has no definition " + a.def_id + "."); })() : null;
     const def = base ? JSON.parse(JSON.stringify(base)) : {id: A.id(), name: a.name || "Component", prefix: a.prefix || "U", value: a.value || "", category: "Project components", state: "draft"};
+    if (base && isMcp) {
+      delete def.verified;
+      delete def.releaseNote;
+      def.state = "draft";
+    }
     if (a.name) def.name = String(a.name);
     if (a.prefix) def.prefix = String(a.prefix);
     if (a.value != null) def.value = String(a.value);
     if (isObj(a.parameters)) def.parameters = {...a.parameters};
     if (a.state != null) {
       const S = globalThis.WaffleLibraryStore;
-      if (S?.setLifecycle) S.setLifecycle(def, a.state, {mcp: !!(a._mcp || a.actor === "mcp")});
+      if (S?.setLifecycle) S.setLifecycle(def, a.state, {mcp: isMcp});
       else def.state = String(a.state).trim().toLowerCase();
     }
     def.symbol = built.symbol;
@@ -2082,7 +2097,8 @@ globalThis.WaffleLibrary = (() => {
         made.id = def.id;
         if (def.symbol) { made.symbol = def.symbol; if (def.schDrawing) made.schDrawing = def.schDrawing; else delete made.schDrawing; }
         made.name = def.name === def.footprint?.name ? made.name : def.name;
-        for (const k of ["prefix", "value", "category", "parameters", "model3d", "description", "libraryRef", "state", "verified", "releaseNote", "footprints", "activeFootprint"]) if (def[k] != null) made[k] = JSON.parse(JSON.stringify(def[k]));
+        for (const k of ["prefix", "value", "category", "parameters", "model3d", "description", "libraryRef", "state", "verified", "releaseNote", "footprints", "activeFootprint", "pinMap", "spiceModel", "ibisModel", "models"]) if (def[k] != null) made[k] = JSON.parse(JSON.stringify(def[k]));
+        if (Array.isArray(made.footprints) && def.footprint?.name && !made.activeFootprint) made.activeFootprint = def.footprint.name;
         globalThis.WaffleLibraryStore?.syncActiveFootprint?.(made);
       } else {
         made.state = "draft";

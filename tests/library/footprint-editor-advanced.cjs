@@ -533,7 +533,35 @@ async function domTest() {
   assert.ok(committed, "editor saved valid footprint");
   assert.equal(committed.footprint.pads.length, 2);
   assert.equal(committed.footprint.bodies3d.length, 2);
-  console.log("PASS DOM footprint editor workflow: tools, 14 layers, padstack UI, 3D bodies UI, 3D preview toggle, save");
+
+  // Finding A5: FootprintEditor.open seeds draft.activeFootprint when draft.footprints exists without activeFootprint,
+  // so renaming the active footprint updates the existing entry instead of duplicating it.
+  let renamedOut = null;
+  const legacyMulti = {
+    id: "fp-legacy-multi",
+    name: "LegacyMulti",
+    prefix: "R",
+    value: "10k",
+    footprint: {name: "FP_A", pads: [{number: "1", x: -1, y: 0, w: 1, h: 1, drill: 0, shape: "rect", angle: 0}], shapes: []},
+    footprints: [
+      {name: "FP_A", pads: [{number: "1", x: -1, y: 0, w: 1, h: 1, drill: 0, shape: "rect", angle: 0}], shapes: []},
+      {name: "FP_B", pads: [{number: "1", x: -2, y: 0, w: 1, h: 1, drill: 0, shape: "rect", angle: 0}], shapes: []}
+    ]
+  };
+  const edMulti = WaffleFootprintEditor.open({
+    def: legacyMulti,
+    library: [legacyMulti],
+    commit: def => { renamedOut = def; }
+  });
+  assert.equal(edMulti.draft.activeFootprint, "FP_A", "open() seeds activeFootprint before snapshot()");
+  assert.equal(edMulti.dialog.unsaved(), false, "seeded activeFootprint does not mark editor dirty");
+  edMulti.change(() => { edMulti.draft.footprint.name = "FP_A_RENAMED"; });
+  edMulti.save(false);
+  assert.ok(renamedOut, "renamed multi-footprint saved");
+  assert.deepEqual(renamedOut.footprints.map(f => f.name), ["FP_A_RENAMED", "FP_B"], "renaming active footprint updates existing entry in draft.footprints instead of duplicating it");
+  assert.equal(renamedOut.activeFootprint, "FP_A_RENAMED");
+
+  console.log("PASS DOM footprint editor workflow: tools, 14 layers, padstack UI, 3D bodies UI, 3D preview toggle, save, A5 rename");
 }
 
 globalThis.__testDone = domTest().catch(e => { console.error(e); process.exitCode = 1; });

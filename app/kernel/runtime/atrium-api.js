@@ -407,6 +407,12 @@ globalThis.WaffleAPI = (() => {
         case "update": {
           const [d, item] = found(op, n);
           if (!plain(op.set) || !jsonSafe(op.set)) throw Error(label + "the patch must be plain JSON data.");
+          if (item.kind === "part" && op.set.def != null && op.set.def !== item.def) {
+            const rawDef = defs.get(op.set.def);
+            const targetDef = rawDef?.mirrorOf ? defs.get(rawDef.mirrorOf) || rawDef : rawDef;
+            const obsolete = targetDef && (globalThis.WaffleLibraryStore?.isPlaceable ? !WaffleLibraryStore.isPlaceable(targetDef) : String(targetDef.state || "").trim().toLowerCase() === "obsolete");
+            if (obsolete) throw Error(label + (globalThis.WaffleLibraryStore?.obsoleteMessage ? WaffleLibraryStore.obsoleteMessage(targetDef) : (targetDef.name || targetDef.id) + " is marked obsolete and cannot be placed."));
+          }
           for (const [k, v] of Object.entries(op.set)) {
             if (FROZEN.has(k)) throw Error(label + "the " + k + " of an object cannot change.");
             if (v === null || v === undefined) delete item[k]; else item[k] = JSON.parse(JSON.stringify(v));
@@ -446,8 +452,19 @@ globalThis.WaffleAPI = (() => {
           const def = op.def;
           if (!plain(def) || !jsonSafe(def) || defs.has(def.id)) throw Error(label + "the definition is not plain data or its id is used.");
           const copy = JSON.parse(JSON.stringify(def));
-          if (copy.state != null && !["draft", "review", "released", "deprecated", "obsolete"].includes(String(copy.state).trim().toLowerCase())) {
-            throw Error(label + "unknown lifecycle state " + JSON.stringify(copy.state) + ".");
+          if (copy.verified != null) {
+            throw Error(label + "scripts cannot set a component's verified record. Only a person in the UI can verify a component.");
+          }
+          delete copy.verified;
+          if (copy.state != null) {
+            const st = String(copy.state).trim().toLowerCase();
+            if (!["draft", "review", "released", "deprecated", "obsolete"].includes(st)) {
+              throw Error(label + "unknown lifecycle state " + JSON.stringify(copy.state) + ".");
+            }
+            if (st === "released") {
+              throw Error(label + "scripts cannot set a component's lifecycle state to released. Only a person in the UI can release a component.");
+            }
+            copy.state = st;
           }
           try { A.validate({format: "atrium", version: 1, name: "check", library: [copy], documents: [A.sheet("schematic", "check")]}); }
           catch { throw Error(label + "definition " + copy.id + " is not valid."); }
