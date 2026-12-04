@@ -60,4 +60,63 @@ const red=a.redo();b.receive(red);const del=copy(a.project()),edit=copy(b.projec
 del.documents[0].items[0].widget.state.rows.shift();edit.documents[0].items[0].widget.state.rows[0].text="Edited as removed";
 const da=a.commit(del),eb=b.commit(edit);a.receive(eb);b.receive(da);assert.equal(C.canon(a.project()),C.canon(b.project()));
 assert(!a.project().documents[0].items[0].widget.state.rows.some(r=>r.id===t.id));
+
+// Regression tests for canvas widget drawing: fallback/invalid routing, dark-paper polarity,
+// header reading order, and PDF ActualText/save-restore nesting.
+function mockCtx() {
+  const texts = [], ops = [], stack = [];
+  const noop = () => {};
+  const ctx = {
+    fillStyle: "#000", strokeStyle: "#000", font: "", textAlign: "left", textBaseline: "top", lineWidth: 1, lineCap: "butt", lineJoin: "miter",
+    shadowColor: "", shadowBlur: 0, shadowOffsetX: 0, shadowOffsetY: 0,
+    save() { stack.push({fillStyle: this.fillStyle, strokeStyle: this.strokeStyle}); ops.push("save"); },
+    restore() { const s = stack.pop(); if (s) Object.assign(this, s); ops.push("restore"); },
+    beginPath: noop, closePath: noop, moveTo: noop, lineTo: noop, arcTo: noop, arc: noop, quadraticCurveTo: noop, rect: noop, clip: noop, fill: noop, stroke: noop, setLineDash: noop,
+    fillRect: noop, strokeRect: noop, translate: noop,
+    measureText: s => ({width: String(s).length * 0.9}),
+    beginActualText(t) { ops.push("beginActual:" + t); },
+    endActualText() { ops.push("endActual"); },
+    fillText(t, x, y) { texts.push({text: String(t), x, y, fill: this.fillStyle}); }
+  };
+  return {ctx, texts, ops};
+}
+for (const type of ["todo", "link", "bode"]) {
+  const item = W.make(type, [0, 0]);
+  const fb = W.storedFallback({...item, widget: {...item.widget, fallback: {type: "text", text: "Stored fallback for " + type}}});
+  const m1 = mockCtx();
+  W.draw(m1.ctx, fb, {x: 0, y: 0, w: 60, h: 30, scale: 4});
+  const joined1 = m1.texts.map(t => t.text).join(" | ");
+  assert(joined1.includes("Stored fallback for " + type), type + " fallback text rendered");
+  assert(!joined1.includes("Add a datasheet"), type + " fallback did not fabricate link prompt");
+  assert(!joined1.includes("Awaiting AC sweep"), type + " fallback did not fabricate bode prompt");
+  assert(!m1.ops.some(op => op.startsWith("beginActual:☐") || op.startsWith("beginActual:☑")), type + " fallback did not draw checkboxes");
+
+  const invalidView = W.view(p, d, {...item, text: "Invalid widget", widget: {type, state: null}});
+  assert.equal(invalidView.invalid, true);
+  const m2 = mockCtx();
+  W.draw(m2.ctx, invalidView, {x: 0, y: 0, w: 60, h: 30, scale: 4});
+  const joined2 = m2.texts.map(t => t.text).join(" | ");
+  assert(joined2.includes("Widget unavailable") && joined2.includes("Invalid widget"), type + " invalid view rendered error text");
+  assert(!joined2.includes("Add a datasheet") && !joined2.includes("Awaiting AC sweep"));
+}
+{
+  const darkM = mockCtx();
+  W.draw(darkM.ctx, W.view(p, d, todo), {x: 0, y: 0, w: 60, h: 24, scale: 4, theme: {paper: "#1a1c20"}});
+  assert(darkM.texts.some(t => t.text === "To-do list" && t.fill === "#e8ecf1"), "dark paper uses light ink");
+  const titleIdx = darkM.texts.findIndex(t => t.text === "To-do list");
+  const badgeIdx = darkM.texts.findIndex(t => /^\d+\/\d+$/.test(t.text));
+  assert(titleIdx >= 0 && badgeIdx > titleIdx, "header title paints before badge pill for reading order");
+  // Every beginActualText/endActualText pair stays at the same save/restore nesting depth.
+  let depth = 0, actualDepth = null;
+  for (const op of darkM.ops) {
+    if (op === "save") depth++;
+    else if (op === "restore") { assert.notEqual(actualDepth, depth, "restore inside ActualText"); depth--; }
+    else if (op.startsWith("beginActual:")) actualDepth = depth;
+    else if (op === "endActual") { assert.equal(actualDepth, depth, "ActualText crossed save/restore boundary"); actualDepth = null; }
+  }
+  assert.equal(actualDepth, null);
+  const shortDarkM = mockCtx();
+  W.draw(shortDarkM.ctx, W.view(p, d, todo), {x: 0, y: 0, w: 60, h: 24, scale: 4, theme: {paper: "#123"}});
+  assert(shortDarkM.texts.some(t => t.text === "To-do list" && t.fill === "#e8ecf1"), "3-digit dark hex paper uses light ink");
+}
 console.log("sheet-widgets: built-ins, circuit isolation, stable list and property merges, snapshot rejoin, personal undo and deletion passed");

@@ -1,16 +1,10 @@
-/* PDN Analyzer dialog (packages/pdn/pdn-view.js). Uses shared .ui-split-dialog / .ui-split-workspace primitives. */
-.pdn-dialog.ui-dialog {
-  --ui-dialog-width:min(940px,calc(100vw - 32px));
-  --ui-dialog-max-height:min(86vh,740px);
-  --ui-workspace-side:448px;
-  --ui-dock-width:440px;
-  z-index:var(--z-popover);
-}
+/* PDN Analyzer (packages/pdn/pdn-view.js). Hosted on WaffleToolSurface using .ui-split-dialog / .ui-split-workspace. */
+.pdn-dialog {--ui-workspace-side:448px}
 .pdn-strip {
   display:flex;align-items:center;justify-content:space-between;gap:var(--s-8);flex-wrap:wrap;flex:none;
   padding:var(--s-8) var(--s-16);border-block-end:1px solid var(--line);background:var(--soft);
 }
-.pdn-strip-left {display:flex;align-items:center;gap:var(--s-8);flex-wrap:wrap;min-inline-size:0}
+.pdn-strip-left,.pdn-strip-right {display:flex;align-items:center;gap:var(--s-8);flex-wrap:wrap;min-inline-size:0}
 .pdn-strip-left select {inline-size:172px}
 .pdn-strip-left .ui-button {min-block-size:var(--field-height)}
 .pdn-kicker {font-size:var(--fs-10);font-weight:var(--fw-semibold);text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
@@ -53,5 +47,20 @@
 .pdn-status[data-kind=error] {color:var(--error)}
 .pdn-status[data-kind=warn] {color:var(--warning)}
 .pdn-status[data-kind=ok] {color:var(--success)}
-.pdn-dialog[data-docked=true] .pdn-stats {--ui-stat-cols:2}
-.pdn-dialog[data-docked=true] .pdn-canvas {block-size:164px}
+@container ui-tool (max-width: 719px) {
+  .pdn-stats {--ui-stat-cols:2}
+  .pdn-canvas {block-size:164px}
+}
+
+@container ui-tool (max-width: 599px) {
+  .pdn-strip {padding:var(--s-8) var(--s-12)}
+  .pdn-two,.pdn-lim-grid {grid-template-columns:minmax(0,1fr)}
+  .pdn-dialog > .ui-tool-foot {flex-wrap:wrap}
+  .pdn-dialog > .ui-tool-foot > .ui-split-foot-start {flex-wrap:wrap}
+}
+
+@container ui-tool (max-width: 419px) {
+  .pdn-strip-left select {inline-size:auto;max-inline-size:100%;flex:1 1 120px}
+  .pdn-form .ui-prop-row,.pdn-two .ui-prop-row:last-child,.pdn-lim-grid .ui-prop-row {grid-template-columns:minmax(0,1fr)}
+  .pdn-tbl-frame {overflow-x:auto}
+}

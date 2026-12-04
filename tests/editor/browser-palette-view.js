@@ -166,6 +166,24 @@ async function testDesktop(browser, theme, capture) {
     await page.keyboard.press(actionsKey);
     await menu.waitFor({state:"hidden"});
     assert.equal(await focused(input), true);
+    // A document result previews the whole document, drawn, with its facts and an Open action, both from
+    // the project index (@) and from the Documents scope.
+    for (const [query, artwork, name] of [["@Analog front end", "scene-schematic", "Analog front end"], ["Sensor board", "scene-pcb", "Sensor board"]]) {
+      await input.fill(query);
+      const row = dialog.getByRole("option", {name:new RegExp("^" + name)}).first();
+      await row.hover();
+      await dialog.getByRole("option", {name:new RegExp("^" + name), selected:true}).waitFor();
+      const art = dialog.locator(`.nav-palette-preview canvas[data-artwork="${artwork}"]`);
+      await art.waitFor();
+      assert.ok(await art.evaluate(node => {
+        const data = node.getContext("2d").getImageData(0, 0, node.width, node.height).data, first = data.slice(0, 4).join();
+        for (let i = 0; i < data.length; i += 4) if (data.slice(i, i + 4).join() !== first) return true;
+        return false;
+      }), `the ${name} preview draws the document`);
+      const facts = await dialog.locator(".nav-palette-preview-meta .ui-prop-row").allTextContents();
+      assert.ok(facts.some(text => /^Components\d+$/.test(text)), `the ${name} preview counts its components: ${facts}`);
+      await dialog.locator(".nav-palette-preview-actions button", {hasText:"Open " + name}).waitFor();
+    }
     if (theme === "light") await testScreens(page, dialog, input, capture);
     await input.fill(">waffle-palette-view-no-command");
     await dialog.getByText("No matching commands.", {exact:true}).last().waitFor();

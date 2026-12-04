@@ -185,7 +185,7 @@ def default_commands():
 
 def verify_listing(client, current):
     current = {**default_commands(), **current}
-    discovered = client.check_tool("list_commands", {})
+    discovered = client.check_tool("list_commands", {"detail": "full"})
     rows = {row["command"]: row for row in discovered["commands"] if row["command"].startswith("butter.")}
     assert set(rows) == set(current), (sorted(rows), sorted(current))
     for name, spec in current.items():

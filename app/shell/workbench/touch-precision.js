@@ -17,7 +17,9 @@ globalThis.WaffleTouchPrecision = (() => {
     ["lock", "", "touch.lock", "touch.hold"]
   ];
   const modifiers = {shiftKey:false, ctrlKey:false, altKey:false};
-  let locked = false, bar, lens, owner, edit, frame = 0, field, focusFrame = 0, fieldDialog, focusAnchor, focusHeight;
+  let locked = false, bar, lens, owner, edit, frame = 0, field, focusFrame = 0, fieldDialog, focusAnchor, focusHeight, idle = 0;
+  // The bar steps aside once fingers leave the canvas for a while, unless a modifier is armed or locked.
+  const IDLE_MS = 4000;
   const host = () => globalThis.WaffleNavHost;
   const surface = c => globalThis.WaffleCanvasInput?.surface(c)?.input;
   const container = c => c.closest(".fe-centre,.split-pane") || c.parentElement;
@@ -40,6 +42,22 @@ globalThis.WaffleTouchPrecision = (() => {
     modifiers.shiftKey = modifiers.ctrlKey = modifiers.altKey = false;
     sync();
   }
+  function hideBar() {
+    clearTimeout(idle); idle = 0;
+    if (bar) bar.hidden = true;
+  }
+  function dismiss() {
+    if (!bar || bar.hidden || locked) return;
+    hideBar(); clearKeys();
+  }
+  function scheduleIdle() {
+    clearTimeout(idle);
+    idle = setTimeout(() => {
+      idle = 0;
+      if (!bar || bar.hidden || locked || Object.values(modifiers).some(Boolean)) return;
+      if (edit) scheduleIdle(); else hideBar();
+    }, IDLE_MS);
+  }
   function showBar(c) {
     document.documentElement.classList.add("touch-controls");
     if (!bar) {
@@ -61,7 +79,7 @@ globalThis.WaffleTouchPrecision = (() => {
         b.onclick = () => {
           if (key === "lock") locked = !locked;
           else modifiers[key] = !modifiers[key];
-          sync();
+          sync(); scheduleIdle();
         };
         bar.append(b);
       }
@@ -70,6 +88,7 @@ globalThis.WaffleTouchPrecision = (() => {
     const box = container(c);
     if (bar.parentNode !== box) { box.classList.add("touch-surface"); box.append(bar); }
     bar.hidden = false; owner = c;
+    scheduleIdle();
   }
 
   // Search only the contact's spatial cell. A selected grip wins over nearby artwork.
@@ -187,6 +206,7 @@ globalThis.WaffleTouchPrecision = (() => {
   }
   function editing(d) {
     if (d.pointerType !== "touch") return;
+    if (bar && !bar.hidden) scheduleIdle();
     if (d.phase === "end" || d.phase === "cancel") {
       hideLens(); if (!locked) clearKeys(); return;
     }
@@ -282,14 +302,17 @@ globalThis.WaffleTouchPrecision = (() => {
     document.addEventListener("pointerdown", e => {
       if (e.pointerType === "touch") root.classList.add("touch-controls");
       else if (e.pointerType === "mouse") root.classList.remove("touch-controls");
-      if (bar && !locked && e.pointerType !== "touch" && !bar.contains(e.target)) {
-        bar.hidden = true; clearKeys();
-      }
+      // A mouse or pen, or a finger outside the canvas the bar serves, ends touch editing there.
+      const elsewhere = e.pointerType !== "touch" || !(owner && container(owner)?.contains(e.target));
+      if (bar && elsewhere && !bar.contains(e.target)) dismiss();
     }, true);
+    document.addEventListener("keydown", e => {
+      if (e.key === "Escape" && bar && !bar.hidden) { locked = false; dismiss(); }
+    });
     addEventListener("blur", disappear);
     if (host()) for (const name of ["document","replace","panes"]) host().on(name, () => {
       disappear();
-      if (bar && (!owner?.isConnected || owner !== host().canvas())) bar.hidden = true;
+      if (bar && (!owner?.isConnected || owner !== host().canvas())) hideBar();
     });
     if (textual(document.activeElement)) watch(document.activeElement);
   }

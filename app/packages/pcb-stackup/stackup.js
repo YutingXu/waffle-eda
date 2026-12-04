@@ -439,6 +439,23 @@ globalThis.WaffleStackup = (() => {
     return [...pairs.values()].map(p => ({...p, used:p.vias + p.pads + p.npth > 0}))
       .sort((a, b) => (a.kind !== "through") - (b.kind !== "through") || copperIndex(a.from) - copperIndex(b.from) || copperIndex(a.to) - copperIndex(b.to));
   }
+  // Why copper on `layers` and vias spanning `spans` ([from, to]) cannot move to the other side of this board
+  // (Copy Room Formats mirroring a room), or null: model.js pcbMirror.layer swaps Inner k with Inner n+1-k, so
+  // the copper must run Top, Inner 1…n, Bottom, each used layer must face one of its own type (signal or
+  // plane), and a used drill pair the stack defines must have its mirror defined too.
+  function mirrorProblem(doc, defs, {layers = [], spans = []} = {}) {
+    if (doc?.stackup != null && !stored(doc)) return "its layer stack cannot be read";
+    const stack = get(doc, defs), copper = copperOf(stack), n = copper.length - 2;
+    if (copper.some((l, i) => l.key !== (i === 0 ? "Top" : i === n + 1 ? "Bottom" : "Inner " + i))) return "its copper layers do not run Top, Inner 1… Bottom";
+    const flip = k => globalThis.Waffle.pcbMirror.layer(k, n), type = new Map(copper.map(l => [l.key, l.type]));
+    for (const k of layers) if (type.has(k) && type.get(k) !== type.get(flip(k)))
+      return "the layer stack is not symmetric: " + k + " is a " + type.get(k).toLowerCase() + " layer, " + flip(k) + " a " + type.get(flip(k)).toLowerCase() + " layer";
+    const key = (a, b) => copperIndex(a) <= copperIndex(b) ? a + " – " + b : b + " – " + a;
+    const defined = new Set(drillPairs(doc, defs, stack).filter(p => p.defined).map(p => key(p.from, p.to)));
+    for (const [a, b] of spans) if (defined.has(key(a, b)) && !defined.has(key(flip(a), flip(b))))
+      return "the layer stack has no " + key(flip(a), flip(b)) + " drill pair for the mirrored " + key(a, b) + " vias";
+    return null;
+  }
 
   // ---- Objects on a copper layer ----
   const FIELDS = ["layer", "fromLayer", "toLayer"];
@@ -2165,7 +2182,7 @@ globalThis.WaffleStackup = (() => {
   }
 
   return Object.freeze({VERSION, OZ, TYPES, PRESETS, guard, newerStack, copperIndex, keyAt, weight, isCopper, build, preset, blank, normalize, problems,
-    stored, derive, get, copperLayers, thickness, layerDepths, layerInfo, drillPairs, usage, describe, plan, apply, kicad, open,
+    stored, derive, get, copperLayers, thickness, layerDepths, layerInfo, drillPairs, mirrorProblem, usage, describe, plan, apply, kicad, open,
     substacks, flexLayers, impedanceProfiles, profileValues, profileAlong, stackAt, signature, revision, touch, resolveProfileLayer, delay, pairDelay,
     fabLimits, SOLVER_POLICY, LEGACY_POLICY, DEFAULT_FAB,
     regions, splitRegion, assignStack, regionsResolved, setPlanning, planning, isPlanning:planning});

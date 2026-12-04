@@ -572,15 +572,28 @@ globalThis.WafflePCBText = (() => {
   }
   const positioned = (item, o) => o.frame || item.upright ? PCB.placeText(item, o.frame, o.layer) : item;
   const frameOf = item => ({x:item.x||0,y:item.y||0,angle:item.angle||0});
+  // The library part of a placed footprint, for part text that names a library parameter (A.partText).
+  const libraryIndex = new WeakMap();
+  function definitionOf(project, part) {
+    const library = project?.library, id = part?.def;
+    if (!Array.isArray(library) || id == null) return undefined;
+    let at = libraryIndex.get(library), k = at?.get(id);
+    if (library[k]?.id !== id) {
+      at = new Map(library.map((d, n) => [d?.id, n]));
+      libraryIndex.set(library, at);
+      k = at.get(id);
+    }
+    return library[k];
+  }
   function placedInscription(item, doc, project, placement) {
-    const frame = placement.frame, source = frame ? A().special(item, frame) : item;
+    const frame = placement.frame, source = frame ? A().special(item, frame, placement.def || definitionOf(project, frame)) : item;
     // Place the authored properties before attaching the inherited display value and saved lettering.
     return projectItem(withLetters(positioned(source, placement), doc), project);
   }
   // Primitives in model coordinates. The parent frame places footprint text
   // and the layer sets auto-mirroring. Writers with their own cut-ins can
   // request polygons with separate holes instead of bridged regions.
-  /** @typedef {{layer?: string, frame?: {x: number, y: number, angle?: number}}} PrimitivePlacement */
+  /** @typedef {{layer?: string, frame?: {x: number, y: number, angle?: number}, preview?: boolean}} PrimitivePlacement */
   /** @typedef {{strokes: {points: number[][], width: number}[], unsupported: number, fallback: string | null, width: number}} PrimitiveStrokes */
   /** @typedef {PrimitiveStrokes & {regions: number[][][]}} BridgedPrimitives */
   /** @typedef {PrimitiveStrokes & {polygons: {outer: number[][], holes: number[][][]}[]}} PolygonPrimitives */
@@ -613,6 +626,12 @@ globalThis.WafflePCBText = (() => {
     const place = q => world(q, f);
     const strokes = l.strokes.map(s => ({points: s.points.map(place), width: s.width ?? l.width}));
     const metadata = {unsupported: l.unsupported, fallback: l.fallback, width: l.width};
+    if (l.pending) metadata.pending = true;
+    if (o.preview) {
+      // The box draw() paints in place of unreadably small glyphs.
+      const b = recordedBounds(item, o.layer, true) || l.box;
+      metadata.preview = rect(b[0], b[1], b[2], b[3]).map(place);
+    }
     const bridge = poly => globalThis.WaffleVectorize.bridge(poly).map(place);
     if (o.keepHoles) {
       const polygons = l.polygons.map(poly => {
@@ -636,9 +655,10 @@ globalThis.WafflePCBText = (() => {
   }
   function collect({item,doc,project,defs,emit,diagnose}) {
     if(!item)return;
+    let partDef;
     function emitText(source, member, layer, role, frame, authoredDegrees=source.angle||0) {
       if(source.keepout || source.cutout || layer==="Drill drawing" && /^\.(?:legend|drilltable)$/i.test(String(source.text||"").trim()))return;
-      const text=placedInscription(source,doc,project,{frame,layer});
+      const text=placedInscription(source,doc,project,{frame,layer,def:frame&&partDef});
       if(!text.text)return;
       const ink=toPrimitives(text,{layer,keepHoles:true});
       const metadata={text:{content:text.text,origin:[text.x||0,text.y||0],authoredDegrees,
@@ -652,7 +672,7 @@ globalThis.WafflePCBText = (() => {
         {kind:"region",islands:[{outer:edges(poly.outer,true),holes:poly.holes.map(h=>edges(h,true))}]},metadata);
     }
     if(item.kind==="part"){
-      const def=PCB.readDefinition(defs,item.def,doc);
+      const def=partDef=PCB.readDefinition(defs,item.def,doc);
       if(!def?.footprint)return;
       for(const [i,shape] of (def.footprint.shapes||[]).entries())if(shape.kind==="text")
         emitText(shape,["shape",String(i)],PCB.shapeLayer(item,shape),"text",item);
@@ -780,21 +800,8 @@ globalThis.WafflePCBText = (() => {
     paths.set(l, c);
     return c;
   }
-  function fillBounds(layout) {
-    let box = layout.box;
-    // The layout box includes strokes and outer rings. A nonzero fill also
-    // paints a separately wound contour if an imported hole lies outside it.
-    for (const poly of layout.polygons) for (const ring of poly.holes) {
-      if (box === layout.box) box = box.slice();
-      for (const [x, y] of ring) {
-        box[0] = Math.min(box[0], x); box[1] = Math.min(box[1], y);
-        box[2] = Math.max(box[2], x); box[3] = Math.max(box[3], y);
-      }
-    }
-    return box;
-  }
   // draw(ctx, item, scale, ink, {layer, lod}) -> false if nothing was drawn.
-  function draw(ctx, item, scale, ink, o = {}, bandBounds) {
+  function draw(ctx, item, scale, ink, o = {}) {
     if (!item.text) return false;
     item = positioned(item,o);
     ctx.save();
@@ -805,17 +812,11 @@ globalThis.WafflePCBText = (() => {
       const b = recordedBounds(item,o.layer,true) || layoutItem(item,o.layer).box;
       ctx.globalAlpha *= .4; ctx.fillStyle = ink;
       const w = Math.max(b[2] - b[0], 1 / scale), h = Math.max(b[3] - b[1], 1 / scale);
-      bandBounds?.(ctx, b[0], b[1], b[0] + w, b[1] + h);
       ctx.fillRect(b[0], b[1], w, h);
       ctx.restore();
       return true;
     }
     const l = layoutItem(item,o.layer), c = pathFor(l);
-    if (bandBounds && (c.fill || c.strokes)) {
-      const [x0, y0, x1, y1] = c.fill ? (c.bounds ||= fillBounds(l)) : l.box;
-      const pad = c.strokes ? .4 / scale : 0;
-      bandBounds(ctx, x0 - pad, y0 - pad, x1 + pad, y1 + pad);
-    }
     if (c.fill) { ctx.fillStyle = ink; ctx.fill(c.fill, "nonzero"); }
     if (c.strokes) {
       ctx.strokeStyle = ink; ctx.lineCap = "round"; ctx.lineJoin = "round";

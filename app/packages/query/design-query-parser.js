@@ -2,7 +2,7 @@
 // This parser only owns selection syntax. Original spans and engineering scalars come from task 36.
 globalThis.WaffleDesignQueryParser = (() => {
   const kinds = new Set(("object part component resistor capacitor inductor led track arc via pad pin hole net layer wire bus busentry " +
-    "netlabel port offsheet power powerport sheetsymbol junction polygon region fill text label graphic keepout room " +
+    "netlabel port offsheet power powerport sheetsymbol junction polygon region fill text label textframe noerc image imagemarkup graphic keepout room " +
     "signal tag rule document sheet library footprint drawing panel cell drawingview panelcell note calculation widget").split(" "));
   const families = {class:"netclass", net:"net", component:"component", componentclass:"componentclass", pair:"diffpair",
     pairclass:"diffpairclass", differentialpair:"diffpair", differentialpairclass:"diffpairclass", signal:"signal", tag:"tag",

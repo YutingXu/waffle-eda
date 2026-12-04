@@ -152,9 +152,10 @@ globalThis.WaffleThemeEditor = (() => {
   function contrastReport(r) {
     const worst = new Map();
     for (const c of r.report.contrast) { const w = worst.get(c.token); if (!w || c.ratio / c.min < w.ratio / w.min) worst.set(c.token, c); }
+    const onLabel = c => c.tint ? "--" + c.tint + " / --" + c.on : "--" + c.on;
     for (const row of ui.list.querySelectorAll(".the-row")) {
       const c = worst.get(row.dataset.key); row._badge.textContent = c ? c.ratio.toFixed(1) + ":1" : "";
-      row._badge.classList.toggle("is-bad", !!c && c.ratio < c.min); row._badge.title = c ? t("themes.pair_needs_min", {token: "--" + c.token, on: "--" + c.on, r: c.ratio, min: c.min}) : "";
+      row._badge.classList.toggle("is-bad", !!c && c.ratio < c.min); row._badge.title = c ? t("themes.pair_needs_min", {token: "--" + c.token, on: onLabel(c), r: c.ratio, min: c.min}) : "";
     }
     const bad = r.report.contrast.filter(c => c.ratio < c.min).sort((a, b) => a.ratio / a.min - b.ratio / b.min);
     const L = r.report.layers;
@@ -164,8 +165,8 @@ globalThis.WaffleThemeEditor = (() => {
       ui.side.append(el("p", "the-warn", t("themes.n_pairs_below_minimum", {n: bad.length})));
       const ul = el("ul", "the-pairs");
       for (const c of bad) {
-        const li = el("li"), a = el("i"), b = el("i"); a.style.setProperty("--swatch", C.hex(r.tokens[c.token])); b.style.setProperty("--swatch", C.hex(r.tokens[c.on]));
-        li.append(a, b, el("span", null, t("themes.failing_pair", {token: "--" + c.token, on: "--" + c.on, r: c.ratio.toFixed(2), min: c.min})));
+        const li = el("li"), a = el("i"), b = el("i"); a.style.setProperty("--swatch", C.hex(r.tokens[c.token])); b.style.setProperty("--swatch", c.fill || C.hex(r.tokens[c.on]));
+        li.append(a, b, el("span", null, t("themes.failing_pair", {token: "--" + c.token, on: onLabel(c), r: c.ratio.toFixed(2), min: c.min})));
         li.tabIndex = 0; li.onclick = () => { const row = ui.list.querySelector('[data-key="' + c.token + '"]'); row?.scrollIntoView({block: "center"}); row?.querySelector("input")?.focus(); };
         ul.append(li);
       }
