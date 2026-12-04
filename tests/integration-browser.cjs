@@ -559,6 +559,7 @@ async function main(){
     if(process.argv.includes("--show-in-messages-only")){await require("./checks/browser-show-in-messages.js")(browser);return;}
     if(process.argv.includes("--canvas-hover-only")){await require("./editor/browser-canvas-hover.js")(browser);return;}
     if(process.argv.includes("--rotated-markers-only")){await require("./checks/browser-insights-polish.js").rotatedMarkers(browser);return;}
+    if(process.argv.includes("--insights-refill-only")){await require("./checks/browser-insights-refill.js")(browser);return;}
     if(process.argv.includes("--no-quirks-only")){await require("./editor/browser-no-quirks.js")(browser);return;}
     if(process.argv.includes("--frame-monitor-only")){await require("./canvas/browser-frame-monitor.js")(browser,snapshot);return;}
     if(dockOnly){await require("./editor/browser-dock-beta.cjs")(browser);return;}
@@ -878,6 +879,7 @@ async function main(){
     await require("./editor/browser-canvas-hover.js")(browser);
     await require("./checks/browser-annular-problems.js")(browser);
     await require("./checks/browser-drc-messages.js")(browser);
+    await require("./checks/browser-insights-refill.js")(browser);
     await require("./checks/browser-show-in-messages.js")(browser);
     await require("./canvas/browser-schematic-net-navigation.js")(browser);
     await require("./canvas/browser-minimap-clusters.js")(browser);
