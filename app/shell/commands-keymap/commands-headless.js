@@ -194,7 +194,8 @@ globalThis.WaffleCommandsHeadless = (() => {
       for (let n = 1; n <= count; n++) {
         const plan = E.prepare(p, doc, clip, defsOf(p));
         plan.commit([clip.origin[0] + dx * n, clip.origin[1] + dy * n]);
-        for (const i of plan.items) added.push(i.kind === "part" ? {id: i.id, ref: i.ref} : {id: i.id});
+        const shown = plan.items.filter(i => !A()?.isImplicitWire?.(i));
+        for (const i of shown.length ? shown : plan.items) added.push(i.kind === "part" ? {id: i.id, ref: i.ref} : {id: i.id});
       }
       return {document_id: doc.id, added: added.length, items: added.slice(0, 500)};
     }},

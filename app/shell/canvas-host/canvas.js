@@ -23,7 +23,7 @@ globalThis.WaffleCanvas = (() => {
   const bounded = (x, low, high) => Math.max(low, Math.min(high, x));
   const getDef = (defs, item, doc) => doc?.kind==="pcb" ? PCB.readDefinition(defs,item.def,doc) : defs.get(item.def);
   const layerOf = PCB.padLayer;
-  const visible = (item, hidden) => item.kind === "part" || !hidden?.has(item.layer || "");
+  const visible = (item, hidden) => item.kind === "part" || (!A.isImplicitWire?.(item) && !hidden?.has(item.layer || ""));
   const silkLayer = PCB.overlay, shapeLayer=PCB.shapeLayer, copperIndex=PCB.index;
   const chosen=(item,opts)=>item.id===opts.selected || opts.selectedIds?.has(item.id);
   const {boardLayer,layerRank}=PCB;
@@ -2227,7 +2227,7 @@ globalThis.WaffleCanvas = (() => {
         ctx.save();ctx.translate(opts.pasteAt[0],opts.pasteAt[1]);ctx.globalAlpha=.68;
         if(paste.items.length<=120){
           if(pcb)drawBoard(ctx,paste.items,doc,paste.defs,scale,opts);
-          else for(const i of paste.items)drawItem(ctx,i,doc,paste.defs,scale,opts,substrate);
+          else for(const i of paste.items)if(visible(i,opts.hidden))drawItem(ctx,i,doc,paste.defs,scale,opts,substrate);
         }
         else if(pcb)boardSelectionBox(ctx,paste.bounds,scale);
         else selectionBox(ctx,paste.bounds,scale,!!substrate);

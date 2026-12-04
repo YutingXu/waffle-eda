@@ -19,7 +19,7 @@ globalThis.WafflePaletteActions = (() => {
   function danglingEnd(host, items, point, radius) {
     const A = model(), defs = host.defs(), distances = [];
     for (const wire of items) {
-      if (wire.kind !== "wire" || !wire.points?.length) continue;
+      if (wire.kind !== "wire" || !wire.points?.length || A.isImplicitWire?.(wire)) continue;
       for (const at of [wire.points[0], wire.points.at(-1)]) {
         const distance = Math.hypot(point[0] - at[0], point[1] - at[1]);
         if (distance <= radius) distances.push({wire, at, distance});
@@ -27,7 +27,7 @@ globalThis.WafflePaletteActions = (() => {
     }
     for (const {wire, at} of distances.sort((a, b) => a.distance - b.distance || String(a.wire.id).localeCompare(String(b.wire.id)))) {
       const attached = items.some(i => {
-        if (i === wire) return false;
+        if (i === wire || A.isImplicitWire?.(i)) return false;
         if (i.kind === "wire") return i.points.some((p, k) => k && A.nearSegment(at, i.points[k - 1], p) < .00011);
         if (i.kind === "part") return A.pins(i, defs.get(i.def), "schematic").some(pin => !pin.hidden && A.same(pin.at, at));
         if (i.kind === "netlabel" || i.kind === "junction") return A.same([i.x, i.y], at);

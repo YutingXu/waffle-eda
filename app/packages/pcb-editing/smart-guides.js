@@ -331,7 +331,7 @@ globalThis.WaffleGuides = (() => {
   function selection(doc, defs, ids) {
     const want = ids instanceof Set ? ids : new Set(ids || []), out = [];
     for (const item of doc.items) {
-      if (!want.has(item.id)) continue;
+      if (!want.has(item.id) || A.isImplicitWire?.(item)) continue;
       const box = itemBox(item, defs, doc.kind);
       if (box) out.push({item, box, origin: originOf(item)});
     }
@@ -406,17 +406,25 @@ globalThis.WaffleGuides = (() => {
   }
   /** Apply a plan in place. Parts go through A.transformPart so schematic wires follow. */
   function applyPlan(doc, defs, p, wiresOf, touched) {
-    const byId = new Map(doc.items.map(i => [i.id, i])), changed = [];
+    const byId = new Map(doc.items.map(i => [i.id, i])), changed = [], movedImplicit = new Set();
+    const doneIds = new Set();
     for (const m of p.moves) {
       const item = byId.get(m.id);
-      if (!item) continue;
+      if (!item || movedImplicit.has(item)) continue;
       if (item.kind === "part") {
-        const moved = A.transformPart(doc, item, defs.get(item.def), {x: round(item.x + m.dx), y: round(item.y + m.dy)}, wiresOf?.(item));
-        if (touched) for (const obj of moved) touched.add(obj);
+        const selected = new Set(doneIds);
+        for (const o of p.moves) if (Math.abs(o.dx - m.dx) < 1e-9 && Math.abs(o.dy - m.dy) < 1e-9) selected.add(o.id);
+        const wires = wiresOf?.(item)?.filter(w => !movedImplicit.has(w));
+        const moved = A.transformPart(doc, item, defs.get(item.def), {x: round(item.x + m.dx), y: round(item.y + m.dy)}, wires, {defs, selected});
+        for (const obj of moved) {
+          if (A.isImplicitWire?.(obj)) { movedImplicit.add(obj); doneIds.add(obj.id); }
+          touched?.add(obj);
+        }
       } else {
         A.moveItem(item, m.dx, m.dy);
         touched?.add(item);
       }
+      doneIds.add(m.id);
       changed.push(item);
     }
     return changed;

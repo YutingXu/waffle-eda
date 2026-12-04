@@ -27,25 +27,46 @@ globalThis.WaffleSwap = (() => {
 
   // ------------------------------------------------------------ schematic wiring follows pins
   // moves: [[oldPoint,newPoint]]. Returns wire and label/junction edits for `doc`.
-  function follow(doc,moves,flip){
+  function follow(doc,moves,flip,defs,movingIds){
     const key=A().pointKey,moved=new Map(),clash=new Set();
     for(const [from,to] of moves){if(A().same(from,to))continue;const k=key(from);if(moved.has(k)&&!A().same(moved.get(k),to))clash.add(k);moved.set(k,to);}
     for(const k of clash)moved.delete(k);
-    const wires=[],ops=[];let ends=0;
+    const wires=[],ops=[],implicit=[],movedAt=new Map();let ends=0;
+    const addMovedAt=(k,id)=>{if(!movedAt.has(k))movedAt.set(k,new Set());movedAt.get(k).add(id);};
     for(const w of doc.items){
       if(w.kind==="wire"&&w.points?.length>1){
-        const old=w.points;let pts=old.map(p=>p.slice()),changed=false;
+        const old=w.points;
+        if(old.every(p=>A().same(p,old[0]))){
+          if(A().isImplicitWire?.(w)){
+            const target=moved.get(key(old[0]));
+            if(target&&!A().same(target,old[0]))implicit.push({w,at:old[0],target});
+          }
+          continue;
+        }
+        let pts=old.map(p=>p.slice()),changed=false;
         for(const end of [0,old.length-1]){
-          const target=moved.get(key(old[end]));if(!target||A().same(target,old[end]))continue;
+          const k=key(old[end]),target=moved.get(k);if(!target||A().same(target,old[end]))continue;
+          if(A().wireArms(old[end],old)===1)addMovedAt(k,w.id);
           const start=end===0,adj=start?old[1]:old[old.length-2];
           const bit=flip?flip(ends++):false,horiz=(Math.abs(old[end][1]-adj[1])<1e-4)!==bit,elbow=horiz?[adj[0],target[1]]:[target[0],adj[1]];
           if(start)pts.splice(0,1,target.slice(),elbow);else pts.splice(-1,1,elbow,target.slice());
           changed=true;
         }
-        if(changed){pts=pts.filter((p,i,a)=>!i||!A().same(p,a[i-1]));wires.push({doc:doc.id,id:w.id,points:pts.map(p=>p.map(round))});}
+        if(changed){pts=pts.filter((p,i,a)=>!i||!A().same(p,a[i-1]));if(pts.length===1)pts.push(pts[0].slice());wires.push({doc:doc.id,id:w.id,points:pts.map(p=>p.map(round))});}
       }else if((w.kind==="netlabel"||w.kind==="junction")&&Number.isFinite(w.x)){
-        const target=moved.get(key([w.x,w.y]));
-        if(target)ops.push({doc:doc.id,id:w.id,set:{x:round(target[0]),y:round(target[1])}});
+        const k=key([w.x,w.y]),target=moved.get(k);
+        if(target){
+          ops.push({doc:doc.id,id:w.id,set:{x:round(target[0]),y:round(target[1])}});
+          if(w.kind==="netlabel")addMovedAt(k,w.id);
+        }
+      }
+    }
+    for(const {w,at,target} of implicit){
+      const extra=movedAt.get(key(at));
+      const movingAt=extra?new Set([...(movingIds||[]),...extra]):movingIds;
+      if(!defs||!movingIds||A().implicitExclusive(doc,defs,at,movingAt,null,0)){
+        const p=target.map(round);
+        wires.push({doc:doc.id,id:w.id,points:[p,p.slice()]});
       }
     }
     return {wires,ops};
@@ -59,10 +80,11 @@ globalThis.WaffleSwap = (() => {
   // Wiring that keeps every net: try each elbow orientation for the moved wire ends
   // (all combinations up to 6 ends) and keep the first that preserves the partition.
   function connected(doc,defs,ops,moves){
-    const want=partition(doc,defs),probe=follow(doc,moves),count=countEnds(doc,moves);
+    const movingIds=new Set(ops.map(o=>o.id));
+    const want=partition(doc,defs),probe=follow(doc,moves,null,defs,movingIds),count=countEnds(doc,moves);
     const tries=count<=6?1<<count:2;
     for(let t=0;t<tries;t++){
-      const w=t===0?probe:follow(doc,moves,count<=6?n=>!!(t>>n&1):()=>true);
+      const w=t===0?probe:follow(doc,moves,count<=6?n=>!!(t>>n&1):()=>true,defs,movingIds);
       const trial={...doc,items:doc.items.map(i=>({...i}))},proj={documents:[trial],library:[]};
       apply(proj,{ok:true,ops:[...ops,...w.ops],wires:w.wires});
       if(partition(trial,defs)===want)return w;
@@ -71,7 +93,7 @@ globalThis.WaffleSwap = (() => {
   }
   function countEnds(doc,moves){
     const keys=new Set(moves.map(([a])=>A().pointKey(a)));let n=0;
-    for(const w of doc.items)if(w.kind==="wire"&&w.points?.length>1)for(const end of [0,w.points.length-1])if(keys.has(A().pointKey(w.points[end])))n++;
+    for(const w of doc.items)if(w.kind==="wire"&&w.points?.length>1&&!w.points.every(p=>A().same(p,w.points[0])))for(const end of [0,w.points.length-1])if(keys.has(A().pointKey(w.points[end])))n++;
     return n;
   }
   const pinMoves=(item,def,kind,set,pairs)=>{

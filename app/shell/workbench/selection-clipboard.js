@@ -21,8 +21,10 @@ globalThis.WaffleSelectionClipboard=(()=>{
     return true;
   }
   function summarize(kind,items){
-    const names=items.slice(0,4).map(i=>String(i.ref||i.text||i.net||i.kind).replace(/[\r\n]+/g," ").slice(0,48));
-    return "Waffle "+(kind==="pcb"?"PCB":"schematic")+" · "+items.length+" "+(items.length===1?"object":"objects")+" · "+names.join(", ")+(items.length>4?"…":"");
+    const shown=items.filter(i=>!globalThis.Waffle?.isImplicitWire?.(i));
+    const list=shown.length?shown:items;
+    const names=list.slice(0,4).map(i=>String(i.ref||i.text||i.net||i.kind).replace(/[\r\n]+/g," ").slice(0,48));
+    return "Waffle "+(kind==="pcb"?"PCB":"schematic")+" · "+list.length+" "+(list.length===1?"object":"objects")+" · "+names.join(", ")+(list.length>4?"…":"");
   }
   function encode(clip,token){
     const {kind,origin,items,library,blobs,calculationProject,calculationDoc}=clip;
