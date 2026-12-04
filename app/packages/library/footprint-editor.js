@@ -252,6 +252,14 @@ globalThis.WaffleFootprintEditor = (() => {
     pad.poly = pts;
     pad.w = r6(Math.max(b[2] - b[0], 0.01));
     pad.h = r6(Math.max(b[3] - b[1], 0.01));
+    delete pad.roundrectRadiusRatio;
+    if (pad.padStack?.Top) {
+      pad.padStack.Top.shape = "custom";
+      pad.padStack.Top.poly = clone(pts);
+      pad.padStack.Top.w = pad.w;
+      pad.padStack.Top.h = pad.h;
+      delete pad.padStack.Top.roundrectRadiusRatio;
+    }
     return pad;
   }
   function recenterCustomPad(pad) {
@@ -260,11 +268,15 @@ globalThis.WaffleFootprintEditor = (() => {
     const ox = r6((b[0] + b[2]) / 2), oy = r6((b[1] + b[3]) / 2);
     if (ox === 0 && oy === 0) return pad;
     const shift = A.rotate([ox, oy], pad.angle || 0);
-    pad.x = r6(pad.x + shift[0]);
-    pad.y = r6(pad.y + shift[1]);
+    movePadWithStack(pad, shift[0], shift[1]);
     pad.poly = pad.poly.map(([px, py]) => [r6(px - ox), r6(py - oy)]);
     pad.w = r6(Math.max(b[2] - b[0], 0.01));
     pad.h = r6(Math.max(b[3] - b[1], 0.01));
+    if (pad.padStack?.Top) {
+      pad.padStack.Top.poly = clone(pad.poly);
+      pad.padStack.Top.w = pad.w;
+      pad.padStack.Top.h = pad.h;
+    }
     return pad;
   }
 
@@ -401,6 +413,50 @@ globalThis.WaffleFootprintEditor = (() => {
     }
     return pad;
   }
+  function placePadFromTemplate(template, at, extra = {}) {
+    const p = {...clone(template), ...extra};
+    movePadWithStack(p, at[0] - (template.x || 0), at[1] - (template.y || 0));
+    p.x = r6(at[0]); p.y = r6(at[1]);
+    return p;
+  }
+  function rotatePadWithStack(p, rot, deg) {
+    const ox = p.x, oy = p.y;
+    [p.x, p.y] = rot([ox, oy]);
+    p.angle = r6(mod((p.angle || 0) + deg, 360));
+    if (p.padStack) {
+      for (const row of Object.values(p.padStack)) {
+        if (!row) continue;
+        if (Number.isFinite(row.x) || Number.isFinite(row.y)) {
+          const [nx, ny] = rot([Number.isFinite(row.x) ? row.x : ox, Number.isFinite(row.y) ? row.y : oy]);
+          if (Math.abs(nx - p.x) < 1e-6) delete row.x; else row.x = nx;
+          if (Math.abs(ny - p.y) < 1e-6) delete row.y; else row.y = ny;
+        }
+        if (Number.isFinite(row.angle)) row.angle = r6(mod(row.angle + deg, 360));
+      }
+    }
+    return p;
+  }
+  function mirrorPadWithStack(p, f, axis) {
+    const ox = p.x, oy = p.y;
+    [p.x, p.y] = f([ox, oy]);
+    if (p.angle) p.angle = r6(mod(360 - p.angle, 360));
+    if (p.slotLength > p.drill && p.slotAngle) p.slotAngle = r6(-p.slotAngle);
+    if (p.poly) p.poly = p.poly.map(q => axis === 0 ? [-q[0], q[1]] : [q[0], -q[1]]);
+    if (Array.isArray(p.pasteApertures)) p.pasteApertures = p.pasteApertures.map(q => axis === 0 ? {...q, x: r6(-q.x)} : {...q, y: r6(-q.y)});
+    if (p.padStack) {
+      for (const row of Object.values(p.padStack)) {
+        if (!row) continue;
+        if (Number.isFinite(row.x) || Number.isFinite(row.y)) {
+          const [nx, ny] = f([Number.isFinite(row.x) ? row.x : ox, Number.isFinite(row.y) ? row.y : oy]);
+          if (Math.abs(nx - p.x) < 1e-6) delete row.x; else row.x = nx;
+          if (Math.abs(ny - p.y) < 1e-6) delete row.y; else row.y = ny;
+        }
+        if (Number.isFinite(row.angle)) row.angle = r6(mod(360 - row.angle, 360));
+        if (row.poly) row.poly = row.poly.map(q => axis === 0 ? [-q[0], q[1]] : [q[0], -q[1]]);
+      }
+    }
+    return p;
+  }
 
   // ------------------------------------------------------------------ slots
   function setPadSlot(pad, spec = {}) {
@@ -429,6 +485,7 @@ globalThis.WaffleFootprintEditor = (() => {
       delete pad.slotAngle;
     }
     delete pad.pasteExpansion;
+    delete pad.pasteApertures;
     return pad;
   }
   function slotGeometry(pad) {
@@ -616,7 +673,8 @@ globalThis.WaffleFootprintEditor = (() => {
     const file = String(spec.file || "model.step");
     const modelId = String(spec.modelId || A.id());
     const cx = r6(spec.at?.[0] ?? spec.offset?.[0] ?? spec.x ?? 0);
-    const cy = r6(spec.at?.[1] ?? spec.offset?.[1] ?? spec.y ?? 0);
+    // Legacy model3d.offset is 3D Y-up while bodies3d.at is 2D PCB Y-down.
+    const cy = r6(spec.at?.[1] ?? (spec.offset ? -(spec.offset[1] ?? 0) : undefined) ?? spec.y ?? 0);
     const dz = r6(spec.dz ?? spec.offset?.[2] ?? 0);
     const minZ = r6(Number.isFinite(spec.minZ) ? spec.minZ : dz);
     const maxZ = r6(Number.isFinite(spec.maxZ) && spec.maxZ > minZ ? spec.maxZ : minZ + (Number.isFinite(spec.height) ? Math.max(.1, spec.height) : 2));
@@ -671,7 +729,7 @@ globalThis.WaffleFootprintEditor = (() => {
       const virtual = {
         type: "step", layer: "Mechanical 13", side: "Top", ownerSide: "Top",
         sourceRecord: "waffle/model3d", identifier: (m3.file || "STEP model").replace(/\.[^.]+$/, ""),
-        modelId: "", at: [r6(m3.offset?.[0] ?? 0), r6(m3.offset?.[1] ?? 0)], angle: 0,
+        modelId: "", at: [r6(m3.offset?.[0] ?? 0), r6(-(m3.offset?.[1] ?? 0))], angle: 0,
         dz: r6(m3.offset?.[2] ?? 0), minZ: r6(m3.offset?.[2] ?? 0),
         maxZ: r6((m3.offset?.[2] ?? 0) + (fp.height || 2)),
         rotation: [r6(m3.rotation?.[0] ?? 0), r6(m3.rotation?.[1] ?? 0), r6(m3.rotation?.[2] ?? 0)],
@@ -689,7 +747,8 @@ globalThis.WaffleFootprintEditor = (() => {
       const {body, model} = createStepBody({
         file: m3.file || "model.step",
         stepText: m3.stepText,
-        offset: m3.offset || [0, 0, 0],
+        at: [r6(m3.offset?.[0] ?? 0), r6(-(m3.offset?.[1] ?? 0))],
+        dz: r6(m3.offset?.[2] ?? 0),
         rotation: m3.rotation || [0, 0, 0],
         height: fp.height || 2,
         rings: [defaultEnvelopeRing(fp)],
@@ -718,7 +777,7 @@ globalThis.WaffleFootprintEditor = (() => {
         ...(fp.model3d || {}),
         file: asset?.file || fp.model3d?.file || (firstStep.identifier + ".step"),
         ...(asset?.stepText ? {stepText: asset.stepText} : {}),
-        offset: [r6(firstStep.at[0]), r6(firstStep.at[1]), r6(firstStep.dz)],
+        offset: [r6(firstStep.at[0]), r6(-firstStep.at[1]), r6(firstStep.dz)],
         rotation: [r6(firstStep.rotation[0]), r6(firstStep.rotation[1]), r6(firstStep.rotation[2])]
       };
     }
@@ -753,7 +812,7 @@ globalThis.WaffleFootprintEditor = (() => {
     if (nextX !== prevAt[0] || nextY !== prevAt[1]) {
       const dx = r6(nextX - prevAt[0]), dy = r6(nextY - prevAt[1]);
       b.at = [nextX, nextY];
-      if (b.type === "extruded" && Array.isArray(b.rings)) {
+      if (Array.isArray(b.rings)) {
         b.rings = b.rings.map(ring => ring.map(([px, py]) => [r6(px + dx), r6(py + dy)]));
       }
     }
@@ -835,8 +894,8 @@ globalThis.WaffleFootprintEditor = (() => {
     const rx = hw * c + hh * s, ry = hw * s + hh * c;
     return [r6(p.x - rx), r6(p.y - ry), r6(p.x + rx), r6(p.y + ry)];
   }
-  function padContains(p, q, tol = 0) {
-    const land = WafflePCBAppearance.padGeometry(p, "Top");
+  function padContains(p, q, tol = 0, layer = "Top") {
+    const land = WafflePCBAppearance.padGeometry(p, layer);
     return !!land && WaffleResolvedLand.distance(land, q, [land.x, land.y]) <= tol;
   }
   function shapeDistance(s, q) {
@@ -864,8 +923,12 @@ globalThis.WaffleFootprintEditor = (() => {
   function moveShape(s, dx, dy) {
     if (s.points) {
       const move = ([x, y]) => [r6(x + dx), r6(y + dy)];
-      s.points = s.points.map(move);
-      if (s.arc?.kind === "arc") s.arc = A.transformArc(s.arc, move);
+      if (s.arc?.kind === "arc") {
+        s.arc = A.transformArc(s.arc, move);
+        s.points = A.arcProjection(s.arc, 5);
+      } else {
+        s.points = s.points.map(move);
+      }
     } else { s.x = r6(s.x + dx); s.y = r6(s.y + dy); }
   }
 
@@ -1047,7 +1110,8 @@ globalThis.WaffleFootprintEditor = (() => {
           addPrismFaces(faces, r, bb[2], bb[5], rgb, opacity, "body3d", xform);
         } else {
           const ring = b.rings?.[0] || rectRing(b.at[0], b.at[1], 2, 2);
-          const xform = hasRot ? v => {
+          // Match step-export.js / Waffle3D: only STEP bodies apply Euler rotation; extruded prisms extrude their 2D rings directly.
+          const xform = b.type === "step" && hasRot ? v => {
             const local = [v[0] - b.at[0], v[1] + b.at[1], v[2] - z0];
             const rot = rotateEuler3D(local, [b.rotation[0], b.rotation[1], (b.rotation[2] || 0) + (b.angle || 0)]);
             return [rot[0] + b.at[0], rot[1] - b.at[1], rot[2] + z0];
@@ -1130,7 +1194,7 @@ globalThis.WaffleFootprintEditor = (() => {
   }
   function render3DPreview(ctx, fp, camera, viewport, opts = {}) {
     const w = Math.max(1, viewport.width || 300), h = Math.max(1, viewport.height || 240);
-    const scene = build3DScene(fp, opts);
+    const scene = opts.scene || build3DScene(fp, opts);
     const proj = project3DScene(scene, camera, {width: w, height: h});
     ctx.save();
     ctx.clearRect(0, 0, w, h);
@@ -1191,7 +1255,9 @@ globalThis.WaffleFootprintEditor = (() => {
     let pasteTargetPad = -1, selectedBody = 0;
     const hidden = new Set();
     let template = {number: "1", x: 0, y: 0, w: 1.5, h: .6, shape: "roundrect", angle: 0, drill: 0};
-    let cam3d = defaultCamera3D(fp());
+    let cam3d = defaultCamera3D(fp()), cachedScene3d = null;
+    const invalidate3D = () => { cachedScene3d = null; };
+    const getScene3D = () => cachedScene3d || (cachedScene3d = build3DScene(fp(), {showPaste: !hidden.has("Top paste")}));
     const undo = [], redo = [];
     const stepTexts = [];
     let stepTranslation = null, stepRequest = 0;
@@ -1239,8 +1305,14 @@ globalThis.WaffleFootprintEditor = (() => {
     for (const [k, l] of Object.entries(LAYERS)) layerSel.add(new Option(l.label, k));
     layerSel.onchange = () => { drawLayer = layerSel.value; };
     const activeSel = el("select", null, "ui-field"); activeSel.setAttribute("aria-label", "Active copper layer"); activeSel.title = "Copper layer shown for multi-layer pad stacks";
-    for (const [val, label] of [["Top", "Top"], ["Inner 1", "Inner 1"], ["Inner 2", "Inner 2"], ["Bottom", "Bottom"]]) activeSel.add(new Option(label, val));
-    activeSel.value = activeLayer;
+    function rebuildActiveLayers() {
+      const copper = footprintLayerList(fp()).filter(([k]) => k === "Top" || k === "Bottom" || /^Inner \d+$/.test(k));
+      activeSel.replaceChildren();
+      for (const [val] of copper) activeSel.add(new Option(val, val));
+      if (!copper.some(([val]) => val === activeLayer)) activeLayer = "Top";
+      activeSel.value = activeLayer;
+    }
+    rebuildActiveLayers();
     activeSel.onchange = () => { activeLayer = activeSel.value; stage.render(); };
     const gridSel = el("select", null, "ui-field"); gridSel.setAttribute("aria-label", "Grid");
     ui.shortcut(gridSel, "Cycle the snap grid", "G", " on the canvas");
@@ -1257,7 +1329,7 @@ globalThis.WaffleFootprintEditor = (() => {
       layersList.replaceChildren();
       for (const [layer, label] of footprintLayerList(fp())) {
         const c = el("input", null, "ui-checkbox"); c.type = "checkbox"; c.checked = !hidden.has(layer);
-        c.onchange = () => { if (c.checked) hidden.delete(layer); else hidden.add(layer); stage.render(); };
+        c.onchange = () => { if (c.checked) hidden.delete(layer); else hidden.add(layer); invalidate3D(); stage.render(); paint3D(); };
         const sw = el("span", null, "fe-swatch");
         sw.style.setProperty("--swatch", WafflePCBAppearance.color(layer));
         const lab = el("label", null, "ui-checkbox-row");
@@ -1297,7 +1369,7 @@ globalThis.WaffleFootprintEditor = (() => {
       pane3d.hidden = viewMode === "2d";
       for (const [m, b] of viewBtns) b.setAttribute("aria-pressed", String(m === viewMode));
       if (viewMode !== "2d") {
-        cam3d.target = build3DScene(fp()).center;
+        cam3d.target = getScene3D().center;
         requestAnimationFrame(() => paint3D());
       }
       if (viewMode !== "3d") requestAnimationFrame(() => stage.render());
@@ -1334,7 +1406,7 @@ globalThis.WaffleFootprintEditor = (() => {
       const c = canvas3d.getContext("2d");
       if (!c) return;
       c.save(); c.setTransform(dpr, 0, 0, dpr, 0, 0);
-      render3DPreview(c, fp(), cam3d, {width: r.width, height: r.height}, {showPaste: !hidden.has("Top paste")});
+      render3DPreview(c, fp(), cam3d, {width: r.width, height: r.height}, {scene: getScene3D(), showPaste: !hidden.has("Top paste")});
       c.restore();
     }
     canvas3d.addEventListener("pointerdown", e => {
@@ -1352,8 +1424,16 @@ globalThis.WaffleFootprintEditor = (() => {
       if (globalThis.WafflePointerDrag) WafflePointerDrag.follow(canvas3d, e, {move: onMove});
       else {
         const win = canvas3d.ownerDocument?.defaultView || globalThis;
-        const onEnd = () => { win.removeEventListener("pointermove", onMove); win.removeEventListener("pointerup", onEnd); };
-        win.addEventListener("pointermove", onMove); win.addEventListener("pointerup", onEnd);
+        const onEnd = () => {
+          win.removeEventListener("pointermove", onMove);
+          win.removeEventListener("pointerup", onEnd);
+          win.removeEventListener("pointercancel", onEnd);
+          dlg.removeEventListener("close", onEnd);
+        };
+        win.addEventListener("pointermove", onMove);
+        win.addEventListener("pointerup", onEnd);
+        win.addEventListener("pointercancel", onEnd);
+        dlg.addEventListener("close", onEnd, {once: true});
       }
     });
     canvas3d.addEventListener("wheel", e => {
@@ -1393,7 +1473,7 @@ globalThis.WaffleFootprintEditor = (() => {
     const tol = () => 6 / stage.scale();
     function hit(q) {
       const pads = fp().pads;
-      for (let i = pads.length - 1; i >= 0; i--) if (padContains(pads[i], q, tol() * .5)) return {type: "pad", index: i};
+      for (let i = pads.length - 1; i >= 0; i--) if (padContains(pads[i], q, tol() * .5, activeLayer)) return {type: "pad", index: i};
       let best = null, bd = tol();
       fp().shapes.forEach((s, i) => { if (hiddenShape(s)) return; const d = shapeDistance(s, q); if (d <= bd) { bd = d; best = {type: "shape", index: i}; } });
       return best;
@@ -1664,7 +1744,7 @@ globalThis.WaffleFootprintEditor = (() => {
       placeAt(at, e);
     });
     function placeAt(at, e) {
-      if (tool === "pad") { change(() => { fp().pads.push({...clone(template), nativeId: A.id(), nativeIdOwner: draft.id, x: at[0], y: at[1]}); }); template.number = incrementNumber(template.number); selection.pads = new Set([fp().pads.length - 1]); setTool("pad"); return; }
+      if (tool === "pad") { change(() => { fp().pads.push(placePadFromTemplate(template, at, {nativeId: A.id(), nativeIdOwner: draft.id})); }); template.number = incrementNumber(template.number); selection.pads = new Set([fp().pads.length - 1]); setTool("pad"); return; }
       if (tool === "renumber") {
         const h = hit(pointer); if (h?.type !== "pad") return;
         if (renumberState.order.includes(h.index)) return;
@@ -1818,6 +1898,7 @@ globalThis.WaffleFootprintEditor = (() => {
       for (const [i, orig] of drag.origin.pads) { const c = clone(orig); movePadWithStack(c, delta[0], delta[1]); fp().pads[i] = c; }
       for (const [i, s] of drag.origin.shapes) { const c = clone(s); moveShape(c, delta[0], delta[1]); fp().shapes[i] = c; }
       coords.textContent = "Δ " + delta[0].toFixed(3) + ", " + delta[1].toFixed(3) + " mm";
+      invalidate3D();
       paint3D();
     }
     function endMove() {
@@ -1875,29 +1956,25 @@ globalThis.WaffleFootprintEditor = (() => {
       if (!selection.pads.size && !selection.shapes.size) return;
       const c = selectionCentre(), rot = p => { const q = A.rotate([p[0] - c[0], p[1] - c[1]], deg); return [r6(q[0] + c[0]), r6(q[1] + c[1])]; };
       change(() => {
-        for (const p of selectedPads()) {
-          [p.x, p.y] = rot([p.x, p.y]); p.angle = r6(((p.angle || 0) + deg + 360) % 360);
-          if (p.padStack) for (const row of Object.values(p.padStack)) if (row && Number.isFinite(row.x) && Number.isFinite(row.y)) [row.x, row.y] = rot([row.x, row.y]);
+        for (const p of selectedPads()) rotatePadWithStack(p, rot, deg);
+        for (const s of selectedShapes()) {
+          if (s.points) {
+            if (s.arc?.kind === "arc") { s.arc = A.transformArc(s.arc, rot, deg); s.points = A.arcProjection(s.arc, 5); }
+            else s.points = s.points.map(rot);
+          } else { [s.x, s.y] = rot([s.x, s.y]); if (s.kind === "text") s.angle = r6(((s.angle || 0) + deg + 360) % 360); }
         }
-        for (const s of selectedShapes()) { if (s.points) { s.points = s.points.map(rot); if (s.arc?.kind === "arc") s.arc = A.transformArc(s.arc, rot, deg); } else { [s.x, s.y] = rot([s.x, s.y]); if (s.kind === "text") s.angle = r6(((s.angle || 0) + deg + 360) % 360); } }
       });
     }
     function mirrorSelection(axis) {
       const c = selectionCentre(), f = p => axis === 0 ? [r6(2 * c[0] - p[0]), p[1]] : [p[0], r6(2 * c[1] - p[1])];
       change(() => {
-        for (const p of selectedPads()) {
-          [p.x, p.y] = f([p.x, p.y]);
-          if (p.angle) p.angle = r6((360 - p.angle) % 360);
-          if (p.slotLength > p.drill && p.slotAngle) p.slotAngle = r6(-p.slotAngle);
-          if (p.poly) p.poly = p.poly.map(q => axis === 0 ? [-q[0], q[1]] : [q[0], -q[1]]);
-          if (Array.isArray(p.pasteApertures)) p.pasteApertures = p.pasteApertures.map(q => axis === 0 ? {...q, x: r6(-q.x)} : {...q, y: r6(-q.y)});
-          if (p.padStack) for (const row of Object.values(p.padStack)) {
-            if (!row) continue;
-            if (Number.isFinite(row.x) && Number.isFinite(row.y)) [row.x, row.y] = f([row.x, row.y]);
-            if (row.poly) row.poly = row.poly.map(q => axis === 0 ? [-q[0], q[1]] : [q[0], -q[1]]);
-          }
+        for (const p of selectedPads()) mirrorPadWithStack(p, f, axis);
+        for (const s of selectedShapes()) {
+          if (s.points) {
+            if (s.arc?.kind === "arc") { s.arc = A.transformArc(s.arc, f, axis === 0 ? 0 : 180, true); s.points = A.arcProjection(s.arc, 5); }
+            else s.points = s.points.map(f);
+          } else [s.x, s.y] = f([s.x, s.y]);
         }
-        for (const s of selectedShapes()) { if (s.points) { s.points = s.points.map(f); if (s.arc?.kind === "arc") s.arc = A.transformArc(s.arc, f, axis === 0 ? 0 : 180, true); } else [s.x, s.y] = f([s.x, s.y]); }
       });
     }
     function duplicateSelection() {
@@ -1949,13 +2026,21 @@ globalThis.WaffleFootprintEditor = (() => {
       field(size, "Height", same("h"), v => apply(p => { p.h = v; if (p.padStack?.Top) p.padStack.Top.h = v; }), {number: true, min: .001});
       const hasHole = pads.every(p => p.drill > 0), smd = pads.every(p => !(p.drill > 0));
       const thPlated = hasHole && pads.every(p => p.plated !== false), npth = hasHole && pads.every(p => p.plated === false);
-      field(parent, "Shape", same("shape") || "", v => apply(p => {
+      field(parent, "Shape", same("shape") || "", v => v && apply(p => {
         p.shape = v;
         if (v === "custom" && (!Array.isArray(p.poly) || p.poly.length < 3)) {
-          p.poly = [[-p.w / 2, -p.h / 2], [p.w / 2, -p.h / 2], [p.w / 2, p.h / 2], [0, p.h / 2 + p.h * .3], [-p.w / 2, p.h / 2]].map(q => q.map(r6));
+          p.poly = [[-p.w / 2, -p.h / 2], [p.w / 2, -p.h / 2], [p.w / 2, p.h / 2], [-p.w / 4, p.h / 2], [-p.w / 2, p.h / 4]].map(q => q.map(r6));
         }
+        if (v !== "custom") delete p.poly;
         if (v !== "roundrect") delete p.roundrectRadiusRatio;
-        if (p.padStack?.Top) p.padStack.Top.shape = v;
+        if (p.padStack?.Top) {
+          p.padStack.Top.shape = v;
+          p.padStack.Top.w = p.w; p.padStack.Top.h = p.h;
+          if (v === "custom") { p.padStack.Top.poly = clone(p.poly); delete p.padStack.Top.roundrectRadiusRatio; }
+          else delete p.padStack.Top.poly;
+          if (v === "roundrect" && p.roundrectRadiusRatio != null) p.padStack.Top.roundrectRadiusRatio = p.roundrectRadiusRatio;
+          else if (v !== "roundrect") delete p.padStack.Top.roundrectRadiusRatio;
+        }
       }), {values: [["", "—"], ...PAD_SHAPE_OPTIONS]});
       if (pads.every(p => p.shape === "roundrect")) {
         const curRatio = same("roundrectRadiusRatio");
@@ -1966,7 +2051,9 @@ globalThis.WaffleFootprintEditor = (() => {
       if (pads.length === 1 && pads[0].shape === "custom") {
         field(parent, "Polygon (x,y; …)", (pads[0].poly || []).map(q => q.join(",")).join("; "), v => {
           const pts = String(v).split(";").map(s => s.split(",").map(Number)).filter(q => q.length === 2 && q.every(Number.isFinite));
-          if (pts.length >= 3) apply(p => updateCustomPadPolygon(p, pts));
+          if (pts.length < 3) { hint.textContent = "A custom pad needs at least three vertices."; return; }
+          try { apply(p => updateCustomPadPolygon(p, pts)); }
+          catch (err) { hint.textContent = err.message; }
         }, {title: "Pad outline relative to the pad centre, before rotation. Width and height bound it."});
         parent.append(ui.button("Recenter anchor", () => apply(p => recenterCustomPad(p)), "lib-mini", "quiet"));
       }
@@ -1998,8 +2085,9 @@ globalThis.WaffleFootprintEditor = (() => {
         }
         // Full per-layer padstack editor (simple, tmb, full).
         const curMode = same("stackMode") || (pads.every(p => !p.stackMode) ? "simple" : "");
+        const stackValues = [["simple", "Simple (same on all layers)"], ["tmb", "Top / Middle / Bottom"], ["full", "Full per-layer stack"]];
         field(parent, "Pad stack", curMode, v => v && apply(p => normalizePadStack(p, v)), {
-          values: [["simple", "Simple (same on all layers)"], ["tmb", "Top / Middle / Bottom"], ["full", "Full per-layer stack"]],
+          values: curMode === "" ? [["", "—"], ...stackValues] : stackValues,
           title: "Per-layer pad stack: shape, size, corner radius and offset per copper layer."
         });
         if (pads.length === 1 && pads[0].padStack && pads[0].stackMode && pads[0].stackMode !== "simple") {
@@ -2107,7 +2195,7 @@ globalThis.WaffleFootprintEditor = (() => {
         const note = el("p", selectedPads()[0] ? "Template: pad " + selectedPads()[0].number + " (replaced by the array)." : "Template: the pad tool settings below.", "fe-note");
         note.append(...shortcutText(" Press {enter} to create.")); s.append(note);
         const go = ui.button("Create array", createArray, "lib-primary"); s.append(go);
-        if (!selectedPads()[0]) { const t = section(props, "Pad template"); padFields(t, [template], fn => { fn(template); stage.render(); }, {isTemplate: true}); }
+        if (!selectedPads()[0]) { const t = section(props, "Pad template"); padFields(t, [template], fn => { fn(template); renderProps(); stage.render(); }, {isTemplate: true}); }
         return;
       }
       if (tool === "renumber") {
@@ -2120,7 +2208,7 @@ globalThis.WaffleFootprintEditor = (() => {
       if (tool === "pad" || tool === "customPad") {
         const s = section(props, tool === "customPad" ? "New custom pad" : "New pad");
         field(s, "Number", template.number, v => { template.number = String(v); });
-        padFields(s, [template], fn => { fn(template); stage.render(); }, {isTemplate: true});
+        padFields(s, [template], fn => { fn(template); renderProps(); stage.render(); }, {isTemplate: true});
         return;
       }
       if (pads.length) {
@@ -2270,19 +2358,22 @@ globalThis.WaffleFootprintEditor = (() => {
             const zRow = el("div", null, "fe-pair"); bSec.append(zRow);
             field(zRow, "Standoff", b.minZ, v => change(() => updateBody3d(fp(), selectedBody, {minZ: v})), {number: true});
             field(zRow, "Height", r6(b.maxZ - b.minZ), v => change(() => updateBody3d(fp(), selectedBody, {height: v})), {number: true, min: .05});
+            const off = el("div", null, "fe-pair"); bSec.append(off);
+            field(off, "Off X", b.at[0], v => change(() => updateBody3d(fp(), selectedBody, {x: v})), {number: true});
+            field(off, "Off Y", b.at[1], v => change(() => updateBody3d(fp(), selectedBody, {y: v})), {number: true});
           } else {
             const infoText = (cur.file || "STEP") + (cur.stepText ? " · " + Math.round(cur.stepText.length / 1024) + " KB" : "");
             bSec.append(el("p", infoText, "fe-note"));
+            const off = el("div", null, "fe-pair fe-triple"); bSec.append(off);
+            field(off, "Off X", b.at[0], v => change(() => updateBody3d(fp(), selectedBody, {x: v})), {number: true});
+            field(off, "Off Y", b.at[1], v => change(() => updateBody3d(fp(), selectedBody, {y: v})), {number: true});
+            field(off, "Off Z", b.dz, v => change(() => updateBody3d(fp(), selectedBody, {dz: v})), {number: true});
+            const rot = el("div", null, "fe-pair fe-triple"); bSec.append(rot);
+            ["X", "Y", "Z"].forEach((ax, i) => field(rot, "Rot " + ax + "°", b.rotation[i] ?? 0, v => change(() => {
+              const next = [...b.rotation]; next[i] = v;
+              updateBody3d(fp(), selectedBody, {rotation: next});
+            }), {number: true, unit: "deg"}));
           }
-          const off = el("div", null, "fe-pair fe-triple"); bSec.append(off);
-          field(off, "Off X", b.at[0], v => change(() => updateBody3d(fp(), selectedBody, {x: v})), {number: true});
-          field(off, "Off Y", b.at[1], v => change(() => updateBody3d(fp(), selectedBody, {y: v})), {number: true});
-          field(off, "Off Z", b.type === "step" ? b.dz : b.minZ, v => change(() => updateBody3d(fp(), selectedBody, b.type === "step" ? {dz: v} : {minZ: v})), {number: true});
-          const rot = el("div", null, "fe-pair fe-triple"); bSec.append(rot);
-          ["X", "Y", "Z"].forEach((ax, i) => field(rot, "Rot " + ax + "°", b.rotation[i] ?? 0, v => change(() => {
-            const next = [...b.rotation]; next[i] = v;
-            updateBody3d(fp(), selectedBody, {rotation: next});
-          }), {number: true, unit: "deg"}));
           // Color well + Opacity using library controls.
           const colorInput = el("input", null, "ui-color-well");
           colorInput.type = "color"; colorInput.value = bgrToHex(b.color); colorInput.setAttribute("aria-label", "3D body colour");
@@ -2412,7 +2503,9 @@ globalThis.WaffleFootprintEditor = (() => {
       else checkTimer = setTimeout(runChecks, 120);
       title.textContent = heading();
       saveButton.textContent = snapshot() === saved ? "Save" : "Save •";
+      invalidate3D();
       rebuildLayerToggles();
+      rebuildActiveLayers();
       renderProps(); renderChecks(); stage.render(); paint3D();
     }
     function build() {
@@ -2480,9 +2573,9 @@ globalThis.WaffleFootprintEditor = (() => {
   return Object.freeze({
     open, padArray, incrementNumber, nextNumber, renumber,
     LAYERS, VISIBILITY_LAYERS, layerShape, layerKey, layerVisibilityName, footprintLayerList,
-    padContains, padRectOf, shapeDistance, shapeBox,
+    padContains, padRectOf, shapeDistance, shapeBox, moveShape,
     customPadFromPolygon, updateCustomPadPolygon, recenterCustomPad,
-    PAD_SHAPES, PADSTACK_MODES, normalizePadStack, padStackLayers, padStackOffset, setPadStackLayer, movePadWithStack,
+    PAD_SHAPES, PADSTACK_MODES, normalizePadStack, padStackLayers, padStackOffset, setPadStackLayer, movePadWithStack, placePadFromTemplate, rotatePadWithStack, mirrorPadWithStack,
     setPadSlot, slotGeometry,
     generatePasteWindows, pasteWindowFromRect, setPadMaskControl,
     arcFrom3Points, arcFromCenter, arcShape, filledPolygonShape,

@@ -34,6 +34,7 @@
 .fe-3d-bar {display:flex;align-items:center;gap:var(--s-4);padding:var(--s-4) var(--s-8);border-bottom:1px solid var(--line);background:var(--panel-head)}
 .fe-3d-title {font-size:var(--fs-11);font-weight:var(--fw-semibold);color:var(--muted);margin-inline-end:auto}
 .fe-canvas-3d {flex:1;min-height:0;width:100%;display:block;outline:none;touch-action:none}
+:root[data-focus-nav=keys] .fe-canvas-3d:focus-visible {outline:var(--focus-w) solid var(--focus);outline-offset:-2px}
 .fe-canvas {flex:1;min-height:0;width:100%;display:block;outline:none;touch-action:none}
 .fe-canvas[hidden] {display:none}
 :root[data-focus-nav=keys] .fe-canvas:focus-visible {box-shadow:inset 0 0 0 2px var(--accent)}

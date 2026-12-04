@@ -338,6 +338,143 @@ const near = (a, b, tol = 1e-5, msg = "") => assert.ok(Math.abs(a - b) <= tol, `
   console.log("PASS end-to-end Format 2 native round-trip: custom pad, full padstack, slot, paste apertures, arc, filled polygon, 2x 3D bodies");
 }
 
+// 8c. Reviewer regression tests (Findings 1–6)
+{
+  const fs = require("node:fs");
+  const stepText = fs.readFileSync(require("node:path").join(__dirname, "../fixtures/mcad/tray.step"), "utf8");
+  for (const m of ["base64", "sexpr", "board-shape-core", "geometry-material", "land-contours", "resolved-geometry-curves", "resolved-geometry", "stackup", "rigid-flex", "step-export"]) {
+    require(appFile(m));
+  }
+
+  // Finding 1: Y-axis sign conversion between legacy model3d.offset[1] (3D Y-up) and bodies3d[].at[1] (2D PCB Y-down).
+  const makeFp = () => ({
+    name: "SignTestFP",
+    pads: [{number: "1", x: -1, y: 0, w: 1, h: 1}, {number: "2", x: 1, y: 0, w: 1, h: 1}],
+    shapes: [],
+    model3d: {file: "tray.step", stepText, offset: [1.25, 2.5, 0.3], rotation: [0, 0, 0]}
+  });
+  const fpBefore = makeFp();
+  const virt = F.listBodies3d(fpBefore);
+  assert.equal(virt.length, 1);
+  near(virt[0].body.at[0], 1.25);
+  near(virt[0].body.at[1], -2.5, 1e-6, "listBodies3d negates legacy model3d.offset[1]");
+  near(virt[0].body.dz, 0.3);
+
+  const fpAfter = makeFp();
+  F.addBody3d(fpAfter, F.createExtrudedBody({identifier: "Shield", w: 4, h: 4, minZ: 0, height: 1}));
+  near(fpAfter.bodies3d[0].at[0], 1.25);
+  near(fpAfter.bodies3d[0].at[1], -2.5, 1e-6, "migrated bodies3d[0].at[1] negates model3d.offset[1]");
+  near(fpAfter.bodies3d[0].dz, 0.3);
+  near(fpAfter.model3d.offset[1], 2.5, 1e-6, "legacy model3d.offset[1] stays Y-up");
+
+  // Update STEP body Y in 2D PCB coords -> legacy model3d.offset[1] gets negated Y, and STEP rings translate too (Finding 5).
+  const stepRingBefore = fpAfter.bodies3d[0].rings[0][0][1];
+  F.updateBody3d(fpAfter, 0, {y: -4.0});
+  near(fpAfter.bodies3d[0].at[1], -4.0);
+  near(fpAfter.model3d.offset[1], 4.0, 1e-6, "syncLegacyModel3d negates bodies3d.at[1] back to 3D Y-up");
+  near(fpAfter.bodies3d[0].rings[0][0][1], stepRingBefore - 1.5, 1e-6, "updateBody3d translates STEP body rings");
+
+  // Verify WaffleSTEP.model computes the exact same 3D placement before and after migration!
+  assert.ok(globalThis.WaffleSTEP?.model, "WaffleSTEP.model must be loaded");
+  {
+    const applyMat = (m, p) => [
+      m[0] * p[0] + m[4] * p[1] + m[8] * p[2] + m[12],
+      m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13],
+      m[2] * p[0] + m[6] * p[1] + m[10] * p[2] + m[14]
+    ];
+    const placedOrigin = fpObj => {
+      const def = {id: "d1", name: "D1", prefix: "U", symbol: {pins: [{number: "1", x: 0, y: 0}], shapes: []}, footprint: fpObj};
+      const proj = A.project("Sign3D", [def]);
+      const doc = proj.documents[1];
+      doc.outline = [[-10, -10], [10, -10], [10, 10], [-10, 10]];
+      doc.items.push(A.instantiate(proj, def, [0, 0]));
+      const m = WaffleSTEP.model(proj, doc, {copper: false, silk: false});
+      const stepPart = m.parts.find(pt => pt.source === "model");
+      assert.ok(stepPart, "WaffleSTEP.model resolved STEP part");
+      const innerOrigin = applyMat(stepPart.model.placement.matrix, [0, 0, 0]);
+      return applyMat(stepPart.matrix, innerOrigin);
+    };
+    const fpMigrated = makeFp();
+    F.addBody3d(fpMigrated, F.createExtrudedBody({identifier: "Extra", w: 2, h: 2, height: 1}));
+    const oBefore = placedOrigin(makeFp());
+    const oAfter = placedOrigin(fpMigrated);
+    near(oAfter[0], oBefore[0], 1e-5, "STEP X placement matches before/after migration");
+    near(oAfter[1], oBefore[1], 1e-5, "STEP Y placement matches before/after migration");
+    near(oAfter[2], oBefore[2], 1e-5, "STEP Z placement matches before/after migration");
+  }
+
+  // Finding 2: rotatePadWithStack and mirrorPadWithStack handle single-axis padStack offsets and row.angle.
+  const sp = {number: "1", x: 10, y: 20, w: 2, h: 1.4, shape: "rect", drill: 0.6, layer: "Multi", plated: true};
+  F.normalizePadStack(sp, "tmb");
+  F.setPadStackLayer(sp, "Bottom", {offsetX: 0.5, offsetY: 0});
+  sp.padStack.Bottom.angle = 30;
+  assert.equal(sp.padStack.Bottom.y, undefined, "single-axis offset omits zero Y");
+  const rot90 = ([x, y]) => { const q = A.rotate([x - 10, y - 20], 90); return [Math.round((q[0] + 10) * 1e6) / 1e6, Math.round((q[1] + 20) * 1e6) / 1e6]; };
+  F.rotatePadWithStack(sp, rot90, 90);
+  assert.equal(sp.padStack.Bottom.x, undefined, "rotated single-axis offset clears zero X");
+  near(sp.padStack.Bottom.y, 20.5, 1e-6, "rotated single-axis offset moves into Y");
+  near(sp.padStack.Bottom.angle, 120, 1e-6, "row.angle rotated");
+  F.setPadStackLayer(sp, "Bottom", {offsetX: 0.4, offsetY: 0});
+  F.mirrorPadWithStack(sp, ([x, y]) => [20 - x, y], 0);
+  near(sp.padStack.Bottom.x, 9.6, 1e-6, "mirrored single-axis X offset flipped");
+  assert.equal(sp.padStack.Bottom.y, undefined);
+  near(sp.padStack.Bottom.angle, 240, 1e-6, "row.angle mirrored");
+
+  // Finding 3: placePadFromTemplate shifts padStack offsets to placed coordinates.
+  const tpl = {number: "1", x: 1, y: 2, w: 2, h: 2, shape: "round", drill: 0.8, layer: "Multi", plated: true};
+  F.normalizePadStack(tpl, "tmb");
+  F.setPadStackLayer(tpl, "Bottom", {offsetX: 0.4, offsetY: -0.2});
+  const placed = F.placePadFromTemplate(tpl, [8, -5]);
+  near(placed.x, 8); near(placed.y, -5);
+  assert.deepEqual(F.padStackOffset(placed, "Bottom"), [0.4, -0.2]);
+
+  // Finding 4: updateCustomPadPolygon & recenterCustomPad keep padStack.Top & stack offsets synced.
+  const cp = F.customPadFromPolygon([[0, 0], [4, 0], [4, 2], [0, 2]], {number: "1", anchor: [0.5, 0.5], drill: 0.5});
+  F.normalizePadStack(cp, "tmb");
+  F.setPadStackLayer(cp, "Bottom", {offsetX: 0.3, offsetY: -0.1});
+  F.updateCustomPadPolygon(cp, [[-1, -1], [3, -1], [3, 1], [-1, 1]]);
+  assert.deepEqual(cp.padStack.Top.poly, cp.poly);
+  near(cp.padStack.Top.w, 4); near(cp.padStack.Top.h, 2);
+  F.recenterCustomPad(cp);
+  assert.deepEqual(cp.padStack.Top.poly, cp.poly);
+  assert.deepEqual(F.padStackOffset(cp, "Bottom"), [0.3, -0.1]);
+
+  // Finding 5: build3DScene does not apply Euler rotation to extruded bodies (matching step-export.js / Waffle3D).
+  const ext0 = F.createExtrudedBody({identifier: "E", w: 3, h: 2, height: 1.2, rotation: [0, 0, 0]});
+  const extRot = F.createExtrudedBody({identifier: "E", w: 3, h: 2, height: 1.2, rotation: [45, 30, 60]});
+  const sc0 = F.build3DScene({pads: [], shapes: [], bodies3d: [ext0]});
+  const scRot = F.build3DScene({pads: [], shapes: [], bodies3d: [extRot]});
+  assert.deepEqual(
+    sc0.faces.filter(f => f.tag === "body3d").map(f => f.verts),
+    scRot.faces.filter(f => f.tag === "body3d").map(f => f.verts),
+    "extruded body 3D preview ignores rotation to match Waffle3D/STEP"
+  );
+
+  // Finding 6: arc move has zero pathArc drift, padContains honours layer, setPadSlot clears pasteApertures, render3DPreview uses cached scene.
+  const arcSh = F.arcShape(F.arcFrom3Points([0, 0], [1, -1], [2, 0]), "silk");
+  for (let i = 0; i < 20; i++) F.moveShape(arcSh, 0.13, -0.07);
+  assert.ok(A.pathArc(arcSh), "arc stays exact after 20 moves");
+
+  const layeredPad = {number: "1", x: 0, y: 0, w: 1, h: 1, shape: "rect", drill: 0.4, layer: "Multi", plated: true};
+  F.normalizePadStack(layeredPad, "tmb");
+  F.setPadStackLayer(layeredPad, "Bottom", {w: 1, h: 1, offsetX: 3, offsetY: 0});
+  assert.equal(F.padContains(layeredPad, [3, 0], 0, "Top"), false);
+  assert.equal(F.padContains(layeredPad, [3, 0], 0, "Bottom"), true, "padContains checks active copper layer");
+
+  const smdToSlot = {number: "1", x: 0, y: 0, w: 3, h: 1.5, shape: "rect", drill: 0, pasteApertures: [{x: 0, y: 0, w: 1, h: 1}]};
+  F.setPadSlot(smdToSlot, {enabled: true, drill: 0.6, slotLength: 1.6, plated: true});
+  assert.equal(smdToSlot.pasteApertures, undefined, "setPadSlot clears pasteApertures");
+
+  const mockCtx = {
+    save() {}, restore() {}, clearRect() {}, fillRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, closePath() {},
+    createLinearGradient() { return {addColorStop() {}}; }, fill() {}, stroke() {}
+  };
+  const prebuilt = F.build3DScene({pads: [], shapes: []});
+  const res = F.render3DPreview(mockCtx, {pads: [], shapes: []}, F.defaultCamera3D({pads: [], shapes: []}), {width: 200, height: 150}, {scene: prebuilt});
+  assert.equal(res.scene, prebuilt, "render3DPreview reuses cached scene");
+  console.log("PASS reviewer regression tests: Y-axis 3D sign parity with WaffleSTEP, single-axis padStack rotate/mirror, template stack placement, custom pad stack sync, extruded preview parity, arc drift, layered hit-test, slot paste cleanup, 3D scene cache");
+}
+
 // 9. Interactive DOM test (when --dom is passed or standalone)
 async function domTest() {
   if (!process.argv.includes("--dom")) return;
