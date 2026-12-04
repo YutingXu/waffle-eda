@@ -1093,6 +1093,14 @@ class HeadlessToolTests(HeadlessFixture):
         checked = self.tool("footprint_wizard", {"action": "batch", "csv": "family,preset,density\nqfp,LQFP-32 7×7 0.8,B\nnope,,B\n"})
         self.assertEqual((checked["ok"], checked["failed"]), (1, 1))
         self.tool("footprint_wizard", {"action": "generate"}, error=True)
+        # A preset that is not the family's is refused; it used to fall back to the first one (sop + SOIC-8 gave SOIC-16).
+        for name in ("footprint_wizard", "create_footprint"):
+            self.assertIn("use family gullwing", self.tool(name, {"action": "generate", "family": "sop", "preset": "SOIC-8"} if name == "footprint_wizard" else {"family": "sop", "preset": "SOIC-8"}, error=True))
+        self.assertIn("sop presets", self.tool("footprint_wizard", {"action": "generate", "family": "sop", "preset": "nonsense-xyz"}, error=True))
+        self.assertEqual(self.tool("footprint_wizard", {"action": "generate", "family": "sop"})["ipc_name"], "SOIC127P600X175-16N")
+        wrong = self.tool("create_footprint", {"batch": "family,preset\nsop,SOIC-8\ngullwing,SOIC-8\n"})
+        self.assertEqual((wrong["added"], wrong["failed"]), (1, 1))
+        self.assertIn("use family gullwing", wrong["batch"][0]["error"])
         # Round-off: KiCad's convention reproduces KiCad's R_0402_1005Metric land (0.54 × 0.64 at ±0.51).
         r0402 = self.tool("footprint_wizard", {"action": "generate", "family": "chip", "preset": "0402", "round_off": "kicad"})
         self.assertEqual((r0402["round_off"], r0402["land"]["length"], r0402["land"]["centre"], r0402["X"]), ("kicad", 0.54, 0.51, 0.64))
@@ -1136,6 +1144,11 @@ class HeadlessToolTests(HeadlessFixture):
             self.assertEqual(self.tool("route_connection", args)["net"], "FILTER")
             self.assertIn("different nets", self.tool("route_connection", {"from": args["from"], "to": {"component": "J1", "pad": "3"}}, error=True))
             self.assertIn("no pad", self.tool("route_connection", {"from": args["from"], "to": {"component": "C1", "pad": "9"}}, error=True))
+            # A route corridor (Route in Corridor): a polygon around the board routes; one away from the start is refused.
+            self.assertEqual(self.tool("route_connection", dict(args, corridor=[[-1e3, -1e3], [1e3, -1e3], [1e3, 1e3], [-1e3, 1e3]]))["net"], "FILTER")
+            self.assertIn("outside the route corridor", self.tool("route_connection", dict(args, corridor=[[900, 900], [901, 900], [901, 901]]), error=True))
+            self.assertIn("no room", self.tool("route_connection", dict(args, room="Nowhere"), error=True))
+            self.assertIn("not both", self.tool("route_connection", dict(args, room="Nowhere", corridor=[[0, 0], [1, 0], [1, 1]]), error=True))
             # Routed in one pipeline, the connection no longer counts as unrouted.
             routed = self.tool("pipeline", {"steps": [{"tool": "route_connection", "args": args}, {"tool": "run_drc", "args": {"rules": ["unrouted"]}}]})
             self.assertEqual(routed["steps"][1]["result"]["total"], unrouted - 1)

@@ -765,6 +765,7 @@ globalThis.WaffleLibrary = (() => {
     let def;
     if (a.family) {
       if (!globalThis.WaffleFootprintWizard) throw Error("The footprint wizard is not loaded.");
+      WaffleFootprintWizard.checkPreset(a.family, a.preset);
       def = WaffleFootprintWizard.generate({family: a.family, ...(a.preset ? {preset: a.preset} : {}), density: a.density || "B", ...(a.dims || {}), symbol: a.add_symbol !== false});
     } else if (isObj(a.footprint)) {
       const fp = JSON.parse(JSON.stringify(a.footprint));

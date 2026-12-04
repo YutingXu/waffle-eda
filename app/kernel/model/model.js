@@ -191,6 +191,47 @@ globalThis.Waffle = (() => {
     const angle = a => (mirrorX ? 180 - a : a) - rotation;
     return {...s, c: place(s.c), start: angle(s.start), end: angle(s.end), ccw: mirrorX ? !s.ccw : s.ccw};
   }
+  // A rigid board placement (panel instances, Copy Room Formats): X mirrored about `from` when mirror, then
+  // turned by `turn` degrees in a part angle's sense (Waffle.rotate: +90 takes +X to +Y, clockwise on screen
+  // as Y points down), then `from` moved to `to`; points snap to 1 nm. inner: inner copper layers (layer mirror).
+  function boardTransform(from, to, turn = 0, mirror = false, inner = 0) {
+    const sign = mirror ? -1 : 1, r6 = v => Math.round(v * 1e6) / 1e6 + 0;
+    const at = p => { const q = rotate([sign * (p[0] - from[0]), p[1] - from[1]], turn); return [r6(q[0] + to[0]), r6(q[1] + to[1])]; };
+    const angle = degrees => ((turn + sign * (degrees || 0)) % 360 + 360) % 360;
+    const layer = name => mirror ? pcbMirror.layer(name, inner) : name;
+    return {at, turn, mirror, layer, angle, inner};
+  }
+  // A board item placed by a boardTransform: points, arcs, curved region outlines, x/y, angle and, when
+  // mirrored, layers, via and pad spans, backdrill, tenting. Part definitions and text rows stay with the
+  // caller. boardLayer(item) names the layer an item without one is on (pcb-appearance.js boardLayer).
+  function transformItem(item, {at, turn, mirror, layer, angle, inner}, boardLayer = i => i.layer) {
+    const S = globalThis.WaffleBoardShape, pad = item.kind === "pad" || item.kind === "via";
+    const out = mirror && pad ? pcbMirror.pad(item, inner) : {...item};
+    if (Array.isArray(item.points)) out.points = item.points.map(at);
+    const arc = pathArc(item);
+    if (arc) out.arc = transformArc(arc, at, turn, mirror);
+    const shape = item.regionShape && S?.regionOf(item);
+    if (shape) {
+      const place = loop => S.placeContour(loop, at, turn, mirror);
+      out.regionShape = S.mapCutoutRegions(shape, {...shape, contour: place(shape.contour), cutouts: shape.cutouts.map(place),
+        sig: S.signature(out.points)}, place);
+    }
+    if (Number.isFinite(item.x) && Number.isFinite(item.y)) {
+      [out.x, out.y] = at([item.x, item.y]);
+      if ((turn || mirror) && (item.kind !== "via" || mirror)) out.angle = angle(item.angle);
+    }
+    if (mirror) {
+      const name = boardLayer(item);
+      if (name != null) out.layer = layer(name);
+      if (item.kind === "via") {
+        if (item.backdrill) out.backdrill = {...item.backdrill, from:item.backdrill.from === "top" ? "bottom" : "top",
+          toLayer:layer(item.backdrill.toLayer)};
+        if (item.tent) out.tent = {top:item.tent.bottom, bottom:item.tent.top};
+        if (item.ipcSides === "top" || item.ipcSides === "bottom") out.ipcSides = item.ipcSides === "top" ? "bottom" : "top";
+      }
+    }
+    return out;
+  }
   function pathArc(item) {
     // In older files arc:true annotates a polyline whose stored chords are the physical shape.
     const s = item.arc;
@@ -1579,5 +1620,5 @@ globalThis.Waffle = (() => {
     do{step=steps.next();}while(!step.done);
     return step.value;
   }
-  return {gate,gateLabel,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,padCornerRatio,padNumericSpec,padDimensions,partParameters,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,transformArc,pathArc,pathLength,pinArt,nearSegment,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,preferredDocument,pristineImportPlaceholder,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,pcbMirror,footprintPadKeys,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireArms,wireTaps,isImplicitWire,implicitExclusive,implicitPinWires,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,AUTO_NET_NAME,isAutoNetName};
+  return {gate,gateLabel,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,padCornerRatio,padNumericSpec,padDimensions,partParameters,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,transformArc,boardTransform,transformItem,pathArc,pathLength,pinArt,nearSegment,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,preferredDocument,pristineImportPlaceholder,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,pcbMirror,footprintPadKeys,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireArms,wireTaps,isImplicitWire,implicitExclusive,implicitPinWires,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,AUTO_NET_NAME,isAutoNetName};
 })();

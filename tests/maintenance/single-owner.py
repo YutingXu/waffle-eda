@@ -154,7 +154,7 @@ ADAPTERS = {
     "M2PrintCopper": adapter_sites("M.clip(stock,cutters,z)", r"\bfunction\s+(?:hiddenFor|layersOf)\b", "app/packages/fab-outputs/print.js"),
     "M2Captions": {**adapter_sites("opts.netNames", r"\bopts\.padNets\b", "app/shell/canvas-host/canvas.js app/shell/canvas-host/canvas-gpu.js app/packages/pcb-editing/pcb-appearance.js"), **adapter_sites("netNames:false", r"\bpadNets\s*:", "app/packages/fab-outputs/print.js app/packages/history-diff-merge/history-artwork.js")},
     "M2Assembly": adapter_sites("S.placeContour(contour, place", r"\bA\.transformArc\((?:g, place|arc, p => A\.world)|bodyPts\.push\(A\.world", "app/packages/fab-outputs/fab-outputs.js"),
-    "M2PadCaptionPose": {**adapter_sites("WaffleResolvedLand.place(g,parent)", r"\blocalAngle\b", "app/shell/canvas-host/canvas.js"), **adapter_sites("I.padText(ctx, p, g,", r"parent\?\.mirror\s*\?\s*g\s*:\s*p\b|\bPCB\.padTurn\(p,parent\)", "app/shell/canvas-host/canvas-gpu.js")},
+    "M2PadCaptionPose": {**adapter_sites("WaffleResolvedLand.place(g,parent)", r"\blocalAngle\b", "app/shell/canvas-host/canvas.js"), **adapter_sites("WaffleResolvedLand.place(g, parent)", r"parent\?\.mirror\s*\?\s*g\s*:\s*p\b|\bPCB\.padTurn\(p,parent\)", "app/shell/canvas-host/canvas-gpu.js")},
     "M2PourPath": {**adapter_sites(".arcRuns(", r"\bfunction (?:base64|unbase64|rings|encode|edgeIndex)\b", "app/packages/pcb-pours/polygon-pour.js"), **adapter_sites("P().edgeBands(", r"\bfunction bandsOf\b", "app/packages/drc/drc-pours.js")},
     "M2Drill": adapter_sites("material.visitPad(pad, parent, stack", r"\bdrillOperations\([vp], parent, \(member, bore,", "app/packages/fab-outputs/fab-outputs.js"),
     "PF01": adapter_sites("createPreparation(",
