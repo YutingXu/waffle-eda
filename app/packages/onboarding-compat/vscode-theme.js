@@ -104,6 +104,14 @@ globalThis.WaffleVSCode = (() => {
     if (c.contrast(out, bg) < min) out = c.bestInk(bg);
     return out;
   }
+  function legibleOnTint(fg, bg, alpha, min, tint, toward) {
+    const c = C();
+    let out = c.hex(fg);
+    const ratioOf = col => c.contrast(col, c.mix(bg, tint || col, alpha));
+    for (let t = .02; t <= 1.0001 && ratioOf(out) < min; t += .02) out = c.mix(fg, toward, t);
+    if (ratioOf(out) < min) out = c.bestInk(bg);
+    return out;
+  }
 
   // ------------------------------------------------------------------ theme kind
   const UI_THEME = {vs: "light", "vs-dark": "dark", "hc-black": "hc", "hc-light": "hcLight"};
@@ -129,8 +137,22 @@ globalThis.WaffleVSCode = (() => {
     ["error-ink", "panel", 4.5], ["warn-ink", "panel", 4.5], ["ok-ink", "panel", 4.5], ["bad-ink", "panel", 4.5], ["km-warn", "panel", 4.5],
     ["diff-changed", "panel", 4.5], ["diff-added", "panel", 4.5], ["diff-removed", "panel", 4.5], ["ls-ink", "ls-bg", 4.5],
     ["danger", "panel", 4.5], ["warning", "panel", 4.5], ["info", "panel", 4.5], ["on-danger", "danger-fill", 4.5],
+    ["muted", "chrome", 4.5], ["muted", "field", 4.5], ["muted", "menu-bg", 4.5], ["muted", "panel-head", 4.5],
+    ...["ok-ink", "warn-ink", "error-ink", "danger", "warning", "info"].flatMap(k => ["chrome", "field", "menu-bg"].map(b => [k, b, 4.5])),
+    ["ok-ink", "panel-head", 4.5], ["warn-ink", "panel-head", 4.5],
     ["focus", "panel", 3], ["err-mark", "panel", 3], ["warn-mark", "panel", 3], ["ok-mark", "panel", 3], ["icon-folder", "panel", 3], ["icon-sch", "panel", 3], ["icon-pcb", "panel", 3]
   ];
+  const TINT_SURFACES = ["panel", "chrome", "panel-head"];
+  const TINT_ALPHA = {dark: {status: .12, accent: .14, neutral: .09}, light: {status: .10, accent: .12, neutral: .09}};
+  const TINT_PAIRS = [
+    ["ok-ink", "ok-ink", "status", 4.5], ["warning", "warning", "status", 4.5],
+    ["danger", "danger", "status", 4.5], ["info", "info", "status", 4.5],
+    ["muted", "ink", "neutral", 4.5],
+    ["ink", "ok-ink", "status", 4.5], ["ink", "warning", "status", 4.5],
+    ["ink", "danger", "status", 4.5], ["ink", "info", "status", 4.5],
+    ["ink", "accent", "accent", 4.5], ["ink", "ink", "neutral", 4.5]
+  ];
+  const PANEL_INKS = new Set(["ink", "muted", "faint", "ok-ink", "warn-ink", "error-ink", "danger", "warning", "info"]);
   // [Waffle token, VS Code keys in order of preference, the surface it is composited over].
   const MAP = [
     ["canvas-bg", ["editor.background"], null],
@@ -246,7 +268,7 @@ globalThis.WaffleVSCode = (() => {
       case "ok-mark": return t["ok-ink"];
       case "danger": return t["error-ink"];
       case "warning": return t["warn-ink"];
-      case "info": return t["diff-changed"] || (t._dark ? "#75beff" : "#0b62b0");
+      case "info": return t["diff-changed"] || (t._dark ? "#7cc2ff" : "#0a5da8");
       case "danger-fill": return t._dark ? "#c4281c" : "#b3261e";
       case "on-danger": return "#ffffff";
       case "bar-bg": return null;
@@ -297,16 +319,45 @@ globalThis.WaffleVSCode = (() => {
     t.danger = t["error-ink"]; t.warning = t["warn-ink"];
     const shadow = colors["widget.shadow"];
     if (isColor(shadow)) { const h8 = c.rgba(shadow), hx = c.hex(shadow) + Math.round(h8[3] * 255).toString(16).padStart(2, "0"); t["shadow-sm"] = t["shadow-md"] = hx; t["shadow-lg"] = hx; used.add("widget.shadow"); }
-    // Contrast: nudge what fails. Backgrounds first (they never move), then inks in TEXT order.
+    // Contrast: nudge what fails. Backgrounds first (they never move), then inks in TEXT order,
+    // followed by composited tint fills over panel, chrome and panel-head.
+    const hc = kind === "hc" || kind === "hcLight", alphas = TINT_ALPHA[t._dark ? "dark" : "light"];
+    const inkEnd = t._dark ? "#ffffff" : "#000000";
+    const tintBg = (bg, tint, role) => role === "neutral" && hc ? c.hex(t.soft) : c.mix(c.hex(t[bg]), c.hex(t[tint]), alphas[role]);
+    const tintLabel = (tint, role) => role === "neutral" ? (hc ? "soft" : "button-face") : "tint-" + (tint === "ok-ink" ? "success" : tint);
     for (const [fg, bg, min] of TEXT) {
       if (!t[fg] || !t[bg]) continue;
+      if (PANEL_INKS.has(fg) && bg !== "panel" && dark(t[bg]) !== t._dark) continue;
       const r = c.contrast(t[fg], t[bg]);
       if (r >= min - 1e-9) continue;
-      const explicit = !!from[fg], fixed = legible(t[fg], t[bg], min), entry = {token:fg, on:bg, ratio:+r.toFixed(2), min, to:fixed, after:ratio(fixed, t[bg]), source:from[fg] || null};
-      if (explicit) report.warnings.push((from[fg]) + " on " + (from[bg] || bg) + " is " + entry.ratio + ":1 (WCAG needs " + min + ":1)" + (opts.fix === false ? "." : "; raised to " + entry.after + ":1."));
+      const explicit = !!(from[fg] || (fg === "danger" && from["error-ink"]) || (fg === "warning" && from["warn-ink"]));
+      const fixed = legible(t[fg], t[bg], min), entry = {token:fg, on:bg, ratio:+r.toFixed(2), min, to:fixed, after:ratio(fixed, t[bg]), source:from[fg] || null};
+      if (explicit) report.warnings.push((from[fg] || fg) + " on " + (from[bg] || bg) + " is " + entry.ratio + ":1 (WCAG needs " + min + ":1)" + (opts.fix === false ? "." : "; raised to " + entry.after + ":1."));
       if (opts.fix !== false || !explicit) { t[fg] = fixed; report.adjusted.push(entry); }
       // Keep the dependent shades in step.
       if (fg === "accent") t["on-accent"] = t["on-accent-2"] = t["accent-btn-ink"] = c.bestInk(t.accent, "#141414", "#ffffff");
+    }
+    const syncError = t["error-ink"] === t.danger, syncWarn = t["warn-ink"] === t.warning;
+    for (let pass = 0; pass < 2; pass++) for (const [fg, tint, role, min] of TINT_PAIRS) {
+      const hcSolid = role === "neutral" && hc;
+      for (const bg of hcSolid ? ["soft"] : TINT_SURFACES) {
+        if (!t[fg] || !t[bg] || (!hcSolid && !t[tint])) continue;
+        const back = c.hex(t[bg]);
+        if (bg !== "panel" && dark(back) !== t._dark) continue;
+        const fill = tintBg(bg, tint, role), r = c.contrast(t[fg], fill);
+        if (r >= min - 1e-9) continue;
+        const srcKey = from[fg] || (fg === "danger" && from["error-ink"]) || (fg === "warning" && from["warn-ink"]) || null;
+        const explicit = !!srcKey, tname = tintLabel(tint, role);
+        const fixed = hcSolid ? legible(t[fg], fill, min) : legibleOnTint(t[fg], back, alphas[role], min, fg === tint ? null : c.hex(t[tint]), inkEnd);
+        const afterFill = hcSolid ? fill : c.mix(back, fg === tint ? fixed : c.hex(t[tint]), alphas[role]);
+        const entry = {token:fg, on:bg, tint:tname, ratio:+r.toFixed(2), min, to:fixed, after:ratio(fixed, afterFill), source:srcKey};
+        if (explicit && pass === 0) report.warnings.push(srcKey + " on --" + tname + " over " + (from[bg] || bg) + " is " + entry.ratio + ":1 (WCAG needs " + min + ":1)" + (opts.fix === false ? "." : "; raised to " + entry.after + ":1."));
+        if (opts.fix !== false || !explicit) {
+          t[fg] = fixed; report.adjusted.push(entry);
+          if (fg === "danger" && syncError) t["error-ink"] = fixed;
+          if (fg === "warning" && syncWarn) t["warn-ink"] = fixed;
+        }
+      }
     }
     report.unused = Object.keys(colors).filter(k => !used.has(k));
     const tokens = {};
@@ -317,7 +368,19 @@ globalThis.WaffleVSCode = (() => {
     for (const [k, v] of Object.entries(tokens)) if (String(base[k] || "").toLowerCase() !== v) settings.tokens[k] = v;
     const check = Th.validate({"atrium-theme":Th.FORMAT, ...settings});
     if (!check.ok) throw Error(check.errors.join(" "));
-    report.contrast = TEXT.filter(([f, b]) => tokens[f] && tokens[b]).map(([f, b, min]) => ({token:f, on:b, ratio:ratio(tokens[f], tokens[b]), min}));
+    report.contrast = TEXT.filter(([f, b]) => tokens[f] && tokens[b] && !(PANEL_INKS.has(f) && b !== "panel" && dark(tokens[b]) !== t._dark))
+      .map(([f, b, min]) => ({token:f, on:b, ratio:ratio(tokens[f], tokens[b]), min}));
+    for (const [fg, tint, role, min] of TINT_PAIRS) {
+      const hcSolid = role === "neutral" && hc;
+      for (const bg of hcSolid ? ["soft"] : TINT_SURFACES) {
+        if (!tokens[fg] || !tokens[bg] || (!hcSolid && !tokens[tint])) continue;
+        if (bg !== "panel" && dark(tokens[bg]) !== t._dark) continue;
+        const fill = hcSolid ? c.hex(tokens.soft) : c.mix(c.hex(tokens[bg]), c.hex(tokens[tint]), alphas[role]);
+        report.contrast.push(hcSolid
+          ? {token:fg, on:"soft", ratio:ratio(tokens[fg], fill), min}
+          : {token:fg, on:bg, tint:tintLabel(tint, role), fill, ratio:ratio(tokens[fg], fill), min});
+      }
+    }
     const out = {settings, tokens, report};
     if (opts.canvas) out.canvas = canvasFrom(data, tokens, colors);
     return out;

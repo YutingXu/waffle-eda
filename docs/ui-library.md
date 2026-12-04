@@ -252,7 +252,7 @@ The `.ui-choice` label paints checked borders or halos around its native radio. 
 - **Use** for a person's initials in collaboration presence and for an extension's monogram. An avatar is an identity, not a status: use a badge or a dot for state.
 - **Markup** `<span class="ui-avatar" data-hue="2" role="img" aria-label="Ada has this open">A</span>`, or `K.avatar(text, {hue, size, shape, state, label})`. `data-hue` 0–4 gives ink on its tint (accent, info, success, insight, danger); pick it from a stable hash of the person's or extension's id. Without a hue the avatar is neutral (`--raised`).
 - **Sizes** 24 px by default, `data-size=sm` 14 px (beside a document row), `data-size=lg` 32 px (an extension card). Round with a hairline `--line-strong` ring; `data-shape=square` is a monogram with `--r-md` corners and no ring.
-- **States** `data-state=active` rings it in its own ink (editing), `away` fades it (viewing), `stale` fades and strikes it (a lock left behind).
+- **States** `data-state=active` rings it in its own ink (editing), `away` softens it to a dashed ring without fill (viewing, keeps full text contrast), `stale` fades and strikes it (a lock left behind).
 - **Tokens** `--raised`, `--line-strong`, `--tint-*`, `--r-pill`, `--r-md`, `--fw-semibold`.
 
 <a id="overlay-label"></a>

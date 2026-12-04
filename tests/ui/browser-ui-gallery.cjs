@@ -276,28 +276,70 @@ async function checkTintedContrast(page, label, failures) {
     const canvas = document.createElement("canvas");
     canvas.width = canvas.height = 1;
     const ctx = canvas.getContext("2d");
-    const composite = (bg, fg) => {
+    const composite = (...layers) => {
       ctx.clearRect(0, 0, 1, 1);
-      ctx.fillStyle = bg; ctx.fillRect(0, 0, 1, 1);
-      ctx.fillStyle = fg; ctx.fillRect(0, 0, 1, 1);
+      for (const layer of layers) {
+        if (!layer) continue;
+        ctx.fillStyle = layer;
+        ctx.fillRect(0, 0, 1, 1);
+      }
       const [r, g, b] = ctx.getImageData(0, 0, 1, 1).data;
       return "rgb(" + r + ", " + g + ", " + b + ")";
+    };
+    // Extract the uniform tint colour from linear-gradient(C, C) on floating notices.
+    const gradientTint = bgImage => {
+      const m = /linear-gradient\((.*)\)/.exec(bgImage || "");
+      if (!m) return null;
+      let depth = 0, part = "";
+      for (const ch of m[1]) {
+        if (ch === "(") depth++;
+        else if (ch === ")") depth--;
+        else if (ch === "," && depth === 0) break;
+        part += ch;
+      }
+      return part.trim() || null;
     };
     const groups = [
       ["badge", "#ui-badge .ui-badge:not([data-outline])", n => "tone=" + (n.dataset.tone || "neutral")],
       ["count", "#ui-badge .ui-count", n => "tone=" + (n.dataset.tone || "neutral") + ("strong" in n.dataset ? " strong" : "")],
-      ["avatar", "#ui-avatar .ui-avatar:not([data-state=away],[data-state=stale])", n => "hue=" + (n.dataset.hue ?? "neutral")],
+      ["avatar", "#ui-avatar .ui-avatar:not([data-state=stale])", n => "hue=" + (n.dataset.hue ?? "neutral") + (n.dataset.state ? " state=" + n.dataset.state : "")],
       ["notice", "#ui-notice .ui-notice", n => "tone=" + (n.dataset.tone || "neutral") + ("floating" in n.dataset ? " floating" : "")],
     ];
     for (const [kind, selector, describe] of groups) {
-      for (const node of document.querySelectorAll(selector)) {
+      const nodes = [...document.querySelectorAll(selector)];
+      if (!nodes.length) { out.push(`${kind}: matched 0 elements (${selector})`); continue; }
+      for (const node of nodes) {
         const cs = getComputedStyle(node);
-        const surfaces = "floating" in node.dataset ? ["--panel"] : ["--panel", "--chrome", "--panel-head"];
+        const floating = "floating" in node.dataset;
+        const grad = floating ? gradientTint(cs.backgroundImage) : null;
+        if (floating && !grad) out.push(`notice[${describe(node)}]: missing linear-gradient tint in backgroundImage (${cs.backgroundImage})`);
+        const surfaces = floating ? ["--panel"] : ["--panel", "--chrome", "--panel-head"];
         for (const surf of surfaces) {
-          const fill = composite(rootStyle.getPropertyValue(surf).trim(), cs.backgroundColor);
-          const ratio = WaffleTheme.color.contrast(cs.color, fill);
-          if (ratio < 4.5) out.push(`${kind}[${describe(node)}] on ${surf}: ${ratio.toFixed(2)}:1 (color=${cs.color} fill=${fill})`);
+          const fill = composite(rootStyle.getPropertyValue(surf).trim(), cs.backgroundColor, grad);
+          const ink = composite(fill, cs.color);
+          const ratio = WaffleTheme.color.contrast(ink, fill);
+          if (!Number.isFinite(ratio) || ratio < 4.5)
+            out.push(`${kind}[${describe(node)}] on ${surf}: ${Number.isFinite(ratio) ? ratio.toFixed(2) : String(ratio)}:1 (color=${ink} fill=${fill})`);
         }
+      }
+    }
+    // Selected-row badges and neutral counts keep >= 4.5:1 over --selection.
+    const selRow = document.querySelector("#ui-row .ui-row[aria-selected=true]");
+    if (!selRow) out.push("selected-row: missing #ui-row .ui-row[aria-selected=true]");
+    else {
+      const probe = document.createElement("span");
+      probe.className = "ui-badge";
+      probe.textContent = "Current";
+      selRow.append(probe);
+      try {
+        const rcs = getComputedStyle(selRow), bcs = getComputedStyle(probe);
+        const fill = composite(rootStyle.getPropertyValue("--panel").trim(), rcs.backgroundColor, bcs.backgroundColor);
+        const ink = composite(fill, bcs.color);
+        const ratio = WaffleTheme.color.contrast(ink, fill);
+        if (!Number.isFinite(ratio) || ratio < 4.5)
+          out.push(`selected-row badge: ${Number.isFinite(ratio) ? ratio.toFixed(2) : String(ratio)}:1 (color=${ink} fill=${fill})`);
+      } finally {
+        probe.remove();
       }
     }
     return [...new Set(out)];
@@ -418,6 +460,21 @@ module.exports = async function gallery(browser) {
           }, themeId);
           await checkTintedContrast(page, themeId, failures);
         }
+        // Custom hc-light themes receive data-hc and use opaque --soft instead of translucent --button-face.
+        const customHcErr = await page.evaluate(() => {
+          const id = WaffleThemes.saveUser({"atrium-theme": 1, name: "Gallery HC Light", type: "hc-light"});
+          try {
+            WaffleThemes.select(id, {persist: false});
+            const root = document.documentElement, hasHc = root.hasAttribute("data-hc");
+            const btnFace = getComputedStyle(root).getPropertyValue("--button-face").trim();
+            if (!hasHc) return "custom hc-light missing data-hc attribute";
+            if (btnFace) return "custom hc-light unexpectedly set --button-face=" + btnFace;
+            return null;
+          } finally {
+            WaffleThemes.removeUser(id);
+          }
+        });
+        if (customHcErr) failures.push("custom-hc-light: " + customHcErr);
       }
     } catch (error) { failures.push(profile.name + ": " + error.message.split("\n")[0]); }
     finally { await page.close(); }

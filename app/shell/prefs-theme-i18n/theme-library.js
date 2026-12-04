@@ -56,8 +56,7 @@ globalThis.WaffleThemes = (() => {
   }
   // Raise contrast over a translucent tint composited onto `bg`. When `tint` is omitted the ink
   // supplies its own tint (status badges), so the fill moves slightly alongside the ink.
-  function legibleOnTint(fg, bg, alpha, min, tint) {
-    const toward = isDark(bg) ? W : B;
+  function legibleOnTint(fg, bg, alpha, min, tint, toward = isDark(bg) ? W : B) {
     let out = C.hex(fg);
     const ratio = c => contrast(c, mix(bg, tint || c, alpha));
     for (let t = .02; t <= 1.0001 && ratio(out) < min; t += .02) out = mix(fg, toward, t);
@@ -271,6 +270,7 @@ globalThis.WaffleThemes = (() => {
     ["ink", "accent", "accent", 4.5],
     ["ink", "ink", "neutral", 4.5]
   ]);
+  const PANEL_INKS = new Set(["ink", "muted", "faint", "ok-ink", "warn-ink", "error-ink", "danger", "warning", "info"]);
   const SURFACES = Object.freeze(["app", "chrome", "panel", "panel-head", "raised", "hover", "pressed", "field", "menu-bg", "tab-bg", "tab-hover", "button", "button-hover", "layer-on", "ls-bg"]);
   const opaque = (v, under) => { const a = C.rgba(v); return a && a[3] < 1 ? C.over(v, under) : C.hex(v); };
 
@@ -321,11 +321,13 @@ globalThis.WaffleThemes = (() => {
       if (c !== opaque(tokens[bg], tokens.panel)) { report.adjusted.push({token: bg, from: tokens[bg], to: c}); tokens[bg] = c; }
     }
     const tintBg = (bg, tint, role) => {
-      const back = opaque(tokens[bg], tokens.panel);
       if (role === "neutral" && hc) return opaque(tokens.soft, tokens.panel);
+      const back = opaque(tokens[bg], tokens.panel);
       return mix(back, opaque(tokens[tint], back), alphas[role]);
     };
     const tintLabel = (tint, role) => role === "neutral" ? (hc ? "soft" : "button-face") : "tint-" + (tint === "ok-ink" ? "success" : tint);
+    const syncError = !explicit.has("error-ink") && tokens["error-ink"] === tokens.danger;
+    const syncWarn = !explicit.has("warn-ink") && tokens["warn-ink"] === tokens.warning;
     for (let pass = 0; pass < 2; pass++) {
       for (const [fg, bg, min] of CONTRAST) {
         if (fg === "accent-text") continue;
@@ -334,35 +336,56 @@ globalThis.WaffleThemes = (() => {
         const back = opaque(b, tokens.panel), ink = opaque(f, back), r = contrast(ink, back);
         if (r >= min - 1e-9) continue;
         if (explicit.has(fg)) { if (pass === 0) report.warnings.push("--" + fg + " on --" + bg + " is " + r.toFixed(2) + ":1 (needs " + min + ":1)."); continue; }
+        // On a mixed-polarity theme (e.g. light panel with an explicit dark chrome), do not flip
+        // shared panel inks toward the opposite-polarity surface and destroy contrast on --panel.
+        if (PANEL_INKS.has(fg) && bg !== "panel" && isDark(back) !== dark) continue;
         tokens[fg] = legible(ink, back, min); report.adjusted.push({token: fg, on: bg, from: f, to: tokens[fg]});
       }
       for (const [fg, tint, role, min] of TINT_PAIRS) {
         if (fg === "accent-text") continue;
-        for (const bg of TINT_SURFACES) {
+        const hcSolid = role === "neutral" && hc;
+        for (const bg of hcSolid ? ["soft"] : TINT_SURFACES) {
           const f = tokens[fg], b = tokens[bg], t = tokens[tint];
-          if (!f || !b || !t) continue;
+          if (!f || !b || (!hcSolid && !t)) continue;
           const fill = tintBg(bg, tint, role), ink = opaque(f, fill), r = contrast(ink, fill);
           if (r >= min - 1e-9) continue;
           const tname = tintLabel(tint, role);
-          if (explicit.has(fg)) { if (pass === 0) report.warnings.push("--" + fg + " on --" + tname + " over --" + bg + " is " + r.toFixed(2) + ":1 (needs " + min + ":1)."); continue; }
+          if (explicit.has(fg)) {
+            if (pass === 0) report.warnings.push(hcSolid
+              ? "--" + fg + " on --soft is " + r.toFixed(2) + ":1 (needs " + min + ":1)."
+              : "--" + fg + " on --" + tname + " over --" + bg + " is " + r.toFixed(2) + ":1 (needs " + min + ":1).");
+            continue;
+          }
           const back = opaque(b, tokens.panel);
-          tokens[fg] = role === "neutral" && hc ? legible(ink, fill, min) : legibleOnTint(ink, back, alphas[role], min, fg === tint ? null : opaque(t, back));
-          report.adjusted.push({token: fg, on: bg, tint: tname, from: f, to: tokens[fg]});
+          if (bg !== "panel" && isDark(back) !== dark) continue;
+          const next = hcSolid
+            ? legible(ink, fill, min)
+            : legibleOnTint(ink, back, alphas[role], min, fg === tint ? null : opaque(t, back), inkEnd);
+          tokens[fg] = next;
+          // Keep derived status aliases in step with their nudged semantic token.
+          if (fg === "danger" && syncError) tokens["error-ink"] = next;
+          if (fg === "warning" && syncWarn) tokens["warn-ink"] = next;
+          report.adjusted.push(hcSolid ? {token: fg, on: "soft", from: f, to: next} : {token: fg, on: bg, tint: tname, from: f, to: next});
         }
       }
     }
-    Object.assign(tokens, T.accentRoles(tokens));
+    Object.assign(tokens, T.accentRoles(tokens, dark ? "dark" : "light"));
     for (const [fg, bg, min] of CONTRAST) if (tokens[fg] && tokens[bg]) {
       const back = opaque(tokens[bg], tokens.panel);
       const ratio = contrast(opaque(tokens[fg], back), back);
       if (fg === "accent-text" && ratio < min) report.warnings.push("--" + fg + " on --" + bg + " is " + ratio.toFixed(2) + ":1 (needs " + min + ":1).");
       report.contrast.push({token: fg, on: bg, ratio: +ratio.toFixed(2), min});
     }
-    for (const [fg, tint, role, min] of TINT_PAIRS) for (const bg of TINT_SURFACES) if (tokens[fg] && tokens[bg] && tokens[tint]) {
-      const fill = tintBg(bg, tint, role), tname = tintLabel(tint, role);
-      const ratio = contrast(opaque(tokens[fg], fill), fill);
-      if (fg === "accent-text" && ratio < min) report.warnings.push("--" + fg + " on --" + tname + " over --" + bg + " is " + ratio.toFixed(2) + ":1 (needs " + min + ":1).");
-      report.contrast.push({token: fg, on: bg, tint: tname, fill, ratio: +ratio.toFixed(2), min});
+    for (const [fg, tint, role, min] of TINT_PAIRS) {
+      const hcSolid = role === "neutral" && hc;
+      for (const bg of hcSolid ? ["soft"] : TINT_SURFACES) if (tokens[fg] && tokens[bg] && (hcSolid || tokens[tint])) {
+        const fill = tintBg(bg, tint, role), tname = tintLabel(tint, role);
+        const ratio = contrast(opaque(tokens[fg], fill), fill);
+        if (fg === "accent-text" && ratio < min) report.warnings.push("--" + fg + " on --" + tname + " over --" + bg + " is " + ratio.toFixed(2) + ":1 (needs " + min + ":1).");
+        report.contrast.push(hcSolid
+          ? {token: fg, on: "soft", ratio: +ratio.toFixed(2), min}
+          : {token: fg, on: bg, tint: tname, fill, ratio: +ratio.toFixed(2), min});
+      }
     }
     const cv = doc.canvas || {};
     Object.assign(canvas.pcb.system, cv.pcb?.system || {}); Object.assign(canvas.pcb.layers, cv.pcb?.layers || {});
@@ -480,7 +503,7 @@ globalThis.WaffleThemes = (() => {
     if (T.PRESETS[id]) return null;
     const r = resolvedOf(id); if (!r) return null;
     const pcb = {...r.canvas.pcb.system, layers: {...r.canvas.pcb.layers}};
-    return {name: r.name, base: r.base, family: r.family, scheme: r.scheme, tokens: {...r.tokens}, syntax: {...r.syntax}, pcb, sch: {...r.canvas.sch}};
+    return {name: r.name, base: r.base, family: r.family, scheme: r.scheme, hc: r.type === "hc-dark" || r.type === "hc-light", tokens: {...r.tokens}, syntax: {...r.syntax}, pcb, sch: {...r.canvas.sch}};
   }
   function list({family} = {}) {
     const out = [];

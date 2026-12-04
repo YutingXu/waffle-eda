@@ -145,7 +145,7 @@ globalThis.WaffleTheme = (() => {
   // themes ("ext:<extension>/<id>") and the user's own ("user:<id>"). theme-library.js resolves a
   // theme into a full token set plus canvas palettes and registers it here; the ones the settings
   // name are cached in CACHE so the saved theme paints before the first frame (no flash).
-  const CACHE = "atrium.theme.cache";
+  const CACHE = "atrium.theme.cache", CACHE_VERSION = 2;
   const LIBRARY = Object.freeze({ember:["dark","Ember"],fjord:["dark","Fjord"],obsidian:["dark","Obsidian"],clearview:["dark","Clearview"],
     soldermask:["dark","Soldermask"],haze:["light","Haze"],vellum:["light","Vellum"],"hc-light":["light","High Contrast Light"]});
   const OTHER_ID = /^(user|ext):[\w.:/-]{1,120}$/;
@@ -220,19 +220,27 @@ globalThis.WaffleTheme = (() => {
 
   const ACCENT_SURFACES = ["panel", "chrome", "menu-bg", "panel-head", "hover", "raised", "button-hover", "field", "pressed", "layer-on"];
   const TINT_SURFACES = ["panel", "chrome", "panel-head"];
-  function accentForSurfaces(color, palette, ratio, tintAlpha) {
-    const dark = isDarkColor(palette.panel), away = dark ? "#ffffff" : "#000000";
-    const backgrounds = ACCENT_SURFACES.map(key => palette[key]).filter(hex);
-    if (tintAlpha) for (const key of TINT_SURFACES) { const bg = hex(palette[key]); if (bg) backgrounds.push(mix(bg, color, tintAlpha)); }
+  const opaqueOver = (v, under) => { const a = rgba(v); return a && a[3] < 1 && under ? over(v, under) : hex(v); };
+  function accentForSurfaces(color, palette, ratio, tintAlpha, family) {
+    const panel = hex(palette.panel), dark = family ? family === "dark" : isDarkColor(panel), away = dark ? "#ffffff" : "#000000";
+    const backgrounds = [];
+    for (const key of ACCENT_SURFACES) {
+      const bg = opaqueOver(palette[key], panel);
+      if (bg && (key === "panel" || isDarkColor(bg) === dark)) backgrounds.push(bg);
+    }
+    if (tintAlpha) for (const key of TINT_SURFACES) {
+      const bg = opaqueOver(palette[key], panel);
+      if (bg && (key === "panel" || isDarkColor(bg) === dark)) backgrounds.push(mix(bg, color, tintAlpha));
+    }
     let ink = hex(color);
     for (let amount = .04; amount <= 1.0001 && backgrounds.some(bg => contrast(ink, bg) < ratio); amount += .04) {
       ink = mix(color, away, amount);
     }
     return ink;
   }
-  function accentRoles(palette) {
-    const dark = isDarkColor(palette.panel);
-    return {"accent-text":accentForSurfaces(palette.accent, palette, 4.5, dark ? .14 : .12),
+  function accentRoles(palette, family) {
+    const dark = family ? family === "dark" : isDarkColor(palette.panel);
+    return {"accent-text":accentForSurfaces(palette.accent, palette, 4.5, dark ? .14 : .12, dark ? "dark" : "light"),
       "accent-strong":ensureContrast(palette.accent, "#ffffff", 3)};
   }
   function buttonStateFill(fill, ink, amount) {
@@ -374,7 +382,7 @@ globalThis.WaffleTheme = (() => {
     const pcb = hexes(e.pcb, k => k !== "layers" && name(k));
     pcb.layers = hexes(e.pcb?.layers, name);
     return {name: typeof e.name === "string" ? e.name.slice(0, 80) : "", base: e.base, family: e.family === "light" ? "light" : "dark",
-      scheme: e.scheme === "light" ? "light" : "dark", tokens: hexes(e.tokens, k => TOKEN_KEYS.has(k)), syntax: hexes(e.syntax, k => /^[a-z]{2,16}$/.test(k)),
+      scheme: e.scheme === "light" ? "light" : "dark", hc: !!e.hc, tokens: hexes(e.tokens, k => TOKEN_KEYS.has(k)), syntax: hexes(e.syntax, k => /^[a-z]{2,16}$/.test(k)),
       pcb, sch: hexes(e.sch, k => k === "workspace" || k === "paper" || k === "grid")};
   }
   function register(id, e, persist = true) {
@@ -388,11 +396,23 @@ globalThis.WaffleTheme = (() => {
     return entries.get(id) || null;
   }
   function loadCache() {
-    try { const o = JSON.parse(storage?.getItem(CACHE) || "{}"); if (plain(o)) for (const [id, e] of Object.entries(o)) if (isThemeId(id) && !PRESETS[id]) { const c = cleanEntry(e); if (c) entries.set(id, c); } } catch {}
+    entries.clear(); lastCache = null;
+    try {
+      const raw = storage?.getItem(CACHE);
+      if (!raw) return;
+      const o = JSON.parse(raw);
+      let stale = false;
+      if (plain(o)) for (const [id, e] of Object.entries(o)) {
+        if (!isThemeId(id) || PRESETS[id]) continue;
+        if (e?.v !== CACHE_VERSION) { stale = true; continue; }
+        const c = cleanEntry(e); if (c) entries.set(id, c);
+      }
+      if (stale && !entries.size) storage?.removeItem?.(CACHE);
+    } catch {}
   }
   function saveCache() {
     const keep = {};
-    for (const id of new Set([effectivePreset(), settings.preset, settings.systemLight, settings.systemDark])) if (entries.has(id)) keep[id] = entries.get(id);
+    for (const id of new Set([effectivePreset(), settings.preset, settings.systemLight, settings.systemDark])) if (entries.has(id)) keep[id] = {...entries.get(id), v: CACHE_VERSION};
     const text = JSON.stringify(keep);
     if (text === lastCache) return;
     lastCache = text;
@@ -430,7 +450,7 @@ globalThis.WaffleTheme = (() => {
       "accent-btn-ink":d.controlInk, focus:d.focus, primary:d.primary, "primary-line":d.focus, "on-primary":d.onPrimary,
       selection:d.selection, "selection-ink":d.selectionInk, "sel-sub-ink":mix(d.selectionInk, d.selection, .12)});
     for (const [k, v] of Object.entries(s.tokens || {})) out[k] = v;
-    if (Object.keys(out).length) Object.assign(out, accentRoles({...PRESETS[baseOf(id)].tokens, ...out}));
+    if (Object.keys(out).length) Object.assign(out, accentRoles({...PRESETS[baseOf(id)].tokens, ...out}, schemeOf(id)));
     return out;
   }
   // Every token value for a settings object: preset, then accent, then overrides.
@@ -441,7 +461,7 @@ globalThis.WaffleTheme = (() => {
     const d = derive(accentFor(s,id),id);
     out["accent-hover"] = d ? d.hover : mix(out.accent, isDarkColor(hex(out.panel)) ? "#ffffff" : "#000000", .16);
     const all = Object.assign(out, inlineTokens(s));
-    if (!all["accent-text"]) Object.assign(all, accentRoles(all));
+    if (!all["accent-text"]) Object.assign(all, accentRoles(all, schemeOf(id)));
     for (const k of Object.keys(all)) if (k.startsWith("syn-")) delete all[k];
     return all;
   }
@@ -471,12 +491,14 @@ globalThis.WaffleTheme = (() => {
     if (settings.motion === "system") root?.removeAttribute("data-motion");
     else root?.setAttribute("data-motion", settings.motion);
   }
+  const isHighContrast = id => id === "hc" || id === "hc-light" || !!entryOf(id)?.hc;
   function applyRoot() {
     if (!root) return;
     const id = effectivePreset();
     try {
       root.setAttribute("data-theme", baseOf(id));
       if (PRESETS[id]) root.removeAttribute("data-theme-id"); else root.setAttribute("data-theme-id", id);
+      if (isHighContrast(id)) root.setAttribute("data-hc", ""); else root.removeAttribute("data-hc");
       root.setAttribute("data-density", settings.density);
       root.setAttribute("data-ui-font", String(settings.fontSize));
       applyMotion();
@@ -650,7 +672,7 @@ globalThis.WaffleTheme = (() => {
 
   return Object.freeze({
     STORE, FORMAT, PRESETS, PRESET_IDS, ACCENTS, TOKENS, OPTIONAL, SCOPED, SCOPE_SELECTOR, DENSITY, FONT_SIZES, MOTIONS, DEFAULTS,
-    LIBRARY, CACHE, isThemeId, familyOf, baseOf, themeName, register, entry:id => entryOf(id), useResolver(fn) { resolver = typeof fn === "function" ? fn : null; },
+    LIBRARY, CACHE, CACHE_VERSION, isThemeId, isHighContrast, familyOf, baseOf, themeName, register, entry:id => entryOf(id), useResolver(fn) { resolver = typeof fn === "function" ? fn : null; },
     fontRow, appearancePage, get, set, setPreset, toggle, reset, effectivePreset:() => effectivePreset(), tokensFor, inlineTokens, canvasPalette,
     derive, accentRoles, validate, exportJSON, importJSON, parseJSON, onChange, open, run, apply:() => apply("apply"),
     color:Object.freeze({rgba, hex, normalize, luminance, contrast, mix, over, ensureContrast, bestInk}),

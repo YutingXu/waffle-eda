@@ -62,9 +62,30 @@ for(const id of ["light","hc","classic"]){
 
 // Composited tinted badges, counts, avatars and notices meet WCAG AA (4.5:1) over panel, chrome and
 // panel-head across all 12 built-in themes (4 CSS presets + 8 library themes) and all built-in accents.
+// Tint percentages are parsed from the authored CSS and verified against WaffleThemes.TINT_ALPHA.
 {
   require("../../app/shell/prefs-theme-i18n/theme-library.js");
   const L=globalThis.WaffleThemes;
+  const controlsCss=read("controls.css");
+  const parsePct=(block,token)=>{
+    const m=new RegExp("--"+token+":color-mix\\(in srgb,[^,]+?\\s(\\d+(?:\\.\\d+)?)%,\\s*transparent\\)").exec(block);
+    assert.ok(m,"CSS defines color-mix percentage for --"+token);
+    return Number(m[1])/100;
+  };
+  const lightTintStart=themeCss.indexOf(":root:is([data-theme=light],[data-theme=classic]) {");
+  assert.ok(lightTintStart>=0,"theme.css defines light/classic tint override");
+  const lightTintBlock=themeCss.slice(lightTintStart,themeCss.indexOf("}",lightTintStart));
+  for(const [fam,block] of [["dark",rootBlock],["light",lightTintBlock]]){
+    for(const [tok,role] of [["tint-danger","status"],["tint-warning","status"],["tint-success","status"],["tint-info","status"],["tint-insight","status"],["tint-accent","accent"]]){
+      assert.equal(parsePct(block,tok),L.TINT_ALPHA[fam][role],`${fam} --${tok} matches TINT_ALPHA.${fam}.${role}`);
+    }
+  }
+  const btnStart=controlsCss.indexOf(":root:not([data-theme=hc],[data-theme-id=hc-light],[data-hc]) {");
+  assert.ok(btnStart>=0,"controls.css defines --button-face excluding HC themes");
+  const btnPct=parsePct(controlsCss.slice(btnStart,controlsCss.indexOf("}",btnStart)),"button-face");
+  assert.equal(btnPct,L.TINT_ALPHA.dark.neutral,"--button-face matches dark neutral alpha");
+  assert.equal(btnPct,L.TINT_ALPHA.light.neutral,"--button-face matches light neutral alpha");
+
   const INSIGHT={};
   for(const id of T.PRESET_IDS){
     const block=id==="dark"?rootBlock:themeCss.slice(themeCss.indexOf(":root[data-theme="+id+"] {"),themeCss.indexOf("}",themeCss.indexOf(":root[data-theme="+id+"] {")));
@@ -89,7 +110,8 @@ for(const id of ["light","hc","classic"]){
       ["notice-info",t.ink,{tint:t.info,a:alpha.status}],
       ["notice-accent",t.ink,{tint:t.accent,a:alpha.accent}],
       ["avatar-neutral",t.ink,{solid:t.raised}],
-      ["count-danger-strong",t["on-danger"],{solid:t["danger-fill"]}]
+      ["count-danger-strong",t["on-danger"],{solid:t["danger-fill"]}],
+      ["selected-row-badge",t["selection-ink"],{solid:t.selection}]
     ];
     for(const [name,fg,spec] of tones)for(const surf of L.TINT_SURFACES){
       const fill=spec.solid?C.hex(spec.solid):C.mix(t[surf],spec.tint,spec.a);
@@ -106,11 +128,36 @@ for(const id of ["light","hc","classic"]){
     const aa=L.TINT_ALPHA[T.PRESETS[id].family].accent;
     for(const a of T.ACCENTS){
       const t=T.tokensFor({...T.DEFAULTS,preset:id,accent:a.hex,followSystem:false});
+      assert.ok(C.contrast(t["selection-ink"],t.selection)>=4.5,`${id} accent ${a.id} selected-row badge`);
       for(const surf of L.TINT_SURFACES){
         const fill=C.mix(t[surf],t.accent,aa),r=C.contrast(t["accent-text"],fill);
         assert.ok(r>=4.5,`${id} accent ${a.id} on tint-accent/${surf}: ${r.toFixed(2)}:1`);
       }
     }
+  }
+  // accentRoles composites translucent surfaces over panel (does not strip alpha) and follows explicit theme polarity.
+  {
+    const darkPalette={...T.PRESETS.dark.tokens,hover:"#ffffff20",accent:"#0a84ff"};
+    const darkRoles=T.accentRoles(darkPalette,"dark");
+    assert.ok(C.contrast(darkRoles["accent-text"],C.over("#ffffff20",darkPalette.panel))>=4.5,"translucent hover composited over panel");
+    // A light-tinted surface in a dark-polarity theme still uses dark's 14% tint when family="dark".
+    const lightBase={...T.PRESETS.light.tokens,accent:"#104f95"};
+    assert.equal(T.accentRoles(lightBase,"light")["accent-text"],T.accentRoles(lightBase)["accent-text"]);
+  }
+  // Pre-paint cache invalidation: stale unversioned or older-version entries are ignored and purged.
+  {
+    const staleEntry={name:"Haze",base:"light",family:"light",scheme:"light",tokens:{panel:"#efece7",danger:"#b3261e"},syntax:{},pcb:{},sch:{}};
+    const prevResolver=L.entryFor;
+    T.useResolver(null);
+    store.set(T.CACHE,JSON.stringify({haze:staleEntry,"user:old":{...staleEntry,v:1}}));
+    store.set(T.STORE,JSON.stringify({preset:"haze"}));
+    T.useStorage(storage);
+    assert.equal(T.entry("haze"),null,"unversioned stale cache entry is ignored");
+    assert.equal(T.entry("user:old"),null,"v1 stale cache entry is ignored");
+    assert.equal(store.has(T.CACHE),false,"stale cache key is purged when no current-version entries remain");
+    T.useResolver(prevResolver);
+    store.delete(T.STORE);
+    T.useStorage(storage);
   }
 }
 

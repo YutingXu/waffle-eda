@@ -6,7 +6,7 @@
 /* Secondary buttons: a soft fill of the ink colour with ink text and no outline, so they sit in any
    surface without drawing a box. The label identifies the control (WCAG 1.4.11), so the outline is
    kept only where contrast is the point: the high-contrast themes and forced colours. */
-:root:not([data-theme=hc],[data-theme-id=hc-light]) {
+:root:not([data-theme=hc],[data-theme-id=hc-light],[data-hc]) {
   --button-face:color-mix(in srgb, var(--ink) 9%, transparent);
   --button-face-hover:color-mix(in srgb, var(--ink) 14%, transparent);
   --button-secondary-hover:color-mix(in srgb, var(--ink) 16%, transparent);
@@ -677,7 +677,7 @@ p:where(.ui-dialog-body),:where(.ui-dialog-body,.work-dialog,.message-dialog) p 
 
 /* One face per component, everywhere (2026-11-22 beta pass). The high-contrast themes keep their
    outlined faces; these rules only soften the ordinary themes. */
-:root:not([data-theme=hc],[data-theme-id=hc-light]) {
+:root:not([data-theme=hc],[data-theme-id=hc-light],[data-hc]) {
   /* Segmented control: a soft track; the chosen segment is raised, not outlined or blue. */
   & .ui-segmented {gap:2px;padding:2px;border-radius:var(--chrome-control-radius);background:var(--button-face)}
   & .ui-segmented > .ui-segment:is(button,label) {--ui-seg-fill:light-dark(var(--field),var(--raised));min-height:calc(var(--ui-control-height) - 4px);margin:0;border-color:transparent;border-radius:var(--r-md);background:transparent;color:var(--muted);font-weight:var(--fw-medium)}
