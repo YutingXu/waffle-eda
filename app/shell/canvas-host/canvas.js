@@ -54,24 +54,34 @@ globalThis.WaffleCanvas = (() => {
   // A change outside the items that can change what a part's footprint names: the library, and the
   // layer stack (a mirrored footprint is read against the board's inner layers, pcb-appearance.js).
   const changesFootprints=o=>o.library||o.keys.has("stackup")||o.keys.has("*");
+  const copperLists=new WeakMap();
   // env ({project}): the document is the editor's own. Its layers are then kept from edit to edit by
   // the change summary (edit-summary.js) and the board is not read again after each one.
   function routingLayers(doc,defs,env) {
-    const names=new Set(["Top","Bottom"]),add=name=>names.add(name);
-    // A stored layer stack lists every copper layer, used or not.
-    for(const key of globalThis.WaffleStackup?.stored(doc)?.layers.map(l=>l.key).filter(Boolean)||[])names.add(key);
     const E=env&&globalThis.WaffleEditSummary;
+    let state=null;
     if(E){
       const library=globalThis.WaffleUndoStore?.libraryVersion?.();
       if(library!==footprintCopperAt){footprintCopper=new WeakMap();footprintCopperAt=library;}
       copperTally??=E.tally({keys:(item,d,f,count)=>copperNames(item,d,f,count,footprintCopper),outside:changesFootprints});
-      for(const name of copperTally.read(doc,{defs,project:env.project}).counts.keys())names.add(name);
-    }else{
+      state=copperTally.read(doc,{defs,project:env.project});
+      // The same list for as long as the board uses the same layers: a reader sees by it that nothing moved.
+      // (A changed layer stack starts the tally again, changesFootprints.)
+      const kept=state.kept&&copperLists.get(doc);
+      if(kept&&kept.state===state&&kept.version===state.version)return kept.list;
+    }
+    const names=new Set(["Top","Bottom"]),add=name=>names.add(name);
+    // A stored layer stack lists every copper layer, used or not.
+    for(const key of globalThis.WaffleStackup?.stored(doc)?.layers.map(l=>l.key).filter(Boolean)||[])names.add(key);
+    if(state)for(const name of state.counts.keys())names.add(name);
+    else{
       if(env&&!summaryAsked){summaryAsked=true;globalThis.WaffleLazy?.need?.("WaffleEditSummary")?.catch?.(()=>{});}
       const memo=new Map();
       for(const item of doc.items)copperNames(item,doc,defs,add,memo);
     }
-    return [...names].sort((a,b)=>copperIndex(a)-copperIndex(b));
+    const list=[...names].sort((a,b)=>copperIndex(a)-copperIndex(b));
+    if(state?.kept)copperLists.set(doc,{state,version:state.version,list});else if(state)copperLists.delete(doc);
+    return list;
   }
   function canContact(item,parent,opts) {
     const declared=layerOf(parent,item);

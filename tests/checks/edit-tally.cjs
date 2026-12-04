@@ -32,6 +32,7 @@ function setup(seed) {
     ["remove graphic", () => { const g = pick(r, kinds("graphic")); if (!g) return undefined; doc.items.splice(doc.items.indexOf(g), 1); }],
     ["graphic layer", () => { const g = pick(r, kinds("graphic")); if (!g) return undefined; g.layer = pick(r, ["Mechanical 3", "Bottom Silk", "Keepout", "Top"]); }],
     ["many", () => { for (let k = 0; k < 10; k++) { const t = pick(r, kinds("track")); t.net = pick(r, NETS); t.layer = pick(r, ["Top", "Bottom", "Inner 1"]); } }],
+    ["move part", () => { const p = pick(r, kinds("part")); p.x += 1 + r(); p.angle = pick(r, [0, 90, 180, 270]); }],
     ["part parameter class", () => { const p = pick(r, kinds("part")); p.parameters = {...p.parameters, "Component Class": pick(r, ["Analog", "Power", "Analog, Fast"])}; }],
     ["outline", () => { doc.outline = [[0, 0], [60 + r(), 0], [60, 40], [0, 40]]; }],
     ["refill", () => { doc.pcbDrawing = {...doc.pcbDrawing, pours: [{polygon: "p", net: "GND", layer: "Top", bounds: [0, 0, 1, 1], count: Math.floor(r() * 9), data: "x"}]}; }],
@@ -52,7 +53,10 @@ function setup(seed) {
     // "same": the bytes did not change. The journal may still have recorded something (a container
     // replaced by an equal one), so nothing is claimed about such a step.
     const kind = now[0] !== was[0] ? "outside" : changed.some(i => i.kind === "part") ? "parts" : changed.length ? "items" : now[2] !== was[2] ? "refill" : "same";
-    return {name, kind};
+    // classes: a part came or went, or the fields a part's automatic classes are read from changed.
+    const brings = t => { const p = t && JSON.parse(t); return p?.kind === "part" ? JSON.stringify([p.link, p.def, p.parameters, !!p.ref]) : ""; };
+    const classes = changed.some(i => brings(was[1].get(i)) !== brings(now[1].get(i)));
+    return {name, kind, classes};
   }
   return {S, doc, project, r, step, env: {defs, project}};
 }
@@ -121,7 +125,7 @@ test("routing layers, other layers and class names are kept from edit to edit an
   let roomReads = 0;
   // (component-classes.js reads the rooms once each time it works the classes out.)
   WaffleRooms = {...WaffleRooms, list: doc => { roomReads++; return rooms(doc); }};
-  const told = {items: 0, parts: 0, outside: 0, refill: 0, same: 0};
+  const told = {items: 0, parts: 0, outside: 0, refill: 0, same: 0, moved: 0, sameList: 0};
   for (let seed = 21; seed <= (quick ? 23 : 28); seed++) {
     const T = setup(seed), {doc, project} = T;
     let rev = 0;
@@ -129,9 +133,10 @@ test("routing layers, other layers and class names are kept from edit to edit an
     const others = () => { const names = new Set(["Silk", "Multi", "Mechanical", "Keepout"]), other = l => l && WafflePCBAppearance.index(l) < 0;
       for (const i of doc.items) { if (other(i.layer)) names.add(i.layer); if (i.kind === "part") { const fp = defs.get(i.def)?.footprint; for (const x of [...fp?.shapes || [], ...fp?.pads || []]) if (other(x.layer)) names.add(x.layer); } }
       return sorted(names); };
-    C.routingLayers(doc, defs, {project}); LB.otherLayers(host); CC.names(doc, project);
+    let lastLayers = C.routingLayers(doc, defs, {project});
+    LB.otherLayers(host); CC.names(doc, project);
     for (let k = 1; k <= (quick ? 100 : 250); k++) {
-      const {name, kind} = T.step(), label = "seed " + seed + " step " + k + " (" + name + ")";
+      const {name, kind, classes} = T.step(), label = "seed " + seed + " step " + k + " (" + name + ")";
       rev++; told[kind]++;
       const tallies = E.stats().tallies, reads = roomReads;
       const layers = C.routingLayers(doc, defs, {project}), other = LB.otherLayers(host), names = CC.names(doc, project);
@@ -142,6 +147,11 @@ test("routing layers, other layers and class names are kept from edit to edit an
       // Items changed, with or without a refill: nobody reads the board. Parts changed: only the classes do.
       if (kind === "items" || kind === "refill") assert.deepEqual([counted, worked], [0, 0], label + ": no reader read the board");
       if (kind === "parts") assert.equal(counted, 0, label + ": the layer tallies followed the parts");
+      // A part that brings the same classes as before (it moved, it turned) leaves the names alone.
+      if (kind === "parts" && !classes) { assert.equal(worked, 0, label + ": the classes were not worked out again"); told.moved++; }
+      // The same list while the board uses the same layers: a reader compares it by identity.
+      if (kind !== "outside" && layers.join() === lastLayers.join()) { assert.equal(layers, lastLayers, label + ": the same list of layers"); told.sameList++; }
+      lastLayers = layers;
     }
   }
   // Named cases, with the answer written out.
@@ -169,7 +179,7 @@ test("routing layers, other layers and class names are kept from edit to edit an
     assert.ok(names().includes("Hand made") && !names().includes("scribble"));
   }
   WaffleRooms = {...WaffleRooms, list: rooms};
-  assert.ok(told.items > 60 && told.parts > 40 && told.outside > 20 && told.refill > 2, JSON.stringify(told));
+  assert.ok(told.items > 60 && told.parts > 40 && told.outside > 20 && told.refill > 2 && told.moved > 20 && told.sameList > 100, JSON.stringify(told));
   console.log("  steps by kind: " + JSON.stringify(told));
 });
 
@@ -219,6 +229,28 @@ test("a board's stored rules are compiled once between two edits", () => {
   globalThis.WaffleNavHost = {drag: () => ({kind: "move"})};
   try { assert.notEqual(R.compiled(doc, o), settled, "while a drag moves objects"); } finally { delete globalThis.WaffleNavHost; }
   assert.equal(R.compiled(doc, o), settled);
+});
+
+test("a collapsed overview is kept for as long as what it shows of the board stands", () => {
+  const T = setup(71), {doc, project} = T, record = () => { U.touch(project); U.sync(project); };
+  const via = doc.items.find(i => i.kind === "via"), part = doc.items.find(i => i.kind === "part");
+  // What the editor passes: the counts and class names the overview shows (editor.js overviewFacts).
+  const facts = () => { const c = U.documentItems(doc, project).counts; return [c.get("part") || 0, c.get("track") || 0, CC.names(doc, project).join("\n")]; };
+  let stamp = U.trackOverview(doc, project, null, facts(), true);
+  assert.equal(stamp.keep, false, "nothing to keep at first");
+  const next = (reuse = true) => stamp = U.trackOverview(doc, project, stamp, facts(), reuse);
+  assert.equal(next().keep, true, "no edit");
+  via.x += 1; record(); assert.equal(next().keep, true, "a via moved");
+  part.x += 1; part.angle = 90; record(); assert.equal(next().keep, true, "a part moved and turned");
+  doc.items.push({id: "ov-via", kind: "via", x: 1, y: 1, net: "", layer: "Multi", diameter: .6, drill: .3}); record(); assert.equal(next().keep, true, "a via added");
+  doc.items = doc.items.filter(i => i.id !== "ov-via"); record(); assert.equal(next().keep, true, "and removed, the list replaced");
+  doc.items.push({id: "ov-track", kind: "track", points: [[0, 0], [1, 1]], width: .2, layer: "Top", net: ""}); record(); assert.equal(next().keep, false, "a track added: the count shown moves");
+  assert.equal(next().keep, true);
+  part.parameters = {...part.parameters, "Component Class": "Overview only"}; record(); assert.equal(next().keep, false, "a class name appears");
+  assert.equal(next().keep, true);
+  doc.outline = [[0, 0], [61, 0], [61, 41], [0, 41]]; record(); assert.equal(next().keep, false, "the outline");
+  assert.equal(next().keep, true);
+  assert.equal(next(false).keep, false, "a caller that does not ask to keep it");
 });
 
 console.log(passed + " tests passed");

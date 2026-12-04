@@ -408,11 +408,17 @@ globalThis.WaffleCamera = (() => {
   // ---------------------------------------------------------------- last alert
   // The newest DRC/ERC message with a place, or the last edit, whichever came later.
   let lastEdit = null;
+  // The host finds its selection by an index of the document's items; a host without one reads the list.
+  function selectedOf(H, d) {
+    if (H.selectedItems) return H.selectedItems();
+    const sel = new Set(H.selection?.() || []);
+    return sel.size ? d.items.filter(i => sel.has(i.id)) : [];
+  }
   function noteEdit() {
     const H = host(); if (!H?.doc) return;
-    const d = H.doc(), sel = new Set(H.selection?.() || []), C = globalThis.WaffleNavCommon;
+    const d = H.doc(), C = globalThis.WaffleNavCommon;
     let box = null;
-    if (sel.size && C?.itemBox) for (const i of d.items) if (sel.has(i.id)) { const b = C.itemBox(d, H.defs(), i); if (b) box = box ? C.union(box, b) : b; }
+    if (C?.itemBox) for (const i of selectedOf(H, d)) { const b = C.itemBox(d, H.defs(), i); if (b) box = box ? C.union(box, b) : b; }
     const p = H.pointer?.();
     if (!box && p) box = [p[0], p[1], p[0], p[1]];
     if (box) lastEdit = {doc: d.id, box, time: Date.now()};

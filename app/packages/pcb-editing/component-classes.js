@@ -48,21 +48,34 @@ globalThis.WaffleComponentClasses = (() => {
     }
     return out;
   }
+  // What a board part's automatic classes are read from: the library, and the schematic parts by link
+  // (their sheet and their parameters).
+  function sources(project, o = {}) {
+    const defs = o.defs || new Map((project?.library || []).map(d => [d.id, d])), sheetOf = new Map(), schPart = new Map();
+    for (const d of project?.documents || []) if (d.kind === "schematic") for (const p of d.items) if (p.kind === "part" && str(p.link)) {
+      if (!sheetOf.has(p.link)) sheetOf.set(p.link, d.name); if (!schPart.has(p.link)) schPart.set(p.link, p);
+    }
+    return {defs, sheetOf, schPart};
+  }
+  // The class names one part brings by itself (its sheet and its Class parameters), as list() reads them.
+  function brings(p, K) {
+    if (p?.kind !== "part" || !str(p.ref) || !p.ref) return "";
+    const key = linkKey(p.link), sheet = K.sheetOf.get(key), sp = K.schPart.get(key);
+    const out = new Set(paramClasses(K.defs.get(p.def)?.parameters, sp ? K.defs.get(sp.def)?.parameters : null, sp?.parameters, p.parameters));
+    if (sheet) out.add(sheet);
+    return [...out].sort().join("\n");
+  }
   // Every class on the board: [{name, source:"user"|"sheet"|"room"|"parameter", members:[ref]}]
   // sorted by name. o.rooms === false leaves room classes out (rooms.js asks that way, so a room
   // scoped by a class never depends on itself). o.auto === false gives the user classes only.
   function list(doc, project, o = {}) {
     if (!doc || doc.kind !== "pcb") return [];
-    const out = [], defs = o.defs || new Map((project?.library || []).map(d => [d.id, d]));
+    const out = [];
     const refs = new Set(parts(doc).map(p => p.ref));
     for (const [name, members] of Object.entries(obj(doc.componentClasses) ? doc.componentClasses : {}))
       out.push({name, source: "user", members: [...new Set(members)].sort(natural)});
     if (o.auto === false) return out.sort((a, b) => natural(a.name, b.name));
-    // Schematic parts by link: their sheet and their parameters.
-    const sheetOf = new Map(), schPart = new Map();
-    for (const d of project?.documents || []) if (d.kind === "schematic") for (const p of d.items) if (p.kind === "part" && str(p.link)) {
-      if (!sheetOf.has(p.link)) sheetOf.set(p.link, d.name); if (!schPart.has(p.link)) schPart.set(p.link, p);
-    }
+    const {defs, sheetOf, schPart} = o.sources || sources(project, o);
     const sheets = new Map(), params = new Map();
     for (const p of parts(doc)) {
       const key = linkKey(p.link), sheet = sheetOf.get(key);
@@ -98,15 +111,17 @@ globalThis.WaffleComponentClasses = (() => {
     for (const c of list(doc, project, {...o, order: false})) { if (!m.has(c.name)) m.set(c.name, new Set()); for (const r of c.members) m.get(c.name).add(r); }
     return m;
   }
-  // The class names after an edit that changed no part and nothing outside the items are the names
-  // before it: the change summary (edit-summary.js) says so without reading the board.
+  // The class names after an edit are the names before it when nothing outside the items changed and
+  // every part it changed brings the same names as before: the change summary (edit-summary.js) gives
+  // each changed part as it was and as it is, and the board is not read.
   const namesKept = new WeakMap();
   let summaryAsked = false;
-  function namesChanged(S) {
+  function namesChanged(S, K) {
     const o = S.outside;
     if (o.library || o.project || o.parameters || o.documents) return true;
     for (const k of o.keys) if (k !== "pcbDrawing" && k !== "lengthTuning") return true;
-    for (const x of S.objects.values()) if (x.was?.kind === "part" || x.now?.kind === "part") return true;
+    for (const x of S.objects.values())
+      if ((x.was?.kind === "part" || x.now?.kind === "part") && brings(x.was?.item, K) !== brings(x.now?.item, K)) return true;
     return false;
   }
   function names(doc, project, o) {
@@ -118,10 +133,10 @@ globalThis.WaffleComponentClasses = (() => {
     const env = {project}, kept = namesKept.get(doc);
     if (kept && kept.project === project) {
       const S = E.of(doc, kept.cursor, env);
-      if (S && S.outside && !namesChanged(S)) { kept.cursor = S.cursor; return kept.names.slice(); }
+      if (S && S.outside && !namesChanged(S, kept.sources)) { kept.cursor = S.cursor; return kept.names.slice(); }
     }
-    const at = E.cursor(doc, env), list = [...map(doc, project, o).keys()];
-    if (at?.stamp) namesKept.set(doc, {cursor: at, project, names: list}); else namesKept.delete(doc);
+    const at = E.cursor(doc, env), from = sources(project), list = [...map(doc, project, {sources: from}).keys()];
+    if (at?.stamp) namesKept.set(doc, {cursor: at, project, names: list, sources: from}); else namesKept.delete(doc);
     return list.slice();
   }
   const has = (doc, project, name, ref, o) => !!map(doc, project, o).get(name)?.has(ref);

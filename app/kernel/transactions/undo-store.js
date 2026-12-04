@@ -1254,13 +1254,12 @@ globalThis.WaffleUndoStore = (() => {
     if (after === "part") { entry.parts.set(id, item); entry.components = null; }
     else if (entry.parts.delete(id)) entry.components = null;
   }
-  // A collapsed board overview can survive an unchanged revision or a geometry-only track edit.
+  // A collapsed board overview survives every revision that leaves what it shows as it is. What it shows of
+  // the items (their counts, the class names) is among the caller's inputs: no edit is classified here.
   function trackOverview(doc, project, previous, inputs, reuse) {
     const v = documentVersions(doc, project); if (!v) return null;
-    const key = [doc, doc.items, project, v.floor, v.outer, v.library, v.project, v.parameters, v.assembly, ...inputs];
-    const keep = reuse && previous?.key?.every((value, i) => key[i] === value) &&
-      (previous.seq === v.seq || onlyRecordedItemUpdates(doc, previous.seq, (a, b) => a.kind === "track" &&
-        b.kind === a.kind && a.id === b.id && a.layer === b.layer && a.net === b.net));
+    const key = [doc, project, v.floor, v.outer, v.library, v.project, v.parameters, ...inputs];
+    const keep = !!reuse && previous?.key?.length === key.length && key.every((value, i) => previous.key[i] === value);
     return {key, seq: v.seq, keep};
   }
   // One record forward (dir 1) or backward (dir -1), on the live project and the shadow alike.

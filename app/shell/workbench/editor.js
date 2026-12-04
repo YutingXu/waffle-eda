@@ -375,10 +375,16 @@
     return members||emptyHighlightMembers;
   }
   // Keep the definition index stable across item edits. Library changes and outer journal records invalidate it.
-  let defsKey=null,defsOuter,observedLibraryStore=null;
+  let defsKey=null,defsOuter,defsTold,observedLibraryStore=null;
   function libraryKey(){const L=project.library,k=[project,L,L.length];for(const d of L)k.push(d,d?.id,d?.footprint,d?.symbol);return k;}
   function syncDefinitionIndex(store,force){
-    const key=libraryKey(),outer=store?.outer?.();
+    // The journal counts the library's changes. While its count stands and nothing is unrecorded, the
+    // library is the one indexed, and it is not read again.
+    const outer=store?.outer?.(),L=project.library;
+    const told=store?.libraryVersion&&store.root?.()===project&&!store.unrecorded?.()?store.libraryVersion():undefined;
+    if(force!==true&&defs&&told!==undefined&&told===defsTold&&defsKey&&defsKey[0]===project&&defsKey[1]===L&&defsKey[2]===L.length){defsOuter=outer;return;}
+    defsTold=told;
+    const key=libraryKey();
     if(force===true||!defs||!defsKey||defsOuter!==outer||key.length!==defsKey.length||key.some((value,i)=>value!==defsKey[i]))
       defs=new Map(project.library.map(d=>[d.id,d]));
     defsKey=key;defsOuter=outer;
@@ -492,7 +498,7 @@
     if (!source && globalThis.WaffleWorkbench?.reviewScope?.(project,revision,scopeStep)) {if(folder())UNDO?.record(project,[]);else UNDO?.touch(project,[]);}
     dirtyState(folder()?folder().dirty:true);refreshDefs(false,source!=="pours");
     if(!folder())globalThis.WaffleAutosave?.schedule();
-    refresh(!source);editPipeline?.resume();globalThis.WaffleExtensions?.notify("documentChanged");navEmit("change",{source});
+    refreshEdited(!source);editPipeline?.resume();globalThis.WaffleExtensions?.notify("documentChanged");navEmit("change",{source});
     if(clearNet)navEmit("highlight");
     trace?.commit(started,performance.now());
   }
@@ -677,11 +683,22 @@
     lastToolTitleKind=kind;lastToolTitle=tool;
   }
   function syncToolCursor(){canvas.style.cursor=tool==="pan"?"var(--ui-cursor-pan)":tool==="select"?"default":"crosshair";}
-  function syncTools(){pcbEdit?.sync?.();const h=globalThis.WaffleCollabLive?.historyAvailability?.();
-    selectComponent();syncLayerControl();
+  // edited: the call follows an edit that changed only objects (refreshEdited). The controls are then those
+  // of the last sync, and they are visited again only when a state they show has moved since.
+  let toolState=null,layerState=null;
+  function syncTools(edited=false){if(!edited)pcbEdit?.sync?.();const h=globalThis.WaffleCollabLive?.historyAvailability?.();
+    selectComponent();
+    // What the layer control shows: the lists are the same objects for as long as the board uses the same layers.
+    const layersNow=()=>pcb()&&globalThis.WafflePCBLayerBar?[currentLayers(),WafflePCBLayerBar.otherLayers(navHost),layer,layerMode,viewportVisible,[...hidden].join("\n")]:null;
+    const layers=edited&&layerState&&layersNow();
+    if(!layers||layers.some((v,i)=>v!==layerState[i])){syncLayerControl();layerState=layersNow();}
     toolControls??=actionSelector(["select","pan","route","via","label","junction","split-wire","measure","grid","library",
       "toggle-left","toggle-right","undo","redo","close-project","rotate","delete","layer-mode","copy","cut","duplicate","paste"]);
-    const board=pcb(), item=active();
+    const board=pcb(), item=active(),classes=document.body.classList;
+    const state=[tool,grid,classes.contains("hide-left"),classes.contains("hide-right"),h?h.undo:!!history.length,h?h.redo:!!future.length,
+      starter,!!pending,selectedIds.size,item?.kind,!!board,layerMode,doc().kind].join("|");
+    if(edited&&state===toolState)return;
+    toolState=state;
     for(const n of document.querySelectorAll(toolControls)){
       const a=n.dataset.action;
       if(["select","pan","route","via","label","junction","split-wire","measure","grid","library"].includes(a))chromeAttribute(n,a==="grid"&&n.getAttribute("role")==="menuitemcheckbox"?"aria-checked":"aria-pressed",String(a==="grid"?grid:a==="library"?tool==="place":tool===a));
@@ -898,15 +915,31 @@
     if(backgroundInspect&&draftInInspector($("inspector"))){holdInspector($("inspector"));return;}
     inspectorHeld=false;
     const panel=$("inspector"),d=doc(),overview=pcb()&&tool==="select"&&!selectedIds.size&&!globalThis.WafflePCBDraw?.session;
-    inspectorStamp=overview&&globalThis.WaffleUndoStore?.trackOverview?.(d,project,inspectorStamp,
+    const facts=overview&&overviewFacts(d);
+    inspectorStamp=facts&&globalThis.WaffleUndoStore?.trackOverview?.(d,project,inspectorStamp,
       [defs,unit(),globalThis.WaffleBoardShape,globalThis.WaffleComponentClasses,globalThis.WaffleRooms,
-        pcbEdit,JSON.stringify(globalThis.WafflePCBEdit?.filters?.pcb)],
+        pcbEdit,JSON.stringify(globalThis.WafflePCBEdit?.filters?.pcb),...facts],
       // The Links section joins the built panel on its own and reads no board geometry: open, it holds nothing back.
       reuseOverview&&!panel.querySelector("details[open]:not(.intel-links)"));
     if(inspectorStamp?.keep)return;
     const focused=document.activeElement,filter=panel.contains(focused)&&focused.getAttribute("data-selection-kind");
     inspectBody(panel);gitBlameLine();if(selected&&selectedIds.size===1&&!pcb())globalThis.WaffleConnectionPreview?.properties(panel,d,active());
     if(filter&&document.activeElement===document.body)panel.querySelector(`[data-selection-kind="${filter}"]`)?.focus({preventScroll:true});
+  }
+  // What a board's collapsed overview shows of its objects. While these stand, an edit leaves the panel as it is.
+  function overviewFacts(d){
+    const counts=documentItems(d)?.counts;if(!counts)return null;
+    const parts=counts.get("part")||0;
+    return [parts,counts.get("track")||0,
+      !parts&&project.documents.some(x=>x.kind==="schematic"&&x.items.some(i=>i.kind==="part")),
+      globalThis.WaffleComponentClasses?.names?.(d,project).join("\n")??""];
+  }
+  // The selected objects, found by the journal's index of the document's items (the list is read only
+  // when the index does not have them all, as before an added object is recorded).
+  function selectedItems(){
+    const d=doc(),byId=selectedIds.size?documentItems(d)?.byId:null,out=[];
+    if(byId)for(const id of selectedIds){const i=byId.get(id);if(i)out.push(i);}
+    return out.length===selectedIds.size?out:d.items.filter(i=>selectedIds.has(i.id));
   }
   function gitBlameLine(){const H=globalThis.WaffleHost,L=globalThis.WaffleLazy;if(!(H?.gitQuery&&H.folderGitGrant||H?.historyQuery&&H.historyPath)||!L||selectedIds.size>1)return;const item=active(),panel=$("inspector");if(!item||!panel)return;
     (globalThis.WaffleBlame?Promise.resolve():L.need("WaffleBlame")).then(()=>{if(active()===item&&panel.isConnected)globalThis.WaffleBlame?.inspector(panel,navHost,item);},()=>{});}
@@ -1032,6 +1065,22 @@
     if(kind&&kind.textContent!==kindLabel)kind.textContent=kindLabel;
     if(structure)renderExplorer();
     renderComponents();inspect(reuseOverview);syncTools();if(structure)syncSplit();draw();}
+  // After a recorded edit the change summary (edit-summary.js) says what it changed. An edit that changed
+  // only objects of the open document leaves the tabs, the explorer, the menus and the split as they are;
+  // the parts list, Properties and the tool controls each redo only what they show of the change.
+  let chromeAt=null,summaryAsked=false;
+  function editedObjectsOnly(){
+    const E=globalThis.WaffleEditSummary,d=doc(),was=chromeAt;
+    if(!E){chromeAt=null;if(!summaryAsked){summaryAsked=true;globalThis.WaffleLazy?.need?.("WaffleEditSummary")?.catch?.(()=>{});}return false;}
+    const env={project,defs},S=was&&was.doc===d&&was.project===project?E.of(d,was.cursor,env):null;
+    const cursor=S?S.cursor:E.cursor(d,env);
+    chromeAt=cursor?.stamp?{doc:d,project,cursor}:null;
+    return !!S?.outside&&!S.outside.any;
+  }
+  function refreshEdited(reuseOverview){
+    if(!editedObjectsOnly()){refresh(reuseOverview);return;}
+    renderComponents();inspect(reuseOverview);syncTools(true);draw();
+  }
   function placeLinked(def){const part=focusedPart||swapFootprint,board=A.preferredDocument(project,"pcb",current);if(!board){info("Add a board layout first.");return;}selectDocument(board.id);beginPlace(def,part);swapFootprint=null;}
   let schPlacementClicks=null;
   const prepareSchPlacement=()=>globalThis.WaffleSchPlace?null:globalThis.WaffleLazy?.need("WaffleSchPlace");
@@ -2701,7 +2750,7 @@
     authoredRevision:()=>authoredRevision,afterWorkspaceGesture,
     folderProject:folder,saveAll:o=>save({...o,all:true}),savedWritePending:()=>folderPending,
     requireProjectClosure:o=>folder()?.requireClosure(o)||Promise.resolve(project),
-    selection:()=>[...selectedIds],fieldFocus,tool:()=>tool,
+    selection:()=>[...selectedIds],selectedItems,fieldFocus,tool:()=>tool,
     // The tool buttons' pressed, disabled, hidden and named states, as after an action (bars.js redraws the Active Bar).
     syncTools:()=>{syncToolTitles(true);syncTools();},units:unit,info,edit,act,executeKey,revealInspector,prepareWorkbench,
     // A transparent native window is occluded until its first frame is ready.
@@ -2751,8 +2800,8 @@
       refresh();
     },
     select(ids,primary=null,{afterMenu=false}={}){
-      const owner=doc(),have=new Set(owner.items.map(i=>i.id));
-      assignSelection(ids.filter(id=>have.has(id)),primary);selectComponent();inspect();syncTools();
+      const owner=doc(),byId=documentItems(owner)?.byId;
+      assignSelection(ids.filter(id=>byId?.has(id)||owner.items.some(i=>i.id===id)),primary);selectComponent();inspect();syncTools();
       if(!afterMenu){draw();return;}
       // A warm menu is ready to paint. Submit the selection's canvas update on
       // the following frame, provided the same pane and selection still own it.
