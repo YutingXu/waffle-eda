@@ -1342,8 +1342,8 @@ globalThis.WaffleLibraryDockUI = (() => {
       const ids = P.ctx.selection?.() || [];
       if (ids.length !== 1) return;
       const p = project();
-      let item = null;
-      for (const d of p.documents) { item = d.items.find(i => i.id === ids[0]); if (item) break; }
+      let item = null, owner = null;
+      for (const d of p.documents) { item = d.items.find(i => i.id === ids[0]); if (item) { owner = d; break; } }
       const def = item?.kind === "part" && p.library.find(d => d.id === item.def);
       const sym = def?.symbol;
       if (!sym || !((sym.parts || 1) > 1 || sym.alternate)) return;
@@ -1352,20 +1352,23 @@ globalThis.WaffleLibraryDockUI = (() => {
       for (let g = 1; g <= (sym.parts || 1); g++) {
         gateBar.append(k.chip(String.fromCharCode(64 + g), {
           pressed: (item.unit || item.part || 1) === g,
-          onToggle: () => run(() => { item.unit = g; delete item.part; }, item.ref + " now shows gate " + String.fromCharCode(64 + g))
+          onToggle: () => run(() => { item.unit = g; delete item.part; }, item.ref + " now shows gate " + String.fromCharCode(64 + g), [{doc: owner, items: [item]}])
         }));
       }
       if (sym.alternate) {
         gateBar.append(k.chip("De Morgan", {
           pressed: !!item.alt,
-          onToggle: () => run(() => { item.alt = !item.alt; if (!item.alt) delete item.alt; }, null)
+          onToggle: () => run(() => { item.alt = !item.alt; if (!item.alt) delete item.alt; }, null, [{doc: owner, items: [item]}])
         }));
       }
     }
 
     function reviewUpdates(entries) { return review(P.ctx, api, entries, {current: guard(null), libs, done: () => render()}); }
 
-    function run(fn, message) { try { P.ctx.edit(fn); if (message) P.ctx.info?.(message); render(); } catch (e) { P.ctx.info?.(e.message); } }
+    // touched: what fn changes, for the undo journal (nothing said: the whole project is compared).
+    function run(fn, message, touched) { try { P.ctx.edit(fn, undefined, touched); if (message) P.ctx.info?.(message); render(); } catch (e) { P.ctx.info?.(e.message); } }
+    // A definition added, copied or removed: the library, and the project fields that follow it (families, a hoisted 3D model).
+    const LIBRARY = [{fields: true}, {library: true}];
     const kindFor = def => currentKind() === "pcb" && def.footprint ? "pcb" : def.symbol ? "schematic" : "pcb";
     function placeEntry(lib, def, kind = kindFor(def)) { if (lib) placeFromSource(lib, def, kind); else place(def, kind); }
     function currentDefinition(id) {
@@ -1383,9 +1386,9 @@ globalThis.WaffleLibraryDockUI = (() => {
       const def = currentDefinition(id);
       if (def) (kind === "pcb" || (!kind && !def.symbol && def.footprint) ? api.openFootprintEditor : api.openSymbolEditor)(P.ctx, def);
     }
-    function duplicate(def) { run(() => { P.selected = api.duplicate(project(), def).id; }, "Duplicated " + def.name); }
+    function duplicate(def) { run(() => { P.selected = api.duplicate(project(), def).id; }, "Duplicated " + def.name, LIBRARY); }
     function remove(def) {
-      try { run(() => api.remove(project(), def.id), def.name + " deleted"); P.selected = null; }
+      try { run(() => api.remove(project(), def.id), def.name + " deleted", LIBRARY); P.selected = null; }
       catch (e) { P.ctx.info?.(e.message); }
     }
     const listCommands = {edit: editSelected, duplicate, remove};
@@ -1401,7 +1404,7 @@ globalThis.WaffleLibraryDockUI = (() => {
       const p = project(), linked = p.library.find(d => api.linksEntry(lib, d.libraryRef, def.id));
       if (linked) return linked;
       let exact;
-      run(() => { exact = api.addFromLibrary(lib, def, p); }, def.name + " added to the project from " + lib.name);
+      run(() => { exact = api.addFromLibrary(lib, def, p); }, def.name + " added to the project from " + lib.name, LIBRARY);
       return exact;
     }
     function placeFromSource(lib, def, kind) {
