@@ -49,6 +49,8 @@ if (typeof module!=="undefined" && typeof require==="function") {
 //   WaffleQuery.ruleMatcher(text, env)           -> rule object {net, span, layer, component} -> boolean
 //   WaffleQuery.fromItem(doc, item)              -> a query that matches objects like this one
 //   WaffleQuery.headless(project, args)          -> MCP `query` result
+//   WaffleQuery.targets(project, doc, where, o)  -> {where, document_id, ids, count} for an edit, or throws
+//   WaffleQuery.resolved(hits)                   -> {resolved_ids, resolved_count, where} for a command result
 // UI: WaffleQuery.toggle(), apply(text, modes), applyIds(docId, ids, subs, modes), clear().
 globalThis.WaffleQuery = (() => {
   const A = () => globalThis.Waffle;
@@ -164,11 +166,11 @@ globalThis.WaffleQuery = (() => {
       if (i.kind === "track" && i.arc) return "arc";
       return i.kind;
     }
-    return i.kind;
+    return D?.kind ? D.kind(i) : i.kind;
   }
   const KIND_TESTS = {
     IsTrack:k => k === "track", IsArc:k => k === "arc", IsVia:k => k === "via", IsPad:k => k === "pad", IsComponent:k => k === "part", IsPolygon:k => k === "polygon",
-    IsRegion:k => k === "region", IsFill:k => k === "fill", IsText:k => k === "label" || k === "text" || k === "textframe", IsKeepout:k => k === "keepout",
+    IsRegion:k => k === "region", IsFill:k => k === "fill", IsText:(k, o) => k === "label" || k === "text" || (k === "textframe" && !globalThis.Waffle?.isRichTextFrame?.(o)), IsKeepout:k => k === "keepout",
     IsWire:k => k === "wire", IsBus:k => k === "bus" || k === "busentry", IsNetLabel:k => k === "netlabel", IsPort:k => k === "port" || k === "offsheet",
     IsPowerPort:k => k === "power", IsSheetSymbol:k => k === "sheetsymbol", IsJunction:k => k === "junction", IsPin:k => k === "pin" || k === "pad"
   };
@@ -272,7 +274,7 @@ globalThis.WaffleQuery = (() => {
     const kind = o => kindOf(o, c.kind);
     const pred = name => {
       if (name === "All") return () => true;
-      if (KIND_TESTS[name]) {const t = KIND_TESTS[name]; return o => t(kind(o));}
+      if (KIND_TESTS[name]) {const t = KIND_TESTS[name]; return o => t(kind(o), o);}
       if (name === "IsLocked") return o => (o.sub ? o.part : o).locked === true;
       if (name === "IsThruHole") return o => (kind(o) === "pad" || kind(o) === "via") && (o.drill || 0) > 0;
       if (name === "IsSMD" || name === "IsSMDPad") return o => kind(o) === "pad" && !((o.drill || 0) > 0);
@@ -364,7 +366,7 @@ globalThis.WaffleQuery = (() => {
     const pairName = o => env.pairName ? env.pairName(o) : o.pair;
     const pred = name => {
       if (name === "All") return () => true;
-      if (KIND_TESTS[name]) {const t = KIND_TESTS[name]; return o => !o.kind || t(o.kind);}
+      if (KIND_TESTS[name]) {const t = KIND_TESTS[name]; return o => !o.kind || t(o.kind, o);}
       if (name === "IsSMD" || name === "IsSMDPad") return o => !o.kind || o.kind === "pad" && !(o.drill > 0);
       if (name === "IsTHPad" || name === "IsThruHole") return o => !o.kind || (o.kind === "pad" || name === "IsThruHole" && o.kind === "via") && o.drill > 0;
       if (name === "IsTeardrop") return o => o.teardrop === true;
@@ -405,7 +407,8 @@ globalThis.WaffleQuery = (() => {
       if (name === "Signal") return o => o.net ? env.signals?.signalOf(o.net)?.name ?? pairName(o) ?? null : null;
       if (name === "Polarity") return o => {const s = o.net && env.signals?.signalOf(o.net); return s ? s.polarity === 1 ? "+" : s.polarity === -1 ? "-" : "" : null;};
       if (name === "PadIsPlated") return o => o.kind === "pad" ? o.plated !== false : null;
-      const key = {Net:"net", Layer:"layer", Designator:"component", Width:"width", HoleSize:"drill", Diameter:"diameter", Kind:"kind"}[name];
+      if (name === "Kind") return o => o.kind ? (D?.kind ? D.kind(o) : kindOf(o, env.doc?.()?.kind)) : null;
+      const key = {Net:"net", Layer:"layer", Designator:"component", Width:"width", HoleSize:"drill", Diameter:"diameter"}[name];
       return key ? o => o[key] ?? null : () => null;
     };
     return {pred, fn, prop};
@@ -579,7 +582,7 @@ globalThis.WaffleQuery = (() => {
   function fromItem(doc, item, o = {}) {
     if (!item) return "";
     const c = context(o.project || null, doc, o), k = kindOf(item, doc.kind), parts = [];
-    const pred = Object.entries(KIND_TESTS).find(([, t]) => t(k))?.[0];
+    const pred = Object.entries(KIND_TESTS).find(([, t]) => t(k, item))?.[0];
     if (pred) parts.push(pred);
     if (k === "part" && item.ref) parts.push("InComponent(" + quote(item.ref) + ")");
     const net = netOf(c, item);
@@ -588,6 +591,42 @@ globalThis.WaffleQuery = (() => {
     if (layer && k !== "part" && k !== "via") parts.push("OnLayer(" + quote(layer) + ")");
     if (k === "track" && item.width) parts.push("Width = " + String(item.width) + "mm");
     return parts.join(" And ") || "All";
+  }
+
+  // ------------------------------------------------------------------ edit targeting (where)
+  // The objects one native query selects in one document, for commands that otherwise take ids.
+  // A search may be lenient. A selection that is about to be edited is exact or refused: an
+  // incomplete, oversized, empty or sub-object result never stands in for the intended objects.
+  const MAX_TARGETS=5000;
+  function targets(project, doc, where, o = {}) {
+    const text=String(where ?? "").trim(), refuse=m=>{throw Error("The where query "+m);};
+    if (o.picked) throw Error("Give where, or ids and designators, not both.");
+    if (o.named === false) throw Error("Name the document the where query selects in: pass document_id.");
+    if (doc.kind === "panel") refuse("needs a schematic or PCB document.");
+    if (!text) refuse("is empty.");
+    if (!X.nativeInput(text)) {
+      const head=/^[A-Za-z]+/.exec(text)?.[0];
+      refuse(head && X.nativeInput(head) ? 'has an error after "'+head+'": continue with where, in, on layer or near, for example '+head+" where locked."
+        : 'must be in the Design Query Language, for example track where width < 0.2 mm or part where value = "10k".');
+    }
+    let r;
+    try {r=run(project,doc,text,{maxSteps:o.maxSteps || MAX_STEPS,suggestions:true});}
+    catch (e) {if (e instanceof QueryError) refuse("has an error"+(e.at >= 0 ? " at character "+(e.at+1) : "")+": "+e.message); throw e;}
+    if (r.kind === "net") refuse("selects nets, not objects. Select their copper instead, for example track in net GND.");
+    if (!r.complete) refuse("could not be evaluated completely"+(r.diagnostics[0]?.message ? ": "+r.diagnostics[0].message : r.truncated ? ": it selects too many objects." : "."));
+    if (r.subs.length) refuse("selects "+r.subs.length+" component pin"+(r.subs.length === 1 ? "" : "s")+" or pad"+(r.subs.length === 1 ? "" : "s")+". Commands act on whole objects: select the parts instead.");
+    const n=r.ids.length;
+    if (n > MAX_TARGETS) refuse("selects "+n+" objects; a command takes at most "+MAX_TARGETS+". Narrow the query.");
+    if (o.expect != null && n !== o.expect) refuse("selects "+n+" object"+(n === 1 ? "" : "s")+" in "+doc.name+", not the expected "+o.expect+". Nothing was changed.");
+    if (!n) refuse("selects no objects in "+doc.name+"."+(r.suggestions[0] ? " Did you mean "+r.suggestions[0].replacement+"?" :
+      r.unknown ? " "+r.unknown+" candidate"+(r.unknown === 1 ? " has" : "s have")+" no value for a field it tests: check the field names." : ""));
+    return {where:text,document_id:doc.id,ids:r.ids,count:n,kind:r.kind,unknown:r.unknown};
+  }
+  // What a command's where selectors resolved to, for its result: ids are identities, the text is the caller's.
+  function resolved(hits) {
+    const ids=[...new Set(hits.flatMap(h=>h.ids))];
+    return {resolved_ids:ids,resolved_count:ids.length,
+      where:hits.map(h=>({document_id:h.document_id,where:h.where,count:h.count,...(h.unknown ? {unknown:h.unknown} : {})}))};
   }
 
   // ------------------------------------------------------------------ headless (MCP)
@@ -976,7 +1015,7 @@ globalThis.WaffleQuery = (() => {
   if (typeof document !== "undefined") globalThis.WaffleNavCommon?.ready(attach);
 
   return Object.freeze({QueryError, tokenize, parse, print, check, valid, glob, layerKey, run, runIndexed, matcher:(text, ctx) => matcher(text, ctx), context, ruleMatcher, fromItem,
-    headless, shapesOf, names:NAMES, limits:{length:MAX_LENGTH, tokens:MAX_TOKENS, depth:MAX_DEPTH, steps:MAX_STEPS},
+    headless, targets, resolved, shapesOf, names:NAMES, limits:{length:MAX_LENGTH, tokens:MAX_TOKENS, depth:MAX_DEPTH, steps:MAX_STEPS},
     // UI
     toggle, apply, applyIndexed, applyIds, clear, attach, applied:() => applied ? {docId:applied.docId, ids:[...applied.ids], modes:{...applied.modes},
       text:applied.text, ...(applied.scope && {scope:applied.scope})} : null,

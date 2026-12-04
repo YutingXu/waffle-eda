@@ -68,40 +68,8 @@ globalThis.WaffleSchFields = (() => {
   }
 
   // ------------------------------------------------------------------ glyph boxes
-  let metricsCtx = null;
-  const metrics = new Map();
-  function fontMetrics(font) {
-    let m = metrics.get(font);
-    if (!m) {
-      metricsCtx ??= globalThis.document?.createElement("canvas").getContext("2d") || null;
-      m = {ascent:.89, descent:.22};
-      if (metricsCtx) {
-        metricsCtx.font = "100px " + font; metricsCtx.textBaseline = "alphabetic";
-        const t = metricsCtx.measureText("Hg");
-        if (Number.isFinite(t.fontBoundingBoxAscent)) m = {ascent:t.fontBoundingBoxAscent / 100, descent:t.fontBoundingBoxDescent / 100};
-      }
-      metrics.set(font, m);
-    }
-    return m;
-  }
-  function width(text, font) {
-    if (!metricsCtx) metricsCtx = globalThis.document?.createElement("canvas").getContext("2d") || null;
-    if (!metricsCtx) return text.length * .55;
-    metricsCtx.font = "100px " + font;
-    return metricsCtx.measureText(text).width / 100;
-  }
-  // The box WaffleSchAppearance.glyph paints, in the text's own frame (em units of size), then in world.
-  function quad(f) {
-    const S = SCH(), p = f.paint, size = p.size || SIZE;
-    const style = (p.italic ? "italic " : "") + (p.bold ? "bold " : ""), font = style + (S?.fontStack ? S.fontStack(p.family) : '"' + (p.family || FAMILY) + '"');
-    const text = S?.negation ? S.negation(f.text).text : f.text;
-    const w = width(text, font) * size, m = fontMetrics(font);
-    const dy = (S?.baselineShift ? S.baselineShift(font, p.baseline || "alphabetic") : 0) * size;
-    const x0 = p.align === "right" ? -w : p.align === "center" ? -w / 2 : 0;
-    const pad = size * .08;
-    const local = [[x0 - pad, dy - m.ascent * size], [x0 + w + pad, dy - m.ascent * size], [x0 + w + pad, dy + m.descent * size], [x0 - pad, dy + m.descent * size]];
-    return local.map(q => {const r = A().rotate(q, p.angle || 0); return [r[0] + f.at[0], r[1] + f.at[1]];});
-  }
+  // The box WaffleSchAppearance.glyph paints (textQuad), in world: the same box canvas.js hit-tests.
+  const quad = f => SCH().textQuad(f.text, f.at, f.paint);
   function inside(p, poly) {
     let hit = false;
     for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
@@ -160,8 +128,7 @@ globalThis.WaffleSchFields = (() => {
     if (isParam(key)) {ownPaint(part, key, f).at = toLocal(world, part); return;}
     const offset = OFFSET[key];
     if (!part[offset] && !part.schPaint?.[key] && f.paint.align && f.paint.align !== "left") {
-      const S = SCH(), font = S?.fontStack ? S.fontStack(f.paint.family) : FAMILY;
-      const w = width(S?.negation ? S.negation(f.text).text : f.text, font) * (f.paint.size || SIZE);
+      const w = SCH().textAdvance(f.text, f.paint);
       world = [world[0] - (f.paint.align === "center" ? w / 2 : w), world[1]];
     }
     part[offset] = toLocal(world, part);

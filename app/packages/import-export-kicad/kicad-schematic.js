@@ -25,7 +25,7 @@ globalThis.WaffleKiCadSchematic = (() => {
     const lines = [], symbol = def.symbol, pinLines = [];
     // Multi-gate symbols become KiCad units (unit 0 holds pins shared by every gate) and De Morgan
     // art becomes body style 2 (style 0 = both). Sections are "<unit>_<style>".
-    const gated = symbol.parts > 1 || !!symbol.alternate, sections = new Map();
+    const gated = (A.unitCount(def) || 1) > 1 || !!symbol.alternate, sections = new Map();
     const unitOf = o => gated && o.part > 0 ? o.part : 0;
     const sec = o => !gated ? "1_1" : unitOf(o) + "_" + (!symbol.alternate ? 1 : o.alt == null ? 0 : o.alt ? 2 : 1);
     const put = (k, line) => { if (!sections.has(k)) sections.set(k, []); sections.get(k).push(line); };
@@ -55,7 +55,9 @@ globalThis.WaffleKiCadSchematic = (() => {
       }
       if (seenNumbers.has(pin.number) && !gated) report("Repeated pin numbers in a symbol require review of stacked pins or multiple units.");
       seenNumbers.add(pin.number);
-      const type = passive?.has(index) ? "passive" : electrical[pin.electrical] || "unspecified";
+      const type = passive?.has(index) ? "passive"
+        : pin.electrical === 7 && pin.kicadElectrical === "power_out" ? "power_out"
+        : electrical[pin.electrical] || "unspecified";
       if (type === "unspecified") report("Pins without an unambiguous electrical type use KiCad unspecified. Review their ERC types.");
       put(sec(pin), "(pin " + type + " line " + pos(p, lead?.angle || 0) + " (length " + rounded(lead?.length || 0) +
         ")" + (pin.hidden ? " hide" : "") + " (name " + q(pin.name || "~") + " " + effects() + ") (number " + q(pin.number) + " " + effects() + "))");
@@ -122,10 +124,10 @@ globalThis.WaffleKiCadSchematic = (() => {
     if (project.documents.filter(d=>d.kind==="schematic"&&d.items.length).length>1)
       report(hierarchical?"Only the selected sheet is exported. Export each child sheet too; sheet symbols name them as <sheet>.kicad_sch.":
         "Only the selected sheet is exported. Sheet hierarchy and cross-sheet connections require reconstruction.");
-    const isChild = !!project.documents.some(d=>d.kind==="schematic"&&d.items.some(i=>i.kind==="sheetsymbol"&&i.sheet===doc.id));
+    const isChild = !!project.documents.some(d=>d.kind==="schematic"&&d.items.some(i=>i.kind==="sheetsymbol"&&A.childSheet(project,d,i)?.id===doc.id));
     let powerCount = 0, nets;
     const pinNet = (part,pin) => (nets ??= A.connectivity(doc,defs)).byPin.get(part.id+"/"+pin.number);
-    const inView = (def,part,unit,pin) => !(def.symbol.parts>1&&pin.part>0&&pin.part!==unit)&&!(def.symbol.alternate&&pin.alt!=null&&!!pin.alt!==!!part.alt);
+    const inView = (def,part,unit,pin) => !((A.unitCount(def)||1)>1&&pin.part>0&&pin.part!==unit)&&!(def.symbol.alternate&&pin.alt!=null&&!!pin.alt!==!!part.alt);
     const extents = A.docBounds(doc,defs), positions = [extents.slice(0,2),extents.slice(2)];
     for (const part of doc.items.filter(i=>i.kind==="part")) {
       positions.push([part.x,part.y]);
@@ -211,7 +213,7 @@ globalThis.WaffleKiCadSchematic = (() => {
         if(!def?.symbol){report("Components with missing symbol geometry were omitted.");continue;}
         const angle=positiveAngle(i.angle||0),cardinal=angle%90===0?angle:0,bake=angle-cardinal;
         if(bake)report("Non-cardinal placements use orientation-specific embedded symbols to preserve their electrical endpoints.");
-        const unit=def.symbol.parts>1?(i.unit||i.part||1):1;if(refs.has(i.ref+"\u0000"+unit)||!i.ref||i.ref.includes("?"))report("Duplicate or unannotated references require annotation or unit assignment in KiCad.");
+        const unit=(A.unitCount(def)||1)>1?(A.unitOf(i)||1):1;if(refs.has(i.ref+"\u0000"+unit)||!i.ref||i.ref.includes("?"))report("Duplicate or unannotated references require annotation or unit assignment in KiCad.");
         refs.add(i.ref+"\u0000"+unit);
         const origin=page([i.x,i.y]);
         const local=p=>{const r=A.rotate(i.mirror?[-p[0],p[1]]:p,bake);return [rounded(r[0]),rounded(-r[1])];};
@@ -224,7 +226,7 @@ globalThis.WaffleKiCadSchematic = (() => {
         // KiCad joins a hidden power_in pin to the global net named after the pin. Waffle does not:
         // a hidden pin keeps the net it is wired to. Such a pin stays power_in only where the two agree.
         const passive=new Set();
-        for(const [j,p] of def.symbol.pins.entries())if(p.hidden&&p.electrical===7&&inView(def,i,unit,p)&&pinNet(i,p)!==p.name)passive.add(j);
+        for(const [j,p] of def.symbol.pins.entries())if(p.hidden&&p.electrical===7&&p.kicadElectrical!=="power_out"&&inView(def,i,unit,p)&&pinNet(i,p)!==p.name)passive.add(j);
         if(passive.size)report("Hidden power pins not on the net named after the pin were written as KiCad passive pins, so KiCad does not join them to that global net.");
         const key=JSON.stringify([def.id,bake,pinPoints,!!i.mirror,...(passive.size?[[...passive]]:[])]);
         let entry=entries.get(key);
@@ -264,7 +266,7 @@ globalThis.WaffleKiCadSchematic = (() => {
         objects.push("("+kind+" "+q(i.text)+" (shape "+shape+") "+pos(p,angle)+" "+effects(1.27,angle===180||angle===270?"right":"left")+" "+stamp(i.id)+")");
         counts.labels++;
       }else if(i.kind==="sheetsymbol"){
-        const at=page([i.x,i.y]),child=project.documents.find(d=>d.id===i.sheet);
+        const at=page([i.x,i.y]),child=A.childSheet(project,doc,i);
         const file=(child?(observer?.fileStem?.(child)||K.nameFor(child.name,"")):String(i.file||"sheet").replace(/\.[^.]*$/,""))+".kicad_sch";
         const pins=(i.entries||[]).map(e=>{
           const pt=anchor(page(globalThis.WaffleSchObjects?WaffleSchObjects.entryPoint(i,e):[i.x,i.y+e.offset]));

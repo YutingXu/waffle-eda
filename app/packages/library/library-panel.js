@@ -22,6 +22,9 @@ if (!globalThis.WaffleLibraryPairing && typeof require === "function") require("
 //   shape.alt (true: De Morgan view only, false: normal view only), symbol.parts (gate
 //   count), symbol.alternate (has a De Morgan view), shape.pinArt (derived from pins).
 //   placed item.part / item.alt choose the gate and view (Waffle.gate filters them).
+//   pin.<format>Electrical (e.g. kicadElectrical "power_out"): an importer's finer type
+//   that the 0..7 enum folds away; it is valid only for the electrical type the importer
+//   wrote, so setPinElectrical drops it whenever the user sets a type.
 globalThis.WaffleLibrary = (() => {
   const A = globalThis.Waffle;
   const ELECTRICAL = ["Input", "I/O", "Output", "Open Collector", "Passive", "HiZ", "Open Emitter", "Power"];
@@ -44,6 +47,15 @@ globalThis.WaffleLibrary = (() => {
     if (t && t in map) return map[t];
     if (/^\d$/.test(t) && +t <= 7) return +t;
     return inferElectrical(name);
+  }
+  // The user set a pin's type: store it and drop every format's import-only type hint
+  // (pin.<format>Electrical, also inside an editor-model pin's `extra`).
+  const ELECTRICAL_HINT = /^[a-z][a-zA-Z0-9]*Electrical$/;
+  function setPinElectrical(pin, code) {
+    pin.electrical = code;
+    for (const o of [pin, pin.extra]) if (isObj(o)) for (const k of Object.keys(o)) if (ELECTRICAL_HINT.test(k)) delete o[k];
+    if (isObj(pin.extra) && !Object.keys(pin.extra).length) delete pin.extra;
+    return pin;
   }
   function inferElectrical(name) {
     const n = String(name || "").trim().replace(/^[~!/]|[#*]$|_?n$/i, m => m === "_n" || m === "_N" ? "" : "").replace(/^~/, "");
@@ -546,7 +558,7 @@ globalThis.WaffleLibrary = (() => {
     const edges = terminals.length ? A.schematicAttachments(doc, defs, terminals, skip) : null;
     const before = new Set(doc.items), endsBefore = new Map();
     if (edges) {
-      for (const item of edges.affected) if (item.kind === "wire") endsBefore.set(item, [item.points[0].slice(), item.points.at(-1).slice()]);
+      for (const item of edges.affected) if (item.kind === "wire" && !A.isImplicitWire?.(item)) endsBefore.set(item, [item.points[0].slice(), item.points.at(-1).slice()]);
       edges.apply(at => { const p = moved.get(A.pointKey(at)); return p && !A.same(p, at) ? p : null; });
       edges.finish();
     }
@@ -564,7 +576,7 @@ globalThis.WaffleLibrary = (() => {
     }
     return o.detail ? {wires: n, stubs} : n;
   }
-  const gated = (g, item) => A.gate ? A.gate(g, item) : g;
+  const gated = (g, item, def) => A.gate ? A.gate(g, item, def) : g;
   function uniquePinsByNumber(pins) {
     const unique = new Map();
     for (const pin of pins) {
@@ -596,7 +608,7 @@ globalThis.WaffleLibrary = (() => {
     const beforeDefs = new Map(byId);
     if (oldDef) beforeDefs.set(def.id, oldDef);
     for (const d of project.documents) {
-      const moved = new Map(), froms = new Map(), touched = new Set(), stationary = new Set(), branches = new Map();
+      const moved = new Map(), froms = new Map(), touched = new Set(), stationary = new Set(), branches = new Map(), droppedPins = [];
       const targets = d.items.some(i => i.kind === "part" && (i.def === def.id || sources.has(i.def)));
       const before = targets && d.kind === "schematic" ? A.connectivity(d, beforeDefs) : null;
       for (const item of d.items) {
@@ -611,13 +623,13 @@ globalThis.WaffleLibrary = (() => {
           const gateKey = pin => JSON.stringify([String(pin.number), pin.part || 0]);
           const byIdentity = new Map(pins.filter(pin => identity(pin) != null).map(pin => [identity(pin), pin.at]));
           const byGate = new Map(pins.map(pin => [gateKey(pin), pin.at]));
-          const previous = gated(before.symbol, item).pins || [];
+          const previous = gated(before.symbol, item, before).pins || [];
           const byNumber = uniquePinsByNumber(pins), oldNumbers = uniquePinsByNumber(previous);
           for (const p of previous) {
             const number = String(p.number), at = A.world([p.x, p.y], item);
             const next = byIdentity.get(identity(p)) ?? byGate.get(gateKey(p)) ??
               (oldNumbers.get(number) === p ? byNumber.get(number)?.at : undefined);
-            if (!next) continue;
+            if (!next) { droppedPins.push(at); continue; }
             const key = A.pointKey(at);
             if (A.same(at, next)) { stationary.add(key); continue; }
             if (moved.has(key) && !A.same(moved.get(key), next)) branches.set(key + "/" + A.pointKey(next), [moved.get(key), next]);
@@ -626,6 +638,22 @@ globalThis.WaffleLibrary = (() => {
         }
         if (item.pinNets && def.footprint) for (const k of Object.keys(item.pinNets)) if (!pads.has(k)) { delete item.pinNets[k]; report.dropped++; }
         if (before && before.value != null && item.value === before.value && def.value != null && def.value !== before.value) { item.value = def.value; report.values++; }
+      }
+      if (droppedPins.length && A.isImplicitWire && A.implicitExclusive) {
+        const dropAt = new Map();
+        for (const at of droppedPins) {
+          const k = A.pointKey(at);
+          if (!stationary.has(k) && !moved.has(k)) dropAt.set(k, at);
+        }
+        if (dropAt.size) {
+          const dropWires = new Set();
+          for (const o of d.items) {
+            if (!A.isImplicitWire(o)) continue;
+            const k = A.pointKey(o.points[0]);
+            if (dropAt.has(k) && A.implicitExclusive(d, beforeDefs, o.points[0], touched, null, 0)) dropWires.add(o.id);
+          }
+          if (dropWires.size) d.items = d.items.filter(i => !dropWires.has(i.id));
+        }
       }
       if (moved.size) {
         const r = rewire(d, moved, {froms, skip: touched, stationary, defs: beforeDefs, detail: true});
@@ -749,6 +777,7 @@ globalThis.WaffleLibrary = (() => {
     let def;
     if (a.family) {
       if (!globalThis.WaffleFootprintWizard) throw Error("The footprint wizard is not loaded.");
+      WaffleFootprintWizard.checkPreset(a.family, a.preset);
       def = WaffleFootprintWizard.generate({family: a.family, ...(a.preset ? {preset: a.preset} : {}), density: a.density || "B", ...(a.dims || {}), symbol: a.add_symbol !== false});
     } else if (isObj(a.footprint)) {
       const fp = JSON.parse(JSON.stringify(a.footprint));
@@ -1946,7 +1975,7 @@ globalThis.WaffleLibrary = (() => {
     else setTimeout(registerCommands, 0);
   }
 
-  return Object.freeze({ELECTRICAL, electricalCode, inferElectrical, parseTable, pinsFromTable, tableFromPins, symbolFromPins, symbolFromGates, buildSymbol, symbolModel, symbolForFootprint,
+  return Object.freeze({ELECTRICAL, electricalCode, setPinElectrical, inferElectrical, parseTable, pinsFromTable, tableFromPins, symbolFromPins, symbolFromGates, buildSymbol, symbolModel, symbolForFootprint,
     createFootprint, createSymbol, gateLetter, scrub, defHash, kiCadCredit, portableSource, portableDefinition, libraryFile, readLibraryFile, compareLands, landChanges, sourceChanges, modelChange, diffDefs, libraryRefFor, fromLibrary, sameLibrary, addFromLibrary, libraryStatus, checkUpdate, updateFromLibrary, saveToLibrary, sourceStore,
     pinGeometry, checkFootprint, validateDef, usage, duplicate, remove, rewire, updateParts, replaceDef, similar, search, facts, uniqueName,
     ui, workflows, panelApi, mountPanel, togglePanel, focusPanel, reveal: (def, source) => panel?.reveal(def, source), commitDef, showDiff, checkLibrary, stateText, openLibraryFile, openPortableFiles, readPortable, exportLibrary, manageLibraries, openWizard, openFootprintEditor, openSymbolEditor, registerCommands});

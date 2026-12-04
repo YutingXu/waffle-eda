@@ -34,7 +34,10 @@ globalThis.WaffleNetlist = (() => {
   const MAX_TEXT = 32 << 20, MAX_COMPONENTS = 20000, MAX_NODES = 400000;
 
   // ---------------------------------------------------------------- extract
-  const electricalName = p => TYPES[globalThis.WaffleERC?.pinType?.(p) ?? p?.electrical] || "passive";
+  const electricalName = p => {
+    const type = globalThis.WaffleERC?.pinType?.(p) ?? p?.electrical;
+    return type === 7 && p?.kicadElectrical === "power_out" ? "power_out" : TYPES[type] || "passive";
+  };
   const footprintName = d => String(d?.footprint?.name || d?.footprintName || "").trim();
   function extract(p, o = {}) {
     const defs = o.defs || new Map(p.library.map(d => [d.id, d])), issues = [];
@@ -363,7 +366,8 @@ globalThis.WaffleNetlist = (() => {
     const out = {pins: [], shapes: [{kind: "path", style: "body", closed: true, fill: true, points: [[-w / 2, y0 - G / 2], [w / 2, y0 - G / 2], [w / 2, y0 - G / 2 + h], [-w / 2, y0 - G / 2 + h]].map(p => p.map(r4))}]};
     const add = (pin, y, side) => {
       const tip = side === "left" ? -w / 2 - G : w / 2 + G;
-      out.pins.push({number: String(pin.number), name: pin.name || String(pin.number), x: r4(tip), y: r4(y), electrical: ELECTRICAL_OF[pin.type] ?? 4});
+      out.pins.push({number: String(pin.number), name: pin.name || String(pin.number), x: r4(tip), y: r4(y), electrical: ELECTRICAL_OF[pin.type] ?? 4,
+        ...(pin.type === "power_out" ? {kicadElectrical: "power_out"} : {})});
       out.shapes.push({kind: "path", style: "pin", points: [[r4(tip), r4(y)], [r4(side === "left" ? -w / 2 : w / 2), r4(y)]]});
     };
     left.forEach((p, k) => add(p, y0 + k * G, "left"));
@@ -380,7 +384,7 @@ globalThis.WaffleNetlist = (() => {
       (!d.footprint || (d.footprint.pads || []).some(x => String(x.number) === n)));
     const named = d => want && (fpKey(d.footprint?.name) === want || fpKey(d.footprintName) === want);
     const pool = [...p.library, ...extra.filter(d => !p.library.some(x => x.id === d.id))];
-    const full = pool.filter(d => d.symbol && !(d.symbol.parts > 1) && named(d) && covers(d));
+    const full = pool.filter(d => d.symbol && !((A.unitCount(d) || 1) > 1) && named(d) && covers(d));
     if (full.length) {
       const best = full.find(d => up(d.value) === up(c.value) || up(d.name) === up(c.part)) || full[0];
       if (!p.library.some(d => d.id === best.id)) p.library.push(A.clone(best));
@@ -390,7 +394,7 @@ globalThis.WaffleNetlist = (() => {
     const pkg = /(0201|0402|0603|0805|1206|1210|SOD-?123|SOT-?23(?:-[356])?|SOT-?223|SMA|SOIC-?8|QFN-?32|LQFP-?48)/i.exec(c.footprint || "")?.[1];
     if (pkg) {
       const norm = s => up(s).replace(/-/g, "");
-      const hit = extra.find(d => d.symbol && !(d.symbol.parts > 1) && up(d.prefix) === prefixOf(c.ref) && norm(d.name + " " + d.footprint?.name).includes(norm(pkg)) && covers(d) &&
+      const hit = extra.find(d => d.symbol && !((A.unitCount(d) || 1) > 1) && up(d.prefix) === prefixOf(c.ref) && norm(d.name + " " + d.footprint?.name).includes(norm(pkg)) && covers(d) &&
         (prefixOf(c.ref) !== "D" || /LED/i.test(c.footprint + c.value + c.part) === /LED/i.test(d.name)));
       if (hit) {
         if (!p.library.some(d => d.id === hit.id)) p.library.push(A.clone(hit));

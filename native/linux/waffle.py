@@ -8,6 +8,7 @@ import errno
 import fcntl
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -1362,6 +1363,219 @@ class WorkspaceWindows:
             self.writer["send"]({"type": "closed", "window": peer["id"]})
 
 
+class ToolWindowGate:
+    """Per-editor-window single-use authorization gate and child window registry."""
+
+    TTL = 2.0
+    MAX_TITLE_LENGTH = 160
+    MAX_TARGET_NAME_LENGTH = 128
+    PANEL_ID_RE = re.compile(r"\A[A-Za-z0-9_-]{1,64}\Z")
+    OPERATIONS = ("authorize", "update", "focus", "close")
+    _UNSET = object()
+
+    def __init__(self, clock=time.monotonic):
+        self._clock = clock
+        self._pending = None
+        self.windows = {}
+
+    @classmethod
+    def is_valid_panel_id(cls, value):
+        return isinstance(value, str) and bool(cls.PANEL_ID_RE.match(value))
+
+    @classmethod
+    def clamp_title(cls, value):
+        if value is None:
+            return None
+        return value[:cls.MAX_TITLE_LENGTH]
+
+    @staticmethod
+    def is_allowed_open_uri(uri):
+        return uri is None or uri == "" or uri == "about:blank"
+
+    @staticmethod
+    def is_allowed_child_uri(uri):
+        return uri == "about:blank"
+
+    @staticmethod
+    def _finite_number(mapping, key):
+        if not isinstance(mapping, dict) or key not in mapping:
+            return None
+        val = mapping[key]
+        if isinstance(val, bool) or not isinstance(val, (int, float)):
+            return None
+        val = float(val)
+        return val if math.isfinite(val) else None
+
+    @classmethod
+    def _pick_finite_number(cls, mapping, primary_key, alt_key):
+        if not isinstance(mapping, dict):
+            return None
+        key = primary_key if primary_key in mapping else alt_key
+        return cls._finite_number(mapping, key)
+
+    @classmethod
+    def parse_request(cls, request):
+        if not isinstance(request, dict):
+            raise ValueError("Invalid tool window request.")
+        operation = request.get("operation")
+        if operation not in cls.OPERATIONS:
+            raise ValueError("Unknown tool window operation.")
+        panel_id = request.get("panelId")
+        if not cls.is_valid_panel_id(panel_id):
+            raise ValueError("Invalid tool window panel identifier.")
+
+        title = request.get("title")
+        if title is not None:
+            if not isinstance(title, str):
+                raise ValueError("Invalid tool window title.")
+            title = cls.clamp_title(title)
+
+        bounds = None
+        raw_bounds = request.get("bounds")
+        if raw_bounds is not None:
+            x = cls._pick_finite_number(raw_bounds, "x", "left")
+            y = cls._pick_finite_number(raw_bounds, "y", "top")
+            w = cls._pick_finite_number(raw_bounds, "w", "width")
+            h = cls._pick_finite_number(raw_bounds, "h", "height")
+            if (x is None or y is None or w is None or h is None or
+                    w <= 0 or h <= 0 or w > 32768 or h > 32768 or
+                    not (-100000 <= x <= 100000) or not (-100000 <= y <= 100000)):
+                raise ValueError("Invalid tool window bounds.")
+            bounds = {"x": round(x), "y": round(y), "w": max(1, round(w)), "h": max(1, round(h))}
+
+        min_size = None
+        raw_min = request.get("minSize")
+        if raw_min is not None:
+            mw = cls._pick_finite_number(raw_min, "w", "width")
+            mh = cls._pick_finite_number(raw_min, "h", "height")
+            if mw is None or mh is None or mw <= 0 or mh <= 0 or mw > 32768 or mh > 32768:
+                raise ValueError("Invalid tool window minimum size.")
+            min_size = {"w": max(1, round(mw)), "h": max(1, round(mh))}
+
+        theme = request.get("theme")
+        if theme is not None and theme not in ("dark", "light"):
+            raise ValueError("Invalid tool window theme.")
+
+        target_name = request.get("targetName")
+        if target_name is not None:
+            if not isinstance(target_name, str) or len(target_name) > cls.MAX_TARGET_NAME_LENGTH:
+                raise ValueError("Invalid tool window target name.")
+            target_name = target_name or None
+
+        return operation, {
+            "panelId": panel_id,
+            "title": title,
+            "bounds": bounds,
+            "minSize": min_size,
+            "theme": theme,
+            "targetName": target_name,
+        }
+
+    def authorize(self, spec, now=None):
+        if not isinstance(spec, dict) or not self.is_valid_panel_id(spec.get("panelId")):
+            raise ValueError("Invalid tool window panel identifier.")
+        slot = dict(spec)
+        target_name = slot.get("targetName") if slot.get("targetName") is not None else slot.get("target_name")
+        if target_name is not None:
+            if not isinstance(target_name, str) or len(target_name) > self.MAX_TARGET_NAME_LENGTH:
+                raise ValueError("Invalid tool window target name.")
+            target_name = target_name or None
+        slot["target_name"] = target_name
+        current = self._clock() if now is None else now
+        self._pending = (slot, current + self.TTL)
+        return True
+
+    def can_open(self, uri, now=None):
+        current = self._clock() if now is None else now
+        if self._pending is not None and current > self._pending[1]:
+            self._pending = None
+            return False
+        return self._pending is not None and self.is_allowed_open_uri(uri)
+
+    def consume(self, source_is_main_frame, uri, now=None, frame_name=_UNSET):
+        current = self._clock() if now is None else now
+        if self._pending is not None and current > self._pending[1]:
+            self._pending = None
+            return None
+        if source_is_main_frame is not True or not self.is_allowed_open_uri(uri) or self._pending is None:
+            return None
+        spec, _ = self._pending
+        expected_target = spec.get("target_name")
+        # WebKitGTK reports the frame name of a window.open request only once the new page exists:
+        # in the "create" signal it is still None. A missing or empty name is therefore unknown,
+        # not a mismatch; only a different, non-empty name is refused. The slot, the about:blank
+        # URI and the main-page check still gate the request.
+        if frame_name is not self._UNSET and frame_name and expected_target and frame_name != expected_target:
+            return None
+        self._pending = None
+        return spec
+
+    def clear(self):
+        self._pending = None
+
+    def disarm(self, panel_id):
+        """Drop the armed slot when it is this panel's: the page gave up on the window it asked for."""
+        if self._pending is not None and self._pending[0].get("panelId") == panel_id:
+            self._pending = None
+
+    def register(self, panel_id, handle):
+        self.windows[panel_id] = handle
+
+    def get(self, panel_id):
+        return self.windows.get(panel_id)
+
+    def unregister(self, panel_id, expected=None):
+        if expected is not None:
+            if self.windows.get(panel_id) is not expected:
+                return None
+        return self.windows.pop(panel_id, None)
+
+    def close_all(self):
+        self._pending = None
+        items = list(self.windows.values())
+        self.windows.clear()
+        return items
+
+    @staticmethod
+    def clamp_bounds(bounds, min_size, monitors, fallback_monitor, owner_bounds=(100, 100, 1200, 800)):
+        min_w = max(120, min_size["w"]) if min_size else 300
+        min_h = max(100, min_size["h"]) if min_size else 240
+        if bounds is not None:
+            cand_x = bounds["x"]
+            cand_y = bounds["y"]
+            cand_w = max(bounds["w"], min_w)
+            cand_h = max(bounds["h"], min_h)
+        else:
+            cand_w = max(560, min_w)
+            cand_h = max(460, min_h)
+            ox, oy, ow, oh = owner_bounds
+            cand_x = ox + (ow - cand_w) // 2
+            cand_y = oy + (oh - cand_h) // 2
+
+        target = fallback_monitor
+        best_area = -1
+        for mon in monitors or ():
+            mx, my, mw, mh = mon
+            left = max(cand_x, mx)
+            right = min(cand_x + cand_w, mx + mw)
+            top = max(cand_y, my)
+            bottom = min(cand_y + cand_h, my + mh)
+            if right > left and bottom > top:
+                area = (right - left) * (bottom - top)
+                if area > best_area:
+                    best_area = area
+                    target = mon
+
+        tx, ty, tw, th = target
+        clamped_w = min(cand_w, max(1, tw))
+        clamped_h = min(cand_h, max(1, th))
+        clamped_w = max(clamped_w, min(min_w, max(1, tw)))
+        clamped_h = max(clamped_h, min(min_h, max(1, th)))
+        clamped_x = max(tx, min(tx + tw - clamped_w, cand_x))
+        clamped_y = max(ty, min(ty + th - clamped_h, cand_y))
+        return clamped_x, clamped_y, clamped_w, clamped_h
+
+
 def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, windows, recent, application, startup_link=None, workspace=None):
     manager = WebKit2.UserContentManager()
     manager.register_script_message_handler("atriumHost")
@@ -1417,6 +1631,14 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         if any(p.name == "enable-webrtc" for p in settings.list_properties()):
             settings.set_property("enable-webrtc", True)
     except Exception:  # an older WebKitGTK: the relay carries everything
+        pass
+    # A tool tears off with window.open after the host has answered "authorize", so the call no
+    # longer runs inside the click. WebKitGTK refuses such a window unless this is set. It widens
+    # nothing: "create" and the new-window policy admit only the one about:blank window whose
+    # slot was just armed.
+    try:
+        editor.get_settings().set_property("javascript-can-open-windows-automatically", True)
+    except Exception:
         pass
 
     # Native behaviour (docs/design-system.md): the page opens its own menus and cancels the
@@ -1706,6 +1928,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         if renderer_failed:
             return False
         if workspace_group is not None and workspace_group.keep_writer(workspace_peer):
+            close_all_tool_windows()
             window.hide()
             return True
         if dirty:
@@ -2494,6 +2717,12 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             except (ValueError, TypeError) as error:
                 reply(request["id"], error=str(error))
             return
+        if action == "toolWindow" and type(request.get("id")) is int:
+            try:
+                reply(request["id"], tool_window_request(request))
+            except (ValueError, TypeError) as error:
+                reply(request["id"], error=str(error))
+            return
         if action == "butterDropEnabled":
             butter_drop_enabled = request.get("enabled") is True
             if not butter_drop_enabled:
@@ -2853,12 +3082,21 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             reply(request.get("id"), error=str(error))
 
     def policy(_editor, decision, kind):
-        if kind in (WebKit2.PolicyDecisionType.NAVIGATION_ACTION, WebKit2.PolicyDecisionType.NEW_WINDOW_ACTION):
+        if kind == WebKit2.PolicyDecisionType.NEW_WINDOW_ACTION:
+            nav = decision.get_navigation_action()
+            req = nav.get_request() if nav is not None else None
+            uri = req.get_uri() if req is not None else None
+            if not closed and not renderer_failed and editor.get_uri() == PAGE.as_uri() and tool_gate.can_open(uri):
+                decision.use()
+                return True
+            decision.ignore()
+            return True
+        if kind == WebKit2.PolicyDecisionType.NAVIGATION_ACTION:
             uri = decision.get_navigation_action().get_request().get_uri()
             # Inline subframe documents: the extension sandbox (about:srcdoc) and print previews
             # (about:blank). Only the editor's own page script can create them; extension code has no DOM.
-            inline = kind == WebKit2.PolicyDecisionType.NAVIGATION_ACTION and uri in ("about:srcdoc", "about:blank")
-            if not inline and (uri != PAGE.as_uri() or kind == WebKit2.PolicyDecisionType.NEW_WINDOW_ACTION):
+            inline = uri in ("about:srcdoc", "about:blank")
+            if not inline and uri != PAGE.as_uri():
                 decision.ignore()
                 return True
         return False
@@ -2927,6 +3165,358 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             raise HostError("The project window writer is unavailable.")
         return workspace_group.request(workspace_peer, request)
 
+    tool_gate = ToolWindowGate()
+
+    def is_wayland_display():
+        try:
+            display = window.get_display() if window is not None else Gdk.Display.get_default()
+            return display is not None and "wayland" in type(display).__name__.lower()
+        except Exception:
+            return False
+
+    def send_tool_event(event):
+        if not closed and not renderer_failed and editor is not None:
+            editor.run_javascript(
+                "window.__waffleToolWindowEvent && window.__waffleToolWindowEvent(" + json.dumps(event, ensure_ascii=True) + ")",
+                None, None, None
+            )
+
+    def tool_monitors():
+        monitors = []
+        fallback = (0, 0, 1440, 900)
+        try:
+            display = window.get_display()
+            if display is None:
+                return monitors, fallback
+            if hasattr(display, "get_n_monitors"):
+                for i in range(display.get_n_monitors()):
+                    mon = display.get_monitor(i)
+                    if mon is not None:
+                        geo = mon.get_workarea() if hasattr(mon, "get_workarea") else mon.get_geometry()
+                        monitors.append((geo.x, geo.y, geo.width, geo.height))
+                if monitors:
+                    fallback = monitors[0]
+                gdk_win = window.get_window()
+                if gdk_win is not None and hasattr(display, "get_monitor_at_window"):
+                    cur = display.get_monitor_at_window(gdk_win)
+                    if cur is not None:
+                        geo = cur.get_workarea() if hasattr(cur, "get_workarea") else cur.get_geometry()
+                        fallback = (geo.x, geo.y, geo.width, geo.height)
+        except Exception:
+            pass
+        return monitors, fallback
+
+    tool_theme_css = {"loaded": False}
+
+    def ensure_tool_theme_css():
+        # The style classes a tool window carries (waffle-dark, waffle-light) paint the window
+        # behind its web view, so it does not show the desktop theme's colour before the page draws.
+        if tool_theme_css["loaded"]:
+            return
+        tool_theme_css["loaded"] = True
+        try:
+            provider = Gtk.CssProvider()
+            provider.load_from_data(b"window.waffle-dark { background-color: #1c1f24; } window.waffle-light { background-color: #f5f6f8; }")
+            Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        except Exception:
+            pass
+
+    def pointer_client_coords():
+        try:
+            display = window.get_display()
+            seat = display.get_default_seat() if hasattr(display, "get_default_seat") else None
+            pointer = seat.get_pointer() if seat is not None else None
+            if pointer is None:
+                return 0.0, 0.0
+            _, px, py = pointer.get_position()
+            gdk_win = editor.get_window() or window.get_window()
+            if gdk_win is not None:
+                _, wx, wy = gdk_win.get_origin()
+            else:
+                wx, wy = window.get_position()
+            return float(px - wx), float(py - wy)
+        except Exception:
+            return 0.0, 0.0
+
+    def tool_window_request(request):
+        operation, spec = ToolWindowGate.parse_request(request)
+        panel_id = spec["panelId"]
+        if operation == "authorize":
+            return tool_gate.authorize(spec)
+        if operation == "update":
+            entry = tool_gate.get(panel_id)
+            if entry is None:
+                return False
+            entry["apply"](spec)
+            return True
+        if operation == "focus":
+            entry = tool_gate.get(panel_id)
+            if entry is None:
+                return False
+            entry["win"].present()
+            return True
+        if operation == "close":
+            # The page abandons a window it armed (the tool closed, window.open was refused): the
+            # slot must not stay live for the next window.open to take.
+            tool_gate.disarm(panel_id)
+            entry = tool_gate.unregister(panel_id)
+            if entry is None:
+                return False
+            entry["close"]()
+            return True
+        return False
+
+    def close_all_tool_windows():
+        entries = tool_gate.close_all()
+        for entry in entries:
+            entry["close"]()
+
+    def create_tool_window(view, navigation_action):
+        if closed or renderer_failed or view is not editor or editor.get_uri() != PAGE.as_uri():
+            return None
+        uri = navigation_action.get_request().get_uri()
+        if hasattr(navigation_action, "get_frame_name"):
+            spec = tool_gate.consume(True, uri, frame_name=navigation_action.get_frame_name())
+        else:
+            spec = tool_gate.consume(True, uri)
+        if spec is None:
+            return None
+
+        try:
+            clean_manager = WebKit2.UserContentManager()
+            child_view = WebKit2.WebView(related_view=editor, user_content_manager=clean_manager)
+        except (TypeError, GLib.Error):
+            return None
+        if child_view.get_user_content_manager() is not clean_manager or child_view.get_user_content_manager() is manager:
+            child_view.destroy()
+            return None
+
+        panel_id = spec["panelId"]
+        existing = tool_gate.unregister(panel_id)
+        if existing is not None:
+            existing["close"]()
+
+        def child_policy(_view, decision, kind):
+            if kind == WebKit2.PolicyDecisionType.NEW_WINDOW_ACTION:
+                decision.ignore()
+                return True
+            if kind == WebKit2.PolicyDecisionType.NAVIGATION_ACTION:
+                nav = decision.get_navigation_action()
+                req = nav.get_request() if nav is not None else None
+                target_uri = req.get_uri() if req is not None else None
+                frame_name = decision.get_frame_name() if hasattr(decision, "get_frame_name") else None
+                if (frame_name not in (None, "", spec.get("target_name"))) or not ToolWindowGate.is_allowed_child_uri(target_uri):
+                    decision.ignore()
+                    return True
+            return False
+
+        child_win = Gtk.Window(title=spec["title"] or panel_id)
+        child_win.set_transient_for(window)
+        child_win.set_type_hint(Gdk.WindowTypeHint.UTILITY)
+        child_win.set_resizable(True)
+        child_win.add(child_view)
+
+        state = {
+            "suppress_move": False,
+            "suppress_closed": False,
+            "moved": False,
+            "last_pos": None,
+            "last_size": None,
+            "drag_timer": 0,
+            "cleaned": False,
+            "min_size": spec["minSize"],
+            "theme": None,
+        }
+
+        def apply_spec(next_spec):
+            if state["cleaned"]:
+                return
+            if next_spec.get("title") is not None:
+                child_win.set_title(next_spec["title"])
+            if next_spec.get("theme") is not None:
+                ensure_tool_theme_css()
+                ctx = child_win.get_style_context()
+                ctx.remove_class("waffle-dark")
+                ctx.remove_class("waffle-light")
+                ctx.add_class("waffle-" + next_spec["theme"])
+                state["theme"] = next_spec["theme"]
+            if next_spec.get("minSize") is not None:
+                state["min_size"] = next_spec["minSize"]
+            min_sz = state["min_size"] or {"w": 300, "h": 240}
+            geom = Gdk.Geometry()
+            geom.min_width = max(120, min_sz["w"])
+            geom.min_height = max(100, min_sz["h"])
+            child_win.set_geometry_hints(None, geom, Gdk.WindowHints.MIN_SIZE)
+            if next_spec.get("bounds") is not None or state.get("initialized") is None:
+                state["initialized"] = True
+                monitors, fallback = tool_monitors()
+                ox, oy = window.get_position()
+                ow, oh = window.get_size()
+                x, y, w, h = ToolWindowGate.clamp_bounds(next_spec.get("bounds"), min_sz, monitors, fallback, (ox, oy, ow, oh))
+                state["suppress_move"] = True
+                try:
+                    child_win.set_default_size(w, h)
+                    child_win.resize(w, h)
+                    if not is_wayland_display():
+                        child_win.move(x, y)
+                finally:
+                    state["suppress_move"] = False
+
+        def stop_drag_timer():
+            if state["drag_timer"]:
+                GLib.source_remove(state["drag_timer"])
+                state["drag_timer"] = 0
+
+        def cleanup():
+            if state["cleaned"]:
+                return
+            state["cleaned"] = True
+            stop_drag_timer()
+            for h in child_handlers:
+                if child_view.handler_is_connected(h):
+                    child_view.disconnect(h)
+            for h in win_handlers:
+                if child_win.handler_is_connected(h):
+                    child_win.disconnect(h)
+            child_view.stop_loading()
+            child_win.destroy()
+
+        def close_programmatically():
+            state["suppress_closed"] = True
+            cleanup()
+
+        entry = {"win": child_win, "apply": apply_spec, "close": close_programmatically}
+
+        def emit_dropped():
+            stop_drag_timer()
+            if not state["moved"] or state["cleaned"] or is_wayland_display() or not window.get_visible():
+                state["moved"] = False
+                return False
+            state["moved"] = False
+            try:
+                x, y = child_win.get_position()
+                w, h = child_win.get_size()
+            except Exception:
+                return False
+            cx, cy = pointer_client_coords()
+            send_tool_event({
+                "kind": "dropped",
+                "panelId": panel_id,
+                "clientX": cx,
+                "clientY": cy,
+                "bounds": {"x": x, "y": y, "w": w, "h": h},
+            })
+            return False
+
+        def button_held():
+            try:
+                gdk_win = child_win.get_window() or window.get_window()
+                display = child_win.get_display() or window.get_display()
+                seat = display.get_default_seat() if display is not None and hasattr(display, "get_default_seat") else None
+                pointer = seat.get_pointer() if seat is not None else None
+                if gdk_win is not None and pointer is not None:
+                    _, _px, _py, mask = gdk_win.get_device_position(pointer)
+                    return bool(mask & Gdk.ModifierType.BUTTON1_MASK)
+            except Exception:
+                pass
+            return False
+
+        def poll_drag_end():
+            if state["cleaned"] or not state["moved"]:
+                state["drag_timer"] = 0
+                return False
+            if button_held():
+                return True
+            emit_dropped()
+            return False
+
+        def start_drag_timer():
+            if not state["drag_timer"]:
+                state["drag_timer"] = GLib.timeout_add(50, poll_drag_end)
+
+        def on_configure(_widget, _event):
+            if state["cleaned"] or is_wayland_display() or not child_win.get_mapped():
+                return False
+            try:
+                x, y = child_win.get_position()
+                w, h = child_win.get_size()
+            except Exception:
+                return False
+            resized = state["last_size"] is not None and (w, h) != state["last_size"]
+            state["last_size"] = (w, h)
+            if state["last_pos"] is None:
+                state["last_pos"] = (x, y)
+                return False
+            if (x, y) == state["last_pos"]:
+                return False
+            state["last_pos"] = (x, y)
+            if state["suppress_move"] or not window.get_visible():
+                return False
+            # A resize from the left or top edge moves the window too; that is not a drag, and
+            # must not dock the tool where the pointer is released.
+            if resized:
+                state["moved"] = False
+                stop_drag_timer()
+                return False
+            # Only a move made with the button held is a drag. The window manager also moves a
+            # window when it places it after map, snaps it or a monitor goes away; reporting
+            # those would "drop" the tool wherever the pointer happens to be.
+            if not state["moved"] and not button_held():
+                return False
+            cx, cy = pointer_client_coords()
+            state["moved"] = True
+            send_tool_event({
+                "kind": "moved",
+                "panelId": panel_id,
+                "clientX": cx,
+                "clientY": cy,
+                "bounds": {"x": x, "y": y, "w": w, "h": h},
+            })
+            start_drag_timer()
+            return False
+
+        def on_button_release(_widget, _event):
+            emit_dropped()
+            return False
+
+        def close_from_ui():
+            tool_gate.unregister(panel_id, entry)
+            emit = not state["suppress_closed"] and not state["cleaned"]
+            cleanup()
+            if emit:
+                send_tool_event({"kind": "closed", "panelId": panel_id})
+
+        def on_delete(_widget, _event):
+            close_from_ui()
+            return True
+
+        def on_view_close(_view):
+            close_from_ui()
+
+        def on_ready_to_show(_view):
+            if not state["cleaned"]:
+                child_win.show_all()
+
+        child_handlers = [
+            child_view.connect("decide-policy", child_policy),
+            child_view.connect("context-menu", lambda *_args: True),
+            child_view.connect("create", lambda *_args: None),
+            child_view.connect("notify::zoom-level", keep_page_scale),
+            child_view.connect("ready-to-show", on_ready_to_show),
+            child_view.connect("close", on_view_close),
+            child_view.connect("permission-request", lambda _v, req: (req.deny(), True)[1]),
+        ]
+
+        win_handlers = [
+            child_win.connect("configure-event", on_configure),
+            child_win.connect("button-release-event", on_button_release),
+            child_win.connect("delete-event", on_delete),
+        ]
+
+        tool_gate.register(panel_id, entry)
+        apply_spec(spec)
+        return child_view
+
     def follow_link(url):
         present()
         if not closed and editor.get_uri() == PAGE.as_uri():
@@ -2984,6 +3574,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
     def loaded(_editor, event):
         nonlocal startup_link
         if event == WebKit2.LoadEvent.STARTED:
+            close_all_tool_windows()
             lan.stop()   # a reloaded page has no session to share
         if event == WebKit2.LoadEvent.FINISHED:
             accent_changed(editor)
@@ -3036,6 +3627,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         if renderer_failed:
             return
         renderer_failed = True
+        close_all_tool_windows()
         if not workspace:
             reveal()
         else:
@@ -3069,6 +3661,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         editor.connect("load-changed", loaded),
         editor.connect("web-process-terminated", renderer_terminated),
         editor.connect("decide-policy", policy),
+        editor.connect("create", create_tool_window),
     ]
     if editor.find_property("is-web-process-responsive") is not None:  # WebKitGTK 2.34 and later
         editor_handlers.append(editor.connect("notify::is-web-process-responsive", responsiveness_changed))
@@ -3077,6 +3670,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
     message_handler = manager.connect("script-message-received::atriumHost", on_message)
     window_handlers = [window.connect("delete-event", confirm_close)]
     def destroyed(*_):
+        close_all_tool_windows()
         if workspace_group is not None:
             workspace_group.close(workspace_peer)
         nonlocal closed, editor, manager

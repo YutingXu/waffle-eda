@@ -101,6 +101,12 @@ namespace Waffle.Windows.Tests
                 Console.WriteLine("{0} Windows workspace router checks passed, {1} failed",passed,failed);
                 return failed == 0 ? 0 : 1;
             }
+            if (args.Length == 1 && args[0] == "--tool-window")
+            {
+                ToolWindowTests();
+                Console.WriteLine("{0} Windows tool window checks passed, {1} failed",passed,failed);
+                return failed == 0 ? 0 : 1;
+            }
             var scratch = Path.Combine(Path.GetTempPath(), "atrium-win-tests-" + Guid.NewGuid().ToString("N").Substring(0, 8));
             Directory.CreateDirectory(scratch);
             scratch = new PortableFs().Canonical(scratch);
@@ -122,6 +128,7 @@ namespace Waffle.Windows.Tests
                 WindowedInputControllerTests();
                 WindowTests();
                 WorkspaceRoutingTests();
+                ToolWindowTests();
                 FolderTests(scratch);
                 StandaloneMemberTests(scratch);
                 DocumentOpenTests(scratch);

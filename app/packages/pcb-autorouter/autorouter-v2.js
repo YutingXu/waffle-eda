@@ -348,9 +348,6 @@ globalThis.WaffleAutorouterV2 = (() => {
     let c = null;
     try { c = H?.config?.(work, defs) || null; } catch { c = null; }
     if (!c || !H.routeSpan) return;
-    const R = globalThis.WaffleRules;
-    let maxStacked = 2;
-    try { const r = R?.query?.(work, "hdiVias", {project: options.project}); if (Number.isInteger(r?.maxStacked)) maxStacked = r.maxStacked; } catch { /* default */ }
     const fanIds = new Set((fan?.add || []).map(i => i.id));
     const ends = new Map();
     const key = (x, y) => x.toFixed(5) + "," + y.toFixed(5);
@@ -364,10 +361,9 @@ globalThis.WaffleAutorouterV2 = (() => {
       const lo = Math.min(...used), hi = Math.max(...used);
       if (lo === 0 && hi === keys.length - 1) { next.push(v); continue; }
       let sp = null;
-      try { sp = H.routeSpan(work, keys[lo], keys[hi], defs); } catch { sp = null; }
+      try { sp = H.routeSpan(work, keys[lo], keys[hi], defs, {project: options.project, net: v.net}); } catch { sp = null; }
       const parts = sp ? (sp.parts || [sp]) : null;
-      const lasers = parts ? parts.filter(q => q.extra?.microvia).length : 0;
-      if (!parts || (parts.length > 1 && (c.stacking === "staggered" || lasers > maxStacked)) || parts.some(q => (q.extra?.diameter ?? v.diameter) > v.diameter + 1e-9)) { next.push(v); continue; }
+      if (!sp || sp.staggered || parts.some(q => (q.extra?.diameter ?? v.diameter) > v.diameter + 1e-9)) { next.push(v); continue; }
       if (parts.some(q => {
         const a = AR().copperIndex(q.fromLayer), b = AR().copperIndex(q.toLayer);
         return !rules.permitsVia(v.net,{...v,...q.extra},[v.x,v.y],a >= 0 && b >= 0 ? [Math.min(a,b),Math.max(a,b)] : [0,127]);

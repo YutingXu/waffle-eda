@@ -1,25 +1,11 @@
-/* Tools › Signal Integrity… (si.js). Uses shared .ui-split-dialog shell with live impedance profile and dock toggle. */
-.si-dialog.ui-dialog {
-  --ui-dialog-width:min(960px,var(--dialog-avail-w));
-  --ui-dialog-max-height:min(700px,var(--dialog-avail-h));
-  --ui-dock-width:500px;
-  height:min(700px,var(--dialog-avail-h));
-  z-index:var(--z-popover);
-}
-.si-dialog.ui-dialog[data-docked="true"] {height:auto}
-.si-summary {margin:0;font-size:var(--fs-11);color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* Tools › Signal Integrity… (si.js). Hosted on WaffleToolSurface (float / docked / torn-off window). */
+.si-summary {margin:0;font-size:var(--fs-11);color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-inline-size:0}
 
 /* Top physics, deduplicated impedance targets & overlay chips strip */
 .si-top {display:flex;flex-direction:column;gap:var(--s-8);padding:var(--s-12) var(--s-16);border-bottom:1px solid var(--line);background:var(--soft);flex:0 0 auto}
 .si-physics {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--s-8) var(--s-16);align-items:center}
 .si-physics .ui-prop-row,.si-fallback .ui-prop-row {display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:var(--s-8);min-height:var(--ctl-h)}
 .si-physics .ui-prop-row > :first-child,.si-fallback .ui-prop-row > :first-child {font-size:var(--fs-12);color:var(--ink);white-space:nowrap}
-.si-dialog[data-docked="true"] .si-physics,.si-dialog[data-docked="true"] .si-fallback {grid-template-columns:1fr;gap:var(--s-6)}
-.si-dialog[data-docked="true"] .si-physics .ui-prop-row,.si-dialog[data-docked="true"] .si-fallback .ui-prop-row {grid-template-columns:104px minmax(0,1fr)}
-@media (max-width:780px) {
-  .si-physics,.si-fallback {grid-template-columns:1fr;gap:var(--s-6)}
-  .si-physics .ui-prop-row,.si-fallback .ui-prop-row {grid-template-columns:104px minmax(0,1fr)}
-}
 
 .si-targets-bar {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--s-6) var(--s-12);padding-top:var(--s-6);border-top:1px solid var(--line)}
 .si-targets-info {display:flex;flex-wrap:wrap;align-items:center;gap:var(--s-6);min-width:0}
@@ -40,14 +26,9 @@
 
 /* 2-pane Master-Detail workspace */
 .si-workspace {display:grid;grid-template-columns:minmax(0,1.35fr) 336px;flex:1 1 0;min-height:0;overflow:hidden}
-.si-dialog[data-docked="true"] .si-workspace {display:flex;flex-direction:column;overflow-y:auto}
-@media (max-width:780px) {
-  .si-workspace {display:flex;flex-direction:column;overflow-y:auto}
-}
 
 /* Left pane: tabbed results table */
 .si-main {display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden;background:var(--field)}
-.si-dialog[data-docked="true"] .si-main {flex:1 0 220px;min-height:220px}
 .si-table-wrap {flex:1 1 0;overflow:auto;min-height:0}
 .si-table {font-size:var(--fs-12);font-variant-numeric:tabular-nums}
 .si-table th {position:sticky;top:0;z-index:var(--z-sticky);padding:var(--s-6) var(--s-8);white-space:nowrap}
@@ -64,10 +45,6 @@
 
 /* Right pane: live impedance profile & net inspector */
 .si-detail {display:flex;flex-direction:column;gap:var(--s-8);padding:var(--s-12) var(--s-16);border-left:1px solid var(--line);background:var(--soft);min-height:0;overflow-y:auto}
-.si-dialog[data-docked="true"] .si-detail {border-left:0;border-top:1px solid var(--line);flex:0 0 auto;overflow:visible}
-@media (max-width:780px) {
-  .si-detail {border-left:0;border-top:1px solid var(--line);flex:0 0 auto;overflow:visible}
-}
 .si-detail-head {display:flex;align-items:center;justify-content:space-between;gap:var(--s-8)}
 .si-detail-name {display:flex;align-items:center;gap:var(--s-6);min-width:0}
 .si-detail-name h3 {margin:0;font-size:var(--fs-13);font-weight:var(--fw-semibold);font-family:var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -96,5 +73,23 @@
 .si-finding-note {margin:0;font-size:var(--fs-11);line-height:var(--lh)}
 .si-zoom-btn {width:100%;justify-content:center}
 
-/* Footer (layout from .ui-split-foot) */
-.si-dialog[data-docked="true"] .si-foot {flex-wrap:wrap}
+@container ui-tool (max-width: 719px) {
+  .si-physics,.si-fallback {grid-template-columns:1fr;gap:var(--s-6)}
+  .si-physics .ui-prop-row,.si-fallback .ui-prop-row {grid-template-columns:104px minmax(0,1fr)}
+  .si-workspace {display:flex;flex-direction:column;overflow-y:auto}
+  .si-main {flex:1 0 220px;min-height:220px}
+  .si-detail {border-left:0;border-top:1px solid var(--line);flex:0 0 auto;overflow:visible}
+}
+
+@container ui-tool (max-width: 599px) {
+  .si-top {padding:var(--s-8) var(--s-12)}
+  .si-detail {padding:var(--s-8) var(--s-12)}
+  .si-hint {padding:var(--s-6) var(--s-12)}
+  .si-dialog > .ui-tool-foot {flex-wrap:wrap}
+  .si-dialog > .ui-tool-foot > .ui-split-foot-start {flex-wrap:wrap}
+}
+
+@container ui-tool (max-width: 419px) {
+  .si-physics .ui-prop-row,.si-fallback .ui-prop-row {grid-template-columns:88px minmax(0,1fr)}
+  .si-empty-wrap {padding:var(--s-12)}
+}

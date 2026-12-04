@@ -15,7 +15,10 @@
 // (part references) in one document, `document_id` (default: the document that holds the
 // given `id` or first of `ids`, else the first document of the kind the command needs).
 // The editor's selection is replaced by these explicit lists; `select` and `find_similar`
-// return such lists.
+// return such lists. `where` gives a Design Query Language expression instead
+// (docs/query-language.md): the query package resolves it to ids once, before the command
+// runs, and the result reports them as `resolved_ids` so a plan or proposal pins what it
+// touched.
 globalThis.WaffleCommandsHeadless = (() => {
   const A = () => globalThis.Waffle;
   const fail = m => { throw Error(m); };
@@ -36,8 +39,21 @@ globalThis.WaffleCommandsHeadless = (() => {
     if (kind && d.kind !== kind) fail(kind === "pcb" ? "Choose a PCB document." : "Choose a schematic document.");
     return d;
   }
-  // The explicit selection: ids and designators, all of which must exist.
+  // One run() at a time: the project a `where` is evaluated in, and what it resolved to.
+  let active = null;
+  const UNUSED_COUNT = "expect_count applies to a where query.";
+  const picked = a => !!(a.ids || a.designators || a.where != null);
+  // A `where` selector: the query package (query.js targets) owns its meaning and its refusals.
+  // It selects in a named document: without ids, a default document would differ from command to command.
+  function where(doc, a, min = 1, named = a.document_id != null, picked = !!(a.ids || a.designators)) {
+    const hit = need("WaffleQuery", "packages/query/query.js").targets(active.project, doc, a.where, {expect: a.expect_count, named, picked});
+    if (hit.count < min) fail("The where query selects " + hit.count + " object" + (hit.count === 1 ? "" : "s") + " in " + doc.name + "; this command needs at least " + min + ".");
+    active.resolved.push(hit);
+    return hit.ids;
+  }
+  // The explicit selection: ids and designators, all of which must exist, or one where query.
   function targets(doc, a, {required = true, min = 1} = {}) {
+    if (a.where != null) return where(doc, a, min);
     const out = new Set(), byId = new Set(doc.items.map(i => i.id));
     for (const id of a.ids || []) { if (!byId.has(id)) fail("Document " + doc.name + " has no object " + id + "."); out.add(id); }
     for (const ref of a.designators || []) {
@@ -178,7 +194,8 @@ globalThis.WaffleCommandsHeadless = (() => {
       for (let n = 1; n <= count; n++) {
         const plan = E.prepare(p, doc, clip, defsOf(p));
         plan.commit([clip.origin[0] + dx * n, clip.origin[1] + dy * n]);
-        for (const i of plan.items) added.push(i.kind === "part" ? {id: i.id, ref: i.ref} : {id: i.id});
+        const shown = plan.items.filter(i => !A()?.isImplicitWire?.(i));
+        for (const i of shown.length ? shown : plan.items) added.push(i.kind === "part" ? {id: i.id, ref: i.ref} : {id: i.id});
       }
       return {document_id: doc.id, added: added.length, items: added.slice(0, 500)};
     }},
@@ -248,6 +265,15 @@ globalThis.WaffleCommandsHeadless = (() => {
           fail(i.kind + " item[" + idx + "]: requires points as [[x, y], ...] with at least 2 points" + (i.kind === "track" || i.kind === "graphic" ? " (or arc)" : "") + ".");
         if (i.kind === "polygon" && !ptsOk(i.points, 3))
           fail("polygon item[" + idx + "]: requires points as [[x, y], ...] with at least 3 points.");
+        if (i.kind === "polygon" && i.powerPlane && typeof i.powerPlane === "object") {
+          // An internal plane sits on a Plane-type inner layer; the pour engine gives it the layer's plane number.
+          const PP = need("WafflePolygonPour", "packages/pcb-pours/polygon-pour.js"), scope = {...doc, items: doc.items.concat(added)};
+          if (!PP.planeLayer(scope, i.layer, defsOf(p))) fail("polygon item[" + idx + "]: an internal plane (powerPlane) needs an inner layer whose layer stack type is Plane; " + i.layer + " is not one.");
+          if (i.powerPlane.sourceLayer == null) {
+            const source = PP.planeSource(scope, i.layer) || fail("polygon item[" + idx + "]: all 16 internal plane numbers are used by other layers.");
+            i.powerPlane = {...i.powerPlane, sourceLayer: source};
+          }
+        }
         if (i.kind === "via" && (!numOk(i.x) || !numOk(i.y) || !numOk(i.diameter) || i.diameter <= 0))
           fail("via item[" + idx + "]: requires x, y, and diameter > 0.");
         if (i.kind === "pad" && (!numOk(i.x) || !numOk(i.y) || !numOk(i.w) || i.w <= 0 || !numOk(i.h) || i.h <= 0))
@@ -282,7 +308,7 @@ globalThis.WaffleCommandsHeadless = (() => {
     sync_sheet_entries: {run(p, a) {
       const S = need("WaffleSchObjects", "packages/schematic-authoring/sch-objects.js"), doc = docOf(p, a, "schematic");
       const s = doc.items.find(i => i.id === a.id && i.kind === "sheetsymbol") || fail("Choose a sheet symbol ID.");
-      const child = p.documents.find(d => d.id === s.sheet) || fail("The child sheet of " + (s.name || s.id) + " is missing.");
+      const child = A().childSheet(p, doc, s) || fail("The child sheet of " + (s.name || s.id) + " is missing.");
       if (typeof S.syncEntries !== "function") fail("Sheet entry sync is not available in this build.");
       return {document_id: doc.id, ...S.syncEntries(s, child, doc, defsOf(p))};
     }},
@@ -292,6 +318,11 @@ globalThis.WaffleCommandsHeadless = (() => {
       const fallbackDoc = scopedDoc || docOf(p, a);
       const defs = defsOf(p), PE = globalThis.WafflePCBEdit, updated = [];
       const editKeys = ["ref", "value", "x", "y", "angle", "mirror", "layer", "link", "dnp", "parameters", "refAt", "valueAt"];
+      // Every where is resolved against the design as it was read, before the first change applies.
+      const selected = a.changes.map(c => {
+        if (c?.where == null) return c?.expect_count != null ? fail(UNUSED_COUNT) : null;
+        return new Set(where(fallbackDoc, c, 1, !!scopedDoc, c.component_id != null || c.designator != null));
+      });
       for (let idx = 0; idx < a.changes.length; idx++) {
         const c = a.changes[idx];
         if (!c || typeof c !== "object") fail("changes[" + idx + "] must be an object.");
@@ -308,8 +339,14 @@ globalThis.WaffleCommandsHeadless = (() => {
           const want = String(c.designator).toUpperCase();
           matches = targetDoc.items.filter(i => i.kind === "part" && String(i.ref).toUpperCase() === want);
           if (!matches.length) fail("Document " + targetDoc.name + " has no component " + c.designator + ".");
+        } else if (c.where != null) {
+          targetDoc = fallbackDoc;
+          matches = targetDoc.items.filter(i => selected[idx].has(i.id));
+          if (matches.some(i => i.kind !== "part")) fail("changes[" + idx + "]: the where query must select components, for example part where value = \"10k\".");
+          const single = ["ref", "x", "y"].filter(k => c[k] != null);
+          if (matches.length > 1 && single.length) fail("changes[" + idx + "]: " + single.join(", ") + " cannot be set on the " + matches.length + " components the where query selects.");
         } else {
-          fail("changes[" + idx + "] requires component_id or designator.");
+          fail("changes[" + idx + "] requires component_id, designator or where.");
         }
         for (const item of matches) {
           if (item.locked === true && !a.include_locked)
@@ -409,7 +446,7 @@ globalThis.WaffleCommandsHeadless = (() => {
       if (p.documents.length <= 1) fail("Cannot delete the last remaining document in the project.");
       for (const other of p.documents) {
         if (other === doc) continue;
-        if (other.items.some(i => i.kind === "sheetsymbol" && i.sheet === doc.id))
+        if (other.kind === "schematic" && other.items.some(i => i.kind === "sheetsymbol" && A().childSheet(p, other, i)?.id === doc.id))
           fail("Cannot delete " + doc.name + ": referenced by a sheet symbol on " + other.name + ".");
         if ((other.kind === "panel" && other.panel?.board === doc.id) ||
             (other.kind === "drawing" && other.drawing?.board === doc.id))
@@ -456,7 +493,7 @@ globalThis.WaffleCommandsHeadless = (() => {
     // ---------------------------------------------------------------- PCB tools
     teardrops: {run(p, a) {
       const T = need("WaffleTeardrops", "packages/pcb-editing/teardrops.js"), doc = docOf(p, a, "pcb"), defs = defsOf(p);
-      const sel = a.ids || a.designators ? targets(doc, a) : null;
+      const sel = picked(a) ? targets(doc, a) : null;
       const o = {scope: sel ? "selection" : "all", selection: sel || []};
       for (const k of ["style", "length", "width", "pads", "vias", "tjunctions", "clearance"]) if (a[k] !== undefined) o[k] = a[k];
       const plan = a.action === "remove" ? T.removePlan(doc, o) : T.plan(doc, defs, o);
@@ -473,7 +510,7 @@ globalThis.WaffleCommandsHeadless = (() => {
       else {
         if (!a.kind) fail("Give the fence kind: path, edge, area or return.");
         const source = {...(a.source || {})};
-        if (a.kind === "path" && !source.trackIds && !source.net && !source.netClass && !source.pair && (a.ids || a.designators)) source.trackIds = targets(doc, a);
+        if (a.kind === "path" && !source.trackIds && !source.net && !source.netClass && !source.pair && picked(a)) source.trackIds = targets(doc, a);
         plan = F.plan(doc, defs, {kind: a.kind, name: a.name, source, params: {...(a.params || {}), ...(a.net ? {net: a.net} : {})}}, opts);
       }
       F.applyPlan(doc, plan, {defs, project: p, repour: a.repour !== false});
@@ -483,7 +520,7 @@ globalThis.WaffleCommandsHeadless = (() => {
     }},
     place_designators: {run(p, a) {
       const D = need("WaffleDesignators", "packages/pcb-placement/designator-place.js"), doc = docOf(p, a, "pcb");
-      const ids = a.ids || a.designators ? targets(doc, a).filter(id => doc.items.some(i => i.id === id && i.kind === "part")) : undefined;
+      const ids = picked(a) ? targets(doc, a).filter(id => doc.items.some(i => i.id === id && i.kind === "part")) : undefined;
       const r = D.plan(doc, defsOf(p), {ids, project: p});
       if (r.moves.length) D.apply(doc, r);
       return {document_id: doc.id, placed: r.moves.length, shrunk: r.shrunk.length, unplaced: r.unplaced};
@@ -513,6 +550,36 @@ globalThis.WaffleCommandsHeadless = (() => {
       if (plan.modify.length || plan.add.length) R.apply(doc, plan);
       return {document_id: doc.id, runs: plan.runs, gap: round(plan.gap), modified: plan.modify.length, added: plan.add.length};
     }},
+    route_gloss: {run(p, a) {
+      const R = need("WaffleRouter", "packages/pcb-routing/router.js"), doc = docOf(p, a, "pcb"), ids = targets(doc, a), paired = new Set(R.pairTracks(doc, ids));
+      const plan = R.gloss(doc, defsOf(p), {ids: ids.filter(id => !paired.has(id)), effort: a.effort || "strong", project: p});
+      if (plan.modify.length || plan.remove.length) R.apply(doc, plan);
+      return {document_id: doc.id, modified: plan.modify.length, merged: plan.remove.length, pair_tracks: [...paired]};
+    }},
+    route_retrace: {run(p, a) {
+      const R = need("WaffleRouter", "packages/pcb-routing/router.js"), doc = docOf(p, a, "pcb"), ids = targets(doc, a), paired = new Set(R.pairTracks(doc, ids));
+      const plan = R.retrace(doc, defsOf(p), {ids: ids.filter(id => !paired.has(id)), mode: a.mode || "walkaround", width: a.width, pushVias: a.push_vias !== false, project: p});
+      if (plan.modify.length) R.apply(doc, plan);
+      return {document_id: doc.id, retraced: plan.modify.length - plan.pushed.length, pushed: plan.pushed, failed: plan.failed, refused: plan.refused, pair_tracks: [...paired]};
+    }},
+    slide_track: {run(p, a) {
+      const R = need("WaffleRouter", "packages/pcb-routing/router.js"), doc = docOf(p, {...a, id: a.track}, "pcb");
+      if (!doc.items.some(i => i.id === a.track && i.kind === "track")) fail("Document " + doc.name + " has no track " + a.track + ".");
+      const xy = v => Array.isArray(v) && v.length === 2 && v.every(Number.isFinite), t = doc.items.find(i => i.id === a.track);
+      if (a.segment != null ? !Number.isInteger(a.segment) : !xy(a.at)) fail("Give the segment index (an integer) or a point on the track (at: [x, y] mm).");
+      if (a.offset != null ? !Number.isFinite(a.offset) : !xy(a.to)) fail("Give the offset along the segment's normal (mm) or a target point (to: [x, y] mm).");
+      if (a.mode != null && !R.modes.includes(a.mode)) fail("Unknown mode " + a.mode + ": use " + R.modes.join(", ") + ".");
+      if (a.segment == null) {
+        const far = Math.min(...t.points.slice(1).map((q, i) => A().nearSegment(a.at, t.points[i], q)));
+        if (!(far <= (t.width || 0) / 2 + .5)) fail("The point " + JSON.stringify(a.at) + " is not on track " + a.track + ".");
+      }
+      const s = R.slideSession(doc, defsOf(p), {id: a.track, seg: a.segment, at: a.at, mode: a.mode || "walkaround", pushVias: a.push_vias !== false, project: p});
+      if (s.refused) fail(s.refused);
+      const plan = s.commit(a.to ? {point: a.to} : a.offset);
+      if (plan.modify.length || plan.remove.length) R.apply(doc, plan);
+      return {document_id: doc.id, track: a.track, segment: s.state.seg, offset: round(plan.offset), requested: round(plan.wanted), stopped_short: plan.held, reason: plan.blocker,
+        status: plan.status, moved: plan.moved, pushed: plan.pushed, removed: plan.remove};
+    }},
     route_tabs: {run(p, a) {
       const R = need("WaffleRouter", "packages/pcb-routing/router.js"), doc = docOf(p, a, "pcb");
       if (typeof R.tabs !== "function") fail("Tabbed routing is not available in this build.");
@@ -534,6 +601,38 @@ globalThis.WaffleCommandsHeadless = (() => {
       if (!rooms.length) fail("This board has no matching rooms.");
       for (const r of rooms) if (a.locked) r.locked = true; else delete r.locked;
       return {document_id: doc.id, rooms: rooms.map(r => r.id), locked: a.locked};
+    }},
+    // The Design › Rooms tools (place: add, delete, reshape: set_points) and Arrange Within Room (arrange).
+    room: {run(p, a) {
+      const Ro = need("WaffleRooms", "packages/pcb-editing/rooms.js"), doc = docOf(p, a, "pcb");
+      need("WafflePCBDraw", "packages/pcb-editing/pcb-draw.js");
+      const pick = key => Ro.list(doc).find(r => r.id === key || r.name === key) || fail("This board has no room " + key + ".");
+      const unlocked = r => r.locked ? fail("Room " + r.name + " is locked. Unlock it with rooms_lock first.") : r;
+      const row = r => ({id: r.id, name: r.name, points: r.points, members: Ro.members(doc, r).map(i => i.ref || i.id), ...(r.componentClass ? {component_class: r.componentClass} : {}), ...(r.channel ? {channel: r.channel} : {})});
+      if (a.action === "add") {
+        if (!a.points) fail("Give the room's points.");
+        const bound = a.ids || a.designators ? targets(doc, a).filter(id => doc.items.some(i => i.id === id && i.kind === "part")) : a.empty ? [] : undefined;
+        const room = Ro.add(doc, {points: a.points, name: a.name, members: bound, componentClass: a.component_class, channel: a.channel, project: p});
+        return {document_id: doc.id, room: row(room)};
+      }
+      if (a.action === "delete") {
+        const keys = a.room_ids || (a.room_id ? [a.room_id] : null) || fail("Give room_id or room_ids.");
+        const rooms = keys.map(pick).map(unlocked);
+        return {document_id: doc.id, deleted: Ro.remove(doc, rooms.map(r => r.id)).map(r => r.id)};
+      }
+      if (a.action === "arrange") {
+        const AR = need("WaffleArrange", "packages/pcb-placement/arrange.js"), room = pick(a.room_id || fail("Give room_id.")), ids = Ro.contents(doc, room).map(i => i.id);
+        if (!ids.length) fail("Room " + room.name + " has no components.");
+        const r = AR.arrange(doc, defsOf(p), {ids, polygon: room.points, gap: a.gap, project: p});
+        return {document_id: doc.id, room: room.id, moved: r.moved, failed: r.failed, locked: r.locked, moves: r.moves.slice(0, 200).map(m => ({id: m.id, ref: m.ref, to: m.to.map(v => round(v))}))};
+      }
+      const room = unlocked(pick(a.room_id || fail("Give room_id.")));
+      if (a.action === "set_points") {
+        if (!a.points) fail("Give the room's points.");
+        Ro.setPoints(doc, room, a.points);
+        return {document_id: doc.id, room: row(room)};
+      }
+      fail("Unknown room action " + a.action + ".");
     }},
     swap_components: {run(p, a) {
       const S = need("WaffleSwap", "packages/library/component-swap.js"), doc = docOf(p, a);
@@ -607,7 +706,16 @@ globalThis.WaffleCommandsHeadless = (() => {
     if (!project || !Array.isArray(project.documents)) fail("Load the project first.");
     // A released (or obsolete) working revision is read-only: only the revision operations and the active-variant switch edit it.
     if (operation === "edit" && !allowsLockedRevision.includes(name) && globalThis.WaffleRevisions?.locked(project)) fail(WaffleRevisions.message(project));
-    return COMMANDS[name].run(project, args || {});
+    if (args?.expect_count != null && args.where == null) fail(UNUSED_COUNT);
+    const outer = active;
+    active = {project, resolved: []};
+    try {
+      const result = COMMANDS[name].run(project, args || {});
+      // A selector the command did not read would leave it acting on more than the query chose.
+      if (args?.where != null && !active.resolved.length) fail("These arguments do not use a selection, so the where query would be ignored. Nothing was changed.");
+      if (!active.resolved.length || Array.isArray(result)) return result;
+      return {...result, ...WaffleQuery.resolved(active.resolved)};
+    } finally { active = outer; }
   }
   return Object.freeze({run, kind, names: () => Object.keys(COMMANDS)});
 })();

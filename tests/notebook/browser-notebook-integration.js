@@ -200,7 +200,7 @@ module.exports = async function notebookIntegration(browser) {
       });
       assert.match(preview.text,/Measure with the load connected\s*\./);
       assert.match(preview.text,/15\.92 kHz/);
-      assert.match(preview.text,/☑ Verify cutoff frequency/);
+      assert.match(preview.text,/To-do list\s+1\/1\s+Verify cutoff frequency/);
       assert.ok(preview.mathGlyphs >= 2,"the schematic preview draws the fraction as vectors");
       if (screenshots) {
         await fs.mkdir(screenshots,{recursive:true});

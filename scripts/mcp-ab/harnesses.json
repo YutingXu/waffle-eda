@@ -1,0 +1,35 @@
+{
+  "comment": "How run.py launches each harness. Placeholders: {prompt} {mcp_config} {workdir} {max_turns} {task_file} {python} {here}; in mcp_config content {proxy_command} and {proxy_args}. A string that is only a placeholder takes the raw value (a list or a number). mcp_config.path is relative to the trial's workdir. output.answer, output.error (a flag), output.error_kind (the harness's error type, kept as harness_error) and output.usage are JSON pointers into the harness's stdout; * sums over an object's values.",
+  "harnesses": {
+    "scripted": {
+      "verified": true,
+      "note": "Offline replay of each task's reference calls (scripts/mcp-ab/scripted.py); no model.",
+      "argv": ["{python}", "-B", "{here}/scripted.py", "--mcp-config", "{mcp_config}", "--task", "{task_file}"],
+      "mcp_config": {"path": "mcp.json", "content": {"mcpServers": {"waffle": {"command": "{proxy_command}", "args": "{proxy_args}"}}}},
+      "output": {"format": "json", "answer": "/result", "usage": {"turns": "/num_turns"}}
+    },
+    "claude": {
+      "verified": true,
+      "note": "Checked against Claude Code 2.1.330 (72 trials, 2026-12-01): -p with --output-format json prints one object with result, is_error, num_turns, usage and total_cost_usd; --allowedTools mcp__waffle with --strict-mcp-config keeps the agent on the waffle server. It inherits the user's Claude Code settings, CLAUDE.md files, hooks and environment, so results depend on the machine.",
+      "argv": ["claude", "-p", "{prompt}", "--mcp-config", "{mcp_config}", "--strict-mcp-config", "--output-format", "json",
+               "--max-turns", "{max_turns}", "--allowedTools", "mcp__waffle",
+               "--disallowedTools", "Bash,Edit,Write,Read,Glob,Grep,NotebookEdit,WebFetch,WebSearch,Task"],
+      "mcp_config": {"path": "mcp.json", "content": {"mcpServers": {"waffle": {"type": "stdio", "command": "{proxy_command}", "args": "{proxy_args}"}}}},
+      "output": {"format": "json", "answer": "/result", "error": "/is_error", "error_kind": "/subtype",
+                 "usage": {"input_tokens": "/usage/input_tokens", "output_tokens": "/usage/output_tokens",
+                           "cache_read_tokens": "/usage/cache_read_input_tokens", "cache_write_tokens": "/usage/cache_creation_input_tokens", "cost_usd": "/total_cost_usd", "turns": "/num_turns"}}
+    },
+    "gemini": {
+      "verified": false,
+      "note": "Assumes gemini -p --output-format json prints {response, stats.models.<name>.tokens} and reads project settings from <workdir>/.gemini/settings.json (trusted server, excluded built-in tools, model.maxSessionTurns). It has no error pointer, so a run that is not signed in counts as a failure, not an error.",
+      "argv": ["gemini", "-p", "{prompt}", "--output-format", "json", "--allowed-mcp-server-names", "waffle"],
+      "mcp_config": {"path": ".gemini/settings.json", "content": {
+        "mcpServers": {"waffle": {"command": "{proxy_command}", "args": "{proxy_args}", "trust": true}},
+        "tools": {"exclude": ["run_shell_command", "write_file", "replace", "read_file", "read_many_files", "glob",
+                              "search_file_content", "list_directory", "web_fetch", "google_web_search", "save_memory"]},
+        "model": {"maxSessionTurns": "{max_turns}"}}},
+      "output": {"format": "json", "answer": "/response",
+                 "usage": {"input_tokens": "/stats/models/*/tokens/prompt", "output_tokens": "/stats/models/*/tokens/candidates"}}
+    }
+  }
+}

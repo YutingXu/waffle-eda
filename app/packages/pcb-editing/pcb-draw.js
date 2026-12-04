@@ -6,7 +6,8 @@ if (!globalThis.WaffleGeometry && typeof require === "function") require("../../
 // PCB place and draw tools (Altium's Place menu on boards): free Pad (P P), Fill (P F),
 // Solid Region (P R), Keepouts (P K T/A/F/R), Line (P L), Arcs (P A centre, P E edge,
 // P N three-point), Dimensions (P D L/G/R/A), Polygon Pour by vertices (P G), polygon and
-// region vertex editing on the canvas, board outline vertex editing (D S E) and Measure
+// region vertex editing on the canvas, board outline vertex editing (D S E), rooms (Place
+// Rectangular / Polygonal Room and room vertex editing, through WaffleRooms) and Measure
 // Primitives / Measure Selected (Ctrl+Shift+M). Units are mm, Y down.
 //
 // The first half is DOM-free: item builders (plans), arc and dimension geometry, edge-to-edge
@@ -620,23 +621,14 @@ globalThis.WafflePCBDraw = (() => {
   }
   /** Canvas painter for a keep-out on one copper layer: hatched area or a translucent band with a dashed spine. */
   function drawKeepout(ctx, item, o = {}) {
-    const scale = o.scale || 1, pts = item.points || []; if (pts.length < 2) return true;
+    const scale = o.scale || 1, pts = item.points || []; if (pts.length < 2) return;
     const line = (q, closed) => { ctx.beginPath(); ctx.moveTo(q[0][0], q[0][1]); for (let k = 1; k < q.length; k++) ctx.lineTo(q[k][0], q[k][1]); if (closed) ctx.closePath(); };
     ctx.save(); ctx.strokeStyle = ctx.fillStyle = o.ink || "#ff0000"; ctx.lineCap = "round"; ctx.lineJoin = "round";
     const base = typeof ctx.globalAlpha === "number" ? ctx.globalAlpha : 1;
     const hatched = item.fill && pts.length > 2, hairline = 1 / scale;
     const width = hatched ? hairline : Math.max(item.width || 0, hairline);
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    if (hatched || o.bandBounds) {
-      for (const p of pts) { x0 = Math.min(x0, p[0]); y0 = Math.min(y0, p[1]); x1 = Math.max(x1, p[0]); y1 = Math.max(y1, p[1]); }
-    }
-    const bounded = hairline > 0 && Number.isFinite(width);
-    if (o.bandBounds && bounded) {
-      // Round joins, end caps and dash ends extend by at most half the larger pen.
-      // On a filled keepout the hatch itself is clipped to the path.
-      const pad = width / 2;
-      o.bandBounds(ctx, x0 - pad, y0 - pad, x1 + pad, y1 + pad);
-    }
+    if (hatched) for (const p of pts) { x0 = Math.min(x0, p[0]); y0 = Math.min(y0, p[1]); x1 = Math.max(x1, p[0]); y1 = Math.max(y1, p[1]); }
     if (hatched) {
       ctx.save(); line(pts, true); ctx.clip();
       const step = Math.max(8 / scale, (x1 - x0 + y1 - y0) / 400);
@@ -649,7 +641,6 @@ globalThis.WafflePCBDraw = (() => {
       ctx.globalAlpha = base; ctx.lineWidth = hairline; ctx.setLineDash?.([6 / scale, 4 / scale]); ctx.stroke();
     }
     ctx.restore();
-    return bounded;
   }
 
   // ------------------------------------------------------------------ vertex editing (polygons, regions, keep-outs)
@@ -756,7 +747,7 @@ globalThis.WafflePCBDraw = (() => {
     pad: {number: "1", shape: "round", w: 1.5, h: 1.5, drill: .8, layer: "Multi", plated: true, net: "", angle: 0},
     copper: {layer: null, net: ""}, keepout: {layer: KEEPOUT, width: .25},
     line: {layer: null, width: .2}, dimension: {layer: "Mechanical 2", width: .1, textHeight: 1, units: "auto", precision: null, export: true},
-    corner: "45"
+    room: {bind: ""}, corner: "45"
   };
   const CORNERS = ["45", "any", "90"], CORNER_NAMES = {"45": "45° snap", any: "Any angle", "90": "90° snap"};
   // Tool table: kind is the click sequence; group picks the preference set.
@@ -778,7 +769,11 @@ globalThis.WafflePCBDraw = (() => {
     "pcb-dim-radial": {kind: "dim", dim: "radial", group: "dimension", title: "Place Radial Dimension"},
     "pcb-dim-angular": {kind: "dim", dim: "angular", group: "dimension", title: "Place Angular Dimension"},
     "measure-primitives": {kind: "measure", title: "Measure Primitives"},
-    "board-edit-vertices": {kind: "board", title: "Edit Board Shape"}
+    "board-edit-vertices": {kind: "board", title: "Edit Board Shape"},
+    // Rooms (WaffleRooms): drawn like a fill or region, reshaped like the board outline.
+    "room-rect": {kind: "rect", group: "room", title: "Place Rectangular Room"},
+    "room-poly": {kind: "poly", group: "room", title: "Place Polygonal Room"},
+    "room-edit-vertices": {kind: "room", title: "Edit Room Shape"}
   };
   const ACTIONS = [...Object.keys(TOOLS), "measure-selected", "polygon-pour"];
 
@@ -801,6 +796,7 @@ globalThis.WafflePCBDraw = (() => {
       }
       case "measure": return n ? "Click the second object." : "Click the first object to measure clearance from. Esc clears.";
       case "board": return "Drag vertices to reshape, midpoints to add a vertex (Alt: arc), edges to move them. Delete removes the hovered vertex. Esc ends.";
+      case "room": return s.room ? "Drag vertices to reshape, midpoints to add a vertex, edges to move them. Delete removes the hovered vertex. Click another room to switch, Esc ends." : "Click inside a room to edit its shape. Esc ends.";
     }
     return "";
   }
@@ -839,7 +835,7 @@ globalThis.WafflePCBDraw = (() => {
   function projectPrefs() {
     const key = (H.project().documents || []).map(d => d.id).join("|");
     if (key === prefsProject) return;
-    if (prefsProject !== null) { prefs.copper.net = ""; prefs.pad.net = ""; prefs.pad.number = "1"; }
+    if (prefsProject !== null) { prefs.copper.net = ""; prefs.pad.net = ""; prefs.pad.number = "1"; prefs.room.bind = ""; }
     prefsProject = key;
   }
   function start(id, extra = {}) {
@@ -849,6 +845,13 @@ globalThis.WafflePCBDraw = (() => {
     if (def.kind === "board") {
       const S = globalThis.WaffleBoardShape;
       if (!S || !S.current(H.doc())) { H.info("Set the board shape first (Design → Board Shape)."); return; }
+    }
+    if (def.group === "room" || def.kind === "room") {
+      const R = globalThis.WaffleRooms;
+      if (!R) { H.info("Rooms are unavailable in this build."); return; }
+      if (def.kind === "room" && !R.list(H.doc()).length) { H.info("This board has no rooms. Place one with Design › Rooms › Place Rectangular Room."); return; }
+      // The components selected when the tool starts become the new rooms' members.
+      if (def.group === "room") { const sel = new Set(H.selection?.() || []); extra = {members: H.doc().items.filter(i => i.kind === "part" && sel.has(i.id)).map(i => i.id), ...extra}; }
     }
     session = {id, def, pts: [], refs: [], angle: prefs.pad.angle || 0, cw: false, flip: false, dir: null, reflex: false, ...extra};
     H.setTool("pcb-draw");
@@ -944,8 +947,28 @@ globalThis.WafflePCBDraw = (() => {
       dlg?.addEventListener?.("close", () => { if (count() === before && active() === s && !s.pts.length) { s.pts = pts; s.kept = true; H.info("Pour cancelled; the outline is kept. Enter reopens the properties, Esc discards it."); H.redraw(); } }, {once: true});
       H.info("Polygon outline drawn: set its properties. Then click to draw another, or Esc."); H.redraw(); return;
     }
+    if (s.def.group === "room") { placeRoom(s, pts); H.redraw(); return; }
     if (s.def.group === "keepout") commit(keepoutItem({type: "region", points: pts}, keepOpts()));
     else commit(regionItem(pts, copperOpts(s)), regionMessage(s));
+  }
+  // Rooms: the Bind to choice (Tab properties), else the components selected when the tool started, else
+  // (WaffleRooms.add) the components whose origin lies inside the shape.
+  function roomBindings(s) {
+    const out = [["", s?.members?.length ? "Selected components (" + s.members.length + ")" : "Components inside the shape"]];
+    try { for (const n of globalThis.WaffleComponentClasses?.names?.(H.doc(), H.project(), {rooms: false}) || []) out.push(["class:" + n, "Component class " + n]); } catch {}
+    try { for (const c of globalThis.WaffleMultichannel?.channels?.(H.project()) || []) out.push(["channel:" + c.id, "Channel " + c.label]); } catch {}
+    return out;
+  }
+  function placeRoom(s, pts) {
+    const R = globalThis.WaffleRooms, d = H.doc(), bind = roomBindings(s).some(([v]) => v && v === prefs.room.bind) ? prefs.room.bind : "";
+    const spec = bind.startsWith("class:") ? {componentClass: bind.slice(6)} : bind.startsWith("channel:") ? {channel: bind.slice(8)} : s.members?.length ? {members: s.members} : {};
+    let room = null;
+    try { H.edit(() => { room = R.add(d, {points: pts, ...spec, project: H.project()}); }); }
+    catch (err) { H.info(err.message); return; }
+    if (!room) return;
+    s.members = [];  // the selection binds the first room only; later ones take the parts inside them
+    const n = R.members(d, room).length;
+    H.info("Room " + room.name + " placed with " + n + " component" + (n === 1 ? "" : "s") + (room.componentClass ? " of class " + room.componentClass : room.channel ? " of its channel" : "") + ". " + prompt(s));
   }
   function regionMessage(s) {
     const o = copperOpts(s);
@@ -992,6 +1015,7 @@ globalThis.WafflePCBDraw = (() => {
       if (s.pts.length === 2) {
         const [a, b] = s.pts; s.pts = [];
         if (Math.abs(a[0] - b[0]) < EPS || Math.abs(a[1] - b[1]) < EPS) { H.info("Drag out a rectangle with some area."); return; }
+        if (s.def.group === "room") { placeRoom(s, rectPoints(a, b)); H.redraw(); return; }
         if (s.def.group === "keepout") commit(keepoutItem({type: "fill", a, b}, keepOpts()));
         else commit(fillItem(a, b, copperOpts(s)), regionMessage(s));
         s.net = "";
@@ -1081,6 +1105,7 @@ globalThis.WafflePCBDraw = (() => {
     if (e.key === "Tab") { openProperties(); return true; }
     if (e.key === "Backspace" || e.key === "Delete") {
       if (s.def.kind === "board") { boardDelete(); return true; }
+      if (s.def.kind === "room") { roomDelete(s); return true; }
       if (s.pts.length) { s.pts.pop(); s.refs.length = Math.min(s.refs.length, s.pts.length); if (!s.pts.length) s.circle = null; H.info(prompt(s)); H.redraw(); }
       return true;
     }
@@ -1181,6 +1206,9 @@ globalThis.WafflePCBDraw = (() => {
         for (const h of globalThis.WaffleBoardShapeEditing.vertices(shape)) consider(h.at,null);
         if (boardHandleAt(shape,p)?.type === "edge") consider(p,null,1);
       }
+    } else if (active()?.def.kind === "room") {
+      const room = sessionRoom(active());
+      if (room) for (const h of visibleHandles(room.points,H.view().worldToScreen)) consider(h.at,null);
     } else {
       const item = selectedEditable();
       if (item) for (const h of visibleHandles(item.points,H.view().worldToScreen)) consider(h.at,item);
@@ -1211,6 +1239,38 @@ globalThis.WafflePCBDraw = (() => {
     hover = null; H.redraw();
   }
 
+  // ---------- room vertex editing (WaffleRooms): the polygon handles on room.points, straight edges only
+  const sessionRoom = s => s?.room ? globalThis.WaffleRooms?.list(H.doc()).find(r => r.id === s.room) || null : null;
+  function roomPick(s, p) {
+    const R = globalThis.WaffleRooms, room = sessionRoom(s), h = room && handleAt(room.points, p);
+    if (h) { vdrag = {room: room.id, h, pts: room.points.map(q => q.slice()), origin: snapped(p), alt: false, preview: null, moved: false}; return; }
+    const hit = R?.roomAt(H.doc(), p);
+    if (!hit) { H.info("Click inside a room to edit its shape. Esc ends."); return; }
+    if (hit.locked) { H.info("Room " + hit.name + " is locked."); return; }
+    s.room = hit.id; hover = null; H.info("Editing room " + hit.name + ". " + prompt(s)); H.redraw();
+  }
+  // One undo step: the room's new outline, refused when it crosses itself.
+  function roomPoints(id, pts, msg) {
+    const R = globalThis.WaffleRooms, d = H.doc(), room = R?.list(d).find(r => r.id === id); if (!room) return;
+    if (room.locked) { H.info("Room " + room.name + " is locked."); return; }
+    const check = outlineProblem(pts);
+    if (check) { H.info(check + " Nothing changed."); H.redraw(); return; }
+    try { H.edit(() => { R.setPoints(d, room, pts); }); H.info(msg + " · room " + room.name); }
+    catch (err) { H.info(err.message); }
+  }
+  function roomDelete(s) {
+    const room = sessionRoom(s);
+    if (!room || hover?.room !== room.id || hover.type !== "vertex") { H.info("Point at a vertex to delete it."); return; }
+    try { roomPoints(room.id, deleteVertex(room.points, hover.index), "Room vertex removed"); }
+    catch (err) { H.info(err.message); }
+    hover = null; H.redraw();
+  }
+  function roomHover(p) {
+    const room = sessionRoom(active()), h = room && handleAt(room.points, p), next = h ? {...h, room: room.id} : null;
+    if (next?.type !== hover?.type || next?.index !== hover?.index || next?.room !== hover?.room) { hover = next; H.redraw(); }
+    H.canvas().style.cursor = h ? (h.type === "vertex" ? "move" : h.type === "mid" ? "copy" : "ns-resize") : "";
+  }
+
   // ---------- pointer
   function worldOf(e) { const c = H.canvas(), b = c.getBoundingClientRect(); return H.view().screenToWorld([e.clientX - b.left, e.clientY - b.top]); }
   const ours = e => H && e.target === H.canvas?.() && isPcb();
@@ -1224,6 +1284,7 @@ globalThis.WafflePCBDraw = (() => {
       if (h) vdrag = {board: true, h, shape, origin: snapped(p), alt, preview: null};
       swallow(e); grab(e); return;
     }
+    if (s?.def.kind === "room") { roomPick(s, p); swallow(e); grab(e); return; }
     if (s) { if (alt) return; swallow(e); grab(e, false); click(cursorAt(p), e, snapped(p)); return; }
     if (alt && !selectedEditable()) return;
     const it = selectedEditable(); if (!it) return;
@@ -1269,6 +1330,7 @@ globalThis.WafflePCBDraw = (() => {
       catch (err) { H.info(err.message); }
       H.redraw(); return;
     }
+    if (d.room) { roomPoints(d.room, d.preview, d.h.type === "vertex" ? "Room vertex moved" : d.h.type === "mid" ? "Room vertex added" : "Room edge moved"); H.redraw(); return; }
     const it = H.doc().items.find(i => i.id === d.id); if (!it) return;
     applyPoints(it, d.preview, d.h.type === "vertex" ? "Vertex moved" : d.h.type === "mid" ? (d.alt ? "Edge made an arc" : "Vertex added") : "Edge moved");
   }
@@ -1377,9 +1439,16 @@ globalThis.WafflePCBDraw = (() => {
       if (hover?.board && hover.type === "edge") { const S = globalThis.WaffleBoardShape, sh = S.current(H.doc()), c = hover.ref.contour < 0 ? sh.contour : sh.cutouts[hover.ref.contour], g = c?.[hover.ref.index]; if (g?.kind === "line") { ctx.strokeStyle = "#ffd400"; ctx.lineWidth = 3 * px; path(ctx, [g.a, g.b]); ctx.stroke(); } }
       return;
     }
+    if (k === "room") {
+      const room = sessionRoom(s); if (!room) return;
+      const pts = vdrag?.room === room.id && vdrag.preview ? vdrag.preview : room.points;
+      if (pts !== room.points) { ctx.strokeStyle = selfIntersects(pts) ? "#ff3b30" : "#ffd400"; ctx.lineWidth = 1.5 * px; ctx.setLineDash([5 * px, 3 * px]); path(ctx, pts, true); ctx.stroke(); ctx.setLineDash([]); }
+      drawHandles(ctx, info, pts, vdrag ? null : hover?.room === room.id ? hover : null);
+      return;
+    }
     if (!q) return;
     const group = s.def.group, layer = group === "keepout" ? (prefs.keepout.layer === KEEPOUT ? KEEPOUT : prefs.keepout.layer) : group === "line" ? lineLayer() : group === "dimension" ? prefs.dimension.layer : group === "pad" ? (prefs.pad.drill > 0 ? "Multi" : prefs.pad.layer === "Multi" ? "Top" : prefs.pad.layer) : copperOpts().layer;
-    const color = group === "pour" ? ink(s.pourBase?.layer || activeCopper()) : ink(layer);
+    const color = group === "pour" ? ink(s.pourBase?.layer || activeCopper()) : group === "room" ? "#b07cff" : ink(layer);  // rooms.js PALETTE[0]
     ctx.globalAlpha = .7; ctx.strokeStyle = ctx.fillStyle = color;
     const width = group === "keepout" ? prefs.keepout.width : group === "line" ? prefs.line.width : 0;
     ctx.lineWidth = Math.max(width, 1.5 * px);
@@ -1499,6 +1568,7 @@ globalThis.WafflePCBDraw = (() => {
         {label: "Decimals", value: dp.precision ?? "", set: v => dp.precision = v === "" ? null : Math.max(0, Math.min(6, Math.round(+v))), type: "text"},
         {label: "Export to Gerber/DXF (Mechanical 2 and up, overlay)", value: dp.export, set: v => dp.export = v, type: "check"});
     }
+    if (g === "room") out.push({label: "Bind to", value: roomBindings(s).some(([v]) => v === prefs.room.bind) ? prefs.room.bind : "", set: v => prefs.room.bind = v, type: "select", values: roomBindings(s)});
     if (s.def.kind === "poly" || s.def.kind === "line") out.push({label: "Corner mode", value: prefs.corner, set: v => prefs.corner = v, type: "select", values: CORNERS.map(c => [c, CORNER_NAMES[c]])});
     return out;
   }
@@ -1600,7 +1670,26 @@ globalThis.WafflePCBDraw = (() => {
   }
 
   // ---------- actions
+  // Edit Room Vertices: the selected objects' room (WaffleRooms.roomFor), else the room clicked through the
+  // editor's pickPoint (cancelled by Esc, a tool change or another command).
+  async function editRoom() {
+    if (!ensureBoard()) return;
+    const R = globalThis.WaffleRooms, d = H.doc();
+    if (!R) { H.info("Rooms are unavailable in this build."); return; }
+    if (!R.list(d).length) { H.info("This board has no rooms. Place one with Design › Rooms › Place Rectangular Room."); return; }
+    let room = R.roomFor(d, {selection: H.selection?.() || []});
+    if (!room) {
+      const p = await H.pickPoint("Edit Room Vertices: click inside a room. Escape cancels.");
+      if (!p || H.doc() !== d) return;
+      room = R.roomFor(d, {point: H.pointer?.() || p});
+      if (!room) { H.info("No room there."); return; }
+    }
+    if (room.locked) { H.info("Room " + room.name + " is locked."); return; }
+    start("room-edit-vertices", {room: room.id});
+    if (session) H.info("Editing room " + room.name + ". " + prompt(session));
+  }
   function run(a) {
+    if (a === "room-edit-vertices") { editRoom(); return; }
     if (a === "polygon-pour") { if (!ensureBoard()) return; start("pcb-polygon", {pourBase: pourBase()}); return; }
     if (a === "measure-selected") {
       if (!ensureBoard()) return;
@@ -1628,7 +1717,7 @@ globalThis.WafflePCBDraw = (() => {
     host.on("document", () => { session = null; vdrag = null; result = null; hover = null; });
     if (typeof window !== "undefined") {
       window.addEventListener("pointerdown", onPointerDown, true);
-      window.addEventListener("pointermove", e => { onPointerMove(e); if (active()?.def.kind === "board" && !vdrag && e.target === H.canvas?.()) boardHover(worldOf(e)); }, true);
+      window.addEventListener("pointermove", e => { onPointerMove(e); const k = !vdrag && e.target === H.canvas?.() && active()?.def.kind; if (k === "board") boardHover(worldOf(e)); else if (k === "room") roomHover(worldOf(e)); }, true);
       window.addEventListener("pointerup", onPointerUp, true);
       window.addEventListener("pointercancel", e => {
         if (vdrag && e.target === H.canvas()) { vdrag = null; hover = null; H.redraw(); }

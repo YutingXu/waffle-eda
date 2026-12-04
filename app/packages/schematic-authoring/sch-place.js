@@ -53,34 +53,115 @@ globalThis.WaffleSchPlace = (() => {
   const prefixOf = ref => /^(.*?)\d+$/.exec(String(ref || ""))?.[1] ?? String(ref || "").replace(/\?$/, "");
 
   // ------------------------------------------------------------------ parts
-  let part = {def:null, ref:"", value:null, mirror:false};
-  function beginPart(def) {part = {def:def?.id || null, ref:"", value:null, mirror:false};}
+  let part = {def:null, ref:"", value:null, mirror:false, pkgRef:"", sheetId:null};
+  function beginPart(def) {part = {def:def?.id || null, ref:"", value:null, mirror:false, pkgRef:"", sheetId:null};}
   const sameDef = def => part.def === (def?.id || null);
-  function previewRef(def, project) {
-    const used = refsIn(project);
-    if (part.ref) return prefs().autoIncrement ? nextFree(part.ref, used, prefs().step) : part.ref;
-    const prefix = def?.prefix || "U";
-    return prefs().autoIncrement ? (globalThis.Waffle?.nextRef ? Waffle.nextRef(project, prefix) : nextFree(prefix + "1", used)) : prefix + "?";
+  function parseGate(raw, count) {
+    const p = Waffle.parseGateRef(raw, count);
+    if (!p.explicit) return {ref:String(raw || "").trim(), unit:count > 1 ? 1 : null, explicit:false};
+    return p.outOfRange ? {...p, unit:Math.min(count, Math.max(1, p.unit)), outOfRange:false} : p;
   }
-  function ghostPart(def, project) {
+  function scanProject(project, targetKey) {
+    const used = new Set(), same = [];
+    for (const d of project?.documents || []) {
+      const sch = d.kind === "schematic";
+      for (const i of d.items) {
+        if (i.kind !== "part" || !i.ref || String(i.ref).includes("?")) continue;
+        const k = i.ref.toUpperCase();
+        used.add(k);
+        if (sch && targetKey && k === targetKey) same.push(i);
+      }
+    }
+    return {used, same};
+  }
+  function joinPackage(same, def, count, wantUnit, autoUnit) {
+    if (!same.length || same.some(i => i.def !== def.id)) return null;
+    const units = new Set();
+    for (const i of same) {
+      const u = Waffle.unitOf(i) || 1;
+      if (units.has(u)) return null;
+      units.add(u);
+    }
+    if (units.size >= count) return null;
+    let u = 0;
+    if (wantUnit && !units.has(wantUnit) && wantUnit <= count) u = wantUnit;
+    else if (autoUnit) for (let k = 1; k <= count; k++) if (!units.has(k)) {u = k; break;}
+    return u ? {ref:same[0].ref, unit:u, packagePart:same[0], hasMore:units.size + 1 < count} : null;
+  }
+  function planPart(def, project, doc = null) {
+    const count = Waffle.unitCount(def), multi = count > 1;
+    const prefix = Waffle.designatorPrefix("", def), auto = prefs().autoIncrement;
+    if (!auto) {
+      if (!part.ref) return {ref:prefix + "?", unit:null, packagePart:null, hasMore:false};
+      if (part.ref.includes("?")) return {ref:part.ref, unit:null, packagePart:null, hasMore:false};
+      const parsed = parseGate(part.ref, count);
+      const same = multi ? scanProject(project, parsed.ref.toUpperCase()).same : [];
+      const pkgPart = same.length && same.every(i => i.def === def.id) ? same[0] : null;
+      return {ref:parsed.ref, unit:parsed.unit, packagePart:pkgPart, hasMore:false};
+    }
+    if (part.ref && part.ref.includes("?")) return {ref:part.ref, unit:null, packagePart:null, hasMore:false};
+    const step = prefs().step;
+    if (part.ref) {
+      const parsed = parseGate(part.ref, count), numbered = /\d$/.test(parsed.ref);
+      const targetKey = multi && numbered ? parsed.ref.toUpperCase() : "";
+      const {used, same} = scanProject(project, targetKey);
+      if (multi) {
+        if (numbered) {
+          const joined = joinPackage(same, def, count, parsed.unit, !parsed.explicit);
+          if (joined) return joined;
+        }
+        const ref = numbered && !used.has(targetKey) ? parsed.ref : nextFree(parsed.ref, used, step);
+        return {ref, unit:parsed.unit, packagePart:null, hasMore:true};
+      }
+      return {ref:nextFree(part.ref, used, step), unit:null, packagePart:null, hasMore:false};
+    }
+    const continueRun = multi && part.pkgRef && (!doc || !part.sheetId || part.sheetId === doc.id);
+    const {used, same} = scanProject(project, continueRun ? part.pkgRef.toUpperCase() : "");
+    if (continueRun) {
+      const joined = joinPackage(same, def, count, 1, true);
+      if (joined) return joined;
+    }
+    return {ref:nextFree(prefix + "1", used, 1), unit:multi ? 1 : null, packagePart:null, hasMore:multi};
+  }
+  function ghostPart(def, project, doc = null) {
     if (!sameDef(def)) beginPart(def);
-    const out = {ref:previewRef(def, project), mirror:part.mirror};
-    if (part.value != null) out.value = part.value;
+    const plan = planPart(def, project, doc);
+    const out = {ref:plan.ref, mirror:part.mirror};
+    if (plan.unit != null) out.unit = plan.unit;
+    const val = part.value != null ? part.value : plan.packagePart?.value;
+    if (val != null) out.value = val;
     return out;
   }
-  function decorate(item, def, project) {
+  function decorate(item, def, project, doc = null) {
     if (!sameDef(def)) beginPart(def);
-    item.ref = previewRef(def, project);
+    const plan = planPart(def, project, doc);
+    item.ref = plan.ref;
+    if (plan.unit != null) {item.unit = plan.unit; delete item.part;}
+    else delete item.unit;
     if (part.value != null) item.value = part.value;
+    else if (plan.packagePart?.value != null) item.value = plan.packagePart.value;
+    if (plan.packagePart?.link) item.link = plan.packagePart.link;
     // Generic parts (generic-parts-ui.js): the per-part ratings and description go with the value.
     if (part.parameters) item.parameters = JSON.parse(JSON.stringify(part.parameters));
     if (part.mirror) item.mirror = true;
-    // The next copy continues from this one (R10 -> R11) once a designator was typed.
-    if (part.ref) part.ref = prefs().autoIncrement ? increment(item.ref, prefs().step) : item.ref;
+    // The next copy continues from this one (R10 -> R11) once a designator was typed,
+    // or completes remaining gates of the current placement run's multi-part package.
+    if (prefs().autoIncrement && !String(item.ref || "").includes("?")) {
+      if (plan.unit != null) {
+        part.pkgRef = plan.hasMore ? item.ref : "";
+        part.sheetId = plan.hasMore ? (doc?.id || null) : null;
+      }
+      if (part.ref) part.ref = plan.hasMore ? item.ref : increment(item.ref, prefs().step);
+    }
     return item;
   }
   // The popover's template: {ref, value, mirror}; ref "" means the next free designator.
-  function setTemplate(change) {for (const k of ["ref", "value", "mirror", "parameters"]) if (change && k in change) part[k] = k === "ref" ? String(change.ref || "").trim() : change[k];}
+  function setTemplate(change) {
+    for (const k of ["ref", "value", "mirror", "parameters"]) if (change && k in change) {
+      part[k] = k === "ref" ? String(change.ref || "").trim() : change[k];
+      if (k === "ref") {part.pkgRef = ""; part.sheetId = null;}
+    }
+  }
   function mirrorGhost(axis, angle = 0) {
     part.mirror = !part.mirror;
     return axis === "x" ? (360 - angle) % 360 : (540 - angle) % 360;
@@ -151,17 +232,59 @@ globalThis.WaffleSchPlace = (() => {
     const c = pivot || pivotOf(doc, defs, items), fx = axis === "x";
     const m = v => +(2 * (fx ? c[0] : c[1]) - v).toFixed(6);
     const P = ([x, y]) => fx ? [m(x), y] : [x, m(y)];
-    const wires = doc.items.filter(i => i.kind === "wire" && !set.has(i.id));
+    const regularWires = doc.items.filter(i => i.kind === "wire" && !set.has(i.id) && !A.isImplicitWire?.(i));
+    const tagsPlan = new Map(), partTags = new Set();
+    if (avoidPinShorts) {
+      for (const i of items) if (i.kind === "part") {
+        const list = A.pinTags(doc, defs, i, set);
+        tagsPlan.set(i, list);
+        for (const t of list) partTags.add(t.id);
+      }
+    }
+    const implicitPlan = new Map();
+    const allImplicit = doc.items.filter(i => A.isImplicitWire?.(i) && !set.has(i.id));
+    if (allImplicit.length) {
+      const pinTargets = new Map();
+      for (const i of items) if (i.kind === "part") {
+        const a = i.angle || 0, at = P([i.x, i.y]), def = defs.get(i.def);
+        const beforePins = A.pins(i, def, "schematic");
+        const afterPins = A.pins({...i, x:at[0], y:at[1], angle:fx ? norm(360 - a) : norm(540 - a), mirror:!i.mirror}, def, "schematic");
+        for (let k = 0; k < beforePins.length; k++) {
+          if (!A.same(beforePins[k].at, afterPins[k].at)) pinTargets.set(A.pointKey(beforePins[k].at), i);
+        }
+      }
+      const singleArm = new Map();
+      for (const w of regularWires) {
+        if (!w.points || w.points.length < 2 || w.points.every(p => A.same(p, w.points[0]))) continue;
+        for (const end of [w.points[0], w.points.at(-1)]) {
+          const k = A.pointKey(end);
+          if (!pinTargets.has(k) || A.wireArms(end, w.points) !== 1) continue;
+          if (!singleArm.has(k)) singleArm.set(k, new Set());
+          singleArm.get(k).add(w.id);
+        }
+      }
+      for (const w of allImplicit) {
+        const k = A.pointKey(w.points[0]), owner = pinTargets.get(k);
+        if (!owner) continue;
+        const movingAt = new Set([...set, ...partTags, ...(singleArm.get(k) || [])]);
+        if (A.implicitExclusive(doc, defs, w.points[0], movingAt, null, 0)) {
+          if (!implicitPlan.has(owner)) implicitPlan.set(owner, []);
+          implicitPlan.get(owner).push(w);
+        }
+      }
+    }
+    const movedIds = new Set(set);
     for (const i of items) {
       if (i.kind === "part") {
         const a = i.angle || 0, at = P([i.x, i.y]), def = defs.get(i.def);
         const old = A.pins(i, def, "schematic").map(q => q.at), keys = new Set(old.map(A.pointKey));
-        const attached = wires.filter(w => keys.has(A.pointKey(w.points[0])) || keys.has(A.pointKey(w.points.at(-1))));
+        const attached = regularWires.filter(w => !w.points.every(p => A.same(p, w.points[0])) && (keys.has(A.pointKey(w.points[0])) || keys.has(A.pointKey(w.points.at(-1)))));
         const saved = attached.map(w => w.points.map(q => q.slice()));
-        const tags = avoidPinShorts ? A.pinTags(doc, defs, i, set) : [];
+        const tags = avoidPinShorts ? (tagsPlan.get(i) || []) : [];
         const before = attached.length || tags.length ? A.pinGroups(doc.items, defs) : null;
-        const moved = A.transformPart({kind:"schematic", items:doc.items, grid:doc.grid}, i, def, {x:at[0], y:at[1], angle:fx ? norm(360 - a) : norm(540 - a), mirror:!i.mirror}, [...wires, ...tags], {defs, avoidPinShorts});
-        if (touched) for (const obj of moved) touched.add(obj);
+        const partImplicit = implicitPlan.get(i) || [];
+        const moved = A.transformPart({kind:"schematic", items:doc.items, grid:doc.grid}, i, def, {x:at[0], y:at[1], angle:fx ? norm(360 - a) : norm(540 - a), mirror:!i.mirror}, [...regularWires, ...partImplicit, ...tags], {defs, avoidPinShorts, selected: movedIds});
+        for (const obj of moved) { movedIds.add(obj.id); if (touched) touched.add(obj); }
         if (!i.mirror) delete i.mirror;
         // Pins that swapped sides drag their wires across each other; when that would join or
         // split nets, each wire leaves its pin outward and loops around instead, if that keeps them.
@@ -414,7 +537,8 @@ globalThis.WaffleSchPlace = (() => {
       case "part": {
         const def = ctx.pending(); if (!sameDef(def)) beginPart(def);
         title = "Component · " + (def?.name || "");
-        text("Designator", part.ref, v => {part.ref = v.trim();}, ghostPart(def, ctx.project()).ref);
+        const ghost = ghostPart(def, ctx.project(), ctx.doc?.());
+        text("Designator", part.ref, v => {setTemplate({ref:v});}, Waffle.gateLabel(ghost, def).ref);
         text("Comment", part.value ?? def?.value ?? def?.name ?? "", v => {part.value = v;});
         check("Mirrored", part.mirror, v => {part.mirror = v;});
         break;
@@ -468,9 +592,7 @@ globalThis.WaffleSchPlace = (() => {
     const pane = document.getElementById("inspector");
     if (pane) {
       box.classList.add("sp-docked", "inspect-section"); box.setAttribute("role", "region");
-      const D = globalThis.WaffleDock, at = D?.locate?.(D.current?.(), "properties");
-      if (at && (at.group.active !== "properties" || document.body.classList.contains("hide-" + at.where))) D.toggle?.("properties");
-      else if (!at && document.body.classList.contains("hide-right")) globalThis.WaffleNavHost?.act?.("toggle-right");
+      globalThis.WaffleWorkbench?.revealPanel?.("properties");
       // Settle deferred Properties before adding the temporary placement controls.
       globalThis.WaffleNavHost?.revealInspector?.();
       pane.prepend(box); pane.scrollTop = 0;

@@ -277,6 +277,55 @@ const add = (doc, item) => {doc.items.push(item); return item;};
   assert.equal(t.net(), "EN_PARENT", "changing Entry side preserves the hierarchical net");
   assert.ok(edits[0]?.includes(t.symbol) && edits[0]?.includes(t.wire), "Entry side edit reports moved wires in touched items");
 }
+// Sheet symbol inspector: "Create child sheet" depends on child existence, not entries.
+{
+  const {p, sch} = blank("Inspector child actions");
+  const mkEl = (tag, text) => ({tag, text: text ?? "", value: "", children: [], attrs: {}, options: [],
+    append(...xs) { this.children.push(...xs); },
+    add(o) { this.options.push(o); },
+    setAttribute(k, v) { this.attrs[k] = v; }});
+  const walk = n => [n, ...(n.children || []).flatMap(walk)];
+  const inspectButtons = sym => {
+    const oldOption = globalThis.Option;
+    globalThis.Option = function (text, value) { return {text, value}; };
+    const panel = mkEl("div");
+    try {
+      WaffleSchObjectInspector.inspector(panel, sym,
+        {project: () => p, doc: () => sch, defs: () => defsFor(p), unit: () => "mm", info() {}, edit: fn => fn()},
+        {el: mkEl, button: (label, fn) => Object.assign(mkEl("button", label), {onclick: fn}),
+          field: () => mkEl("input"), descend() {}, grid: 2.54});
+    } finally { globalThis.Option = oldOption; }
+    return walk(panel).filter(n => n.tag === "button" && n.text !== "×");
+  };
+  const labels = btns => btns.map(b => b.text);
+
+  // 1. Entries present, no child sheet -> Create child sheet + Fit to entries; clicking creates and links child.
+  const entries = [{id:"e1", name:"VIN", side:"left", offset:2.54, io:"input"}, {id:"e2", name:"VOUT", side:"right", offset:2.54, io:"output"}];
+  const withEntriesNoChild = add(sch, S.make("sheetsymbol", [0, 0], {name:"U_Sensor", sheet:"", entries}));
+  let btns = inspectButtons(withEntriesNoChild);
+  assert.deepEqual(labels(btns), ["Create child sheet", "Fit to entries"]);
+  btns.find(b => b.text === "Create child sheet").onclick();
+  const created = p.documents.find(d => d.id === withEntriesNoChild.sheet);
+  assert.ok(created && created.kind === "schematic" && created.name === "Sensor");
+  assert.deepEqual(created.items.map(i => [i.kind, i.text, i.io]), [["port", "VIN", "input"], ["port", "VOUT", "output"]]);
+
+  // 2. Entries present, matching child sheet -> Open + Sync entries + Fit to entries (no Create child sheet).
+  assert.deepEqual(labels(inspectButtons(withEntriesNoChild)), ["Open Sensor", "Sync entries", "Fit to entries"]);
+
+  // 3. No entries, matching child sheet -> Open + Sync entries (no Create child sheet).
+  const noEntriesWithChild = add(sch, S.make("sheetsymbol", [30, 0], {name:"U_Empty", sheet:created.id, entries:[]}));
+  assert.deepEqual(labels(inspectButtons(noEntriesWithChild)), ["Open Sensor", "Sync entries"]);
+
+  // 4. No entries, no child sheet -> Create child sheet only.
+  const noEntriesNoChild = add(sch, S.make("sheetsymbol", [60, 0], {name:"U_Blank", sheet:"", entries:[]}));
+  assert.deepEqual(labels(inspectButtons(noEntriesNoChild)), ["Create child sheet"]);
+
+  // 5. Entries present, dangling or self-referencing sheet id -> still offers Create child sheet.
+  const dangling = add(sch, S.make("sheetsymbol", [90, 0], {name:"U_Missing", sheet:"missing-sheet-id", entries:[...entries]}));
+  assert.deepEqual(labels(inspectButtons(dangling)), ["Create child sheet", "Fit to entries"]);
+  const selfRef = add(sch, S.make("sheetsymbol", [120, 0], {name:"U_Self", sheet:sch.id, entries:[...entries]}));
+  assert.deepEqual(labels(inspectButtons(selfRef)), ["Create child sheet", "Fit to entries"]);
+}
 // Sync matches Repeat(SIG) entries to the child's SIG port and keeps channels apart.
 {
   const {p,sch}=blank("Repeat sync"), child=A.sheet("schematic","Channel");
@@ -293,5 +342,72 @@ const add = (doc, item) => {doc.items.push(item); return item;};
   assert.deepEqual(symbol.entries.map(e=>[e.name,e.io]),[["Repeat(SIG)","input"]],"no plain SIG entry; the I/O type follows the port");
   assert.deepEqual(nets(),[1,1],"sync keeps the channels apart");
   assert.deepEqual(S.layoutEntries(S.portsOf(child),symbol.entries),[]);
+}
+// Child sheet resolution rejects PCB/self references; Repeat(SIG) child creation strips Repeat(); hierarchy/sync guard invalid targets.
+{
+  const {p, sch, pcb} = blank("Child sheet guards");
+  const validChild = A.sheet("schematic", "Sub");
+  p.documents.push(validChild);
+  const sGood = S.make("sheetsymbol", [0, 0], {name:"U_Sub", sheet:validChild.id, entries:[{id:"e1", name:"IN", side:"left", offset:2.54, io:"input"}]});
+  const sPcb = S.make("sheetsymbol", [30, 0], {name:"U_PCB", sheet:pcb.id, entries:[{id:"e2", name:"IN", side:"left", offset:2.54, io:"input"}]});
+  const sSelf = S.make("sheetsymbol", [60, 0], {name:"U_Self", sheet:sch.id, entries:[{id:"e3", name:"IN", side:"left", offset:2.54, io:"input"}]});
+  sch.items.push(sGood, sPcb, sSelf);
+  assert.equal(A.childSheet(p, sch, sGood), validChild);
+  assert.equal(A.childSheet(p, sch, sPcb), null, "PCB document is not a schematic child");
+  assert.equal(A.childSheet(p, sch, sSelf), null, "self-reference is not a valid child");
+  assert.equal(A.childSheet(p, sch, null), null);
+
+  // Repeat(SIG) entries create SIG ports on Create child sheet.
+  const mkEl = (tag, text) => ({tag, text: text ?? "", value: "", children: [], attrs: {}, options: [],
+    append(...xs) { this.children.push(...xs); }, add(o) { this.options.push(o); }, setAttribute(k, v) { this.attrs[k] = v; }});
+  const walk = n => [n, ...(n.children || []).flatMap(walk)];
+  const repSym = add(sch, S.make("sheetsymbol", [90, 0], {name:"Repeat(CH,1,2)", sheet:"",
+    entries:[{id:"r1", name:"Repeat(SIG)", side:"left", offset:2.54, io:"input"}, {id:"r2", name:"CLK", side:"top", offset:2.54, io:"input"}]}));
+  const oldOption = globalThis.Option;
+  globalThis.Option = function (text, value) { return {text, value}; };
+  const panel = mkEl("div");
+  try {
+    WaffleSchObjectInspector.inspector(panel, repSym,
+      {project: () => p, doc: () => sch, defs: () => defsFor(p), unit: () => "mm", info() {}, edit: fn => fn()},
+      {el: mkEl, button: (label, fn) => Object.assign(mkEl("button", label), {onclick: fn}),
+        field: () => mkEl("input"), descend() {}, grid: 2.54});
+  } finally { globalThis.Option = oldOption; }
+  walk(panel).find(b => b.tag === "button" && b.text === "Create child sheet").onclick();
+  const repChild = A.childSheet(p, sch, repSym);
+  assert.ok(repChild);
+  assert.deepEqual(repChild.items.map(i => [i.kind, i.text]), [["port", "SIG"], ["port", "CLK"]]);
+
+  // sch-hierarchy-down and sch-sync-entries reject PCB/self sheets and handle skipped edits.
+  for (const badSym of [sPcb, sSelf]) {
+    const infos = [], selectedDocs = [];
+    S.command("sch-hierarchy-down", {project: () => p, doc: () => sch, selected: () => badSym,
+      selectDocument: id => selectedDocs.push(id), info: m => infos.push(m)});
+    assert.deepEqual(selectedDocs, []);
+    assert.ok(infos.some(m => /missing/.test(m)), "hierarchy-down rejects " + badSym.name);
+
+    const syncInfos = [];
+    let edited = false;
+    S.command("sch-sync-entries", {project: () => p, doc: () => sch, defs: () => defsFor(p),
+      selected: () => badSym, edit: () => { edited = true; }, info: m => syncInfos.push(m)});
+    assert.equal(edited, false);
+    assert.ok(syncInfos.some(m => /child sheet exists/.test(m)), "sync-entries rejects " + badSym.name);
+  }
+  const skippedInfos = [];
+  S.command("sch-sync-entries", {project: () => p, doc: () => sch, defs: () => defsFor(p),
+    selected: () => sGood, edit: () => false, info: m => skippedInfos.push(m)});
+  assert.deepEqual(skippedInfos, [], "aborted edit returns cleanly without throwing");
+
+  // KiCad export ignores self/non-schematic child links and keeps root discovery intact.
+  const isolated = A.project("SelfRefExport", WaffleParts.catalogue), [isoSch, isoPcb] = isolated.documents;
+  add(isoSch, S.make("port", [0, 0], {text:"TOP_IO", io:"input"}));
+  add(isoSch, S.make("sheetsymbol", [20, 0], {name:"Self", sheet:isoSch.id, file:"FallbackSelf", entries:[]}));
+  add(isoSch, S.make("sheetsymbol", [50, 0], {name:"BoardRef", sheet:isoPcb.id, file:"FallbackBoard", entries:[]}));
+  const ksch = WaffleKiCadSchematic.exportSheet(isolated, isoSch).content;
+  assert.ok(ksch.includes('(global_label "TOP_IO"'), "self-ref does not mark root sheet as child");
+  assert.ok(ksch.includes('(property "Sheetfile" "FallbackSelf.kicad_sch"'));
+  assert.ok(ksch.includes('(property "Sheetfile" "FallbackBoard.kicad_sch"'));
+  const kproj = WaffleKiCad.exportProject(isolated);
+  assert.ok(kproj.files.some(f => f.name === "Board layout.kicad_sch"), "root sheet still resolves");
+  assert.ok(!kproj.files.some(f => f.name === "Schematic.kicad_sch"), "root sheet exported as project root");
 }
 console.log("sch-objects: all checks passed");

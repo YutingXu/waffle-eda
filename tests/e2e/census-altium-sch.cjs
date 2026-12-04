@@ -189,7 +189,11 @@ function graphicMatches(rec, f, shape, part) {
   if (rec === 14 || rec === 10) {
     const a = pt(f), b = pt(f, "CORNER");
     const corners = [a, [b[0], a[1]], b, [a[0], b[1]]].map(mapPt);
-    return shape.kind === "path" && shape.points?.length >= 4 && corners.every((c, k) => samePt(shape.points[k], c));
+    const pts = shape.points?.slice(0, 4);
+    if (shape.kind !== "path" || pts?.length !== 4) return false;
+    return [0, 1, 2, 3].some(o =>
+      corners.every((c, k) => samePt(pts[(k + o) % 4], c)) ||
+      corners.every((c, k) => samePt(pts[(o - k + 4) % 4], c)));
   }
   if (rec === 6 || rec === 7) {
     const pts = wireVertices(f).map(mapPt);

@@ -50,7 +50,7 @@ globalThis.WaffleWireEdit = (() => {
     return [...points.values()];
   }
   function endpointAt(wire,press,tolerance){
-    if(wire?.kind!=="wire" || wire.points.length<2)return null;
+    if(wire?.kind!=="wire" || wire.points.length<2 || A.isImplicitWire?.(wire))return null;
     const last=wire.points.length-1,distance=p=>Math.hypot(p[0]-press[0],p[1]-press[1]);
     const firstDistance=distance(wire.points[0]),lastDistance=distance(wire.points[last]);
     if(Math.min(firstDistance,lastDistance)>tolerance)return null;
@@ -78,13 +78,13 @@ globalThis.WaffleWireEdit = (() => {
   function joined(doc,wire,defs,press,query,tip,snap){
     const out=[];
     for(const o of query?query(around(tip,tip,contact)):doc.items){
-      const end=o===wire||o.kind!=="wire"?-1:same(o.points[0],tip)?0:o.points.findLastIndex(p=>same(p,tip));
+      const end=o===wire||o.kind!=="wire"||A.isImplicitWire?.(o)?-1:same(o.points[0],tip)?0:o.points.findLastIndex(p=>same(p,tip));
       if(end===0||end>0&&end===o.points.length-1)out.push({wire:o,original:o.points,session:moveEnd(doc,o,defs,press,query,end,snap)});
     }
     return out;
   }
   function begin(doc,wire,defs,press,query,grip){
-    if(doc.kind!=="schematic" || wire?.kind!=="wire")return null;
+    if(doc.kind!=="schematic" || wire?.kind!=="wire" || A.isImplicitWire?.(wire))return null;
     if(grip){const end=endpointAt(wire,press,grip.tolerance);if(end!==null){
       const s=moveEnd(doc,wire,defs,press,query,end,grip.snap);s.followers=joined(doc,wire,defs,press,query,wire.points[end],grip.snap);return s;}}
     const pick=closest(wire,press);if(!pick)return null;

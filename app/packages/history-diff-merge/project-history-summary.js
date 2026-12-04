@@ -153,8 +153,8 @@ globalThis.WaffleHistorySummary = (() => {
     for (const item of doc.items) {
       if (whole && changed.length >= 52 || context.length >= 52 && !shapes.size) break;
       if (context.length >= 52 && !shapes.has(item.id)) continue;
-      const g = A.geometries(defs.get(item.def), doc.kind);
-      const outline = D.shapeOf(item, g, doc.kind);
+      const partDef = defs.get(item.def), g = A.geometries(partDef, doc.kind);
+      const outline = D.shapeOf(item, g, doc.kind, partDef);
       if (!intersects(outline?.box, view.box)) continue;
       const active = whole || shapes.has(item.id);
       if (active && !whole) shapes.delete(item.id);
@@ -163,7 +163,7 @@ globalThis.WaffleHistorySummary = (() => {
           if (changed.length >= 52) break;
           add(bodyOutline(b, item), true);
         }
-        const def = A.gate(g, item);
+        const def = A.gate(g, item, doc.kind === "pcb" ? 1 : partDef);
         for (const s of (def.shapes || []).slice(0, 12)) {
           const native = s.regionShape && globalThis.WaffleBoardShape?.regionOf(s);
           if (native) {
@@ -173,7 +173,7 @@ globalThis.WaffleHistorySummary = (() => {
           let points = s.points;
           if (s.kind === "text" && s.size > 0) {
             // Orient a baseline and cap-height stroke at the actual legend anchor.
-            const text = A.special(s, item).text || "";
+            const text = A.special(s, item, defs.get(item.def)).text || "";
             const box = s.sourceTextBox;
             points = [[0, box?.height || s.size], [0, 0], [box?.width || Math.max(1, text.length) * s.size * .6, 0]].map(p => {
               const q = A.rotate(p, s.angle || 0); return [s.x + q[0], s.y + q[1]];
@@ -232,7 +232,8 @@ globalThis.WaffleHistorySummary = (() => {
     for (const item of doc.items) {
       const change = changes.get(item.def);
       if (item.kind !== "part" || !change) continue;
-      const shape = WaffleDiff.shapeOf(item, Waffle.geometries(defs.get(item.def), doc.kind), doc.kind);
+      const partDef = defs.get(item.def);
+      const shape = WaffleDiff.shapeOf(item, Waffle.geometries(partDef, doc.kind), doc.kind, partDef);
       if (shape) located.push({change, kind: change.kind, category: "library", text: change.text,
         target: {[side + "Id"]: item.id}, geometry: {box: shape.box, [side]: shape}});
     }

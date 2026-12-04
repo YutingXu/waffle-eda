@@ -106,4 +106,33 @@ function fieldAt(part,key){return F.list(part,def,pos(part)).find(f=>f.key===key
   assert.deepEqual(back.schPaint.parameters.Rating.at,[10,-2.54]);
   assert.deepEqual(Object.keys(back.schPaint.parameters).sort(),["MPN","Rating"]);
 }
+{
+  // Part text (Waffle.partText): library text that names a field shows the placed part's value, from the
+  // part, then its library part. A name that resolves to nothing stays as written.
+  const part={ref:"C82",value:"CL31",parameters:{Tolerance:"5%"}},lib={parameters:{Capacitance:"22µF","Voltage Rating":"25V",Tolerance:"10%",LCSC:"C1"}};
+  for(const [text,shown] of [['="Capacitance"',"22µF"],["='Voltage Rating'","25V"],["=Capacitance","22µF"],["=Tolerance","5%"],
+    [".Designator","C82"],[".COMMENT","CL31"],["={LCSC}","C1"],[">NAME","C82"],[">VALUE","CL31"],[">LCSC","C1"],
+    ["${REFERENCE}","C82"],["Cap ${Capacitance} at ${VOLTAGE RATING}","Cap 22µF at 25V"],
+    ["${Unknown}","${Unknown}"],["=Unknown","=Unknown"],[">5V",">5V"],["= 5V","= 5V"],["x=1","x=1"],["=","="],["plain","plain"]])
+    assert.equal(A.partText(text,part,lib),shown,text);
+  // An Altium symbol text that names a parameter with spaces (Text=="Voltage Rating") imports as written and
+  // shows the part's value; editing the parameter changes what it shows.
+  const source=["|RECORD=31|FontIdCount=1|Size1=10|FontName1=Times New Roman|SystemFont=1",
+    "|RECORD=1|LibReference=CAP|Location.X=100|Location.Y=100|PartCount=1|CurrentPartId=1",
+    "|RECORD=13|OwnerIndex=1|OwnerPartId=1|Location.X=95|Location.Y=100|Corner.X=105|Corner.Y=102",
+    '|RECORD=4|OwnerIndex=1|OwnerPartId=1|Location.X=110|Location.Y=105|FontID=1|Text=="Capacitance"',
+    '|RECORD=4|OwnerIndex=1|OwnerPartId=1|Location.X=110|Location.Y=95|FontID=1|Text=="Voltage Rating"',
+    "|RECORD=41|OwnerIndex=1|Location.X=110|Location.Y=90|FontID=1|IsHidden=T|Text=22µF|Name=Capacitance",
+    "|RECORD=41|OwnerIndex=1|Location.X=110|Location.Y=90|FontID=1|IsHidden=T|Text=25V|Name=Voltage Rating",
+    "|RECORD=34|OwnerIndex=1|Location.X=110|Location.Y=110|FontID=1|Text=C82|Name=Designator"].join("\n");
+  const {documents:[sheet],library}=WaffleSCH.read("Cap.SchDoc",null,source);
+  const cap=sheet.items.find(i=>i.kind==="part"),capDef=library.find(d=>d.id===cap.def);
+  const texts=capDef.symbol.shapes.filter(s=>s.kind==="text");
+  assert.deepEqual(texts.map(s=>s.text),['="Capacitance"','="Voltage Rating"'],"symbol text keeps the source spelling");
+  assert.deepEqual(texts.map(s=>A.special(s,cap,capDef).text),["22µF","25V"]);
+  assert.equal(A.special(texts[1],{...cap,parameters:{"voltage rating":"50V"}},capDef).text,"50V","the placed part's value wins");
+  // Outlines and hit tests measure text with the box glyph() paints.
+  const f=fieldAt({kind:"part",id:"p",def:"d",x:0,y:0,ref:"R1",value:"10k"},"ref");
+  assert.deepEqual(F.quad(f),S.textQuad(f.text,f.at,f.paint));
+}
 console.log("sch-fields ok");

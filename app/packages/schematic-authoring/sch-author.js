@@ -9,9 +9,10 @@
 //     through another pin, wire end, label or port is refused unless allowJoin; from/to tries both elbows.
 //   addNetLabel(p,{sheet,text,x,y | at:{designator,pin},rotation,netClass,diffPair})
 //   addPowerPort(p,{sheet,net,style,x,y | at})
-//   setBoardOutline(p,{board,rect:[x0,y0,x1,y1] | points:[[x,y],...]})
+//   setBoardOutline(p,{board,rect:[x0,y0,x1,y1] | points:[[x,y],...],corners:[{style,size,at|contour|vertex}]})
 //   moveComponent(p,{board,component,x,y,rotation,dx,dy})
-//   deleteItems(p,{document,ids,designators,allDocuments})   designators need a document or allDocuments
+//   deleteItems(p,{document,ids,designators,where,allDocuments})   designators need a document or allDocuments;
+//                                                 where (a design query, query.js targets) needs a document
 // Positions are millimetres. Schematic positions snap to the sheet grid unless snap is false.
 globalThis.WaffleSchAuthor = (() => {
   const A = Waffle;
@@ -41,7 +42,7 @@ globalThis.WaffleSchAuthor = (() => {
     return d;
   }
   const defsOf = p => new Map(p.library.map(d => [d.id, d]));
-  const unitOf = i => (Number.isInteger(i.unit) && i.unit > 0 ? i.unit : 0) || (Number.isInteger(i.part) && i.part > 0 ? i.part : 0) || 1;
+  const unitOf = i => A.unitOf(i) || 1;
   const snapPt = (doc, x, y, snap) => snap === false ? [x, y] : [A.snap(x, doc.grid), A.snap(y, doc.grid)];
   const angleOf = r => {
     const a = ((Math.round(Number(r || 0)) % 360) + 360) % 360;
@@ -58,16 +59,15 @@ globalThis.WaffleSchAuthor = (() => {
     if (!def.symbol) fail(def.name + " has no schematic symbol.");
     if (!num(a.x) || !num(a.y)) fail("Give the position as x and y in mm.");
     const parts = p.documents.flatMap(d => d.kind === "schematic" ? d.items.filter(i => i.kind === "part") : []);
-    const gates = def.symbol.parts > 1 ? def.symbol.parts : 1;
+    const gates = A.unitCount(def) || 1;
     let ref = a.designator != null ? String(a.designator).trim() : "", unit = a.unit ?? null;
     if (ref && /\s/.test(ref)) fail("A designator cannot contain spaces.");
     // "U1B" for a multi-gate part is gate B of U1, as the sheet shows it (Waffle.gateLabel).
-    const gateRef = gates > 1 && /^(.*\d)([A-Za-z])$/.exec(ref);
-    if (gateRef) {
-      const u = gateRef[2].toUpperCase().charCodeAt(0) - 64;
-      if (u > gates) fail(def.name + " has " + gates + " gates; " + ref + " names gate " + gateRef[2].toUpperCase() + ".");
-      if (unit != null && unit !== u) fail(ref + " names gate " + u + ", but unit is " + unit + ".");
-      ref = gateRef[1]; unit = u;
+    const parsed = A.parseGateRef(ref, gates);
+    if (parsed.explicit) {
+      if (parsed.outOfRange) fail(def.name + " has " + gates + " gates; " + ref + " names gate " + parsed.letter + ".");
+      if (unit != null && unit !== parsed.unit) fail(ref + " names gate " + parsed.unit + ", but unit is " + unit + ".");
+      ref = parsed.ref; unit = parsed.unit;
     }
     let package_ = null;
     if (ref && !ref.includes("?")) {
@@ -80,8 +80,17 @@ globalThis.WaffleSchAuthor = (() => {
         if (used.has(unit)) fail("Gate " + unit + " of " + ref + " is already placed.");
         package_ = same[0];
       }
-    } else ref = A.nextRef(p, def.prefix || "U");
+    } else {
+      const prefix = A.designatorPrefix(ref, def);
+      const fit = gates > 1 && unit != null ? A.packageTracker(p).findFit({def: def.id, unit, autoUnit: false}, {
+        preferSheet: doc.id,
+        match: pkg => pkg.sheets.has(doc.id) && A.designatorPrefix(pkg.ref, def).toUpperCase() === prefix.toUpperCase()
+      }) : null;
+      if (fit) { ref = fit.pkg.ref; unit = fit.unit; package_ = fit.pkg.part; }
+      else ref = A.nextRef(p, prefix);
+    }
     if (unit != null && (!Number.isInteger(unit) || unit < 1 || unit > gates)) fail(def.name + " has " + gates + " gate" + (gates === 1 ? "" : "s") + ".");
+    if (gates > 1 && unit == null) unit = 1;
     const at = snapPt(doc, a.x, a.y, a.snap);
     const item = A.instantiate(p, def, at, angleOf(a.rotation));
     item.ref = ref;
@@ -244,7 +253,7 @@ globalThis.WaffleSchAuthor = (() => {
     const doc = documentOf(p, a.board, "pcb");
     const outerSpecs = (a.rect != null ? 1 : 0) + (a.points != null ? 1 : 0) + (a.contour != null ? 1 : 0);
     if (outerSpecs > 1) fail("Give at most one of rect, points or contour.");
-    if (outerSpecs === 0 && a.cutouts == null) fail("Give the outline as rect [x0, y0, x1, y1], points polygon, contour, or cutouts.");
+    if (outerSpecs === 0 && a.cutouts == null && a.corners == null) fail("Give the outline as rect [x0, y0, x1, y1], points polygon, contour, cutouts or corners.");
     const rectPts = r => {
       const [x0, y0, x1, y1] = r;
       if (!Array.isArray(r) || r.length !== 4 || ![x0, y0, x1, y1].every(num) || x1 <= x0 || y1 <= y0)
@@ -263,8 +272,9 @@ globalThis.WaffleSchAuthor = (() => {
     const BS = globalThis.WaffleBoardShape;
     const activeShape = BS?.fresh ? BS.fresh(doc) : doc.boardShape;
     const existingCutouts = activeShape?.cutouts?.length || 0;
-    const replaced = activeShape && a.cutouts == null ? {board_shape: true, cutouts: existingCutouts} : null;
-    if (a.contour == null && a.cutouts == null) {
+    const keep = outerSpecs === 0 && a.cutouts == null, replaced = activeShape && a.cutouts == null && !keep ? {board_shape: true, cutouts: existingCutouts} : null;
+    let corners = null;
+    if (a.contour == null && a.cutouts == null && a.corners == null) {
       const pts = a.rect != null ? rectPts(a.rect) : polyPts(a.points);
       if (existingCutouts && !a.replaceCutouts)
         fail("The board shape has " + existingCutouts + " cutout" + (existingCutouts === 1 ? "" : "s") + ", which a new outline removes. Pass replace_cutouts to replace them.");
@@ -323,10 +333,10 @@ globalThis.WaffleSchAuthor = (() => {
           contour = BS.fromPolygon(doc.outline).contour;
         else fail("The board has no outline yet. Pass rect, points or contour along with cutouts.");
       }
-      if (a.cutouts == null && existingCutouts && !a.replaceCutouts)
+      if (a.cutouts == null && existingCutouts && !a.replaceCutouts && !keep)
         fail("The board shape has " + existingCutouts + " cutout" + (existingCutouts === 1 ? "" : "s") + ", which a new outline removes. Pass replace_cutouts to replace them.");
       if (a.cutouts != null && !Array.isArray(a.cutouts)) fail("cutouts must be an array.");
-      const cutouts = a.cutouts != null ? a.cutouts.map(parseCutout) : [];
+      const cutouts = a.cutouts != null ? a.cutouts.map(parseCutout) : keep && activeShape ? activeShape.cutouts || [] : [];
       const weldedContour = BS.weld(contour);
       const weldedCutouts = cutouts.map(c => BS.weld(c));
       const outerBounds = BS.contourBounds(weldedContour);
@@ -336,12 +346,14 @@ globalThis.WaffleSchAuthor = (() => {
             cb[2] > outerBounds[2] + 1e-3 || cb[3] > outerBounds[3] + 1e-3)
           fail("cutouts[" + idx + "] extends outside the board outline bounds.");
       }
-      const shape = BS.normalize({
+      let shape = BS.normalize({
         version: 1,
         contour: weldedContour,
         cutouts: weldedCutouts,
+        ...(keep && activeShape?.cutoutRegions ? {cutoutRegions: activeShape.cutoutRegions} : {}),
         source: "vertices"
       });
+      if (a.corners != null) ({shape, corners} = roundBoardCorners(shape, a.corners));
       BS.validate(shape);
       const flat = BS.flatten(shape).outline.map(q => q.map(round));
       if (!A.validOutline(flat)) fail("The outline needs at least three points enclosing an area.");
@@ -351,7 +363,33 @@ globalThis.WaffleSchAuthor = (() => {
     }
     const b = A.bounds(doc.outline);
     return {document_id: doc.id, points: doc.outline, width: round(b[2] - b[0]), height: round(b[3] - b[1]),
-      cutouts: doc.boardShape?.cutouts?.length || 0, ...(replaced ? {replaced} : {})};
+      cutouts: doc.boardShape?.cutouts?.length || 0, ...(replaced ? {replaced} : {}), ...(corners ? {corners} : {})};
+  }
+  // Corner fillets and chamfers (WaffleBoardShapeEditing.roundCornersEach): each request {style, size} names
+  // one corner by its point (at) or contour (-1 outline, else cutout index) and vertex index, a whole
+  // contour, or every corner, all of the shape as given. Reports what was cut and why the rest was not.
+  function roundBoardCorners(shape, list) {
+    const BS = globalThis.WaffleBoardShapeEditing;
+    if (!BS?.roundCornersEach) fail("Board shape editing (board-shape-editing.js) is not loaded.");
+    if (!Array.isArray(list) || !list.length) fail("corners must be a non-empty list of {style, size, at | contour | vertex}.");
+    const contours = s => [s.contour, ...(s.cutouts || [])];
+    const cornerAt = (p, n) => {
+      if (!Array.isArray(p) || p.length !== 2 || !num(p[0]) || !num(p[1])) fail("corners[" + n + "].at is [x, y] in mm.");
+      for (const [ci, contour] of contours(shape).entries()) {
+        const k = contour.findIndex(g => { const h = BS.head(g); return Math.hypot(h[0] - p[0], h[1] - p[1]) <= .01; });
+        if (k >= 0) return {contour: ci - 1, index: k};
+      }
+      return fail("corners[" + n + "]: no board corner is within 0.01 mm of [" + p.join(", ") + "].");
+    };
+    const items = list.map((c, n) => {
+      if (!c || typeof c !== "object") fail("corners[" + n + "] must be an object.");
+      return {style: c.style, size: c.size, ref: c.at != null ? cornerAt(c.at, n) : c.vertex != null ? {contour: c.contour ?? -1, index: c.vertex} : c.contour != null ? {contour: c.contour} : "all"};
+    });
+    const r = BS.roundCornersEach(shape, items), at = x => BS.head(contours(shape)[x.contour + 1][x.index]).map(round);
+    const out = {applied: r.applied.map(x => ({...x, at: at(x)})), skipped: r.skipped.map(x => ({...x.ref, at: at(x.ref), reason: x.reason})),
+      ...(r.reduced.length ? {reduced: r.reduced.map(x => ({...x.ref, at: at(x.ref), size: x.size, reason: x.reason}))} : {})};
+    if (!out.applied.length && out.skipped.some(x => !/sharp/i.test(x.reason))) fail("No corner was cut: " + out.skipped.find(x => !/sharp/i.test(x.reason)).reason);
+    return {shape: r.shape, corners: out};
   }
   function findPart(doc, ref) {
     const list = doc.items.filter(i => i.kind === "part" && (i.id === ref || up(i.ref) === up(ref)));
@@ -369,10 +407,16 @@ globalThis.WaffleSchAuthor = (() => {
     return {id: part.id, document_id: doc.id, ref: part.ref, at: [part.x, part.y], rotation: part.angle || 0};
   }
   function deleteItems(p, a) {
-    const ids = new Set(a.ids || []), removed = [], missing = [];
+    const ids = new Set(a.ids || []), removed = [], missing = [], Q = globalThis.WaffleQuery;
+    let hit;
     if (a.designators?.length && a.document == null && !a.allDocuments)
       fail("Name the document whose components to delete (a designator is on the schematic and the board), or pass all_documents.");
     const docs = a.document != null ? [p.documents.find(d => d.id === a.document || up(d.name) === up(a.document)) || fail("No document " + a.document + ".")] : p.documents;
+    if (a.where != null) {
+      if (!Q) fail("WaffleQuery is not available in this build (packages/query/query.js).");
+      hit = Q.targets(p, docs[0], a.where, {expect: a.expectCount, named: a.document != null, picked: !!(a.ids || a.designators)});
+      for (const id of hit.ids) ids.add(id);
+    } else if (a.expectCount != null) fail("expect_count applies to a where query.");
     for (const ref of a.designators || []) {
       const hits = docs.flatMap(d => d.items.filter(i => i.kind === "part" && up(i.ref) === up(ref)));
       if (!hits.length) missing.push(ref);
@@ -382,12 +426,21 @@ globalThis.WaffleSchAuthor = (() => {
     for (const d of docs) for (const i of d.items) if (ids.has(i.id)) { found.add(i.id); if (i.locked) fail((i.ref || i.kind) + " is locked. Unlock it first."); }
     for (const id of ids) if (!found.has(id)) missing.push(id);
     if (missing.length) fail("Not found: " + missing.slice(0, 20).join(", ") + ".");
+    const defs = new Map((p.library || []).map(def => [def.id, def]));
     for (const d of docs) {
+      const drop = new Set(ids);
+      if (d.kind === "schematic" && A.implicitPinWires) {
+        const parts = d.items.filter(i => i.kind === "part" && ids.has(i.id));
+        if (parts.length) for (const w of A.implicitPinWires(d, defs, parts, {selected: ids})) drop.add(w.id);
+      }
       const keep = [];
-      for (const i of d.items) if (ids.has(i.id)) removed.push({id: i.id, kind: i.kind, document_id: d.id, ...(i.ref ? {ref: i.ref} : {})}); else keep.push(i);
+      for (const i of d.items) {
+        if (ids.has(i.id)) removed.push({id: i.id, kind: i.kind, document_id: d.id, ...(i.ref ? {ref: i.ref} : {})});
+        else if (!drop.has(i.id)) keep.push(i);
+      }
       d.items = keep;
     }
-    return {removed};
+    return {removed, ...(hit ? Q.resolved([hit]) : {})};
   }
 
   return {resolveDef, documentOf, pinAt, placePart, addWire, addNetLabel, addPowerPort, setBoardOutline, moveComponent, deleteItems, POWER_STYLES};

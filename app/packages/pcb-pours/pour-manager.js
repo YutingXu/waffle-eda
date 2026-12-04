@@ -76,7 +76,12 @@ globalThis.WafflePourManager = (() => {
     const numberOf = v => { const n = typeof v === "number" ? v : parseFloat(v); if (!Number.isFinite(n) || n < 0 || n > 1000) fail("Enter a value from 0 to 1000."); return n; };
     if (kind === "text") next[prop] = String(value ?? "").slice(0, 200);
     else if (kind === "net") next[prop] = String(value ?? "");
-    else if (kind === "layer") next[prop] = String(value);
+    else if (kind === "layer") {
+      // A plane pour takes its new layer's internal plane number, or turns positive off a plane layer.
+      next[prop] = String(value);
+      const plane = PP().planeOnLayer(doc, p, next[prop]);
+      if (plane) next.powerPlane = plane; else delete next.powerPlane;
+    }
     else if (kind === "style") { if (!STYLES.includes(value)) fail("Connect style must be one of " + STYLES.join(", ") + "."); next[prop] = value; }
     else if (kind === "fill") { if (!FILLS.includes(value)) fail("Fill must be solid, hatched or outline."); next[prop] = value; }
     else if (kind === "bool") next[prop] = !!value;
@@ -89,6 +94,7 @@ globalThis.WafflePourManager = (() => {
     if (next[prop] === null) delete next[prop];
     PP().validate(next);
     if (next[prop] === undefined) delete p[prop]; else p[prop] = next[prop];
+    if (kind === "layer") { if (next.powerPlane) p.powerPlane = next.powerPlane; else delete p.powerPlane; }
     // Shelving removes the pour's copper at once (Altium Shelve); un-shelving leaves it to repour.
     if (key === "enabled" && !value) PP().strip(doc, [id]);
     return p;
@@ -266,7 +272,7 @@ globalThis.WafflePourManager = (() => {
     dock.append(panel);
     ui = {count, list, empty, detail, status, all, stale, sel, shelveAll, restoreAll};
     list.addEventListener("keydown", keys);
-    const spec = {id: "pours", title: t("pours.title"), element: panel, area: "right", alwaysTab: true, action: "pour-manager", scope: "pcb"};
+    const spec = {id: "pours", title: t("pours.title"), element: panel, area: "right", action: "pour-manager", scope: "pcb"};
     if (G.WaffleDock?.register) G.WaffleDock.register(spec); else (G.WaffleDockPending ||= []).push(spec);
     return true;
   }

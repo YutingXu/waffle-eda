@@ -215,7 +215,7 @@ async function editorPanels(page, audit, kind) {
   await chooseMenu(page, "window", "Panels", "library-panel");
   await page.locator(".panel-library:visible").waitFor();
   await audit("Library");
-  await page.locator('.dock-tab[aria-selected=true][aria-keyshortcuts=Delete]').focus();
+  await page.locator('.dock-tab[data-dock-tab="library"][aria-selected=true][aria-keyshortcuts=Delete]').focus();
   await page.keyboard.press("Delete");
   await page.locator(".panel-library:visible").waitFor({state:"hidden"});
 
