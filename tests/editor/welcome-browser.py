@@ -144,10 +144,26 @@ def main():
             page.emulate_media(reduced_motion="reduce")
             page.wait_for_function("document.querySelector('.wl-motion-stage').dataset.level === 'reduce'")
             check(page.locator(".wl-motion-stage").get_attribute("data-level") == "reduce", "System preview follows reduced motion")
-            page.click('.wl-step[data-step="motion"] button:has-text("Close Properties")')
-            check(not page.is_visible(".wl-motion-stage .wl-mock-side"), "the preview closes its Properties panel")
-            page.click('.wl-step[data-step="motion"] button:has-text("Open Properties")')
-            check(page.is_visible(".wl-motion-stage .wl-mock-side"), "the preview reopens its Properties panel")
+            was_zoomed = page.locator(".wl-motion-stage .wl-mock-canvas").get_attribute("data-zoomed")
+            want_zoomed = "false" if was_zoomed == "true" else "true"
+            page.click(".wl-motion-stage .wl-mock-canvas")
+            check(page.locator(".wl-motion-stage .wl-mock-canvas").get_attribute("data-zoomed") == want_zoomed
+                  and page.locator(".wl-motion-stage .wl-mock-toast.is-shown").count() == 1,
+                  "clicking the preview board toggles zoom and shows its toast")
+            page.click(".wl-motion-stage .wl-mock-canvas")
+            check(page.locator(".wl-motion-stage .wl-mock-canvas").get_attribute("data-zoomed") == was_zoomed,
+                  "clicking the preview board again restores zoom")
+            page.click(".wl-motion-stage .wl-mock-section > summary")
+            page.wait_for_function("!document.querySelector('.wl-motion-stage .wl-mock-section').open")
+            check(not page.evaluate("document.querySelector('.wl-motion-stage .wl-mock-section').open"),
+                  "clicking the R1 section collapses it")
+            page.click(".wl-motion-stage .wl-mock-section > summary")
+            check(page.evaluate("document.querySelector('.wl-motion-stage .wl-mock-section').open"),
+                  "clicking the R1 section expands it again")
+            page.click(".wl-motion-stage .wl-mock-switch")
+            check(page.evaluate("document.querySelector('.wl-motion-stage .wl-mock-switch input').checked"),
+                  "clicking the Locked switch toggles it")
+            page.emulate_media(reduced_motion="no-preference")
             page.click('.wl-step[data-step="performance"] .wl-head')
             page.click('.wl-step[data-step="ai"] .wl-head')
             check(page.evaluate("!!AtriumWelcome.state().done.performance"), "opening the next card accepts the displayed performance defaults")

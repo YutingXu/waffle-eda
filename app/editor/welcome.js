@@ -362,46 +362,79 @@ globalThis.AtriumWelcome = (() => {
   }
   // What each level animates (motion.js and the CSS motion tokens), listed beside the live preview.
   const MOTION_LIST = {
-    full: ["Panels and drawers slide in and out", "Menus and dialogs fade and grow into place", "The view glides on Fit, zoom to selection and Back/Forward",
-      "Undo and redo pulse what changed; a new selection gets a short halo"],
-    reduce: ["Panels, menus and dialogs fade in place, without sliding", "The view jumps straight to Fit, zoom and Back/Forward", "Undo, redo and selection highlights fade"],
-    off: ["Panels, menus and dialogs appear and disappear at once", "The view jumps straight to its new position", "No highlights or fades on the canvas"]
+    full: ["Sections expand and collapse; switches and tab indicators slide", "Menus, dialogs and toasts fade and move into place", "The view glides on Fit, zoom to selection and Back/Forward",
+      "Undo and redo highlight what changed; placed parts settle with a ring"],
+    reduce: ["Menus, dialogs, sections and toasts fade in place, without moving", "The view jumps straight to Fit, zoom and Back/Forward", "Undo and redo highlights fade in place"],
+    off: ["Menus, dialogs, sections and toasts appear and disappear at once", "The view jumps straight to its new position", "No highlights or fades on the canvas"]
   };
   function bodyMotion(b) {
     const system = G.matchMedia?.("(prefers-reduced-motion: reduce)");
+    if (!G.AtriumMotionUI && lazyHas("AtriumMotionUI")) L().need("AtriumMotionUI").catch(() => {});
     b.append(radios("motion", "", "Animations", [{value: "system", title: "System", help: "Follow the device’s Reduce Motion setting"},
-      {value: "full", title: "Full", help: "Panels slide, dialogs fade and the camera glides"}, {value: "reduce", title: "Reduced", help: "Panels and dialogs fade in place"},
+      {value: "full", title: "Full", help: "Sections expand, menus and dialogs grow, and the camera glides"}, {value: "reduce", title: "Reduced", help: "Menus, dialogs and sections fade in place"},
       {value: "off", title: "Off", help: "Every change shows at once"}], "wl-motion-options"));
-    const stage = mock(), panel = stage.querySelector(".wl-mock-side"), canvas = stage.querySelector(".wl-mock-canvas"), caption = el("figcaption");
-    const list = el("ul", "wl-motion-list");
+    const stage = mock(), body = stage.querySelector(".wl-mock-body"), side = stage.querySelector(".wl-mock-side"), canvas = stage.querySelector(".wl-mock-canvas");
+    const caption = el("figcaption"), list = el("ul", "wl-motion-list");
     stage.classList.add("wl-motion-stage");
-    panel.replaceChildren(el("strong", null, "Properties"), el("span", null, "R1 · 10 kΩ"));
-    const toggle = button("", () => show(panel.hidden), "wl-small");
-    function show(open) {
-      panel.hidden = !open;
-      toggle.textContent = open ? "Close Properties" : "Open Properties";
-      // The board zooms to fit as the panel opens: the camera glides only at Full.
-      if (open) { canvas.style.animation = "none"; void canvas.offsetWidth; canvas.style.animation = ""; }
+    stage.removeAttribute("aria-hidden");
+    stage.querySelector(".wl-mock-bar")?.setAttribute("aria-hidden", "true");
+    stage.querySelector(".wl-mock-status")?.setAttribute("aria-hidden", "true");
+    // Place the docked Properties panel on the right, beside the interactive canvas, as in the editor.
+    body.append(canvas, side);
+    const board = el("div", "wl-mock-board"); board.setAttribute("aria-hidden", "true");
+    board.append(...canvas.children);
+    const toast = el("div", "ui-toast wl-mock-toast"); toast.setAttribute("aria-hidden", "true");
+    canvas.tabIndex = 0; canvas.setAttribute("role", "button"); canvas.setAttribute("aria-pressed", "false");
+    canvas.setAttribute("aria-label", "Toggle board zoom");
+    canvas.append(board, toast);
+    const section = el("details", "inspector-disclosure wl-mock-section"); section.open = true;
+    const summary = el("summary", "ui-section-head ui-disclosure-marker", "R1"); summary.dataset.bleed = "";
+    const collapse = el("div", "ui-collapse"), content = el("div", "ui-collapse-content"), props = el("div", "wl-mock-props");
+    const valRow = el("div", "wl-mock-prop"); valRow.append(el("span", null, "Value"), el("strong", null, "10 kΩ"));
+    const lockRow = el("label", "ui-switch-row wl-mock-switch"), lock = el("input", "ui-switch");
+    lock.type = "checkbox"; lock.setAttribute("role", "switch");
+    lockRow.append(el("span", null, "Locked"), lock);
+    props.append(valRow, lockRow);
+    content.append(props); collapse.append(content); section.append(summary, collapse);
+    side.replaceChildren(section);
+    let zoomed = false, toastTimer = 0;
+    function setZoom(on, announce = true) {
+      zoomed = !!on;
+      canvas.dataset.zoomed = String(zoomed);
+      canvas.setAttribute("aria-pressed", String(zoomed));
+      clearTimeout(toastTimer);
+      if (!announce) { toast.classList.remove("is-shown"); return; }
+      toast.textContent = zoomed ? "Zoomed to R1" : "Fitted to board";
+      toast.classList.add("is-shown");
+      toastTimer = setTimeout(() => toast.classList.remove("is-shown"), 1400);
     }
+    setZoom(false, false);
+    canvas.addEventListener("click", () => setZoom(!zoomed));
+    canvas.addEventListener("keydown", e => {
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setZoom(!zoomed); }
+    });
     let lastChoice, lastLevel;
     const update = () => {
-      const choice = value("motion");
+      const choice = value("motion"), efficient = doc.documentElement.hasAttribute("data-efficient") || G.AtriumPower?.efficient?.() === true;
       let level = choice === "system" ? (system?.matches ? "reduce" : "full") : choice;
-      if (level === "full" && doc.documentElement.hasAttribute("data-efficient")) level = "reduce";
+      if (level === "full" && system?.matches) level = "reduce";
+      if (efficient) level = "off";
       if (choice === lastChoice && level === lastLevel) return;
+      const changed = lastChoice !== undefined;
       lastChoice = choice; lastLevel = level;
       stage.dataset.level = level;
-      caption.textContent = {full: "The Properties panel slides in and the board glides to fit.", reduce: "The Properties panel fades in; the board jumps to fit.",
-        off: "The Properties panel and the fitted board appear at once."}[level] + (choice === "system" ? " (Your system’s setting.)" : "");
+      caption.textContent = efficient ? "Try clicking the board, R1 or Locked. Efficiency mode turns animations off."
+        : choice === "system" ? "Try clicking the board, R1 or Locked. Following your system’s setting."
+        : "Try clicking the board, R1 or Locked.";
       list.replaceChildren(...MOTION_LIST[level].map(t => el("li", null, t)));
-      // Replay opening the panel, including when comparing System with an explicit level.
-      panel.hidden = true; void panel.offsetWidth; show(true);
+      // Play one real camera + toast transition when comparing levels.
+      if (changed) setZoom(!zoomed);
     };
     ui.syncs.push(update);
     system?.addEventListener?.("change", update);
-    ui.offs.push(() => system?.removeEventListener?.("change", update));
+    ui.offs.push(() => { clearTimeout(toastTimer); system?.removeEventListener?.("change", update); });
     if (G.AtriumPower?.onChange) ui.offs.push(G.AtriumPower.onChange(update));
-    b.append(preview("Opening the Properties panel", stage, caption, toggle), el("span", "wl-label", "What moves at this level"), list);
+    b.append(preview("Animations preview", stage, caption), el("span", "wl-label", "What moves at this level"), list);
   }
   const EFF_TEXT = {auto: "Automatic", always: "Always", on: "Always", off: "Off", never: "Off"};
   // Automatic turns Efficiency mode on only in the system's power-saving mode, never for the battery alone.
