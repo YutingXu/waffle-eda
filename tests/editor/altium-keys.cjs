@@ -2,7 +2,7 @@
 // Altium chord helpers (app/packages/onboarding-compat/altium-keys.js), headless: Un-Route scopes and the net highlight mask.
 const assert=require("node:assert/strict");
 require("../../app/kernel/model/model.js");require("../../app/packages/library/parts.js");require("../../app/packages/translator-worker/import-link.js");require("../../app/packages/connectivity/connectivity.js");
-require("../../app/shell/workbench/nav-common.js");require("../../app/shell/navigation/crossprobe.js");require("../../app/packages/onboarding-compat/altium-keys.js");
+require("../../app/shell/workbench/nav-common.js");require("../../app/shell/navigation/crossprobe.js");require("../../app/packages/onboarding-compat/altium-keys.js");require("../../app/packages/pcb-editing/rooms.js");
 const K=WaffleAltiumKeys;
 
 // ------------------------------------------------------------ Un-Route scopes on a synthetic board
@@ -28,6 +28,10 @@ assert.deepEqual(ids(K.unroute(board,defs,"connection",{ids:["t4"]})),["t4","t5"
 assert.deepEqual(ids(K.unroute(board,defs,"room",{ids:["t1"]})),["t1","t2"],"copper wholly inside the room");
 assert.deepEqual(ids(K.unroute(board,defs,"room",{point:[2,0]})),["t1","t2"]);
 assert.match(K.unroute(board,defs,"room",{point:[50,50]}).message,/inside a room/);
+{ // Un-Route Room picks the room as WaffleRooms.roomFor does: a selected part that lies in room A but is a member of B means B.
+  const b2={...board,items:[...board.items,{id:"x1",kind:"part",x:2,y:0}],rooms:[...board.rooms,{id:"r2",name:"Far",points:[[40,40],[60,40],[60,60],[40,60]],members:["x1"]}]};
+  assert.match(K.unroute(b2,defs,"room",{ids:["x1"]}).message,/inside room Far/);
+}
 
 // ------------------------------------------------------------ the sample board: component scope and mask
 const project=WaffleParts.example(),pdefs=new Map(project.library.map(d=>[d.id,d]));

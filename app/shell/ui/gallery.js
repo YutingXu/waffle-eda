@@ -107,6 +107,22 @@ globalThis.WaffleUIGallery = (() => {
     const tableScope = k.select(["All objects", "Selected objects"], {label: "Rows"}); tableScope.className = "ui-compact-field";
     const tableToolbar = k.toolbar([k.el("h2", null, "PCB List"), tableScope], {label: "PCB List"}); tableToolbar.dataset.table = "";
     const editorTabs = k.tabs(["Sensor board", "Power"], {value: "Sensor board", label: "Pane tabs"}); editorTabs.classList.add("ui-editor-tab-strip"); editorTabs.dataset.tabStrip = "pane";
+    // A dock group's strip (dock.js): one face for every group; closable tabs whose × takes no room (it shows over the
+    // label's end on hover and on the selected tab), and the counted overflow button for tabs that do not fit.
+    const dockStrip = (names, value, hidden) => {
+      const strip = k.el("div", "ui-tabs ui-editor-tab-strip"); strip.dataset.tabStrip = "dock"; strip.setAttribute("role", "tablist"); strip.setAttribute("aria-label", "Dock tabs");
+      for (const name of names) {
+        const wrap = k.el("span", "ui-tab-wrap editor-chrome-tab"), tab = k.el("button", "ui-tab"), close = k.closeButton(() => {}, "Close " + name);
+        tab.type = "button"; tab.setAttribute("role", "tab"); tab.setAttribute("aria-selected", String(name === value)); tab.tabIndex = name === value ? 0 : -1;
+        tab.append(k.el("span", "ui-tab-label", name));
+        close.className = "ui-tab-close ui-chrome-action ui-chrome-action-compact ui-dismiss-glyph"; close.tabIndex = -1;
+        wrap.append(tab, close); strip.append(wrap);
+      }
+      if (hidden) { const more = k.overflowButton(hidden); more.style.marginInlineStart = "auto"; strip.append(more); }
+      return strip;
+    };
+    const dockTabs = dockStrip(["Properties", "Components", "Comments"], "Components");
+    const dockOverflow = dockStrip(["Properties", "Components"], "Properties", 2); dockOverflow.style.inlineSize = "240px";
     // More documents than fit: the end fades and ⋯ lists them all (shell/ui/tab-overflow.js watches the strip once it is shown).
     const overflowTabs = k.tabs(["Sensor board", "Power", "USB", "CAN", "Accelerometer", "Main board"], {value: "Sensor board", label: "Documents"});
     overflowTabs.classList.add("ui-editor-tab-strip"); overflowTabs.dataset.tabStrip = "documents";
@@ -224,7 +240,9 @@ globalThis.WaffleUIGallery = (() => {
         specimen("Editor strip", editorTabs),
         specimen("Overflowing strip", overflowBar),
         specimen("Boxed", k.tabs([["lines", "Lines"], ["optimise", "Optimise"]], {value: "lines", label: "BOM views", boxed: true})),
-        specimen("Strip", k.tabs([["bom", "Bill of Materials"], ["parts", "Parts"], ["check", "Check"]], {value: "bom", label: "Views", strip: true}))),
+        specimen("Strip", k.tabs([["bom", "Bill of Materials"], ["parts", "Parts"], ["check", "Check"]], {value: "bom", label: "Views", strip: true})),
+        specimen("Dock strip", dockTabs),
+        specimen("Dock strip overflowing", dockOverflow)),
       family("chip", "Chips", "22 px, control radius; hairline off, raised neutral fill on. Never a pill or an accent fill.",
         specimen("Toggle", k.chip("Parts", {onToggle: () => {}, pressed: true}), k.chip("Wires", {onToggle: () => {}}), k.chip("Labels", {onToggle: () => {}})),
         specimen("Token", k.chip("net:GND", {onRemove: () => {}}), k.chip("layer:Top", {onRemove: () => {}}), k.chip("bad:value", {invalid: true})),
@@ -418,6 +436,39 @@ globalThis.WaffleUIGallery = (() => {
           split.append(ctrl, stage);
           return split;
         })())),
+      family("tool-surface", "Tool surfaces", "Dockable and tearable CAD tools hosted in WaffleDock. The dock tab strip is a tool's title bar and carries its controls. Container queries adapt the layout at 719, 599 and 419 px of the tool's own width.",
+        ...(() => {
+          // The real component in each host state (WaffleToolSurface.specimen), not a copy of its DOM,
+          // under a specimen of its dock group's tab strip: the strip is the tool's title bar and
+          // takes its chrome the way WaffleDock's does (the two ui-tool-strip slots).
+          const T = globalThis.WaffleToolSurface;
+          const makeTool = (id, host, tabs, narrow) => {
+            const frame = k.el("div", "ui-gallery-tool" + (narrow ? " ui-gallery-tool-narrow" : ""));
+            let slots = null;
+            if (tabs) {
+              const strip = dockStrip(tabs, "Via Fencing"), lead = k.el("span", "ui-tool-strip-lead"), end = k.el("span", "ui-tool-strip-end"), tail = k.el("span", "ui-gallery-strip-end");
+              tail.append(end);
+              if (host === "float") tail.append(k.el("button", "dock-float-dock ui-chrome-action ui-chrome-action-compact", "Dock"));
+              tail.append(k.iconButton("more", "Panels", {size: "sm"}));
+              strip.append(lead, tail); frame.append(strip);
+              slots = {lead: host === "float" ? lead : null, end};
+            }
+            frame.append(T.specimen({id: "gallery-" + id, title: "Via Fencing", host, tabbed: !!tabs, slots,
+              badge: k.badge("28 vias", "success"),
+              actions: host === "float" ? k.button("Options", {size: "sm"}) : null,
+              content: k.propRow("Pitch", k.field({type: "number", value: "1.2", unit: "mm", label: "Pitch"})),
+              footer: b("Place", {variant: "primary"})}));
+            return frame;
+          };
+          // A floating window (and the bottom bar) has one bar: tab, badge, header actions, Pop out,
+          // Dock. A side bar keeps the badge in a row under its tabs. A torn-off window has no
+          // strip: its header shows the badge and Dock back.
+          return [
+            specimen("Floating", makeTool("float", "float", ["Via Fencing"], false)),
+            specimen("Docked narrow", makeTool("docked", "right", ["Properties", "Via Fencing"], true)),
+            specimen("Torn-off window", makeTool("window", "window", null, false))
+          ];
+        })()),
     ];
   }
 

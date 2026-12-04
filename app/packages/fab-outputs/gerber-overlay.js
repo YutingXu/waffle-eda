@@ -676,6 +676,7 @@ globalThis.WaffleGerberOverlay = (() => {
     ensureHook(host);
     host.registerAction?.("gerber-overlay", () => toggle());
     G.WaffleNavCommon?.setChecked?.("gerber-overlay", state.active);
+    host.syncChecks?.();
   });
 
   const api = Object.freeze({

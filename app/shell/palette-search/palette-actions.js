@@ -19,7 +19,7 @@ globalThis.WafflePaletteActions = (() => {
   function danglingEnd(host, items, point, radius) {
     const A = model(), defs = host.defs(), distances = [];
     for (const wire of items) {
-      if (wire.kind !== "wire" || !wire.points?.length) continue;
+      if (wire.kind !== "wire" || !wire.points?.length || A.isImplicitWire?.(wire)) continue;
       for (const at of [wire.points[0], wire.points.at(-1)]) {
         const distance = Math.hypot(point[0] - at[0], point[1] - at[1]);
         if (distance <= radius) distances.push({wire, at, distance});
@@ -27,7 +27,7 @@ globalThis.WafflePaletteActions = (() => {
     }
     for (const {wire, at} of distances.sort((a, b) => a.distance - b.distance || String(a.wire.id).localeCompare(String(b.wire.id)))) {
       const attached = items.some(i => {
-        if (i === wire) return false;
+        if (i === wire || A.isImplicitWire?.(i)) return false;
         if (i.kind === "wire") return i.points.some((p, k) => k && A.nearSegment(at, i.points[k - 1], p) < .00011);
         if (i.kind === "part") return A.pins(i, defs.get(i.def), "schematic").some(pin => !pin.hidden && A.same(pin.at, at));
         if (i.kind === "netlabel" || i.kind === "junction") return A.same([i.x, i.y], at);
@@ -100,7 +100,8 @@ globalThis.WafflePaletteActions = (() => {
   }
   const icons = {
     "sch-port":"junction", "sch-netlabel":"label", "sch-power":"junction", "sch-offsheet":"schematic", "sch-sheetsymbol":"schematic",
-    "sch-text":"dtext", "sch-note":"comment", "sch-frame":"project", "sch-wire":"route", resistor:"chip",
+    "sch-text":"dtext", "sch-note":"sticky", "sch-frame":"frame", "sch-wire":"route", resistor:"chip",
+    "notes-sticky":"sticky", "notes-callout":"callout", "notes-reviewChecklist":"checklist", "notes-sketch":"sketch",
     "pcb-track":"route", "pcb-via":"via", "pcb-text":"dtext", "pcb-polygon":"layers", "pcb-keepout-region":"layers",
     "pcb-dim-linear":"ddim", "pcb-tune":"measure", "pcb-class":"layers",
     "drawing-sheet":"drawing", "drawing-board":"dview", "drawing-assembly":"board",
@@ -166,42 +167,45 @@ globalThis.WafflePaletteActions = (() => {
     const pick = !!(host?.folderPickAsset && host.folderStageAsset), camera = !!host?.notebookTransfer &&
       (backend?.canCamera?.() ?? ((G.navigator?.maxTouchPoints || 0) > 0 && !!G.HTMLInputElement && "capture" in G.HTMLInputElement.prototype));
     return [
-      ["image", "Image from File", "Choose an image to place on this sheet", "image picture photo svg png webp heic jpeg", pick],
-      ["pdf", "PDF Datasheet Clip", "Choose a PDF page and region", "pdf document data sheet clip crop region", pick && !!host.notebookClip],
-      ["clipboard", "Image from Clipboard", "Paste the system clipboard image at this point", "paste clipboard picture screenshot", !!host?.notebookPaste],
+      ["image", "Image from File", "Place an image on this sheet", "image picture photo svg png webp heic jpeg", pick],
+      ["pdf", "PDF Datasheet Clip", "Clip a page region from a PDF", "pdf document data sheet clip crop region", pick && !!host.notebookClip],
+      ["clipboard", "Image from Clipboard", "Paste a screenshot or image", "paste clipboard picture screenshot", !!host?.notebookPaste],
       ["camera", "Take Photo", "Capture a photo for this sheet", "camera capture image photograph", camera]
     ].filter(([, , , , available]) => available).map(([source, label, detail, words]) =>
       row("media-" + source, label, detail, words, request => insertMedia(request, session, source),
-        {group:"Notes", icon:source === "pdf" ? "book" : "dview", boost:ctx.notebook ? 150 : 0}));
+        {group:"Notes", icon:source === "pdf" ? "book" : "image", boost:ctx.notebook ? 150 : 0}));
   }
   function noteEntries(ctx) {
     const modules = G.WaffleLazy?.modules?.() || [], out = mediaEntries(ctx, modules);
     if (G.WaffleRichText?.insert || modules.includes("WaffleRichText")) {
       const levels = ["h1","h2","h3"].map((value,i) => ({value,label:"Heading " + (i+1)}));
-      for (const [id, label, style, keywords] of [["rich-text","Rich Text","paragraph","formatted note annotation paragraph"],
-        ["heading","Heading","h1","title heading notebook"], ["checklist","Checklist","check","todo task check list"]]) {
-        out.push(row(id, label, "Schematic notes", keywords, async request => {
+      for (const [id, label, style, detail, keywords] of [
+        ["rich-text","Rich Text","paragraph","Formatted notes, headings & math","formatted note annotation paragraph"],
+        ["heading","Heading","h1","Section title block","title heading notebook"],
+        ["checklist","Checklist","check","Inline rich-text task list","todo task check list"]
+      ]) {
+        out.push(row(id, label, detail, keywords, async request => {
           const notes = await need("WaffleRichText"); owner(request.context);
           const heading = request.values?.level;
           return notes.insert(request, style === "h1" && levels.some(option => option.value === heading) ? heading : style);
-        }, {group:"Notes", boost:ctx.notebook ? 160 : 0, icon:style === "check" ? "dtable" : "dtext",
+        }, {group:"Notes", boost:ctx.notebook ? 160 : 0, icon:style === "check" ? "checklist" : "dtext",
           ...(style === "h1" ? {options:[choices("level","Level","h1",levels)]} : {}),
-          ...(style === "check" ? {inline:["todo","checklist"], describe:r => ({detail:r.argument || "Schematic notes"}),
+          ...(style === "check" ? {inline:["todo","checklist"], describe:r => ({detail:r.argument || detail}),
             preview:r => ({kind:"text", title:label, text:r.argument || "Checklist"})} : {})}));
       }
     }
     if (G.WaffleCalculationSheet?.compose || modules.includes("WaffleCalculationSheet")) {
-      out.push(row("calculation", "Calculation", "Schematic notes", "expression formula engineering units assertion block", async request => {
+      out.push(row("calculation", "Calculation", "Live formula with units & checks", "expression formula engineering units assertion block", async request => {
         const {context:c, argument, signal} = request;
         if (signal?.aborted) return;
         const sheet = await need("WaffleCalculationSheet"); owner(c);
         if (!signal?.aborted) return sheet.compose(c.host, null, {...c, source:argument || ""});
-      }, {group:"Notes", icon:"measure", inline:["calc"], boost:ctx.notebook ? 160 : 0}));
+      }, {group:"Notes", icon:"formula", inline:["calc"], boost:ctx.notebook ? 160 : 0}));
     }
     if (G.WaffleMathEditor?.open || modules.includes("WaffleMathEditor")) {
-      out.push(row("math", "Equation", "Schematic notes", "math latex formula equation", async request => {
+      out.push(row("math", "Equation", "Formatted LaTeX math block", "math latex formula equation", async request => {
         const editor = await need("WaffleMathEditor"); owner(request.context); return editor.open(request);
-      }, {group:"Notes", icon:"measure", inline:["math"], boost:ctx.notebook ? 160 : 0,
+      }, {group:"Notes", icon:"equation", inline:["math"], boost:ctx.notebook ? 160 : 0,
         preview:async request => {
           await need("WaffleMathEditor");
           return {kind:"equation", tex:request.argument || ""};
@@ -241,15 +245,19 @@ globalThis.WafflePaletteActions = (() => {
       });
     }, {options:[choices("sheet", "Child sheet", initial, [...sheets.map(d => ({value:d.id, label:d.name})), {value:"*new", label:"New sheet"}]), named("name", "Designator", ""), named("newName", "New sheet name", "")]}));
     for (const [kind, title, text, w, h] of [["text", "Text", "Text", 0, 0], ["note", "Note", "Note", 30.48, 15.24], ...(S.isFrame ? [["frame", "Frame", "Frame", 60.96, 40.64]] : [])]) {
-      out.push(row("sch-" + kind, title, kind === "frame" ? "Sheet organisation" : "Schematic notes", "annotation notebook " + kind, ({context:c, values:v}) => {
+      out.push(row("sch-" + kind, title, kind === "frame" ? "Group & move items · slides & export" : "Schematic notes", "annotation notebook " + kind, ({context:c, values:v}) => {
         const p = anchor(c), body = nonempty(v?.text, text);
         return add(c, "Place " + title, () => kind === "text" ? {kind:"label", id:model().id(), x:p[0], y:p[1], text:body} :
           S.make(kind === "frame" ? "frame" : "textframe", p, {w:characteristic(v?.w, w), h:characteristic(v?.h, h), text:kind === "frame" ? body.slice(0,300) : body, note:true}));
       }, {group:"Notes", boost:note, options:[named("text", kind === "frame" ? "Title" : "Text", text), ...(w ? widths(w,h) : [])]}));
     }
-    for (const [kind,title,words] of [["sticky","Sticky note","annotation rich text"],["callout","Callout","anchor target pin leader annotation"],
-      ["reviewChecklist","Review checklist","linked comments tasks"],["sketch","Sketch","draw pen ink highlighter eraser"]]) {
-      out.push(row("notes-"+kind,title,"Schematic notes",words,async ({context:c,values,argument})=>{
+    for (const [kind,title,detail,words] of [
+      ["sticky","Sticky note","Coloured note card","annotation rich text"],
+      ["callout","Callout","Anchored note with leader","anchor target pin leader annotation"],
+      ["reviewChecklist","Review checklist","To-do linked to comments","linked comments tasks"],
+      ["sketch","Sketch","Freehand pen & highlighter","draw pen ink highlighter eraser"]
+    ]) {
+      out.push(row("notes-"+kind,title,detail,words,async ({context:c,values,argument})=>{
         const ui=await need("WaffleReviewNotes"),at=anchor(c);
         return ui.place(kind,at,argument || values?.text);
       },{group:"Notes",boost:note,...(kind==="sketch"?{}:{options:[named("text","Text",kind==="reviewChecklist"?"Review item":title)]})}));

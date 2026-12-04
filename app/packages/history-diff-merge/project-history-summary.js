@@ -173,7 +173,7 @@ globalThis.WaffleHistorySummary = (() => {
           let points = s.points;
           if (s.kind === "text" && s.size > 0) {
             // Orient a baseline and cap-height stroke at the actual legend anchor.
-            const text = A.special(s, item).text || "";
+            const text = A.special(s, item, defs.get(item.def)).text || "";
             const box = s.sourceTextBox;
             points = [[0, box?.height || s.size], [0, 0], [box?.width || Math.max(1, text.length) * s.size * .6, 0]].map(p => {
               const q = A.rotate(p, s.angle || 0); return [s.x + q[0], s.y + q[1]];

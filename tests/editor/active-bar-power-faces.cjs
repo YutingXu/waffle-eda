@@ -1,7 +1,8 @@
 "use strict";
-// The Active Bar's GND and VDD faces (#i-power-gnd, #i-power-bar in app/index.html) are the power-port
-// glyphs the schematic paints (WaffleSchAppearance.label), recorded and fitted into the 24-unit icon
-// box. If the schematic geometry changes, this test prints the new path data for the sprite.
+// The Active Bar's generic power-port faces (#i-power-gnd, #i-power-bar in app/index.html) are the
+// power-port glyphs the schematic paints (WaffleSchAppearance.label), recorded and fitted into the
+// 24-unit icon box. If the schematic geometry changes, this test prints the new path data for the
+// sprite. The default VDD button uses #i-power-vdd (VDD text above the bar T, following Altium).
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const {appFile} = require("../support/app-source-paths.cjs");
@@ -39,4 +40,7 @@ for (const [id, style, direction] of [["i-power-gnd", "gnd", 3], ["i-power-bar",
   assert.ok(m, id + " is in the icon bank");
   assert.equal(m[1], d, id + " follows the schematic power-port glyph (" + style + "): " + d);
 }
+assert.ok(/<symbol id="i-power-vdd" viewBox="0 0 24 24"><path d="[^"]+"\/><\/symbol>/.test(html), "i-power-vdd is in the icon bank");
+assert.ok(/data-power-net="GND"[^>]*><svg[^>]*><use href="#i-power-gnd"\/>/.test(html), "Active Bar GND button uses #i-power-gnd");
+assert.ok(/data-power-net="VDD"[^>]*><svg[^>]*><use href="#i-power-vdd"\/>/.test(html), "Active Bar VDD button uses #i-power-vdd");
 console.log("active bar power faces: ok");

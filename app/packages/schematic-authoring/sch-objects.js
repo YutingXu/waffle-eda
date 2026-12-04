@@ -207,7 +207,7 @@ globalThis.WaffleSchObjects = (() => {
   function frameContents(doc, frame, defs, candidates = doc.items) {
     const rect = frameBounds(frame), eps = 1e-6;
     return candidates.filter(i => {
-      if (i === frame || i.id === frame.id) return false;
+      if (i === frame || i.id === frame.id || A.isImplicitWire?.(i)) return false;
       let b;
       if (SIZED.has(i.kind)) b = i.kind === "sheetsymbol" ? frameBounds(i) : box(i);
       else if (i.kind === "busentry") b = A.bounds(hotspots(i));
@@ -221,7 +221,7 @@ globalThis.WaffleSchObjects = (() => {
     if (isFrame(i)) {
       const [x,y,r,b] = frameBounds(i), [px,py] = p;
       if (px >= x && px <= r && py >= y && py <= b) {
-        if (px <= x + Math.min(i.w, textWidth(i.text) + 2) && py <= y + Math.min(i.h, SIZE * 1.5)) return 0;
+        if (px <= x + Math.min(i.w, textWidth(i.text, SIZE * .88) + 4.0) && py <= y + Math.min(i.h, 1.0 + SIZE * .88 * 1.75)) return 0;
         return Math.min(px-x, r-px, py-y, b-py);
       }
     }
@@ -279,7 +279,7 @@ globalThis.WaffleSchObjects = (() => {
   const SIZED = new Set(["sheetsymbol", "textframe", "image"]);
   function grips(i) {
     if (i?.asset && i.angle && globalThis.WaffleNotebookImages) return WaffleNotebookImages.grips(i);
-    if (i?.math === true || !SIZED.has(i?.kind) || !(i.w > 0 && i.h > 0)) return [];
+    if (i?.math === true || i?.ink != null || !SIZED.has(i?.kind) || !(i.w > 0 && i.h > 0)) return [];
     const out = [];
     for (const v of [0, .5, 1]) for (const u of [0, .5, 1]) if (u !== .5 || v !== .5) out.push({u, v, at:[i.x + u * i.w, i.y + v * i.h]});
     return out;
@@ -314,8 +314,13 @@ globalThis.WaffleSchObjects = (() => {
     const wires = entryWires(doc, defs, i);
     let changed = [i];
     return {grip:g, get affected() {return [i, ...wires.affected];}, get changed() {return changed;}, finish:wires.finish, move(q, grid = GRID) {
-      // The edges snap to the sheet grid; entries keep Altium's 2.54 mm pitch.
-      const snap = v => Math.round((grid > 0 ? Math.round(v / grid) * grid : v) * 1e6) / 1e6, [mw, mh] = i.kind === "sheetsymbol" ? minSize(was) : [grid, grid];
+      // The edges snap to the sheet grid when grid > 0; entries keep Altium's 2.54 mm pitch.
+      const snap = v => Math.round((grid > 0 ? Math.round(v / grid) * grid : v) * 1e6) / 1e6;
+      const cardMin = i.kind === "sheetsymbol" ? minSize(was)
+        : i.calculation ? [Math.min(22, was.w), Math.min(12, was.h)]
+        : (i.sticky || i.callout || isFrame(i)) ? [Math.min(16, was.w), Math.min(10, was.h)]
+        : [Math.max(grid || 2, 2), Math.max(grid || 2, 2)];
+      const [mw, mh] = cardMin;
       let x0 = was.x, x1 = was.x + was.w, y0 = was.y, y1 = was.y + was.h;
       if (g.u === 0) x0 = Math.min(snap(q[0]), fixed[0] - mw); else if (g.u === 1) x1 = Math.max(snap(q[0]), fixed[0] + mw);
       if (g.v === 0) y0 = Math.min(snap(q[1]), fixed[1] - mh); else if (g.v === 1) y1 = Math.max(snap(q[1]), fixed[1] + mh);
@@ -527,10 +532,33 @@ globalThis.WaffleSchObjects = (() => {
       case "textframe": {
         if (isFrame(i)) {
           ctx.save();
-          ctx.strokeStyle = ink("#496777"); ctx.lineWidth = Math.max(.25, 1 / scale);
-          ctx.strokeRect(i.x, i.y, i.w, i.h);
-          ctx.beginPath(); ctx.rect(i.x, i.y, i.w, i.h); ctx.clip();
-          text(ctx, i.text, i.x + .8, i.y + .5, {size:SIZE, baseline:"top", ink:ink("#496777")}, scale);
+          const rad = Math.min(2.0, i.w / 6, i.h / 6);
+          const round = (rx, ry, rw, rh, rr) => {
+            const cr = Math.max(0, Math.min(rr, rw / 2, rh / 2));
+            ctx.beginPath(); ctx.moveTo(rx + cr, ry); ctx.arcTo(rx + rw, ry, rx + rw, ry + rh, cr);
+            ctx.arcTo(rx + rw, ry + rh, rx, ry + rh, cr); ctx.arcTo(rx, ry + rh, rx, ry, cr); ctx.arcTo(rx, ry, rx + rw, ry, cr); ctx.closePath();
+          };
+          const paperHex = (o.purpose === "print" || o.print === true) ? "#ffffff" : (o.paper || SCH()?.paper || globalThis.WaffleTheme?.canvasPalette?.("sch")?.paper || "#fffcf8");
+          const pm = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(String(paperHex).trim());
+          const darkPaper = !!pm && (() => { const h = pm[1].length === 3 ? pm[1].replace(/./g, c => c + c) : pm[1];
+            const rgb = [0, 2, 4].map(n => parseInt(h.slice(n, n + 2), 16)); return .213 * rgb[0] + .715 * rgb[1] + .072 * rgb[2] < 120; })();
+          round(i.x, i.y, i.w, i.h, rad);
+          ctx.fillStyle = darkPaper ? "rgba(148,163,184,0.08)" : "rgba(71,85,105,0.045)"; ctx.fill();
+          ctx.strokeStyle = ink(darkPaper ? "#7a8da0" : "#7c8fa3"); ctx.lineWidth = Math.max(.26, 1.25 / scale); ctx.stroke();
+          ctx.clip();
+          if (i.text && i.w > 3 && i.h > 2.2) {
+            const fs = SIZE * .88;
+            ctx.font = "600 " + fs + "px system-ui, sans-serif";
+            const tw = ctx.measureText ? ctx.measureText(i.text).width : textWidth(i.text, fs);
+            const pillH = Math.min(i.h - 1.6, fs * 1.75), pillW = Math.min(i.w - 2.4, tw + 2.8);
+            if (pillH > .5 && pillW > 1) {
+              const px = i.x + 1.2, py = i.y + 1.0;
+              round(px, py, pillW, pillH, Math.min(1.1, pillH / 2));
+              ctx.fillStyle = darkPaper ? "rgba(148,163,184,0.20)" : "rgba(71,85,105,0.12)"; ctx.fill();
+              ctx.fillStyle = ink(darkPaper ? "#e2e8f0" : "#334155"); ctx.textAlign = "left"; ctx.textBaseline = "middle";
+              ctx.fillText(i.text, px + 1.4, py + pillH / 2 + .05, Math.max(1, pillW - 2.8));
+            }
+          }
           ctx.restore(); break;
         }
         if (i.widget) {
@@ -586,9 +614,10 @@ globalThis.WaffleSchObjects = (() => {
       }
     }
     if (o.selected && o.schBox) {
-      o.schBox(box(i));
+      const resizeGrips = grips(i);
+      o.schBox(box(i), resizeGrips.length > 0);
       const S = SCH();
-      if (S?.grip) for (const q of i.kind === "bus" ? i.points : [...hotspots(i), ...grips(i).map(g => g.at)]) S.grip(ctx, q, scale);
+      if (S?.grip) for (const q of i.kind === "bus" ? i.points : [...hotspots(i), ...resizeGrips.map(g => g.at)]) S.grip(ctx, q, scale);
     }
   }
   function drawEntry(ctx, s, e, o, ink) {

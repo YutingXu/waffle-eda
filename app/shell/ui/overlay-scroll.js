@@ -6,8 +6,15 @@
 // or pen nears that edge, when the thumb widens and can be dragged. It fades out after a pause.
 // Loaded at idle and on the first scroll (lazy.js); nothing here runs until something scrolls.
 globalThis.WaffleOverlayScroll = (() => {
-  const doc = globalThis.document;
+  const G = globalThis, doc = G.document;
   if (!doc) return Object.freeze({});
+  const docOf = n => G.WaffleHostDocuments?.docOf ? G.WaffleHostDocuments.docOf(n) : (n?.ownerDocument || (n?.nodeType === 9 ? n : doc) || null);
+  const winOf = n => G.WaffleHostDocuments?.winOf ? G.WaffleHostDocuments.winOf(n) : (docOf(n)?.defaultView || G.window || G);
+  const onDoc = fn => {
+    if (G.WaffleHostDocuments?.onDocument) return G.WaffleHostDocuments.onDocument(fn);
+    if (doc) fn({type: "attach", doc, win: G.window || G});
+    return () => {};
+  };
   const HIDE_MS = 900, EDGE = 14, MIN = 24, INSET = 2;
   // Strips that scroll sideways without a bar: tab strips, the toolbars and the Messages header.
   const SKIP = ".ui-tabs,#document-tabs,.pane-tabs,.active-bar,.layer-tabs,.msg-head,.dock-tabs,.ui-select-list";
@@ -28,20 +35,22 @@ globalThis.WaffleOverlayScroll = (() => {
     }
     return live;
   }
-  let frame = 0, drag = null;
-  const pending = new Set();
+  let drag = null;
+  const frames = new Map(), pendingByWin = new Map();
+  const measure = new Set(), quiet = new Set();
 
-  const rootScroller = () => doc.scrollingElement || doc.documentElement;
+  const rootScroller = (d = doc) => d.scrollingElement || d.documentElement;
   function overflows(el, axis) {
     if (axis === "v" ? el.scrollHeight - el.clientHeight < 1 : el.scrollWidth - el.clientWidth < 1) return false;
-    if (el === rootScroller()) return true;
-    const o = getComputedStyle(el)[axis === "v" ? "overflowY" : "overflowX"];
+    const d = docOf(el) || doc, w = winOf(d);
+    if (el === rootScroller(d)) return true;
+    const o = (w.getComputedStyle || getComputedStyle)(el)[axis === "v" ? "overflowY" : "overflowX"];
     return o === "auto" || o === "scroll";
   }
   // The thumb joins its scroller's own layer (shell/ui/owner-layer.js): the nearest ancestor that stacks, in
   // the scroller's dialog, popover or app bar, else the body; a scrolling dialog or popover hosts its own
   // thumb. Whatever draws over the scroller (a menu, a floating panel) then also covers the thumb.
-  const L = () => globalThis.WaffleLayer;
+  const L = () => G.WaffleLayer;
   // In that layer the thumb only has to clear what its scroller draws at that edge: its sticky headers
   // and pinned columns. It takes one more than the highest of their z-indexes, so everything else in the
   // layer at a higher z-index still covers it. A scroller that is itself a layer shares its z-index, and
@@ -49,21 +58,24 @@ globalThis.WaffleOverlayScroll = (() => {
   // runs on each full placement (shown, hovered, resized), never per scroll.
   const SCAN = 600;
   function stickyTop(el) {
+    const d = docOf(el) || doc, w = winOf(d), css = w.getComputedStyle || getComputedStyle;
     let z = 0, n = 0;
-    const walk = doc.createTreeWalker(el, 1);
+    const walk = d.createTreeWalker(el, 1);
     for (let e = walk.nextNode(); e && n < SCAN; e = walk.nextNode(), n++) {
-      const cs = getComputedStyle(e);
+      const cs = css(e);
       if (cs.position === "sticky") z = Math.max(z, parseInt(cs.zIndex, 10) || 0);
     }
     return z;
   }
   function layerOf(el, host) {
-    if (el !== host && el !== rootScroller() && L().stacks(el)) return String(parseInt(getComputedStyle(el).zIndex, 10) || 0);
+    const d = docOf(el) || doc, w = winOf(d), css = w.getComputedStyle || getComputedStyle;
+    if (el !== host && el !== rootScroller(d) && L().stacks(el)) return String(parseInt(css(el).zIndex, 10) || 0);
     return String(stickyTop(el) + 1);
   }
   const stale = b => [b.v, b.h].some(t => t && !t.isConnected);
   function thumb(el, axis) {
-    const t = doc.createElement("div");
+    const d = docOf(el) || doc;
+    const t = d.createElement("div");
     t.className = "ui-scroll-thumb";
     t.dataset.axis = axis;
     t.setAttribute("aria-hidden", "true");
@@ -80,16 +92,17 @@ globalThis.WaffleOverlayScroll = (() => {
   // rects and writes nothing that needs layout, so scrolling a long list stays layout-free.
   function place(el, b, show = true) {
     if (!el.isConnected) {drop(el); return;}
-    const host = L().layer(el, {own:true}), r = el === rootScroller() ? {left:0, top:0, right:innerWidth, bottom:innerHeight, width:innerWidth, height:innerHeight} : el.getBoundingClientRect();
+    const d = docOf(el) || doc, w = winOf(d);
+    const host = L().layer(el, {own:true}), r = el === rootScroller(d) ? {left:0, top:0, right:w.innerWidth, bottom:w.innerHeight, width:w.innerWidth, height:w.innerHeight} : el.getBoundingClientRect();
     const o = L().origin(host), ox = -o.x, oy = -o.y;
     // A follow placement (the layer moved under a fixed thumb) reuses the z-index found last time.
     let z = show || b.z == null ? null : b.z;
     b.geo = {};
     for (const axis of ["v", "h"]) {
       if (axis === "h" && el.matches?.(SKIP)) continue;
-      const show = overflows(el, axis);
+      const shown = overflows(el, axis);
       let t = b[axis];
-      if (!show) {t?.remove(); b[axis] = null; continue;}
+      if (!shown) {t?.remove(); b[axis] = null; continue;}
       if (!t || t.parentElement !== host) {t?.remove(); t = b[axis] = thumb(el, axis); host.append(t); L().watch(t, el, () => drop(el));}
       t.style.position = o.position;
       t.style.zIndex = b.z = z ??= layerOf(el, host);
@@ -130,24 +143,40 @@ globalThis.WaffleOverlayScroll = (() => {
     if (drag?.el === el) drag.end();
     const b = bars.get(el); if (!b) return;
     clearTimeout(b.timer); b.v?.remove(); b.h?.remove(); bars.delete(el); tracked.delete(b.ref);
+    measure.delete(el); quiet.delete(el);
+    const w = winOf(el);
+    pendingByWin.get(w)?.delete(el);
   }
   // full: measure again (shown, resized, hot or dragged); otherwise only the scroll position moved.
-  const measure = new Set(), quiet = new Set();
   // follow: re-place without showing (its layer moved under it, the scroller itself did not scroll).
   function schedule(el, full = true, follow = false) {
+    if (!el || !el.isConnected) return;
+    const d = docOf(el);
+    if (!d || !cleanups.has(d) || (G.WaffleHostDocuments?.has && !G.WaffleHostDocuments.has(d))) return;
+    const w = winOf(el);
+    let pending = pendingByWin.get(w);
+    if (!pending) { pending = new Set(); pendingByWin.set(w, pending); }
     if (follow) {if (!pending.has(el)) quiet.add(el);} else quiet.delete(el);
     pending.add(el);
     const b = bars.get(el);
     if (full || !b?.geo || stale(b)) measure.add(el);
-    if (frame) return;
-    frame = requestAnimationFrame(() => {
-      frame = 0;
-      for (const p of pending) {const b = entry(p); if (measure.has(p)) place(p, b, !quiet.has(p)); else if (p.isConnected) move(p, b); else drop(p);}
-      pending.clear(); measure.clear(); quiet.clear();
-    });
+    if (frames.has(w)) return;
+    const raf = w.requestAnimationFrame || requestAnimationFrame;
+    frames.set(w, raf(() => {
+      frames.delete(w);
+      const batch = [...pending];
+      pending.clear();
+      for (const p of batch) {
+        const wasMeasure = measure.delete(p), wasQuiet = quiet.delete(p);
+        const cur = entry(p);
+        if (wasMeasure) place(p, cur, !wasQuiet);
+        else if (p.isConnected) move(p, cur);
+        else drop(p);
+      }
+    }));
   }
-  function scrolled(e) {
-    const el = e.target === doc ? rootScroller() : e.target;
+  function scrolled(e, d) {
+    const el = e.target === d ? rootScroller(d) : e.target;
     if (el?.nodeType !== 1 || el.matches?.(SKIP) && !overflows(el, "v")) return;
     schedule(el, false);
     // Scrollers inside it moved: a shown thumb follows with a full placement (without showing it again);
@@ -162,11 +191,11 @@ globalThis.WaffleOverlayScroll = (() => {
     for (let n = node; n && n.nodeType === 1; n = n.parentElement) if (overflows(n, "v") && !n.classList.contains("ui-scroll-thumb")) return n;
     return null;
   }
-  function moved(e) {
+  function moved(e, d) {
     if (e.pointerType === "touch" || drag) return;
     if (e.target.classList?.contains("ui-scroll-thumb")) return;
     const el = scrollerAt(e.target);
-    for (const [s, b] of scrollers()) if (b.hot && s !== el) {b.hot = false; place(s, b);}
+    for (const [s, b] of scrollers()) if (b.hot && s !== el && docOf(s) === d) {b.hot = false; place(s, b);}
     if (!el) return;
     const r = el.getBoundingClientRect(), near = r.right - e.clientX <= EDGE && e.clientX <= r.right;
     // Only a scroller whose edge the pointer reaches gets an entry; passing over one leaves no trace.
@@ -183,14 +212,41 @@ globalThis.WaffleOverlayScroll = (() => {
     // The drag ends however its capture ends (shell/ui/pointer-drag.js), and drop() ends it at once when its
     // scroller leaves or hides: a thumb removed mid-drag (Escape closed its dialog) hears no release.
     const state = drag = {el, thumb:t, end:null};
-    state.end = globalThis.WafflePointerDrag.follow(t, e, {
+    state.end = G.WafflePointerDrag.follow(t, e, {
       move: ev => { el[v ? "scrollTop" : "scrollLeft"] = start + ((v ? ev.clientY : ev.clientX) - from) * ratio; },
-      end: () => { if (drag !== state) return; drag = null; if (el.isConnected) schedule(el); }});
+      end: () => {
+        if (drag !== state) return;
+        drag = null;
+        if (el.isConnected) schedule(el);
+      }});
     schedule(el);
   }
-  doc.addEventListener("scroll", scrolled, {capture:true, passive:true});
-  doc.addEventListener("pointermove", moved, {capture:true, passive:true});
-  // A scroller that leaves (a closed panel or dialog) takes its thumbs with it.
-  globalThis.addEventListener("resize", () => {for (const [el] of scrollers()) schedule(el);});
+  const cleanups = new WeakMap();
+  onDoc(({type, doc: d, win: w}) => {
+    if (!d) return;
+    const win = w || d.defaultView || G;
+    if (type === "attach") {
+      if (cleanups.has(d)) return;
+      const onScroll = e => scrolled(e, d);
+      const onMove = e => moved(e, d);
+      const onResize = () => { for (const [el] of scrollers()) if (docOf(el) === d) schedule(el); };
+      d.addEventListener("scroll", onScroll, {capture:true, passive:true});
+      d.addEventListener("pointermove", onMove, {capture:true, passive:true});
+      win?.addEventListener?.("resize", onResize);
+      cleanups.set(d, () => {
+        d.removeEventListener("scroll", onScroll, {capture:true});
+        d.removeEventListener("pointermove", onMove, {capture:true});
+        win?.removeEventListener?.("resize", onResize);
+        for (const [el] of scrollers()) if (docOf(el) === d) drop(el);
+        const raf = frames.get(win);
+        if (raf != null) { (win.cancelAnimationFrame || cancelAnimationFrame)(raf); frames.delete(win); }
+        pendingByWin.delete(win);
+      });
+    } else if (type === "detach") {
+      const off = cleanups.get(d);
+      cleanups.delete(d);
+      off?.();
+    }
+  });
   return Object.freeze({show:el => schedule(el), thumbs:() => scrollers().flatMap(([, b]) => [b.v, b.h].filter(Boolean))});
 })();

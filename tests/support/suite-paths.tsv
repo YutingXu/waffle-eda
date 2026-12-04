@@ -5,6 +5,7 @@ tests/ai.cjs	tests/automation/ai.cjs
 tests/altium-arcs.cjs	tests/formats/altium-arcs.cjs
 tests/altium-bodies.cjs	tests/formats/altium-bodies.cjs
 tests/altium-drill-drawing.cjs	tests/formats/altium-drill-drawing.cjs
+tests/altium-export-fidelity.cjs	tests/formats/altium-export-fidelity.cjs
 tests/altium-export.cjs	tests/formats/altium-export.cjs
 tests/altium-fab-parity.cjs	tests/formats/altium-fab-parity.cjs
 tests/altium-footprint-vias.cjs	tests/formats/altium-footprint-vias.cjs

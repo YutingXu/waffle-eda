@@ -197,7 +197,7 @@ globalThis.WaffleDesignReader = (() => {
         const board = Waffle.preferredDocument(current, "pcb", host.currentId());
         if (!board) throw Error("Open a PCB document to import the board outline.");
         if (host.currentId() !== board.id) host.selectDocument(board.id);
-        return {handled: !!WaffleBoardShapeUI.open(context(), {tab:"import", dxfTranslation:input})};
+        return {handled: !!(await WaffleBoardShapeUI.open(context(), {tab:"import", dxfTranslation:input}))};
       }
       const mcad = await WaffleLazy.need("WaffleMCADPanel");
       if (!unchanged()) throw Error("The project changed. Open the mechanical file again.");
@@ -212,10 +212,13 @@ globalThis.WaffleDesignReader = (() => {
     }
     const plan = await assemble(input, current, host.currentId(), options);
     await prepare(plan.after, input.files, work, host.info);
-    const reports = await WaffleLazy.need("WaffleImportReports");
+    // A replaced project opens on its report alone (import-reports.js showImport): Close Document's list
+    // loads first, so the document tabs close in the same task that adopts the project.
+    const replacing = !plan.openLib && !options.into;
+    const [reports, keys] = await WaffleLazy.need(replacing ? ["WaffleImportReports", "WaffleVSKeys"] : ["WaffleImportReports"]);
     work.check();
     if ((options.into || plan.openLib) && !unchanged()) throw Error("The project changed. Open the files again.");
-    return {read:input, reports, designOpen, unchanged, ...plan};
+    return {read:input, reports, keys, designOpen, unchanged, ...plan};
   }
 
   // Replacing the project is one leave-project transaction (shell/project-io-staging/leave-project.js): asked before the design
@@ -227,7 +230,7 @@ globalThis.WaffleDesignReader = (() => {
       const plan = await planOpen(files, options, work, host, context);
       if (!plan) return false;
       if ("handled" in plan) return opened = plan.handled;
-      const {read, ids, openLib, reports} = plan, H = globalThis.WaffleHost;
+      const {read, ids, openLib, reports, keys} = plan, H = globalThis.WaffleHost;
       const replacing = !openLib && !options.into;
       t = replacing ? leave({confirmClean: !host.isStarter() && !!H && plan.designOpen}) : null;
       if (t && !await t.ask()) return false;
@@ -255,7 +258,9 @@ globalThis.WaffleDesignReader = (() => {
         if (imported) activateImported(imported,host);
         entry = imported?.imported.entry || reports.remember(host.fileSession(), read, ids.length ? ids : [host.currentId()], names);
         if (!replacing) host.folderProject?.()?.markSidecarsDirty();
-        reports.show(entry);
+        // File › Open, Import, a drop, the Start Page, Open Recent and a file from the system all end here:
+        // a new project shows only its report; Add Existing shows the report over the added document.
+        if (replacing) reports.showImport(entry, keys); else reports.show(entry);
       } finally { if (replacing) fitOpened(); bar?.end(); }
       host.info((replacing ? "Imported " : "Added ") + names.join(", "));
       const boards = read.model.documents.filter(d => d.kind === "pcb" && reports.sourceDocument(d).sourceRules?.length);

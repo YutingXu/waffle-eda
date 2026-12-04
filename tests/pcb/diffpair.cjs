@@ -133,6 +133,28 @@ test("push shoves other-net copper away from both traces", () => {
   assert.deepEqual(plan.modify.map(m => m.id).sort(), ["t", "v"]);
 });
 
+test("push keeps pushing after anchored corners: the pair's own earlier copper is not a corridor wall", () => {
+  // The pair's earlier legs are scene keep-outs owned by no item (diffpair.js selfObstacles); route corridor
+  // walls must stay distinguishable from them (router.js WALL), or push falls back to walkaround here.
+  for (const [name, track, clicks, to] of [
+    ["after a corner", [[3, 7], [9, 7]], [[6, 0], [6, 4]], [6, 10]],
+    ["U-turn over the pair's own leg", [[3, 2], [3, 9]], [[6, 0], [6, 5]], [1, 5]],
+    ["third segment", [[10, 3], [16, 3]], [[6, 0], [12, 0]], [12, 6]]]) {
+    const board = {kind:"pcb", items:[
+      {id:"pp", kind:"pad", x:0, y:-.2, w:.3, h:.3, shape:"round", layer:"Top", net:"USB_P"},
+      {id:"pn", kind:"pad", x:0, y:.2, w:.3, h:.3, shape:"round", layer:"Top", net:"USB_N"},
+      {id:"t", kind:"track", points:track, width:.25, layer:"Top", net:"VCC"}], outline:[[-3, -8], [26, -8], [26, 11], [-3, 11]]};
+    const s = DP.begin(board, new Map(), {net:"USB_P", layer:"Top", start:[0, -.2], gap:GAP, width:W, rules:{clearance:.2}, mode:"push", moveBudgetMs:1e5, pushBudgetMs:1e5});
+    for (const c of clicks) { s.move(c); s.click(); }
+    const r = s.move(to);
+    assert.equal(r.status, "pushed", name);
+    assert.deepEqual(r.pushed.map(p => p.id), ["t"], name);
+    const moved = new Map(r.pushed.map(p => [p.id, p]));
+    const traces = r.preview.map(p => ({kind:"track", points:p.points, width:W, net:p.net}));
+    assert.ok(audit([...board.items.filter(i => i.kind !== "pad").map(i => moved.has(i.id) ? {...i, ...moved.get(i.id)} : i), ...traces], .2) >= -1e-6, name);
+  }
+});
+
 // Advance one logical tick per routing clock read so the geometry tests control the deadline.
 function withShoveClock(run) {
   const clock = globalThis.performance?.now ? "performance" : "preciseTime";

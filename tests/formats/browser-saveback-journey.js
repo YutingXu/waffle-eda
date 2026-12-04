@@ -12,6 +12,7 @@
 //           for a new candidate edit.
 const assert = require("node:assert/strict"), fs = require("node:fs/promises"), path = require("node:path");
 const {createStaticServer} = require("../support/browser-app-server.cjs");
+const {openDocument} = require("../support/open-document.cjs");
 const kicadOracle = require("../e2e/kicad-oracle.cjs"), altiumOracle = require("../e2e/altium-oracle.cjs");
 require("../../app/shared/parsers/sexpr.js");
 
@@ -96,8 +97,8 @@ module.exports = async function saveBackJourney(browser, {screenshotDir} = {}) {
       {file: "source/" + source.name, bytes: source.bytes.toString("base64")});
     await page.locator("dialog.sp-dialog[open]").getByRole("button", {name: "Open…", exact: true}).click();
     await page.waitForFunction(() => globalThis.WaffleNavHost?.importSession()?.state === "unsaved", null, {timeout: 60000});
-    // Import opens on its Import Report; the person switches to the board tab.
-    await page.locator('#document-tabs [data-kind="pcb"]').first().click();
+    // Import opens on its Import Report alone; the person opens the board from the Projects panel.
+    await openDocument(page, {kind: "pcb"});
     await page.waitForFunction(() => WaffleNavHost.doc()?.kind === "pcb");
     return {page, errors, downloads};
   }
