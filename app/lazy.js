@@ -398,7 +398,7 @@ globalThis.WaffleLazy = (() => {
     "measure-primitives", "measure-selected", "polygon-pour");
   on(["WafflePCBDraw","WaffleBoardShapeEditing"], "board-edit-vertices");
   on(["WafflePCBDraw","WaffleRooms"], "room-rect", "room-poly", "room-edit-vertices");
-  on(["WaffleAnnotate"], "annotate");
+  on(["WaffleAnnotate"], "annotate", "annotate-quiet", "annotate-force", "annotate-reset");
   on(["WafflePrint"], "print", "export-pdf");
   on(["WaffleCalculationSheet"], "sch-calculation");
   on(["WaffleDrawing"], "add-drawing", "drawing-view", "drawing-dim-linear", "drawing-dim-radial", "drawing-dim-ordinate", "drawing-callout", "drawing-sheet");

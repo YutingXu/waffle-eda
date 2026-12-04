@@ -485,7 +485,7 @@ COVERAGE = {
     "timing-vision-live": I(VIEW + " Lengths, delays and targets come from the constraints tool and run_drc."),
     "cross-probe": I(NAV), "cross-select": I(NAV), "via-stubs": (T, "via_stub_report"), "si-analysis": (T, "si_analysis"), "pdn-analysis": (T, "pdn_analyze"), "thermal-map": (T, "thermal_map"), "thermal-current-check": (T, "current_capacity_check"), "rules-current-capacity": (T, "current_capacity_check"), "component-stress": (T, "stress_check"), "repour": (T, "pour_polygons"), "pour-live": I(PREF + " Headless edits repour with pour_polygons."), "z-clearance-overlay": I(VIEW + " Z-axis violations are reported by run_drc."), "calculators": (T, "calculate"), "pour-manager": (T, "pour_polygons"), "teardrops": (C, "teardrops"),
     "fence-selected": (C, "via_fence"), "fence-edge": (C, "via_fence"), "fence-area": (C, "via_fence"), "fence-return": (C, "via_fence"),
-    "fence-regenerate": (C, "via_fence"), "fence-remove": (C, "via_fence"), "annotate": (T, "annotate"),
+    "fence-regenerate": (C, "via_fence"), "fence-remove": (C, "via_fence"), "annotate": (T, "annotate"), "annotate-quiet": (T, "annotate"), "annotate-force": (T, "annotate"), "annotate-reset": (T, "annotate"),
     "sch-hierarchy-up": I(NAV), "sch-hierarchy-down": I(NAV), "sch-sync-entries": (C, "sync_sheet_entries"),
     "extensions": I("extension manager; extensions run in their own sandboxed host."), "designators-place": (C, "place_designators"),
     "designators-follow": I(PREF),

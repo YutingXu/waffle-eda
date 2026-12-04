@@ -150,7 +150,7 @@ globalThis.WaffleTutorial = (() => {
 
     // Menu paths used when there are no menus (headless) or a menu item is hidden.
     "menu.library": "Place › Component", "menu.route.schematic": "Place › Wire", "menu.sch-power": "Place › Power Port › GND / VCC",
-    "menu.annotate": "Tools › Annotate Schematics…", "menu.compile": "Project › Validate Project (ERC)", "menu.eco": "Design › Update PCB Document…",
+    "menu.annotate": "Tools › Annotation › Annotate Schematics…", "menu.compile": "Project › Validate Project (ERC)", "menu.eco": "Design › Update PCB Document…",
     "menu.board-wizard": "Design › Board Shape › Board Wizard…", "menu.arrange-board": "Tools › Component Placement › Arrange Within Board",
     "menu.route.pcb": "Route › Interactive Routing", "menu.autoroute-all": "Route › Auto Route › All…", "menu.polygon-pour": "Place › Polygon Pour",
     "menu.drc": "Tools › Run Design Rule Check", "menu.fab": "File › Fabrication Outputs…"
@@ -505,6 +505,7 @@ globalThis.WaffleTutorial = (() => {
     let watched = null;
     const groups = {erc: "Compiler", drc: "DRC"};
     const onMessages = event => { if (event.detail === groups[watched]) observe(); };
+    const onAnnotate = event => { if (watched === "annotate" && (event.detail?.mode === "quiet" || event.detail?.mode === "force")) { c.ran.annotate = true; observe(); } };
     const watch = new MutationObserver(records => {
       if (watched === "fab" || records.some(record => record.target.matches?.("dialog.annotate-dialog[open]"))) observe();
     });
@@ -513,8 +514,9 @@ globalThis.WaffleTutorial = (() => {
       if (step === watched) return;
       watch.disconnect();
       d.removeEventListener("atrium-messages-changed", onMessages);
+      d.removeEventListener("atrium-annotate", onAnnotate);
       watched = step;
-      if (step === "annotate") watch.observe(d.body, {subtree:true, attributes:true, attributeFilter:["open"]});
+      if (step === "annotate") { watch.observe(d.body, {subtree:true, attributes:true, attributeFilter:["open"]}); d.addEventListener("atrium-annotate", onAnnotate); }
       else if (groups[step]) d.addEventListener("atrium-messages-changed", onMessages);
       else if (step === "fab") {
         const status = d.getElementById("status");

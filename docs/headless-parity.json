@@ -280,6 +280,63 @@
    "target": "annotate"
   },
   {
+   "action": "annotate-force",
+   "commands": [
+    "annotate-force"
+   ],
+   "labels": [
+    "Force Annotate All Schematics",
+    "Force annotate all schematics"
+   ],
+   "menus": [
+    "tools"
+   ],
+   "sources": [
+    "index.html",
+    "shell/commands-keymap/keymap.js"
+   ],
+   "status": "tool",
+   "target": "annotate"
+  },
+  {
+   "action": "annotate-quiet",
+   "commands": [
+    "annotate-quiet"
+   ],
+   "labels": [
+    "Annotate Schematics Quietly",
+    "Annotate schematics quietly"
+   ],
+   "menus": [
+    "tools"
+   ],
+   "sources": [
+    "index.html",
+    "shell/commands-keymap/keymap.js"
+   ],
+   "status": "tool",
+   "target": "annotate"
+  },
+  {
+   "action": "annotate-reset",
+   "commands": [
+    "annotate-reset"
+   ],
+   "labels": [
+    "Reset Schematic Designators",
+    "Reset schematic designators"
+   ],
+   "menus": [
+    "tools"
+   ],
+   "sources": [
+    "index.html",
+    "shell/commands-keymap/keymap.js"
+   ],
+   "status": "tool",
+   "target": "annotate"
+  },
+  {
    "action": "arrange-board",
    "commands": [],
    "labels": [
@@ -10813,10 +10870,10 @@
  ],
  "summary": {
   "command": 128,
-  "headless": 291,
+  "headless": 294,
   "interactive": 321,
   "missing": 0,
-  "tool": 163,
-  "total": 612
+  "tool": 166,
+  "total": 615
  }
 }
