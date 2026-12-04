@@ -87,7 +87,7 @@ function makeBoardFixture() {
 
 function buildWorldScene(project, doc) {
   const model = S.model(project, doc, {copper: false, silk: false});
-  const meshed = S.mesh(model, {tolerance: 0.02, modelMesh: text => SI.ensure(text)});
+  const meshed = S.mesh(model, {tolerance: 0.02, modelMesh: (assetOrText, text) => SI.ensure(typeof assetOrText === "string" ? assetOrText : text)});
   const encParts = ST.sceneParts(doc) || [];
   const scene = V.buildScene({parts: meshed.parts.concat(encParts)});
   scene.thickness = model.board.thickness;
@@ -538,14 +538,336 @@ function buildWorldScene(project, doc) {
   assert.equal(modeObserved, null);
   assert.equal(classes.has("is-snapping"), false);
 
-  // Rotate and Flip commands execute through controller
+  // Rotate (+90 CW, aligned with 2D), rotate-ccw (-90), and Flip commands execute through controller
   const aBefore = r1.angle || 0;
+  assert.equal(ctrl.command("rotate"), true);
+  near(r1.angle, ((aBefore + 90) % 360 + 360) % 360, 1e-4, "rotate matches 2D +90 CW");
   assert.equal(ctrl.command("rotate-ccw"), true);
-  near(r1.angle, ((aBefore - 90) % 360 + 360) % 360, 1e-4);
+  near(r1.angle, aBefore, 1e-4, "rotate-ccw reverses +90");
   assert.equal(ctrl.command("flip-side"), true);
   assert.equal(r1.layer, "Bottom");
+
+  // onSceneRebuild resets Snap step 2 back to step 1
+  ctrl.command("view3d-snap-face");
+  assert.equal(ctrl.state().snapStep, 1);
+  ctrl.onSceneRebuild();
+  assert.equal(ctrl.state().snapStep, 1);
+  ctrl.command("escape");
 
   ctrl.dispose();
 }
 
-console.log("PASS view3d-edit: ray-plane move, grid snap, rotate, flip, STEP face extraction, and face-to-face mating.");
+// ---- 11. Regression: Context menu structure, separators, enabled flag & pointer option ---
+{
+  const {project, doc, ctx} = makeBoardFixture();
+  const r1 = doc.items.find(i => i.kind === "part" && i.ref === "R1");
+  const built = buildWorldScene(project, doc);
+  let sel = new Set();
+  const calls = [];
+  const prevMenu = globalThis.WaffleContextMenu;
+  globalThis.WaffleContextMenu = {
+    popup(menuCtx, entries, heading, x, y, focus, opts) {
+      calls.push({menuCtx, entries, heading, x, y, focus, opts});
+    }
+  };
+  try {
+    const mockCanvas = {
+      classList: {toggle() {}, remove() {}},
+      ownerDocument: {createElement: () => ({})},
+      setPointerCapture: () => {},
+      focus: () => {}
+    };
+    const ctrl = E.attach({
+      ctx,
+      canvas: mockCanvas,
+      scene: () => built.scene,
+      camera: () => ({target: [0, 0, 0], dist: 50, yaw: -90, pitch: 90, fov: 30}),
+      selected: () => sel,
+      select: ids => { sel = new Set(ids); },
+      pickAt: () => ({inst: null, point: null, ray: {o: [0, 0, 50], d: [0, 0, -1]}}),
+      rayAt: () => ({o: [0, 0, 50], d: [0, 0, -1]}),
+      visibleInst: () => true,
+      clipObj: () => null,
+      recolor: () => {},
+      invalidate: () => {},
+      refresh: () => {},
+      hudText: () => {},
+      onModeChange: () => {}
+    });
+
+    // Without selection: rotate/flip entries have enabled: false (never disabled), separators are "-" (never null)
+    assert.equal(ctrl.onContextMenu({clientX: 120, clientY: 240}, [10, 20]), true);
+    assert.equal(calls.length, 1);
+    const call0 = calls[0];
+    assert.deepEqual(call0.opts, {pointer: true}, "popup called with {pointer: true}");
+    assert.ok(!call0.entries.includes(null), "context menu never passes null separators");
+    assert.ok(call0.entries.includes("-"), "context menu uses '-' separators");
+    for (const entry of call0.entries) {
+      if (entry === "-") continue;
+      assert.equal("disabled" in entry, false, "entry uses enabled, not disabled");
+      assert.equal(typeof entry.enabled, "boolean", "entry defines boolean enabled");
+    }
+    const rotEntry0 = call0.entries.find(e => e !== "-" && e.action === "rotate-ccw");
+    assert.equal(rotEntry0.enabled, false, "rotate disabled when nothing selected");
+    const snapEntry0 = call0.entries.find(e => e !== "-" && /Snap face/i.test(e.label));
+    assert.ok(snapEntry0 && snapEntry0.label.startsWith("Snap face"), "Snap face uses sentence case");
+
+    // With selection: rotate/flip entries enabled
+    sel = new Set([r1.id]);
+    assert.equal(ctrl.onContextMenu({clientX: 150, clientY: 260}, [10, 20]), true);
+    const rotEntry1 = calls[1].entries.find(e => e !== "-" && e.action === "rotate-ccw");
+    assert.equal(rotEntry1.enabled, true, "rotate enabled when component selected");
+    ctrl.dispose();
+  } finally {
+    if (prevMenu === undefined) delete globalThis.WaffleContextMenu;
+    else globalThis.WaffleContextMenu = prevMenu;
+  }
+}
+
+// ---- 12. Regression: Folded rigid-flex and Folded STEP preview guard ---------------------
+{
+  const {project, doc, ctx} = makeBoardFixture();
+  const r1 = doc.items.find(i => i.kind === "part" && i.ref === "R1");
+  const built = buildWorldScene(project, doc);
+  const messages = [];
+  ctx.info = msg => messages.push(msg);
+  let folded = true, previewing = false;
+  let sel = new Set([r1.id]);
+  const a0 = r1.angle || 0;
+  const mockCanvas = {
+    classList: {toggle() {}, remove() {}},
+    ownerDocument: {createElement: () => ({})},
+    setPointerCapture: () => {},
+    focus: () => {}
+  };
+  const ctrl = E.attach({
+    ctx,
+    canvas: mockCanvas,
+    scene: () => built.scene,
+    camera: () => ({target: [0, 0, 0], dist: 50, yaw: -90, pitch: 90, fov: 30}),
+    selected: () => sel,
+    select: ids => { sel = new Set(ids); },
+    pickAt: () => ({inst: null, point: null, ray: {o: [0, 0, 50], d: [0, 0, -1]}}),
+    rayAt: () => ({o: [0, 0, 50], d: [0, 0, -1]}),
+    visibleInst: () => true,
+    clipObj: () => null,
+    isFolded: () => folded,
+    isPreview: () => previewing,
+    recolor: () => {},
+    invalidate: () => {},
+    refresh: () => {},
+    hudText: () => {},
+    onModeChange: () => {}
+  });
+
+  // Folded blocks Move, Snap face, Rotate, Flip
+  ctrl.command("view3d-move");
+  assert.equal(ctrl.mode(), null, "Move blocked when folded");
+  ctrl.command("view3d-snap-face");
+  assert.equal(ctrl.mode(), null, "Snap face blocked when folded");
+  assert.equal(ctrl.command("rotate-ccw"), false, "Rotate blocked when folded");
+  assert.equal(ctrl.command("flip-side"), false, "Flip blocked when folded");
+  assert.equal(r1.angle || 0, a0, "angle untouched when folded");
+  assert.equal(r1.layer, undefined, "side untouched when folded");
+  assert.ok(messages.some(m => /folded/i.test(m)), "clear folded guard message shown");
+
+  // Preview blocks Move, Snap face, Rotate, Flip
+  messages.length = 0;
+  folded = false; previewing = true;
+  ctrl.command("view3d-move");
+  assert.equal(ctrl.mode(), null, "Move blocked during STEP preview");
+  assert.equal(ctrl.command("rotate"), false, "Rotate blocked during STEP preview");
+  assert.ok(messages.some(m => /preview/i.test(m)), "clear preview guard message shown");
+
+  // Flat + live allows editing again
+  previewing = false;
+  assert.equal(ctrl.command("rotate-ccw"), true, "Rotate works when unfolded and live");
+  ctrl.dispose();
+}
+
+// ---- 13. Regression: Generated-box Z-drag / Z-standoff / Z-snap rejected cleanly ---------
+{
+  const {project, doc, ctx} = makeBoardFixture();
+  const r1 = doc.items.find(i => i.kind === "part" && i.ref === "R1");
+  const defR1 = ctx.defsOf().get(r1.def);
+  delete r1.model3d; delete r1.bodies3d;
+  delete defR1.model3d; delete defR1.footprint.model3d; delete defR1.footprint.bodies3d;
+  U.record(project);
+  const histBefore = ctx.history.length;
+
+  // Z-only moveParts on generated box is rejected with no undo entry
+  const zMoveRes = E.moveParts(ctx, [r1.id], 0, 0, {dz: 1.5});
+  assert.equal(zMoveRes.ok, false, "Z-only move on generated box rejected");
+  assert.match(zMoveRes.message, /3D model|STEP body/i);
+  assert.equal(ctx.history.length, histBefore, "no no-op undo entry from Z-only move");
+
+  // setPartStandoff on generated box is rejected with no undo entry
+  const zSetRes = E.setPartStandoff(ctx, [r1.id], 2.0);
+  assert.equal(zSetRes.ok, false, "standoff on generated box rejected");
+  assert.match(zSetRes.message, /3D model|STEP body/i);
+  assert.equal(ctx.history.length, histBefore, "no no-op undo entry from standoff");
+
+  // Z-standoff face snap on generated box is rejected
+  const built = buildWorldScene(project, doc);
+  const r1Inst = built.scene.parts.find(p => p.id === r1.id);
+  const boardInst = built.scene.batches.find(b => b.kind === "board").instances[0];
+  const srcBot = E.extractPlanarFaces(r1Inst).find(f => f.normal[2] < -0.999);
+  const tgtTop = E.extractPlanarFaces(boardInst).find(f => f.normal[2] > 0.999);
+  const snapPlan = E.computeFaceSnapTransform(srcBot, tgtTop, {
+    doc, project, defs: ctx.defsOf(), item: r1, def: defR1, thickness: built.scene.thickness
+  });
+  assert.equal(snapPlan.ok, false, "Z-snap on generated box rejected");
+  assert.match(snapPlan.message, /3D model|STEP body/i);
+  assert.equal(E.applyFaceSnap(ctx, snapPlan).ok, false);
+  assert.equal(ctx.history.length, histBefore, "no no-op undo entry from generated-box Z-snap");
+}
+
+// ---- 14. Regression: bodies3d Case 3 with non-zero b.at / b.angle + bodyModels undo ------
+{
+  const {project, doc, ctx} = makeBoardFixture();
+  const u1 = doc.items.find(i => i.kind === "part" && i.ref === "U1");
+  const defU1 = ctx.defsOf().get(u1.def);
+  const stepText = boxStep(-3, -2, 0, 3, 2, 4, "TiltedBody3d");
+  u1.angle = 25;
+  delete u1.model3d; delete u1.bodies3d;
+  delete defU1.model3d; delete defU1.footprint.model3d;
+  defU1.footprint.bodyModels = [{id: "bm-inline-1", file: "tilted.step", stepText}];
+  defU1.footprint.bodies3d = [{
+    type: "step",
+    layer: "Mechanical 1",
+    side: "Top",
+    ownerSide: "Top",
+    sourceRecord: "cb-1",
+    identifier: "TiltedBody3d",
+    modelId: "bm-inline-1",
+    at: [2.5, -1.25],
+    angle: 40,
+    dz: 0.6,
+    minZ: 0,
+    maxZ: 4,
+    rotation: [90, 0, 0],
+    rings: [[[-3, -2], [3, -2], [3, 2], [-3, 2]]]
+  }];
+  delete doc.bodyModels;
+  U.record(project);
+
+  const built0 = buildWorldScene(project, doc);
+  const u1Inst0 = built0.scene.parts.find(p => p.id === u1.id);
+  const boardInst = built0.scene.batches.find(b => b.kind === "board").instances[0];
+  assert.ok(u1Inst0 && boardInst);
+
+  const tiltedFaces = E.extractPlanarFaces(u1Inst0);
+  const sideFace = tiltedFaces.find(f => Math.abs(f.normal[2]) < 1e-3 && Math.abs(f.area - 24) < 0.2);
+  const boardTop = E.extractPlanarFaces(boardInst).find(f => f.normal[2] > 0.999);
+  assert.ok(sideFace && boardTop, "found tilted bodies3d 24 mm² face");
+
+  const plan = E.computeFaceSnapTransform(sideFace, boardTop, {
+    doc, project, defs: ctx.defsOf(), item: u1, def: defU1, thickness: built0.scene.thickness
+  }, {mode: "mate", gap: 0});
+  assert.equal(plan.ok, true, "bodies3d Case 3 snap succeeded");
+  assert.equal(plan.kind, "3d-mate");
+  assert.ok(Array.isArray(plan.bodies3d?.[0]?.at), "bodies3d Case 3 computes updated b.at");
+  assert.equal(E.applyFaceSnap(ctx, plan).ok, true);
+
+  // Rebuild through WaffleSTEP.model + mesh and verify face sits flush on board top!
+  const built1 = buildWorldScene(project, doc);
+  const u1Inst1 = built1.scene.parts.find(p => p.id === u1.id);
+  const seated = E.extractPlanarFaces(u1Inst1).find(f => f.normal[2] < -0.999 && Math.abs(f.area - 24) < 0.2);
+  assert.ok(seated, "bodies3d tilted face now points straight down (-Z)");
+  near(seated.centroid[2], boardTop.centroid[2], 1e-3, "bodies3d tilted body sits flush on board top");
+
+  // Undo restores BOTH u1.bodies3d AND doc.bodyModels (no leaked inline bodyModels!)
+  assert.ok(doc.bodyModels?.some(a => a.id === "bm-inline-1"), "inline bodyModel copied to doc.bodyModels");
+  ctx.undo();
+  assert.equal(u1.bodies3d, undefined, "undo removed instance bodies3d");
+  assert.equal(doc.bodyModels, undefined, "undo cleanly removed copied doc.bodyModels without leaking");
+}
+
+// ---- 15. Regression: Format 2 native STEP model ownership preserved across edits & undo --
+{
+  const {project, doc, ctx} = makeBoardFixture();
+  const u1 = doc.items.find(i => i.kind === "part" && i.ref === "U1");
+  const defU1 = ctx.defsOf().get(u1.def);
+  const nativeModelRef = {mediaType: "model/step", sha256: "a".repeat(64), byteLength: 4321};
+
+  // Case A: def.model3d Format 2 native asset owned by defU1.id
+  delete u1.model3d; delete u1.bodies3d;
+  delete defU1.footprint.bodies3d; delete defU1.footprint.bodyModels;
+  defU1.model3d = {file: "ic-native.step", model: nativeModelRef, offset: [0, 0, 0], rotation: [0, 0, 0]};
+  U.record(project);
+
+  const resA = E.setPartStandoff(ctx, [u1.id], 1.25);
+  assert.equal(resA.ok, true);
+  assert.equal(u1.model3d.model, undefined, "Format 2 native model ref is NOT copied onto part.model3d");
+  near(u1.model3d.offset[2], 1.25, 1e-6);
+
+  const modelA = S.model(project, doc, {copper: false, silk: false, deferBodyModels: true, deferNativeModels: true});
+  const partA = modelA.parts.find(p => p.id === u1.id);
+  assert.ok(partA?.model?.asset, "Format 2 native model resolved in WaffleSTEP.model");
+  assert.equal(partA.model.asset.ownerId, defU1.id, "ownerId stays def.id (NOT doc.id) for folder.readModel verification");
+  near(partA.model.placement.origin[2], 1.25, 1e-6, "instance Z standoff override applied");
+
+  ctx.undo();
+  assert.equal(u1.model3d, undefined, "undo cleanly removed instance model3d override");
+
+  // Case B: def.footprint.bodies3d + Format 2 native def.footprint.bodyModels owned by defU1.id
+  delete defU1.model3d;
+  delete doc.bodyModels;
+  defU1.footprint.bodyModels = [{id: "bm-native-1", file: "native-body.step", model: nativeModelRef}];
+  defU1.footprint.bodies3d = [{
+    type: "step",
+    layer: "Mechanical 1",
+    side: "Top",
+    ownerSide: "Top",
+    sourceRecord: "cb-native",
+    identifier: "NativeBody",
+    modelId: "bm-native-1",
+    at: [0, 0],
+    angle: 0,
+    dz: 0,
+    minZ: 0,
+    maxZ: 3,
+    rotation: [0, 0, 0],
+    rings: [[[-2, -2], [2, -2], [2, 2], [-2, 2]]]
+  }];
+  U.record(project);
+
+  const resB = E.setPartStandoff(ctx, [u1.id], 0.75);
+  assert.equal(resB.ok, true);
+  assert.equal(doc.bodyModels, undefined, "Format 2 native bodyModel is NOT copied into doc.bodyModels");
+  near(u1.bodies3d[0].dz, 0.75, 1e-6);
+
+  const modelB = S.model(project, doc, {copper: false, silk: false, deferBodyModels: true, deferNativeModels: true});
+  const partB = modelB.parts.find(p => p.id === u1.id);
+  assert.ok(partB?.model?.asset, "Format 2 native bodyModel resolved via footprint fallback");
+  assert.equal(partB.model.asset.ownerId, defU1.id, "bodies3d Format 2 ownerId stays def.id (NOT doc.id)");
+  near(partB.model.placement.origin[2], 0.75, 1e-6, "bodies3d Z standoff applied");
+
+  ctx.undo();
+  assert.equal(u1.bodies3d, undefined, "undo cleanly removed instance bodies3d");
+}
+
+// ---- 16. Regression: pickFace culls back-faces & caches planar faces per instance --------
+{
+  const {project, doc} = makeBoardFixture();
+  const wallStep = boxStep(10, -5, 0, 12, 5, 6, "CullWall");
+  const enc = ST.enclosure(wallStep, {name: "CullWall"});
+  ST.attach(doc, enc);
+  try {
+    const built = buildWorldScene(project, doc);
+    // Ray starting inside the box at x=11 heading +X toward the back of the x=12 wall (+X normal):
+    // without clip, back-face culling rejects the outward +X face when hit from behind!
+    const fromInside = E.pickFace(built.scene, [11, 0, 3], [1, 0, 0], {kinds: new Set(["enclosure"])});
+    assert.equal(fromInside, null, "pickFace culls back-faces when not clipped");
+
+    // Ray from outside at x=5 heading +X hits the front of the x=10 wall (-X normal), and caches it
+    const pick1 = E.pickFace(built.scene, [5, 0, 3], [1, 0, 0], {kinds: new Set(["enclosure"])});
+    const pick2 = E.pickFace(built.scene, [5, 0.5, 3], [1, 0, 0], {kinds: new Set(["enclosure"])});
+    assert.ok(pick1?.face && pick2?.face);
+    assert.equal(pick1.face, pick2.face, "repeated picks on the same planar face reuse cached face object");
+  } finally {
+    ST.attach(doc, null);
+  }
+}
+
+console.log("PASS view3d-edit: ray-plane move, grid snap, rotate, flip, STEP face extraction, face mating, Format 2 safety, and guards.");

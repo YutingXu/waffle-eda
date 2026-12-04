@@ -901,16 +901,25 @@ void main(){
     // ---- 3D part editing and STEP face snapping (view3d-edit.js, lazy)
     const moveBtn = button("Move", "Move, rotate, and flip components in 3D", () => command("view3d-move"));
     moveBtn.setAttribute("aria-pressed", "false"); bar.insertBefore(moveBtn, optBtn);
-    const snapBtn = button("Snap Face", "Snap a component STEP face to the board or another STEP face", () => command("view3d-snap-face"));
+    const snapBtn = button("Snap face", "Snap a component STEP face to the board or another STEP face", () => command("view3d-snap-face"));
     snapBtn.setAttribute("aria-pressed", "false"); bar.insertBefore(snapBtn, optBtn);
     let editCtrl = null, editLoading = null;
+    function seatingZOf(id, side) {
+      const parts = built.mesh?.model?.parts;
+      if (!parts?.length) return null;
+      const p = parts.find(x => x.id === id && (!side || x.side === side)) || parts.find(x => x.id === id);
+      return p?.placement?.origin?.[2] ?? null;
+    }
     function attachEdit(E) {
       if (editCtrl || v.closed || !E?.attach) return editCtrl;
       editCtrl = E.attach({ctx, canvas, scene: () => scene, camera: () => cam, selected: () => selected,
         select: ids => { if (ctx.select) ctx.select(ids); else { selected = new Set(ids); } syncSelection(); colorsDirty = true; invalidate(); },
         pickAt, rayAt, visibleInst, clipObj: () => { const c = clipPlane(); return c ? {n: c.slice(0, 3), d: c[3]} : null; },
+        isFolded: () => fold.t > 0, isPreview: () => !!preview, displayUnit,
+        geometryView: () => built.mesh?.geometryView || null, seatingZOf,
         recolor: () => { colorsDirty = true; invalidate(); }, invalidate, refresh, hudText,
         onModeChange: m => {
+          if (m && measure) toggleMeasure(false);
           moveBtn.setAttribute("aria-pressed", String(m === "move"));
           snapBtn.setAttribute("aria-pressed", String(m === "snap"));
         }});
@@ -988,6 +997,8 @@ void main(){
         const b = res.bbox || [0, 0, 0, 0, 0, 0];
         preview = {t, text: "STEP preview, folded " + Math.round(t * 100) + " % · " + (res.stats.solids || 0) + " solids · " + (out.stats.entities || 0) + " entities · " + (out.text.length / 1024).toFixed(0) + " KB · " +
           [0, 1, 2].map(k => (b[k + 3] - b[k]).toFixed(1)).join(" × ") + " mm · " + Math.round(now() - t0) + " ms", stats: res.stats, bbox: res.bbox, notes: out.notes, solids: res.stats.solids, bytes: out.text.length};
+        if (editCtrl?.mode?.()) editCtrl.setMode(null);
+        editCtrl?.onSceneRebuild?.();
         hudText(); fit(); invalidate();
         return preview;
       };
@@ -1010,10 +1021,11 @@ void main(){
       if (!visible()) { sceneDirty = true; return; }
       const {c, d, project, layers} = foldSrc;
       scene = buildScene({parts: foldedParts(c, d, project, layers)}); scene.hasLayers = !!layers; scene.notes = layers ? c.model.notes.concat(c.layerWarnings) : c.model.notes; scene.thickness = c.model.board.thickness;
-      R.upload(scene); colorsDirty = true; invalidate(); collisionsSoon();
+      R.upload(scene); colorsDirty = true; editCtrl?.onSceneRebuild?.(); invalidate(); collisionsSoon();
     }
     function setFold(t, animate) {
       const to = Math.max(0, Math.min(1, +t || 0));
+      if (to > 0 && editCtrl?.mode?.()) editCtrl.setMode(null);
       foldBtn.setAttribute("aria-pressed", String(to > 0)); foldBtn.textContent = to > 0 ? "Unfold" : "Fold";
       if (!animate || reducedMotion() || !globalThis.requestAnimationFrame) { fold.anim = null; fold.t = to; refold(); return fold.t; }
       const groups = (() => { try { return globalThis.WaffleFlexFold.plan(foldSrc.d, null, {thickness: foldSrc.c.model.board.thickness}).groups; } catch { return 1; } })();
@@ -1327,6 +1339,7 @@ void main(){
           span?.end("failed"); failOpening(error); return;
         }
         buildMs = now() - t; colorsDirty = true;
+        editCtrl?.onSceneRebuild?.();
         if (!cam || !same) { cam = initialCamera(c); savedCam = cam; }
         if (clip) clip.pos = Math.max(scene.box[clip.axis === "x" ? 0 : 1], Math.min(scene.box[clip.axis === "x" ? 3 : 4], clip.pos));
         canvas.setAttribute("aria-label", "3D view of " + (d.name || "the board") + ": " + scene.parts.length + " components");
@@ -1626,6 +1639,7 @@ void main(){
     // ---- measure
     function toggleMeasure(on = !measure) {
       measure = on ? {points: [], labels: [], hover: null} : null; canvas.classList.toggle("is-measuring", !!measure);
+      if (measure) editCtrl?.setMode?.(null);
       if (measure && !globalThis.WaffleView3DMeasureLayers && globalThis.WaffleLazy) {
         globalThis.WaffleLazy.need("WaffleView3DMeasureLayers").then(() => { if (!v.closed && measure) invalidate(); }, () => {});
       }
@@ -1761,8 +1775,9 @@ void main(){
         if (touches.has(e.pointerId)) { e.preventDefault(); moveTouch(e.pointerId, p); }
         return;
       }
-      if (editCtrl?.onPointerMove?.(e, p)) return;
+      if (editCtrl?.isDragging?.() && editCtrl.onPointerMove(e, p)) return;
       if (drag) { if (drag.id === e.pointerId) moveDrag(p); return; }
+      if (editCtrl?.onPointerMove?.(e, p)) return;
       measureAlt = !!e.altKey;
       pointer = p; hoverPending = true; requestFrame();
     });
@@ -1784,7 +1799,7 @@ void main(){
       if (measure) measureClick(x, y, {freePick: !!e.altKey}); else clickSelect(x, y, d.additive);
     }
     for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) canvas.addEventListener(type, end);
-    canvas.addEventListener("pointerleave", () => { if (!drag) { pointer = null; hoverPending = true; requestFrame(); } });
+    canvas.addEventListener("pointerleave", () => { if (!drag) { pointer = null; hoverPending = true; requestFrame(); } editCtrl?.clearHover?.(); });
     canvas.addEventListener("dblclick", e => {
       e.stopPropagation();
       if (!scene || e.pointerType === "touch" || touches.size || now() - lastTouch < 700) return;
@@ -1832,13 +1847,8 @@ void main(){
     }
     for (const type of ["gesturestart", "gesturechange", "gestureend", "gesturecancel"]) canvas.addEventListener(type, webPinch, {passive: false});
     canvas.addEventListener("keydown", e => {
-      if (e.key === "Escape" && measure) { e.stopPropagation(); e.preventDefault(); toggleMeasure(false); return; }
+      if (e.key === "Escape" && !e.ctrlKey && !e.metaKey && !e.altKey && command("escape")) { e.stopPropagation(); e.preventDefault(); return; }
       if (editCtrl?.onKeyDown?.(e)) return;
-      if (!e.ctrlKey && !e.metaKey && !e.altKey && selected.size && (e.key === "l" || e.key === "L" || e.key === " ")) {
-        e.preventDefault(); e.stopPropagation();
-        command(e.key === " " ? (e.shiftKey ? "rotate-cw" : "rotate-ccw") : "flip-side");
-        return;
-      }
       if (!cam || e.ctrlKey || e.metaKey || e.altKey) return;
       const step = e.shiftKey ? 45 : 15, a = {ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step]}[e.key];
       if (a) { e.preventDefault(); goTo({...cam, yaw: cam.yaw - a[0], pitch: Math.max(-90, Math.min(90, cam.pitch - a[1]))}, true); }
@@ -1858,6 +1868,7 @@ void main(){
     }
     function cancelInput() {
       finishInput();
+      editCtrl?.cancelInput?.();
       if (touches.size) lastTouch = now();
       touches.clear(); drag = null; gesture = null; pointer = null;
       hoverPending = true; requestFrame();

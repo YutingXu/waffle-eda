@@ -66,6 +66,9 @@ globalThis.WaffleView3DEdit = (() => {
 
   // Exact match to step-export.js eulerPlacement(offset, [rx, ry, rz]): R = Rz(rz) * Ry(ry) * Rx(rx).
   function eulerToMatrix3(rotation = [0, 0, 0]) {
+    if (G.WaffleSTEP?.eulerPlacement) {
+      return mat4ToMat3(G.WaffleSTEP.eulerPlacement([0, 0, 0], rotation).matrix);
+    }
     const [a, b, c] = rotation.map(v => (+v || 0) * D2R);
     const ca = Math.cos(a), sa = Math.sin(a);
     const cb = Math.cos(b), sb = Math.sin(b);
@@ -240,7 +243,22 @@ globalThis.WaffleView3DEdit = (() => {
   }
 
   // ------------------------------------------------------------------ model 3D offset helpers
+  function hasAdjustable3DModel(part, def) {
+    return !!(part?.model3d || def?.model3d || def?.footprint?.model3d || part?.bodies3d?.length || def?.footprint?.bodies3d?.length);
+  }
+
+  function bodySideSign(part, body) {
+    const ownerSide = part?.layer === "Bottom" ? "Bottom" : "Top";
+    const bodyOwnerSide = body?.ownerSide || "Top";
+    const flipped = ownerSide !== bodyOwnerSide;
+    const rawSide = body?.side || "Top";
+    const effectiveSide = flipped ? (rawSide === "Bottom" ? "Top" : "Bottom") : rawSide;
+    return effectiveSide === "Bottom" ? -1 : 1;
+  }
+
   // Clone a component's inherited model3d or bodies3d onto the instance so edits affect only that instance.
+  // For Format 2 native STEP models (owned by def.id), keep only transform overrides on part.model3d so
+  // step-export.js preserves def.id ownership for folder.readModel verification.
   function ensureOwnModel3d(part, def) {
     if (part.model3d) {
       part.model3d = {
@@ -252,15 +270,23 @@ globalThis.WaffleView3DEdit = (() => {
     }
     const src = def?.model3d || def?.footprint?.model3d;
     if (!src) return null;
-    part.model3d = {
-      ...src,
-      offset: Array.isArray(src.offset) ? src.offset.slice(0, 3).map(v => +v || 0) : [0, 0, 0],
-      rotation: Array.isArray(src.rotation) ? src.rotation.slice(0, 3).map(v => +v || 0) : [0, 0, 0]
-    };
+    const offset = Array.isArray(src.offset) ? src.offset.slice(0, 3).map(v => +v || 0) : [0, 0, 0];
+    const rotation = Array.isArray(src.rotation) ? src.rotation.slice(0, 3).map(v => +v || 0) : [0, 0, 0];
+    if (src.model && !src.stepText && !src.zlib) {
+      part.model3d = {
+        ...(src.file ? {file: src.file} : {}),
+        ...(src.flip ? {flip: src.flip} : {}),
+        ...(src.height != null ? {height: src.height} : {}),
+        offset,
+        rotation
+      };
+      return part.model3d;
+    }
+    part.model3d = {...src, offset, rotation};
     return part.model3d;
   }
 
-  function ensureOwnBodies3d(doc, part, def) {
+  function ensureOwnBodies3d(doc, part, def, state) {
     const fp = def?.footprint;
     if (!part.bodies3d?.length) {
       if (!fp?.bodies3d?.length) return null;
@@ -269,12 +295,20 @@ globalThis.WaffleView3DEdit = (() => {
         at: Array.isArray(b.at) ? b.at.slice() : [0, 0],
         rotation: Array.isArray(b.rotation) ? b.rotation.slice() : [0, 0, 0]
       }));
-      // Ensure referenced STEP body assets from footprint exist on doc.bodyModels.
+      // Copy only inline STEP body assets onto doc.bodyModels; leave Format 2 native assets (asset.model)
+      // on fp.bodyModels so def.id remains their verified owner in folder.readModel.
       if (fp.bodyModels?.length) {
-        doc.bodyModels ||= [];
-        const have = new Set(doc.bodyModels.map(a => a.id));
-        for (const asset of fp.bodyModels) {
-          if (!have.has(asset.id)) { doc.bodyModels.push({...asset}); have.add(asset.id); }
+        const inlineAssets = fp.bodyModels.filter(a => a && (a.zlib || a.stepText));
+        if (inlineAssets.length) {
+          doc.bodyModels ||= [];
+          const have = new Set(doc.bodyModels.map(a => a.id));
+          for (const asset of inlineAssets) {
+            if (!have.has(asset.id)) {
+              doc.bodyModels.push({...asset});
+              have.add(asset.id);
+              if (state) state.bodyModelsChanged = true;
+            }
+          }
         }
       }
     } else {
@@ -305,13 +339,14 @@ globalThis.WaffleView3DEdit = (() => {
       m3.offset[2] = opts.absolute ? nm(dzWorld) : nm((m3.offset[2] || 0) + dzLocal);
       return true;
     }
-    const bodies = ensureOwnBodies3d(doc, part, def);
+    const bodies = ensureOwnBodies3d(doc, part, def, opts.state);
     if (bodies?.length) {
       for (const b of bodies) {
+        const bDz = dzWorld * bodySideSign(part, b);
         if (b.type === "step") {
-          b.dz = opts.absolute ? nm(dzWorld) : nm((b.dz || 0) + dzLocal);
+          b.dz = opts.absolute ? nm(dzWorld) : nm((b.dz || 0) + bDz);
         } else if (typeof b.minZ === "number" && typeof b.maxZ === "number") {
-          const shift = opts.absolute ? nm(dzWorld - b.minZ) : nm(dzLocal);
+          const shift = opts.absolute ? nm(dzWorld - b.minZ) : nm(bDz);
           b.minZ = nm(b.minZ + shift);
           b.maxZ = nm(b.maxZ + shift);
         }
@@ -355,22 +390,26 @@ globalThis.WaffleView3DEdit = (() => {
     if (!parts.length) return {ok: false, changed: [], message: "Select components to move."};
     const ddx = nm(dx), ddy = nm(dy), ddz = nm(opts.dz || 0);
     if (!ddx && !ddy && !ddz) return {ok: false, changed: [], message: "No movement."};
+    if (!ddx && !ddy && ddz && !parts.some(p => hasAdjustable3DModel(p, defs.get(p.def)))) {
+      return {ok: false, changed: [], message: "Z standoff requires a 3D model or STEP body (generated boxes sit flush on the board)."};
+    }
     if (!guardLocked(ctx, doc, parts.map(p => p.id), "Move in 3D")) return {ok: false, changed: [], locked: true};
     let moved = [];
+    const state = {bodyModelsChanged: false};
     const ok = runEdit(ctx, () => {
       const liveParts = selectedParts(doc, parts.map(p => p.id));
       const changed = [];
       for (const p of liveParts) {
         if (ddx || ddy) {
           changed.push(...transformPartInDoc(doc, defs, p, {x: nm(p.x + ddx), y: nm(p.y + ddy)}));
-        } else {
-          changed.push(p);
         }
-        if (ddz) applyLocalZDelta(doc, p, defs.get(p.def), ddz, {absolute: false});
+        if (ddz && applyLocalZDelta(doc, p, defs.get(p.def), ddz, {absolute: false, state})) {
+          if (!changed.includes(p)) changed.push(p);
+        }
       }
       if (typeof ctx.afterFlip === "function") changed.push(...(ctx.afterFlip(liveParts.map(p => p.id)) || []));
       moved = changed;
-    }, opts.label || "Move parts in 3D", () => [{doc, items: moved, library: false}]);
+    }, opts.label || "Move parts in 3D", () => state.bodyModelsChanged ? undefined : [{doc, items: moved, library: false}]);
     return {ok: !!ok, changed: moved, dx: ddx, dy: ddy, dz: ddz};
   }
 
@@ -378,17 +417,21 @@ globalThis.WaffleView3DEdit = (() => {
     const doc = docOf(ctx), defs = defsOf(ctx);
     const parts = selectedParts(doc, ids);
     if (!parts.length) return {ok: false, changed: [], message: "Select a component with a 3D model."};
+    if (!parts.some(p => hasAdjustable3DModel(p, defs.get(p.def)))) {
+      return {ok: false, updated: 0, changed: [], message: "Select a component with a 3D model or STEP body to adjust standoff."};
+    }
     if (!guardLocked(ctx, doc, parts.map(p => p.id), "Set 3D standoff")) return {ok: false, changed: [], locked: true};
     let updated = 0, changed = [];
+    const state = {bodyModelsChanged: false};
     const ok = runEdit(ctx, () => {
       const liveParts = selectedParts(doc, parts.map(p => p.id));
       for (const p of liveParts) {
-        if (applyLocalZDelta(doc, p, defs.get(p.def), +standoffZ || 0, {absolute: opts.absolute !== false})) {
+        if (applyLocalZDelta(doc, p, defs.get(p.def), +standoffZ || 0, {absolute: opts.absolute !== false, state})) {
           updated++;
           changed.push(p);
         }
       }
-    }, opts.label || "Adjust 3D standoff", () => [{doc, items: changed, library: false}]);
+    }, opts.label || "Adjust 3D standoff", () => state.bodyModelsChanged ? undefined : [{doc, items: changed, library: false}]);
     return {ok: !!ok && updated > 0, updated, changed};
   }
 
@@ -704,15 +747,60 @@ globalThis.WaffleView3DEdit = (() => {
     return extractPlanarFaces(res, {...opts, matrix});
   }
 
+  const instFaceCache = new WeakMap();
+
+  function sameMatrix(a, b) {
+    if (a === b) return true;
+    if (!a || !b) return false;
+    for (let i = 0; i < 16; i++) if (a[i] !== b[i]) return false;
+    return true;
+  }
+
+  function mat3DetSign(m) {
+    if (!m) return 1;
+    const d = m[0] * (m[5] * m[10] - m[6] * m[9])
+      - m[4] * (m[1] * m[10] - m[2] * m[9])
+      + m[8] * (m[1] * m[6] - m[2] * m[5]);
+    return d < 0 ? -1 : 1;
+  }
+
+  function triFrontFacing(P, i0, i1, i2, dir, detSign) {
+    const ax = P[i0 * 3], ay = P[i0 * 3 + 1], az = P[i0 * 3 + 2];
+    const e1x = P[i1 * 3] - ax, e1y = P[i1 * 3 + 1] - ay, e1z = P[i1 * 3 + 2] - az;
+    const e2x = P[i2 * 3] - ax, e2y = P[i2 * 3 + 1] - ay, e2z = P[i2 * 3 + 2] - az;
+    const nx = e1y * e2z - e1z * e2y, ny = e1z * e2x - e1x * e2z, nz = e1x * e2y - e1y * e2x;
+    return (nx * dir[0] + ny * dir[1] + nz * dir[2]) * detSign < 0;
+  }
+
+  function cachedInstWorld(inst, normalCos, planeTol) {
+    let entry = instFaceCache.get(inst);
+    if (!entry || !sameMatrix(entry.m, inst.matrix)) {
+      entry = {
+        m: inst.matrix ? Float32Array.from(inst.matrix) : null,
+        W: worldPositions(inst.batch.positions, inst.matrix),
+        normalCos,
+        planeTol,
+        faces: new Map()
+      };
+      instFaceCache.set(inst, entry);
+    } else if (entry.normalCos !== normalCos || entry.planeTol !== planeTol) {
+      entry.normalCos = normalCos;
+      entry.planeTol = planeTol;
+      entry.faces.clear();
+    }
+    return entry;
+  }
+
   // Fast single-face picking along a 3D world ray on a Waffle3D scene.
   function pickFace(scene, o, d, opts = {}) {
     if (!scene?.batches?.length) return null;
     const M3D = G.Waffle3D?.math;
-    const rayBox = M3D?.rayBox || rayBoxFallback;
-    const rayTri = M3D?.rayTri || rayTriFallback;
+    if (!M3D?.rayBox || !M3D?.rayTri) return null;
+    const {rayBox, rayTri} = M3D;
     const A3D = G.WaffleGeometry.affine3D;
     const visible = opts.visible || (() => true);
     const clip = opts.clip || null;
+    const cullBack = !clip && opts.cullBackFaces !== false;
     const allowedKinds = opts.kinds || new Set(["component", "board", "stiffener", "enclosure", "preview"]);
     const keepClip = t => { if (!clip) return true; const p = add(o, d, t); return dot(p, clip.n) <= clip.d + 1e-9; };
 
@@ -725,45 +813,50 @@ globalThis.WaffleView3DEdit = (() => {
         if (opts.excludeId && inst.id === opts.excludeId) continue;
         if (!(rayBox(o, d, inst.box) < best.t)) continue;
         const P = inst.batch.positions, I = inst.batch.indices;
-        if (inst.inv && b.kind === "component") {
-          const lo = A3D.point(inst.inv, o), ld = A3D.direction(inst.inv, d), l = len(ld);
-          const dir = [ld[0] / l, ld[1] / l, ld[2] / l], sc = 1 / l;
-          for (let i = 0; i < I.length; i += 3) {
-            const t = rayTri(lo, dir, P, I[i], I[i + 1], I[i + 2]) * sc;
-            if (t < best.t && keepClip(t)) best = {t, inst, tri: i / 3};
-          }
-        } else {
-          // Board/stiffener/enclosure: transform ray by inv if non-identity, else test directly.
-          const hasInv = inst.inv && !isIdentity(inst.matrix);
-          const lo = hasInv ? A3D.point(inst.inv, o) : o;
-          const ldRaw = hasInv ? A3D.direction(inst.inv, d) : d;
-          const l = len(ldRaw), dir = [ldRaw[0] / l, ldRaw[1] / l, ldRaw[2] / l], sc = 1 / l;
-          for (let i = 0; i < I.length; i += 3) {
-            const t = rayTri(lo, dir, P, I[i], I[i + 1], I[i + 2]) * sc;
-            if (t < best.t && keepClip(t)) best = {t, inst, tri: i / 3};
+        const detSign = cullBack ? mat3DetSign(inst.matrix) : 1;
+        const useInv = !!(inst.inv && (b.kind === "component" || !isIdentity(inst.matrix)));
+        const lo = useInv ? A3D.point(inst.inv, o) : o;
+        const ldRaw = useInv ? A3D.direction(inst.inv, d) : d;
+        const l = len(ldRaw);
+        if (!(l > 1e-12)) continue;
+        const dir = [ldRaw[0] / l, ldRaw[1] / l, ldRaw[2] / l], sc = 1 / l;
+        for (let i = 0; i < I.length; i += 3) {
+          const i0 = I[i], i1 = I[i + 1], i2 = I[i + 2];
+          const t = rayTri(lo, dir, P, i0, i1, i2) * sc;
+          if (t < best.t && keepClip(t) && (!cullBack || triFrontFacing(P, i0, i1, i2, dir, detSign))) {
+            best = {t, inst, tri: i / 3};
           }
         }
       }
     }
     if (!best.inst || best.tri < 0) return null;
 
-    // Extract the single connected planar face containing best.tri.
+    // Extract the single connected planar face containing best.tri (cached per instance & matrix).
     const inst = best.inst;
-    const W = worldPositions(inst.batch.positions, inst.matrix);
-    const I = inst.batch.indices;
-    const tSeed = best.tri;
     const normalCos = opts.normalCos ?? 0.998;
     const planeTol = opts.planeTol ?? 2e-3;
+    const entry = cachedInstWorld(inst, normalCos, planeTol);
+    const W = entry.W;
+    const I = inst.batch.indices;
+    const tSeed = best.tri;
     const i0 = I[tSeed * 3] * 3, i1 = I[tSeed * 3 + 1] * 3, i2 = I[tSeed * 3 + 2] * 3;
-    const seedN = unit(cross(
+    const seedCross = cross(
       [W[i1] - W[i0], W[i1 + 1] - W[i0 + 1], W[i1 + 2] - W[i0 + 2]],
       [W[i2] - W[i0], W[i2 + 1] - W[i0 + 1], W[i2 + 2] - W[i0 + 2]]
-    ));
+    );
+    const seedLen = len(seedCross);
+    if (seedLen <= 1e-11) return null;
+    const seedN = [seedCross[0] / seedLen, seedCross[1] / seedLen, seedCross[2] / seedLen];
+    if (cullBack && dot(seedN, d) >= 0) return null;
+
+    const hitPoint = add(o, d, best.t);
+    const cachedFace = entry.faces.get(tSeed);
+    if (cachedFace) return {t: best.t, point: hitPoint, inst, face: cachedFace};
+
     const seedD = dot(seedN, [W[i0], W[i0 + 1], W[i0 + 2]]);
 
     // Collect only triangles coplanar with the hit triangle, then flood-fill from tSeed.
     const triCount = (I.length / 3) | 0;
-    const coplanar = [];
     const edgeTris = new Map();
     for (let t = 0; t < triCount; t++) {
       const a0 = I[t * 3] * 3, a1 = I[t * 3 + 1] * 3, a2 = I[t * 3 + 2] * 3;
@@ -774,7 +867,6 @@ globalThis.WaffleView3DEdit = (() => {
       const e2 = [W[a2] - W[a0], W[a2 + 1] - W[a0 + 1], W[a2 + 2] - W[a0 + 2]];
       const n = cross(e1, e2), l = len(n);
       if (l <= 1e-11 || dot(n, seedN) / l < normalCos) continue;
-      coplanar.push(t);
       const k0 = vkey(W[a0], W[a0 + 1], W[a0 + 2]);
       const k1 = vkey(W[a1], W[a1 + 1], W[a1 + 2]);
       const k2 = vkey(W[a2], W[a2 + 1], W[a2 + 2]);
@@ -803,7 +895,7 @@ globalThis.WaffleView3DEdit = (() => {
     const owner = {kind: inst.kind, id: inst.id || null, ref: inst.ref || inst.name || "", side: inst.side || null, name: inst.name || inst.ref || ""};
     const face = buildFaceFromCluster(cluster, W, I, owner, true);
     if (!face) return null;
-    const hitPoint = add(o, d, best.t);
+    for (const ti of cluster) entry.faces.set(ti, face);
     return {t: best.t, point: hitPoint, inst, face};
   }
 
@@ -813,38 +905,28 @@ globalThis.WaffleView3DEdit = (() => {
     return true;
   }
 
-  function rayBoxFallback(o, d, b) {
-    let t0 = 0, t1 = Infinity;
-    for (let k = 0; k < 3; k++) {
-      if (Math.abs(d[k]) < 1e-12) { if (o[k] < b[k] || o[k] > b[k + 3]) return Infinity; continue; }
-      let a = (b[k] - o[k]) / d[k], c = (b[k + 3] - o[k]) / d[k];
-      if (a > c) { const s = a; a = c; c = s; }
-      if (a > t0) t0 = a; if (c < t1) t1 = c;
-      if (t0 > t1) return Infinity;
-    }
-    return t0;
-  }
-
-  function rayTriFallback(o, d, P, i0, i1, i2) {
-    const ax = P[i0 * 3], ay = P[i0 * 3 + 1], az = P[i0 * 3 + 2];
-    const e1x = P[i1 * 3] - ax, e1y = P[i1 * 3 + 1] - ay, e1z = P[i1 * 3 + 2] - az;
-    const e2x = P[i2 * 3] - ax, e2y = P[i2 * 3 + 1] - ay, e2z = P[i2 * 3 + 2] - az;
-    const px = d[1] * e2z - d[2] * e2y, py = d[2] * e2x - d[0] * e2z, pz = d[0] * e2y - d[1] * e2x;
-    const det = e1x * px + e1y * py + e1z * pz;
-    if (Math.abs(det) < 1e-14) return Infinity;
-    const inv = 1 / det, tx = o[0] - ax, ty = o[1] - ay, tz = o[2] - az;
-    const u = (tx * px + ty * py + tz * pz) * inv;
-    if (u < 0 || u > 1) return Infinity;
-    const qx = ty * e1z - tz * e1y, qy = tz * e1x - tx * e1z, qz = tx * e1y - ty * e1x;
-    const v = (d[0] * qx + d[1] * qy + d[2] * qz) * inv;
-    if (v < 0 || u + v > 1) return Infinity;
-    const t = (e2x * qx + e2y * qy + e2z * qz) * inv;
-    return t > 1e-9 ? t : Infinity;
-  }
-
   // ------------------------------------------------------------------ face-to-face snap / mate
+  // Compute component seating elevation matching step-export.js:603-608 (outer copper foil for SMD pads).
+  function computeSeatingZ(doc, defs, item, def, thickness = 1.6, sideOverride, geometryView) {
+    const side = sideOverride || (item?.layer === "Bottom" ? "Bottom" : "Top");
+    const bare = side === "Top" ? (+thickness || 1.6) : 0;
+    const material = G.WaffleGeometryMaterial, land = G.WaffleResolvedLand, PCB = G.WafflePCBAppearance;
+    const fp = def?.footprint;
+    if (!material || !land || !PCB || !doc || !fp?.pads?.length) return bare;
+    if (doc.stackup?.bends?.length || doc.stackup?.regions?.length) return bare;
+    let datum = null;
+    try {
+      datum = geometryView ? material.datumFromLayers(geometryView.layers) : material.datum(doc, defs);
+    } catch { return bare; }
+    const foil = datum?.copper?.get(side);
+    if (!foil) return bare;
+    const copperLayers = [...datum.copper.keys()];
+    if (!fp.pads.some(pad => PCB.onLayer(PCB.padLayer(item, pad), side, pad) && land.film(pad, side, copperLayers))) return bare;
+    return side === "Top" ? foil[1] : foil[0];
+  }
+
   // Compute the outer placement frame matching step-export.js for a component item.
-  function ownerPlacementFrame(item, def, thickness = 1.6, seatingZOpt) {
+  function ownerPlacementFrame(item, def, thickness = 1.6, seatingZOpt, partCtx) {
     const side = item.layer === "Bottom" ? "Bottom" : "Top";
     const theta = -(item.angle || 0) * D2R;
     const ref = [Math.cos(theta), Math.sin(theta), 0];
@@ -853,7 +935,10 @@ globalThis.WaffleView3DEdit = (() => {
     const axis = side === "Top" ? [0, 0, 1] : [0, 0, -1];
     const rd = side === "Top" || flip === "x" ? ref : [-ref[0], -ref[1], 0];
     const yAxis = cross(axis, rd);
-    const sz = seatingZOpt != null ? seatingZOpt : (side === "Top" ? (+thickness || 1.6) : 0);
+    const sz = seatingZOpt != null
+      ? seatingZOpt
+      : (typeof partCtx?.seatingZOf === "function" ? partCtx.seatingZOf(item.id, side) : null)
+        ?? computeSeatingZ(partCtx?.doc, partCtx?.defs, item, def, thickness, side, partCtx?.geometryView);
     // 3x3 row-major rotation whose columns are [rd, yAxis, axis]
     const R = [
       [rd[0], yAxis[0], axis[0]],
@@ -861,6 +946,40 @@ globalThis.WaffleView3DEdit = (() => {
       [rd[2], yAxis[2], axis[2]]
     ];
     return {origin: [item.x, -item.y, sz], R, side, seatingZ: sz};
+  }
+
+  // Compute the outer placement frame matching step-export.js:648-674 for an individual bodies3d STEP body.
+  function bodyPlacementFrame(item, body, def, thickness = 1.6, partCtx) {
+    const ownerBottom = item.layer === "Bottom";
+    const ownerSide = body.ownerSide || "Top";
+    const flipped = (ownerBottom ? "Bottom" : "Top") !== ownerSide;
+    const sign = flipped ? -1 : 1;
+    const rawSide = body.side || "Top";
+    const side = flipped ? (rawSide === "Bottom" ? "Top" : "Bottom") : rawSide;
+    const bottom = side === "Bottom";
+    const originZ = (typeof partCtx?.seatingZOf === "function" ? partCtx.seatingZOf(item.id, side) : null)
+      ?? (side === (ownerBottom ? "Bottom" : "Top") && partCtx?.seatingZ != null ? partCtx.seatingZ : null)
+      ?? computeSeatingZ(partCtx?.doc, partCtx?.defs, item, def, thickness, side, partCtx?.geometryView);
+    const theta = -(item.angle || 0) * D2R;
+    const angle = theta + sign * (+body.angle || 0) * D2R;
+    const localAt = [+(body.at?.[0]) || 0, sign * (+(body.at?.[1]) || 0)];
+    let at2D;
+    if (G.Waffle?.world) {
+      at2D = G.Waffle.world(localAt, item);
+    } else {
+      const a = (item.angle || 0) * D2R, ca = Math.cos(a), sa = Math.sin(a);
+      const u = item.mirror ? -localAt[0] : localAt[0], v = localAt[1];
+      at2D = [u * ca - v * sa + item.x, u * sa + v * ca + item.y];
+    }
+    const axis = [0, 0, bottom ? -1 : 1];
+    const rd = [Math.cos(angle), Math.sin(angle), 0];
+    const yAxis = cross(axis, rd);
+    const R = [
+      [rd[0], yAxis[0], axis[0]],
+      [rd[1], yAxis[1], axis[1]],
+      [rd[2], yAxis[2], axis[2]]
+    ];
+    return {origin: [at2D[0], -at2D[1], originZ], R, side, bottom, sign, originZ};
   }
 
   // Compute exact rigid transform to snap/mate srcFace (on a component) to tgtFace (board, enclosure, or another STEP body).
@@ -873,6 +992,10 @@ globalThis.WaffleView3DEdit = (() => {
     const gap = +opts.gap || 0;
     const alignCentroid = !!opts.alignCentroid;
     const allowTilt = opts.allowTilt !== false;
+    const unitName = opts.unit === "mil" ? "mil" : "mm";
+    const unitScale = unitName === "mil" ? 1 / 0.0254 : 1;
+    const fmtU = (v, dp = unitName === "mil" ? 1 : 2) => (v * unitScale).toFixed(dp);
+    const fmtSU = (v, dp = unitName === "mil" ? 1 : 3) => ((v * unitScale) >= 0 ? "+" : "") + (v * unitScale).toFixed(dp);
 
     const nS = unit(srcFace.normal), nT = unit(tgtFace.normal);
     const cS = srcFace.centroid.slice(), cT = tgtFace.centroid.slice();
@@ -887,7 +1010,7 @@ globalThis.WaffleView3DEdit = (() => {
     const nWant = mode === "flush" ? nT : neg(nT);
 
     const side = item.layer === "Bottom" ? "Bottom" : "Top";
-    const ownerFrame = ownerPlacementFrame(item, def, thickness, partCtx.seatingZ);
+    const ownerFrame = ownerPlacementFrame(item, def, thickness, partCtx.seatingZ, partCtx);
     const P0 = ownerFrame.origin;
     const m3Src = item.model3d || def?.model3d || def?.footprint?.model3d || null;
     const bodiesSrc = item.bodies3d?.length ? item.bodies3d : (def?.footprint?.bodies3d?.length ? def.footprint.bodies3d : null);
@@ -918,7 +1041,7 @@ globalThis.WaffleView3DEdit = (() => {
         model3d: null, bodies3d: null,
         residualAngleDeg: 0, residualPlaneDist: 0,
         summary: (mode === "flush" ? "Aligned " : "Mated ") + (item.ref || "part") + " to " + labelTarget +
-          " (ΔX " + deltaX.toFixed(2) + ", ΔY " + deltaY.toFixed(2) + " mm" + (Math.abs(deltaAngle) > 1e-3 ? ", Δθ " + deltaAngle.toFixed(1) + "°" : "") + ")"
+          " (ΔX " + fmtU(deltaX) + ", ΔY " + fmtU(deltaY) + " " + unitName + (Math.abs(deltaAngle) > 1e-3 ? ", Δθ " + deltaAngle.toFixed(1) + "°" : "") + ")"
       };
     }
 
@@ -937,9 +1060,18 @@ globalThis.WaffleView3DEdit = (() => {
         const oldRot = Array.isArray(m3Src.rotation) ? m3Src.rotation.slice(0, 3).map(v => +v || 0) : [0, 0, 0];
         model3d = {offset: [nm(oldOff[0]), nm(oldOff[1]), nm(oldOff[2] + dzLocal)], rotation: oldRot};
       } else if (bodiesSrc) {
-        bodies3d = bodiesSrc.map(b => b.type === "step"
-          ? {sourceRecord: b.sourceRecord, modelId: b.modelId, dz: nm((+b.dz || 0) + dzLocal), rotation: Array.isArray(b.rotation) ? b.rotation.slice() : [0, 0, 0]}
-          : {sourceRecord: b.sourceRecord, minZ: nm((+b.minZ || 0) + dzLocal), maxZ: nm((+b.maxZ || 0) + dzLocal)});
+        bodies3d = bodiesSrc.map(b => {
+          const bDz = nm(dzWorld * bodySideSign(item, b));
+          return b.type === "step"
+            ? {sourceRecord: b.sourceRecord, modelId: b.modelId, dz: nm((+b.dz || 0) + bDz), rotation: Array.isArray(b.rotation) ? b.rotation.slice() : [0, 0, 0]}
+            : {sourceRecord: b.sourceRecord, minZ: nm((+b.minZ || 0) + bDz), maxZ: nm((+b.maxZ || 0) + bDz)};
+        });
+      } else if (!deltaX && !deltaY) {
+        return {
+          ok: false, mode, kind: "z-standoff",
+          partId: item.id, ref: item.ref,
+          message: (item.ref || "Component") + " has no 3D model or STEP body; Z standoff cannot be adjusted."
+        };
       }
       const labelTarget = tgtFace.owner?.ref || tgtFace.owner?.name || tgtFace.owner?.kind || "target";
       return {
@@ -951,8 +1083,8 @@ globalThis.WaffleView3DEdit = (() => {
         has3dOffset: !!(model3d || bodies3d),
         residualAngleDeg: 0, residualPlaneDist: (model3d || bodies3d) ? 0 : Math.abs(dzWorld),
         summary: (mode === "flush" ? "Aligned " : "Mated ") + (item.ref || "part") + " to " + labelTarget +
-          " (ΔZ " + (dzWorld >= 0 ? "+" : "") + dzWorld.toFixed(3) + " mm" +
-          (deltaX || deltaY ? ", ΔX " + deltaX.toFixed(2) + ", ΔY " + deltaY.toFixed(2) + " mm" : "") + ")"
+          " (ΔZ " + fmtSU(dzWorld) + " " + unitName +
+          (deltaX || deltaY ? ", ΔX " + fmtU(deltaX) + ", ΔY " + fmtU(deltaY) + " " + unitName : "") + ")"
       };
     }
 
@@ -987,27 +1119,38 @@ globalThis.WaffleView3DEdit = (() => {
         has3dOffset: true,
         residualAngleDeg: 0, residualPlaneDist: 0,
         summary: (mode === "flush" ? "Aligned " : "Mated ") + (item.ref || "part") + " 3D face to " + labelTarget +
-          " (rot [" + newRot.map(v => v.toFixed(1)).join(", ") + "]°, ΔZ " + (dzW >= 0 ? "+" : "") + dzW.toFixed(3) + " mm)"
+          " (rot [" + newRot.map(v => v.toFixed(1)).join(", ") + "]°, ΔZ " + fmtSU(dzW) + " " + unitName + ")"
       };
     }
 
     if (bodiesSrc && allowTilt) {
-      const Rowner = ownerFrame.R, RownerT = mat3T(Rowner);
-      const RlocalDelta = mat3Mul(RownerT, mat3Mul(Rdelta, Rowner));
-      const dzLocalVec = mat3Vec(RownerT, [0, 0, dzW]);
+      const toX = nm(item.x + deltaX), toY = nm(item.y + deltaY);
+      const aRad = (item.angle || 0) * D2R, ca = Math.cos(aRad), sa = Math.sin(aRad);
       const updatedBodies = bodiesSrc.map(b => {
-        if (b.type !== "step") return {sourceRecord: b.sourceRecord, minZ: nm((+b.minZ || 0) + dzLocalVec[2]), maxZ: nm((+b.maxZ || 0) + dzLocalVec[2])};
+        const bf = bodyPlacementFrame(item, b, def, thickness, partCtx);
+        if (b.type !== "step") {
+          const bDz = nm(dzW * (bf.bottom ? -1 : 1));
+          return {sourceRecord: b.sourceRecord, minZ: nm((+b.minZ || 0) + bDz), maxZ: nm((+b.maxZ || 0) + bDz)};
+        }
+        const Rb = bf.R, RbT = mat3T(Rb);
         const oldRot = Array.isArray(b.rotation) ? b.rotation.slice(0, 3).map(v => +v || 0) : [0, 0, 0];
-        const RinnerNew = mat3Mul(RlocalDelta, eulerToMatrix3(oldRot));
-        const offRot = mat3Vec(RlocalDelta, [0, 0, +b.dz || 0]);
-        return {sourceRecord: b.sourceRecord, modelId: b.modelId, dz: nm(offRot[2] + dzLocalVec[2]), rotation: matrix3ToEuler(RinnerNew)};
+        const RinnerNew = mat3Mul(RbT, mat3Mul(Rdelta, mat3Mul(Rb, eulerToMatrix3(oldRot))));
+        const newRot = matrix3ToEuler(RinnerNew);
+        const oldInnerWorld = mat3Vec(Rb, [0, 0, +b.dz || 0]);
+        const wTarget = add(add(P0, mat3Vec(Rdelta, add(sub(bf.origin, P0), oldInnerWorld))), [dxW, dyW, dzW]);
+        const newDz = nm((wTarget[2] - bf.originZ) * (bf.bottom ? -1 : 1));
+        const rx = wTarget[0] - toX, ry = -wTarget[1] - toY;
+        const u = rx * ca + ry * sa;
+        const v = -rx * sa + ry * ca;
+        const newAt = [nm(item.mirror ? -u : u), nm(bf.sign * v)];
+        return {sourceRecord: b.sourceRecord, modelId: b.modelId, at: newAt, dz: newDz, rotation: newRot};
       });
       const labelTarget = tgtFace.owner?.ref || tgtFace.owner?.name || tgtFace.owner?.kind || "target";
       return {
         ok: true, mode, kind: "3d-mate",
         partId: item.id, ref: item.ref,
         deltaX, deltaY, deltaZ: dzW, deltaAngle: 0,
-        to: {x: nm(item.x + deltaX), y: nm(item.y + deltaY), angle: item.angle || 0, side},
+        to: {x: toX, y: toY, angle: item.angle || 0, side},
         model3d: null, bodies3d: updatedBodies,
         has3dOffset: true,
         residualAngleDeg: 0, residualPlaneDist: 0,
@@ -1019,12 +1162,20 @@ globalThis.WaffleView3DEdit = (() => {
     const wantFlip = !!opts.allowSideFlip && Math.abs(nS[2]) > 0.9 && Math.abs(nWant[2]) > 0.9 && dot(nS, nWant) < -0.9;
     const toSide = wantFlip ? (side === "Top" ? "Bottom" : "Top") : side;
     const shiftProj = scale(nT, dot(sub(cT, cS), nT) + gap);
+    const fbDx = nm(shiftProj[0]), fbDy = nm(-shiftProj[1]);
+    if (!wantFlip && !fbDx && !fbDy) {
+      return {
+        ok: false, mode, kind: "board-plane-fallback",
+        partId: item.id, ref: item.ref,
+        message: (item.ref || "Component") + " has no 3D model or STEP body to tilt or offset in Z."
+      };
+    }
     const labelTarget = tgtFace.owner?.ref || tgtFace.owner?.name || tgtFace.owner?.kind || "target";
     return {
       ok: true, mode, kind: wantFlip ? "side-flip" : "board-plane-fallback",
       partId: item.id, ref: item.ref,
-      deltaX: nm(shiftProj[0]), deltaY: nm(-shiftProj[1]), deltaZ: nm(shiftProj[2]), deltaAngle: 0,
-      to: {x: nm(item.x + shiftProj[0]), y: nm(item.y - shiftProj[1]), angle: item.angle || 0, side: toSide},
+      deltaX: fbDx, deltaY: fbDy, deltaZ: nm(shiftProj[2]), deltaAngle: 0,
+      to: {x: nm(item.x + fbDx), y: nm(item.y + fbDy), angle: item.angle || 0, side: toSide},
       flipSide: wantFlip,
       model3d: null, bodies3d: null,
       residualAngleDeg: deg4(Math.acos(clamp(dot(nS, nWant), -1, 1)) * R2D),
@@ -1039,8 +1190,13 @@ globalThis.WaffleView3DEdit = (() => {
     const doc = docOf(ctx), project = projectOf(ctx), defs = defsOf(ctx);
     const part = doc?.items?.find(i => i.id === plan.partId);
     if (!part) return {ok: false, message: "Component no longer exists."};
+    const has2dChange = !!(plan.to && (part.x !== plan.to.x || part.y !== plan.to.y || (part.angle || 0) !== plan.to.angle));
+    if (!plan.flipSide && !has2dChange && !plan.model3d && !plan.bodies3d) {
+      return {ok: false, changed: [], message: plan.message || "No 3D transform to apply."};
+    }
     if (!guardLocked(ctx, doc, [part.id], "Snap face in 3D")) return {ok: false, locked: true};
     let changed = [], libraryChanged = false;
+    const state = {bodyModelsChanged: false};
     const ok = runEdit(ctx, () => {
       const live = doc.items.find(i => i.id === plan.partId);
       if (!live) return;
@@ -1070,10 +1226,11 @@ globalThis.WaffleView3DEdit = (() => {
         }
       }
       if (plan.bodies3d) {
-        const bodies = ensureOwnBodies3d(doc, live, def);
+        const bodies = ensureOwnBodies3d(doc, live, def, state);
         if (bodies) {
           for (let k = 0; k < bodies.length && k < plan.bodies3d.length; k++) {
             const u = plan.bodies3d[k];
+            if (u.at) bodies[k].at = u.at.slice();
             if (u.dz != null) bodies[k].dz = u.dz;
             if (u.rotation) bodies[k].rotation = u.rotation.slice();
             if (u.minZ != null) bodies[k].minZ = u.minZ;
@@ -1082,7 +1239,7 @@ globalThis.WaffleView3DEdit = (() => {
         }
       }
       if (typeof ctx.afterFlip === "function") changed.push(...(ctx.afterFlip([live.id]) || []));
-    }, plan.summary || "Snap STEP face in 3D", () => [{doc, items: changed, library: libraryChanged}]);
+    }, plan.summary || "Snap STEP face in 3D", () => state.bodyModelsChanged ? undefined : [{doc, items: changed, library: libraryChanged}]);
     return {ok: !!ok, changed, plan};
   }
 
@@ -1091,15 +1248,79 @@ globalThis.WaffleView3DEdit = (() => {
     const {ctx, canvas} = viewer;
     let mode = null; // null | "move" | "snap"
     let dragState = null; // live XY/Z drag session
-    let snapState = null; // {step: 1|2, srcFace, srcInst, hoverFace, mode: "auto"|"mate"|"flush", gap: 0}
+    let snapState = null; // {step: 1|2, srcFace, srcInst, hoverFace}
     let snapMode = "auto";
     let snapGap = 0;
     let customAngle = 45;
     let zAxisLock = false;
+    let snapHoverRaf = 0;
+    let snapHoverPos = null;
+    let disposed = false;
 
     const el = (tag, cls, text) => G.WaffleNavCommon
       ? G.WaffleNavCommon.classedElement(canvas.ownerDocument, tag, cls, text)
       : Object.assign(canvas.ownerDocument.createElement(tag), cls ? {className: cls} : {}, text != null ? {textContent: text} : {});
+
+    function displayUnit() {
+      const raw = typeof viewer.displayUnit === "function" ? viewer.displayUnit()
+        : typeof ctx.units === "function" ? ctx.units()
+        : ctx.units ?? projectOf(ctx)?.units;
+      return G.Waffle?.units?.normal ? G.Waffle.units.normal(raw) : (raw === "mil" ? "mil" : "mm");
+    }
+
+    function fmtLen(mm, digits) {
+      const u = displayUnit();
+      const k = u === "mil" ? 1 / 0.0254 : 1;
+      const dp = digits != null ? digits : (u === "mil" ? 1 : 2);
+      return (mm * k).toFixed(dp) + " " + u;
+    }
+
+    function fmtSignedLen(mm, digits) {
+      const u = displayUnit();
+      const k = u === "mil" ? 1 / 0.0254 : 1;
+      const dp = digits != null ? digits : (u === "mil" ? 1 : 2);
+      const val = mm * k;
+      return (val >= 0 ? "+" : "") + val.toFixed(dp) + " " + u;
+    }
+
+    function fmtInputVal(mm) {
+      const u = displayUnit();
+      if (G.Waffle?.units?.value) return String(G.Waffle.units.value(mm, u, u === "mil" ? 2 : 3));
+      const k = u === "mil" ? 1 / 0.0254 : 1;
+      return String(Number((mm * k).toFixed(u === "mil" ? 2 : 3)) + 0);
+    }
+
+    function parseInputMm(val) {
+      const u = displayUnit();
+      if (G.Waffle?.units?.parse) return G.Waffle.units.parse(String(val), u);
+      const n = +val;
+      if (!Number.isFinite(n)) return NaN;
+      return u === "mil" ? nm(n * 0.0254) : nm(n);
+    }
+
+    function isEditable() {
+      return !viewer.isPreview?.() && !viewer.isFolded?.();
+    }
+
+    function guardEditable(actionLabel = "3D part editing") {
+      if (viewer.isPreview?.()) {
+        ctx.info?.(actionLabel + " is unavailable during folded STEP preview. Return to the live model first.");
+        return false;
+      }
+      if (viewer.isFolded?.()) {
+        ctx.info?.(actionLabel + " is unavailable while the rigid-flex board is folded. Unfold to flat first.");
+        return false;
+      }
+      return true;
+    }
+
+    function cancelSnapHover() {
+      if (snapHoverRaf) {
+        G.cancelAnimationFrame?.(snapHoverRaf);
+        snapHoverRaf = 0;
+      }
+      snapHoverPos = null;
+    }
 
     function syncCursorAndButtons() {
       canvas.classList.toggle("is-moving", mode === "move");
@@ -1126,9 +1347,46 @@ globalThis.WaffleView3DEdit = (() => {
       viewer.invalidate?.();
     }
 
+    function clearHover() {
+      cancelSnapHover();
+      if (snapState?.hoverFace) {
+        snapState.hoverFace = null;
+        viewer.hudText?.();
+        viewer.invalidate?.();
+      }
+    }
+
+    function cancelInput() {
+      cancelDrag(true);
+      clearHover();
+    }
+
+    function onSceneRebuild() {
+      cancelSnapHover();
+      if (dragState) cancelDrag(false);
+      if (snapState) {
+        const hadState = snapState.step === 2 || !!snapState.hoverFace;
+        snapState = {step: 1, srcFace: null, srcInst: null, hoverFace: null};
+        if (hadState) {
+          viewer.hudText?.();
+          viewer.invalidate?.();
+        }
+      }
+    }
+
     function setMode(next) {
       cancelDrag(true);
+      cancelSnapHover();
       const target = next === mode ? null : next;
+      if (target && !guardEditable(target === "snap" ? "STEP face snap" : "3D move")) {
+        if (mode) {
+          mode = null;
+          zAxisLock = false;
+          snapState = null;
+          syncCursorAndButtons();
+        }
+        return null;
+      }
       mode = target;
       zAxisLock = false;
       snapState = mode === "snap" ? {step: 1, srcFace: null, srcInst: null, hoverFace: null} : null;
@@ -1150,7 +1408,13 @@ globalThis.WaffleView3DEdit = (() => {
       return G.WaffleLazy?.need?.("WafflePCBEdit").catch(() => null) || Promise.resolve(null);
     }
 
+    function ensureContextMenuLoaded() {
+      if (G.WaffleContextMenu?.popup) return Promise.resolve(G.WaffleContextMenu);
+      return G.WaffleLazy?.need?.("WaffleContextMenu").then(() => G.WaffleContextMenu, () => null) || Promise.resolve(null);
+    }
+
     function doRotate(deltaDeg, opts = {}) {
+      if (!guardEditable("3D rotation")) return false;
       const ids = selectedIds();
       if (!ids.length) { ctx.info?.("Select a component in 3D to rotate."); return false; }
       if (dragState) cancelDrag(true);
@@ -1163,10 +1427,12 @@ globalThis.WaffleView3DEdit = (() => {
     }
 
     function doFlip() {
+      if (!guardEditable("3D flip")) return false;
       const ids = selectedIds();
       if (!ids.length) { ctx.info?.("Select a component in 3D to flip."); return false; }
       if (dragState) cancelDrag(true);
       const run = () => {
+        if (disposed || !guardEditable("3D flip")) return false;
         const r = flipParts(ctx, ids);
         if (r.ok) {
           ctx.info?.("Flipped " + ids.length + (ids.length === 1 ? " component" : " components") + (r.side ? " to " + r.side : ""));
@@ -1179,18 +1445,44 @@ globalThis.WaffleView3DEdit = (() => {
       return true;
     }
 
+    function doSetStandoff(ids, standoffMm, opts = {}) {
+      if (!guardEditable("3D standoff")) return {ok: false};
+      const targetIds = ids?.length ? ids : selectedIds();
+      const r = setPartStandoff(ctx, targetIds, standoffMm, opts);
+      if (r.ok) {
+        ctx.info?.("Set 3D standoff to " + fmtLen(standoffMm, displayUnit() === "mil" ? 1 : 3));
+        viewer.refresh?.();
+      } else if (r.message && !r.locked) {
+        ctx.info?.(r.message);
+      }
+      return r;
+    }
+
     function command(action, param) {
       switch (action) {
         case "move-object":
-        case "view3d-move":
+        case "view3d-move": {
+          const prev = mode;
           toggleMode("move");
-          ctx.info?.(mode === "move" ? "3D Move mode: drag a component on the board plane (Alt: free, Z: standoff, Space: rotate, L: flip, Esc: exit)." : "3D Orbit mode.");
+          if (mode === "move") {
+            ctx.info?.("3D Move mode: drag a component on the board plane (Alt: free, Z: standoff, Esc: exit).");
+          } else if (prev === "move") {
+            ctx.info?.("3D Orbit mode.");
+          }
           return true;
-        case "view3d-snap-face":
+        }
+        case "view3d-snap-face": {
+          const prev = mode;
           toggleMode("snap");
-          ctx.info?.(mode === "snap" ? "Snap face (1/2): click a planar face on a component." : "Snap face cancelled.");
+          if (mode === "snap") {
+            ctx.info?.("Snap face (1/2): click a planar face on a component.");
+          } else if (prev === "snap") {
+            ctx.info?.("Snap face cancelled.");
+          }
           return true;
+        }
         case "rotate":
+          return doRotate(typeof param === "number" ? param : 90);
         case "rotate-ccw":
           return doRotate(typeof param === "number" ? param : -90);
         case "rotate-cw":
@@ -1202,6 +1494,7 @@ globalThis.WaffleView3DEdit = (() => {
         case "escape":
           if (dragState) { cancelDrag(true); ctx.info?.("3D move cancelled."); return true; }
           if (snapState && snapState.step === 2) {
+            cancelSnapHover();
             snapState = {step: 1, srcFace: null, srcInst: null, hoverFace: null};
             viewer.hudText?.(); viewer.invalidate?.();
             return true;
@@ -1261,11 +1554,13 @@ globalThis.WaffleView3DEdit = (() => {
       if (e.button !== 0 || e.shiftKey) return false;
 
       if (mode === "snap") {
+        if (!guardEditable("STEP face snap")) { setMode(null); return true; }
         handleSnapClick(p[0], p[1]);
         return true;
       }
 
       if (mode === "move") {
+        if (!guardEditable("3D move")) { setMode(null); return true; }
         const hit = viewer.pickAt(p[0], p[1], false);
         let ids = selectedIds();
         let anchorId = null;
@@ -1341,14 +1636,37 @@ globalThis.WaffleView3DEdit = (() => {
       const commit = e.type === "pointerup" && ds.moved && (ds.dx || ds.dy || ds.dz);
       cancelDrag(true);
       if (commit) {
+        if (!guardEditable("3D move")) return;
         const res = moveParts(ctx, ds.ids, ds.dx, ds.dy, {dz: ds.dz});
         if (res.ok) {
           ctx.info?.("Moved " + ds.ids.length + (ds.ids.length === 1 ? " component" : " components") +
-            (ds.dz ? " (ΔZ " + (ds.dz >= 0 ? "+" : "") + ds.dz.toFixed(2) + " mm)" : " (ΔX " + ds.dx.toFixed(2) + ", ΔY " + ds.dy.toFixed(2) + " mm)"));
+            (ds.dz
+              ? " (ΔZ " + fmtSignedLen(ds.dz, displayUnit() === "mil" ? 1 : 3) + ")"
+              : " (ΔX " + fmtLen(ds.dx) + ", ΔY " + fmtLen(ds.dy) + ")"));
           viewer.refresh?.();
+        } else if (res.message && !res.locked) {
+          ctx.info?.(res.message);
         }
       }
       void p;
+    }
+
+    function scheduleSnapHover(x, y) {
+      snapHoverPos = [x, y];
+      if (snapHoverRaf) return;
+      if (typeof G.requestAnimationFrame === "function") {
+        snapHoverRaf = G.requestAnimationFrame(() => {
+          snapHoverRaf = 0;
+          if (disposed || !snapHoverPos || mode !== "snap" || !snapState) return;
+          const [hx, hy] = snapHoverPos;
+          snapHoverPos = null;
+          updateSnapHover(hx, hy);
+        });
+      } else {
+        const [hx, hy] = snapHoverPos;
+        snapHoverPos = null;
+        updateSnapHover(hx, hy);
+      }
     }
 
     function onPointerMove(e, p) {
@@ -1357,7 +1675,7 @@ globalThis.WaffleView3DEdit = (() => {
         return true;
       }
       if (mode === "snap" && snapState) {
-        updateSnapHover(p[0], p[1]);
+        scheduleSnapHover(p[0], p[1]);
         return true;
       }
       return false;
@@ -1383,6 +1701,8 @@ globalThis.WaffleView3DEdit = (() => {
     }
 
     function handleSnapClick(x, y) {
+      cancelSnapHover();
+      if (!guardEditable("STEP face snap")) { setMode(null); return; }
       const scene = viewer.scene?.();
       if (!scene || !snapState) return;
       const r = viewer.rayAt(x, y);
@@ -1410,14 +1730,22 @@ globalThis.WaffleView3DEdit = (() => {
       const doc = docOf(ctx), defs = defsOf(ctx);
       const item = doc?.items?.find(i => i.id === snapState.srcFace.owner?.id);
       if (!item) { setMode(null); return; }
+      const def = defs.get(item.def);
+      const side = item.layer === "Bottom" ? "Bottom" : "Top";
+      const geometryView = viewer.geometryView?.() || null;
+      const seatingZ = (typeof viewer.seatingZOf === "function" ? viewer.seatingZOf(item.id, side) : null)
+        ?? computeSeatingZ(doc, defs, item, def, scene.thickness, side, geometryView);
       const plan = computeFaceSnapTransform(snapState.srcFace, picked.face, {
-        doc, project: projectOf(ctx), defs, item, def: defs.get(item.def), thickness: scene.thickness
-      }, {mode: snapMode, gap: snapGap});
+        doc, project: projectOf(ctx), defs, item, def, thickness: scene.thickness,
+        seatingZ, seatingZOf: viewer.seatingZOf, geometryView
+      }, {mode: snapMode, gap: snapGap, unit: displayUnit()});
       if (!plan.ok) { ctx.info?.(plan.message || "Could not align those faces."); return; }
       const applied = applyFaceSnap(ctx, plan);
       if (applied.ok) {
         ctx.info?.(plan.summary);
         viewer.refresh?.();
+      } else if (applied.message && !applied.locked) {
+        ctx.info?.(applied.message);
       }
       // Reset to step 1 so user can snap another face or press Esc to finish.
       snapState = {step: 1, srcFace: null, srcInst: null, hoverFace: null};
@@ -1444,63 +1772,72 @@ globalThis.WaffleView3DEdit = (() => {
         if (dragState) {
           dragState.vertical = zAxisLock;
           dragState.plane = dragPlaneFor(dragState.startPoint, zAxisLock);
+          dragState.dx = 0; dragState.dy = 0; dragState.dz = 0;
+          applyPreviewDelta(0, 0, 0);
         }
         viewer.hudText?.();
+        viewer.invalidate?.();
         return true;
-      }
-      if ((e.key === "l" || e.key === "L") && selectedIds().length) {
-        e.preventDefault(); e.stopPropagation();
-        return command("flip-side");
-      }
-      if (e.key === " " && selectedIds().length) {
-        e.preventDefault(); e.stopPropagation();
-        return command(e.shiftKey ? "rotate-cw" : "rotate-ccw");
       }
       return false;
     }
 
-    function onContextMenu(e, p) {
-      const M = G.WaffleContextMenu;
-      if (!M?.popup) return false;
+    function openContextMenu(M, e, p) {
+      if (disposed || !M?.popup) return false;
       const hit = viewer.pickAt(p[0], p[1], false);
       if (hit.inst?.kind === "component" && hit.inst.id && !selectedIds().includes(hit.inst.id)) {
         viewer.select?.([hit.inst.id]);
       }
       const ids = selectedIds();
       const hasSel = ids.length > 0;
+      const editable = isEditable();
       const doc = docOf(ctx), defs = defsOf(ctx);
       const firstPart = hasSel ? doc?.items?.find(i => i.id === ids[0]) : null;
       const standoff = firstPart ? readPartStandoff(firstPart, defs.get(firstPart.def)) : null;
       const heading = firstPart ? (firstPart.ref || "Component") + " (3D)" : "3D Part Edit";
       const entries = [
-        {label: mode === "move" ? "Exit Move Mode" : "Move in 3D", run: () => toggleMode("move")},
-        {label: mode === "snap" ? "Exit Snap Face" : "Snap Face to STEP…", run: () => toggleMode("snap")},
-        null,
-        {label: "Rotate 90° CCW", action: "rotate-ccw", disabled: !hasSel, run: () => doRotate(-90)},
-        {label: "Rotate 90° CW", action: "rotate-cw", disabled: !hasSel, run: () => doRotate(90)},
-        {label: "Rotate " + customAngle + "°", disabled: !hasSel, run: () => doRotate(customAngle)},
-        {label: "Flip to Other Side", action: "flip-side", disabled: !hasSel, run: () => doFlip()}
+        {label: mode === "move" ? "Exit move mode" : "Move in 3D", enabled: editable || mode === "move", run: () => toggleMode("move")},
+        {label: mode === "snap" ? "Exit snap face" : "Snap face to STEP…", enabled: editable || mode === "snap", run: () => toggleMode("snap")},
+        "-",
+        {label: "Rotate 90° CCW", action: "rotate-ccw", enabled: editable && hasSel, run: () => doRotate(-90)},
+        {label: "Rotate 90° CW", action: "rotate-cw", enabled: editable && hasSel, run: () => doRotate(90)},
+        {label: "Rotate " + customAngle + "°", enabled: editable && hasSel, run: () => doRotate(customAngle)},
+        {label: "Flip to Other Side", action: "flip-side", enabled: editable && hasSel, run: () => doFlip()}
       ];
       if (standoff != null && Math.abs(standoff) > 1e-6) {
-        entries.push(null, {label: "Reset 3D Standoff (0 mm)", run: () => {
-          const r = setPartStandoff(ctx, ids, 0, {absolute: true});
-          if (r.ok) { ctx.info?.("Reset 3D standoff to 0 mm"); viewer.refresh?.(); }
-        }});
+        entries.push("-", {
+          label: "Reset 3D standoff (0 " + displayUnit() + ")",
+          enabled: editable && hasSel,
+          run: () => doSetStandoff(selectedIds(), 0, {absolute: true})
+        });
       }
       M.popup({host: G.WaffleNavHost, doc, kind: "pcb"}, entries, heading, e.clientX, e.clientY, canvas, {pointer: true});
       return true;
     }
 
+    function onContextMenu(e, p) {
+      const M = G.WaffleContextMenu;
+      if (M?.popup) return openContextMenu(M, e, p);
+      if (G.WaffleLazy?.need) {
+        const snapEvent = {clientX: e.clientX, clientY: e.clientY};
+        const snapPos = p.slice();
+        ensureContextMenuLoaded().then(loaded => { if (loaded?.popup && !disposed) openContextMenu(loaded, snapEvent, snapPos); });
+        return true;
+      }
+      return false;
+    }
+
     // ---- HUD & SVG overlay
     function hudText() {
+      const u = displayUnit();
       if (dragState) {
         const who = dragState.ids.length === 1
           ? (docOf(ctx)?.items?.find(i => i.id === dragState.ids[0])?.ref || "part")
           : dragState.ids.length + " parts";
         if (dragState.vertical) {
-          return "Move " + who + " (Z): ΔZ " + (dragState.dz >= 0 ? "+" : "") + dragState.dz.toFixed(3) + " mm · Z: XY plane · Alt: free · Esc: cancel";
+          return "Move " + who + " (Z): ΔZ " + fmtSignedLen(dragState.dz, u === "mil" ? 1 : 3) + " · Z: XY plane · Alt: free · Esc: cancel";
         }
-        return "Move " + who + ": ΔX " + (dragState.dx >= 0 ? "+" : "") + dragState.dx.toFixed(2) + " · ΔY " + (dragState.dy >= 0 ? "+" : "") + dragState.dy.toFixed(2) + " mm · Z: standoff · Alt: free · Esc: cancel";
+        return "Move " + who + ": ΔX " + fmtSignedLen(dragState.dx) + " · ΔY " + fmtSignedLen(dragState.dy) + " · Z: standoff · Alt: free · Esc: cancel";
       }
       if (mode === "snap" && snapState) {
         const modeLabel = snapMode === "auto" ? "Auto" : snapMode === "mate" ? "Mate" : "Flush";
@@ -1514,7 +1851,7 @@ globalThis.WaffleView3DEdit = (() => {
       }
       if (mode === "move") {
         const n = selectedIds().length;
-        return "3D Move" + (zAxisLock ? " (Z)" : "") + ": " + (n ? n + " selected · drag to move" : "click & drag a component") + " · Space: rotate · L: flip · Z: axis · Esc: orbit";
+        return "3D Move" + (zAxisLock ? " (Z)" : "") + ": " + (n ? n + " selected · drag to move" : "click & drag a component") + " · Z: axis · Esc: orbit";
       }
       return "";
     }
@@ -1547,6 +1884,7 @@ globalThis.WaffleView3DEdit = (() => {
           line.setAttribute("x2", c1[0].toFixed(1)); line.setAttribute("y2", c1[1].toFixed(1));
           kids.push(line);
           const dotEl = canvas.ownerDocument.createElementNS(NS, "circle");
+          dotEl.setAttribute("class", cls);
           dotEl.setAttribute("cx", c0[0].toFixed(1)); dotEl.setAttribute("cy", c0[1].toFixed(1)); dotEl.setAttribute("r", "3.5");
           kids.push(dotEl);
         }
@@ -1575,8 +1913,8 @@ globalThis.WaffleView3DEdit = (() => {
           t.setAttribute("x", ((p0[0] + p1[0]) / 2 + 8).toFixed(1));
           t.setAttribute("y", ((p0[1] + p1[1]) / 2 - 8).toFixed(1));
           t.textContent = dragState.vertical
-            ? "ΔZ " + (dragState.dz >= 0 ? "+" : "") + dragState.dz.toFixed(2) + " mm"
-            : "Δ " + dragState.dx.toFixed(2) + ", " + dragState.dy.toFixed(2) + " mm";
+            ? "ΔZ " + fmtSignedLen(dragState.dz)
+            : "Δ " + fmtLen(dragState.dx) + ", " + fmtLen(dragState.dy);
           kids.push(t);
         }
       }
@@ -1588,6 +1926,10 @@ globalThis.WaffleView3DEdit = (() => {
     function renderPop(pop) {
       const ids = selectedIds();
       const hasSel = ids.length > 0;
+      const editable = isEditable();
+      const canAct = hasSel && editable;
+      const u = displayUnit();
+      const unitWords = u === "mil" ? "mils" : "millimetres";
       const doc = docOf(ctx), defs = defsOf(ctx);
       const firstPart = hasSel ? doc?.items?.find(i => i.id === ids[0]) : null;
       const standoff = firstPart ? readPartStandoff(firstPart, defs.get(firstPart.def)) : null;
@@ -1606,41 +1948,48 @@ globalThis.WaffleView3DEdit = (() => {
       };
 
       actRow.append(
-        mkBtn("CCW 90°", "Rotate selected components 90° counterclockwise (Space)", () => doRotate(-90), {disabled: !hasSel}),
-        mkBtn("CW 90°", "Rotate selected components 90° clockwise (Shift+Space)", () => doRotate(90), {disabled: !hasSel}),
-        mkBtn("Flip side", "Flip selected components between Top and Bottom (L)", () => doFlip(), {disabled: !hasSel})
+        mkBtn("CCW 90°", "Rotate selected components 90° counterclockwise", () => doRotate(-90), {disabled: !canAct}),
+        mkBtn("CW 90°", "Rotate selected components 90° clockwise", () => doRotate(90), {disabled: !canAct}),
+        mkBtn("Flip side", "Flip selected components between Top and Bottom", () => doFlip(), {disabled: !canAct})
       );
 
       // Custom rotation angle row
-      const rotRow = el("label", "v3d-row");
+      const rotRow = el("div", "v3d-row");
       const rotMeasure = el("span", "ui-field-measure");
       const rotInput = el("input", "ui-field");
       rotInput.type = "number"; rotInput.step = "15"; rotInput.value = String(customAngle);
       rotInput.setAttribute("aria-label", "Custom rotation angle in degrees");
       rotInput.addEventListener("change", () => { const v = +rotInput.value; if (Number.isFinite(v)) customAngle = v; });
-      rotMeasure.append(rotInput, el("span", "ui-field-unit", "°"));
-      const rotGo = mkBtn("Rotate", "Rotate selected components by custom angle", () => {
+      const applyCustomRotate = () => {
         const v = +rotInput.value;
         if (Number.isFinite(v) && v !== 0) { customAngle = v; doRotate(v); }
-      }, {disabled: !hasSel});
+      };
+      rotInput.addEventListener("keydown", e => {
+        if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); applyCustomRotate(); }
+      });
+      rotMeasure.append(rotInput, el("span", "ui-field-unit", "°"));
+      const rotGo = mkBtn("Rotate", "Rotate selected components by custom angle", applyCustomRotate, {disabled: !canAct});
       rotRow.append(el("span", null, "Angle"), rotMeasure, rotGo);
 
       pop.append(sec, actRow, rotRow);
 
       // Z standoff row when selected part has a 3D model / STEP body
       if (standoff != null) {
-        const zRow = el("label", "v3d-row");
+        const zRow = el("div", "v3d-row");
         const zMeasure = el("span", "ui-field-measure");
         const zInput = el("input", "ui-field");
-        zInput.type = "number"; zInput.step = "0.1"; zInput.value = String(standoff);
-        zInput.setAttribute("aria-label", "3D model Z standoff in millimetres");
-        zMeasure.append(zInput, el("span", "ui-field-unit", "mm"));
-        const zApply = mkBtn("Set", "Apply Z standoff to selected component 3D model", () => {
-          const v = +zInput.value;
-          if (!Number.isFinite(v)) return;
-          const r = setPartStandoff(ctx, ids, v, {absolute: true});
-          if (r.ok) { ctx.info?.("Set 3D standoff to " + v.toFixed(3) + " mm"); viewer.refresh?.(); }
+        zInput.type = "number"; zInput.step = u === "mil" ? "5" : "0.1"; zInput.value = fmtInputVal(standoff);
+        zInput.setAttribute("aria-label", "3D model Z standoff in " + unitWords);
+        const applyStandoff = () => {
+          const mm = parseInputMm(zInput.value);
+          if (!Number.isFinite(mm)) return;
+          doSetStandoff(selectedIds(), mm, {absolute: true});
+        };
+        zInput.addEventListener("keydown", e => {
+          if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); applyStandoff(); }
         });
+        zMeasure.append(zInput, el("span", "ui-field-unit", u));
+        const zApply = mkBtn("Set", "Apply Z standoff to selected component 3D model", applyStandoff, {disabled: !canAct});
         zRow.append(el("span", null, "Standoff"), zMeasure, zApply);
         pop.append(zRow);
       }
@@ -1661,18 +2010,27 @@ globalThis.WaffleView3DEdit = (() => {
         });
         snapSeg.append(b);
       }
-      const gapRow = el("label", "v3d-row");
+      const gapRow = el("div", "v3d-row");
       const gapMeasure = el("span", "ui-field-measure");
       const gapInput = el("input", "ui-field");
-      gapInput.type = "number"; gapInput.step = "0.1"; gapInput.value = String(snapGap);
-      gapInput.setAttribute("aria-label", "Face snap clearance gap in millimetres");
-      gapInput.addEventListener("change", () => { const v = +gapInput.value; if (Number.isFinite(v)) snapGap = v; });
-      gapMeasure.append(gapInput, el("span", "ui-field-unit", "mm"));
+      gapInput.type = "number"; gapInput.step = u === "mil" ? "5" : "0.1"; gapInput.value = fmtInputVal(snapGap);
+      gapInput.setAttribute("aria-label", "Face snap clearance gap in " + unitWords);
+      const commitGap = () => {
+        const mm = parseInputMm(gapInput.value);
+        if (Number.isFinite(mm)) snapGap = mm;
+      };
+      gapInput.addEventListener("change", commitGap);
+      gapInput.addEventListener("keydown", e => {
+        if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); commitGap(); }
+      });
+      gapMeasure.append(gapInput, el("span", "ui-field-unit", u));
       gapRow.append(el("span", null, "Snap gap"), gapMeasure);
       pop.append(el("div", "v3d-sec", "STEP face snap"), snapSeg, gapRow);
     }
 
     function dispose() {
+      disposed = true;
+      cancelSnapHover();
       cancelDrag(true);
       mode = null;
       snapState = null;
@@ -1681,10 +2039,14 @@ globalThis.WaffleView3DEdit = (() => {
 
     return {
       mode: () => mode,
+      isDragging: () => !!dragState,
       setMode,
       toggleMode,
       command,
       hudText,
+      cancelInput,
+      clearHover,
+      onSceneRebuild,
       onPointerDown,
       onPointerMove,
       onPointerUp,
@@ -1715,6 +2077,8 @@ globalThis.WaffleView3DEdit = (() => {
     extractPlanarFaces,
     extractPlanarFacesFromStep,
     pickFace,
+    computeSeatingZ,
+    bodyPlacementFrame,
     computeFaceSnapTransform,
     readPartStandoff,
     // Undoable PCB model edits
