@@ -805,10 +805,11 @@ globalThis.WaffleSearchIndex = (() => {
           } else if (LABEL_KINDS[i.kind] && (i.kind !== "label" || (d.kind === "schematic" && !i.hidden)) && (i.kind !== "textframe" || isPlainTextFrame(i)) && (i.text || i.name)) {
             const text = i.text || i.name;
             if (i.kind === "netlabel" || i.kind === "power" || i.kind === "port" || i.kind === "offsheet") nets.add(text);
-            key = "lbl:" + d.id + ":" + i.id; fp = i.kind + SEP + text;
+            const lblKind = i.kind === "textframe" && i.note ? "note" : i.kind;
+            key = "lbl:" + d.id + ":" + i.id; fp = lblKind + SEP + text;
             seen.add(key);
             if (ds.fp.get(key) === fp) continue;
-            ix.put({key, kind: "port", label: text, kw: i.kind, detail: (i.kind === "textframe" && i.note ? "Note" : LABEL_KINDS[i.kind]) + " · " + d.name, target: {type: "item", docId: d.id, id: i.id}, docId: d.id});
+            ix.put({key, kind: "port", label: text, kw: lblKind, detail: (lblKind === "note" ? "Note" : LABEL_KINDS[i.kind]) + " · " + d.name, target: {type: "item", docId: d.id, id: i.id}, docId: d.id});
           } else continue;
           ds.fp.set(key, fp); stats.added++;
         }

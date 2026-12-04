@@ -1019,7 +1019,7 @@ globalThis.Waffle = (() => {
   }
   function isRichTextFrame(item) {
     if (item?.kind !== "textframe") return false;
-    return !!(notebookItemKind(item) || globalThis.WaffleMarkup?.kind?.(item) || item.sticky != null || item.callout != null || item.ink != null || item.sketch || item.reviewChecklist || item.notebook);
+    return !!(notebookItemKind(item) || globalThis.WaffleMarkup?.kind?.(item) || item.sketch || item.reviewChecklist || item.notebook);
   }
   function isNoteTextFrame(item) {
     return item?.kind === "textframe" && !!(item.note || item.sticky != null || item.callout != null || item.ink != null);

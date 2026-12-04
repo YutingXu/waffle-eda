@@ -289,6 +289,14 @@ assert.ok(L.columns().some(f => f.pcb), "PCB host shows board-only columns");
   assert.ok(!isTextIds.has(richNote.id) && !isTextIds.has(penStroke.id) && !isTextIds.has(highlightStroke.id), "IsText excludes rich textframes");
   assert.equal(WaffleQuery.fromItem(sch, textFrame, {project}), "IsText");
   assert.equal(WaffleQuery.fromItem(sch, richNote, {project}), "All");
+  const rmIsText = WaffleQuery.ruleMatcher("IsText"), rmTf = WaffleQuery.ruleMatcher("Kind = 'textframe'"), rmNote = WaffleQuery.ruleMatcher("Kind = 'note'");
+  assert.equal(rmIsText(textFrame), true);
+  assert.equal(rmIsText(note), true);
+  assert.equal(rmIsText(richNote), false, "ruleMatcher(IsText) excludes rich textframes");
+  assert.equal(rmIsText(penStroke), false, "ruleMatcher(IsText) excludes ink textframes");
+  assert.equal(rmTf(richNote), false, "ruleMatcher(Kind = 'textframe') excludes rich textframes");
+  assert.equal(rmNote(richNote), true, "ruleMatcher(Kind = 'note') matches rich notes");
+  assert.deepEqual(WaffleQuery.run(project, sch, "Kind = 'imagemarkup'").ids, [imageMarkup.id]);
 }
 
 console.log("PASS sch-list: schematic text strings, text frames, notes, bus entries and No-ERC markers");

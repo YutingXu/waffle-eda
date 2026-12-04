@@ -164,11 +164,7 @@ globalThis.WaffleQuery = (() => {
       if (i.kind === "track" && i.arc) return "arc";
       return i.kind;
     }
-    if (i.kind === "textframe" && globalThis.Waffle?.isRichTextFrame?.(i)) {
-      const nk = globalThis.Waffle.notebookItemKind?.(i);
-      return nk === "widget" ? "widget" : nk === "calculation" ? "calculation" : "note";
-    }
-    return i.kind;
+    return D?.kind ? D.kind(i) : i.kind;
   }
   const KIND_TESTS = {
     IsTrack:k => k === "track", IsArc:k => k === "arc", IsVia:k => k === "via", IsPad:k => k === "pad", IsComponent:k => k === "part", IsPolygon:k => k === "polygon",
@@ -409,7 +405,8 @@ globalThis.WaffleQuery = (() => {
       if (name === "Signal") return o => o.net ? env.signals?.signalOf(o.net)?.name ?? pairName(o) ?? null : null;
       if (name === "Polarity") return o => {const s = o.net && env.signals?.signalOf(o.net); return s ? s.polarity === 1 ? "+" : s.polarity === -1 ? "-" : "" : null;};
       if (name === "PadIsPlated") return o => o.kind === "pad" ? o.plated !== false : null;
-      const key = {Net:"net", Layer:"layer", Designator:"component", Width:"width", HoleSize:"drill", Diameter:"diameter", Kind:"kind"}[name];
+      if (name === "Kind") return o => o.kind ? (D?.kind ? D.kind(o) : kindOf(o, env.doc?.()?.kind)) : null;
+      const key = {Net:"net", Layer:"layer", Designator:"component", Width:"width", HoleSize:"drill", Diameter:"diameter"}[name];
       return key ? o => o[key] ?? null : () => null;
     };
     return {pred, fn, prop};
