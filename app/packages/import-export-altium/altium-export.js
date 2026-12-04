@@ -210,8 +210,10 @@ globalThis.WaffleAltiumExport = (() => {
           const flags = rot | (pin.hidden ? 4 : 0) | (pin.showName === false ? 0 : 8) | (pin.showDesignator === false ? 0 : 16);
           const swap = pin.swapGroup ?? pin.pinGroup;
           const swapId = swap == null ? "" : text(swap).trim();
+          const swapPart = AR.formatSwapIdPart(pin.partSwapGroup, pin.partSwapSeq);
           owned(owner, gate, [["RECORD", 2], ["OWNERPARTDISPLAYMODE", 0], ["ELECTRICAL", AR.pinElectricalCode(pin.electrical)], ["PINCONGLOMERATE", flags],
-            ...dxp("PINLENGTH", len), ...at("LOCATION", wb), ["NAME", text(pin.name || "")], ["DESIGNATOR", text(pin.number || "")], ...(swapId && swapId !== "0" ? [["SWAPIDPIN", swapId]] : [])]);
+            ...dxp("PINLENGTH", len), ...at("LOCATION", wb), ["NAME", text(pin.name || "")], ["DESIGNATOR", text(pin.number || "")],
+            ...(swapId && swapId !== "0" ? [["SWAPIDPIN", swapId]] : []), ...(swapPart ? [["SWAPIDPART", swapPart]] : [])]);
           counts.pins++;
         }
         view.shapes.forEach((s, k) => { if (!used.has(k)) shapeRecords(owner, gate, s, world); });

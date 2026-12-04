@@ -59,6 +59,8 @@ globalThis.WaffleKiCadSchematic = (() => {
         : pin.electrical === 7 && pin.kicadElectrical === "power_out" ? "power_out"
         : electrical[pin.electrical] || "unspecified";
       if (type === "unspecified") report("Pins without an unambiguous electrical type use KiCad unspecified. Review their ERC types.");
+      if (pin.partSwapGroup != null && String(pin.partSwapGroup).trim() && String(pin.partSwapGroup).trim() !== "0")
+        report("Pin part-swap groups have no KiCad schematic counterpart and were omitted.");
       put(sec(pin), "(pin " + type + " line " + pos(p, lead?.angle || 0) + " (length " + rounded(lead?.length || 0) +
         ")" + (pin.hidden ? " hide" : "") + " (name " + q(pin.name || "~") + " " + effects() + ") (number " + q(pin.number) + " " + effects() + "))");
     }

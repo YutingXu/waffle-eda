@@ -430,7 +430,8 @@ globalThis.WaffleSCH = (() => {
           const hidden=Boolean(flags&4), s0=c.symbol.shapes.length, x0=c.pinText.length;
           if(hidden)simplified.add("Hidden pins retain their locations. Implicit hidden-pin net assignments require review.");
           const swap=r.SWAPIDPIN!=null?String(r.SWAPIDPIN).trim():"";
-          c.symbol.pins.push({...xy(end),number,name:pinName,hidden,electrical:numeric(r.ELECTRICAL,4),...(swap&&swap!=="0"?{swapGroup:swap}:{}),...(flags&8?{}:{showName:false}),...(flags&16?{}:{showDesignator:false})});
+          const swapPart=R.parseSwapIdPart(r.SWAPIDPART);
+          c.symbol.pins.push({...xy(end),number,name:pinName,hidden,electrical:numeric(r.ELECTRICAL,4),...(swap&&swap!=="0"?{swapGroup:swap}:{}),...(swapPart?{partSwapGroup:swapPart.group,...(swapPart.seq?{partSwapSeq:swapPart.seq}:{})}:{}),...(flags&8?{}:{showName:false}),...(flags&16?{}:{showDesignator:false})});
           kept(c.symbol.pins.at(-1));if(hidden)approximated("Implicit hidden-pin net assignment requires review.");
           if(!hidden){
             // A pin record has no width. Altium draws the pin line with the Small pen, the same as a Small wire.
@@ -600,7 +601,8 @@ globalThis.WaffleSCH = (() => {
             const count = Math.min(norm.length, alt.length);
             for (let i = 0; i < count; i++) {
               const n = norm[i], a = alt[i], pn = c.symbol.pins[n.pinIdx], pa = c.symbol.pins[a.pinIdx];
-              if (Math.hypot(pn.x - pa.x, pn.y - pa.y) < 1e-4 && !!pn.hidden === !!pa.hidden && pn.electrical === pa.electrical && pn.name === pa.name) {
+              if (Math.hypot(pn.x - pa.x, pn.y - pa.y) < 1e-4 && !!pn.hidden === !!pa.hidden && pn.electrical === pa.electrical && pn.name === pa.name &&
+                  (pn.swapGroup || "") === (pa.swapGroup || "") && (pn.partSwapGroup || "") === (pa.partSwapGroup || "") && (pn.partSwapSeq || "") === (pa.partSwapSeq || "")) {
                 const sameStem = near(n.start, a.start) && near(n.end, a.end);
                 if (sameStem) clearAlt(n); else delete pn.alt;
                 dropEntry(a, !sameStem);

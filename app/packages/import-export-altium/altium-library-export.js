@@ -420,9 +420,11 @@ globalThis.WaffleAltiumLibraryExport = (() => {
         const swap = pin.swapGroup ?? pin.pinGroup;
         const swapId = swap == null ? "" : clean(swap).trim();
         const swapIdPin = swapId && swapId !== "0" ? swapId : "";
+        const swapIdPart = AR.formatSwapIdPart(pin.partSwapGroup, pin.partSwapSeq);
+        const swapIdPartBin = AR.formatSwapIdPart(pin.partSwapGroup, pin.partSwapSeq, "|");
         const nameStr = clean(pin.name || ""), desigStr = clean(pin.number || "");
-        const asciiSimple = Array.from(nameStr + desigStr + swapIdPin).every(ch => AR.isCp1252Char(ch.codePointAt(0))) &&
-          nameStr.length <= 255 && desigStr.length <= 255 && swapIdPin.length <= 255;
+        const asciiSimple = Array.from(nameStr + desigStr + swapIdPin + swapIdPartBin).every(ch => AR.isCp1252Char(ch.codePointAt(0))) &&
+          nameStr.length <= 255 && desigStr.length <= 255 && swapIdPin.length <= 255 && swapIdPartBin.length <= 255;
 
         for (const pinMode of modes) {
           let body = hot, len = 0;
@@ -461,14 +463,14 @@ globalThis.WaffleAltiumLibraryExport = (() => {
           if (isExactInt && asciiSimple) {
             frames.push(binaryFrame(binaryPinPayload({
               ownerPartId: pinPart, displayMode: pinMode, electrical, conglomerate: flags,
-              lengthDxp: rlDxp, xDxp: rxDxp, yDxp: ryDxp, color: 0, name: nameStr, designator: desigStr, swapIdPin
+              lengthDxp: rlDxp, xDxp: rxDxp, yDxp: ryDxp, color: 0, name: nameStr, designator: desigStr, swapIdPin, swapIdPart: swapIdPartBin
             }), 1));
           } else {
             // Fractional 10-mil positions, out-of-int16 coords or non-Win1252 text use text RECORD=2 with _FRAC/%UTF8%.
             pushText([
               ["RECORD", 2], ["OWNERINDEX", 0], ["ISNOTACCESIBLE", "T"], ["OWNERPARTID", pinPart], ["OWNERPARTDISPLAYMODE", pinMode],
               ["ELECTRICAL", electrical], ["PINCONGLOMERATE", flags], ...dxp("PINLENGTH", len), ...at("LOCATION", body),
-              ["NAME", nameStr], ["DESIGNATOR", desigStr], ...(swapIdPin ? [["SWAPIDPIN", swapIdPin]] : [])
+              ["NAME", nameStr], ["DESIGNATOR", desigStr], ...(swapIdPin ? [["SWAPIDPIN", swapIdPin]] : []), ...(swapIdPart ? [["SWAPIDPART", swapIdPart]] : [])
             ]);
           }
           counts.pins++;

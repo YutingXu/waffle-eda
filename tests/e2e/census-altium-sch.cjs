@@ -521,10 +521,17 @@ function checkField(M, e, target, normName) {
     if (normName === "SWAPIDPART") {
       // GROUP¦&¦SEQUENCE: the pin's part-swap group and its place in that group's pin order ("¦"
       // stands in for "|", the record separator; the Windows-1252 twin of the %UTF8% text may carry
-      // another stand-in byte). An empty group ("¦&¦", "¦&¦1") puts the pin in no part swap.
-      const [group = "", sequence = ""] = String(textVal(e, "SWAPIDPART")).split(/[\u00a6\u017d]&[\u00a6\u017d]/).map(t => t.trim());
-      if (!group) return {outside:"Empty Altium part-swap group: the pin takes part in no part swap, so a sequence number orders nothing."};
-      return {lost:"part-swap group " + JSON.stringify(group) + (sequence ? " (sequence " + sequence + ")" : "") + " has no model field"};
+      // another stand-in byte like "Ž" 0x8E, and binary SchLib pins use "|"). An empty or "0" group
+      // ("¦&¦", "¦&¦1", "0¦&¦") puts the pin in no part swap.
+      const [group = "", sequence = ""] = String(textVal(e, "SWAPIDPART")).split(/[\u00a6\u017d|]&[\u00a6\u017d|]/).map(t => t.trim());
+      if (!group || group === "0") {
+        if (target.partSwapGroup) return {lost:"unexpected partSwapGroup " + JSON.stringify(target.partSwapGroup)};
+        return {outside:"Empty or zero Altium part-swap group: the pin takes part in no part swap, so a sequence number orders nothing."};
+      }
+      if (target.partSwapGroup !== group) return {lost:"pin partSwapGroup (want " + JSON.stringify(group) + ", got " + JSON.stringify(target.partSwapGroup || "") + ")"};
+      if (sequence && (target.partSwapSeq || "") !== sequence) return {lost:"pin partSwapSeq (want " + JSON.stringify(sequence) + ", got " + JSON.stringify(target.partSwapSeq || "") + ")"};
+      if (!sequence && target.partSwapSeq) return {lost:"unexpected pin partSwapSeq " + JSON.stringify(target.partSwapSeq)};
+      return {held:true};
     }
     if (["FORMALTYPE", "DESCRIPTION", "PINPROPAGATIONDELAY"].includes(normName)) return {outside:"Altium formal pin metadata/propagation delay outside Waffle symbol pin schema."};
   }
