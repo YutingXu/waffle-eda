@@ -4581,14 +4581,18 @@ globalThis.WafflePolygonPour=(()=>{
     for(const k of t.kept){const r=sp.lands[k.anchor];if(!r)continue;let e=byLand.get(r);if(!e)byLand.set(r,e={land:{ring:r,box:boxOf(r)},probes:new Set()});e.probes.add(k.anchor);}
     const probedBy=new Map();
     solved.islands.forEach((isl,i)=>{for(const k of isl.links)if(sp.lands[k]){let l=probedBy.get(k);if(!l)probedBy.set(k,l=[]);l.push(i);}});
-    const measured=new Map(),island=i=>{let m=measured.get(i);if(!m)measured.set(i,m=spokeIsland(solved.islands[i]));return m;};
+    // Each piece against the lands whose box meets its own (a grid of the land boxes), then against
+    // the copper its spokes probed: areaTouches is CORE.touches step for step, reading a long ring
+    // through its edge grid, so a piece costs the edges near it, not the island's every edge.
+    const lands=[...byLand.values()],grid=areaBoxGrid(null,lands.length,(k,o)=>{const b=lands[k].land.box;o[0]=b[0];o[1]=b[1];o[2]=b[2];o[3]=b[3];});
     const touched=new Set(),joins=[];
     for(const piece of pieces.islands||[]){
       const pi=spokeIsland(piece),edge={ring:piece.ring,box:pi.box};let joined=false;
-      for(const {land,probes} of byLand.values()){
-        if(!CORE.touches(land,pi))continue;
-        for(const k of probes)for(const i of probedBy.get(k)||[])if(CORE.touches(edge,island(i))){touched.add(i);joined=true;}
-      }
+      areaVisit(grid,pi.box,q=>{
+        const {land,probes}=lands[q];
+        if(!CORE.touches(land,pi))return;
+        for(const k of probes)for(const i of probedBy.get(k)||[])if(areaTouches(edge,solved.islands[i])){touched.add(i);joined=true;}
+      });
       if(joined)joins.push(piece);
     }
     if(!joins.length)return null;
@@ -4677,6 +4681,8 @@ globalThis.WafflePolygonPour=(()=>{
     areaConverted.set(ring,{S,ox,oy,stored});
     return stored;
   }
+  // A link's text, for telling equal links apart (the link objects are kept with their prepared item).
+  const linkText=new WeakMap();
   function finish(job,solved){const g=finishSteps(job,solved);let r=g.next();while(!r.done)r=g.next();return r.value;}
   // finish() as steps: yields after each island's arcs and after its encoding (live pours).
   function* finishSteps(job,solved){
@@ -4691,7 +4697,7 @@ globalThis.WafflePolygonPour=(()=>{
     let arcCount=0;
     for(const isl of solved.islands){
       const links=[],seen=new Set();
-      for(const k of isl.links){const l=job.links[k];if(!l)continue;const key=JSON.stringify(l);if(!seen.has(key)){seen.add(key);links.push(l);}}
+      for(const k of isl.links){const l=job.links[k];if(!l)continue;let key=linkText.get(l);if(key===undefined)linkText.set(l,key=JSON.stringify(l));if(!seen.has(key)){seen.add(key);links.push(l);}}
       const rs=[{ring:isl.ring,tags:isl.tags},...isl.holes.map(h=>({ring:h.ring,tags:h.tags}))];
       // An island the area patch left as it was (the same object, areaKeep and areaCanonicalIslands)
       // in the same frame was finished before (areaFinished): its true arcs are the ones found then
@@ -5597,8 +5603,12 @@ globalThis.WafflePolygonPour=(()=>{
   // WAIT (the pool only): stage 2 needs the earlier pours this one depends on; resumed once they are done.
   const PAUSE=Object.freeze({pause:true}),WAIT=Object.freeze({wait:true});
   // Re-yield a step generator's pauses as PAUSE and return its value.
-  function* pauses(g){let r=g.next();while(!r.done){yield PAUSE;r=g.next();}return r.value;}
+  // (a pause at most every PAUSE_MS: the steps inside yield far more often than a slice needs)
+  const PAUSE_MS=3;
+  function* pauses(g){let r=g.next(),t=now();while(!r.done){const n=now();if(n-t>=PAUSE_MS){yield PAUSE;t=now();}r=g.next();}return r.value;}
   function drain(g){let r=g.next();while(!r.done)r=g.next();return r.value;}
+  // The first digest word of a ring that came back as a previous array (sameIslands), with its tags.
+  const ringDigest=new WeakMap();
   // `islands` (a solution's) with what `previous` (the islands the pour's last solution finished with)
   // already holds, by content: an island with the same rings, edge tags and other fields is the
   // previous island; otherwise a ring or tag array with the same content is the previous array, in a
@@ -5608,14 +5618,18 @@ globalThis.WafflePolygonPour=(()=>{
     const same=(a,b)=>{if(a===b)return true;if(!a||!b||a.length!==b.length)return false;for(let i=0;i<a.length;i++)if(a[i]!==b[i])return false;return true;};
     const old=[];for(const isl of previous){old.push(isl);for(const h of isl.holes)old.push(h);}
     const now=[];for(const isl of islands){now.push(isl);for(const h of isl.holes)now.push(h);}
-    const shape=r=>({cls:0,sign:1,ring:r.ring,tags:r.tags||null}),was=CORE.shapeDigests(old.map(shape)),is=CORE.shapeDigests(now.map(shape));
-    const by=new Map();
-    for(let k=0;k<old.length;k++)by.set(was[2*k]+","+was[2*k+1],old[k]);
+    const shape=r=>({cls:0,sign:1,ring:r.ring,tags:r.tags||null}),is=CORE.shapeDigests(now.map(shape));
+    // The previous rings by the first word of their digest (kept with the ring array: they are the
+    // same arrays from refill to refill); equal content is then compared in full.
+    const by=new Map(),fresh=[];
+    for(const r of old)if(ringDigest.get(r.ring)?.tags!==(r.tags||null))fresh.push(r);
+    if(fresh.length){const d=CORE.shapeDigests(fresh.map(shape));fresh.forEach((r,k)=>ringDigest.set(r.ring,{tags:r.tags||null,word:d[2*k]}));}
+    for(const r of old){const word=ringDigest.get(r.ring).word,l=by.get(word);if(l===undefined)by.set(word,r);else if(Array.isArray(l))l.push(r);else by.set(word,[l,r]);}
     // The previous record of each ring now, or null.
-    const twin=new Array(now.length);
+    const twin=new Array(now.length),equalRing=(o,r)=>same(o.ring,r.ring)&&same(o.tags||null,r.tags||null);
     for(let k=0;k<now.length;k++){
-      const o=by.get(is[2*k]+","+is[2*k+1]),r=now[k];
-      twin[k]=o&&same(o.ring,r.ring)&&same(o.tags||null,r.tags||null)?o:null;
+      const l=by.get(is[2*k]),r=now[k];
+      twin[k]=l===undefined?null:Array.isArray(l)?l.find(o=>equalRing(o,r))||null:equalRing(l,r)?l:null;
     }
     const whole=new Set(previous);
     const equal=(a,b)=>a===b||(Array.isArray(a)||ArrayBuffer.isView(a))&&(Array.isArray(b)||ArrayBuffer.isView(b))&&same(a,b);
