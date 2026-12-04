@@ -104,7 +104,7 @@ globalThis.WaffleSchObjectTools = (() => {
       case "sch-hierarchy-down": {
         const s = target?.symbol || c.selected?.();
         if (s?.kind !== "sheetsymbol") {c.info("Select a sheet symbol, or double-click one."); return;}
-        const child = project.documents.find(d => d.id === s.sheet);
+        const child = A.childSheet(project, doc, s);
         if (!child) {c.info("The child sheet of " + s.name + " is missing. Choose it in Properties."); return;}
         c.selectDocument(child.id);
         if (target?.entry) {
@@ -114,9 +114,10 @@ globalThis.WaffleSchObjectTools = (() => {
         c.info("Down to " + child.name + (S.repeatOf(s) ? " (channel 1 of " + s.name + ")" : "")); return;
       }
       case "sch-sync-entries": {
-        const s = c.selected?.(), child = s?.kind === "sheetsymbol" && project.documents.find(d => d.id === s.sheet);
+        const s = c.selected?.(), child = s?.kind === "sheetsymbol" && A.childSheet(project, doc, s);
         if (!child) {c.info("Select a sheet symbol whose child sheet exists."); return;}
         let r; c.edit(() => {r = syncEntries(s, child, doc, c.defs?.());});
+        if (!r) return;
         c.info((r.added.length ? "Added " + r.added.join(", ") + ". " : "Entries match the child's ports. ") + (r.unmatched.length ? "No port for " + r.unmatched.join(", ") + "." : ""));
         return;
       }
@@ -202,7 +203,9 @@ globalThis.WaffleSchObjectTools = (() => {
       case "noerc": push(make("noerc", p)); break;
       case "text": push({id:A.id(), kind:"label", x:p[0], y:p[1], text:o.text, ...(s.angle ? {angle:s.angle} : {})}); break;
       case "sheetsymbol": {
-        const child = ctx.project().documents.find(d => d.id === o.sheet), item = make("sheetsymbol", p, {name:o.name, sheet:o.sheet});
+        const child = A.childSheet(ctx.project(), doc, {sheet:o.sheet});
+        if (!child) {ctx.info("Target sheet is no longer a valid child schematic."); ctx.setTool("select"); break;}
+        const item = make("sheetsymbol", p, {name:o.name, sheet:child.id});
         item.entries = layoutEntries(portsOf(child)); fitSymbol(item, {snug:true});
         push(item); ctx.setTool("select"); ctx.choose?.(item.id); ctx.info(item.name + " placed" + (item.entries.length ? " with " + item.entries.length + " entries" : "") + ".");
         break;

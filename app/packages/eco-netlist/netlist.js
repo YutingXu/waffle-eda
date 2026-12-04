@@ -384,7 +384,7 @@ globalThis.WaffleNetlist = (() => {
       (!d.footprint || (d.footprint.pads || []).some(x => String(x.number) === n)));
     const named = d => want && (fpKey(d.footprint?.name) === want || fpKey(d.footprintName) === want);
     const pool = [...p.library, ...extra.filter(d => !p.library.some(x => x.id === d.id))];
-    const full = pool.filter(d => d.symbol && !(d.symbol.parts > 1) && named(d) && covers(d));
+    const full = pool.filter(d => d.symbol && !((A.unitCount(d) || 1) > 1) && named(d) && covers(d));
     if (full.length) {
       const best = full.find(d => up(d.value) === up(c.value) || up(d.name) === up(c.part)) || full[0];
       if (!p.library.some(d => d.id === best.id)) p.library.push(A.clone(best));
@@ -394,7 +394,7 @@ globalThis.WaffleNetlist = (() => {
     const pkg = /(0201|0402|0603|0805|1206|1210|SOD-?123|SOT-?23(?:-[356])?|SOT-?223|SMA|SOIC-?8|QFN-?32|LQFP-?48)/i.exec(c.footprint || "")?.[1];
     if (pkg) {
       const norm = s => up(s).replace(/-/g, "");
-      const hit = extra.find(d => d.symbol && !(d.symbol.parts > 1) && up(d.prefix) === prefixOf(c.ref) && norm(d.name + " " + d.footprint?.name).includes(norm(pkg)) && covers(d) &&
+      const hit = extra.find(d => d.symbol && !((A.unitCount(d) || 1) > 1) && up(d.prefix) === prefixOf(c.ref) && norm(d.name + " " + d.footprint?.name).includes(norm(pkg)) && covers(d) &&
         (prefixOf(c.ref) !== "D" || /LED/i.test(c.footprint + c.value + c.part) === /LED/i.test(d.name)));
       if (hit) {
         if (!p.library.some(d => d.id === hit.id)) p.library.push(A.clone(hit));

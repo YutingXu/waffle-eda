@@ -498,9 +498,9 @@ globalThis.WaffleViaStack = (() => {
     return out;
   }
   // Vias that join copper layers `from` and `to`: the cheapest chain of usable spans, each
-  // via overlapping the next (stacked at one point). Cost = layers each via blocks + 1 per via.
-  // -> [{from, to, lo, hi, laser, kind, method}] or null.
-  function chain(doc, from, to, defs, o = {}) {
+  // via overlapping the next. Cost = layers each via blocks + 1 per via.
+  // Returns {list, joins, config} where joins[i - 1] is the shared copper index between list[i - 1] and list[i].
+  function chainSteps(doc, from, to, defs, o = {}) {
     const c = o.config || hdiConfig(doc, defs);
     if (!c) return null;
     const keys = c.keys, a = keys.indexOf(from), b = keys.indexOf(to);
@@ -521,18 +521,64 @@ globalThis.WaffleViaStack = (() => {
       }
     }
     if (cost[b] === Infinity) return null;
-    const out = [];
-    for (let y = b; y !== a; y = prev[y].x) out.unshift(prev[y].s);
-    return out;
+    const list = [], joins = [];
+    for (let y = b; y !== a; y = prev[y].x) {
+      list.unshift(prev[y].s);
+      if (prev[y].x !== a) joins.unshift(prev[y].x);
+    }
+    return {list, joins, config:c};
+  }
+  // -> [{from, to, lo, hi, laser, kind, method}] or null.
+  function chain(doc, from, to, defs, o = {}) {
+    return chainSteps(doc, from, to, defs, o)?.list || null;
+  }
+  // Effective HDI stacking and stagger spacing limits from board/project rules or caller hints.
+  function hdiRules(doc, o = {}) {
+    let minStagger = .25, maxStacked = 2, allowStacked = true, holeGap = 0;
+    const R = globalThis.WaffleRules;
+    if (!o.rulesResolved && R?.query) {
+      const rOpt = {project:o.project, ...(o.rules?.format === "atrium-rules" ? {rules:o.rules} : {})};
+      try {
+        const hv = R.query(doc, "hdiVias", {net:o.net || ""}, rOpt);
+        if (hv) {
+          if (finite(hv.minStagger) && hv.minStagger > 0) minStagger = hv.minStagger;
+          if (Number.isInteger(hv.maxStacked) && hv.maxStacked >= 1) maxStacked = hv.maxStacked;
+        }
+      } catch { /* defaults */ }
+      try {
+        const hh = R.query(doc, "holeToHole", {net:o.net || ""}, rOpt);
+        if (hh) {
+          if (hh.allowStackedMicrovias === false) allowStacked = false;
+          if (finite(hh.gap) && hh.gap >= 0) holeGap = hh.gap;
+        }
+      } catch { /* defaults */ }
+    } else if (!o.rulesResolved && Array.isArray(doc?.rules?.list)) {
+      const enabled = doc.rules.list.filter(r => r && r.enabled !== false).sort((a, b) => (a.priority ?? Infinity) - (b.priority ?? Infinity));
+      const hv = enabled.find(r => r.type === "hdiVias");
+      if (hv) {
+        if (finite(hv.minStagger) && hv.minStagger > 0) minStagger = hv.minStagger;
+        if (Number.isInteger(hv.maxStacked) && hv.maxStacked >= 1) maxStacked = hv.maxStacked;
+      }
+      const hh = enabled.find(r => r.type === "holeToHole");
+      if (hh) {
+        if (hh.allowStackedMicrovias === false) allowStacked = false;
+        if (finite(hh.gap) && hh.gap >= 0) holeGap = hh.gap;
+      }
+    }
+    if (finite(o.minStagger) && o.minStagger > 0) minStagger = o.minStagger;
+    if (Number.isInteger(o.maxStacked) && o.maxStacked >= 1) maxStacked = o.maxStacked;
+    if (typeof o.allowStacked === "boolean") allowStacked = o.allowStacked;
+    if (finite(o.holeGap) && o.holeGap >= 0) holeGap = o.holeGap;
+    return {minStagger, maxStacked, allowStacked, holeGap};
   }
   // The router's via for a layer change: null without a build-up (the router keeps its own
-  // drill-pair choice), else {lo, hi, fromLayer?, toLayer?, extra?, parts?} with router
-  // layer indices (Top 0 … Bottom 127). parts: the vias of a stacked chain, top to bottom.
+  // drill-pair choice), else {lo, hi, fromLayer?, toLayer?, extra?, parts?, staggered?, staggerPitch?}
+  // with router layer indices (Top 0 … Bottom 127). parts: the vias of a chain along the direction
+  // of travel (staggered when stacking is disallowed or exceeds maxStacked).
   function routeSpan(doc, from, to, defs, o = {}) {
-    const c = hdiConfig(doc, defs);
-    if (!c) return null;
-    const list = chain(doc, from, to, defs, {...o, config:c});
-    if (!list?.length) return null;
+    const res = chainSteps(doc, from, to, defs, o);
+    if (!res?.list?.length) return null;
+    const {list, joins, config:c} = res;
     const keys = c.keys, last = keys.length - 1;
     const fields = s => {
       const out = {};
@@ -542,7 +588,33 @@ globalThis.WaffleViaStack = (() => {
     };
     const lo = Math.min(...list.map(s => s.lo)), hi = Math.max(...list.map(s => s.hi));
     const span = {lo:copperIndex(keys[lo]), hi:copperIndex(keys[hi]), ...fields({lo, hi, laser:list.length === 1 && list[0].laser})};
-    if (list.length > 1) span.parts = list.map(fields);
+    if (list.length > 1) {
+      const hr = hdiRules(doc, o);
+      const maxStack = c.stacking === "staggered" || !hr.allowStacked ? 1 : hr.maxStacked;
+      let run = list[0].laser ? 1 : 0, step = 0, needStagger = false;
+      const parts = list.map((s, i) => {
+        const f = fields(s);
+        if (i > 0) {
+          if (s.laser && list[i - 1].laser) {
+            if (run >= maxStack) {
+              step++;
+              run = 1;
+              needStagger = true;
+              f.linkLayer = keys[joins[i - 1]];
+            } else run++;
+          } else run = s.laser ? 1 : 0;
+        }
+        if (step > 0) f.stagger = step;
+        return f;
+      });
+      if (needStagger) {
+        for (const p of parts) if (p.stagger == null) p.stagger = 0;
+        const holePitch = hr.holeGap > 0 ? hr.holeGap + c.microvia.drill : 0;
+        span.staggered = true;
+        span.staggerPitch = round(Math.max(hr.minStagger, holePitch));
+      }
+      span.parts = parts;
+    }
     return span;
   }
   // SMD pads on the outer layers: [{id, ref, number, at, w, h, angle, shape, layer, net}].

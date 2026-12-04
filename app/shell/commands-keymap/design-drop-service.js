@@ -24,6 +24,7 @@
       fail("unsupported_target", G.WaffleLibraryStore?.obsoleteMessage ? G.WaffleLibraryStore.obsoleteMessage(primary) : (primary.name || primary.id) + " is marked obsolete and cannot be placed. Replace it with another component or change its lifecycle state.");
     }
     const item = G.Waffle.instantiate(project,def,[args.x,args.y]);
+    if (doc.kind === "schematic" && (G.Waffle.unitCount(def) || 1) > 1) item.unit = 1;
     return {result:{documentId:doc.id, definitionId:def.id, objectId:item.id, reference:item.ref},
       ops:[{op:"add", target:"item", document:doc.id, value:item, after_id:doc.items.at(-1)?.id ?? null}]};
   }

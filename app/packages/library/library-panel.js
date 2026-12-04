@@ -663,7 +663,7 @@ globalThis.WaffleLibrary = (() => {
     }
     return o.detail ? {wires: n, stubs} : n;
   }
-  const gated = (g, item) => A.gate ? A.gate(g, item) : g;
+  const gated = (g, item, def) => A.gate ? A.gate(g, item, def) : g;
   function uniquePinsByNumber(pins) {
     const unique = new Map();
     for (const pin of pins) {
@@ -709,7 +709,7 @@ globalThis.WaffleLibrary = (() => {
           const gateKey = pin => JSON.stringify([String(pin.number), pin.part || 0]);
           const byIdentity = new Map(pins.filter(pin => identity(pin) != null).map(pin => [identity(pin), pin.at]));
           const byGate = new Map(pins.map(pin => [gateKey(pin), pin.at]));
-          const previous = gated(before.symbol, item).pins || [];
+          const previous = gated(before.symbol, item, before).pins || [];
           const byNumber = uniquePinsByNumber(pins), oldNumbers = uniquePinsByNumber(previous);
           for (const p of previous) {
             const number = String(p.number), at = A.world([p.x, p.y], item);

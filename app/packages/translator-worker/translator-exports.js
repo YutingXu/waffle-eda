@@ -82,7 +82,7 @@ globalThis.WaffleTranslatorExports = (() => {
     if (prepared.choices.length && selection.scope === "document") {
       // A single selected sheet can become a hierarchy. Keep the selected root and its
       // transitive children together without including unrelated sheets or boards.
-      const documents=new Map(p.documents.map(d=>[d.id,d])), keep=new Set(), pending=[doc];
+      const documents=new Map(p.documents.filter(d=>d.kind==="schematic").map(d=>[d.id,d])), keep=new Set(), pending=[doc];
       while (pending.length) {
         const d=pending.pop();
         if (!d || keep.has(d.id)) continue;

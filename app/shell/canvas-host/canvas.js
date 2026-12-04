@@ -73,7 +73,7 @@ globalThis.WaffleCanvas = (() => {
   }
   const gap = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
   const localBox=PCB.localBounds, partBox=PCB.partBounds;
-  const partGeom=(def,kind,i)=>{const g=A.geometries(def,kind,i);return A.gate?A.gate(g,i):g;};
+  const partGeom=(def,kind,i)=>{const g=A.geometries(def,kind,i);return A.gate?A.gate(g,i,kind==="pcb"?1:def):g;};
   function boxCorners(b) { return [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]]; }
   function drawPath(ctx, points, closed = false) {
     if (!points?.length) return false;
@@ -283,7 +283,7 @@ globalThis.WaffleCanvas = (() => {
     return d;
   }
   function drawPart(ctx,i,def,kind,scale,opts,substrate,preview=false) {
-    const g = A.gate ? A.gate(A.geometries(def,kind,i),i) : A.geometries(def,kind,i);
+    const g = A.gate ? A.gate(A.geometries(def,kind,i),i,kind==="pcb"?1:def) : A.geometries(def,kind,i);
     if (!g) return;
     const pcb = kind === "pcb", selected = chosen(i,opts);
     ctx.save();

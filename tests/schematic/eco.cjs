@@ -378,4 +378,28 @@ console.log("PASS v2: schematic from scratch to board in one ECO, dependencies, 
   assert.deepEqual(E.preview(p,"*",pcb.id).issues,[]);
   void sch;
 }
+// Multi-unit via def.unitCount: omitted designator starts a new package; explicit unit or gate designator joins.
+{
+  const p=A.project("UnitCountAuthor",WaffleParts.catalogue),[sch,pcb]=p.documents;
+  p.library.push({id:"uc-dual",name:"UCDual",prefix:"U",value:"LM358",unitCount:2,
+    symbol:{pins:[{number:"1",name:"A",x:-2.54,y:0,part:1},{number:"2",name:"B",x:2.54,y:0,part:2}],shapes:[]},
+    footprint:{name:"UC_FP",shapes:[],pads:[1,2].map(n=>({number:String(n),x:n,y:0,w:.6,h:.6,shape:"rect",angle:0}))}});
+  const g1=W.placePart(p,{def:"uc-dual",x:0,y:0});
+  assert.deepEqual([g1.ref,g1.unit],["U1",1]);
+  const g2=W.placePart(p,{def:"uc-dual",x:20.32,y:0});
+  assert.deepEqual([g2.ref,g2.unit],["U2",1],"omitted designator without unit allocates a fresh package");
+  assert.notEqual(g2.link,g1.link);
+  const g1b=W.placePart(p,{def:"uc-dual",x:40.64,y:0,unit:2});
+  assert.deepEqual([g1b.ref,g1b.unit,g1b.link],["U1",2,g1.link],"explicit unit joins open package on the same sheet");
+  const plan=E.plan(p,{board:pcb.id});
+  assert.equal(byAction(plan,"addComponent").length,2,"ECO merges U1 gates via unitCount");
+  E.execute(p,plan);
+  // Back-annotating board U1 -> U9 updates both schematic gates without duplicate refusal.
+  const bU1=parts(pcb).find(i=>i.ref==="U1");
+  bU1.ref="U9";
+  const back=E.plan(p,{board:pcb.id,direction:"sch"});
+  const res=E.execute(p,back);
+  assert.equal(res.failed,0,JSON.stringify(res.rows));
+  assert.deepEqual(parts(sch).filter(i=>i.link===g1.link).map(i=>i.ref),["U9","U9"]);
+}
 console.log("PASS review fixes: scoped ECO keeps other nets (H1), wires refuse unintended joins (H2), bottom-side footprints mirror, pad rows wait for footprints, renames keep disconnected pads, rooms, gate designators, net classes follow renames, variants re-keyed, cutouts kept");
