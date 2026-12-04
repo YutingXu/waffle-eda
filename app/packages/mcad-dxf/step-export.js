@@ -295,8 +295,9 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
   }
   const HEIGHT_KEYS = ["HEIGHT", "COMPONENT HEIGHT", "BODY HEIGHT", "MAX HEIGHT", "3D HEIGHT", "PACKAGE HEIGHT"];
   function paramHeight(item, def) {
-    for (const v of [item.height, item.model3d?.height, def?.height, def?.footprint?.height]) { const h = parseLength(v); if (h) return h; }
-    for (const src of [item.parameters, def?.parameters, def?.footprint?.parameters]) {
+    const fp = globalThis.Waffle?.resolveFootprint ? Waffle.resolveFootprint(def, item) : def?.footprint;
+    for (const v of [item.height, item.model3d?.height, def?.height, fp?.height]) { const h = parseLength(v); if (h) return h; }
+    for (const src of [item.parameters, def?.parameters, fp?.parameters]) {
       if (!src || typeof src !== "object") continue;
       for (const [k, v] of Object.entries(src)) if (HEIGHT_KEYS.includes(String(k).toUpperCase().replace(/[_\s]+/g, " ").trim())) { const h = parseLength(v); if (h) return h; }
     }
@@ -313,7 +314,8 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
   ];
   const PREFIX = {R: 0.6, C: 0.6, L: 1, FB: 0.6, D: 1, F: 0.6, U: 1.5, IC: 1.5, Q: 1.1, Y: 1, X: 1, J: 5, P: 5, CN: 5, SW: 3.5, S: 3.5, BT: 5, TP: 1, LED: 0.8, K: 8};
   function packageHeight(item, def) {
-    const text = [def?.footprint?.name, def?.name, def?.value].filter(Boolean).join(" ");
+    const fp = globalThis.Waffle?.resolveFootprint ? Waffle.resolveFootprint(def, item) : def?.footprint;
+    const text = [fp?.name, def?.name, def?.value].filter(Boolean).join(" ");
     for (const [re, h] of PACKAGES) if (re.test(text)) return h;
     const prefix = (String(item.ref || def?.prefix || "").match(/^[A-Za-z]+/)?.[0] || "").toUpperCase();
     return PREFIX[prefix] ?? 1;
@@ -691,7 +693,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
       const heightRule=rules?.stored(doc,project)?.list?.some(r=>r.type==="componentHeight"&&r.enabled)?rules.resolver(doc,{project}):null;
       for (const i of doc.items || []) {
         if (i.kind !== "part") continue;
-        const def=PCB ? PCB.readDefinition(defs,i.def,doc) : defs.get(i.def), fp=def?.footprint;
+        const def=PCB ? PCB.readDefinition(defs,i.def,doc,i) : defs.get(i.def), fp=globalThis.Waffle?.resolveFootprint ? Waffle.resolveFootprint(def, i) : def?.footprint;
         if (!fp) { note("Components without a footprint were omitted."); continue; }
         if (typeof o.include === "function" && !o.include(i, def)) continue;
         const side = i.layer === "Bottom" ? "Bottom" : "Top", theta = -(i.angle || 0) * D2R, ref = [Math.cos(theta), Math.sin(theta), 0];

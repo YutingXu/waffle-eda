@@ -37,7 +37,7 @@ globalThis.WaffleLibraryEditor = (() => {
         return {number:p.number,name:p.name||"",side:p.x<0?"Left":"Right",y:p.y,px:pad.x,py:pad.y,w:pad.w,h:pad.h,shape:pad.shape,drill:pad.drill||0};
       });
     }else if(!source){rows.push(freshRow(rows));rows.push(freshRow(rows));}
-    return {id:A.id(),source,custom:!source||custom,name,prefix:source?.prefix||"J",value:source?.value||"",footprint:source?.footprint?.name||"Custom footprint",width:custom?source.pinLayout.bodyWidth:12.7,rows};
+    return {id:A.id(),source,custom:!source||custom,name,prefix:source?.prefix||"J",value:source?.value||"",footprint:source?.footprint?.name||"Custom footprint",activeFootprint:source?.activeFootprint||source?.footprint?.name||"",width:custom?source.pinLayout.bodyWidth:12.7,rows};
   }
   function build(d){
     const name=text(d.name,"a component name"),prefix=text(d.prefix,"a designator prefix"),value=text(d.value,"a value",false);
@@ -45,8 +45,18 @@ globalThis.WaffleLibraryEditor = (() => {
     const footprint=d.custom||d.source?.footprint?text(d.footprint,"a footprint name"):null;
     if(!d.custom){
       const copy=A.clone(d.source);Object.assign(copy,{id:d.id,name,prefix,value});
+      if(d.activeFootprint && Array.isArray(copy.footprints) && copy.footprints.length){
+        const hit=copy.footprints.find(f=>String(f?.name||"").trim().toUpperCase()===String(d.activeFootprint).trim().toUpperCase());
+        if(hit){copy.footprint=A.clone(hit);copy.activeFootprint=hit.name;copy.footprintName=hit.name;}
+      }
+      const prevName=copy.footprint?.name;
       if(copy.footprint)copy.footprint.name=footprint;
       if(copy.footprintName&&copy.footprint)copy.footprintName=footprint;
+      if(copy.activeFootprint&&copy.footprint)copy.activeFootprint=footprint;
+      if(Array.isArray(copy.footprints)&&copy.footprint){
+        const idx=copy.footprints.findIndex(f=>String(f?.name||"").trim().toUpperCase()===String(prevName||"").trim().toUpperCase());
+        if(idx>=0)copy.footprints[idx]={...copy.footprints[idx],name:footprint};
+      }
       return copy;
     }
     if(!d.rows.length)throw Error("Add at least one electrical pin.");
@@ -123,7 +133,7 @@ globalThis.WaffleLibraryEditor = (() => {
     function paint(){
       if(!dlg.isConnected)return;
       try{
-        const def=d.custom?build({...d,name:d.name.trim()||"Component"}):source;
+        const def=d.custom?build({...d,name:d.name.trim()||"Component"}):source && d.activeFootprint && Array.isArray(source.footprints) ? {...source,footprint:A.resolveFootprint(source,{footprintName:d.activeFootprint})} : source;
         if(A.geometries(def,tab)){preview.hidden=false;WaffleCanvas.preview(preview,def,tab);}else preview.hidden=true;
         status.textContent="";
       }catch(error){preview.hidden=true;status.textContent=error.message;}
@@ -166,6 +176,10 @@ globalThis.WaffleLibraryEditor = (() => {
       meta.append(label("Component name",entry(d.name,v=>d.name=v)),label("Prefix",entry(d.prefix,v=>d.prefix=v)),
         label("Default value",entry(d.value,v=>d.value=v)));
       if(d.custom||source?.footprint)meta.append(label("Footprint name",entry(d.footprint,v=>d.footprint=v)));
+      const sourceFps=!d.custom && source ? A.footprintsOf(source) : [];
+      if(sourceFps.length>1){
+        meta.append(label("Active footprint",options(sourceFps.map(f=>f.name),d.activeFootprint||sourceFps[0].name,v=>{d.activeFootprint=v;d.footprint=v;const inp=meta.querySelector('input[aria-label="Footprint name"]');if(inp)inp.value=v;},"Active footprint")));
+      }
       symbolTab.hidden=!d.custom&&!source?.symbol;boardTab.hidden=!d.custom&&!source?.footprint;
       place.hidden=!d.custom&&!A.geometries(source,target);unit.hidden=!d.custom;
       renderBody();schedule();

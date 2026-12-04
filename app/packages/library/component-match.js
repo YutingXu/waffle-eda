@@ -58,7 +58,7 @@ globalThis.WaffleComponentMatch = (() => {
     return {
       key: p.id, ids: [p.id], links: p.link ? [p.link] : [], sourceIds: p.altiumSourceId ? [p.altiumSourceId] : [],
       kicadIds: p.kicadSourceId && String(p.link || "").startsWith("kicad-") ? [p.kicadSourceId] : [], ref, value: norm(p.value),
-      footprint: norm(def?.footprintName || def?.footprint?.name),
+      footprint: norm(p.footprintName || globalThis.Waffle?.resolveFootprint?.(def, p)?.name || def?.footprintName || def?.footprint?.name),
       library: def?.mirrorOf || def?.id || p.def, libraryName: norm(def?.name),
       prefix, pinCount, reversible: !!reversible, polarized, rating: passiveRating(prefix, params, p.value), functions, detachedSource, unit: p.unit || p.part || 1,
       x: p.x, y: p.y, sheet: "", plane: "", scope: "", domain: "", channel: "", room: "",
@@ -67,7 +67,7 @@ globalThis.WaffleComponentMatch = (() => {
   }
   function boardPins(p, def) {
     const pins = new Map(Object.entries(p.pinNets || {}));
-    for (const pad of def?.footprint?.pads || []) {
+    for (const pad of globalThis.Waffle?.resolveFootprint?.(def, p)?.pads || def?.footprint?.pads || []) {
       const n = String(pad.number ?? "");
       if (n && !pad.thermalVia && !pins.has(n) && pad.net) pins.set(n, pad.net);
     }

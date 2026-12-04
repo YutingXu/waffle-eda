@@ -15,13 +15,13 @@
 globalThis.WaffleSwap = (() => {
   const A=()=>globalThis.Waffle;
   const round=v=>Math.round(v*1e6)/1e6+0;
-  const geom=(def,kind)=>kind==="pcb"?def?.footprint:def?.symbol;
-  const terminals=(def,kind)=>{const g=geom(def,kind);return g?.pads||g?.pins||[];};
-  const signature=(def,kind)=>terminals(def,kind).map(p=>String(p.number)).sort().join(",");
+  const geom=(def,kind,item)=>kind==="pcb"?A().resolveFootprint(def,item):def?.symbol;
+  const terminals=(def,kind,item)=>{const g=geom(def,kind,item);return g?.pads||g?.pins||[];};
+  const signature=(def,kind,item)=>terminals(def,kind,item).map(p=>String(p.number)).sort().join(",");
   const natural=(a,b)=>String(a.ref).localeCompare(String(b.ref),undefined,{numeric:true});
   const fail=message=>({ok:false,message,ops:[],wires:[],addDefs:[]});
-  function localCentre(def,kind){
-    const b=A().bounds(A().symbolPoints(geom(def,kind)));
+  function localCentre(def,kind,item){
+    const b=A().bounds(A().symbolPoints(geom(def,kind,item)));
     return b?[(b[0]+b[2])/2,(b[1]+b[3])/2]:[0,0];
   }
 
@@ -107,20 +107,20 @@ globalThis.WaffleSwap = (() => {
   function planSwap(doc,defs,ids,opts={}){
     const kind=doc.kind,chosen=new Set(ids),parts=doc.items.filter(i=>i.kind==="part"&&chosen.has(i.id));
     if(parts.length<2)return fail("Select two or more components to swap.");
-    for(const p of parts)if(!geom(defs.get(p.def),kind))return fail(p.ref+" has no "+(kind==="pcb"?"footprint":"symbol")+".");
+    for(const p of parts)if(!geom(defs.get(p.def),kind,p))return fail(p.ref+" has no "+(kind==="pcb"?"footprint":"symbol")+".");
     if(parts.length>2){
-      const sig=signature(defs.get(parts[0].def),kind);
-      if(parts.some(p=>signature(defs.get(p.def),kind)!==sig))return fail("Cycle-swapping more than two components needs the same "+(kind==="pcb"?"footprint":"symbol")+" pins on each.");
+      const sig=signature(defs.get(parts[0].def),kind,parts[0]);
+      if(parts.some(p=>signature(defs.get(p.def),kind,p)!==sig))return fail("Cycle-swapping more than two components needs the same "+(kind==="pcb"?"footprint":"symbol")+" pins on each.");
     }
     parts.sort(natural);
     const anchor=opts.anchor==="origin"?"origin":"centroid";
     const places=parts.map(p=>{const def=defs.get(p.def);return {x:p.x,y:p.y,angle:p.angle||0,layer:p.layer,refAt:p.refAt,valueAt:p.valueAt,
-      centre:A().world(localCentre(def,kind),p)};});
+      centre:A().world(localCentre(def,kind,p),p)};});
     const ops=[],moves=[];
     parts.forEach((p,i)=>{
       const def=defs.get(p.def),q=places[(i+1)%parts.length],set={angle:q.angle};
       if(anchor==="origin"){set.x=q.x;set.y=q.y;}
-      else{const r=A().rotate(localCentre(def,kind),q.angle);set.x=round(q.centre[0]-r[0]);set.y=round(q.centre[1]-r[1]);}
+      else{const r=A().rotate(localCentre(def,kind,p),q.angle);set.x=round(q.centre[0]-r[0]);set.y=round(q.centre[1]-r[1]);}
       if(kind==="pcb"&&opts.side!==false&&(q.layer||"Top")!==(p.layer||"Top"))set.layer=q.layer??null;
       if(opts.text){set.refAt=q.refAt?q.refAt.slice():null;set.valueAt=q.valueAt?q.valueAt.slice():null;}
       ops.push({doc:doc.id,id:p.id,set});
@@ -250,6 +250,41 @@ globalThis.WaffleSwap = (() => {
       if(i.kind==="part"&&i.def===part.def&&i.link&&links.has(i.link)&&!out.includes(i))out.push(i);
     return {docs,items:out};
   }
+  // Switch a placed component (and optionally its linked counterpart) to another named footprint
+  // defined on the same component definition without duplicating the def.
+  function planFootprint(doc,defs,id,footprintName,opts={}){
+    const part=doc.items.find(i=>i.id===id&&i.kind==="part");if(!part)return fail("Select a component.");
+    const def=defs.get(part.def);if(!def)return fail(part.ref+" has no library definition.");
+    const want=String(footprintName||"").trim();
+    const list=A().footprintsOf(def);
+    const target=list.find(f=>f.name===want)||list.find(f=>String(f.name||"").trim().toUpperCase()===want.toUpperCase());
+    if(!target)return fail("Footprint "+want+" is not defined on "+(def.name||part.ref)+".");
+    const current=A().resolveFootprint(def,part);
+    if(current&&String(current.name||"").trim().toUpperCase()===String(target.name||"").trim().toUpperCase())
+      return fail(part.ref+" already uses "+target.name+".");
+    const docs=opts.project?.documents||[doc],ids=new Set([part.id,...(opts.ids||[])]),items=[];
+    const links=new Set(),canon=def.mirrorOf||def.id;
+    const sameDef=item=>{const d=defs.get(item.def);return d&&(d.id===canon||d.mirrorOf===canon);};
+    for(const i of doc.items)if(ids.has(i.id)&&i.kind==="part"&&sameDef(i)){items.push(i);if(i.link)links.add(i.link);}
+    if(opts.project&&opts.linked!==false)for(const d of docs)for(const i of d.items)
+      if(i.kind==="part"&&sameDef(i)&&i.link&&links.has(i.link)&&!items.includes(i))items.push(i);
+    const ops=[];
+    for(const d of docs){
+      for(const item of items){
+        if(!d.items.includes(item))continue;
+        const itemDef=defs.get(item.def),isDefault=itemDef?.footprint&&String(itemDef.footprint.name||"").trim().toUpperCase()===String(target.name||"").trim().toUpperCase();
+        const set={footprintName:isDefault?null:target.name};
+        if(d.kind==="pcb"&&item.pinNets){
+          const keep=new Set((target.pads||[]).map(p=>String(p.number)));
+          set.pinNets=Object.fromEntries(Object.entries(item.pinNets).filter(([k])=>keep.has(k)));
+        }
+        ops.push({doc:d.id,id:item.id,set});
+      }
+    }
+    const refs=[...new Set(items.map(i=>i.ref))];
+    return {ok:true,action:"footprint",ops,wires:[],addDefs:[],footprintName:target.name,
+      message:refs.join(", ")+": "+(current?.name||"(default)")+" → "+target.name+"."};
+  }
   function planVariant(doc,defs,id,defId,opts={}){
     const part=doc.items.find(i=>i.id===id&&i.kind==="part");if(!part)return fail("Select a component.");
     const from=defs.get(part.def);if(!from?.footprint)return fail(part.ref+" has no footprint.");
@@ -362,5 +397,5 @@ globalThis.WaffleSwap = (() => {
     d.onclose=()=>d.remove();render();doc.body.append(d);d.showModal();search.focus();
     return true;
   }
-  return {planSwap,planVariant,planLibrary,variants,nextVariant,libraryCandidates,apply,run,pick,setOptions,options:()=>({...prefs}),synthesize,family:familyOf,sizeCode:codeOf};
+  return {planSwap,planVariant,planFootprint,planLibrary,variants,nextVariant,libraryCandidates,apply,run,pick,setOptions,options:()=>({...prefs}),synthesize,family:familyOf,sizeCode:codeOf};
 })();

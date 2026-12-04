@@ -55,11 +55,150 @@ globalThis.WaffleLibraryStore = (() => {
     return v === undefined ? "null" : JSON.stringify(v);
   }
 
+  // ------------------------------------------------------------------ switchable footprints
+  const fpKey = name => String(name ?? "").trim().toUpperCase();
+  function footprintsOf(def) {
+    if (globalThis.Waffle?.footprintsOf) return globalThis.Waffle.footprintsOf(def);
+    if (!obj(def)) return [];
+    const list = Array.isArray(def.footprints) ? def.footprints.filter(obj) : [];
+    if (!list.length) return obj(def.footprint) ? [def.footprint] : [];
+    if (!obj(def.footprint)) return list;
+    const active = fpKey(def.footprint.name);
+    return list.some(f => fpKey(f.name) === active) ? list : [def.footprint, ...list];
+  }
+  function activeFootprintName(def) {
+    if (!obj(def)) return "";
+    return String(def.activeFootprint || def.footprint?.name || def.footprintName || def.footprints?.[0]?.name || "").trim();
+  }
+  function resolveFootprint(def, item) {
+    if (globalThis.Waffle?.resolveFootprint) return globalThis.Waffle.resolveFootprint(def, item);
+    if (!obj(def)) return null;
+    const want = typeof item === "string" ? item.trim() : typeof item?.footprintName === "string" ? item.footprintName.trim() : "";
+    const list = footprintsOf(def);
+    if (want) {
+      const exact = list.find(f => f.name === want);
+      if (exact) return exact;
+      const u = fpKey(want);
+      const ci = list.find(f => fpKey(f.name) === u);
+      if (ci) return ci;
+    }
+    return def.footprint || list[0] || null;
+  }
+  function ensureFootprintsArray(def) {
+    if (!obj(def)) throw Error("Expected a component definition.");
+    const list = Array.isArray(def.footprints) ? def.footprints.filter(obj) : [];
+    if (obj(def.footprint)) {
+      const k = fpKey(def.footprint.name);
+      if (!list.some(f => fpKey(f.name) === k)) list.unshift(clone(def.footprint));
+    }
+    def.footprints = list;
+    return list;
+  }
+  // Keep def.footprints synced with def.footprint when def.footprint is edited directly.
+  function syncActiveFootprint(def) {
+    if (!obj(def) || !Array.isArray(def.footprints) || !def.footprints.length) return def;
+    if (!obj(def.footprint)) return def;
+    const targetName = String(def.footprint.name || def.activeFootprint || def.footprintName || "").trim();
+    const prevKey = fpKey(def.activeFootprint || def.footprintName || targetName);
+    let idx = def.footprints.findIndex(f => obj(f) && fpKey(f.name) === fpKey(targetName));
+    if (idx < 0 && prevKey) idx = def.footprints.findIndex(f => obj(f) && fpKey(f.name) === prevKey);
+    if (idx >= 0) def.footprints[idx] = clone(def.footprint);
+    else def.footprints.unshift(clone(def.footprint));
+    if (targetName) {
+      def.activeFootprint = targetName;
+      def.footprintName = targetName;
+    }
+    return def;
+  }
+  function addFootprint(def, fp, opts = {}) {
+    if (!obj(def)) throw Error("Expected a component definition.");
+    if (!obj(fp) || !Array.isArray(fp.pads) || !Array.isArray(fp.shapes)) throw Error("Expected a valid footprint with pads and shapes.");
+    const entry = clone(fp);
+    let name = String(entry.name || opts.name || "").trim();
+    if (!name) throw Error("Give the footprint a name.");
+    entry.name = name;
+    const hadAny = obj(def.footprint) || (Array.isArray(def.footprints) && def.footprints.length > 0);
+    const list = ensureFootprintsArray(def);
+    const existingIdx = list.findIndex(f => fpKey(f.name) === fpKey(name));
+    if (existingIdx >= 0) {
+      if (opts.replace) {
+        list[existingIdx] = entry;
+      } else if (opts.uniqueName) {
+        let n = 2;
+        while (list.some(f => fpKey(f.name) === fpKey(name + " " + n))) n++;
+        name = name + " " + n;
+        entry.name = name;
+        list.push(entry);
+      } else {
+        throw Error("Footprint " + name + " already exists on this component.");
+      }
+    } else {
+      list.push(entry);
+    }
+    const isActive = opts.activate || !hadAny || (existingIdx >= 0 && fpKey(activeFootprintName(def)) === fpKey(name));
+    if (isActive) {
+      def.footprint = clone(entry);
+      def.activeFootprint = entry.name;
+      def.footprintName = entry.name;
+    } else if (!def.activeFootprint && def.footprint?.name) {
+      def.activeFootprint = def.footprint.name;
+      if (!def.footprintName) def.footprintName = def.footprint.name;
+    }
+    return entry;
+  }
+  function setActiveFootprint(def, name) {
+    if (!obj(def)) throw Error("Expected a component definition.");
+    const want = String(name ?? "").trim();
+    if (!want) throw Error("Specify a footprint name.");
+    const list = ensureFootprintsArray(def);
+    const hit = list.find(f => f.name === want) || list.find(f => fpKey(f.name) === fpKey(want));
+    if (!hit) throw Error("Footprint " + want + " is not on this component.");
+    def.footprint = clone(hit);
+    def.activeFootprint = hit.name;
+    def.footprintName = hit.name;
+    return def.footprint;
+  }
+  function removeFootprint(def, name) {
+    if (!obj(def)) throw Error("Expected a component definition.");
+    const want = String(name ?? "").trim();
+    if (!want) throw Error("Specify a footprint name to remove.");
+    const list = ensureFootprintsArray(def);
+    const idx = list.findIndex(f => f.name === want) >= 0 ? list.findIndex(f => f.name === want) : list.findIndex(f => fpKey(f.name) === fpKey(want));
+    if (idx < 0) throw Error("Footprint " + want + " is not on this component.");
+    if (list.length === 1 && !def.symbol) throw Error("A footprint-only component must keep at least one footprint.");
+    const [removed] = list.splice(idx, 1);
+    if (!list.length) {
+      delete def.footprint;
+      delete def.footprints;
+      delete def.activeFootprint;
+      delete def.footprintName;
+    } else {
+      const wasActive = fpKey(activeFootprintName(def)) === fpKey(removed.name);
+      if (wasActive || !obj(def.footprint)) {
+        const next = list[0];
+        def.footprint = clone(next);
+        def.activeFootprint = next.name;
+        def.footprintName = next.name;
+      }
+      if (list.length === 1) {
+        def.footprints = list;
+      }
+    }
+    return removed;
+  }
+
   // ------------------------------------------------------------------ 3D model blobs
   const blobTable = project => obj(project?.blobs) ? project.blobs : null;
   const usable = b => obj(b) && typeof b.stepText === "string";
   // The model3d slots of a definition: [owner, key] pairs.
-  const slots = def => [[def, "model3d"], [def?.footprint, "model3d"]].filter(([o, k]) => obj(o) && obj(o[k]));
+  function slots(def) {
+    const out = [], seen = new Set();
+    const add = (o, k) => { if (obj(o) && !seen.has(o) && obj(o[k])) { seen.add(o); out.push([o, k]); } };
+    add(def, "model3d");
+    add(def?.footprint, "model3d");
+    if (Array.isArray(def?.footprints)) for (const fp of def.footprints) add(fp, "model3d");
+    return out;
+  }
   // Same key order, one key renamed and its value replaced (keeps saved files and diffs tidy).
   function rekey(o, from, to, value) {
     const out = {};
@@ -142,6 +281,7 @@ globalThis.WaffleLibraryStore = (() => {
     const model = m3 => { const s = modelSha(m3); const r = rekey(m3, "stepText", "sha256", s); if (!s) delete r.sha256; return r; };
     if (obj(out.model3d)) out.model3d = model(out.model3d);
     if (obj(out.footprint) && obj(out.footprint.model3d)) out.footprint = {...out.footprint, model3d: model(out.footprint.model3d)};
+    if (Array.isArray(out.footprints)) out.footprints = out.footprints.map(fp => obj(fp) && obj(fp.model3d) ? {...fp, model3d: model(fp.model3d)} : fp);
     return out;
   }
   const hashes = new WeakMap();
@@ -192,6 +332,17 @@ globalThis.WaffleLibraryStore = (() => {
     }
     const L = globalThis.WaffleLibrary;
     if (fp && L?.checkFootprint) for (const x of L.checkFootprint(fp)) if (x.level === "error") add("error", "footprint-" + x.code, x.message);
+    if (Array.isArray(def.footprints) && def.footprints.length) {
+      const seenFp = new Set();
+      for (const alt of def.footprints) {
+        if (!obj(alt)) continue;
+        const k = fpKey(alt.name);
+        if (k && seenFp.has(k)) add("warning", "duplicate-footprint", "Footprint " + alt.name + " appears more than once on this component.");
+        else if (k) seenFp.add(k);
+        if (alt.model3d && typeof alt.model3d.stepText !== "string" && SHA.test(alt.model3d.sha256 || "") && project && !usable(blobTable(project)?.[alt.model3d.sha256]))
+          add("warning", "missing-3d-data", "The 3D model " + (alt.model3d.file || alt.model3d.sha256.slice(0, 12)) + " on footprint " + (alt.name || "") + " is not stored in this project.");
+      }
+    }
     if (fp?.provisional) add("info", "provisional", "The footprint is provisional (a placeholder package).");
     if (def.state === "released" && !placeholder(def) && !generic) {
       const params = obj(def.parameters) ? def.parameters : {};
@@ -269,5 +420,6 @@ globalThis.WaffleLibraryStore = (() => {
   }
 
   return Object.freeze({sha256, canonical, contentHash, sideHash, normalised, stepTextOf, hoist, hoistAll, inflate, portableModels, hoisted, usedBlobs, unusedBlobs, pruneBlobs,
+    footprintsOf, activeFootprintName, resolveFootprint, addFootprint, removeFootprint, setActiveFootprint, syncActiveFootprint,
     health, pinNumbers, padNumbers, record, tombstone, merge, serialise});
 })();

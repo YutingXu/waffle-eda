@@ -870,6 +870,7 @@ globalThis.WaffleFootprintEditor = (() => {
       const def = clone(draft);
       if (!def.footprint.name) def.footprint.name = def.name;
       def.footprint.pads = def.footprint.pads.map(p => { const q = {...p}; for (const k of Object.keys(q)) if (q[k] === undefined) delete q[k]; q.number = String(q.number ?? ""); return q; });
+      globalThis.WaffleLibraryStore?.syncActiveFootprint?.(def);
       return def;
     }
     function save(place) {

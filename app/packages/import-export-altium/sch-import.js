@@ -365,13 +365,17 @@ globalThis.WaffleSCH = (() => {
             dataFiles,pinMap:Object.create(null),params:Object.create(null)}:null;
           if(impl){modelsByRecord.set(idx,impl);c.lastImpl=impl;}
           const footprint=c && type==="PCBLIB";
-          if(footprint && (!c.footprintName || isTrue(r.ISCURRENT))){
-            // A current footprint replaces an alternate read before it.
-            if(c.footprintRecord!=null)mark(c.footprintRecord,"dropped",null,"Alternate footprint. Waffle keeps the component's current footprint.");
-            c.footprintName=r.MODELNAME||"";c.footprintRecord=c.footprintName?idx:null;c.pcblibImpl=impl;
-            if(c.footprintName)approximated("Footprint name retained as a component association.");
-          }else if(footprint && r.MODELNAME)dropped("Alternate footprint. Waffle keeps the component's current footprint.");
-          else if(impl && type!=="PCBLIB"){(c.models||=[]).push(impl);kept(impl);recognized++;}
+          if(footprint){
+            if(impl)(c.pcblibImpls||=[]).push(impl);
+            if(!c.footprintName || isTrue(r.ISCURRENT)){
+              // A current footprint replaces an alternate read before it; the earlier alternate is still retained.
+              if(c.footprintRecord!=null)mark(c.footprintRecord,"approximated",null,"Alternate footprint name retained as a component association.");
+              c.footprintName=r.MODELNAME||"";c.footprintRecord=c.footprintName?idx:null;c.pcblibImpl=impl;
+              if(c.footprintName)approximated("Footprint name retained as a component association.");
+            }else if(r.MODELNAME){
+              approximated("Alternate footprint name retained as a component association.");
+            }
+          }else if(impl && type!=="PCBLIB"){(c.models||=[]).push(impl);kept(impl);recognized++;}
           else if(impl && !c.pcblibImpl)c.pcblibImpl=impl;
           continue;
         }
@@ -692,13 +696,28 @@ globalThis.WaffleSCH = (() => {
         for(const p of c.symbol.pins)Object.assign(p,xy(normalize([p.x,p.y])));
         const def={id:A.id(),name:c.name,description:c.desc,category:"Imported symbols",prefix:c.prefix,value,
           symbol:c.symbol,footprintName:c.footprintName,parameters:params,sourceName:name};
-        const rawMap=c.pcblibImpl?.pinMap;
-        if(rawMap){
+        const cleanPinMap=rawMap=>{
+          if(!rawMap)return null;
           const nonTrivial=Object.create(null);let hasNonTrivial=false;
           for(const [pin,pads] of Object.entries(rawMap)){
             if(pads.length!==1 || pads[0]!==pin){nonTrivial[pin]=pads;hasNonTrivial=true;}
           }
-          if(hasNonTrivial)def.pinMap=Object.assign({},nonTrivial);
+          return hasNonTrivial?Object.assign({},nonTrivial):null;
+        };
+        const activePinMap=cleanPinMap(c.pcblibImpl?.pinMap);
+        if(activePinMap)def.pinMap=activePinMap;
+        if(c.pcblibImpls?.length>1){
+          const seenFp=new Map(),fpModels=[];
+          for(const impl of c.pcblibImpls){
+            const nm=String(impl.name||"").trim();
+            if(!nm)continue;
+            const k=nm.toUpperCase(),pm=cleanPinMap(impl.pinMap);
+            const cur=impl===c.pcblibImpl||impl.isCurrent;
+            const entry={name:nm,...(cur?{current:true}:{}),...(impl.description&&impl.description!==nm?{description:impl.description}:{}),...(pm?{pinMap:pm}:{})};
+            if(seenFp.has(k)){if(cur)fpModels[seenFp.get(k)]=entry;}
+            else{seenFp.set(k,fpModels.length);fpModels.push(entry);}
+          }
+          if(fpModels.length>1)def.footprintModels=fpModels;
         }
         if(c.models?.length){
           def.models=c.models.map(m=>({type:m.type,name:m.name,...(m.isCurrent?{current:true}:{}),...(m.description?{description:m.description}:{}),
@@ -710,7 +729,7 @@ globalThis.WaffleSCH = (() => {
         if(kind){def.componentKind=kind;if(c.kind===3||c.kind===4)c.symbol.netTie=true;kinds.set(kind,(kinds.get(kind)||0)+1);}
         if(appearance&&c.pinText.length)def.schDrawing={...(pinFont?{pinFont}:{}),pins:c.pinText.map(pin=>({...pin,start:normalize(pin.start),
           end:normalize(pin.end),direction:normalize(pin.direction)}))};
-        const key=JSON.stringify([def.name,def.value,def.symbol,def.footprintName,params,def.schDrawing,kind,def.pinMap,def.models]);
+        const key=JSON.stringify([def.name,def.value,def.symbol,def.footprintName,def.footprintModels,params,def.schDrawing,kind,def.pinMap,def.models]);
         const existing=symbolDefs.get(key);
         if(!existing){if(ids)def.id=ids.def(key);library.push(def);symbolDefs.set(key,def);}
         const matched=existing||def;

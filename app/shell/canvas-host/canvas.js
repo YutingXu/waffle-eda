@@ -21,7 +21,7 @@ globalThis.WaffleCanvas = (() => {
   // WebKitGTK repeats font fallback when drawing each new pad-caption size.
   const monoFont = (webKitGTK() ? dejavu + ", " + systemMono : systemMono + ", " + dejavu) + ", monospace";
   const bounded = (x, low, high) => Math.max(low, Math.min(high, x));
-  const getDef = (defs, item, doc) => doc?.kind==="pcb" ? PCB.readDefinition(defs,item.def,doc) : defs.get(item.def);
+  const getDef = (defs, item, doc) => doc?.kind==="pcb" ? PCB.readDefinition(defs,item.def,doc,item) : defs.get(item.def);
   const layerOf = PCB.padLayer;
   const visible = (item, hidden) => item.kind === "part" || (!A.isImplicitWire?.(item) && !hidden?.has(item.layer || ""));
   const silkLayer = PCB.overlay, shapeLayer=PCB.shapeLayer, copperIndex=PCB.index;
@@ -73,7 +73,7 @@ globalThis.WaffleCanvas = (() => {
   }
   const gap = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
   const localBox=PCB.localBounds, partBox=PCB.partBounds;
-  const partGeom=(def,kind,i)=>{const g=A.geometries(def,kind);return A.gate?A.gate(g,i):g;};
+  const partGeom=(def,kind,i)=>{const g=A.geometries(def,kind,i);return A.gate?A.gate(g,i):g;};
   function boxCorners(b) { return [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]]; }
   function drawPath(ctx, points, closed = false) {
     if (!points?.length) return false;
@@ -283,7 +283,7 @@ globalThis.WaffleCanvas = (() => {
     return d;
   }
   function drawPart(ctx,i,def,kind,scale,opts,substrate,preview=false) {
-    const g = A.gate ? A.gate(A.geometries(def,kind),i) : A.geometries(def,kind);
+    const g = A.gate ? A.gate(A.geometries(def,kind,i),i) : A.geometries(def,kind,i);
     if (!g) return;
     const pcb = kind === "pcb", selected = chosen(i,opts);
     ctx.save();
@@ -911,7 +911,7 @@ globalThis.WaffleCanvas = (() => {
     }
     let b;
     if(i.kind==="part"){
-      const def=getDef(defs,i,doc),g=A.geometries(def,doc.kind);
+      const def=getDef(defs,i,doc),g=A.geometries(def,doc.kind,i);
       const q=A.rotate([p[0]-i.x,p[1]-i.y],-(i.angle || 0));if(i.mirror)q[0]=-q[0];
       const filtered=doc.kind==="pcb"?filteredFootprint(i,g,opts):g;
       const bodyVisible=filtered && (filtered.shapes.length || filtered.pads?.length || filtered.pins?.length);
@@ -985,7 +985,7 @@ globalThis.WaffleCanvas = (() => {
     let rev=libraryRevs.get(defs);
     if(rev===undefined){
       let sig="";
-      if(typeof defs[Symbol.iterator]==="function")for(const [k,d] of defs)sig+=k+":"+oid(d)+"."+oid(d?.footprint)+"."+oid(d?.symbol)+";";
+      if(typeof defs[Symbol.iterator]==="function")for(const [k,d] of defs)sig+=k+":"+oid(d)+"."+oid(d?.footprint)+"."+oid(d?.footprints)+"."+oid(d?.symbol)+";";
       rev=libraryKeys.get(sig);
       if(rev===undefined){if(libraryKeys.size>64)libraryKeys.clear();rev=++nextLibrary;libraryKeys.set(sig,rev);}
       libraryRevs.set(defs,rev);

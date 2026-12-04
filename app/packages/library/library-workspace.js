@@ -621,6 +621,24 @@ globalThis.WaffleLibraryView = (() => {
           editSymbol: () => editSelected(def.id, "schematic"),
           editFootprint: () => editSelected(def.id, "pcb"),
           openWizard: () => api.openWizard(ctx, def),
+          addFootprint: () => {
+            const live = project().library.find(d => d.id === def.id);
+            if (live) api.addAlternateFootprintDialog?.(ctx, live, () => render());
+          },
+          setActiveFootprint: name => runEdit(() => {
+            const live = project().library.find(d => d.id === def.id);
+            if (!live) return;
+            const next = JSON.parse(JSON.stringify(live));
+            G.WaffleLibraryStore.setActiveFootprint(next, name);
+            api.replaceDef(project(), next);
+          }, def.name + " default footprint set to " + name),
+          removeFootprint: name => runEdit(() => {
+            const live = project().library.find(d => d.id === def.id);
+            if (!live) return;
+            const next = JSON.parse(JSON.stringify(live));
+            G.WaffleLibraryStore.removeFootprint(next, name);
+            api.replaceDef(project(), next);
+          }, "Removed footprint " + name + " from " + def.name),
           attachPackage: G.WaffleLibraryFamiliesUI ? variant => {
             const live = project().library.find(d => d.id === def.id);
             if (live) WaffleLibraryFamiliesUI.attach(ctx, live, {variant, done: id => { S.selected = id; render(); }});

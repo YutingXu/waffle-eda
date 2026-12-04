@@ -101,12 +101,13 @@ globalThis.WaffleLibraryImportKiCad = (() => {
     F()?.resetBudget?.();
     const geo = K().symbolGeometry(chain[chain.length - 1].node, bodyAudit);
     const footprint = str(props.Footprint).trim(), parameters = searchParameters(props);
+    const fpFilters = str(props.ki_fp_filters).trim().split(/\s+/).filter(Boolean);
     const def = {id: id(), name: entry.name, description: str(props.Description || props.ki_description), category: categoryOf(library),
       prefix: str(props.Reference || "U").replace(/[?\d]+$/, "").replace(/[^A-Za-z#_]/g, "") || "U", value: str(props.Value || entry.name), symbol: geo.symbol,
       ...(footprint ? {footprintName: footprint.split(":").pop()} : {}), parameters,
       state: "draft", source: {...sourceOf("kicad-symbol", file, library + ":" + entry.name), date: today()}};
     F()?.scrub?.({library: [def], notes: []}, bodyAudit?.sink);
-    return {def, footprint, derived: chain.length > 1};
+    return {def, footprint, fpFilters, derived: chain.length > 1};
   }
   function searchParameters(props) {
     const parameters = {};
@@ -225,7 +226,29 @@ globalThis.WaffleLibraryImportKiCad = (() => {
   const r3 = v => Math.round(Number(v || 0) * 1000);
   const geometry = fp => JSON.stringify((fp?.pads || []).map(p => [String(p.number ?? ""), r3(p.x), r3(p.y), r3(p.w), r3(p.h), p.shape || "",
     r3(p.drill), r3(p.angle), r3(p.slotLength), r3(p.slotAngle), p.plated !== false, p.layer || "", !!p.noPaste, !!p.tent?.top, !!p.tent?.bottom]).sort());
-  // Joins parsed symbols to parsed footprints. symbols: [{def, footprint: "Lib:Name", file}], footprints:
+  const globToRegex = pattern => {
+    const escaped = String(pattern || "").replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".");
+    return new RegExp("^" + escaped + "$", "i");
+  };
+  function matchFpFilters(filters, footprints, excludeName) {
+    if (!Array.isArray(filters) || !filters.length || !footprints.length) return [];
+    const regs = filters.map(f => ({hasColon: f.includes(":"), re: globToRegex(f)}));
+    const excl = String(excludeName || "").trim().toUpperCase();
+    const out = [], seen = new Set(excl ? [excl] : []);
+    for (const f of footprints) {
+      const name = String(f.def.footprint.name || f.def.name || "").trim();
+      if (!name) continue;
+      const up = name.toUpperCase();
+      if (seen.has(up)) continue;
+      const full = f.library ? f.library + ":" + name : name;
+      if (regs.some(({hasColon, re}) => re.test(hasColon ? full : name))) {
+        seen.add(up);
+        out.push(f);
+      }
+    }
+    return out;
+  }
+  // Joins parsed symbols to parsed footprints. symbols: [{def, footprint: "Lib:Name", fpFilters?, file}], footprints:
   // [{def, library, file}]. Shared by File › Open, the Library panel import and folder libraries.
   function join(symbols, footprints, o = {}) {
     const report = {components: 0, paired: 0, symbolOnly: 0, footprintOnly: 0, identical: [], ambiguous: [], unmatched: [], unused: [], mismatches: [], skipped: 0,
@@ -263,6 +286,10 @@ globalThis.WaffleLibraryImportKiCad = (() => {
         origin.audit.record("footprint-link", !chosen ? "dropped" : reason ? "approximated" : "kept", field || origin.entry.node, null, reason);
       }
       const def = clone(s.def);
+      const matchedOriginFiles = [s.file];
+      const filterAlternates = (chosen || !want) && o.matchFilters !== false && s.fpFilters?.length
+        ? matchFpFilters(s.fpFilters, footprints, chosen?.def?.footprint?.name || "")
+        : [];
       if (chosen) {
         selected?.add(chosen);
         hits.forEach(h => used.add(h));
@@ -270,6 +297,27 @@ globalThis.WaffleLibraryImportKiCad = (() => {
         def.footprintName = def.footprint.name;
         def.source.footprint = {...chosen.def.source};
         delete def.source.footprint.date;
+        matchedOriginFiles.push(chosen.file);
+        if (filterAlternates.length) {
+          def.footprints = [clone(def.footprint), ...filterAlternates.map(alt => clone(alt.def.footprint))];
+          def.activeFootprint = def.footprint.name;
+          for (const alt of filterAlternates) { selected?.add(alt); used.add(alt); matchedOriginFiles.push(alt.file); }
+        }
+        if (def.footprint.model3d) report.models.components++;
+        const {noPad, noPin} = globalThis.WaffleLibraryPairing.difference(globalThis.WaffleLibraryPairing.pinsOf(def), globalThis.WaffleLibraryPairing.padsOf(def.footprint));
+        if (noPad.length || noPin.length) report.mismatches.push({name: def.name, noPad, noPin});
+        report.paired++;
+      } else if (!want && filterAlternates.length) {
+        const primary = filterAlternates[0];
+        def.footprint = clone(primary.def.footprint);
+        def.footprintName = def.footprint.name;
+        def.source.footprint = {...primary.def.source};
+        delete def.source.footprint.date;
+        if (filterAlternates.length > 1) {
+          def.footprints = filterAlternates.map(alt => clone(alt.def.footprint));
+          def.activeFootprint = def.footprint.name;
+        }
+        for (const alt of filterAlternates) { selected?.add(alt); used.add(alt); matchedOriginFiles.push(alt.file); }
         if (def.footprint.model3d) report.models.components++;
         const {noPad, noPin} = globalThis.WaffleLibraryPairing.difference(globalThis.WaffleLibraryPairing.pinsOf(def), globalThis.WaffleLibraryPairing.padsOf(def.footprint));
         if (noPad.length || noPin.length) report.mismatches.push({name: def.name, noPad, noPin});
@@ -277,7 +325,7 @@ globalThis.WaffleLibraryImportKiCad = (() => {
       } else report.symbolOnly++;
       if (known(def.source, def.source.footprint || null)) { report.skipped++; continue; }
       library.push(def);
-      if (o.libraryOrigins) remember(def, chosen ? [s.file, chosen.file] : [s.file]);
+      if (o.libraryOrigins) remember(def, matchedOriginFiles);
     }
     if (o.footprints !== false) for (const f of footprints) {
       if (used.has(f)) continue;

@@ -1386,7 +1386,7 @@ globalThis.WaffleRules = (() => {
       if(it.kind!=="via"&&it.kind!=="pad")return "its pad or via was removed";
       at=[it.x,it.y];r=it.kind==="via"?(it.diameter||0)/2:Math.min(it.w||0,it.h||0)/2;padNet=it.net||"";span=layerSpan(it,null);
     }else{
-      const number=anchor.slice(k+1),pad=it.kind==="part"&&defs?.get(it.def)?.footprint?.pads?.find(p=>String(p.number)===number);
+      const number=anchor.slice(k+1),pad=it.kind==="part"&&A.resolveFootprint(defs?.get(it.def),it)?.pads?.find(p=>String(p.number)===number);
       if(!pad)return "its pad was removed";
       at=A.world([pad.x,pad.y],it);r=Math.min(pad.w||0,pad.h||0)/2;
       padNet=(it.pinNets&&own(it.pinNets,pad.number)?it.pinNets[pad.number]:pad.net)||"";span=layerSpan({...pad,kind:"pad"},it);
@@ -1606,7 +1606,7 @@ globalThis.WaffleRules = (() => {
       else if(item.kind==="label"&&SILK.has(item.layer))geo.silkText++;
       else if(item.kind==="part") {
         const view=globalThis.WafflePCBAppearance;
-        const fp=(view?.readDefinition?.(defs,item.def,doc)??defs.get(item.def))?.footprint;
+        const fp=A.resolveFootprint(view?.readDefinition?.(defs,item.def,doc,item)??defs.get(item.def),item);
         (fp?.pads||[]).forEach((p,n,pads)=>{if(!holesOnly||p.drill>0)copper({...p,kind:"pad"},item,n,pads.length);});
         if(holesOnly)continue;
         // Net-tie bridge copper (net-ties.js) carries the tie's first net, so other nets keep their clearance from it.
@@ -1695,7 +1695,7 @@ globalThis.WaffleRules = (() => {
           collect(item,item.layer||(item.kind==="label"?"Silk":null),item,null,null);
         continue;
       }
-      const def=defs.get(item.def),fp=def?.footprint;
+      const def=defs.get(item.def),fp=A.resolveFootprint(def,item);
       if(!fp)continue;
       (fp.shapes||[]).forEach((s,n)=>{
         const layer=PCB?.shapeLayer(item,s)??s.layer??(s.style==="silk"?(item.layer==="Bottom"?"Bottom silk":"Silk"):null);
@@ -1748,7 +1748,7 @@ globalThis.WaffleRules = (() => {
     }
     for(const item of doc.items){
       if(item.kind==="pad")collect(item,null);
-      if(item.kind==="part")PCB.readDefinition(defs,item.def,doc)?.footprint?.pads?.forEach((pad,n)=>collect(pad,item,n));
+      if(item.kind==="part")PCB.readDefinition(defs,item.def,doc,item)?.footprint?.pads?.forEach((pad,n)=>collect(pad,item,n));
     }
     const reach=Math.max(...R.byType.silkToMask.map(rule=>rule.gap))+maxExpansion;
     return pairs(ink.concat(openings),reach,(a,b)=>{
@@ -3781,7 +3781,7 @@ globalThis.WaffleRules = (() => {
     if(i.kind==="part"){
       const top=i.layer==="Bottom"?"Bottom":"Top";
       out.push({id:i.id,item:i,component:i.ref,kind:"part",layer:top,span:sideSpan(top),at:[i.x,i.y],box:[i.x,i.y,i.x,i.y]});
-      const pads=(globalThis.WafflePCBAppearance?.readDefinition?.(defs,i.def,doc)??defs?.get?.(i.def))?.footprint?.pads||[];
+      const pads=A.resolveFootprint(globalThis.WafflePCBAppearance?.readDefinition?.(defs,i.def,doc,i)??defs?.get?.(i.def),i)?.pads||[];
       for(const p of pads)land(p.kind?p:{...p,kind:"pad"},i,"pad");
     }else land(i,null,i.kind==="polygon"?"polygon":i.kind==="label"||i.kind==="text"?"text":undefined);
     return out;
