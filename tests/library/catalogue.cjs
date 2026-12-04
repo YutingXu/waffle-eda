@@ -191,6 +191,25 @@ C.query(fresh, "x"); assert.equal(C.built() - before, fresh.length, "one record 
 C.query(fresh, "xy"); C.query(fresh, "xyz"); assert.equal(C.built() - before, fresh.length, "reused on later keystrokes");
 fresh[0].name = "Renamed resistor"; assert.ok(C.matches(fresh[0], "renamed"), "a renamed def is re-indexed");
 
+// ---- Alternate footprints in def.footprints are indexed for free-text & pkg:/fp:/footprint: queries and invalidate cache on change.
+const multiFp = {
+  id: "multi-fp-cat", name: "MultiPkg Resistor", prefix: "R", value: "10k", category: "Resistors",
+  footprint: {name: "R_0603_PRI", pads: [{number: "1", x: -0.8, y: 0, w: 0.8, h: 0.8}, {number: "2", x: 0.8, y: 0, w: 0.8, h: 0.8}], shapes: []},
+  footprints: [
+    {name: "R_0603_PRI", pads: [{number: "1", x: -0.8, y: 0, w: 0.8, h: 0.8}, {number: "2", x: 0.8, y: 0, w: 0.8, h: 0.8}], shapes: []},
+    {name: "R_1206_ALT", pads: [{number: "1", x: -1.5, y: 0, w: 1.2, h: 1.6}, {number: "2", x: 1.5, y: 0, w: 1.2, h: 1.6}], shapes: []}
+  ]
+};
+assert.ok(C.matches(multiFp, "R_1206_ALT"), "free-text matches alternate footprint name");
+assert.ok(C.matches(multiFp, "pkg:R_1206_ALT"), "pkg: matches alternate footprint name");
+assert.ok(C.matches(multiFp, "fp:R_1206_ALT"), "fp: matches alternate footprint name");
+assert.ok(C.matches(multiFp, "footprint:R_1206_ALT"), "footprint: matches alternate footprint name");
+assert.equal(C.matches(multiFp, "fp:R_2512_NEW"), false);
+multiFp.footprints.push({name: "R_2512_NEW", pads: [], shapes: []});
+assert.ok(C.matches(multiFp, "fp:R_2512_NEW"), "in-place footprints push invalidates cache");
+multiFp.footprints = [multiFp.footprints[0]];
+assert.equal(C.matches(multiFp, "fp:R_1206_ALT"), false, "replacing footprints array invalidates cache");
+
 // ---- Performance: search + facet counts over 5,000 defs per keystroke, under 16 ms.
 const big = [];
 for (let i = 0; big.length < 5000; i++) for (const d of starter) { if (big.length >= 5000) break;

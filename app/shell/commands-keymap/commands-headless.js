@@ -191,6 +191,15 @@ globalThis.WaffleCommandsHeadless = (() => {
       const count = a.count ?? 1, dx = a.dx ?? doc.grid * 4, dy = a.dy ?? 0, added = [];
       const clip = E.capture(doc, defs, ids, false);
       if (!clip?.items?.length) fail("Nothing to duplicate.");
+      for (const item of clip.items) {
+        if (item.kind !== "part") continue;
+        const def = defs.get(item.def);
+        const primary = def?.mirrorOf ? defs.get(def.mirrorOf) || def : def;
+        const placeable = !primary || (globalThis.WaffleLibraryStore?.isPlaceable ? WaffleLibraryStore.isPlaceable(primary) : String(primary?.state || "").trim().toLowerCase() !== "obsolete");
+        if (!placeable) {
+          fail(globalThis.WaffleLibraryStore?.obsoleteMessage ? WaffleLibraryStore.obsoleteMessage(primary) : (primary.name || primary.id) + " is marked obsolete and cannot be placed. Replace it with another component or change its lifecycle state.");
+        }
+      }
       for (let n = 1; n <= count; n++) {
         const plan = E.prepare(p, doc, clip, defsOf(p));
         plan.commit([clip.origin[0] + dx * n, clip.origin[1] + dy * n]);

@@ -11,7 +11,7 @@ for (const m of [
   "library-import-altium", "library-import-kicad", "library-import-dblib", "import-eagle",
   "symbol-wizard", "sch-author", "atrium-api", "erc", "stackup", "viastack", "polygon-pour",
   "rules", "drc-fixes", "bom", "group-library", "library-editor", "component-swap",
-  "legacy-command-contract", "commands-headless", "palette-actions"
+  "legacy-command-contract", "edit-selection", "commands-headless", "palette-actions"
 ]) {
   require(appFile(m));
 }
@@ -201,6 +201,46 @@ async function run() {
     const wizDef = p.library.find(d => d.id === wiz.def_id);
     assert.equal(wizDef.state, "draft");
     assert.equal(wizDef.source?.kind, "ai");
+
+    // C8: MCP modifying an existing released/verified component's geometry/pins clears verified & releaseNote and demotes state to draft
+    const altFp = {name: "R_0805_ALT", pads: [{number: "1", x: -1, y: 0, w: 1, h: 1, drill: 0, shape: "rect", angle: 0}, {number: "2", x: 1, y: 0, w: 1, h: 1, drill: 0, shape: "rect", angle: 0}], shapes: []};
+    const makeReleasedRich = id => {
+      const d = makeGoodDef({id, name: "Released_" + id, state: "released"});
+      d.verified = {by: "alice", at: "2026-01-01T00:00:00Z"};
+      d.releaseNote = "Signed off rev 1";
+      S.addFootprint(d, altFp);
+      d.pinMap = {"1": ["1"], "2": ["2"]};
+      d.spiceModel = {name: "RMOD", kind: "model", pinMap: {"1": "A", "2": "B"}};
+      d.ibisModel = {component: "COMP", model: "MOD", pinMap: {"1": "1"}};
+      d.models = [{type: "SIM", name: "RMOD"}];
+      return d;
+    };
+    const pSec = A.project("MCPSec", [makeReleasedRich("rel-fp"), makeReleasedRich("rel-sym"), makeReleasedRich("rel-wiz")]);
+    const mcpFp = L.createFootprint(pSec, {_mcp: true, replace_def_id: "rel-fp", family: "chip", preset: "0805"}).def;
+    assert.equal(mcpFp.state, "draft", "MCP createFootprint(replace_def_id) demotes released def to draft");
+    assert.equal(mcpFp.verified, undefined, "MCP createFootprint(replace_def_id) clears verified");
+    assert.equal(mcpFp.releaseNote, undefined, "MCP createFootprint(replace_def_id) clears releaseNote");
+    assert.ok(Array.isArray(mcpFp.footprints) && mcpFp.footprints.some(f => f.name === "R_0805_ALT"), "createFootprint preserves alternate footprints");
+    assert.deepEqual(mcpFp.pinMap, {"1": ["1"], "2": ["2"]}, "createFootprint preserves pinMap");
+    assert.equal(mcpFp.spiceModel?.name, "RMOD", "createFootprint preserves spiceModel");
+    assert.equal(mcpFp.ibisModel?.component, "COMP", "createFootprint preserves ibisModel");
+    assert.equal(mcpFp.models?.length, 1, "createFootprint preserves models");
+
+    const mcpSym = L.createSymbol(pSec, {actor: "mcp", def_id: "rel-sym", pins: [{number: "1", name: "A", type: "passive"}, {number: "2", name: "B", type: "passive"}]}).def;
+    assert.equal(mcpSym.state, "draft", "MCP createSymbol(def_id) demotes released def to draft");
+    assert.equal(mcpSym.verified, undefined, "MCP createSymbol(def_id) clears verified");
+    assert.equal(mcpSym.releaseNote, undefined, "MCP createSymbol(def_id) clears releaseNote");
+
+    WaffleSymbolWizard.headless({def_id: "rel-wiz", table: "Pin\tName\tType\n1\tA\tpassive\n2\tB\tpassive\n"}, {project: () => pSec, mutable: () => pSec, touched() {}});
+    const mcpWiz = pSec.library.find(d => d.id === "rel-wiz");
+    assert.equal(mcpWiz.state, "draft", "symbol-wizard headless demotes released def to draft");
+    assert.equal(mcpWiz.verified, undefined, "symbol-wizard headless clears verified");
+    assert.equal(mcpWiz.releaseNote, undefined, "symbol-wizard headless clears releaseNote");
+    assert.ok(Array.isArray(mcpWiz.footprints) && mcpWiz.footprints.some(f => f.name === "R_0805_ALT"), "symbol-wizard headless preserves footprints");
+    assert.deepEqual(mcpWiz.pinMap, {"1": ["1"], "2": ["2"]}, "symbol-wizard headless preserves pinMap");
+    assert.equal(mcpWiz.spiceModel?.name, "RMOD", "symbol-wizard headless preserves spiceModel");
+    assert.equal(mcpWiz.ibisModel?.component, "COMP", "symbol-wizard headless preserves ibisModel");
+    assert.equal(mcpWiz.models?.length, 1, "symbol-wizard headless preserves models");
   }
   console.log("PASS state transitions, release gate, and MCP enforcement");
 
@@ -273,11 +313,20 @@ async function run() {
     const mirObs = {...clone(obsDef), id: "r-obs-mirror", mirrorOf: obsDef.id};
     delete mirObs.state;
     p.library.push(mirObs);
+    assert.throws(() => WaffleSchAuthor.placePart(p, {def: mirObs.id, x: 50.8, y: 10.16}), /obsolete/i, "sch-author resolves mirrorOf primary def for obsolete blocking");
     assert.throws(() => WaffleAPI.applyOps(p, [{op: "add", doc: sch.id, item: {...A.instantiate(p, obsDef, [50.8, 10.16]), id: "new-obs-1", ref: "R99"}}], sch.id), /obsolete/i);
     assert.throws(() => WaffleAPI.applyOps(p, [{op: "add", doc: pcb.id, item: {...A.instantiate(p, mirObs, [5, 5]), id: "new-obs-mir", ref: "R98"}}], pcb.id), /obsolete/i);
+    assert.throws(() => WaffleAPI.applyOps(p, [{op: "update", id: placedActive.id, set: {def: obsDef.id}}], sch.id), /obsolete/i, "atrium-api update blocks switching part def to obsolete");
+    assert.throws(() => WaffleAPI.applyOps(p, [{op: "update", id: placedActive.id, set: {def: mirObs.id}}], sch.id), /obsolete/i, "atrium-api update blocks switching part def to mirrorOf obsolete");
+    assert.doesNotThrow(() => WaffleAPI.applyOps(p, [{op: "update", id: placedLater.id, set: {value: "12k"}}], sch.id), "atrium-api update allows editing non-def fields on existing obsolete part");
+    const apiRel = makeGoodDef({id: "api-rel", state: "released"}); delete apiRel.verified;
+    const apiDraft = makeGoodDef({id: "api-draft", state: "draft"}); delete apiDraft.verified;
+    assert.throws(() => WaffleAPI.applyOps(p, [{op: "definition", def: apiRel}], sch.id), /released/i, "atrium-api definition rejects state: released");
+    assert.throws(() => WaffleAPI.applyOps(p, [{op: "definition", def: {...makeGoodDef({id: "api-ver", state: "draft"}), verified: {by: "bot"}}}], sch.id), /verified/i, "atrium-api definition rejects verified");
+    assert.doesNotThrow(() => WaffleAPI.applyOps(p, [{op: "definition", def: apiDraft}], sch.id), "atrium-api definition allows draft without verified");
     assert.doesNotThrow(() => WaffleAPI.applyOps(p, [{op: "move", id: placedLater.id, dx: 2.54, dy: 0}], sch.id), "moving existing placed obsolete part still works");
 
-    // Headless run_command("add_items"): blocks obsolete part (direct and via mirrorOf)
+    // Headless run_command("add_items") and run_command("duplicate"): blocks obsolete part (direct and via mirrorOf)
     assert.throws(() => WaffleCommandsHeadless.run(p, "add_items", {
       document_id: sch.id,
       items: [{id: "hl-obs-1", kind: "part", def: obsDef.id, ref: "R91", value: "10k", x: 50.8, y: 10.16}]
@@ -286,6 +335,10 @@ async function run() {
       document_id: pcb.id,
       items: [{id: "hl-obs-mir", kind: "part", def: mirObs.id, ref: "R92", value: "10k", x: 5, y: 5}]
     }), /obsolete/i);
+    assert.throws(() => WaffleCommandsHeadless.run(p, "duplicate", {
+      document_id: sch.id,
+      ids: [placedLater.id]
+    }), /obsolete/i, "headless duplicate blocks duplicating placed obsolete part");
 
     // Quick Search / Insert Palette (WafflePaletteActions.placeLibrary): blocks obsolete defs
     const paletteHost = {
@@ -334,12 +387,16 @@ async function run() {
     delete mirLater.state;
     p.library.push(mirLater);
     pcb.items.push({...A.instantiate(p, mirLater, [8, 0]), id: "pcb-r4-mir", ref: "R4", pinNets: {}});
+    assert.throws(() => WaffleCommandsHeadless.run(p, "duplicate", {
+      document_id: pcb.id,
+      ids: ["pcb-r4-mir"]
+    }), /obsolete/i, "headless duplicate blocks duplicating placed mirrorOf obsolete part");
     const pcbBomCol = WaffleBOM.collect(p, {source: "pcb", board: pcb.id});
     const pcbBomRows = WaffleBOM.build(pcbBomCol, {groupBy: []});
     const r4Row = pcbBomRows.find(r => r.refs.includes("R4"));
     assert.ok(r4Row && r4Row.status.includes("obsolete"), "BOM resolves mirrorOf primary def lifecycle state");
 
-    // MCP Authoring v2: find_parts hides obsolete by default, shows state & placeable:false when placeable_only:false; place_part rejects obsolete
+    // MCP Authoring v2: find_parts hides obsolete & mirrorOf copies by default, shows state & placeable:false when placeable_only:false; place_part rejects obsolete (direct & via mirrorOf)
     const mcpCtx = {
       project: () => p,
       mutable: () => p,
@@ -348,13 +405,15 @@ async function run() {
       author: {place_part: args => WaffleSchAuthor.placePart(p, args)}
     };
     const foundDefault = WaffleAuthorV2.headless("find_parts", {sources: ["project"]}, mcpCtx);
-    assert.ok(!foundDefault.items.some(x => x.def_id === "r-obs" || x.def_id === "r-later-obs"), "obsolete parts excluded from placeable find_parts");
+    assert.ok(!foundDefault.items.some(x => x.def_id === "r-obs" || x.def_id === "r-later-obs" || x.def_id === "r-obs-mirror" || x.def_id === "r-later-mirror"), "obsolete parts and mirrors excluded from placeable find_parts");
     const foundAll = WaffleAuthorV2.headless("find_parts", {sources: ["project"], placeable_only: false}, mcpCtx);
+    assert.ok(!foundAll.items.some(x => x.def_id === "r-obs-mirror" || x.def_id === "r-later-mirror"), "mirrorOf copies skipped in find_parts pool");
     const obsRow = foundAll.items.find(x => x.def_id === "r-obs");
     assert.equal(obsRow.state, "obsolete");
     assert.equal(obsRow.placeable, false);
     assert.throws(() => WaffleAuthorV2.headless("place_part", {def: "r-obs", x: 50.8, y: 10.16}, mcpCtx), /obsolete/i);
     assert.throws(() => WaffleAuthorV2.headless("place_part", {def: "r-later-obs", x: 50.8, y: 10.16}, mcpCtx), /obsolete/i);
+    assert.throws(() => WaffleAuthorV2.headless("place_part", {def: "r-obs-mirror", x: 50.8, y: 10.16}, mcpCtx), /obsolete/i, "MCP place_part blocks mirrorOf obsolete def");
 
     // Health check (validateProject): reports obsolete, obsolete-placed, deprecated, deprecated-placed
     const health = S.validateProject(p);
@@ -405,7 +464,9 @@ async function run() {
   // 6. UI integration: badges, notices, selectors, and obsolete placement blocking
   {
     let hasLinkedom = false;
-    try { require.resolve("linkedom"); hasLinkedom = true; } catch { /* run with lightweight DOM shim */ }
+    if (typeof process?.versions?.node === "string") {
+      try { require.resolve("linkedom"); hasLinkedom = true; } catch { /* run with lightweight DOM shim */ }
+    }
     if (hasLinkedom) {
       const {setup} = require("../integration/integration.cjs");
       const {document} = await setup();
@@ -450,13 +511,14 @@ async function run() {
       const PI = await WaffleLazy.need("WafflePartInspector");
       const sec = document.createElement("div");
       const msgs = [];
+      const editMeta = [];
       PI.extend(sec, placed, obs, {
         pcb: false,
         ui: {
           row: (parent, caption, val) => { const d = document.createElement("div"); d.textContent = caption + ":" + val; parent.append(d); return d; },
           disclosure: () => {}
         },
-        edit: fn => H.edit(fn),
+        edit: (fn, label, touched) => { editMeta.push({label, touched}); H.edit(fn, label, touched); },
         info: m => msgs.push(m)
       });
       const piBadge = sec.querySelector('.ui-badge[data-tone="danger"]');
@@ -467,7 +529,14 @@ async function run() {
       piSelect.value = "released";
       piSelect.onchange();
       assert.equal(obs.state, "released", "Part Inspector lifecycle selector updates def.state");
+      assert.equal(editMeta.at(-1).label, "Change lifecycle state", "Part Inspector passes lifecycle edit label");
+      assert.deepEqual(editMeta.at(-1).touched, [{library: true}], "Part Inspector marks library touched for undo & save");
       assert.ok(msgs.some(m => /Released/.test(m)));
+      // Verify Undo reverts lifecycle state change via WaffleUndoStore!
+      H.act("undo");
+      assert.equal(H.project().library.find(d => d.id === obs.id).state, "obsolete", "Undo reverts Part Inspector lifecycle state change");
+      H.act("redo");
+      assert.equal(H.project().library.find(d => d.id === obs.id).state, "released", "Redo re-applies Part Inspector lifecycle state change");
     } else {
       // Minimal DOM shim so UI modules (kit, library-ui, part-inspector) verify cleanly with zero npm dependencies.
       class MiniEl {
@@ -612,25 +681,37 @@ async function run() {
         sch.items.push(placed);
         const sec = document.createElement("div");
         const piMsgs = [];
-        WafflePartInspector.extend(sec, placed, obs, {
-          pcb: false,
-          ui: {
-            row: (parent, caption, val) => { const d = document.createElement("div"); d.textContent = caption + ":" + val; parent.append(d); return d; },
-            disclosure: () => {}
-          },
-          edit: fn => fn(),
-          info: m => piMsgs.push(m)
-        });
-        const piBadge = sec.querySelectorAll(".ui-badge").find(b => b.dataset.tone === "danger");
-        assert.ok(piBadge && piBadge.textContent === "Obsolete", "Part Inspector shows Obsolete badge");
-        const piNotice = sec.querySelector(".ui-notice");
-        assert.ok(piNotice && piNotice.dataset.tone === "danger" && /Obsolete/i.test(piNotice.textContent), "Part Inspector shows danger notice");
-        const piSelect = sec.querySelectorAll("select").find(s => s.getAttribute("aria-label") === "Lifecycle state");
-        assert.ok(piSelect && piSelect.value === "obsolete", "Part Inspector has lifecycle selector");
-        piSelect.value = "released";
-        piSelect.onchange();
-        assert.equal(obs.state, "released", "Part Inspector lifecycle selector updates def.state");
-        assert.ok(piMsgs.some(m => /Released/.test(m)));
+        const shimEdits = [];
+        let seenProjectInCanTransition = null;
+        const origCanTransition = S.canTransition;
+        WaffleLibraryStore = {...S, canTransition: (d, next, opts) => { seenProjectInCanTransition = opts?.project ?? null; return origCanTransition(d, next, opts); }};
+        try {
+          WafflePartInspector.extend(sec, placed, obs, {
+            pcb: false,
+            project: () => p,
+            ui: {
+              row: (parent, caption, val) => { const d = document.createElement("div"); d.textContent = caption + ":" + val; parent.append(d); return d; },
+              disclosure: () => {}
+            },
+            edit: (fn, label, touched) => { shimEdits.push({label, touched}); fn(); },
+            info: m => piMsgs.push(m)
+          });
+          const piBadge = sec.querySelectorAll(".ui-badge").find(b => b.dataset.tone === "danger");
+          assert.ok(piBadge && piBadge.textContent === "Obsolete", "Part Inspector shows Obsolete badge");
+          const piNotice = sec.querySelector(".ui-notice");
+          assert.ok(piNotice && piNotice.dataset.tone === "danger" && /Obsolete/i.test(piNotice.textContent), "Part Inspector shows danger notice");
+          const piSelect = sec.querySelectorAll("select").find(s => s.getAttribute("aria-label") === "Lifecycle state");
+          assert.ok(piSelect && piSelect.value === "obsolete", "Part Inspector has lifecycle selector");
+          piSelect.value = "released";
+          piSelect.onchange();
+          assert.equal(obs.state, "released", "Part Inspector lifecycle selector updates def.state");
+          assert.equal(seenProjectInCanTransition, p, "Part Inspector passes {project} to canTransition");
+          assert.equal(shimEdits.at(-1).label, "Change lifecycle state");
+          assert.deepEqual(shimEdits.at(-1).touched, [{library: true}], "Part Inspector passes [{library: true}] touched scope");
+          assert.ok(piMsgs.some(m => /Released/.test(m)));
+        } finally {
+          WaffleLibraryStore = S;
+        }
         // Part Inspector: resolves mirrorOf primary def so badge & edits target the primary definition
         const mirObsUi = {...clone(obs), id: "ui-obs-mir", mirrorOf: obs.id};
         delete mirObsUi.state;
@@ -665,4 +746,4 @@ async function run() {
   console.log("SHIM-OK lifecycle-states");
 }
 
-run().then(() => process.exit(0), e => { console.error(e); process.exit(1); });
+globalThis.__testDone = run().then(() => { if (typeof process?.versions?.node === "string") process.exit(0); }).catch(e => { console.error(e); process.exitCode = 1; });

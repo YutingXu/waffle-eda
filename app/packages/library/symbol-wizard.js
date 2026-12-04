@@ -661,7 +661,14 @@ globalThis.WaffleSymbolWizard = (() => {
     if (a.state != null && String(a.state).trim().toLowerCase() === "released") throw Error("MCP cannot set a component's lifecycle state to released. Only a person in the UI can release a component.");
     const {def} = build(pins, o);
     if (base) {
-      for (const k of ["category", "parameters", "model3d", "libraryRef", "state", "verified"]) if (base[k] != null && def[k] == null) def[k] = base[k];
+      for (const k of ["category", "parameters", "model3d", "libraryRef", "footprints", "activeFootprint", "pinMap", "spiceModel", "ibisModel", "models"]) {
+        if (base[k] != null && def[k] == null) def[k] = typeof base[k] === "object" ? JSON.parse(JSON.stringify(base[k])) : base[k];
+      }
+      if (Array.isArray(def.footprints) && base.footprint?.name && !def.activeFootprint) def.activeFootprint = base.footprint.name;
+      if (fpDef?.footprint) globalThis.WaffleLibraryStore?.syncActiveFootprint?.(def);
+      delete def.verified;
+      delete def.releaseNote;
+      def.state = "draft";
     } else {
       def.state = "draft";
       if (!def.source) def.source = {kind: "ai"};

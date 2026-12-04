@@ -1242,6 +1242,7 @@ globalThis.WaffleFootprintEditor = (() => {
     if (openTab) return openTab;
     const isNew = !ctx.def;
     if (!draft.footprint) draft.footprint = {name: draft.name, pads: [], shapes: []};
+    if (Array.isArray(draft.footprints) && draft.footprint?.name && !draft.activeFootprint) draft.activeFootprint = draft.footprint.name;
     const fp = () => draft.footprint;
     const dlg = ui.editorSurface("Footprint Editor", "fe-dialog", {tabId, icon: "chip", hostTab: !!ctx.asTab});
     const title = dlg.heading.querySelector("h2");

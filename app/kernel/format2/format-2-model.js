@@ -941,7 +941,10 @@ globalThis.WaffleFormat2Model = (() => {
     }
     if (data.model3d) data.model3d = modelLink(data.model3d, state, blobs);
     if (data.footprint?.model3d) data.footprint.model3d = modelLink(data.footprint.model3d, state, blobs);
-    if (Array.isArray(data.footprints)) for (const fp of data.footprints) if (fp?.model3d) fp.model3d = modelLink(fp.model3d, state, blobs);
+    if (Array.isArray(data.footprints)) for (const fp of data.footprints) {
+      if (fp?.model3d) fp.model3d = modelLink(fp.model3d, state, blobs);
+      if (Array.isArray(fp?.bodyModels)) fp.bodyModels = resolveAliases(fp.bodyModels, state, blobs);
+    }
     const leaves = [], prior = previous && priorMembers(previous);
     for (const member of libraryMembers) {
       const rows = memberRecords(data, [member], id, allocate, state, blobs, prior);
@@ -971,7 +974,10 @@ globalThis.WaffleFormat2Model = (() => {
     for (const member of libraryMembers) {
       restoreMembers(result, [member], entries.filter(row => !member.side || row.side === member.side), options, file.header.id);
     }
-    for (const target of [result, result.footprint, ...(Array.isArray(result.footprints) ? result.footprints : [])]) restoreModel(target?.model3d, options);
+    for (const target of [result, result.footprint, ...(Array.isArray(result.footprints) ? result.footprints : [])]) {
+      restoreModel(target?.model3d, options);
+      if (Array.isArray(target?.bodyModels)) for (const m of target.bodyModels) restoreModel(m, options);
+    }
     return {...result, id: file.header.id, name: file.header.name};
   }
   function createBlock(block, id, {state, blobs} = {}) {

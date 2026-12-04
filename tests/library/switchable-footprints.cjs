@@ -759,3 +759,67 @@ function makeResistorDef(id = "r-multi") {
 
   console.log("PASS 12: Reverse ECO compatible multi-fp def & dangling footprintName cleanup / BOM priority");
 }
+
+// ------------------------------------------------------------------ 13. Round-2 Findings A4 & A6: bodyModels hoisting/Format-2 & createFootprint metadata preservation
+{
+  const {nativeRoundTrip} = require("../support/native-cad.cjs");
+  const stepA = "ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\n#1=PRODUCT('A','A','',());\nENDSEC;\nEND-ISO-10303-21;\n";
+  const stepB = "ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\n#1=PRODUCT('B','B','',());\nENDSEC;\nEND-ISO-10303-21;\n";
+  const def = makeResistorDef("r-bm-hoist");
+  def.footprint.bodyModels = [{id: "bm-a", file: "bodyA.step", stepText: stepA}];
+  S.addFootprint(def, makeFp("R_0805", 1.1, 1.0, 1.2, {
+    bodyModels: [{id: "bm-b", file: "bodyB.step", stepText: stepB}],
+    model3d: {file: "bodyB-ref.step", stepText: stepB}
+  }));
+  const proj = A.project("BodyModelsProj", [def]);
+  const libDef = proj.library[0];
+  const hashBefore = S.contentHash(libDef);
+  const res = S.hoistAll(proj);
+  assert.equal(res.models, 4, "hoists primary footprint.bodyModels, footprints[0].bodyModels, footprints[1].bodyModels, and footprints[1].model3d");
+  assert.equal(res.blobs, 2, "deduplicates identical STEP text across bodyModels and model3d into 2 blobs");
+  assert.equal(S.contentHash(libDef), hashBefore, "normalised/contentHash is invariant across bodyModels hoisting");
+  assert.equal(libDef.footprint.bodyModels[0].stepText, undefined, "primary footprint.bodyModels hoisted");
+  assert.equal(libDef.footprints[1].bodyModels[0].stepText, undefined, "alternate footprint bodyModels hoisted");
+  assert.equal(S.usedBlobs(proj).size, 2, "usedBlobs tracks bodyModels blobs on primary and alternate footprints");
+  assert.equal(S.pruneBlobs(proj), 0, "pruneBlobs retains bodyModels blobs");
+  const inflated = S.inflate(proj, libDef);
+  assert.equal(inflated.footprint.bodyModels[0].stepText, stepA, "inflate restores primary footprint.bodyModels stepText");
+  assert.equal(inflated.footprints[1].bodyModels[0].stepText, stepB, "inflate restores alternate footprint bodyModels stepText");
+
+  // Format 2 model externalizes & restores footprints[].bodyModels
+  const prep = WaffleFormat2Model.fromEditor(proj);
+  const libFile = prep.files.find(f => f.file.header.kind === "library")?.file;
+  const settings = [...libFile.records()].find(r => r.kind === "librarySettings");
+  assert.ok(settings && !JSON.stringify(settings.value).includes("ISO-10303-21"), "Format 2 externalizes footprints[].bodyModels STEP text out of librarySettings");
+  const reopened = nativeRoundTrip(proj);
+  const rDef = reopened.library.find(d => d.id === "r-bm-hoist");
+  assert.equal(rDef.footprint.bodyModels[0].stepText, stepA, "Format 2 round-trip restores primary footprint.bodyModels");
+  assert.equal(rDef.footprints[1].bodyModels[0].stepText, stepB, "Format 2 round-trip restores alternate footprints[].bodyModels");
+
+  // A6: non-MCP createFootprint(replace_def_id) preserves footprints, activeFootprint, pinMap, spiceModel, ibisModel, models, releaseNote, state, verified
+  const rich = makeResistorDef("r-rich-keep");
+  S.addFootprint(rich, makeFp("R_1206", 1.5, 1.2, 1.8));
+  rich.pinMap = {"1": ["1"], "2": ["2"]};
+  rich.spiceModel = {name: "R_MODEL", kind: "model", pinMap: {"1": "P", "2": "N"}};
+  rich.ibisModel = {component: "IC1", model: "DRV", pinMap: {"1": "1"}};
+  rich.models = [{type: "SIM", name: "R_MODEL"}];
+  rich.state = "released";
+  rich.verified = {by: "engineer", at: "2026-01-01"};
+  rich.releaseNote = "Rev 1 sign-off";
+  const pKeep = A.project("KeepMeta", [rich]);
+  const replaced = L.createFootprint(pKeep, {replace_def_id: rich.id, footprint: makeFp("R_0603_NEW", 0.9, 0.9, 0.9)}).def;
+  assert.equal(replaced.footprints.length, 2, "createFootprint syncs active footprint without dropping alternates");
+  assert.ok(replaced.footprints.some(f => f.name === "R_0603_NEW") && replaced.footprints.some(f => f.name === "R_1206"));
+  assert.equal(replaced.activeFootprint, "R_0603_NEW");
+  assert.deepEqual(replaced.pinMap, {"1": ["1"], "2": ["2"]});
+  assert.equal(replaced.spiceModel.name, "R_MODEL");
+  assert.equal(replaced.ibisModel.component, "IC1");
+  assert.equal(replaced.models.length, 1);
+  assert.equal(replaced.releaseNote, "Rev 1 sign-off");
+  assert.equal(replaced.state, "released");
+  assert.equal(replaced.verified.by, "engineer");
+  rich.spiceModel.name = "MUTATED";
+  assert.equal(replaced.spiceModel.name, "R_MODEL", "preserved metadata is deep-cloned");
+
+  console.log("PASS 13: bodyModels hoisting/Format-2 externalization & createFootprint metadata preservation");
+}

@@ -571,7 +571,7 @@ globalThis.WaffleLibraryInspector = (() => {
       if (gated) tr.append(k.el("td", null, pin.part > 0 ? String(pin.part) : "All"));
       if (alternate) {
         const dm = Number.isInteger(pin.displayMode) && pin.displayMode >= 0 ? pin.displayMode : (pin.alt === true ? 1 : pin.alt === false ? 0 : null);
-        tr.append(k.el("td", null, dm == null ? "All" : (modes[dm] || ("Mode " + (dm + 1)))));
+        tr.append(k.el("td", null, dm == null ? (modes.length === 2 ? "Both" : "All") : (modes[dm] || ("Mode " + (dm + 1)))));
       }
       return tr;
     }, {wrapClass: "lib-pins-wrap", tableClass: "ui-table"});

@@ -277,11 +277,23 @@ globalThis.WaffleLibraryStore = (() => {
   const usable = b => obj(b) && typeof b.stepText === "string";
   // The model3d slots of a definition: [owner, key] pairs.
   function slots(def) {
-    const out = [], seen = new Set();
-    const add = (o, k) => { if (obj(o) && !seen.has(o) && obj(o[k])) { seen.add(o); out.push([o, k]); } };
+    const out = [], seen = new Map();
+    const add = (o, k) => {
+      if (!o || typeof o !== "object" || !obj(o[k])) return;
+      let keys = seen.get(o);
+      if (keys?.has(k)) return;
+      if (!keys) { keys = new Set(); seen.set(o, keys); }
+      keys.add(k);
+      out.push([o, k]);
+    };
+    const addFp = fp => {
+      if (!obj(fp)) return;
+      add(fp, "model3d");
+      if (Array.isArray(fp.bodyModels)) for (let i = 0; i < fp.bodyModels.length; i++) add(fp.bodyModels, i);
+    };
     add(def, "model3d");
-    add(def?.footprint, "model3d");
-    if (Array.isArray(def?.footprints)) for (const fp of def.footprints) add(fp, "model3d");
+    addFp(def?.footprint);
+    if (Array.isArray(def?.footprints)) for (const fp of def.footprints) addFp(fp);
     return out;
   }
   // Same key order, one key renamed and its value replaced (keeps saved files and diffs tidy).
@@ -364,9 +376,19 @@ globalThis.WaffleLibraryStore = (() => {
     const out = {};
     for (const [k, v] of Object.entries(def || {})) if (!SKIP.has(k)) out[k] = v;
     const model = m3 => { const s = modelSha(m3); const r = rekey(m3, "stepText", "sha256", s); if (!s) delete r.sha256; return r; };
+    const normFp = fp => {
+      if (!obj(fp)) return fp;
+      const hasM = obj(fp.model3d), hasB = Array.isArray(fp.bodyModels);
+      if (!hasM && !hasB) return fp;
+      return {
+        ...fp,
+        ...(hasM ? {model3d: model(fp.model3d)} : {}),
+        ...(hasB ? {bodyModels: fp.bodyModels.map(m => obj(m) ? model(m) : m)} : {})
+      };
+    };
     if (obj(out.model3d)) out.model3d = model(out.model3d);
-    if (obj(out.footprint) && obj(out.footprint.model3d)) out.footprint = {...out.footprint, model3d: model(out.footprint.model3d)};
-    if (Array.isArray(out.footprints)) out.footprints = out.footprints.map(fp => obj(fp) && obj(fp.model3d) ? {...fp, model3d: model(fp.model3d)} : fp);
+    if (obj(out.footprint)) out.footprint = normFp(out.footprint);
+    if (Array.isArray(out.footprints)) out.footprints = out.footprints.map(normFp);
     return out;
   }
   const hashes = new WeakMap();

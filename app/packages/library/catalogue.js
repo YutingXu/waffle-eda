@@ -132,17 +132,20 @@ globalThis.WaffleCatalogue = (() => {
     let r = recs.get(def);
     const version = globalThis.WaffleUndoStore?.definitionVersion?.(def);
     const height = +(def.footprint?.height || def.height || 0);
-    if (r && version === r.version && r.rawSt === def.state && r.descr === def.description && r.rawId === def.id && r.n === def.name && r.v === def.value && r.c === def.category && r.fp === def.footprint && r.sy === def.symbol && r.pa === def.parameters && r.pr === def.prefix && r.pkg === def.package && r.num.height === height) return r;
+    const fpsKey = Array.isArray(def.footprints) ? def.footprints.map(x => x?.name || "").join("\0") : "";
+    if (r && version === r.version && r.rawSt === def.state && r.descr === def.description && r.rawId === def.id && r.n === def.name && r.v === def.value && r.c === def.category && r.fp === def.footprint && r.fps === def.footprints && r.fpsKey === fpsKey && r.sy === def.symbol && r.pa === def.parameters && r.pr === def.prefix && r.pkg === def.package && r.num.height === height) return r;
     built++;
     const f = facets(def), st = lifecycleOf(def), cat = category(def), p = def.parameters && typeof def.parameters === "object" ? def.parameters : {};
     const pins = (def.symbol?.pins || []).map(x => x.name).filter(Boolean);
-    r = {version, rawSt: def.state, state: st, descr: def.description, n: def.name, v: def.value, c: def.category, fp: def.footprint, sy: def.symbol, pa: def.parameters, pr: def.prefix,
+    const altFpRaw = Array.isArray(def.footprints) ? def.footprints.map(x => x?.name).filter(Boolean) : [];
+    const altFpNames = altFpRaw.map(compact).filter(Boolean);
+    r = {version, rawSt: def.state, state: st, descr: def.description, n: def.name, v: def.value, c: def.category, fp: def.footprint, fps: def.footprints, fpsKey, sy: def.symbol, pa: def.parameters, pr: def.prefix,
       pkg: def.package,
-      f, k: {}, cat, group: groupFor(def, cat), name: compact(def.name), fpk: null, prefix: fold(def.prefix), fpName: compact(def.footprint?.name),
+      f, k: {}, cat, group: groupFor(def, cat), name: compact(def.name), fpk: null, prefix: fold(def.prefix), fpName: compact(def.footprint?.name), altFpNames,
       num: {pins: +f.pins || 0, pads: padsOf(def).length, height},
       has: {symbol: !!def.symbol, footprint: !!def.footprint, model: !!(def.model3d || def.footprint?.model3d || def.footprint?.bodies3d?.length), "3d": !!(def.model3d || def.footprint?.model3d || def.footprint?.bodies3d?.length)},
       params: Object.entries(p).filter(([, v]) => typeof v !== "object").map(([k, v]) => [fold(k), compact(v)]),
-      hay: compact([def.name, def.category, cat, def.prefix, def.footprint?.name, ...Object.values(f), def.description,
+      hay: compact([def.name, def.category, cat, def.prefix, def.footprint?.name, ...altFpRaw, ...Object.values(f), def.description,
         ...Object.values(p).filter(v => typeof v !== "object"), ...pins].join(" "))};
     for (const k of FACET_KEYS) r.k[k] = k === "state" ? st : compact(f[k]);
     r.categories = [compact(r.cat), compact(r.group), compact(r.c)];
@@ -177,7 +180,7 @@ globalThis.WaffleCatalogue = (() => {
         const key = m[1], needle = compact(m[2]), field = Object.hasOwn(FIELD, key) ? FIELD[key] : undefined;
         if (field === "pins") tests.push(r => r.k.pins === needle);
         else if (field === "state") tests.push(r => r.state === needle || compact(r.f.state).includes(needle));
-        else if (field === "package") { hints.push([field, needle]); tests.push(r => r.k.package.includes(needle) || r.fpName.includes(needle)); }
+        else if (field === "package") { hints.push([field, needle]); tests.push(r => r.k.package.includes(needle) || r.fpName.includes(needle) || r.altFpNames.some(n => n.includes(needle))); }
         else if (field === "cat") { hints.push([field, needle]); tests.push(r => r.categories.some(c => c.includes(needle))); }
         else if (field === "prefix") tests.push(r => r.prefix.includes(needle));
         else if (field === "id") tests.push(r => r.id.includes(needle));
