@@ -2,7 +2,6 @@
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const {pathToFileURL} = require("node:url");
-const {chromium} = require("../support/playwright.cjs");
 
 const appUrl = pathToFileURL(path.resolve(__dirname, "../../app/index.html")).href;
 
@@ -25,8 +24,7 @@ async function openRulesDialog(page) {
   return dialog;
 }
 
-async function main() {
-  const browser = await chromium.launch(process.env.CHROME ? {executablePath: process.env.CHROME} : {channel: "chrome"});
+module.exports = async function run(browser) {
   const page = await browser.newPage({viewport: {width: 1360, height: 900}});
   const errors = [];
   page.setDefaultTimeout(12000);
@@ -148,6 +146,26 @@ async function main() {
     assert.equal(await scopeInput.inputValue(), 'part where designator = "U1"');
     await page.waitForFunction(() => document.querySelector("dialog[open] .rules-query-count")?.textContent === "1 match");
 
+    // P1-2 regression: typing or accepting a valid query and immediately navigating to Check Selection
+    // (< 50 ms, before 160 ms debounce) and returning to the rule must preserve the edited query.
+    await scopeInput.fill("track where width < 0.8 mm");
+    await dialog.locator('[data-key="checks:"]').click();
+    await dialog.getByRole("heading", {name: "Check Selection"}).waitFor();
+    await dialog.locator(`[data-key="rule:${widthId}"]`).click();
+    await scopeInput.waitFor();
+    assert.equal(await scopeInput.inputValue(), "track where width < 0.8 mm", "typed valid query survives immediate Check Selection navigation");
+
+    await scopeInput.fill("");
+    await scopeInput.pressSequentially("InNet('GN");
+    await popup.waitFor({state: "visible"});
+    await scopeInput.press("Enter");
+    assert.equal(await scopeInput.inputValue(), "InNet('GND')");
+    await dialog.locator('[data-key="checks:"]').click();
+    await dialog.getByRole("heading", {name: "Check Selection"}).waitFor();
+    await dialog.locator(`[data-key="rule:${widthId}"]`).click();
+    await scopeInput.waitFor();
+    assert.equal(await scopeInput.inputValue(), 'object where in net "GND"', "accepted query survives immediate Check Selection navigation");
+
     // Real syntax error sets aria-invalid="true" and blocks Apply (even if clicked before debounce finishes).
     await scopeInput.fill("track where ???");
     await dialog.getByRole("button", {name: "Apply", exact: true}).click();
@@ -251,12 +269,64 @@ async function main() {
     await page.waitForFunction(() => WaffleNavHost.selection().length > 0 || !!WaffleNavHost.highlight());
     await dialog.getByRole("button", {name: "Close", exact: true}).click();
 
+    // 6. P1-1 regression: committed WaffleSignals net classes & diff pairs appear in autocomplete and validate cleanly.
+    await page.evaluate(() => {
+      const h = WaffleNavHost, doc = h.doc(), project = h.project();
+      const nets = [...new Set(doc.items.map(i => i.net).filter(Boolean))];
+      const pos = nets.find(n => n !== "GND") || nets[0];
+      const neg = nets.find(n => n !== "GND" && n !== pos) || "GND";
+      h.edit(() => {
+        WaffleSignals.applyClasses(project, doc, {
+          netClasses: {SignalModelPower: ["GND"]},
+          diffPairs: [{name: "SignalModelDP", positive: pos, negative: neg}],
+          diffPairClasses: {SignalModelHS: ["SignalModelDP"]}
+        });
+      });
+    });
+    assert.equal(await page.evaluate(() => !!WaffleRules.stored(WaffleNavHost.doc(), WaffleNavHost.project())?.netClasses?.SignalModelPower), false);
+    dialog = await openRulesDialog(page);
+    await dialog.locator(`[data-key="rule:${widthId}"]`).click();
+    await dialog.getByRole("combobox", {name: "Where the object matches: object kind"}).selectOption("query");
+    const sigInput = dialog.getByRole("textbox", {name: "Scope query"});
+    const sigPopup = dialog.locator(".ui-select-list[data-completion]").first();
+    await sigInput.fill("");
+    await sigInput.pressSequentially("InNetClass('SignalModelP");
+    await sigPopup.waitFor({state: "visible"});
+    assert.equal(await sigPopup.locator(".ui-select-option[aria-selected='true'] .query-complete-label").textContent(), "SignalModelPower");
+    await sigInput.press("Enter");
+    assert.equal(await sigInput.inputValue(), "InNetClass('SignalModelPower')");
+    await page.waitForFunction(() => {
+      const el = document.querySelector("dialog[open] .rules-query-input");
+      const b = document.querySelector("dialog[open] .rules-query-count");
+      return el?.getAttribute("aria-invalid") === null && b && !b.hidden && /^[1-9]\d* match/.test(b.textContent);
+    });
+    await sigInput.fill("");
+    await sigInput.pressSequentially("InDifferentialPair('SignalModelD");
+    await sigPopup.waitFor({state: "visible"});
+    assert.equal(await sigPopup.locator(".ui-select-option[aria-selected='true'] .query-complete-label").textContent(), "SignalModelDP");
+    await sigInput.press("Enter");
+    assert.equal(await sigInput.inputValue(), "InDifferentialPair('SignalModelDP')");
+    await page.waitForFunction(() => {
+      const el = document.querySelector("dialog[open] .rules-query-input");
+      const b = document.querySelector("dialog[open] .rules-query-count");
+      return el?.getAttribute("aria-invalid") === null && b && !b.hidden && /^[1-9]\d* match/.test(b.textContent);
+    });
+    await dialog.getByRole("button", {name: "Close", exact: true}).click();
+
     assert.deepEqual(errors, [], "No uncaught page errors");
-    console.log("PASS browser-rules-query-ui: dual-syntax autocomplete, live preview, cross-probe, dual-scope, field hints, working classes and butter.query=false");
+    console.log("PASS browser-rules-query-ui: dual-syntax autocomplete, live preview, cross-probe, dual-scope, field hints, signal-model/working classes, immediate nav persistence and butter.query=false");
   } finally {
     await page.close();
-    await browser.close();
   }
-}
+};
 
-main().catch(err => { console.error(err); process.exit(1); });
+if (require.main === module) {
+  require("../support/standalone-chromium.cjs")(
+    () => ({
+      ...(process.env.CHROME ? {executablePath: process.env.CHROME} : {channel: "chrome"}),
+      args: ["--allow-file-access-from-files"]
+    }),
+    browser => module.exports(browser),
+    error => { console.error(error); process.exitCode = 1; }
+  );
+}

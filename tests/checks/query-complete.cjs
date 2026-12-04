@@ -200,6 +200,14 @@ assert.ok(C.suggest("", 0, {...opts, explicit: true}).options.length > 0);
   assert.equal(next, "InDifferentialPairClass('HighSpeed')");
 }
 {
+  const {next} = apply("InxSignal('I2", 13);
+  assert.equal(next, "InxSignal('I2C')");
+}
+{
+  const {next} = apply("InxSignalClass('Crit", 20);
+  assert.equal(next, "InxSignalClass('Critical')");
+}
+{
   // Classic boolean operator after complete term.
   const r = C.suggest("IsTrack A", 9, opts);
   assert.equal(r.options[0].label, "And");
@@ -229,10 +237,15 @@ assert.ok(C.suggest("", 0, {...opts, explicit: true}).options.length > 0);
   assert.equal(apply('track on layer "Inner', 21).next, 'track on layer "Inner 1" ');
 }
 {
-  // Mid-string caret preserves suffix after caret.
+  // Mid-string caret preserves suffix after caret without inserting a double space.
   const full = "IsTr And OnLayer('Top')";
   const {next} = apply(full, 4);
-  assert.equal(next, "IsTrack  And OnLayer('Top')");
+  assert.equal(next, "IsTrack And OnLayer('Top')");
+}
+{
+  const full = 'track in net "GN" and width < 1';
+  const {next} = apply(full, 16);
+  assert.equal(next, 'track in net "GND" and width < 1');
 }
 {
   const r = C.suggest("track where ", 12, {...opts, limit: 4});

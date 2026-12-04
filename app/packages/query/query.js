@@ -1154,7 +1154,10 @@ globalThis.WaffleQuery = (() => {
       project: () => project,
       working: () => working,
       entities,
-      label: (legend ? legend + ": " : "") + "Query suggestions"
+      label: (legend ? legend + ": " : "") + "Query suggestions",
+      onAccept: () => {
+        if (tryBindSync(box.value)) void scheduleValidate(0, {commit: true});
+      }
     }) || null;
 
     function ensureFieldHints() {
@@ -1245,8 +1248,10 @@ globalThis.WaffleQuery = (() => {
         return;
       }
       const cp = globalThis.WaffleCrossProbe ?? await globalThis.WaffleLazy?.need?.("WaffleCrossProbe").catch(() => null);
+      if (disposed || h.project?.() !== project) return;
       if (!cp?.resolveLocal) return;
       if (h.currentId?.() !== doc.id && h.selectDocument) await h.selectDocument(doc.id);
+      if (disposed || h.project?.() !== project) return;
       const hit = cp.resolveLocal(doc, defs || h.defs?.(), target);
       if (!hit) { h.info?.("This object is no longer in " + (doc.name || "this board") + "."); return; }
       if (hit.ids?.length) h.select?.(hit.ids);
@@ -1381,6 +1386,35 @@ globalThis.WaffleQuery = (() => {
       paintPreviewResult(result);
     }
 
+    function buildValidationCtx(raw) {
+      const overlay = workingMatchesCommitted(project, doc, working) ? undefined : workingOverlayRelation(project, doc, defs, working);
+      const baseCtx = doc ? context(project, doc, {defs}) : null;
+      return overlay && doc
+        ? D.context(project, doc, {defs, revision: editorHost?.revision?.(), relation: overlay})
+        : queryContext(raw, baseCtx);
+    }
+
+    function tryBindSync(raw, {emit = true} = {}) {
+      if (disposed || kind.value !== "query" || box.hidden) return false;
+      if (!raw.trim()) return false;
+      const lowered = X.fromClassic(raw, {layer: layerKey});
+      if (!lowered.ok) return false;
+      lastLoweredSource = lowered.scope.source;
+      const original = rule[key];
+      if (lowered.scope.source === original?.source) return true;
+      if (!Q.bind) return false;
+      const bound = Q.bind(lowered.scope, buildValidationCtx(raw));
+      if (!bound?.ok) return false;
+      // Only an accepted text edit may replace its original source and stable target IDs.
+      rule[key] = bound.record;
+      preview.textContent = bound.record.source;
+      if (emit && box.isConnected) {
+        const EventCtor = d.defaultView?.Event || Event;
+        box.dispatchEvent(new EventCtor("change", {bubbles: true}));
+      }
+      return true;
+    }
+
     async function runValidation(requested, raw, {commit = true} = {}) {
       const published = () => !disposed && requested === epoch && raw === box.value && kind.value === "query" && box.isConnected;
       if (!raw.trim()) {
@@ -1400,17 +1434,14 @@ globalThis.WaffleQuery = (() => {
       const original = rule[key];
       const sameSource = lowered.scope.source === original?.source;
       if (!sameSource) setBusy("Checking…");
-      const overlay = workingMatchesCommitted(project, doc, working) ? undefined : workingOverlayRelation(project, doc, defs, working);
-      const baseCtx = doc ? context(project, doc, {defs}) : null;
-      const ctx = overlay && doc
-        ? D.context(project, doc, {defs, revision: editorHost?.revision?.(), relation: overlay})
-        : queryContext(raw, baseCtx);
+      const ctx = buildValidationCtx(raw);
       const prepared = await Q.prepare(lowered.scope, ctx);
       if (!published()) return;
       const translated = X.translateResult(prepared, lowered.map);
       if (!prepared.ok) {
         clearPreview();
-        updateFieldHints(translated, "object");
+        const extractedKind = (/^\s*([a-z]+)/i.exec(lowered.scope.source)?.[1] || "object").toLowerCase();
+        updateFieldHints(translated, extractedKind);
         setError(translated.diagnostics[0]?.message || Q.unavailable());
         return;
       }
@@ -1442,6 +1473,7 @@ globalThis.WaffleQuery = (() => {
       const requested = ++epoch;
       const raw = box.value;
       if (delay <= 0) {
+        if (opts.commit !== false) tryBindSync(raw);
         const p = runValidation(requested, raw, opts);
         pendingRun = p;
         p.finally(() => { if (pendingRun === p) pendingRun = null; });
@@ -1453,6 +1485,7 @@ globalThis.WaffleQuery = (() => {
         setError("Enter a rule scope query.");
         return Promise.resolve();
       }
+      if (opts.commit !== false) tryBindSync(raw);
       setBusy("Checking…");
       countBadge.hidden = true;
       const p = new Promise(resolve => {
@@ -1528,17 +1561,29 @@ globalThis.WaffleQuery = (() => {
       original?.call(kind, e);
       sync();
     };
+    const onBlur = () => {
+      if (disposed || kind.value !== "query" || box.hidden) return;
+      if (debounceTimer) {
+        tryBindSync(box.value);
+        void flush();
+      }
+    };
+    box.addEventListener("blur", onBlur);
     box.oninput = () => { void scheduleValidate(DEBOUNCE_MS, {commit: true}); };
     sync();
 
     function dispose() {
       if (disposed) return;
+      if (debounceTimer && kind.value === "query" && !box.hidden) {
+        tryBindSync(box.value, {emit: false});
+      }
       disposed = true;
       clearTimeout(debounceTimer);
       debounceTimer = 0;
       epoch++;
       previewAC?.abort();
       previewAC = null;
+      box.removeEventListener("blur", onBlur);
       completer?.dispose();
       fieldHints?.dispose();
       fieldHints = null;

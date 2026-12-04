@@ -3111,24 +3111,35 @@ globalThis.WaffleRules = (() => {
       );
       pane.append(tools);
       const table=el("table",null,"ui-table rules-table rules-checks-table"),thead=el("thead"),hr=el("tr"),tbody=el("tbody");
-      for(const [h,cls] of [["Check / Rule Type"],["Category"],["Active Rules","rules-col-center"],["Online","rules-col-center"],["Batch","rules-col-center"]]){
+      for(const [h,cls] of [["Check / Rule Type"],["Active Rules","rules-col-center"],["Online","rules-col-center"],["Batch","rules-col-center"]]){
         const th=el("th",h);if(cls)th.className=cls;hr.append(th);
       }
       thead.append(hr);table.append(thead,tbody);
       const courtyardOff=!optedIn("courtyard",{});
-      const addRow=({type,title,category,help,builtin})=>{
+      const addRow=({type,title,help,builtin})=>{
         const batchOnly=BATCH_ONLY.has(type);
         const rowMuted=()=>isBatchExcluded(type)&&(batchOnly||isOnlineExcluded(type));
         const tr=el("tr",null,rowMuted()?"is-muted":"");
         const nameCell=el("td");
         if(builtin){
           const label=el("span",title);if(help)label.title=help;nameCell.append(label);
-          if(type==="courtyard"&&courtyardOff)nameCell.append(el("span","Off in Preferences › Design Checks","rules-check-note"));
+          if(type==="courtyard"&&courtyardOff){
+            if(globalThis.WafflePrefs?.open||globalThis.WaffleLazy?.modules?.().includes("WafflePrefs")){
+              const note=el("div",null,"rules-check-note");
+              const prefBtn=button("Off in Preferences › Design Checks",safe(async()=>{
+                const prefs=globalThis.WafflePrefs||await globalThis.WaffleLazy?.need?.("WafflePrefs");
+                prefs?.open?.("checks");
+              }));
+              prefBtn.dataset.variant="quiet";prefBtn.dataset.size="sm";
+              note.append(prefBtn);nameCell.append(note);
+            }else{
+              nameCell.append(el("span","Off in Preferences › Design Checks","rules-check-note"));
+            }
+          }
         }else{
           nameCell.append(button(title,()=>select({kind:"type",type},true),"rules-link"));
         }
-        const catCell=el("td",category);
-        const activeCell=el("td",builtin?"Built-in":String(rulesOf(type).filter(r=>ruleActive(working,r)).length),"rules-col-center rules-priority-col");
+        const activeCell=el("td",builtin?"Built-in":String(rulesOf(type).filter(r=>ruleActive(working,r)&&extras.get(r.id)?.severity!=="off").length),"rules-col-center rules-priority-col");
         const onlineCell=el("td",null,"rules-col-center");
         if(batchOnly){
           const box=el("label",null,"ui-checkbox-row rules-check-batch-only");
@@ -3148,16 +3159,16 @@ globalThis.WaffleRules = (() => {
         bcb.setAttribute("aria-label",title+" Batch DRC");
         bcb.onchange=()=>{if(bcb.checked)checkSel.batch.delete(type);else checkSel.batch.add(type);tr.classList.toggle("is-muted",rowMuted());paintTree();};
         batchCell.append(bcb);
-        tr.append(nameCell,catCell,activeCell,onlineCell,batchCell);
+        tr.append(nameCell,activeCell,onlineCell,batchCell);
         tbody.append(tr);
       };
       const addGroup=(heading,rows)=>{
         if(!rows.length)return;
-        const gtr=el("tr",null,"rules-checks-group"),gtd=el("td",heading);gtd.colSpan=5;gtr.append(gtd);tbody.append(gtr);
+        const gtr=el("tr",null,"rules-checks-group"),gtd=el("td",heading);gtd.colSpan=4;gtr.append(gtd);tbody.append(gtr);
         for(const r of rows)addRow(r);
       };
       for(const category of CATEGORIES){
-        const rows=CHECKABLE_TYPES.filter(t=>TYPES[t].category===category).map(t=>({type:t,title:TYPES[t].title,category,builtin:false}));
+        const rows=CHECKABLE_TYPES.filter(t=>TYPES[t].category===category).map(t=>({type:t,title:TYPES[t].title,builtin:false}));
         addGroup(category,rows);
       }
       addGroup("Built-in Checks",BUILTIN_CHECKS.map(c=>({...c,builtin:true})));
@@ -3276,19 +3287,32 @@ globalThis.WaffleRules = (() => {
       };
       value.onchange=()=>{r[key]=records.selector(kind.value,value.value);preview.textContent=scopeQuery(r[key]);};
       fill();const row=el("div",null,"rules-scope-row");row.append(kind,value);
-      const scopeEntities=()=>({
-        nets:netList(),
-        netClasses:builtin("All Nets",Object.keys(working.netClasses||{})),
-        diffPairs:(working.diffPairs||[]).map(p=>p.name),
-        diffPairClasses:builtin("All Differential Pairs",Object.keys(working.diffPairClasses||{})),
-        layers:[...copperLayers,...otherLayers],
-        components,
-        componentClasses:builtin("All Components",componentClassNames),
-        signals:signalNames.signals,
-        tags:signalNames.tags,
-        rooms:(doc.rooms||[]).map(x=>x.name).filter(Boolean),
-        polygons:[...new Set((doc.items||[]).filter(i=>i.kind==="polygon"&&i.name).map(i=>i.name))]
-      });
+      const scopeEntities=()=>{
+        let eff=null;try{eff=effective(doc,project);}catch{eff=null;}
+        const mergeNames=(...lists)=>{
+          const seen=new Set(),out=[];
+          for(const list of lists)for(const raw of list||[]){
+            if(typeof raw!=="string")continue;
+            const v=raw.trim(),k=v.toLowerCase();
+            if(!k||seen.has(k))continue;
+            seen.add(k);out.push(v);
+          }
+          return out;
+        };
+        return {
+          nets:mergeNames(netList(),Object.values(eff?.netClasses||{}).flat(),(eff?.diffPairs||[]).flatMap(p=>[p?.positive,p?.negative])),
+          netClasses:builtin("All Nets",mergeNames(Object.keys(eff?.netClasses||{}),Object.keys(working.netClasses||{}))),
+          diffPairs:mergeNames((eff?.diffPairs||[]).map(p=>p?.name),(working.diffPairs||[]).map(p=>p?.name)),
+          diffPairClasses:builtin("All Differential Pairs",mergeNames(Object.keys(eff?.diffPairClasses||{}),Object.keys(working.diffPairClasses||{}))),
+          layers:[...copperLayers,...otherLayers],
+          components,
+          componentClasses:builtin("All Components",componentClassNames),
+          signals:signalNames.signals,
+          tags:signalNames.tags,
+          rooms:(doc.rooms||[]).map(x=>x.name).filter(Boolean),
+          polygons:[...new Set((doc.items||[]).filter(i=>i.kind==="polygon"&&i.name).map(i=>i.name))]
+        };
+      };
       const ctrl=globalThis.WaffleQuery?.scopeField?.({row,kind,value,preview,rule:r,key,scopeQuery,project,doc,defs:ctx.defs,working,entities:scopeEntities,host:globalThis.WaffleNavHost,legend});
       if(ctrl)scopeControllers.push(ctrl);
       fs.append(row,el("span","Query","rules-field-label"),preview);return fs;
@@ -3675,8 +3699,10 @@ globalThis.WaffleRules = (() => {
         const originalSet=sources===openedSources&&JSON.stringify(normalize(working))===baseline&&JSON.stringify([...extras])===extrasBase;
         const r=replaceWithSource(working,sources,sourceView());
         for(const [id,record] of r.origins)extras.set(id,{boards:[doc.id],origin:{kind:"import",tool:"Altium",board:doc.id,record}});
-        const selFromSource=sourceCheckSelection(sourceView());
-        if(selFromSource)checkSel=readCheckSel(selFromSource);
+        if(sources===openedSources){
+          const selFromSource=sourceCheckSelection(sourceView());
+          if(selFromSource)checkSel=readCheckSel(selFromSource);
+        }
         sourceAdoption=originalSet&&r.converted?{rules:JSON.stringify(normalize(working)),extras:JSON.stringify([...extras])}:null;
         status.textContent=r.converted+" of "+r.total+" source rules converted. "+r.types+" rule types replaced.";paintTree();paintPane();
       }),button("Export source .RUL",safe(async()=>{await ctx.exportFile((doc.name||"Board").replace(/[\\/:*?"<>|]/g,"-")+".RUL",D.write(sources));})));
@@ -3732,7 +3758,7 @@ globalThis.WaffleRules = (() => {
     async function store(){
       const ui=globalThis.WaffleNumericFields;
       if(ui?.pending(d) && !await ui.flush(d))return false;
-      for(const ctrl of scopeControllers)if(ctrl?.flush)await ctrl.flush();
+      for(const ctrl of [...scopeControllers])if(ctrl?.flush)await ctrl.flush();
       // Accepting the source rules re-signs the stored copper under them: their scopes need the compiler.
       if(sourceAdoption&&!globalThis.WaffleDesignQuery&&globalThis.WaffleLazy?.need)await WaffleLazy.need("WaffleDesignQuery");
       const invalidScope=d.querySelector(".rules-query-input:not([hidden]):invalid");
@@ -3894,6 +3920,7 @@ globalThis.WaffleRules = (() => {
       const f=await ctx.pickFile([".waffle-rules",".rul"]);if(!f)return;
       await loadRuleFile(f);
     })),button("Export rules",safe(async()=>{
+      for(const ctrl of [...scopeControllers])if(ctrl?.flush)await ctrl.flush();
       const data=normalize(working);validate(data);
       await ctx.exportFile((project.name||"Board").replace(/[\\/:*?"<>|]/g,"-")+".waffle-rules",JSON.stringify(data,null,2));
     })),button("Apply & run DRC",safe(async()=>{

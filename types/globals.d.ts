@@ -878,6 +878,7 @@ declare var WaffleProjectTree: WaffleGen<"WaffleProjectTree">; // app/project-tr
 declare var WaffleProjectWindows: WaffleGen<"WaffleProjectWindows">; // app/project-windows.js
 declare var WaffleProposal: WaffleGen<"WaffleProposal">; // app/proposal.js
 declare var WaffleQuery: WaffleGen<"WaffleQuery">; // app/query.js
+declare var WaffleQueryComplete: WaffleGen<"WaffleQueryComplete">; // app/packages/query/query-complete.js
 declare var WaffleQueryExchange: WaffleGen<"WaffleQueryExchange">; // app/query-exchange.js
 declare var WaffleQueryFields: WaffleGen<"WaffleQueryFields">; // app/query-fields.js
 declare var WaffleQueryFieldUI: WaffleGen<"WaffleQueryFieldUI">; // app/query-field-ui.js

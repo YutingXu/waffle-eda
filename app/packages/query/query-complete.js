@@ -41,6 +41,8 @@ globalThis.WaffleQueryComplete = (() => {
     withinroom: "rooms",
     insignal: "signals",
     insignalname: "signals",
+    inxsignal: "signals",
+    inxsignalclass: "tags",
     hastag: "tags",
     intag: "tags",
     innamedpolygon: "polygons",
@@ -240,6 +242,13 @@ globalThis.WaffleQueryComplete = (() => {
     const before = text.slice(0, pos), after = text.slice(pos);
     const limit = opts.limit ?? 10;
     const explicit = !!opts.explicit;
+    const finish = (start, end, options) => {
+      if (!options.length) return null;
+      if (text[end] === " ") {
+        options = options.map(o => o.insert.endsWith(" ") ? {...o, insert: o.insert.slice(0, -1)} : o);
+      }
+      return {start, end, options};
+    };
 
     // 1. Classic / Altium function argument: InNet('GN, InNetClass('Pow, OnLayer('To, etc.
     const fnMatch = /([A-Za-z_][A-Za-z0-9_]*)\s*\(\s*(?:(['"])([^'"]*)|([A-Za-z0-9_.*+\-/]*))$/.exec(before);
@@ -264,8 +273,7 @@ globalThis.WaffleQueryComplete = (() => {
           allowContains: true,
           keepExact: !hasCloseQuote || !hasCloseParen
         }));
-        const options = rankAndFilter(items, prefix, limit);
-        return options.length ? {start, end, options} : null;
+        return finish(start, end, rankAndFilter(items, prefix, limit));
       }
       return null;
     }
@@ -295,8 +303,7 @@ globalThis.WaffleQueryComplete = (() => {
           keepExact: !hasCloseQuote
         });
       }
-      const options = rankAndFilter(items, prefix, limit);
-      return options.length ? {start, end, options} : null;
+      return finish(start, end, rankAndFilter(items, prefix, limit));
     }
 
     // Do not pop up keyword/identifier completions inside arbitrary string literals.
@@ -314,8 +321,7 @@ globalThis.WaffleQueryComplete = (() => {
       if (!word && !explicit) return null;
       const kinds = nativeKindsList().map(k => ({label: k, insert: k + " ", detail: "kind", syntax: "native"}));
       const classic = classicCandidates(classicNames());
-      const options = rankAndFilter([...kinds, ...classic], word, limit);
-      return options.length ? {start, end, options} : null;
+      return finish(start, end, rankAndFilter([...kinds, ...classic], word, limit));
     }
 
     // Detect whether the expression started with a native Design Query kind.
@@ -331,29 +337,25 @@ globalThis.WaffleQueryComplete = (() => {
       // Right after "in" -> membership family names.
       if (prevLower === "in") {
         const items = NATIVE_IN_FAMILIES.map(f => ({label: f, insert: f + " ", detail: "relation", syntax: "native"}));
-        const options = rankAndFilter(items, word, limit);
-        return options.length ? {start, end, options} : null;
+        return finish(start, end, rankAndFilter(items, word, limit));
       }
       // Right after "on" -> "layer".
       if (prevLower === "on") {
         const items = [{label: "layer", insert: "layer ", detail: "relation", syntax: "native"}];
-        const options = rankAndFilter(items, word, limit);
-        return options.length ? {start, end, options} : null;
+        return finish(start, end, rankAndFilter(items, word, limit));
       }
       // Right after where / and / or / not / ( -> fields + relation/not keywords.
       if (["where", "and", "or", "not", "("].includes(prevLower) || trimmed.endsWith("(")) {
         const fields = fieldCandidates(opts.project, headLower, word);
         const rels = NATIVE_CLAUSE_RELATIONS.map(k => ({label: k, insert: k + " ", detail: "keyword", syntax: "native"}));
-        const options = rankAndFilter([...fields, ...rels], word, limit);
-        return options.length ? {start, end, options} : null;
+        return finish(start, end, rankAndFilter([...fields, ...rels], word, limit));
       }
       // After kind or after a complete clause: only show when typing a word or explicitly requested.
       if (!word && !explicit) return null;
       const hasWhere = /\bwhere\b/i.test(trimmed);
       const kws = (hasWhere ? NATIVE_KEYWORDS.filter(k => k !== "where") : NATIVE_KEYWORDS)
         .map(k => ({label: k, insert: k + " ", detail: "keyword", syntax: "native"}));
-      const options = rankAndFilter(kws, word, limit);
-      return options.length ? {start, end, options} : null;
+      return finish(start, end, rankAndFilter(kws, word, limit));
     }
 
     // 3b. Classic / Altium syntax.
@@ -361,13 +363,11 @@ globalThis.WaffleQueryComplete = (() => {
     const prevClassicLower = prevClassic.toLowerCase();
     const afterConnector = ["and", "or", "not", "&&", "||", "!", "("].includes(prevClassicLower) || trimmed.endsWith("(");
     if (afterConnector) {
-      const options = rankAndFilter(classicCandidates(classicNames()), word, limit);
-      return options.length ? {start, end, options} : null;
+      return finish(start, end, rankAndFilter(classicCandidates(classicNames()), word, limit));
     }
     if (!word && !explicit) return null;
     const ops = CLASSIC_OPERATORS.map(op => ({label: op, insert: op + " ", detail: "operator", syntax: "classic"}));
-    const options = rankAndFilter(ops, word, limit);
-    return options.length ? {start, end, options} : null;
+    return finish(start, end, rankAndFilter(ops, word, limit));
   }
 
   function attach(input, options = {}) {
