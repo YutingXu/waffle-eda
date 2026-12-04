@@ -116,11 +116,12 @@ globalThis.WaffleSchObjectTools = (() => {
       case "sch-sync-entries": {
         const s = c.selected?.(), child = s?.kind === "sheetsymbol" && project.documents.find(d => d.id === s.sheet);
         if (!child) {c.info("Select a sheet symbol whose child sheet exists."); return;}
-        let r; c.edit(() => {r = syncEntries(s, child, doc, c.defs?.());});
+        // The symbol grows and the wires on its entries follow: any object of this sheet, and nothing outside it.
+        let r; c.edit(() => {r = syncEntries(s, child, doc, c.defs?.());}, undefined, () => [{doc, items: doc.items}]);
         c.info((r.added.length ? "Added " + r.added.join(", ") + ". " : "Entries match the child's ports. ") + (r.unmatched.length ? "No port for " + r.unmatched.join(", ") + "." : ""));
         return;
       }
-      case "sch-hop-overs": c.edit(() => {if (doc.hopOvers) delete doc.hopOvers; else doc.hopOvers = true;}); c.info(doc.hopOvers ? "Hop-overs on" : "Hop-overs off"); return;
+      case "sch-hop-overs": c.edit(() => {if (doc.hopOvers) delete doc.hopOvers; else doc.hopOvers = true;}, undefined, [{doc, items: [], fields: ["hopOvers"]}]); c.info(doc.hopOvers ? "Hop-overs on" : "Hop-overs off"); return;
     }
   }
   // A bus entry meets the nearest bus: the cursor's end turns (keeping the user's angle when it

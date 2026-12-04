@@ -141,7 +141,7 @@ globalThis.WaffleTouchPrecision = (() => {
     function place() {
       if (!plan || !current()) return;
       let placed;
-      h.edit(() => { placed = plan.commit(at); });
+      h.edit(() => { placed = plan.commit(at); }, undefined, () => [{doc, items: placed}, {library: true}, {fields: true}]);
       h.select(placed);
     }
     const gesture = {
