@@ -3496,7 +3496,33 @@ void main(){
     for (const f of store.map.values()) freeOneCamFbo(gl, f);
     store.map.clear();
     if (store.blankTex) { gl.deleteTexture(store.blankTex); store.blankTex = null; }
+    if (store.negQuad) {
+      gl.deleteBuffer(store.negQuad.vbo);
+      gl.deleteVertexArray(store.negQuad.vao);
+      store.negQuad = null;
+    }
     store.bytes = 0;
+  }
+  function camNegQuad(gl, store, bounds) {
+    let q = store.negQuad;
+    if (!q) {
+      const vao = gl.createVertexArray(), vbo = gl.createBuffer();
+      gl.bindVertexArray(vao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+      gl.bufferData(gl.ARRAY_BUFFER, 32, gl.DYNAMIC_DRAW);
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+      gl.bindVertexArray(null);
+      q = store.negQuad = {vao, vbo, data: new Float32Array(8)};
+    }
+    const d = q.data;
+    d[0] = bounds[0]; d[1] = -bounds[3];
+    d[2] = bounds[2]; d[3] = -bounds[3];
+    d[4] = bounds[0]; d[5] = -bounds[1];
+    d[6] = bounds[2]; d[7] = -bounds[1];
+    gl.bindBuffer(gl.ARRAY_BUFFER, q.vbo);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, d);
+    return q.vao;
   }
   function camBlankTex(gl, store) {
     if (store.blankTex) return store.blankTex;
@@ -3607,7 +3633,7 @@ void main(){
     if (u.u_scale) gl.uniform1f(u.u_scale, scalePx);
     if (u.u_kinds) gl.uniform4f(u.u_kinds, 1, 1, 1, 1);
   }
-  function rasterizeCamLayer(gl, prog, fbo, entry, uCam, scalePx, w, h) {
+  function rasterizeCamLayer(gl, prog, fbo, entry, uCam, scalePx, w, h, negOpts = null) {
     gl.bindFramebuffer(gl.FRAMEBUFFER, fbo.drawFb);
     gl.viewport(0, 0, w, h);
     gl.disable(gl.SCISSOR_TEST);
@@ -3621,7 +3647,7 @@ void main(){
     gl.clear(gl.COLOR_BUFFER_BIT | gl.STENCIL_BUFFER_BIT);
     gl.enable(gl.BLEND);
     gl.blendEquation(gl.FUNC_ADD);
-    for (const run of entry.runs) {
+    for (const run of entry?.runs || []) {
       gl.blendFunc(run.dark ? gl.ONE : gl.ZERO, gl.ONE_MINUS_SRC_ALPHA);
       if (run.seg.n) {
         const p = prog.seg, u = p.u;
@@ -3666,6 +3692,20 @@ void main(){
           gl.disable(gl.STENCIL_TEST);
         }
       }
+    }
+    if (negOpts?.negative && negOpts.store && negOpts.bounds) {
+      const p = prog.fan, u = p.u;
+      gl.useProgram(p.p);
+      setCamCommonUniforms(gl, u, uCam, scalePx, w, h);
+      gl.uniform4f(u.u_rgba, 1, 1, 1, 1);
+      gl.disable(gl.STENCIL_TEST);
+      gl.disable(gl.CULL_FACE);
+      gl.colorMask(true, true, true, true);
+      gl.enable(gl.BLEND);
+      gl.blendEquation(gl.FUNC_ADD);
+      gl.blendFunc(gl.ONE_MINUS_DST_ALPHA, gl.ZERO);
+      gl.bindVertexArray(camNegQuad(gl, negOpts.store, negOpts.bounds));
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     }
     if (fbo.msaaFb) {
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, fbo.msaaFb);
@@ -3937,7 +3977,7 @@ void main(){
         const w = canvas.width, h = canvas.height;
         if (w > surf.maxW || h > surf.maxH || !syncBacking(w, h)) { hideCamSurface(surf); return false; }
         surf.lastDraw = {kind: "render", layers, cam, options};
-        const dpr = cam.dpr || 1, k = cam.scale * dpr, uCam = [cam.cx, -cam.cy, k, 1];
+        const dpr = cam.dpr || 1, k = cam.scale * dpr, uCam = [cam.cx, -cam.cy, k, cam.flipped ? -1 : 1];
         const fbo = ensureCamFbo(surf.fbos, gl, "layerFbo", w, h);
         if (!fbo) { hideCamSurface(surf); return false; }
         beginCamFrame(gl); framed = true;
@@ -3952,11 +3992,13 @@ void main(){
         for (const layer of layers || []) {
           if (layer?.visible === false) continue;
           const shapes = layer?.shapes || layer?.entry?.shapes;
-          if (!shapes?.length) continue;
+          const negative = !!layer?.negative;
+          const bounds = layer?.bounds || options.bounds || null;
+          if (!shapes?.length && !(negative && bounds)) continue;
           const alpha = (layer.opacity ?? 1) * globalAlpha;
           if (alpha <= 0) continue;
-          const entry = compileCamEntry(gl, shapes);
-          const tex = rasterizeCamLayer(gl, surf.prog, fbo, entry, uCam, k, w, h);
+          const entry = shapes?.length ? compileCamEntry(gl, shapes) : null;
+          const tex = rasterizeCamLayer(gl, surf.prog, fbo, entry, uCam, k, w, h, negative ? {negative: true, bounds, store: surf.fbos} : null);
           gl.bindFramebuffer(gl.FRAMEBUFFER, null);
           gl.viewport(0, 0, w, h);
           drawCamLayerCopy(gl, surf.prog, surf.empty, tex, layer.color || "#ffffff", alpha, w, h);
@@ -3981,7 +4023,7 @@ void main(){
         const w = canvas.width, h = canvas.height;
         if (w > surf.maxW || h > surf.maxH || !syncBacking(w, h)) { hideCamSurface(surf); return false; }
         surf.lastDraw = {kind: "diff", pair, cam, options};
-        const dpr = cam.dpr || 1, k = cam.scale * dpr, uCam = [cam.cx, -cam.cy, k, 1];
+        const dpr = cam.dpr || 1, k = cam.scale * dpr, uCam = [cam.cx, -cam.cy, k, cam.flipped ? -1 : 1];
         const bg = rgb(options.bg || "#000000");
         const shapesA = pair?.a?.shapes, shapesB = pair?.b?.shapes;
         const fboA = shapesA?.length ? ensureCamFbo(surf.fbos, gl, "diffFboA", w, h) : null;

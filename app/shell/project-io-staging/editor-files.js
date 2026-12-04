@@ -17,6 +17,39 @@ globalThis.WaffleEditorFiles = (() => {
   });
   const nativeMemberSuffixes = Object.freeze([".wpcb",".wsch",".wlib",".wdraw",".wpanel"]);
   const nativeMemberName = name => nativeMemberSuffixes.includes(/\.[^.]+$/.exec(name ?? "")?.[0].toLowerCase());
+  const CAM_EXT = /\.(?:gbr|gtl|gbl|gto|gbo|gts|gbs|gtp|gbp|gko|gm\d+|gml|gd\d+|gp\d+|g\d+|drl|xln|ncd)$/i;
+  const CAM_DOC_IGNORE = /(?:report|readme|notes|summary|manifest|bom|cpl|pos|pick|license|changelog)/i;
+  async function sniffCamText(file) {
+    if (!file || !/\.txt$/i.test(file.name || "") || CAM_DOC_IGNORE.test(file.name || "")) return false;
+    try {
+      const slice = typeof file.slice === "function" ? await file.slice(0, 4096).arrayBuffer() : await file.arrayBuffer();
+      const head = new TextDecoder().decode(new Uint8Array(slice).subarray(0, 4096));
+      return /^\s*M48\b/m.test(head) || /^\s*(?:METRIC|INCH)(?:,(?:LZ|TZ))?/m.test(head) || /^T\d+.*C[\d.]+/m.test(head)
+        || /^%FS|^%MO(?:MM|IN)\*%|%TF\.FileFunction|%ADD\d+/m.test(head);
+    } catch { return false; }
+  }
+  async function isCamSelection(selection) {
+    if (!selection?.length) return false;
+    const hasCamExt = selection.some(f => CAM_EXT.test(f?.name || ""));
+    if (hasCamExt) {
+      return selection.every(f => CAM_EXT.test(f?.name || "") || /\.(?:txt|zip)$/i.test(f?.name || ""));
+    }
+    if (selection.every(f => /\.txt$/i.test(f?.name || ""))) {
+      for (const f of selection) if (await sniffCamText(f)) return true;
+    }
+    return false;
+  }
+  async function openInGerberViewer(items, {host, info, title, source, zipBytes, zipName}) {
+    const viewer = await WaffleLazy.need("WaffleGerberViewer");
+    const standalone = host.isStarter?.() === true;
+    const opts = zipBytes
+      ? {zip: zipBytes, name: zipName || title || "package.zip", standalone, title: title || zipName || "Gerber Viewer", source: source || zipName}
+      : {files: items, standalone, title: title || "Gerber Viewer", source};
+    const inst = await viewer.open(opts);
+    const count = inst?.layers?.()?.length || 0;
+    info(count ? `Opened ${count} fabrication layer${count === 1 ? "" : "s"} in Gerber Viewer` : "Opened Gerber Viewer");
+    return true;
+  }
   function nativeFiles(rows) {
     if (!Array.isArray(rows) || rows.length !== 1) throw Error("Add one Waffle document or component file at a time.");
     return rows.map(({name,data,nativeCopy}) => {
@@ -390,10 +423,39 @@ globalThis.WaffleEditorFiles = (() => {
       if (options.directories?.some(nativeMemberName)) throw Error("A Waffle document must be a regular file, not a folder.");
       if (!first) return false;
       progress = openProgress(selection,info);
+      if (!first.folderProject && !options.into && await isCamSelection(selection)) {
+        const items = [];
+        for (const file of selection) {
+          options.current?.();
+          if (/\.txt$/i.test(file.name) && CAM_DOC_IGNORE.test(file.name)) continue;
+          items.push({name: file.name, data: new Uint8Array(await file.arrayBuffer())});
+        }
+        options.current?.();
+        const title = selection.length === 1 ? selection[0].name : "Gerber Viewer";
+        const source = selection.map(f => f.name).join(", ");
+        const opened = await openInGerberViewer(items, {host, info, title, source});
+        native?.finishedOpening?.(opened);
+        return opened;
+      }
       if (first.folderProject || selection.length === 1 && /\.zip$/i.test(first.name) && !options.into) {
         if (options.into || selection.length !== 1) throw Error("Open one Waffle project folder with File › Open.");
-        const opened = first.folderProject ? await openFolder(first.memberPath ? {...first.folderProject,memberPath:first.memberPath} : first.folderProject) :
-          await (await WaffleLazy.need("WaffleProjectArchiveUI")).open(first,{host,openFolder,signal:options.signal});
+        let opened;
+        if (first.folderProject) {
+          opened = await openFolder(first.memberPath ? {...first.folderProject,memberPath:first.memberPath} : first.folderProject);
+        } else {
+          try {
+            opened = await (await WaffleLazy.need("WaffleProjectArchiveUI")).open(first,{host,openFolder,signal:options.signal});
+          } catch (zipError) {
+            if (zipError?.name === "AbortError" || ["cancelled","stale_target"].includes(zipError?.code)) throw zipError;
+            const bytes = new Uint8Array(await first.arrayBuffer());
+            options.current?.();
+            await WaffleLazy.need(["WaffleImportFormats", "WaffleGerberParser"]);
+            let camFiles = [];
+            try { camFiles = globalThis.WaffleGerberParser.extractArchive(bytes); } catch { camFiles = []; }
+            if (!camFiles.length) throw zipError;
+            opened = await openInGerberViewer(camFiles, {host, info, title: first.name, source: first.name});
+          }
+        }
         const session = first.memberPath && host.folderProject?.();
         if (opened && session?.openedMember?.kind === "library") {
           const UI = await WaffleLazy.need("WaffleNativeMemberUI");
