@@ -783,8 +783,8 @@ globalThis.WaffleUndoStore = (() => {
   // that left, and items appended at the end. null when the list does not bear that out (an item
   // put in the middle, a reorder, an item that left without being named): structure() then compares
   // the whole list.
-  function declaredStructure(n, named) {
-    const R = n.refs, v = n.ref, N = R.length, M = v.length, at = [];
+  function declaredStructure(n, named, v = n.ref) {
+    const R = n.refs, N = R.length, M = v.length, at = [];
     for (const h of named) { const i = place(n, h); if (i >= 0) at.push(i); }
     at.sort((a, b) => a - b);
     const removed = [], inserted = [];
@@ -806,6 +806,23 @@ globalThis.WaffleUndoStore = (() => {
       inserted.push([j, v[j], null]);
     }
     return {removed, inserted};
+  }
+  // What an edit did to a document's list, asked before the edit is recorded, from the items it names
+  // (settle in pcb-edit.js reads it to know which named objects have left the board). [[object, here,
+  // fresh]]: every named object the list had or gained, whether it is there now, and whether the edit
+  // added it. null: the journal cannot say from the names alone.
+  function declaredItems(doc, named) {
+    const L = root?.kids.get("documents"), d = L?.t === "l" ? L.vals[L.refs.indexOf(doc)] : null, n = d?.kids?.get("items");
+    if (!n || n.t !== "a" || !Array.isArray(doc.items)) return null;
+    const told = declaredStructure(n, named, doc.items);
+    if (!told) return null;
+    const gone = new Set(told.removed.map(r => r[1])), seen = new Set(), items = [];
+    for (const h of named) {
+      const i = place(n, h), e = i >= 0 ? n.refs[i] : null;
+      if (e && !seen.has(e)) { seen.add(e); items.push([e, !gone.has(e), false]); }
+    }
+    for (const r of told.inserted) if (isObj(r[1])) items.push([r[1], true, true]);
+    return {items};
   }
   function structure(n, out, named) {
     const R = n.refs, v = n.ref, N = R.length, M = v.length;
@@ -1986,7 +2003,7 @@ globalThis.WaffleUndoStore = (() => {
   const encode = (p, meta = {}) => meta.live ? live() : mark(p, meta);
   const decode = (s, here) => here ? root?.ref ?? pending : rollback(s);
   return Object.freeze({mark, checkpoint, jump, adopt, rollback, reject, touch, record, sync: p => sync(p), discard, encode, decode, tableCellEdit,tableItemSnapshot,
-    root: () => root?.ref ?? pending, changes,changeSummary, changed, recordedChanges, recordedSides, changedSides, documentKeyVersions, itemEdits, onlyRecordedItemUpdates, orderedItemChanges, documentItems, trackOverview, documentVersions, projectDocumentVersions, verifiedDocumentVersion, verifiedDocumentVersions, sheetEntry, duringEdit, hierarchyVersion, definitionVersion, familyVersion: () => familyVersion, unchanged, live, timeline, project, viewState, libraryAt, reviewMark, sinceReview, peerPatch, preserveLine, motion, find, fork: f => discard(f),
+    root: () => root?.ref ?? pending, changes,changeSummary, changed, recordedChanges, recordedSides, declaredItems, changedSides, documentKeyVersions, itemEdits, onlyRecordedItemUpdates, orderedItemChanges, documentItems, trackOverview, documentVersions, projectDocumentVersions, verifiedDocumentVersion, verifiedDocumentVersions, sheetEntry, duringEdit, hierarchyVersion, definitionVersion, familyVersion: () => familyVersion, unchanged, live, timeline, project, viewState, libraryAt, reviewMark, sinceReview, peerPatch, preserveLine, motion, find, fork: f => discard(f),
     action(id) { action = id ? {id: String(id), at: now()} : null; },
     current: () => liveAct, branches: () => branches.slice(),
     stats: () => ({bytes: bytes(), budget: budget(), records: log.length, branches: branches.length, shadow: shadowBytes, ...vs, warm}),

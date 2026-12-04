@@ -1367,10 +1367,12 @@ globalThis.WaffleRules = (() => {
   // Teardrops (teardrops.js) that no longer belong to the track and the pad or via
   // they were made for: either is gone, changed net or layer, or moved away.
   // Returns [{id, reason, at, layer, net, locked}].
-  function staleTeardrops(doc,defs){
-    const drops=(doc.items||[]).filter(i=>i.kind==="graphic"&&i.teardrop===true);
+  // o.drops, o.byId: the teardrops to check and a lookup of the board's objects by id, from a caller
+  // that keeps both (pcb-edit.js after an edit); otherwise the board is read.
+  function staleTeardrops(doc,defs,o){
+    const drops=o?.drops||(doc.items||[]).filter(i=>i.kind==="graphic"&&i.teardrop===true);
     if(!drops.length)return [];
-    const byId=new Map(doc.items.map(i=>[i.id,i])),out=[];
+    const byId=o?.byId||new Map(doc.items.map(i=>[i.id,i])),out=[];
     for(const t of drops){
       const reason=teardropFault(t,byId,defs);
       if(reason)out.push({id:t.id,reason,at:Array.isArray(t.points?.[0])?t.points[0].slice():null,layer:t.layer,net:t.net||"",locked:t.locked===true});
