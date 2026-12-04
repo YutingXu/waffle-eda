@@ -554,7 +554,8 @@ globalThis.WaffleLibraryInspector = (() => {
   function buildPinsTable(def) {
     const k = K(), pins = def?.symbol?.pins || [];
     if (!pins.length) return k.empty({text: "This component has no symbol pins."});
-    const gated = (def.symbol?.parts || 1) > 1, alternate = !!def.symbol?.alternate && pins.some(p => p.alt != null), mapped = !!def.pinMap;
+    const gated = (def.symbol?.parts || 1) > 1, modes = globalThis.Waffle?.displayModesOf ? Waffle.displayModesOf(def.symbol) : (def.symbol?.displayModes?.length > 1 ? def.symbol.displayModes : def.symbol?.alternate ? ["Normal", "De Morgan"] : ["Normal"]);
+    const alternate = modes.length > 1 && pins.some(p => p.alt != null || p.displayMode != null), mapped = !!def.pinMap;
     const cols = ["#", ...(mapped ? ["Pads"] : []), "Name", "Type", ...(gated ? ["Gate"] : []), ...(alternate ? ["View"] : [])];
     return k.analysisTable(cols, pins, pin => {
       const tr = k.el("tr");
@@ -568,7 +569,10 @@ globalThis.WaffleLibraryInspector = (() => {
         k.el("td", null, pin.electrical || "passive")
       );
       if (gated) tr.append(k.el("td", null, pin.part > 0 ? String(pin.part) : "All"));
-      if (alternate) tr.append(k.el("td", null, pin.alt == null ? "Both" : pin.alt ? "De Morgan" : "Normal"));
+      if (alternate) {
+        const dm = Number.isInteger(pin.displayMode) && pin.displayMode >= 0 ? pin.displayMode : (pin.alt === true ? 1 : pin.alt === false ? 0 : null);
+        tr.append(k.el("td", null, dm == null ? "All" : (modes[dm] || ("Mode " + (dm + 1)))));
+      }
       return tr;
     }, {wrapClass: "lib-pins-wrap", tableClass: "ui-table"});
   }
@@ -611,8 +615,13 @@ globalThis.WaffleLibraryInspector = (() => {
       const refs = [...new Set(used.map(u => u.item.ref))];
       add("Placed", refs.length ? refs.slice(0, 10).join(", ") + (refs.length > 10 ? " +" + (refs.length - 10) : "") : "Not placed");
     }
-    if (def.symbol?.parts > 1) add("Gates", def.symbol.parts + (def.symbol.alternate ? " + De Morgan" : ""));
-    else if (def.symbol?.alternate) add("Views", "Normal + De Morgan");
+    const dispModes = def.symbol ? (globalThis.Waffle?.displayModesOf ? Waffle.displayModesOf(def.symbol) : (def.symbol.displayModes?.length > 1 ? def.symbol.displayModes : def.symbol.alternate ? ["Normal", "De Morgan"] : ["Normal"])) : ["Normal"];
+    if (def.symbol?.parts > 1) add("Gates", def.symbol.parts + (dispModes.length > 1 ? " · " + dispModes.join(" / ") : ""));
+    else if (dispModes.length > 1) add("Views", dispModes.join(" + "));
+    const spModel = globalThis.WaffleLibraryStore?.readSpiceModel?.(def) || def.spiceModel;
+    if (spModel) add("SPICE", typeof spModel === "string" ? spModel : (spModel.name || spModel.subckt || spModel.file || "Attached"));
+    const ibModel = globalThis.WaffleLibraryStore?.readIbisModel?.(def) || def.ibisModel;
+    if (ibModel) add("IBIS", typeof ibModel === "string" ? ibModel : (ibModel.component || ibModel.model || ibModel.file || "Attached"));
     if (!lib && status) {
       // The source's name and a short state badge; the state's sentence is the row's tooltip.
       const val = k.el("span", "ui-prop-value lib-prop-inline");
@@ -1409,20 +1418,28 @@ globalThis.WaffleLibraryDockUI = (() => {
       for (const d of p.documents) { item = d.items.find(i => i.id === ids[0]); if (item) break; }
       const def = item?.kind === "part" && p.library.find(d => d.id === item.def);
       const sym = def?.symbol;
-      if (!sym || !((sym.parts || 1) > 1 || sym.alternate)) return;
+      const modes = globalThis.Waffle?.displayModesOf ? Waffle.displayModesOf(sym) : (sym?.displayModes?.length > 1 ? sym.displayModes : sym?.alternate ? ["Normal", "De Morgan"] : ["Normal"]);
+      if (!sym || !((sym.parts || 1) > 1 || modes.length > 1)) return;
       gateBar.hidden = false;
-      gateBar.append(el("span", null, item.ref + " gate"));
-      for (let g = 1; g <= (sym.parts || 1); g++) {
+      gateBar.append(el("span", null, item.ref + ((sym.parts || 1) > 1 ? " gate" : " view")));
+      if ((sym.parts || 1) > 1) for (let g = 1; g <= sym.parts; g++) {
         gateBar.append(k.chip(String.fromCharCode(64 + g), {
           pressed: (item.unit || item.part || 1) === g,
           onToggle: () => run(() => { item.unit = g; delete item.part; }, item.ref + " now shows gate " + String.fromCharCode(64 + g))
         }));
       }
-      if (sym.alternate) {
-        gateBar.append(k.chip("De Morgan", {
-          pressed: !!item.alt,
-          onToggle: () => run(() => { item.alt = !item.alt; if (!item.alt) delete item.alt; }, null)
-        }));
+      if (modes.length > 1) {
+        const curMode = Number.isInteger(item.displayMode) && item.displayMode >= 0 ? item.displayMode : (item.alt ? 1 : 0);
+        modes.forEach((mName, mi) => {
+          gateBar.append(k.chip(mName, {
+            pressed: curMode === mi,
+            onToggle: () => run(() => {
+              if (mi === 0) { delete item.displayMode; delete item.alt; }
+              else if (mi === 1) { item.displayMode = 1; item.alt = true; }
+              else { item.displayMode = mi; delete item.alt; }
+            }, item.ref + " display mode: " + mName)
+          }));
+        });
       }
     }
 

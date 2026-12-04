@@ -103,6 +103,9 @@ globalThis.WaffleLibrary = (() => {
     part: /^(part|gate|unit)$/i,
     hidden: /^(hidden|hide)$/i,
     length: /^(length|len)$/i,
+    swapGroup: /^(swap|pin\s*swap(\s*group)?|swap\s*group|swapidpin)$/i,
+    partSwapGroup: /^(part\s*swap(\s*group)?|gate\s*swap(\s*group)?|swapidpart)$/i,
+    partSwapSeq: /^(part\s*swap\s*seq\w*|swap\s*seq\w*)$/i,
     description: /^(desc\w*|comment|notes?)$/i
   };
   // Paste from a datasheet, spreadsheet or CSV. A header row is optional; without one the
@@ -130,12 +133,19 @@ globalThis.WaffleLibrary = (() => {
       const typeText = get("electrical"), sideText = get("side").toLowerCase();
       const side = /^(l|left|w|west)/.test(sideText) ? "left" : /^(r|right|e|east)/.test(sideText) ? "right" : /^(t|top|n|north|up)/.test(sideText) ? "top" : /^(b|bottom|s|south|down)/.test(sideText) ? "bottom" : undefined;
       const part = cols.part != null ? (/^[A-Z]$/i.test(get("part")) ? get("part").toUpperCase().charCodeAt(0) - 64 : parseInt(get("part"), 10)) : undefined;
+      const sg = get("swapGroup"), psg = get("partSwapGroup"), pss = get("partSwapSeq");
+      const cleanSg = sg && sg !== "0" ? sg : "";
+      const cleanPsg = psg && psg !== "0" ? psg : "";
+      const cleanPss = cleanPsg && pss && pss !== "0" ? pss : "";
       for (const number of numbers) {
         const row = {number, name, electrical: electricalCode(typeText, name)};
         if (side) row.side = side;
         if (Number.isInteger(part) && part >= 0) row.part = part;
         if (/^(y|yes|true|1|x)$/i.test(get("hidden"))) row.hidden = true;
         const len = Number(get("length")); if (len > 0) row.length = len;
+        if (cleanSg) row.swapGroup = cleanSg;
+        if (cleanPsg) row.partSwapGroup = cleanPsg;
+        if (cleanPss) row.partSwapSeq = cleanPss;
         out.push(row);
         auto = (parseInt(number, 10) || auto) + 1;
       }
@@ -143,8 +153,13 @@ globalThis.WaffleLibrary = (() => {
     return out;
   }
   function tableFromPins(pins, parts = 1) {
-    const lines = ["Number\tName\tType\tSide\tPart\tHidden"];
-    for (const p of pins) lines.push([p.number, p.name || "", ELECTRICAL[p.electrical ?? 4], sideOf(p), p.part ?? (parts > 1 ? 0 : ""), p.hidden ? "yes" : ""].join("\t"));
+    const hasSwap = pins.some(p => p.swapGroup || p.partSwapGroup || p.partSwapSeq);
+    const lines = [hasSwap ? "Number\tName\tType\tSide\tPart\tPin Swap\tPart Swap\tHidden" : "Number\tName\tType\tSide\tPart\tHidden"];
+    for (const p of pins) lines.push(
+      (hasSwap
+        ? [p.number, p.name || "", ELECTRICAL[p.electrical ?? 4], sideOf(p), p.part ?? (parts > 1 ? 0 : ""), p.swapGroup || "", p.partSwapGroup || "", p.hidden ? "yes" : ""]
+        : [p.number, p.name || "", ELECTRICAL[p.electrical ?? 4], sideOf(p), p.part ?? (parts > 1 ? 0 : ""), p.hidden ? "yes" : ""]).join("\t")
+    );
     return lines.join("\n");
   }
   const sideOf = p => ({left: "left", right: "right", up: "top", down: "bottom"}[p.orientation] || (p.x < 0 ? "left" : "right"));
@@ -230,39 +245,67 @@ globalThis.WaffleLibrary = (() => {
     return {dir: p.x < 0 ? [-1, 0] : [1, 0], length: p.length ?? 2 * GRID};
   }
   const orientationOf = d => d[0] < 0 ? "left" : d[0] > 0 ? "right" : d[1] < 0 ? "up" : "down";
-  // Editor model {pins, shapes, parts, alternate} -> stored symbol (+ schDrawing for one gate).
+  // Editor model {pins, shapes, parts, alternate, displayModes?} -> stored symbol (+ schDrawing for one gate).
+  function modeTagOf(x) {
+    const dm = Number.isInteger(x?.displayMode) && x.displayMode >= 0 ? x.displayMode : (x?.alt === true ? 1 : x?.alt === false ? 0 : null);
+    if (dm == null) return {};
+    return dm === 0 ? {displayMode: 0, alt: false} : dm === 1 ? {displayMode: 1, alt: true} : {displayMode: dm};
+  }
   function buildSymbol(model) {
-    const parts = Math.max(1, model.parts | 0 || 1), multi = parts > 1 || !!model.alternate;
-    const body = (model.shapes || []).filter(s => !s.pinArt).map(s => ({...s}));
+    const modes = Array.isArray(model.displayModes) && model.displayModes.length > 1
+      ? model.displayModes.map(s => String(s || "").trim()).filter(Boolean)
+      : (model.alternate ? ["Normal", "De Morgan"] : null);
+    const hasAlt = !!(model.alternate || (modes && modes.length > 1));
+    const parts = Math.max(1, model.parts | 0 || 1), multi = parts > 1 || hasAlt;
+    const body = (model.shapes || []).filter(s => !s.pinArt).map(s => {
+      const copy = {...s};
+      if (hasAlt) {
+        const dm = Number.isInteger(copy.displayMode) && copy.displayMode >= 0 ? copy.displayMode : (copy.alt === true ? 1 : copy.alt === false ? 0 : null);
+        if (dm == null) { delete copy.displayMode; delete copy.alt; }
+        else if (dm === 0) { copy.displayMode = 0; copy.alt = false; }
+        else if (dm === 1) { copy.displayMode = 1; copy.alt = true; }
+        else { copy.displayMode = dm; delete copy.alt; }
+      } else {
+        delete copy.displayMode; delete copy.alt;
+      }
+      return copy;
+    });
     const art = [], text = [], pins = [];
     for (const p of model.pins) {
       const {dir, length} = pinGeometry(p, model.shapes);
       const tip = [r6(p.x), r6(p.y)], base = [r6(p.x - dir[0] * length), r6(p.y - dir[1] * length)];
-      const tag = {...(p.part > 0 ? {part: p.part} : {}), ...(p.alt != null ? {alt: !!p.alt} : {})};
+      const mTag = hasAlt ? modeTagOf(p) : {};
+      const tag = {...(p.part > 0 ? {part: p.part} : {}), ...mTag};
       // p.extra: fields a newer Waffle stored on the pin (symbolModel), kept as they are.
       const pin = {...(p.extra && typeof p.extra === "object" ? p.extra : {}), number: String(p.number), name: String(p.name ?? ""), x: tip[0], y: tip[1], electrical: p.electrical ?? 4, length: r6(length), orientation: orientationOf(dir), ...tag};
       for (const k of ["id", "nativeId", "nativeIdOwner"]) if (p[k] != null) pin[k] = p[k];
       for (const k of ["hidden", "inverted", "clock", "hideName", "hideNumber"]) if (p[k]) pin[k] = true;
+      const cleanSwap = v => { const s = String(v ?? "").trim(); return s && s !== "0" ? s : ""; };
+      const sg = cleanSwap(p.swapGroup), psg = cleanSwap(p.partSwapGroup), pss = psg ? cleanSwap(p.partSwapSeq) : "";
+      if (sg) pin.swapGroup = sg; else delete pin.swapGroup;
+      if (psg) pin.partSwapGroup = psg; else delete pin.partSwapGroup;
+      if (pss) pin.partSwapSeq = pss; else delete pin.partSwapSeq;
       pins.push(pin);
       if (p.hidden) continue;
       art.push(...A.pinArt(p, dir, length, tag));
-      text.push({start: base, end: tip, direction: dir, name: p.hideName ? "" : pin.name, number: p.hideNumber ? "" : pin.number, part: p.part || 0, ...(p.alt != null ? {alt: !!p.alt} : {})});
+      text.push({start: base, end: tip, direction: dir, name: p.hideName ? "" : pin.name, number: p.hideNumber ? "" : pin.number, part: p.part || 0, ...mTag});
     }
     const symbol = {...(model.extra && typeof model.extra === "object" ? model.extra : {}), pins, shapes: [...body, ...art]};
     if (parts > 1) symbol.parts = parts;
-    if (model.alternate) symbol.alternate = true;
+    if (hasAlt) symbol.alternate = true; else delete symbol.alternate;
+    if (modes && modes.length > 1) symbol.displayModes = modes; else delete symbol.displayModes;
     if (!multi) return {symbol, schDrawing: {pins: text.map(({part, ...t}) => t)}};
-    // Several gates: pin text becomes gate-tagged text shapes so each gate shows its own.
+    // Several gates or display modes: pin text becomes gate/mode-tagged text shapes so each view shows its own.
     for (const t of text) {
       const vertical = Math.abs(t.direction[1]) > .5, sign = vertical ? -Math.sign(t.direction[1]) : Math.sign(t.direction[0]);
-      const tag = {...(t.part > 0 ? {part: t.part} : {}), ...(t.alt != null ? {alt: !!t.alt} : {})};
+      const tag = {...(t.part > 0 ? {part: t.part} : {}), ...modeTagOf(t)};
       if (t.name) symbol.shapes.push({kind: "text", text: t.name, x: r6(t.start[0] - t.direction[0] * .6), y: r6(t.start[1] - t.direction[1] * .6 + (vertical ? 0 : .7)), size: 2.032, align: sign > 0 ? "right" : "left", angle: vertical ? -90 : 0, pinArt: true, ...tag});
       if (t.number) symbol.shapes.push({kind: "text", text: t.number, x: r6((t.start[0] + t.end[0]) / 2 - (vertical ? .25 : 0)), y: r6((t.start[1] + t.end[1]) / 2 - (vertical ? 0 : .25)), size: 1.8, align: "center", angle: vertical ? -90 : 0, pinArt: true, ...tag});
     }
     return {symbol, schDrawing: null};
   }
   // Editor model from a stored symbol (any source: native, imported, catalogue).
-  const PIN_KEYS = ["id", "nativeId", "nativeIdOwner", "number", "name", "x", "y", "electrical", "length", "orientation", "part", "alt", "hidden", "inverted", "clock", "hideName", "hideNumber", "extra"];
+  const PIN_KEYS = ["id", "nativeId", "nativeIdOwner", "number", "name", "x", "y", "electrical", "length", "orientation", "part", "alt", "displayMode", "swapGroup", "partSwapGroup", "partSwapSeq", "hidden", "inverted", "clock", "hideName", "hideNumber", "extra"];
   function symbolModel(symbol) {
     const shapes = symbol?.shapes || [];
     const pinLines = new Set();
@@ -270,11 +313,19 @@ globalThis.WaffleLibrary = (() => {
       const {dir, length, line} = pinGeometry(p, shapes);
       if (line) pinLines.add(line);
       const extra = Object.fromEntries(Object.entries(p).filter(([k]) => !PIN_KEYS.includes(k)));
-      return {...p, number: String(p.number), name: p.name ?? "", electrical: p.electrical ?? 4, length, orientation: orientationOf(dir), ...(Object.keys(extra).length ? {extra} : {})};
+      const dm = Number.isInteger(p.displayMode) && p.displayMode >= 0 ? p.displayMode : (p.alt === true ? 1 : p.alt === false ? 0 : undefined);
+      return {...p, number: String(p.number), name: p.name ?? "", electrical: p.electrical ?? 4, length, orientation: orientationOf(dir), ...(dm != null ? {displayMode: dm} : {}), ...(Object.keys(extra).length ? {extra} : {})};
     });
+    const displayModes = Array.isArray(symbol?.displayModes) && symbol.displayModes.length > 1
+      ? symbol.displayModes.map(s => String(s || "").trim()).filter(Boolean)
+      : (symbol?.alternate ? ["Normal", "De Morgan"] : ["Normal"]);
+    const alternate = !!(symbol?.alternate || displayModes.length > 1);
     // Fields this build doesn't know (a newer Waffle wrote them) ride along as `extra` and go back in buildSymbol.
-    const extra = Object.fromEntries(Object.entries(symbol || {}).filter(([k]) => !["pins", "shapes", "parts", "alternate"].includes(k)));
-    return {pins, shapes: shapes.filter(s => !s.pinArt && !pinLines.has(s)).map(s => ({...s})), parts: symbol?.parts || 1, alternate: !!symbol?.alternate, ...(Object.keys(extra).length ? {extra} : {})};
+    const extra = Object.fromEntries(Object.entries(symbol || {}).filter(([k]) => !["pins", "shapes", "parts", "alternate", "displayModes"].includes(k)));
+    return {pins, shapes: shapes.filter(s => !s.pinArt && !pinLines.has(s)).map(s => {
+      const dm = Number.isInteger(s.displayMode) && s.displayMode >= 0 ? s.displayMode : (s.alt === true ? 1 : s.alt === false ? 0 : undefined);
+      return {...s, ...(dm != null ? {displayMode: dm} : {})};
+    }), parts: symbol?.parts || 1, alternate, displayModes, ...(Object.keys(extra).length ? {extra} : {})};
   }
   // A default symbol for a footprint made by the wizard: the standard resistor or
   // capacitor for two-terminal R/C parts, otherwise a box with one pin per pad number.
@@ -494,16 +545,20 @@ globalThis.WaffleLibrary = (() => {
     const sym = def.symbol, fp = def.footprint;
     if (sym) {
       const seen = new Map();
+      const modeCount = Math.max(Array.isArray(sym.displayModes) ? sym.displayModes.length : 0, sym.alternate ? 2 : 1);
+      const allModes = Array.from({length: modeCount}, (_, i) => i);
       for (const p of sym.pins || []) {
         if (Number.isInteger(p.electrical) && p.electrical > 7 && p.electrical < 64) warnings.push("Pin " + p.number + " has an electrical type from a newer version of Waffle; it is kept and ERC does not check it here.");
         else if (p.electrical != null && !(Number.isInteger(p.electrical) && p.electrical >= 0 && p.electrical <= 7)) errors.push("Pin " + p.number + " has an unknown electrical type.");
-        const k = String(p.number) + "|" + (p.part || 0), views = p.alt === true ? ["a"] : p.alt === false ? ["n"] : ["n", "a"];
+        const dm = Number.isInteger(p.displayMode) && p.displayMode >= 0 ? p.displayMode : (p.alt === true ? 1 : p.alt === false ? 0 : null);
+        const k = String(p.number) + "|" + (p.part || 0), views = dm == null ? allModes : [dm];
         if (views.some(v => seen.has(k + "|" + v))) errors.push("Pin number " + p.number + " appears twice" + (p.part ? " in gate " + p.part : "") + ".");
         for (const v of views) seen.set(k + "|" + v, p);
       }
       const tips = new Map();
       for (const p of sym.pins || []) {
-        const k = A.pointKey([p.x, p.y]) + "|" + (p.part || 0) + "|" + (p.alt == null ? "" : p.alt ? "a" : "n");
+        const dm = Number.isInteger(p.displayMode) && p.displayMode >= 0 ? p.displayMode : (p.alt === true ? 1 : p.alt === false ? 0 : null);
+        const k = A.pointKey([p.x, p.y]) + "|" + (p.part || 0) + "|" + (dm == null ? "" : dm);
         if (tips.has(k) && !p.hidden && !tips.get(k).hidden) warnings.push("Pins " + tips.get(k).number + " and " + p.number + " share a connection point.");
         tips.set(k, p);
       }

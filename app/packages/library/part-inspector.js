@@ -123,6 +123,41 @@ globalThis.WafflePartInspector = (() => {
         section.append(notice);
       }
     }
+    if (!pcb && def?.symbol) {
+      const A = globalThis.Waffle;
+      const modes = A?.displayModesOf ? A.displayModesOf(def.symbol) : (Array.isArray(def.symbol.displayModes) && def.symbol.displayModes.length ? def.symbol.displayModes : def.symbol.alternate ? ["Normal", "De Morgan"] : ["Normal"]);
+      if (modes.length > 1) {
+        const curMode = A?.partDisplayMode ? A.partDisplayMode(part) : (Number.isInteger(part.displayMode) && part.displayMode >= 0 ? part.displayMode : (part.alt ? 1 : 0));
+        const l = el("label", null, "ui-prop-row"), sel = el("select", null, "ui-field");
+        sel.setAttribute("aria-label", "Display mode");
+        modes.forEach((m, i) => sel.add(new Option(m, String(i))));
+        sel.value = String(Math.min(curMode, modes.length - 1));
+        sel.onchange = () => {
+          const m = Math.max(0, parseInt(sel.value, 10) || 0);
+          edit(p => {
+            if (m === 0) { delete p.displayMode; delete p.alt; }
+            else if (m === 1) { p.displayMode = 1; p.alt = true; }
+            else { p.displayMode = m; delete p.alt; }
+          });
+        };
+        l.append(el("span", "Display mode"), sel);
+        section.append(l);
+      }
+    }
+    if (!pcb && def) {
+      const S = globalThis.WaffleLibraryStore;
+      const sp = S?.readSpiceModel ? S.readSpiceModel(def) : def.spiceModel;
+      const ib = S?.readIbisModel ? S.readIbisModel(def) : def.ibisModel;
+      if (sp) {
+        const spName = typeof sp === "string" ? sp : (sp.name || sp.subckt || sp.file || "SPICE");
+        const spKind = typeof sp === "object" && sp.kind ? " (" + sp.kind + ")" : "";
+        row(section, "SPICE model", spName + spKind).title = "Library SPICE model binding";
+      }
+      if (ib) {
+        const ibName = typeof ib === "string" ? ib : (ib.component || ib.model || ib.file || "IBIS");
+        row(section, "IBIS model", ibName).title = "Library IBIS model binding";
+      }
+    }
     if (pcb) {
       const pads = def?.footprint?.pads?.length || 0;
       row(section, "Pads", String(pads));

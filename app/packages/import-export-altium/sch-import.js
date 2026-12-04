@@ -190,10 +190,11 @@ globalThis.WaffleSCH = (() => {
       let tagging=null;
       const tag=()=>{
         if(!tagging)return;
-        const {c,part,alt,s,p,x}=tagging;
+        const {c,part,alt,displayMode,s,p,x}=tagging;
         for(const list of [[c.symbol.shapes,s],[c.symbol.pins,p],[c.pinText,x]])for(let k=list[1];k<list[0].length;k++){
           if(part)list[0][k].part=part;
           if(alt!==undefined)list[0][k].alt=alt;
+          if(displayMode!==undefined)list[0][k].displayMode=displayMode;
         }
       };
       // Parameter sets (Altium directives) become signal directive fields on the wire, or the net
@@ -305,10 +306,11 @@ globalThis.WaffleSCH = (() => {
         }
         if(t===1){
           const defName=r.LIBREFERENCE||r.DESIGNITEMID||"Symbol";
-          const modeCount=numeric(r.DISPLAYMODECOUNT,1),mode=numeric(r.DISPLAYMODE),alternate=modeCount>1 || mode>0;
-          const c={origin:at(r),activePart:numeric(r.CURRENTPARTID,1)||1,partCount:numeric(r.PARTCOUNT),mode,
+          const modeCount=Math.max(numeric(r.DISPLAYMODECOUNT,1),1),mode=numeric(r.DISPLAYMODE),totalModes=Math.max(modeCount,mode+1),alternate=totalModes>1;
+          const displayModes=totalModes>2?Array.from({length:totalModes},(_,i)=>i===0?"Normal":i===1?"De Morgan":"Mode "+(i+1)):null;
+          const c={origin:at(r),activePart:numeric(r.CURRENTPARTID,1)||1,partCount:numeric(r.PARTCOUNT),mode,modeCount:totalModes,
             angle:libraryStream?0:componentAngle(r),mirror:!libraryStream&&isTrue(r.ISMIRRORED),
-            symbol:alternate?{shapes:[],pins:[],alternate:true}:{shapes:[],pins:[]},params:Object.create(null),paramNames:Object.create(null),prefix:"U",ref:"",value:"",name:defName,
+            symbol:alternate?{shapes:[],pins:[],alternate:true,...(displayModes?{displayModes}:{})}:{shapes:[],pins:[]},params:Object.create(null),paramNames:Object.create(null),prefix:"U",ref:"",value:"",name:defName,
             footprintName:"",desc:r.COMPONENTDESCRIPTION||"",index:idx,pinText:[],captions:[],kind:numeric(r.COMPONENTKIND,0),pinRanges:[]};
           kept();ancestors[idx]=c;components.set(idx,c);activeLibraryRoot=idx;recognized++;continue;
         }
@@ -316,7 +318,7 @@ globalThis.WaffleSCH = (() => {
         const c=ancestor || (libraryStream ? components.get(activeLibraryRoot) : null);
         const ownerPart=numeric(r.OWNERPARTID,-1),gates=libraryStream && c && c.partCount>2;
         const recMode=numeric(r.OWNERPARTDISPLAYMODE);
-        const modeMatch=c && (c.symbol.alternate ? (recMode===0 || recMode===1) : recMode===c.mode);
+        const modeMatch=c && (c.symbol.alternate ? (recMode>=0 && recMode<c.modeCount) : recMode===c.mode);
         const partMatch=c && (gates || ownerPart<=0 || ownerPart===c.activePart);
         if(c && (!partMatch || !modeMatch)){
           dropped("Inactive component part or alternate display mode.");
@@ -325,7 +327,7 @@ globalThis.WaffleSCH = (() => {
           continue;
         }
         if((gates && ownerPart>0) || c?.symbol.alternate)
-          tagging={c,part:gates&&ownerPart>0?ownerPart:0,alt:c.symbol.alternate?recMode>0:undefined,s:c.symbol.shapes.length,p:c.symbol.pins.length,x:c.pinText.length};
+          tagging={c,part:gates&&ownerPart>0?ownerPart:0,alt:c.symbol.alternate?(recMode<=1?recMode>0:undefined):undefined,displayMode:c.symbol.displayModes?recMode:undefined,s:c.symbol.shapes.length,p:c.symbol.pins.length,x:c.pinText.length};
         if(t===31){if(doc&&settings)kept(settings);recognized++;continue;}
         if([44,46,47,48].includes(t)){
           const impl=t===44?null:(t===47?(modelListsByRecord.get(owner)||modelsByRecord.get(owner)):modelsByRecord.get(owner))||(libraryStream&&c?.lastImpl)||null;
@@ -393,7 +395,7 @@ globalThis.WaffleSCH = (() => {
           if(t===41 && ownerRecord===48 && /^Available Preview Images$/i.test(r.NAME||"")){inapplicable("Altium's list of preview images for this model.");continue;}
           const implModel=t===41 && ownerRecord===48 ? modelListsByRecord.get(owner) : null;
           if(implModel){
-            if(r.NAME){implModel.params[r.NAME]=r.TEXT??"";kept(implModel.params);}
+            if(r.NAME){implModel.params[r.NAME]=R.decodeParamText?R.decodeParamText(r.TEXT??""):(r.TEXT??"");kept(implModel.params);}
             else inapplicable("Unnamed model parameter.");
             continue;
           }
@@ -568,7 +570,7 @@ globalThis.WaffleSCH = (() => {
       }
       tag();tagging=null;
       const deduplicateDeMorganPins = c => {
-        if (!c.symbol.alternate || !c.pinRanges.length) return;
+        if (!c.symbol.alternate || c.modeCount > 2 || !c.pinRanges.length) return;
         const clearAlt = e => {
           delete c.symbol.pins[e.pinIdx].alt;
           for (let k = e.s0; k < e.s1; k++) delete c.symbol.shapes[k].alt;
@@ -720,7 +722,8 @@ globalThis.WaffleSCH = (() => {
           /** @type {PartItem} */
           const item={id:A.id(),kind:"part",def:matched.id,ref:c.ref||c.prefix+"?",value,link:ids&&records[c.index]?.UNIQUEID?ids.link("part:"+records[c.index].UNIQUEID):A.id(),pinNets:{},...xy(c.origin),angle:c.angle};
           if(c.mirror)item.mirror=true;
-          if(c.mode>0)item.alt=true;
+          if(c.mode>1)item.displayMode=c.mode;
+          else if(c.mode===1)item.alt=true;
           const sourceId=ids&&globalThis.WaffleAltiumIds.sourceLink(records[c.index]?.UNIQUEID);
           if(sourceId)item.link=item.altiumSourceId=sourceId;
           if(appearance && (c.refPaint||c.valuePaint))item.schPaint={...(c.refPaint?{ref:c.refPaint}:{}),...(c.valuePaint?{value:c.valuePaint}:{})};
