@@ -439,18 +439,23 @@ globalThis.WafflePCBAppearance = (() => {
   // A native reopen can change field order and terminal row IDs. Prove the
   // retained definition is exactly the old derivation before projecting a
   // correction. Source edits and local overrides remain authoritative.
-  function readDefinition(defs,id,doc){
+  function resolveItemDef(def, item) {
+    if (!def || !item?.footprintName) return def;
+    const fp = Waffle.resolveFootprint?.(def, item);
+    return fp && fp !== def.footprint ? {...def, footprint: fp} : def;
+  }
+  function readDefinition(defs,id,doc,item){
     const def=defs?.get(id);
-    if(!def?.mirrorOf)return def;
+    if(!def?.mirrorOf)return resolveItemDef(def, item);
     const legacy=legacyMirror.exec(def.mirrorSig||"");
-    if(!legacy)return def;
+    if(!legacy)return resolveItemDef(def, item);
     const source=defs.get(def.mirrorOf);
-    if(!source?.footprint || source.stub || source.mirrorOf || !def.footprint)return def;
+    if(!source?.footprint || source.stub || source.mirrorOf || !def.footprint)return resolveItemDef(def, item);
     const innerBefore=+legacy[2]||0;
     const inner=Array.isArray(doc?.stackup?.layers) ? doc.stackup.layers.filter(l=>/^Inner \d+$/.test(l?.key)).length : innerBefore;
     const committed=doc && globalThis.WaffleUndoStore?.documentVersions?.(doc);
     const prior=committed && mirrorReads.get(def);
-    if(prior?.source===source && prior.inner===inner && prior.version===committed.library)return prior.value;
+    if(prior?.source===source && prior.inner===inner && prior.version===committed.library)return resolveItemDef(prior.value, item);
     const pads=def.footprint.pads||[], mirror=Waffle.pcbMirror;
     const fixArtwork=!legacy[1] && pads.some(padArtwork) &&
       (inner || !pads.some(p=>Object.keys(p.padStack||{}).some(k=>/^Inner \d+$/.test(k))));
@@ -468,7 +473,7 @@ globalThis.WafflePCBAppearance = (() => {
       }
     }
     if(committed)mirrorReads.set(def,{source,inner,version:committed.library,value});
-    return value;
+    return resolveItemDef(value, item);
   }
   let geometryLayers=new WeakMap(),geometryVersion;
   function footprintLayers(item,g){
@@ -583,7 +588,7 @@ globalThis.WafflePCBAppearance = (() => {
     }else if(!native && part.showRef!==false && part.ref){
       const layer=overlay(part);
       if(layersOnly){yield layer;return;}
-      const [x,y]=part.refAt?Waffle.world(part.refAt,part):referenceAnchor(part,def?.footprint);
+      const [x,y]=part.refAt?Waffle.world(part.refAt,part):referenceAnchor(part,Waffle.resolveFootprint?Waffle.resolveFootprint(def,part):def?.footprint);
       const text={kind:"text",text:part.ref,x,y,size:.68,angle:0,layer,justify:part.refAt?"bottom-left":"bottom-center",
         mirrored:textMirrored({},layer)};
       yield {kind:"reference",field:"ref",member:["reference"],authoredDegrees:0,text};

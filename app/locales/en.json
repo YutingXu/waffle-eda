@@ -3682,6 +3682,7 @@
   "props.dimensions": "Dimensions",
   "props.document_settings": "Document settings",
   "props.drill_from": "Drill from",
+  "props.footprint": "Footprint",
   "props.from_layer": "From layer",
   "props.highlight": "Highlight",
   "props.hop_over_wire_crossings": "Hop-over wire crossings",

@@ -659,6 +659,7 @@ globalThis.WaffleLibraryInspector = (() => {
     cmds.push({label: def.footprint ? "Edit footprint" : "Create footprint", action: "library-edit-footprint", run: () => a.editFootprint?.()});
     if (def.footprint?.wizard) cmds.push({label: "Open in IPC wizard…", run: () => a.openWizard?.()});
     cmds.push("-");
+    if (a.addFootprint && def.footprint) cmds.push({label: "Add alternate footprint…", run: () => a.addFootprint()});
     if (a.attachPackage && def.symbol && def.footprint) cmds.push({label: "Add package…", run: () => a.attachPackage(true)});
     else if (a.attachPackage && (def.symbol || def.footprint)) {
       const other = def.symbol ? "footprint" : "symbol";
@@ -691,6 +692,44 @@ globalThis.WaffleLibraryInspector = (() => {
     let cancelled = C.cancelPreview(host);
     for (const n of host.querySelectorAll(".lib-inspector-body, .lib-single-preview")) cancelled = C.cancelPreview(n) || cancelled;
     return cancelled;
+  }
+
+  function buildFootprintsSection(def, spec) {
+    const k = K(), S = globalThis.WaffleLibraryStore;
+    const fps = S?.footprintsOf ? S.footprintsOf(def) : (globalThis.Waffle?.footprintsOf ? Waffle.footprintsOf(def) : (def?.footprint ? [def.footprint] : []));
+    const activeName = (S?.activeFootprintName ? S.activeFootprintName(def) : (def?.activeFootprint || def?.footprint?.name || "")).toUpperCase();
+    const headActions = [];
+    if (!spec.lib && spec.actions?.addFootprint) {
+      headActions.push(k.iconButton("plus", "Add alternate footprint", {size: "sm", run: () => spec.actions.addFootprint()}));
+    }
+    if (!fps.length) {
+      return k.section("Footprints", {quiet: true, actions: headActions}, k.empty({text: "No footprints attached."}));
+    }
+    const rows = fps.map(fp => {
+      const name = fp.name || "Footprint";
+      const isActive = name.trim().toUpperCase() === activeName;
+      const pads = (fp.pads || []).filter(p => !p.thermalVia).length;
+      const rowActions = [];
+      if (!spec.lib && spec.actions?.removeFootprint && (fps.length > 1 || !!def.symbol)) {
+        rowActions.push(k.iconButton("minus", "Remove footprint " + name, {
+          size: "sm",
+          run: e => { e.stopPropagation(); spec.actions.removeFootprint(name); }
+        }));
+      }
+      const row = k.row({
+        title: name,
+        detail: pads + (pads === 1 ? " pad" : " pads"),
+        meta: isActive ? k.badge("Default", "accent") : null,
+        current: isActive,
+        actions: rowActions.length ? rowActions : null,
+        role: "listitem",
+        run: !spec.lib && !isActive && spec.actions?.setActiveFootprint ? () => spec.actions.setActiveFootprint(name) : undefined
+      });
+      row.dataset.footprintName = name;
+      if (!spec.lib && !isActive && spec.actions?.setActiveFootprint) row.title = "Set " + name + " as the default footprint";
+      return row;
+    });
+    return k.section("Footprints", {quiet: true, actions: headActions}, k.list(rows, {role: "list", label: "Component footprints"}));
   }
 
   /** Render the inspector into `host`. Supports compact (docked) and tabbed (workspace) layouts. */
@@ -809,6 +848,8 @@ globalThis.WaffleLibraryInspector = (() => {
       } else {
         const propRows = buildProperties(def, spec);
         body.append(k.section("Properties", {quiet: true, actions: secActions}, ...propRows));
+        const fps = globalThis.Waffle?.footprintsOf ? Waffle.footprintsOf(def) : (def?.footprint ? [def.footprint] : []);
+        if (fps.length > 1) body.append(buildFootprintsSection(def, spec));
       }
       if (spec.tabbed && v && (v.errors.length || v.warnings.length)) {
         const checkRows = [
@@ -838,6 +879,7 @@ globalThis.WaffleLibraryInspector = (() => {
         if (def.footprint?.wizard) row.append(k.button("IPC wizard", {variant: "quiet", run: () => spec.actions?.openWizard?.()}));
         body.append(row);
       }
+      body.append(buildFootprintsSection(def, spec));
     } else if (tab === "pins") {
       body.append(buildPinsTable(def));
     } else if (tab === "params") {
@@ -846,7 +888,7 @@ globalThis.WaffleLibraryInspector = (() => {
     }
   }
 
-  return Object.freeze({render, cancelPreview, buildPinsTable, buildProperties});
+  return Object.freeze({render, cancelPreview, buildPinsTable, buildProperties, buildFootprintsSection});
 })();
 
 // Docked Library tab (Design A), mounted inside WaffleDock's "library" tab.
@@ -1393,6 +1435,24 @@ globalThis.WaffleLibraryDockUI = (() => {
           editSymbol: () => editSelected(def.id, "schematic"),
           editFootprint: () => editSelected(def.id, "pcb"),
           openWizard: () => api.openWizard(P.ctx, def),
+          addFootprint: () => {
+            const live = project().library.find(d => d.id === def.id);
+            if (live) api.addAlternateFootprintDialog?.(P.ctx, live, () => render());
+          },
+          setActiveFootprint: name => run(() => {
+            const live = project().library.find(d => d.id === def.id);
+            if (!live) return;
+            const next = JSON.parse(JSON.stringify(live));
+            globalThis.WaffleLibraryStore.setActiveFootprint(next, name);
+            api.replaceDef(project(), next);
+          }, def.name + " default footprint set to " + name),
+          removeFootprint: name => run(() => {
+            const live = project().library.find(d => d.id === def.id);
+            if (!live) return;
+            const next = JSON.parse(JSON.stringify(live));
+            globalThis.WaffleLibraryStore.removeFootprint(next, name);
+            api.replaceDef(project(), next);
+          }, "Removed footprint " + name + " from " + def.name),
           attachPackage: globalThis.WaffleLibraryFamiliesUI ? variant => {
             const live = project().library.find(d => d.id === def.id);
             if (live) WaffleLibraryFamiliesUI.attach(P.ctx, live, {variant, done: id => { P.selected = id; render(); }});

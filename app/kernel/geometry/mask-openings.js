@@ -112,7 +112,7 @@ globalThis.WaffleMaskOpenings = (() => {
     if(!item)return;
     const part=item.kind==="part"?item:null;
     if(!part&&item.kind!=="pad"&&item.kind!=="via")return;
-    const pads=part?PCB.readDefinition(defs,part.def,doc)?.footprint?.pads:[item];
+    const pads=part?PCB.readDefinition(defs,part.def,doc,part)?.footprint?.pads:[item];
     if(!pads?.length)return;
     const policy={...DEFAULTS,...defaults};
     const rules=landRules??rulesForView(doc,project),copper=layers.filter(l=>l.kind==="copper").map(l=>l.name);

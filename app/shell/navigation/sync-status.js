@@ -52,7 +52,7 @@ globalThis.WaffleSyncStatus = (() => {
     for (const i of board.items) {
       if (i.kind !== "part") { if (typeof i.net === "string" && i.net) copper.add(i.net); continue; }
       hasParts = true;
-      h = hash(JSON.stringify([i.id, i.ref, i.value, i.def, i.link, !!i.locked, i.channel, i.altiumSourceId,
+      h = hash(JSON.stringify([i.id, i.ref, i.value, i.def, i.footprintName || "", i.link, !!i.locked, i.channel, i.altiumSourceId,
         i.kicadSourceId, !!i.schSource, !!i.sourceRecord, i.pinNets, i.parameters]), h);
     }
     const c = {print: h, copper: JSON.stringify([...copper].sort()), hasParts, version, items: board.items, length: board.items.length};
@@ -339,7 +339,7 @@ globalThis.WaffleSyncStatus = (() => {
 
   // ------------------------------------------------------------------ part groups on the board
   function partBox(item, def) {
-    const g = def?.footprint; if (!g) return null;
+    const g = A().resolveFootprint(def, item); if (!g) return null;
     const pts = A().symbolPoints(g).map(p => A().world(p, item));
     return A().bounds(pts.length ? pts : [[item.x, item.y]]);
   }

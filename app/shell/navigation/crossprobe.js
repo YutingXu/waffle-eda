@@ -40,7 +40,8 @@ globalThis.WaffleCrossProbe = (() => {
   function pinNet(doc, defs, part, number) {
     if (doc.kind === "pcb") {
       if (part.pinNets && Object.hasOwn(part.pinNets, number)) return part.pinNets[number] || "";
-      const pad = defs.get(part.def)?.footprint?.pads?.find(p => p.number === number);
+      const def = defs.get(part.def), fp = A()?.resolveFootprint ? A().resolveFootprint(def, part) : def?.footprint;
+      const pad = fp?.pads?.find(p => p.number === number);
       return pad?.net || "";
     }
     return schematicNets(doc, defs).byPin.get(part.id + "/" + number) || "";

@@ -374,7 +374,7 @@
   }
   // Keep the definition index stable across item edits. Library changes and outer journal records invalidate it.
   let defsKey=null,defsOuter,observedLibraryStore=null;
-  function libraryKey(){const L=project.library,k=[project,L,L.length];for(const d of L)k.push(d,d?.id,d?.footprint,d?.symbol);return k;}
+  function libraryKey(){const L=project.library,k=[project,L,L.length];for(const d of L)k.push(d,d?.id,d?.footprint,d?.footprints,d?.symbol);return k;}
   function syncDefinitionIndex(store,force){
     const key=libraryKey(),outer=store?.outer?.();
     if(force===true||!defs||!defsKey||defsOuter!==outer||key.length!==defsKey.length||key.some((value,i)=>value!==defsKey[i]))
@@ -960,12 +960,25 @@
       let linkedParts=null;
       if(item.kind==="part"){
         if(pcb()&&!globalThis.WaffleSupportPlace)globalThis.WaffleLazy?.need?.("WaffleSupportPlace").catch(()=>{});
-        const lib=board?["Footprint",def.footprint.name||def.name]:["Symbol",def.name];
+        const activeFp=board?A.resolveFootprint(def,item):null,fps=A.footprintsOf(def);
+        const lib=board?["Footprint",activeFp?.name||def.name]:["Symbol",def.name];
         if(!board)row(s,...lib);
         field(s,"Designator",item.ref,v=>{if(doc().items.some(i=>i!==item&&i.kind==="part"&&i.ref===v)){info("This designator is already in use.");inspect();return;}editItem(()=>{item.ref=v;});});
         field(s,"Comment",item.value,v=>editItem(()=>{item.value=v;}),{allowEmpty:true,key:"value",valueUnit:true,
           numericUnit:({R:"Ω",C:"F",L:"H"})[String(defs.get(item.def)?.prefix || item.ref || "").charAt(0).toUpperCase()]});
-        if(board)row(s,...lib);
+        if(board){
+          if(fps.length>1){
+            const fpSel=field(s,"Footprint",activeFp?.name||fps[0].name,v=>{
+              if(pcbEdit&&!pcbEdit.guardLocked([item.id],"Change footprint")){inspect();return;}
+              editItem(()=>{
+                const isDef=def.footprint&&String(def.footprint.name||"").trim().toUpperCase()===String(v).trim().toUpperCase();
+                if(isDef)delete item.footprintName;else item.footprintName=v;
+                if(item.pinNets){const next=A.resolveFootprint(def,item);const keep=new Set((next?.pads||[]).map(p=>String(p.number)));item.pinNets=Object.fromEntries(Object.entries(item.pinNets).filter(([k])=>keep.has(k)));}
+              });
+            },{values:fps.map(f=>f.name)});
+            fpSel.dataset.partFootprint="1";
+          }else row(s,...lib);
+        }
         const otherDocs=project.documents.filter(x=>x.kind!==d.kind);
         const matches=otherDocs.flatMap(x=>x.items.filter(y=>item.link&&y.link===item.link).map(y=>[x,y]));
         linkedParts=matches.map(([,y])=>y).filter(y=>y.kind==="part");

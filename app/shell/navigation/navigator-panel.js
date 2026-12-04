@@ -34,9 +34,12 @@ globalThis.WaffleNavigatorPanel = (() => {
             boardNets.get(net).push({type:"pin", docId:doc.id, partId:i.id, pin, label:i.ref + "-" + pin});
             pins = true;
           }
-          if (!pins) for (const p of defs.get(i.def)?.footprint?.pads || []) if (p.net) {
-            if (!boardNets.has(p.net)) boardNets.set(p.net, []);
-            boardNets.get(p.net).push({type:"pin", docId:doc.id, partId:i.id, pin:String(p.number), label:i.ref + "-" + p.number});
+          if (!pins) {
+            const def = defs.get(i.def), fp = globalThis.Waffle?.resolveFootprint ? Waffle.resolveFootprint(def, i) : def?.footprint;
+            for (const p of fp?.pads || []) if (p.net) {
+              if (!boardNets.has(p.net)) boardNets.set(p.net, []);
+              boardNets.get(p.net).push({type:"pin", docId:doc.id, partId:i.id, pin:String(p.number), label:i.ref + "-" + p.number});
+            }
           }
         }
       } else if (globalThis.WaffleSchObjects?.isFrame(i)) frames.push({type:"frame", id:i.id, docId:doc.id, label:i.text, detail:doc.name});

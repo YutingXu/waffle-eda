@@ -12,7 +12,8 @@ globalThis.WafflePartInspector = (() => {
   const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
   // 3D body height, as step-export reads it: part.height, then the definition's.
   function bodyHeight(part, def) {
-    for (const v of [part.height, part.model3d?.height, def?.height, def?.footprint?.height]) {
+    const fp = globalThis.Waffle?.resolveFootprint ? Waffle.resolveFootprint(def, part) : def?.footprint;
+    for (const v of [part.height, part.model3d?.height, def?.height, fp?.height]) {
       const n = typeof v === "number" ? v : parseFloat(v);
       if (Number.isFinite(n) && n > 0) return {mm: n, own: v === part.height};
     }
@@ -158,8 +159,40 @@ globalThis.WafflePartInspector = (() => {
         row(section, "IBIS model", ibName).title = "Library IBIS model binding";
       }
     }
+    const fps = globalThis.Waffle?.footprintsOf ? Waffle.footprintsOf(def) : (def?.footprint ? [def.footprint] : []);
+    const activeFp = globalThis.Waffle?.resolveFootprint ? Waffle.resolveFootprint(def, part) : def?.footprint;
+    if (fps.length > 1 && !section.querySelector('select[data-part-footprint]')) {
+      const currentName = activeFp?.name || fps[0].name || "";
+      const onChange = nextName => edit(p => {
+        const isDef = def?.footprint && String(def.footprint.name || "").trim().toUpperCase() === String(nextName).trim().toUpperCase();
+        if (isDef) delete p.footprintName;
+        else p.footprintName = nextName;
+        if (pcb && p.pinNets) {
+          const nextFp = globalThis.Waffle?.resolveFootprint ? Waffle.resolveFootprint(def, p) : null;
+          if (nextFp) {
+            const keep = new Set((nextFp.pads || []).map(pad => String(pad.number)));
+            p.pinNets = Object.fromEntries(Object.entries(p.pinNets).filter(([k]) => keep.has(k)));
+          }
+        }
+      });
+      const K = globalThis.WaffleUIKit;
+      if (K?.select && K?.propRow) {
+        const sel = K.select(fps.map(f => [f.name, f.name]), {value: currentName, label: "Footprint", onChange});
+        sel.dataset.partFootprint = "1";
+        section.append(K.propRow("Footprint", sel));
+      } else {
+        const wrap = el("label", null, "ui-prop-row"), sel = el("select", null, "ui-field");
+        sel.setAttribute("aria-label", "Footprint");
+        sel.dataset.partFootprint = "1";
+        for (const f of fps) sel.add(new Option(f.name, f.name));
+        sel.value = currentName;
+        sel.onchange = () => onChange(sel.value);
+        wrap.append(el("span", "Footprint"), sel);
+        section.append(wrap);
+      }
+    }
     if (pcb) {
-      const pads = def?.footprint?.pads?.length || 0;
+      const pads = activeFp?.pads?.length || 0;
       row(section, "Pads", String(pads));
       const h = bodyHeight(part, def), U = globalThis.Waffle?.units;
       // The placeholder "Library" marks a height that follows the library; its value is in the tooltip.

@@ -344,20 +344,33 @@ globalThis.WaffleSymbolEditor = (() => {
     let roundRectRadius = 1.27;
     let pinArrayOpts = {startNumber: "1", count: 4, namePrefix: "D", nameStart: 0, busStyle: "plain", orientation: "left", length: 2 * G, pitch: G, electrical: 1, stepDir: "down"};
     const undo = [], redo = [];
-    const footprints = [source.footprint || null];
-    const fpIndex = () => { let k = footprints.indexOf(source.footprint || null); if (k < 0) { footprints.push(source.footprint); k = footprints.length - 1; } return k; };
+    // Footprint assignments (active + alternates) are part of the edit state (undo, dirty mark,
+    // discard prompt); footprint objects are kept by reference so STEP text is never serialised per step.
+    const fpSnapshots = [];
+    const fpStamp = () => ({footprint: source.footprint || null, footprints: Array.isArray(source.footprints) ? source.footprints.slice() : null, activeFootprint: source.activeFootprint || null, footprintName: source.footprintName || null});
+    const sameFpSnap = (a, b) => a.footprint === b.footprint && a.activeFootprint === b.activeFootprint && a.footprintName === b.footprintName &&
+      (a.footprints === b.footprints || (Array.isArray(a.footprints) && Array.isArray(b.footprints) && a.footprints.length === b.footprints.length && a.footprints.every((x, i) => x === b.footprints[i])));
+    const fpIndex = () => {
+      const cur = fpStamp();
+      let k = fpSnapshots.findIndex(s => sameFpSnap(s, cur));
+      if (k < 0) { fpSnapshots.push(cur); k = fpSnapshots.length - 1; }
+      return k;
+    };
     const state = () => JSON.stringify({model, meta, simModels, fp: fpIndex()});
     let saved = state();
     function change(fn) { const before = state(); fn(); if (state() !== before) { undo.push(before); if (undo.length > 200) undo.shift(); redo.length = 0; } refresh(); }
     function restore(s) {
-      const v = JSON.parse(s);
+      const v = JSON.parse(s), snap = fpSnapshots[v.fp];
       Object.assign(model, v.model);
       if (!Array.isArray(model.displayModes) || !model.displayModes.length) model.displayModes = displayModesOf(model);
       if (displayMode >= model.displayModes.length) displayMode = 0;
       Object.assign(meta, v.meta);
       simModels.spice = v.simModels?.spice ?? null;
       simModels.ibis = v.simModels?.ibis ?? null;
-      if (footprints[v.fp]) source.footprint = footprints[v.fp]; else delete source.footprint;
+      if (snap?.footprint) source.footprint = snap.footprint; else delete source.footprint;
+      if (snap?.footprints) source.footprints = snap.footprints.slice(); else delete source.footprints;
+      if (snap?.activeFootprint) source.activeFootprint = snap.activeFootprint; else delete source.activeFootprint;
+      if (snap?.footprintName) source.footprintName = snap.footprintName; else delete source.footprintName;
       clearSel(); refresh();
     }
     function doUndo(back = true) { const f = back ? undo : redo, t = back ? redo : undo; if (!f.length) return; t.push(state()); restore(f.pop()); }
@@ -910,9 +923,51 @@ globalThis.WaffleSymbolEditor = (() => {
       if (model.parts > 1) modeActs.append(ui.button("Copy gate " + gateName(gate) + " drawing to every gate", () => change(() => copyGate()), "lib-mini"));
       g.append(modeActs);
       g.append(el("p", "Pins in gate 0 (\"All gates\") — usually power — appear on every gate. Display modes switch alternate symbol views (Normal, De Morgan, IEEE, …).", "fe-note"));
-      const fpS = section(pane, "Footprint");
+      const fpS = section(pane, "Footprints");
+      const K = globalThis.WaffleUIKit;
       const fps = footprintChoices(ctx.library || []);
-      field(fpS, "Use footprint of", "", v => { const d = fps.find(x => x.id === v); if (d) change(() => { source.footprint = clone(d.footprint); }); }, {values: [["", source.footprint ? "Keep " + (source.footprint.name || "current") : "— none —"], ...fps.map(d => [d.id, d.label])]});
+      const attached = S?.footprintsOf ? S.footprintsOf(source) : (source.footprint ? [source.footprint] : []);
+      const activeFpName = (S?.activeFootprintName ? S.activeFootprintName(source) : (source.activeFootprint || source.footprint?.name || "")).toUpperCase();
+      field(fpS, "Use footprint of", "", v => {
+        const d = fps.find(x => x.id === v);
+        if (d) change(() => {
+          if (S && Array.isArray(source.footprints) && source.footprints.length) {
+            S.addFootprint(source, d.footprint, {activate: true, replace: true});
+          } else {
+            source.footprint = clone(d.footprint);
+            if (source.footprint.name) source.footprintName = source.footprint.name;
+          }
+        });
+      }, {values: [["", source.footprint ? "Keep " + (source.footprint.name || "current") : "— none —"], ...fps.map(d => [d.id, d.label])]});
+      if (S) {
+        const attachedNames = new Set(attached.map(f => String(f.name || "").trim().toUpperCase()));
+        const addChoices = fps.filter(d => !attachedNames.has(String(d.footprint?.name || d.name || "").trim().toUpperCase()));
+        if (addChoices.length) {
+          field(fpS, "Add alternate", "", v => {
+            const d = addChoices.find(x => x.id === v);
+            if (d) change(() => { S.addFootprint(source, d.footprint, {activate: !source.footprint}); });
+          }, {values: [["", "— attach footprint —"], ...addChoices.map(d => [d.id, d.label])]});
+        }
+      }
+      if (attached.length > 1 && K?.list && K?.row && S) {
+        const rows = attached.map(fp => {
+          const name = fp.name || "Footprint", isActive = name.trim().toUpperCase() === activeFpName;
+          const pads = (fp.pads || []).filter(p => !p.thermalVia).length;
+          const row = K.row({
+            title: name,
+            detail: pads + (pads === 1 ? " pad" : " pads"),
+            meta: isActive ? K.badge("Default", "accent") : null,
+            current: isActive,
+            role: "listitem",
+            actions: [K.iconButton("minus", "Remove footprint " + name, {size: "sm", run: e => { e.stopPropagation(); change(() => { S.removeFootprint(source, name); }); }})],
+            run: !isActive ? () => change(() => { S.setActiveFootprint(source, name); }) : undefined
+          });
+          row.dataset.footprintName = name;
+          return row;
+        });
+        fpS.append(K.list(rows, {role: "list", label: "Attached footprints"}));
+      }
+      // The current footprint, drawn by the board renderer (WaffleCanvas.preview).
       if (source.footprint && globalThis.WaffleCanvas?.preview) {
         const c = el("canvas", null, "se-fp-preview"); c.setAttribute("role", "img"); c.setAttribute("aria-label", "Footprint " + (source.footprint.name || "") + ", " + (source.footprint.pads || []).length + " pads");
         fpS.append(c, el("p", (source.footprint.name || "Footprint") + " · " + ((n => n + (n === 1 ? " pad" : " pads"))((source.footprint.pads || []).filter(p => !p.thermalVia).length)), "fe-note"));

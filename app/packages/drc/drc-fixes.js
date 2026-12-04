@@ -65,7 +65,7 @@ globalThis.WaffleDRCFixes = (() => {
     for (const i of items) {
       if (i.kind === "pad") out.push({at: [i.x, i.y], w: i.w || i.diameter || .5, h: i.h || i.diameter || .5, angle: i.angle || 0, net: i.net || "", layer: i.layer || "Top", drill: i.drill || 0, item: i});
       else if (i.kind === "part") {
-        const d = defs.get(i.def); if (!d?.footprint) continue;
+        const d = defs.get(i.def), fp = A().resolveFootprint ? A().resolveFootprint(d, i) : d?.footprint; if (!fp) continue;
         for (const p of A().pins(i, d, "pcb")) out.push({at: p.at, w: p.w || p.diameter || .5, h: p.h || p.diameter || .5, angle: (p.angle || 0) + (i.angle || 0), net: i.pinNets?.[p.number] ?? p.net ?? "",
           layer: p.drill > 0 ? "Multi" : p.layer || i.layer || "Top", drill: p.drill || 0, part: i, number: String(p.number)});
       }
@@ -76,7 +76,7 @@ globalThis.WaffleDRCFixes = (() => {
     const C = WaffleLandContours, PCB = WafflePCBAppearance;
     if (item.kind === "pad" || item.kind === "via") return C.placedCopper(item, null, copper).map(q => ({...q,net:item.net || ""}));
     if (item.kind !== "part") return [];
-    const pads = PCB.readDefinition(defs, item.def, doc)?.footprint?.pads || [];
+    const pads = PCB.readDefinition(defs, item.def, doc, item)?.footprint?.pads || [];
     return pads.flatMap(p => C.placedCopper(p, item, copper).map(q => ({...q,net:PCB.padNet(p,item) || ""})));
   }
   const inPoly = (poly, p) => globalThis.WaffleGeometry.inRing(p, poly);
@@ -206,8 +206,10 @@ globalThis.WaffleDRCFixes = (() => {
     return out;
   }
   function courtyardOf(doc, defs, i, court) {
-    const d = defs.get(i.def), fp = d?.footprint;
-    if (!fp?.pads?.length || court(fp) || court(d.mirrorOf ? defs.get(d.mirrorOf)?.footprint : null)) return null;
+    const d = defs.get(i.def), fp = A().resolveFootprint ? A().resolveFootprint(d, i) : d?.footprint;
+    const origDef = d?.mirrorOf ? defs.get(d.mirrorOf) : null;
+    const origFp = origDef ? (A().resolveFootprint ? A().resolveFootprint(origDef, i) : origDef.footprint) : null;
+    if (!fp?.pads?.length || court(fp) || court(origFp)) return null;
     return {type: "courtyard", ruleId: "atrium-courtyard", ruleName: "Missing Courtyard", typeTitle: "Missing Courtyard", source: "Missing Courtyard", warning: true,
       id: i.id, at: [i.x, i.y], title: (i.ref || "Component") + " (" + (fp.name || d.name || i.def) + ")", detail: "Footprint has no courtyard"};
   }
@@ -618,7 +620,7 @@ globalThis.WaffleDRCFixes = (() => {
     } else if (i.kind === "via") { ctx.beginPath(); ctx.arc(i.x, i.y, (i.diameter || .6) / 2, 0, Math.PI * 2); ctx.fill(); }
     else if (i.kind === "pad") { ctx.save(); ctx.translate(i.x, i.y); ctx.rotate((i.angle || 0) * Math.PI / 180); ctx.fillRect(-(i.w || .5) / 2, -(i.h || .5) / 2, i.w || .5, i.h || .5); ctx.restore(); }
     else if (i.kind === "part") {
-      const def = defs.get(i.def), fp = def?.footprint; if (!fp) return;
+      const def = defs.get(i.def), fp = A().resolveFootprint ? A().resolveFootprint(def, i) : def?.footprint; if (!fp) return;
       ctx.lineWidth = 1.5 * px;
       for (const s of fp.shapes || []) if (s.points?.length > 1) { const pts = s.points.map(p => A().world(p, i)); ctx.lineWidth = Math.max(s.width || 0, 1.5 * px); ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]); for (const p of pts.slice(1)) ctx.lineTo(p[0], p[1]); if (s.closed) ctx.closePath(); ctx.stroke(); }
       for (const p of padsOf({items: [i]}, defs)) { ctx.save(); ctx.translate(p.at[0], p.at[1]); ctx.rotate(p.angle * Math.PI / 180); ctx.lineWidth = 1.5 * px; ctx.strokeRect(-p.w / 2, -p.h / 2, p.w, p.h); ctx.restore(); }

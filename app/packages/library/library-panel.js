@@ -565,11 +565,34 @@ globalThis.WaffleLibrary = (() => {
       if ((sym.parts || 1) > 1) for (let g = 1; g <= sym.parts; g++) if (!(sym.pins || []).some(p => p.part === g)) warnings.push("Gate " + String.fromCharCode(64 + g) + " has no pins.");
     }
     if (fp) for (const x of checkFootprint(fp, o)) if (x.level === "error") errors.push(x.message); else if (x.level === "warning" && o.footprintWarnings !== false) warnings.push(x.message);
+    if (Array.isArray(def.footprints) && def.footprints.length) {
+      const seenFp = new Set();
+      for (const alt of def.footprints) {
+        if (!isObj(alt)) continue;
+        const k = String(alt.name || "").trim().toUpperCase();
+        if (k && seenFp.has(k)) warnings.push("Footprint " + alt.name + " appears more than once on this component.");
+        else if (k) seenFp.add(k);
+        if (alt !== fp && o.footprintWarnings !== false) {
+          for (const x of checkFootprint(alt, o)) if (x.level === "error") errors.push((alt.name ? alt.name + ": " : "") + x.message);
+        }
+      }
+    }
     if (sym && fp) {
       const pads = new Set((fp.pads || []).map(p => String(p.number))), pins = new Set((sym.pins || []).map(p => String(p.number)));
-      const {noPad, noPin} = globalThis.WaffleLibraryPairing.difference(pins, pads, def.pinMap);
+      const {noPad, noPin} = globalThis.WaffleLibraryPairing.difference(pins, pads, fp.pinMap || def.pinMap);
       if (noPad.length) warnings.push("Pins without a pad: " + noPad.slice(0, 12).join(", ") + (noPad.length > 12 ? "…" : "") + ".");
       if (noPin.length) warnings.push("Pads without a pin: " + noPin.slice(0, 12).join(", ") + (noPin.length > 12 ? "…" : "") + ".");
+      if (Array.isArray(def.footprints) && o.footprintWarnings !== false) {
+        const activeKey = String(fp.name || "").trim().toUpperCase();
+        for (const alt of def.footprints) {
+          if (!isObj(alt) || alt === fp || (activeKey && String(alt.name || "").trim().toUpperCase() === activeKey)) continue;
+          const altPads = new Set((alt.pads || []).map(p => String(p.number)));
+          const diff = globalThis.WaffleLibraryPairing.difference(pins, altPads, alt.pinMap);
+          const tag = alt.name ? alt.name + ": " : "";
+          if (diff.noPad.length) warnings.push(tag + "Pins without a pad: " + diff.noPad.slice(0, 12).join(", ") + (diff.noPad.length > 12 ? "…" : "") + ".");
+          if (diff.noPin.length) warnings.push(tag + "Pads without a pin: " + diff.noPin.slice(0, 12).join(", ") + (diff.noPin.length > 12 ? "…" : "") + ".");
+        }
+      }
     }
     return {ok: !errors.length, errors, warnings};
   }
@@ -668,7 +691,6 @@ globalThis.WaffleLibrary = (() => {
     const byId = new Map(project.library.map(d => [d.id, d]));
     const sources = new Set(o.sources || []);
     const oldDef = o.oldDef || byId.get(def.id), mirror = project.library.find(x => x.mirrorOf === def.id);
-    const pads = new Set((def.footprint?.pads || []).map(p => String(p.number)));
     const beforeDefs = new Map(byId);
     if (oldDef) beforeDefs.set(def.id, oldDef);
     for (const d of project.documents) {
@@ -700,7 +722,17 @@ globalThis.WaffleLibrary = (() => {
             else { moved.set(key, next); froms.set(key, at); }
           }
         }
-        if (item.pinNets && def.footprint) for (const k of Object.keys(item.pinNets)) if (!pads.has(k)) { delete item.pinNets[k]; report.dropped++; }
+        if (item.footprintName && A.footprintsOf) {
+          const want = String(item.footprintName).trim().toUpperCase();
+          if (!A.footprintsOf(def).some(f => String(f?.name || "").trim().toUpperCase() === want)) {
+            delete item.footprintName;
+          }
+        }
+        const resolvedFp = A.resolveFootprint ? A.resolveFootprint(def, item) : def.footprint;
+        if (item.pinNets && resolvedFp) {
+          const itemPads = new Set((resolvedFp.pads || []).map(p => String(p.number)));
+          for (const k of Object.keys(item.pinNets)) if (!itemPads.has(k)) { delete item.pinNets[k]; report.dropped++; }
+        }
         if (before && before.value != null && item.value === before.value && def.value != null && def.value !== before.value) { item.value = def.value; report.values++; }
       }
       if (droppedPins.length && A.isImplicitWire && A.implicitExclusive) {
@@ -748,6 +780,7 @@ globalThis.WaffleLibrary = (() => {
   }
   // Store an edited def (new or replacing the one with the same id) and update its parts.
   function replaceDef(project, def, o = {}) {
+    globalThis.WaffleLibraryStore?.syncActiveFootprint?.(def);
     const check = validateDef(def, {footprintWarnings: false});
     if (!check.ok) throw Error(check.errors[0]);
     const k = project.library.findIndex(d => d.id === def.id);
@@ -777,7 +810,8 @@ globalThis.WaffleLibrary = (() => {
     // The package as the catalogue reads it (a Package / Case parameter, def.package) as well as the footprint name.
     const pkg = [param(/^(package|case|package \/ case)$/i), def.package, def.footprint?.name || def.footprintName].filter(Boolean).join(" ");
     const state = globalThis.WaffleLibraryStore?.lifecycleOf ? WaffleLibraryStore.lifecycleOf(def) : (typeof def.state === "string" ? def.state : "draft");
-    return {pins, pads, prefix: def.prefix || "", pkg, value: def.value || param(/^value$/i) || "", category: def.category || "",
+    const altFootprints = Array.isArray(def.footprints) ? def.footprints.map(f => f?.name).filter(Boolean) : [];
+    return {pins, pads, prefix: def.prefix || "", pkg, altFootprints, value: def.value || param(/^value$/i) || "", category: def.category || "",
       params, height: def.footprint?.height || def.height || 0, state};
   }
   function search(library, query, o = {}) {
@@ -790,7 +824,7 @@ globalThis.WaffleLibrary = (() => {
       if (def.mirrorOf && !o.mirrors) return false;
       const f = facts(def);
       // Folded (WaffleParts.fold): "D-" finds "D−", "uF" finds "µF", "ohm" finds "Ω"; pin names count too.
-      const hay = fold([def.name, def.category, f.pkg, f.value, f.prefix, def.description, ...Object.entries(f.params).map(([k, v]) => k + " " + v),
+      const hay = fold([def.name, def.category, f.pkg, ...(f.altFootprints || []), f.value, f.prefix, def.description, ...Object.entries(f.params).map(([k, v]) => k + " " + v),
         ...(def.symbol?.pins || []).map(p => p.name)].join(" ")), tight = hay.replace(/\s+/g, "");
       for (const raw of terms) {
         const t = fold(raw);
@@ -810,7 +844,8 @@ globalThis.WaffleLibrary = (() => {
         }
         if ((m = /^(prefix|pkg|package|footprint|fp|value|val|category|cat):(.+)$/.exec(t))) {
           const key = {pkg: "pkg", package: "pkg", footprint: "pkg", fp: "pkg", val: "value", cat: "category"}[m[1]] || m[1];
-          if (!fold(f[key]).includes(m[2])) return false; continue;
+          const val = key === "pkg" ? [f.pkg, ...(f.altFootprints || [])].join(" ") : f[key];
+          if (!fold(val).includes(m[2])) return false; continue;
         }
         if ((m = /^([^:]+):(.+)$/.exec(t)) && Object.keys(f.params).length) {
           const hit = Object.entries(f.params).some(([k, v]) => fold(k) === m[1] && fold(v).includes(m[2]));
@@ -1646,7 +1681,7 @@ globalThis.WaffleLibrary = (() => {
       SOURCES, STATE_MARK, STATE_TONE, ui, sourceStore,
       sameLibrary, sourceEntry, linksEntry, addFromLibrary, libraryStatus, stateText, stateLabel, diffDefs,
       cachedValidate, facts, usage, duplicate, remove, updateParts, similar, search,
-      togglePanel, openLibraryFile, manageLibraries, checkLibrary, saveToLibraryDialog,
+      togglePanel, openLibraryFile, manageLibraries, checkLibrary, saveToLibraryDialog, addAlternateFootprintDialog, replaceDef,
       openSymbolEditor, openFootprintEditor, openWizard, chooseCopies, groupUI, folderUI, restoreGroups
     };
   }
@@ -1993,13 +2028,62 @@ globalThis.WaffleLibrary = (() => {
     if (r.disconnected?.length) m += " · ⚠ now unconnected: " + r.disconnected.slice(0, 8).join(", ") + (r.disconnected.length > 8 ? "…" : "");
     return m;
   }
+  function addAlternateFootprintDialog(ctx, def, done) {
+    const project = ctx.currentProject ? ctx.currentProject() : ctx.project;
+    const S = globalThis.WaffleLibraryStore, K = globalThis.WaffleUIKit;
+    if (!S || !def) return;
+    const existingNames = new Set(S.footprintsOf(def).map(f => String(f.name || "").trim().toUpperCase()));
+    const choices = [];
+    const seen = new Set();
+    for (const d of project.library || []) {
+      if (!d || d.mirrorOf) continue;
+      for (const fp of S.footprintsOf(d)) {
+        const name = String(fp?.name || d.name || "").trim();
+        if (!name) continue;
+        const key = name.toUpperCase() + "|" + (fp.pads || []).length;
+        if (existingNames.has(name.toUpperCase()) || seen.has(key)) continue;
+        seen.add(key);
+        const pads = (fp.pads || []).filter(p => !p.thermalVia).length;
+        choices.push({id: d.id + "::" + name, fp, name, label: name + " · " + pads + (pads === 1 ? " pad" : " pads") + (d.id !== def.id && d.name !== name ? " (" + d.name + ")" : "")});
+      }
+    }
+    choices.sort((a, b) => a.label.localeCompare(b.label, "en", {numeric: true, sensitivity: "base"}));
+    if (!choices.length) { ctx.info?.("No other footprints are available in the project library to attach."); return; }
+    const dlg = ui.dialog("Add alternate footprint — " + def.name, "lib-small");
+    const sel = K?.select
+      ? K.select(choices.map(c => [c.id, c.label]), {value: choices[0].id, label: "Footprint"})
+      : (() => { const s = ui.el("select", null, "ui-field"); s.setAttribute("aria-label", "Footprint"); for (const c of choices) s.add(new Option(c.label, c.id)); return s; })();
+    const makeActive = K?.checkbox ? K.checkbox("Set as default footprint", {checked: false}) : null;
+    const body = ui.el("div", null, "lib-family-body");
+    body.append(K?.propRow ? K.propRow("Footprint", sel) : ui.label("Footprint", sel));
+    if (makeActive) body.append(makeActive);
+    const err = ui.el("p", null, "lib-error"); err.setAttribute("role", "status");
+    const foot = ui.el("div", null, "lib-actions");
+    const addBtn = ui.button("Add footprint", () => {
+      const pick = choices.find(c => c.id === sel.value);
+      if (!pick) return;
+      try {
+        const live = project.library.find(d => d.id === def.id);
+        if (!live) throw Error("This component is no longer in the project library.");
+        const next = JSON.parse(JSON.stringify(live));
+        S.addFootprint(next, pick.fp, {activate: !!makeActive?.querySelector?.("input")?.checked});
+        if (!commitDef(ctx, next)) return;
+        dlg.close();
+        done?.();
+      } catch (e) { err.textContent = e.message; }
+    }, null, "primary");
+    foot.append(ui.button("Cancel", () => dlg.close()), addBtn);
+    dlg.append(body, err, foot);
+    ui.show(dlg);
+  }
   function openWizard(ctx, def) {
     return WaffleFootprintWizard.open({spec: def?.footprint?.wizard ? {...def.footprint.wizard, id: def.id} : undefined, info: ctx.info, commit: (made, place, edit) => {
       if (def) {
         made.id = def.id;
         if (def.symbol) { made.symbol = def.symbol; if (def.schDrawing) made.schDrawing = def.schDrawing; else delete made.schDrawing; }
         made.name = def.name === def.footprint?.name ? made.name : def.name;
-        for (const k of ["prefix", "value", "category", "parameters", "model3d", "description", "libraryRef", "state", "verified", "releaseNote"]) if (def[k] != null) made[k] = def[k];
+        for (const k of ["prefix", "value", "category", "parameters", "model3d", "description", "libraryRef", "state", "verified", "releaseNote", "footprints", "activeFootprint"]) if (def[k] != null) made[k] = JSON.parse(JSON.stringify(def[k]));
+        globalThis.WaffleLibraryStore?.syncActiveFootprint?.(made);
       } else {
         made.state = "draft";
       }
@@ -2070,5 +2154,5 @@ globalThis.WaffleLibrary = (() => {
   return Object.freeze({ELECTRICAL, electricalCode, setPinElectrical, inferElectrical, parseTable, pinsFromTable, tableFromPins, symbolFromPins, symbolFromGates, buildSymbol, symbolModel, symbolForFootprint,
     createFootprint, createSymbol, gateLetter, scrub, defHash, kiCadCredit, portableSource, portableDefinition, libraryFile, readLibraryFile, compareLands, landChanges, sourceChanges, modelChange, diffDefs, libraryRefFor, fromLibrary, sameLibrary, addFromLibrary, libraryStatus, checkUpdate, updateFromLibrary, saveToLibrary, sourceStore,
     pinGeometry, checkFootprint, validateDef, usage, duplicate, remove, rewire, updateParts, replaceDef, similar, search, facts, uniqueName,
-    ui, workflows, panelApi, mountPanel, togglePanel, focusPanel, reveal: (def, source) => panel?.reveal(def, source), commitDef, showDiff, checkLibrary, stateText, openLibraryFile, openPortableFiles, readPortable, exportLibrary, manageLibraries, openWizard, openFootprintEditor, openSymbolEditor, registerCommands});
+    ui, workflows, panelApi, mountPanel, togglePanel, focusPanel, reveal: (def, source) => panel?.reveal(def, source), commitDef, showDiff, checkLibrary, stateText, openLibraryFile, openPortableFiles, readPortable, exportLibrary, manageLibraries, addAlternateFootprintDialog, openWizard, openFootprintEditor, openSymbolEditor, registerCommands});
 })();

@@ -129,7 +129,9 @@ globalThis.WaffleBOM = (() => {
       ref: clean(item.ref), comment: clean(item.value), def,
       description: alternateDescription?.(item, params) ?? (ownDescription(item) || clean(def?.description) || params.DESCRIPTION || ""),
       libRef: clean(def?.libRef ?? (doc.kind === "schematic" ? def?.name : "")) || params.LIBREF || params["LIB REF"] || "",
-      footprint: doc.kind === "pcb" ? clean(def?.footprint?.name || def?.name) : clean(def?.footprintName || def?.footprint?.name || params.FOOTPRINT),
+      footprint: doc.kind === "pcb"
+        ? clean(globalThis.Waffle?.resolveFootprint?.(def, item)?.name || item.footprintName || def?.footprint?.name || def?.name)
+        : clean(globalThis.Waffle?.resolveFootprint?.(def, item)?.name || item.footprintName || def?.footprintName || def?.footprint?.name || params.FOOTPRINT),
       params, item, mate: null
     };
   }
@@ -262,7 +264,7 @@ globalThis.WaffleBOM = (() => {
         const b = right.get(ref);
         if (!b) { add("schematic-only", s, null); continue; }
         if (!sameText(s.comment, b.comment)) add("comment", s, b);
-        const sf = clean(s.def?.footprintName || s.def?.footprint?.name || s.params.FOOTPRINT);
+        const sf = clean(globalThis.Waffle?.resolveFootprint?.(s.def, s.item)?.name || s.item?.footprintName || s.def?.footprintName || s.def?.footprint?.name || s.params.FOOTPRINT);
         if (sf && !sameText(sf, b.footprint)) add("footprint", {...s, footprint: sf}, b);
       }
       for (const [ref, b] of right) if (!left.has(ref)) add("board-only", null, b);
