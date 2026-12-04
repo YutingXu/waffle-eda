@@ -204,8 +204,10 @@ MODULES = {
     # Embedded Unicode font for PDF output and drawing documents (draftsman).
     "dejavu": _app("shared/pdf-fonts/vendor/dejavu-sans"),
     "pdf-fonts": _app("shared/pdf-fonts/pdf-fonts", "base64", "pdf", "dejavu"),
-    "drawing-views": _app("packages/drawings/drawing-views", "geometry", "print", "bom", "stackup", "board-shape", "step-export", optional=True),
-    "drawing": _app("packages/drawings/drawing", "drawing-views", optional=True),
+    "drawing-fab": _app("packages/drawings/drawing-fab", "stackup", "viastack", "impedance", optional=True),
+    "drawing-templates": _app("packages/drawings/drawing-templates", "stackup", "drawing-fab", optional=True),
+    "drawing-views": _app("packages/drawings/drawing-views", "geometry", "print", "bom", "stackup", "viastack", "impedance", "board-shape", "step-export", "drawing-fab", "drawing-templates", optional=True),
+    "drawing": _app("packages/drawings/drawing", "drawing-views", "drawing-fab", "drawing-templates", "zip", optional=True),
     "messages": _app("shell/problems-diagnostics/messages"),
     "sexpr": _app("shared/parsers/sexpr", "base64", "model", "geometry-curves"),
     "import-kicad": _app("packages/import-export-kicad/import-kicad", "sexpr"),

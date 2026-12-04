@@ -6,11 +6,28 @@
 globalThis.WaffleDrawingTemplates = (() => {
   const TEMPLATE_VERSION = 1;
   const STORAGE_KEY = "waffle.drawingTemplates.v1";
+  const MAX_TEMPLATE_BYTES = 512 * 1024;
+  const VIEW_TYPES = new Set(["board", "assembly", "isometric", "drill-table", "layer-stack", "stackup-legend", "impedance-table", "bom", "notes", "revisions", "section", "detail"]);
+  const PRESETS = new Set(["empty", "full", "fabrication", "fabrication-full", "assembly"]);
   const plain = v => v !== null && typeof v === "object" && !Array.isArray(v);
   const str = v => typeof v === "string";
   const fin = v => typeof v === "number" && Number.isFinite(v);
+  const clamp = (v, lo, hi, d) => fin(+v) && v !== null && v !== "" ? Math.min(hi, Math.max(lo, +v)) : d;
+  const r4 = v => Math.round(v * 1e4) / 1e4 + 0;
   const text = (v, n = 256) => str(v) ? v.slice(0, n) : "";
   const clone = v => v === undefined ? v : JSON.parse(JSON.stringify(v));
+  const newId = () => globalThis.Waffle?.id?.() || ("t" + Date.now().toString(36) + Math.random().toString(36).slice(2, 10));
+  const utf8Bytes = s => {
+    let n = 0;
+    for (let i = 0; i < s.length; i++) {
+      const c = s.charCodeAt(i);
+      if (c < 0x80) n += 1;
+      else if (c < 0x800) n += 2;
+      else if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length) { n += 4; i++; }
+      else n += 3;
+    }
+    return n;
+  };
   const OZ = 0.035;
 
   // ------------------------------------------------------------------ special tokens
@@ -40,26 +57,32 @@ globalThis.WaffleDrawingTemplates = (() => {
     {token: "=Units", label: "Units", desc: "Drawing units (mm)"}
   ]);
 
-  // Resolve =TokenName and ${TokenName} expressions against a case-insensitive map.
+  // Resolve =TokenName, ="Token Name", ='Token Name', and ${TokenName} expressions
+  // against a case-insensitive map. Requires a leading boundary before `=` (matching
+  // sch-appearance.js) so URLs (?date=Date) and equations (R=scale) are never corrupted.
   // Recursion/cycle safe via maxDepth and active token set.
   function resolveTokens(raw, tokenMap, maxDepth = 4) {
     if (!str(raw) || !raw) return "";
     if (!tokenMap || (!raw.includes("=") && !raw.includes("${"))) return raw;
     const lookup = k => {
-      const low = k.toLowerCase();
+      const low = k.trim().toLowerCase();
       return Object.prototype.hasOwnProperty.call(tokenMap, low) ? tokenMap[low] : undefined;
     };
     const expand = (input, depth, seen) => {
       if (depth >= maxDepth) return input;
-      return input.replace(/(?:\$\{([A-Za-z_][\w]*)\}|=([A-Za-z_][\w]*))/g, (match, b1, b2) => {
-        const name = b1 || b2, low = name.toLowerCase();
-        if (seen.has(low)) return match;
-        const val = lookup(name);
+      const replaceOne = (match, lead, name) => {
+        const low = String(name ?? "").trim().toLowerCase();
+        if (!low || seen.has(low)) return match;
+        const val = lookup(low);
         if (val === undefined) return match;
         const nextSeen = new Set(seen);
         nextSeen.add(low);
-        return expand(String(val), depth + 1, nextSeen);
-      });
+        return lead + expand(String(val), depth + 1, nextSeen);
+      };
+      let out = input.replace(/\$\{([A-Za-z_][^}]*)\}/g, (match, name) => replaceOne(match, "", name));
+      out = out.replace(/(^|[\s([{,;:/])=(?:"([^"]+)"|'([^']+)'|([A-Za-z_][A-Za-z0-9_]*))/g,
+        (match, lead, dq, sq, bare) => replaceOne(match, lead, dq ?? sq ?? bare));
+      return out;
     };
     return expand(raw, 0, new Set());
   }
@@ -125,8 +148,11 @@ globalThis.WaffleDrawingTemplates = (() => {
           cuCount = cu.length;
           thickness = G?.thickness != null ? G.thickness : stack.layers.reduce((s, l) => s + (fin(l.thickness) ? l.thickness : 0), 0);
           if (cu[0]?.thickness > 0) {
-            const oz = cu[0].thickness / OZ;
-            outerOz = (Math.abs(oz - Math.round(oz * 4) / 4) < 0.04 ? +(Math.round(oz * 4) / 4).toFixed(2) : +oz.toFixed(2)) + " oz";
+            if (globalThis.WaffleDrawingFab?.fmtOz) outerOz = globalThis.WaffleDrawingFab.fmtOz(cu[0].thickness);
+            else {
+              const oz = globalThis.WaffleStackup?.weight ? globalThis.WaffleStackup.weight(cu[0].thickness) : cu[0].thickness / OZ;
+              outerOz = (Math.abs(oz - Math.round(oz * 4) / 4) < 0.04 ? +(Math.round(oz * 4) / 4).toFixed(2) : +oz.toFixed(2)) + " oz";
+            }
           }
         }
         if (G?.extents?.length === 4) {
@@ -167,25 +193,58 @@ globalThis.WaffleDrawingTemplates = (() => {
     if (Array.isArray(raw.customFields)) {
       const seen = new Set();
       const cf = raw.customFields.slice(0, 16).filter(plain).map((c, i) => {
-        const id = str(c.id) && c.id && !seen.has(c.id) ? c.id.slice(0, 48) : "cf" + (i + 1);
+        let id = str(c.id) && c.id.trim() ? c.id.trim().slice(0, 48) : "";
+        if (!id || seen.has(id)) {
+          let n = i + 1;
+          id = "cf" + n;
+          while (seen.has(id)) id = "cf" + (++n);
+        }
         seen.add(id);
         return {id, label: text(c.label, 48).trim() || ("Field " + (i + 1)), value: text(c.value, 256)};
       });
       if (cf.length) out.customFields = cf;
     }
+    // Reset to defaults (waffle style with no field overrides or custom fields) normalizes to null.
+    if (!out.fields && !out.customFields && (!out.style || out.style === "waffle")) return null;
     return Object.keys(out).length ? out : null;
   }
+
+  const FIELD_TOKEN_ALIASES = Object.freeze({
+    title: ["title"],
+    number: ["documentnumber", "drawingnumber"],
+    revision: ["revision", "rev"],
+    date: ["date"],
+    drawn: ["drawnby", "author"],
+    checked: ["checkedby"],
+    approved: ["approvedby"],
+    company: ["company", "companyname"],
+    scale: ["scale"],
+    sheet: ["sheet"],
+    size: ["size", "sheetsize"],
+    project: ["project", "projectname"],
+    board: ["board", "boardname"],
+    variant: ["variant"],
+    units: ["units"]
+  });
 
   // Resolves title block fields & custom fields with live token expansion.
   function resolveTitleBlock(ctx, sheetIndex, baseFields) {
     const tb = normalizeTitleBlock(ctx?.drawing?.titleBlock) || {};
     const style = tb.style || "waffle";
-    const tokens = buildTokenMap(ctx, sheetIndex, baseFields);
+    const baseTokens = buildTokenMap(ctx, sheetIndex, baseFields);
     const rawFields = tb.fields || {};
     const fields = {...baseFields};
     for (const k of FIELD_KEYS) {
       const src = rawFields[k] !== undefined ? rawFields[k] : baseFields[k];
-      fields[k] = resolveTokens(String(src ?? ""), tokens);
+      fields[k] = resolveTokens(String(src ?? ""), baseTokens);
+    }
+    // Feed resolved title-block fields into token lookup so custom fields and downstream
+    // consumers see overrides made in tb.fields (e.g. =Company or =Title).
+    const tokens = {...baseTokens};
+    for (const k of FIELD_KEYS) {
+      if (fields[k] !== undefined && fields[k] !== null) {
+        for (const alias of FIELD_TOKEN_ALIASES[k] || []) tokens[alias] = String(fields[k]);
+      }
     }
     const customFields = (tb.customFields || []).map(c => ({
       id: c.id,
@@ -335,12 +394,23 @@ globalThis.WaffleDrawingTemplates = (() => {
     return sizes ? !!sizes[s] : ["A4", "A3", "A2", "A1", "A0", "ANSI A", "ANSI B", "ANSI C", "ANSI D", "ANSI E"].includes(s);
   }
 
+  function sanitizeOptions(raw) {
+    if (!plain(raw)) return undefined;
+    const out = {};
+    for (const [k, v] of Object.entries(raw).slice(0, 16)) {
+      if (k === "__proto__" || k === "constructor" || k === "prototype") continue;
+      if (typeof v === "boolean" || fin(v) || str(v) || Array.isArray(v)) out[k] = clone(v);
+    }
+    return Object.keys(out).length ? out : undefined;
+  }
+
   function normalizeTemplate(raw) {
     if (!plain(raw)) throw Error("Template must be a JSON object.");
     if (raw.version != null && raw.version !== TEMPLATE_VERSION) throw Error("Unsupported drawing template version.");
     const name = text(raw.name, 80).trim();
     if (!name) throw Error("A drawing template needs a name.");
-    const id = text(raw.id, 64).trim() || ("tpl-" + name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 32) + "-" + Math.random().toString(36).slice(2, 6));
+    const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 32) || "template";
+    const id = text(raw.id, 64).trim() || ("tpl-" + slug + "-" + newId()).slice(0, 64);
     const out = {
       version: TEMPLATE_VERSION,
       id,
@@ -363,19 +433,25 @@ globalThis.WaffleDrawingTemplates = (() => {
       const notes = raw.notes.slice(0, 50).map(n => str(n) ? n.slice(0, 2000) : plain(n) && str(n.text) ? n.text.slice(0, 2000) : "").filter(s => s.trim());
       if (notes.length) out.notes = notes;
     }
+    const allowedViews = globalThis.WaffleDrawingViews?.VIEW_TYPES || VIEW_TYPES;
     if (Array.isArray(raw.views)) {
-      const views = raw.views.slice(0, 40).filter(plain).map(v => ({
-        type: text(v.type, 40),
-        x: fin(v.x) ? v.x : 20,
-        y: fin(v.y) ? v.y : 20,
-        scale: fin(v.scale) && v.scale > 0 ? v.scale : 1,
-        ...(v.side === "Bottom" ? {side: "Bottom"} : v.side === "Top" ? {side: "Top"} : {}),
-        ...(str(v.title) && v.title.trim() ? {title: v.title.slice(0, 120)} : {}),
-        ...(plain(v.options) ? {options: clone(v.options)} : {})
-      })).filter(v => v.type);
+      const views = raw.views.slice(0, 40).filter(plain).map(v => {
+        const type = text(v.type, 40).trim();
+        if (!allowedViews.has(type)) return null;
+        const opts = sanitizeOptions(v.options);
+        return {
+          type,
+          x: r4(clamp(v.x, -5000, 5000, 20)),
+          y: r4(clamp(v.y, -5000, 5000, 20)),
+          scale: r4(fin(+v.scale) && +v.scale > 0 ? clamp(v.scale, 0.01, 100, 1) : 1),
+          ...(v.side === "Bottom" ? {side: "Bottom"} : v.side === "Top" ? {side: "Top"} : {}),
+          ...(str(v.title) && v.title.trim() ? {title: v.title.slice(0, 120)} : {}),
+          ...(opts ? {options: opts} : {})
+        };
+      }).filter(Boolean);
       if (views.length) out.views = views;
     }
-    if (str(raw.preset) && raw.preset.trim()) out.preset = raw.preset.slice(0, 40);
+    if (str(raw.preset) && PRESETS.has(raw.preset.trim())) out.preset = raw.preset.trim();
     return out;
   }
 
@@ -425,7 +501,7 @@ globalThis.WaffleDrawingTemplates = (() => {
   function saveTemplate(project, raw, {scope = "project"} = {}) {
     const tpl = normalizeTemplate(raw);
     if (BUILTIN_TEMPLATES.some(b => b.id === tpl.id)) {
-      tpl.id = "custom-" + tpl.id + "-" + Math.random().toString(36).slice(2, 6);
+      tpl.id = ("custom-" + tpl.id + "-" + newId()).slice(0, 64);
     }
     if (scope === "user") {
       const list = loadUserTemplates().filter(t => t.id !== tpl.id);
@@ -440,17 +516,20 @@ globalThis.WaffleDrawingTemplates = (() => {
     return {...tpl, scope: "project"};
   }
 
-  function deleteTemplate(project, id) {
+  function deleteTemplate(project, id, opts = {}) {
     if (BUILTIN_TEMPLATES.some(b => b.id === id)) throw Error("Built-in templates cannot be deleted.");
+    const scope = opts?.scope;
     let removed = false;
-    if (Array.isArray(project?.drawingTemplates)) {
+    if ((!scope || scope === "project") && Array.isArray(project?.drawingTemplates)) {
       const before = project.drawingTemplates.length;
       project.drawingTemplates = project.drawingTemplates.filter(t => t?.id !== id);
       if (project.drawingTemplates.length !== before) removed = true;
     }
-    const user = loadUserTemplates();
-    const filtered = user.filter(t => t.id !== id);
-    if (filtered.length !== user.length) { saveUserTemplates(filtered); removed = true; }
+    if (!scope || scope === "user") {
+      const user = loadUserTemplates();
+      const filtered = user.filter(t => t.id !== id);
+      if (filtered.length !== user.length) { saveUserTemplates(filtered); removed = true; }
+    }
     return removed;
   }
 
@@ -482,13 +561,16 @@ globalThis.WaffleDrawingTemplates = (() => {
 
   const exportTemplateJSON = tpl => JSON.stringify(normalizeTemplate(tpl), null, 2);
   function importTemplateJSON(raw) {
+    if (typeof raw === "string" && utf8Bytes(raw) > MAX_TEMPLATE_BYTES) {
+      throw Error("Drawing template JSON exceeds the 512 KB size limit.");
+    }
     let parsed;
     try { parsed = typeof raw === "string" ? JSON.parse(raw) : raw; } catch { throw Error("Invalid JSON for drawing template."); }
     return normalizeTemplate(parsed);
   }
 
   return Object.freeze({
-    TEMPLATE_VERSION, STORAGE_KEY, TOKENS, TITLE_BLOCK_STYLES, FIELD_KEYS, BUILTIN_TEMPLATES, FAB_NOTES,
+    TEMPLATE_VERSION, STORAGE_KEY, MAX_TEMPLATE_BYTES, TOKENS, TITLE_BLOCK_STYLES, FIELD_KEYS, BUILTIN_TEMPLATES, FAB_NOTES,
     resolveTokens, buildTokenMap, normalizeTitleBlock, resolveTitleBlock, titleBlockRows,
     normalizeTemplate, validateTemplate, listTemplates, getTemplate, saveTemplate, deleteTemplate,
     captureTemplate, exportTemplateJSON, importTemplateJSON

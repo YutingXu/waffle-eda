@@ -381,9 +381,11 @@ COVERAGE = {
     "add-drawing": (T, "edit_drawing"), "drawing-view": (T, "edit_drawing"), "drawing-dim-linear": (T, "edit_drawing"),
     "drawing-dim-radial": (T, "edit_drawing"), "drawing-dim-ordinate": (T, "edit_drawing"), "drawing-callout": (T, "edit_drawing"),
     "drawing-sheet": (T, "edit_drawing"),
-    # drawing follow-ups: section/detail views and break lines (add_view, add_break), tables (add_view), sheet text and lines
+    # drawing follow-ups: section/detail views and break lines (add_view, add_break), tables (add_view), sheet text and lines, title blocks, templates, SVG export
     "drawing-section": (T, "edit_drawing"), "drawing-detail": (T, "edit_drawing"), "drawing-break": (T, "edit_drawing"),
     "drawing-table": (T, "edit_drawing"), "drawing-text": (T, "edit_drawing"), "drawing-line": (T, "edit_drawing"),
+    "drawing-title-block": (T, "edit_drawing"), "drawing-templates": (T, "edit_drawing"),
+    "drawing-export-svg": (T, "export_drawing"),
     "fab": (T, "generate_fabrication"), "fab-outputs": (T, "generate_fabrication"), "output-jobs": (T, "run_output_job"), "step": (T, "export_step"),
     "print": (T, "export_pdf"), "export-pdf": (T, "export_pdf"), "export": (T, "export_kicad"), "export-altium": (T, "export_altium"), "export-schlib": (T, "export_design"), "export-pcblib": (T, "export_design"),
     "preferences": I(PREF), "preferences-page": I(PREF), "customise-active-bar": I(PREF),

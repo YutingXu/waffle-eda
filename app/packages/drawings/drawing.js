@@ -120,9 +120,13 @@ globalThis.WaffleDrawing = (() => {
     out.board = text(d.board, 256);
     out.parameters = {};
     if (plain(d.parameters)) for (const [k, v] of Object.entries(d.parameters).slice(0, 32)) if (/^[A-Za-z_][\w]{0,63}$/.test(k) && str(v) && v.trim()) out.parameters[k] = v.slice(0, 256);
-    if (d.titleBlock != null && globalThis.WaffleDrawingTemplates?.normalizeTitleBlock) {
-      const tb = globalThis.WaffleDrawingTemplates.normalizeTitleBlock(d.titleBlock);
-      if (tb) out.titleBlock = tb;
+    if (plain(d.titleBlock)) {
+      if (globalThis.WaffleDrawingTemplates?.normalizeTitleBlock) {
+        const tb = globalThis.WaffleDrawingTemplates.normalizeTitleBlock(d.titleBlock);
+        if (tb) out.titleBlock = tb;
+      } else {
+        out.titleBlock = clone(d.titleBlock);
+      }
     }
     const ids = new Set(), uid = v => { let id = str(v) && v && v.length <= 64 && !ids.has(v) ? v : newId(); while (ids.has(id)) id = newId(); ids.add(id); return id; };
     const list = (v, n) => Array.isArray(v) ? v.slice(0, n).filter(plain) : [];
@@ -320,9 +324,27 @@ globalThis.WaffleDrawing = (() => {
     const boxOf = v => { try { return V().box(v, ctx); } catch { return [v.x, v.y, v.x + 60, v.y + 30]; } };
     const sheets = [];
     const want = preset === "fabrication" || preset === "fabrication-full" ? [preset] : preset === "assembly" ? ["asm"] : ["fab", "asm"];
-    D.sheets = want.map((k, i) => ({id: newId(), name: k === "asm" ? "Assembly" : "Fabrication", size: D.sheets[i]?.size || D.sheets[0]?.size || "A3", orientation: D.sheets[i]?.orientation || "landscape", titleBlock: true}));
+    D.sheets = want.map((k, i) => ({id: newId(), name: k === "asm" ? "Assembly" : "Fabrication", size: D.sheets[i]?.size || D.sheets[0]?.size || "A3", orientation: D.sheets[i]?.orientation || D.sheets[0]?.orientation || "landscape", titleBlock: true}));
     if (!D.notes.length) D.notes = (preset === "fabrication-full" && globalThis.WaffleDrawingTemplates?.FAB_NOTES ? globalThis.WaffleDrawingTemplates.FAB_NOTES : DEFAULT_NOTES).map(t => ({id: newId(), text: t}));
     if (!D.revisions.length) D.revisions = [{id: newId(), rev: "A", date: (date instanceof Date ? date : new Date()).toISOString().slice(0, 10), description: "Initial release", by: ""}];
+    const fitRight = (v, maxX) => {
+      const b = boxOf(v), w = b[2] - b[0], avail = maxX - v.x;
+      if (w > avail && avail > 20 && v.scale > .25) {
+        v.scale = r4(Math.max(.25, Math.floor((v.scale * avail / w) * 20) / 20));
+      }
+      return boxOf(v);
+    };
+    const titleBlockSize = (sh, sheetIndex) => {
+      if (sh.titleBlock === false) return {w: V().TB.w, h: 0};
+      const DT = globalThis.WaffleDrawingTemplates;
+      if (DT?.resolveTitleBlock && D.titleBlock) {
+        try {
+          const res = DT.resolveTitleBlock(ctx, sheetIndex, V().titleFields(ctx, sheetIndex));
+          return {w: res.w || V().TB.w, h: res.h || V().TB.h};
+        } catch { /* fallback */ }
+      }
+      return {w: V().TB.w, h: V().TB.h};
+    };
     for (const [i, k] of want.entries()) {
       const sh = D.sheets[i], z = S(sh), m = z.margin, aw = z.w - 2 * m, ah = z.h - 2 * m;
       sheets.push(sh);
@@ -339,22 +361,28 @@ globalThis.WaffleDrawing = (() => {
           if (big) D.dimensions.push({id: newId(), sheet: sh.id, view: view.id, type: "radial", kind: "diameter", angle: 45, offset: 7,
             a: big.ref != null ? {k: "hole", ref: big.ref, pin: String(big.pin), at: big.at} : {k: "hole", at: big.at, ...(big.id ? {id: big.id} : {}), ...(big.net ? {net: big.net} : {}), d: big.d}});
         } catch { /* no geometry yet */ }
-        const vb = boxOf(view), right = vb[2] + 18;
+        const vb = boxOf(view), right = vb[2] + 18, maxX = z.w - m;
         const drill = {id: newId(), sheet: sh.id, type: "drill-table", x: right, y: m + 12, scale: 1, options: fabFull ? {layerPairs: true} : {}};
+        const db = fitRight(drill, maxX);
         D.views.push(drill);
-        const db = boxOf(drill);
         if (fabFull) {
           const leg = {id: newId(), sheet: sh.id, type: "stackup-legend", x: right, y: db[3] + 8, scale: .85, options: {spans: true}};
+          const lb = fitRight(leg, maxX);
           D.views.push(leg);
-          const lb = boxOf(leg);
-          D.views.push({id: newId(), sheet: sh.id, type: "impedance-table", x: right, y: lb[3] + 8, scale: .85, options: {}});
+          const imp = {id: newId(), sheet: sh.id, type: "impedance-table", x: right, y: lb[3] + 8, scale: .85, options: {}};
+          fitRight(imp, maxX);
+          D.views.push(imp);
         } else {
-          D.views.push({id: newId(), sheet: sh.id, type: "layer-stack", x: right, y: db[3] + 8, scale: 1, options: {}});
+          const ls = {id: newId(), sheet: sh.id, type: "layer-stack", x: right, y: db[3] + 8, scale: 1, options: {}};
+          fitRight(ls, maxX);
+          D.views.push(ls);
         }
         const notes = {id: newId(), sheet: sh.id, type: "notes", x: m + 8, y: vb[3] + 12, scale: 1, options: {width: Math.min(150, aw * .45)}};
         D.views.push(notes);
-        const rev = {id: newId(), sheet: sh.id, type: "revisions", x: z.w - m - V().TB.w, y: 0, scale: 1, options: {}};
-        rev.y = z.h - m - V().TB.h - 6 - (boxOf(rev)[3] - boxOf(rev)[1]);
+        const tbDim = titleBlockSize(sh, i);
+        const rev = {id: newId(), sheet: sh.id, type: "revisions", x: Math.max(m, z.w - m - tbDim.w), y: 0, scale: 1, options: {}};
+        const rb = fitRight(rev, maxX);
+        rev.y = z.h - m - tbDim.h - 6 - (rb[3] - rb[1]);
         D.views.push(rev);
         // A callout from the last note to the board's upper-right corner.
         const note = D.notes.at(-1);
@@ -385,12 +413,21 @@ globalThis.WaffleDrawing = (() => {
     const tpl = DT.getTemplate(project, tplRaw) || fail("Unknown drawing template " + tplRaw + ".");
     const D = doc.drawing;
     const sheet = o.sheet != null ? sheetRef(D, o.sheet) : D.sheets[0];
+    const targetSize = (o.size && V()?.SIZES?.[o.size]) ? o.size : (V()?.SIZES?.[tpl.size] ? tpl.size : (sheet?.size || "A3"));
+    const targetOrientation = (o.orientation === "portrait" || o.orientation === "landscape")
+      ? o.orientation
+      : (tpl.orientation === "portrait" ? "portrait" : "landscape");
     if (sheet) {
-      sheet.size = V()?.SIZES?.[tpl.size] ? tpl.size : sheet.size;
-      sheet.orientation = tpl.orientation === "portrait" ? "portrait" : "landscape";
+      sheet.size = targetSize;
+      sheet.orientation = targetOrientation;
       sheet.titleBlock = true;
     }
-    if (tpl.titleBlock) D.titleBlock = DT.normalizeTitleBlock(tpl.titleBlock);
+    if (tpl.titleBlock) {
+      const tb = DT.normalizeTitleBlock(tpl.titleBlock);
+      if (tb) D.titleBlock = tb; else delete D.titleBlock;
+    } else {
+      delete D.titleBlock;
+    }
     if (plain(tpl.parameters)) D.parameters = {...D.parameters, ...tpl.parameters};
     if (Array.isArray(tpl.notes) && tpl.notes.length && (o.replaceNotes || !D.notes.length)) {
       D.notes = tpl.notes.map(t => ({id: newId(), text: String(t)}));
@@ -415,7 +452,7 @@ globalThis.WaffleDrawing = (() => {
         }
       } else if (tpl.preset && tpl.preset !== "empty" && boardOf(project, D, null) && (o.replaceViews || !D.views.length)) {
         populate(project, doc, tpl.preset, o.date);
-        D.sheets.forEach(s => { s.size = tpl.size; s.orientation = tpl.orientation; });
+        D.sheets.forEach(s => { s.size = targetSize; s.orientation = targetOrientation; });
       }
     }
     doc.drawing = normalize(D);
@@ -427,7 +464,9 @@ globalThis.WaffleDrawing = (() => {
     const DT = globalThis.WaffleDrawingTemplates;
     const tpl = o.template && DT ? DT.getTemplate(project, o.template) : null;
     const size = V()?.SIZES?.[o.size] ? o.size : (tpl && V()?.SIZES?.[tpl.size] ? tpl.size : "A3");
-    const orientation = o.orientation === "portrait" ? "portrait" : (tpl?.orientation === "portrait" ? "portrait" : "landscape");
+    const orientation = o.orientation === "portrait" || o.orientation === "landscape"
+      ? o.orientation
+      : (tpl?.orientation === "portrait" ? "portrait" : "landscape");
     const D = normalize({
       board: board?.id || "",
       sheets: [{name: "Sheet 1", size, orientation}],
@@ -436,12 +475,15 @@ globalThis.WaffleDrawing = (() => {
     });
     const doc = {id: newId(), kind: "drawing", name: uniqueName(project, text(o.name, 120).trim() || "Drawing"), grid: 1, items: [], outline: [], notes: [], drawing: D};
     if (tpl) {
-      applyTemplateToDrawing(project, doc, tpl, {date: o.date, replaceNotes: true});
-      if (o.size && V()?.SIZES?.[o.size]) doc.drawing.sheets.forEach(s => { s.size = o.size; });
-      if (o.orientation) doc.drawing.sheets.forEach(s => { s.orientation = o.orientation === "portrait" ? "portrait" : "landscape"; });
+      applyTemplateToDrawing(project, doc, tpl, {
+        date: o.date,
+        replaceNotes: true,
+        ...(o.size && V()?.SIZES?.[o.size] ? {size: o.size} : {}),
+        ...(o.orientation === "portrait" || o.orientation === "landscape" ? {orientation: o.orientation} : {})
+      });
     } else if (board && o.preset !== "empty") {
       populate(project, doc, o.preset || "full", o.date);
-      D.sheets.forEach(s => { s.size = size; });
+      D.sheets.forEach(s => { s.size = size; s.orientation = orientation; });
     }
     doc.drawing = normalize(doc.drawing);
     syncSheet(doc);
@@ -807,19 +849,17 @@ globalThis.WaffleDrawing = (() => {
   }
   const exportPDF = (project, o) => build(project, o).bytes();
   const fileName = (name) => String(name || "Drawing").replace(/[\\/:*?"<>|\u0000-\u001f]/g, "-").trim() + ".pdf";
-  // Vector SVG export: renders each drawing sheet through the exact same paintSheet pipeline.
+  // Vector SVG export: renders each drawing sheet through WafflePDF.recorder + WafflePDF.svg
+  // (the same vector pipeline used by PDF export and print.js).
   function svgPages(project, ref, o = {}) {
-    const FAB = globalThis.WaffleDrawingFab || fail("SVG export needs drawing-fab.js.");
+    const P = PDF() || fail("SVG export needs pdf.js.");
+    if (!P.recorder || !P.svg) fail("SVG export needs print.js.");
     const doc = drawingOf(project, ref), D = normalize(drawingData(doc));
-    const ctx = contextFor(project, {...doc, drawing: D}, {date: o.date, dateText: o.dateText, variant: o.variant, cache: o.cache});
-    const notes = [];
-    ctx.problem = m => notes.push(m);
-    const env = o.color === "mono" ? {...PRINT, faint: "#ffffff", dnp: "#000000"} : PRINT;
-    return {notes, list: D.sheets.map((s, i) => {
-      const z = V().sheetSize(s);
-      const rec = FAB.svgRecorder(z.w, z.h);
-      V().paintSheet(rec.ctx, ctx, s, i, env);
-      return {sheet: s.id, name: s.name, title: doc.name + " — " + s.name, size: z.size, w: z.w, h: z.h, svg: rec.toSVG()};
+    const r = pages(project, {...doc, drawing: D}, o);
+    return {notes: r.notes, list: r.list.map((p, i) => {
+      const s = D.sheets[i], z = V().sheetSize(s);
+      const svg = '<?xml version="1.0" encoding="UTF-8"?>\n' + P.svg(p.w, p.h, p.list, {width: z.w, height: z.h, unit: "mm"});
+      return {sheet: s.id, name: s.name, title: p.title, size: z.size, w: z.w, h: z.h, svg};
     })};
   }
   function exportSVG(project, ref, o = {}) {
@@ -828,21 +868,37 @@ globalThis.WaffleDrawing = (() => {
     const idx = fin(o.sheetIndex) ? Math.max(0, Math.min(res.list.length - 1, o.sheetIndex)) : 0;
     return res.list[idx]?.svg || "";
   }
-  function downloadSVG(host) {
+  async function downloadSVG(host) {
     const d = liveDoc();
-    if (!d) { host.info("Open a drawing first: Project › Add New Drawing…"); return; }
-    const sheets = svgPages(host.project(), d, {date: new Date()}).list;
-    sheets.forEach((sh, i) => {
-      const blob = new Blob([sh.svg], {type: "image/svg+xml"});
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      const safe = String(d.name || "Drawing").replace(/[\\/:*?"<>|\u0000-\u001f]/g, "-").trim();
-      a.href = url;
-      a.download = sheets.length > 1 ? safe + "-" + (i + 1) + "-" + sh.name.replace(/[^\w-]+/g, "-") + ".svg" : safe + ".svg";
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-    });
-    host.info("Exported " + sheets.length + " drawing sheet" + (sheets.length === 1 ? "" : "s") + " as SVG.");
+    if (!d) { host?.info?.("Open a drawing first: Project › Add New Drawing…"); return; }
+    const exporter = host?.exportFile || globalThis.WaffleIO?.exportFile;
+    if (!exporter) { host?.info?.("File export is unavailable."); return; }
+    const date = new Date();
+    const sheets = svgPages(host.project(), d, {date}).list;
+    const safe = String(d.name || "Drawing").replace(/[\\/:*?"<>|\u0000-\u001f]/g, "-").trim() || "Drawing";
+    try {
+      if (sheets.length === 1) {
+        const name = safe + ".svg";
+        const saved = await exporter(name, sheets[0].svg);
+        if (saved !== false) host?.info?.("Exported " + name + ".");
+        return;
+      }
+      const Z = globalThis.WaffleZip || await globalThis.WaffleLazy?.need?.("WaffleZip");
+      if (!Z?.create) { host?.info?.("ZIP packaging is unavailable for multi-sheet SVG export."); return; }
+      const used = new Set();
+      const entries = sheets.map((sh, i) => {
+        const slug = String(sh.name || "Sheet").replace(/[^\w-]+/g, "-").replace(/^-|-$/g, "") || ("Sheet-" + (i + 1));
+        let entryName = safe + "-" + (i + 1) + "-" + slug + ".svg";
+        while (used.has(entryName)) entryName = safe + "-" + (i + 1) + "-" + slug + "-" + used.size + ".svg";
+        used.add(entryName);
+        return {name: entryName, data: sh.svg};
+      });
+      const zipName = safe + "-svg.zip";
+      const saved = await exporter(zipName, Z.create(entries, {date}));
+      if (saved !== false) host?.info?.("Exported " + sheets.length + " drawing sheets to " + zipName + ".");
+    } catch (e) {
+      host?.info?.("SVG export failed: " + (e.message || e));
+    }
   }
 
   // ================================================================== editor UI
@@ -1717,6 +1773,7 @@ globalThis.WaffleDrawing = (() => {
     N?.menuItem?.("place", "drawing-sheet", "Drawing Sheet", {scope: "drawing", after: "drawing-line"});
     N?.menuItem?.("place", "drawing-title-block", "Edit Title Block…", {scope: "drawing", after: "drawing-sheet"});
     N?.menuItem?.("place", "drawing-templates", "Sheet Templates…", {scope: "drawing", after: "drawing-title-block"});
+    N?.menuItem?.("file", "drawing-export-svg", "Drawing SVG…", {after: "export-pdf", scope: "drawing"});
     N?.ready?.(host => {
       H = host;
       host.registerAction("add-drawing", () => addDrawing(host));

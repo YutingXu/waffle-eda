@@ -1,12 +1,11 @@
 "use strict";
-// WaffleDrawingFab: pure, DOM-free fabrication drawing data builders, renderers and SVG export
+// WaffleDrawingFab: pure, DOM-free fabrication drawing data builders and renderers
 // for drawing-views.js and drawing.js.
 //   analyzeDrills(model, board, stack)  -> primary holes/slots, backdrills, grouped drill legend
 //   drillTableData(G, options)          -> drill table with layer pairs, backdrills & slots
 //   stackupLegendLayout(G, view, ctx)   -> scaled cross-section diagram + via/backdrill span bars
 //   paintStackupLegend(c, view, ctx, env, helpers) -> renders graphical stackup legend
 //   impedanceTableData(G, options)      -> controlled-impedance profile table
-//   svgRecorder(w, h)                   -> Canvas2D-compatible vector SVG recorder (sheet mm)
 globalThis.WaffleDrawingFab = (() => {
   const fin = v => typeof v === "number" && Number.isFinite(v);
   const r4 = v => Math.round(v * 1e4) / 1e4 + 0;
@@ -22,7 +21,8 @@ globalThis.WaffleDrawingFab = (() => {
   const trimNum = (v, d = 3) => fin(v) ? v.toFixed(d).replace(/(\.\d*?[1-9])0+$/, "$1").replace(/\.0+$/, "") : "";
   const fmtOz = t => {
     if (!(t > 0)) return "";
-    const oz = t / OZ;
+    const S = globalThis.WaffleStackup;
+    const oz = S?.weight ? S.weight(t) : t / OZ;
     if (Math.abs(oz - Math.round(oz * 4) / 4) < 0.04) return trimNum(Math.round(oz * 4) / 4, 2) + " oz";
     return trimNum(oz, 2) + " oz";
   };
@@ -39,11 +39,36 @@ globalThis.WaffleDrawingFab = (() => {
   };
 
   // Compute physical Z positions (top = 0, mm) for copper layers from a stackup.
+  // Delegates to WaffleViaStack.physical / WaffleStackup.layerDepths when loaded.
   function copperDepths(stack) {
     const out = new Map();
     const layers = stack?.layers || [];
     if (!layers.length) return {map: out, total: 0, keys: []};
+    const VS = globalThis.WaffleViaStack;
+    if (VS?.physical) {
+      const P = VS.physical(stack);
+      let cu = 0;
+      for (const [key, l] of P.copper.entries()) {
+        out.set(key, {key, index: cu++, name: l.name || key, z: r4(l.z), t: r4(l.t), end: r4(l.z + l.t)});
+      }
+      return {map: out, total: r4(P.total), keys: P.keys.slice()};
+    }
     const S = globalThis.WaffleStackup;
+    if (S?.layerDepths) {
+      const ds = S.layerDepths(stack);
+      const cuLayers = layers.filter(l => COPPER.has(l.type));
+      const n = cuLayers.length;
+      const keyAt = i => i === 0 ? "Top" : i === n - 1 ? "Bottom" : "Inner " + i;
+      let cu = 0;
+      for (const {row, z, end} of ds) {
+        if (COPPER.has(row.type)) {
+          const key = row.key || (S.keyAt ? S.keyAt(cu, n) : keyAt(cu));
+          out.set(key, {key, index: cu, name: row.name || key, z: r4(z), t: r4(row.thickness || 0), end: r4(end)});
+          cu++;
+        }
+      }
+      return {map: out, total: r4(ds.at(-1)?.end || 0), keys: [...out.keys()]};
+    }
     const cuLayers = layers.filter(l => COPPER.has(l.type));
     const n = cuLayers.length;
     const keyAt = i => i === 0 ? "Top" : i === n - 1 ? "Bottom" : "Inner " + i;
@@ -51,7 +76,7 @@ globalThis.WaffleDrawingFab = (() => {
     for (const l of layers) {
       const t = fin(l.thickness) && l.thickness > 0 ? l.thickness : 0;
       if (COPPER.has(l.type)) {
-        const key = l.key || (S?.keyAt ? S.keyAt(cu, n) : keyAt(cu));
+        const key = l.key || keyAt(cu);
         out.set(key, {key, index: cu, name: l.name || key, z: r4(z), t: r4(t), end: r4(z + t)});
         cu++;
       }
@@ -60,20 +85,27 @@ globalThis.WaffleDrawingFab = (() => {
     return {map: out, total: r4(z), keys: [...out.keys()]};
   }
 
-  // Physical backdrill depth (mm) from outer board surface (or outer copper) to stop boundary.
+  // Physical backdrill depth (mm) from outer copper surface to stop boundary.
+  // Delegates to WaffleViaStack.backdrillStop when loaded.
   function backdrillDepth(side, stopKey, stub, depths) {
     if (!depths?.map?.size || !stopKey) return null;
     const stop = depths.map.get(stopKey);
     if (!stop) return null;
-    const maxStub = fin(stub) && stub >= 0 ? stub : 0.2;
+    const stubMax = fin(stub) && stub >= 0 ? stub : 0.2;
     const keys = depths.keys;
     const first = depths.map.get(keys[0]), last = depths.map.get(keys.at(-1));
     if (!first || !last) return null;
+    const VS = globalThis.WaffleViaStack;
+    if (VS?.backdrillStop) {
+      const end = -VS.backdrillStop({side, stubMax}, [-stop.end, -stop.z]);
+      const start = side === "bottom" ? last.end : first.z;
+      return r3(Math.max(0, side === "bottom" ? start - end : end - start));
+    }
     if (side === "bottom") {
-      const end = stop.end + maxStub;
+      const end = stop.end + stubMax;
       return r3(Math.max(0, last.end - end));
     }
-    const end = stop.z - maxStub;
+    const end = stop.z - stubMax;
     return r3(Math.max(0, end - first.z));
   }
 
@@ -88,10 +120,20 @@ globalThis.WaffleDrawingFab = (() => {
     const stackKeys = Array.isArray(model?.stack) && model.stack.length ? model.stack : ["Top", "Bottom"];
     const last = Math.max(0, stackKeys.length - 1);
     const depths = copperDepths(stack);
-    const viaIds = new Map(), spot = p => p[0].toFixed(3) + "," + p[1].toFixed(3);
+    const viaSpanKey = it => {
+      const a = it.fromLayer ? stackKeys.indexOf(it.fromLayer) : 0;
+      const b = it.toLayer ? stackKeys.indexOf(it.toLayer) : last;
+      const lo = a >= 0 ? a : 0, hi = b >= 0 ? b : last;
+      return Math.min(lo, hi) + "-" + Math.max(lo, hi);
+    };
+    const viaIds = new Map(), viaIdsBySpot = new Map();
+    const spot = p => p[0].toFixed(3) + "," + p[1].toFixed(3);
     for (const it of board?.items || []) {
-      if (it?.kind === "via" && fin(it.x) && fin(it.y) && !viaIds.has(spot([it.x, it.y]))) {
-        viaIds.set(spot([it.x, it.y]), String(it.id ?? ""));
+      if (it?.kind === "via" && fin(it.x) && fin(it.y)) {
+        const sp = spot([it.x, it.y]);
+        const sk = sp + "|" + viaSpanKey(it);
+        if (!viaIds.has(sk)) viaIds.set(sk, String(it.id ?? ""));
+        if (!viaIdsBySpot.has(sp)) viaIdsBySpot.set(sp, String(it.id ?? ""));
       }
     }
     const primaryGroups = new Map();
@@ -167,7 +209,7 @@ globalThis.WaffleDrawingFab = (() => {
         at, d: h.d, plated, via: !!h.via, laser: !!h.laser, span, spanLabel, spanKind,
         slot: isSlot, slotLength: isSlot ? slotLength : 0, slotAngle: isSlot ? slotAngle : 0, endpoints,
         ref: h.ref || null, pin: h.pin ?? null, key: k, net: String(h.net ?? ""),
-        id: h.via && !h.ref ? viaIds.get(spot(at)) || null : null
+        id: h.via && !h.ref ? (viaIds.get(spot(at) + "|" + span[0] + "-" + span[1]) || viaIdsBySpot.get(spot(at)) || null) : null
       });
     }
 
@@ -184,14 +226,24 @@ globalThis.WaffleDrawingFab = (() => {
       )
       .map(([k, g], n) => ({...g, key: k, symbol: n}));
 
+    const sideCounts = {Top: 0, Bottom: 0};
     const backdrillGroups = [...bdGroups.values()]
       .sort((a, b) => a.d - b.d || a.span[0] - b.span[0] || a.span[1] - b.span[1] || (a.side < b.side ? -1 : a.side > b.side ? 1 : 0))
-      .map((g, i) => ({...g, symbol: drill.length + i}));
+      .map((g, i) => {
+        const prefix = g.side === "Top" ? "T" : "B";
+        const bdIndex = ++sideCounts[g.side];
+        return {...g, symbol: drill.length + i, bdIndex, bdLabel: prefix + bdIndex};
+      });
 
     const symbolOf = new Map(drill.map(g => [g.key, g.symbol]));
     for (const h of holes) h.symbol = symbolOf.get(h.key);
-    const bdSymbolOf = new Map(backdrillGroups.map(g => [g.key, g.symbol]));
-    for (const bd of backdrills) bd.symbol = bdSymbolOf.get(bd.key);
+    const bdGroupOf = new Map(backdrillGroups.map(g => [g.key, g]));
+    for (const bd of backdrills) {
+      const g = bdGroupOf.get(bd.key);
+      bd.symbol = g.symbol;
+      bd.bdIndex = g.bdIndex;
+      bd.bdLabel = g.bdLabel;
+    }
 
     return {holes, backdrills, drill, backdrillGroups, stacked};
   }
@@ -218,7 +270,10 @@ globalThis.WaffleDrawingFab = (() => {
     const hasLayerPairs = primary.some(g => g.spanKind && g.spanKind !== "through") || (G.model?.stack?.length || 2) > 2;
     const hasSlots = primary.some(g => g.slot);
     const hasBackdrills = bds.length > 0;
-    const extended = options.compact !== true && (hasLayerPairs || hasSlots || hasBackdrills || options.layerPairs === true);
+    const showLayerPairs = options.layerPairs === false ? false
+      : options.layerPairs === true ? true
+      : options.compact !== true && (hasLayerPairs || hasBackdrills);
+    const extended = showLayerPairs || hasSlots || hasBackdrills;
 
     const out = {
       title: "DRILL TABLE",
@@ -233,33 +288,33 @@ globalThis.WaffleDrawingFab = (() => {
     if (!extended) {
       out.head = ["Symbol", "Finished ⌀ (mm)", "Count", "Plating", "Tolerance (mm)"];
       out.rows = primary.map(g => [g.symbol, g.d.toFixed(3), String(g.count), g.plated ? "Plated" : "Non-plated", toleranceOf(g, options)]);
-      out.symbolMeta = primary.map(g => ({slot: false, backdrill: false}));
+      out.symbolMeta = primary.map(() => ({slot: false, backdrill: false}));
       out.foot = ["", "Total", String(primary.reduce((n, g) => n + g.count, 0)), "", ""];
       if (!out.rows.length) out.note = "The board has no holes.";
       return out;
     }
 
     const showDetails = hasSlots || hasBackdrills;
-    out.head = ["Symbol", "Finished Size (mm)", "Layer Pair", "Type", "Count", "Tol. (mm)", ...(showDetails ? ["Details"] : [])];
+    out.head = ["Symbol", "Finished Size (mm)", ...(showLayerPairs ? ["Layer Pair"] : []), "Type", "Count", "Tol. (mm)", ...(showDetails ? ["Details"] : [])];
     for (const g of primary) {
       const sizeText = g.slot
         ? trimNum(g.slotLength, 2) + " × " + trimNum(g.d, 2) + " slot"
         : "⌀" + g.d.toFixed(3);
       const detail = g.slot ? "Angle " + trimNum(g.slotAngle, 1) + "°" + (g.plated ? ", PTH" : ", NPTH") : g.laser ? "Laser microvia" : "";
-      out.rows.push([g.symbol, sizeText, g.spanLabel || "L1-L2", holeTypeLabel(g), String(g.count), toleranceOf(g, options), ...(showDetails ? [detail] : [])]);
+      out.rows.push([g.symbol, sizeText, ...(showLayerPairs ? [g.spanLabel || "L1-L2"] : []), holeTypeLabel(g), String(g.count), toleranceOf(g, options), ...(showDetails ? [detail] : [])]);
       out.symbolMeta.push({slot: !!g.slot, slotAngle: g.slotAngle || 0, backdrill: false});
     }
     for (const g of bds) {
       const depthStr = g.depth != null ? ", depth " + g.depth.toFixed(2) + " mm" : "";
       const detail = "Stop " + g.stopLabel + ", stub ≤" + g.stub.toFixed(2) + " mm" + depthStr;
-      out.rows.push([g.symbol, "⌀" + g.d.toFixed(3), g.spanLabel, holeTypeLabel(g), String(g.count), toleranceOf(g, options), ...(showDetails ? [detail] : [])]);
-      out.symbolMeta.push({slot: false, backdrill: true, side: g.side});
+      out.rows.push([g.symbol, "⌀" + g.d.toFixed(3), ...(showLayerPairs ? [g.spanLabel] : []), holeTypeLabel(g), String(g.count), toleranceOf(g, options), ...(showDetails ? [detail] : [])]);
+      out.symbolMeta.push({slot: false, backdrill: true, side: g.side, label: g.bdLabel, index: g.bdIndex});
     }
 
     const totalHoles = primary.reduce((n, g) => n + g.count, 0);
     const totalBds = bds.reduce((n, g) => n + g.count, 0);
     const totalText = totalBds ? totalHoles + " (+" + totalBds + " BD)" : String(totalHoles);
-    out.foot = ["", "Total", "", "", totalText, "", ...(showDetails ? [""] : [])];
+    out.foot = ["", "Total", ...(showLayerPairs ? [""] : []), "", totalText, "", ...(showDetails ? [""] : [])];
     if (!out.rows.length) out.note = "The board has no holes.";
     return out;
   }
@@ -307,6 +362,7 @@ globalThis.WaffleDrawingFab = (() => {
       return list.length ? list.join(" / ") : "—";
     };
 
+    const hasSolver = !!globalThis.WaffleImpedance;
     let warnCount = 0;
     for (const p of profiles) {
       const mode = MODE_LABELS[p.type] || p.type || "Single-ended";
@@ -317,17 +373,25 @@ globalThis.WaffleDrawingFab = (() => {
         const entry = p.layers[key];
         if (!entry || entry.enabled === false) continue;
         let pv = null;
-        try { pv = S?.profileValues ? S.profileValues(board, p.id, key, defs, p.stack) : null; } catch { pv = null; }
+        if (hasSolver && S?.profileValues) {
+          try { pv = S.profileValues(board, p.id, key, defs, p.stack); } catch { pv = null; }
+        }
         const width = pv && fin(pv.width) ? pv.width : fin(entry.width) ? entry.width : null;
-        const gap = diff ? (pv && fin(pv.gap) ? pv.gap : fin(entry.gap) ? entry.gap : null)
-          : cpw ? (pv && fin(pv.ground) ? pv.ground : fin(entry.ground) ? entry.ground : null) : null;
+        const gap = diff ? (pv && fin(pv.gap) ? pv.gap : fin(entry.gap) ? entry.gap : null) : null;
+        const ground = cpw ? (pv && fin(pv.ground) ? pv.ground : fin(entry.ground) ? entry.ground : null) : null;
         const calcZ = pv && fin(pv.z) ? pv.z : null;
         const refs = pv?.geometry?.refs || entry.reference || [];
-        const within = pv ? (pv.error ? false : pv.within !== false) : true;
-        if (!within) warnCount++;
-        const spacingText = diff ? (gap != null ? gap.toFixed(3) : "—") : cpw ? (gap != null ? gap.toFixed(3) + " (gnd)" : "—") : "—";
+        const within = !pv ? null : (pv.error ? false : pv.within !== false);
+        if (within === false) warnCount++;
+        const spacingText = diff && cpw
+          ? (gap != null || ground != null
+              ? (gap != null ? gap.toFixed(3) : "—") + " / " + (ground != null ? ground.toFixed(3) : "—") + " (gnd)"
+              : "—")
+          : diff ? (gap != null ? gap.toFixed(3) : "—")
+          : cpw ? (ground != null ? ground.toFixed(3) + " (gnd)" : "—")
+          : "—";
         const targetText = fin(p.target) ? trimNum(p.target, 1) : "—";
-        const calcText = calcZ != null ? calcZ.toFixed(1) + (within ? "" : " *") : (pv?.error ? "Err" : "—");
+        const calcText = calcZ != null ? calcZ.toFixed(1) + (within === false ? " *" : "") : (pv?.error ? "Err" : "—");
         const tolText = fin(p.tolerance) ? "±" + trimNum(p.tolerance, 1) + "%" : "—";
         const row = [p.name || p.id || "Profile", mode, fmtLayer(key), fmtRef(refs), targetText,
           width != null ? width.toFixed(3) : "—", spacingText, calcText, tolText];
@@ -335,7 +399,7 @@ globalThis.WaffleDrawingFab = (() => {
         out.profiles.push({
           id: p.id, name: p.name, type: p.type, mode, layer: key, layerLabel: fmtLayer(key),
           references: refs, refLabel: fmtRef(refs), target: p.target, tolerance: p.tolerance,
-          width, gap, calcZ, within, error: pv?.error || null
+          width, gap, ground, calcZ, within, error: pv?.error || null
         });
       }
     }
@@ -353,30 +417,34 @@ globalThis.WaffleDrawingFab = (() => {
     const n = cuKeys.length, last = Math.max(0, n - 1);
     const spans = [];
     const seen = new Set();
+    const coveredPairs = new Set();
     const add = s => {
       const k = s.kind + "|" + s.from + "|" + s.to + "|" + (s.side || "");
       if (seen.has(k)) return;
       seen.add(k);
+      if (s.kind !== "backdrill") coveredPairs.add(s.from + "|" + s.to);
       spans.push(s);
     };
 
-    // 1. Defined drill pairs from stackup
+    // 1. Actual primary drill spans from board holes/vias first (so laser microvias are not
+    //    duplicated as generic "blind" bars when WaffleStackup.drillPairs also lists them).
+    for (const g of G.drill || []) {
+      const [lo, hi] = g.span || [0, last];
+      if (lo >= 0 && hi < n && lo !== hi) {
+        const kind = g.laser ? "microvia" : g.spanKind || (lo === 0 && hi === last ? "through" : (lo === 0 || hi === last) ? "blind" : "buried");
+        add({kind, from: lo, to: hi, label: layerNum(lo) + "-" + layerNum(hi) + (g.laser ? " uV" : ""), title: kind});
+      }
+    }
+    // 2. Defined drill pairs from stackup (skip any span already covered by actual vias/microvias)
     const S = globalThis.WaffleStackup;
     const pairs = (S?.drillPairs && G.board ? S.drillPairs(G.board, G.model?.defs, G.stack) : null) || G.stack?.drillPairs || [];
     for (const p of pairs) {
       const a = cuKeys.indexOf(p.from), b = cuKeys.indexOf(p.to);
       if (a >= 0 && b >= 0 && a !== b) {
         const lo = Math.min(a, b), hi = Math.max(a, b);
+        if (coveredPairs.has(lo + "|" + hi)) continue;
         const kind = lo === 0 && hi === last ? "through" : (lo === 0 || hi === last) ? "blind" : "buried";
         add({kind, from: lo, to: hi, label: layerNum(lo) + "-" + layerNum(hi), title: p.name || kind});
-      }
-    }
-    // 2. Actual primary drill spans from board holes/vias
-    for (const g of G.drill || []) {
-      const [lo, hi] = g.span || [0, last];
-      if (lo >= 0 && hi < n && lo !== hi) {
-        const kind = g.laser ? "microvia" : g.spanKind || (lo === 0 && hi === last ? "through" : (lo === 0 || hi === last) ? "blind" : "buried");
-        add({kind, from: lo, to: hi, label: layerNum(lo) + "-" + layerNum(hi) + (g.laser ? " uV" : ""), title: kind});
       }
     }
     // 3. Backdrill spans
@@ -404,8 +472,16 @@ globalThis.WaffleDrawingFab = (() => {
   function stackupLegendLayout(G, view, helpers) {
     const k = view.scale > 0 ? view.scale : 1;
     const size = 2.2 * k, pad = 1.2 * k, textWidth = helpers.textWidth;
-    const rawLayers = (G.stack?.layers || []).filter(l => l.type !== "Overlay" || view.options?.overlay);
-    const totalThickness = G.thickness != null ? G.thickness : rawLayers.reduce((s, l) => s + (fin(l.thickness) ? l.thickness : 0), 0);
+    const S = globalThis.WaffleStackup;
+    const allSubs = S?.substacks && G.stack ? S.substacks(G.stack) : [];
+    const wantSub = view.options?.substack
+      ? allSubs.find(sub => sub.id === view.options.substack || sub.name === view.options.substack)
+      : null;
+    const activeLayers = wantSub?.layers || G.stack?.layers || [];
+    const rawLayers = activeLayers.filter(l => l.type !== "Overlay" || view.options?.overlay);
+    const totalThickness = wantSub
+      ? rawLayers.reduce((s, l) => s + (fin(l.thickness) ? l.thickness : 0), 0)
+      : (G.thickness != null ? G.thickness : rawLayers.reduce((s, l) => s + (fin(l.thickness) ? l.thickness : 0), 0));
     const cuKeys = [];
     let cuIdx = 0;
     const totalCu = rawLayers.filter(l => COPPER.has(l.type)).length;
@@ -449,21 +525,36 @@ globalThis.WaffleDrawingFab = (() => {
       ...cellRows.map(r => textWidth(r[i], size * .9))
     ) + pad * 2);
 
+    // Rigid-flex substack summary when model.flex or multiple substacks exist
+    const hasFlex = !!G.model?.flex || allSubs.length > 1;
+    const flexSubstacks = hasFlex ? allSubs.map(sub => {
+      const subCu = (sub.layers || []).filter(l => COPPER.has(l.type)).length;
+      const subT = (sub.layers || []).reduce((s, l) => s + (fin(l.thickness) ? l.thickness : 0), 0);
+      return {id: sub.id, name: sub.name || sub.id, flex: !!sub.flex, copperCount: subCu, thickness: r3(subT)};
+    }) : [];
+    const flexSummary = flexSubstacks.length > 1
+      ? "Rigid-Flex Regions: " + flexSubstacks.map(s => s.name + " (" + (s.flex ? "Flex" : "Rigid") + ", " + s.copperCount + "L, " + s.thickness.toFixed(3) + " mm)").join(" · ")
+      : "";
+
     const titleH = size * 2.2;
     const headH = size * 1.9;
     const footH = size * 2.1;
+    const flexFootH = flexSummary ? size * 1.7 : 0;
     const rowH = Math.max(size * 1.85, 3.6 * k);
-    const spanLaneW = 8.5 * k;
-    const spanW = spans.length ? Math.max(14 * k, spans.length * spanLaneW + 4 * k) : 0;
+    const maxSpanLabelW = spans.length ? Math.max(...spans.map(sp => textWidth(sp.label, size * 0.65))) : 0;
+    const spanLaneW = Math.max(8.5 * k, maxSpanLabelW + 2.4 * k);
+    const spanW = spans.length ? Math.max(textWidth("Via Spans", size * 0.82) + pad * 2, spans.length * spanLaneW + 3 * k) : 0;
     const diagramW = 24 * k;
     const dimColW = 14 * k; // total thickness dimension arrow + leader gap
     const tableW = cols.reduce((a, b) => a + b, 0);
     const bodyTop = titleH + headH;
 
-    // Position layers in the cross-section and align table rows nicely
+    // Reserve top and bottom breathing room so via/backdrill span labels never clip the frame or headers
+    const spanPadTop = spans.length ? 4.5 * k : 1.5 * k;
+    const spanPadBot = spans.length ? 4.5 * k : 1.5 * k;
     const totalVisualH = rows.reduce((s, r) => s + r.visualH, 0);
-    const tableBodyH = Math.max(rows.length * rowH, totalVisualH, rowH);
-    const visualStart = bodyTop + (tableBodyH - totalVisualH) / 2;
+    const tableBodyH = Math.max(rows.length * rowH, totalVisualH + spanPadTop + spanPadBot, rowH);
+    const visualStart = bodyTop + spanPadTop + Math.max(0, (tableBodyH - spanPadTop - spanPadBot - totalVisualH) / 2);
     let vy = visualStart;
     rows.forEach((r, i) => {
       r.vy0 = vy;
@@ -475,18 +566,25 @@ globalThis.WaffleDrawingFab = (() => {
       vy += r.visualH;
     });
 
+    const title = view.title || (wantSub ? "GRAPHICAL STACKUP LEGEND — " + wantSub.name : "GRAPHICAL STACKUP LEGEND");
+    const subtitle = totalCu + "L · " + totalThickness.toFixed(3) + " mm (" + (totalThickness * MIL).toFixed(1) + " mil)" + (flexSubstacks.length > 1 ? " · Rigid-Flex" : "");
+    const footLeft = "Total Finished Thickness: " + totalThickness.toFixed(3) + " mm (" + (totalThickness * MIL).toFixed(1) + " mil) ±10%";
+    const footRight = totalCu + " Copper Layers · " + spans.length + " Drill Span" + (spans.length === 1 ? "" : "s");
+
     const leftPad = 3 * k;
     const spanX0 = leftPad;
     const diagX0 = spanX0 + spanW + (spanW ? 2 * k : 0);
     const tableX0 = diagX0 + diagramW + dimColW;
-    const w = Math.max(tableX0 + tableW + leftPad, textWidth("GRAPHICAL STACKUP LEGEND", size * 1.05) + pad * 4);
-    const h = bodyTop + tableBodyH + footH + (rows.length ? 0 : rowH);
+    const headerMinW = textWidth(title, size * 1.05) + textWidth(subtitle, size * 0.85) + pad * 6;
+    const footerMinW = textWidth(footLeft, size * 0.88) + textWidth(footRight, size * 0.82) + pad * 6;
+    const flexMinW = flexSummary ? textWidth(flexSummary, size * 0.78) + pad * 4 : 0;
+    const w = Math.max(tableX0 + tableW + leftPad, headerMinW, footerMinW, flexMinW);
+    const h = bodyTop + tableBodyH + footH + flexFootH + (rows.length ? 0 : rowH);
 
     return {
-      title: view.title || "GRAPHICAL STACKUP LEGEND",
-      subtitle: totalCu + "L · " + totalThickness.toFixed(3) + " mm (" + (totalThickness * MIL).toFixed(1) + " mil)",
-      k, size, pad, titleH, headH, footH, bodyTop, tableBodyH, visualStart, totalVisualH,
-      spanLaneW, spanX0, spanW, diagX0, diagramW, dimColW, tableX0, tableW, cols, head, cellRows,
+      title, subtitle, footLeft, footRight, flexSummary, flexSubstacks,
+      k, size, pad, titleH, headH, footH, flexFootH, bodyTop, tableBodyH, visualStart, totalVisualH,
+      spanPadTop, spanPadBot, spanLaneW, spanX0, spanW, diagX0, diagramW, dimColW, tableX0, tableW, cols, head, cellRows,
       rows, spans, copperCount: totalCu, totalThickness, w, h
     };
   }
@@ -561,9 +659,10 @@ globalThis.WaffleDrawingFab = (() => {
       c.setLineDash([]);
       c.restore();
 
-      // Draw each via / backdrill span bar
+      // Draw each via / backdrill span bar, centred in its lane
+      const lanesStart = x0 + L.spanX0 + Math.max(0, (L.spanW - L.spans.length * L.spanLaneW) / 2);
       L.spans.forEach((sp, i) => {
-        const sx = x0 + L.spanX0 + (i + 0.5) * L.spanLaneW + 1.5 * k;
+        const sx = lanesStart + (i + 0.5) * L.spanLaneW;
         const barW = 1.6 * k;
         const padW = 3.2 * k;
         if (sp.kind === "backdrill") {
@@ -582,7 +681,12 @@ globalThis.WaffleDrawingFab = (() => {
           // Stop line bar
           c.lineWidth = lw(env, 0.35);
           c.beginPath(); c.moveTo(sx - padW * 0.6, yStop); c.lineTo(sx + padW * 0.6, yStop); c.stroke();
-          text(c, env, sp.label, sx, y0 + L.bodyTop + 1.6 * k, L.size * 0.65, {align: "center", bold: true, ink: mono ? env.ink : "#c0281e"});
+          // Place bottom-backdrill labels at the bottom of the bar and top-backdrill labels at the top
+          if (sp.side === "bottom") {
+            text(c, env, sp.label, sx, yBot + 1.2 * k, L.size * 0.65, {align: "center", baseline: "top", bold: true, ink: mono ? env.ink : "#c0281e"});
+          } else {
+            text(c, env, sp.label, sx, yTop - 1.2 * k, L.size * 0.65, {align: "center", baseline: "alphabetic", bold: true, ink: mono ? env.ink : "#c0281e"});
+          }
           c.restore();
         } else {
           const a = cuRows[sp.from], b = cuRows[sp.to];
@@ -601,8 +705,13 @@ globalThis.WaffleDrawingFab = (() => {
           const padH = 0.85 * k;
           c.fillRect(sx - padW / 2, ya - padH / 2, padW, padH);
           c.fillRect(sx - padW / 2, yb - padH / 2, padW, padH);
-          // Span label at top or bottom of barrel
-          text(c, env, sp.label, sx, Math.min(ya, yb) - 1.2 * k, L.size * 0.64, {align: "center", bold: true, ink: col});
+          // Bottom-side blind/microvia labels sit below the bar; top/through/buried sit above
+          const atBottom = sp.from > 0 && sp.to === cuRows.length - 1;
+          if (atBottom) {
+            text(c, env, sp.label, sx, Math.max(ya, yb) + 1.4 * k, L.size * 0.64, {align: "center", baseline: "top", bold: true, ink: col});
+          } else {
+            text(c, env, sp.label, sx, Math.min(ya, yb) - 1.2 * k, L.size * 0.64, {align: "center", baseline: "alphabetic", bold: true, ink: col});
+          }
           c.restore();
         }
       });
@@ -618,8 +727,24 @@ globalThis.WaffleDrawingFab = (() => {
         c.strokeStyle = env.ink; c.lineWidth = lw(env, 0.2);
         c.strokeRect(dx, ly, L.diagramW, lh);
         text(c, env, r.num + (r.weight ? " · " + r.weight : ""), dx + L.diagramW / 2, ly + lh / 2, L.size * 0.72, {align: "center", baseline: "middle", bold: true, ink: "#ffffff"});
-      } else if (MASK.has(r.raw.type)) {
+      } else if (r.raw.type === "Coverlay") {
+        // Amber polyimide coverlay, distinct from green solder mask
+        c.fillStyle = mono ? "#d9d9d9" : "#d99b26";
+        c.fillRect(dx, ly, L.diagramW, lh);
+        c.strokeStyle = env.ink; c.lineWidth = lw(env, 0.16);
+        c.strokeRect(dx, ly, L.diagramW, lh);
+      } else if (r.raw.type === "Solder Mask") {
         c.fillStyle = mono ? "#e6e6e6" : "#3f8754";
+        c.fillRect(dx, ly, L.diagramW, lh);
+        c.strokeStyle = env.ink; c.lineWidth = lw(env, 0.16);
+        c.strokeRect(dx, ly, L.diagramW, lh);
+      } else if (r.raw.type === "Adhesive") {
+        c.fillStyle = mono ? "#efefef" : "#ead69a";
+        c.fillRect(dx, ly, L.diagramW, lh);
+        c.strokeStyle = env.ink; c.lineWidth = lw(env, 0.16);
+        c.strokeRect(dx, ly, L.diagramW, lh);
+      } else if (r.raw.type === "Stiffener") {
+        c.fillStyle = mono ? "#cccccc" : "#94a3b8";
         c.fillRect(dx, ly, L.diagramW, lh);
         c.strokeStyle = env.ink; c.lineWidth = lw(env, 0.16);
         c.strokeRect(dx, ly, L.diagramW, lh);
@@ -657,6 +782,7 @@ globalThis.WaffleDrawingFab = (() => {
 
     // 4. Aligned layer callout table & leader lines
     const tx0 = x0 + L.tableX0;
+    const tx1 = tx0 + L.tableW;
     const colX = [tx0];
     for (const cw of L.cols) colX.push(colX.at(-1) + cw);
     const bodyBottom = y0 + L.bodyTop + L.tableBodyH;
@@ -674,7 +800,7 @@ globalThis.WaffleDrawingFab = (() => {
     c.stroke();
     c.restore();
 
-    // Table rows
+    // Table rows (aligned cleanly to tx0 .. tx1)
     L.rows.forEach((r, idx) => {
       const ry0 = y0 + r.ry0, ry1 = y0 + r.ry1, ryText = (ry0 + ry1) / 2;
       if (r.isCu && !mono) {
@@ -689,13 +815,13 @@ globalThis.WaffleDrawingFab = (() => {
         });
       });
       c.lineWidth = lw(env, 0.16);
-      c.beginPath(); c.moveTo(tx0, ry1); c.lineTo(x0 + L.w, ry1); c.stroke();
+      c.beginPath(); c.moveTo(tx0, ry1); c.lineTo(tx1, ry1); c.stroke();
     });
 
-    // Vertical grid lines inside table
+    // Vertical grid lines inside table (including left and right bounds aligned to tx0 .. tx1)
     c.lineWidth = lw(env, 0.16);
     c.beginPath();
-    for (let i = 0; i < colX.length - 1; i++) {
+    for (let i = 0; i < colX.length; i++) {
       c.moveTo(colX[i], hy); c.lineTo(colX[i], bodyBottom);
     }
     c.stroke();
@@ -704,158 +830,22 @@ globalThis.WaffleDrawingFab = (() => {
     c.lineWidth = lw(env, 0.25);
     c.beginPath(); c.moveTo(x0, bodyBottom); c.lineTo(x0 + L.w, bodyBottom); c.stroke();
     const fy = bodyBottom + L.footH * 0.64;
-    text(c, env, "Total Finished Thickness: " + L.totalThickness.toFixed(3) + " mm (" + (L.totalThickness * MIL).toFixed(1) + " mil) ±10%", x0 + L.pad * 1.5, fy, L.size * 0.88, {bold: true});
-    text(c, env, L.copperCount + " Copper Layers · " + L.spans.length + " Drill Span" + (L.spans.length === 1 ? "" : "s"), x0 + L.w - L.pad * 1.5, fy, L.size * 0.82, {align: "right", ink: env.muted || env.ink});
+    text(c, env, L.footLeft, x0 + L.pad * 1.5, fy, L.size * 0.88, {bold: true});
+    text(c, env, L.footRight, x0 + L.w - L.pad * 1.5, fy, L.size * 0.82, {align: "right", ink: env.muted || env.ink});
 
-    c.restore();
-  }
-
-  // ------------------------------------------------------------------ SVG recorder
-  // Canvas2D-compatible recording context that emits standalone vector SVG in millimetres.
-  const escXml = s => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-  const nFmt = v => (Math.round(v * 1e4) / 1e4 + 0).toString();
-  function parseFont(str) {
-    const s = String(str || "2.5px sans-serif");
-    const bold = /\bbold\b/i.test(s);
-    const m = /([\d.]+)\s*px\s*(.*)$/i.exec(s);
-    return {size: m ? +m[1] : 2.5, family: m && m[2] ? m[2].trim() : "DejaVu Sans, Helvetica, Arial, sans-serif", bold};
-  }
-
-  function svgRecorder(widthMm, heightMm) {
-    const defs = [], body = [];
-    const stack = [];
-    let state = {
-      fillStyle: "#000000", strokeStyle: "#000000", lineWidth: 0.25,
-      lineCap: "butt", lineJoin: "miter", globalAlpha: 1, dash: [],
-      font: "2.5px DejaVu Sans, sans-serif", textAlign: "left", textBaseline: "alphabetic",
-      transforms: [], clipDepth: 0
-    };
-    let path = "", curX = 0, curY = 0, clipId = 0;
-
-    const transformAttr = () => state.transforms.length ? ' transform="' + state.transforms.join(" ") + '"' : "";
-    const alphaAttr = () => state.globalAlpha < 0.999 ? ' opacity="' + nFmt(state.globalAlpha) + '"' : "";
-    const strokeAttrs = () =>
-      ' stroke="' + escXml(state.strokeStyle) + '"' +
-      ' stroke-width="' + nFmt(state.lineWidth) + '"' +
-      (state.lineCap !== "butt" ? ' stroke-linecap="' + escXml(state.lineCap) + '"' : "") +
-      (state.lineJoin !== "miter" ? ' stroke-linejoin="' + escXml(state.lineJoin) + '"' : "") +
-      (state.dash.length ? ' stroke-dasharray="' + state.dash.map(nFmt).join(" ") + '"' : "");
-
-    const ctx = {
-      get fillStyle() { return state.fillStyle; }, set fillStyle(v) { if (typeof v === "string") state.fillStyle = v; },
-      get strokeStyle() { return state.strokeStyle; }, set strokeStyle(v) { if (typeof v === "string") state.strokeStyle = v; },
-      get lineWidth() { return state.lineWidth; }, set lineWidth(v) { if (fin(v) && v >= 0) state.lineWidth = v; },
-      get lineCap() { return state.lineCap; }, set lineCap(v) { state.lineCap = String(v); },
-      get lineJoin() { return state.lineJoin; }, set lineJoin(v) { state.lineJoin = String(v); },
-      get globalAlpha() { return state.globalAlpha; }, set globalAlpha(v) { if (fin(v)) state.globalAlpha = Math.max(0, Math.min(1, v)); },
-      get font() { return state.font; }, set font(v) { state.font = String(v); },
-      get textAlign() { return state.textAlign; }, set textAlign(v) { state.textAlign = String(v); },
-      get textBaseline() { return state.textBaseline; }, set textBaseline(v) { state.textBaseline = String(v); },
-      setLineDash(d) { state.dash = Array.isArray(d) ? d.filter(fin) : []; },
-      getLineDash() { return state.dash.slice(); },
-      save() {
-        stack.push({
-          ...state, dash: state.dash.slice(), transforms: state.transforms.slice(), openClips: 0
-        });
-      },
-      restore() {
-        const prev = stack.pop();
-        if (!prev) return;
-        for (let i = 0; i < (state.openClips || 0); i++) body.push("</g>");
-        state = prev;
-      },
-      translate(x, y) { if (x || y) state.transforms.push("translate(" + nFmt(x) + "," + nFmt(y) + ")"); },
-      scale(x, y = x) { if (x !== 1 || y !== 1) state.transforms.push("scale(" + nFmt(x) + "," + nFmt(y) + ")"); },
-      rotate(rad) { if (rad) state.transforms.push("rotate(" + nFmt(rad * 180 / Math.PI) + ")"); },
-      beginPath() { path = ""; },
-      moveTo(x, y) { path += "M" + nFmt(x) + " " + nFmt(y) + " "; curX = x; curY = y; },
-      lineTo(x, y) { path += (path ? "L" : "M") + nFmt(x) + " " + nFmt(y) + " "; curX = x; curY = y; },
-      closePath() { path += "Z "; },
-      rect(x, y, w, h) {
-        path += "M" + nFmt(x) + " " + nFmt(y) + "h" + nFmt(w) + "v" + nFmt(h) + "h" + nFmt(-w) + "Z ";
-        curX = x; curY = y;
-      },
-      arc(cx, cy, r, a0, a1, ccw = false) {
-        if (!(r > 0)) return;
-        let sweep = a1 - a0;
-        if (!ccw && sweep >= TAU - 1e-6) {
-          path += "M" + nFmt(cx + r) + " " + nFmt(cy) +
-            "A" + nFmt(r) + " " + nFmt(r) + " 0 1 0 " + nFmt(cx - r) + " " + nFmt(cy) +
-            "A" + nFmt(r) + " " + nFmt(r) + " 0 1 0 " + nFmt(cx + r) + " " + nFmt(cy) + " ";
-          curX = cx + r; curY = cy;
-          return;
-        }
-        const x0 = cx + r * Math.cos(a0), y0 = cy + r * Math.sin(a0);
-        const x1 = cx + r * Math.cos(a1), y1 = cy + r * Math.sin(a1);
-        const large = Math.abs(sweep) > Math.PI ? 1 : 0;
-        const sf = ccw ? 0 : 1;
-        path += (path ? "L" : "M") + nFmt(x0) + " " + nFmt(y0) +
-          "A" + nFmt(r) + " " + nFmt(r) + " 0 " + large + " " + sf + " " + nFmt(x1) + " " + nFmt(y1) + " ";
-        curX = x1; curY = y1;
-      },
-      clip() {
-        if (!path.trim()) return;
-        const id = "cp" + (++clipId);
-        defs.push('<clipPath id="' + id + '"><path d="' + path.trim() + '"' + transformAttr() + "/></clipPath>");
-        body.push('<g clip-path="url(#' + id + ')">');
-        state.openClips = (state.openClips || 0) + 1;
-      },
-      fill(rule) {
-        if (!path.trim()) return;
-        const fr = rule === "evenodd" ? ' fill-rule="evenodd"' : "";
-        body.push('<path d="' + path.trim() + '" fill="' + escXml(state.fillStyle) + '" stroke="none"' + fr + alphaAttr() + transformAttr() + "/>");
-      },
-      stroke() {
-        if (!path.trim()) return;
-        body.push('<path d="' + path.trim() + '" fill="none"' + strokeAttrs() + alphaAttr() + transformAttr() + "/>");
-      },
-      fillRect(x, y, w, h) {
-        body.push('<rect x="' + nFmt(x) + '" y="' + nFmt(y) + '" width="' + nFmt(w) + '" height="' + nFmt(h) + '" fill="' + escXml(state.fillStyle) + '" stroke="none"' + alphaAttr() + transformAttr() + "/>");
-      },
-      strokeRect(x, y, w, h) {
-        body.push('<rect x="' + nFmt(x) + '" y="' + nFmt(y) + '" width="' + nFmt(w) + '" height="' + nFmt(h) + '" fill="none"' + strokeAttrs() + alphaAttr() + transformAttr() + "/>");
-      },
-      fillText(str, x, y, maxW) {
-        const s = String(str ?? "");
-        if (!s) return;
-        const f = parseFont(state.font);
-        const anchor = state.textAlign === "center" ? "middle" : (state.textAlign === "right" || state.textAlign === "end") ? "end" : "start";
-        const baseline = state.textBaseline === "middle" ? "central" : state.textBaseline === "top" ? "hanging" : "alphabetic";
-        const attrs =
-          ' x="' + nFmt(x) + '" y="' + nFmt(y) + '"' +
-          ' fill="' + escXml(state.fillStyle) + '"' +
-          ' font-family="' + escXml(f.family) + '"' +
-          ' font-size="' + nFmt(f.size) + '"' +
-          (f.bold ? ' font-weight="bold"' : "") +
-          (anchor !== "start" ? ' text-anchor="' + anchor + '"' : "") +
-          (baseline !== "alphabetic" ? ' dominant-baseline="' + baseline + '"' : "") +
-          (maxW > 0 ? ' textLength="' + nFmt(maxW) + '" lengthAdjust="spacingAndGlyphs"' : "") +
-          alphaAttr() + transformAttr();
-        // Only apply textLength when text actually overflows maxW
-        const approxW = s.length * f.size * 0.62;
-        const finalAttrs = maxW > 0 && approxW <= maxW
-          ? attrs.replace(/ textLength="[^"]+" lengthAdjust="spacingAndGlyphs"/, "")
-          : attrs;
-        body.push("<text" + finalAttrs + ">" + escXml(s) + "</text>");
-      }
-    };
-
-    function toSVG() {
-      const parts = [
-        '<?xml version="1.0" encoding="UTF-8"?>',
-        '<svg xmlns="http://www.w3.org/2000/svg" width="' + nFmt(widthMm) + 'mm" height="' + nFmt(heightMm) + 'mm" viewBox="0 0 ' + nFmt(widthMm) + " " + nFmt(heightMm) + '">'
-      ];
-      if (defs.length) parts.push("<defs>", ...defs, "</defs>");
-      parts.push(...body, "</svg>", "");
-      return parts.join("\n");
+    if (L.flexSummary) {
+      const f2y = bodyBottom + L.footH;
+      c.lineWidth = lw(env, 0.16);
+      c.beginPath(); c.moveTo(x0, f2y); c.lineTo(x0 + L.w, f2y); c.stroke();
+      text(c, env, L.flexSummary, x0 + L.pad * 1.5, f2y + L.flexFootH * 0.66, L.size * 0.78, {ink: env.muted || env.ink, max: L.w - L.pad * 3});
     }
 
-    return {ctx, toSVG};
+    c.restore();
   }
 
   return Object.freeze({
     OZ, MIL, fmtOz, trimNum, normAngle180, layerNum, spanLabelOf, copperDepths, backdrillDepth,
     analyzeDrills, holeTypeLabel, toleranceOf, drillTableData, impedanceTableData,
-    collectStackupSpans, stackupLegendLayout, paintStackupLegend, svgRecorder
+    collectStackupSpans, stackupLegendLayout, paintStackupLegend
   });
 })();

@@ -593,13 +593,16 @@ class Automation:
                             {"type": "array", "items": NUMBER, "minItems": 2, "maxItems": 2, "description": "A board point [x, y] in mm; snaps to the nearest feature within 0.5 mm."},
                             {"type": "object", "maxProperties": 8}]}
         drawing_op = {"type": "object", "additionalProperties": False, "required": ["op"], "properties": {
-            "op": {"enum": ["rename", "set_board", "set_parameters", "add_sheet", "set_sheet", "add_view", "set_view", "add_dimension", "set_dimension",
+            "op": {"enum": ["rename", "set_board", "set_parameters", "set_title_block", "apply_template", "add_sheet", "set_sheet", "add_view", "set_view", "add_dimension", "set_dimension",
                             "add_note", "set_note", "add_callout", "add_revision", "remove", "add_break", "add_text", "set_text", "add_line", "set_line"]},
             "id": {"type": ["string", "integer"], "maxLength": 64}, "name": {"type": "string", "maxLength": 120}, "board": {"type": "string", "maxLength": 256},
             "parameters": {"type": "object", "maxProperties": 32, "additionalProperties": {"type": "string", "maxLength": 256}},
+            "titleBlock": {"anyOf": [{"type": "null"}, {"type": "object", "maxProperties": 8}]},
+            "template": {"anyOf": [{"type": "string", "maxLength": 120}, {"type": "object", "maxProperties": 16}]},
+            "replaceViews": BOOL, "replaceNotes": BOOL,
             "sheet": {"type": ["string", "integer"], "maxLength": 80}, "size": {"enum": ["A4", "A3", "A2", "A1", "A0", "ANSI A", "ANSI B", "ANSI C", "ANSI D", "ANSI E"]},
             "orientation": {"enum": ["landscape", "portrait"]}, "title_block": BOOL,
-            "type": {"enum": ["board", "assembly", "isometric", "drill-table", "layer-stack", "bom", "notes", "revisions", "section", "detail", "linear", "radial", "ordinate"]},
+            "type": {"enum": ["board", "assembly", "isometric", "drill-table", "layer-stack", "stackup-legend", "impedance-table", "bom", "notes", "revisions", "section", "detail", "linear", "radial", "ordinate"]},
             "parent": {"type": "string", "maxLength": 64, "description": "section/detail: the board or assembly view it is taken from."},
             "center": anchor, "radius": {"type": "number", "exclusiveMinimum": 0, "maximum": 1000, "description": "detail: circle radius in board mm."},
             "label": {"type": "string", "maxLength": 3, "description": "section/detail letter (default: the next free one)."},
@@ -621,16 +624,20 @@ class Automation:
              dict(drawing_id={"type": "string", "maxLength": 256, "description": "Drawing document ID or name (default: the first drawing)."},
                   create={"type": "object", "additionalProperties": False, "properties": {
                       "name": {"type": "string", "maxLength": 120}, "board": {"type": "string", "maxLength": 256},
-                      "preset": {"enum": ["full", "fabrication", "assembly", "empty"]}, "size": drawing_op["properties"]["size"],
+                      "preset": {"enum": ["full", "fabrication", "fabrication-full", "assembly", "empty"]},
+                      "template": drawing_op["properties"]["template"],
+                      "size": drawing_op["properties"]["size"],
                       "orientation": {"enum": ["landscape", "portrait"]}, "parameters": drawing_op["properties"]["parameters"]}},
                   ops={"type": "array", "items": drawing_op, "maxItems": 200}, date=DATE,
                   mode=dict(plan_mode, description="plan (default) reports the drawing without writing anything. " + mode["description"]),
                   source_sha256=SHA), (), "edit")
-        tool("export_drawing", "Export drawing documents as one vector PDF: each sheet at its own size (1:1) with the frame, title block (project parameters "
-             "substituted), views, tables, dimensions and callouts; text is real Unicode text in an embedded font subset. paper tiles larger sheets over "
-             "that paper at 1:1 with overlap marks.",
+        tool("export_drawing", "Export drawing documents as one vector PDF (default) or vector SVG (single sheet .svg or multi-sheet .zip): each sheet at its own size (1:1) with the frame, title block (project parameters "
+             "and live tokens substituted), views, tables, dimensions and callouts; PDF text is real Unicode text in an embedded font subset. paper tiles larger sheets over "
+             "that paper at 1:1 with overlap marks (PDF only).",
              dict(drawings={"type": "array", "items": {"type": "string", "maxLength": 256}, "maxItems": 100, "uniqueItems": True,
                             "description": "Drawing IDs or names (default: every drawing)."},
+                  format={"enum": ["pdf", "svg"], "description": "Output format: pdf (default) or svg."},
+                  sheet={"type": ["string", "integer"], "maxLength": 80, "description": "Optional sheet ID, name, or 1-based index for SVG export (default: all sheets)."},
                   paper={"enum": ["A4", "A3", "A2", "Letter", "Tabloid"]}, color={"enum": ["color", "mono"]},
                   variant=VARIANT, output_dir=OUTPUT, date=DATE), (), "output")
         tool("replicate_layout", "Copy Room Formats for a multichannel design: apply a reference room's component placement and routing "
@@ -2419,7 +2426,8 @@ class Automation:
     def tool_export_drawing(self, a):
         head, body = self.js("export_drawing", {k: v for k, v in a.items() if k != "output_dir"}, modules=("drawing",))
         folder = self.output_dir(a, "drawings")
-        return dict(self.save_file(folder, head["name"], self.payload(head, body)), pages=head["pages"], fonts_embedded=head["fonts_embedded"],
+        return dict(self.save_file(folder, head["name"], self.payload(head, body)), format=head.get("format", "pdf"),
+                    pages=head["pages"], fonts_embedded=head.get("fonts_embedded", False),
                     variant=head.get("variant"), notes=head["notes"], output_dir=str(folder), file_revision=self.server.digest)
 
     def tool_edit_drawing(self, a):

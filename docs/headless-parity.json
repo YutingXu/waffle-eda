@@ -2423,6 +2423,22 @@
    "target": "edit_drawing"
   },
   {
+   "action": "drawing-export-svg",
+   "commands": [],
+   "labels": [
+    "Drawing SVG\u2026"
+   ],
+   "menus": [
+    "file"
+   ],
+   "sources": [
+    "packages/drawings/drawing.js menuItem",
+    "packages/drawings/drawing.js registerAction"
+   ],
+   "status": "tool",
+   "target": "export_drawing"
+  },
+  {
    "action": "drawing-line",
    "commands": [],
    "labels": [
@@ -2490,6 +2506,22 @@
    "target": "edit_drawing"
   },
   {
+   "action": "drawing-templates",
+   "commands": [],
+   "labels": [
+    "Sheet Templates\u2026"
+   ],
+   "menus": [
+    "place"
+   ],
+   "sources": [
+    "packages/drawings/drawing.js menuItem",
+    "packages/drawings/drawing.js registerAction"
+   ],
+   "status": "tool",
+   "target": "edit_drawing"
+  },
+  {
    "action": "drawing-text",
    "commands": [],
    "labels": [
@@ -2502,6 +2534,22 @@
    "sources": [
     "index.html",
     "packages/drawings/drawing.js menuItem"
+   ],
+   "status": "tool",
+   "target": "edit_drawing"
+  },
+  {
+   "action": "drawing-title-block",
+   "commands": [],
+   "labels": [
+    "Edit Title Block\u2026"
+   ],
+   "menus": [
+    "place"
+   ],
+   "sources": [
+    "packages/drawings/drawing.js menuItem",
+    "packages/drawings/drawing.js registerAction"
    ],
    "status": "tool",
    "target": "edit_drawing"
@@ -3000,6 +3048,22 @@
    ],
    "status": "tool",
    "target": "export_idx"
+  },
+  {
+   "action": "export-ipc356",
+   "commands": [],
+   "labels": [
+    "IPC-D-356 Test Netlist\u2026"
+   ],
+   "menus": [
+    "file"
+   ],
+   "sources": [
+    "index.html",
+    "packages/fab-outputs/ipc356.js registerAction"
+   ],
+   "status": "tool",
+   "target": "generate_fabrication"
   },
   {
    "action": "export-netlist-csv",
@@ -10813,10 +10877,10 @@
  ],
  "summary": {
   "command": 128,
-  "headless": 291,
+  "headless": 295,
   "interactive": 321,
   "missing": 0,
-  "tool": 163,
-  "total": 612
+  "tool": 167,
+  "total": 616
  }
 }
