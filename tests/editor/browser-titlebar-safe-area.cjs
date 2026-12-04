@@ -155,6 +155,8 @@ function install() {
     for (const d of document.querySelectorAll("details[open]")) d.open = false;
     for (const p of document.querySelectorAll(":popover-open")) try { p.hidePopover(); } catch {}
     globalThis.WaffleContextMenu?.close?.(false);
+    // A tool surface is not a dialog and stays open: close it like one, or its float covers the next step.
+    for (const id of globalThis.WaffleToolSurface?.list?.() || []) try { globalThis.WaffleToolSurface.get(id)?.close(); } catch {}
     for (const n of document.querySelectorAll('[role="dialog"]:not(dialog), .ui-fullwindow')) if (n.isConnected && n.getClientRects().length)
       n.dispatchEvent(new KeyboardEvent("keydown", {key:"Escape", bubbles:true}));
     globalThis.WaffleUIGallery?.unmount?.();

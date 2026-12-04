@@ -165,6 +165,128 @@ function sharedHierarchyWork() {
 }
 sharedHierarchyWork();
 
+function multichannelPinCounterpart() {
+  const {appFile} = require("../support/app-source-paths.cjs");
+  for (const name of ["rooms", "nav-common", "crossprobe"]) require(appFile(name + ".js"));
+  const A = Waffle, N = WaffleNavigatorPanel, H = WaffleHierarchy, M = WaffleMultichannel, CP = WaffleCrossProbe;
+  const p = WaffleParts.example(), child = p.documents[0], board = p.documents[1];
+  const top = A.sheet("schematic", "Top"); p.documents.unshift(top);
+  top.items.push(WaffleSchObjects.make("sheetsymbol", [40, 0], {name:"Repeat(CH,1,4)", sheet:child.id}));
+  const defs = new Map(p.library.map(d => [d.id, d]));
+  M.applySync(p, M.syncPlan(p, board.id, defs));
+  const r1Ch1 = board.items.find(i => i.kind === "part" && i.ref === "R1_CH1");
+  const r1Ch3 = board.items.find(i => i.kind === "part" && i.ref === "R1_CH3");
+  // Place R1_CH3 far away from R1_CH1 so the split camera assertion distinguishes them cleanly.
+  r1Ch3.x = r1Ch1.x + 200; r1Ch3.y = r1Ch1.y + 150;
+  const ch3Inst = H.instances(p).instances.find(i => i.doc === child && i.suffix === "_CH3");
+  assert.ok(ch3Inst);
+
+  const makeNode = (tag = "div") => {
+    const listeners = new Map(), attrs = new Map();
+    const node = {
+      tagName: tag.toUpperCase(), style: {}, dataset: {}, children: [], hidden: false,
+      parentElement: null, textContent: "", className: "", id: "", value: "", scrollTop: 0, clientHeight: 2000,
+      get childElementCount() { return this.children.length; },
+      get lastElementChild() { return this.children[this.children.length - 1] || null; },
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+      removeAttribute(k) { attrs.delete(k); },
+      classList: {
+        toggle() {}, add() {}, remove() {}
+      },
+      append(...kids) {
+        for (const k of kids) {
+          if (k && typeof k === "object") { k.parentElement = node; node.children.push(k); }
+        }
+      },
+      remove() {
+        if (!node.parentElement) return;
+        const list = node.parentElement.children;
+        const idx = list.indexOf(node);
+        if (idx >= 0) list.splice(idx, 1);
+        node.parentElement = null;
+      },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      dispatch(type, event) {
+        for (const fn of listeners.get(type) || []) fn(event);
+      },
+      closest(sel) {
+        let cur = node;
+        const cls = sel.startsWith(".") ? sel.slice(1) : null;
+        while (cur) {
+          if (cls && String(cur.className).split(/\s+/).includes(cls)) return cur;
+          cur = cur.parentElement;
+        }
+        return null;
+      },
+      focus() {}
+    };
+    return node;
+  };
+  const navRoot = makeNode("aside");
+  const prevDoc = globalThis.document, prevQuery = globalThis.WaffleQuery, prevPreview = globalThis.WaffleConnectionPreview;
+  const prevResolve = CP.resolve;
+  const resolvedTargets = [];
+  let otherCam = {cx:0, cy:0, scale:1};
+  const otherPane = {
+    active: false, docId: board.id, canvas: {clientWidth:800, clientHeight:600},
+    view: {camera: () => ({...otherCam}), restoreCamera(c) { otherCam = {...c}; }}
+  };
+  const activePane = {active: true, docId: child.id, canvas: {clientWidth:800, clientHeight:600}, view: {camera: () => ({cx:0, cy:0, scale:1}), restoreCamera() {}}};
+  let curDoc = child;
+  globalThis.document = {
+    body: makeNode("body"),
+    getElementById: id => id === "navigator" ? navRoot : null,
+    createElement: tag => makeNode(tag),
+    createElementNS: (_, tag) => makeNode(tag),
+    querySelectorAll: () => []
+  };
+  globalThis.WaffleQuery = {applyIds() {}, clear() {}};
+  globalThis.WaffleConnectionPreview = {activateInstance() {}};
+  CP.resolve = (proj, ds, fromId, target) => { resolvedTargets.push(target); return prevResolve(proj, ds, fromId, target); };
+  try {
+    N.attach({
+      project: () => p, defs: () => defs, doc: () => curDoc, currentId: () => curDoc.id,
+      docById: id => p.documents.find(d => d.id === id),
+      selectDocument(id) { curDoc = p.documents.find(d => d.id === id); },
+      panes: () => [activePane, otherPane],
+      showInOther: id => id === board.id,
+      setHighlight() {}, highlight: () => "", zoomTo() {}, invalidate() {},
+      registerAction() {}, info() {}, canvas: () => null, on() {}
+    });
+    N.toggle(true);
+    const rows = N.rows();
+    const vinIdx = rows.findIndex(r => r.type === "net" && r.name === "VIN_CH3");
+    assert.ok(vinIdx >= 0);
+    const inner = navRoot.children[0].children[2].children[0];
+    const rowEl = inner.children[vinIdx];
+    const twisty = rowEl.children[0];
+    inner.dispatch("click", {target: twisty});
+    const pinIdx = N.rows().findIndex(r => r.type === "pin" && r.label === "R1_CH3-1");
+    assert.ok(pinIdx >= 0);
+    const pinEl = inner.children[pinIdx];
+    inner.dispatch("click", {target: pinEl});
+    assert.equal(resolvedTargets.length, 1);
+    assert.equal(resolvedTargets[0].instanceId, ch3Inst.id, "Navigator passes pin row instanceId to counterpart()");
+    const pad3 = A.pins(r1Ch3, defs.get(r1Ch3.def), "pcb")[0];
+    assert.ok(Math.hypot(otherCam.cx - pad3.at[0], otherCam.cy - pad3.at[1]) < 1, "split board pane centers on CH3 pad, not CH1");
+  } finally {
+    CP.resolve = prevResolve;
+    N.toggle(false);
+    if (prevDoc === undefined) delete globalThis.document; else globalThis.document = prevDoc;
+    if (prevQuery === undefined) delete globalThis.WaffleQuery; else globalThis.WaffleQuery = prevQuery;
+    if (prevPreview === undefined) delete globalThis.WaffleConnectionPreview; else globalThis.WaffleConnectionPreview = prevPreview;
+    // Reset module-scoped panel state so panelEdits (when linkedom is installed) gets a fresh panel.
+    delete require.cache[require.resolve(appFile("navigator-panel.js"))];
+    require(appFile("navigator-panel.js"));
+  }
+  console.log("PASS Navigator pin probe passes instanceId to counterpart() for multichannel split pan");
+}
+multichannelPinCounterpart();
+
 async function panelEdits(parseHTML) {
   const {window,document}=parseHTML('<html><body><aside id="navigator"></aside></body></html>');
   for(const module of ["annotate","undo-store","nav-common"])require(require("../support/app-source-paths.cjs").appFile(module+".js"));

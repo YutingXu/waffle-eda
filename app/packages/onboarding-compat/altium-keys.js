@@ -63,26 +63,6 @@ globalThis.WaffleAltiumKeys = (() => {
     }
     return out;
   }
-  function inside(points, p) {
-    let n = false;
-    for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
-      const [xi, yi] = points[i], [xj, yj] = points[j];
-      if (A().nearSegment(p, points[i], points[j]) <= EPS) return true;
-      if ((yi > p[1]) !== (yj > p[1]) && p[0] < (xj - xi) * (p[1] - yi) / (yj - yi) + xi) n = !n;
-    }
-    return n;
-  }
-  function roomFor(doc, defs, ids, point) {
-    const rooms = Array.isArray(doc.rooms) ? doc.rooms : [];
-    if (point) return rooms.find(r => inside(r.points, point)) || null;
-    for (const i of doc.items) {
-      if (!ids.includes(i.id)) continue;
-      const pts = i.kind === "part" ? [[i.x, i.y]] : A().itemPoints(i, defs.get(i.def), "pcb");
-      const r = rooms.find(r => pts.every(p => inside(r.points, p)));
-      if (r) return r;
-    }
-    return null;
-  }
   // Ids of the routed copper an Un-Route scope removes. scope: all | net | connection | component | room.
   function unroute(doc, defs, scope, o = {}) {
     const ids = o.ids || [], chosen = doc.items.filter(i => ids.includes(i.id));
@@ -108,9 +88,12 @@ globalThis.WaffleAltiumKeys = (() => {
       const set = flood(doc, defs, seeds); found = doc.items.filter(i => set.has(i.id));
       what = "on " + parts.map(p => p.ref || "the component").join(", ");
     } else if (scope === "room") {
-      const room = roomFor(doc, defs, ids, o.point);
+      // The room is WaffleRooms.roomFor's (rooms.js): the selection's room, else the room clicked.
+      const R = globalThis.WaffleRooms;
+      if (!R) return {ids:[], locked:0, message:"Rooms are unavailable in this build."};
+      const room = R.roomFor(doc, o.point ? {point:o.point} : {selection:ids});
       if (!room) return {ids:[], locked:0, message:"Click inside a room, or select an object in one."};
-      found = doc.items.filter(i => routed(i) && shape(i).every(p => inside(room.points, p))); what = "inside room " + (room.name || "");
+      found = doc.items.filter(i => routed(i) && shape(i).every(p => R.inside(room, p))); what = "inside room " + (room.name || "");
     } else return {ids:[], locked:0, message:"Unknown Un-Route scope " + scope + "."};
     const locked = found.filter(i => i.locked).length, out = found.filter(i => !i.locked).map(i => i.id);
     const n = out.length;
@@ -264,6 +247,7 @@ globalThis.WaffleAltiumKeys = (() => {
   async function unrouteCommand(scope) {
     const d = host.doc();
     if (d.kind !== "pcb") {host.info("Un-Route works on a board layout."); return;}
+    if (scope === "room" && !globalThis.WaffleRooms) {await globalThis.WaffleLazy?.need?.("WaffleRooms").catch(() => {}); if (host.doc() !== d) return;}
     let ids = sel(), point = null;
     const need = {connection:i => routed(i), component:i => i.kind === "part", room:() => true}[scope];
     if (need && !d.items.some(i => ids.includes(i.id) && need(i))) {

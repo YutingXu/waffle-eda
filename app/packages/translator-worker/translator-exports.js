@@ -4,7 +4,11 @@
 globalThis.WaffleTranslatorExports = (() => {
   const P = () => globalThis.WaffleTranslatorProvenance;
   const leaf = name => String(name || "").split(/[\\/]/).pop();
-  const safe = name => String(name || "Waffle").replace(/[\\/:*?"<>|\x00-\x1f]/g, "-").trim() || "Waffle";
+  const safe = name => {
+    let s = String(name || "Waffle").replace(/[\\/:*?"<>|\x00-\x1f]/g, "-").replace(/^[.\s]+|[.\s]+$/g, "");
+    if (!s || /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(s)) s = s ? "_" + s : "Waffle";
+    return s;
+  };
   const isDesign = d => d.kind === "pcb" || d.kind === "schematic";
   const kindOf = d => d.kind === "pcb" ? "PCB document" : "Schematic document";
   const sourceOf = (d, item) => ({file:d.sourceName || d.name, object:item ?
@@ -252,9 +256,35 @@ globalThis.WaffleTranslatorExports = (() => {
     return {files:r.files.map(output),details:{name:r.name,archivePrefix:r.name.replace(/-kicad\.zip$/i,""),counts:r.counts,diagnostics:r.diagnostics,outputs}};
   }
   function altium(model, options, fidelity) {
+    if (options.scope === "schlib" || options.scope === "pcblib" || options.scope === "libraries") {
+      const p = P().toLegacy(model, options.provenance);
+      const defs = (p.library || []).filter(d => d && !d.mirrorOf);
+      const libOpts = {name: options.name || p.name || "Library", project: p};
+      const wantSch = options.scope === "schlib" || (options.scope === "libraries" && defs.some(d => d.symbol));
+      const wantPcb = options.scope === "pcblib" || (options.scope === "libraries" && defs.some(d => d.footprint));
+      const pcbFeatures = [], schFeatures = [];
+      let pcbResult = null, schResult = null;
+      if (wantPcb) pcbResult = WaffleAltiumExport.exportPcbLib(p, {...libOpts, onFeature: (kind, status, object, reason) => pcbFeatures.push([kind, status, object, reason])});
+      if (wantSch) schResult = WaffleAltiumExport.exportSchLib(p, {...libOpts, ...(pcbResult?.patternMap ? {patternMap: pcbResult.patternMap} : {}), onFeature: (kind, status, object, reason) => schFeatures.push([kind, status, object, reason])});
+      const results = [[schResult, schFeatures], [pcbResult, pcbFeatures]].filter(([r]) => Boolean(r));
+      if (!results.length) throw Error("No schematic symbols or PCB footprints are available to export.");
+      const files = [], outputs = [], diagSet = new Set(), mergedCounts = {};
+      for (const [r, feats] of results) {
+        files.push({name: r.name, bytes: r.bytes});
+        outputs.push({name: r.name, counts: r.counts});
+        for (const [k, v] of Object.entries(r.counts || {})) mergedCounts[k] = (mergedCounts[k] || 0) + v;
+        for (const m of r.diagnostics || []) diagSet.add(m);
+        for (const [kind, status, object, reason] of feats) fidelity.add(kind, status, {file: r.name, object}, reason);
+      }
+      const diagnostics = [...diagSet];
+      exportNotes(fidelity, diagnostics);
+      const primary = results[0][0];
+      return {files, details: {name: results.length === 1 ? primary.name : safe(libOpts.name) + "-altium-libraries.zip", counts: results.length === 1 ? primary.counts : mergedCounts, outputs, diagnostics}};
+    }
     const {p,scope,doc,projection,movedSources} = pagesFor(model,options,fidelity,"altium");
     const defs = new Map(p.library.map(d => [d.id,d]));
     const project = scope === "document" ? {...p,documents:[doc]} : p, observer = designObserver("Altium",fidelity,{notebookProjection:projection,usedFeatures:options.usedFeatures,movedSources},globalThis.WaffleTranslatorPrecision?.forExport(p,options.provenance,"altium"),p,options.provenance);
+    observer.project = p;
     // The project writer resolves, deduplicates and names body model sidecars.
     // Keep it on the selected-board path too, so the PcbDoc references real files.
     let result, files;

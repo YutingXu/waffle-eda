@@ -31,9 +31,11 @@ Object.assign(globalThis.WaffleIO ??= {}, (() => {
     const review=G.WaffleDesignReview||await WaffleLazy.need("WaffleDesignReview");
     return review.exportBinaryCopy(name,bytes,sourceFile);
   }
-  function pickFile(exts){
+  // A browser opens the file chooser only for a click made in the same window. A tool torn off
+  // into its own window passes its document, so the hidden input is clicked where the user clicked.
+  function pickFile(exts,{doc:d=document}={}){
     if(globalThis.WaffleHost?.pickFile)return WaffleHost.pickFile(exts);
-    return new Promise(resolve=>{const f=document.createElement("input");f.type="file";f.accept=exts.join(",");f.hidden=true;document.body.append(f);
+    return new Promise(resolve=>{const f=d.createElement("input");f.type="file";f.accept=exts.join(",");f.hidden=true;d.body.append(f);
       const done=v=>{f.remove();resolve(v);};f.addEventListener("change",()=>done(f.files[0]||null),{once:true});f.addEventListener("cancel",()=>done(null),{once:true});f.click();
     });
   }

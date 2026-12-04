@@ -72,7 +72,7 @@ globalThis.WaffleDesignQueryContext = (() => {
     "package comment description component net layer.name sheet.name").split(" "));
   const booleans = new Set(["locked","plated","fitted","dnp","throughhole","smd","teardrop","keepout","hasnet","inpolygon"]);
   const signalFields = new Set(["signal.name","polarity","paired"]);
-  const kindAliases = {__proto__:null,component:"part",powerport:"power",label:"netlabel",poly:"polygon"};
+  const kindAliases = {__proto__:null,component:"part",powerport:"power",poly:"polygon"};
   const prefixFamilies = {__proto__:null,r:"resistor",c:"capacitor",l:"inductor"};
   const signalField = key => signalFields.has(folded(key));
   function instance(project, doc, instanceId) {
@@ -85,6 +85,11 @@ globalThis.WaffleDesignQueryContext = (() => {
     return result === undefined ? fallback() : result;
   };
   function kind(row) {
+    const src = row.item || row;
+    if (src?.kind === "textframe" && G.Waffle?.isRichTextFrame?.(src)) {
+      const nk = G.Waffle.notebookItemKind?.(src);
+      return nk === "widget" ? "widget" : nk === "calculation" ? "calculation" : "note";
+    }
     const v = folded(row.kind || row.item?.kind);
     if (row.sub && !v) return row.docKind === "schematic" ? "pin" : "pad";
     return kindAliases[v] || v;
@@ -147,7 +152,7 @@ globalThis.WaffleDesignQueryContext = (() => {
       return;
     }
     const row = subject(doc, item, ctx);
-    if (accept.parent) yield row;
+    if (accept.parent && !G.Waffle?.isImplicitWire?.(item)) yield row;
     if (accept.terminals && row.kind === "part") yield* terminalSubjects(row);
   }
   function family(row,defs) {

@@ -657,7 +657,7 @@ globalThis.WafflePaletteView = (() => {
         painter=()=>{if (!node.isConnected) return;const ratio=globalThis.devicePixelRatio || 1, width=node.clientWidth || 180;
           node.width=Math.ceil(width*ratio);node.height=Math.ceil(node.width*value.scene.height/value.scene.width);
           const c=node.getContext("2d"), k=node.width/value.scene.width;c.setTransform(k,0,0,k,0,0);
-          WaffleSheetWidgets.draw(c,value.scene,{theme:globalThis.WaffleSheetWidgetRuntime?.theme()});};
+          WaffleSheetWidgets.draw(c,value.scene,{theme:globalThis.WaffleSheetWidgetRuntime?.theme({surface:"ui"})});};
       } else if (kind === "image") {
         node = picture(value.url, value.alt || name);
       } else if (kind === "equation" && typeof value.tex === "string" && typeof globalThis.WaffleMathEditor?.preview === "function") {

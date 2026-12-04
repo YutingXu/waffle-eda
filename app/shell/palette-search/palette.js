@@ -549,7 +549,7 @@ globalThis.WafflePalette = (() => {
       let list = [];
       try {list = p.entries?.(context) || [];} catch (error) {host?.info?.(error.message);}
       for (const e of list) if ((e?.kind || "insert") === "insert" && groups.includes(e.group) && typeof e.run === "function")
-        out.push({id:e.key, label:e.label, icon:e.icon, run:() => e.run({context, values:{}, argument:""})});
+        out.push({id:e.key, label:e.label, detail:e.detail || "", icon:e.icon || "", group:e.group || "", run:() => e.run({context, values:{}, argument:""})});
     }
     return out;
   }
@@ -874,7 +874,7 @@ globalThis.WafflePalette = (() => {
     const rows = [], seen = new Map();
     for (const h of hits) {
       let e = entryOf(h.rec);
-      const duplicate = h.rec.kind === "port" ? h.rec.ln + "\u0001" + h.rec.docId : e.kind === "command" ? "command:" + e.label + "\u0001" + e.detail : null;
+      const duplicate = h.rec.kind === "port" ? (h.rec.kw || "") + "\u0001" + h.rec.ln + "\u0001" + h.rec.docId : e.kind === "command" ? "command:" + e.label + "\u0001" + e.detail : null;
       if (duplicate && seen.has(duplicate)) {seen.get(duplicate).n++; continue;}
       let s = h.score;
       if (e.key === inlineKey) {

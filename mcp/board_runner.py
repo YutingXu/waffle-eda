@@ -140,10 +140,12 @@ MODULES = {
                         "pcb-text", "designator-place", "board-shape", "zip", "variants"),
     "frame-conversion": _app("packages/translator-worker/frame-conversion", "hierarchy", "sch-objects", "sch-appearance", "multichannel", "erc"),
     "schematic-output": _app("packages/fab-outputs/schematic-output", "sch-appearance", "sch-curves", "sch-objects", "canvas"),
-    "altium-export": _app("packages/import-export-altium/altium-export", "schematic-output", "sch-curves", "hierarchy", "sexpr", "model", "stackup", "board-shape", "pcb-draw", "designator-place", "rules", "zip", "sch-objects"),
+    "altium-library-export": _app("packages/import-export-altium/altium-library-export", "model", "altium-records", "cfb", "sexpr", "zip", "zipjs-deflate", "base64", "sch-curves", "board-shape", "library-store"),
+    "altium-export": _app("packages/import-export-altium/altium-export", "altium-records", "altium-library-export", "schematic-output", "sch-curves", "hierarchy", "sexpr", "model", "stackup", "board-shape", "pcb-draw", "designator-place", "rules", "rooms", "component-classes", "zip", "sch-objects"),
     "geometry-curves": _app("kernel/geometry/resolved-geometry-curves"),
     "board-shape-core": _app("kernel/geometry/board-shape-core", "model", "geometry-curves"),
     "board-shape": _app("packages/pcb-editing/board-shape", "board-shape-core", optional=True),
+    "board-shape-editing": _app("packages/pcb-editing/board-shape-editing", "board-shape", optional=True),
     "board-shape-sources": _app("packages/translator-worker/board-shape-sources", "board-shape"),
     "rigid-flex": _app("packages/pcb-stackup/rigid-flex", "geometry", "land-contours", "stackup", optional=True),
     "step-import": _app("packages/mcad-dxf/step-import", optional=True),
@@ -226,7 +228,7 @@ MODULES = {
     "sch-import": _app("packages/import-export-altium/sch-import", "model", "sch-objects", "altium-ids", "altium-records"),
     "altium-typefaces": _app("shared/parsers/altium-typefaces", "sexpr", "typeface-reader"),
     "typeface-reader": _app("shared/pdf-fonts/pdf-fonts", "base64"),
-    "pcb-import": _app("packages/import-export-altium/pcb-import", "altium-typefaces", "model", "pcb-pours", "altium-rules", "board-shape-sources", "stackup", "altium-ids"),
+    "pcb-import": _app("packages/import-export-altium/pcb-import", "altium-records", "altium-typefaces", "model", "pcb-pours", "altium-rules", "board-shape-sources", "stackup", "altium-ids"),
     "altium-io": _app("packages/import-export-altium/io", "model", "cfb", "source-file", "sexpr", "sch-import", "pcb-import", "library-import-altium"),
     "library-import-altium": _app("packages/import-export-altium/library-import-altium", "library-pairing"),  # SchLib + PcbLib pairs into components
     "release-preview": _app("shell/project-io-staging/release-preview"),
@@ -1055,7 +1057,8 @@ class BoardRunner:
         modules = translator_modules(entries, direction) + tuple(notebook_modules)
         if imported:
             modules += ("import-export",)
-        if direction == "export" and translator in ("kicad", "altium") and options.get("pageMode") == "frames":
+        is_altium_lib = translator == "altium" and options.get("scope") in ("schlib", "pcblib", "libraries")
+        if direction == "export" and translator in ("kicad", "altium") and options.get("pageMode") == "frames" and not is_altium_lib:
             modules += ("frame-conversion",)
         request = {"op": "translate", "args": {"direction": direction, "translator": translator, "options": options, "imported": imported}}
         return self._translate(request, modules, body, timeout, memory, companion, output, cancel_event)

@@ -13,7 +13,7 @@
 //      and a mirrored transistor shares the unmirrored one's symbol only in that order).
 const assert = require("node:assert/strict"), path = require("node:path");
 globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
-for (const f of ["model", "parts", "sch-objects", "hierarchy", "board-shape", "stackup", "query", "viastack", "rooms", "component-classes", "pcb-pours", "polygon-pour",
+for (const f of ["model", "parts", "sch-objects", "sch-curves", "hierarchy", "board-shape", "stackup", "query", "viastack", "rooms", "component-classes", "pcb-pours", "polygon-pour",
   "net-intent", "signals", "rules", "project-rules", "import-rules", "pcb-text-rich", "pcb-text", "pcb-draw", "zip", "import-link", "source-file", "sch-import", "altium-rules", "pcb-import", "sexpr", "io", "altium-export"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
 const S = require(path.join(__dirname, "../e2e/sch-oracle.cjs"));
 const A = Waffle;
@@ -26,6 +26,7 @@ const sheet = (x, y) => [mil10(x), -mil10(y)];  // an Altium point (Y up) on Waf
 // (body end, direction 0 right / 1 up / 2 left / 3 down, length), a polyline and a quarter arc.
 const PINS = [{n:"1", at:[10, 0], dir:0, len:10}, {n:"2", at:[5, 10], dir:1, len:10}];
 const LINE = [[0, 0], [8, 4]];
+const RECT = [[-4, -6], [6, 8]];
 const ARC = {c:[4, 0], r:3, start:0, end:90};
 const DIRS = [[1, 0], [0, 1], [-1, 0], [0, -1]];
 // Altium's frame for ORIENTATION o and ISMIRRORED: o counter-clockwise quarter turns, then a left-to-right
@@ -41,11 +42,15 @@ function component(idx, ref, x, y, o, m) {
     (o ? "|ORIENTATION=" + o : "") + (m ? "|ISMIRRORED=T" : "")];
   for (const p of PINS) {
     const [px, py] = at(p.at), dir = dirIndex(f(DIRS[p.dir]));
-    rows.push("|RECORD=2|OWNERINDEX=" + idx + "|OWNERPARTID=1|OWNERPARTDISPLAYMODE=0|ELECTRICAL=4|PINCONGLOMERATE=" + dir + "|PINLENGTH=" + p.len +
+    // Include bit 3 (8 = show pin name) so pin-name fallback text is tested across rotations and mirrors.
+    rows.push("|RECORD=2|OWNERINDEX=" + idx + "|OWNERPARTID=1|OWNERPARTDISPLAYMODE=0|ELECTRICAL=4|PINCONGLOMERATE=" + (8 | dir) + "|PINLENGTH=" + p.len +
       "|LOCATION.X=" + px + "|LOCATION.Y=" + py + "|NAME=P" + p.n + "|DESIGNATOR=" + p.n);
   }
   const [a, b] = LINE.map(at);
   rows.push("|RECORD=6|OWNERINDEX=" + idx + "|OWNERPARTID=1|LOCATIONCOUNT=2|X1=" + a[0] + "|Y1=" + a[1] + "|X2=" + b[0] + "|Y2=" + b[1]);
+  // Altium stores a rectangle's opposite corners as bottom-left / top-right in sheet coordinates.
+  const rc = RECT.map(at), rx0 = Math.min(rc[0][0], rc[1][0]), rx1 = Math.max(rc[0][0], rc[1][0]), ry0 = Math.min(rc[0][1], rc[1][1]), ry1 = Math.max(rc[0][1], rc[1][1]);
+  rows.push("|RECORD=14|OWNERINDEX=" + idx + "|OWNERPARTID=1|LOCATION.X=" + rx0 + "|LOCATION.Y=" + ry0 + "|CORNER.X=" + rx1 + "|CORNER.Y=" + ry1 + "|ISSOLID=T");
   // The arc's ends move with the frame; a mirror reverses its counter-clockwise sweep.
   const c = at(ARC.c), ends = [ARC.start, ARC.end].map(t => f([Math.cos(t * Math.PI / 180), Math.sin(t * Math.PI / 180)]));
   const ang = v => ((Math.atan2(v[1], v[0]) * 180 / Math.PI) % 360 + 360) % 360;
@@ -55,7 +60,8 @@ function component(idx, ref, x, y, o, m) {
   // Where the file draws each pin's connection end and the arc's ends, on Waffle's sheet.
   const ends2 = PINS.map(p => { const [bx, by] = at(p.at), d = f(DIRS[p.dir]); return {n:p.n, at:sheet(bx + p.len * d[0], by + p.len * d[1])}; });
   const arcEnds = [ARC.start, ARC.end].map(t => { const q = at([ARC.c[0] + ARC.r * Math.cos(t * Math.PI / 180), ARC.c[1] + ARC.r * Math.sin(t * Math.PI / 180)]); return sheet(q[0], q[1]); });
-  return {rows, ref, pins:ends2, arcEnds, line:[a, b].map(q => sheet(q[0], q[1])), o, m};
+  const rectCorners = [[rx0, ry0], [rx1, ry0], [rx1, ry1], [rx0, ry1]].map(q => sheet(q[0], q[1]));
+  return {rows, ref, pins:ends2, arcEnds, line:[a, b].map(q => sheet(q[0], q[1])), rectCorners, o, m};
 }
 
 function document(specs) {
@@ -67,13 +73,17 @@ function document(specs) {
   return {text:rows.join("\r\n"), placed};
 }
 
-const SPECS = [["U1", 100, 100, 0, false], ["U2", 300, 100, 0, true], ["U3", 500, 100, 1, true], ["U4", 700, 100, 2, true], ["U5", 900, 100, 3, false],
-  ["U6", 1100, 100, 3, true]];
+const SPECS = [
+  ["U1", 100, 100, 0, false], ["U2", 300, 100, 0, true],
+  ["U3", 500, 100, 1, false], ["U4", 700, 100, 1, true],
+  ["U5", 900, 100, 2, false], ["U6", 1100, 100, 2, true],
+  ["U7", 1300, 100, 3, false], ["U8", 1500, 100, 3, true]
+];
 const {text, placed} = document(SPECS);
 const read = WaffleSCH.read("Mirror.SchDoc", null, text), doc = read.documents[0], defs = new Map(read.library.map(d => [d.id, d]));
 const partOf = ref => doc.items.find(i => i.kind === "part" && i.ref === ref);
 
-// 1. The mirror is kept, the turn is ORIENTATION's, and every pin, line and arc lands where the file draws it.
+// 1. The mirror is kept, the turn is ORIENTATION's, and every pin, line, rectangle and arc lands where the file draws it.
 for (const c of placed) {
   const it = partOf(c.ref), def = defs.get(it.def);
   assert.equal(!!it.mirror, c.m, c.ref + " keeps ISMIRRORED as part.mirror");
@@ -84,6 +94,8 @@ for (const c of placed) {
   }
   const line = def.symbol.shapes.find(s => s.kind === "path" && s.points.length === 2 && !s.arc && s.points.every(q => !def.symbol.pins.some(pin => nearP(q, [pin.x, pin.y]))));
   assert.ok(line && c.line.every(q => line.points.some(l => nearP(A.world(l, it), q))), c.ref + " draws its polyline where the file does");
+  const rect = def.symbol.shapes.find(s => s.kind === "path" && s.closed && s.points.length === 4);
+  assert.ok(rect && c.rectCorners.every(q => rect.points.some(r => nearP(A.world(r, it), q))), c.ref + " draws its rectangle where the file does");
   const arc = def.symbol.shapes.find(s => s.arc);
   const local = t => [arc.arc.x + arc.arc.r * Math.cos(t * Math.PI / 180), arc.arc.y + arc.arc.r * Math.sin(t * Math.PI / 180)];
   const drawn = [arc.arc.start, arc.arc.end].map(t => A.world(local(t), it));
@@ -93,9 +105,10 @@ for (const c of placed) {
   const mid = A.world(arc.points[Math.floor(arc.points.length / 2)], it), centre = sheet(...frame(c.o, c.m)(ARC.c).map((v, k) => v + SPECS.find(s => s[0] === c.ref)[1 + k]));
   assert.ok(near(Math.hypot(mid[0] - centre[0], mid[1] - centre[1]), mil10(ARC.r), 1e-5), c.ref + " arc samples stay on the circle");
 }
-// 2. Mirrored placements (U2 at ORIENTATION 0, U3 at 1, U6 at 3) and an unmirrored one (U1) of one
-// symbol share its definition: the mirror and the turn are undone in Altium's order.
-for (const ref of ["U2", "U3", "U6"]) assert.equal(partOf(ref).def, partOf("U1").def, ref + ": the mirror and the turn are undone before the symbol is shared");
+// 2. Every rotated and mirrored placement (all 4 ORIENTATION values, unmirrored and mirrored) shares one
+// definition: arcs wrap into 0..360, rectangles canonicalise corner order, and pin names use symbol-local axes.
+assert.equal(read.library.length, 1, "all 8 rotated/mirrored placements share a single library definition");
+for (const [ref] of SPECS) assert.equal(partOf(ref).def, partOf("U1").def, ref + ": the mirror and the turn are undone before the symbol is shared");
 
 // 3. The independent reader (tests/e2e/sch-oracle.cjs) sees the same pins in the file and in the model.
 {
@@ -170,5 +183,106 @@ for (const ref of ["U2", "U3", "U6"]) assert.equal(partOf(ref).def, partOf("U1")
   // In the other order (mirror, then turn: angle 270) Q2's collector and emitter leave their wires.
   const wrongOrder = {...q("Q2"), angle:270}, pins = lib.get(q("Q2").def).symbol.pins;
   assert.deepEqual(pins.filter(p => ends.some(e => nearP(e, A.world([p.x, p.y], wrongOrder)))).map(p => p.number), ["1"]);
+}
+
+// 6. Canonicalization across rotations and mirrors for:
+//    (a) 360° full-circle RECORD=12 arcs,
+//    (b) RECORD=8 ellipses and RECORD=11 partial elliptical arcs (including mirrored point reversal),
+//    (c) RECORD=4 text (s.align is not mutated from undefined on mirrored components).
+{
+  const ang = v => ((Math.atan2(v[1], v[0]) * 180 / Math.PI) % 360 + 360) % 360;
+  const FULL_ARC = {c:[2, -3], r:4};
+  const ELLIPSE = {c:[-5, 2], rx:6, ry:3};
+  const EARC = {c:[3, 4], rx:6, ry:3, start:10, end:70};
+  const rows = ["|HEADER=Protel for Windows - Schematic Capture Ascii File Version 5.0|WEIGHT=4", "|RECORD=31|FONTIDCOUNT=1|SIZE1=10|FONTNAME1=Arial"];
+  const expected = [];
+  for (const [k, [ref, x, y, o, m]] of SPECS.entries()) {
+    const idx = rows.length - 1, f = frame(o, m), at = p => { const q = f(p); return [x + q[0], y + q[1]]; };
+    rows.push("|RECORD=1|LIBREFERENCE=Curves|PARTCOUNT=2|DISPLAYMODECOUNT=1|OWNERPARTID=-1|CURRENTPARTID=1|LOCATION.X=" + x + "|LOCATION.Y=" + y +
+      (o ? "|ORIENTATION=" + o : "") + (m ? "|ISMIRRORED=T" : ""));
+    // (a) 360° RECORD=12 full circle with varying start/end conventions (0..360, 90..90, 45..405)
+    const fc = at(FULL_ARC.c), faStarts = [0, 90, 45, 180, 270, 30, 120, 60];
+    const fs0 = faStarts[k], fe0 = k % 2 === 0 ? fs0 + 360 : fs0;
+    rows.push("|RECORD=12|OWNERINDEX=" + idx + "|OWNERPARTID=1|LOCATION.X=" + fc[0] + "|LOCATION.Y=" + fc[1] + "|RADIUS=" + FULL_ARC.r + "|STARTANGLE=" + fs0 + "|ENDANGLE=" + fe0);
+    // (b1) RECORD=8 full ellipse (odd ORIENTATION swaps horizontal/vertical semi-axes on the sheet)
+    const ec = at(ELLIPSE.c), erx = o % 2 ? ELLIPSE.ry : ELLIPSE.rx, ery = o % 2 ? ELLIPSE.rx : ELLIPSE.ry;
+    rows.push("|RECORD=8|OWNERINDEX=" + idx + "|OWNERPARTID=1|LOCATION.X=" + ec[0] + "|LOCATION.Y=" + ec[1] + "|RADIUS=" + erx + "|SECONDARYRADIUS=" + ery);
+    // (b2) RECORD=11 partial elliptical arc: transform parametric angle along the rotated/mirrored sheet axes.
+    const eac = at(EARC.c), earx = o % 2 ? EARC.ry : EARC.rx, eary = o % 2 ? EARC.rx : EARC.ry;
+    const paramAngle = deg => {
+      const q = f([EARC.rx * Math.cos(deg * Math.PI / 180), EARC.ry * Math.sin(deg * Math.PI / 180)]);
+      return ang([q[0] / earx, q[1] / eary]);
+    };
+    const [es, ee] = m ? [paramAngle(EARC.end), paramAngle(EARC.start)] : [paramAngle(EARC.start), paramAngle(EARC.end)];
+    rows.push("|RECORD=11|OWNERINDEX=" + idx + "|OWNERPARTID=1|LOCATION.X=" + eac[0] + "|LOCATION.Y=" + eac[1] + "|RADIUS=" + earx + "|SECONDARYRADIUS=" + eary + "|STARTANGLE=" + es + "|ENDANGLE=" + ee);
+    rows.push("|RECORD=34|OWNERINDEX=" + idx + "|OWNERPARTID=-1|LOCATION.X=" + x + "|LOCATION.Y=" + (y + 15) + "|NAME=Designator|TEXT=" + ref);
+    const earcEnds = [EARC.start, EARC.end].map(deg => sheet(...at([EARC.c[0] + EARC.rx * Math.cos(deg * Math.PI / 180), EARC.c[1] + EARC.ry * Math.sin(deg * Math.PI / 180)])));
+    expected.push({ref, o, m, fc: sheet(...fc), ec: sheet(...ec), erx: mil10(erx), ery: mil10(ery), earcEnds});
+  }
+  const res = WaffleSCH.read("Curves.SchDoc", null, rows.join("\r\n")), d = res.documents[0], lib = new Map(res.library.map(x => [x.id, x]));
+  assert.equal(res.library.length, 1, "all 8 rotated/mirrored placements with 360° arc, ellipse and elliptical arc share one library definition");
+  const sym = res.library[0].symbol;
+  const fullArc = sym.shapes.find(s => s.arc);
+  const fullEll = sym.shapes.find(s => s.ellipse && s.closed);
+  const partEll = sym.shapes.find(s => s.ellipse && !s.closed);
+  assert.deepEqual([fullArc.arc.start, fullArc.arc.end], [0, 360], "full-circle RECORD=12 canonicalizes to 0..360");
+  assert.ok(WaffleSchCurves.arc(fullArc), "canonical full-circle arc validates in WaffleSchCurves");
+  assert.ok(WaffleSchCurves.ellipse(fullEll), "canonical RECORD=8 ellipse validates in WaffleSchCurves");
+  assert.ok(WaffleSchCurves.ellipse(partEll), "canonical RECORD=11 elliptical arc validates in WaffleSchCurves");
+  for (const e of expected) {
+    const it = d.items.find(i => i.kind === "part" && i.ref === e.ref);
+    assert.equal(it.def, res.library[0].id, e.ref + " shares the single curves definition");
+    assert.ok(nearP(A.world([fullArc.arc.x, fullArc.arc.y], it), e.fc, 1e-5), e.ref + " full arc centre matches");
+    // Every sample of the RECORD=8 ellipse lies on the expected sheet ellipse.
+    for (const pt of fullEll.points) {
+      const w = A.world(pt, it), val = ((w[0] - e.ec[0]) / e.erx) ** 2 + ((w[1] - e.ec[1]) / e.ery) ** 2;
+      assert.ok(near(val, 1, 1e-4), e.ref + " ellipse sample lies on sheet ellipse");
+    }
+    // Endpoints of the RECORD=11 elliptical arc land on the expected sheet endpoints.
+    const ends = [partEll.points[0], partEll.points.at(-1)].map(pt => A.world(pt, it));
+    assert.ok(e.earcEnds.every(q => ends.some(p => nearP(p, q, 1e-4))), e.ref + " elliptical arc endpoints match");
+  }
+
+  // (c) RECORD=4 text on unmirrored (JUSTIFICATION=0 left) vs mirrored (JUSTIFICATION=2 right) components:
+  // s.align stays undefined on both, s.schPaint.align normalizes to "left", and both share one definition.
+  const textRows = [
+    "|HEADER=Protel for Windows - Schematic Capture Ascii File Version 5.0|WEIGHT=4",
+    "|RECORD=31|FONTIDCOUNT=1|SIZE1=10|FONTNAME1=Arial",
+    "|RECORD=1|LIBREFERENCE=Labeled|PARTCOUNT=2|DISPLAYMODECOUNT=1|OWNERPARTID=-1|CURRENTPARTID=1|LOCATION.X=100|LOCATION.Y=100",
+    "|RECORD=4|OWNERINDEX=1|OWNERPARTID=1|LOCATION.X=104|LOCATION.Y=102|FONTID=1|JUSTIFICATION=0|TEXT=CLK",
+    "|RECORD=34|OWNERINDEX=1|OWNERPARTID=-1|LOCATION.X=100|LOCATION.Y=115|NAME=Designator|TEXT=U1",
+    "|RECORD=1|LIBREFERENCE=Labeled|PARTCOUNT=2|DISPLAYMODECOUNT=1|OWNERPARTID=-1|CURRENTPARTID=1|LOCATION.X=300|LOCATION.Y=100|ISMIRRORED=T",
+    "|RECORD=4|OWNERINDEX=4|OWNERPARTID=1|LOCATION.X=296|LOCATION.Y=102|FONTID=1|JUSTIFICATION=2|TEXT=CLK",
+    "|RECORD=34|OWNERINDEX=4|OWNERPARTID=-1|LOCATION.X=300|LOCATION.Y=115|NAME=Designator|TEXT=U2"
+  ];
+  const textRead = WaffleSCH.read("TextMirror.SchDoc", null, textRows.join("\r\n"));
+  assert.equal(textRead.library.length, 1, "unmirrored and mirrored RECORD=4 text share one library definition");
+  const txtShape = textRead.library[0].symbol.shapes.find(s => s.kind === "text");
+  assert.equal(txtShape.align, undefined, "RECORD=4 text does not mutate undefined s.align on mirrored parts");
+  assert.equal(txtShape.schPaint.align, "left", "schPaint.align normalizes consistently");
+
+  // (d) 1-decimal rotated arcs (179.9..59.9 vs 359.9..239.9, both 240° spans where float subtraction
+  //     otherwise straddles 240.00000000000003 vs 239.99999999999997) deduplicate to 1 definition for
+  //     both RECORD=12 and RECORD=11, and full-ellipse RECORD=11 canonicalizes to sweep: 360.
+  const decimalRows = [
+    "|HEADER=Protel for Windows - Schematic Capture Ascii File Version 5.0|WEIGHT=4",
+    "|RECORD=31|FONTIDCOUNT=1|SIZE1=10|FONTNAME1=Arial",
+    "|RECORD=1|LIBREFERENCE=DecArc|PARTCOUNT=2|DISPLAYMODECOUNT=1|OWNERPARTID=-1|CURRENTPARTID=1|LOCATION.X=100|LOCATION.Y=100",
+    "|RECORD=12|OWNERINDEX=1|OWNERPARTID=1|LOCATION.X=100|LOCATION.Y=100|RADIUS=4|STARTANGLE=179.9|ENDANGLE=59.9",
+    "|RECORD=11|OWNERINDEX=1|OWNERPARTID=1|LOCATION.X=100|LOCATION.Y=100|RADIUS=6|SECONDARYRADIUS=3|STARTANGLE=179.9|ENDANGLE=59.9",
+    "|RECORD=11|OWNERINDEX=1|OWNERPARTID=1|LOCATION.X=100|LOCATION.Y=100|RADIUS=6|SECONDARYRADIUS=3|STARTANGLE=0|ENDANGLE=360",
+    "|RECORD=34|OWNERINDEX=1|OWNERPARTID=-1|LOCATION.X=100|LOCATION.Y=115|NAME=Designator|TEXT=U1",
+    "|RECORD=1|LIBREFERENCE=DecArc|PARTCOUNT=2|DISPLAYMODECOUNT=1|OWNERPARTID=-1|CURRENTPARTID=1|LOCATION.X=300|LOCATION.Y=100|ORIENTATION=2",
+    "|RECORD=12|OWNERINDEX=6|OWNERPARTID=1|LOCATION.X=300|LOCATION.Y=100|RADIUS=4|STARTANGLE=359.9|ENDANGLE=239.9",
+    "|RECORD=11|OWNERINDEX=6|OWNERPARTID=1|LOCATION.X=300|LOCATION.Y=100|RADIUS=6|SECONDARYRADIUS=3|STARTANGLE=359.9|ENDANGLE=239.9",
+    "|RECORD=11|OWNERINDEX=6|OWNERPARTID=1|LOCATION.X=300|LOCATION.Y=100|RADIUS=6|SECONDARYRADIUS=3|STARTANGLE=90|ENDANGLE=90",
+    "|RECORD=34|OWNERINDEX=6|OWNERPARTID=-1|LOCATION.X=300|LOCATION.Y=115|NAME=Designator|TEXT=U2"
+  ];
+  const decRead = WaffleSCH.read("DecArc.SchDoc", null, decimalRows.join("\r\n"));
+  assert.equal(decRead.library.length, 1, "1-decimal rotated RECORD=11/12 arcs (179.9..59.9 vs 359.9..239.9) share one library definition");
+  const decFullEll = decRead.library[0].symbol.shapes.find(s => s.ellipse && s.ellipse.sweep === 360);
+  assert.ok(decFullEll && WaffleSchCurves.ellipse(decFullEll), "full RECORD=11 ellipse canonicalizes to sweep 360");
+  const decPartEll = decRead.library[0].symbol.shapes.find(s => s.ellipse && s.ellipse.sweep === 240);
+  assert.ok(decPartEll && WaffleSchCurves.ellipse(decPartEll), "240° RECORD=11 elliptical arc has exact rounded sweep 240");
 }
 console.log("PASS mirrored Altium components keep part.mirror, their pins, lines and arcs, and one shared symbol");

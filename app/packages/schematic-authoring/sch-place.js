@@ -232,17 +232,59 @@ globalThis.WaffleSchPlace = (() => {
     const c = pivot || pivotOf(doc, defs, items), fx = axis === "x";
     const m = v => +(2 * (fx ? c[0] : c[1]) - v).toFixed(6);
     const P = ([x, y]) => fx ? [m(x), y] : [x, m(y)];
-    const wires = doc.items.filter(i => i.kind === "wire" && !set.has(i.id));
+    const regularWires = doc.items.filter(i => i.kind === "wire" && !set.has(i.id) && !A.isImplicitWire?.(i));
+    const tagsPlan = new Map(), partTags = new Set();
+    if (avoidPinShorts) {
+      for (const i of items) if (i.kind === "part") {
+        const list = A.pinTags(doc, defs, i, set);
+        tagsPlan.set(i, list);
+        for (const t of list) partTags.add(t.id);
+      }
+    }
+    const implicitPlan = new Map();
+    const allImplicit = doc.items.filter(i => A.isImplicitWire?.(i) && !set.has(i.id));
+    if (allImplicit.length) {
+      const pinTargets = new Map();
+      for (const i of items) if (i.kind === "part") {
+        const a = i.angle || 0, at = P([i.x, i.y]), def = defs.get(i.def);
+        const beforePins = A.pins(i, def, "schematic");
+        const afterPins = A.pins({...i, x:at[0], y:at[1], angle:fx ? norm(360 - a) : norm(540 - a), mirror:!i.mirror}, def, "schematic");
+        for (let k = 0; k < beforePins.length; k++) {
+          if (!A.same(beforePins[k].at, afterPins[k].at)) pinTargets.set(A.pointKey(beforePins[k].at), i);
+        }
+      }
+      const singleArm = new Map();
+      for (const w of regularWires) {
+        if (!w.points || w.points.length < 2 || w.points.every(p => A.same(p, w.points[0]))) continue;
+        for (const end of [w.points[0], w.points.at(-1)]) {
+          const k = A.pointKey(end);
+          if (!pinTargets.has(k) || A.wireArms(end, w.points) !== 1) continue;
+          if (!singleArm.has(k)) singleArm.set(k, new Set());
+          singleArm.get(k).add(w.id);
+        }
+      }
+      for (const w of allImplicit) {
+        const k = A.pointKey(w.points[0]), owner = pinTargets.get(k);
+        if (!owner) continue;
+        const movingAt = new Set([...set, ...partTags, ...(singleArm.get(k) || [])]);
+        if (A.implicitExclusive(doc, defs, w.points[0], movingAt, null, 0)) {
+          if (!implicitPlan.has(owner)) implicitPlan.set(owner, []);
+          implicitPlan.get(owner).push(w);
+        }
+      }
+    }
+    const movedIds = new Set(set);
     for (const i of items) {
       if (i.kind === "part") {
         const a = i.angle || 0, at = P([i.x, i.y]), def = defs.get(i.def);
         const old = A.pins(i, def, "schematic").map(q => q.at), keys = new Set(old.map(A.pointKey));
-        const attached = wires.filter(w => keys.has(A.pointKey(w.points[0])) || keys.has(A.pointKey(w.points.at(-1))));
+        const attached = regularWires.filter(w => !w.points.every(p => A.same(p, w.points[0])) && (keys.has(A.pointKey(w.points[0])) || keys.has(A.pointKey(w.points.at(-1)))));
         const saved = attached.map(w => w.points.map(q => q.slice()));
-        const tags = avoidPinShorts ? A.pinTags(doc, defs, i, set) : [];
+        const tags = avoidPinShorts ? (tagsPlan.get(i) || []) : [];
         const before = attached.length || tags.length ? A.pinGroups(doc.items, defs) : null;
-        const moved = A.transformPart({kind:"schematic", items:doc.items, grid:doc.grid}, i, def, {x:at[0], y:at[1], angle:fx ? norm(360 - a) : norm(540 - a), mirror:!i.mirror}, [...wires, ...tags], {defs, avoidPinShorts});
-        if (touched) for (const obj of moved) touched.add(obj);
+        const partImplicit = implicitPlan.get(i) || [];
+        const moved = A.transformPart({kind:"schematic", items:doc.items, grid:doc.grid}, i, def, {x:at[0], y:at[1], angle:fx ? norm(360 - a) : norm(540 - a), mirror:!i.mirror}, [...regularWires, ...partImplicit, ...tags], {defs, avoidPinShorts, selected: movedIds});
+        for (const obj of moved) { movedIds.add(obj.id); if (touched) touched.add(obj); }
         if (!i.mirror) delete i.mirror;
         // Pins that swapped sides drag their wires across each other; when that would join or
         // split nets, each wire leaves its pin outward and loops around instead, if that keeps them.

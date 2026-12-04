@@ -47,7 +47,7 @@ class MotionCommands(Client, unittest.TestCase):
     def test_enabled_read_only(self):
         before = authored_files(self.root)
         self.start("--enable-butter", "motion", "--allow-write")
-        commands = {c["command"].rsplit(".", 1)[-1]: c for c in self.tool("list_commands")["commands"]
+        commands = {c["command"].rsplit(".", 1)[-1]: c for c in self.tool("list_commands", {"detail": "full"})["commands"]
                     if c["command"].startswith("butter.motion.")}
         self.assertEqual(set(commands), {"plan", "policy", "retarget", "sample"})
         for command in commands.values():

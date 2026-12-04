@@ -31,7 +31,7 @@ globalThis.WaffleXSignals = (() => {
   // Rails and grounds: net-intent.js (isSupply) when loaded, else this regex (one release).
   const POWER_RE = /^(?:[ADPS]?GND\w*|GND\w*|VSS\w*|VCC\w*|VDD\w*|VEE\w*|VBUS\w*|VBAT\w*|VIN\w*|VREF\w*|VTT\w*|VPP\w*|PWR\w*|[+-]?\d+V\d*\w*|[+-]?\d+(?:\.\d+)?V\w*|P\d+V\d*\w*|\+\w+)$/i;
   const POWER = {test: n => { const N = globalThis.WaffleNetIntent; return N?.isSupply ? N.isSupply(n) : POWER_RE.test(n); }};
-  const SERIES = /^(R|L|FB|C|RN|RA|RP|RR|Z)\d/i, NETWORK = /^(RN|RA|RP|RR)\d/i;
+  const SERIES = /^(R|C|L|FB|JP|NT|Z)\d/i;
   const classScope = name => globalThis.WaffleDesignQueryRecord.selector("xsignalclass", name);
   const natural = (a, b) => String(a).localeCompare(String(b), undefined, {numeric: true, sensitivity: "base"});
 
@@ -39,9 +39,9 @@ globalThis.WaffleXSignals = (() => {
   // xSignals and their classes are the signal model's (signals.js: paths and xSignal-class tags). Reads take the
   // board's view; writes change a copy of it and hand it back to the model (one edit).
   const S = () => globalThis.WaffleSignals || fail("Signals are not loaded.");
-  const view = board => S().xsView(board);
+  const view = (board, project) => S().xsView(board, project);
   function write(board, project, fn) {
-    const v = {xSignals: clone(view(board).xSignals), xSignalClasses: clone(view(board).xSignalClasses)}, out = fn(v);
+    const cur = view(board, project), v = {xSignals: clone(cur.xSignals), xSignalClasses: clone(cur.xSignalClasses)}, out = fn(v);
     S().applyClasses(project || S().projectOf(board) || fail("Open the board in a project to change its xSignals."), board, v);
     globalThis.WaffleLength?.invalidate?.(board);
     return out;
@@ -58,15 +58,15 @@ globalThis.WaffleXSignals = (() => {
     if (a) out.push(a); if (b && b !== a) out.push(b);
     return out;
   }
-  function classes(board) {
+  function classes(board, project) {
     const out = {};
-    for (const [k, v] of Object.entries(view(board).xSignalClasses)) out[k] = [...v];
+    for (const [k, v] of Object.entries(view(board, project).xSignalClasses)) out[k] = [...v];
     return out;
   }
-  function list(board, indexedParts) {
-    const all = view(board).xSignals;
+  function list(board, indexedParts, project) {
+    const all = view(board, project).xSignals;
     if (!all.length) return [];
-    const parts = indexedParts || partsByRef(board), cls = classes(board), of = new Map();
+    const parts = indexedParts || partsByRef(board), cls = classes(board, project), of = new Map();
     for (const [c, names] of Object.entries(cls)) for (const n of names) { if (!of.has(n)) of.set(n, []); of.get(n).push(c); }
     return all.map(x => ({...clone(x), nets: netsOf(board, x, parts), classes: of.get(x.name) || []}));
   }
@@ -110,19 +110,13 @@ globalThis.WaffleXSignals = (() => {
     }
     return m;
   }
-  // The pin across a series element: two-pin parts, or a resistor-network element (i ↔ N+1−i).
-  // signals.js decides when loaded (one definition of a series part: designators, resistor networks,
-  // the SeriesPins parameter and the store's overrides); the rule below is its fallback.
+  // The pin across a series element: signals.js (WaffleSignals.seriesAcross) is the single source of truth.
   function across(part, pin, store, defs) {
+    const def = (defs?.get ? defs.get(part.def) : defs?.[part.def]) || null, key = String(pin);
     const S = globalThis.WaffleSignals;
-    if (S?.series) { for (const [a, b] of S.series(part, defs?.get ? defs.get(part.def) : defs?.[part.def] || null, store)) { if (a === String(pin)) return b; if (b === String(pin)) return a; } return null; }
+    if (S?.seriesAcross) return S.seriesAcross(part, key, def, store);
     const pins = Object.keys(part.pinNets || {}).filter(k => part.pinNets[k]);
-    if (pins.length === 2 && SERIES.test(part.ref)) return pins.find(k => k !== String(pin)) ?? null;
-    if (NETWORK.test(part.ref)) {
-      const all = Object.keys(part.pinNets || {}).map(Number).filter(Number.isFinite), n = all.length ? Math.max(...all) : 0, i = +pin;
-      if (n >= 4 && n % 2 === 0 && Number.isFinite(i)) { const j = String(n + 1 - i); return part.pinNets[j] ? j : null; }
-    }
-    return null;
+    return pins.length === 2 && SERIES.test(part.ref || "") ? (pins.find(k => k !== key) ?? null) : null;
   }
   // Every path from each signal pin of `fromRef` to a pin of a `to` part, crossing at most `depth`
   // series elements. One xSignal per (source pin, load pin).
@@ -131,25 +125,33 @@ globalThis.WaffleXSignals = (() => {
     if (!src) fail("No component " + fromRef + " on the board.");
     const targets = new Set((Array.isArray(toRefs) ? toRefs : [toRefs]).filter(Boolean));
     for (const r of targets) if (!parts.has(r)) fail("No component " + r + " on the board.");
-    const pins = pinIndex(board), depth = o.depth ?? 2, out = [], sigStore = globalThis.WaffleSignals?.projectOf?.(board)?.signals || null;
+    const proj = o.project || globalThis.WaffleSignals?.projectOf?.(board) || null;
+    if (!defs && Array.isArray(proj?.library) && proj.library.length) defs = new Map(proj.library.map(d => [d.id, d]));
+    const pins = pinIndex(board), depth = o.depth ?? 2, out = [], sigStore = proj?.signals || null;
     for (const [pin, net0] of Object.entries(src.pinNets || {}).sort((a, b) => natural(a[0], b[0]))) {
       if (!net0 || (!o.includePower && POWER.test(net0))) continue;
-      // Breadth-first over nets; a state is (net, nets so far, parts crossed).
-      const queue = [{net: net0, nets: [net0], through: []}], seen = new Set([net0]);
+      // Breadth-first over nets; a state is (net, nets so far, parts crossed, used pins, hop count).
+      const queue = [{net: net0, nets: [net0], through: [], usedPins: new Set(), hops: 0}], seen = new Set([net0]);
       while (queue.length) {
         const cur = queue.shift();
         for (const q of pins.get(cur.net) || []) {
           if (q.ref === fromRef) continue;
           if (targets.has(q.ref)) {
-            out.push({name: null, from: {ref: fromRef, pin: String(pin)}, to: {ref: q.ref, pin: q.pin}, through: [...cur.through], nets: [...cur.nets]});
+            out.push({name: null, from: {ref: fromRef, pin: String(pin)}, to: {ref: q.ref, pin: q.pin}, through: [...new Set(cur.through)], nets: [...cur.nets]});
             continue;
           }
-          if (cur.through.length >= depth) continue;
-          const part = parts.get(q.ref); if (!part || cur.through.includes(part.ref)) continue;
+          if (cur.hops >= depth) continue;
+          const part = parts.get(q.ref); if (!part) continue;
+          const kIn = part.ref + "\0" + String(q.pin);
+          if (cur.usedPins.has(kIn)) continue;
           const other = across(part, q.pin, sigStore, defs); if (other == null) continue;
-          const net = part.pinNets[other];
+          const kOut = part.ref + "\0" + String(other);
+          if (cur.usedPins.has(kOut)) continue;
+          const net = part.pinNets?.[other];
           if (!net || seen.has(net) || POWER.test(net)) continue;
-          seen.add(net); queue.push({net, nets: [...cur.nets, net], through: [...cur.through, part.ref]});
+          seen.add(net);
+          const usedPins = new Set(cur.usedPins); usedPins.add(kIn); usedPins.add(kOut);
+          queue.push({net, nets: [...cur.nets, net], through: [...cur.through, part.ref], usedPins, hops: cur.hops + 1});
         }
       }
     }
@@ -202,7 +204,7 @@ globalThis.WaffleXSignals = (() => {
     const to = (Array.isArray(o.to) ? o.to : String(o.to || "").split(/[\s,;]+/)).filter(Boolean);
     if (!to.length) fail("Choose at least one load component.");
     const prefix = o.classPrefix ?? (preset.label.replace(/\W/g, "") + "_");
-    const found = discover(board, defs, from, to, {prefix: o.prefix ?? "", depth: o.depth});
+    const found = discover(board, defs, from, to, {prefix: o.prefix ?? "", depth: o.depth, project: o.project});
     const groups = new Map(), pairs = [], unmatched = [];
     const put = (cls, x, kind) => { if (!groups.has(cls)) groups.set(cls, {name: cls, kind, members: []}); groups.get(cls).members.push(x.name); x.class = cls; };
     for (const x of found) {
@@ -285,8 +287,8 @@ globalThis.WaffleXSignals = (() => {
     return out;
   }
   // Groups for the Length Manager and DRC: one per xSignal-scoped Matched Lengths / Delays rule.
-  function ruleGroups(board, R, indexedParts) {
-    const out = [], stored = view(board);
+  function ruleGroups(board, R, indexedParts, project) {
+    const out = [], stored = view(board, project);
     if (!R || !stored.xSignals.length) return out;
     const parts = indexedParts || partsByRef(board);
     const pairsOf = list => {
@@ -317,18 +319,18 @@ globalThis.WaffleXSignals = (() => {
   // DRC (rules.js): Length, Propagation Delay, Matched Lengths and Matched Delays rules scoped to
   // xSignals. rules.js removes these rules from its net checks and passes them here. Each xSignal
   // belongs to the first (highest-priority) rule of a type that scopes it, as nets do.
-  function drc(doc, defs, {R, active, flag, notes, routingIndex}) {
+  function drc(doc, defs, {R, active, flag, notes, routingIndex, project}) {
     const E = L();
     const types = ["length", "delay", "matchedLengths", "matchedDelays"].filter(t => active(t) && (R.byType[t] || []).some(isXsRule));
     if (!types.length) return;
     if (!E?.xSignalLength || !E?.evaluateGroup) { notes.push("xSignal rules need the length engine (length-tuning.js)."); return; }
     routingIndex ??= E.routingIndex(doc, defs);
-    const options = {routingIndex}, parts = routingIndex.parts, cache = new Map();
+    const options = {routingIndex, ...(project ? {project} : null)}, parts = routingIndex.parts, cache = new Map();
     const run = x => { if (!cache.has(x.name)) { let r; try { r = E.xSignalLength(doc, defs, x, options); } catch (e) { r = {unrouted: true, reason: e.message}; } cache.set(x.name, r); } return cache.get(x.name); };
     for (const type of ["length", "delay"]) {
       if (!types.includes(type)) continue;
       const rules = R.byType[type].filter(isXsRule), ps = type === "delay";
-      for (const x of view(doc).xSignals) {
+      for (const x of view(doc, project).xSignals) {
         const nets = netsOf(doc, x, parts), r = rules.find(q => q.m1({kind:"signal",name:x.name,net:nets[0] || "",xSignal:x.name})); if (!r) continue;
         const m = run(x); if (m.unrouted) continue;
         const v = ps ? m.delay : m.length, min = r.min ?? 0, max = r.max ?? null, low = v + 1e-6 < min, high = max != null && v - 1e-6 > max;
@@ -339,7 +341,7 @@ globalThis.WaffleXSignals = (() => {
         else flag(r, {...base, actual: v, required: low ? min : max, limit: low ? "min" : "max"});
       }
     }
-    for (const g of ruleGroups(doc, R, parts)) {
+    for (const g of ruleGroups(doc, R, parts, project)) {
       if (!types.includes(g.ruleType)) continue;
       const r = R.byType[g.ruleType].find(x => x.id === g.ruleId), ev = E.evaluateGroup(doc, defs, g, options);
       const ps = g.ruleType === "matchedDelays";
@@ -396,7 +398,7 @@ globalThis.WaffleXSignals = (() => {
   // ------------------------------------------------------------------ evaluation (Constraint Manager, MCP)
   function measure(board, defs, o = {}) {
     const E = L(), out = [];
-    for (const x of list(board)) {
+    for (const x of list(board, null, o.project)) {
       let r = null;
       try { r = E?.xSignalLength?.(board, defs, x, o) || null; } catch (e) { r = {unrouted: true, reason: e.message}; }
       out.push({name: x.name, from: x.from.ref + "." + x.from.pin, to: x.to.ref + "." + x.to.pin, through: x.through || [], nets: x.nets, classes: x.classes,
@@ -409,15 +411,15 @@ globalThis.WaffleXSignals = (() => {
   const r4 = v => typeof v === "number" && Number.isFinite(v) ? Math.round(v * 1e4) / 1e4 + 0 : v;
   function headless(a, H) {
     const action = a.action || "list";
-    const p = action === "list" || action === "plan" ? H.project() : H.mutable(), doc = H.board(p, a.document_id), defs = H.defsOf(p);
+    const p = action === "list" || action === "plan" || action === "discover" ? H.project() : H.mutable(), doc = H.board(p, a.document_id), defs = H.defsOf(p);
     if (action === "list") {
-      const rows = (a.measure === false ? list(doc).map(x => ({name: x.name, from: x.from.ref + "." + x.from.pin, to: x.to.ref + "." + x.to.pin, through: x.through || [], nets: x.nets, classes: x.classes})) : measure(doc, defs))
+      const rows = (a.measure === false ? list(doc, null, p).map(x => ({name: x.name, from: x.from.ref + "." + x.from.pin, to: x.to.ref + "." + x.to.pin, through: x.through || [], nets: x.nets, classes: x.classes})) : measure(doc, defs, {project: p}))
         .map(x => ({...x, length: r4(x.length), delay: r4(x.delay)}));
       const f = String(a.filter || "").toLowerCase(), cls = a.class;
-      return {document_id: doc.id, units: {length: "mm", delay: "ps"}, classes: classes(doc), ...H.page(rows.filter(x => (!f || x.name.toLowerCase().includes(f)) && (!cls || x.classes.includes(cls))), a)};
+      return {document_id: doc.id, units: {length: "mm", delay: "ps"}, classes: classes(doc, p), ...H.page(rows.filter(x => (!f || x.name.toLowerCase().includes(f)) && (!cls || x.classes.includes(cls))), a)};
     }
     if (action === "plan" || action === "wizard") {
-      const pl = plan(doc, defs, {from: a.from, to: a.to, preset: a.preset, classPrefix: a.class_prefix, prefix: a.prefix, depth: a.depth, perLoad: a.per_load});
+      const pl = plan(doc, defs, {from: a.from, to: a.to, preset: a.preset, classPrefix: a.class_prefix, prefix: a.prefix, depth: a.depth, perLoad: a.per_load, project: p});
       const out = {document_id: doc.id, preset: pl.preset, summary: pl.summary, classes: pl.classes, pairs: pl.pairs, rules: pl.rules, topologies: pl.topologies, unmatched: pl.unmatched,
         xsignals: pl.xSignals.map(x => ({name: x.name, from: x.from.ref + "." + x.from.pin, to: x.to.ref + "." + x.to.pin, through: x.through, nets: x.nets, class: x.class || null, role: x.role}))};
       if (action === "plan") return out;
@@ -428,7 +430,7 @@ globalThis.WaffleXSignals = (() => {
     if (action === "add") { const r = add(doc, a.xsignals || [], a.class, p); H.touched(); return {document_id: doc.id, ...r}; }
     if (action === "remove") { const r = remove(doc, a.names || [], p); H.touched(); return {document_id: doc.id, ...r}; }
     if (action === "set_class") { const m = setClass(doc, a.class, a.names || [], !!a.append, p); H.touched(); return {document_id: doc.id, class: a.class, members: m}; }
-    if (action === "discover") return {document_id: doc.id, xsignals: discover(doc, defs, a.from, a.to, {depth: a.depth})};
+    if (action === "discover") return {document_id: doc.id, xsignals: discover(doc, defs, a.from, a.to, {depth: a.depth, project: p})};
     if (action === "import_pin_delays") { const r = importPinDelays(doc, a.csv || a.text || ""); H.touched(); return {document_id: doc.id, ...r}; }
     fail("Unknown xsignals action " + action + ". Use list, plan, wizard, add, remove, set_class, discover or import_pin_delays.");
   }
@@ -611,7 +613,7 @@ globalThis.WaffleXSignals = (() => {
       topoBox.replaceChildren(topologySvg(from.value, sel, p));
       rulesSummary.hidden = true; rulesSummary.replaceChildren();
       try {
-        current = plan(board, defs, {preset: preset.value, from: from.value, to: sel, classPrefix: prefix.value || undefined});
+        current = plan(board, defs, {preset: preset.value, from: from.value, to: sel, classPrefix: prefix.value || undefined, project});
         const clsCount = Object.keys(current.classes).length;
         xsBadge.textContent = current.xSignals.length + " xSignal" + (current.xSignals.length === 1 ? "" : "s");
         if (current.xSignals.length) xsBadge.dataset.tone = "accent";
