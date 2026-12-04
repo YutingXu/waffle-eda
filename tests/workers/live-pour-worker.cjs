@@ -402,6 +402,56 @@ async function main() {
       await settle("the rule and its part are removed");
       check("without the rule near a part");
     }
+    // A part with one pad on Top moves over the board. The pour on Bottom is refilled with the others
+    // (a pour's signature goes by every part near it), but the part gives it nothing, before or
+    // after: its preparation stands and so does its copper, without a solve (prepareSteps,
+    // standingPour). The pours on Top read the part. Then a via beside the part: Bottom reads that.
+    {
+      const smd = {id:"smd-def",name:"Smd",footprint:{pads:[{number:"1",x:0,y:0,w:.8,h:.8,shape:"rect",layer:"Top"}],shapes:[]}};
+      const part = {id:"smd-part",kind:"part",def:smd.id,x:9,y:9,angle:0,ref:"S1",pinNets:{}};
+      place(() => { project.library.push(smd); defs.set(smd.id,smd); board.items.push(part); });
+      await settle("a surface-mount part");
+      check("with a surface-mount part");
+      const mode = id => P.live.last.polygons[id]?.area?.stage1?.mode;
+      let stood = 0;
+      for (const [x,y] of [[14,11],[21,13],[27,12],[18,15],[18.4,15.2]]) {
+        const before = JSON.stringify(board.pcbDrawing.pours.filter(r => r.polygon === "bottom").map(r => r.data));
+        place(() => { part.x = x; part.y = y; });
+        await settle("the surface-mount part moves");
+        check("with the surface-mount part at " + x + ", " + y);
+        assert.notEqual(mode("top"),"stands","the pour on the part's layer reads it, at " + x + ", " + y);
+        if (mode("bottom") === "stands") stood++;
+        assert.equal(JSON.stringify(board.pcbDrawing.pours.filter(r => r.polygon === "bottom").map(r => r.data)),before,"the part does not change the copper under it");
+      }
+      assert.ok(stood >= 4,"the pour under a surface-mount part stood: " + stood + " of 5 moves");
+      const beside = {id:"smd-via",kind:"via",layer:"Multi",net:"SIG",x:19.6,y:15.2,diameter:.65,drill:.3};
+      place(() => { part.x = 18.6; board.items.push(beside); });
+      await settle("a via lands while the part moves");
+      check("with a via beside the part");
+      assert.notEqual(mode("bottom"),"stands","a via through the board is read by the pour under the part");
+      place(() => { part.y = 14.6; });
+      await settle("the part moves beside the via");
+      check("with the part moved beside the via");
+      assert.equal(mode("bottom"),"stands","the via stays, the part moves: the pour under it stands again");
+      // The earlier pour on Top changes its own clearance. Nothing the later pour prepares from
+      // changed, but the copper it clears did: its preparation stands and its copper does not.
+      const top = board.items.find(i => i.id === "top"), second = () => JSON.stringify(board.pcbDrawing.pours.filter(r => r.polygon === "second").map(r => r.data));
+      const narrow = second();
+      place(() => { top.clearance = .6; });
+      await settle("the earlier pour's clearance grows");
+      check("with a wider clearance on the earlier pour");
+      assert.notEqual(mode("second"),"stands","the later pour clears the earlier pour's new copper");
+      place(() => { delete top.clearance; });
+      await settle("the earlier pour's clearance is as it was");
+      check("with the earlier pour's clearance back");
+      assert.equal(second(),narrow,"the later pour's copper is back");
+      place(() => {
+        for (const v of [part,beside]) board.items.splice(board.items.indexOf(v),1);
+        project.library.splice(project.library.indexOf(smd),1); defs.delete(smd.id);
+      });
+      await settle("the surface-mount part and the via are removed");
+      check("without the surface-mount part");
+    }
   }
   place(() => { board.items.splice(board.items.indexOf(via),1); });
   await settle("the via is deleted");

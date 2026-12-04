@@ -184,6 +184,13 @@
       const touched = P._internal.scopeTouched(scopes, doc, defs, project, ids ? {ids, items} : null);
       if (touched) { for (const id of touched) ids.add(id); useArea.narrowed = true; }
     }
+    // The changed rows as they are now, each with its box (the edited ones and the ones the kit
+    // named): what a pour asks to learn that no changed row gives it anything (prepareSteps).
+    if (useArea.narrowed) {
+      const at = index(doc.items), rows = [], boxes = [];
+      for (const id of useArea.changedItems) { const k = at.get(id); if (k != null) { rows.push(doc.items[k]); boxes.push(P._internal.itemBox(doc.items[k], defs)); } }
+      useArea.changedRows = rows; useArea.changedBoxes = boxes;
+    }
     useArea.basis = area.basis ??= new Map();
     // Every edited row's box, before and after, is in dirtyBoxes (edited; not in the design rule worker).
     useArea.rowBoxes = !G.WaffleDRCWorker && Array.isArray(useArea.dirtyBoxes);

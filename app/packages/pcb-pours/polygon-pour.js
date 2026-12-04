@@ -3039,20 +3039,9 @@ globalThis.WafflePolygonPour=(()=>{
     const candidate=options.areaPrevious;
     const sourceRecords=areaKey!=null?new Map():null,sourceDecisions=sourceRecords?new Map():null;
     let reusedItems=0,preparedItems=0;
-    const decided=new Map();
-    if(connect)connectTargets(doc,defs,P,o=>{
-      const id=o.parent?o.parent.id:o.id,d=connect.decide(o);
-      if(contrib)contrib.add(id);
-      if(sourceDecisions){
-        let values=sourceDecisions.get(id);
-        if(!values)sourceDecisions.set(id,values=[]);
-        values.push(d.key,d.style,d.spokeWidth,d.entries,d.angle,d.airGap);
-      }
-      decided.set(o.key,d);
-    },scan,options.byLayer?.memo);
-    stats.connections=[...decided.values()];
     const {poly,board,work}=workBox(doc,outline);
-    if(!(work[0]<work[2]&&work[1]<work[3]))return done;
+    // (A pour with no work box still reports its connect decisions: it returns after them, below.)
+    const noWork=!(work[0]<work[2]&&work[1]<work[3]);
     // The clearance margin: SAFE, or 1.5 grid units where the frame is coarser than 13 nm (work
     // boxes over about 400 mm), so rounding (under 0.71 units a stage) never eats into a clearance.
     // The frame's scale is estimated from the polygon, the board and the work box; when the shapes
@@ -3067,6 +3056,51 @@ globalThis.WafflePolygonPour=(()=>{
     const previous=areaKey!=null&&candidate?.key===areaKey&&candidate.safe===safe&&candidate.ox===ox&&candidate.oy===oy&&
       Array.isArray(area.dirtyBoxes)&&area.changedItems instanceof Set&&
       (!candidate.arcs||candidate.arcs.length<=2*(candidate.initialArcLength+192))?candidate:null;
+    const reach=options.ruleReach||ruleReach(pourRules(doc,options),options);
+    // The preparation stands: no changed row gives this pour anything, so its shapes, anchors and
+    // spokes are the ones it had. A pour is refilled for more than its own rows (a part moved over
+    // it on another layer changes its signature, an earlier pour's copper may have changed), and
+    // reading every row of its layer again to find them all the same is most of what such a refill
+    // cost. A changed row gave it nothing if its record says so (none, or the record of a row that
+    // gives nothing). It gives nothing now if it lies outside the area within which a row matters
+    // to the pour (signatureArea, as its signature goes by; area.changedRows and area.changedBoxes
+    // are the changed rows as they are now, the ones the rules kit named among them), or if
+    // preparing it alone leaves no shape, anchor or connect decision (as reuseInput probes).
+    if(!noWork&&previous?.kept&&area.narrowed&&Array.isArray(area.changedRows)&&!area.changedItems.has(P.id)){
+      let stands=true;
+      for(const id of area.changedItems){const r=previous.sources.get(id);if(r&&r.shapes!==AREA_NONE){stands=false;break;}}
+      if(stands){
+        const within=signatureArea(P,reach),probe=area.changedRows.filter((row,k)=>!missesSignatureArea(area.changedBoxes[k],0,within));
+        if(probe.length){
+          const found=new Set();
+          prepare(doc,defs,polygon,{...options,connect,items:probe,noGlobals:true,contrib:found,arcs:false,stats:{},areaPrevious:null,slices:false});
+          stands=!found.size;
+        }
+      }
+      if(stands){
+        const kept=previous.kept;
+        Object.assign(stats,kept.stats);stats.polygon=P.id;stats.regions=0;stats.preparedItems={rebuilt:0,reused:previous.sources.size,stands:true};
+        const job={regions,stats,task:kept.task,P,layer,net,S:previous.S,ox,oy,arcs:previous.arcs,links:kept.links,tPrepare:now()-t0,
+          prior:options.priorCopper?options.priorCopper.filter(r=>r.polygon===P.id):null,areaExact:true,areaPrepared:previous,
+          final:kept.final,clear:{clearance,tol,work},stands:true};
+        if(options.poured?.length)job.poured=options.poured;
+        if(kept.spokes)job.spokes=kept.spokes;
+        return job;
+      }
+    }
+    const decided=new Map();
+    if(connect)connectTargets(doc,defs,P,o=>{
+      const id=o.parent?o.parent.id:o.id,d=connect.decide(o);
+      if(contrib)contrib.add(id);
+      if(sourceDecisions){
+        let values=sourceDecisions.get(id);
+        if(!values)sourceDecisions.set(id,values=[]);
+        values.push(d.key,d.style,d.spokeWidth,d.entries,d.angle,d.airGap);
+      }
+      decided.set(o.key,d);
+    },scan,options.byLayer?.memo);
+    stats.connections=[...decided.values()];
+    if(noWork)return done;
     // Keeping the previous catalog numbers preserves arc identity between
     // cached shapes. Freshly gathered objects append distinct arcs.
     const arcSink=options.arcs===false?null:previous?.arcs?.slice()||[];
@@ -3100,7 +3134,6 @@ globalThis.WafflePolygonPour=(()=>{
     const near=b=>areaOverlaps(b,work);
     const add=(cls,flat,box=undefined)=>{if(flat&&flat.length>=6)put({cls,flat,av:flat.av},box);};
     if(globals){put({cls:CLS.A,flat:poly});if(board)put({cls:CLS.B,flat:board});}
-    const reach=options.ruleReach||ruleReach(pourRules(doc,options),options);
     const maxRule=finite(options.clearance)?options.clearance:P.clearance??reach.gap;
     const maxRelief=reliefReach(P,reach);
     const samePolygonNet=n=>!!net&&n===net;
@@ -3452,6 +3485,8 @@ globalThis.WafflePolygonPour=(()=>{
         // anchors: stage 2's, each probe replaced by its land.
         job.spokes={rings:spokeRings,env,hasBoard,lands,anchors:final.anchors.map((r,k)=>lands[k]||r)};
       }
+      // What a preparation that stands gives back (above): the task and what the later stages read.
+      if(job.areaPrepared)job.areaPrepared.kept={task,links:job.links,final,spokes:job.spokes||null,stats:{...stats}};
     }
     return job;
   }
@@ -3659,24 +3694,23 @@ globalThis.WafflePolygonPour=(()=>{
   // Compare full input geometry and the authored arc identities. Local ordinals
   // preserve distinct arcs even if they describe coincident circles. The mapping
   // between two runs' arc tables must be one-to-one for the retained inputs.
-  // Whether trueArcSteps reads the same for rings rs of the registered arcs it read before (V) and
-  // of table B (job.arcs, centre and radius per arc id): none when both are empty, else the arcs
-  // the rings' tags name.
-  // A finished island keeps the values (areaArcValues: null for an empty table), not the table: every
-  // refill makes a table, and an island that stands for a hundred refills would hold the one it was
-  // finished with (a pour's islands, between them, one for every refill any of them last changed in).
+  // Whether trueArcSteps reads the same of table B (job.arcs, centre and radius per arc id) as it
+  // read before for an island: none when both tables are empty, else the arcs the island's tags
+  // name. A finished island keeps those arcs by id (areaArcValues: [id, cx, cy, R]*, null for an
+  // empty table), not the table: every refill makes a table, and an island that stands for a
+  // hundred refills would hold the one it was finished with (a pour's islands, between them, one for
+  // every refill any of them last changed in). By id, so that the order the rings list their arcs in
+  // does not matter: the arc scan may start a ring at another vertex.
   function areaArcValues(rs,A){
     if(!A?.length)return null;
-    let n=0;for(const r of rs)n+=areaTagInfo(r.tags).ids.length;
-    const V=new Float64Array(3*n);let o=0;
-    for(const r of rs)for(const t of areaTagInfo(r.tags).ids)for(let j=3*t;j<3*t+3;j++)V[o++]=A[j];
+    const ids=new Set();for(const r of rs)for(const t of areaTagInfo(r.tags).ids)ids.add(t);
+    const V=new Float64Array(4*ids.size);let o=0;
+    for(const t of ids){V[o++]=t;for(let j=3*t;j<3*t+3;j++)V[o++]=A[j];}
     return V;
   }
-  function areaSameArcs(rs,V,B){
+  function areaSameArcs(V,B){
     if(!V||!B?.length)return !V&&!B?.length;
-    let o=0;
-    for(const r of rs)for(const t of areaTagInfo(r.tags).ids)
-      for(let j=3*t;j<3*t+3;j++)if(!Object.is(V[o++],B[j]))return false;
+    for(let o=0;o<V.length;o+=4){const j=3*V[o];if(!Object.is(V[o+1],B[j])||!Object.is(V[o+2],B[j+1])||!Object.is(V[o+3],B[j+2]))return false;}
     return true;
   }
   // ids: the registered arcs a ring's tags name, in order of first use. pattern: a number for the
@@ -4730,8 +4764,11 @@ globalThis.WafflePolygonPour=(()=>{
       // (regionAgain), so its rings are neither scanned for arcs, converted nor encoded again. The arc
       // scan starts a tagged ring at a change of tag (trueArcSteps); the rings it left are kept too.
       const f0=job.areaExact?areaFinished.get(isl):null,f=f0&&f0.S===S&&f0.ox===ox&&f0.oy===oy&&f0.layer===layer&&f0.net===net?f0:null;
-      const arcsAgain=!!f&&areaSameArcs(rs,f.arcs0,job.arcs);
+      const arcsAgain=!!f&&(job.sameArcs||areaSameArcs(f.arcs0,job.arcs));
+      const arcs0=arcsAgain?f.arcs0:job.areaExact?areaArcValues(rs,job.arcs):null;
       if(arcsAgain)f.rings.forEach((ring,k)=>{rs[k].ring=ring;});
+      // arcScans: the islands whose rings were scanned for true arcs; arcsKept: the ones that kept theirs.
+      if(arcsAgain)stats.arcsKept=(stats.arcsKept||0)+1;else if(job.arcs?.length)stats.arcScans=(stats.arcScans||0)+1;
       const arcs=arcsAgain?f.arcs:job.arcs?.length?yield* trueArcSteps(rs,job):null;
       yield;
       /** @type {{polygon: typeof P.id, links: typeof links, hatchSkipped?: boolean, arcs?: NonNullable<typeof arcs>}} */
@@ -4746,7 +4783,7 @@ globalThis.WafflePolygonPour=(()=>{
           const contours=rs.map(r=>r.ring);region=encodeLike(job.prior,contours,layer,net,extra,frame);
           areaRegionContours.set(region,{data:dataKey(region),count:region.count,rings:contours,frame});
         }
-        areaFinished.set(isl,{region,S,ox,oy,layer,net,arcs0:arcsAgain?f.arcs0:areaArcValues(rs,job.arcs),arcs,rings:rs.map(r=>r.ring)});
+        areaFinished.set(isl,{region,S,ox,oy,layer,net,arcs0,arcs,rings:rs.map(r=>r.ring)});
         regions.push(region);
       }else regions.push(encodeLike(job.prior,rs.map(r=>r.ring),layer,net,extra,frame));
       yield;
@@ -5708,6 +5745,24 @@ globalThis.WafflePolygonPour=(()=>{
   // it depends on are done, stage 2 (reused when stage 1 and the earlier copper it clears are the
   // same, else solved), canonical, encoded. Returns {regions, stats}.
   // ctx: {doc, defs, rc (reuse run or null), list, deps, regionsOf, options}.
+  // The copper of a pour stands when its preparation does (prepareSteps: job.stands) and the earlier
+  // copper it clears is the same regions it cleared last time: every stage then has the inputs it
+  // had, and the solution it was finished from is the solution it would get. Finishing that again
+  // gives each island the region the pour still holds for it (regionAgain), or encodes it where the
+  // board holds something else (an Undo of the copper alone).
+  // The arc table is the one it had too (the pour's own arcs and the earlier copper's), so each
+  // island keeps the true arcs found for it (job.sameArcs) and no table is kept for the comparison.
+  // That takes every island's finished record (areaFinished): without one the pour is solved as usual.
+  function standingPour(session,earlier){
+    const L=session?.last;
+    return L&&earlier.length===L.earlier.length&&earlier.every((r,k)=>r===L.earlier[k])&&L.solved.islands.every(isl=>areaFinished.has(isl))?L:null;
+  }
+  function* standSteps(L,job){
+    const again={...L.job,sameArcs:true,regions:job.regions,stats:job.stats,prior:job.prior,tPrepare:job.tPrepare};
+    const regions=yield* finishSteps(again,{...L.solved,stats:{...L.solved.stats,tSolve:0}});
+    again.stats.area={stage1:{mode:"stands"},stage2:L.stage2?{mode:"stands"}:null};
+    return {regions,stats:again.stats};
+  }
   function* pourSteps(ctx,j){
     const {doc,defs,rc,list,deps,regionsOf}=ctx,o=ctx.options,p=list[j],slices=!!o.slices;
     const area=o.area?.sessions?o.area:null,previousArea=area?.sessions.get(p.id);
@@ -5735,7 +5790,16 @@ globalThis.WafflePolygonPour=(()=>{
         if(old&&old.hash1===hash1&&old.solved1){solved1=old.solved1;how="task";reuseUsed(rc,old);}
       }
       if(area){
-        area1=yield* areaSolveSteps({job,task:job.task,prior:previousArea?.stage1,area,hash:hash1,stage:1,j,id:p.id});
+        // A preparation that stands with everything else the pour reads: its copper stands (below).
+        if(job.stands&&deps[j].every(i=>regionsOf[i]!==undefined)&&!prerequisiteUnavailable(ctx,j)){
+          const last=standingPour(previousArea,depRegions(deps,j,regionsOf));
+          if(last)return slices?yield* pauses(standSteps(last,job)):drain(standSteps(last,job));
+        }
+        // The same task as last time: the solution the session holds for it (it holds none made
+        // with snap rounding, which the solver then gives again from what it keeps).
+        const held1=job.stands&&previousArea?.stage1?.solved?.islands?previousArea.stage1:null;
+        area1=held1?{...held1,stats:{...held1.stats,mode:"unchanged",reason:"",bounds:null,mm2:0,shapes:0,primitives:0,milliseconds:0}}:
+          yield* areaSolveSteps({job,task:job.task,prior:previousArea?.stage1,area,hash:hash1,stage:1,j,id:p.id});
         solved1=area1.solved;
       }else if(!solved1){solved1=yield {task:job.task,hash:hash1,stage:1,j,job,id:p.id};solvedHere=true;}
       // The solve and any retries are done. Later stages use the solved rings and metadata,
@@ -5746,6 +5810,10 @@ globalThis.WafflePolygonPour=(()=>{
     while(!deps[j].every(i=>regionsOf[i]!==undefined))yield WAIT;
     if(prerequisiteUnavailable(ctx,j))return deferredPour(ctx,j);
     const earlier=depRegions(deps,j,regionsOf),ek=rc?earlierKey(rc,P,earlier):null;
+    if(area&&job.stands){
+      const last=standingPour(previousArea,earlier);
+      if(last)return slices?yield* pauses(standSteps(last,job)):drain(standSteps(last,job));
+    }
     const old=rc?reuseEntry(doc,p.id):null;
     if(how&&old&&old.hash1===hash1&&old.earlier===ek&&old.regions&&intact(old)){
       REUSE.stats[how==="input"?"inputHits":"taskHits"]++;REUSE.stats.msSaved+=old.stats.ms||0;
@@ -5802,7 +5870,10 @@ globalThis.WafflePolygonPour=(()=>{
       // A solution the next local solve cannot build on (snap rounding: areaPatch's "previous-overlay")
       // keeps only what tells it so, not its inputs and rings.
       const held=a=>a&&(!a.inputs||!ordinaryOverlay(a.solved.stats))?{S:a.S,ox:a.ox,oy:a.oy,K:a.K,hasBoard:a.hasBoard,inputs:null,solved:{stats:a.solved.stats},stats:a.stats}:a;
-      area.sessions.set(p.id,{stage1:held(area1),stage2:held(area2),stage3,prepared:job.areaPrepared,offsets,kept:kept.cache,cost:job.nShapes||0,final});
+      // last: what the pour was finished from, for a refill in which nothing it reads changed (standingPour).
+      const J2=s2.job,last={earlier,solved,stage2:!!s2.task,
+        job:{P:J2.P,layer:J2.layer,net:J2.net,S:J2.S,ox:J2.ox,oy:J2.oy,links:J2.links,areaExact:true,nShapes:job.nShapes}};
+      area.sessions.set(p.id,{stage1:held(area1),stage2:held(area2),stage3,prepared:job.areaPrepared,offsets,kept:kept.cache,cost:job.nShapes||0,final,last});
     }
     if(rc){
       if(solvedHere)REUSE.stats.solved++;
@@ -9366,5 +9437,5 @@ globalThis.WafflePolygonPour=(()=>{
     signature: (doc,defs,project,rules) => WafflePCBPours.signature(doc,defs,project,false,rules),
     copperBases,adoptSourceCopper,adoptRuleTransition,needsScopeTrace,polygonSignatureSteps,polygonSignatures,rings,encode,protectStoredLands,svgPath,fromAltium,polygons,adopt,adoptAsync,pendingPlanes,linkStored,repourOne,
     boolean:booleanMm,union,difference,intersection,open,defaultNet,
-    mainSolve,_internal:{signedKept,stickySolveSource,repourParallel,itemsByLayer,keepRefillWorker,narrowScopes,scopeTable,scopeTouched,mirrorBoard,forwardMarkPrerequisites,MAIN,interacting,liveWorkerSteps,yieldTurn,scopedWorkerSnapshot,itemBox,pool:solvePool,discTemplate,morphOf,rounded,overlayInt,pointInRing,area2,core:CORE,prepare,prepareSteps,finish,finishSteps,PourCore,PourTiles,offsetRing,jobWords,clipRing,stage2Steps,finalize,solveStages,CLIP_MM}});
+    mainSolve,_internal:{signedKept,areaArcValues,areaSameArcs,stickySolveSource,repourParallel,itemsByLayer,keepRefillWorker,narrowScopes,scopeTable,scopeTouched,mirrorBoard,forwardMarkPrerequisites,MAIN,interacting,liveWorkerSteps,yieldTurn,scopedWorkerSnapshot,itemBox,pool:solvePool,discTemplate,morphOf,rounded,overlayInt,pointInRing,area2,core:CORE,prepare,prepareSteps,finish,finishSteps,PourCore,PourTiles,offsetRing,jobWords,clipRing,stage2Steps,finalize,solveStages,CLIP_MM}});
 })();
