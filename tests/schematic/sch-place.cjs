@@ -469,7 +469,7 @@ for (const [side, axis] of [["top", "x"], ["bottom", "x"], ["left", "x"], ["righ
     if (savedButter === undefined) delete globalThis.WaffleButter; else globalThis.WaffleButter = savedButter;
   }
   // 10g. Out-of-range gate designators clamp cleanly instead of mangling into U20C1A/U20CA;
-  // unitCount-only definitions gate pins properly; nextRef is case-insensitive and strips "?".
+  // unitCount-only definitions gate pins properly; nextRef strips "?".
   {
     const {p:p5, sch:s5} = blank();
     const ucDual = {
@@ -480,8 +480,8 @@ for (const [side, axis] of [["top", "x"], ["bottom", "x"], ["left", "x"], ["righ
       ], shapes:[]}
     };
     p5.library.push(ucDual);
-    s5.items.push({id:A.id(), kind:"part", def:R.id, ref:"r1", value:"10k", link:A.id(), x:0, y:0, angle:0, pinNets:{}});
-    assert.equal(A.nextRef(p5, "R"), "R2", "nextRef skips lowercase r1 case-insensitively");
+    s5.items.push({id:A.id(), kind:"part", def:R.id, ref:"R1", value:"10k", link:A.id(), x:0, y:0, angle:0, pinNets:{}});
+    assert.equal(A.nextRef(p5, "R"), "R2", "nextRef skips existing R1");
     assert.equal(A.nextRef(p5, "U?"), "U1", "nextRef strips '?' from prefix");
     const u1a = {id:A.id(), kind:"part", def:ucDual.id, ref:"U1", unit:1, value:"LM358", link:A.id(), x:10, y:10, angle:0, pinNets:{}};
     const u1b = {id:A.id(), kind:"part", def:ucDual.id, ref:"U1", unit:2, value:"LM358", link:u1a.link, x:30, y:10, angle:0, pinNets:{}};

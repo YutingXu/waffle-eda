@@ -736,9 +736,9 @@ globalThis.Waffle = (() => {
   }
   function nextRef(proj, prefix) {
     const base = String(prefix || "U").replace(/\?/g, "") || "U";
-    const used = new Set(proj.documents.flatMap(d=>d.items.filter(i=>i.kind==="part"&&i.ref).map(i=>upper(i.ref))));
+    const used = new Set(proj.documents.flatMap(d=>d.items.filter(i=>i.kind==="part"&&i.ref).map(i=>i.ref)));
     let n = 1;
-    while (used.has(upper(base+n))) n++;
+    while (used.has(base+n)) n++;
     return base+n;
   }
   function instantiate(proj,def,p,angle=0,other=null) {
