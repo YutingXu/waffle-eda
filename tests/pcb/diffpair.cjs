@@ -521,6 +521,27 @@ test("staggered HDI diff-pair switchLayer resolves staggered microvias, bridge t
     sMicro1.move([12, 5]); assert.ok(sMicro1.click().anchored);
     const swM1 = sMicro1.switchLayer("Inner 1");
     assert.ok(swM1.ok, "single-microvia Top -> Inner 1 switch succeeds with mechanical viaStyle: " + swM1.message);
+
+    // Stacked HDI diff-pair switchLayer with minStagger > via pitch does not falsely enforce same-net minStagger between P and N.
+    const pStack = Waffle.project("DPStackMinStag", WaffleParts.catalogue), bStack = pStack.documents.find(d => d.kind === "pcb");
+    bStack.outline = [[0, -10], [40, -10], [40, 30], [0, 30]];
+    bStack.stackup = WaffleStackup.build(["Signal", "Signal", "Signal", "Plane", "Plane", "Signal", "Signal", "Signal"]);
+    bStack.hdi = {...Waffle.clone(board.hdi), stacking: "stacked"};
+    bStack.diffPairs = [{name: "USB", positive: "USB_P", negative: "USB_N"}];
+    bStack.items.push(
+      {id: "pp", kind: "pad", x: 5, y: 4.6, w: .4, h: .4, shape: "round", layer: "Top", net: "USB_P"},
+      {id: "pn", kind: "pad", x: 5, y: 5.4, w: .4, h: .4, shape: "round", layer: "Top", net: "USB_N"}
+    );
+    const setSt = Waffle.clone(WaffleRules.effective(board, p));
+    setSt.list = setSt.list.filter(r => r.type !== "hdiVias");
+    setSt.list.push({id: "hv-st", name: "HDI", type: "hdiVias", enabled: true, priority: 1, scope: WaffleDesignQueryRecord.selector("all"), minStagger: 0.5, maxStacked: 2});
+    const clrSt = setSt.list.find(r => r.type === "clearance"); if (clrSt) clrSt.gap = 0.1;
+    const h2hSt = setSt.list.find(r => r.type === "holeToHole"); if (h2hSt) h2hSt.gap = 0.254;
+    WaffleRules.store(bStack, pStack, setSt);
+    const sSt = DP.begin(bStack, new Map(), {net: "USB_P", layer: "Top", start: [5, 4.6], gap: .2, width: .12, project: pStack});
+    sSt.move([12, 5]); assert.ok(sSt.click().anchored);
+    const swSt = sSt.switchLayer("Inner 2");
+    assert.ok(swSt.ok, "stacked HDI diff-pair switchLayer succeeds when minStagger > via pitch: " + swSt.message);
   }
 });
 

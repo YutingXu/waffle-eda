@@ -789,7 +789,7 @@ globalThis.WaffleDiffPair = (() => {
           }
         } else {
           placedP = C.placeSpan(W, rules, idP, P, v, vP, spanP, u, pOpts);
-          const viaP = placedP.ok ? [{x:placedP.pos[0], y:placedP.pos[1], diameter:C.spanDia(spanP, v.diameter), drill:C.spanDrill(spanP, v.drill), lo:spanP.lo, hi:spanP.hi, ...(placedP.parts ? {parts:placedP.parts} : {}), ...(spanP.extra ? {extra:spanP.extra} : {})}] : [];
+          const viaP = placedP.ok ? [{x:placedP.pos[0], y:placedP.pos[1], net:P, diameter:C.spanDia(spanP, v.diameter), drill:C.spanDrill(spanP, v.drill), lo:spanP.lo, hi:spanP.hi, ...(placedP.parts ? {parts:placedP.parts} : {}), ...(spanP.extra ? {extra:spanP.extra} : {})}] : [];
           placedN = C.placeSpan(W, rules, idN, N, v, vN, spanN, u, {...pOpts, existingVias:[...st.vias, ...viaP]});
           if (!placedP.ok || !placedN.ok || !C.spansClear(rules, [{net:P, span:spanP, placed:placedP}, {net:N, span:spanN, placed:placedN}], v, {ignore:st.mode === "ignore"})) {
             if (st.undo.length > undoBefore) api.back();

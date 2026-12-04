@@ -2247,7 +2247,7 @@ globalThis.WaffleRouter = (() => {
           if (rlo > bv.hi || bv.lo > rhi) continue;
           const d = Math.hypot(rx - bv.x, ry - bv.y);
           const touches = rhi === bv.lo || bv.hi === rlo;
-          if (touches && rMicro && bv.microvia) {
+          if (rMicro && bv.microvia) {
             if (d < 1e-3) {
               if (!allowStacked) return true;
               const ivs = [[rlo, rhi]];
@@ -2259,9 +2259,8 @@ globalThis.WaffleRouter = (() => {
                 for (let k = 0; k < ivs.length; k++) if (!seen.has(k) && ivs[k][0] <= a1 && a0 <= ivs[k][1]) { seen.add(k); stk.push(k); }
               }
               if (seen.size > maxStacked) return true;
-              continue;
-            }
-            if (minStagger > 0 && d < minStagger - CLEAR_EPS) return true;
+              if (touches) continue;
+            } else if (touches && minStagger > 0 && d < minStagger - CLEAR_EPS) return true;
           } else if (touches && d <= 1e-5) continue;
           if (holeGap > 0 && d < holeGap + (rdl + bv.drill) / 2 - CLEAR_EPS) return true;
         }
@@ -2278,7 +2277,6 @@ globalThis.WaffleRouter = (() => {
       && maxStacked >= 2;
     return {allowStacked, minStagger, maxStacked};
   }
-  function allowStackedFor(board, rules, net) { return hdiLimitsFor(board, rules, net).allowStacked; }
   function previewVias(vias) {
     return vias.flatMap(v => (v.parts || [v]).map(p => ({
       x:finite(p.x) ? p.x : v.x, y:finite(p.y) ? p.y : v.y,
