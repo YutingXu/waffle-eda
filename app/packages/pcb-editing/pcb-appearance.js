@@ -333,11 +333,15 @@ globalThis.WafflePCBAppearance = (() => {
     const w=source.w??source.diameter,h=source.h??source.diameter;
     if(!(w>0&&h>0))return null;
     const {x,y,shape:raw,roundrectRadiusRatio:ratio,drill,poly}=source,angle=source.angle||0;
+    const slotLength=drill>0&&source.slotLength>drill?source.slotLength:0;
+    const slotAngle=slotLength?source.slotAngle||0:0;
+    const plated=source.plated!==false;
     const holeOnly=source.holeOnly===true||drill>=Math.min(w,h)-.00001;
     const prior=padGeometries.get(p);
     if(prior?.w===w&&prior.h===h&&prior.raw===raw&&prior.ratio===ratio&&prior.drill===drill&&prior.poly===poly&&
-        prior.x===x&&prior.y===y&&prior.angle===angle&&prior.holeOnly===holeOnly)return prior;
-    const result={...padProfile(padShape(raw,w,h),w,h,angle,source),x,y,raw,ratio,drill,holeOnly};
+        prior.x===x&&prior.y===y&&prior.angle===angle&&prior.holeOnly===holeOnly&&
+        prior.slotLength===slotLength&&prior.slotAngle===slotAngle&&prior.plated===plated)return prior;
+    const result={...padProfile(padShape(raw,w,h),w,h,angle,source),x,y,raw,ratio,drill,slotLength,slotAngle,plated,holeOnly};
     padGeometries.set(p,result);
     return result;
   }

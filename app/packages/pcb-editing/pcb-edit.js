@@ -271,19 +271,36 @@ globalThis.WafflePCBEdit = (() => {
   function read(i, key) {
     if (key === "side") return isBottom(i) ? "Bottom" : "Top";
     if (key === "locked") return isLocked(i);
+    if (key === "plated") return i.plated !== false;
+    if (key === "slotLength") return i.drill > 0 && i.slotLength > i.drill ? i.slotLength : 0;
+    if (key === "slotAngle") return i.drill > 0 && i.slotLength > i.drill ? norm(i.slotAngle || 0) : 0;
     if (key === "angle") return norm(i.angle || 0);
     if (key === "net") return i.net || "";
     if (key === "layer") return i.layer || (i.kind === "label" ? "Silk" : "Top");
     if (key === "size") return i.size ?? .75;
     return i[key];
   }
+  function padSharedDefs(items) {
+    const out = [["net", "Net", "text"]];
+    if (items.some(i => i.drill > 0)) {
+      out.push(["slotLength", "Slot length", "length"]);
+      if (items.some(i => i.drill > 0 && i.slotLength > i.drill)) out.push(["slotAngle", "Slot angle (°)", "number"]);
+      out.push(["plated", "Plated", "bool"]);
+    }
+    out.push(["locked", "Locked", "bool"]);
+    return out;
+  }
   /** Kinds in the selection and, when they share one kind, the shared fields (VARIES when mixed). */
   function sharedFields(doc, ids) {
     const s = ids instanceof Set ? ids : new Set(ids), items = doc.items.filter(i => s.has(i.id)), kinds = new Map();
     for (const i of items) kinds.set(i.kind, (kinds.get(i.kind) || 0) + 1);
     if (kinds.size !== 1) return {kinds, kind: null, items, fields: []};
-    const kind = items[0].kind, fields = (FIELDS[kind] || [["locked", "Locked", "bool"]]).map(([key, label, type]) => {
-      const first = read(items[0], key), same = items.every(i => { const v = read(i, key); return v === first || typeof v === "number" && Math.abs(v - first) < 1e-9; });
+    const kind = items[0].kind, defs = kind === "pad" ? padSharedDefs(items) : (FIELDS[kind] || [["locked", "Locked", "bool"]]);
+    const fields = defs.map(([key, label, type]) => {
+      const scope = kind === "pad" && (key === "plated" || key === "slotLength") ? items.filter(i => i.drill > 0)
+        : kind === "pad" && key === "slotAngle" ? items.filter(i => i.drill > 0 && i.slotLength > i.drill)
+        : items;
+      const first = read(scope[0], key), same = scope.every(i => { const v = read(i, key); return v === first || typeof v === "number" && Math.abs(v - first) < 1e-9; });
       return {key, label, type, value: same ? first : VARIES};
     });
     return {kinds, kind, items, fields};
@@ -338,6 +355,15 @@ globalThis.WafflePCBEdit = (() => {
     for (const i of items) {
       value = o.values?.has(i.id) ? o.values.get(i.id) : base;
       if (key === "locked") { if (value) i.locked = true; else delete i.locked; n++; continue; }
+      if (key === "plated" && i.kind === "pad") { if (!(i.drill > 0)) continue; if (value) delete i.plated; else i.plated = false; n++; continue; }
+      if ((key === "slotLength" || key === "slotAngle") && i.kind === "pad") {
+        if (!(i.drill > 0)) continue;
+        const next = A().padDimensions(i, key, value);
+        for (const f of ["drill", "layer", "slotLength", "slotAngle", "holeOnly", "plated"]) {
+          if (Object.hasOwn(next, f)) i[f] = next[f]; else delete i[f];
+        }
+        n++; continue;
+      }
       if (key === "angle" && i.kind === "part") { const moved = A().transformPart(doc, i, defs.get(i.def), {angle: norm(value)}, undefined, {defs}); if (o.touched) for (const obj of moved) o.touched.add(obj); n++; continue; }
       if ((key === "diameter" && !(value > (i.drill || 0))) || (key === "drill" && !(value < i.diameter))) continue;
       if (key === "net" && !value) { delete i.net; n++; continue; }
@@ -361,7 +387,11 @@ globalThis.WafflePCBEdit = (() => {
     track: [layerField, field("width", "Width"), netField],
     via: [field("diameter", "Diameter"), field("drill", "Drill"), netField],
     pad: [layerField, field("w", "Width"), field("h", "Height"), field("shape", "Shape", item => item.shape || "round"),
-      field("drill", "Drill", item => item.drill ?? ""), netField],
+      field("drill", "Drill", item => item.drill ?? ""),
+      field("slotLength", "Slot length", item => item.drill > 0 && item.slotLength > item.drill ? item.slotLength : ""),
+      field("slotAngle", "Slot angle", item => item.drill > 0 && item.slotLength > item.drill ? norm(item.slotAngle || 0) : ""),
+      field("plated", "Plated", item => item.drill > 0 ? item.plated !== false : ""),
+      netField],
     part: [
       field("footprint", "Footprint", (item, doc, defs) => defs.get(item.def)?.footprint?.name || ""),
       field("value", "Comment", item => item.value || ""), field("side", "Side"), field("angle", "Rotation"),

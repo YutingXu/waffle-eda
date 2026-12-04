@@ -557,5 +557,48 @@ if (pending.length) console.log("PENDING shared-file patches (draw-review-fixes.
     for (const k of ["window", "document"]) if (saved[k] === undefined) delete globalThis[k]; else globalThis[k] = saved[k];
     delete globalThis.WaffleComponentClasses; globalThis.WafflePCBDraw = saved.D;
   }
+  // Plated and non-plated slots: model invariants (padNumericSpec / padDimensions), padItem, and PCB List.
+  {
+    assert.deepEqual(A.padNumericSpec("slotLength"), {unit:"mm",storageUnit:"mm",nanometres:true,min:0,max:1e7,omitZero:true});
+    assert.deepEqual(A.padNumericSpec("slotAngle"), {unit:"deg",period:360,positiveWrap:true,omitZero:true});
+    const base = {id:"s1",kind:"pad",x:0,y:0,w:3,h:1.6,drill:.8,layer:"Multi",shape:"oval"};
+    const slotted = A.padDimensions(base,"slotLength",2.2);
+    assert.equal(slotted.slotLength,2.2); assert.equal(slotted.slotAngle,undefined);
+    const angled = A.padDimensions(slotted,"slotAngle",-45);
+    assert.equal(angled.slotAngle,315);
+    assert.equal(A.padDimensions(angled,"slotAngle",360).slotAngle,undefined,"0/360 omits slotAngle");
+    const backToRound = A.padDimensions(angled,"slotLength",.8);
+    assert.equal(backToRound.slotLength,undefined); assert.equal(backToRound.slotAngle,undefined);
+    const grownDrill = A.padDimensions({...angled,w:3,h:3},"drill",2.5);
+    assert.equal(grownDrill.drill,2.5); assert.equal(grownDrill.slotLength,undefined); assert.equal(grownDrill.slotAngle,undefined);
+    const toSmd = A.padDimensions({...angled,holeOnly:true,plated:false},"drill",0);
+    assert.equal(toSmd.drill,undefined); assert.equal(toSmd.slotLength,undefined); assert.equal(toSmd.slotAngle,undefined);
+    assert.equal(toSmd.holeOnly,undefined); assert.equal(toSmd.plated,undefined); assert.equal(toSmd.layer,"Top");
+    const smdIgnore = A.padDimensions({id:"s2",kind:"pad",x:0,y:0,w:1.5,h:1,layer:"Top"},"slotLength",2);
+    assert.equal(smdIgnore.slotLength,undefined); assert.equal(smdIgnore.slotAngle,undefined);
+
+    const pSlot = D.padItem([2, 3], {w: 3, h: 1.5, shape: "oval", drill: .8, slotLength: 2.0, slotAngle: -90, plated: false});
+    assert.deepEqual([pSlot.drill, pSlot.slotLength, pSlot.slotAngle, pSlot.plated, pSlot.layer], [.8, 2, 270, false, "Multi"]);
+    const pRound = D.padItem([2, 3], {w: 3, h: 1.5, drill: .8, slotLength: .8, slotAngle: 45});
+    assert.equal(pRound.slotLength, undefined); assert.equal(pRound.slotAngle, undefined);
+    const pSmd = D.padItem([2, 3], {w: 1.5, h: 1, drill: 0, slotLength: 2, slotAngle: 30, plated: false});
+    assert.equal(pSmd.drill, undefined); assert.equal(pSmd.slotLength, undefined); assert.equal(pSmd.slotAngle, undefined); assert.equal(pSmd.plated, undefined);
+    const {p, d} = board();
+    d.items.push(pSlot, pRound, pSmd);
+    assert.doesNotThrow(() => A.validate(JSON.parse(JSON.stringify(p))));
+
+    // PCB List drill edits keep pad slot invariants valid.
+    require(require("../support/app-source-paths.cjs").appFile("nav-common.js"));
+    require(require("../support/app-source-paths.cjs").appFile("pcb-list.js"));
+    const listPad = D.padItem([4, 4], {w: 3, h: 3, drill: .8, slotLength: 2.0, slotAngle: 30});
+    d.items.push(listPad);
+    WafflePCBList.apply(d, new Map(), [listPad.id], "drill", "2.2");
+    assert.equal(listPad.drill, 2.2); assert.equal(listPad.slotLength, undefined); assert.equal(listPad.slotAngle, undefined);
+    listPad.slotLength = 2.6; listPad.slotAngle = 45; listPad.plated = false;
+    WafflePCBList.apply(d, new Map(), [listPad.id], "drill", "0");
+    assert.equal(listPad.drill, undefined); assert.equal(listPad.slotLength, undefined); assert.equal(listPad.slotAngle, undefined);
+    assert.equal(listPad.plated, undefined); assert.equal(listPad.layer, "Top");
+    assert.doesNotThrow(() => A.validate(JSON.parse(JSON.stringify(p))));
+  }
   console.log("PASS pcb-draw: plans, arcs, dimensions, measurement, keep-outs, vertex edits, rooms, keys");
 })().catch(e => { console.error(e); process.exit(1); });

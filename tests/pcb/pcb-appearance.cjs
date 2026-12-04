@@ -334,6 +334,98 @@ console.log("PASS 2D layer palette; active copper and footprint draw order; exac
   const old=WafflePCB.read("Rotated.PcbDoc",streams,null,{textPlacement:false}).documents[0];
   const before=old.items.find(i=>i.kind==="label");near(before.x,2);near(before.y,-3);assert.equal(before.justify,undefined);
 }
+// Plated & non-plated slot rendering in 2D (cache invalidation, NPTH drillEdge stroke, mirrored capsule alignment, and batch fallthrough).
+{
+  require(require("../support/app-source-paths.cjs").appFile("path-record.js"));
+  require(require("../support/app-source-paths.cjs").appFile("pdf.js"));
+  require(require("../support/app-source-paths.cjs").appFile("print.js"));
+  require(require("../support/app-source-paths.cjs").appFile("canvas-board-batches.js"));
+
+  const slotPad = {id:"slot-1",kind:"pad",x:0,y:0,w:3.2,h:1.6,shape:"oval",layer:"Multi",drill:.8,slotLength:2.0,slotAngle:0};
+  const g0 = PCB.padGeometry(slotPad,"Top");
+  assert.equal(g0.slotLength,2.0); assert.equal(g0.slotAngle,0); assert.equal(g0.plated,true);
+  assert.equal(PCB.padGeometry(slotPad,"Top"),g0,"cached while unchanged");
+  slotPad.slotLength = 2.4;
+  const g1 = PCB.padGeometry(slotPad,"Top");
+  assert.notEqual(g1,g0,"slotLength edit invalidates padGeometry cache"); assert.equal(g1.slotLength,2.4);
+  slotPad.slotAngle = 30;
+  const g2 = PCB.padGeometry(slotPad,"Top");
+  assert.notEqual(g2,g1,"slotAngle edit invalidates padGeometry cache"); assert.equal(g2.slotAngle,30);
+  slotPad.plated = false;
+  const g3 = PCB.padGeometry(slotPad,"Top");
+  assert.notEqual(g3,g2,"plated edit invalidates padGeometry cache"); assert.equal(g3.plated,false);
+
+  // Plated vs non-plated slot rendering on the 2D canvas.
+  const bSlot = Waffle.sheet("pcb","Slots");
+  bSlot.outline = [[-10,-10],[10,-10],[10,10],[-10,10]];
+  const pthSlot = {id:"pth-slot",kind:"pad",x:-3,y:0,w:3.2,h:1.6,shape:"oval",layer:"Multi",drill:.8,slotLength:2.2,slotAngle:0};
+  const npthSlot = {id:"npth-slot",kind:"pad",x:3,y:0,w:3.2,h:1.6,shape:"oval",layer:"Multi",drill:.8,slotLength:2.2,slotAngle:0,plated:false};
+  bSlot.items = [pthSlot];
+  view.fit(bSlot,new Map());
+  marks.length = 0;
+  view.render(bSlot,new Map(),{grid:false,origin:false,layer:"Top"});
+  const holeFills = marks.filter(m=>m[0]==="fill"&&m[1]===PCB.system.padHole);
+  const edgeStrokes = marks.filter(m=>m[0]==="stroke"&&m[1]===PCB.system.drillEdge);
+  assert.equal(holeFills.length,1,"plated slot fills one capsule hole");
+  assert.equal(holeFills[0][2].filter(op=>op[0]==="A").length,2,"slot capsule uses two semicircular end arcs");
+  assert.equal(edgeStrokes.length,0,"plated slot with copper ring does not stroke drillEdge");
+
+  bSlot.items = [npthSlot];
+  marks.length = 0;
+  view.render(bSlot,new Map(),{grid:false,origin:false,layer:"Top"});
+  assert.equal(marks.filter(m=>m[0]==="fill"&&m[1]===PCB.system.padHole).length,1,"NPTH slot fills capsule hole");
+  const npthEdges = marks.filter(m=>m[0]==="stroke"&&m[1]===PCB.system.drillEdge);
+  assert.equal(npthEdges.length,1,"NPTH slot strokes drillEdge even with a copper ring");
+  assert.equal(npthEdges[0][2].filter(op=>op[0]==="A").length,2,"NPTH drillEdge strokes the slot capsule");
+
+  // Mirrored part with rotated slot: exact world coordinates match Waffle.drillCore in both exact and batched 2D paths.
+  const fpSlot = {pads:[{number:"1",x:2,y:0,w:3.2,h:1.6,shape:"oval",layer:"Multi",angle:15,drill:.8,slotLength:2.4,slotAngle:30,plated:false}],shapes:[]};
+  const slotDefs = new Map([["fp-slot",{id:"fp-slot",name:"SlotPart",footprint:fpSlot}]]);
+  const mPart = {id:"u-slot",kind:"part",def:"fp-slot",ref:"J1",showRef:false,x:4,y:1,angle:20,mirror:true,layer:"Bottom",pinNets:{}};
+  bSlot.items = [mPart];
+  const expectedCore = PCB.padDrillCore(fpSlot.pads[0],mPart);
+  const rgb = hex => [1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)/255).join();
+  for (const batch of [false, true]) {
+    const rec = WafflePDF.recorder(800,600), v2 = WaffleCanvas.create(rec.canvas);
+    v2.restoreCamera({cx:0,cy:0,scale:40,referenceScale:40});
+    v2.internals().lodForce = batch;
+    v2.render(bSlot,slotDefs,{layer:"Top",grid:false,origin:false,noReuse:true,hidden:new Set(["Board"]),showUnrouted:false});
+    const holeOp = rec.list.find(op=>op.k==="p"&&op.fill&&op.c?.slice(0,3).join()===rgb(PCB.system.padHole));
+    const edgeOp = rec.list.find(op=>op.k==="p"&&!op.fill&&op.c?.slice(0,3).join()===rgb(PCB.system.drillEdge));
+    assert.ok(holeOp,"mirrored slot hole drawn (batch="+batch+")");
+    assert.ok(edgeOp,"mirrored NPTH slot edge stroked (batch="+batch+")");
+    const pts = [];
+    for (let n=0; n<holeOp.d.length;) {
+      const cmd = holeOp.d[n++];
+      if (cmd===3) continue;
+      if (cmd===2) n+=4;
+      pts.push(v2.screenToWorld([holeOp.d[n++],holeOp.d[n++]]));
+    }
+    // Every vertex on the capsule boundary sits at distance drill/2 from the drillCore segment.
+    const r = fpSlot.pads[0].drill / 2;
+    for (const q of pts) assert.ok(Math.abs(Waffle.nearSegment(q, expectedCore[0], expectedCore[1]) - r) < 2e-3, "capsule boundary aligns with mirrored drillCore (batch="+batch+")");
+    // And the farthest points along the slot axis reach half + r from the pad centre.
+    const center = [(expectedCore[0][0]+expectedCore[1][0])/2, (expectedCore[0][1]+expectedCore[1][1])/2];
+    const maxDist = Math.max(...pts.map(q=>Math.hypot(q[0]-center[0], q[1]-center[1])));
+    assert.ok(Math.abs(maxDist - fpSlot.pads[0].slotLength / 2) < 5e-3, "capsule length matches slotLength (batch="+batch+")");
+  }
+
+  // Hole-only mounting slot hit testing in 2D canvas (standalone pad and placed footprint part).
+  const mountSlot = {id:"mh-slot",kind:"pad",x:0,y:0,w:1,h:1,shape:"round",layer:"Multi",drill:1,slotLength:4,slotAngle:0,plated:false,holeOnly:true};
+  bSlot.items = [mountSlot];
+  const recHit = WafflePDF.recorder(800,600), vHit = WaffleCanvas.create(recHit.canvas);
+  vHit.restoreCamera({cx:0,cy:0,scale:40,referenceScale:40});
+  assert.equal(vHit.hit(bSlot,new Map(),[1.8,0],{layer:"Top"}),mountSlot,"clicking near the end of a holeOnly slot selects it");
+  assert.equal(vHit.hit(bSlot,new Map(),[3.0,0],{layer:"Top"}),null,"outside the slot misses");
+  const fpMount = {id:"fp-mount-slot",name:"MountSlot",footprint:{pads:[{number:"",x:0,y:0,w:1,h:1,shape:"round",layer:"Multi",drill:1,slotLength:4,slotAngle:0,plated:false,holeOnly:true}],shapes:[]}};
+  const mountPart = {id:"u-mh-slot",kind:"part",def:"fp-mount-slot",ref:"H1",showRef:false,x:2,y:1,angle:0,pinNets:{}};
+  const mountDefs = new Map([[fpMount.id,fpMount]]);
+  bSlot.items = [mountPart];
+  vHit.invalidate(bSlot);
+  assert.equal(vHit.hit(bSlot,mountDefs,[3.8,1],{layer:"Top"}),mountPart,"clicking near the overhanging end of a placed part's holeOnly slot selects the part");
+  assert.equal(vHit.hit(bSlot,mountDefs,[5.0,1],{layer:"Top"}),null,"outside the placed part's holeOnly slot misses");
+  console.log("PASS 2D slot rendering: padGeometry cache, plated vs NPTH drillEdge, mirrored capsule alignment, batch fallthrough, holeOnly hit.");
+}
 const flag=process.argv.indexOf("--fixtures");
 if(flag>=0){
   const file="qfsae-0.PcbDoc",data=fs.readFileSync(path.join(process.argv[flag+1],file));

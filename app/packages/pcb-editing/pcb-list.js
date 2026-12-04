@@ -80,7 +80,14 @@ globalThis.WafflePCBList = (() => {
         case "width": i.width = num; break;
         case "drill":
           if (i.kind === "via" && num >= i.diameter) {res.skipped++; continue;}
-          if (i.kind === "pad" && num >= Math.min(i.w, i.h) && num > 0) {res.skipped++; continue;}
+          if (i.kind === "pad") {
+            if (num >= Math.min(i.w, i.h) && num > 0) {res.skipped++; continue;}
+            const next = A().padDimensions(i, "drill", num);
+            for (const k of ["drill", "layer", "slotLength", "slotAngle", "holeOnly", "plated"]) {
+              if (Object.hasOwn(next, k)) i[k] = next[k]; else delete i[k];
+            }
+            break;
+          }
           i.drill = num; break;
         case "size":
           if (i.kind === "via") {if (num <= (i.drill || 0)) {res.skipped++; continue;} i.diameter = num;}

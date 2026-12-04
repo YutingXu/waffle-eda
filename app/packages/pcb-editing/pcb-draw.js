@@ -104,7 +104,16 @@ globalThis.WafflePCBDraw = (() => {
     if (drill > 0) layer = "Multi";
     const it = {id: o.id || newId(), kind: "pad", x: r6(at[0]), y: r6(at[1]), w, h, shape: SHAPES.includes(o.shape) ? o.shape : "round", layer, net: o.net || ""};
     if (it.shape === "roundrect" && o.roundrectRadiusRatio != null) it.roundrectRadiusRatio = A().padCornerRatio(o);
-    if (drill > 0) { it.drill = Math.min(drill, Math.min(w, h)); if (o.plated === false) it.plated = false; }
+    if (drill > 0) {
+      it.drill = Math.min(drill, Math.min(w, h));
+      if (o.plated === false) it.plated = false;
+      const sl = +o.slotLength || 0;
+      if (sl > it.drill) {
+        it.slotLength = r6(sl);
+        const sa = Number.isFinite(+o.slotAngle) ? mod(+o.slotAngle, 360) : 0;
+        if (sa) it.slotAngle = r6(sa);
+      }
+    }
     if (o.angle) it.angle = mod(+o.angle, 360);
     if (o.number != null && o.number !== "") it.number = String(o.number);
     return it;
@@ -744,7 +753,7 @@ globalThis.WafflePCBDraw = (() => {
   let H = null, session = null, result = null, hover = null, vdrag = null, dialog = null, spaceHeld = false;
   const displayUnits = () => { try { return H?.units?.() === "mil" ? "mil" : "mm"; } catch { return "mm"; } };
   const prefs = {
-    pad: {number: "1", shape: "round", w: 1.5, h: 1.5, drill: .8, layer: "Multi", plated: true, net: "", angle: 0},
+    pad: {number: "1", shape: "round", w: 1.5, h: 1.5, drill: .8, slotLength: 0, slotAngle: 0, layer: "Multi", plated: true, net: "", angle: 0},
     copper: {layer: null, net: ""}, keepout: {layer: KEEPOUT, width: .25},
     line: {layer: null, width: .2}, dimension: {layer: "Mechanical 2", width: .1, textHeight: 1, units: "auto", precision: null, export: true},
     room: {bind: ""}, corner: "45"
@@ -1410,7 +1419,25 @@ globalThis.WafflePCBDraw = (() => {
     else if (pp.shape === "octagon") { const t = Math.min(w, h) * .25; path(ctx, [[-w / 2 + t, -h / 2], [w / 2 - t, -h / 2], [w / 2, -h / 2 + t], [w / 2, h / 2 - t], [w / 2 - t, h / 2], [-w / 2 + t, h / 2], [-w / 2, h / 2 - t], [-w / 2, -h / 2 + t]], true); }
     else if (w !== h && ctx.roundRect) ctx.roundRect(-w / 2, -h / 2, w, h, Math.min(w, h) / 2); else ctx.ellipse(0, 0, w / 2, h / 2, 0, 0, Math.PI * 2);
     ctx.fill();
-    if (pp.drill > 0) { ctx.globalAlpha = 1; ctx.fillStyle = "#1d6d8c"; ctx.beginPath(); ctx.arc(0, 0, Math.min(pp.drill, w, h) / 2, 0, Math.PI * 2); ctx.fill(); }
+    if (pp.drill > 0) {
+      const drill = Math.min(pp.drill, w, h);
+      ctx.globalAlpha = 1; ctx.fillStyle = "#1d6d8c";
+      if (pp.slotLength > drill) {
+        const r = drill / 2, half = (pp.slotLength - drill) / 2;
+        ctx.save();
+        if (pp.slotAngle) ctx.rotate(pp.slotAngle * D2R);
+        ctx.beginPath();
+        ctx.arc(-half, 0, r, Math.PI / 2, Math.PI * 1.5);
+        ctx.arc(half, 0, r, -Math.PI / 2, Math.PI / 2);
+        ctx.closePath();
+        ctx.fill();
+        if (pp.plated === false) { ctx.strokeStyle = "#9c9c9c"; ctx.lineWidth = Math.max(drill * .08, .04); ctx.stroke(); }
+        ctx.restore();
+      } else {
+        ctx.beginPath(); ctx.arc(0, 0, drill / 2, 0, Math.PI * 2); ctx.fill();
+        if (pp.plated === false) { ctx.strokeStyle = "#9c9c9c"; ctx.lineWidth = Math.max(drill * .08, .04); ctx.stroke(); }
+      }
+    }
     ctx.restore();
   }
   function paint(ctx, info) {
@@ -1505,6 +1532,30 @@ globalThis.WafflePCBDraw = (() => {
   // properties dialog (.pcbdraw-fields) keeps its own rows.
   function field(parent, f) {
     const prop = !parent.matches?.(".pcbdraw-fields"), check = f.type === "check";
+    if (f.type === "segmented") {
+      const row = el("div", null, prop ? "ui-prop-row" : "field-row");
+      const group = el("div", null, "ui-segmented");
+      group.setAttribute("role", "group");
+      group.setAttribute("aria-label", f.label);
+      let first = null;
+      for (const [v, text] of f.values) {
+        const b = el("button", text, "ui-segment");
+        b.type = "button"; b.value = v; b.setAttribute("aria-pressed", String(v === f.value));
+        b.onclick = () => {
+          if (v === f.value) return;
+          f.value = v;
+          for (const btn of group.children) btn.setAttribute("aria-pressed", String(btn.value === v));
+          f.set(v);
+          H.redraw();
+        };
+        group.append(b);
+        first ??= b;
+      }
+      const name = WaffleNavCommon.elWithAttributes("span", f.label, null, {title: f.label});
+      row.append(name, group);
+      parent.append(row);
+      return first;
+    }
     const l = el("label", null, prop ? (check ? "ui-switch-row" : "ui-prop-row") : "field-row" + (check ? " pcbdraw-check" : "")), U = A().units, u = displayUnits();
     let inp;
     if (f.type === "select") { inp = el("select"); for (const [v, t] of f.values) inp.add(new Option(t, v)); inp.value = f.value ?? ""; }
@@ -1538,18 +1589,51 @@ globalThis.WafflePCBDraw = (() => {
   }
   const layerChoices = list => list.map(l => [l, layerName(l)]);
   const cornerField=(pad,set)=>({label:"Corner radius (%)",value:r6(A().padCornerRatio(pad)*200),type:"percent",set:v=>set(v/200)});
+  function defaultSlotLength(pad) {
+    const d = pad.drill > 0 ? pad.drill : .8, span = Math.max(pad.w || 0, pad.h || 0);
+    return span - .2 > d ? r6(Math.min(d * 2, span - .2)) : r6(d * 2);
+  }
+  function refreshToolProps() {
+    H.inspect?.();
+    if (dialog?.open && dialog._refresh) dialog._refresh();
+  }
   function toolFields(s) {
     const g = s.def.group, out = [];
     if (g === "pad") {
       const pp = prefs.pad;
       out.push({label: "Designator", value: pp.number, set: v => pp.number = v, type: "text"},
-        {label: "Shape", value: pp.shape, set: v => pp.shape = v, type: "select", values: SHAPES.map(x => [x, x[0].toUpperCase() + x.slice(1)])},
+        {label: "Shape", value: pp.shape, set: v => { pp.shape = v; refreshToolProps(); }, type: "select", values: SHAPES.map(x => [x, x[0].toUpperCase() + x.slice(1)])},
         {label: "X size", value: pp.w, set: v => pp.w = v, type: "length", min: .001}, {label: "Y size", value: pp.h, set: v => pp.h = v, type: "length", min: .001},
-        {label: "Hole (0 = SMD)", value: pp.drill, set: v => pp.drill = v, type: "length"},
+        {label: "Hole (0 = SMD)", value: pp.drill, set: v => {
+          const had = pp.drill > 0, hadSlot = pp.slotLength > pp.drill;
+          pp.drill = v;
+          if (!(v > 0)) { pp.slotLength = 0; pp.slotAngle = 0; }
+          else if (pp.slotLength > 0 && pp.slotLength <= v) { pp.slotLength = 0; pp.slotAngle = 0; }
+          if (had !== (v > 0) || hadSlot !== (pp.slotLength > pp.drill)) refreshToolProps();
+        }, type: "length"});
+      if (pp.drill > 0) {
+        const isSlot = pp.slotLength > pp.drill;
+        out.push({label: "Hole shape", value: isSlot ? "slot" : "round", type: "segmented", values: [["round", "Round"], ["slot", "Slot"]], set: v => {
+          if (v === "slot") pp.slotLength = defaultSlotLength(pp);
+          else { pp.slotLength = 0; pp.slotAngle = 0; }
+          refreshToolProps();
+        }});
+        if (isSlot) {
+          out.push(
+            {label: "Slot length", value: pp.slotLength, type: "length", min: 0, set: v => {
+              if (v > pp.drill) pp.slotLength = v;
+              else { pp.slotLength = 0; pp.slotAngle = 0; refreshToolProps(); }
+            }},
+            {label: "Slot angle (°)", value: pp.slotAngle || 0, type: "number", unit: "deg", set: v => { pp.slotAngle = mod(v, 360); }}
+          );
+        }
+      }
+      out.push(
         {label: "Layer", value: pp.layer, set: v => pp.layer = v, type: "select", values: layerChoices(["Multi", ...copperLayers()])},
-        {label: "Plated", value: pp.plated, set: v => pp.plated = v, type: "check"}, {label: "Net", value: pp.net, set: v => pp.net = v, type: "net"},
-        {label: "Rotation (°)", value: s.angle, set: v => { s.angle = mod(v, 360); pp.angle = s.angle; }, type: "number",unit:"deg"});
-      if(pp.shape === "roundrect")out.push(cornerField(pp,r=>pp.roundrectRadiusRatio=r));
+        ...(pp.drill > 0 ? [{label: "Plated", value: pp.plated, set: v => pp.plated = v, type: "check"}] : []),
+        {label: "Net", value: pp.net, set: v => pp.net = v, type: "net"},
+        {label: "Rotation (°)", value: s.angle, set: v => { s.angle = mod(v, 360); pp.angle = s.angle; }, type: "number", unit: "deg"});
+      if (pp.shape === "roundrect") out.push(cornerField(pp, r => pp.roundrectRadiusRatio = r));
     } else if (g === "copper") {
       const rl = regionLayer();
       out.push({label: "Layer", value: rl, set: v => { prefs.copper.layer = v; H.inspect?.(); }, type: "select", values: layerChoices(allDrawLayers())});
@@ -1592,9 +1676,15 @@ globalThis.WafflePCBDraw = (() => {
     const dlg = el("dialog", null, "ui-dialog message-dialog pcbdraw-props"); dlg.setAttribute("aria-label", s.def.title + " properties");
     dlg.append(el("h2", s.def.title, "ui-dialog-title"));
     const body = el("div", null, "pcbdraw-fields ui-dialog-body"); dlg.append(body);
-    const list = toolFields(s); let first = null;
-    for (const f of list) { const i = field(body, f); first ??= i; }
-    if (!list.length) body.append(el("p", "This tool has no properties."));
+    const fillBody = () => {
+      body.replaceChildren();
+      const list = toolFields(s); let first = null;
+      for (const f of list) { const i = field(body, f); first ??= i; }
+      if (!list.length) body.append(el("p", "This tool has no properties."));
+      return first;
+    };
+    const first = fillBody();
+    dlg._refresh = fillBody;
     const ok = el("button", "Resume", "ui-button"); ok.dataset.variant = "primary"; ok.type = "button"; ok.onclick = () => dlg.close();
     const row = el("div", null, "pcbdraw-actions ui-dialog-actions"); row.append(ok); dlg.append(row);
     dlg.addEventListener("close", () => { dlg.remove(); if (dialog === dlg) dialog = null; try { H.canvas().focus(); } catch {} H.redraw(); }, {once: true});
@@ -1611,16 +1701,35 @@ globalThis.WafflePCBDraw = (() => {
       if (item.shape === "roundrect") add(cornerField(item,r=>edit(()=>{item.roundrectRadiusRatio=r;})));
       const docId=H.doc().id;
       const address=key=>({scope:"item",documentId:docId,itemId:item.id,path:[key]});
+      const applyDim=(key,v)=>{
+        const hadDrill=item.drill>0, hadSlot=item.slotLength>item.drill;
+        edit(()=>{
+          const next=A().padDimensions(item,key,v);
+          for(const f of [key,"drill","layer","slotLength","slotAngle","holeOnly","plated"]) {
+            if(Object.hasOwn(next,f))item[f]=next[f];else delete item[f];
+          }
+        });
+        if(hadDrill!==(item.drill>0) || hadSlot!==(item.slotLength>item.drill)) H.inspect?.();
+      };
       for(const [key,label] of /** @type {const} */ ([["w","X size"],["h","Y size"],["drill","Hole"]])) {
         const spec=A().padNumericSpec(key);
         add({label,value:item[key] ?? 0,type:"length",min:spec.min,
           numeric:{...spec,target:address(key),locals:()=>globalThis.WaffleNumericFields.geometryLocals(item,docId)},
-          set:v=>edit(()=>{
-            const next=A().padDimensions(item,key,v);
-            for(const field of [key,"drill","layer"]) {
-              if(Object.hasOwn(next,field))item[field]=next[field];else delete item[field];
-            }
-          })});
+          set:v=>applyDim(key,v)});
+      }
+      if (item.drill > 0) {
+        const isSlot = item.slotLength > item.drill;
+        add({label: "Hole shape", value: isSlot ? "slot" : "round", type: "segmented", values: [["round", "Round"], ["slot", "Slot"]],
+          set: v => applyDim("slotLength", v === "slot" ? defaultSlotLength(item) : 0)});
+        if (isSlot) {
+          const slSpec = A().padNumericSpec("slotLength"), saSpec = A().padNumericSpec("slotAngle");
+          add({label: "Slot length", value: item.slotLength, type: "length", min: slSpec.min,
+            numeric: {...slSpec, target: address("slotLength"), locals: () => globalThis.WaffleNumericFields.geometryLocals(item, docId)},
+            set: v => applyDim("slotLength", v)});
+          add({label: "Slot angle (°)", value: item.slotAngle || 0, type: "number", unit: "deg",
+            numeric: {...saSpec, target: address("slotAngle")},
+            set: v => applyDim("slotAngle", v)});
+        }
       }
       add({label: "Layer", value: item.layer || "Multi", set: v => edit(() => item.layer = v), type: "select", values: layerChoices(["Multi", ...copperLayers()])});
       add({label: "Rotation (°)", value: item.angle || 0, set: v => edit(() => { item.angle = mod(v, 360); }), type: "number",unit:"deg",

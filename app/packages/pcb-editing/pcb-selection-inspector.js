@@ -218,7 +218,13 @@ globalThis.WafflePCBSelectionInspector = (() => {
       };
       for (const f of info.fields) {
         if (f.type === "side" && !ctx.pcb()) continue;
-        if (f.type === "bool") { lockToggle(s, info.items); continue; }
+        if (f.type === "bool") {
+          if (f.key === "locked") { lockToggle(s, info.items); continue; }
+          const mixed = f.value === VARIES;
+          const box = WaffleNavCommon.appendSwitchRow(s, f.label, !mixed && !!f.value, on => commit(f.key, on));
+          box.indeterminate = mixed;
+          continue;
+        }
         const l = el("label", null, "ui-prop-row"), mixed = f.value === VARIES;
         let input, unit = "";
         if (f.type === "layer" || f.type === "anylayer" || f.type === "side") {
@@ -231,19 +237,23 @@ globalThis.WafflePCBSelectionInspector = (() => {
         } else {
           input = el("input", null, "ui-field"); input.type = "text"; input.autocomplete = "off"; input.spellcheck = false;
           if(f.type==="length" || f.type==="number") {
-            const length=f.type==="length",numeric=length ? ctx.unit() : f.key==="angle" ? "deg" : "";
+            const length=f.type==="length",numeric=length ? ctx.unit() : f.key==="angle" || f.key==="slotAngle" ? "deg" : "";
+            const allowZero=f.key==="slotLength";
             input.inputMode="decimal";
-            globalThis.WaffleLazy?.numericField?.(input,{unit:numeric,storageUnit:length?"mm":numeric,nanometres:length,min:length ? .000001 : undefined});
+            globalThis.WaffleLazy?.numericField?.(input,{unit:numeric,storageUnit:length?"mm":numeric,nanometres:length,min:length ? (allowZero ? 0 : .000001) : undefined,optional:allowZero});
             unit = numeric === "deg" ? "°" : numeric;
           }
-          input.placeholder = mixed ? "<varies>" : "";
-          input.value = mixed || f.value == null ? "" : String(f.type === "length" && ctx.unitValue ? ctx.unitValue(f.value) : f.value);
+          input.placeholder = mixed ? "<varies>" : f.key === "slotLength" ? "Round" : "";
+          input.value = mixed || f.value == null || (f.key === "slotLength" && f.value === 0) ? "" : String(f.type === "length" && ctx.unitValue ? ctx.unitValue(f.value) : f.value);
           input.onchange = () => {
             const t = input.value.trim();
             if (f.type === "text") { commit(f.key, t); return; }
-            if (!t) return;
+            if (!t) {
+              if (f.key === "slotLength") commit(f.key, 0);
+              return;
+            }
             const v = f.type === "length" ? ctx.parseLength(t) : Number(t);
-            if (!Number.isFinite(v) || f.type === "length" && v <= 0) { ctx.info("Enter a length such as 0.25mm or 10mil."); input.value = ""; return; }
+            if (!Number.isFinite(v) || f.type === "length" && (f.key === "slotLength" ? v < 0 : v <= 0)) { ctx.info("Enter a length such as 0.25mm or 10mil."); input.value = ""; return; }
             commit(f.key, v);
           };
         }
@@ -276,7 +286,7 @@ globalThis.WafflePCBSelectionInspector = (() => {
     // ---------- Find Similar (shared dialog; this adapter keeps board field semantics)
     function findSimilarDialog() {
       const d = ctx.doc(), defs = ctx.defs(), item = d.items.find(i => i.id === ctx.primary()) || d.items.find(i => ctx.selection().has(i.id));
-      const fmt = p => typeof p.value === "number" && ["width", "diameter", "drill", "w", "h", "size"].includes(p.key) ? ctx.len(p.value) : typeof p.value === "boolean" ? (p.value ? "Yes" : "No") : String(p.value === "" ? "—" : p.value);
+      const fmt = p => typeof p.value === "number" && ["width", "diameter", "drill", "slotLength", "w", "h", "size"].includes(p.key) ? ctx.len(p.value) : typeof p.value === "boolean" ? (p.value ? "Yes" : "No") : String(p.value === "" ? "—" : p.value);
       globalThis.WaffleFindSimilarDialog.open(ctx, {
         kind: () => d.kind,
         item: () => item,

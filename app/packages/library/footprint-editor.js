@@ -97,7 +97,25 @@ globalThis.WaffleFootprintEditor = (() => {
   // ------------------------------------------------------------------ geometry helpers
   function padContains(p, q, tol = 0) {
     const land = WafflePCBAppearance.padGeometry(p, "Top");
-    return !!land && WaffleResolvedLand.distance(land, q, [land.x, land.y]) <= tol;
+    if (land && WaffleResolvedLand.distance(land, q, [land.x, land.y]) <= tol) return true;
+    if (p.drill > 0 && p.slotLength > p.drill) {
+      const core = A.drillCore(p, [p.x, p.y], p.angle || 0);
+      if (core.length === 2 && A.nearSegment(q, core[0], core[1]) - p.drill / 2 <= tol) return true;
+    }
+    return false;
+  }
+  function padRectOf(p) {
+    const a = Math.abs(Math.round((p.angle || 0) / 90)) % 2 === 1;
+    const w = a ? p.h : p.w, h = a ? p.w : p.h;
+    let x0 = p.x - w / 2, y0 = p.y - h / 2, x1 = p.x + w / 2, y1 = p.y + h / 2;
+    if (p.drill > 0 && p.slotLength > p.drill) {
+      const r = p.drill / 2;
+      for (const q of A.drillCore(p, [p.x, p.y], p.angle || 0)) {
+        x0 = Math.min(x0, q[0] - r); y0 = Math.min(y0, q[1] - r);
+        x1 = Math.max(x1, q[0] + r); y1 = Math.max(y1, q[1] + r);
+      }
+    }
+    return [x0, y0, x1, y1];
   }
   function shapeDistance(s, q) {
     if (s.kind === "circle") return Math.abs(Math.hypot(q[0] - s.x, q[1] - s.y) - s.r);
@@ -254,7 +272,6 @@ globalThis.WaffleFootprintEditor = (() => {
       if (best) return {at: best.map(r6), snapped: true};
       return {at: [A.snap(q[0], grid), A.snap(q[1], grid)].map(r6), snapped: false};
     }
-    const padRectOf = p => { const a = Math.abs(Math.round((p.angle || 0) / 90)) % 2 === 1; const w = a ? p.h : p.w, h = a ? p.w : p.h; return [p.x - w / 2, p.y - h / 2, p.x + w / 2, p.y + h / 2]; };
     function measureText() {
       const dx = measure.b[0] - measure.a[0], dy = measure.b[1] - measure.a[1];
       return Math.hypot(dx, dy).toFixed(3) + " mm  (Δx " + dx.toFixed(3) + ", Δy " + dy.toFixed(3) + ")";
@@ -318,9 +335,17 @@ globalThis.WaffleFootprintEditor = (() => {
       if (screenPointer && tool !== "select") { const q = S(snap(pointer).at); c.strokeStyle = "#ffffff"; c.lineWidth = 1; c.beginPath(); c.moveTo(q[0] - 6, q[1]); c.lineTo(q[0] + 6, q[1]); c.moveTo(q[0], q[1] - 6); c.lineTo(q[0], q[1] + 6); c.stroke(); }
     }
     function outlinePad(c, p, S, grow) {
-      const a = (p.angle || 0) * Math.PI / 180, w = p.w / 2, h = p.h / 2, sc = stage.scale(), g = grow / sc;
-      const corners = [[-w - g, -h - g], [w + g, -h - g], [w + g, h + g], [-w - g, h + g]].map(([x, y]) => S([p.x + x * Math.cos(a) - y * Math.sin(a), p.y + x * Math.sin(a) + y * Math.cos(a)]));
-      c.beginPath(); corners.forEach((q, i) => i ? c.lineTo(q[0], q[1]) : c.moveTo(q[0], q[1])); c.closePath(); c.stroke();
+      const sc = stage.scale(), g = grow / sc;
+      const box = (deg, w, h) => {
+        const a = deg * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a);
+        const corners = [[-w - g, -h - g], [w + g, -h - g], [w + g, h + g], [-w - g, h + g]].map(([x, y]) => S([p.x + x * ca - y * sa, p.y + x * sa + y * ca]));
+        c.beginPath(); corners.forEach((q, i) => i ? c.lineTo(q[0], q[1]) : c.moveTo(q[0], q[1])); c.closePath(); c.stroke();
+      };
+      const isSlot = p.drill > 0 && p.slotLength > p.drill;
+      const holeOnly = p.holeOnly === true || (p.drill > 0 && p.drill >= Math.min(p.w, p.h) - 1e-5);
+      if (isSlot && holeOnly) { box((p.angle || 0) + (p.slotAngle || 0), p.slotLength / 2, p.drill / 2); return; }
+      box(p.angle || 0, p.w / 2, p.h / 2);
+      if (isSlot && p.slotLength > Math.max(p.w, p.h)) box((p.angle || 0) + (p.slotAngle || 0), p.slotLength / 2, p.drill / 2);
     }
 
     // ---------------- arrays
@@ -543,7 +568,7 @@ globalThis.WaffleFootprintEditor = (() => {
     function mirrorSelection(axis) {
       const c = selectionCentre(), f = p => axis === 0 ? [r6(2 * c[0] - p[0]), p[1]] : [p[0], r6(2 * c[1] - p[1])];
       change(() => {
-        for (const p of selectedPads()) { [p.x, p.y] = f([p.x, p.y]); if (p.angle) p.angle = r6((360 - p.angle) % 360); if (p.poly) p.poly = p.poly.map(q => axis === 0 ? [-q[0], q[1]] : [q[0], -q[1]]); }
+        for (const p of selectedPads()) { [p.x, p.y] = f([p.x, p.y]); if (p.angle) p.angle = r6((360 - p.angle) % 360); if (p.slotAngle) p.slotAngle = r6((360 - p.slotAngle) % 360); if (p.poly) p.poly = p.poly.map(q => axis === 0 ? [-q[0], q[1]] : [q[0], -q[1]]); }
         for (const s of selectedShapes()) { if (s.points) { s.points = s.points.map(f); if (s.arc?.kind === "arc") s.arc = A.transformArc(s.arc, f, axis === 0 ? 0 : 180, true); } else [s.x, s.y] = f([s.x, s.y]); }
       });
     }
@@ -593,7 +618,13 @@ globalThis.WaffleFootprintEditor = (() => {
       field(pos, "X", same("x"), v => set("x", v), {number: true}); field(pos, "Y", same("y"), v => set("y", v), {number: true});
       const size = el("div", null, "fe-pair"); parent.append(size);
       field(size, "Width", same("w"), v => set("w", v), {number: true, min: .001}); field(size, "Height", same("h"), v => set("h", v), {number: true, min: .001});
+      const padType = p => !(p.drill > 0) ? "smd" : p.plated === false ? "npth" : "th";
       const th = pads.every(p => p.drill > 0), smd = pads.every(p => !(p.drill > 0));
+      const sameType = pads.every(p => padType(p) === padType(pads[0])) ? padType(pads[0]) : "";
+      const defaultSlot = p => {
+        const d = p.drill > 0 ? p.drill : .8, span = Math.max(p.w || 0, p.h || 0);
+        return span - .2 > d ? r6(Math.min(d * 2, span - .2)) : r6(d * 2);
+      };
       field(parent, "Shape", same("shape") || "", v => apply(p => { p.shape = v; if (v === "custom" && !p.poly) p.poly = [[-p.w / 2, -p.h / 2], [p.w / 2, -p.h / 2], [p.w / 2, p.h / 2], [0, p.h / 2 + p.h * .3], [-p.w / 2, p.h / 2]].map(q => q.map(r6)); }),
         {values: [["", "—"], ["round", "Round"], ["rect", "Rectangle"], ["roundrect", "Rounded rectangle"], ["oval", "Oval"], ["octagon", "Octagon"], ["custom", "Custom polygon"]]});
       if (pads.length === 1 && pads[0].shape === "custom") field(parent, "Polygon (x,y; …)", (pads[0].poly || []).map(q => q.join(",")).join("; "), v => {
@@ -601,13 +632,64 @@ globalThis.WaffleFootprintEditor = (() => {
         if (pts.length >= 3) set("poly", pts.map(q => q.map(r6)));
       }, {title: "Pad outline relative to the pad centre, before rotation. Width and height bound it."});
       field(parent, "Rotation °", same("angle") ?? (pads.length > 1 ? undefined : 0), v => set("angle", v), {number:true,unit:"deg"});
-      field(parent, "Type", th ? "th" : smd ? "smd" : "", v => apply(p => {
-        if (v === "th") { p.drill = p.drill > 0 ? p.drill : r6(Math.min(p.w, p.h) * .6); p.layer = "Multi"; p.plated = true; delete p.pasteExpansion; }
-        else if (v === "smd") { p.drill = 0; delete p.layer; delete p.plated; delete p.stackMode; delete p.padStack; }
-        else if (v === "npth") { p.drill = Math.min(p.w, p.h); p.layer = "Multi"; p.plated = false; }
+      field(parent, "Type", sameType, v => apply(p => {
+        if (v === "th") {
+          p.drill = p.drill > 0 ? p.drill : r6(Math.min(p.w, p.h) * .6);
+          p.layer = "Multi"; p.plated = true; delete p.holeOnly; delete p.pasteExpansion;
+        } else if (v === "smd") {
+          p.drill = 0; delete p.layer; delete p.plated; delete p.stackMode; delete p.padStack;
+          delete p.slotLength; delete p.slotAngle; delete p.holeOnly;
+        } else if (v === "npth") {
+          if (!(p.drill > 0)) p.drill = r6(Math.min(p.w, p.h));
+          p.layer = "Multi"; p.plated = false; delete p.pasteExpansion;
+        }
       }), {values: [["", "—"], ["smd", "SMD (Top)"], ["th", "Through-hole (plated)"], ["npth", "Mounting hole (NPTH)"]]});
       if (th) {
-        field(parent, "Drill Ø", same("drill"), v => set("drill", v), {number: true, min: .01});
+        field(parent, "Drill Ø", same("drill"), v => apply(p => {
+          p.drill = v;
+          if (p.slotLength != null && !(p.slotLength > v)) { delete p.slotLength; delete p.slotAngle; }
+        }), {number: true, min: .01});
+        const allPlated = pads.every(p => p.plated !== false), somePlated = pads.some(p => p.plated !== false);
+        const platedBox = WaffleNavCommon.appendSwitchRow(parent, "Plated", allPlated, on => apply(p => {
+          if (on) { p.plated = true; delete p.holeOnly; } else p.plated = false;
+        }));
+        platedBox.indeterminate = somePlated && !allPlated;
+        parent.lastElementChild?.classList.add("fe-field");
+        const allSlot = pads.every(p => p.slotLength > p.drill), allRound = pads.every(p => !(p.slotLength > p.drill));
+        const shapeMode = allSlot ? "slot" : allRound ? "round" : "";
+        const holeRow = el("div", null, "ui-prop-row fe-field"), seg = el("div", null, "ui-segmented");
+        seg.setAttribute("role", "group"); seg.setAttribute("aria-label", "Hole shape");
+        for (const [val, text] of [["round", "Round"], ["slot", "Slot"]]) {
+          const b = el("button", text, "ui-segment"); b.type = "button"; b.value = val;
+          b.setAttribute("aria-pressed", String(val === shapeMode));
+          b.onclick = () => {
+            if (val === shapeMode) return;
+            apply(p => {
+              if (val === "slot") { if (!(p.slotLength > p.drill)) p.slotLength = defaultSlot(p); }
+              else { delete p.slotLength; delete p.slotAngle; }
+            });
+          };
+          seg.append(b);
+        }
+        holeRow.append(el("span", "Hole shape"), seg);
+        parent.append(holeRow);
+        if (pads.some(p => p.slotLength > p.drill)) {
+          const slotRow = el("div", null, "fe-pair"); parent.append(slotRow);
+          const slotLenOf = p => p.slotLength > p.drill ? p.slotLength : undefined;
+          const sameSlotLen = pads.every(p => slotLenOf(p) === slotLenOf(pads[0])) ? slotLenOf(pads[0]) : undefined;
+          // Omit o.unit so propertyFields uses A.units.parse (accepting mm, mil, and in).
+          field(slotRow, "Slot length", sameSlotLen, v => apply(p => {
+            if (v > p.drill) p.slotLength = v;
+            else { delete p.slotLength; delete p.slotAngle; }
+          }), {number: true, min: 0, title: "Total slot length (mm, mil, or in). Setting at or below drill diameter returns to a round hole."});
+          const slotAngOf = p => p.slotLength > p.drill ? r6((((p.slotAngle || 0) % 360) + 360) % 360) : undefined;
+          const sameSlotAng = pads.every(p => slotAngOf(p) === slotAngOf(pads[0])) ? slotAngOf(pads[0]) : undefined;
+          field(slotRow, "Slot angle °", sameSlotAng, v => apply(p => {
+            if (!(p.slotLength > p.drill)) return;
+            const a = r6(((v % 360) + 360) % 360);
+            if (a) p.slotAngle = a; else delete p.slotAngle;
+          }), {number: true, unit: "deg", title: "Slot rotation relative to the pad (degrees clockwise)."});
+        }
         field(parent, "Pad stack", same("stackMode") || "simple", v => apply(p => {
           p.stackMode = v;
           if (v === "simple") { delete p.padStack; delete p.stackMode; }
@@ -642,7 +724,7 @@ globalThis.WaffleFootprintEditor = (() => {
         const note = el("p", selectedPads()[0] ? "Template: pad " + selectedPads()[0].number + " (replaced by the array)." : "Template: the pad tool settings below.", "fe-note");
         note.append(...shortcutText(" Press {enter} to create.")); s.append(note);
         const go = ui.button("Create array", createArray, "lib-primary"); s.append(go);
-        if (!selectedPads()[0]) { const t = section(props, "Pad template"); padFields(t, [template], fn => { fn(template); stage.render(); }); }
+        if (!selectedPads()[0]) { const t = section(props, "Pad template"); padFields(t, [template], fn => { fn(template); renderProps(); stage.render(); }); }
         return;
       }
       if (tool === "renumber") {
@@ -655,7 +737,7 @@ globalThis.WaffleFootprintEditor = (() => {
       if (tool === "pad") {
         const s = section(props, "New pad");
         field(s, "Number", template.number, v => { template.number = String(v); });
-        padFields(s, [template], fn => { fn(template); stage.render(); });
+        padFields(s, [template], fn => { fn(template); renderProps(); stage.render(); });
         return;
       }
       if (pads.length) {
@@ -917,5 +999,5 @@ globalThis.WaffleFootprintEditor = (() => {
     canvas.focus();
     return dlg.editor = {dialog: dlg, draft, stage, setTool, select: (pads = [], shapes = []) => { selection = {pads: new Set(pads), shapes: new Set(shapes)}; refresh(); }, change, save, issues: () => (issues = WaffleLibrary.checkFootprint(fp()))};
   }
-  return Object.freeze({open, padArray, incrementNumber, nextNumber, renumber, layerShape, layerKey, padContains, shapeDistance, LAYERS});
+  return Object.freeze({open, padArray, incrementNumber, nextNumber, renumber, layerShape, layerKey, padContains, padRectOf, shapeDistance, LAYERS});
 })();

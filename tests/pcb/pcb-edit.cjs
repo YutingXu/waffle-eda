@@ -834,4 +834,69 @@ for (const [end, from] of [[[9.7, 10], [5, 10]], [[10, 10.3], [5, 10.3]]]) {
     assert.throws(() => A.validate(bad), /Invalid/, "teardropStyle is checked");
   }
 }
+// ---------------------------------------------------------------- multi-select pad slots & plating, Find Similar
+{
+  const proj = A.project("Pad slots multi-edit"), d = board(proj), defs = defsOf(proj);
+  const p1 = {id: "p1", kind: "pad", x: 0, y: 0, w: 3, h: 1.6, shape: "oval", layer: "Multi", drill: .8, net: "GND"};
+  const p2 = {id: "p2", kind: "pad", x: 5, y: 0, w: 3, h: 1.6, shape: "oval", layer: "Multi", drill: .8, plated: false, net: "GND"};
+  const smd1 = {id: "s1", kind: "pad", x: 10, y: 0, w: 1.2, h: .8, shape: "rect", layer: "Top", net: "SIG"};
+  const smd2 = {id: "s2", kind: "pad", x: 12, y: 0, w: 1.2, h: .8, shape: "rect", layer: "Top", net: "SIG"};
+  d.items = [p1, p2, smd1, smd2];
+
+  // SMD-only selection hides slot and plated fields.
+  const smdFields = E.sharedFields(d, ["s1", "s2"]).fields.map(f => f.key);
+  assert.deepEqual(smdFields, ["net", "locked"]);
+
+  // Drilled pads expose slotLength and plated (mixed -> VARIES); slotAngle appears once any pad is slotted.
+  const thBefore = E.sharedFields(d, ["p1", "p2"]);
+  assert.equal(thBefore.fields.find(f => f.key === "plated").value, E.VARIES);
+  assert.equal(thBefore.fields.find(f => f.key === "slotLength").value, 0);
+  assert.equal(thBefore.fields.find(f => f.key === "slotAngle"), undefined);
+
+  // Applying plated and slotLength updates drilled pads cleanly; SMD pads in a mixed selection are untouched.
+  E.applyField(d, proj, ["p1", "p2", "s1"], "plated", false, defs);
+  assert.equal(p1.plated, false); assert.equal(p2.plated, false); assert.equal(smd1.plated, undefined);
+  E.applyField(d, proj, ["p1", "p2"], "plated", true, defs);
+  assert.equal(p1.plated, undefined); assert.equal(p2.plated, undefined);
+
+  E.applyField(d, proj, ["p1", "p2", "s1"], "slotLength", 2.2, defs);
+  assert.equal(p1.slotLength, 2.2); assert.equal(p2.slotLength, 2.2); assert.equal(smd1.slotLength, undefined);
+  const thSlotted = E.sharedFields(d, ["p1", "p2"]);
+  assert.equal(thSlotted.fields.find(f => f.key === "slotLength").value, 2.2);
+  assert.equal(thSlotted.fields.find(f => f.key === "slotAngle").value, 0);
+
+  E.applyField(d, proj, ["p1", "p2"], "slotAngle", -30, defs);
+  assert.equal(p1.slotAngle, 330); assert.equal(p2.slotAngle, 330);
+
+  // Find Similar sees slotLength, slotAngle, and plated on pads.
+  p2.plated = false; p2.slotAngle = 90;
+  const props = E.similarProps(d, defs, p1);
+  assert.equal(props.find(p => p.key === "slotLength").value, 2.2);
+  assert.equal(props.find(p => p.key === "slotAngle").value, 330);
+  assert.equal(props.find(p => p.key === "plated").value, true);
+  assert.deepEqual(E.findSimilar(d, defs, p1, {slotLength: "same"}).sort(), ["p1", "p2"]);
+  assert.deepEqual(E.findSimilar(d, defs, p1, {slotAngle: "same"}), ["p1"]);
+  assert.deepEqual(E.findSimilar(d, defs, p1, {plated: "same"}), ["p1"]);
+  assert.deepEqual(E.findSimilar(d, defs, p2, {plated: "same"}), ["p2"]);
+
+  // Mixed TH + SMD selection scopes drill-only fields to the pads they apply to (not falsely VARIES).
+  const mixedSmdTh = E.sharedFields(d, ["s1", "p1"]);
+  assert.equal(mixedSmdTh.fields.find(f => f.key === "plated").value, true, "plated reads from drilled pads only");
+  assert.equal(mixedSmdTh.fields.find(f => f.key === "slotLength").value, 2.2, "slotLength reads from drilled pads only");
+  assert.equal(mixedSmdTh.fields.find(f => f.key === "slotAngle").value, 330, "slotAngle reads from slotted pads only");
+  // Even when a round TH pad is included alongside a slotted TH pad, slotAngle reads from slotted pads only.
+  const pRound = {id: "p3", kind: "pad", x: 15, y: 0, w: 2, h: 2, shape: "round", layer: "Multi", drill: .8, plated: false};
+  d.items.push(pRound);
+  const mixedRoundSlot = E.sharedFields(d, ["s1", "p1", "p3"]);
+  assert.equal(mixedRoundSlot.fields.find(f => f.key === "plated").value, E.VARIES);
+  assert.equal(mixedRoundSlot.fields.find(f => f.key === "slotLength").value, E.VARIES);
+  assert.equal(mixedRoundSlot.fields.find(f => f.key === "slotAngle").value, 330, "slotAngle scoped to slotted pads");
+  d.items.pop();
+
+  // Resetting slotLength to 0 clears slotLength & slotAngle and keeps project valid.
+  E.applyField(d, proj, ["p1", "p2"], "slotLength", 0, defs);
+  assert.equal(p1.slotLength, undefined); assert.equal(p1.slotAngle, undefined);
+  assert.equal(p2.slotLength, undefined); assert.equal(p2.slotAngle, undefined);
+  assert.doesNotThrow(() => A.validate(JSON.parse(JSON.stringify(proj))));
+}
 console.log("PASS pcb-edit");

@@ -17,14 +17,22 @@ globalThis.Waffle = (() => {
   // Corner radius of a roundrect as a fraction of its shorter side.
   const padCornerRatio = p => Number.isFinite(p?.roundrectRadiusRatio) ? Math.max(0,Math.min(.5,p.roundrectRadiusRatio)) : .18;
   function padNumericSpec(field) {
-    if(field==="angle")return {unit:"deg",period:360,positiveWrap:true};
-    if(["w","h","drill"].includes(field))return {unit:"mm",storageUnit:"mm",nanometres:true,min:field==="drill"?0:.001,max:1e7,omitZero:field==="drill"};
+    if(field==="angle"||field==="slotAngle")return {unit:"deg",period:360,positiveWrap:true,...(field==="slotAngle"?{omitZero:true}:null)};
+    if(["w","h","drill","slotLength"].includes(field))return {unit:"mm",storageUnit:"mm",nanometres:true,min:field==="drill"||field==="slotLength"?0:.001,max:1e7,omitZero:field==="drill"||field==="slotLength"};
   }
   function padDimensions(pad,field,value) {
     const next={...pad,[field]:value};
     const drill=next.drill>0 ? Math.min(next.drill,next.w,next.h) : 0;
-    if(drill>0) {next.drill=drill;next.layer="Multi";}
-    else if(field==="drill") {delete next.drill;if(next.layer==="Multi")next.layer="Top";}
+    if(drill>0) {
+      next.drill=drill;next.layer="Multi";
+      if(next.slotLength>drill) {
+        const angle=Number.isFinite(next.slotAngle) ? ((next.slotAngle%360)+360)%360||0 : 0;
+        if(angle)next.slotAngle=angle;else delete next.slotAngle;
+      } else {delete next.slotLength;delete next.slotAngle;}
+    } else {
+      delete next.slotLength;delete next.slotAngle;delete next.holeOnly;delete next.plated;
+      if(field==="drill") {delete next.drill;if(next.layer==="Multi")next.layer="Top";}
+    }
     return next;
   }
   // Whitespace runs as one space, trimmed. Most text is clean already: tested, not rewritten.
