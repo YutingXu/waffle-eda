@@ -1700,7 +1700,8 @@ globalThis.WaffleExtensions = (() => {
         const u = toU(ev);
         if (zoom && Math.abs(ev.clientX - s.cx) >= 4) {
           const u0 = Math.min(s.u, u), u1 = Math.max(s.u, u);
-          if (u1 > u0) run(zoom, {x0: unfx(u0), x1: unfx(u1)});
+          const d0 = unfx(u0), d1 = unfx(u1);
+          if (Number.isFinite(d0) && Number.isFinite(d1) && d1 > d0) run(zoom, {x0: d0, x1: d1});
         } else if (cursor) run(cursor, {x: unfx(u), cursor: s.shift || ev.shiftKey ? "b" : "a"});
       });
       if (zoom) {

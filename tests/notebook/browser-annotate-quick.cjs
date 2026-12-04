@@ -4,10 +4,8 @@
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
-const { chromium } = require("../support/playwright.cjs");
 
-(async () => {
-  const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : { channel: "chrome" });
+module.exports = async function run(browser) {
   const page = await browser.newPage({ viewport: { width: 1320, height: 900 } });
   const errors = [];
   page.on("pageerror", e => errors.push(e.message));
@@ -177,6 +175,14 @@ const { chromium } = require("../support/playwright.cjs");
     assert.deepEqual(errors, [], "no uncaught page errors");
     console.log("PASS browser annotate quick: submenu visibility, menu/chord/palette execution, toast, PCB sync, single Undo");
   } finally {
-    await browser.close();
+    await page.close();
   }
-})().catch(e => { console.error(e); process.exit(1); });
+};
+
+if (require.main === module) {
+  require("../support/standalone-chromium.cjs")(
+    () => process.env.CHROME ? { executablePath: process.env.CHROME } : { channel: "chrome" },
+    browser => module.exports(browser),
+    error => { console.error(error); process.exitCode = 1; }
+  );
+}

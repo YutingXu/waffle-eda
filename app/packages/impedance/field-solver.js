@@ -719,7 +719,7 @@ function WaffleFieldSolverFactory() {
     if (roughOpt) finalOpts.roughness = roughOpt;
     if (dispersion) {finalOpts.dispersion = dispersion; if (fRef > 0) finalOpts.fRef = +fRef;}
     const iterOpts = dispersion && freqVal > 0 ? {quality, fGHz: freqVal, dispersion, ...(fRef > 0 ? {fRef: +fRef} : null)} : {quality};
-    const needFinal = freqVal > 0 || sigma > 0 || !!roughOpt;
+    const needFinal = (freqVal > 0 && !dispersion) || sigma > 0 || !!roughOpt;
     let lo = min > 0 ? min : (geom[key] > 0 ? geom[key] / 8 : 0.01), hi = max > lo ? max : (geom[key] > 0 ? geom[key] * 8 : 10);
     let x0 = seed > 0 ? Math.min(hi, Math.max(lo, +seed)) : (geom[key] > 0 ? Math.min(hi, Math.max(lo, +geom[key])) : Math.sqrt(lo * hi));
     let seeded = seed > 0;
@@ -732,7 +732,7 @@ function WaffleFieldSolverFactory() {
     const cache = new Map();
     let solves = 0;
     function evalLog(lx) {
-      const k = lx.toFixed(10);
+      const k = lx.toFixed(12);
       if (cache.has(k)) return cache.get(k);
       solves++;
       const r = solve({...geom, [key]: Math.exp(lx)}, iterOpts);
@@ -742,7 +742,7 @@ function WaffleFieldSolverFactory() {
     }
     function finish(lx, okFlag, extra = {}) {
       const v = Math.exp(lx);
-      const k = lx.toFixed(10);
+      const k = lx.toFixed(12);
       const cached = cache.get(k);
       const result = !needFinal && cached?.r?.ok ? cached.r : solve({...geom, [key]: v}, finalOpts);
       return {ok: okFlag, [key]: v, solves, result, ...extra};
@@ -784,6 +784,8 @@ function WaffleFieldSolverFactory() {
     if (!fin(a) || !fin(b)) {
       const fLo = evalLog(lnLo).f, fHi = evalLog(lnHi).f;
       if (!fin(fLo) || !fin(fHi)) return {ok: false, error: "The solver failed at the limits."};
+      if (Math.abs(fLo) <= tolerance * 0.5) return finish(lnLo, true);
+      if (Math.abs(fHi) <= tolerance * 0.5) return finish(lnHi, true);
       if (fLo * fHi > 0) {
         const useLo = Math.abs(fLo) < Math.abs(fHi);
         return finish(useLo ? lnLo : lnHi, false, {clamped: true, error: "The target is outside the limits."});
@@ -799,8 +801,15 @@ function WaffleFieldSolverFactory() {
       let xn = a - fa * (b - a) / (fb - fa);
       if (!(xn > a + 1e-12 && xn < b - 1e-12)) xn = (a + b) / 2;
       const fn = evalLog(xn).f;
-      if (!fin(fn)) {xn = (a + b) / 2; const fm = evalLog(xn).f; if (!fin(fm)) break; bestX = xn; bestF = fm; if (fm * fa < 0) {b = xn; fb = fm;} else {a = xn; fa = fm;} continue;}
-      bestX = xn; bestF = fn;
+      if (!fin(fn)) {
+        xn = (a + b) / 2;
+        const fm = evalLog(xn).f;
+        if (!fin(fm)) break;
+        if (Math.abs(fm) < Math.abs(bestF)) {bestX = xn; bestF = fm;}
+        if (fm * fa < 0) {b = xn; fb = fm;} else {a = xn; fa = fm;}
+        continue;
+      }
+      if (Math.abs(fn) < Math.abs(bestF)) {bestX = xn; bestF = fn;}
       if (fn * fa < 0) {b = xn; fb = fn;} else {a = xn; fa = fn;}
     }
     return finish(bestX, Math.abs(bestF) <= tolerance);
@@ -910,7 +919,7 @@ function WaffleFieldSolverFactory() {
   // is available, else synchronously on a later tick.
   function synthesizeAsync(geom, opts = {}) {return runAsync("synthesize", geom, opts);}
 
-  return Object.freeze({solve, async: solveAsync, synthesizeAsync, compare, synthesize, mesh, normalize, roughness: Object.freeze(roughness), dielectric: Object.freeze(dielectric),
+  return Object.freeze({solve, async: solveAsync, synthesizeAsync, compare, synthesize, mesh, normalize, serve: WaffleFieldSolverServe, roughness: Object.freeze(roughness), dielectric: Object.freeze(dielectric),
     skinDepthUm, QUALITY, ETA0, PS_PER_MM});
 }
 

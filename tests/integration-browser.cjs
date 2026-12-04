@@ -899,6 +899,8 @@ async function main(){
     await require("./pcb/browser-stackup-field-solver.cjs")(browser);
     await require("./checks/browser-rule-check-selection.js")(browser);
     await require("./analysis/browser-spice-plot.js")(browser);
+    await require("./checks/browser-rules-query-ui.cjs")(browser);
+    await require("./notebook/browser-annotate-quick.cjs")(browser);
     await require("./canvas/browser-dense-edit-refresh.js")(browser);
   }
 

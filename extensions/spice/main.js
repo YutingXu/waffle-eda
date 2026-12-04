@@ -500,7 +500,7 @@ exports.activate = function (api, context) {
   const modelEdit = (id, value, target = "item") => ({target, id, path: ["sim"], value});
   async function proposeModels(edits, label) {
     const reply = edits.length ? await api.proposals.propose(edits, {label}) : {applied: 0, unchanged: true};
-    if (reply.applied) { generation++; st.result = null; st.error = null; st.errorRefs = []; }
+    if (reply.applied) { generation++; st.result = null; st.view = null; st.error = null; st.errorRefs = []; }
     return reply;
   }
   const covRow = ref => st.design?.out.coverage.rows.find(r => r.ref.toUpperCase() === String(ref || "").toUpperCase());

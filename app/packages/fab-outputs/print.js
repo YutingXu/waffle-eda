@@ -46,6 +46,8 @@ globalThis.WafflePrint = (() => {
     s.infiniteScale = Number.isFinite(+s.infiniteScale) && +s.infiniteScale > 0 ? +s.infiniteScale : 1;
     s.tile = s.tile !== false;
     s.notFitted = s.notFitted !== false;
+    s.viewerLayers = s.viewerLayers !== false;
+    s.searchable = s.searchable !== false;
     s.margin = Math.max(0, Math.min(50, +s.margin || 0));
     if (!["color", "grey", "mono"].includes(s.color)) s.color = "color";
     s.layerSets = (Array.isArray(s.layerSets) ? s.layerSets : DEFAULTS.layerSets).filter(id => SET.has(id));

@@ -96,6 +96,15 @@ for(const g of [{structure:"microstrip",w:.15,h:.1,t:.035,er:4,tanD:.02,freq:5},
     assert.ok(sf.result.loss&&sf.result.loss.alpha_c>0&&sf.result.loss.alpha_d>0&&sf.result.loss.total>0,"fGHz loss included on synthesize result");
     const clamped=F.synthesize(g,{target:50,min:1,max:2,quality:"fast",seed:1});
     assert.equal(clamped.ok,false);assert.equal(clamped.clamped,true);assert.equal(clamped.w,1);
+    // Boundary roots: exact (min=0.25 where exp(log(0.25)) === 0.25) and +1 ULP (min=0.1 where exp(log(0.1)) > 0.1).
+    const zExact=ok(F.solve({...g,w:.25},{quality:"fast"})).z;
+    const bExact=F.synthesize(g,{target:zExact,min:.25,max:2,quality:"fast",seed:1.5});
+    assert.equal(bExact.ok,true,"exact lower boundary root succeeds");
+    near(bExact.w,.25,1e-6,"exact boundary root width");near(bExact.result.z,zExact,.002,"exact boundary root Z");
+    const zUlp=ok(F.solve({...g,w:.1},{quality:"fast"})).z;
+    const bUlp=F.synthesize(g,{target:zUlp,min:.1,max:2,quality:"fast",seed:1.5});
+    assert.equal(bUlp.ok,true,"+1 ULP lower boundary root succeeds");
+    near(bUlp.w,.1,1e-6,"+1 ULP boundary root width");near(bUlp.result.z,zUlp,.002,"+1 ULP boundary root Z");
   }finally{globalThis.WaffleImpedance=savedI;}
   const m=F.mesh({...g,w:.3});assert.equal(m.potential.length,m.nx*m.ny);assert.equal(m.xs.length,m.nx);assert.equal(m.er.length,(m.nx-1)*(m.ny-1));
   const q={structure:"microstrip",w:1,h:1,er:1},fast=ok(F.solve(q,{quality:"fast"})),fine=ok(F.solve(q,{quality:"fine"}));
@@ -119,14 +128,9 @@ for(const g of [{structure:"microstrip",w:.15,h:.1,t:.035,er:4,tanD:.02,freq:5},
   const rDual=ok(F.solve({...gMid,w:.15},{quality:"fast",fGHz:1}));
   const rAvg=ok(F.solve({structure:"stripline",w:.15,h1:gMid.h1,h2:gMid.h2,t:gMid.t,er:gMid.er,tanD:gMid.tanD},{quality:"fast",fGHz:1}));
   assert.ok(Math.abs(rDual.z-rAvg.z)>0.2,"dual-dielectric er1/er2 changes stripline Z0");
-  // WaffleFieldSolverServe handles both "solve" and "synthesize" messages.
-  const serve = typeof WaffleFieldSolverServe === "function" ? WaffleFieldSolverServe : (() => {
-    const fs = require("node:fs"), path = require("node:path"), vm = require("node:vm");
-    const box = {console, Float64Array, Float32Array, Int32Array, Uint8Array, Math, Number, Object, Array, Map, Set, String, Error, Promise, setTimeout, clearTimeout};
-    box.globalThis = box;
-    vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../../app/packages/impedance/field-solver.js"), "utf8"), box);
-    return box.WaffleFieldSolverServe;
-  })();
+  // WaffleFieldSolver.serve handles both "solve" and "synthesize" messages.
+  const serve = F.serve;
+  assert.equal(typeof serve, "function", "WaffleFieldSolver.serve is exposed");
   const replies=[],scope={postMessage:msg=>replies.push(msg)};
   serve(scope,F);
   scope.onmessage({data:{type:"solve",id:1,geom:{structure:"microstrip",w:.3,h:.2,er:4.3},opts:{quality:"fast"}}});

@@ -690,11 +690,29 @@ globalThis.WaffleStackup = (() => {
       ? ["sl", r6(g.h1), r6(g.h2), r6(g.t), r6(g.er1 ?? g.er), r6(g.er2 ?? g.er), r6(g.tanD1 ?? g.tanD), r6(g.tanD2 ?? g.tanD)]
       : ["ms", r6(g.h), r6(g.t), r6(g.er), r6(g.tanD), g.cover ? [r6(g.cover.t), r6(g.cover.er), r6(g.cover.tanD ?? 0.02)] : null];
     return JSON.stringify([
-      1, profile.type, r6(profile.target), r6(profile.tolerance), profile.window != null ? r6(profile.window) : null,
+      1, profile.type, r6(profile.target),
       fab ? "fab" : "legacy", fab && L ? [r6(L.track), r6(L.space), r6(L.clearance || 0)] : null, q,
       entry.width > 0 ? r6(entry.width) : null, entry.gap > 0 ? r6(entry.gap) : null, entry.ground > 0 ? r6(entry.ground) : null,
       r6(entry.etch || 0), geo
     ]);
+  }
+  function profileGeom(g, entry, diff, cop, fab, L) {
+    const hRef = g.structure === "stripline" ? Math.min(g.h1, g.h2) : g.h;
+    // Auto gaps: legacy clamp(h, 0.075, 0.5); fab max(min space, clearance, gapPerH * h).
+    const dflt = fab ? Math.max(L.space, L.clearance, SOLVER_POLICY.gapPerH * hRef) : Math.min(LEGACY_POLICY.gapMax, Math.max(LEGACY_POLICY.gapMin, hRef));
+    const geom = {structure:g.structure, t:g.t, er:g.er, tanD:g.tanD, h:g.h, h1:g.h1, h2:g.h2, cover:g.cover, etch:entry.etch || 0};
+    if (g.structure === "stripline") {
+      if (g.er1 > 0) geom.er1 = g.er1;
+      if (g.er2 > 0) geom.er2 = g.er2;
+      if (g.tanD1 >= 0) geom.tanD1 = g.tanD1;
+      if (g.tanD2 >= 0) geom.tanD2 = g.tanD2;
+    }
+    if (diff) geom.s = entry.gap > 0 ? entry.gap : dflt;
+    if (cop) geom.g = entry.ground > 0 ? entry.ground : dflt;
+    return {geom, hRef};
+  }
+  function compareKey(v, quality) {
+    return v.fieldSig + "|cmp|" + quality + "|" + r4(v.width) + "|" + r4(v.gap || 0);
   }
   function packFieldResult(sig, quality, width, gap, ground, solved, step, r) {
     const lossObj = r.loss || {};
@@ -752,19 +770,9 @@ globalThis.WaffleStackup = (() => {
     const g = I.geometry(sub.layers, key, entry.reference || undefined);
     if (!g || g.structure === "none") return {error:"Choose a reference plane" + (foreign ? " in substack " + sub.name : "") + "."};
     const diff = profile.type === "diff" || profile.type === "cpw-diff", cop = profile.type === "cpw" || profile.type === "cpw-diff";
-    const hRef = g.structure === "stripline" ? Math.min(g.h1, g.h2) : g.h, fab = profile.policy === "fab";
+    const fab = profile.policy === "fab";
     const L = fab ? policyLimits(opts) : null, lim = fab ? {min:L.track, max:SOLVER_POLICY.maxWidth} : {min:LEGACY_POLICY.minWidth, max:LEGACY_POLICY.maxWidth};
-    // Auto gaps: legacy clamp(h, 0.075, 0.5); fab max(min space, clearance, gapPerH * h).
-    const dflt = fab ? Math.max(L.space, L.clearance, SOLVER_POLICY.gapPerH * hRef) : Math.min(LEGACY_POLICY.gapMax, Math.max(LEGACY_POLICY.gapMin, hRef));
-    const geom = {structure:g.structure, t:g.t, er:g.er, tanD:g.tanD, h:g.h, h1:g.h1, h2:g.h2, cover:g.cover, etch:entry.etch || 0};
-    if (g.structure === "stripline") {
-      if (g.er1 > 0) geom.er1 = g.er1;
-      if (g.er2 > 0) geom.er2 = g.er2;
-      if (g.tanD1 >= 0) geom.tanD1 = g.tanD1;
-      if (g.tanD2 >= 0) geom.tanD2 = g.tanD2;
-    }
-    if (diff) geom.s = entry.gap > 0 ? entry.gap : dflt;
-    if (cop) geom.g = entry.ground > 0 ? entry.ground : dflt;
+    const {geom, hRef} = profileGeom(g, entry, diff, cop, fab, L);
     const target = profile.target, tol = profile.tolerance / 100;
     const winPct = profile.window != null ? Math.min(profile.window, profile.tolerance) : fab ? profile.tolerance * SOLVER_POLICY.windowShare : profile.tolerance, win = winPct / 100;
     const wantField = profile.solver === "field-solver";
@@ -2123,23 +2131,13 @@ globalThis.WaffleStackup = (() => {
           else if (entry.field && entry.field.sig === fSig) continue;
           else if (fieldMemo.has(fSig)) {entry.field = fieldMemo.get(fSig); fieldErrors.delete(fSig); restored = true; continue;}
           else if (fieldErrors.has(fSig)) continue;
-          const hRef = g.structure === "stripline" ? Math.min(g.h1, g.h2) : g.h;
-          const dflt = fab ? Math.max(L.space, L.clearance, SOLVER_POLICY.gapPerH * hRef) : Math.min(LEGACY_POLICY.gapMax, Math.max(LEGACY_POLICY.gapMin, hRef));
-          const geom = {structure:g.structure, t:g.t, er:g.er, tanD:g.tanD, h:g.h, h1:g.h1, h2:g.h2, cover:g.cover, etch:cEntry.etch || 0};
-          if (g.structure === "stripline") {
-            if (g.er1 > 0) geom.er1 = g.er1;
-            if (g.er2 > 0) geom.er2 = g.er2;
-            if (g.tanD1 >= 0) geom.tanD1 = g.tanD1;
-            if (g.tanD2 >= 0) geom.tanD2 = g.tanD2;
-          }
-          if (diff) geom.s = cEntry.gap > 0 ? cEntry.gap : dflt;
-          if (cop) geom.g = cEntry.ground > 0 ? cEntry.ground : dflt;
+          const {geom, hRef} = profileGeom(g, cEntry, diff, cop, fab, L);
           queue.push({r, key, entry, cEntry, g, geom, fSig, hRef, sig:fSig});
         } else {
           let v = null;
           try {v = resolveProfileLayer(st, cleaned, key, undefined, {limits});} catch {v = null;}
           if (!v || v.error || !v.geom) continue;
-          const cKey = v.fieldSig + "|cmp|" + quality + "|" + r4(v.width) + "|" + r4(v.gap || 0);
+          const cKey = compareKey(v, quality);
           if (force) {compareMemo.delete(cKey); fieldErrors.delete(cKey);}
           else if (compareMemo.has(cKey)) continue;
           queue.push({r, key, entry, v, cKey, sig:cKey});
@@ -2157,7 +2155,7 @@ globalThis.WaffleStackup = (() => {
             if (!entry || entry.enabled === false) continue;
             let v = null; try {v = resolveProfileLayer(st, cleaned, key, undefined, {limits});} catch {v = null;}
             if (!v || v.error || !v.geom) continue;
-            const cKey = v.fieldSig + "|cmp|" + quality + "|" + r4(v.width) + "|" + r4(v.gap || 0);
+            const cKey = compareKey(v, quality);
             const cmp = compareMemo.get(cKey);
             if (cmp && v.z > 0) deltas.push(Math.abs((cmp.z - v.z) / v.z * 100));
           }
@@ -2465,7 +2463,7 @@ globalThis.WaffleStackup = (() => {
         tr.setAttribute("aria-selected", String(r === profileRow));
         const v = resolved.get(r) || null;
         const fErr = isField && v?.fieldSig ? fieldErrors.get(v.fieldSig) || null : null;
-        const cKey = !isField && v && !v.error && v.geom ? v.fieldSig + "|cmp|" + quality + "|" + r4(v.width) + "|" + r4(v.gap || 0) : null;
+        const cKey = !isField && v && !v.error && v.geom ? compareKey(v, quality) : null;
         const cmp = cKey ? compareMemo.get(cKey) || null : null;
         const cErr = cKey ? fieldErrors.get(cKey) || null : null;
         const isPending = on && (
