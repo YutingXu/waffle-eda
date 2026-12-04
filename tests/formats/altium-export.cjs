@@ -510,5 +510,29 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   WaffleSignals.applyClasses(p2, b2, {xSignals: [{name: "XS_REV", from: {ref: "U1", pin: "1"}, to: {ref: "U2", pin: "1"}, through: ["R5", "R4"]}]});
   const out2 = X.exportBoard(p2, b2);
   assert.match(out2.content, /PINPAIRNAME0=XS_REV\|[^\r\n]*PINPAIRPINS0=U1-1,R4-1,R4-2,R5-1,R5-2,U2-1/, "walks reversed through parts by net");
+
+  // Missing pinNets on a SeriesPins through part does not crash; unconnected/dead-end pair is skipped in favor of connected pair;
+  // two independent elements of the same RN package both appear in PINPAIRPINS.
+  const rn8 = {id: "xs-rn8", name: "RN8", prefix: "RN",
+    symbol: {pins: [1, 2, 3, 4, 5, 6, 7, 8].map(n => ({number: String(n), name: String(n), at: [0, n * 2.54]}))},
+    footprint: {pads: [1, 2, 3, 4, 5, 6, 7, 8].map(n => ({number: String(n), x: n * 2, y: 0, w: .8, h: .8, shape: "rect", layer: "Top"}))}};
+  const p3 = A.project("xSignalEdgeCases", [ic, choke, rn8]);
+  const b3 = p3.documents.find(d => d.kind === "pcb");
+  b3.items.push(
+    {id: "u1", kind: "part", def: ic.id, ref: "U1", x: 5, y: 10, pinNets: {"1": "N1"}},
+    {id: "l-nopn", kind: "part", def: choke.id, ref: "L0", x: 10, y: 10},
+    {id: "l-half", kind: "part", def: choke.id, ref: "L1", x: 15, y: 10, pinNets: {"1": "N1", "3": "N1", "4": "N2"}},
+    {id: "u2", kind: "part", def: ic.id, ref: "U2", x: 25, y: 10, pinNets: {"1": "N2"}},
+    {id: "u3", kind: "part", def: ic.id, ref: "U3", x: 5, y: 20, pinNets: {"1": "M1"}},
+    {id: "rn1", kind: "part", def: rn8.id, ref: "RN1", x: 15, y: 20, pinNets: {"1": "M1", "8": "MID", "2": "MID", "7": "M2", "3": "M1", "6": "DEAD"}},
+    {id: "u4", kind: "part", def: ic.id, ref: "U4", x: 25, y: 20, pinNets: {"1": "M2"}}
+  );
+  WaffleSignals.applyClasses(p3, b3, {xSignals: [
+    {name: "XS_NOPN", from: {ref: "U1", pin: "1"}, to: {ref: "U2", pin: "1"}, through: ["L0", "L1"]},
+    {name: "XS_MULTI_RN", from: {ref: "U3", pin: "1"}, to: {ref: "U4", pin: "1"}, through: ["RN1"]}
+  ]});
+  const out3 = X.exportBoard(p3, b3);
+  assert.match(out3.content, /PINPAIRNAME0=XS_MULTI_RN\|[^\r\n]*PINPAIRPINS0=U3-1,RN1-1,RN1-8,RN1-2,RN1-7,U4-1/, "walks branched and multi-crossing RN elements to destination net");
+  assert.match(out3.content, /PINPAIRNAME1=XS_NOPN\|[^\r\n]*PINPAIRPINS1=U1-1,L1-3,L1-4,U2-1/, "skips missing pinNets and unconnected dead-end pair");
   console.log("PASS Altium xSignal export passes def and project.signals to WaffleSignals.series and walks through by net");
 }

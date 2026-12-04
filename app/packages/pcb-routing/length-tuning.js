@@ -705,8 +705,15 @@ globalThis.WaffleLength = (() => {
   function partsByRef(board) {
     const m = new Map(); for (const i of board.items || []) if (i.kind === "part" && i.ref) m.set(i.ref, i); return m;
   }
-  function seriesPinAcross(part, pin, sigStore, defs, allowed) {
-    return seriesOther(part, pin, sigStore, defs, !!allowed);
+  const libDefsCache = new WeakMap();
+  function defsForProject(proj) {
+    const lib = proj?.library;
+    if (!Array.isArray(lib) || !lib.length) return null;
+    const c = libDefsCache.get(lib);
+    if (c && c.n === lib.length && c.last === lib[lib.length - 1]) return c.map;
+    const map = new Map(lib.map(d => [d.id, d]));
+    libDefsCache.set(lib, {n: lib.length, last: lib[lib.length - 1], map});
+    return map;
   }
   // Pad-to-pad path that may cross series parts (two pads on different nets, or paired pins on a multi-pad network/choke).
   // xs: {name, from:{ref,pin}, to:{ref,pin}, through?:[refs]}.
@@ -741,7 +748,7 @@ globalThis.WaffleLength = (() => {
         const pad = g.pads[p]; if (p === src || !pad.ref || sp.dist[g.padNode[p]] === Infinity) continue;
         const part = parts.get(pad.ref); if (!part || part === from && cur.chain.length === 0 && pad.number === String(xs.from.pin)) continue;
         if (allowed && !allowed.has(pad.ref)) continue;
-        const otherPin = seriesPinAcross(part, pad.number, sigStore, defs, allowed);
+        const otherPin = seriesOther(part, pad.number, sigStore, defs, !!allowed);
         if (otherPin == null) continue;
         const net = part.pinNets?.[otherPin];
         if (!net || net === cur.net || net === startNet || cur.chain.some(c => c.net === net)) continue;
@@ -814,7 +821,8 @@ globalThis.WaffleLength = (() => {
   }
   // The automatic xSignal through `net`, or null: {name, from, to, through, nets, auto:true}.
   function seriesXSignal(board, net, o = {}) {
-    const sigStore = (o.project || globalThis.WaffleSignals?.projectOf?.(board))?.signals || null;
+    const proj = o.project || globalThis.WaffleSignals?.projectOf?.(board) || null;
+    const sigStore = proj?.signals || null, defs = o.defs || defsForProject(proj);
     if (store(board)?.autoXSignals === false || !net || POWER_NET.test(net)) return null;
     const getPins = o.routingIndex ? o.routingIndex.pinsFor : n => pinsOfNets(board, o.revision).get(n), own = getPins(net);
     if (!own || own.length !== 2) return null;
@@ -823,7 +831,7 @@ globalThis.WaffleLength = (() => {
     const extend = start => {
       let end = start; const nets = [];
       for (let k = 0; k < 3; k++) {
-        const other = seriesOther(end.part, end.pin, sigStore, o.defs); if (other == null) break;
+        const other = seriesOther(end.part, end.pin, sigStore, defs); if (other == null) break;
         const next = end.part.pinNets[other];
         if (!next || seen.has(next) || POWER_NET.test(next)) break;
         const np = getPins(next); if (!np || np.length !== 2) break;

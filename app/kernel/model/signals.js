@@ -161,28 +161,66 @@ globalThis.WaffleSignals = (() => {
     return out;
   }
   // Numbered positive-integer signal pads on a footprint (ignoring unnumbered, mechanical, or thermal/exposed pads).
-  const NON_SIGNAL_ROLE = /^(thermal|exposed|mechanical)$/i;
-  const NON_SIGNAL_NAME = /^(EP|EPAD|THERMAL|EXPOSED|DAP|TAB)$/i;
+  const NON_SIGNAL_ROLE = /^(thermal|exposed|mechanical|shield|mounting)$/i;
+  const NON_SIGNAL_NAME = /^(?:EP|E-?PAD|EP\d+|THERMAL(?:_?PAD)?|EXPOSED(?:_?PAD)?|DAP|TAB|SLUG|EXP|SHIELD\d*|MP\d+|MH\d+|MECH\d*)$/i;
+  function isNonSignalPad(q, symNames) {
+    if (!q) return true;
+    if (q.kind === "via" || q.holeOnly || (q.drill > 0 && q.plated === false)) return true;
+    if (q.thermal || q.thermalVia || q.exposed || NON_SIGNAL_ROLE.test(String(q.role || ""))) return true;
+    if (q.name && NON_SIGNAL_NAME.test(String(q.name).trim())) return true;
+    const s = String(q.number ?? "").trim();
+    if (!s || NON_SIGNAL_NAME.test(s)) return true;
+    const symName = symNames?.get(s);
+    if (symName && NON_SIGNAL_NAME.test(symName)) return true;
+    return false;
+  }
   function signalPadNums(def) {
     const pads = def?.footprint?.pads;
-    if (!Array.isArray(pads) || !pads.length) return null;
-    const symNames = def?.symbol?.pins?.length ? new Map(def.symbol.pins.map(p => [String(p.number ?? "").trim(), String(p.name ?? "").trim()])) : null;
-    const nums = new Set();
-    for (const q of pads) {
-      if (!q || q.holeOnly || (q.drill > 0 && q.plated === false)) continue;
-      if (q.thermal || q.thermalVia || q.exposed || NON_SIGNAL_ROLE.test(String(q.role || ""))) continue;
-      if (q.name && NON_SIGNAL_NAME.test(String(q.name).trim())) continue;
-      const s = String(q.number ?? "").trim();
-      if (!/^[1-9]\d*$/.test(s)) continue;
-      const symName = symNames?.get(s);
-      if (symName && NON_SIGNAL_NAME.test(symName)) continue;
-      nums.add(+s);
+    const symPins = def?.symbol?.pins;
+    const symNames = Array.isArray(symPins) && symPins.length ? new Map(symPins.map(p => [String(p.number ?? "").trim(), String(p.name ?? "").trim()])) : null;
+    if (Array.isArray(pads) && pads.length) {
+      const nums = new Set();
+      for (const q of pads) {
+        if (isNonSignalPad(q, symNames)) continue;
+        const s = String(q.number ?? "").trim();
+        if (/^[1-9]\d*$/.test(s)) nums.add(+s);
+      }
+      return nums;
     }
-    return nums;
+    if (Array.isArray(symPins) && symPins.length) {
+      const nums = new Set();
+      for (const p of symPins) {
+        if (!p || p.electrical === "mechanical") continue;
+        const s = String(p.number ?? "").trim(), name = String(p.name ?? "").trim();
+        if (!/^[1-9]\d*$/.test(s) || NON_SIGNAL_NAME.test(name)) continue;
+        nums.add(+s);
+      }
+      return nums;
+    }
+    return null;
   }
-  function networkPinCount(part, def, pins) {
+  function connectedSignalPins(part, def) {
+    const connected = Object.keys(part?.pinNets || {}).filter(k => part.pinNets[k]);
+    if (!connected.length) return connected;
+    const symPins = def?.symbol?.pins;
+    const symNames = Array.isArray(symPins) && symPins.length ? new Map(symPins.map(p => [String(p.number ?? "").trim(), String(p.name ?? "").trim()])) : null;
+    const nonSignal = new Set();
+    for (const q of def?.footprint?.pads || []) {
+      const s = String(q?.number ?? "").trim();
+      if (s && isNonSignalPad(q, symNames)) nonSignal.add(s);
+    }
+    for (const p of symPins || []) {
+      const s = String(p?.number ?? "").trim(), name = String(p?.name ?? "").trim();
+      if (s && (p.electrical === "mechanical" || NON_SIGNAL_NAME.test(s) || (name && NON_SIGNAL_NAME.test(name)))) nonSignal.add(s);
+    }
+    return connected.filter(k => {
+      const s = String(k).trim();
+      return !nonSignal.has(s) && !NON_SIGNAL_NAME.test(s);
+    });
+  }
+  function networkPinCount(part, def) {
     const fpNums = signalPadNums(def);
-    const nums = fpNums?.size ? [...fpNums] : (pins || Object.keys(part.pinNets || {}).filter(k => part.pinNets[k])).filter(k => /^[1-9]\d*$/.test(String(k).trim())).map(Number);
+    const nums = fpNums?.size ? [...fpNums] : Object.keys(part?.pinNets || {}).filter(k => /^[1-9]\d*$/.test(String(k).trim())).map(Number);
     return nums.length ? Math.max(nums.length, ...nums) : 0;
   }
   // Pin pairs a signal may cross on this part: [[a, b], ...], from the store override, the SeriesPins
@@ -196,9 +234,9 @@ globalThis.WaffleSignals = (() => {
     if (param != null) return parsePins(param);
     const ref = String(part.ref || ""), isNet = NETWORK.test(ref);
     if (!isNet && !SERIES2.test(ref)) return [];
-    const pins = Object.keys(part.pinNets || {}).filter(k => part.pinNets[k]);
+    const pins = connectedSignalPins(part, def);
     if (isNet) {
-      const n = networkPinCount(part, def, pins);
+      const n = networkPinCount(part, def);
       // A two-pad RN/RA/RP/RR part (single resistor named RN1, two-pin RP rheostat) crosses as a two-pin part.
       if (n === 2) return pins.length === 2 ? [[pins[0], pins[1]]] : [];
       const out = [];
@@ -222,9 +260,9 @@ globalThis.WaffleSignals = (() => {
     if (pairs.length || !through) return pairs;
     if (store?.series && own(store.series, part.id)) return [];
     if (paramOf(part, def, "seriespins") != null) return [];
-    const pins = Object.keys(part.pinNets || {}).filter(k => part.pinNets[k]);
+    const pins = connectedSignalPins(part, def);
     if (pins.length !== 2) return [];
-    if (NETWORK.test(part.ref || "") && networkPinCount(part, def, pins) >= 4) return [];
+    if (NETWORK.test(part.ref || "") && networkPinCount(part, def) > 2) return [];
     return [[pins[0], pins[1]]];
   }
   function seriesAcross(part, pin, def, store, opts) {

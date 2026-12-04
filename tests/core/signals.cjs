@@ -317,4 +317,16 @@ const xsBoard = () => board(classBoard().items);
   assert.deepEqual(S.model(p, b2).legacy().netClasses, {X: ["C"]});
   assert.equal(b1.rules, undefined); assert.equal(b2.rules, undefined);
 }
+{
+  // Non-signal pads (shield/mounting/thermal/via), symbol.pins fallback, empty-net pinNets keys, and 3-pin RN guard.
+  const rn2Shield = {id: "rn2s", footprint: {pads: [{number: "1"}, {number: "2"}, {number: "MP1"}, {number: "3", kind: "via"}, {number: "E-PAD"}]}};
+  assert.deepEqual(S.series({id: "p1", ref: "RN1", pinNets: {"1": "A", "2": "B", "MP1": "GND"}}, rn2Shield), [["1", "2"]], "2-pin RN ignores grounded shield pad");
+  assert.deepEqual(S.series({id: "p2", ref: "RN1", pinNets: {"1": "A", "MP1": "B"}}, rn2Shield), [], "2-pin RN never pairs a signal pin with a mounting pad");
+  assert.deepEqual(S.series({id: "p3", ref: "L1", pinNets: {"1": "A", "2": "B", "E-PAD": "GND"}}, rn2Shield), [["1", "2"]], "SERIES2 inductor ignores exposed thermal pad");
+  assert.deepEqual(S.series({id: "p4", ref: "RN2", pinNets: {"1": "A", "2": "B", "3": ""}}, null), [], "empty-net pinNets key preserves 3-pin odd RN count when def is absent");
+  const symOnlyRn = {id: "symrn8", symbol: {pins: [1, 2, 3, 4, 5, 6, 7, 8].map(n => ({number: String(n), name: String(n)}))}};
+  assert.deepEqual(S.series({id: "p5", ref: "RN3", pinNets: {"2": "A2", "7": "B2"}}, symOnlyRn), [["2", "7"]], "falls back to def.symbol.pins when footprint.pads is absent");
+  const sot23Rn = {id: "rn3", footprint: {pads: [{number: "1"}, {number: "2"}, {number: "3"}]}};
+  assert.deepEqual(S.seriesPairs({id: "p6", ref: "RN4", pinNets: {"1": "A", "2": "B"}}, sot23Rn, null, {through: true}), [], "through:true does not bypass odd 3-pin RN guard");
+}
 console.log("signals ok");

@@ -69,5 +69,33 @@ function setup() {
     ["4", "4", "L1"],
     ["6", "6", "RN4"],
   ], "discover() shares WaffleSignals.seriesAcross rules across RN, 2-pad RN, 3-pad jumper, and 4-pin chokes");
+
+  // Unattached project override reaches X.discover({project}), and L.seriesXSignal falls back to project.library for defs.
+  const bUn = {id: "b-un", kind: "pcb", name: "Unattached", grid: 1, outline: [], notes: [], items: [
+    ic("U1", ["P1", "S1", "A2"]),
+    part("L1", {"1": "P1", "2": "P2", "3": "Q1", "4": "Q2"}, {def: "cmc4"}),
+    part("RN1", {"1": "S1", "2": "S2"}, {def: "rn8m"}),
+    part("RN2", {"2": "A2", "7": "B2"}, {def: "rn8m"}),
+    ic("U2", ["P2", "S2", "B2"]),
+  ]};
+  const pUn = {format: "atrium", version: 1, name: "Unattached", library: [rn8Mech, cmc4], documents: [bUn], signals: {version: 1, signals: [], tags: [], nets: {}, series: {"p-L1": [["1", "2"], ["3", "4"]]}}};
+  assert.deepEqual(X.discover(bUn, defs, "U1", ["U2"], {project: pUn}).map(x => [x.from.pin, x.to.pin, x.through.join()]), [
+    ["3", "3", "RN2"],
+    ["1", "1", "L1"],
+  ], "discover() honors opts.project.signals.series on an unattached board");
+  assert.equal(L.seriesXSignal(bUn, "S1", {project: pUn}), null, "seriesXSignal derives defs from project.library and rejects sparse 8-pad RN");
+  assert.deepEqual(L.seriesXSignal(bUn, "A2", {project: pUn})?.through, ["RN2"], "seriesXSignal derives defs from project.library for partial 8-pad RN");
+
+  // Signal traversing two independent elements of the same RN package succeeds in discover() and seriesXSignal().
+  const bMulti = {id: "b-multi", kind: "pcb", name: "MultiRN", grid: 1, outline: [], notes: [], items: [
+    ic("U1", ["N1"]),
+    part("RN1", {"1": "N1", "8": "MID", "2": "MID", "7": "N2"}, {def: "rn8m"}),
+    ic("U2", ["N2"]),
+  ]};
+  const foundMulti = X.discover(bMulti, defs, "U1", ["U2"]);
+  assert.equal(foundMulti.length, 1, "discover() crosses two independent elements of the same RN");
+  assert.deepEqual(foundMulti[0].nets, ["N1", "MID", "N2"]);
+  assert.deepEqual(foundMulti[0].through, ["RN1"]);
+  assert.deepEqual(L.seriesXSignal(bMulti, "N1", {defs})?.nets, ["N1", "MID", "N2"]);
 }
 console.log("signals-consumers ok");

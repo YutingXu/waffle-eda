@@ -547,42 +547,62 @@ globalThis.WaffleAltiumExport = (() => {
   // xSignals as Altium keeps them ("pin pairs", indexed keys of the Board record): PINPAIRPINSi is the path of
   // pads, start pad, both pads of each series part in order, end pad. The GUID and pad UNIQUEIDs of an
   // imported xSignal are kept; a new one gets a GUID only.
-  function pinPairFields(project, doc) {
+  function pinPairFields(project, doc, defs = new Map((project.library || []).map(d => [d.id, d]))) {
     const S = globalThis.WaffleSignals, src = globalThis.WaffleAltiumRules?.classes?.(doc.sourceClasses || []) || {ids: {}};
     const raw = new Map((doc.sourceClasses || []).filter(l => /^RECORD=xSignal\|/i.test(l)).map(l => { const f = Object.fromEntries(l.split("|").map(x => [x.slice(0, x.indexOf("=")), x.slice(x.indexOf("=") + 1)])); return [f.NAME, f]; }));
     let list = [];
     try { list = S ? S.model(project, doc).xSignals() : []; } catch { list = []; }
     if (!list.length) return [];
-    const defs = new Map((project.library || []).map(d => [d.id, d]));
     const parts = new Map(doc.items.filter(i => i.kind === "part" && i.ref).map(i => [i.ref, i])), out = [["PINPAIRCOUNT", String(list.length)]];
+    const pairsOf = part => {
+      const pn = part?.pinNets;
+      if (!pn) return [];
+      if (S?.seriesPairs) return S.seriesPairs(part, defs.get(part.def), project?.signals, {through: true});
+      const ps = Object.keys(pn).filter(p => pn[p]);
+      return ps.length === 2 ? [ps] : [];
+    };
     const pads = x => {
-      const path = [x.from.ref + "-" + x.from.pin];
-      let net = parts.get(x.from.ref)?.pinNets?.[x.from.pin];
-      const remaining = [...(x.through || [])];
-      while (remaining.length && net) {
-        let picked = -1, pr = null;
-        for (let k = 0; k < remaining.length; k++) {
-          const part = parts.get(remaining[k]);
-          if (!part) continue;
-          const pairs = S?.seriesPairs
-            ? S.seriesPairs(part, defs.get(part.def), project?.signals, {through: true})
-            : (() => { const ps = Object.keys(part.pinNets || {}).filter(p => part.pinNets[p]); return ps.length === 2 ? [ps] : []; })();
-          const hit = pairs.find(([a, b]) => part.pinNets[a] === net || part.pinNets[b] === net);
-          if (hit) { picked = k; pr = hit; break; }
+      const start = x.from.ref + "-" + x.from.pin, end = x.to.ref + "-" + x.to.pin;
+      const startNet = parts.get(x.from.ref)?.pinNets?.[x.from.pin], endNet = parts.get(x.to.ref)?.pinNets?.[x.to.pin];
+      const allowed = [...new Set(x.through || [])];
+      if (!startNet || !allowed.length) return start + "," + end;
+      const maxHops = Math.max(8, allowed.length * 4);
+      const queue = [{net: startNet, hops: [], refs: new Set(), usedPins: new Set(), seenNets: new Set([startNet])}];
+      let bestReach = null, bestPartial = null, guard = 0;
+      while (queue.length && guard++ < 256) {
+        const cur = queue.shift();
+        if (cur.hops.length && (!bestPartial || cur.refs.size > bestPartial.refs.size || (cur.refs.size === bestPartial.refs.size && cur.hops.length > bestPartial.hops.length))) bestPartial = cur;
+        if (endNet && cur.net === endNet && cur.hops.length) {
+          if (!bestReach || cur.refs.size > bestReach.refs.size) bestReach = cur;
+          if (cur.refs.size === allowed.length) break;
         }
-        if (picked < 0) break;
-        const ref = remaining.splice(picked, 1)[0], part = parts.get(ref);
-        const [a, b] = part.pinNets[pr[0]] === net ? pr : [pr[1], pr[0]];
-        path.push(ref + "-" + a, ref + "-" + b);
-        net = part.pinNets[b];
+        if (cur.hops.length >= maxHops) continue;
+        for (const ref of allowed) {
+          const part = parts.get(ref), pn = part?.pinNets;
+          if (!pn) continue;
+          for (const [p0, p1] of pairsOf(part)) {
+            const dirs = pn[p0] === cur.net ? [[p0, p1]] : pn[p1] === cur.net ? [[p1, p0]] : [];
+            for (const [a, b] of dirs) {
+              const nextNet = pn[b], ka = ref + "\0" + a, kb = ref + "\0" + b;
+              if (!nextNet || nextNet === cur.net || cur.seenNets.has(nextNet) || cur.usedPins.has(ka) || cur.usedPins.has(kb)) continue;
+              const refs = new Set(cur.refs); refs.add(ref);
+              const usedPins = new Set(cur.usedPins); usedPins.add(ka); usedPins.add(kb);
+              const seenNets = new Set(cur.seenNets); seenNets.add(nextNet);
+              queue.push({net: nextNet, hops: [...cur.hops, [ref, a, b]], refs, usedPins, seenNets});
+            }
+          }
+        }
       }
-      path.push(x.to.ref + "-" + x.to.pin);
+      const chosen = bestReach || bestPartial;
+      const path = [start];
+      for (const [ref, a, b] of chosen?.hops || []) path.push(ref + "-" + a, ref + "-" + b);
+      path.push(end);
       return path.join(",");
     };
     list.forEach((x, i) => {
-      const r = raw.get(x.name);
-      out.push(["PINPAIRNAME" + i, clean(x.name)], ["PINPAIRCOLOR" + i, String(r?.COLOR ?? 7709086)], ["PINPAIROVERRIDECOLORFORDRAW" + i, r?.OVERRIDECOLORFORDRAW ?? "FALSE"], ["PINPAIRPINS" + i, clean(pads(x))]);
-      if (r?.PINUNIQUEIDS && r.PINS === pads(x)) out.push(["PINPAIRPINUNIQUEIDS" + i, clean(r.PINUNIQUEIDS)]);
+      const r = raw.get(x.name), pinStr = pads(x);
+      out.push(["PINPAIRNAME" + i, clean(x.name)], ["PINPAIRCOLOR" + i, String(r?.COLOR ?? 7709086)], ["PINPAIROVERRIDECOLORFORDRAW" + i, r?.OVERRIDECOLORFORDRAW ?? "FALSE"], ["PINPAIRPINS" + i, clean(pinStr)]);
+      if (r?.PINUNIQUEIDS && r.PINS === pinStr) out.push(["PINPAIRPINUNIQUEIDS" + i, clean(r.PINUNIQUEIDS)]);
       out.push(["PINPAIRGUID" + i, src.ids["xsignal:" + x.name] || "{" + uniqueId(doc.id + "/xsignal/" + x.name) + "}"]);
     });
     return out;
@@ -616,7 +636,7 @@ globalThis.WaffleAltiumExport = (() => {
     // Board: outline and layer stack.
     const board = [["RECORD", "Board"], ["KIND", "Protel_Advanced_PCB"], ["VERSION", "5.00"], ["FILENAME", text(fileName(doc.name, ".PcbDoc"))],
       ...XY("ORIGINX", "ORIGINY", doc.origin || [0, 0])];
-    board.push(...pinPairFields(project, doc));
+    board.push(...pinPairFields(project, doc, defs));
     const outline = doc.outline || [];
     function contourFields(segments, vertices = null) {
       return segments.flatMap((g, k) => {

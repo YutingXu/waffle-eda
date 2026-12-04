@@ -326,8 +326,8 @@ globalThis.WaffleTiming = (() => {
   const judge = (rec, value) => value < rec.min - EPS ? "short" : value > rec.max + EPS ? "long" : "ok";
 
   // ------------------------------------------------------------------ DRC (rules.js)
-  function drc(doc, defs, {R, active, flag, notes, routingIndex}) {
-    const options = {routingIndex:routingIndex ?? L()?.routingIndex?.(doc, defs)};
+  function drc(doc, defs, {R, active, flag, notes, routingIndex, project}) {
+    const options = {routingIndex:routingIndex ?? L()?.routingIndex?.(doc, defs), ...(project ? {project} : null)};
     const nets = options.routingIndex ? [...options.routingIndex.groups.keys()].sort() : boardNets(doc);
     const timing = new Map(), t = n => {if (!timing.has(n)) timing.set(n, netTiming(doc, defs, n, options)); return timing.get(n);};
     const fmt = v => v.toFixed(1) + " ps";

@@ -223,7 +223,7 @@ globalThis.WaffleConstraints = (() => {
     function groupRows() {
       const L = globalThis.WaffleLength;
       if (L?.evaluate) {
-        try { groups = L.evaluate(doc, defs, {revision: M.revision}); } catch { groups = null; }
+        try { groups = L.evaluate(doc, defs, {revision: M.revision, project}); } catch { groups = null; }
       }
       if (!groups) {
         const len = M.lengths();
@@ -265,7 +265,7 @@ globalThis.WaffleConstraints = (() => {
       for (const x of X?.list?.(doc) || []) { out.push(row(x, "xSignal")); for (const n of x.nets || []) seen.add(n); }
       if (L?.seriesXSignal) for (const n of netNames()) {
         if (seen.has(n)) continue;
-        let a = null; try { a = L.seriesXSignal(doc, n, {defs: M.defs, revision: M.revision}); } catch { a = null; }
+        let a = null; try { a = L.seriesXSignal(doc, n, {defs: M.defs, revision: M.revision, project}); } catch { a = null; }
         if (!a) continue;
         for (const m of a.nets) seen.add(m);
         out.push(row(a, "Series (auto)"));
@@ -280,7 +280,7 @@ globalThis.WaffleConstraints = (() => {
       out.heavy = () => {
         if (out.heavyDone) return; out.heavyDone = true;
         const L = globalThis.WaffleLength; if (!L?.xSignalLength) return;
-        let r = null; try { r = L.xSignalLength(doc, defs, row.xs, {revision: M.revision}); } catch { r = null; }
+        let r = null; try { r = L.xSignalLength(doc, defs, row.xs, {revision: M.revision, project}); } catch { r = null; }
         if (r && !r.unrouted) { cells.length = r.length; cells.series = r.series ?? 0; cells.delay = r.delay; }
         if (!groups) groupRows();
         for (const g of groups || []) {
