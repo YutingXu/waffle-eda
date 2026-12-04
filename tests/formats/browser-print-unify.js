@@ -8,6 +8,7 @@
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const {pathToFileURL} = require("node:url");
+const zlib = require("node:zlib");
 
 const appUrl = pathToFileURL(path.join(__dirname, "../../app/index.html")).href;
 const jobs = page => page.evaluate(() => window.__printJobs.splice(0));
@@ -243,6 +244,136 @@ async function printVariants(page) {
   console.log("PASS Print dialog Variant selector, live not-fitted preview crosses, and clean reopen");
 }
 
+function inspectPdf(bytes) {
+  const buf = Buffer.from(bytes), raw = buf.toString("latin1");
+  let searchable = false;
+  const re = /(\d+) 0 obj\n(<<[\s\S]*?>>)\nstream\n/g;
+  for (let m; (m = re.exec(raw)); ) {
+    const dict = m[2], lenMatch = /\/Length\s+(\d+)/.exec(dict);
+    if (!lenMatch) continue;
+    const start = re.lastIndex, len = Number(lenMatch[1]);
+    const slice = buf.subarray(start, start + len);
+    re.lastIndex = start + len;
+    let streamText = "";
+    if (/\/Filter\s+\/FlateDecode\b/.test(dict)) {
+      try { streamText = zlib.inflateSync(slice).toString("latin1"); } catch { continue; }
+    } else streamText = slice.toString("latin1");
+    if (/\b3 Tr\b/.test(streamText)) searchable = true;
+  }
+  return {
+    head: raw.slice(0, 5),
+    eof: /%%EOF\s*$/.test(raw.slice(-32)),
+    ocProperties: raw.includes("/OCProperties"),
+    popupNotes: /\/Subtype\s+\/Text\b/.test(raw),
+    links: /\/Subtype\s+\/Link\b/.test(raw),
+    searchable
+  };
+}
+
+async function smartPdfDialog(page) {
+  // Confirm no notebook preference is enabled.
+  const notebookPref = await page.evaluate(() => globalThis.WafflePrefs?.get?.("labs.notebook"));
+  assert.equal(notebookPref, undefined, "no labs.notebook preference required");
+
+  await page.evaluate(() => {
+    window.__exportedPdfs = [];
+    window.WaffleHost.exportFile = async (name, bytes) => {
+      const u8 = bytes instanceof Uint8Array ? bytes : new TextEncoder().encode(String(bytes));
+      let bin = "";
+      for (let i = 0; i < u8.length; i += 8192) bin += String.fromCharCode(...u8.subarray(i, i + 8192));
+      window.__exportedPdfs.push({name, b64: btoa(bin)});
+      return true;
+    };
+  });
+
+  const exportOne = async d => {
+    await page.evaluate(() => { window.__exportedPdfs.length = 0; });
+    await d.locator(".ui-dialog-actions").getByRole("button", {name: "Export PDF…", exact: true}).click();
+    await page.waitForFunction(() => window.__exportedPdfs.length >= 1 && /^Exported /.test(document.querySelector("dialog.print-dialog[open] .print-status")?.textContent || ""), null, {timeout: 20000});
+    const file = await page.evaluate(() => window.__exportedPdfs.pop());
+    assert.match(file.name, /\.pdf$/);
+    const info = inspectPdf(Buffer.from(file.b64, "base64"));
+    assert.equal(info.head, "%PDF-");
+    assert.ok(info.eof, "exported PDF ends with %%EOF");
+    return info;
+  };
+
+  // Open Export PDF dialog: all three Smart PDF controls are visible and checked by default.
+  await page.evaluate(() => WaffleNavHost.act("export-pdf"));
+  const d = page.locator("dialog.print-dialog[open]");
+  await d.waitFor();
+  await d.locator(".print-thumb img").first().waitFor();
+
+  const linksCheck = d.getByLabel("Links and bookmarks (Smart PDF)", {exact: true});
+  const layersCheck = d.getByLabel("Viewer layers", {exact: true});
+  const notesCheck = d.getByLabel("Part property notes", {exact: true});
+  const searchCheck = d.getByLabel("Searchable text", {exact: true});
+
+  assert.equal(await linksCheck.isChecked(), true, "Links and bookmarks defaults on");
+  assert.equal(await layersCheck.isChecked(), true, "Viewer layers defaults on");
+  assert.equal(await notesCheck.isChecked(), true, "Part property notes defaults on");
+  assert.equal(await searchCheck.isChecked(), true, "Searchable text defaults on");
+
+  // Default export includes all Smart PDF structures.
+  let info = await exportOne(d);
+  assert.equal(info.ocProperties, true, "default export includes /OCProperties");
+  assert.equal(info.popupNotes, true, "default export includes /Subtype /Text");
+  assert.equal(info.links, true, "default export includes /Subtype /Link");
+  assert.equal(info.searchable, true, "default export includes 3 Tr searchable text");
+
+  // Unchecking "Links and bookmarks (Smart PDF)" must keep "Part property notes" checked AND effective.
+  await linksCheck.uncheck();
+  assert.equal(await notesCheck.isChecked(), true, "Part property notes stays visually checked when links are unchecked");
+  info = await exportOne(d);
+  assert.equal(info.links, false, "unchecking links suppresses /Subtype /Link");
+  assert.equal(info.popupNotes, true, "Part property notes remains effective when links are unchecked");
+  assert.equal(info.ocProperties, true, "Viewer layers remains effective when links are unchecked");
+  assert.equal(info.searchable, true, "Searchable text remains effective when links are unchecked");
+  await linksCheck.check();
+
+  // Unchecking "Viewer layers" removes /OCProperties while keeping notes and searchable text.
+  await layersCheck.uncheck();
+  info = await exportOne(d);
+  assert.equal(info.ocProperties, false, "unchecking Viewer layers removes /OCProperties");
+  assert.equal(info.popupNotes, true, "unchecking Viewer layers keeps /Subtype /Text");
+  assert.equal(info.searchable, true, "unchecking Viewer layers keeps 3 Tr");
+  await layersCheck.check();
+
+  // Unchecking "Part property notes" removes /Subtype /Text while keeping layers, links, and searchable text.
+  await notesCheck.uncheck();
+  info = await exportOne(d);
+  assert.equal(info.popupNotes, false, "unchecking Part property notes removes /Subtype /Text");
+  assert.equal(info.ocProperties, true, "unchecking Part property notes keeps /OCProperties");
+  assert.equal(info.links, true, "unchecking Part property notes keeps /Subtype /Link");
+  assert.equal(info.searchable, true, "unchecking Part property notes keeps 3 Tr");
+  await notesCheck.check();
+
+  // Unchecking "Searchable text" removes 3 Tr while keeping layers, notes, and links.
+  await searchCheck.uncheck();
+  info = await exportOne(d);
+  assert.equal(info.searchable, false, "unchecking Searchable text removes 3 Tr");
+  assert.equal(info.ocProperties, true, "unchecking Searchable text keeps /OCProperties");
+  assert.equal(info.popupNotes, true, "unchecking Searchable text keeps /Subtype /Text");
+  assert.equal(info.links, true, "unchecking Searchable text keeps /Subtype /Link");
+  await searchCheck.check();
+
+  await page.evaluate(() => {
+    for (const x of document.querySelectorAll("dialog[open]")) x.close();
+    delete window.WaffleHost.exportFile;
+  });
+
+  // Print dialog also displays all three Smart PDF checkboxes checked by default.
+  await page.evaluate(() => WaffleNavHost.act("print"));
+  const pd = page.locator("dialog.print-dialog[open]");
+  await pd.waitFor();
+  await pd.locator(".print-thumb img").first().waitFor();
+  assert.equal(await pd.getByLabel("Viewer layers", {exact: true}).isChecked(), true);
+  assert.equal(await pd.getByLabel("Part property notes", {exact: true}).isChecked(), true);
+  assert.equal(await pd.getByLabel("Searchable text", {exact: true}).isChecked(), true);
+  await page.evaluate(() => { for (const x of document.querySelectorAll("dialog[open]")) x.close(); });
+  console.log("PASS Print / Export PDF dialog Smart PDF checkboxes independently control layers, pop-up notes, and searchable text");
+}
+
 module.exports = async function printUnify(browser) {
   const page = await browser.newPage({viewport: {width: 1440, height: 900}, deviceScaleFactor: 2, reducedMotion: "reduce"});
   const errors = [];
@@ -262,6 +393,7 @@ module.exports = async function printUnify(browser) {
     await comparison(page);
     await filePrint(page);
     await printVariants(page);
+    await smartPdfDialog(page);
     assert.deepEqual(errors, []);
   } finally { await page.close(); }
 };

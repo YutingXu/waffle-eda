@@ -1433,7 +1433,7 @@ globalThis.WafflePrint = (() => {
       }};
   }
   function exportPDF(project, options={}) {
-    const pending=prepareNotebook(project,options.documents,options.resolveAsset,{includeNotes:options.includeNotes});
+    const pending=prepareNotebook(project,options.documents,options.resolveAsset);
     return pending ? pending.then(()=>build(project,options).bytes()) : build(project,options).bytes();
   }
   Object.assign(PDF, {recorder, svg, export: exportPDF});
@@ -1530,7 +1530,7 @@ globalThis.WafflePrint = (() => {
       : (globalThis.WaffleVariants?.find?.(project, project.activeVariant)?.id ?? "");
     const {variant: _savedVariant, ...saved} = remembered || {};
     void _savedVariant;
-    const o = {...DEFAULTS, attachments:true, ...saved, includeProject:false, documents: docs.map(d => d.id), parameters: {...(saved.parameters || {})}};
+    const o = {...DEFAULTS, attachments:true, ...saved, properties: remembered?.properties ?? (remembered?.links ?? DEFAULTS.links), includeProject:false, documents: docs.map(d => d.id), parameters: {...(saved.parameters || {})}};
     if (variants.length) o.variant = initialVariant;
     const d = el("dialog", null, "work-dialog ui-dialog print-dialog"); d.setAttribute("aria-label", how.mode === "pdf" ? "Export PDF" : "Print");
     d.dataset.printTarget = "";
@@ -1587,10 +1587,11 @@ globalThis.WafflePrint = (() => {
     const archive=check("Attach portable project ZIP",false,v=>{o.includeProject=v;});
     archive.firstChild.disabled=!providers.acquireSavedExportSnapshot;
     archive.title=archive.firstChild.disabled ? "Requires a saved portable project snapshot." : "Pages, BOM, netlist and ZIP use the same saved project.";
-    section("Smart PDF",check("Viewer layers",o.viewerLayers,v=>{o.viewerLayers=v;}),
+    section("Smart PDF",check("Viewer layers",o.viewerLayers !== false,v=>{o.viewerLayers=v;}),
       choice("Schematic notes",[["sheet","Sheet print setting"],["yes","Include"],["no","Exclude"]],
         o.includeNotes==null ? "sheet" : o.includeNotes ? "yes" : "no",v=>{o.includeNotes=v==="sheet" ? undefined : v==="yes";}),
-      check("Part property notes",o.properties ?? o.links,v=>{o.properties=v;}),
+      check("Part property notes",o.properties,v=>{o.properties=v;}),
+      check("Searchable text",o.searchable !== false,v=>{o.searchable=v;}),
       check("Attach whole-project BOM and netlist",o.attachments,v=>{o.attachments=v;}),archive);
     // review-comments: comment pins stay out of outputs unless chosen here; the module loads on demand.
     const needComments = () => { if (o.comments && !globalThis.WaffleReviewComments) globalThis.WaffleLazy?.need?.("WaffleReviewComments").then(() => changed(), () => {}); };
