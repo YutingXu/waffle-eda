@@ -862,6 +862,11 @@ globalThis.WaffleUndoStore = (() => {
   // (lengthTuning.meanders: which tracks a tuning pattern owns, read by length tuning alone; the
   // copper is in the items). outer still counts them. A reader they cannot reach subtracts them,
   // so a meander commit costs the tracks it changed and not a whole-board pass.
+  // sourceFill counts the outer records that only set or clear a board's imported-copper flag
+  // (pcbDrawing.sourceFill: whether the stored copper is the source file's own fill, read with the
+  // poured regions). outer still counts them. A reader that reaches the flag through the board's
+  // copper alone counts them as a copper change, so the first Repour All of an imported board (it
+  // clears the flag) costs that reader the copper and not every object.
   let jlog = [], jbase = 0, floor = 0, quiet = false, outer = 0, libraryVersion = 0;
   let cleanFolder = null;
   // parameterVersion: project parameters alone (sheet fields, title blocks, board strings read them; rules,
@@ -891,7 +896,8 @@ globalThis.WaffleUndoStore = (() => {
   }
   function jot(doc, ref, was, present, next) {
     if (isObj(ref)) {
-      jlog.push([doc,ref,was?.table?{table:true,id:was.id}:was,present]);
+      // [document, item, its value before (undefined: absent), present after, its value after]
+      jlog.push([doc,ref,was?.table?{table:true,id:was.id}:was,present,next?.table?{table:true,id:next.id}:next]);
       // A part on another sheet or board can determine whether its linked body is fitted.
       if (ref.kind === "part" || partValue(was) || partValue(next)) assemblyVersion++;
       if (doc.kind === "schematic" && sheetTreeValue(was) !== sheetTreeValue(next)) sheetTreeVersion++;
@@ -910,7 +916,7 @@ globalThis.WaffleUndoStore = (() => {
   }
   function bumpDocument(doc, key, top) {
     let v = docVersions.get(doc);
-    if (!v) { v = {items: 0, outer: 0, pours: 0, meanders: 0, keys: null}; docVersions.set(doc, v); }
+    if (!v) { v = {items: 0, outer: 0, pours: 0, meanders: 0, sourceFill: 0, keys: null}; docVersions.set(doc, v); }
     v[key]++;
     // Which of the document's own fields the outer records changed (rules, stackup, rooms, outline …):
     // a reader that depends on some of them alone compares these (documentKeyVersions).
@@ -936,6 +942,7 @@ globalThis.WaffleUndoStore = (() => {
       if (d) {
         bumpDocument(d, pour ? "pours" : "outer", pour ? null : n.path === "" ? r.key : n.path.split(".", 1)[0]);
         if (!pour && meanderRecord(r)) bumpDocument(d, "meanders");
+        if (!pour && r.t === "k" && n.path === "pcbDrawing" && r.key === "sourceFill") bumpDocument(d, "sourceFill");
       }
       else if (n.path === "library") {
         libraryVersion++;
@@ -959,6 +966,7 @@ globalThis.WaffleUndoStore = (() => {
   function versionsOf(doc) {
     const v = docVersions.get(doc);
     return {seq: jend(), floor, items: v?.items ?? 0, outer: v?.outer ?? 0, pours: v?.pours ?? 0, meanders: v?.meanders ?? 0,
+      sourceFill: v?.sourceFill ?? 0,
       project: projectVersion, parameters: parameterVersion, library: libraryVersion, assembly: assemblyVersion};
   }
   // Scope non-item dependencies without scanning a project. A prior sequence below
@@ -1067,7 +1075,8 @@ globalThis.WaffleUndoStore = (() => {
   // copy of the board to compare with): {seq, sides: [{item, was, now, present}]}.
   //   item     the live object
   //   was      its value at `since` (as recorded: JSON text, or {table, id} for a table), undefined when absent then
-  //   now      its recorded value at seq (the shadow's, which a drag preview does not move), undefined when absent now
+  //   now      its recorded value at seq (as the journal's last record of it left it, which a drag preview
+  //            does not move), undefined when absent now
   // sides is null when the journal cannot say (a gap, more than `limit` items, an unrecorded edit).
   function recordedSides(doc, since, limit = 2000) {
     if (dirty || scope || quiet) return {seq: null, sides: null};
@@ -1075,28 +1084,18 @@ globalThis.WaffleUndoStore = (() => {
     if (!root || since == null || since < floor || since > seq) return {seq, sides: null};
     const first = new Map();
     for (let k = since - jbase; k < jlog.length; k++) {
-      const [d, ref, was, present] = jlog[k];
+      const [d, ref, was, present, next] = jlog[k];
       if (d !== doc) continue;
       const e = first.get(ref);
-      if (e) e.present = present;
+      // The last record of an item says whether it is there now, and with what value.
+      if (e) { e.present = present; e.now = present ? next : undefined; }
       else {
         if (first.size >= limit) return {seq, sides: null};
-        first.set(ref, {item: ref, was, now: undefined, present});
+        first.set(ref, {item: ref, was, now: present ? next : undefined, present});
       }
     }
-    if (!first.size) return {seq, sides: []};
-    const docs = root.kids.get("documents"), at = docs?.refs ? docs.refs.indexOf(doc) : -1, items = at < 0 ? null : docs.vals[at]?.kids?.get("items");
-    if (!items?.refs) return {seq, sides: null};
     const sides = [];
-    for (const e of first.values()) {
-      if (e.present) {
-        const i = indexOf(items, e.item);
-        if (i < 0) return {seq, sides: null};
-        const v = items.vals[i];
-        e.now = v?.table ? {table: true, id: v.id} : v;
-      }
-      if (e.was !== undefined || e.present) sides.push(e);
-    }
+    for (const e of first.values()) if (e.was !== undefined || e.present) sides.push(e);
     return {seq, sides};
   }
   // As changed(): an unrecorded edit is recorded first.

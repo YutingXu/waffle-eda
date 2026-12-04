@@ -59,7 +59,7 @@ SESSION = re.compile(r"^(route-(arc|autoshrink|back|bend|conflict|gloss-effort|l
                      r"|rotate-c|move-object|move-corner-mode|move-properties|swap-components-origin|swap-variant-back|close-dialog|view3d-|grid-(next|prev)$|context-menu$)")
 # Toggles: their menu item must show a check mark (data-checkable or role=menuitemcheckbox).
 TOGGLES = {"grid", "smart-guides", "sch-hop-overs", "hud", "snap-object", "drc-markers", "timing-vision", "timing-vision-live", "drc-online", "cross-select",
-           "dfa-live", "pour-live", "z-clearance-overlay", "rooms-show", "net-colours", "unrouted", "drag-reroute-toggle", "designators-follow",
+           "dfa-live", "pour-live", "z-clearance-overlay", "rooms-show", "net-colours", "unrouted", "drag-reroute-toggle", "route-corridor", "designators-follow",
            "sch-auto-increment", "messages", "toggle-left", "toggle-right", "nets-panel", "pcb-list", "scripting-console", "library-panel", "query-panel",
            "navigator-panel", "calculators", "gerber-overlay"}
 # Altium default shortcuts for actions that have one in Altium (PCB and schematic editors).

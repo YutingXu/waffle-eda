@@ -150,6 +150,38 @@ for (const [description, step, expected] of preparation) {
 console.log("GPU preparation yields to input and waits once for the final folder Save");
 
 {
+  // A page that never offers an idle interval (an animation that keeps drawing in WebKit, a saturated
+  // headless browser): the wait for one is bounded, and a camera gesture or a drag still defers it.
+  const jobs = new Map(), canvas = {isConnected: true, parentNode: {}}, view = {canvas, cache: {doc: board}, repaint() { paints++; }};
+  let next = 0, clock = 1000, contexts = 0, paints = 0, dragging = null;
+  const local = vm.createContext({
+    Waffle, WaffleGeometryCurves, WafflePCBAppearance,
+    performance: {now: () => clock},
+    WaffleCanvasGPUPref: {decision: () => ({use: true})},
+    WafflePower: {visible: () => true, onChange() {}},
+    WaffleIdle: {idle(run) { jobs.set(++next, run); return next; }, cancel(id) { jobs.delete(id); }},
+    WaffleNavHost: {folderProject: () => null, panes: () => [{canvas, docId: board.id}], on: () => () => {}, drag: () => dragging},
+    WebGL2RenderingContext() {},
+    document: {createElement() { return {style: {}, setAttribute() {}, getContext() { contexts++; return null; }}; }},
+  });
+  vm.runInContext(gpuCode, local);
+  const render = gesture => assert.equal(local.WaffleCanvasGPU.render(view, board, new Map(), {reuseBase: true}, gesture), false);
+  const overdue = () => { assert.equal(jobs.size, 1); const [id, run] = jobs.entries().next().value; jobs.delete(id); run({didTimeout: true}); };
+  const expect = (label, queued, made) => assert.deepEqual([jobs.size, contexts, paints], [queued, made, made], label);
+  render(); overdue(); clock += 2000; overdue(); clock += 3900; overdue();
+  expect("overdue callbacks wait for idle time inside the bound", 1, 0);
+  clock += 200; render(true); overdue();
+  expect("past the bound a camera gesture still defers preparation", 1, 0);
+  clock += 299; overdue();
+  expect("the gesture has only just ended", 1, 0);
+  clock += 2; dragging = {}; overdue(); dragging = null;
+  expect("a drag defers it too", 1, 0);
+  overdue();
+  expect("then the next overdue callback prepares the renderer", 0, 1);
+  console.log("GPU preparation does not wait for idle time without end");
+}
+
+{
   // This is an editor's committed geometry read. Deliberately give its ink a
   // different width and endpoint from the authored renderer input.
   const track = {id: "t", kind: "track", layer: "Top", width: .9, points: [[0,0],[1,0]]};
