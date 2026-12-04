@@ -365,4 +365,54 @@ assert.throws(()=>S.validate({version:2,contour:[]}),/Invalid board shape/);
   const acc={kind:"track",points:[[1,2],[8,2]]};A.moveItem(acc,6,-3);A.moveItem(acc,0,0);
   assert.deepEqual(acc.points,[[7,-1],[14,-1]],"a one-shot move keeps its first delta");
 }
+
+// Cutout editing helpers: analyzeCircle, replaceCutout, removeCutout + cutoutRegions, cutoutProblem.
+{
+  const board=S.rect({x:0,y:40,width:60,height:40});
+  const c1=S.circle(8,[15,20]).contour;
+  const c1OneArc=[S.arc([15,20],4,0,0,false)];
+  const r1=S.rect({x:30,y:30,width:10,height:8}).contour;
+  const r2=S.rect({x:45,y:25,width:8,height:6}).contour;
+  // analyzeCircle recognises 1-arc and 2-arc full circles (either winding) and rejects non-circles.
+  assert.deepEqual(S.analyzeCircle(c1),{center:[15,20],r:4,diameter:8});
+  assert.deepEqual(S.analyzeCircle(S.orient(c1,false)),{center:[15,20],r:4,diameter:8});
+  assert.deepEqual(S.analyzeCircle(c1OneArc),{center:[15,20],r:4,diameter:8});
+  assert.equal(S.analyzeCircle(r1),null,"rectangle is not a circle");
+  assert.equal(S.analyzeCircle([S.arc([15,20],4,0,180,true)]),null,"half arc is not a full circle");
+  assert.equal(S.analyzeCircle([S.arc([15,20],4,0,180,true),S.arc([16,20],4,180,0,true)]),null,"offset centers rejected");
+  assert.equal(S.analyzeCircle([S.arc([15,20],4,0,180,true),S.arc([15,20],4,180,0,false)]),null,"opposite winding rejected");
+  // replaceCutout orients CW, drops stale cutoutRegions[i], keeps other cutoutRegions.
+  const dummyReg=c=>({version:1,contour:c,cutouts:[],sig:S.signature(S.flattenContour(c))});
+  let s=S.addCutout(S.addCutout(board,r1),r2);
+  s={...s,cutoutRegions:{0:dummyReg(s.cutouts[0]),1:dummyReg(s.cutouts[1])}};
+  const replaced=S.replaceCutout(s,0,c1);
+  assert.ok(S.signedArea(replaced.cutouts[0])>0,"replaceCutout orients CW");
+  assert.equal(replaced.cutoutRegions[0],undefined,"replaced cutout drops its stale region");
+  assert.ok(replaced.cutoutRegions[1],"other cutout region preserved");
+  assert.throws(()=>S.replaceCutout(s,5,c1),/No such cutout/);
+  // removeCutout shifts higher cutoutRegions indices and deletes empty cutoutRegions.
+  const rm0=S.removeCutout(s,0);
+  assert.equal(rm0.cutouts.length,1);
+  assert.ok(rm0.cutoutRegions[0]&&!rm0.cutoutRegions[1],"cutoutRegions index shifted down");
+  const rmLast=S.removeCutout(rm0,0);
+  assert.equal(rmLast.cutouts.length,0);
+  assert.equal(rmLast.cutoutRegions,undefined,"empty cutoutRegions deleted");
+  // cutoutProblem edge cases.
+  assert.equal(S.cutoutProblem(board,r1),null,"valid cutout inside board");
+  assert.match(S.cutoutProblem(board,[]),/no area/);
+  assert.match(S.cutoutProblem(board,[S.line([10,10],[20,10]),S.line([20,10],[10,10])]),/no area/);
+  assert.match(S.cutoutProblem(board,S.rect({x:70,y:20,width:5,height:5}).contour),/inside the board outline/);
+  assert.match(S.cutoutProblem(board,S.rect({x:55,y:20,width:10,height:6}).contour),/cross or touch/);
+  assert.match(S.cutoutProblem(board,S.rect({x:0,y:20,width:10,height:6}).contour),/cross or touch/);
+  assert.match(S.cutoutProblem(board,S.fromPolygon([[10,10],[20,20],[20,10],[10,20]]).contour),/cross or touch itself/);
+  const withR1=S.addCutout(board,r1);
+  assert.match(S.cutoutProblem(withR1,S.rect({x:35,y:28,width:10,height:6}).contour),/cross or touch/);
+  assert.match(S.cutoutProblem(withR1,S.rect({x:32,y:28,width:4,height:4}).contour),/inside the board outline and outside other cutouts/);
+  assert.match(S.cutoutProblem(withR1,S.rect({x:28,y:32,width:14,height:12}).contour),/enclose another cutout/);
+  // Replacing cutout 0 in place succeeds even though new rect overlaps old rect 0.
+  assert.equal(S.cutoutProblem(withR1,S.rect({x:31,y:30,width:10,height:8}).contour,0),null,"ignoreIndex allows editing cutout in place");
+  // Pre-existing misplaced cutout elsewhere is tolerated when adding a valid cutout.
+  const preBad={...board,cutouts:[S.orient(S.rect({x:80,y:20,width:5,height:5}).contour,false)]};
+  assert.equal(S.cutoutProblem(preBad,r1),null,"tolerates pre-existing misplaced cutout elsewhere");
+}
 console.log("board-shape tests passed");

@@ -11,7 +11,7 @@ globalThis.WaffleEditorWorkflows = (() => {
     "autoroute-connection":"WaffleAutorouter","autoroute-component":"WaffleAutorouter","autoroute-area":"WaffleAutorouter",fanout:"WaffleAutorouter",
     "library-panel":"WaffleLibrary","library-place":"WaffleLibrary","library-sources":"WaffleLibrary","footprint-wizard":"WaffleLibrary","footprint-editor":"WaffleLibrary","symbol-editor":"WaffleLibrary",
     "edit-footprint":"WaffleLibrary","edit-symbol":"WaffleLibrary","component-new":"WaffleLibrary","symbol-wizard":"WaffleSymbolWizard"};
-  const boardShapeTabs={"board-shape":"define","board-dimensions":"dims","board-wizard":"wizard","import-dxf":"import","export-dxf":"export"};
+  const boardShapeTabs={"board-shape":"define","board-dimensions":"dims","board-cutouts":"cutouts","board-wizard":"wizard","import-dxf":"import","export-dxf":"export"};
   const boardActions=new Set(["step","blocks","connectivity","stackup","import-stackup","import-rules","logo","viaStack","viaTemplates","fabProfiles","rule-sets","via-stubs","length","autoroute","autoroute-all","autoroute-net","autoroute-connection","autoroute-component","autoroute-area","fanout"]);
   async function importStackup(ctx,file){
     try{

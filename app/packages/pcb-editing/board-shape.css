@@ -8,6 +8,9 @@
 .bsh-cad-frame {flex:1 1 auto;min-height:210px;display:grid;place-items:center;padding:var(--s-8)}
 .bsh-svg {width:100%;height:auto;max-height:42vh;display:block}
 .bsh-board {fill:color-mix(in srgb,var(--canvas-bg) 74%,var(--ok-mark));stroke:var(--ok-mark);stroke-width:1.8;stroke-linejoin:round}
+.bsh-cutout-sel {fill:color-mix(in srgb,var(--accent) 18%,transparent);stroke:var(--accent);stroke-width:2;stroke-linejoin:round}
+.bsh-cutout-new {fill:color-mix(in srgb,var(--accent) 14%,transparent);stroke:var(--accent);stroke-width:1.8;stroke-dasharray:5 3;stroke-linejoin:round}
+.bsh-cutout-bad {fill:color-mix(in srgb,var(--danger) 16%,transparent);stroke:var(--danger);stroke-width:2;stroke-dasharray:4 3;stroke-linejoin:round}
 .bsh-line {fill:none;stroke:var(--accent);stroke-width:1.4}
 .bsh-hole {fill:var(--canvas-bg);stroke:var(--muted);stroke-width:1.2}
 .bsh-gap {fill:none;stroke:var(--danger);stroke-width:2}
@@ -21,8 +24,13 @@
 .bsh-def-rows .ui-prop-row {grid-template-columns:124px minmax(0,1fr);align-items:center;min-block-size:0}
 .bsh-def-rows .ui-switch-row {display:flex;align-items:center;justify-content:space-between;min-block-size:var(--ctl-h);font-size:var(--fs-12)}
 .bsh-sec {display:flex;flex-direction:column;gap:var(--s-4);padding-block-start:var(--s-8);border-block-start:1px solid var(--soft)}
+.bsh-cutouts-top {padding-block-start:0;border-block-start:0}
 .bsh-sec-hd {display:flex;align-items:center;justify-content:space-between;gap:var(--s-6);font-size:var(--fs-11);font-weight:var(--fw-semibold);color:var(--muted)}
 .bsh-sec-hd > span:first-child {text-transform:uppercase;letter-spacing:.04em}
+.bsh-sec-acts {display:flex;align-items:center;gap:var(--s-4)}
+.bsh-cutout-list {max-height:168px;overflow:auto}
+.bsh-draw-row {display:flex;flex-wrap:wrap;align-items:center;gap:var(--s-6);margin-block-start:var(--s-4)}
+.bsh-notice-box:empty {display:none}
 .bsh-kv .ui-prop-row {grid-template-columns:auto minmax(0,1fr);align-items:center;min-block-size:0;padding-block:var(--s-2);border-block-end:1px solid var(--soft)}
 .bsh-kv .ui-prop-row:last-child {border-block-end:0}
 .bsh-kv .ui-prop-row > :first-child {font-size:var(--fs-11)}
@@ -70,6 +78,7 @@
 #inspector .bsh-section .bsh-corner .bsh-num {width:52px}
 #inspector .bsh-section .bsh-row {gap:var(--s-4);margin:var(--s-4) 0 var(--s-6)}
 #inspector .bsh-section .bsh-sub {margin:var(--s-8) 0 var(--s-4)}
+#inspector .bsh-section .bsh-cutout-list {max-height:140px}
 @container ui-tool (max-width:719px) {
   .bsh-preview {min-height:180px}
   .bsh-svg {max-height:24vh}

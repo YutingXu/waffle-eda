@@ -22,6 +22,52 @@ globalThis.WaffleBoardShapeUI = (() => {
   function svIn(doc, tag, attrs) { const n = (doc || document).createElementNS(SVGNS, tag); for (const [k, v] of Object.entries(attrs || {})) n.setAttribute(k, v); return n; }
   const buttonIn = (doc, text, act, cls, title) => WaffleUI.nativeButton(text, act, cls, title, {doc: doc || document});
   const button = (text, act, cls, title) => buttonIn(document, text, act, cls, title);
+  function iconBtnIn(doc, icon, label, run, size = "sm") {
+    const d = doc || document;
+    const b = elIn(d, "button", null, "ui-icon-button", {type: "button", "aria-label": label, title: label, "data-size": size});
+    const svg = svIn(d, "svg", {class: "icon", "aria-hidden": "true"});
+    svg.append(svIn(d, "use", {href: "#i-" + icon}));
+    b.append(svg);
+    b.onclick = e => { e.stopPropagation(); run(e); };
+    return b;
+  }
+  function noticeIn(doc, text, tone = "info") {
+    const d = doc || document;
+    const box = elIn(d, "div", null, "ui-notice bsh-warn", {"data-tone": tone});
+    box.append(elIn(d, "span", null, "ui-dot", {"data-tone": tone, "aria-hidden": "true"}), elIn(d, "div", text, "ui-notice-text"));
+    return box;
+  }
+  function describeCutout(contour, u) {
+    const b = contourBounds(contour), w = b[2] - b[0], h = b[3] - b[1], a = Math.abs(Shape.signedArea(contour));
+    const circ = editing().analyzeCircle(contour);
+    if (circ) return {kind: "circle", label: "Circle", bounds: b, width: w, height: h, area: a, circle: circ, rect: null, detail: "Ø " + u.fmt(circ.diameter) + " · " + u.area(a)};
+    const rc = editing().analyze({contour});
+    if (rc) {
+      const cs = Object.values(rc.corners);
+      const allSharp = cs.every(c => c.style === "sharp");
+      const allRad = cs.every(c => c.style === "radius" && Math.abs(c.size - cs[0].size) <= 1e-4);
+      const allChamf = cs.every(c => c.style === "chamfer" && Math.abs(c.size - cs[0].size) <= 1e-4);
+      const isSlot = allRad && Math.abs(cs[0].size - Math.min(w, h) / 2) <= 1e-4;
+      const kind = allSharp ? "rect" : isSlot ? "slot" : "rounded";
+      const label = allSharp ? "Rectangle" : isSlot ? "Slot" : allChamf ? "Chamfered rect" : "Rounded rect";
+      return {kind, label, bounds: b, width: w, height: h, area: a, circle: null, rect: rc, detail: u.fmt(w) + " × " + u.fmt(h) + " · " + u.area(a)};
+    }
+    return {kind: "polygon", label: "Polygon", bounds: b, width: w, height: h, area: a, circle: null, rect: null, detail: u.fmt(w) + " × " + u.fmt(h) + " · " + u.area(a)};
+  }
+  function buildCutoutContour(kind, p, doc, corners) {
+    if (kind === "circle") {
+      if (!(p.diameter > 0)) throw Error("Diameter must be positive.");
+      return Shape.circle(p.diameter, fromUser(doc, [p.cx, p.cy])).contour;
+    }
+    const ll = fromUser(doc, [p.x, p.y]);
+    if (kind === "rect") return Shape.rect({x: ll[0], y: ll[1], width: p.width, height: p.height}).contour;
+    if (kind === "slot") {
+      const r = Math.min(p.width, p.height) / 2, c = {style: "radius", size: r};
+      return Shape.rect({x: ll[0], y: ll[1], width: p.width, height: p.height, corners: {bl: c, br: c, tr: c, tl: c}}).contour;
+    }
+    const r = Math.max(0, p.radius || 0), c = {style: r > 0 ? "radius" : "sharp", size: r};
+    return Shape.rect({x: ll[0], y: ll[1], width: p.width, height: p.height, corners: corners || {bl: c, br: c, tr: c, tl: c}}).contour;
+  }
   function ensureCss() {
     if (typeof document === "undefined" || !document.head || document.querySelector?.('link[href="packages/pcb-editing/board-shape.css"]')) return;
     const l = document.createElement("link"); l.rel = "stylesheet"; l.href = "packages/pcb-editing/board-shape.css"; document.head.append(l);
@@ -88,7 +134,15 @@ globalThis.WaffleBoardShapeUI = (() => {
     const vx = b[0] - m, vy = b[1] - m, vw = w + 2 * m, vh = h + 2 * m;
     const svg = svIn(d, "svg", {viewBox: [vx, vy, vw, vh].map(v => +v.toFixed(4)).join(" "), class: "bsh-svg", role: "img", "aria-label": o.label || "Board shape preview", preserveAspectRatio: "xMidYMid meet"});
     const f = v => +v.toFixed(Math.max(0, Math.min(6, 4 - Math.floor(Math.log10(Math.max(w, h))))));
-    if (o.shape) svg.append(svIn(d, "path", {class: "bsh-board", d: [o.shape.contour, ...(o.shape.cutouts || [])].map(c => svgPath(c, f) + "Z").join(""), "fill-rule": "evenodd", "vector-effect": "non-scaling-stroke"}));
+    if (o.shape) {
+      svg.append(svIn(d, "path", {class: "bsh-board", d: [o.shape.contour, ...(o.shape.cutouts || [])].map(c => svgPath(c, f) + "Z").join(""), "fill-rule": "evenodd", "vector-effect": "non-scaling-stroke"}));
+      if (Number.isInteger(o.highlightCutout) && o.shape.cutouts?.[o.highlightCutout]) {
+        svg.append(svIn(d, "path", {class: "bsh-cutout-sel", d: svgPath(o.shape.cutouts[o.highlightCutout], f) + "Z", "vector-effect": "non-scaling-stroke"}));
+      }
+    }
+    for (const cand of o.candidates || (o.candidate ? [{contour: o.candidate, invalid: o.candidateInvalid}] : [])) {
+      if (cand?.contour?.length) svg.append(svIn(d, "path", {class: cand.invalid ? "bsh-cutout-bad" : "bsh-cutout-new", d: svgPath(cand.contour, f) + "Z", "vector-effect": "non-scaling-stroke"}));
+    }
     for (const p of o.paths || []) svg.append(svIn(d, "path", {class: "bsh-line", d: p.d, "vector-effect": "non-scaling-stroke"}));
     for (const hl of o.holes || []) svg.append(svIn(d, "circle", {class: "bsh-hole", cx: f(hl.x), cy: f(hl.y), r: f(hl.d / 2), "vector-effect": "non-scaling-stroke"}));
     for (const g of o.gaps || []) {
@@ -165,7 +219,39 @@ globalThis.WaffleBoardShapeUI = (() => {
       host.append(all);
     }
     if (!params) host.append(elIn(d, "p", "Corner styles apply to rectangular boards. Width and height scale this shape about its lower-left corner.", "bsh-note"));
-    if (shape.cutouts?.length) host.append(elIn(d, "p", shape.cutouts.length + " cutout" + (shape.cutouts.length === 1 ? " keeps its" : "s keep their") + " position when the size changes and move with the board.", "bsh-note"));
+    // Cutouts subsection.
+    const cuts = shape.cutouts || [];
+    const cutSec = elIn(d, "div", null, "bsh-sec bsh-cutouts-sec");
+    const cutHd = elIn(d, "div", null, "bsh-sec-hd");
+    cutHd.append(elIn(d, "span", "Cutouts"), elIn(d, "span", String(cuts.length), "ui-badge"));
+    cutSec.append(cutHd);
+    if (cuts.length) {
+      const list = elIn(d, "div", null, "ui-list bsh-cutout-list", {role: "list", "aria-label": "Board cutouts"});
+      cuts.forEach((c, i) => {
+        const info = describeCutout(c, u);
+        const row = elIn(d, "div", null, "ui-row bsh-cutout-row", {role: "listitem"});
+        const txt = elIn(d, "div", null, "ui-row-text");
+        txt.append(elIn(d, "span", "Cutout " + (i + 1) + " · " + info.label, "ui-row-title"), elIn(d, "span", info.detail, "ui-row-detail"));
+        const acts = elIn(d, "div", null, "ui-row-actions");
+        acts.append(iconBtnIn(d, "delete", "Delete cutout " + (i + 1), () => {
+          try {
+            ctx.edit(() => apply(doc, editing().removeCutout(shape, i), shape.source));
+            opt.after?.();
+            say("Cutout " + (i + 1) + " removed.");
+          } catch (e) { say(e.message); }
+        }));
+        row.append(txt, acts);
+        list.append(row);
+      });
+      cutSec.append(list);
+    }
+    const cutRow = elIn(d, "div", null, "bsh-row");
+    cutRow.append(buttonIn(d, cuts.length ? "Manage cutouts…" : "Add cutout…", () => {
+      if (opt.openCutouts) opt.openCutouts();
+      else globalThis.WaffleNavHost?.act?.("board-cutouts");
+    }));
+    cutSec.append(cutRow);
+    host.append(cutSec);
     // Board origin.
     const o = elIn(d, "div", null, "bsh-origin");
     o.append(elIn(d, "h4", "Board origin", "bsh-sub"), elIn(d, "p", doc.origin ? "At " + u.fmt(doc.origin[0]) + ", " + u.fmt(doc.origin[1]) + " (design coordinates)" : "Design origin (0, 0)", "bsh-note"));
@@ -235,7 +321,7 @@ globalThis.WaffleBoardShapeUI = (() => {
 
         const T = {}, buttons = {}, panels = {};
         let tab = null, pendingTab = 0;
-        const syncFooter = () => { sctx.setFooterHidden(!T[tab]?.action && !message.childNodes.length); };
+        const syncFooter = () => { sctx.setFooterHidden(primary.hidden && !message.childNodes.length); };
         const say = (text, kind) => {
           message.replaceChildren(); message.dataset.kind = kind || "";
           message.className = kind === "error" ? "ui-notice bsh-message" : "ui-status-line bsh-message";
@@ -265,10 +351,16 @@ globalThis.WaffleBoardShapeUI = (() => {
           tab = id;
           for (const k of Object.keys(T)) { buttons[k].setAttribute("aria-selected", String(k === id)); buttons[k].tabIndex = k === id ? 0 : -1; panels[k].hidden = k !== id; }
           if (!T[id].built) { T[id].api = T[id].build(panels[id]) || {}; T[id].built = true; } else T[id].api.show?.();
-          primary.textContent = T[id].action || ""; primary.hidden = !T[id].action; syncPrimary(); say("");
+          syncPrimary(); say("");
         }
         selectTab = select;
-        const syncPrimary = () => { primary.disabled = !!T[tab]?.api?.disabled?.(); };
+        const syncPrimary = () => {
+          const lbl = T[tab]?.api?.actionLabel ? T[tab].api.actionLabel() : (T[tab]?.action || "");
+          primary.textContent = lbl;
+          primary.hidden = !lbl;
+          primary.disabled = !lbl || !!T[tab]?.api?.disabled?.();
+          syncFooter();
+        };
         async function run() { try { const ui=globalThis.WaffleNumericFields;if(ui?.pending(panels[tab]) && !await ui.flush(panels[tab]))return;await T[tab].api.run?.(); } catch (e) { say(e.message, "error"); } syncPrimary(); refreshHead(); }
         const split = panel => { const s = bel("div", null, "ui-split-workspace"), form = bel("div", null, "ui-workspace-controls bsh-form"), view = bel("div", null, "ui-workspace-stage bsh-preview"); s.append(form, view); panel.append(s); return {form, view}; };
         const done = text => { refreshHead(); ctx.refresh?.(); ctx.fit?.(); say(text); };
@@ -370,6 +462,7 @@ globalThis.WaffleBoardShapeUI = (() => {
           analyse();
           return {
             show: analyse,
+            onSelection: analyse,
             disabled: () => !st.result?.shape,
             run() {
               const r = st.result;
@@ -384,11 +477,346 @@ globalThis.WaffleBoardShapeUI = (() => {
         def("dims", "Dimensions & Corners", null, panel => {
           const {form, view} = split(panel);
           const paint = () => {
-            properties(form, {...ctx, doc: live()}, {say: m => say(m, /enter|must|apply|only/i.test(m) ? "error" : ""), after: () => { refreshHead(); paint(); }, beforePick: () => sctx.close()});
+            properties(form, {...ctx, doc: live()}, {say: m => say(m, /enter|must|apply|only/i.test(m) ? "error" : ""), after: () => { refreshHead(); paint(); }, beforePick: () => sctx.close(), openCutouts: () => select("cutouts")});
             preview(view, {shape: current(live()), empty: "The board has no outline.", caption: live().origin ? "Origin marked in the editor at the board origin." : ""});
           };
           paint();
           return {show: paint};
+        });
+
+        // -- Board cutouts ----------------------------------------------------------
+        def("cutouts", "Cutouts", "Add Cutout", panel => {
+          const {form, view} = split(panel);
+          const round2 = v => Math.round(v * 100) / 100;
+          const st = {mode: "edit", selected: 0, addType: "rect", seeded: false, width: 10, height: 6, radius: 1, diameter: 6, x: 0, y: 0, cx: 0, cy: 0, roundStyle: "radius", roundSize: 1, editError: "", editBadContour: null, loadingSources: false};
+          let planned = null; // {contours: [contour...], problem: string|null, note: string}
+
+          function seedDefaults(shape) {
+            if (!shape) return;
+            const b = bounds(shape);
+            if (!b) return;
+            const bw = b[2] - b[0], bh = b[3] - b[1], cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2;
+            const dw = round2(Math.min(10, Math.max(1, bw * 0.25))), dh = round2(Math.min(6, Math.max(1, bh * 0.25)));
+            st.width = dw; st.height = dh; st.radius = round2(Math.min(1, Math.min(dw, dh) / 4));
+            st.diameter = round2(Math.min(6, Math.max(1, Math.min(bw, bh) * 0.25)));
+            const llU = toUser(live(), [cx - dw / 2, cy + dh / 2]);
+            const cU = toUser(live(), [cx, cy]);
+            st.x = llU[0]; st.y = llU[1]; st.cx = cU[0]; st.cy = cU[1];
+            st.seeded = true;
+          }
+
+          function planAdd(shape) {
+            if (!shape) return {contours: [], problem: "The board has no outline yet.", note: ""};
+            if (st.addType === "selection") {
+              if (!globalThis.WaffleBoardShapeSources) {
+                if (!st.loadingSources && globalThis.WaffleLazy?.need) {
+                  st.loadingSources = true;
+                  globalThis.WaffleLazy.need("WaffleBoardShapeSources").then(() => { st.loadingSources = false; if (!closed && tab === "cutouts") paint(); }, err => { st.loadingSources = false; if (!closed && tab === "cutouts") { say(err.message, "error"); paint(); } });
+                }
+                return {contours: [], problem: null, note: "Loading outline tools…"};
+              }
+              const ids = ctx.selection?.() || [];
+              if (!ids.length) return {contours: [], problem: null, note: "Select closed lines, arcs, or a region on the canvas to add as a board cutout."};
+              const set = new Set(ids), input = [];
+              for (const item of live().items) {
+                if (!set.has(item.id)) continue;
+                const segs = WaffleBoardShapeSources.itemSegments(item, {fitArcs: true});
+                if (segs.length) input.push(...segs);
+              }
+              if (!input.length) return {contours: [], problem: "Selected objects contain no lines, arcs, or regions.", note: ""};
+              const res = WaffleBoardShapeSources.chain(input, {tolerance: CHAIN_TOL});
+              const loops = res.loops.filter(l => l.area > 1e-9);
+              if (!loops.length) return {contours: [], problem: "The selected objects do not form a closed loop.", note: ""};
+              const candidates = [];
+              let trial = shape, firstProblem = null;
+              for (const loop of loops) {
+                const prob = editing().cutoutProblem(trial, loop.contour);
+                candidates.push({contour: loop.contour, invalid: !!prob});
+                if (prob) { firstProblem ||= prob; }
+                else trial = editing().addCutout(trial, loop.contour);
+              }
+              return {contours: candidates.filter(c => !c.invalid).map(c => c.contour), candidates, problem: firstProblem, note: ""};
+            }
+            try {
+              const contour = buildCutoutContour(st.addType, st, live());
+              const problem = editing().cutoutProblem(shape, contour);
+              return {contours: problem ? [] : [contour], candidates: [{contour, invalid: !!problem}], problem, note: ""};
+            } catch (e) {
+              return {contours: [], candidates: [], problem: e.message, note: ""};
+            }
+          }
+
+          const runCanvasTool = action => {
+            const h = NH();
+            if (h?.act) h.act(action);
+            else say("Canvas draw tools are unavailable in this build.", "error");
+          };
+
+          function paint() {
+            form.replaceChildren();
+            planned = null;
+            const doc = live(), shape = current(doc, {fitArcs: true});
+            if (!shape) {
+              form.append(noticeIn(tDoc(), "The board has no outline yet. Create a board shape first using Board Wizard or Define from Selection.", "info"));
+              preview(view, {empty: "No board outline."});
+              syncPrimary();
+              return;
+            }
+            const cuts = shape.cutouts || [];
+            if (!st.seeded) seedDefaults(shape);
+            if (!cuts.length) st.mode = "add";
+            else if (st.selected >= cuts.length) st.selected = cuts.length - 1;
+            else if (st.selected < 0) st.selected = 0;
+
+            // Existing cutouts list section.
+            const listSec = bel("div", null, "bsh-sec bsh-cutouts-top");
+            const listHd = bel("div", null, "bsh-sec-hd");
+            const hdLeft = bel("span", "Board Cutouts");
+            const hdRight = bel("div", null, "bsh-sec-acts");
+            hdRight.append(bel("span", String(cuts.length), "ui-badge"));
+            const addIcon = iconBtnIn(tDoc(), "plus", "Add cutout", () => {
+              seedDefaults(shape);
+              st.mode = "add";
+              st.editError = "";
+              st.editBadContour = null;
+              paint();
+            });
+            addIcon.setAttribute("aria-pressed", String(st.mode === "add"));
+            hdRight.append(addIcon);
+            listHd.append(hdLeft, hdRight);
+            listSec.append(listHd);
+
+            if (cuts.length) {
+              const list = bel("div", null, "ui-list bsh-cutout-list", {role: "listbox", "aria-label": "Existing board cutouts"});
+              cuts.forEach((c, i) => {
+                const info = describeCutout(c, u);
+                const selected = st.mode === "edit" && st.selected === i;
+                const row = bel("div", null, "ui-row bsh-cutout-row", {role: "option", tabindex: "0", "aria-selected": String(selected), "data-cutout-index": String(i)});
+                const txt = bel("div", null, "ui-row-text");
+                txt.append(bel("span", "Cutout " + (i + 1) + " · " + info.label, "ui-row-title"), bel("span", info.detail, "ui-row-detail"));
+                const acts = bel("div", null, "ui-row-actions");
+                acts.append(iconBtnIn(tDoc(), "delete", "Delete cutout " + (i + 1), () => {
+                  try {
+                    const cur = current(live());
+                    ctx.edit(() => apply(live(), editing().removeCutout(cur, i), cur.source));
+                    st.editError = "";
+                    st.editBadContour = null;
+                    const rem = (current(live())?.cutouts || []).length;
+                    if (!rem) st.mode = "add";
+                    else st.selected = Math.min(i, rem - 1);
+                    say("Cutout " + (i + 1) + " removed.");
+                    refreshHead();
+                    paint();
+                  } catch (e) { say(e.message, "error"); }
+                }));
+                row.onclick = () => { st.mode = "edit"; st.selected = i; st.editError = ""; st.editBadContour = null; paint(); };
+                row.onkeydown = e => {
+                  if (e.key === "Enter" || e.key === " ") { e.preventDefault(); row.click(); }
+                  else if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); acts.firstChild?.click(); }
+                };
+                row.append(txt, acts);
+                list.append(row);
+              });
+              listSec.append(list);
+            } else {
+              listSec.append(bel("p", "No cutouts on this board yet.", "ui-empty bsh-empty"));
+            }
+
+            // Quick canvas placement tools.
+            const drawRow = bel("div", null, "bsh-draw-row");
+            drawRow.append(
+              bbtn("Draw Rectangle", () => runCanvasTool("board-cutout-rect"), null, "Draw a rectangular board cutout directly on the canvas"),
+              bbtn("Draw Polygon", () => runCanvasTool("board-cutout-poly"), null, "Draw a polygonal board cutout directly on the canvas"),
+              bbtn("Edit Vertices", () => runCanvasTool("board-edit-vertices"), null, "Drag outline and cutout vertices directly on the canvas")
+            );
+            listSec.append(drawRow);
+            form.append(listSec);
+
+            // Context editor or Add Cutout form.
+            const workSec = bel("div", null, "bsh-sec");
+            if (st.mode === "add") {
+              const wHd = bel("div", null, "bsh-sec-hd");
+              wHd.append(bel("span", "Add Cutout"));
+              if (cuts.length) {
+                const back = bbtn("Cancel", () => { st.mode = "edit"; st.editError = ""; st.editBadContour = null; paint(); });
+                back.dataset.variant = "quiet"; back.dataset.size = "sm";
+                wHd.append(back);
+              }
+              workSec.append(wHd);
+              const kindSel = bChoice("Shape", [["rect", "Rectangle"], ["rounded", "Rounded rectangle"], ["slot", "Slot"], ["circle", "Circle"], ["selection", "From selected objects"]], st.addType, v => { st.addType = v; paint(); });
+              const kindRow = bel("label", null, "ui-prop-row"); kindRow.append(bel("span", "Shape"), kindSel.select);
+              workSec.append(kindRow);
+
+              const drawPreview = () => {
+                planned = planAdd(current(live(), {fitArcs: true}));
+                feedback.replaceChildren();
+                if (planned.problem) feedback.append(noticeIn(tDoc(), planned.problem, "danger"));
+                else if (planned.note) feedback.append(noticeIn(tDoc(), planned.note, "info"));
+                else if (st.addType === "selection" && planned.contours.length) {
+                  feedback.append(noticeIn(tDoc(), planned.contours.length + " closed loop" + (planned.contours.length === 1 ? "" : "s") + " ready to add.", "info"));
+                }
+                preview(view, {shape: current(live()), candidates: planned.candidates, u, badge: planned.problem ? "Invalid placement" : "New cutout preview", badgeTone: planned.problem ? "danger" : "info"});
+                syncPrimary();
+              };
+
+              if (st.addType !== "selection") {
+                const grid = bel("div", null, "bsh-grid");
+                const f = (label, key, o = {}) => grid.append(bLength(u, st[key], label, v => { st[key] = v; drawPreview(); }, {error: m => say(m, "error"), ...o}).wrap);
+                if (st.addType === "circle") {
+                  f("Diameter", "diameter", {positive: true});
+                  f("Center X", "cx");
+                  f("Center Y", "cy");
+                } else {
+                  f("Width", "width", {positive: true});
+                  f("Height", "height", {positive: true});
+                  if (st.addType === "rounded") f("Corner radius", "radius", {min: 0});
+                  f("Lower-left X", "x");
+                  f("Lower-left Y", "y");
+                }
+                workSec.append(grid);
+              }
+              const feedback = bel("div", null, "bsh-notice-box");
+              workSec.append(feedback);
+              form.append(workSec);
+              drawPreview();
+            } else {
+              const idx = st.selected, contour = cuts[idx], info = describeCutout(contour, u);
+              const wHd = bel("div", null, "bsh-sec-hd");
+              wHd.append(bel("span", "Cutout " + (idx + 1) + " · " + info.label));
+              const editVtxBtn = iconBtnIn(tDoc(), "sketch", "Edit Outline Vertices", () => runCanvasTool("board-edit-vertices"));
+              wHd.append(editVtxBtn);
+              workSec.append(wHd);
+
+              const applyEdit = nextContour => {
+                const cur = current(live(), {fitArcs: true});
+                const problem = editing().cutoutProblem(cur, nextContour, idx);
+                if (problem) {
+                  st.editError = problem;
+                  st.editBadContour = nextContour;
+                  paint();
+                  return;
+                }
+                st.editError = "";
+                st.editBadContour = null;
+                try {
+                  ctx.edit(() => apply(live(), editing().replaceCutout(cur, idx, nextContour), cur.source));
+                  say("Cutout " + (idx + 1) + " updated.");
+                  refreshHead();
+                  paint();
+                } catch (e) { st.editError = e.message; paint(); }
+              };
+
+              if (info.circle) {
+                const cu = toUser(doc, info.circle.center);
+                const vals = {diameter: info.circle.diameter, cx: cu[0], cy: cu[1]};
+                const grid = bel("div", null, "bsh-grid");
+                const update = () => {
+                  try { applyEdit(buildCutoutContour("circle", vals, live())); }
+                  catch (e) { st.editError = e.message; st.editBadContour = null; paint(); }
+                };
+                grid.append(
+                  bLength(u, vals.diameter, "Diameter", v => { vals.diameter = v; update(); }, {positive: true, error: m => say(m, "error")}).wrap,
+                  bLength(u, vals.cx, "Center X", v => { vals.cx = v; update(); }, {error: m => say(m, "error")}).wrap,
+                  bLength(u, vals.cy, "Center Y", v => { vals.cy = v; update(); }, {error: m => say(m, "error")}).wrap
+                );
+                workSec.append(grid);
+              } else if (info.rect) {
+                const rc = info.rect, llU = toUser(doc, [rc.x, rc.y]);
+                const firstR = Object.values(rc.corners).find(c => c.style === "radius")?.size || 0;
+                const vals = {width: rc.width, height: rc.height, radius: firstR, x: llU[0], y: llU[1]};
+                const grid = bel("div", null, "bsh-grid");
+                const update = (overrideRadius = false) => {
+                  try {
+                    const corners = info.kind === "rounded" && !overrideRadius ? rc.corners : null;
+                    applyEdit(buildCutoutContour(info.kind, vals, live(), corners));
+                  } catch (e) { st.editError = e.message; st.editBadContour = null; paint(); }
+                };
+                grid.append(
+                  bLength(u, vals.width, "Width", v => { vals.width = v; update(false); }, {positive: true, error: m => say(m, "error")}).wrap,
+                  bLength(u, vals.height, "Height", v => { vals.height = v; update(false); }, {positive: true, error: m => say(m, "error")}).wrap
+                );
+                if (info.kind === "rounded") {
+                  grid.append(bLength(u, vals.radius, "Corner radius", v => { vals.radius = v; update(true); }, {min: 0, error: m => say(m, "error")}).wrap);
+                }
+                grid.append(
+                  bLength(u, vals.x, "Lower-left X", v => { vals.x = v; update(false); }, {error: m => say(m, "error")}).wrap,
+                  bLength(u, vals.y, "Lower-left Y", v => { vals.y = v; update(false); }, {error: m => say(m, "error")}).wrap
+                );
+                workSec.append(grid);
+              } else {
+                const kv = bel("div", null, "bsh-kv");
+                const kvRow = (k, v) => { const r = bel("div", null, "ui-prop-row"); r.append(bel("span", k), bel("span", v, "ui-prop-value")); return r; };
+                kv.append(kvRow("Size", u.fmt(info.width) + " × " + u.fmt(info.height)), kvRow("Area", u.area(info.area)), kvRow("Segments", String(contour.length)));
+                workSec.append(kv, bel("p", "Use Edit Outline Vertices to drag individual corners or edges on the canvas.", "bsh-note"));
+              }
+
+              // Corner fillet / chamfer for non-circle cutouts.
+              if (info.kind !== "circle") {
+                const rRow = bel("div", null, "bsh-row");
+                rRow.append(
+                  bChoice("Corners", [["radius", "Radius"], ["chamfer", "Chamfer"]], st.roundStyle, v => { st.roundStyle = v; }).wrap,
+                  bLength(u, st.roundSize, "Size", v => { st.roundSize = v; }, {positive: true, error: m => say(m, "error"), aria: "Cutout corner size"}).wrap,
+                  bbtn("Round corners", () => {
+                    try {
+                      const cur = current(live(), {fitArcs: true});
+                      const res = editing().roundCorners(cur, {contour: idx}, {style: st.roundStyle, size: st.roundSize});
+                      if (!res.applied.length) { st.editError = res.skipped[0]?.reason || "No corners could be rounded."; st.editBadContour = null; paint(); return; }
+                      st.editError = ""; st.editBadContour = null;
+                      ctx.edit(() => apply(live(), res.shape, cur.source));
+                      say("Cutout " + (idx + 1) + ": cut " + res.applied.length + " corner" + (res.applied.length === 1 ? "" : "s") + (res.reduced.length ? " (reduced to fit)" : "") + ".");
+                      refreshHead();
+                      paint();
+                    } catch (e) { st.editError = e.message; st.editBadContour = null; paint(); }
+                  })
+                );
+                workSec.append(rRow);
+              }
+
+              if (st.editError) workSec.append(noticeIn(tDoc(), st.editError, "danger"));
+              form.append(workSec);
+              preview(view, {
+                shape,
+                highlightCutout: idx,
+                candidates: st.editBadContour ? [{contour: st.editBadContour, invalid: true}] : [],
+                u,
+                badge: st.editError ? "Invalid placement" : "Cutout " + (idx + 1) + " selected",
+                badgeTone: st.editError ? "danger" : "info",
+                caption: info.detail
+              });
+              syncPrimary();
+            }
+          }
+
+          paint();
+          return {
+            show: paint,
+            onSelection() { if (st.mode === "add" && st.addType === "selection") paint(); },
+            actionLabel: () => st.mode === "add" ? "Add Cutout" : "",
+            disabled: () => st.mode !== "add" || !planned?.contours?.length || !!planned?.problem,
+            run() {
+              if (st.mode !== "add") return;
+              const cur = current(live(), {fitArcs: true});
+              const p = planAdd(cur);
+              if (p.problem) throw Error(p.problem);
+              if (!p.contours.length) throw Error("Nothing to add as a cutout.");
+              let next = cur;
+              for (const c of p.contours) {
+                const prob = editing().cutoutProblem(next, c);
+                if (prob) throw Error(prob);
+                next = editing().addCutout(next, c);
+              }
+              ctx.edit(() => apply(live(), next, cur.source));
+              const total = (current(live())?.cutouts || []).length;
+              st.mode = "edit";
+              st.selected = Math.max(0, total - 1);
+              st.editError = "";
+              st.editBadContour = null;
+              refreshHead();
+              ctx.refresh?.();
+              paint();
+              say("Added " + p.contours.length + " board cutout" + (p.contours.length === 1 ? "" : "s") + ".");
+            }
+          };
         });
 
         // -- Wizard ---------------------------------------------------------------------
@@ -627,10 +1055,10 @@ globalThis.WaffleBoardShapeUI = (() => {
         // Define from Selection analysis.
         let pending = 0;
         const follow = e => {
-          if (closed || tab !== "define" || content.contains?.(e.target)) return;
+          if (closed || (tab !== "define" && tab !== "cutouts") || content.contains?.(e.target)) return;
           const st = tWin()?.setTimeout || setTimeout;
           const ct = tWin()?.clearTimeout || clearTimeout;
-          ct(pending); pending = st(() => { if (!closed && tab === "define") T.define.api?.show?.(); }, 0);
+          ct(pending); pending = st(() => { if (!closed && (tab === "define" || tab === "cutouts")) T[tab].api?.onSelection?.(); }, 0);
         };
         globalThis.document?.addEventListener?.("pointerup", follow, true);
         globalThis.document?.addEventListener?.("keyup", follow, true);
@@ -652,7 +1080,7 @@ globalThis.WaffleBoardShapeUI = (() => {
           if (closed) return;
           if (host && !found()) { sctx.close(); return; }
           refreshHead();
-          if ((tab === "dims" || tab === "define") && T[tab].built) T[tab].api.show?.();
+          if ((tab === "dims" || tab === "define" || tab === "cutouts") && T[tab].built) T[tab].api.show?.();
         };
         offs = [
           host?.on?.("change", repaint),
@@ -676,7 +1104,7 @@ globalThis.WaffleBoardShapeUI = (() => {
       onReuse(sctx, nextOpts = {}) {
         if (nextOpts?.docId && nextOpts.docId !== first.id) return false;
         if (!selectTab) return;
-        const target = nextOpts?.tab && ["define", "dims", "wizard", "import", "export"].includes(nextOpts.tab) ? nextOpts.tab : null;
+        const target = nextOpts?.tab && ["define", "dims", "cutouts", "wizard", "import", "export"].includes(nextOpts.tab) ? nextOpts.tab : null;
         if (target) selectTab(target);
         if (nextOpts?.dxfTranslation || nextOpts?.dxfText) {
           // The Import tab loads its sources on first use: until it is built, it picks the

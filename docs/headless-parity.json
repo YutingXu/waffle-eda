@@ -536,6 +536,63 @@
    "status": "interactive"
   },
   {
+   "action": "board-cutout-poly",
+   "commands": [
+    "board-cutout-poly"
+   ],
+   "labels": [
+    "Place Polygonal Cutout",
+    "Place polygonal board cutout"
+   ],
+   "menus": [
+    "design"
+   ],
+   "sources": [
+    "index.html",
+    "shell/commands-keymap/keymap.js"
+   ],
+   "status": "tool",
+   "target": "set_board_outline"
+  },
+  {
+   "action": "board-cutout-rect",
+   "commands": [
+    "board-cutout-rect"
+   ],
+   "labels": [
+    "Place Rectangular Cutout",
+    "Place rectangular board cutout"
+   ],
+   "menus": [
+    "design"
+   ],
+   "sources": [
+    "index.html",
+    "shell/commands-keymap/keymap.js"
+   ],
+   "status": "tool",
+   "target": "set_board_outline"
+  },
+  {
+   "action": "board-cutouts",
+   "commands": [
+    "board-cutouts"
+   ],
+   "labels": [
+    "Board Cutouts\u2026",
+    "Board cutouts\u2026"
+   ],
+   "menus": [
+    "design"
+   ],
+   "sources": [
+    "index.html",
+    "shell/commands-keymap/keymap.js"
+   ],
+   "status": "tool",
+   "target": "set_board_outline"
+  },
+  {
    "action": "board-dimensions",
    "commands": [],
    "labels": [
@@ -10947,10 +11004,10 @@
  ],
  "summary": {
   "command": 128,
-  "headless": 294,
+  "headless": 297,
   "interactive": 325,
   "missing": 0,
-  "tool": 166,
-  "total": 619
+  "tool": 169,
+  "total": 622
  }
 }
