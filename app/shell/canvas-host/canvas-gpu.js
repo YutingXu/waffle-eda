@@ -1061,21 +1061,25 @@ void main(){
       }
     } else if (i.points?.length) {
       const layer = boardLayer(i), l = L(S, layer), net = netOf(S, i.net), w = PCB.boardStrokeWidth(i), track = i.kind === "track";
-      const curves = G.WaffleGeometryCurves;
-      const sourceArc = track && !i.fill && i.arc && G.Waffle.pathArc(i);
-      const edge = sourceArc && curves.arcEdge(sourceArc);
-      let points = edge ? null : i.points;
-      const stroke = (b, width, kind, n) => {
-        const arc = edge && arcInstance(edge, width, kind);
-        if (arc) put(b, arc, n);
-        else {
-          points ??= curves.pathPoints(i, TRACK_CHORD_ERROR);
-          segs(b, points, points === i.points && (i.kind === "polygon" || i.closed), width, 1, kind, n, id);
-        }
-      };
-      if (i.fill) fill(l.tri, fillRing(i), false, 0, net, id);
-      if (w !== null) stroke(l.seg, w * (fault("trackWidth") && track ? .9 : 1), +track, net);
-      for (const opening of PCB.traceOpenings(i, layer)) stroke(L(S, opening.layer).seg, opening.width, 0, 0);
+      if (i.cutout) {
+        if (i.points.length > 1) dashes(l, i.points, true, i.width || 0, 4, 3, true, net, id);
+      } else {
+        const curves = G.WaffleGeometryCurves;
+        const sourceArc = track && !i.fill && i.arc && G.Waffle.pathArc(i);
+        const edge = sourceArc && curves.arcEdge(sourceArc);
+        let points = edge ? null : i.points;
+        const stroke = (b, width, kind, n) => {
+          const arc = edge && arcInstance(edge, width, kind);
+          if (arc) put(b, arc, n);
+          else {
+            points ??= curves.pathPoints(i, TRACK_CHORD_ERROR);
+            segs(b, points, points === i.points && (i.kind === "polygon" || i.closed), width, 1, kind, n, id);
+          }
+        };
+        if (i.fill) fill(l.tri, fillRing(i), false, 0, net, id);
+        if (w !== null) stroke(l.seg, w * (fault("trackWidth") && track ? .9 : 1), +track, net);
+        for (const opening of PCB.traceOpenings(i, layer)) stroke(L(S, opening.layer).seg, opening.width, 0, 0);
+      }
     } else if (i.kind === "via" || i.kind === "pad") {
       if (fault("smallVias") && i.kind === "via" && (i.diameter || 0) < .7) return out;
       if (stacked(i)) dep = true;

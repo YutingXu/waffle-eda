@@ -396,6 +396,7 @@ globalThis.WaffleLazy = (() => {
   on(["WafflePCBDraw"], "pcb-pad", "pcb-fill", "pcb-region", "pcb-polygon", "pcb-keepout-track", "pcb-keepout-arc", "pcb-keepout-fill", "pcb-keepout-region",
     "pcb-line", "pcb-arc-center", "pcb-arc-edge", "pcb-arc-3pt", "pcb-dim-linear", "pcb-dim-aligned", "pcb-dim-radial", "pcb-dim-angular",
     "measure-primitives", "measure-selected", "polygon-pour");
+  on(["WafflePCBDraw", "WafflePolygonPour"], "pcb-pour-cutout");
   on(["WafflePCBDraw","WaffleBoardShapeEditing"], "board-edit-vertices");
   on(["WafflePCBDraw","WaffleRooms"], "room-rect", "room-poly", "room-edit-vertices");
   on(["WaffleAnnotate"], "annotate", "annotate-quiet", "annotate-force", "annotate-reset");
@@ -643,7 +644,7 @@ globalThis.WaffleLazy = (() => {
     "save":"save","save-all":"save","save-as":"save","save-project-zip":"save",
     "open":"project","new":"project","drc":"drc","erc":"erc","connectivity":"connectivity","review-changes":"history",
     "import-altium":"import","import-dxf":"import","import-stackup":"import","import-rules":"import","export-dxf":"export","export":"export",
-    "repour":"pours","repour-selected":"pours","polygon-pour":"pours","undo":"history","redo":"history",
+    "repour":"pours","repour-selected":"pours","polygon-pour":"pours","pcb-pour-cutout":"pours","undo":"history","redo":"history",
     "view-3d":"3d","view-2d":"3d","panelize":"panel","mcp":"automation","preferences":"settings","preferences-page":"settings"
   };
   function diagnosticAction(action,kind) {

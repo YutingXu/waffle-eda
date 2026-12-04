@@ -6298,6 +6298,25 @@
    "target": "add_items"
   },
   {
+   "action": "pcb-pour-cutout",
+   "commands": [
+    "pcb-pour-cutout"
+   ],
+   "labels": [
+    "Polygon Pour Cutout",
+    "Place polygon pour cutout"
+   ],
+   "menus": [
+    "place"
+   ],
+   "reason": "pointer placement tool; covered by run_command add_items (and place_part, add_wire, add_net_label, add_power_port). Cutouts are polygons with cutout: true; repour with pour_polygons.",
+   "sources": [
+    "index.html",
+    "shell/commands-keymap/keymap.js"
+   ],
+   "status": "interactive"
+  },
+  {
    "action": "pcb-region",
    "commands": [
     "pcb-region"
@@ -6485,7 +6504,8 @@
     "Place polygon pour\u2026"
    ],
    "menus": [
-    "place"
+    "place",
+    "toolbar"
    ],
    "reason": "pointer placement tool; covered by run_command add_items (and place_part, add_wire, add_net_label, add_power_port). Pour with pour_polygons.",
    "sources": [
@@ -10871,9 +10891,9 @@
  "summary": {
   "command": 128,
   "headless": 294,
-  "interactive": 321,
+  "interactive": 322,
   "missing": 0,
   "tool": 166,
-  "total": 615
+  "total": 616
  }
 }

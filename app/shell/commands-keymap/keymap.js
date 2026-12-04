@@ -230,6 +230,7 @@ globalThis.WaffleKeymap = (() => {
     ["sch-hop-overs","Toggle hop-over wire crossings","View",{when:"schematic"}],
     ["route-diffpair","Interactive differential pair routing","Place",{when:"pcb",short:"Differential pair"}],
     ["polygon-pour","Place polygon pour…","Place",{when:"pcb",short:"Polygon pour"}],
+    ["pcb-pour-cutout","Place polygon pour cutout","Place",{when:"pcb",short:"Pour cutout"}],
     ["pcb-pad","Place pad","Place",{when:"pcb",short:"Pad"}],["pcb-fill","Place fill","Place",{when:"pcb",short:"Fill"}],
     ["pcb-region","Place solid region","Place",{when:"pcb",short:"Solid region"}],["pcb-line","Place line","Place",{when:"pcb",short:"Line"}],
     ["pcb-arc-center","Place arc (center)","Place",{when:"pcb",short:"Arc (center)"}],["pcb-arc-edge","Place arc (edge)","Place",{when:"pcb",short:"Arc (edge)"}],
@@ -496,7 +497,9 @@ globalThis.WaffleKeymap = (() => {
     ["F2","rename-object","!placing"],["Mod+=","zoom-in"],["Mod+-","zoom-out"],documentFitBinding,["Mod+N","new"],["Mod+K W","split-close"],
     ["Mod+?","cheatsheet"],["Mod+Shift+/","cheatsheet"],
     // One-click schematic annotation chords (Altium: Tools » Annotation).
-    ["T A Q","annotate-quiet","schematic","Annotate quietly"],["T A F","annotate-force","schematic","Force annotate all"],["T A R","annotate-reset","schematic","Reset designators"]
+    ["T A Q","annotate-quiet","schematic","Annotate quietly"],["T A F","annotate-force","schematic","Force annotate all"],["T A R","annotate-reset","schematic","Reset designators"],
+    // Polygon pour cutout placement (Altium: Place » Polygon Pour Cutout).
+    ["P Y","pcb-pour-cutout","pcb","Polygon pour cutout"]
   ];
   // Shared Classic and Altium groups. Classic projects these slices; Ctrl+M stays on each preset.
   // placement 0:25, schematic/view 27:49, tune/pour/swap 56:63, tools/design 63:70, fit/split 75:79,

@@ -228,6 +228,7 @@ globalThis.WafflePourManager = (() => {
     "pours.style.none": "No Connect",
     "pours.style.auto": "Auto (smart)",
     "pours.no_net": "No Net",
+    "pours.all_copper": "All copper layers",
     "pours.repour": "Repour",
     "pours.shelve": "Shelve",
     "pours.restore": "Restore",
@@ -422,8 +423,10 @@ globalThis.WafflePourManager = (() => {
     }
     let layers = ["Top", "Bottom"];
     try { layers = host.copperLayers?.() || G.WaffleStackup?.copperLayers(doc, host.defs()) || layers; } catch { /* default */ }
-    if (!layers.includes(r.layer)) layers = [...layers, r.layer];
-    select("layer", t("pours.f.layer"), layers.map(k => [k, k]), r.layer);
+    const layerOpts = layers.map(k => [k, k]);
+    if (r.cutout) layerOpts.push(["Multi", t("pours.all_copper")]);
+    if (!layerOpts.some(([v]) => v === r.layer)) layerOpts.push([r.layer, r.layer]);
+    select("layer", t("pours.f.layer"), layerOpts, r.layer);
     if (!r.cutout) {
       length("clearance", t("pours.f.clearance"), r.clearance, true);
       select("connectStyle", t("pours.f.connect"), STYLES.map(s => [s, t("pours.style." + s)]), r.connectStyle);
@@ -437,11 +440,11 @@ globalThis.WafflePourManager = (() => {
     }
     check("locked", t("pours.f.locked"), r.locked);
     const actions = el("div", null, "pm-actions");
-    const properties = btn(t("pours.properties"), () => {
-      const p = boardDoc()?.items.find(i => i.id === r.id);
-      if (p) PP().open({doc: boardDoc(), defs: host.defs(), unit: unit(), edit: host.edit, info: host.info, layer: p.layer, options: {project: host.project()}, polygon: p});
-    });
     if (!r.cutout) {
+      const properties = btn(t("pours.properties"), () => {
+        const p = boardDoc()?.items.find(i => i.id === r.id);
+        if (p) PP().open({doc: boardDoc(), defs: host.defs(), unit: unit(), edit: host.edit, info: host.info, layer: p.layer, options: {project: host.project()}, polygon: p});
+      });
       const rep = btn(t(r.state === "failed" ? "pours.retry" : "pours.repour"), () => doRepour([r.id])); rep.disabled = !r.enabled;
       actions.append(rep, r.enabled ? btn(t("pours.shelve"), () => doShelve([r.id], true)) : btn(t("pours.restore"), () => doShelve([r.id], false)));
       const up = btn(t("pours.up"), () => change(t("pours.said.order"), d => move(d, [r.id], -1))), down = btn(t("pours.down"), () => change(t("pours.said.order"), d => move(d, [r.id], 1)));
@@ -449,9 +452,9 @@ globalThis.WafflePourManager = (() => {
       const more = btn(t("pours.more"));
       more.setAttribute("aria-label", t("pours.more_selected", {name:nameOf(r)}));
       actions.append(G.WaffleNavCommon.actionMenu(more, [up, down, properties]));
-    } else actions.append(properties);
+    }
     const headRow = el("div", null, "pm-detail-head"); headRow.append(el("h3", t("pours.selected") + ": " + nameOf(r)));
-    ui.detail.replaceChildren(headRow, actions, form);
+    ui.detail.replaceChildren(...(actions.childElementCount ? [headRow, actions, form] : [headRow, form]));
     if (focusKey) ui.detail.querySelector('[data-key="' + focusKey + '"]')?.focus({preventScroll: true});
   }
   function keys(e) {

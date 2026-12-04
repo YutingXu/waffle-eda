@@ -134,14 +134,15 @@ globalThis.WaffleContextMenu = (() => {
       ...EDIT, ...TAIL
     ],
     pour: [
-      ["Repour", "repour-selected", {kind:"pcb", label:ctx => ctx.item?.name ? t("ctx.repour", {name:ctx.item.name}) : tx("Repour This Pour"), run:repourThis}],
+      ["Repour", "repour-selected", {kind:"pcb", when:ctx => !ctx.item?.cutout, label:ctx => ctx.item?.name ? t("ctx.repour", {name:ctx.item.name}) : tx("Repour This Pour"), run:repourThis}],
       ["Repour All", "repour", {kind:"pcb"}],
       ["Edit Outline", "board-edit-vertices", {kind:"pcb", label:() => "Edit Outline", run:editOutline}],
-      ["Pour Properties…", "polygon-pour", {kind:"pcb", run:pourProperties}],
+      ["Pour Properties…", "polygon-pour", {kind:"pcb", when:ctx => !ctx.item?.cutout, run:pourProperties}],
       SEP,
       ["Polygon Pour Manager", "pour-manager", {kind:"pcb"}],
       ["Live Pours", "pour-live", {kind:"pcb", check:checked, when:hasAction}],
-      ...NET, FILTER,
+      ...NET.map(([label, action, opts]) => [label, action, {...opts, when:ctx => !ctx.item?.cutout && (!opts?.when || opts.when(ctx))}]),
+      FILTER,
       ...EDIT, ...TAIL
     ],
     frame: [
@@ -183,7 +184,7 @@ globalThis.WaffleContextMenu = (() => {
         ["Port", "sch-port", {kind:"schematic"}], ["Junction", "junction", {kind:"schematic"}], ["Dynamic Connector", "dynamic-connector", {kind:"schematic"}],
         ["Text String…", "sch-text", {kind:"schematic"}],
         ["Track", "route", {kind:"pcb"}], ["Differential Pair", "route-diffpair", {kind:"pcb"}], ["Via", "via", {kind:"pcb"}],
-        ["Polygon Pour", "polygon-pour", {kind:"pcb"}], ["Fill", "pcb-fill", {kind:"pcb"}], ["String", "label", {kind:"pcb"}], ["Linear Dimension", "pcb-dim-linear", {kind:"pcb"}]]),
+        ["Polygon Pour", "polygon-pour", {kind:"pcb"}], ["Polygon Pour Cutout", "pcb-pour-cutout", {kind:"pcb"}], ["Fill", "pcb-fill", {kind:"pcb"}], ["String", "label", {kind:"pcb"}], ["Linear Dimension", "pcb-dim-linear", {kind:"pcb"}]]),
       sub("View", [
         WaffleKeymap.documentFitEntry(), ["Fit All Objects", "fit-objects"], SEP,
         ["Board Planning Mode", "view-planning", {kind:"pcb"}], ["2D Layout Mode", "view-2d", {kind:"pcb"}], ["3D Layout Mode", "view-3d", {kind:"pcb"}],

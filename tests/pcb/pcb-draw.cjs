@@ -234,13 +234,13 @@ const board = () => { const p = WaffleParts.example(); return {p, d: p.documents
   const want = {"P P": "pcb-pad", "P F": "pcb-fill", "P R": "pcb-region", "P L": "pcb-line", "P A": "pcb-arc-center", "P E": "pcb-arc-edge", "P N": "pcb-arc-3pt",
     "P K T": "pcb-keepout-track", "P K A": "pcb-keepout-arc", "P K F": "pcb-keepout-fill", "P K R": "pcb-keepout-region",
     "P D L": "pcb-dim-linear", "P D G": "pcb-dim-aligned", "P D R": "pcb-dim-radial", "P D A": "pcb-dim-angular", "Ctrl+Shift+M": "measure-primitives",
-    "D S E": "board-edit-vertices", "P G": "polygon-pour"};
+    "D S E": "board-edit-vertices", "P G": "polygon-pour", "P Y": "pcb-pour-cutout"};
   for (const [k, a] of Object.entries(want)) assert.equal(KM.resolve(k, pcb), a, k);
   assert.equal(KM.resolve("P P", sch), "library", "schematic P P still places a component");
   assert.equal(KM.resolve("P D L", sch), "sch-line"); assert.equal(KM.resolve("R", pcb), "prefix", "R is the Altium Reports prefix (rotation is on Space)");
   assert.deepEqual(KM.conflicts(), []);
   for (const a of D.ACTIONS) {
-    const needed = a === "board-edit-vertices" ? ["WafflePCBDraw","WaffleBoardShapeEditing"] : /^room-/.test(a) ? ["WafflePCBDraw","WaffleRooms"] : ["WafflePCBDraw"];
+    const needed = a === "board-edit-vertices" ? ["WafflePCBDraw","WaffleBoardShapeEditing"] : /^room-/.test(a) ? ["WafflePCBDraw","WaffleRooms"] : a === "pcb-pour-cutout" ? ["WafflePCBDraw","WafflePolygonPour"] : ["WafflePCBDraw"];
     assert.deepEqual(WaffleLazy.forAction(a, "pcb"), needed, a + " loads its modules");
   }
   assert.deepEqual(WaffleLazy.forAction("pcb-pad", "schematic"), ["WafflePCBDraw"], "a schematic action switches to the board after loading");
@@ -791,6 +791,45 @@ if (pending.length) console.log("PENDING shared-file patches (draw-review-fixes.
       for (const k of ["window", "document", "Option"]) if (saved[k] === undefined) delete globalThis[k]; else globalThis[k] = saved[k];
       globalThis.WafflePCBDraw = saved.D;
     }
+  }
+  // Polygon pour cutouts: DOM-free plan, create(), Multi validation, pour subtraction, KiCad export, lazy/keymap wiring.
+  {
+    const c1 = D.pourCutoutItem([[10, 10], [20, 10], [20, 20], [10, 20]], {layer: "Top", name: "Keep clear"});
+    assert.deepEqual([c1.kind, c1.closed, c1.cutout, c1.layer, c1.width, c1.name], ["polygon", true, true, "Top", 0, "Keep clear"]);
+    const cMulti = D.create({type: "pour-cutout", points: [[2, 2], [8, 2], [8, 8], [2, 8]], layer: "Multi"});
+    assert.deepEqual([cMulti.kind, cMulti.cutout, cMulti.layer], ["polygon", true, "Multi"]);
+    const cAlias = D.create({type: "cutout", points: [[0, 0], [4, 0], [4, 4]], layer: "Bottom"});
+    assert.deepEqual([cAlias.kind, cAlias.cutout, cAlias.layer], ["polygon", true, "Bottom"]);
+    assert.throws(() => D.pourCutoutItem([[0, 0], [1, 1]]), /three/);
+    assert.throws(() => D.pourCutoutItem([[0, 0], [1, 0], [1, 1]], {layer: "Silk"}), /copper|Multi/);
+    assert.doesNotThrow(() => PP.validate(c1));
+    assert.doesNotThrow(() => PP.validate(cMulti));
+    assert.throws(() => PP.validate({...cMulti, cutout: false}), /layer/);
+    const {p, d, defs} = board();
+    d.items.push(c1, cMulti);
+    assert.doesNotThrow(() => A.validate(JSON.parse(JSON.stringify(p))));
+    const topPour = PP.make([[0, 0], [30, 0], [30, 30], [0, 30]], {net: "GND", layer: "Top"});
+    const botPour = PP.make([[0, 0], [30, 0], [30, 30], [0, 30]], {net: "GND", layer: "Bottom"});
+    const via = {id: "vcut", kind: "via", x: 1, y: 1, diameter: .6, drill: .3, layer: "Multi", net: "GND"};
+    const bDoc = {kind: "pcb", id: "cut-doc", name: "CutBoard", outline: [[0, 0], [30, 0], [30, 30], [0, 30]], items: [via, topPour, botPour]};
+    const baseProj = {format: "atrium", version: 1, name: "CutTest", units: "mm", documents: [bDoc], library: []};
+    PP.apply(bDoc, new Map(), {project: baseProj});
+    const fullTop = bDoc.pcbDrawing.pours.filter(r => r.polygon === topPour.id);
+    const fullBot = bDoc.pcbDrawing.pours.filter(r => r.polygon === botPour.id);
+    assert.ok(fullTop.length >= 1 && fullBot.length >= 1);
+    bDoc.items.push(cMulti);
+    assert.deepEqual(D.affectedPours(bDoc, cMulti, new Map(), {project: baseProj}).sort(), [topPour.id, botPour.id].sort());
+    PP.apply(bDoc, new Map(), {project: baseProj, only: D.affectedPours(bDoc, cMulti, new Map(), {project: baseProj})});
+    const cutTop = bDoc.pcbDrawing.pours.filter(r => r.polygon === topPour.id);
+    const cutBot = bDoc.pcbDrawing.pours.filter(r => r.polygon === botPour.id);
+    assert.ok(PP.rings(cutTop[0]).length > PP.rings(fullTop[0]).length, "Multi cutout carves hole in Top pour");
+    assert.ok(PP.rings(cutBot[0]).length > PP.rings(fullBot[0]).length, "Multi cutout carves hole in Bottom pour");
+    const kicad = WaffleKiCad.exportBoard(baseProj, bDoc.id);
+    assert.ok(kicad.content.includes('(layers "F.Cu" "B.Cu")'), "Multi cutout exports across all copper layers in KiCad");
+    assert.ok(kicad.content.includes("(copperpour not_allowed)"));
+    assert.deepEqual(WaffleLazy.forAction("pcb-pour-cutout", "pcb"), ["WafflePCBDraw", "WafflePolygonPour"]);
+    assert.equal(WaffleKeymap.hintKey("pcb-pour-cutout", "pcb"), "P Y");
+    assert.ok(D.TOOLS["pcb-pour-cutout"] && D.ACTIONS.includes("pcb-pour-cutout"));
   }
   console.log("PASS pcb-draw: plans, arcs, dimensions, measurement, keep-outs, vertex edits, rooms, keys");
 })().catch(e => { console.error(e); process.exit(1); });

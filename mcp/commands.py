@@ -435,7 +435,8 @@ COVERAGE = {
     "connectivity": (T, "board_connectivity"), "mcp": (T, "project_summary"), "variants": (C, "set_variant"), "multichannel": (T, "replicate_layout"),
     # place
     "library": (T, "place_part"), "quick-place": (T, "place_part"), "library-catalogue": (T, "place_part"), "sch-auto-increment": I(PREF), "route": I(LIVE_ROUTE), "junction": I(PLACE_TOOL), "label": (T, "add_net_label"),
-    "sch-power": (T, "add_power_port"), "via": I(PLACE_TOOL), "polygon-pour": I(PLACE_TOOL + " Pour with pour_polygons."), "via-fence": (C, "via_fence"),
+    "sch-power": (T, "add_power_port"), "via": I(PLACE_TOOL), "polygon-pour": I(PLACE_TOOL + " Pour with pour_polygons."),
+    "pcb-pour-cutout": I(PLACE_TOOL + " Cutouts are polygons with cutout: true; repour with pour_polygons."), "via-fence": (C, "via_fence"),
     "logo": I("needs a picked image file; logos are graphics, so add_items covers the result."),
     # route
     # Route Suggestions (app/packages/pcb-routing/route-suggest.js): suggest_route returns the ghost and its alternatives as plans; the keys pick and accept them live.

@@ -1729,7 +1729,7 @@ void main(){
     canvas.addEventListener("webglcontextlost", onLost); canvas.addEventListener("webglcontextrestored", onRestored);
 
     // ---- commands (keys routed by the editor while this pane shows 3D)
-    const BLOCKED = /^(route|route-diffpair|via|label|junction|split-wire|move-object|length-tune|length-tune-pair|length-tune-skew|polygon-pour|paste|place-at-pointer|select-at-pointer|cursor-step|layer-mode|layer-controls|view-config|grid|grid-next|grid-picker|grid-custom|tool-properties|pan|library|rotate|rotate-cw|rotate-ccw|nudge|duplicate)$/;
+    const BLOCKED = /^(route|route-diffpair|via|label|junction|split-wire|move-object|length-tune|length-tune-pair|length-tune-skew|polygon-pour|pcb-pour-cutout|paste|place-at-pointer|select-at-pointer|cursor-step|layer-mode|layer-controls|view-config|grid|grid-next|grid-picker|grid-custom|tool-properties|pan|library|rotate|rotate-cw|rotate-ccw|nudge|duplicate)$/;
     function command(a) {
       if (!scene) return false;
       switch (a) {

@@ -102,7 +102,7 @@ globalThis.WafflePaletteActions = (() => {
     "sch-port":"junction", "sch-netlabel":"label", "sch-power":"junction", "sch-offsheet":"schematic", "sch-sheetsymbol":"schematic",
     "sch-text":"dtext", "sch-note":"sticky", "sch-frame":"frame", "sch-wire":"route", resistor:"chip",
     "notes-sticky":"sticky", "notes-callout":"callout", "notes-reviewChecklist":"checklist", "notes-sketch":"sketch",
-    "pcb-track":"route", "pcb-via":"via", "pcb-text":"dtext", "pcb-polygon":"layers", "pcb-keepout-region":"layers",
+    "pcb-track":"route", "pcb-via":"via", "pcb-text":"dtext", "pcb-polygon":"polygon", "pcb-pour-cutout":"polygon", "pcb-keepout-region":"layers",
     "pcb-dim-linear":"ddim", "pcb-tune":"measure", "pcb-class":"layers",
     "drawing-sheet":"drawing", "drawing-board":"dview", "drawing-assembly":"board",
     "drawing-bom":"dtable", "drawing-text":"dtext", "drawing-line":"dline", "panel-rows":"grid", "panel-cols":"grid"
@@ -278,9 +278,12 @@ globalThis.WafflePaletteActions = (() => {
       return add(c, "Place Board Text", () => ({kind:"label", id:model().id(), x:p[0], y:p[1], layer:"Silk", size:1, text:nonempty(v?.text, "Text")}));
     }, {options:[named("text", "Text", "Text")]}));
     for (const [id, title, detail] of [
-      ["pcb-polygon", "Polygon Pour", "Start the copper boundary"], ["pcb-keepout-region", "Keepout Region", "Start the keepout boundary"],
+      ["pcb-polygon", "Polygon Pour", "Start the copper boundary"], ["pcb-pour-cutout", "Polygon Pour Cutout", "Start the copper cutout boundary"], ["pcb-keepout-region", "Keepout Region", "Start the keepout boundary"],
       ["pcb-dim-linear", "Linear Dimension", "Place the first dimension point"]
-    ]) out.push(row(id, title, detail, "board " + id.replace(/-/g, " "), async ({context:c}) => {const D = await need("WafflePCBDraw"); owner(c); D.startAt(id, c.point, c.net);}));
+    ]) out.push(row(id, title, detail, "board " + id.replace(/-/g, " "), async ({context:c}) => {
+      const [D] = await Promise.all([need("WafflePCBDraw"), id === "pcb-pour-cutout" ? need("WafflePolygonPour") : null]);
+      owner(c); D.startAt(id, c.point, c.net);
+    }));
     // These commands use the track or net captured when the palette opened.
     out.push(row("pcb-tune", "Tune Track Length", ctx.net || "Interactive length tuning", "track delay length tuning routing", r => arm(r, "length-tune", ctx.track), {kind:"command", boost}));
     out.push(row("pcb-class", "Edit Net Class", ctx.net || "Signals and tags", "net class tag membership rules", async ({context:c}) => {

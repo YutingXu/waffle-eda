@@ -14,6 +14,7 @@ globalThis.WafflePaletteWords = Object.freeze({
     "fab-outputs": "gerber drill excellon fabrication manufacturing",
     "bom": "bom bill of materials parts list csv lcsc mpn components list",
     "polygon-pour": "zone copper pour ground plane fill gnd pour flood polygon area",
+    "pcb-pour-cutout": "polygon pour cutout void copper exclusion hole zone cutout",
     "repour": "refill zones fill zones repour copper pours rebuild polygons",
     "pour-manager": "pours manager list all pours polygons",
     "pcb-fill": "copper fill rectangle area",

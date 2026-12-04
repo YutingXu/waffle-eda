@@ -435,12 +435,13 @@ globalThis.WaffleKiCad = (() => {
     }
     const CONNECT={direct:"yes",none:"no"};
     function pour(o){
-      const l=standardLayer(o.layer);
-      if(!isCu(l)){addNote("Polygon pours on layers KiCad cannot map omitted.");return;}
+      const allCu=o.cutout&&o.layer==="Multi",l=allCu?null:standardLayer(o.layer);
+      if(!allCu&&!isCu(l)){addNote("Polygon pours on layers KiCad cannot map omitted.");return;}
       let pts=(o.points||[]).slice();if(pts.length>3&&point(pts[0])===point(pts.at(-1)))pts.pop();
       if(pts.length<3){addNote("Polygon pours with fewer than three vertices omitted.");return;}
       if(o.cutout){
-        zone({key:o.id,layers:[l],outline:pts,name:o.name||"",clearance:0,locked:o.locked,keepout:"(tracks allowed) (vias allowed) (pads allowed) (copperpour not_allowed) (footprints allowed)"});
+        const layers=allCu?layerList.filter(([,name])=>isCu(name)).map(([,name])=>name):[l];
+        zone({key:o.id,layers,outline:pts,name:o.name||"",clearance:0,locked:o.locked,keepout:"(tracks allowed) (vias allowed) (pads allowed) (copperpour not_allowed) (footprints allowed)"});
         counts.keepouts++;addNote("Polygon pour cut-outs became KiCad rule areas that forbid copper pours.");return;
       }
       if(o.shelved)addNote("Shelved polygon pours export as unfilled zones. KiCad has no shelving; refill or delete them there.");

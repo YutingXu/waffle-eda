@@ -110,7 +110,7 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 
 ## Altium-style (default)
 
-324 of 500 commands have a default key.
+325 of 501 commands have a default key.
 
 ### File
 
@@ -288,6 +288,7 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 | Interactive differential pair routing | `P` `I` | On boards |
 |  | `U` `I` | On boards |
 | Place polygon pour… | `P` `G` | On boards |
+| Place polygon pour cutout | `P` `Y` | On boards |
 | Place pad | `P` `P` | On boards |
 | Place fill | `P` `F` | On boards |
 | Place solid region | `P` `R` | On boards |
@@ -574,7 +575,7 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 
 ## Waffle Classic
 
-Only the commands this preset changes are listed (172). Everything else is as in the default preset. An empty key cell means the preset removes the default key.
+Only the commands this preset changes are listed (173). Everything else is as in the default preset. An empty key cell means the preset removes the default key.
 
 ### File (Waffle Classic)
 
@@ -666,6 +667,7 @@ Only the commands this preset changes are listed (172). Everything else is as in
 |  | `W` | Not routing |
 | Start wire at cursor | — | |
 | Interactive differential pair routing | `P` `I` | On boards |
+| Place polygon pour cutout | — | |
 | Insert or Search… | `/` | Always |
 
 ### Routing (Waffle Classic)
@@ -810,7 +812,7 @@ Only the commands this preset changes are listed (172). Everything else is as in
 
 ## KiCad-like
 
-Only the commands this preset changes are listed (186). Everything else is as in the default preset. An empty key cell means the preset removes the default key.
+Only the commands this preset changes are listed (187). Everything else is as in the default preset. An empty key cell means the preset removes the default key.
 
 ### File (KiCad-like)
 
@@ -917,6 +919,7 @@ Only the commands this preset changes are listed (186). Everything else is as in
 | Place junction | `J` | On schematics, not placing |
 |  | `P` `J` | On schematics |
 | Interactive differential pair routing | `P` `I` | On boards |
+| Place polygon pour cutout | — | |
 | Insert or Search… | `/` | Always |
 
 ### Routing (KiCad-like)
@@ -1217,7 +1220,7 @@ Only the commands this preset changes are listed (20). Everything else is as in 
 
 ## Modern (Mac)
 
-Only the commands this preset changes are listed (258). Everything else is as in the default preset. An empty key cell means the preset removes the default key.
+Only the commands this preset changes are listed (259). Everything else is as in the default preset. An empty key cell means the preset removes the default key.
 
 ### File (Modern (Mac))
 
@@ -1342,6 +1345,7 @@ Only the commands this preset changes are listed (258). Everything else is as in
 | Place image… | — | |
 | Interactive differential pair routing | `D` | On boards, not placing |
 | Place polygon pour… | `Shift+P` | On boards, not placing |
+| Place polygon pour cutout | — | |
 | Place pad | — | |
 | Place fill | — | |
 | Place solid region | — | |

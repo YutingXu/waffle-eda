@@ -103,7 +103,7 @@ globalThis.WafflePolygonPour=(()=>{
     if(!item||item.kind!=="polygon")bad("kind");
     const pts=outlineOf(item);
     if(pts.length<3||!pts.every(p=>Array.isArray(p)&&p.length===2&&p.every(v=>finite(v)&&Math.abs(v)<1e8)))bad("outline");
-    if(typeof item.layer!=="string"||!(COPPER.test(item.layer)))bad("layer");
+    if(typeof item.layer!=="string"||!(COPPER.test(item.layer)||item.cutout&&item.layer==="Multi"))bad("layer");
     if(item.net!=null&&typeof item.net!=="string")bad("net");
     for(const k of ["clearance","reliefConductorWidth","reliefAirGap","minPrimLength","arcApproximation","islandAreaThreshold","boardClearance"])
       if(item[k]!=null&&(!finite(item[k])||item[k]<0||item[k]>1000))bad(k);

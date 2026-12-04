@@ -629,8 +629,12 @@ globalThis.WaffleCanvas = (() => {
       if (!exact && !(i.kind==="wire"&&schObj&&schObj.hopPath(ctx,i,doc,opts.wireHops)) && !drawItemPath(ctx,i)) return;
       if(i.fill){ctx.fillStyle=pcb?PCB.ink(boardLayer(i),i,opts,selected||lit):i.schPaint?.fill||"#ffffb0";if(exact)ctx.fill("evenodd");else ctx.fill();}
       if(stroke!==null){
+        ctx.save();
         ctx.strokeStyle = (selected || lit) ? accent : pcb ? netInk(i,opts)||PCB.ink(boardLayer(i),i,opts,false) : i.schPaint?.ink || (i.kind==="wire" ? SCH?.wire||color.wire : SCH?.body||color.ink);
-        ctx.lineWidth = Math.max(1/scale,stroke);ctx.stroke();
+        ctx.lineWidth = Math.max(1/scale,stroke);
+        if(pcb&&i.cutout)ctx.setLineDash?.([4/scale,3/scale]);
+        ctx.stroke();
+        ctx.restore();
       }
       if (selected && i.kind!=="graphic" && pcb) {
         // Altium's square edit handles.
