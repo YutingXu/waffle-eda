@@ -73,6 +73,8 @@ globalThis.WaffleMCADPanel = (() => {
     const r = await (await translator()).export(id, p, {documentId:d.id, ...options, provenance});
     return {...r.files[0], ...r.details, files:r.files};
   }
+  // An edit of the board's MCAD exchange record (doc.mcad) and nothing else, for the undo journal.
+  const record = d => [{doc: d, items: [], fields: ["mcad"]}];
   async function exportBaseline() {
     const p = host.project(), d = board(), date = nowISO();
     const previous = MC().peek(d)?.baseline;
@@ -80,7 +82,7 @@ globalThis.WaffleMCADPanel = (() => {
     if (r.problems.length) say("IDX check: " + r.problems[0].message);
     if (!await host.exportFile(r.name, r.text)) return;
     if (host.project() === p && p.documents.includes(d) && MC().peek(d)?.baseline === previous)
-      host.edit(() => { MC().store(d).baseline = r.baseline; }, "Export IDX baseline");
+      host.edit(() => { MC().store(d).baseline = r.baseline; }, "Export IDX baseline", record(d));
     say("Exported " + r.name + " · " + plural(r.stats.parts, "component") + ", " + plural(r.stats.holes, "hole") + ", " + plural(r.stats.keepouts, "keep-out") + ". Later changes go out with File › Export › IDX Changes….");
     schedule();
   }
@@ -92,7 +94,7 @@ globalThis.WaffleMCADPanel = (() => {
     if (!r.stats.added && !r.stats.changed && !r.stats.removed) { notice("Export IDX Changes", "Nothing changed since the last IDX baseline or change set.", null); return; }
     if (!await host.exportFile(r.name, r.text)) return;
     if (host.project() === p && p.documents.includes(d) && MC().peek(d)?.baseline === previous)
-      host.edit(() => { MC().store(d).baseline = r.baseline; }, "Export IDX changes");
+      host.edit(() => { MC().store(d).baseline = r.baseline; }, "Export IDX changes", record(d));
     say("Exported " + r.name + " · " + r.stats.changed + " changed, " + r.stats.added + " added, " + r.stats.removed + " removed.");
     schedule();
   }
@@ -117,7 +119,7 @@ globalThis.WaffleMCADPanel = (() => {
   function receive(design, file, source) {
     const p = host.project(), d = board();
     let r = null;
-    host.edit(() => { r = MC().receive(p, d, design, {file, at: nowISO(), source}); }, "Receive MCAD changes (" + file + ")");
+    host.edit(() => { r = MC().receive(p, d, design, {file, at: nowISO(), source}); }, "Receive MCAD changes (" + file + ")", record(d));
     const n = r.proposals.filter(x => x.status === "pending").length;
     toggle(true);
     if (design.kind === "response") say(file + ": MCAD answered " + design.responses.filter(x => x.accepted).length + " accepted, " + design.responses.filter(x => !x.accepted).length + " rejected.");
@@ -159,7 +161,7 @@ globalThis.WaffleMCADPanel = (() => {
         result.provenance.enclosure = {documentId:d.id, digest:enc.digest, file:source.path || name};
         host.edit(() => {
           MC().store(d).enclosure = {name, digest:enc.digest, bytes:enc.bytes, offset:enc.offset, rz:enc.rz, gap:prev?.gap ?? 1};
-        }, "Import enclosure " + name);
+        }, "Import enclosure " + name, record(d));
       }
       refresh3D();
       toggle(true);
@@ -201,7 +203,8 @@ globalThis.WaffleMCADPanel = (() => {
     const p = host.project(), d = board(), x = MC().find(d, id);
     if (!x || x.status !== "pending") return;
     try {
-      host.edit(() => ok ? MC().accept(p, d, id) : MC().reject(p, d, id, comment), (ok ? "Accept" : "Reject") + " MCAD change: " + x.label);
+      // Rejecting writes the exchange record alone; accepting changes the board, and does not say where.
+      host.edit(() => ok ? MC().accept(p, d, id) : MC().reject(p, d, id, comment), (ok ? "Accept" : "Reject") + " MCAD change: " + x.label, ok ? undefined : record(d));
       if (ok && x.kind === "place") { const part = d.items.find(i => i.id === x.key); if (part) motion()?.settle?.(d, [part]); }
       if (clear) runClearance();
     } catch (e) { say(e.message); }
@@ -212,7 +215,7 @@ globalThis.WaffleMCADPanel = (() => {
     if (!list.length) return;
     const errors = [];
     host.edit(() => { for (const x of list) { try { if (ok) MC().accept(p, d, x.id); else MC().reject(p, d, x.id); } catch (e) { errors.push(x.label + ": " + e.message); } } },
-      (ok ? "Accept " : "Reject ") + plural(list.length, "MCAD change"));
+      (ok ? "Accept " : "Reject ") + plural(list.length, "MCAD change"), ok ? undefined : record(d));
     say((ok ? "Accepted " : "Rejected ") + plural(list.length - errors.length, "MCAD change") + (errors.length ? " · " + errors[0] : "") + ". File › Export › IDX Response… sends the answer.");
     if (clear) runClearance();
     schedule();
@@ -337,7 +340,7 @@ globalThis.WaffleMCADPanel = (() => {
       i.value = String(cur); i.setAttribute("aria-label", label);
       i.onchange = () => {
         const v = +i.value; if (!Number.isFinite(v)) return;
-        host.edit(() => { const m = MC().store(d).enclosure; if (idx == null) m[key] = v; else { m[key] = (m[key] || [0, 0, 0]).slice(); m[key][idx] = v; } }, "Place enclosure");
+        host.edit(() => { const m = MC().store(d).enclosure; if (idx == null) m[key] = v; else { m[key] = (m[key] || [0, 0, 0]).slice(); m[key][idx] = v; } }, "Place enclosure", record(d));
         const cur2 = MC().peek(d).enclosure; if (enc) { ST().place(enc, {offset: cur2.offset, rz: cur2.rz}); refresh3D(); runClearance(); }
       };
       l.append(el("span", null, label), i); return l;

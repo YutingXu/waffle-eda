@@ -201,7 +201,8 @@ globalThis.WaffleSignalsPanel = (() => {
       return S().edit(project, st => { st.declined = {...(st.declined || {}), [g.key]: {date: new Date().toISOString().slice(0, 10), kind: g.kind}}; return "Suggestion " + g.name + " declined"; });
     },
     // A directive-derived signal becomes a stored one; its directive fields are removed from the sheet.
-    detach(project, board, {id}) {
+    // touched (optional): a list that receives the sheet objects whose directive fields went, as the undo journal's hints.
+    detach(project, board, {id, touched}) {
       const M = S().model(project, board), s = M.byId.get(id);
       if (!s?.derived) fail("Only a signal from a schematic directive can be detached.");
       const recs = S().directives(project).records.filter(r => lower(r.signal || r.diffPair || "") === lower(s.name));
@@ -209,7 +210,7 @@ globalThis.WaffleSignalsPanel = (() => {
         st.signals.push({id: uid(), name: s.name, kind: s.kind, legs: s.decl.legs.map(l => ({...l, nets: [...l.nets]})), ...(s.tags.length ? {tags: [...s.tags]} : {}), origin: "user"});
         return "Detached " + s.name + " from its schematic directive";
       });
-      for (const r of recs) { const sheet = project.documents.find(d => d.id === r.sheet), item = sheet?.items.find(i => i.id === r.item); if (item) for (const k of ["signal", "polarity", "diffPair", "tags"]) delete item[k]; }
+      for (const r of recs) { const sheet = project.documents.find(d => d.id === r.sheet), item = sheet?.items.find(i => i.id === r.item); if (item) { for (const k of ["signal", "polarity", "diffPair", "tags"]) delete item[k]; touched?.push({doc: sheet, items: [item]}); } }
       return msg;
     }
   };
@@ -283,11 +284,14 @@ globalThis.WaffleSignalsPanel = (() => {
     return cls === "sig-btn" ? (G.WaffleUI?.button(b, variant, "sm") ?? b) : b;
   }
   const ctx = () => { const project = host.project(), board = boardOf(project, host.doc()); return {project, board}; };
+  // Every action writes the Signals store (project.signals); Detach also takes the directive fields off sheet
+  // objects, which it adds to the list it is handed.
   function run(fn) {
     const {project, board} = ctx();
     if (!board) { host.info("Open a board layout: signals live on the board's nets."); return; }
     let msg = "";
-    try { host.edit(() => { msg = fn(project, board); }); } catch (e) { host.info(e.message); return; }
+    const touched = [{fields: ["signals"]}];
+    try { host.edit(() => { msg = fn(project, board, touched); }, undefined, () => touched); } catch (e) { host.info(e.message); return; }
     if (msg) host.info(msg);
     paint();
   }
@@ -389,7 +393,7 @@ globalThis.WaffleSignalsPanel = (() => {
         if (r.paths.length) li.append(el("div", "xSignals: " + r.paths.join(", "), "sig-paths"));
         const more = el("div", null, "sig-more");
         if (r.derived) more.append(btn("Go to directive", () => { const o = r.origin; if (o?.doc) { host.selectDocument?.(o.doc); if (o.item) host.select?.(o.item); } }, "Show the schematic directive"),
-          btn("Detach", () => run((p, b) => actions.detach(p, b, {id: r.id})), "Make it a stored signal; the directive fields are removed"));
+          btn("Detach", () => run((p, b, touched) => actions.detach(p, b, {id: r.id, touched})), "Make it a stored signal; the directive fields are removed"));
         else for (const l of r.legs) for (const part of l.parts) more.append(btn("Split at " + part, () => run((p, b) => actions.split(p, b, {id: r.id, part})), "Stop this signal crossing " + part));
         for (const t of r.tags) if (!r.derived) more.append(btn("Untag " + t, () => run((p, b) => actions.untag(p, b, {id: r.id, tag: t}))));
         li.append(more);

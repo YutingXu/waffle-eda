@@ -537,19 +537,21 @@ globalThis.WaffleInsightsUI = (() => {
     const label = ins.fix.label;
     // A fix that opens a dialog (Resolve… on a placeholder) makes its own undo step, if any.
     if (typeof ins.fix.open === "function" && typeof ins.fix.apply !== "function") { closeCard({focus: false}); try { ins.fix.open(host); } catch (e) { host.info?.(e.message); } return; }
-    try { host.edit(() => ins.fix.apply(host.doc(), host.project(), host.defs()), label); }
+    // A fix says what it changed by filling the list it is handed (insights.js); an empty list says nothing.
+    const touched = [];
+    try { host.edit(() => ins.fix.apply(host.doc(), host.project(), host.defs(), touched), label, () => touched.length ? touched : undefined); }
     catch (e) { host.info?.(e.message); return; }
     closeCard({focus: true});
     host.info?.(t("insights.ui.fix_done", {label}));
     schedule({now: true});
   }
   function dismiss(ins) {
-    try { host.edit(() => E().dismiss(host.project(), ins), t("insights.ui.dismiss")); } catch (e) { host.info?.(e.message); return; }
+    try { host.edit(() => E().dismiss(host.project(), ins), t("insights.ui.dismiss"), [{fields: ["insights"]}]); } catch (e) { host.info?.(e.message); return; }
     closeCard({focus: true}); shown.clear(); host.invalidate?.(); publishTo(host.doc()); refreshMessages(host.doc());
     host.info?.(t("insights.ui.dismissed"));
   }
   function mute(ins) {
-    try { host.edit(() => E().mute(host.project(), ins.check), t("insights.ui.dismiss_all")); } catch (e) { host.info?.(e.message); return; }
+    try { host.edit(() => E().mute(host.project(), ins.check), t("insights.ui.dismiss_all"), [{fields: ["insights"]}]); } catch (e) { host.info?.(e.message); return; }
     closeCard({focus: true}); shown.clear(); host.invalidate?.(); publishTo(host.doc()); refreshMessages(host.doc());
     host.info?.(t("insights.ui.muted", {title: ins.title}));
   }
@@ -648,7 +650,7 @@ globalThis.WaffleInsightsUI = (() => {
         const restore = api.button(t("insights.pref.restore", {count: n}), () => {
           if (!host) return;
           let count = 0;
-          try { host.edit(() => { count = E().restore(host.project()); }, t("insights.pref.restore", {count: n})); } catch (e) { host.info?.(e.message); return; }
+          try { host.edit(() => { count = E().restore(host.project()); }, t("insights.pref.restore", {count: n}), [{fields: ["insights"]}]); } catch (e) { host.info?.(e.message); return; }
           shown.clear(); host.invalidate?.(); restore.disabled = true; restore.textContent = t("insights.pref.restore", {count: 0});
           host.info?.(t("insights.ui.restored", {count}));
         }, "prf-button");
