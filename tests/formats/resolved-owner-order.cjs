@@ -86,7 +86,91 @@ try {
   assert.equal(revised.owner(key(right.id)).features[0].ink.width, .45);
   assert.equal(revised.owner(key(left.id)), first);
   snapshotsAgree(revised);
-  console.log("PASS authored geometry order, identity and preview overlays through append, insertion and history");
+
+  // A tuning commit reshapes its track and stores a meander record. The first one also creates
+  // the board's length-tuning store. Neither is a board-wide change: the other owners keep
+  // their resolved geometry, through Undo and Redo as well.
+  const versions = () => U.documentVersions(board, project, true), second = revised.owner(key(right.id));
+  const meander = (id, trackId) => ({id, kind:"single", net:"SIGNAL", layer:"Top", source:{trackId}});
+  const straight = left.points, tunedPoints = [[2,2], [3,2], [3,2.6], [4,2.6], [4,2], [6,2]];
+  let since = revised.revision, at = versions();
+  const tuned = edit(() => {
+    left.points = tunedPoints;
+    board.lengthTuning = {version:1, groups:[], targets:{}, meanders:[meander("m1", left.id)]};
+  }, [left]);
+  assert.deepEqual(tuned.changes(since).owners, [key(left.id)], "the first meander changes its track alone");
+  assert.equal(tuned.owner(key(right.id)), second);
+  assert.equal(versions().outer - at.outer, versions().meanders - at.meanders, "creating the store counts as meander records");
+  assert.ok(versions().outer > at.outer, "outer still counts meander records for its other readers");
+  snapshotsAgree(tuned);
+  since = tuned.revision; at = versions();
+  const retuned = edit(() => {
+    tail.points = [[2,6], [3,6], [3,6.6], [4,6.6], [4,6], [6,6]];
+    board.lengthTuning.meanders = [...board.lengthTuning.meanders, meander("m2", tail.id)];
+  }, [tail]);
+  assert.deepEqual(retuned.changes(since).owners, [key(tail.id)], "a later meander changes its track alone");
+  assert.equal(retuned.owner(key(right.id)), second);
+  assert.equal(versions().outer - at.outer, versions().meanders - at.meanders);
+  since = retuned.revision;
+  const untuned = step(-2);
+  assert.deepEqual(left.points, straight);
+  assert.equal(board.lengthTuning, undefined);
+  assert.deepEqual(untuned.changes(since).owners.map(owner => owner.id).sort(), [left.id, tail.id].sort(), "Undo restores the two tracks alone");
+  assert.equal(untuned.owner(key(right.id)), second);
+  since = untuned.revision;
+  const again = step(2);
+  assert.deepEqual(left.points, tunedPoints);
+  assert.deepEqual(board.lengthTuning.meanders.map(m => m.id), ["m1", "m2"]);
+  assert.equal(again.owner(key(right.id)), second);
+  snapshotsAgree(again);
+  // Targets and groups feed length rules. They stay ordinary board changes.
+  at = versions();
+  edit(() => { board.lengthTuning.targets = {"group:Bus": 12}; });
+  assert.ok(versions().outer > at.outer);
+  assert.equal(versions().meanders, at.meanders, "a target is not a meander record");
+  at = versions();
+  edit(() => { board.lengthTuning = {version:1, groups:[{name:"Bus", members:["SIGNAL"]}], targets:{}}; });
+  assert.equal(versions().meanders, at.meanders, "replacing a store that holds groups is not a meander record");
+  // Adding or removing meanders on a store that already holds groups counts as meander records alone.
+  at = versions();
+  edit(() => { board.lengthTuning.meanders = [meander("m3", left.id)]; });
+  assert.equal(versions().outer - at.outer, versions().meanders - at.meanders, "adding meanders to a populated store counts as meander records");
+  at = versions();
+  edit(() => { delete board.lengthTuning.meanders; });
+  assert.equal(versions().outer - at.outer, versions().meanders - at.meanders, "deleting meanders counts as meander records");
+  // A meander-only edit (e.g. keepCopper) on a board with pours whose copper has not yet been read
+  // must keep that lazy copper current rather than marking it superseded.
+  edit(() => {
+    board.items.push(WafflePolygonPour.make([[1,1], [11,1], [11,11], [1,11]], {id:"gnd", net:"GND", layer:"Bottom", removeDeadCopper:false}));
+    WafflePolygonPour.apply(board, new Map(), {project});
+    board.lengthTuning.meanders = [meander("m4", left.id)];
+  });
+  const afterUnlink = edit(() => { delete board.lengthTuning.meanders; });
+  assert.ok(afterUnlink.owner(boardKey).features.some(f => f.key.role === "pour"),
+    "a meander-only edit keeps unread pour copper current");
+  snapshotsAgree(afterUnlink);
+  // The imported-copper flag is read with the board's copper. Setting or clearing it (the first
+  // Repour All of an imported board clears it) changes the board owner alone: every other owner
+  // keeps its resolved geometry. outer still counts the record for its other readers.
+  const kept = afterUnlink.owner(key(right.id));
+  for (const [label, change] of [["setting", () => { board.pcbDrawing.sourceFill = true; }], ["clearing", () => { delete board.pcbDrawing.sourceFill; }]]) {
+    since = read().revision; at = versions();
+    const flagged = edit(change), delta = flagged.changes(since);
+    assert.equal(versions().sourceFill - at.sourceFill, 1, label + " the imported-copper flag is counted apart");
+    assert.equal(versions().outer - at.outer, 1, "outer still counts the record");
+    assert.equal(versions().pours, at.pours);
+    assert.equal(delta.kind, "incremental");
+    assert.deepEqual(delta.owners, [boardKey], label + " the imported-copper flag changes the board owner alone");
+    assert.equal(flagged.owner(key(right.id)), kept);
+    snapshotsAgree(flagged);
+  }
+  assert.ok(read().owner(boardKey).features.some(f => f.key.role === "pour"), "the copper is current again once the flag is cleared");
+  // Another pcbDrawing field stays an ordinary board change.
+  since = read().revision; at = versions();
+  const annotated = edit(() => { board.pcbDrawing.annotations = {note: 1}; });
+  assert.equal(versions().sourceFill, at.sourceFill);
+  assert.ok(annotated.changes(since).owners.length > 1, "an ordinary board field still changes every owner");
+  console.log("PASS authored geometry order, identity and preview overlays through append, insertion, tuning and history");
 } finally {
   U.reset();
 }

@@ -41,7 +41,8 @@ globalThis.WaffleWorkbench = (() => {
   document.addEventListener("click", e => {
     const button = e.target.closest?.("[data-dock-target]");
     if (!button) return;
-    if (!globalThis.WaffleDock?.current?.() && button.dataset.action === "toggle-right") return;
+    // Before the dock loads, Projects and Properties are the side bars themselves.
+    if (!globalThis.WaffleDock?.current?.() && /^toggle-(left|right)$/.test(button.dataset.action)) return;
     e.preventDefault();
     e.stopImmediatePropagation();
     globalThis.WaffleWorkbench?.dismiss();
@@ -53,7 +54,11 @@ globalThis.WaffleWorkbench = (() => {
   function explorerTarget(e) {
     return e.target.closest?.("#documents [data-doc], #document-tabs [data-tab], .pane-tabs [data-tab], .project-tree summary, .panel-projects") ||
       (e.target === explorerPane ? explorerPane.firstElementChild : null) || // the empty left pane, as in Altium
-      emptyProjectsDock(e.target);
+      emptyProjectsDock(e.target) || projectsTab(e.target);
+  }
+  // The Projects tab titles the panel, as its header did: it opens the same menu as the panel background.
+  function projectsTab(node) {
+    return node?.closest?.('[data-dock-tab="projects"]') ? document.querySelector(".panel-projects") : null;
   }
   // The space below the Projects tree belongs to its dock group: a right-click there is on the tree background.
   function emptyProjectsDock(node) {
@@ -470,5 +475,16 @@ globalThis.WaffleWorkbench = (() => {
     if(readout.textContent!==label)readout.textContent=label;
   }
   // dismiss(): close the open menu (dock.js closes Window › Layouts after a saved layout is chosen).
-  return {sync,syncExplorer,wholePixels,fitMenu:fit,reviewScope:(...args)=>globalThis.WaffleProjectTree?.reviewScope(...args),dismiss:()=>dismiss(),onOpen:f=>{opened.add(f);return ()=>opened.delete(f);}};
+  // Show a panel for a command that needs it (the Properties menu item, F2 rename, the DRC inspector, Focus Projects): one
+  // helper, so a closed panel opens, a folded side bar unfolds and the panel's tab comes to the front (dock.js reveal).
+  // Before the dock loads, Projects and Properties are their side bars and cannot be closed: their side unfolds.
+  // {front:false} keeps the group's front tab (the DRC inspector beside Messages).
+  function revealPanel(id, options) {
+    const dock = globalThis.WaffleDock;
+    if (dock?.current?.()) return dock.reveal(id, options);
+    const side = {projects:"left", properties:"right"}[id];
+    if (side && document.body.classList.contains("hide-" + side)) globalThis.WaffleNavHost?.act?.("toggle-" + side);
+    return !!side;
+  }
+  return {sync,syncExplorer,wholePixels,fitMenu:fit,revealPanel,reviewScope:(...args)=>globalThis.WaffleProjectTree?.reviewScope(...args),dismiss:()=>dismiss(),onOpen:f=>{opened.add(f);return ()=>opened.delete(f);}};
 })();

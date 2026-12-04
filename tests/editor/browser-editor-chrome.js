@@ -59,6 +59,10 @@ async function measure(page,{peers = 0} = {}) {
     const propertyTab = one('[data-dock-tab="properties"]');
     const propertyHeading = box(propertyTab) ? propertyTab.closest(".dock-tabs") : one("#properties > .pane-heading");
     const propertyTitle = box(propertyTab) ? propertyTab : propertyHeading?.querySelector("h2");
+    // Projects is titled by its dock tab once the dock loads (every docked panel is a tab, 2026-12-01).
+    const projectTab = one('[data-dock-tab="projects"]');
+    const projectHeading = box(projectTab) ? projectTab.closest(".dock-tabs") : one(".panel-projects > .pane-heading");
+    const projectTitle = box(projectTab) ? projectTab : projectHeading?.querySelector("h2");
     const tabRow = one(".editor-tabbar");
     const strip = one(".layer-bar"), activeLayer = one('.layer-tab.copper[aria-pressed="true"]');
     const tree = all(".project-tree > summary,.tree-folder > summary,#documents .doc-row",node => {
@@ -156,7 +160,7 @@ async function measure(page,{peers = 0} = {}) {
       geometry:{
         menu:sizing(".appbar"),mark:sizing(".appbar .brand-mark"),brand:(node=>node && {...pick(node),tag:node.localName,label:node.getAttribute("aria-label"),role:node.getAttribute("role"),
           parent:box(node.parentElement),ink:getComputedStyle(node).stroke,color:getComputedStyle(node.parentElement).color})(one(".appbar .brand-wordmark")),
-        project:sizing(".panel-projects > .pane-heading"),projectTitle:sizing(".panel-projects > .pane-heading h2"),
+        project:pick(projectHeading,["border-radius","font-size","font-weight","border-top-width","border-left-width"]),projectTitle:pick(projectTitle,["border-radius","font-size","font-weight","border-top-width","border-left-width"]),
         properties:pick(propertyHeading),propertiesTitle:pick(propertyTitle,["font-size"]),
         tabs:box(tabRow),status:sizing(".statusbar"),
         bar:pick(one("#tools"),["padding","border-radius"]),split:sizing(".editor-tabbar .split-button")

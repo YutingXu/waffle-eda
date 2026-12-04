@@ -230,13 +230,23 @@ globalThis.WaffleResolvedGeometry = (() => {
   function defaultsOf(values = {}) {
     return Object.freeze(Object.fromEntries(filmFields.filter(k => values[k] !== undefined).map(k => [k, values[k]])));
   }
+  // Board fields outside the items that geometry can read. Stored meander records are counted
+  // apart by the Undo store and shape no ink, bore or placement. The imported-copper flag
+  // (pcbDrawing.sourceFill) is counted apart too. Geometry reads it with the board's copper alone,
+  // so a record that sets or clears it is a copper change: the first Repour All of an imported
+  // board resolves the board row again, not every object.
+  const outside = v => v.outer - (v.meanders || 0) - (v.sourceFill || 0);
+  // Both counts only grow, so their sum changes when either does. A version without the flag's
+  // count (a worker's mirror) compares its pours as before.
+  const copperVersion = v => v && (v.sourceFill ? v.pours + v.sourceFill : v.pours);
+  const versionKey = v => [v.floor, v.items, outside(v), copperVersion(v), v.project, v.parameters, v.library];
   function stamp(project, doc, sources) {
     const U = G.WaffleUndoStore;
     if (!U) return null;
     const docs = [doc, ...sources.filter(src => src !== doc)];
     const versions = docs.map(d => U.documentVersions(d, project, true) || U.verifiedDocumentVersions(d, project));
     if (versions.some(v => !v)) return null;
-    const key = versions.flatMap(v => [v.floor, v.items, v.outer, v.pours, v.project, v.parameters, v.library]);
+    const key = versions.flatMap(versionKey);
     return {versions: new Map(docs.map((d, i) => [d, versions[i]])), key};
   }
   function liveDrag(project) {
@@ -324,7 +334,7 @@ globalThis.WaffleResolvedGeometry = (() => {
     let held = null;
     const read = () => held ??= (() => {
       const v = U.documentVersions(doc, project, true);
-      if (!v || ["floor", "items", "outer", "pours", "project", "parameters", "library"].some(k => v[k] !== at[k]))
+      if (!v || !same(versionKey(v), versionKey(at)))
         return {copper: null, copperProblem: "superseded"};
       return currentCopper(inspect(), false);
     })();
@@ -424,7 +434,7 @@ globalThis.WaffleResolvedGeometry = (() => {
     linked.add(item.id);
   }
   function changedPlacement(doc, old, next) {
-    return !old || !next || old.floor !== next.floor || old.outer !== next.outer || old.project !== next.project ||
+    return !old || !next || old.floor !== next.floor || outside(old) !== outside(next) || old.project !== next.project ||
       (doc.kind === "pcb" && !doc.outline?.length && (old.items !== next.items || old.library !== next.library));
   }
   function samePolygonGeometry(before, after) {
@@ -473,7 +483,7 @@ globalThis.WaffleResolvedGeometry = (() => {
     }
     const broadChange = plan !== binding.activePlan || [...next.versions].some(([doc, v]) => {
       const old = previous.versions.get(doc);
-      return !old || old.outer !== v.outer || old.project !== v.project || old.parameters !== v.parameters;
+      return !old || outside(old) !== outside(v) || old.project !== v.project || old.parameters !== v.parameters;
     });
     if (broadChange) {
       const old = binding.groups;
@@ -494,7 +504,7 @@ globalThis.WaffleResolvedGeometry = (() => {
       const mayChangeLayers = delta && [...delta.change.ids].some(id => {
         const a = rows.get(id)?.item, b = delta.change.items.get(id);
         return ["kind", "layer", "fromLayer", "toLayer", "def"].some(key => a?.[key] !== b?.[key]);
-      }) || v?.pours !== old?.pours || definitionChanges?.size && [...definitionChanges].some(id => group.byDefinition.has(id));
+      }) || copperVersion(v) !== copperVersion(old) || definitionChanges?.size && [...definitionChanges].some(id => group.byDefinition.has(id));
       if (mayChangeLayers && JSON.stringify(material().layers(input.doc, binding.project)) !== JSON.stringify(group.geometry.layers)) {
         const old = binding.groups;
         cold(binding, plan);
@@ -505,7 +515,7 @@ globalThis.WaffleResolvedGeometry = (() => {
     const changed = new Map();
     for (const {group, delta} of deltas) {
       const {doc, rows, input} = group, old = previous.versions.get(doc), v = next.versions.get(doc);
-      if (v?.pours !== old?.pours || !input.panelProfile && (v?.items !== old?.items || definitionChanges?.size) &&
+      if (copperVersion(v) !== copperVersion(old) || !input.panelProfile && (v?.items !== old?.items || definitionChanges?.size) &&
           (input.doc.pcbDrawing?.pours?.length || group.geometry.copper || group.geometry.copperProblem)) {
         const {doc: authored, instancePath, transform, panelProfile} = input;
         const nextBoard = rowFor(sourceBoard(binding.project, authored, binding, transform, instancePath, panelProfile), null);

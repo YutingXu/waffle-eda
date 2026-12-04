@@ -639,6 +639,17 @@ globalThis.WaffleRules = (() => {
     };
   }
   const PART_RELATIONS = new Set(["relation:componentclass","relation:xsignal","relation:xsignalclass","relation:signal","relation:tag"]);
+  // Scope relations and fields by what they read (compile().members). A member relation tests a named
+  // set of nets or components; an own relation or field reads the object alone; a variant field can
+  // differ between the rule subjects of one object (a via on one layer, a pad's hole).
+  const MEMBER_RELATIONS = new Set(["netclass","diffpair","diffpairclass","signal","tag","xsignal","xsignalclass","componentclass"]);
+  const OWN_RELATIONS = new Set(["net","layer","component","pad","polygon","sheet"]);
+  const SIGNAL_FIELDS = new Set(["signal","signal.name","polarity","paired"]);
+  const VARIANT_FIELDS = new Set(["layer","layer.name","side"]);
+  const NET_NAME_FIELDS = new Set(["net","net.name","hasnet"]), DESIGNATOR_FIELDS = new Set(["component","component.designator","designator","ref"]);
+  const OWN_FIELDS = new Set(["kind","layer","layer.name","net","net.name","component","component.designator","designator","ref","side","pin","pin.number",
+    "hole","holesize","holediameter","drill","throughhole","smd","hasnet","inpolygon","teardrop","locked","fitted","dnp","diameter","width","height","length","room",
+    "sheet","sheet.name"]);
   const needsMeasurement = plan => plan?.dependencies?.some(k=>k.startsWith("geometry:")||k.startsWith("rule:")||k==="field:length");
   // Ordinary optional fields may be absent. Only a measurement the evaluated
   // condition actually needed makes a check incomplete.
@@ -666,7 +677,8 @@ globalThis.WaffleRules = (() => {
     let clearanceReady=true;
     for (const type of ORDER) byType[type] = [];
     let lengths;
-    const plans = scopePlans(Q => Q.context(project, cx?.doc, {domain:"pcb", defs:cx?.defs,allowUnknown:true,
+    let queryContext;
+    const plans = scopePlans(Q => queryContext = Q.context(project, cx?.doc, {domain:"pcb", defs:cx?.defs,allowUnknown:true,
       // The public board-only rule API already has its document and library.
       // A project context supplies its own authority-partitioned geometry.
       geometry:!project && cx?.doc ? globalThis.WaffleDesignQueryGeometry?.create({doc:cx.doc,defs:cx.defs,journal:globalThis.WaffleUndoStore}) : undefined,
@@ -819,7 +831,162 @@ globalThis.WaffleRules = (() => {
       return recheckOf(rows,null);
     }
 
-    return {set,byType,first,viaStyle,either,pair,clearanceRule,clearanceReady,classes,pairs,pairOfNet,pairClasses,matcher,profiles,signals:env,dependencies,diagnostics,measurementIssues,recheckBoardItems,recheckFor};
+    // What the scopes of these rule types hold, as plain data (kit.membership keeps and compares
+    // it). A scope is read as a tree of leaves, each followed in the cheapest way that is exact:
+    //   a named set (class, pair, signal, tag, xSignal, component class)  one mark per net or
+    //       component, read through the context the scope was compiled in
+    //   a comparison of the net name or of the designator alone   the same: it is a set of names
+    //   a distance (near U3 within 1 mm)   the anchor and its reach as a box
+    //   a room                             its outline's box
+    //   a comparison that reads a parameter or another object's field   one mark per object
+    //   a scope about nets (net where length > 50 mm)   its answer per net
+    //   the object's own fields, kind, layer and pin    nothing: they change only when it does
+    // A rule whose scope has a leaf that fits none of these is forced: it cannot be followed.
+    // Each rule also gives, per side, a cover: a tree that names the objects the side may hold.
+    function members(types){
+      const rows=[],seen=new Set();
+      const add=t=>{if(seen.has(t))return;seen.add(t);for(const r of byType[t]||[])rows.push(r);};
+      for(const t of types)add(t);
+      if(rows.some(r=>[r.scopePlan,r.scope2Plan].some(p=>p?.dependencies?.includes("rule:MinWidth"))))add("width");
+      const doc=cx?.doc,library=cx?.defs??new Map((project?.library||[]).map(d=>[d.id,d]));
+      const netSets=new Map(),componentSets=new Map(),distances=[],roomNames=new Set(),objectLeaves=new Map(),netPlans=[],forced=new Set(),rules=[];
+      let signalFields=false;
+      const fieldOf=k=>k.startsWith("field:")?k.slice(6).toLowerCase():null;
+      function side(r,which,scope,plan){
+        if(allScope(scope))return {all:true};
+        const key=r.id+"/"+which;
+        if(plan.kind==="net"){
+          // The subject is the net itself, so the whole scope is asked per net. A measured length,
+          // a rule value or another object's field can move with any edit.
+          const every=plan.dependencies.some(k=>!k.startsWith("kind:")&&!k.startsWith("relation:")&&!(fieldOf(k)!=null&&fieldOf(k)!=="length"));
+          netPlans.push({plan,every});
+          return {tree:{t:"netplan",at:netPlans.length-1},plain:false};
+        }
+        let near=false,room=false,bad=false;
+        const bindingAt=span=>scope.languageVersion!==undefined?scope.bindings?.find(b=>b.span[0]===span?.[0]&&b.span[1]===span?.[1]):undefined;
+        const walk=n=>{
+          if(!n||typeof n!=="object"){bad=true;return {t:"all"};}
+          if(n.type==="and"||n.type==="or")return {t:n.type,args:n.args.map(walk)};
+          if(n.type==="not")return {t:"not",arg:walk(n.arg)};
+          if(n.type==="boolean")return {t:"all"};
+          if(n.type==="relation"){
+            if(OWN_RELATIONS.has(n.family))return {t:"all"};
+            let target;
+            try{target=queryContext.resolveRef({family:n.family,name:n.name,span:n.nameSpan,binding:bindingAt(n.nameSpan)})?.target;}catch{target=null;}
+            if(n.family==="room"){room=true;roomNames.add(target?.name??n.name);return {t:"room",name:target?.name??n.name};}
+            if(!MEMBER_RELATIONS.has(n.family)||!target){bad=true;return {t:"all"};}
+            const sets=n.family==="componentclass"?componentSets:netSets,id=n.family+"\u0001"+(target.id??target.entityId??target.signalId??"")+"\u0001"+(target.name??n.name);
+            if(!sets.has(id))sets.set(id,{family:n.family,target,at:sets.size});
+            return {t:sets===netSets?"net":"component",at:sets.get(id).at};
+          }
+          if(n.type==="near"){
+            near=true;
+            const mm=plan.measurements?.find(m=>m.span?.[0]===n.span[0]&&m.span?.[1]===n.span[1])?.radiusMm;
+            let target,reach;
+            try{
+              target=queryContext.resolveRef({family:"anchor",name:n.name,span:n.nameSpan,binding:bindingAt(n.nameSpan)})?.target;
+              reach=target&&Number.isFinite(mm)?queryContext.geometry?.prepareNear?.({anchor:target,mode:n.mode,radius:mm,kind:plan.kind}):null;
+            }catch{reach=null;}
+            if(!reach?.ok||!reach.bounds?.every?.(Number.isFinite)){bad=true;return {t:"all"};}
+            const d={key:key+"@"+n.span[0],rule:r.id,anchor:target.id,box:reach.bounds.slice(0,4)};
+            distances.push(d);
+            return {t:"box",box:d.box};
+          }
+          if(n.type!=="compare"){bad=true;return {t:"all"};}
+          // A comparison is compiled on its own, to see what it alone reads.
+          const from=n.span[0],prefix="object where ";
+          const bindings=(scope.languageVersion!==undefined?scope.bindings||[]:[]).filter(b=>b.span[0]>=from&&b.span[1]<=n.span[1])
+            .map(b=>({...b,span:[b.span[0]-from+prefix.length,b.span[1]-from+prefix.length]}));
+          const record={languageVersion:1,source:prefix+plan.source.slice(from,n.span[1]),...(bindings.length&&{bindings})};
+          const lp=plans(record).plan;
+          if(!lp){bad=true;return {t:"all"};}
+          // Reading only the net name, or only the designator, it holds a set of nets or of components.
+          const read=lp.dependencies.filter(k=>!k.startsWith("kind:")).map(fieldOf);
+          const names=read.length&&read.every(f=>NET_NAME_FIELDS.has(f))?netSets:read.length&&read.every(f=>DESIGNATOR_FIELDS.has(f))&&scopeTest(lp,{})===false?componentSets:null;
+          if(names){
+            const id="compare\u0001"+JSON.stringify(record);
+            if(!names.has(id))names.set(id,{plan:lp,at:names.size});
+            return {t:names===netSets?"net":"component",at:names.get(id).at};
+          }
+          let outside=false,variant=false;
+          for(const k of lp.dependencies){
+            if(k.startsWith("kind:")||k.startsWith("rule:")||k.startsWith("reference:"))continue;
+            if(k==="derived:signals"){signalFields=true;continue;}
+            const f=fieldOf(k);
+            if(f==null)bad=true;
+            else if(SIGNAL_FIELDS.has(f))signalFields=true;
+            else if(VARIANT_FIELDS.has(f))variant=true;
+            else if(!OWN_FIELDS.has(f))outside=true;
+          }
+          const refs=(lp.references||[]).filter(ref=>ref.family==="scalar");
+          if(refs.length)outside=true;
+          if(outside&&variant)bad=true;
+          else if(outside){
+            const id=JSON.stringify(record);
+            if(!objectLeaves.has(id))objectLeaves.set(id,{plan:lp,anchors:refs.map(ref=>ref.target?.itemId).filter(Boolean)});
+          }
+          return {t:"all"};
+        };
+        // A scope that only names a kind (keepout) has no condition to walk.
+        const tree=plan.ast?walk(plan.ast):{t:"all"};
+        if(!plan.ast&&plan.dependencies.some(k=>k.startsWith("relation:")))bad=true;
+        // The walk must account for everything the compiler said the scope reads.
+        for(const k of plan.dependencies){
+          if(k.startsWith("kind:")||k.startsWith("relation:")||k.startsWith("reference:")||k.startsWith("rule:")||k.startsWith("field:")||k==="derived:signals")continue;
+          if(near&&(k.startsWith("geometry:")||k.startsWith("item:")||k.startsWith("definition:")))continue;
+          bad=true;
+        }
+        if(bad)forced.add(r.id);
+        const variant=plan.dependencies.some(k=>k==="relation:layer"||VARIANT_FIELDS.has(fieldOf(k)));
+        return {tree,plan,plain:!bad&&!near&&!room&&!variant};
+      }
+      for(const r of rows){
+        const sides=[side(r,"scope",r.scope,r.scopePlan)];
+        if(r.scope2Plan)sides.push(side(r,"scope2",r.scope2,r.scope2Plan));
+        rules.push({id:r.id,type:r.type,sides,json:JSON.stringify(r,(k,v)=>k==="m1"||k==="m2"||k==="scopePlan"||k==="scope2Plan"?undefined:v)});
+      }
+      const SEP="\u0001";
+      const marks=(sets,row)=>{
+        let out="",any=false;
+        for(const {family,target,plan} of sets.values()){const v=plan?scopeTest(plan,row)!==false:queryContext.relation(row,family,target)===true;any||=v;out+=v?"1":"0";}
+        return any?out:"";
+      };
+      // One mark per net: its named sets, its signal fields when a scope compares them, and the
+      // answer of each scope about nets.
+      const net=name=>{
+        const row={net:name};
+        let sets=marks(netSets,row),fields="",own="";
+        if(signalFields){
+          const v=["signal.name","polarity","paired"].map(k=>queryContext.fieldValue(row,k)??null);
+          if(v[0]!=null||v[1]!=null||v[2]===true)fields=JSON.stringify(v);
+        }
+        if(netPlans.length){
+          const subject=netSubject(name);
+          for(const {plan} of netPlans){const v=scopeTest(plan,subject);own+=v===true?"1":v===null?"?":"0";}
+          if(!/[1?]/.test(own))own="";
+        }
+        return sets||fields||own?(sets||"0".repeat(netSets.size))+SEP+fields+SEP+own:"";
+      };
+      const subjects=item=>ruleSubjects(item,library,doc);
+      // One mark per object: each comparison that reads beyond the object, asked of its subjects.
+      const object=item=>{
+        let out="",any=false;
+        for(const s of subjects(item))for(const {plan} of objectLeaves.values()){const v=scopeTest(plan,s);any||=v!==false;out+=v===true?"1":v===null?"?":"0";}
+        return any?out:"";
+      };
+      // Whether an object may be in a plain side's scope (asked of each of its subjects).
+      const holds=(sd,item)=>subjects(item).some(s=>scopeTest(sd.plan,s)!==false);
+      const rest={...set};
+      // Per-net values beside the list mirror the rules scoped to one net: the rules speak for them.
+      for(const k of ["list","netClasses","diffPairs","diffPairClasses","nets"])delete rest[k];
+      return {rules,base:JSON.stringify(rest),forced:[...forced],net,component:ref=>marks(componentSets,{component:ref}),
+        nets:netSets.size>0||signalFields||netPlans.length>0,components:componentSets.size>0,everyEdit:netPlans.some(p=>p.every),
+        // A scope about nets is asked of every net the rules know, routed or not.
+        netNames:netPlans.length?boardNets(doc,set):null,
+        distances,roomNames,object,objects:objectLeaves.size>0,objectAnchors:[...new Set([...objectLeaves.values()].flatMap(l=>l.anchors))].sort(),holds};
+    }
+
+    return {set,byType,first,viaStyle,either,pair,clearanceRule,clearanceReady,classes,pairs,pairOfNet,pairClasses,matcher,profiles,signals:env,dependencies,diagnostics,measurementIssues,recheckBoardItems,recheckFor,members};
   }
 
   // ---------------------------------------------------------------- query API
@@ -3601,7 +3768,280 @@ globalThis.WaffleRules = (() => {
 
   // The DRC feature kit (as WaffleConnectivity.kit): feature extraction, the broad phase, exact gaps and
   // rule resolution, for checks outside drc() (drc-pours.js, the certificate store) without source patches.
-  const kit=Object.freeze({allScope,scopePlans,scopeDiagnostic,extract,copperSubject,padCore,scopeObjects,pairs,gap,boreGap,pieceGap,feature,slotRing,compile,migrate,clearanceGap,clearanceLimit,clearanceMax,needsClearancePairs,clearKey,copperIndex,layerSpan,closestSegments,containsConvex,EPS});
+  // The rule subjects of one board object, as the checks and the pour ask the rules about it: the
+  // object, each pad of a part, and the hole of a drilled land. A keepout is also asked without its net.
+  function ruleSubjects(i,defs,doc){
+    const out=[];
+    const land=(item,parent,kind)=>{
+      const s=copperSubject(item,parent,kind);
+      out.push(s);
+      if(item.drill>0)out.push({...s,ck:"hole"});
+      if(item.keepout&&s.net)out.push({...s,net:""});
+    };
+    if(i.kind==="part"){
+      const top=i.layer==="Bottom"?"Bottom":"Top";
+      out.push({id:i.id,item:i,component:i.ref,kind:"part",layer:top,span:sideSpan(top),at:[i.x,i.y],box:[i.x,i.y,i.x,i.y]});
+      const pads=(globalThis.WafflePCBAppearance?.readDefinition?.(defs,i.def,doc)??defs?.get?.(i.def))?.footprint?.pads||[];
+      for(const p of pads)land(p.kind?p:{...p,kind:"pad"},i,"pad");
+    }else land(i,null,i.kind==="polygon"?"polygon":i.kind==="label"||i.kind==="text"?"text":undefined);
+    return out;
+  }
+  // Materialised rule scopes. A holder of a board (the editor, the pour worker, a check engine) keeps
+  // one table for the rule types it reads and calls update() once per change it handles, before it
+  // decides what to redo. The answer names the objects, beyond the edited ones, that a rule may now
+  // treat differently: because they moved in or out of a scope, or because a rule that holds them
+  // was added, removed, reordered or given another value.
+  //   table = kit.membership(["clearance","polygonConnect"], {boxes: true})
+  //   answer = table.update(board, compiled, changes)
+  //     compiled  WaffleRules.compiled(board, …) for the board as it is now
+  //     changes   {ids, items} from the journal when only this board's items changed since the last
+  //               update (items: id → the live item, absent when removed); null when anything else
+  //               may have changed too (rules, classes, signals, rooms, parameters, other documents).
+  //               A part whose library definition changed counts as an edited item: the holder adds it.
+  //   answer      {all, why, rules, nets, components, ids, boxes}: every object (all, with why and
+  //               the rules that forced it when rules did), or the objects on the nets and components
+  //               named, the objects named by id, and whatever lies in the boxes. A two-sided rule is
+  //               named by one side: every pair it governs has an object from that side.
+  //               "" among the nets names the objects asked about without a net (keepouts too).
+  //   table.touches(answer, item, box)  whether an unedited item is among them (box: its extent)
+  //   table.digest()  a short text of everything the table holds: equal digests mean equal scopes
+  // {boxes: true} says the holder looks at answer.boxes; without it a region answers all.
+  // The table keeps the last compiled rules it was given, to say what a changed rule used to hold.
+  // The first update of a board answers all: nothing was held to compare. A holder that stored the
+  // digest with its own results can tell from it that they still stand.
+  function membership(types,options={}){
+    types=[...types];
+    let board=null,was=null,nets=new Set(),components=new Set(),netMarks=new Map(),componentMarks=new Map(),objectMarks=new Map(),
+      distances=new Map(),rooms=new Map(),anchorsKey="";
+    const blank=()=>({all:false,nets:new Set(),components:new Set(),ids:new Set(),boxes:[]});
+    // The nets and designators on the board. "" stands for the objects asked about without a net.
+    const collect=(item,fresh)=>{
+      if(!item)return;
+      const net=n=>{if(n&&!nets.has(n)){nets.add(n);fresh?.push(n);}};
+      net(item.net);
+      if(item.kind==="part"){
+        if(item.ref)components.add(item.ref);
+        for(const n of Object.values(item.pinNets||{}))net(n);
+      }
+    };
+    const refresh=(names,marks,read,out)=>{
+      for(const name of names){
+        const now=read(name),before=marks.get(name)||"";
+        if(now===before)continue;
+        if(now)marks.set(name,now);else marks.delete(name);
+        out?.add(name);
+      }
+    };
+    const roomsOf=(doc,m)=>{
+      const out=new Map();
+      for(const room of doc.rooms||[])if(m.roomNames.has(room.name)){
+        const b=Array.isArray(room.points)&&room.points.length?A.bounds(room.points):null;
+        out.set(room.name,{json:JSON.stringify(room),box:b&&b.every(Number.isFinite)?b:null});
+      }
+      return out;
+    };
+    // The objects a side may hold, from the marks of its own time: {nets, components, boxes}, or
+    // null when it cannot be told from them.
+    function cover(tree,view){
+      const leaf=mark=>mark.split("\u0001");
+      if(tree.t==="net"||tree.t==="netplan"){
+        const out=new Set();
+        for(const [name,mark] of view.netMarks){const part=leaf(mark);if((tree.t==="net"?part[0]:part[2])?.[tree.at]==="1"||tree.t==="netplan"&&part[2]?.[tree.at]==="?")out.add(name);}
+        return {nets:out};
+      }
+      if(tree.t==="component"){
+        const out=new Set();
+        for(const [name,mark] of view.componentMarks)if(mark[tree.at]==="1")out.add(name);
+        return {components:out};
+      }
+      if(tree.t==="box")return {boxes:[tree.box]};
+      if(tree.t==="room"){const b=view.rooms.get(tree.name)?.box;return b?{boxes:[b]}:null;}
+      if(tree.t==="not"){
+        // Outside a set of nets: every other net, "" among them.
+        if(tree.arg.t!=="net")return null;
+        const inside=cover(tree.arg,view).nets,out=new Set();
+        for(const name of view.nets)if(!inside.has(name))out.add(name);
+        return {nets:out};
+      }
+      if(tree.t==="and"){
+        // Any one condition bounds the whole: take the narrowest.
+        let best=null,least=Infinity;
+        for(const arg of tree.args){
+          const c=cover(arg,view);if(!c)continue;
+          const size=(c.nets?.size||0)+(c.components?.size||0)+(c.boxes?.length||0);
+          if(size<least){best=c;least=size;}
+        }
+        return best;
+      }
+      if(tree.t==="or"){
+        const out={nets:new Set(),components:new Set(),boxes:[]};
+        for(const arg of tree.args){
+          const c=cover(arg,view);if(!c)return null;
+          for(const n of c.nets||[])out.nets.add(n);
+          for(const n of c.components||[])out.components.add(n);
+          out.boxes.push(...(c.boxes||[]));
+        }
+        return out;
+      }
+      return null;
+    }
+    // Names the objects one version of a changed rule governs; false when only "all" covers them.
+    function name(rule,view,doc,out){
+      const scoped=rule.sides.filter(s=>!s.all);
+      if(!scoped.length)return false;
+      let found=null,plain=null;
+      for(const s of scoped){
+        const c=cover(s.tree,view);
+        if(c){found=c;break;}
+        if(s.plain)plain??=s;
+      }
+      if(found){
+        for(const n of found.nets||[])out.nets.add(n);
+        for(const n of found.components||[])out.components.add(n);
+        out.boxes.push(...(found.boxes||[]));
+        return true;
+      }
+      if(!plain)return false;
+      for(const item of doc.items||[])if(view.reader.holds(plain,item))out.ids.add(item.id);
+      return true;
+    }
+    // The rules that differ between two readings: changed, added or removed ones, and every rule
+    // of a type whose remaining rules changed order (a compiled rule carries its priority, so a
+    // reorder normally shows as a change; this is for a rule set where it does not).
+    function changedRules(old,now){
+      const a=new Map(old.rules.map(r=>[r.id,r])),b=new Map(now.rules.map(r=>[r.id,r]));
+      if(a.size!==old.rules.length||b.size!==now.rules.length)return null;
+      const ids=new Set();
+      for(const [id,r] of a)if(b.get(id)?.json!==r.json)ids.add(id);
+      for(const id of b.keys())if(!a.has(id))ids.add(id);
+      for(const type of new Set([...old.rules,...now.rules].map(r=>r.type))){
+        const order=list=>list.filter(r=>r.type===type&&!ids.has(r.id)).map(r=>r.id).join("\u0001");
+        if(order(old.rules)!==order(now.rules))for(const r of [...old.rules,...now.rules])if(r.type===type)ids.add(r.id);
+      }
+      return {old:old.rules.filter(r=>ids.has(r.id)),now:now.rules.filter(r=>ids.has(r.id))};
+    }
+    function update(doc,compiled,changes){
+      const m=compiled?.members?.(types);
+      if(!m){board=null;return {...blank(),all:true,why:"rules"};}
+      const out=blank(),first=doc!==board;
+      let why=first?"first":null,rules=null;
+      const everything=(reason,ids)=>{why??=reason;if(ids?.length&&why===reason)rules=[...new Set([...(rules||[]),...ids])];};
+      const ids=first?null:changes?.ids;
+      const edited=!first&&(!ids||ids.size>0);
+      // 1. Rules that changed, as they were: named from the marks held until now.
+      let changed=null;
+      if(!first){
+        changed=changedRules(was,m);
+        if(!changed)everything("rules");
+        else{
+          const view={netMarks,componentMarks,nets,rooms,reader:was};
+          for(const r of changed.old)if(!name(r,view,doc,out))everything("rule",[r.id]);
+        }
+      }
+      // 2. What the scopes hold now.
+      if(first){nets=new Set();components=new Set();netMarks=new Map();componentMarks=new Map();objectMarks=new Map();distances=new Map();rooms=new Map();anchorsKey="";}
+      const key=m.objectAnchors.join("\u0001");
+      if(ids){
+        let part=false,anchor=false;
+        const refs=[],fresh=[];
+        for(const id of ids){
+          if(m.objectAnchors.includes(id))anchor=true;
+          const item=changes.items?.get(id);
+          // A removed row no longer says what it was.
+          if(!item){part=true;objectMarks.delete(id);continue;}
+          collect(item,fresh);
+          if(item.kind==="part"){part=true;if(item.ref)refs.push(item.ref);}
+          if(m.objects){const mark=m.object(item);if(mark)objectMarks.set(id,mark);else objectMarks.delete(id);}
+        }
+        // A component's sets follow its own part, which is among the edited items. A part edit can
+        // change which nets a set holds (a signal runs through series parts, and a class can follow
+        // a signal or a tag); a measured length can change with any edit.
+        if(m.components)refresh(refs,componentMarks,m.component);
+        // A net that first appears on an edited object is marked; nothing unedited is on it. The
+        // net itself is new to a scope about nets.
+        if(m.nets)refresh(fresh,netMarks,m.net,m.netNames?out.nets:null);
+        if(m.nets&&ids.size&&(part||m.everyEdit))refresh(nets,netMarks,m.net,out.nets);
+        // A comparison with another object's field follows that object.
+        if(m.objects&&(anchor||key!==anchorsKey))for(const item of doc.items||[]){
+          if(ids.has(item.id))continue;
+          const mark=m.object(item),before=objectMarks.get(item.id)||"";
+          if(mark===before)continue;
+          if(mark)objectMarks.set(item.id,mark);else objectMarks.delete(item.id);
+          out.ids.add(item.id);
+        }
+      }else{
+        nets=new Set([""]);components=new Set();
+        for(const i of doc.items||[])collect(i);
+        for(const name of m.netNames||[])nets.add(name);
+        if(m.nets)refresh(nets,netMarks,m.net,first?null:out.nets);else netMarks=new Map();
+        if(m.components)refresh(components,componentMarks,m.component,first?null:out.components);else componentMarks=new Map();
+        // A net or a designator that no object carries any more has nothing to name.
+        for(const name of [...netMarks.keys()])if(!nets.has(name))netMarks.delete(name);
+        for(const name of [...componentMarks.keys()])if(!components.has(name))componentMarks.delete(name);
+        const marks=new Map();
+        if(m.objects)for(const item of doc.items||[]){
+          const mark=m.object(item);
+          if(mark)marks.set(item.id,mark);
+          if(!first&&mark!==(objectMarks.get(item.id)||""))out.ids.add(item.id);
+        }
+        objectMarks=marks;
+      }
+      anchorsKey=key;
+      // A distance scope holds what lies within its anchor's reach: where the reach was, and where
+      // it is now, when the anchor was edited, is another object, or anything else may have changed.
+      const reaches=new Map(m.distances.map(d=>[d.key,d]));
+      if(!first)for(const d of reaches.values()){
+        const before=distances.get(d.key);
+        if(!before)continue; // a new rule: named below
+        if(ids&&!ids.has(d.anchor)&&before.anchor===d.anchor&&before.box.every((v,k)=>v===d.box[k]))continue;
+        out.boxes.push(before.box,d.box);
+      }
+      distances=reaches;
+      // A room scope holds what lies inside the room: its old and its new outline when it changed.
+      const roomsNow=roomsOf(doc,m);
+      if(!first)for(const name of new Set([...rooms.keys(),...roomsNow.keys()])){
+        const a=rooms.get(name),b=roomsNow.get(name);
+        if(a?.json===b?.json||!m.roomNames.has(name)||!was.roomNames.has(name))continue;
+        if(!a?.box&&!b?.box||a&&!a.box||b&&!b.box){everything("rooms");continue;}
+        if(a)out.boxes.push(a.box);
+        if(b)out.boxes.push(b.box);
+      }
+      rooms=roomsNow;
+      // 3. Rules that changed, as they are now.
+      if(changed){
+        const view={netMarks,componentMarks,nets,rooms,reader:m};
+        for(const r of changed.now)if(!name(r,view,doc,out))everything("rule",[r.id]);
+      }
+      // Values kept beside the rule list that hold for every object.
+      if(!first&&m.base!==was.base)everything("rule defaults");
+      // A rule whose scope cannot be followed makes every change a change for every object.
+      if(edited&&m.forced.length)everything("reads other objects",m.forced);
+      if(out.boxes.length&&!options.boxes)everything("region");
+      board=doc;was=m;
+      if(why)return {...blank(),all:true,why,...(rules&&{rules})};
+      return out;
+    }
+    const overlap=(a,b)=>a[0]<=b[2]&&a[2]>=b[0]&&a[1]<=b[3]&&a[3]>=b[1];
+    function touches(a,item,box){
+      if(!a||a.all)return !!a;
+      if(!item)return false;
+      if(a.ids.has(item.id))return true;
+      if(a.boxes.length&&(!box||a.boxes.some(b=>overlap(b,box))))return true;
+      if(item.kind==="part")return a.components.has(item.ref)||a.nets.size>0&&(a.nets.has("")||Object.values(item.pinNets||{}).some(n=>a.nets.has(n)));
+      // "" names the objects asked without a net: those that have none, and keepouts.
+      return a.nets.has(item.net||"")||!!item.keepout&&a.nets.has("");
+    }
+    function digest(){
+      if(!was)return "";
+      const text=JSON.stringify([was.rules.map(r=>r.json),was.base,[...netMarks].sort(),[...componentMarks].sort(),[...objectMarks].sort(),
+        [...distances.values()].map(d=>[d.key,d.anchor,d.box]),[...rooms].map(([k,v])=>[k,v.json]).sort()]);
+      let h1=2166136261,h2=5381;
+      for(let i=0;i<text.length;i++){const c=text.charCodeAt(i);h1=Math.imul(h1^c,16777619);h2=Math.imul(h2,33)^c;}
+      return (h1>>>0).toString(16).padStart(8,"0")+(h2>>>0).toString(16).padStart(8,"0")+"/"+text.length.toString(36);
+    }
+    return {update,touches,digest};
+  }
+  const kit=Object.freeze({membership,ruleSubjects,allScope,scopePlans,scopeDiagnostic,extract,copperSubject,padCore,scopeObjects,pairs,gap,boreGap,pieceGap,feature,slotRing,compile,migrate,clearanceGap,clearanceLimit,clearanceMax,needsClearancePairs,clearKey,copperIndex,layerSpan,closestSegments,containsConvex,EPS});
   return {kit,defaults,validate,setAside,check,open,rulesFor,scopeCopy,presetRuleKey,materializePresetRules,
     create,migrate,normalize,effective,drc,netLengths,staleTeardrops,fillPieces,
     query,resolver,sizeVia:A.preferredViaSize,netClasses,diffPairs,matchedGroups,detectDiffPairs,stored,store,neckLength,NECK_DEFAULT,

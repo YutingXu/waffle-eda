@@ -221,7 +221,7 @@ globalThis.WaffleLazy = (() => {
     WafflePourPreview: {scripts: ["packages/pcb-pours/pour-preview.js"]},
     // Rooms (multichannel boards): drawn by the editor, checked by DRC, created by ECO. Its menu
     // items and keys are stubbed below until it loads.
-    WaffleRooms: {scripts: ["packages/pcb-editing/rooms.js"], deps: ["WaffleMultichannel"]},
+    WaffleRooms: {scripts: ["packages/pcb-editing/rooms.js"], deps: ["WaffleMultichannel", "WaffleComponentClasses"]}, // membership: channels and classes
     // Multichannel designs (repeated sheets; multichannel.js): channel designators, scopes and
     // the board sync. Loaded before a hierarchical project is opened (validatorsFor) and when a
     // sheet symbol appears (watchProject); its menu items and keys are stubbed below.
@@ -395,6 +395,7 @@ globalThis.WaffleLazy = (() => {
     "pcb-line", "pcb-arc-center", "pcb-arc-edge", "pcb-arc-3pt", "pcb-dim-linear", "pcb-dim-aligned", "pcb-dim-radial", "pcb-dim-angular",
     "measure-primitives", "measure-selected", "polygon-pour");
   on(["WafflePCBDraw","WaffleBoardShapeEditing"], "board-edit-vertices");
+  on(["WafflePCBDraw","WaffleRooms"], "room-rect", "room-poly", "room-edit-vertices");
   on(["WaffleAnnotate"], "annotate");
   on(["WafflePrint"], "print", "export-pdf");
   on(["WaffleCalculationSheet"], "sch-calculation");
@@ -412,8 +413,9 @@ globalThis.WaffleLazy = (() => {
   on(["WaffleRevisionReview"], "compare");
   on(["WaffleERC"], "compile", "erc");
   on(["WaffleDesignReview"], "connectivity", "export");
-  on(["WaffleRouter"], "diffpair-gloss", "diffpair-retrace", "route-tabs", "route-tabs-trapezoid", "route-diffpair");
+  on(["WaffleRouter"], "diffpair-gloss", "diffpair-retrace", "route-tabs", "route-tabs-trapezoid", "route-diffpair", "route-gloss", "route-retrace", "route-gloss-effort");
   on({pcb: ["WaffleRouter"]}, "route");
+  on(["WaffleRouter"], "route-corridor");
   register("WaffleDRCView", {scripts: ["packages/drc/drc-online.js", "packages/drc/drc-view.js", "packages/drc/drc-certs.js"], deps: ["WaffleChecks"]}, ["drc-online", "drc-clear", "drc-waivers"]);
   on(["WaffleDRCView", "WaffleDRC", "WaffleRuleSets"], "drc");
   on(["WaffleRuleSets"], "rule-sets");
@@ -603,13 +605,15 @@ globalThis.WaffleLazy = (() => {
   on(["WaffleLayerSets"], "layer-sets");
   on(["WaffleDynamicSymbol"], "dynamic-connector", "dynamic-connector-pins");
   register("WaffleGenericPartsUI", {scripts: ["packages/library/generic-parts.js", "packages/library/connector-gen.js", "packages/library/placeholder-parts.js", "packages/library/generic-parts-ui.js", "packages/library/placeholder-ui.js"], css: ["packages/library/generic-parts.css"], deps: ["WaffleLibrary", "WaffleDynamicSymbol", "WaffleSymbolWizard"]}, [..."resistor capacitor polarised electrolytic inductor ferrite diode led crystal fuse testpoint jumper part connector bind placeholder".split(" ").map(a => "generic-" + a), "placeholder-resolve", "dynamic-connector-finalise", "dynamic-connector-add-part"]); // generic parts
-  on(["WaffleRooms"], "room-move", "rooms-fit", "rooms-lock", "rooms-show", "room-replicate", "mc-sync", "multichannel");
+  on(["WaffleRooms"], "room-move", "rooms-fit", "rooms-lock", "rooms-show", "room-delete", "mc-sync", "multichannel");
+  on(["WaffleRooms", "WafflePCBEdit", "WaffleStackup"], "room-replicate"); // a side change flips parts (pcb-edit.js); a mirror reads the stack
   on(["WaffleECO", "WaffleRooms"], "eco");
   // Lazy-dispatch audit (round 3, bug 4): every action whose handler reaches a lazy module is
   // listed here, so the editor's gate loads it before the handler runs. scripts/click-through.sh
   // runs each action in a fresh page and fails on any "unavailable in this build".
   on(["WaffleECO", "WaffleRooms"], "eco-reverse");
   on(["WaffleArrange"], "arrange-board", "arrange-rect");
+  on(["WaffleArrange", "WaffleRooms"], "arrange-room");
   on(["WaffleSupportPlace"], "place-decoupling", "place-terminations", "place-support");
   on(["WaffleLibrary"], "component-new");
   on(["WaffleECO"], "save", "sync-settings");
@@ -890,7 +894,7 @@ globalThis.WaffleLazy = (() => {
       ["multichannel:room-replicate", "room-replicate", "Copy room formats (replicate layout)…", "Design", "D M C", "pcb"]],
     WaffleMultiRoute: [["bus:route-bus", "route-bus", "Interactive bus routing", "Place", "P M", "pcb"]],
     WaffleRooms: [["room-move", "Move room", "D M M"], ["rooms-fit", "Fit rooms to components", "D M F"], ["rooms-lock", "Lock or unlock rooms", null],
-      ["rooms-show", "Show rooms", null]].map(([id, t, k]) => ["rooms:" + id, id, t, "Design", k, "pcb"])
+      ["rooms-show", "Show rooms", null], ["room-delete", "Delete room", null]].map(([id, t, k]) => ["rooms:" + id, id, t, "Design", k, "pcb"])
   };
   // Keys of focused lists in lazy modules (registerCommand `focus`): [id, title, category, keys, focus, extra].
   // The list runs them through WaffleKeymap.focusBinding, so they need no module code and are
@@ -927,7 +931,8 @@ globalThis.WaffleLazy = (() => {
     WaffleMultichannel: [["project", "multichannel", "Multichannel…", {after: "blocks"}], ["design", "mc-sync", "Update Board from Channels", {separator: true}],
       ["design", "room-replicate", "Rooms: Copy Room Formats…", {after: "mc-sync", scope: "pcb"}]],
     WaffleRooms: [["design", "room-move", "Rooms: Move Room", {scope: "pcb"}], ["design", "rooms-fit", "Rooms: Fit Rooms to Components", {after: "room-move", scope: "pcb"}],
-      ["design", "rooms-lock", "Rooms: Lock / Unlock Rooms", {after: "rooms-fit", scope: "pcb"}], ["design", "rooms-show", "Rooms: Show Rooms", {after: "rooms-lock", scope: "pcb", checkable: true}]]
+      ["design", "rooms-lock", "Rooms: Lock / Unlock Rooms", {after: "rooms-fit", scope: "pcb"}], ["design", "rooms-show", "Rooms: Show Rooms", {after: "rooms-lock", scope: "pcb", checkable: true}],
+      ["design", "room-delete", "Rooms: Delete Room", {after: "rooms-show", scope: "pcb"}]]
   };
   function stubCommands() {
     const K = globalThis.WaffleKeymap;

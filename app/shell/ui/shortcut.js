@@ -19,6 +19,8 @@ globalThis.WaffleShortcut = (() => {
       for (const [keyIndex, key] of keys.entries()) {
         const cap = D.createElement("span"), glyph = D.createElement("span"), visual = D.createElement("span");
         cap.className = "ui-shortcut-cap";
+        // One glyph (P, W, ⌘, ⏎) draws a square cap of one fixed size, so caps never vary with glyph width.
+        if (Array.from(key).length === 1) cap.dataset.single = "";
         glyph.className = "ui-shortcut-glyph";
         visual.className = "ui-shortcut-visual";
         visual.textContent = key;
