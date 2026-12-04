@@ -224,7 +224,7 @@ globalThis.WaffleTranslatorExports = (() => {
       const defs = (p.library || []).filter(d => d && !d.mirrorOf);
       const libName = options.name || p.name || "Library";
       const wantSym = options.scope === "kicad-sym" || options.scope === "symlib" || (options.scope === "libraries" && defs.some(d => d.symbol));
-      const wantMod = options.scope === "kicad-mod" || options.scope === "modlib" || (options.scope === "libraries" && defs.some(d => d.footprint));
+      const wantMod = options.scope === "kicad-mod" || options.scope === "modlib" || (options.scope === "libraries" && defs.some(d => d.footprint || d.footprints?.length));
       const modFeatures = [], symFeatures = [];
       let modResult = null, symResult = null;
       if (wantMod) {

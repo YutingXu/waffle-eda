@@ -14,24 +14,41 @@ globalThis.WaffleKiCadSchematic = (() => {
   const same = (a,b) => point(a) === point(b);
 
   // passive: indices of hidden power pins written as passive (see the part export below).
-  function makeLibrary(def, entry, local, pinPoints, report, passive) {
+  // forcedMode: when non-null (>= 2), emit a single-style library symbol containing only that display mode's items.
+  function makeLibrary(def, entry, local, pinPoints, report, passive, forcedMode = null) {
     const lines = [], symbol = def.symbol, pinLines = [];
     // Multi-gate symbols become KiCad units (unit 0 holds pins shared by every gate) and De Morgan
     // art becomes body style 2 (style 0 = both). Sections are "<unit>_<style>".
-    const gated = symbol.parts > 1 || !!symbol.alternate, sections = new Map();
+    const multiMode = A.displayModesOf(symbol).length > 1;
+    const activeMode = o => {
+      const m = A.itemDisplayMode(o);
+      if (forcedMode != null) return m == null || m === forcedMode;
+      return !(multiMode && m != null && m >= 2);
+    };
+    const gated = symbol.parts > 1 || (forcedMode == null && multiMode), sections = new Map();
     const unitOf = o => gated && o.part > 0 ? o.part : 0;
-    const sec = o => !gated ? "1_1" : unitOf(o) + "_" + (!symbol.alternate ? 1 : o.alt == null ? 0 : o.alt ? 2 : 1);
+    const sec = o => {
+      if (!gated) return "1_1";
+      if (forcedMode != null || !multiMode) return unitOf(o) + "_1";
+      const m = A.itemDisplayMode(o);
+      return unitOf(o) + "_" + (m == null ? 0 : m === 0 ? 1 : 2);
+    };
+    const modeKey = o => forcedMode != null || !multiMode ? "" : "|" + (A.itemDisplayMode(o) ?? "");
     const put = (k, line) => { if (!sections.has(k)) sections.set(k, []); sections.get(k).push(line); };
     // Claim existing cardinal lead segments as native KiCad pins. A lead with
     // unrecorded direction retains its graphic and an editable zero-length pin.
     const leads = new Map();
-    const pinAt = new Set(pinPoints.map((p, i) => point(p) + "|" + unitOf(symbol.pins[i])));
+    const pinAt = new Set();
+    for (let i = 0; i < symbol.pins.length; i++) {
+      if (!activeMode(symbol.pins[i])) continue;
+      pinAt.add(point(pinPoints[i]) + "|" + unitOf(symbol.pins[i]) + modeKey(symbol.pins[i]));
+    }
     const paths = symbol.shapes.map(shape => shape.points?.map(local));
     for (let i = 0; i < paths.length; i++) {
       const path = paths[i];
-      if (!path || path.length < 2 || symbol.shapes[i].closed || symbol.shapes[i].fill) continue;
+      if (!activeMode(symbol.shapes[i]) || !path || path.length < 2 || symbol.shapes[i].closed || symbol.shapes[i].fill) continue;
       for (const [end, next] of [[0,1],[path.length-1,path.length-2]]) {
-        const a = path[end], b = path[next], u = "|" + unitOf(symbol.shapes[i]), key = point(a) + u;
+        const a = path[end], b = path[next], u = "|" + unitOf(symbol.shapes[i]) + modeKey(symbol.shapes[i]), key = point(a) + u;
         if (!pinAt.has(key) || pinAt.has(point(b) + u) || same(a,b) || a[0] !== b[0] && a[1] !== b[1]) continue;
         // Multiple geometries at the same terminal make direction ambiguous.
         const value = {path:i, end, angle:a[1] === b[1] ? (b[0]>a[0]?0:180) : (b[1]>a[1]?90:270), length:Math.hypot(b[0]-a[0],b[1]-a[1])};
@@ -40,8 +57,9 @@ globalThis.WaffleKiCadSchematic = (() => {
     }
     const trim = new Map(), seenNumbers = new Set();
     for (const [index,pin] of symbol.pins.entries()) {
+      if (!activeMode(pin)) continue;
       if (!pin.number) { report("Unnumbered electrical pins were omitted. Their source artwork remains visible."); continue; }
-      const p = pinPoints[index], lead = pin.hidden ? null : leads.get(point(p) + "|" + unitOf(pin));
+      const p = pinPoints[index], lead = pin.hidden ? null : leads.get(point(p) + "|" + unitOf(pin) + modeKey(pin));
       if (lead) {
         if (!trim.has(lead.path)) trim.set(lead.path,new Set());
         trim.get(lead.path).add(lead.end);
@@ -57,6 +75,7 @@ globalThis.WaffleKiCadSchematic = (() => {
         ")" + (pin.hidden ? " hide" : "") + " (name " + q(pin.name || "~") + " " + effects() + ") (number " + q(pin.number) + " " + effects() + "))");
     }
     for (const [index,s] of symbol.shapes.entries()) {
+      if (!activeMode(s)) continue;
       const fill = "(fill (type " + (s.fill ? "background" : "none") + "))";
       if (s.kind === "path") {
         const path = paths[index].filter((_,j)=>!trim.get(index)?.has(j));
@@ -121,7 +140,11 @@ globalThis.WaffleKiCadSchematic = (() => {
     const isChild = !!project.documents.some(d=>d.kind==="schematic"&&d.items.some(i=>i.kind==="sheetsymbol"&&i.sheet===doc.id));
     let powerCount = 0, nets;
     const pinNet = (part,pin) => (nets ??= A.connectivity(doc,defs)).byPin.get(part.id+"/"+pin.number);
-    const inView = (def,part,unit,pin) => !(def.symbol.parts>1&&pin.part>0&&pin.part!==unit)&&!(def.symbol.alternate&&pin.alt!=null&&!!pin.alt!==!!part.alt);
+    const inView = (def,part,unit,pin) => {
+      if (def.symbol.parts > 1 && pin.part > 0 && pin.part !== unit) return false;
+      const pm = A.itemDisplayMode(pin);
+      return !(A.displayModesOf(def.symbol).length > 1 && pm != null && pm !== A.partDisplayMode(part));
+    };
     const extents = A.docBounds(doc,defs), positions = [extents.slice(0,2),extents.slice(2)];
     for (const part of doc.items.filter(i=>i.kind==="part")) {
       positions.push([part.x,part.y]);
@@ -162,7 +185,10 @@ globalThis.WaffleKiCadSchematic = (() => {
     };
     const linked=new Map();
     for(const board of project.documents.filter(d=>d.kind==="pcb"))
-      for(const i of board.items.filter(i=>i.kind==="part"&&i.link))linked.set(i.link,linked.has(i.link)?null:defs.get(i.def)?.footprint?.name);
+      for(const i of board.items.filter(i=>i.kind==="part"&&i.link)){
+        const bd=defs.get(i.def);
+        linked.set(i.link,linked.has(i.link)?null:(A.resolveFootprint(bd,i)?.name||i.footprintName||bd?.footprint?.name));
+      }
     const refs=new Set();
     for (const i of observer ? observer.items(doc,doc.items,() => objects.length) : doc.items) {
       const art=observer?.notebook?.(doc,i);
@@ -222,16 +248,18 @@ globalThis.WaffleKiCadSchematic = (() => {
         const passive=new Set();
         for(const [j,p] of def.symbol.pins.entries())if(p.hidden&&p.electrical===7&&p.kicadElectrical!=="power_out"&&inView(def,i,unit,p)&&pinNet(i,p)!==p.name)passive.add(j);
         if(passive.size)report("Hidden power pins not on the net named after the pin were written as KiCad passive pins, so KiCad does not join them to that global net.");
-        const key=JSON.stringify([def.id,bake,pinPoints,!!i.mirror,...(passive.size?[[...passive]]:[])]);
+        const multiMode=A.displayModesOf(def.symbol).length>1,partMode=multiMode?A.partDisplayMode(i):0,forcedMode=partMode>=2?partMode:null;
+        if(forcedMode!=null)report("KiCad supports at most 2 symbol body styles (Normal and De Morgan); display mode "+(forcedMode+1)+" was exported as a mode-specific embedded library symbol.");
+        const key=JSON.stringify([def.id,bake,pinPoints,!!i.mirror,...(forcedMode!=null?["mode",forcedMode]:[]),...(passive.size?[[...passive]]:[])]);
         let entry=entries.get(key);
         if(!entry){
           entry=String(def.name||"Symbol").replace(/[\x00-\x20:\/\\"]/g,"_")+"_"+KR.uid(key).slice(0,8);
-          entries.set(key,entry);lib.set(entry,makeLibrary(def,entry,local,pinPoints,report,passive));
+          entries.set(key,entry);lib.set(entry,makeLibrary(def,entry,local,pinPoints,report,passive,forcedMode));
         }
         const bounds=A.bounds(A.itemPoints(i,def,"schematic"))||[i.x,i.y,i.x,i.y],vertical=angle%180===90;
         const fallback=(j)=>vertical?[bounds[2]+.9,i.y+(j?1.65:-.4)]:[(bounds[0]+bounds[2])/2,bounds[1]-2.75+(j?1.85:0)];
         const textAt=(off,j)=>page(off?A.world(off,i):fallback(j));
-        const footprint=linked.get(i.link)||def.footprint?.name||def.footprintName||"";
+        const footprint=linked.get(i.link)||i.footprintName||A.resolveFootprint(def,i)?.name||def.footprint?.name||def.footprintName||"";
         if(footprint)report("Assigned footprints use the Waffle library nickname. Linked exported boards embed their footprints. Adding fresh footprints in KiCad requires a matching footprint library or reassignment.");
         const propAngle=cardinal%180;
         const fields=[property("Reference",i.ref,textAt(i.refAt,0),propAngle,1.72,i.showRef===false,i.refAt||vertical?"left":""),
@@ -239,7 +267,7 @@ globalThis.WaffleKiCadSchematic = (() => {
           property("Footprint",footprint?KR.footprintId(footprint):"",origin,0,1.27,true),property("Datasheet",datasheet(def),origin,0,1.27,true)];
         const uuid=KR.symbolUuid(doc,i);
         const pinIds=def.symbol.pins.flatMap((p,j)=>p.number&&inView(def,i,unit,p)?["(pin "+q(p.number)+" "+stamp(i.id+"/pin/"+p.number+"/"+j)+")"]:[]);
-        objects.push(["(symbol (lib_id "+q("Waffle:"+entry)+") "+pos(origin,positiveAngle(-cardinal))+" (unit "+unit+")"+(def.symbol.alternate&&i.alt?" (convert 2)":"")+" (in_bom yes) (on_board yes) (uuid "+uuid+")",
+        objects.push(["(symbol (lib_id "+q("Waffle:"+entry)+") "+pos(origin,positiveAngle(-cardinal))+" (unit "+unit+")"+(multiMode&&partMode===1?" (convert 2)":"")+" (in_bom yes) (on_board yes) (uuid "+uuid+")",
           ...fields,...pinIds,instances(i.ref,unit)+")"].join("\n    "));
         counts.symbols++;counts.pins+=pinIds.length;
       }else if(i.kind==="power"){

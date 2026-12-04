@@ -4,7 +4,7 @@
 const assert = require("node:assert/strict");
 const {appFile} = require("../support/app-source-paths.cjs");
 
-for (const f of ["model", "sexpr", "kicad-records", "pcb-appearance", "kicad-export", "kicad-schematic", "import-kicad"]) {
+for (const f of ["model", "sexpr", "kicad-records", "pcb-appearance", "kicad-export", "kicad-schematic", "import-kicad", "library-pairing", "library-import-kicad"]) {
   require(appFile(f + ".js"));
 }
 
@@ -262,4 +262,55 @@ const S = globalThis.WaffleSexpr;
   assert.equal(globalThis.WaffleKiCad.quote, KR.q, "WaffleKiCad shares WaffleKiCadRecords.q");
 }
 
-console.log("PASS KiCad bidirectional codec: S-expr primitives, escaping, angles, layers, pads, 12 pin electrical types, 9 pin styles and UUIDv5");
+// ------------------------------------------------------------------ 8. Round-2 C7: linear/quadratic-bounded globMatch & ReDoS protection
+{
+  const LI = globalThis.WaffleLibraryImportKiCad;
+  assert.equal(typeof LI.globMatch, "function", "C7: globMatch exposed");
+  assert.equal(LI.globMatch("SOIC*8*", "soic-8_3.9x4.9mm"), true, "C7: case-insensitive wildcard match");
+  assert.equal(LI.globMatch("R_0?05*", "R_0605_1612"), true, "C7: single-char ? match");
+  assert.equal(LI.globMatch("R_0?05*", "R_0603_1608"), false, "C7: single-char ? mismatch");
+  assert.equal(LI.globMatch("a.*b[0]+$", "A.*B[0]+$"), true, "C7: regex metacharacters treated literally");
+  assert.equal(LI.globMatch("a.*b", "axxb"), false, "C7: dot is literal, not regex wildcard");
+  assert.equal(LI.globMatch("Package_SO:SOIC*8*", "Package_SO:SOIC-8"), true, "C7: library:footprint glob");
+  assert.equal(LI.globMatch("***", "anything"), true, "C7: collapsed stars");
+  assert.equal(LI.globMatch("", ""), true, "C7: empty matches empty");
+  assert.equal(LI.globMatch("", "x"), false, "C7: empty does not match non-empty");
+
+  // ReDoS regression: exponential pattern under backtracking RegExp must finish in < 50ms
+  const evilPattern = "*a".repeat(25) + "*b";
+  const evilText = "a".repeat(100) + "c";
+  const t0 = Date.now();
+  const matched = LI.globMatch(evilPattern, evilText);
+  const dt = Date.now() - t0;
+  assert.equal(matched, false, "C7: ReDoS input does not match");
+  assert.ok(dt < 50, "C7: globMatch ReDoS regression finished in " + dt + "ms (< 50ms)");
+
+  // End-to-end pair() with pathological ki_fp_filters + >64 filters + >256-char filter
+  const longFilter = "A".repeat(300);
+  const manyFilters = [evilPattern, longFilter, ...Array.from({length: 80}, (_, i) => "NO_MATCH_" + i), "MATCH_AFTER_CAP*"];
+  const symText = [
+    '(kicad_symbol_lib (version 20231120) (generator "test")',
+    '  (symbol "EvilPart"',
+    '    (property "Reference" "U" (at 0 0 0) (effects (font (size 1.27 1.27))))',
+    '    (property "Value" "EvilPart" (at 0 0 0) (effects (font (size 1.27 1.27))))',
+    '    (property "Footprint" "" (at 0 0 0) (effects (font (size 1.27 1.27))))',
+    '    (property "ki_fp_filters" "' + manyFilters.join(" ") + '" (at 0 0 0) (effects (font (size 1.27 1.27))))',
+    '    (symbol "EvilPart_1_1" (pin passive line (at 0 0 0) (length 2.54) (name "1") (number "1")))',
+    '  )',
+    ')'
+  ].join("\n");
+  const modText = name => '(footprint "' + name + '" (version 20240108) (layer "F.Cu") (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu" "F.Paste" "F.Mask")))';
+  const p0 = Date.now();
+  const paired = LI.pair([
+    {name: "evil.kicad_sym", text: symText},
+    {name: evilText + ".kicad_mod", text: modText(evilText)},
+    {name: longFilter + ".kicad_mod", text: modText(longFilter)},
+    {name: "MATCH_AFTER_CAP_1.kicad_mod", text: modText("MATCH_AFTER_CAP_1")}
+  ]);
+  const pdt = Date.now() - p0;
+  assert.ok(pdt < 50, "C7: pair() with pathological ki_fp_filters finished in " + pdt + "ms (< 50ms)");
+  const evilDef = paired.library.find(d => d.name === "EvilPart");
+  assert.ok(evilDef && !evilDef.footprint, "C7: oversized (>256) and beyond-cap (>64) filters are ignored");
+}
+
+console.log("PASS KiCad bidirectional codec: S-expr primitives, escaping, angles, layers, pads, 12 pin electrical types, 9 pin styles, UUIDv5 and ReDoS-safe globMatch");
