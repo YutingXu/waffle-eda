@@ -171,8 +171,13 @@ globalThis.WaffleBOM = (() => {
     const read = appliedParams || parameters;
     const sch = [], notes = [], multichannel = globalThis.WaffleMultichannel;
     const hierarchy = multichannel && sheets.length ? globalThis.WaffleHierarchy?.instancesCached?.(project) : null;
-    for (const sheet of sheets) for (const item of (multichannel?.sheetParts(project, sheet, hierarchy) || parts(sheet))) sch.push(describe(item, defs.get(item.def), sheet, read, alternateDescription));
-    const brd = parts(board).map(item => describe(item, defs.get(item.def), board, read, alternateDescription));
+    const withPrimary = (entry, item) => {
+      const d = defs.get(item.def);
+      entry.primaryDef = d?.mirrorOf ? defs.get(d.mirrorOf) || d : d;
+      return entry;
+    };
+    for (const sheet of sheets) for (const item of (multichannel?.sheetParts(project, sheet, hierarchy) || parts(sheet))) sch.push(withPrimary(describe(item, defs.get(item.def), sheet, read, alternateDescription), item));
+    const brd = parts(board).map(item => withPrimary(describe(item, defs.get(item.def), board, read, alternateDescription), item));
     const index = list => {
       const byLink = new Map(), byRef = new Map();
       for (const e of list) {
@@ -410,8 +415,8 @@ globalThis.WaffleBOM = (() => {
       }
       if (!dnp) {
         const lifeOf = d => globalThis.WaffleLibraryStore?.lifecycleOf ? WaffleLibraryStore.lifecycleOf(d) : String(d?.state || "").trim().toLowerCase();
-        if (list.some(p => lifeOf(p.def) === "obsolete") && !status.includes("obsolete")) status.push("obsolete");
-        else if (list.some(p => lifeOf(p.def) === "deprecated") && !status.includes("deprecated")) status.push("deprecated");
+        if (list.some(p => lifeOf(p.primaryDef || p.def) === "obsolete") && !status.includes("obsolete")) status.push("obsolete");
+        else if (list.some(p => lifeOf(p.primaryDef || p.def) === "deprecated") && !status.includes("deprecated")) status.push("deprecated");
       }
       values.status = status.map(s => STATUS_TEXT[s]).join(", ");
       rows.push({parts: list, refs, first: refs[0] || "", values, status, dnp});

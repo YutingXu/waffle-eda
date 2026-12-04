@@ -74,18 +74,14 @@ globalThis.WaffleLibraryStore = (() => {
     }
     const errors = [], warnings = [];
     if (next === "released" && !opts.force) {
+      const candidate = {...def, state: next};
       const L = globalThis.WaffleLibrary;
       if (L?.validateDef) {
-        const v = L.validateDef({...def, state: next}, {footprintWarnings: false});
+        const v = L.validateDef(candidate, {footprintWarnings: false});
         if (!v.ok) errors.push(...v.errors);
         if (v.warnings?.length) warnings.push(...v.warnings);
-      } else {
-        for (const issue of defIssues({...def, state: next}, opts.project)) {
-          if (issue.level === "error") errors.push(issue.message);
-          else if (issue.level === "warning") warnings.push(issue.message);
-        }
       }
-      for (const issue of defIssues({...def, state: next}, opts.project)) {
+      for (const issue of defIssues(candidate, opts.project)) {
         if (issue.level === "error" && !errors.includes(issue.message)) errors.push(issue.message);
         else if (issue.level === "warning" && !warnings.includes(issue.message)) warnings.push(issue.message);
       }

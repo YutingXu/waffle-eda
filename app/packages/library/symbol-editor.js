@@ -87,9 +87,9 @@ globalThis.WaffleSymbolEditor = (() => {
     }
     side.append(tabs, pane, checks);
     const body = el("div", null, "fe-body"); body.append(bar, centre, side);
-    const footer = el("div", null, "lib-actions"), saveButton = ui.button("Save", () => save(false), "lib-primary");
+    const footer = el("div", null, "lib-actions"), saveButton = ui.button("Save", () => save(false), "lib-primary"), placeButton = ui.button("Save and place", () => save(true));
     ui.shortcut(saveButton, "Save", "Mod+S");
-    footer.append(ui.editorKeys("Rotate pin"), ui.button("Cancel", () => tryClose()), ui.button("Save and place", () => save(true)), saveButton);
+    footer.append(ui.editorKeys("Rotate pin"), ui.button("Cancel", () => tryClose()), placeButton, saveButton);
     dlg.append(body, footer);
     const stage = ui.stage(canvas, {kind: "schematic", def, overlay, item: () => ({part: gate, alt}), input:{
       tool:()=>tool, undo:doUndo, precision:{
@@ -489,6 +489,9 @@ globalThis.WaffleSymbolEditor = (() => {
     function refresh() {
       title.textContent = heading();
       saveButton.textContent = state() === saved ? "Save" : "Save •";
+      const obsolete = meta.state === "obsolete";
+      placeButton.disabled = obsolete;
+      placeButton.title = obsolete ? "Obsolete components cannot be placed." : "";
       renderGates(); renderSide(); renderChecks(); stage.render();
     }
     function build() {

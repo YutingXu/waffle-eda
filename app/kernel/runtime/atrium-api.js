@@ -389,7 +389,8 @@ globalThis.WaffleAPI = (() => {
           if (typeof item.id !== "string" || !item.id || where.has(item.id)) throw Error(label + "the id " + item.id + " is missing or already used.");
           const copy = JSON.parse(JSON.stringify(item));
           if (copy.kind === "part") {
-            const def = defs.get(copy.def);
+            const rawDef = defs.get(copy.def);
+            const def = rawDef?.mirrorOf ? defs.get(rawDef.mirrorOf) || rawDef : rawDef;
             const obsolete = def && (globalThis.WaffleLibraryStore?.isPlaceable ? !WaffleLibraryStore.isPlaceable(def) : String(def.state || "").trim().toLowerCase() === "obsolete");
             if (obsolete) throw Error(label + (globalThis.WaffleLibraryStore?.obsoleteMessage ? WaffleLibraryStore.obsoleteMessage(def) : (def.name || def.id) + " is marked obsolete and cannot be placed."));
           }

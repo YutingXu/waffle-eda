@@ -289,7 +289,13 @@ globalThis.WaffleCommandsHeadless = (() => {
         if (i.kind === "part") {
           if (!numOk(i.x) || !numOk(i.y) || typeof i.ref !== "string" || typeof i.value !== "string")
             fail("part item[" + idx + "]: requires x, y, string ref, and string value.");
-          if (!p.library.some(d => d.id === i.def)) fail("Part " + (i.ref || i.id) + " needs a library def_id (list_library).");
+          const def = p.library.find(d => d.id === i.def);
+          if (!def) fail("Part " + (i.ref || i.id) + " needs a library def_id (list_library).");
+          const primary = def.mirrorOf ? p.library.find(d => d.id === def.mirrorOf) || def : def;
+          const placeable = globalThis.WaffleLibraryStore?.isPlaceable ? WaffleLibraryStore.isPlaceable(primary) : String(primary?.state || "").trim().toLowerCase() !== "obsolete";
+          if (!placeable) {
+            fail(globalThis.WaffleLibraryStore?.obsoleteMessage ? WaffleLibraryStore.obsoleteMessage(primary) : (primary.name || primary.id) + " is marked obsolete and cannot be placed. Replace it with another component or change its lifecycle state.");
+          }
         }
         const allowed = Object.hasOwn(kindKeys, i.kind) ? kindKeys[i.kind] : null;
         if (allowed) {

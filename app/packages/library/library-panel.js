@@ -1944,7 +1944,9 @@ globalThis.WaffleLibrary = (() => {
         made.id = def.id;
         if (def.symbol) { made.symbol = def.symbol; if (def.schDrawing) made.schDrawing = def.schDrawing; else delete made.schDrawing; }
         made.name = def.name === def.footprint?.name ? made.name : def.name;
-        for (const k of ["prefix", "value", "category", "parameters", "model3d", "description", "libraryRef"]) if (def[k] != null) made[k] = def[k];
+        for (const k of ["prefix", "value", "category", "parameters", "model3d", "description", "libraryRef", "state", "verified", "releaseNote"]) if (def[k] != null) made[k] = def[k];
+      } else {
+        made.state = "draft";
       }
       // "Open in Footprint Editor" commits nothing yet: the editor's Save does, Cancel leaves the library alone.
       if (edit) { openFootprintEditor(ctx, made); return true; }

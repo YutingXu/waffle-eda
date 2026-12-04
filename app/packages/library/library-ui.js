@@ -130,10 +130,6 @@ globalThis.WaffleLibraryRows = (() => {
   /** Live pointer-driven drag-to-place onto the design canvas (Space rotates, X/Y mirror, release lands). */
   function startDragPlace(e, {def, lib, row, onSelect, placeEntry, currentKind, info}) {
     if (e.button !== 0 || e.pointerType === "touch") return;
-    if (!lifecycleInfo(def).placeable) {
-      info?.(obsoleteMsg(def));
-      return;
-    }
     const host = globalThis.WaffleNavHost, id = e.pointerId, start = [e.clientX, e.clientY];
     let lifted = false, placing = false, full = null, at = null, added = null;
     const onCanvas = ev => !!host?.canvas?.() && document.elementFromPoint(ev.clientX, ev.clientY) === host.canvas();
@@ -159,6 +155,7 @@ globalThis.WaffleLibraryRows = (() => {
       if (ev.pointerId !== id) return;
       if (!lifted) {
         if (Math.hypot(ev.clientX - start[0], ev.clientY - start[1]) < 4) return;
+        if (!lifecycleInfo(def).placeable) { end(); info?.(obsoleteMsg(def)); return; }
         lifted = true; onSelect?.(def, row); globalThis.WaffleSpatialMotion?.lift?.(row);
         const ready = lib && def.stub ? globalThis.WaffleLibrarySources.load(lib, def.id) : Promise.resolve(def);
         ready.then(d => {

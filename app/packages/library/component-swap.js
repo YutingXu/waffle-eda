@@ -266,10 +266,19 @@ globalThis.WaffleSwap = (() => {
   }
 
   // ------------------------------------------------------------ library replacement
+  const primaryDef=(d,defs)=>d?.mirrorOf&&defs?.get?defs.get(d.mirrorOf)||d:d;
+  const isPlaceableDef=(d,defs)=>{
+    const p=primaryDef(d,defs);
+    return globalThis.WaffleLibraryStore?.isPlaceable?WaffleLibraryStore.isPlaceable(p):String(p?.state||"").trim().toLowerCase()!=="obsolete";
+  };
+  const obsoleteMessage=(d,defs)=>{
+    const p=primaryDef(d,defs);
+    return globalThis.WaffleLibraryStore?.obsoleteMessage?WaffleLibraryStore.obsoleteMessage(p):(p?.name||p?.id||"This component")+" is marked obsolete and cannot be placed. Replace it with another component or change its lifecycle state.";
+  };
   function libraryCandidates(doc,defs,id){
     const part=doc.items.find(i=>i.id===id&&i.kind==="part"),def=part&&defs.get(part.def);if(!def)return [];
     const n=terminals(def,doc.kind).length,out=[];
-    for(const d of defs.values())if(d.id!==def.id&&geom(d,doc.kind)&&terminals(d,doc.kind).length===n)
+    for(const d of defs.values())if(d.id!==def.id&&!d.mirrorOf&&isPlaceableDef(d,defs)&&geom(d,doc.kind)&&terminals(d,doc.kind).length===n)
       out.push({id:d.id,name:d.name,footprint:fpName(d),category:d.category||"",exact:signature(d,doc.kind)===signature(def,doc.kind)});
     return out.sort((a,b)=>(b.exact-a.exact)||a.name.localeCompare(b.name));
   }
@@ -277,6 +286,7 @@ globalThis.WaffleSwap = (() => {
     const part=doc.items.find(i=>i.id===id&&i.kind==="part");if(!part)return fail("Select a component.");
     const from=defs.get(part.def),target=defs.get(defId);
     if(!target||!geom(target,doc.kind))return fail("That part has no "+(doc.kind==="pcb"?"footprint":"symbol")+".");
+    if(!isPlaceableDef(target,defs))return fail(obsoleteMessage(target,defs));
     if(terminals(target,doc.kind).length!==terminals(from,doc.kind).length)return fail(target.name+" has a different pin count.");
     const {docs,items}=targets(doc,part,opts),edit=retarget(docs,defs,items,target,opts.keepValue!==true);
     if(edit.error)return fail(edit.error);

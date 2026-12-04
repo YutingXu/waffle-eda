@@ -81,10 +81,15 @@ globalThis.WafflePartInspector = (() => {
     row(section, "Library", text).title = def ? text + " · library component " + def.name : "This part's library component is missing.";
     if (def) {
       const S = globalThis.WaffleLibraryStore;
+      const defsMap = typeof ctx.defs === "function" ? ctx.defs() : null;
+      const proj = typeof ctx.project === "function" ? ctx.project() : globalThis.WaffleNavHost?.project?.();
+      const primary = def.mirrorOf
+        ? (defsMap?.get?.(def.mirrorOf) || proj?.library?.find?.(d => d.id === def.mirrorOf) || def)
+        : def;
       const lifeStates = S?.LIFECYCLE_STATES || ["draft", "review", "released", "deprecated", "obsolete"];
       const lifeLabels = S?.LIFECYCLE_LABELS || {draft: "Draft", review: "In Review", released: "Released", deprecated: "Deprecated", obsolete: "Obsolete"};
       const lifeTones = S?.LIFECYCLE_TONES || {draft: "", review: "info", released: "success", deprecated: "warning", obsolete: "danger"};
-      const life = S?.lifecycleOf ? S.lifecycleOf(def) : (typeof def.state === "string" && lifeStates.includes(def.state.trim().toLowerCase()) ? def.state.trim().toLowerCase() : "draft");
+      const life = S?.lifecycleOf ? S.lifecycleOf(primary) : (typeof primary.state === "string" && lifeStates.includes(primary.state.trim().toLowerCase()) ? primary.state.trim().toLowerCase() : "draft");
       const badgeRow = el("div", null, "ui-prop-row");
       const badge = el("span", lifeLabels[life] || life, "ui-badge");
       if (lifeTones[life]) badge.dataset.tone = lifeTones[life];
@@ -100,10 +105,10 @@ globalThis.WafflePartInspector = (() => {
         sel.onchange = () => {
           const next = sel.value;
           try {
-            const check = S?.canTransition ? S.canTransition(def, next) : {ok: true, warnings: []};
+            const check = S?.canTransition ? S.canTransition(primary, next) : {ok: true, warnings: []};
             if (!check.ok) { sel.value = life; ctx.info?.(check.errors[0]); return; }
-            ctx.edit(() => { if (S?.setLifecycle) S.setLifecycle(def, next); else def.state = next; });
-            ctx.info?.((def.name || def.id) + " marked " + (lifeLabels[next] || next));
+            ctx.edit(() => { if (S?.setLifecycle) S.setLifecycle(primary, next); else primary.state = next; });
+            ctx.info?.((primary.name || primary.id) + " marked " + (lifeLabels[next] || next));
           } catch (e) { sel.value = life; ctx.info?.(e.message); }
         };
         lRow.append(el("span", "Lifecycle"), sel);

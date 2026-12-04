@@ -7,10 +7,11 @@ const {appFile} = require("../support/app-source-paths.cjs");
 
 for (const m of [
   "model", "connectivity", "parts", "component-families", "library-store", "library-panel",
-  "footprint-wizard", "starter-library", "catalogue", "sexpr", "import-kicad", "library-sources", "library-import-altium",
-  "library-import-kicad", "library-import-dblib", "import-eagle", "symbol-wizard", "sch-author",
-  "atrium-api", "erc", "stackup", "viastack", "polygon-pour", "rules", "drc-fixes", "bom",
-  "group-library", "library-editor"
+  "footprint-wizard", "starter-library", "catalogue", "sexpr", "import-kicad", "library-sources",
+  "library-import-altium", "library-import-kicad", "library-import-dblib", "import-eagle",
+  "symbol-wizard", "sch-author", "atrium-api", "erc", "stackup", "viastack", "polygon-pour",
+  "rules", "drc-fixes", "bom", "group-library", "library-editor", "component-swap",
+  "legacy-command-contract", "commands-headless", "palette-actions"
 ]) {
   require(appFile(m));
 }
@@ -121,6 +122,33 @@ async function run() {
       {name: "Lab_Package.pretty/SOIC-8_Test.kicad_mod", text: kicadMod}
     ]);
     assert.ok(ki.library.length > 0 && ki.library.every(d => d.state === "draft"), "KiCad imports start as draft");
+
+    // Altium pair() defaults imported components to "draft"
+    const symStub = makeGoodDef({id: "alt-sym-1", name: "ALT_AMP", footprintName: "SOIC8_ALT"});
+    delete symStub.footprint; delete symStub.state;
+    const fpStub = makeGoodDef({id: "alt-fp-1", name: "SOIC8_ALT"});
+    fpStub.footprint.name = "SOIC8_ALT";
+    delete fpStub.symbol; delete fpStub.state;
+    const alt = WaffleLibraryImportAltium.pair([
+      {name: "Lab.SchLib", kind: "schlib", sha256: "a".repeat(64), library: [symStub]},
+      {name: "Lab.PcbLib", kind: "pcblib", sha256: "b".repeat(64), library: [fpStub]}
+    ]);
+    assert.ok(alt.library.length > 0 && alt.library.every(d => d.state === "draft"), "Altium imports start as draft");
+
+    // DbLib buildDefinitions() defaults imported components to "draft"
+    const csvParsed = WaffleLibraryImportDbLib.parseCsv("Part Number,Library Ref,Footprint Ref,Value\nDB-AMP-1,ALT_AMP,SOIC8_ALT,OPA2333\n");
+    const dbBuilt = WaffleLibraryImportDbLib.buildDefinitions({
+      headers: csvParsed.headers,
+      rows: csvParsed.rows,
+      libraries: [{name: "Lab", defs: [symStub, fpStub]}],
+      fileName: "Parts.DbLib"
+    });
+    assert.ok(dbBuilt.library.length === 1 && dbBuilt.library.every(d => d.state === "draft"), "DbLib imports start as draft");
+
+    // EAGLE readLibrary() defaults imported components to "draft"
+    const lbrXml = `<?xml version="1.0" encoding="utf-8"?><eagle version="9.6.2"><drawing><library name="Test"><packages><package name="R0603"><smd name="1" x="-0.8" y="0" dx="0.8" dy="0.9" layer="1"/><smd name="2" x="0.8" y="0" dx="0.8" dy="0.9" layer="1"/></package></packages><symbols><symbol name="RES"><pin name="1" x="-5.08" y="0" length="short"/><pin name="2" x="5.08" y="0" length="short" rot="R180"/></symbol></symbols><devicesets><deviceset name="R_CHIP" prefix="R"><gates><gate name="G$1" symbol="RES" x="0" y="0"/></gates><devices><device name="" package="R0603"><connects><connect gate="G$1" pin="1" pad="1"/><connect gate="G$1" pin="2" pad="2"/></connects></device></devices></deviceset></devicesets></library></drawing></eagle>`;
+    const eagle = WaffleEagleImport.readLibrary("Test.lbr", new TextEncoder().encode(lbrXml));
+    assert.ok(eagle.library.length > 0 && eagle.library.every(d => d.state === "draft"), "EAGLE imports start as draft");
   }
   console.log("PASS provenance defaults across starter, built-in, project, folder, and imported libraries");
 
@@ -241,9 +269,75 @@ async function run() {
     assert.ok(sch.items.some(i => i.ref === "R3" && i.def === "r-later-obs"));
     assert.ok(pcb.items.some(i => i.ref === "R3" && i.def === "r-later-obs"));
 
-    // Programmatic API (atrium-api.js): blocks adding new obsolete part, allows moving existing placed obsolete part
+    // Programmatic API (atrium-api.js): blocks adding new obsolete part (direct and via mirrorOf), allows moving existing placed obsolete part
+    const mirObs = {...clone(obsDef), id: "r-obs-mirror", mirrorOf: obsDef.id};
+    delete mirObs.state;
+    p.library.push(mirObs);
     assert.throws(() => WaffleAPI.applyOps(p, [{op: "add", doc: sch.id, item: {...A.instantiate(p, obsDef, [50.8, 10.16]), id: "new-obs-1", ref: "R99"}}], sch.id), /obsolete/i);
+    assert.throws(() => WaffleAPI.applyOps(p, [{op: "add", doc: pcb.id, item: {...A.instantiate(p, mirObs, [5, 5]), id: "new-obs-mir", ref: "R98"}}], pcb.id), /obsolete/i);
     assert.doesNotThrow(() => WaffleAPI.applyOps(p, [{op: "move", id: placedLater.id, dx: 2.54, dy: 0}], sch.id), "moving existing placed obsolete part still works");
+
+    // Headless run_command("add_items"): blocks obsolete part (direct and via mirrorOf)
+    assert.throws(() => WaffleCommandsHeadless.run(p, "add_items", {
+      document_id: sch.id,
+      items: [{id: "hl-obs-1", kind: "part", def: obsDef.id, ref: "R91", value: "10k", x: 50.8, y: 10.16}]
+    }), /obsolete/i);
+    assert.throws(() => WaffleCommandsHeadless.run(p, "add_items", {
+      document_id: pcb.id,
+      items: [{id: "hl-obs-mir", kind: "part", def: mirObs.id, ref: "R92", value: "10k", x: 5, y: 5}]
+    }), /obsolete/i);
+
+    // Quick Search / Insert Palette (WafflePaletteActions.placeLibrary): blocks obsolete defs
+    const paletteHost = {
+      project: () => p,
+      doc: () => sch,
+      docById: id => p.documents.find(d => d.id === id),
+      currentId: () => sch.id,
+      defs: () => new Map(p.library.map(d => [d.id, d])),
+      edit: fn => fn(),
+      setTool() {},
+      select() {},
+      canvas: () => ({focus() {}})
+    };
+    await assert.rejects(
+      () => WafflePaletteActions.placeLibrary(obsDef, {context: {host: paletteHost, kind: "schematic", docId: sch.id, point: [25.4, 25.4]}}),
+      /obsolete/i
+    );
+    await assert.rejects(
+      () => WafflePaletteActions.placeLibrary(mirObs, {context: {host: {...paletteHost, doc: () => pcb, currentId: () => pcb.id}, kind: "pcb", docId: pcb.id, point: [5, 5]}}),
+      /obsolete/i
+    );
+
+    // Interop design-drop-service (butter.drop.place-library): blocks obsolete defs (direct and via mirrorOf)
+    const registeredDrop = {};
+    const prevButter = globalThis.WaffleButter;
+    globalThis.WaffleButter = {register: (ns, cmds) => { if (ns === "drop") Object.assign(registeredDrop, cmds); }};
+    try {
+      delete require.cache[require.resolve(appFile("design-drop-service"))];
+      require(appFile("design-drop-service"));
+    } finally {
+      globalThis.WaffleButter = prevButter;
+    }
+    assert.throws(() => registeredDrop["place-library"]({documentId: sch.id, definitionId: obsDef.id, x: 10, y: 10}, {project: p}), /obsolete/i);
+    assert.throws(() => registeredDrop["place-library"]({documentId: pcb.id, definitionId: mirObs.id, x: 10, y: 10}, {project: p}), /obsolete/i);
+
+    // Component Swap: filters obsolete parts out of libraryCandidates and rejects obsolete targets in planLibrary
+    const swapDefs = new Map(p.library.map(d => [d.id, d]));
+    const swapCands = WaffleSwap.libraryCandidates(sch, swapDefs, placedActive.id);
+    assert.ok(!swapCands.some(c => c.id === obsDef.id || c.id === laterObs.id || c.id === mirObs.id), "obsolete and mirrored defs excluded from swap candidates");
+    const swapPlan = WaffleSwap.planLibrary(sch, swapDefs, placedActive.id, obsDef.id);
+    assert.equal(swapPlan.ok, false);
+    assert.match(swapPlan.message, /obsolete/i);
+
+    // MirrorOf resolution in BOM (PCB source with mirrored bottom-side part referencing an obsolete primary def)
+    const mirLater = {...clone(laterObs), id: "r-later-mirror", mirrorOf: laterObs.id};
+    delete mirLater.state;
+    p.library.push(mirLater);
+    pcb.items.push({...A.instantiate(p, mirLater, [8, 0]), id: "pcb-r4-mir", ref: "R4", pinNets: {}});
+    const pcbBomCol = WaffleBOM.collect(p, {source: "pcb", board: pcb.id});
+    const pcbBomRows = WaffleBOM.build(pcbBomCol, {groupBy: []});
+    const r4Row = pcbBomRows.find(r => r.refs.includes("R4"));
+    assert.ok(r4Row && r4Row.status.includes("obsolete"), "BOM resolves mirrorOf primary def lifecycle state");
 
     // MCP Authoring v2: find_parts hides obsolete by default, shows state & placeable:false when placeable_only:false; place_part rejects obsolete
     const mcpCtx = {
@@ -466,10 +560,27 @@ async function run() {
         assert.equal(WaffleLibraryRows.place(fakeCtx, dep, "schematic"), true, "deprecated part still placeable");
         assert.equal(placedDef, dep);
 
-        // Drag-to-place blocked for obsolete
+        // Drag-to-place: normal click (<4px) is silent; dragging (>=4px) blocks obsolete with toast and cleans up listeners
         const dragInfos = [];
-        WaffleLibraryRows.startDragPlace({button: 0, pointerType: "mouse"}, {def: obs, info: m => dragInfos.push(m)});
-        assert.ok(dragInfos.some(m => /obsolete/i.test(m)), "drag-to-place rejects obsolete part");
+        const winListeners = new Map();
+        const prevAdd = globalThis.addEventListener, prevRem = globalThis.removeEventListener;
+        globalThis.addEventListener = (type, fn) => { if (!winListeners.has(type)) winListeners.set(type, new Set()); winListeners.get(type).add(fn); };
+        globalThis.removeEventListener = (type, fn) => { winListeners.get(type)?.delete(fn); };
+        try {
+          // 1) Normal click (pointerdown + pointerup without dragging >= 4px): zero error toasts
+          WaffleLibraryRows.startDragPlace({button: 0, pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 10}, {def: obs, info: m => dragInfos.push(m)});
+          assert.equal(dragInfos.length, 0, "pointerdown on obsolete row must not fire error toast");
+          for (const fn of [...(winListeners.get("pointerup") || [])]) fn({pointerId: 1, clientX: 10, clientY: 10});
+          assert.equal(dragInfos.length, 0, "normal click on obsolete row stays silent");
+          // 2) Dragging past 4px threshold: fires obsolete toast and detaches listeners
+          WaffleLibraryRows.startDragPlace({button: 0, pointerType: "mouse", pointerId: 2, clientX: 10, clientY: 10}, {def: obs, info: m => dragInfos.push(m)});
+          for (const fn of [...(winListeners.get("pointermove") || [])]) fn({pointerId: 2, clientX: 20, clientY: 10});
+          assert.ok(dragInfos.some(m => /obsolete/i.test(m)), "dragging obsolete row fires obsolete toast");
+          assert.equal(winListeners.get("pointermove")?.size || 0, 0, "listeners cleaned up after blocked drag");
+        } finally {
+          globalThis.addEventListener = prevAdd;
+          globalThis.removeEventListener = prevRem;
+        }
 
         // Component row displays lifecycle ui-badge with semantic tone
         const rowObs = WaffleLibraryRows.componentRow({def: obs, facts: L.facts(obs)});
@@ -520,6 +631,28 @@ async function run() {
         piSelect.onchange();
         assert.equal(obs.state, "released", "Part Inspector lifecycle selector updates def.state");
         assert.ok(piMsgs.some(m => /Released/.test(m)));
+        // Part Inspector: resolves mirrorOf primary def so badge & edits target the primary definition
+        const mirObsUi = {...clone(obs), id: "ui-obs-mir", mirrorOf: obs.id};
+        delete mirObsUi.state;
+        obs.state = "obsolete";
+        p.library.push(mirObsUi);
+        const mirSec = document.createElement("div");
+        const mirPlaced = {...A.instantiate(p, mirObsUi, [10, 10]), ref: "R56"};
+        WafflePartInspector.extend(mirSec, mirPlaced, mirObsUi, {
+          pcb: false,
+          project: () => p,
+          ui: {
+            row: (parent, caption, val) => { const d = document.createElement("div"); d.textContent = caption + ":" + val; parent.append(d); return d; },
+            disclosure: () => {}
+          },
+          edit: fn => fn(),
+          info: () => {}
+        });
+        assert.ok(mirSec.querySelectorAll(".ui-badge").some(b => b.dataset.tone === "danger" && b.textContent === "Obsolete"), "Part Inspector resolves mirrorOf obsolete badge");
+        const mirSelect = mirSec.querySelectorAll("select").find(s => s.getAttribute("aria-label") === "Lifecycle state");
+        mirSelect.value = "deprecated";
+        mirSelect.onchange();
+        assert.equal(obs.state, "deprecated", "Part Inspector lifecycle edit updates primary def, not mirror");
       } finally {
         globalThis.document = prevDoc;
         globalThis.Option = prevOpt;

@@ -25,7 +25,7 @@ globalThis.WaffleLibrarySources = (() => {
   const obj = v => v !== null && typeof v === "object" && !Array.isArray(v);
   const Store = () => globalThis.WaffleLibraryStore, Lib = () => globalThis.WaffleLibrary;
   const KI = () => globalThis.WaffleLibraryImportKiCad, SX = () => globalThis.WaffleSexpr;
-  const INDEX_VERSION = 3;
+  const INDEX_VERSION = 4;
   const LIMITS = Object.freeze({files: 200000, depth: 24, component: 4 << 20, atrlib: 64 << 20, schlib: 64 << 20, pcblib: 64 << 20, intlib: 128 << 20, lbr: 64 << 20, "kicad-sym": 64 << 20, "kicad-mod": 8 << 20, "kicad-table": 4 << 20, "library-notice": 64 << 10, pins: 4096, pads: 8192});
   const sha = s => Store().sha256(s);
   const hid = (...parts) => "lib-" + sha(parts.join("\u0001")).slice(0, 24);
@@ -221,7 +221,7 @@ globalThis.WaffleLibrarySources = (() => {
   // ------------------------------------------------------------------ index
   const emptyIndex = () => ({version: INDEX_VERSION, files: {}});
   const indexGeneration = index => index?.sessionGeneration || index?.generation;
-  const legacyIndex = index => index?.version === 1 || index?.version === 2;
+  const legacyIndex = index => index?.version === 1 || index?.version === 2 || index?.version === 3;
   function usable(index, allowLegacy = false) {
     if (index?.version > INDEX_VERSION) throw Error("This library folder index was saved by a newer version of Waffle.");
     return obj(index) && obj(index.files) && (index.version === INDEX_VERSION || allowLegacy && legacyIndex(index)) ? index : emptyIndex();
@@ -861,7 +861,7 @@ globalThis.WaffleLibrarySources = (() => {
           const meta = head.result;
           if (local && (!meta || meta.generation === local.generation && meta.version === local.version)) { index = local; return; }
           if (local && state.indexes.get(id) === local) state.indexes.delete(id);
-          if (!meta?.generation || (meta.version !== 2 && meta.version !== INDEX_VERSION)) { index = meta; return; }
+          if (!meta?.generation || (meta.version !== 2 && meta.version !== 3 && meta.version !== INDEX_VERSION)) { index = meta; return; }
           const files = {}, stampsOnly = currentGeneration === meta.generation;
           index = {...meta, files, ...(stampsOnly ? {stampsOnly: true} : {})};
           const blocks = new Map();
