@@ -835,7 +835,7 @@ globalThis.WaffleInsightsPCB = (() => {
     R({id: "neck", kind: "pcb", severity: "advice", title: t("insights.neck.title"), why: t("insights.neck.why"), prefHelp: () => t("insights.neck.pref_help"), learnMore: t("insights.neck.learn"), scope: "pour", heavy: true, needs: ["WafflePolygonPour"],
       defaults: {width: {low: .3, normal: .5, high: .8}, ratio: 2.5}, settings: [{key: "width", label: "Neck narrower than", unit: "mm", min: .05, max: 5, step: .05}], run: neckCheck});
     R({id: "returnPlane", kind: "pcb", severity: "advice", title: t("insights.return.title"), why: t("insights.return.why"), prefHelp: () => t("insights.return.pref_help"), learnMore: t("insights.return.learn"), scope: "net", heavy: true,
-      needs: ["WaffleSI", "WaffleReturnPath"], alsoKinds: ["polygon", "via"],
+      needs: ["WaffleSI", "WaffleReturnPath"], alsoKinds: ["polygon", "via", "part", "pad"],
       defaults: {viaDistance: {low: 3, normal: 2, high: 1}, capDistance: {low: 8, normal: 5, high: 3}, minVoid: {low: 1, normal: .3, high: .1}, minPartial: {low: 3, normal: 1, high: .5}},
       settings: [{key: "viaDistance", label: "Stitching via within", unit: "mm", min: .2, max: 20, step: .1}, {key: "capDistance", label: "Stitching capacitor within", unit: "mm", min: .5, max: 50, step: .5}],
       run: returnCheck});

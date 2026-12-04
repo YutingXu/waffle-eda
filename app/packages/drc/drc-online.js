@@ -80,6 +80,33 @@ globalThis.WaffleDRCOnline = (() => {
     }
     return out;
   }
+  // Board-wide negative-Plane summary: detects when a Plane layer flips between an implicit
+  // solid plane and explicit polygons/fills, changes explicit plane nets, or gains/loses the
+  // sole board carrier of its label net. Empty string on boards without Plane layers.
+  function planeState(doc, defs) {
+    const S = globalThis.WaffleStackup;
+    if (!S?.get || !S?.planeNet) return "";
+    let planes;
+    try { planes = (S.get(doc, defs)?.layers || []).filter(l => l.type === "Plane" && l.key); } catch { return ""; }
+    if (!planes.length) return "";
+    const byLayer = new Map(planes.map(l => [l.key, {explicit: false, nets: new Set()}]));
+    for (const i of doc.items || []) {
+      const entry = byLayer.get(i.layer);
+      if (!entry || !Array.isArray(i.points) || i.points.length < 3 || i.shelved || i.keepout) continue;
+      if (i.kind === "polygon") {
+        if (i.cutout || !i.net) continue;
+        entry.explicit = true; entry.nets.add(i.net);
+      } else if ((i.kind === "track" || i.kind === "graphic") && i.fill && i.closed !== false && i.net) {
+        entry.explicit = true; entry.nets.add(i.net);
+      }
+    }
+    let nets = null;
+    const getBoardNets = () => (nets ??= S.boardNets(doc));
+    return planes.map(l => {
+      const e = byLayer.get(l.key);
+      return l.key + ":" + (e.explicit ? "1:" + [...e.nets].sort().join(",") : "0") + ":" + S.planeNet(doc, defs, l.key, l, {getBoardNets});
+    }).join("|");
+  }
   function polyBounds(pts) {
     if (!Array.isArray(pts) || !pts.length) return null;
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
@@ -160,7 +187,7 @@ globalThis.WaffleDRCOnline = (() => {
         const old = boxes.get(id), item = items.get(id);
         const current = item && bounds(item);
         // Pair the canonical old and new extents with their owner for idle slicing.
-        regions.set(id,[old,current].map(box => !box || !extents ? box : extents.get(box.join(","))).filter(Boolean));
+        regions.set(id,[old,current].map(box => !box || !extents ? box : extents.get(box.join(",")) ?? box).filter(Boolean));
         if (item) boxes.set(id,current);
         else boxes.delete(id);
       }
@@ -193,7 +220,7 @@ globalThis.WaffleDRCOnline = (() => {
       const c = hint?.connections ?? connections(doc, defs, hint), r = R().drc(doc, defs, rules, {compiled,project:hint?.project,types:types(doc), limit:5000, ...(c ? {connections:c} : null)});
       const geometry = hint?.geometry;
       state = {rulesSig, rulesObj:rules, lib:defs, ...deps, compiled, ...indexBoard(doc, bounds, !!geometry || hint?.ordered), revision:geometry?.revision, floor:hint?.floor,
-        violations:r.violations, at, certs:null, print:hint ? outerPrint(doc, hint.project) : null,
+        violations:r.violations, at, certs:null, print:hint ? outerPrint(doc, hint.project) : null, planeSig:planeState(doc, defs),
         content:hint?.library == null ? (({geometry, copper}) => ({geometry, copper}))(hint?.outer != null ? dependencies(doc, defs, rules, null) : deps) : null};
       return {violations:r.violations, complete:r.complete, mode:"full", why, ms:now() - t0, dirty:doc.items.length};
     }
@@ -321,6 +348,7 @@ globalThis.WaffleDRCOnline = (() => {
       // the edited copper's neighborhood. Rebuild the scope against the full board
       // before reusing geometric certificates or publishing an incremental result.
       if (dirty.size) {
+        if (planeState(doc, defs) !== state.planeSig) return rebuild("negative plane state changed");
         // Only the scopes of the rules online DRC runs (rules.js recheckFor): net-wide rules stay in batch DRC.
         const prior=state.compiled, dep=prior.recheckFor?.(types(doc)) ?? prior.recheckBoardItems;
         const scoped=dep.dependencies ?? prior.dependencies, changesGeometry=scoped.has("geometry:body") || scoped.has("geometry:origin");
@@ -405,7 +433,7 @@ globalThis.WaffleDRCOnline = (() => {
       const compiled = batchOptions?.compiled ?? R().compiled(doc,{rules,defs,project});
       const index = indexBoard(doc, boundsOf(doc,defs,project,geometry), !!geometry || batchOptions?.ordered);
       state = {rulesSig:JSON.stringify(rules), rulesObj:rules, lib:defs, compiled, ...dependencies(doc, defs, rules, {outer,library,pours,project}),
-        ...index, violations:local, at, revision:geometry?.revision, floor, certs:null, print:outerPrint(doc,project)};
+        ...index, violations:local, at, revision:geometry?.revision, floor, certs:null, print:outerPrint(doc,project), planeSig:planeState(doc, defs)};
       return state.violations;
     }
     // The certificate store: wanted once a board is checked (idle work, buildStore), not for rule sets

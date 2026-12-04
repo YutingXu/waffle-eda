@@ -883,8 +883,11 @@ globalThis.WaffleViaFence = (() => {
       if (L.some(k => !(ref.get(k) || []).length && (otherNet.get(k) || []).length && (otherNet.get(k) || []).length === (plane.get(k) || []).length)) continue;
       const refLayers = [...new Set(L.flatMap(k => ref.get(k) || []))];
       const perLayer = L.map(k => {
-        const rs = ref.get(k), ps = plane.get(k);
-        const src = rs?.length ? rs : ps?.length ? ps : [k];
+        const rs = ref.get(k);
+        if (rs?.length) return rs.map(idxOf).filter(i => i >= 0);
+        const other = new Set(otherNet.get(k) || []);
+        const ps = (plane.get(k) || []).filter(p => !other.has(p));
+        const src = ps.length ? ps : [k];
         return src.map(idxOf).filter(i => i >= 0);
       });
       const spansTransition = e => perLayer.every(ts => ts.length ? ts.some(i => e.span[0] <= i && i <= e.span[1]) : e.span[0] <= fullSpan[0] && e.span[1] >= fullSpan[1]);
@@ -959,7 +962,7 @@ globalThis.WaffleViaFence = (() => {
       h.value(poly ? [poly.points, poly.layer, poly.net] : src.outline || board.outline || null);
       for (const r of board.pcbDrawing?.pours || []) if (r.net === def.net) { h.text(r.layer); h.text(r.data || ""); }
     } else if (def.kind === "return") {
-      h.value([board.stackup || null, board.layerNames || null]);
+      h.value([board.stackup || null, board.layerNames || null, (board.pcbDrawing?.pours || []).map(r => [r.layer, r.net || ""])]);
       for (const i of board.items || []) {
         if ((i.kind === "via" && fenceOfItem(i) !== def.id) || (i.kind === "track" && i.net !== def.net)) h.value([i.kind, i.x, i.y, i.net, i.layer, i.fromLayer || null, i.toLayer || null, i.points]);
         else if (i.kind === "polygon" && !i.cutout && !i.shelved && !i.keepout && i.net) h.value([i.kind, i.layer, i.net]);

@@ -283,6 +283,14 @@ test("return-path check and fixer", () => {
   b6L.items.push({...via(30.5, 20, "GND"), fromLayer:"Inner 3", toLayer:"Inner 4"});
   assert.deepEqual(F.returnPaths(b6L, defs, {net:"GND", distance:1}).map(x => [x.ok, x.nearest]), [[true, 0.5]], "Inner 3..Inner 4 buried via bridges Inner 2 and Bottom planes");
 
+  // Stripline between an unassigned Plane and an otherNet (VCC) Plane must not accept a GND via terminating at the VCC plane.
+  const b6LOther = board([track([[10, 20], [30, 20]], "SIG", .2, "Inner 2"), track([[30, 20], [50, 20]], "SIG", .2, "Bottom"), via(30, 20, "SIG"),
+    pad(5, 5, .8, .8, "VCC"), {...via(30.4, 20, "GND"), fromLayer:"Inner 3", toLayer:"Inner 4"}]);
+  b6LOther.stackup = WaffleStackup.build(["Signal", "Plane", "Signal", "Plane", "Plane", "Signal"], [, "Plane 1", , "VCC", "GND"]);
+  assert.deepEqual(F.returnPaths(b6LOther, defs, {net:"GND", distance:1}).map(x => [x.ok, x.nearest]), [[false, null]], "buried GND via stopping at VCC plane does not satisfy Inner 2->Bottom");
+  b6LOther.items.push({...via(30.5, 20, "GND"), fromLayer:"Inner 1", toLayer:"Inner 4"});
+  assert.deepEqual(F.returnPaths(b6LOther, defs, {net:"GND", distance:1}).map(x => [x.ok, x.nearest]), [[true, 0.5]], "buried GND via spanning Inner 1..Inner 4 satisfies Inner 2->Bottom");
+
   // Multi-parenthesized plane names resolve against board nets, and return-path signature detects layerNames / via span edits.
   const bMultiParen = board([track([[10, 20], [30, 20]], "SIG", .2, "Top"), track([[30, 20], [50, 20]], "SIG", .2, "Bottom"), via(30, 20, "SIG"), pad(5, 5, .8, .8, "GND")]);
   bMultiParen.stackup = WaffleStackup.build(["Signal", "Plane", "Plane", "Signal"], [, "Inner 1 (L2) (GND)", "Inner 2 (L3) (GND)"]);

@@ -135,7 +135,7 @@ globalThis.WaffleSI = (() => {
     if (assumed) notes?.add("Unpoured polygons on " + key + " are assumed solid; repour for exact voids.");
     let planeCutouts = [];
     if (!regs.length && type === "Plane" && Array.isArray(doc.outline) && doc.outline.length > 2) {
-      const net = St.planeNet(doc, defs, key, extra?.layer, {getBoardNets: extra?.getBoardNets, pours});
+      const net = St.planeNet(itemDoc, defs, key, extra?.layer, {getBoardNets: extra?.getBoardNets, pours});
       regs.push({net, rings: [flat(doc.outline)], source: "plane"});
       planeCutouts = cutouts;
       notes?.add(key + " is a Plane layer without copper objects: assumed a solid " + (St.isReferenceNet(net) ? net + " " : "") + "plane.");
