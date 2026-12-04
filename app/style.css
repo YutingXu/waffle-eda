@@ -19,7 +19,7 @@
   --err-mark:#e06c75;--warn-mark:#d7a54a;--ok-mark:#57b06f;--warn-ink:#f0c46a;--sel-sub-ink:#e6eefc;--badge-line:#ffffff66;--conflict-line:#c9822a;--km-warn:#e0a040;
   --shadow-sm:#0007;--shadow-md:#0009;--shadow-lg:#000b;--backdrop:#0008;--shadow-drawer:#000a;--swatch-edge:#0006;--preview-edge:#0005;--shadow-side:#0004;
   --shadow-vc:rgba(0,0,0,.5);--swatch-line:rgba(255,255,255,.28);
-  --danger:#f0706a;--warning:#f0c46a;--info:#75beff;--danger-fill:#c4281c;--on-danger:#ffffff;
+  --danger:#ffa29e;--warning:#f0c46a;--info:#7cc2ff;--danger-fill:#c4281c;--on-danger:#ffffff;
   /* Design Insights (insights-ui.js): advice, distinct from the error and warning colours. */
   --insight:#b7a2ff;--insight-ink:#cbbcff;
   /* UI font scale and row-height offsets (theme.css: data-ui-font, data-density). */
@@ -27,10 +27,10 @@
   --d-row:calc(var(--density-row) + var(--font-row));--d-bar:calc(var(--density-bar) + var(--font-bar));
   /* Design system (docs/design-system.md). Semantic aliases follow the theme tokens above. */
   --surface:var(--panel);--overlay:var(--menu-bg);--text:var(--ink);--success:var(--ok-ink);--error:var(--danger);
-  --tint-danger:color-mix(in srgb,var(--danger) 16%,transparent);--tint-warning:color-mix(in srgb,var(--warning) 16%,transparent);
-  --tint-success:color-mix(in srgb,var(--success) 16%,transparent);--tint-info:color-mix(in srgb,var(--info) 16%,transparent);
-  --tint-accent:color-mix(in srgb,var(--accent) 18%,transparent);
-  --tint-insight:color-mix(in srgb,var(--insight) 16%,transparent);
+  --tint-danger:color-mix(in srgb,var(--danger) 12%,transparent);--tint-warning:color-mix(in srgb,var(--warning) 12%,transparent);
+  --tint-success:color-mix(in srgb,var(--success) 12%,transparent);--tint-info:color-mix(in srgb,var(--info) 12%,transparent);
+  --tint-accent:color-mix(in srgb,var(--accent) 14%,transparent);
+  --tint-insight:color-mix(in srgb,var(--insight) 12%,transparent);
   /* Spacing, type, radii, elevation, layers, control heights, focus. */
   --s-2:2px;--s-4:4px;--s-6:6px;--s-8:8px;--s-12:12px;--s-16:16px;--s-24:24px;
   --keycap-size:20px;--keycap-padding:5px;--keycap-radius:5px;--keycap-shadow:0 1px 0 var(--line);
