@@ -233,9 +233,12 @@ globalThis.WaffleBars = (() => {
   // Tools the markup hides on a kind (data-hide-kind: drawings hide the schematic and board tools).
   const hiddenOn = k => new Set(pristine.filter(n => (n.dataset.hideKind || "").split(/\s+/).includes(k)).map(idOf));
   function iconOf(id, k) {
-    if (id.startsWith("power:")) return groundNet(id.slice(6)) ? "power-gnd" : "power-bar";
     const use = template(id)?.querySelector("use")?.getAttribute("href");
     if (use) return use.replace(/^#i-/, "");
+    if (id.startsWith("power:")) {
+      const net = id.slice(6);
+      return groundNet(net) ? "power-gnd" : net.toUpperCase() === "VDD" ? "power-vdd" : "power-bar";
+    }
     const c = K()?.command(id), i = c?.icon || known.get(id)?.icon;
     return /^[a-z0-9-]{1,40}$/.test(i || "") && D.getElementById("i-" + i) ? i : "";
   }
@@ -401,7 +404,10 @@ globalThis.WaffleBars = (() => {
     const parts = [...bar.querySelectorAll(":scope > [data-overflow]")].filter(n => !isDivider(n) && !n.hidden).map(n => {
       const one = [{id:idOf(n), label:base(n), run:() => n.click()}];
       if (!n.dataset.toolGroup) return one;
-      return Promise.resolve(flyout(n, k) ?? M()?.rows(n.dataset.toolGroup, k)).then(rows => rows?.length ? rows.map(r => ({...r, owner:n})) : one, () => one);
+      return Promise.resolve(flyout(n, k) ?? M()?.rows(n.dataset.toolGroup, k)).then(rows => {
+        const items = rows?.filter(r => r && r.id && !r.sep && !r.heading);
+        return items?.length ? items.map(r => ({...r, owner:n})) : one;
+      }, () => one);
     });
     const sep = {sep:true};
     return Promise.all(parts).then(lists => tidy(lists.flatMap(rows => rows[0]?.owner ? [sep, ...rows, sep] : rows), r => r === sep));
@@ -415,7 +421,7 @@ globalThis.WaffleBars = (() => {
     const L = G.WaffleLazy;
     await L.need(["WafflePalette", "WaffleWidgetCatalogue"]);
     const rows = await G.WaffleWidgetCatalogue.toolGroups?.[key]?.() || [];
-    for (const r of rows) known.set(r.id, {label:r.label, icon:r.icon || "", group:key});
+    for (const r of rows) if (r?.id) known.set(r.id, {label:r.label, icon:r.icon || "", group:key});
     return rows;
   }
   function flyout(button, k) {
@@ -456,7 +462,9 @@ globalThis.WaffleBars = (() => {
       if (ext) return ext.click();
       const group = known.get(id)?.group;
       if (group && !command(id)) {
-        const row = (await provided(group, kind())).find(r => r.id === id);
+        let row = (await provided(group, kind())).find(r => r.id === id);
+        if (!row && group === "widgets" && kind() === "schematic")
+          row = (await G.WafflePalette?.toolGroup?.(["Notes", "Widgets"]) || []).find(r => r.id === id);
         if (!row) throw Error(t("bars.unavailable", {name:known.get(id)?.label || id}));
         return await row.run();
       }

@@ -54,12 +54,12 @@ PAGE = {"export-settings", "import-settings", "import-vscode-theme", "import-vsc
 
 # Actions that are keys inside a live session, pointer gestures or internal plumbing: they are not
 # meant to be on a menu, and the palette hides them.
-SESSION = re.compile(r"^(route-(arc|autoshrink|back|bend|conflict|layer-next|layer-prev|mode|transition|via|via-size|width)|length-(amplitude|gap|miter|rounding|properties|key)"
+SESSION = re.compile(r"^(route-(arc|autoshrink|back|bend|conflict|gloss-effort|layer-next|layer-prev|mode|transition|via|via-size|width)|length-(amplitude|gap|miter|rounding|properties|key)"
                      r"|route-suggest-(accept|next|prev|word|dismiss)$|cursor-|camera-pan-|nudge|zoom-at|zoom-(in|out)-pointer|pan-hold|keep-routing|prefix-cancel|escape|place-at-pointer|select-at-pointer|tool-properties|select$|deselect$"
                      r"|rotate-c|move-object|move-corner-mode|move-properties|swap-components-origin|swap-variant-back|close-dialog|view3d-|grid-(next|prev)$|context-menu$)")
 # Toggles: their menu item must show a check mark (data-checkable or role=menuitemcheckbox).
 TOGGLES = {"grid", "smart-guides", "sch-hop-overs", "hud", "snap-object", "drc-markers", "timing-vision", "timing-vision-live", "drc-online", "cross-select",
-           "dfa-live", "pour-live", "z-clearance-overlay", "rooms-show", "net-colours", "unrouted", "drag-reroute-toggle", "designators-follow",
+           "dfa-live", "pour-live", "z-clearance-overlay", "rooms-show", "net-colours", "unrouted", "drag-reroute-toggle", "route-corridor", "designators-follow",
            "sch-auto-increment", "messages", "toggle-left", "toggle-right", "nets-panel", "pcb-list", "scripting-console", "library-panel", "query-panel",
            "navigator-panel", "calculators", "gerber-overlay"}
 # Altium default shortcuts for actions that have one in Altium (PCB and schematic editors).
@@ -181,12 +181,13 @@ function instrument(){
   stub(globalThis.WaffleIO,"pickFile","file picker");stub(globalThis.WaffleIO,"exportFile","save panel");stub(globalThis.WaffleIO,"exportBinaryCopy","save panel");
   stub(globalThis.WaffleIO,"save","save panel");stub(globalThis.WaffleHost,"open","file picker");
 }
-// Floating panels with role=dialog (View Configuration) count as dialogs too.
-const floating=()=>[...document.querySelectorAll('[role="dialog"]:not(dialog)')].filter(n=>!n.hidden&&n.isConnected&&n.getClientRects().length);
+// Floating panels with role=dialog (View Configuration) or [data-tool-surface] (WaffleShell.openTool) count as dialogs too.
+const floating=()=>[...document.querySelectorAll('[role="dialog"]:not(dialog), [data-tool-surface]')].filter(n=>!n.hidden&&n.isConnected&&n.getClientRects().length);
 function settle(kind){
   for(const d of document.querySelectorAll("dialog[open]"))try{d.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true,cancelable:true}));if(d.open)d.close();}catch{}
   for(const d of document.querySelectorAll("details[open]"))d.open=false;
   globalThis.WaffleContextMenu?.close?.(false);
+  for(const id of globalThis.WaffleToolSurface?.list?.()||[])try{globalThis.WaffleToolSurface.get(id)?.close?.();}catch{}
   for(const n of floating())n.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}));
   // An action that opened the 3D view (3D STEP…) would leave the next ones answering "Press 2".
   if(kind==="pcb")window.dispatchEvent(new CustomEvent("atrium-command",{detail:"view-2d"}));

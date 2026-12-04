@@ -12,14 +12,20 @@ globalThis.WaffleThermalView = (() => {
   const now = () => globalThis.performance?.now?.() ?? Date.now();
   const fin = Number.isFinite;
   const r2 = v => fin(v) ? Math.round(v * 100) / 100 + 0 : v;
-  let H = null, dlg = null, ui = null, setup = null, docId = null, job = null, stamp = 0;
+  let H = null, isOpen = false, ui = null, setup = null, docId = null, job = null, stamp = 0;
   const view = {tab: "map", show: "on", layer: "active", sub: "hotspots", fade: 1};
   const state = {map: null, check: null, opts: {max_rise: 10, method: "ipc2152", source: "both"}};
   const images = new Map();
   const WARN_C = 100;   // absolute °C at which a hotspot becomes a Warning in Messages
 
-  function el(tag, text, cls, attrs) { return WaffleNavCommon.elWithAttributes(tag, text, cls, attrs, {omitNull:true}); }
-  const button = (text, act, cls, title) => globalThis.WaffleUI.nativeButton(text, act, cls, title);
+  const activeDoc = () => ui?.tDoc?.() || document;
+  const activeWin = () => ui?.tWin?.() || window;
+  function el(tag, text, cls, attrs) {
+    const n = WaffleNavCommon.elementIn(activeDoc(), tag, text, cls);
+    for (const [k, v] of Object.entries(attrs || {})) if (v != null) n.setAttribute(k, v);
+    return n;
+  }
+  const button = (text, act, cls, title) => globalThis.WaffleUI.nativeButton(text, act, cls, title, {doc: activeDoc()});
   function option(sel, value, label, selected) { const o = el("option", label); o.value = value; if (selected) o.selected = true; sel.append(o); return o; }
   const fmtA = v => CC()?.fmtA ? CC().fmtA(v) : String(v);
   const fmtT = v => !fin(v) ? "—" : v.toFixed(1) + " °C";
@@ -34,17 +40,6 @@ globalThis.WaffleThermalView = (() => {
     return true;
   }
 
-  let docked = false;
-  function syncDock() {
-    if (!dlg) return;
-    if (docked) dlg.dataset.docked = "true"; else delete dlg.dataset.docked;
-    if (ui?.dockBtn) {
-      ui.dockBtn.setAttribute("aria-pressed", String(docked));
-      ui.dockBtn.title = docked ? "Float dialog" : "Dock to side";
-      ui.dockBtn.setAttribute("aria-label", docked ? "Float dialog" : "Dock to side");
-    }
-  }
-
   // ---------------------------------------------------------------- dialog
   function open(host, tab) {
     H = host || H;
@@ -55,49 +50,67 @@ globalThis.WaffleThermalView = (() => {
       H.selectDocument(b.id); doc = H.doc();
     }
     if (tab) view.tab = tab;
-    if (dlg?.open) { paint(); return dlg; }
-    load(doc);
-    const d = el("dialog", null, "ui-dialog ui-split-dialog thm-dialog", {"aria-labelledby": "thm-heading", "data-tool": "thermal"});
-    dlg = d;
-    const head = el("div", null, "ui-split-head");
-    const headMain = el("div", null, "ui-split-head-main");
-    const title = el("h2", "Thermal Analysis", null, {id: "thm-heading"});
-    const badge = el("span", "Estimate", "ui-badge");
-    headMain.append(title, badge);
-    const headAct = el("div", null, "ui-split-head-actions");
-    const dockBtn = button("", () => { docked = !docked; syncDock(); requestAnimationFrame(() => ui?.redrawMap?.()); }, "ui-icon-button", "Dock to side");
-    if (globalThis.WaffleNavCommon?.icon) dockBtn.append(WaffleNavCommon.icon("right"));
-    dockBtn.setAttribute("aria-label", "Dock to side");
-    dockBtn.setAttribute("aria-pressed", String(docked));
-    const close = button("", () => d.close(), "ui-close", "Close thermal analysis");
-    close.setAttribute("aria-label", "Close");
-    headAct.append(dockBtn, close);
-    head.append(headMain, headAct);
+    return globalThis.WaffleShell.openTool({
+      id: "thermal",
+      title: "Thermal Analysis",
+      scope: "pcb",
+      defaultHost: "float",
+      preferredDockArea: "right",
+      defaultSize: {w: 840, h: 620},
+      minSize: {w: 320, h: 320},
+      rememberPosition: true,
+      tearable: true,
+      className: "ui-split-dialog thermal-dialog",
+      args: {tab: tab || null},
+      build(sctx) {
+        isOpen = true;
+        load(doc);
+        const tDoc = () => sctx.doc(), tWin = () => sctx.win();
+        ui = {tDoc, tWin, badge: null, tabs: null, status: null, msgBtn: null, body: null, footEnd: null, readout: null, redrawMap: null};
 
-    const tabs = el("div", null, "thm-seg ui-tabs", {role: "tablist", "aria-label": "Thermal check", "data-strip": ""});
-    const body = el("div", null, "ui-split-workspace", {id: "thm-mode-panel", role: "tabpanel"});
-    const foot = el("footer", null, "ui-split-foot");
-    const footStart = el("div", null, "ui-split-foot-start");
-    const msgBtn = button("Send to Messages", () => { if (view.tab === "current") currentMessages(true); else mapMessages(true); }, "ui-button", "List thermal findings in Messages");
-    const status = el("span", "Steady-state thermal estimate", "thm-status", {role: "status", "aria-live": "polite"});
-    footStart.append(msgBtn, status);
-    const footEnd = el("div", null, "ui-split-foot-end");
-    foot.append(footStart, footEnd);
+        const badge = el("span", "Estimate", "ui-badge");
+        sctx.setBadge(badge);
 
-    d.append(head, tabs, body, foot);
-    d.addEventListener("keydown", e => {
-      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); d.close(); return; }
-      if (e.target.closest?.(".ui-tabs, .ui-segmented") && /^(Arrow(Left|Right|Up|Down)|Home|End)$/.test(e.key)) return;
-      e.stopPropagation();
+        const tabs = el("div", null, "thm-seg ui-tabs", {role: "tablist", "aria-label": "Thermal check", "data-strip": ""});
+        const body = el("div", null, "ui-split-workspace", {id: "thm-mode-panel", role: "tabpanel"});
+        const footStart = el("div", null, "ui-split-foot-start");
+        const msgBtn = button("Send to Messages", () => { if (view.tab === "current") currentMessages(true); else mapMessages(true); }, "ui-button", "List thermal findings in Messages");
+        const status = el("span", "Steady-state thermal estimate", "thm-status", {role: "status", "aria-live": "polite"});
+        footStart.append(msgBtn, status);
+        const footEnd = el("div", null, "ui-split-foot-end");
+
+        ui = {tDoc, tWin, badge, tabs, status, msgBtn, body, footEnd, readout: null, redrawMap: null};
+        paint();
+        (tWin().requestAnimationFrame || globalThis.requestAnimationFrame)(() => ui?.redrawMap?.());
+
+        const content = tDoc().createDocumentFragment();
+        content.append(tabs, body);
+        const footer = tDoc().createDocumentFragment();
+        footer.append(footStart, footEnd);
+        return {content, footer};
+      },
+      onReuse(sctx, args) {
+        if (args?.tab) view.tab = args.tab;
+        const d = board();
+        if (d && d.id !== docId) { save(); load(d); }
+        paint();
+        (sctx.win().requestAnimationFrame || globalThis.requestAnimationFrame)(() => ui?.redrawMap?.());
+      },
+      onHostChange() {
+        (activeWin().requestAnimationFrame || globalThis.requestAnimationFrame)(() => ui?.redrawMap?.());
+      },
+      // A dock sash, float or window resize: the preview bitmap is drawn for the canvas's size.
+      onResize() {
+        (activeWin().requestAnimationFrame || globalThis.requestAnimationFrame)(() => ui?.redrawMap?.());
+      },
+      onClose() {
+        job?.cancel(); job = null;
+        save();
+        isOpen = false;
+        ui = null;
+        H?.invalidate?.();
+      },
     });
-    d.addEventListener("close", () => { job?.cancel(); job = null; save(); if (dlg === d) { dlg = null; ui = null; } d.remove(); H.invalidate(); });
-    ui = {d, badge, dockBtn, tabs, status, msgBtn, body, footEnd, readout: null, redrawMap: null};
-    syncDock();
-    paint();
-    globalThis.WaffleShell.adoptDialog(d, {title, body, actions: footEnd, modeless: true, order: "provided", defaultAction: false});
-    document.body.append(d); d.show();
-    requestAnimationFrame(() => ui?.redrawMap?.());
-    return d;
   }
   function load(doc) { setup = TH().read(doc); docId = doc.id; }
   function save() {
@@ -111,7 +124,7 @@ globalThis.WaffleThermalView = (() => {
   function paint() {
     if (!ui) return;
     // The tabs are rebuilt on every paint: a tab chosen by keyboard keeps focus, one tab stop, arrows switch (WAI-ARIA tabs).
-    const active = document.activeElement, had = ui.tabs.contains(active), keys = ["map", "current"];
+    const active = activeDoc().activeElement, had = ui.tabs.contains(active), keys = ["map", "current"];
     const resultTabs = ui.body.contains(active?.closest(".thm-tabs"));
     const overlay = ui.body.contains(active?.closest(".thm-seg[role=radiogroup]"));
     ui.tabs.replaceChildren();
@@ -154,7 +167,7 @@ globalThis.WaffleThermalView = (() => {
     } else row.append(input);
     return row;
   }
-  const numInput = (value, onValue, opts) => globalThis.WaffleUIKit.nullableNumber(value, onValue, opts);
+  const numInput = (value, onValue, opts) => globalThis.WaffleUIKit.nullableNumber(value, onValue, {...opts, doc: activeDoc()});
   function select(options, value, onValue, label, cls) {
     const s = el("select", null, cls || "ui-field", {"aria-label": label});
     for (const [k, t] of options) option(s, k, t, k === value);
@@ -182,7 +195,7 @@ globalThis.WaffleThermalView = (() => {
       const go = () => { if (row.id) { try { H.select([row.id], row.id); } catch { /* gone */ } } if (row.at) H.centerOn?.(row.at); H.invalidate(); };
       tr.onclick = go; tr.onkeydown = e => { if (e.key === "Enter") go(); };
       return tr;
-    }, {wrapClass: "ui-tool-table-wrap", tableClass: "ui-tool-table", empty, emptyClass: "ui-tool-empty"});
+    }, {wrapClass: "ui-tool-table-wrap", tableClass: "ui-tool-table", empty, emptyClass: "ui-tool-empty", doc: activeDoc()});
   }
 
   // ---------------------------------------------------------------- live PCB preview canvas
@@ -209,7 +222,7 @@ globalThis.WaffleThermalView = (() => {
     const rect = canvas.getBoundingClientRect();
     const w = Math.max(240, Math.round(rect.width || 440));
     const h = Math.max(150, Math.round(rect.height || 204));
-    const dpr = Math.min(2, globalThis.devicePixelRatio || 1);
+    const dpr = Math.min(2, activeWin().devicePixelRatio || globalThis.devicePixelRatio || 1);
     if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
       canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
     }
@@ -217,7 +230,7 @@ globalThis.WaffleThermalView = (() => {
     g.save();
     g.scale(dpr, dpr);
     const dark = darkCanvas();
-    const cs = getComputedStyle(document.documentElement);
+    const cs = (activeWin().getComputedStyle || getComputedStyle)(activeDoc().documentElement);
     const bg = cs.getPropertyValue("--canvas-bg").trim() || (dark ? "#161a1e" : "#eff2f6");
     g.fillStyle = bg;
     g.fillRect(0, 0, w, h);
@@ -408,7 +421,8 @@ globalThis.WaffleThermalView = (() => {
     ui.msgBtn.disabled = !R;
     const checkBtn = button("Check", () => runCheck(), "ui-button", "Check every track, pad and via of nets with a current");
     checkBtn.dataset.variant = "primary";
-    ui.footEnd.append(button("Close", () => dlg?.close(), "ui-button"), checkBtn);
+    ui.footEnd.append(checkBtn);
+    globalThis.WaffleUI?.orderActions?.(ui.footEnd);
   }
   function runCheck() {
     const doc = board();
@@ -605,7 +619,7 @@ globalThis.WaffleThermalView = (() => {
     well.append(canvas);
     right.append(well);
     ui.redrawMap = () => paintBoardCanvas(canvas, doc, list, R);
-    requestAnimationFrame(() => ui?.redrawMap?.());
+    (activeWin().requestAnimationFrame || globalThis.requestAnimationFrame)(() => ui?.redrawMap?.());
 
     if (R) {
       const rep = R.report, s = rep.summary, dark = darkCanvas();
@@ -676,7 +690,8 @@ globalThis.WaffleThermalView = (() => {
     ui.msgBtn.disabled = !R;
     ui.run = button("Solve", () => solveMap(), "ui-button", "Solve the temperature rise");
     ui.run.dataset.variant = "primary";
-    ui.footEnd.append(button("Close", () => dlg?.close(), "ui-button"), ui.run);
+    ui.footEnd.append(ui.run);
+    globalThis.WaffleUI?.orderActions?.(ui.footEnd);
   }
   function current() {
     const doc = board(), R = state.map;
@@ -755,6 +770,8 @@ globalThis.WaffleThermalView = (() => {
   function image(R, li, dark) {
     const key = R.stamp + "|" + li + "|" + dark;
     if (images.has(key)) return images.get(key);
+    // Painted onto the board in the editor's window, so it belongs to the editor's document: one
+    // made in a torn-off window would keep that window alive after it closes.
     const g = R.res.grid, lay = R.res.layers[li], c = document.createElement("canvas");
     c.width = g.nx; c.height = g.ny;
     const ctx = c.getContext("2d"), img = ctx.createImageData(g.nx, g.ny), px = img.data, sc = scale(R);
@@ -802,16 +819,16 @@ globalThis.WaffleThermalView = (() => {
     if (H === host) return;
     H = host;
     host.registerAction("thermal-map", () => open(host, "map"));
-    host.registerAction("thermal-current-check", () => { open(host, "current"); runCheck(); });
+    host.registerAction("thermal-current-check", () => Promise.resolve(open(host, "current")).then(() => runCheck()));
     host.registerAction("rules-current-capacity", () => { H = host; rulesEditor(); });
-    host.addRenderer(d => d?.kind === "pcb" && dlg?.open && view.show !== "off" && view.tab === "map" && current() ? {overlay: (g, info) => draw(g, info)} : null);
+    host.addRenderer(d => d?.kind === "pcb" && isOpen && view.show !== "off" && view.tab === "map" && current() ? {overlay: (g, info) => draw(g, info)} : null);
     host.on?.("document", () => {
-      if (!dlg?.open) return;
+      if (!isOpen) return;
       const doc = board();
       if (doc && doc.id !== docId) { save(); load(doc); paint(); }
     });
   }
   if (typeof document !== "undefined" && globalThis.WaffleNavCommon?.ready) WaffleNavCommon.ready(install);
   return Object.freeze({open: tab => open(H, tab), install, solve: () => solveMap(), check: () => runCheck(), rules: () => rulesEditor(),
-    state: () => ({open: !!dlg?.open, tab: view.tab, setup, view: {...view}, map: state.map?.report || null, check: state.check?.res?.summary || null})});
+    state: () => ({open: isOpen, tab: view.tab, setup, view: {...view}, map: state.map?.report || null, check: state.check?.res?.summary || null})});
 })();

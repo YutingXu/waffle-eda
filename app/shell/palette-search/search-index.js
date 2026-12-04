@@ -697,7 +697,8 @@ globalThis.WaffleSearchIndex = (() => {
     }
     ds.pinRows.get(partKey).signature = signature;
   }
-  const LABEL_KINDS = {port: "Port", netlabel: "Net label", power: "Power port", offsheet: "Off sheet connector", sheetsymbol: "Sheet symbol", text: "Text"};
+  const LABEL_KINDS = {port: "Port", netlabel: "Net label", power: "Power port", offsheet: "Off sheet connector", sheetsymbol: "Sheet symbol", label: "Text", textframe: "Text frame"};
+  const isPlainTextFrame = i => i.kind === "textframe" && !globalThis.Waffle?.isRichTextFrame?.(i);
   function notebookText(item) {
     const widget=item.widget;
     if (widget?.type==="todo" && Array.isArray(widget.state?.rows)) {
@@ -793,7 +794,7 @@ globalThis.WaffleSearchIndex = (() => {
               kw: [value, comment, foot, def?.name, i.def].filter(Boolean).join(" "),
               detail: [value, comment, foot, kindName + " · " + d.name].filter(Boolean).join(" · "),
               target: {type: "part", docId: d.id, id: i.id}, docId: d.id});
-          } else if (o.notebook !== false && (i.kind === "textframe" || i.kind === "calculation" || globalThis.WaffleNotebook?.isNote?.(i))) {
+          } else if (o.notebook !== false && ((i.kind === "textframe" && !isPlainTextFrame(i)) || i.kind === "calculation" || (i.kind !== "textframe" && globalThis.WaffleNotebook?.isNote?.(i)))) {
             const content=notebookText(i);
             if (!content) continue;
             const {label,kw}=content;
@@ -801,13 +802,14 @@ globalThis.WaffleSearchIndex = (() => {
             seen.add(key);
             if (ds.fp.get(key) === fp) continue;
             ix.put({key,kind:"notebook",label,kw,detail:"Notebook · " + d.name,docId:d.id,target:{type:"item",docId:d.id,id:i.id}});
-          } else if (LABEL_KINDS[i.kind] && (i.text || i.name)) {
+          } else if (LABEL_KINDS[i.kind] && (i.kind !== "label" || (d.kind === "schematic" && !i.hidden)) && (i.kind !== "textframe" || isPlainTextFrame(i)) && (i.text || i.name)) {
             const text = i.text || i.name;
             if (i.kind === "netlabel" || i.kind === "power" || i.kind === "port" || i.kind === "offsheet") nets.add(text);
-            key = "lbl:" + d.id + ":" + i.id; fp = i.kind + SEP + text;
+            const lblKind = i.kind === "textframe" && i.note ? "note" : i.kind;
+            key = "lbl:" + d.id + ":" + i.id; fp = lblKind + SEP + text;
             seen.add(key);
             if (ds.fp.get(key) === fp) continue;
-            ix.put({key, kind: "port", label: text, kw: i.kind, detail: LABEL_KINDS[i.kind] + " · " + d.name, target: {type: "item", docId: d.id, id: i.id}, docId: d.id});
+            ix.put({key, kind: "port", label: text, kw: lblKind, detail: (lblKind === "note" ? "Note" : LABEL_KINDS[i.kind]) + " · " + d.name, target: {type: "item", docId: d.id, id: i.id}, docId: d.id});
           } else continue;
           ds.fp.set(key, fp); stats.added++;
         }

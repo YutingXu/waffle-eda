@@ -177,7 +177,7 @@ globalThis.WaffleKeymap = (() => {
   const nudge=(d,v,n)=>({action:d,param:v.map(x=>x*n),repeatable:true});
   const BUILTIN=[
     ["new","New project…","File"],["open","Open…","File"],["import-altium","Import Altium project or document…","File"],["import-report","Import report","Reports"],["save","Save project","File",{inForms:true}],["close-project","Close project","File"],
-    ["fab","Fabrication outputs…","File"],["output-jobs","Release…","File"],["gerber-viewer","Gerber viewer","File"],["gerber-overlay","Gerber overlay","View",{when:"pcb"}],["gerber-diff","Compare Gerbers","Project"],["print","Print…","File"],["export-pdf","Export PDF…","File"],["export","Export design…","File"],["export-altium","Export Altium project (ASCII, preview)…","File"],
+    ["fab","Fabrication outputs…","File"],["output-jobs","Release…","File"],["gerber-viewer","Gerber viewer","File"],["gerber-overlay","Gerber overlay","View",{when:"pcb"}],["gerber-diff","Compare Gerbers","Project"],["print","Print…","File"],["export-pdf","Export PDF…","File"],["export","Export design…","File"],["export-altium","Export Altium project (ASCII, preview)…","File"],["export-schlib","Export Altium symbol library (.SchLib)…","File"],["export-pcblib","Export Altium footprint library (.PcbLib)…","File"],
     ["undo","Undo","Edit"],["redo","Redo","Edit"],["cut","Cut","Edit"],["copy","Copy","Edit"],["paste","Paste","Edit"],
     ["duplicate","Duplicate","Edit"],["select-all","Select all","Edit"],["deselect","Deselect all","Edit"],
     ["delete","Delete selection","Edit"],["rotate","Rotate selection","Edit"],
@@ -241,8 +241,11 @@ globalThis.WaffleKeymap = (() => {
     ["measure-primitives","Measure primitives (edge-to-edge clearance)","Reports",{when:"pcb",short:"Measure primitives"}],
     ["measure-selected","Measure selected objects","Reports",{when:"pcb"}],
     ["board-edit-vertices","Edit board shape vertices","Design",{when:"pcb",short:"Edit board shape"}],
+    ["room-rect","Place rectangular room","Design",{when:"pcb"}],["room-poly","Place polygonal room","Design",{when:"pcb"}],["room-edit-vertices","Edit room shape vertices","Design",{when:"pcb"}],
     ["keep-routing","Keep routing","Routing"],
     ["route-conflict","Cycle routing conflict mode","Routing",{when:"pcb"}],
+    ["route-gloss-effort","Cycle gloss effort (weak, strong, off)","Routing",{when:"pcb"}],
+    ["route-follow","Toggle following the cursor's path while routing","Routing",{when:"pcb"}],
     ["route-layer-next","Next routing layer","Routing",{when:"pcb"}],["route-layer-prev","Previous routing layer","Routing",{when:"pcb"}],
     ["route-via","Add via while routing","Routing",{when:"pcb"}],
     ["route-width","Next track width","Routing",{when:"pcb",param:1}],["route-width-prev","Previous track width","Routing",{when:"pcb",action:"route-width",param:-1}],
@@ -270,9 +273,11 @@ globalThis.WaffleKeymap = (() => {
     ["route-transition","Cycle width/gap transitions (mitered, rounded, step)","Routing",{when:"pcb"}],
     ["diffpair-retrace","Retrace differential pair…","Routing",{when:"pcb"}],
     ["diffpair-gloss","Smooth pair width and gap transitions","Routing",{when:"pcb"}],
+    ["route-gloss","Gloss selected tracks","Routing",{when:"pcb"}],["route-retrace","Retrace selected tracks","Routing",{when:"pcb"}],
     ["route-tabs","Add T tabs (tabbed routing)","Routing",{when:"pcb"}],
     ["route-tabs-trapezoid","Add trapezoid tabs (tabbed routing)","Routing",{when:"pcb"}],
     ["drag-reroute-toggle","Toggle re-route on component drag","Routing",{when:"pcb"}],
+    ["route-corridor","Toggle routing inside a room or closed shape","Routing",{when:"pcb",short:"Route in corridor"}],
     ["place-at-pointer","Place at cursor","Cursor"],["select-at-pointer","Select at cursor","Cursor"],
     ["cursor-left","Step cursor left","Cursor",nudge("cursor-step",[-1,0],1)],["cursor-right","Step cursor right","Cursor",nudge("cursor-step",[1,0],1)],
     ["cursor-up","Step cursor up","Cursor",nudge("cursor-step",[0,-1],1)],["cursor-down","Step cursor down","Cursor",nudge("cursor-step",[0,1],1)],
@@ -444,6 +449,8 @@ globalThis.WaffleKeymap = (() => {
     // Layers (numpad + − *; plain + and − too). Schematics keep + / − for zoom.
     ["+","layer-next","pcb"],["-","layer-prev","pcb"],["*","layer-signal-next","pcb"],["+","zoom-in","!pcb"],["-","zoom-out","!pcb"],
     ["Shift+W","route-width-pick","routing"],["Shift+V","route-via-pick","routing"],
+    ["Mod+Shift+G","route-gloss-effort","routing"],
+    ["5","route-follow","routing"],
     ["Ctrl+H","select-net","pcb"],["Ctrl+H","find-replace","schematic"],["Mod+Shift+F","find-replace"],["Mod+D","duplicate"],
     // Edit: E D delete by clicking, E S select…, E M move….
     ["E D","delete-pick","!placing","Delete"],

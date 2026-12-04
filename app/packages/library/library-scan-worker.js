@@ -12,7 +12,7 @@
     self.postMessage({type, request, args});
   });
   const loadAltium = () => {
-    importScripts("../../shared/encoding-crypto/vendor/cfb.min.js", "../../shared/parsers/altium-ids.js", "../import-export-altium/sch-import.js", "../drc/altium-rules.js", "../pcb-pours/pcb-pours.js", "../import-export-altium/pcb-import.js",
+    importScripts("../../shared/encoding-crypto/vendor/cfb.min.js", "../../shared/parsers/altium-records.js", "../../shared/parsers/altium-ids.js", "../import-export-altium/sch-import.js", "../drc/altium-rules.js", "../pcb-pours/pcb-pours.js", "../import-export-altium/pcb-import.js",
       "../../kernel/format2/source-file.js", "../import-export-altium/io.js", "../import-export-altium/library-import-altium.js");
   };
   const loadEagle = () => { importScripts("../import-export-eagle-easyeda/import-eagle.js"); };

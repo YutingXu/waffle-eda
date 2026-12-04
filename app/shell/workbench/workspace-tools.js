@@ -67,7 +67,7 @@ globalThis.WaffleIntelUI = (() => {
   async function probe(target, {focus = false, activateOccurrence = true, current, status, order} = {}) {
     const h = host();
     if (!h || !target) return {status:"unavailable"};
-    if (target.url) return (G.WaffleLinksDesktop ?? await L.need("WaffleLinksDesktop")).open(target.url, {focus});
+    if (typeof target.url === "string") return (G.WaffleLinksDesktop ?? await L.need("WaffleLinksDesktop")).open(target.url, {focus});
     const project = h.project(), doc = project.documents.find(d => d.id === (target.documentId ?? target.docId));
     if (!doc) {
       if (!status) h.info("The document for this result is no longer in the project.");
@@ -302,7 +302,9 @@ globalThis.WaffleIntelUI = (() => {
 
   // ------------------------------------------------------------------ Properties: links
   // The Links section joins the Properties inspector after each rebuild while the flag is on.
-  let inspectorObserver = null;
+  // At cold start with no selection, a collapsed disclosure stands in so the Links stack loads
+  // only when the user expands it or selects an object.
+  let inspectorObserver = null, linksOpen = null, linksMounted = false;
   function inspectorWatch() {
     inspectorObserver?.disconnect(); inspectorObserver = null;
     const inspector = D.getElementById("inspector");
@@ -310,7 +312,37 @@ globalThis.WaffleIntelUI = (() => {
     const place = () => {
       // An inspector the editor has not built (a closed dock, or before the first native paint) stays empty.
       if (!enabled("links") || !inspector.childElementCount || inspector.querySelector(":scope > .intel-links")) return;
-      view("links").then(ui => ui.inspect(inspector)).catch(error => G.console?.warn?.(error));
+      const hasSelection = (host()?.selection?.()?.length ?? 0) > 0;
+      if (linksMounted || linksOpen === true || hasSelection) {
+        const open = linksOpen === false ? false : undefined;
+        linksOpen = null;
+        view("links").then(ui => { linksMounted = true; return ui.inspect(inspector, open == null ? undefined : {open}); }).catch(error => G.console?.warn?.(error));
+        return;
+      }
+      const details = D.createElement("details"), summary = D.createElement("summary"),
+        collapse = D.createElement("div"), content = D.createElement("div"), body = D.createElement("div");
+      details.className = "inspector-disclosure intel-links";
+      summary.textContent = "Links";
+      summary.dataset.t = "Links";
+      collapse.className = "ui-collapse";
+      content.className = "ui-collapse-content";
+      body.className = "inspector-disclosure-body";
+      content.append(body); collapse.append(content); details.append(summary, collapse);
+      details.addEventListener("toggle", () => {
+        if (!details.isConnected) return;
+        linksOpen = details.open;
+        if (!details.open) return;
+        body.setAttribute("aria-busy", "true");
+        view("links").then(ui => {
+          body.removeAttribute("aria-busy");
+          // Mount in the stand-in's current state so collapsing while loading stays collapsed across rebuilds.
+          if (details.isConnected) { linksOpen = null; linksMounted = true; return ui.inspect(inspector, {open:details.open}); }
+        }).catch(error => {
+          body.removeAttribute("aria-busy");
+          G.console?.warn?.(error);
+        });
+      });
+      inspector.append(details);
     };
     inspectorObserver = new MutationObserver(place);
     inspectorObserver.observe(inspector, {childList:true});

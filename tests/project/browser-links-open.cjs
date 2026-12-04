@@ -38,7 +38,7 @@ async function walk(browser, profile) {
     await page.evaluate(() => WafflePrefs.set("butter.datasheets", true));
     const pdf = [...fixture(6)];
     const {source, sheet, projectId} = await page.evaluate(async pdf => {
-      const D = await WaffleLazy.need("WaffleDatasheets");
+      const [D] = await WaffleLazy.need(["WaffleDatasheets", "WaffleLinkRecord"]);
       const ref = await D.referenceBytes({bytes:new Uint8Array(pdf), name:"LMV321 datasheet.pdf"});
       const track = WaffleNavHost.doc().items.find(i => i.kind === "track" && WaffleLinkRecord.id(i.id));
       return {source:track.id, sheet:ref.id, projectId:WaffleNavHost.project().id};

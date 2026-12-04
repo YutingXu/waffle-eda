@@ -1,11 +1,6 @@
-/* Via Fencing dialog (WaffleViaFence.open). Uses shared .ui-split-dialog / .ui-split-workspace primitives. */
-.via-fence-panel.ui-dialog {
-  --ui-dialog-width:min(840px,calc(100vw - 32px));
-  --ui-dialog-max-height:min(86vh,720px);
-  --ui-workspace-side:440px;
-  --ui-dock-width:410px;
-  z-index:var(--z-popover);
-}
+/* Via Fencing tool (WaffleViaFence.open). Uses shared .ui-tool-surface / .ui-split-workspace primitives. */
+.via-fence-panel {--ui-workspace-side:440px}
+.via-fence-panel .vf-root {display:flex;flex-direction:column;flex:1 1 auto;min-block-size:0;min-inline-size:0;overflow:hidden}
 .via-fence-panel .vf-form .ui-prop-row {
   grid-template-columns:100px minmax(0,1fr);align-items:center;min-block-size:var(--field-height);padding-block:0;
 }
@@ -25,11 +20,16 @@
   color:var(--muted);cursor:default;list-style:none;padding:var(--s-2) 0;
 }
 .via-fence-panel .vf-existing > summary::-webkit-details-marker {display:none}
+.via-fence-panel .vf-table-wrap {overflow-x:auto;min-inline-size:0}
 .via-fence-panel .vf-table {inline-size:100%;margin-block-start:var(--s-6);border-collapse:collapse;font-size:var(--fs-11)}
 .via-fence-panel .vf-table td {vertical-align:middle;white-space:nowrap}
 .via-fence-panel .vf-table td:last-child {text-align:end}
 .via-fence-panel .vf-row-acts {display:inline-flex;align-items:center;gap:var(--s-4)}
-.via-fence-panel[data-docked=true] :is(.ui-workspace-stage-hd,.ui-cad-well) {display:none}
-@media (max-width:720px) {
+@container ui-tool (max-width:719px) {
   .via-fence-panel .vf-checks,.via-fence-panel .vf-note {padding-inline-start:0}
+  .via-fence-panel .vf-canvas {block-size:160px}
+}
+@container ui-tool (max-width:419px) {
+  .via-fence-panel .vf-form .ui-prop-row {grid-template-columns:1fr}
+  .via-fence-panel .vf-pair {grid-template-columns:1fr}
 }

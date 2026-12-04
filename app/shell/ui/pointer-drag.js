@@ -15,6 +15,7 @@ globalThis.WafflePointerDrag = (() => {
   const ENDS = ["pointerup", "pointercancel", "lostpointercapture"];
   function follow(handle, down, {move, end} = {}) {
     const id = down.pointerId;
+    const win = handle?.ownerDocument?.defaultView || G;
     let done = false;
     const moved = e => { if (e.pointerId === id) move?.(e); };
     const ended = e => { if (e.pointerId === id) finish(e); };
@@ -22,11 +23,11 @@ globalThis.WafflePointerDrag = (() => {
       if (done) return;
       done = true;
       handle.removeEventListener("pointermove", moved);
-      for (const type of ENDS) G.removeEventListener(type, ended, true);
+      for (const type of ENDS) win.removeEventListener(type, ended, true);
       end?.(e);
     }
     handle.addEventListener("pointermove", moved);
-    for (const type of ENDS) G.addEventListener(type, ended, true);
+    for (const type of ENDS) win.addEventListener(type, ended, true);
     try { handle.setPointerCapture?.(id); } catch { /* a synthetic or already released pointer */ }
     return () => finish(null);
   }

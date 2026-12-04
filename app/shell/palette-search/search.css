@@ -122,9 +122,6 @@
   display:grid;gap:var(--s-2);width:min(284px,calc(100% - 2 * var(--s-12)));max-height:calc(100% - var(--palette-foot-height) - var(--s-12));
   overflow:auto;padding:var(--s-4);
 }
-.nav-palette-action-item {width:100%;justify-content:space-between;gap:var(--s-12);text-align:start}
-.nav-palette-action-item .ui-shortcut {flex:none}
-.nav-palette-action-item:focus-visible {background:var(--hover)}
 @media(any-pointer:coarse) {
   .nav-palette {--palette-row-height:var(--ctl-h-touch);--palette-row-gap:var(--s-2);--palette-foot-control-height:var(--ctl-h-touch)}
   .nav-palette-foot-btn .ui-shortcut {display:none}

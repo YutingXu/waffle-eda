@@ -19,7 +19,7 @@
   --err-mark:#e06c75;--warn-mark:#d7a54a;--ok-mark:#57b06f;--warn-ink:#f0c46a;--sel-sub-ink:#e6eefc;--badge-line:#ffffff66;--conflict-line:#c9822a;--km-warn:#e0a040;
   --shadow-sm:#0007;--shadow-md:#0009;--shadow-lg:#000b;--backdrop:#0008;--shadow-drawer:#000a;--swatch-edge:#0006;--preview-edge:#0005;--shadow-side:#0004;
   --shadow-vc:rgba(0,0,0,.5);--swatch-line:rgba(255,255,255,.28);
-  --danger:#f0706a;--warning:#f0c46a;--info:#75beff;--danger-fill:#c4281c;--on-danger:#ffffff;
+  --danger:#ffa29e;--warning:#f0c46a;--info:#7cc2ff;--danger-fill:#c4281c;--on-danger:#ffffff;
   /* Design Insights (insights-ui.js): advice, distinct from the error and warning colours. */
   --insight:#b7a2ff;--insight-ink:#cbbcff;
   /* UI font scale and row-height offsets (theme.css: data-ui-font, data-density). */
@@ -27,10 +27,10 @@
   --d-row:calc(var(--density-row) + var(--font-row));--d-bar:calc(var(--density-bar) + var(--font-bar));
   /* Design system (docs/design-system.md). Semantic aliases follow the theme tokens above. */
   --surface:var(--panel);--overlay:var(--menu-bg);--text:var(--ink);--success:var(--ok-ink);--error:var(--danger);
-  --tint-danger:color-mix(in srgb,var(--danger) 16%,transparent);--tint-warning:color-mix(in srgb,var(--warning) 16%,transparent);
-  --tint-success:color-mix(in srgb,var(--success) 16%,transparent);--tint-info:color-mix(in srgb,var(--info) 16%,transparent);
-  --tint-accent:color-mix(in srgb,var(--accent) 18%,transparent);
-  --tint-insight:color-mix(in srgb,var(--insight) 16%,transparent);
+  --tint-danger:color-mix(in srgb,var(--danger) 12%,transparent);--tint-warning:color-mix(in srgb,var(--warning) 12%,transparent);
+  --tint-success:color-mix(in srgb,var(--success) 12%,transparent);--tint-info:color-mix(in srgb,var(--info) 12%,transparent);
+  --tint-accent:color-mix(in srgb,var(--accent) 14%,transparent);
+  --tint-insight:color-mix(in srgb,var(--insight) 12%,transparent);
   /* Spacing, type, radii, elevation, layers, control heights, focus. */
   --s-2:2px;--s-4:4px;--s-6:6px;--s-8:8px;--s-12:12px;--s-16:16px;--s-24:24px;
   --keycap-size:20px;--keycap-padding:5px;--keycap-radius:5px;--keycap-shadow:0 1px 0 var(--line);
@@ -123,7 +123,7 @@ h1,h2,h3,h4,p {margin:0}
 .work-menu > summary::-webkit-details-marker {display:none}
 .menu-items {position:absolute;z-index:6;top:calc(100% + 2px);inset-inline-start:0;width:max-content;min-width:190px;max-width:min(300px,85vw);max-height:calc(100vh - 60px);overflow:auto;padding:4px;border:1px solid var(--line-strong);border-radius:var(--r-lg);background:var(--menu-bg);box-shadow:var(--elev-2)}
 .menu-items button {display:flex;align-items:center;justify-content:space-between;gap:22px;width:100%;min-height:var(--ctl-h);padding:3px 10px 3px 22px;text-align:left;font-size:var(--fs-12);position:relative}
-.menu-items [data-action=grid][aria-pressed=true]::before,.menu-items [role=menuitemcheckbox][aria-checked=true]::before {content:"✓";position:absolute;left:7px;font-size:var(--fs-11);color:currentColor}
+.menu-items :is([role=menuitemcheckbox],[role=menuitemradio])[aria-checked=true]::before {content:"✓";content:"✓" / "";position:absolute;left:7px;font-size:var(--fs-11);color:currentColor}
 .menu-items button > .ui-shortcut {flex:none;margin-inline-start:var(--s-8)}
 .menu-items hr {border:0;border-top:1px solid var(--line);margin:4px 4px}
 
@@ -217,16 +217,14 @@ h1,h2,h3,h4,p {margin:0}
 .panel-body {overflow:auto;min-height:0;padding:4px 0 6px}
 .pane-heading {display:flex;align-items:center;gap:6px;flex:none;height:calc(24px + var(--d-bar));padding:0 8px;background:var(--panel-head);box-shadow:var(--chrome-rule-bottom) var(--divider)}
 .pane-heading h2 {font-size:var(--fs-12);font-weight:600;color:var(--head-ink);min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-:is(#properties,.panel-properties,.panel-components) > .pane-heading {height:var(--chrome-tab-height);background:var(--surface)}
+:is(#properties,.panel-properties) > .pane-heading {height:var(--chrome-tab-height);background:var(--surface)}
 .panel-components.dock-tabbed {border-top:0}
-.panel-components > .pane-heading > .ui-button {--ui-control-height:var(--chrome-row-height)}
 .pane-scroll {min-height:0;min-width:0;overflow:auto;overscroll-behavior:contain;flex:1}
 
 /* Project tree */
 .panel-projects > .pane-heading {justify-content:space-between;height:var(--chrome-tab-height);background:var(--surface)}
-.panel-projects > .pane-heading h2 {font-weight:var(--fw-semibold)}
-.panel-projects .pane-heading .section-toggle {display:flex;block-size:var(--chrome-row-height);inline-size:calc-size(max-content, round(up,size,1px))}
-.panel-projects .pane-heading .section-toggle::before {content:none}
+/* Before the lazy dock titles Projects with its tab: the same weight, so nothing changes when the tab takes over. */
+.panel-projects > .pane-heading h2 {font-weight:var(--fw-medium)}
 .project-entry {
   position:relative;--project-action-size:var(--chrome-row-height);
   --project-title-gutter:calc((var(--project-action-size) - var(--chrome-row-height)) / 2);
@@ -450,11 +448,8 @@ body > .statusbar {order:2}
 #inspector :is(.inspect-section > h3,.inspect-section-heading > h3) > .section-toggle {min-block-size:var(--chrome-tab-height)}
 #inspector .section-toggle:hover {background:none}
 .section-toggle::before {flex:none}
-.pane-heading .section-toggle {font-size:var(--fs-12);font-weight:600}
 .inspect-section.collapsed > :not(h3,.inspect-section-heading,.ui-collapse) {display:none}
 .inspect-section.collapsed > :is(h3,.inspect-section-heading) {margin-bottom:0}
-.panel.collapsed {flex:0 0 auto}
-.panel.collapsed > :not(.pane-heading,.ui-collapse) {display:none}
 .ui-collapse {display:grid;grid-template-rows:1fr;min-block-size:0;opacity:1;
   transition:grid-template-rows calc(var(--motion-base) * var(--motion-move)) var(--ease-decelerate),opacity var(--motion-base) var(--ease-decelerate)}
 .ui-collapse-content {min-block-size:0;overflow:hidden}

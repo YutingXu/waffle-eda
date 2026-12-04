@@ -18,7 +18,7 @@ globalThis.WaffleQueryFields=(()=>{
   add("voltage","quantity","V","Voltage",["voltage","rated voltage","voltage rating"],["part","resistor","capacitor","inductor","signal","net"]);
   add("tolerance","quantity","%","Tolerance",["tolerance"],["part","resistor","capacitor","inductor"]);
   add("tcr","quantity","ppm/K","Temperature coefficient",["tcr","temperature coefficient","tempco"],["part","resistor","capacitor","inductor"]);
-  const geometry=["track","arc","via","pad","hole","fill","region","text","part","component","wire","net","room","polygon","object"];
+  const geometry=["track","arc","via","pad","hole","fill","region","text","label","netlabel","busentry","graphic","textframe","noerc","image","imagemarkup","part","component","wire","net","room","polygon","object"];
   for(const id of ["width","length","x","y","diameter","height","clearance"])add(id,"quantity","mm",id[0].toUpperCase()+id.slice(1),[id],geometry);
   add("holeDiameter","quantity","mm","Hole diameter",["holeDiameter","hole","drill","holeSize"],geometry);
   add("rotation","quantity","deg","Rotation",["rotation","angle"],geometry);

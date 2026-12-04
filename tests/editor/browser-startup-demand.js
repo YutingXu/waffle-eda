@@ -384,11 +384,16 @@ module.exports = async browser => {
     const tools = page.locator('.work-menu[data-menu="tools"]');
     await tools.locator("summary").click();
     const crossSelect = tools.locator('[data-action="cross-select"]');
+    assert.equal(await crossSelect.getAttribute("role"), "menuitemcheckbox");
+    assert.equal(await crossSelect.getAttribute("aria-checked"), "false");
     assert.equal(await crossSelect.getAttribute("data-checked"), "false");
+    assert.equal(await crossSelect.getAttribute("aria-label"), null);
     assert.equal(await page.evaluate(() => !!globalThis.WaffleCrossProbe), false);
     await crossSelect.click();
     await page.waitForFunction(() => globalThis.WaffleCrossProbe?.crossSelect());
+    assert.equal(await crossSelect.getAttribute("aria-checked"), "true");
     assert.equal(await crossSelect.getAttribute("data-checked"), "true");
+    assert.equal(await crossSelect.getAttribute("aria-label"), null);
     assert.equal(await page.evaluate(() => !!globalThis.WaffleWindowedTable), false);
     await showPanel(page, "nets");
     await page.getByRole("grid", {name: "Nets", exact: true}).waitFor();
@@ -396,6 +401,7 @@ module.exports = async browser => {
 
     await page.reload();
     await page.waitForFunction(() => globalThis.WaffleCrossProbe?.crossSelect());
+    assert.equal(await crossSelect.getAttribute("aria-checked"), "true", "startup restores the saved Cross Select mode");
     assert.equal(await crossSelect.getAttribute("data-checked"), "true", "startup restores the saved Cross Select mode");
   });
 

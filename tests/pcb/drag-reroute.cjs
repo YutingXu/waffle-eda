@@ -110,6 +110,33 @@ test("re-route keeps the layer, width and corner style, and clears other copper"
   assert.ok(connected(after, defs, "A") && connected(after, defs, "B"));
 });
 
+test("a part with a keep-out shape dragged in push mode re-routes and shoves exactly as before route corridors", () => {
+  // Recorded on main before route corridors (router.js WALL): the drag's moved keep-out and the shoved
+  // track must not be mistaken for corridor walls.
+  const kd = new Map([["dk", {id:"dk", footprint:{pads:[pad("1", -1, 0), pad("2", 1, 0)], shapes:[{layer:"Keepout", width:.1, closed:true, points:[[-.4, -.6], [.4, -.6], [.4, .6], [-.4, .6]]}]}}]]);
+  const board = {kind:"pcb", items:[
+    {id:"U1", kind:"part", def:"dk", x:0, y:0, angle:0, pinNets:{1:"A", 2:"B"}},
+    {id:"t", kind:"track", points:[[-1, 0], [-4, 0], [-8, 0]], width:.3, layer:"Top", net:"A"},
+    {id:"v", kind:"via", x:-8, y:0, diameter:.6, drill:.3, layer:"Multi", net:"A"},
+    {id:"b", kind:"track", points:[[1, 0], [6, 0]], width:.4, layer:"Top", net:"B"},
+    {id:"x", kind:"track", points:[[-6, 1.6], [-2, 1.6]], width:.25, layer:"Top", net:"C"},
+    {id:"y", kind:"track", points:[[2.5, -3], [2.5, 4]], width:.25, layer:"Top", net:"C"}
+  ], outline:[[-15, -10], [10, -10], [10, 10], [-15, 10]]};
+  const want = {
+    "0,2.5":[{id:"t", points:[[-1, 2.5], [-1, 1.927966], [-2.927966, 0], [-8, 0]]}, {id:"b", points:[[1, 2.5], [3.5, 0], [6, 0]]},
+      {id:"y", points:[[2.5, -3], [2.5, 0.257255], [3.282455, -0.5252], [6.217545, -0.5252], [6.5252, -0.217545], [6.5252, 0.217545], [6.217545, 0.5252], [3.717545, 0.5252], [2.5, 1.742745], [2.5, 4]]}, {id:"U1", x:0, y:2.5}],
+    "-1,3.2":[{id:"t", points:[[-2, 3.2], [-2, 2.272034], [-1.5248, 1.796834], [-1.5248, 1.403166], [-2.927966, 0], [-8, 0]]}, {id:"b", points:[[0, 3.2], [3.2, 0], [6, 0]]},
+      {id:"y", points:[[2.5, -3], [2.5, -0.042745], [2.982455, -0.5252], [6.217545, -0.5252], [6.5252, -0.217545], [6.5252, 0.217545], [6.217545, 0.5252], [3.417545, 0.5252], [2.5, 1.442745], [2.5, 4]]}, {id:"U1", x:-1, y:3.2}]};
+  for (const [key, modify] of Object.entries(want)) {
+    const s = D.dragSession(board, kd, ["U1"], {revision:1, depth:3, mode:"push"});
+    s.move(key.split(",").map(Number)); const r = s.flush();
+    assert.equal(r.statusText, "Drag re-route · 2 re-routed · 1 shoved", key);
+    const plan = s.commit();
+    assert.deepEqual([plan.add, plan.remove], [[], []], key);
+    assert.deepEqual(plan.modify, modify, key);
+  }
+});
+
 test("90° corner style and arcs come from the router's current style", () => {
   const board = {kind:"pcb", items:[
     {id:"U1", kind:"part", def:"d2", x:0, y:0, angle:0, pinNets:{1:"A", 2:"B"}},

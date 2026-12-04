@@ -59,6 +59,28 @@ async function run(){
   const portable=foreign(ink,{scale:12,raster}),canonical=foreign({kind:"inkStroke",at:[20000000,25000000],p:0,path:[5000000,3000000,128,5000000,-3000000,255],brush:"highlighter",colour:"violet",width:2000000},{scale:12,raster});
   assert.deepEqual(portable,canonical);assert.deepEqual(portable.box,WaffleSchNoteInk.bounds(M.points(ink),ink.ink));assert.equal(alpha,WaffleSchNoteInk.highlighterAlpha);
   const fallback=foreign(ink,{});assert.equal(fallback.type,"text");assert.ok(fallback.text.includes("violet"));assert.ok(fallback.reason);
+
+  // Dark-paper reviewChecklist rendering and Frame tiny/dark/pill hit-test regression checks.
+  M.localView(doc).visible=true;
+  const drawnTexts=[], frameOps=[];
+  const mock={globalAlpha:1,fillStyle:"",strokeStyle:"",font:"",textAlign:"left",textBaseline:"top",lineWidth:1,lineCap:"butt",lineJoin:"miter",
+    shadowColor:"",shadowBlur:0,shadowOffsetX:0,shadowOffsetY:0,
+    save:noop,restore:noop,beginPath:noop,closePath:noop,arc:noop,arcTo(x1,y1,x2,y2,r){assert.ok([x1,y1,x2,y2,r].every(Number.isFinite) && r>=0);},
+    moveTo:noop,lineTo:noop,rect:noop,clip:noop,fill:noop,stroke:noop,setLineDash:noop,fillRect:noop,strokeRect:noop,translate:noop,
+    measureText:s=>({width:String(s).length*0.9}),
+    fillText(t,x,y){drawnTexts.push({text:String(t),x,y,fill:this.fillStyle});frameOps.push([x,y]);}};
+  M.draw(mock,check,doc,new Map(),{project,notesDark:true,scale:4});
+  assert.ok(drawnTexts.some(t=>t.text.includes("Measure rail") && t.fill==="#edf1f5"),"dark-sheet reviewChecklist uses light ink");
+  const darkSticky=M.paint("amber",true,"sticky"), darkCallout=M.paint("blue",true,"callout"), lightCallout=M.paint("blue",false,"callout");
+  assert.equal(darkSticky.paper,"#ead27f"); assert.equal(darkSticky.ink,"#1c1e22");
+  assert.equal(darkCallout.paper,"#24272c"); assert.equal(darkCallout.ink,"#edf1f5"); assert.equal(darkCallout.line,"#6cb4ff");
+  assert.equal(lightCallout.paper,"#ffffff"); assert.equal(lightCallout.line,"#1e64a8");
+  const frame=WaffleSchObjects.make("frame",[10,10],{w:40,h:25,text:"Power"});
+  const tiny=WaffleSchObjects.make("frame",[10,10],{w:1,h:1,text:"Tiny"});
+  WaffleSchObjects.draw(mock,frame,{paper:"#1a1c20"});
+  assert.ok(drawnTexts.some(t=>t.text==="Power" && t.fill==="#e2e8f0"),"dark-sheet Frame uses light pill ink");
+  WaffleSchObjects.draw(mock,tiny,{paper:"#fffcf8"});
+  assert.equal(WaffleSchObjects.hit(frame,[13,10.5],1),0,"Frame hit-test covers drawn title pill");
   console.log("PASS compact pressure validity, cross-sheet and missing pins, Notes in Compare/History, unchanged real connectivity and ERC, snapshot-only print/filtering, stable Review linkage and single-opacity stroke continuations");
 }
 run().catch(e=>{console.error(e);throw e;});

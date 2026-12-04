@@ -302,6 +302,55 @@ globalThis.WaffleStackup = (() => {
     return out;
   }
 
+  const UNASSIGNED_PLANE = "(plane)";
+  const GENERIC_PLANE_RE = /^(?:internal[\s_-]*)?plane(?:[\s_-]*\d*)?$/i;
+  const isReferenceNet = net => typeof net === "string" && net.length > 0 && net !== UNASSIGNED_PLANE;
+  function boardNets(doc) {
+    const nets = new Set();
+    for (const i of doc?.items || []) {
+      if (i.net) nets.add(i.net);
+      if (i.kind === "part" && i.pinNets) for (const n of Object.values(i.pinNets)) if (n) nets.add(n);
+    }
+    for (const r of doc?.pcbDrawing?.pours || []) if (r.net) nets.add(r.net);
+    return nets;
+  }
+  function planeNetFromLabel(raw, getBoardNets) {
+    const name = String(raw || "").trim();
+    if (!name || GENERIC_PLANE_RE.test(name)) return null;
+    const nets = getBoardNets();
+    if (nets.has(name)) return name;
+    const inners = [];
+    for (const m of name.matchAll(/\(([^)]+)\)/g)) { const s = m[1].trim(); if (s) inners.push(s); }
+    const stripped = name
+      .replace(/^plane(?:[_\s]+|-(?!\d))/i, "")
+      .replace(/[_\-\s]+plane$/i, "")
+      .replace(/([_\s]+)plane(?=[_\s]+)/ig, "$1")
+      .trim()
+      .replace(/\s+/g, " ");
+    for (const c of [...inners, stripped]) if (c && nets.has(c)) return c;
+    return null;
+  }
+  // Net assigned to a negative Plane layer: matched from its stackup/board label against
+  // existing board nets, or from single-net poured regions on the layer; else UNASSIGNED_PLANE.
+  function planeNet(doc, defs, key, layerRec, extra) {
+    const rec = layerRec ?? get(doc, defs).layers.find(l => l.key === key);
+    const getBoardNets = extra?.getBoardNets ?? (() => boardNets(doc));
+    const primary = String(rec?.name || "").trim();
+    const fromPrimary = planeNetFromLabel(primary, getBoardNets);
+    if (fromPrimary) return fromPrimary;
+    const fallback = String(doc?.layerNames?.[key] || "").trim();
+    if (fallback && fallback !== primary) {
+      const fromFallback = planeNetFromLabel(fallback, getBoardNets);
+      if (fromFallback) return fromFallback;
+    }
+    const pours = extra?.pours ?? (doc?.pcbDrawing?.pours || []).filter(r => r.layer === key);
+    if (pours.length) {
+      const pourNets = [...new Set(pours.map(r => r.net).filter(Boolean))];
+      if (pourNets.length === 1) return pourNets[0];
+    }
+    return UNASSIGNED_PLANE;
+  }
+
   // ---- Reading a document ----
   const parts = doc => (doc?.items || []).filter(i => i.kind === "part");
   function footprints(doc, defs) {
@@ -438,6 +487,23 @@ globalThis.WaffleStackup = (() => {
     for (const part of parts(doc)) for (const pad of defs?.get?.(part.def)?.footprint?.pads || []) hole(pad);
     return [...pairs.values()].map(p => ({...p, used:p.vias + p.pads + p.npth > 0}))
       .sort((a, b) => (a.kind !== "through") - (b.kind !== "through") || copperIndex(a.from) - copperIndex(b.from) || copperIndex(a.to) - copperIndex(b.to));
+  }
+  // Why copper on `layers` and vias spanning `spans` ([from, to]) cannot move to the other side of this board
+  // (Copy Room Formats mirroring a room), or null: model.js pcbMirror.layer swaps Inner k with Inner n+1-k, so
+  // the copper must run Top, Inner 1…n, Bottom, each used layer must face one of its own type (signal or
+  // plane), and a used drill pair the stack defines must have its mirror defined too.
+  function mirrorProblem(doc, defs, {layers = [], spans = []} = {}) {
+    if (doc?.stackup != null && !stored(doc)) return "its layer stack cannot be read";
+    const stack = get(doc, defs), copper = copperOf(stack), n = copper.length - 2;
+    if (copper.some((l, i) => l.key !== (i === 0 ? "Top" : i === n + 1 ? "Bottom" : "Inner " + i))) return "its copper layers do not run Top, Inner 1… Bottom";
+    const flip = k => globalThis.Waffle.pcbMirror.layer(k, n), type = new Map(copper.map(l => [l.key, l.type]));
+    for (const k of layers) if (type.has(k) && type.get(k) !== type.get(flip(k)))
+      return "the layer stack is not symmetric: " + k + " is a " + type.get(k).toLowerCase() + " layer, " + flip(k) + " a " + type.get(flip(k)).toLowerCase() + " layer";
+    const key = (a, b) => copperIndex(a) <= copperIndex(b) ? a + " – " + b : b + " – " + a;
+    const defined = new Set(drillPairs(doc, defs, stack).filter(p => p.defined).map(p => key(p.from, p.to)));
+    for (const [a, b] of spans) if (defined.has(key(a, b)) && !defined.has(key(flip(a), flip(b))))
+      return "the layer stack has no " + key(flip(a), flip(b)) + " drill pair for the mirrored " + key(a, b) + " vias";
+    return null;
   }
 
   // ---- Objects on a copper layer ----
@@ -2164,8 +2230,8 @@ globalThis.WaffleStackup = (() => {
     return d;
   }
 
-  return Object.freeze({VERSION, OZ, TYPES, PRESETS, guard, newerStack, copperIndex, keyAt, weight, isCopper, build, preset, blank, normalize, problems,
-    stored, derive, get, copperLayers, thickness, layerDepths, layerInfo, drillPairs, usage, describe, plan, apply, kicad, open,
+  return Object.freeze({VERSION, OZ, TYPES, PRESETS, UNASSIGNED_PLANE, guard, newerStack, copperIndex, keyAt, weight, isCopper, isReferenceNet, boardNets, planeNet, build, preset, blank, normalize, problems,
+    stored, derive, get, copperLayers, thickness, layerDepths, layerInfo, drillPairs, mirrorProblem, usage, describe, plan, apply, kicad, open,
     substacks, flexLayers, impedanceProfiles, profileValues, profileAlong, stackAt, signature, revision, touch, resolveProfileLayer, delay, pairDelay,
     fabLimits, SOLVER_POLICY, LEGACY_POLICY, DEFAULT_FAB,
     regions, splitRegion, assignStack, regionsResolved, setPlanning, planning, isPlanning:planning});

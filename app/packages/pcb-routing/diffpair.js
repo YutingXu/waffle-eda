@@ -299,7 +299,14 @@ globalThis.WaffleDiffPair = (() => {
     function selfObstacles() {
       const sc = W.scene;
       for (let i = 0; i < st.legs.length; i++) {
-        const l = st.legs[i]; if (!l.centre || l.centre.length < 2) continue;
+        const l = st.legs[i];
+        if (l.bridge) {
+          const li = C.layerIndex(l.layer);
+          for (const q of l.piecesP) sc.addLine(q.points, q.width / 2, li, li, -2);
+          for (const q of l.piecesN) sc.addLine(q.points, q.width / 2, li, li, -2);
+          continue;
+        }
+        if (!l.centre || l.centre.length < 2) continue;
         const li = C.layerIndex(l.layer), last = i === st.legs.length - 1;
         const pts = last ? l.centre.slice(0, -1) : l.centre;
         if (pts.length < 2) continue;
@@ -555,6 +562,13 @@ globalThis.WaffleDiffPair = (() => {
       let lenP = 0, lenN = 0, unP = 0, unN = 0, coupled = 0, fanBad = false, entry = null;
       const necks = [];
       for (let i = 0; i < st.legs.length; i++) {
+        const l0 = st.legs[i];
+        if (l0.bridge) {
+          for (const q of l0.piecesP) lenP += pathLength(q.points);
+          for (const q of l0.piecesN) lenN += pathLength(q.points);
+          out.push({layer:l0.layer, width:l0.width, P:[], N:[], piecesP:l0.piecesP, piecesN:l0.piecesN, centre:[], head:false, minGap:st.gap});
+          continue;
+        }
         const sp = legSpec(i, head), {l, centre, br, side, endBreak} = sp;
         if (!centre || centre.length < 2 || !br) continue;
         const base = C.baseCorner(st.corner);
@@ -667,7 +681,7 @@ globalThis.WaffleDiffPair = (() => {
       if (r && r.twisted && !globalThis.WafflePinSwap) globalThis.WaffleLazy?.need?.("WafflePinSwap")?.catch?.(() => {});
       if (r && r.twisted) notes.push(P + " and " + N + " arrive crossed at these pads: swap the pins (Tools › Pin Swapping) or cross over on another layer");
       if (t.pairBad) notes.push("Pair gap " + t.pairGap.toFixed(3) + " mm < " + t.pairNeed.toFixed(3) + " mm");
-      return {preview, centre:t.legs.map(l => l.centre), vias:st.vias.map(v => ({...v})), pushed, hidden,
+      return {preview, centre:t.legs.map(l => l.centre), vias:C.previewVias(st.vias), pushed, hidden,
         status, reached:!!(r && r.reached) && status !== "violation", breakoutOk:!t.fanBad,
         lengthP:t.lenP, lengthN:t.lenN, skew:t.lenP - t.lenN, uncoupledP:t.unP, uncoupledN:t.unN,
         uncoupled:Math.max(t.unP, t.unN), uncoupledOk:Math.max(t.unP, t.unN) <= st.maxUncoupled + 1e-9, coupledLength:t.coupled,
@@ -719,27 +733,89 @@ globalThis.WaffleDiffPair = (() => {
       switchLayer(next, style) {
         if (C.layerIndex(next) < 0 || next === leg().layer) return {ok:false, message:"Choose another copper layer."};
         const viaStyle = style && finite(style.diameter) ? style : st.via;
-        if (!rules.via([P,N],viaStyle).legal) return {ok:false,message:"No shared via of this diameter and drill meets the member nets' design rules."};
+        const l0 = leg(), checkAtP = l0.centre?.at(-1) || l0.sP, checkAtN = l0.centre?.at(-1) || l0.sN;
+        const spanP0 = C.viaSpan(board, l0.layer, next, C.hdiRuleHints(rules, P, defs, o));
+        const spanN0 = C.viaSpan(board, l0.layer, next, C.hdiRuleHints(rules, N, defs, o));
+        if (!C.viaFitsSpan(rules, P, viaStyle, checkAtP, spanP0) || !C.viaFitsSpan(rules, N, viaStyle, checkAtN, spanN0))
+          return {ok:false,message:"No shared via of this diameter and drill meets the member nets' design rules."};
+        const undoBefore = st.undo.length;
         if (st.last && !st.last.empty && st.last.centre && st.last.centre.length > 1) { const c = api.click(); if (!c.anchored && c.status === "violation") return {ok:false, message:c.message}; }
-        const l = leg(); if (!l.centre || l.centre.length < 2) return {ok:false, message:"Route the pair before changing layers."};
-        const v = style && finite(style.diameter) ? style : st.via, a = l.centre[l.centre.length - 1], b = l.centre[l.centre.length - 2];
+        const l = leg(); if (!l.centre || l.centre.length < 2) { if (st.undo.length > undoBefore) api.back(); return {ok:false, message:"Route the pair before changing layers."}; }
+        restoreScene();
+        const v = viaStyle, a = l.centre[l.centre.length - 1], b = l.centre[l.centre.length - 2];
         const len = dist(a, b), u = [(a[0] - b[0]) / len, (a[1] - b[1]) / len], n = [-u[1], u[0]];
-        const pitch = Math.max(st.gap + st.width, v.diameter + clrPN(l.layer));
-        const span = C.viaSpan(board, l.layer, next);
+        const spanP = C.viaSpan(board, l.layer, next, C.hdiRuleHints(rules, P, defs, o));
+        const spanN = C.viaSpan(board, l.layer, next, C.hdiRuleHints(rules, N, defs, o));
+        const h2h = Math.max(C.holeGapFor(rules, P), C.holeGapFor(rules, N));
+        const vDia = Math.max(C.spanDia(spanP, v.diameter), C.spanDia(spanN, v.diameter)), vDrill = Math.max(C.spanDrill(spanP, v.drill), C.spanDrill(spanN, v.drill));
+        const pitch = Math.max(st.gap + st.width, vDia + clrPN(l.layer), h2h > 0 ? vDrill + h2h : 0);
         const q = [a[0] + u[0] * Math.max(0, pitch / 2 - half()), a[1] + u[1] * Math.max(0, pitch / 2 - half())];
         const vP = [q[0] + n[0] * l.side * pitch / 2, q[1] + n[1] * l.side * pitch / 2], vN = [q[0] - n[0] * l.side * pitch / 2, q[1] - n[1] * l.side * pitch / 2];
-        const okP = rules.via(P,v,vP,[span.lo,span.hi]).legal && C.viaClear(W, rules, idP, P, vP, v.diameter / 2, span.lo, span.hi, st.mode === "ignore");
-        const okN = rules.via(N,v,vN,[span.lo,span.hi]).legal && C.viaClear(W, rules, idN, N, vN, v.diameter / 2, span.lo, span.hi, st.mode === "ignore");
-        if (!okP || !okN) return {ok:false, message:"No room for the pair's vias here."};
+        const pOpts = {ignore:st.mode === "ignore", width:st.width, widthOverride:true, corner:st.corner, existingVias:st.vias, nextLayer:next};
+        let placedP, placedN;
+        if (spanP.staggered || spanN.staggered) {
+          const dirs = C.staggerDirs(u, st.corner);
+          const pList = spanP.staggered ? dirs.map(d => C.placeSpan(W, rules, idP, P, v, vP, spanP, u, {...pOpts, dirs:[d]})) : [C.placeSpan(W, rules, idP, P, v, vP, spanP, u, pOpts)];
+          const nList = spanN.staggered ? dirs.map(d => C.placeSpan(W, rules, idN, N, v, vN, spanN, u, {...pOpts, dirs:[d]})) : [C.placeSpan(W, rules, idN, N, v, vN, spanN, u, pOpts)];
+          const bridgeGapOK = (pp, pn) => {
+            if (st.mode === "ignore" || !(st.minGap > 0)) return true;
+            for (const l1 of pp.links || []) for (const l2 of pn.links || []) {
+              if (l1.layer !== l2.layer) continue;
+              const d = Math.sqrt(C.segSeg2(l1.points[0][0], l1.points[0][1], l1.points[1][0], l1.points[1][1], l2.points[0][0], l2.points[0][1], l2.points[1][0], l2.points[1][1]));
+              if (d < (l1.width + l2.width) / 2 + st.minGap - 2e-6) return false;
+            }
+            return true;
+          };
+          const pairFits = (pp, pn) => pp?.ok && pn?.ok && C.spansClear(rules, [{net:P, span:spanP, placed:pp}, {net:N, span:spanN, placed:pn}], v, {ignore:st.mode === "ignore"}) && bridgeGapOK(pp, pn);
+          // Prefer placing both staggered vias in the same direction (zero skew, symmetric geometry).
+          if (spanP.staggered && spanN.staggered) {
+            for (let i = 0; i < dirs.length && !placedP; i++) if (pairFits(pList[i], nList[i])) { placedP = pList[i]; placedN = nList[i]; }
+            if (!placedP) {
+              const asym = [];
+              for (let i = 0; i < dirs.length; i++) if (pList[i]?.ok) for (let j = 0; j < dirs.length; j++) if (i !== j && nList[j]?.ok) {
+                const dot = dirs[i][0] * dirs[j][0] + dirs[i][1] * dirs[j][1];
+                asym.push([i, j, -dot, i + j]);
+              }
+              asym.sort((a, b) => a[2] - b[2] || a[3] - b[3]);
+              for (const [i, j] of asym) if (pairFits(pList[i], nList[j])) { placedP = pList[i]; placedN = nList[j]; break; }
+            }
+          } else {
+            for (let i = 0; i < pList.length && !placedP; i++) for (let j = 0; j < nList.length && !placedP; j++)
+              if (pairFits(pList[i], nList[j])) { placedP = pList[i]; placedN = nList[j]; }
+          }
+          if (!placedP) {
+            if (st.undo.length > undoBefore) api.back();
+            return {ok:false, message:"No room for the pair's vias here."};
+          }
+        } else {
+          placedP = C.placeSpan(W, rules, idP, P, v, vP, spanP, u, pOpts);
+          const viaP = placedP.ok ? [{x:placedP.pos[0], y:placedP.pos[1], net:P, diameter:C.spanDia(spanP, v.diameter), drill:C.spanDrill(spanP, v.drill), lo:spanP.lo, hi:spanP.hi, ...(placedP.parts ? {parts:placedP.parts} : {}), ...(spanP.extra ? {extra:spanP.extra} : {})}] : [];
+          placedN = C.placeSpan(W, rules, idN, N, v, vN, spanN, u, {...pOpts, existingVias:[...st.vias, ...viaP]});
+          if (!placedP.ok || !placedN.ok || !C.spansClear(rules, [{net:P, span:spanP, placed:placedP}, {net:N, span:spanN, placed:placedN}], v, {ignore:st.mode === "ignore"})) {
+            if (st.undo.length > undoBefore) api.back();
+            return {ok:false, message:"No room for the pair's vias here."};
+          }
+        }
         pushUndo(l);
         // The coupled section runs on to the via pair; each trace ends on its via.
-        l.endBreak = {P:vP, N:vN, m:q, c0:a, out:[-u[0], -u[1]]};
-        st.vias.push({x:vP[0], y:vP[1], diameter:v.diameter, drill:v.drill, net:P, fromLayer:span.fromLayer, toLayer:span.toLayer},
-          {x:vN[0], y:vN[1], diameter:v.diameter, drill:v.drill, net:N, fromLayer:span.fromLayer, toLayer:span.toLayer});
-        st.legs.push(newLeg(next, vP, vN));
+        l.endBreak = {P:placedP.pos, N:placedN.pos, m:q, c0:a, out:[-u[0], -u[1]]};
+        st.vias.push(
+          {x:placedP.pos[0], y:placedP.pos[1], end:placedP.end, diameter:v.diameter, drill:v.drill, net:P, lo:spanP.lo, hi:spanP.hi, fromLayer:spanP.fromLayer, toLayer:spanP.toLayer, ...(placedP.parts ? {parts:placedP.parts} : spanP.parts ? {parts:spanP.parts} : {}), ...spanP.extra ? {extra:spanP.extra} : {}},
+          {x:placedN.pos[0], y:placedN.pos[1], end:placedN.end, diameter:v.diameter, drill:v.drill, net:N, lo:spanN.lo, hi:spanN.hi, fromLayer:spanN.fromLayer, toLayer:spanN.toLayer, ...(placedN.parts ? {parts:placedN.parts} : spanN.parts ? {parts:spanN.parts} : {}), ...spanN.extra ? {extra:spanN.extra} : {}}
+        );
+        const bridgeByLayer = new Map();
+        for (const [links, isP] of [[placedP.links || [], true], [placedN.links || [], false]]) {
+          for (const lk of links) {
+            if (!bridgeByLayer.has(lk.layer)) bridgeByLayer.set(lk.layer, {piecesP:[], piecesN:[], width:lk.width});
+            const entry = bridgeByLayer.get(lk.layer);
+            (isP ? entry.piecesP : entry.piecesN).push({points:lk.points, width:lk.width});
+          }
+        }
+        for (const [lay, b] of bridgeByLayer) st.legs.push({layer:lay, bridge:true, width:b.width, piecesP:b.piecesP, piecesN:b.piecesN, centre:null, zones:[]});
+        st.legs.push(newLeg(next, placedP.end, placedN.end));
         st.bendLockedAt = null;
         st.last = null; ctx = null; if (st.cursor) st.last = evaluate(st.cursor).r;
-        return {ok:true, vias:[vP, vN], layer:next};
+        return {ok:true, vias:[placedP.pos, placedN.pos], layer:next};
       },
       // Altium "2": a via pair at the head; the pair continues on the next copper layer.
       addVia(style) {
@@ -785,7 +861,7 @@ globalThis.WaffleDiffPair = (() => {
           const points = C.trackPoints(q.points);
           if (points.length > 1) add.push({id:idOf(), kind:"track", points, width:q.width, layer:l.layer, net});
         }
-        for (const v of st.vias) { const via = {id:idOf(), kind:"via", x:r6(v.x), y:r6(v.y), diameter:v.diameter, drill:v.drill, layer:"Multi", net:v.net}; if (v.fromLayer) { via.fromLayer = v.fromLayer; via.toLayer = v.toLayer; } add.push(via); }
+        for (const v of st.vias) add.push(...C.viaItems(v, idOf, v.net));
         const modify = [];
         if (add.length) for (const [k, g] of st.base) { const rec = W.owners[k]; modify.push(g.kind === "track" ? {id:rec.id, points:g.points.map(p => [r6(p[0]), r6(p[1])])} : {id:rec.id, x:r6(g.x), y:r6(g.y)}); }
         return {add, remove:[], modify, lengthP:t.lenP, lengthN:t.lenN, skew:t.lenP - t.lenN, pairGap:t.pairGap, pairOk:!t.pairBad};

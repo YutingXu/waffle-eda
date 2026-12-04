@@ -23,7 +23,9 @@ globalThis.WafflePasteSpecial = (() => {
     if (!clip?.items?.length) throw Error("Copy or cut objects first, then paste them.");
     const count = Math.max(1, Math.min(500, Math.round(+o.count || 1))), inc = Number.isFinite(+o.step) && +o.step ? Math.round(+o.step) : 1;
     const mode = o.designators || "reannotate", dx = +o.dx || 0, dy = +o.dy || 0;
-    const fresh = {...clip, cut:false}, copies = [];
+    const sourceItems = o.keepNets === false ? clip.items.filter(i => !A.isImplicitWire?.(i)) : clip.items;
+    if (!sourceItems.length) throw Error("Copy or cut objects first, then paste them.");
+    const fresh = {...clip, items:sourceItems, cut:false}, copies = [];
     for (let k = 0; k < count; k++) copies.push(ES.prepare(project, doc, fresh, defs));
     // Definitions new to this project: every copy uses the first copy's.
     const first = copies[0], firstNew = new Map();
@@ -33,7 +35,7 @@ globalThis.WafflePasteSpecial = (() => {
     const items = [];
     copies.forEach((sub, k) => {
       sub.items.forEach((item, j) => {
-        const src = clip.items[j];
+        const src = sourceItems[j];
         if (k && item.kind === "part" && !defs.has(item.def)) {const id = firstNew.get(sig(sub.defs.get(item.def))); if (id) item.def = id;}
         if (item.kind === "part" && src?.ref) {
           if (mode === "keep") item.ref = src.ref;
@@ -54,7 +56,8 @@ globalThis.WafflePasteSpecial = (() => {
     return {items, defs:planDefs, bounds:A.docBounds({...doc, outline:[], items}, planDefs), copies:count, commit(at) {
       first.commit(at);
       for (const sub of copies.slice(1)) for (const item of sub.items) {A.moveItem(item, at[0], at[1]); doc.items.push(item);}
-      return items.map(i => i.id);
+      const selectable = items.filter(i => !A.isImplicitWire?.(i));
+      return (selectable.length ? selectable : items).map(i => i.id);
     }};
   }
 
@@ -76,8 +79,9 @@ globalThis.WafflePasteSpecial = (() => {
       const plan = make();
       if (stamp) plan.again = () => {try {const p = make(); p.again = plan.again; return p;} catch (e) {h.info(e.message); return null;}};
       h.placePlan(plan);
+      const shown = plan.items.filter(i => !globalThis.Waffle?.isImplicitWire?.(i)).length || plan.items.length;
       h.info(stamp ? "Rubber stamp: click to place a copy, again for the next; Escape or right-click ends." :
-        "Click to place " + (plan.copies > 1 ? plan.copies + " copies (" + plan.items.length + " objects)." : plan.items.length + (plan.items.length === 1 ? " object." : " objects.")));
+        "Click to place " + (plan.copies > 1 ? plan.copies + " copies (" + shown + " objects)." : shown + (shown === 1 ? " object." : " objects.")));
     } catch (e) {h.info(e.message);}
   }
   function dialog(array) {

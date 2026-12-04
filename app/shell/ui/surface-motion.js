@@ -1,7 +1,7 @@
 "use strict";
 
 globalThis.WaffleSurfaceMotion = (() => {
-  const doc = globalThis.document, motion = globalThis.WaffleMotionUI;
+  const G = globalThis, doc = G.document, motion = G.WaffleMotionUI;
   const dialogSelector = "dialog.ui-dialog:not(#palette)";
   const pending = new WeakMap(), dialogExits = new WeakMap(), departures = new WeakMap(), shown = new WeakSet();
 
@@ -33,7 +33,7 @@ globalThis.WaffleSurfaceMotion = (() => {
     const exit = {intercepted:false, reopened:false, inert:dialog.inert, hidden:dialog.getAttribute("aria-hidden")};
     const effect = motion.exit(dialog, {to:{opacity:0},curve,duration:"dialog-out",done() {
       releaseDialog(dialog, exit);
-      if (exit.intercepted && !exit.reopened && !dialog.open) dialog.dispatchEvent(new Event("close"));
+      if (exit.intercepted && !exit.reopened && !dialog.open) dialog.dispatchEvent(new (dialog.ownerDocument?.defaultView?.Event || Event)("close"));
     }});
     if (effect.running) {
       if (!pending.has(dialog)) pending.set(dialog, []);
@@ -59,11 +59,28 @@ globalThis.WaffleSurfaceMotion = (() => {
     event.stopImmediatePropagation();
     exit.intercepted = true;
   }
-  if (doc) {
-    doc.documentElement.dataset.uiSurfaceMotion = "";
-    doc.addEventListener("beforetoggle", beforeToggle, true);
-    doc.addEventListener("close", close, true);
-  }
+  const docCleanups = new WeakMap();
+  const onDoc = fn => {
+    if (G.WaffleHostDocuments?.onDocument) return G.WaffleHostDocuments.onDocument(fn);
+    if (doc) fn({type: "attach", doc, win: G.window || G});
+    return () => {};
+  };
+  onDoc(({type, doc: d}) => {
+    if (!d?.addEventListener) return;
+    if (type === "detach") {
+      docCleanups.get(d)?.();
+      docCleanups.delete(d);
+      return;
+    }
+    if (docCleanups.has(d)) return;
+    if (d.documentElement) d.documentElement.dataset.uiSurfaceMotion = "";
+    d.addEventListener("beforetoggle", beforeToggle, true);
+    d.addEventListener("close", close, true);
+    docCleanups.set(d, () => {
+      d.removeEventListener("beforetoggle", beforeToggle, true);
+      d.removeEventListener("close", close, true);
+    });
+  });
 
   function show(element, {instant = false} = {}) {
     const exit = departures.get(element);

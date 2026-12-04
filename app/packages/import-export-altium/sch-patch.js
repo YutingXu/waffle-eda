@@ -4,16 +4,14 @@ if (!globalThis.WaffleAltiumRecords) { if (typeof importScripts === "function" &
 // SchDoc records are length-prefixed. Treat the payload as bytes, including its
 // original field casing, repeated separators, encodings and trailing NULs.
 globalThis.WaffleSchPatch = (() => {
-  const legacy=new TextDecoder("windows-1252"), utf8=new TextDecoder(), encoder=new TextEncoder();
+  const R=WaffleAltiumRecords, utf8=new TextDecoder(), encoder=new TextEncoder();
   const bytesOf=string=>Uint8Array.from(string,c=>c.charCodeAt(0));
   function byteString(bytes){
     let raw="";
     for(let n=0;n<bytes.length;n+=8192)raw+=String.fromCharCode(...bytes.subarray(n,n+8192));
     return raw;
   }
-  const legacyBytes=new Map();
-  for(let b=0;b<256;b++)legacyBytes.set(legacy.decode(Uint8Array.of(b)),b);
-  const tick=.00000254;
+  const tick=R.TICK;
   const tickOf=mm=>{
     if(!Number.isFinite(mm)||Math.abs(mm)>5e8)throw Error("Coordinate exceeds the supported schematic range.");
     return Math.round(mm/tick);
@@ -46,7 +44,7 @@ globalThis.WaffleSchPatch = (() => {
     }
     text(key){
       const alias=this.raw("%UTF8%"+key);
-      return alias===undefined?legacy.decode(bytesOf(this.raw(key)??"")):utf8.decode(bytesOf(alias));
+      return alias===undefined?R.decodeCp1252(bytesOf(this.raw(key)??"")):utf8.decode(bytesOf(alias));
     }
     set(key,value){
       const upper=key.toUpperCase(),old=this.raw(upper);
@@ -58,7 +56,7 @@ globalThis.WaffleSchPatch = (() => {
     setText(key,text){
       if(typeof text!=="string"||!text.trim()||text.startsWith("=")||/[\u0000-\u001f\u007f|]/.test(text)||utf8.decode(encoder.encode(text))!==text)throw Error("Use nonempty literal text without control characters, an initial equals sign or a pipe for this Altium field.");
       if(this.raw(key)===undefined&&this.raw("%UTF8%"+key)===undefined)throw Error("The original schematic has no source text field for this change.");
-      const asciiFallback=byteString(Uint8Array.from(text,c=>legacyBytes.get(c)??63));
+      const asciiFallback=byteString(R.encodeCp1252(text));
       if(this.raw("%UTF8%"+key)!==undefined || /[^\x20-\x7e]/.test(text)){
         if(this.raw("%UTF8%"+key)===undefined){
           // Altium places the UTF-8 spelling ahead of the legacy spelling,

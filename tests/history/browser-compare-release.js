@@ -161,11 +161,11 @@ async function compareRelease(browser) {
     assert.equal(probe.thumbs, 0, "a removed scroller's thumb leaves with it");
     assert.deepEqual(await leftOver(497, 300), {shown:0, hit:false}, "no thumb is left where the removed scroller's edge was");
 
-    // The Projects context menu in a short window scrolls. The pointer rests on its scroll edge, so its
+    // The Projects context menu (from its tab) in a short window scrolls. The pointer rests on its scroll edge, so its
     // thumb is hot (wide and grabbable), and Escape closes the menu without a pointer move.
     await page.setViewportSize({width:1280, height:290});
     const header = await page.evaluate(() => {
-      const r = [...document.querySelectorAll(".panel-projects .section-toggle")].find(e => e.textContent.trim() === "Projects").getBoundingClientRect();
+      const r = document.querySelector('[data-dock-tab="projects"]').getBoundingClientRect();
       return {x:r.left + 5, y:r.top + r.height / 2};
     });
     await page.mouse.click(header.x, header.y, {button:"right"});
