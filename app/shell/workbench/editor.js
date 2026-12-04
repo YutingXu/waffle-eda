@@ -1203,7 +1203,7 @@
       info("Click to place "+plan.items.length+(plan.items.length===1?" object.":" objects."));
     }catch(error){info(error.message);}
   }
-  function currentLayers(){return layerCache??=WaffleCanvas.routingLayers(doc(),defs);}
+  function currentLayers(){return layerCache??=WaffleCanvas.routingLayers(doc(),defs,{project});}
   // View Configuration (Ctrl+L) reads and drives the same hidden-layer state as the layer tabs.
   const viewConfigCtx={
     hidden:()=>hidden,layer:()=>layer,layerMode:()=>layerMode,

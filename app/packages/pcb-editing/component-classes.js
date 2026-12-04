@@ -98,7 +98,32 @@ globalThis.WaffleComponentClasses = (() => {
     for (const c of list(doc, project, {...o, order: false})) { if (!m.has(c.name)) m.set(c.name, new Set()); for (const r of c.members) m.get(c.name).add(r); }
     return m;
   }
-  const names = (doc, project, o) => [...map(doc, project, o).keys()];
+  // The class names after an edit that changed no part and nothing outside the items are the names
+  // before it: the change summary (edit-summary.js) says so without reading the board.
+  const namesKept = new WeakMap();
+  let summaryAsked = false;
+  function namesChanged(S) {
+    const o = S.outside;
+    if (o.library || o.project || o.parameters || o.documents) return true;
+    for (const k of o.keys) if (k !== "pcbDrawing" && k !== "lengthTuning") return true;
+    for (const x of S.objects.values()) if (x.was?.kind === "part" || x.now?.kind === "part") return true;
+    return false;
+  }
+  function names(doc, project, o) {
+    const E = globalThis.WaffleEditSummary;
+    if (!E || !doc || o && Object.keys(o).length) {
+      if (!E && !summaryAsked) { summaryAsked = true; globalThis.WaffleLazy?.need?.("WaffleEditSummary")?.catch?.(() => {}); }
+      return [...map(doc, project, o).keys()];
+    }
+    const env = {project}, kept = namesKept.get(doc);
+    if (kept && kept.project === project) {
+      const S = E.of(doc, kept.cursor, env);
+      if (S && S.outside && !namesChanged(S)) { kept.cursor = S.cursor; return kept.names.slice(); }
+    }
+    const at = E.cursor(doc, env), list = [...map(doc, project, o).keys()];
+    if (at?.stamp) namesKept.set(doc, {cursor: at, project, names: list}); else namesKept.delete(doc);
+    return list.slice();
+  }
   const has = (doc, project, name, ref, o) => !!map(doc, project, o).get(name)?.has(ref);
   function classesOf(doc, project, ref, o) {
     const out = [];
