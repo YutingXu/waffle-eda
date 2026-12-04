@@ -32,7 +32,7 @@ globalThis.WafflePrint = (() => {
   ];
   const SET = new Map(LAYER_SETS.map(s => [s.id, s]));
   const DEFAULTS = {paper: "A4", orientation: "auto", scale: "fit", margin: 10, color: "color", whiteBackground: true,
-    layerSets: ["top", "bottom", "assembly-top", "drill"], links: true, bookmarks: true, viewerLayers:true, searchable:true, footer: true, parameters: {}};
+    layerSets: ["top", "bottom", "assembly-top", "drill"], links: true, bookmarks: true, viewerLayers:true, searchable:true, footer: true, notFitted: true, parameters: {}};
   const INFINITE_LAYOUTS = [["fit", "Fit whole drawing on one page"], ["frames", "One page per frame"], ["tile", "Tile at chosen scale"]];
   function settle(o = {}) {
     const s = {...DEFAULTS, ...o};
@@ -45,6 +45,7 @@ globalThis.WafflePrint = (() => {
     s.infiniteLayout = INFINITE_LAYOUTS.some(([key]) => key === s.infiniteLayout) ? s.infiniteLayout : "fit";
     s.infiniteScale = Number.isFinite(+s.infiniteScale) && +s.infiniteScale > 0 ? +s.infiniteScale : 1;
     s.tile = s.tile !== false;
+    s.notFitted = s.notFitted !== false;
     s.margin = Math.max(0, Math.min(50, +s.margin || 0));
     if (!["color", "grey", "mono"].includes(s.color)) s.color = "color";
     s.layerSets = (Array.isArray(s.layerSets) ? s.layerSets : DEFAULTS.layerSets).filter(id => SET.has(id));
@@ -435,6 +436,24 @@ globalThis.WafflePrint = (() => {
     return opts;
   }
 
+  const addOverlay = (opts, fn) => { if (fn) opts.overlay = [...(opts.overlay || []), fn]; };
+  function notFittedOverlay(ctx, doc, opts) {
+    const V = globalThis.WaffleVariants;
+    if (ctx.o.notFitted === false || !V || !doc || (doc.kind !== "schematic" && doc.kind !== "pcb")) return null;
+    const filter = doc.kind === "pcb" ? item => {
+      const side = item.layer === "Bottom" ? "Bottom" : "Top";
+      const silk = side === "Bottom" ? "Bottom silk" : "Silk";
+      return PCB().visible(side, item, opts) || PCB().visible(silk, item, opts);
+    } : undefined;
+    const boxes = V.notFittedBoxes(ctx.project, doc, undefined, filter);
+    if (!boxes.length) return null;
+    return (c, v) => {
+      const draw = () => V.paint(c, boxes, v.scale, doc.kind);
+      if (ctx.o.viewerLayers && c.withLayer) c.withLayer(layerOf(doc, "Not fitted"), draw);
+      else draw();
+    };
+  }
+
   // A sheet or layer-set page drawn by WaffleCanvas.
   function canvasPage(job, ctx) {
     const {doc, o, defs} = ctx, pcb = doc.kind === "pcb", Ah = A();
@@ -452,7 +471,8 @@ globalThis.WafflePrint = (() => {
     view.restoreCamera({cx: flip ? cx + ax / S : cx - ax / S, cy: cy - ay / S, scale: S, referenceScale: S, flipped: flip});
     const opts = pcb ? boardOptions(ctx, job, rec) : sheetOptions(ctx, job);
     const pins = o.comments && globalThis.WaffleReviewComments?.printOverlay?.(ctx.project, doc, defs); // review-comments
-    if (pins) opts.overlay = [pins];
+    addOverlay(opts, notFittedOverlay(ctx, doc, opts));
+    addOverlay(opts, pins);
     // Crop the frame itself. The unused space on paper of a different aspect ratio must stay blank.
     const content = job.frame ? [(ar[0]+ar[2]-(box[2]-box[0])*s)/2, (ar[1]+ar[3]-(box[3]-box[1])*s)/2,
       (ar[0]+ar[2]+(box[2]-box[0])*s)/2, (ar[1]+ar[3]+(box[3]-box[1])*s)/2] : ar;
@@ -475,6 +495,9 @@ globalThis.WafflePrint = (() => {
     const view = globalThis.WaffleCanvas.create(rec.canvas), flip = !!job.set?.flip, cx = (box[0] + box[2]) / 2, cy = (box[1] + box[3]) / 2;
     view.restoreCamera({cx, cy, scale: S, referenceScale: S, flipped: flip});
     const opts = pcb ? boardOptions(ctx, job, rec) : sheetOptions(ctx, job);
+    const pins = o.comments && globalThis.WaffleReviewComments?.printOverlay?.(ctx.project, doc, defs); // review-comments
+    addOverlay(opts, notFittedOverlay(ctx, doc, opts));
+    addOverlay(opts, pins);
     withPrintColours(pcb, o, () => view.render(doc, defs, opts), opts.copperPage);
     ctx.note("“" + job.title + "” is larger than the page at " + ratio(s) + " and was tiled over " + grid.length + " pages (" + grid[0].cols + " × " + grid[0].rows + ", 6 mm overlap).");
     return grid.map(t => {
@@ -501,7 +524,7 @@ globalThis.WafflePrint = (() => {
     c.fillStyle = "#000"; c.font = "bold 7.5px Helvetica"; c.textBaseline = "top"; c.textAlign = "left";
     c.fillText(job.doc.name + " — " + job.label, ar[0], y + 3);
     c.font = "7px Helvetica"; c.textAlign = "right";
-    c.fillText("Scale " + ratio(page.scale) + (job.set?.flip ? " · viewed from bottom" : "") + " · " + (ctx.project.name || "") + " · Waffle", ar[2], y + 3.5);
+    c.fillText("Scale " + ratio(page.scale) + (job.set?.flip ? " · viewed from bottom" : "") + (ctx.project.variantApplied ? " · Variant " + ctx.project.variantApplied.name : "") + " · " + (ctx.project.name || "") + " · Waffle", ar[2], y + 3.5);
     // Scale bar: a whole number of millimetres, about 40–90 pt long.
     const len = [.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000].find(v => v * page.scale >= 40) || 1000, w = len * page.scale, x0 = (ar[0] + ar[2]) / 2 - w / 2;
     for (let i = 0; i < 4; i++) { c.fillStyle = i % 2 ? "#fff" : "#000"; c.fillRect(x0 + w * i / 4, y + 3, w / 4, 3.5); }
@@ -729,6 +752,7 @@ globalThis.WafflePrint = (() => {
     const opts = {...sheetOptions(ctx, job), selectedIds, exactProfile:true, noReuse:true,
       hidden:new Set(job.layers?.hidden ?? []), layer:job.layers?.active, layerMode:job.layers?.mode,
       viaMarks:false, hideRegionGuides:true, showUnrouted:false, netNames:false, highlight:job.netHighlight || ""};
+    addOverlay(opts, notFittedOverlay(ctx, doc, opts));
     if (doc.kind === "drawing") {
       const D = globalThis.WaffleDrawing;
       if (!D) throw Error("The drawing renderer is unavailable.");
@@ -1211,6 +1235,7 @@ globalThis.WafflePrint = (() => {
         const opts = {...sheetOptions(ctx, {...job, doc}), selectedIds, exactProfile: true, noReuse: true,
           hidden: new Set(job.layers?.hidden ?? []), layer: job.layers?.active, layerMode: job.layers?.mode,
           viaMarks: false, hideRegionGuides: true, showUnrouted: false, netNames: false, highlight: job.netHighlight || ""};
+        addOverlay(opts, notFittedOverlay(ctx, doc, opts));
         const notes = notebookProjection(doc, ctx, viewportBounds(job));
         withPrintColours(pcb, {...o, selectionInk}, () => {
           const render = () => {
@@ -1499,7 +1524,14 @@ globalThis.WafflePrint = (() => {
   function open(ctx, how = {}) {
     const project = ctx.project, docs = project.documents.filter(d => d.kind === "schematic" || d.kind === "pcb" || d.kind === "drawing" && globalThis.WaffleDrawing);
     if (!docs.length) { ctx.info?.("This project has no sheets or boards to print."); return; }
-    const o = {...DEFAULTS, attachments:true, ...(remembered || {}), includeProject:false, documents: docs.map(d => d.id), parameters: {...(remembered?.parameters || {})}};
+    const variants = globalThis.WaffleVariants?.list?.(project) || [];
+    const initialVariant = how.variant !== undefined
+      ? (how.variant ? globalThis.WaffleVariants?.find?.(project, how.variant)?.id ?? "" : "")
+      : (globalThis.WaffleVariants?.find?.(project, project.activeVariant)?.id ?? "");
+    const {variant: _savedVariant, ...saved} = remembered || {};
+    void _savedVariant;
+    const o = {...DEFAULTS, attachments:true, ...saved, includeProject:false, documents: docs.map(d => d.id), parameters: {...(saved.parameters || {})}};
+    if (variants.length) o.variant = initialVariant;
     const d = el("dialog", null, "work-dialog ui-dialog print-dialog"); d.setAttribute("aria-label", how.mode === "pdf" ? "Export PDF" : "Print");
     d.dataset.printTarget = "";
     const operation = new AbortController();
@@ -1532,12 +1564,18 @@ globalThis.WafflePrint = (() => {
       ratio.hidden = settle(o).infiniteLayout !== "tile";
       section("Infinite sheets", layout, ratio);
     }
-    section("Output",
+    const outputRows = [];
+    if (variants.length) {
+      outputRows.push(choice("Variant", [["", "Base design"], ...variants.map(v => [v.id, v.name])], o.variant, v => { o.variant = v; }));
+    }
+    outputRows.push(
       choice("Colour", [["color", "Colour"], ["grey", "Greyscale"], ["mono", "Monochrome"]], o.color, v => { o.color = v; }),
       check("White schematic sheet", o.whiteBackground, v => { o.whiteBackground = v; }),
       check("Links and bookmarks (Smart PDF)", o.links, v => { o.links = o.bookmarks = v; }),
       check("Board footer and scale bar", o.footer, v => { o.footer = v; }),
+      check("Cross out not-fitted parts", o.notFitted !== false, v => { o.notFitted = v; }),
       check("Include comments", !!o.comments, v => { o.comments = v; needComments(); }));
+    section("Output", ...outputRows);
     const providers={...ctx.pdfProviders}, host=globalThis.WaffleNavHost;
     if (!providers.acquireSavedExportSnapshot && host?.folderProject?.() &&
         (globalThis.WaffleProjectArchiveUI || globalThis.WaffleLazy?.modules?.().includes("WaffleProjectArchiveUI"))) {
@@ -1568,7 +1606,7 @@ globalThis.WafflePrint = (() => {
     const activeOptions = options;
     function changed() {
       revision++; preview?.abort(); clearTimeout(timer); timer = setTimeout(refresh, 160);
-      try { const {documents, ...keep} = options(); void documents; localStorage.setItem("atrium.print.v1", JSON.stringify(keep)); remembered = keep; } catch {}
+      try { const {documents, variant, ...keep} = options(); void documents; void variant; localStorage.setItem("atrium.print.v1", JSON.stringify(keep)); remembered = keep; } catch {}
     }
     async function refresh() {
       const ticket=++revision, selected=activeOptions();

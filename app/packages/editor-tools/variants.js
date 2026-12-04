@@ -416,14 +416,19 @@ globalThis.WaffleVariants = (() => {
 
   // ------------------------------------------------------------ canvas overlay
   // Not-fitted parts of one document as world boxes, drawn faded with a hairline cross.
-  function notFittedBoxes(project, doc, variant) {
+  function notFittedBoxes(project, doc, variant, filter) {
     const r = resolve(project, variant), A = globalThis.Waffle, defs = new Map((project.library || []).map(d => [d.id, d])), out = [];
     if (!A) return out;
     for (const item of doc.items || []) {
       if (item.kind !== "part" || r[keyOf(item)]?.fitted !== false) continue;
+      if (filter && !filter(item)) continue;
       let b = null;
       try { b = A.bounds(A.itemPoints(item, defs.get(item.def), doc.kind)); } catch { b = null; }
-      if (b) out.push(b);
+      if (b) {
+        if (b[2] - b[0] < 1e-6) b = [b[0] - .5, b[1], b[2] + .5, b[3]];
+        if (b[3] - b[1] < 1e-6) b = [b[0], b[1] - .5, b[2], b[3] + .5];
+        out.push(b);
+      }
     }
     return out;
   }

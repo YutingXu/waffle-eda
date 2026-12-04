@@ -815,7 +815,7 @@ class Automation:
               "infinite_layout": {"enum": ["fit", "frames", "tile"], "description": "Print the whole infinite sheet, each named frame, or overlapping tiles."},
               "infinite_scale": {"type": "number", "exclusiveMinimum": 0, "description": "Physical tile scale. 1 prints at 1:1."},
               "margin": {"type": "number", "minimum": 0, "maximum": 50, "description": "Page margin in mm (default 10)."},
-              "color": {"enum": ["color", "grey", "mono"]}, "white_background": BOOL, "links": BOOL, "bookmarks": BOOL, "footer": BOOL,
+              "color": {"enum": ["color", "grey", "mono"]}, "white_background": BOOL, "links": BOOL, "bookmarks": BOOL, "footer": BOOL, "not_fitted": BOOL,
               "viewer_layers": BOOL, "properties": BOOL, "searchable": BOOL, "attachments": BOOL,
               "parameters": {"type": "object", "maxProperties": 32, "additionalProperties": {"type": "string", "maxLength": 256},
                              "description": "Title block values for this export (Revision, DocumentNumber, DrawnBy, CompanyName…); sheet parameters win."},

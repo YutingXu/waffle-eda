@@ -107,6 +107,7 @@ globalThis.WaffleOutputJobs = (() => {
       ["infiniteLayout", "Infinite sheet layout", "select", [["", "Fit whole drawing on one page"], ["frames", "One page per frame"], ["tile", "Tile at chosen scale"]]],
       ["infiniteScale", "Tile scale (1 = 1:1)", "ratio", 1, "Adjacent pages overlap by 6 mm."],
       ["viewerLayers", "Viewer layers", "bool", true], ["properties", "Part property notes", "bool", true], ["attachments", "Attach BOM and netlist", "bool", true],
+      ["notFitted", "Cross out not-fitted parts", "bool", true],
       ["name", "File name", "text", "", "Template; empty uses {project}.pdf"]]},
     drc: {label: "Design rule check report", folder: "Reports", fields: [
       ["failOver", "Fail above (violations)", "count", 0, "Empty: report only"], ["format", "Format", "select", [["html", "HTML"], ["json", "JSON"]]]]},

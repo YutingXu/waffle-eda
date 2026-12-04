@@ -136,6 +136,113 @@ async function filePrint(page) {
   console.log("PASS File › Print… and Mod+P use printPDF and report cancellation");
 }
 
+async function printVariants(page) {
+  const thumbSvgs = async d => {
+    const urls = await d.locator(".print-thumb img").evaluateAll(imgs => imgs.map(i => i.src));
+    return page.evaluate(list => Promise.all(list.map(u => fetch(u).then(r => r.text()))), urls);
+  };
+  const crossCount = svg => (svg.match(/opacity="0\.45"/g) || []).length;
+  const waitRefresh = async (d, prevUrl) => {
+    await page.clock.runFor(220);
+    await page.waitForFunction(old => {
+      const img = document.querySelector("dialog.print-dialog[open] .print-thumb img");
+      return img && img.src && img.src !== old;
+    }, prevUrl);
+  };
+
+  const variantSelect = d => d.locator("label.print-row", {has: page.locator("span", {hasText: /^Variant$/})}).locator("select");
+
+  // 1. Variant-less project: no Variant selector, checkbox visible and checked by default.
+  await page.evaluate(() => WaffleNavHost.act("print"));
+  let d = page.locator("dialog.print-dialog[open]");
+  await d.waitFor();
+  await d.locator(".print-thumb img").first().waitFor();
+  assert.equal(await variantSelect(d).count(), 0, "no Variant select without variants");
+  const nfCheckNoVar = d.getByLabel("Cross out not-fitted parts", {exact: true});
+  assert.equal(await nfCheckNoVar.isChecked(), true, "Cross out not-fitted parts defaults on");
+  await page.evaluate(() => { for (const x of document.querySelectorAll("dialog[open]")) x.close(); });
+
+  // 2. Project with assembly variants: Variant selector appears, defaults to active variant, live SVG crosses update.
+  const variantIds = await page.evaluate(async () => {
+    const V = await WaffleLazy.need("WaffleVariants"), p = WaffleNavHost.project();
+    const sch = p.documents.find(doc => doc.kind === "schematic");
+    const keys = ["R2", "U1"].map(ref => V.keyOf(sch.items.find(i => i.kind === "part" && i.ref === ref)));
+    const lite = V.create(p, {name: "Lite"}), pro = V.create(p, {name: "Pro"});
+    V.setParts(p, lite.id, keys, {fitted: false});
+    V.setActive(p, lite.id);
+    return {lite: lite.id, pro: pro.id};
+  });
+
+  await page.evaluate(() => WaffleNavHost.act("print"));
+  d = page.locator("dialog.print-dialog[open]");
+  await d.waitFor();
+  await d.locator(".print-thumb img").first().waitFor();
+
+  const variantSel = variantSelect(d);
+  const nfCheck = d.getByLabel("Cross out not-fitted parts", {exact: true});
+  assert.equal(await variantSel.count(), 1, "Variant select shown when project has variants");
+  assert.equal(await variantSel.inputValue(), variantIds.lite, "Variant defaults to active variant");
+  assert.deepEqual(
+    await variantSel.locator("option").allTextContents(),
+    ["Base design", "Lite", "Pro"]
+  );
+
+  // Under Lite, schematic (page 0) and PCB Top (page 1) previews show not-fitted crosses.
+  let svgs = await thumbSvgs(d);
+  assert.ok(crossCount(svgs[0]) >= 2, "schematic SVG preview shows crosses for Lite (" + crossCount(svgs[0]) + ")");
+  assert.ok(crossCount(svgs[1]) >= 2, "PCB Top SVG preview shows crosses for Lite (" + crossCount(svgs[1]) + ")");
+
+  // Switching to Base design removes crosses live.
+  let prev = await d.locator(".print-thumb img").first().getAttribute("src");
+  await variantSel.selectOption("");
+  await waitRefresh(d, prev);
+  svgs = await thumbSvgs(d);
+  assert.equal(crossCount(svgs[0]), 0, "Base design schematic preview has no crosses");
+  assert.equal(crossCount(svgs[1]), 0, "Base design PCB Top preview has no crosses");
+
+  // Switching back to Lite restores crosses live.
+  prev = await d.locator(".print-thumb img").first().getAttribute("src");
+  await variantSel.selectOption(variantIds.lite);
+  await waitRefresh(d, prev);
+  svgs = await thumbSvgs(d);
+  assert.ok(crossCount(svgs[0]) >= 2 && crossCount(svgs[1]) >= 2, "switching back to Lite restores crosses");
+
+  // Toggling "Cross out not-fitted parts" off removes crosses live while keeping Lite selected.
+  prev = await d.locator(".print-thumb img").first().getAttribute("src");
+  await nfCheck.uncheck();
+  await waitRefresh(d, prev);
+  svgs = await thumbSvgs(d);
+  assert.equal(crossCount(svgs[0]), 0, "unchecking hides schematic crosses");
+  assert.equal(crossCount(svgs[1]), 0, "unchecking hides PCB Top crosses");
+
+  // Re-checking restores crosses.
+  prev = await d.locator(".print-thumb img").first().getAttribute("src");
+  await nfCheck.check();
+  await waitRefresh(d, prev);
+  svgs = await thumbSvgs(d);
+  assert.ok(crossCount(svgs[0]) >= 2 && crossCount(svgs[1]) >= 2, "re-checking restores crosses");
+
+  // localStorage must NOT persist variant across projects.
+  const stored = await page.evaluate(() => JSON.parse(localStorage.getItem("atrium.print.v1") || "{}"));
+  assert.equal("variant" in stored, false, "variant is not persisted to localStorage");
+  await page.evaluate(() => { for (const x of document.querySelectorAll("dialog[open]")) x.close(); });
+
+  // 3. Reopening Print on a variant-less project must not throw on a stale variant.
+  await page.evaluate(() => {
+    const p = WaffleNavHost.project();
+    delete p.variants;
+    delete p.activeVariant;
+    WaffleNavHost.act("print");
+  });
+  d = page.locator("dialog.print-dialog[open]");
+  await d.waitFor();
+  await d.locator(".print-thumb img").first().waitFor();
+  assert.equal(await variantSelect(d).count(), 0, "Variant select hidden again on variant-less project");
+  assert.match(await d.locator(".print-status").textContent(), /page/, "renders cleanly without stale-variant error");
+  await page.evaluate(() => { for (const x of document.querySelectorAll("dialog[open]")) x.close(); });
+  console.log("PASS Print dialog Variant selector, live not-fitted preview crosses, and clean reopen");
+}
+
 module.exports = async function printUnify(browser) {
   const page = await browser.newPage({viewport: {width: 1440, height: 900}, deviceScaleFactor: 2, reducedMotion: "reduce"});
   const errors = [];
@@ -154,6 +261,7 @@ module.exports = async function printUnify(browser) {
     await messages(page);
     await comparison(page);
     await filePrint(page);
+    await printVariants(page);
     assert.deepEqual(errors, []);
   } finally { await page.close(); }
 };
