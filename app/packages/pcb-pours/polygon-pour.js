@@ -5339,6 +5339,15 @@ globalThis.WafflePolygonPour=(()=>{
     const changedRow=changedIds?.size?row=>changedIds.has(row.id):null;
     let changedAt=null;
     if(changedRow){changedAt=new Uint8Array(items.length);for(let k=0;k<items.length;k++)if(changedIds.has(items[k].id))changedAt[k]=1;}
+    // Where the changed rows were and are (area.rowBoxes: the mirror recorded the box of every edited
+    // row before and after, in area.dirtyBoxes; a row the rules kit added did not move, so its box
+    // now is its box then). A polygon whose signature area none of these boxes meets has the nearby
+    // rows it had, in the same order and unchanged, so its words stand without reading its rows.
+    let dirty=null;
+    if(changedIds&&options.area.rowBoxes&&Array.isArray(options.area.dirtyBoxes)){
+      dirty=options.area.dirtyBoxes.slice();
+      if(changedAt)for(let k=0;k<items.length;k++)if(changedAt[k])dirty.push([boxes[4*k],boxes[4*k+1],boxes[4*k+2],boxes[4*k+3]]);
+    }
     for(const p of list){
       const s=settings(p),h=fastHasher(projectPrecision),area=signatureArea(s,reach);
       const targets=projectPrecision&&variableConnections(s,connectRules)?[]:null;
@@ -5347,6 +5356,14 @@ globalThis.WafflePolygonPour=(()=>{
       if(changedFallback&&s.clearance==null&&!finite(options.clearance)&&!options.clearanceFor)h.value("native clearance fallback");
       const {id,...rest}=s;h.value(rest);
       const head=kept&&!autoConnections(s)?h.words():null;
+      const stands=head&&dirty?kept.get(p.id):null;
+      if(stands&&stands.h0===head[0]&&stands.h1===head[1]&&!changedIds.has(p.id)&&dirty.every(b=>missesSignatureArea(b,0,area))){
+        let regionGap;
+        if(nearby){connect||=connectContext(doc,defs,options);regionGap=clearanceFor(doc,s,{...options,connect,defs,owner:p});}
+        basis.push({p,net:s.net,area,words:stands.words,regionGap});
+        if(chunk!==Infinity)yield;
+        continue;
+      }
       let changedNear=false;
       for(let start=0,page=0;start<items.length;start+=pageSize,page+=4){
         if(pages&&missesSignatureArea(pages,page,area))continue;

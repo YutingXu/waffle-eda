@@ -185,6 +185,8 @@
       if (touched) { for (const id of touched) ids.add(id); useArea.narrowed = true; }
     }
     useArea.basis = area.basis ??= new Map();
+    // Every edited row's box, before and after, is in dirtyBoxes (edited; not in the design rule worker).
+    useArea.rowBoxes = !G.WaffleDRCWorker && Array.isArray(useArea.dirtyBoxes);
     // A cancelled solve still advances the mirror's items. An incomplete area solve cannot
     // establish which sessions were updated, so the next job must use a full solve.
     area.dirtyBoxes = []; area.changedItems = new Set(); pending = null;
