@@ -821,6 +821,177 @@ function measureDenseMoves() {
   return times;
 }
 
+test("restricted keepout does not crash candidates() with transient scene features", () => {
+  const board = {kind:"pcb", items:[
+    {id:"ko", kind:"graphic", layer:"Keepout", keepout:true, keepoutRestrictions:1, width:.2, points:[[4, -2], [4, 2]]},
+    {id:"t", kind:"track", layer:"Top", width:.25, net:"OTHER", points:[[2, -3], [2, 3]]}
+  ]};
+  const s = R.begin(board, new Map(), {net:"SIG", layer:"Top", start:[0, 0], mode:"push"});
+  const r = s.move([3, 0]);
+  assert.ok(r.status === "pushed" || r.status === "ok");
+  s.cancel();
+});
+
+test("addVia() checks Bottom layer clearance and enforces via size rules", () => {
+  const board = {kind:"pcb", items:[
+    {id:"b", kind:"track", layer:"Bottom", width:.4, net:"OTHER", points:[[5, -2], [5, 2]]}
+  ]};
+  const s = R.begin(board, new Map(), {net:"SIG", layer:"Top", start:[0, 0]});
+  s.move([5, 0]);
+  assert.equal(s.addVia().ok, false, "blocked by Bottom track at layer 127");
+  s.cancel();
+  const savedRules = globalThis.AtriumRules;
+  delete require.cache[require.resolve("../../app/checks/rules.js")];
+  require("../../app/checks/rules.js");
+  try {
+    const set = globalThis.AtriumRules.create();
+    Object.assign(set.list.find(r => r.type === "viaStyle"), {diameterMin:.8, diameterPreferred:.9, diameterMax:1.2, holeMin:.3, holePreferred:.4, holeMax:.5});
+    const ruled = {kind:"pcb", items:[], rules:set};
+    const s2 = R.begin(ruled, new Map(), {net:"SIG", layer:"Top", start:[0, 0]});
+    s2.move([5, 0]);
+    assert.equal(s2.addVia({diameter:.4, drill:.2}).ok, false, "undersized via rejected by viaFitsSpan");
+    assert.equal(s2.addVia({diameter:.9, drill:.4}).ok, true, "legal via accepted");
+    s2.cancel();
+  } finally { globalThis.AtriumRules = savedRules; }
+});
+
+test("loops() preserves existing same-net track with interior pad, via or branch track", () => {
+  for (const extra of [
+    {id:"midPad", kind:"pad", x:5, y:4, w:1, h:1, shape:"round", layer:"Top", net:"SIG"},
+    {id:"midVia", kind:"via", x:5, y:4, diameter:.6, drill:.3, layer:"Multi", net:"SIG"},
+    {id:"branch", kind:"track", points:[[5, 4], [5, 8]], width:.25, layer:"Top", net:"SIG"}
+  ]) {
+    const board = {kind:"pcb", items:[
+      {id:"a", kind:"pad", x:0, y:0, w:1, h:1, shape:"round", layer:"Top", net:"SIG"},
+      {id:"b", kind:"pad", x:10, y:0, w:1, h:1, shape:"round", layer:"Top", net:"SIG"},
+      {id:"old", kind:"track", points:[[0, 0], [0, 4], [10, 4], [10, 0]], width:.25, layer:"Top", net:"SIG"},
+      extra
+    ]};
+    const s = R.begin(board, new Map(), {net:"SIG", layer:"Top", start:[0, 0]});
+    s.move([10, 0]); s.click();
+    const plan = s.commit();
+    assert.deepEqual(plan.remove, [], "must keep old track when " + extra.id + " touches its interior");
+  }
+});
+
+test("back() restores exact vertices after collinear simplify and switchLayer() backoff", () => {
+  const board = {kind:"pcb", items:[
+    {id:"blk", kind:"track", points:[[10, -3], [10, 3]], width:.25, layer:"Bottom", net:"OTHER"}
+  ]};
+  const s = R.begin(board, new Map(), {net:"SIG", layer:"Top", start:[0, 0]});
+  s.move([4, 0]); s.click();
+  s.move([10, 0]); s.click();
+  // Anchor is now [10, 0]; switchLayer backs off along [0,0]->[10,0] to clear blk.
+  const sw = s.switchLayer("Bottom");
+  assert.ok(sw.ok && sw.moved > 0);
+  assert.ok(s.back(), "undo switchLayer");
+  assert.deepEqual(s.anchor().point, [10, 0], "restores pre-backoff anchor [10, 0]");
+  assert.ok(s.back(), "undo second collinear click");
+  assert.deepEqual(s.anchor().point, [4, 0], "restores [4, 0] even after collinear simplify");
+  s.cancel();
+});
+
+test("commit({keepScene:true}) preserves shoved copper and per-leg hasArc preserves earlier arcs", () => {
+  const board = {kind:"pcb", items:[
+    {id:"t", kind:"track", points:[[4, -4], [4, 4]], width:.25, layer:"Top", net:"OTHER"}
+  ]};
+  const s = R.begin(board, new Map(), {net:"SIG", layer:"Top", start:[0, 0], mode:"push", corner:"45arc"});
+  s.move([6, 2]);
+  assert.ok(s.world.scene.mods.size > 0, "live shove exists in scene");
+  const snap = s.commit({gloss:false, removeLoops:false, keepScene:true, makeId:() => "snap"});
+  assert.ok(s.world.scene.mods.size > 0, "keepScene:true does not wipe live scene mods");
+  assert.equal(snap.add.length, 0);
+  s.click();
+  // Switch to straight 45 after anchoring a filleted arc leg.
+  s.setCorner("45");
+  s.move([10, 2]); s.click();
+  const plan = s.commit();
+  const tr = plan.add.find(i => i.kind === "track");
+  assert.ok(tr.points.length > 5, "earlier arc leg is not flattened by glossing: " + tr.points.length);
+});
+
+test("shove() respects options.locked on via-dragged tracks, outline guard, P.net2 clearance, and cross-layer cascade", () => {
+  // 1. options.locked on via-dragged track
+  const bLocked = {kind:"pcb", items:[
+    {id:"v", kind:"via", x:5, y:0, diameter:.6, drill:.3, layer:"Multi", net:"X"},
+    {id:"vt", kind:"track", points:[[5, 0], [5, 5]], width:.25, layer:"Top", net:"X"}
+  ]};
+  const sLocked = R.begin(bLocked, new Map(), {net:"SIG", layer:"Top", start:[0, 0], mode:"push", locked:["vt"]});
+  const rLocked = sLocked.move([10, 0]);
+  assert.equal(rLocked.pushed.length, 0, "refuses to shove via whose attached track is in options.locked");
+  sLocked.cancel();
+
+  // 2. outline guard on displaced via
+  const bOut = {kind:"pcb", outline:[[0, -1], [10, -1], [10, 1], [0, 1]], items:[
+    {id:"v", kind:"via", x:5, y:.45, diameter:.6, drill:.3, layer:"Multi", net:"X"}
+  ]};
+  const sOut = R.begin(bOut, new Map(), {net:"SIG", layer:"Top", start:[1, 0], mode:"push"});
+  const rOut = sOut.move([9, 0]);
+  for (const p of rOut.pushed) if (p.kind === "via") assert.ok(R.core.insideOutline(sOut.world, p.x, p.y));
+  sOut.cancel();
+
+  // 3. P.net2 clearance in shove()
+  const bNet2 = {kind:"pcb", items:[
+    {id:"x", kind:"track", points:[[5, -5], [5, 5]], width:.2, layer:"Top", net:"OTHER"}
+  ]};
+  const W2 = R.world(bNet2, new Map(), {});
+  const rules2 = R.core.rulesFor(bNet2, {clearance:(a, b) => (a === "N" || b === "N") ? 0.6 : 0.2});
+  const ctx2 = R.core.makeContext(W2, rules2, {layer:"Top", hw:.1, net:W2.nid("P"), net2:W2.nid("N"), netName:"P", net2Name:"N"});
+  const sh2 = R.core.shove(null, ctx2, [{pts:[[0, 0], [10, 0]], hw:.1, net:W2.nid("P"), net2:W2.nid("N"), lo:0, hi:0}], {ms:20, shoves:32});
+  assert.ok(sh2.ok);
+  const movedX = W2.scene.mods.get(W2.ownerById.get("x"));
+  assert.ok(movedX, "track x was shoved");
+  const minD = Math.min(...movedX.points.slice(1).map((p, i) => Math.sqrt(R.core.segSeg2(0, 0, 10, 0, movedX.points[i][0], movedX.points[i][1], p[0], p[1]))));
+  assert.ok(minD >= 0.1 + 0.1 + 0.6 - 1e-4, "shoved track respects stricter N-net clearance: " + minD);
+  W2.scene.reset();
+
+  // 4. Cross-layer cascade: pushing a through-via on Top drags a Bottom track into another Bottom track without Top head blocking Bottom
+  const bCross = {kind:"pcb", items:[
+    {id:"v", kind:"via", x:5, y:0, diameter:.6, drill:.3, layer:"Multi", net:"X"},
+    {id:"bx", kind:"track", points:[[5, 0], [5, 6]], width:.2, layer:"Bottom", net:"X"},
+    {id:"by", kind:"track", points:[[5.6, -4], [5.6, 4]], width:.2, layer:"Bottom", net:"Y"}
+  ]};
+  const sCross = R.begin(bCross, new Map(), {net:"SIG", layer:"Top", start:[0, 0], mode:"push"});
+  const rCross = sCross.move([10, 0]);
+  assert.equal(rCross.status, "pushed", "cross-layer shove succeeds without false Top-head interference on Bottom");
+  sCross.cancel();
+});
+
+test("unnamed track (net:'') glosses without self-collision and check() honours selfOwner", () => {
+  const board = {kind:"pcb", items:[
+    {id:"u", kind:"track", points:[[0, 0], [2, 0], [2, 2], [4, 2], [4, 0], [6, 0]], width:.25, layer:"Top", net:""}
+  ]};
+  const plan = R.gloss(board, new Map(), {});
+  const m = plan.modify.find(x => x.id === "u");
+  assert.ok(m, "unnamed track wiggle is straightened");
+  assert.deepEqual(m.points, [[0, 0], [6, 0]]);
+  const W = R.world(board, new Map(), {}), rules = R.core.rulesFor(board, {});
+  const own = W.ownerById.get("u");
+  assert.equal(R.check(W, rules, {net:"", layer:"Top", width:.25, points:[[0, 0], [2, 0]], selfOwner:own}).ok, true);
+});
+
+test("gridRoute() avoids intermediate-layer copper under through-vias and rejects colliding terminals", () => {
+  const bInner = {kind:"pcb", items:[
+    {id:"a", kind:"pad", x:0, y:0, w:1, h:1, shape:"round", layer:"Top", net:"SIG"},
+    {id:"b", kind:"pad", x:10, y:0, w:1, h:1, shape:"round", layer:"Bottom", net:"SIG"},
+    {id:"wallTop", kind:"track", points:[[5, -8], [5, 8]], width:.4, layer:"Top", net:"X"},
+    {id:"inObs", kind:"track", points:[[2.5, -2], [2.5, 2]], width:1.2, layer:"Inner 1", net:"Y"}
+  ], outline:[[-4, -10], [14, -10], [14, 10], [-4, 10]]};
+  const r = R.route(bInner, new Map(), {net:"SIG", from:[0, 0], to:[10, 0], layers:["Top", "Bottom"], width:.25, method:"grid"});
+  assert.ok(r.ok, "gridRoute finds a valid via position avoiding Inner 1");
+  const W = R.world(bInner, new Map(), {}), rules = R.core.rulesFor(bInner, {});
+  for (const v of r.plan.add.filter(i => i.kind === "via")) {
+    assert.ok(R.core.viaClear(W, rules, W.nid("SIG"), "SIG", [v.x, v.y], v.diameter / 2, 0, 127, false), "via clears Inner 1");
+  }
+  // Terminal directly colliding with another net must fail gridRoute instead of being silently exempted
+  const bTerm = {kind:"pcb", items:[
+    {id:"a", kind:"pad", x:0, y:0, w:1, h:1, shape:"round", layer:"Top", net:"SIG"},
+    {id:"blk", kind:"pad", x:10, y:0, w:1, h:1, shape:"round", layer:"Top", net:"OTHER"}
+  ], outline:[[-4, -6], [14, -6], [14, 6], [-4, 6]]};
+  const rBad = R.route(bTerm, new Map(), {net:"SIG", from:[0, 0], to:[10, 0], layers:["Top"], width:.25, method:"grid"});
+  assert.equal(rBad.ok, false, "colliding terminal segment is not silently exempted");
+});
+
 test("dense 25k-object board: move() stays within the interactive budget", () => {
   retrySamples(measureDenseMoves, times => {
     const sorted = times.slice().sort((a, b) => a - b);

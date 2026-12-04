@@ -69,9 +69,10 @@ globalThis.AtriumMultiRoute = (() => {
       order.forEach((k, slot) => { const off = (slot - (starts.length - 1) / 2) * (pitch + SLACK); ends[k] = [r6(o.to[0] + nx * off), r6(o.to[1] + ny * off)]; });
     }
     const budget = finite(o.budgetMs) ? o.budgetMs : 400;
+    const shadowProject = work => o.project ? {...o.project, documents: (o.project.documents || []).map(d => d === board ? work : d)} : undefined;
     function attempt(sequence) {
       // A working copy: routed members become obstacles for the next one.
-      const work = {...board, items: board.items.slice()}, W = R.world(work, defs);
+      const work = {...board, items: board.items.slice()}, proj = shadowProject(work), W = R.world(work, defs, {rules: o.rules, project: proj});
       const members = [], add = [];
       let total = 0, routed = 0;
       for (const k of sequence) {
@@ -79,7 +80,7 @@ globalThis.AtriumMultiRoute = (() => {
         let r;
         try {
           r = R.route(work, defs, {from: s.at, to: ends[k], net: s.net, layer, width, method: "walkaround", fallback: false, budgetMs: budget,
-            walkBudgetMs: budget, world: W, rules: o.rules, project: o.project, makeId: idOf, removeLoops: false});
+            walkBudgetMs: budget, world: W, rules: o.rules, project: proj, makeId: idOf, removeLoops: false});
         } catch (e) { r = {ok: false, status: e.message}; }
         if (r.ok && r.plan) {
           R.apply(work, r.plan); R.updateWorld(W, r.plan, defs);
@@ -106,16 +107,16 @@ globalThis.AtriumMultiRoute = (() => {
       // The trunk leaves straight along the bus direction for a short lead before the router may bend it.
       const lead = Math.max(pitch, B / 2);
       if (ahead + lead + pitch >= len) return null;
-      const p0 = [r6(cx + dx * ahead), r6(cy + dy * ahead)], launch = [r6(p0[0] + dx * lead), r6(p0[1] + dy * lead)], work = {...board, items: board.items.slice()}, W = R.world(work, defs);
+      const p0 = [r6(cx + dx * ahead), r6(cy + dy * ahead)], launch = [r6(p0[0] + dx * lead), r6(p0[1] + dy * lead)], work = {...board, items: board.items.slice()}, proj = shadowProject(work), W = R.world(work, defs, {rules: o.rules, project: proj});
       let c;
       try {
         c = R.route(work, defs, {from: launch, to: [o.to[0], o.to[1]], net: "", layer, width: B, method: "walkaround", fallback: false, budgetMs: budget * 2,
-          walkBudgetMs: budget * 2, world: W, rules: o.rules, project: o.project, removeLoops: false});
+          walkBudgetMs: budget * 2, world: W, rules: o.rules, project: proj, removeLoops: false});
       } catch { return null; }
       const routed = c.ok && c.plan?.add?.[0]?.points;
       if (!routed || routed.length < 2) return null;
       const centre = [p0, ...routed];
-      const add = [], members = [], idOf = o.makeId || (() => globalThis.Atrium?.id?.() || "mr" + Math.random().toString(36).slice(2));
+      const add = [], members = [], trunkEnds = new Array(starts.length), idOf = o.makeId || (() => globalThis.Atrium?.id?.() || "mr" + Math.random().toString(36).slice(2));
       const ul = Math.hypot(centre[1][0] - centre[0][0], centre[1][1] - centre[0][1]);
       const u = [(centre[1][0] - centre[0][0]) / ul, (centre[1][1] - centre[0][1]) / ul], nn = [-u[1], u[0]];
       for (const [slot, k] of order.entries()) {
@@ -128,7 +129,7 @@ globalThis.AtriumMultiRoute = (() => {
         const pts = [starts[k].at, entry, ...path].map(q => [r6(q[0]), r6(q[1])]).filter((q, i, l) => !i || Math.hypot(q[0] - l[i - 1][0], q[1] - l[i - 1][1]) > 1e-9);
         if (R.core.simplify) { const sp = R.core.simplify(pts); if (sp.length >= 2) pts.splice(0, pts.length, ...sp); }
         add.push({id: idOf(), kind: "track", points: pts, width, layer, net: starts[k].net});
-        ends[k] = pts[pts.length - 1];
+        trunkEnds[k] = pts[pts.length - 1];
       }
       R.apply(work, {add}); R.updateWorld(W, {add}, defs);
       let total = 0;

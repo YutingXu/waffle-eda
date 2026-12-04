@@ -4292,6 +4292,7 @@
   "status.net_highlight_cleared": "Net highlight cleared.",
   "status.no_automatic_fix_for_this_violation_explain_show": "No automatic fix for this violation. Explain shows the rule and the measured value.",
   "status.no_change": "No change",
+  "status.no_other_copper_layer_is_allowed_for_routing": "No other copper layer is allowed for routing.",
   "status.no_track_there_click_on_a_track": "No track there. Click on a track.",
   "status.no_width_or_gap_steps_to_smooth": "No width or gap steps to smooth.",
   "status.nothing_to_move": "Nothing to move.",

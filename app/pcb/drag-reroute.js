@@ -108,7 +108,7 @@ globalThis.AtriumDragReroute = (() => {
     if (!board || board.kind && board.kind !== "pcb") throw Error("Open a PCB layout to drag components.");
     if (partIds && !Array.isArray(partIds) && !(partIds instanceof Set) && typeof partIds === "object") { o = partIds; partIds = o.ids || []; }
     const t0 = now(), cfg = settings(o);
-    const W = C.worldFor(board, defs, o), rules = C.rulesFor(board, o.rules, o.project), sc = W.scene;
+    const W = C.worldFor(board, defs, o), rules = C.rulesFor(board, o.rules, o.project, defs), sc = W.scene;
     sc.reset(); W.n = W.nPersist;
     const pn0 = W.pn, ids = new Set(partIds || []);
     const routeMode = C.MODES.includes(o.mode) ? o.mode : "walkaround";
@@ -405,7 +405,7 @@ globalThis.AtriumDragReroute = (() => {
       // Blocked at this depth: re-route further back, to the first fixed point (more room to move in).
       if (!r.path && !r.timedOut) {
         const deeper = cutFor(c, Infinity);
-        if (now() < deadline - 0.2 && (deeper.next > c.cut.next || deeper.v > c.cut.v && c.cut.v >= 0)) { c.cut = deeper; r = attempt(c, ctx, deadline, final); }
+        if (now() < deadline - 0.2 && (deeper.next > c.cut.next || deeper.v > c.cut.v && c.cut.v >= 0)) { c.cut = deeper; rebuild(); r = attempt(c, ctx, deadline, final); }
       }
       if (r.timedOut && !final) return false;
       if (r.path) {
@@ -450,7 +450,7 @@ globalThis.AtriumDragReroute = (() => {
         const flip = dist(A[0], a) + dist(B[0], b) > dist(B[0], a) + dist(A[0], b);
         const LP = flip ? B : A, LN = flip ? A : B;
         pathP = C.simplify([...(sp || [p.start]), ...LP, p.cut.at]); pathN = C.simplify([...(sn || [n.start]), ...LN, n.cut.at]);
-        ok = routeMode === "ignore" || (!C.pathHit(cP, pathP, true) && !C.pathHit(cN, pathN, true) && polyDist(pathP, pathN) - u.w >= clr - 1e-6);
+        ok = routeMode === "ignore" || (!C.pathHit(cP, pathP, true) && !C.pathHit(cN, pathN, true) && polyDist(pathP, pathN) - u.w >= Math.max(clr, u.minGap || 0) - 1e-6);
       }
       if (!ok) {
         if (now() >= deadline && !final) return false;
@@ -667,7 +667,7 @@ globalThis.AtriumDragReroute = (() => {
       if (!bus.records.length) return out;
       const moved = {...board, items:board.items.map(i => origin.has(i.id) && origin.get(i.id) ? {...i, x:origin.get(i.id)[0] + dx, y:origin.get(i.id)[1] + dy} : i)};
       for (const rec of bus.records) {
-        try { const r = BR.reroutePlan(moved, defs, rec); if (r?.r?.plan) out.push({rec, add:r.r.plan.add || [], modify:r.r.plan.modify || [], remove:r.remove || rec.ids || []}); } catch { /* the members re-route one by one */ }
+        try { const r = BR.reroutePlan(moved, defs, rec, {project: o.project, rules: o.rules}); if (r?.r?.plan) out.push({rec, add:r.r.plan.add || [], modify:r.r.plan.modify || [], remove:r.remove || rec.ids || [], hops:r.r.plan.hops ?? r.r.hops}); } catch { /* the members re-route one by one */ }
       }
       return out;
     }
@@ -751,7 +751,11 @@ globalThis.AtriumDragReroute = (() => {
         const it = W.owners[k].item;
         if (g.kind === "track") modify.push({id:it.id, points:pts6(g.points)}); else modify.push({id:it.id, x:r6(g.x), y:r6(g.y)});
       }
-      for (const b of buses) { remove.push(...b.remove.filter(id => board.items.some(i => i.id === id))); add.push(...b.add); modify.push(...b.modify); }
+      for (const b of buses) {
+        remove.push(...b.remove.filter(id => board.items.some(i => i.id === id)));
+        add.push(...b.add); modify.push(...b.modify);
+        try { BR.updateRecord?.(board, b.rec, b.add, b.hops); } catch { /* optional */ }
+      }
       // The moved objects, so the plan also stands on its own (headless use).
       for (const [id, at] of origin) {
         if (at) modify.push({id, x:r6(at[0] + dx), y:r6(at[1] + dy)});
@@ -800,11 +804,28 @@ globalThis.AtriumDragReroute = (() => {
       cancel() { finish(); last = null; },
       // The parts changed footprint mid-drag (flipped): start again on the new geometry at the same offset.
       restart(board2 = board, defs2 = defs) {
-        const delta = last ? [last.dx, last.dy] : [0, 0];
-        finish();
-        const next = dragSession(board2, defs2, [...ids], {...o, world:undefined, revision:undefined, cap, dragMode:cfg.mode, shift:shiftHeld});
-        for (const k of ["move", "flush", "commit", "cancel", "restart", "setShift", "setEnabled", "setMaxConnections", "preview"]) api[k] = next[k];
+        if (!alive) throw Error("This drag session has ended.");
+        const delta = last ? [last.dx, last.dy] : [0, 0], byId = new Map(board2.items.map(i => [i.id, i])), saved = [];
+        const put = (it, k, v) => { saved.push([it, k, it[k]]); it[k] = v; };
+        for (const [id, at] of origin) { const it = byId.get(id); if (it && at) { put(it, "x", at[0]); put(it, "y", at[1]); } }
+        for (const [id, pts] of trackFrom) { const it = byId.get(id); if (it) put(it, "points", pts.map(p => [p[0], p[1]])); }
+        for (const c of conns) {
+          const part = c.pad && byId.get(c.pad.part), pad = part && defs2.get(part.def)?.footprint?.pads?.find(p => String(p.number) === String(c.pad.number));
+          if (!pad) continue;
+          const layer = globalThis.AtriumPCBAppearance?.padLayer ? AtriumPCBAppearance.padLayer(part, pad) : (pad.layer || (pad.drill > 0 ? "Multi" : part.layer || "Top"));
+          if (layer !== "Multi" && layer !== c.layer) continue;
+          const first = c.items[0], it = byId.get(first.item.id) || first.item;
+          const pts = it.points.map(p => [p[0], p[1]]);
+          pts[first.rev ? pts.length - 1 : 0] = globalThis.Atrium.world([pad.x, pad.y], part);
+          put(it, "points", pts);
+        }
+        finish(); last = null;
+        let next;
+        try { next = dragSession(board2, defs2, [...ids], {...o, world:undefined, revision:undefined, cap, dragMode:cfg.mode, shift:shiftHeld}); }
+        finally { for (let k = saved.length - 1; k >= 0; k--) saved[k][0][saved[k][1]] = saved[k][2]; RT.invalidate(board2); }
+        for (const k of ["move", "flush", "commit", "cancel", "restart", "setShift", "setEnabled", "setMaxConnections", "preview", "lengthLabels"]) api[k] = next[k];
         Object.defineProperty(api, "state", {get:() => next.state, configurable:true, enumerable:true});
+        Object.defineProperty(api, "alive", {get:() => next.alive, configurable:true, enumerable:true});
         api.world = next.world;
         return next.move(delta);
       },

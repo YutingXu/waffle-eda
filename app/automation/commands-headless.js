@@ -315,15 +315,18 @@ globalThis.AtriumCommandsHeadless = (() => {
     diffpair_gloss: {run(p, a) {
       const D = need("AtriumDiffPair", "pcb/diffpair.js"), R = need("AtriumRouter", "pcb/router.js"), doc = docOf(p, a, "pcb");
       const plan = D.gloss(doc, defsOf(p), {ids: targets(doc, a), transition: a.transition || "mitered", project: p});
-      if (plan.modify.length || plan.add.length) R.apply(doc, plan);
+      if (plan.modify.length || plan.add.length) { R.apply(doc, plan); R.invalidate(doc); }
       return {document_id: doc.id, modified: plan.modify.length, added: plan.add.length};
     }},
     diffpair_retrace: {run(p, a) {
       const D = need("AtriumDiffPair", "pcb/diffpair.js"), R = need("AtriumRouter", "pcb/router.js"), doc = docOf(p, a, "pcb");
       if (a.gap_mode === "custom" && !(a.gap > 0)) fail("Give a gap for gap_mode custom.");
-      const plan = D.retrace(doc, defsOf(p), {ids: targets(doc, a), gapMode: a.gap_mode || "preferred", gap: a.gap, transition: a.transition || "mitered", project: p});
+      const o = {ids: targets(doc, a, {required: !a.pair}), gapMode: a.gap_mode || "preferred", gap: a.gap, transition: a.transition || "mitered", project: p};
+      if (a.width > 0) o.width = a.width;
+      if (a.pair) o.pair = a.pair;
+      const plan = D.retrace(doc, defsOf(p), o);
       if (!plan.ok) fail("Retrace refused: " + (plan.failed?.[0]?.reason || "clearance") + ".");
-      if (plan.modify.length || plan.add.length) R.apply(doc, plan);
+      if (plan.modify.length || plan.add.length) { R.apply(doc, plan); R.invalidate(doc); }
       return {document_id: doc.id, runs: plan.runs, gap: round(plan.gap), modified: plan.modify.length, added: plan.add.length};
     }},
     route_tabs: {run(p, a) {

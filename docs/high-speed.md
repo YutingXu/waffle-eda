@@ -75,7 +75,7 @@ its delay includes that part.
   Propagation Delay, Matched Lengths and Matched Delays rules with these scopes are checked per
   xSignal.
 
-![xSignals Wizard](images/high-speed-xsignals-wizard.png)
+![xSignals Wizard open on the i.MX8M Mini SoM, classifying 73 LPDDR4 paths from U1 (SoC) to U2 (DRAM) including clock paths through series resistors R21 and R22](images/high-speed-xsignals-wizard.png)
 
 ## Matching in time
 
@@ -122,7 +122,7 @@ The Return Path rule checks the reference plane under every track in its scope. 
 Each violation says how to fix it. For a missing stitching via, it proposes a free site for a
 via of the reference net.
 
-![Return Path violations](images/high-speed-return-path.png)
+![Return Path DRC markers on the UltraScale+ Module where LVDS_S2_D8_P/N cross a Mid-Layer 3 plane split and US_HDMI_CLK_P/N vias change layers, with violation details in Messages](images/high-speed-return-path.png)
 
 ## Parallel Segment
 
@@ -157,7 +157,7 @@ and phase tuning, and auto-tuning of a whole group.
 - **xSignal targets.** Tuning a net that belongs to an xSignal targets the path. The gauge reads
   the whole path length.
 
-![Tuning sleeve](images/high-speed-tuning-sleeve.png)
+![Interactive length tuning on the TV070WXM Display HAT showing the dashed tuning sleeve, tinted used zone, accordion pattern and live length/delay gauge on a MIPI DSI lane](images/high-speed-tuning-sleeve.png)
 
 ## MCP
 
@@ -169,3 +169,11 @@ and phase tuning, and auto-tuning of a whole group.
 | `field_solve` | Solves any cross-section, or one from the stack-up (`layer`); `target` synthesizes a width |
 | `constraints` | Its `tab: "xsignals"` lists paths with path length, delay, match group and topology |
 | `run_drc` | Reports Routing Topology, Parallel Segment, Return Path and xSignal-scoped rules |
+
+## Board credits
+
+Screenshots in this guide use open-hardware designs:
+
+- **i.MX8M Mini SoM** — Arman Arvand, [ArmanArvand/iMX8M_mini_Ref_Hardware_AAR](https://github.com/ArmanArvand/iMX8M_mini_Ref_Hardware_AAR) (MIT License)
+- **UltraScale+ Module** — Antmicro, [antmicro/ultrascale-plus-processing-module](https://github.com/antmicro/ultrascale-plus-processing-module) (Apache-2.0)
+- **TV070WXM Display HAT** — Scandent LLC, [ScandentLLC/tv070wxm-hat](https://github.com/ScandentLLC/tv070wxm-hat) (CC0-1.0)

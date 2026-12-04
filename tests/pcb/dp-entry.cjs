@@ -94,6 +94,52 @@ test("a pair that arrives crossed says so", () => {
   assert.ok(r.notes.some(n => /arrive crossed/.test(n)), r.notes.join(" | "));
 });
 
+test("pad entry triggers when centreline reaches eb.c0 but end fans clip an adjacent pad", () => {
+  // Start pads 1 mm apart; end pads 1 mm apart so eb.c0 sits at x=19.75 where the coupled
+  // centreline reaches cleanly, while an adjacent pad beside ep's end fan clips a full-width
+  // (0.35 mm) fan but clears a necked-down (0.20 mm) fan.
+  const board = {kind:"pcb", items:[
+    {id:"sp", kind:"pad", x:0, y:-.5, w:.6, h:.6, shape:"round", layer:"Top", net:"USB_P"},
+    {id:"sn", kind:"pad", x:0, y:.5, w:.6, h:.6, shape:"round", layer:"Top", net:"USB_N"},
+    {id:"ep", kind:"pad", x:20, y:-.5, w:.4, h:.24, shape:"rect", layer:"Top", net:"USB_P"},
+    {id:"en", kind:"pad", x:20, y:.5, w:.4, h:.24, shape:"rect", layer:"Top", net:"USB_N"},
+    // Placed right above ep's fan: bottom edge at y=-0.84, x in [19.8, 20.2].
+    // Distance from ep (y=-0.5) to y=-0.84 is 0.34 mm:
+    //   at width=0.35 (hw=0.175): gap = 0.165 < 0.20 (clips full-width fan)
+    //   at width=0.20 (hw=0.10):  gap = 0.240 >= 0.20 (clears necked-down fan)
+    // Meanwhile coupled centreline at eb.c0=(19.75, 0) has hw=0.425 => top edge y=-0.425, distance to y=-0.84 is 0.415 >= 0.20!
+    {id:"blk", kind:"pad", x:20, y:-.96, w:.4, h:.24, shape:"rect", layer:"Top", net:"GND"}
+  ], outline:[[-3, -8], [26, -8], [26, 11], [-3, 11]]};
+  const s = DP.begin(board, new Map(), {net:"USB_P", layer:"Top", start:[0, -.5], width:.35, gap:.15, minWidth:.2, minGap:.15, rules:{clearance:.2}, autoShrink:false, maxUncoupled:3});
+  const r = s.move([20, -.5]);
+  assert.equal(r.status, "ok", JSON.stringify(r.notes));
+  assert.ok(r.reached, "reaches pads via necked-down pad entry");
+  assert.ok(r.entry && r.entry.width < .35 - 1e-9, "necked down end fan: " + JSON.stringify(r.entry));
+  const blk = board.items.find(i => i.id === "blk");
+  for (const piece of r.preview) assert.ok(trackToPad(piece.points, piece.width, blk) >= .2 - 1e-6, "clears adjacent pad");
+});
+
+test("pad entry accounts for start-breakout uncoupled length against maxUncoupled", () => {
+  // Start pads at y=±1.0 (large start breakout ~1.06 mm uncoupled each side); with maxUncoupled=1.5
+  // only ~0.44 mm remains for the QFN pad entry, which needs > 0.7 mm — so padEntry must not exceed the total cap.
+  const board = qfn();
+  board.items[0].y = -1.0; board.items[1].y = 1.0;
+  const s = DP.begin(board, new Map(), {...RULE, start:[0, -1.0], maxUncoupled:1.5});
+  const r = s.move([20, 0]);
+  assert.ok(!r.entry || r.uncoupledOk, "pad entry must respect remaining maxUncoupled budget: uncoupled=" + r.uncoupled);
+  assert.ok(!r.reached, "exceeding total maxUncoupled refuses pad entry");
+});
+
+test("rounded fan fillets are vetoed when they would clip an adjacent pad", () => {
+  const board = qfn();
+  const s = DP.begin(board, new Map(), {...RULE, maxUncoupled:2, transition:"rounded"});
+  const r = s.move([20, 0]);
+  assert.equal(r.status, "ok", JSON.stringify(r.notes));
+  assert.ok(r.reached);
+  for (const piece of r.preview) for (const pad of board.items.filter(i => i.kind === "pad" && i.shape === "rect" && i.net !== piece.net))
+    assert.ok(trackToPad(piece.points, piece.width, pad) >= .2 - 1e-6, "rounded fan clears " + pad.net);
+});
+
 let failed = 0;
 for (const c of cases) {
   try { c.run(); console.log("PASS " + c.name); }

@@ -135,9 +135,16 @@ def tools(T, edit, author, page):
                      layer_changes={"type": "array", "maxItems": 16, "items": {"type": "object", "additionalProperties": False, "required": ["after", "layer"], "properties": {
                          "after": {"type": "integer", "minimum": 0, "maximum": 63}, "layer": {"type": "string", "maxLength": 64}, "pattern": {"enum": ["staggered", "inline"]}}}},
                      conflict={"enum": ["walkaround", "push", "hug", "stop", "ignore"]}, corner={"enum": ["45", "45arc", "90", "90arc", "any"]},
+                     arc_radius={"type": "number", "exclusiveMinimum": 0, "maximum": 50, "description": "Minimum arc radius (mm) for 45arc and 90arc corners."},
                      width={"type": "number", "exclusiveMinimum": 0, "maximum": 10}, gap={"type": "number", "minimum": 0, "maximum": 10}, via_pattern={"enum": ["staggered", "inline"]},
+                     neck_at={"type": "array", "maxItems": 32, "items": {"type": "integer", "minimum": -1, "maximum": 63},
+                              "description": "Toggle neck-down (minimum width and gap) after each listed waypoint index (-1 starts necked down)."},
                      swap_pins={"type": "boolean", "description": "Swap swap-equivalent destination pins to remove crossings (default true)."},
                      tune={"type": "boolean", "description": "Tune the group to its matched-length tolerance after routing (default false)."},
+                     target={"type": "number", "exclusiveMinimum": 0, "maximum": 10000, "description": "Explicit target length (mm) for readout and tuning."},
+                     tolerance={"type": "number", "exclusiveMinimum": 0, "maximum": 100, "description": "Matched-length tolerance (mm) for readout and tuning."},
+                     hop_targets={"type": "array", "maxItems": 16, "items": {"type": "number", "exclusiveMinimum": 0, "maximum": 10000},
+                                  "description": "Per-hop target lengths (mm) for fly-by tuning."},
                      require_finish={"type": "boolean", "description": "Refuse unless the bus reaches its destination pads."},
                      time_limit_ms={"type": "integer", "minimum": 50, "maximum": 30000}, **author), ["waypoints"], "edit"))
     T[:] = out

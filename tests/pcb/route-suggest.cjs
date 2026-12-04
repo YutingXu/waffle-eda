@@ -342,6 +342,76 @@ test("habits learn from hand-routed plans: layers, directions, corners, vias, pa
   assert.match(lines, /Learned from 1 route/); assert.match(lines, /Top 100%/);
 });
 
+test("tune() resets amplitude across signs and chamfers 45° corners when !ortho", () => {
+  const {d, defs} = board();
+  // Block sign = +1 (y > 15) with an obstacle track so tune() must use sign = -1 at full amplitude.
+  d.items.push({id: "blk", kind: "track", layer: "Top", width: 0.4, net: "OTHER", points: [[8, 15.6], [32, 15.6]]});
+  const W = E.world(d, defs, {});
+  const rules = R.core.rulesFor(d, {}, null, defs);
+  const ctx = R.core.makeContext(W, rules, {layer: "Top", hw: 0.125, net: W.nid("SIG"), netName: "SIG"});
+  const out = E.tune(ctx, W, {}, [[5, 15], [35, 15]], 4.0, 0.125, false);
+  assert.ok(out && out.length > 4, "meander placed on clear negative side");
+  assert.ok(E.pathLength(out) >= 30 + 3.9, "length increased into target band: " + E.pathLength(out));
+  // Verify no 90° interior corners (every turn <= 50°).
+  for (let i = 1; i < out.length - 1; i++) {
+    const a1 = Math.atan2(out[i][1] - out[i - 1][1], out[i][0] - out[i - 1][0]);
+    const a2 = Math.atan2(out[i + 1][1] - out[i][1], out[i + 1][0] - out[i][0]);
+    let turn = Math.abs(a2 - a1); if (turn > Math.PI) turn = 2 * Math.PI - turn;
+    assert.ok(turn < Math.PI / 3, "chamfered 45° corner instead of 90°: " + (turn * 180 / Math.PI).toFixed(1) + "°");
+  }
+});
+
+test("route-suggest guards partial accept on push suggestions and validates shoved copper against full board", () => {
+  const d = {kind: "pcb", outline: [[-2, -6], [14, -6], [14, 6], [-2, 6]], items: [
+    {id: "p1", kind: "pad", x: 0, y: 0, w: 1, h: 1, shape: "round", layer: "Top", net: "A"},
+    {id: "p2", kind: "pad", x: 10, y: 0, w: 1, h: 1, shape: "round", layer: "Top", net: "A"},
+    {id: "sh", kind: "track", layer: "Top", width: 0.25, net: "B", points: [[5, -4], [5, 4]]},
+    // An obstacle on the full board that the fake shoved path collides with:
+    {id: "farObs", kind: "pad", x: 5, y: 2, w: 1, h: 1, shape: "round", layer: "Top", net: "C"}
+  ]};
+  const defs = new Map();
+  let rev = 1, lastInfo = "";
+  const prevHost = globalThis.AtriumNavHost;
+  globalThis.AtriumNavHost = {
+    doc: () => d, defs: () => defs, revision: () => rev, project: () => null, tool: () => "route",
+    activeLayer: () => "Top", view: () => ({scale: () => 10}), redrawOverlay: () => {},
+    info: m => { lastInfo = m; }, edit: fn => { fn(); rev++; }
+  };
+  try {
+    const pushAlt = {kind: "shove", label: "Push aside", legs: [{layer: "Top", width: 0.25, points: [[0, 0], [5, 0], [10, 0]]}], vias: [],
+      modify: [{id: "sh", points: [[5, -4], [5, 2], [5, 4]]}], length: 10, viaCount: 0, bends: 0, layers: ["Top"]};
+    RS._state.query = {net: "A", from: [0, 0], to: [10, 0], fromLayer: "Top", doc: d, rev};
+    RS._state.result = {ok: true, alternatives: [pushAlt], net: "A"};
+    RS._state.index = 0; RS._state.key = "test-push";
+    // Partial accept ("word") must be guarded on push suggestions.
+    assert.equal(RS.accept("word"), true);
+    assert.equal(rev, 1, "word accept did not prematurely modify board on push suggestion");
+    assert.match(lastInfo, /whole/i);
+    // Full accept must validate shoved copper against full board and reject collision with farObs.
+    assert.equal(RS.accept("all"), true);
+    assert.equal(rev, 1, "full accept rejected invalid shove colliding with farObs");
+    assert.match(lastInfo, /out of date/i);
+  } finally {
+    RS.dismiss();
+    globalThis.AtriumNavHost = prevHost;
+  }
+});
+
+test("route-habits: importText rejects invalid JSON format and neck-down compares against main track width", () => {
+  assert.throws(() => HB.importText("{}"), /not a Waffle routing habits file/i);
+  assert.throws(() => HB.importText('{"format":"other","routes":5}'), /not a Waffle routing habits file/i);
+  const defs = new Map([["fp", {id: "fp", footprint: {pads: [{number: "1", x: 0, y: 0, w: 0.3, h: 0.3, layer: "Top"}]}}]]);
+  const d = {kind: "pcb", items: [{id: "u1", kind: "part", def: "fp", ref: "U1", x: 0, y: 0, angle: 0, layer: "Top", pinNets: {1: "SIG"}}]};
+  const p = HB.empty();
+  // Main segment 0.5 mm + necked segment 0.15 mm entering 0.3 mm pad:
+  HB.observeInto(p, d, defs, {add: [
+    {kind: "track", layer: "Top", width: 0.15, net: "SIG", points: [[0, 0], [1, 0]]},
+    {kind: "track", layer: "Top", width: 0.5, net: "SIG", points: [[1, 0], [10, 0]]}
+  ]});
+  assert.equal(p.classes.Default.neck.seen, 1, "small pad relative to main track width is seen");
+  assert.equal(p.classes.Default.neck.necked, 1, "narrow entry segment is counted as necked down");
+});
+
 globalThis.__testDone = (async () => {
   for (const [name, fn] of tests) {
     try { await fn(); console.log("ok   " + name); }

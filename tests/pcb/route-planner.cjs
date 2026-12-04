@@ -149,6 +149,30 @@ test("headless ops: plan leaves the project; proposal changes the working copy",
   assert.ok(work.documents[0].items.some(i => i.kind === "polygon"));
 });
 
+test("mergeVias skips illegal merges that violate clearance and updates interior vertices cleanly", () => {
+  // Illegal merge: moving track from v2 to v1 would cross an obstacle pad of another net.
+  const bBad = {kind: "pcb", outline: [[-2, -4], [12, -4], [12, 4], [-2, 4]], items: [
+    {id: "v1", kind: "via", x: 2, y: 0, diameter: 0.6, drill: 0.3, layer: "Multi", net: "A"},
+    {id: "v2", kind: "via", x: 2.4, y: 0, diameter: 0.6, drill: 0.3, layer: "Multi", net: "A"},
+    {id: "obs", kind: "pad", x: 1.9, y: 0.8, w: 0.6, h: 0.6, shape: "round", layer: "Top", net: "B"},
+    {id: "t1", kind: "track", layer: "Top", width: 0.25, net: "A", points: [[2.4, 0], [2.4, 3]]}
+  ]};
+  const mBad = RP.mergeVias(bBad, new Set(["obs"]), null, new Map());
+  assert.equal(mBad, 0, "skips merge when relocated segment would violate clearance");
+  assert.equal(bBad.items.filter(i => i.kind === "via").length, 2);
+
+  // Legal merge with interior vertex at v2: updates interior vertex and simplifies collinear points.
+  const bOk = {kind: "pcb", outline: [[-2, -4], [12, -4], [12, 4], [-2, 4]], items: [
+    {id: "v1", kind: "via", x: 2, y: 0, diameter: 0.6, drill: 0.3, layer: "Multi", net: "A"},
+    {id: "v2", kind: "via", x: 2.4, y: 0, diameter: 0.6, drill: 0.3, layer: "Multi", net: "A"},
+    {id: "t1", kind: "track", layer: "Top", width: 0.25, net: "A", points: [[0, 0], [2.4, 0], [6, 0]]}
+  ]};
+  const mOk = RP.mergeVias(bOk, new Set(), null, new Map());
+  assert.equal(mOk, 1, "merges close same-net vias when clear");
+  assert.equal(bOk.items.filter(i => i.kind === "via").length, 1);
+  assert.deepEqual(bOk.items.find(i => i.id === "t1").points, [[0, 0], [6, 0]], "interior vertex updated and simplified");
+});
+
 let failed = 0;
 for (const t of tests) {
   try { t.fn(); console.log("ok   " + t.name); }

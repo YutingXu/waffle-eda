@@ -617,7 +617,7 @@
    "sources": [
     "index.html",
     "pcb/bus-route.js registerAction",
-    "pcb/bus-route.js"
+    "lazy.js"
    ],
    "status": "command",
    "target": "length_tune"

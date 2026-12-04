@@ -83,12 +83,78 @@ globalThis.AtriumRoutePlanner = (() => {
     return nets ? all.filter(a => nets.has(a.net)) : all;
   }
 
+  function simplifyPts(pts) {
+    const out = [];
+    for (const p of pts) {
+      if (out.length && Math.hypot(p[0] - out[out.length - 1][0], p[1] - out[out.length - 1][1]) < 1e-9) continue;
+      while (out.length >= 2) {
+        const a = out[out.length - 2], b = out[out.length - 1];
+        const ux = b[0] - a[0], uy = b[1] - a[1], vx = p[0] - b[0], vy = p[1] - b[1];
+        const c = ux * vy - uy * vx, s = Math.hypot(ux, uy) * Math.hypot(vx, vy);
+        if (Math.abs(c) <= 1e-9 * s + 1e-14) out.pop(); else break;
+      }
+      out.push(p);
+    }
+    if (out.length === 1 && pts.length > 1) out.push(pts[pts.length - 1]);
+    return out;
+  }
+  function segmentClearFallback(doc, defs, project, t, pts) {
+    const G = globalThis.AtriumGeometry, A = globalThis.Atrium, app = globalThis.AtriumPCBAppearance;
+    if (!G) return true;
+    const pt2 = G.pointSegmentDistanceSquared, seg2 = G.segmentDistanceSquared;
+    const hw = (t.width || 0) / 2, li = app?.index?.(t.layer) ?? -1;
+    let clr = 0.2;
+    try { const r = globalThis.AtriumRules?.query?.(doc, "clearance", {net: t.net, layer: t.layer, project}); if (Number.isFinite(r?.gap ?? r?.value ?? r?.min)) clr = r.gap ?? r.value ?? r.min; } catch { /* default */ }
+    if (Array.isArray(doc.outline) && doc.outline.length >= 3 && G.inRingAt) {
+      for (const p of pts) if (!G.inRingAt(p[0], p[1], doc.outline)) return false;
+    }
+    const segHitsCircle = (cx, cy, rad) => {
+      const lim = hw + rad + clr - 1e-6;
+      for (let i = 1; i < pts.length; i++) if (pt2(cx, cy, pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1]) < lim * lim) return true;
+      return false;
+    };
+    for (const o of doc.items) {
+      if (o === t) continue;
+      if (o.kind === "track" && o.layer === t.layer && o.net !== t.net && Array.isArray(o.points) && o.points.length > 1) {
+        const lim = hw + (o.width || 0) / 2 + clr - 1e-6;
+        for (let i = 1; i < pts.length; i++) for (let j = 1; j < o.points.length; j++)
+          if (seg2(pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1], o.points[j - 1][0], o.points[j - 1][1], o.points[j][0], o.points[j][1]) < lim * lim) return false;
+      } else if (o.kind === "via" && o.net !== t.net) {
+        const sp = app?.copperSpan?.(o);
+        if (sp && li >= 0 && (li < sp[0] || li > sp[1])) continue;
+        if (segHitsCircle(o.x, o.y, (o.diameter || 0.6) / 2)) return false;
+      } else if (o.kind === "pad" && o.net !== t.net) {
+        const lay = app?.padLayer ? app.padLayer(null, o) : (o.layer || (o.drill > 0 ? "Multi" : "Top"));
+        if (lay !== "Multi" && lay !== t.layer) continue;
+        if (segHitsCircle(o.x, o.y, Math.max(o.w || o.diameter || 0, o.h || o.diameter || 0) / 2)) return false;
+      } else if (o.kind === "part" && defs && A?.world) {
+        const fp = defs.get(o.def)?.footprint; if (!fp?.pads) continue;
+        for (const pad of fp.pads) {
+          const pn = o.pinNets?.[pad.number] ?? pad.net ?? "";
+          if (pn === t.net && pn) continue;
+          const lay = app?.padLayer ? app.padLayer(o, pad) : (pad.layer || (pad.drill > 0 ? "Multi" : o.layer || "Top"));
+          if (lay !== "Multi" && lay !== t.layer) continue;
+          const c = A.world([pad.x, pad.y], o);
+          if (segHitsCircle(c[0], c[1], Math.max(pad.w || pad.diameter || 0, pad.h || pad.diameter || 0) / 2)) return false;
+        }
+      }
+    }
+    return true;
+  }
+
   // Two new vias of one net closer than the hole-to-hole rule (the router can drop a second
-  // via next to the first): keep the earlier one and move the other's track ends onto it.
-  function mergeVias(doc, keepIds, project) {
+  // via next to the first): keep the earlier one and move the other's track vertices onto it
+  // when every relocated segment stays clear.
+  function mergeVias(doc, keepIds, project, defs) {
     let gap = 0.254;
     try { const r = globalThis.AtriumRules?.query?.(doc, "holeToHole", {project}); if (Number.isFinite(r?.gap)) gap = r.gap; } catch { /* default */ }
     const vias = doc.items.filter(i => i.kind === "via" && !keepIds.has(i.id) && i.net), gone = new Set();
+    const R = globalThis.AtriumRouter, C = R?.core;
+    let W = null, rules = null;
+    if (R && C) {
+      try { rules = C.rulesFor(doc, {}, project, defs); W = C.buildWorld(doc, defs, !!rules.holes); } catch { W = null; rules = null; }
+    }
+    const degenerate = pts => !pts || pts.length < 2 || (pts.length === 2 && Math.hypot(pts[0][0] - pts[1][0], pts[0][1] - pts[1][1]) < 1e-6);
     let merged = 0;
     for (let i = 0; i < vias.length; i++) {
       const a = vias[i]; if (gone.has(a.id)) continue;
@@ -96,14 +162,39 @@ globalThis.AtriumRoutePlanner = (() => {
         const b = vias[j];
         if (gone.has(b.id) || b.net !== a.net || (b.fromLayer || a.fromLayer) && (b.fromLayer !== a.fromLayer || b.toLayer !== a.toLayer)) continue;
         if (Math.hypot(a.x - b.x, a.y - b.y) - (+a.drill || 0) / 2 - (+b.drill || 0) / 2 >= gap - 1e-6) continue;
+        const edits = [];
+        let legal = true;
         for (const t of doc.items) {
-          if (t.kind !== "track" || t.net !== a.net || keepIds.has(t.id)) continue;
-          for (const k of [0, t.points.length - 1]) if (Math.hypot(t.points[k][0] - b.x, t.points[k][1] - b.y) < 1e-6) t.points[k] = [a.x, a.y];
+          if (t.kind !== "track" || t.net !== a.net || keepIds.has(t.id) || !Array.isArray(t.points) || t.points.length < 2) continue;
+          let hit = false;
+          const moved = t.points.map(p => {
+            if (Math.hypot(p[0] - b.x, p[1] - b.y) < 1e-6) { hit = true; return [a.x, a.y]; }
+            return [p[0], p[1]];
+          });
+          if (!hit) continue;
+          const simp = C?.simplify ? C.simplify(moved) : simplifyPts(moved);
+          const pts = degenerate(simp) ? null : simp;
+          if (pts) {
+            if (W && rules) {
+              const res = R.check(W, rules, {net: t.net, layer: t.layer, width: t.width, points: pts, selfOwner: W.ownerById.get(t.id)});
+              if (!res.ok || !pts.every(p => C.insideOutline(W, p[0], p[1]))) { legal = false; break; }
+            } else if (!segmentClearFallback(doc, defs, project, t, pts)) { legal = false; break; }
+          }
+          edits.push({t, pts, fallback: simp});
+        }
+        if (!legal) continue;
+        for (const e of edits) e.t.points = e.pts || e.fallback;
+        if (W) {
+          try {
+            const remove = [b.id, ...edits.filter(e => !e.pts).map(e => e.t.id)];
+            const modify = edits.filter(e => e.pts).map(e => ({id: e.t.id, points: e.pts}));
+            R.updateWorld(W, {remove, modify, add: []}, defs);
+          } catch { /* world refresh optional */ }
         }
         gone.add(b.id); merged++;
       }
     }
-    if (gone.size) doc.items = doc.items.filter(i => !gone.has(i.id) && !(i.kind === "track" && !keepIds.has(i.id) && i.points.length === 2 && Math.hypot(i.points[0][0] - i.points[1][0], i.points[0][1] - i.points[1][1]) < 1e-6));
+    if (gone.size) doc.items = doc.items.filter(i => !gone.has(i.id) && !(i.kind === "track" && !keepIds.has(i.id) && degenerate(i.points)));
     return merged;
   }
 
@@ -193,7 +284,7 @@ globalThis.AtriumRoutePlanner = (() => {
         report.notes.push("Routing every net together left fewer connections open than priority order, so that result is proposed.");
       }
     }
-    report.merged_vias = mergeVias(doc, startIds, o.project);
+    report.merged_vias = mergeVias(doc, startIds, o.project, defs);
     const added = doc.items.filter(i => !startIds.has(i.id));
     report.tracks = added.filter(i => i.kind === "track").length;
     report.vias = added.filter(i => i.kind === "via").length;
@@ -224,5 +315,5 @@ globalThis.AtriumRoutePlanner = (() => {
     if (!planOnly && (r.tracks || r.vias || r.fanout)) h.touched();
     return {document_id: doc.id, mode: planOnly ? "plan" : a.mode || "proposal", ...summary(r)};
   }
-  return Object.freeze({GROUPS, classify, run, summary, headless, fanoutCandidates});
+  return Object.freeze({GROUPS, classify, run, summary, headless, fanoutCandidates, mergeVias});
 })();

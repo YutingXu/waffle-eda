@@ -414,6 +414,52 @@ function measureDenseDrag() {
   return times;
 }
 
+test("restart() mid-drag after footprint flip preserves same-layer connections and restores live positions", () => {
+  const fdefs = new Map([["f2", {id:"f2", footprint:{pads:[
+    {number:"1", x:-1, y:0, w:.6, h:.6, shape:"round", drill:.3, layer:"Multi"},
+    {number:"2", x:1, y:0, w:.6, h:.6, shape:"round", drill:.3, layer:"Multi"}
+  ]}}]]);
+  const board = {kind:"pcb", items:[
+    {id:"U1", kind:"part", def:"f2", x:0, y:0, angle:0, pinNets:{1:"A", 2:"B"}},
+    {id:"ta", kind:"track", points:[[-1, 0], [-6, 0]], width:.2, layer:"Top", net:"A"},
+    {id:"tb", kind:"track", points:[[1, 0], [6, 0]], width:.2, layer:"Top", net:"B"}
+  ], outline:[[-15, -10], [15, -10], [15, 10], [-15, 10]]};
+  const s = D.dragSession(board, fdefs, ["U1"], {});
+  s.move([0, 2]); s.flush();
+  // Simulate live drag position + mid-drag flip (mirror:true swaps x of pins 1 and 2).
+  const u1 = board.items[0];
+  u1.y = 2; u1.mirror = true;
+  const pv = s.restart(board, fdefs);
+  assert.equal(u1.y, 2, "live part y restored after restart()");
+  assert.equal(s.state.connections, 2, "both through-hole connections kept after flip");
+  assert.ok(pv.pushed.length >= 2);
+  s.cancel();
+});
+
+test("bus record sync calls updateRecord on commit with new tracks and hops", () => {
+  const {board, defs:qd} = qfnBoard(4);
+  const B0 = globalThis.AtriumBusRoute, members = ["t1", "t2", "t3"];
+  let gotOpts = null, updated = null;
+  const rec = {ids:members.slice()};
+  globalThis.AtriumBusRoute = {
+    owns:id => members.includes(id),
+    recordOf:(b, id) => members.includes(id) ? rec : null,
+    reroutePlan:(b, d, r, opts) => {
+      gotOpts = opts;
+      const u = b.items.find(i => i.id === "U1");
+      return {r:{plan:{add:r.ids.map((id, k) => ({id:"bus" + k, kind:"track", net:"S" + (k + 1), layer:"Top", width:.15, points:[[u.x, u.y], [u.x + 1, u.y]]})), modify:[], hops:[["bus0", "bus1", "bus2"]]}}, remove:r.ids};
+    },
+    updateRecord:(b, r, add, hops) => { updated = {b, r, add, hops}; }
+  };
+  try {
+    const s = D.dragSession(board, qd, ["U1"], {project:{name:"P"}});
+    s.move([1, 1]); s.flush();
+    s.commit();
+    assert.ok(gotOpts && gotOpts.project?.name === "P", "project forwarded to reroutePlan");
+    assert.ok(updated && updated.r === rec && updated.add.length === 3 && updated.hops?.length === 1, "updateRecord called with rec, add, hops");
+  } finally { globalThis.AtriumBusRoute = B0; }
+});
+
 test("dense 25.6k-object board: a QFN-48 with 48 tracks, cap 32, move budget", () => {
   retrySamples(measureDenseDrag, times => {
     const p95 = sortedTimes(times)[Math.floor(times.length * .95)];

@@ -75,6 +75,15 @@ globalThis.AtriumRouter = (() => {
       return rules.via(net,v,at,layers).legal;
     });
   }
+  function viaSpanClear(W, rules, netId, net, q, style, span, ignore) {
+    return (span.parts || [span]).every(part => {
+      const interval = copperInterval(part.fromLayer, part.toLayer);
+      const lo = interval[0] >= 0 ? interval[0] : span.lo;
+      const hi = interval[0] >= 0 ? interval[1] : span.hi;
+      const d = finite(part.extra?.diameter) ? part.extra.diameter : style.diameter;
+      return viaClear(W, rules, netId, net, q, d / 2, lo, hi, ignore);
+    });
+  }
 
   // Board vias for one routed via record: one per stacked part (hdi-route), with microvia fields.
   function viaItems(v, idOf, net) {
@@ -681,7 +690,7 @@ globalThis.AtriumRouter = (() => {
       let kept = 0;
       for (let i = 0; i < m; i++) {
         const f = qb[i];
-        if (W.net[f] !== KEEPOUT || globalThis.Atrium.keepoutBlocks(W.owners[W.own[f]].item, target)) qb[kept++] = f;
+        if (W.net[f] !== KEEPOUT || W.own[f] < 0 || globalThis.Atrium.keepoutBlocks(W.owners[W.own[f]].item, target)) qb[kept++] = f;
       }
       m = kept;
     }
@@ -820,7 +829,7 @@ globalThis.AtriumRouter = (() => {
       if (!all && (ctx.exempt.size || ctx.endExempt.size) && (ctx.exempt.has(f) || ctx.endExempt.has(f))) continue;
       if (fdist(W, f, ax, ay, bx, by) >= req - TOL) continue;
       // Earliest contact along the segment, measured at the closest approach to its start.
-      const t = W.kind[f] === 0 ? Math.sqrt(pt2(W.ax[f], W.ay[f], ax, ay, ax, ay)) : Math.hypot(W.ax[f] - ax, W.ay[f] - ay);
+      const t = W.kind[f] === 0 ? Math.sqrt(pt2(ax, ay, W.ax[f], W.ay[f], W.bx[f], W.by[f])) : Math.hypot(W.ax[f] - ax, W.ay[f] - ay);
       if (t < bestT) { bestT = t; best = f; }
     }
     return best;
@@ -1061,10 +1070,10 @@ globalThis.AtriumRouter = (() => {
     // shorter by more than opt.slack: the head no longer flips with hand jitter.
     const tries = [[0, false], [1, false], [2, false], [0, true], [1, true], [2, true]];
     for (const [policy, reverse] of tries) {
+      if (best && now() > ctx.deadline) break;
       if (best && best.ok && now() - t0 > spare) break;
       let r;
       if (reverse) {
-        if (!best || !best.ok) break;
         const saved = new Set(ctx.exempt), savedEnd = new Set(ctx.endExempt);
         // Swap the roles of the start and end exemptions for the reversed walk.
         ctx.exempt = savedEnd; ctx.endExempt = saved;
@@ -1109,7 +1118,7 @@ globalThis.AtriumRouter = (() => {
     // Obstacles: capsules of the pusher lines, inflated by the shoved copper's clearance + half width.
     const segs = [];
     for (const L of lines) {
-      const inf = L.hw + clrOf(L.net, net) + hw;
+      const inf = L.hw + Math.max(clrOf(L.net, net), L.net2 >= 0 ? clrOf(L.net2, net) : 0) + hw;
       const p = L.pts;
       if (p.length === 1) segs.push([p[0][0], p[0][1], p[0][0], p[0][1], inf]);
       for (let i = 1; i < p.length; i++) segs.push([p[i - 1][0], p[i - 1][1], p[i][0], p[i][1], inf]);
@@ -1183,6 +1192,7 @@ globalThis.AtriumRouter = (() => {
         for (let j = 0; j < m; j++) {
           const f = qb[j], o = W.own[f], n = W.net[f];
           if (o === self || n >= 0 && n === net) continue;
+          if (n === HOLE && o >= 0 && W.owners[o] && W.owners[o].net >= 0 && W.owners[o].net === net) continue;
           if (o >= 0) { const rec = W.owners[o]; if (rec.movable && !sc.mods.has(o) && !locked?.has(rec.id)) continue; }
           if (fdist(W, f, a[0], a[1], b[0], b[1]) < hw + clrOf(net, n) - TOL) return false;
         }
@@ -1211,19 +1221,22 @@ globalThis.AtriumRouter = (() => {
   function shove(_unused, ctx, heads, budget) {
     const W = ctx.W, sc = W.scene, rules = ctx.rules, deadline = Math.min(ctx.deadline, now() + budget.ms);
     const pairCache = new Map();
-    const clrOf = (a, b) => {
+    const clrOf = (a, b, layer = ctx.layer) => {
       if (a === b && a >= 0) return 0;
-      const k = (a + NET0) * 1048576 + (b + NET0); let v = pairCache.get(k);
+      let layerMap = pairCache.get(layer);
+      if (!layerMap) pairCache.set(layer, layerMap = new Map());
+      const k = a < 1048576 && b < 1048576 ? (a + NET0) * 1048576 + (b + NET0) : a + "," + b;
+      let v = layerMap.get(k);
       if (v === undefined) {
         if (a === OUTLINE || b === OUTLINE) v = rules.edgeClearance(W.netName(a === OUTLINE ? b : a));
         else if (a === KEEPOUT || b === KEEPOUT) v = 0;
         else {
-          v = rules.clearance(W.netName(a), W.netName(b), ctx.layer);
+          v = rules.clearance(W.netName(a), W.netName(b), layer);
           // The two traces of a differential pair keep at least their gap when shoved apart or together.
           const q = a >= 0 && b >= 0 ? pairsOf(W)?.get(a) : null;
-          if (q && q.partner === b) { try { const g = rules.diffPair(q.P, q.N, q.name, ctx.layer).gap; if (g > v) v = g; } catch { /* clearance only */ } }
+          if (q && q.partner === b) { try { const g = rules.diffPair(q.P, q.N, q.name, layer).gap; if (g > v) v = g; } catch { /* clearance only */ } }
         }
-        pairCache.set(k, v);
+        layerMap.set(k, v);
       }
       return v;
     };
@@ -1281,8 +1294,10 @@ globalThis.AtriumRouter = (() => {
           const f = qb[j], o = W.own[f], n = W.net[f];
           if (o === P.owner) continue;
           if (n >= 0 && (n === P.net || n === P.net2)) continue;
+          if (n === HOLE && o >= 0 && W.owners[o] && W.owners[o].net >= 0 && (W.owners[o].net === P.net || W.owners[o].net === P.net2)) continue;
           if (o >= 0 && W.ostamp[o] === W.ostampV) continue;
-          const req = P.hw + clrOf(P.net, n);
+          const hitLayer = P.lo === P.hi ? layerName(P.lo) : layerName(Math.max(P.lo, W.lo[f]));
+          const req = P.hw + Math.max(clrOf(P.net, n, hitLayer), P.net2 >= 0 ? clrOf(P.net2, n, hitLayer) : 0, o < 0 && P.owner >= 0 && ctx.net2 >= 0 && n === ctx.net ? clrOf(P.net, ctx.net2, hitLayer) : 0);
           if (fdist(W, f, a[0], a[1], b[0], b[1]) >= req - TOL) continue;
           if (o < 0) { if (P.owner >= 0) return fail("route", -1); continue; }
           W.ostamp[o] = W.ostampV; hitOwners.push(o);
@@ -1312,7 +1327,9 @@ globalThis.AtriumRouter = (() => {
         const g = sc.geometry(o);
         if (rec.kind === "via") {
           // The shove proposal accounts for the largest land; the scene keeps individual copper rows.
-          let x = g.x, y = g.y; const r = g.shoveRadius ?? g.diameter / 2, need = P.hw + clrOf(P.net, rec.net) + r;
+          let x = g.x, y = g.y; const r = g.shoveRadius ?? g.diameter / 2;
+          const vLayer = P.lo === P.hi ? layerName(P.lo) : layerName(Math.max(P.lo, g.lo));
+          const need = P.hw + Math.max(clrOf(P.net, rec.net, vLayer), P.net2 >= 0 ? clrOf(P.net2, rec.net, vLayer) : 0) + r;
           let moved = false;
           for (let it = 0; it < 8; it++) {
             let worst = 0, qx = 0, qy = 0, sx = 0, sy = 0;
@@ -1332,6 +1349,7 @@ globalThis.AtriumRouter = (() => {
             x = qx + ux / ul * (need + PAD); y = qy + uy / ul * (need + PAD); moved = true;
           }
           if (!moved) continue;
+          if (!insideOutline(W, x, y)) return fail("immovable", o);
           const ng = {...g, x, y};
           // Drag the tracks that end on the via.
           const drags = [];
@@ -1348,7 +1366,7 @@ globalThis.AtriumRouter = (() => {
           enqueue({pts:[[x, y]], hw:r, net:rec.net, net2:-99, lo:g.lo, hi:g.hi, owner:o, g:ng});
           for (const t of drags) {
             const trec = W.owners[t];
-            if (!trec.movable) return fail("immovable", t);
+            if (!trec.movable || budget.locked?.has(trec.id)) return fail("immovable", t);
             const tg = sc.geometry(t);
             let p = tg.points.map(q => [q[0], q[1]]);
             const atStart = Math.hypot(p[0][0] - g.x, p[0][1] - g.y) < 1e-4;
@@ -1368,14 +1386,16 @@ globalThis.AtriumRouter = (() => {
         // copper may not wrap around a pusher's fixed ends: the route's start (its tip is free) or
         // either end of a shoved track (KiCad's shove direction check). The result is tidied (no
         // sawtooth from hull corners).
-        const lines = P.owner < 0 ? heads : [P, ...heads];
-        const prov = segmentProvider(lines, g.width / 2, rec.net, clrOf, ctx.dirs === 4 ? 4 : 8, deadline);
+        const li = layerIndex(g.layer);
+        const layerHeads = heads.filter(h => h.lo <= li && h.hi >= li);
+        const lines = P.owner < 0 ? layerHeads : [P, ...layerHeads];
+        const layerClr = (a, b) => clrOf(a, b, g.layer);
+        const prov = segmentProvider(lines, g.width / 2, rec.net, layerClr, ctx.dirs === 4 ? 4 : 8, deadline);
         const pins = [];
         for (const L of lines) if (L.pts.length > 1) { pins.push(L.pts[0]); if (L.owner >= 0) pins.push(L.pts[L.pts.length - 1]); }
         const r = shoveLine(prov, g.points, pins);
         if (!r.ok) return fail(r.timeout ? "budget" : "stuck", o);
-        const li = layerIndex(g.layer);
-        const pts = tidyShoved(W, sc, r.path, g.width / 2, rec.net, li, o, prov, clrOf, ctx.maxClr, deadline, budget.locked);
+        const pts = tidyShoved(W, sc, r.path, g.width / 2, rec.net, li, o, prov, layerClr, ctx.maxClr, deadline, budget.locked);
         const ng = {...g, points:pts};
         sc.set(o, ng);
         enqueue({pts, hw:g.width / 2, net:rec.net, net2:-99, lo:li, hi:li, owner:o, g:ng});
@@ -1386,11 +1406,11 @@ globalThis.AtriumRouter = (() => {
     // actual displaced objects against scoped rules before exposing a legal preview.
     if (rules.physical) {
       for (const h of [...heads,...[...sc.mods].map(([owner,g]) => g.kind === "track"
-        ? {pts:g.points,hw:g.width/2,net:g.net,lo:layerIndex(g.layer),owner}
-        : {pts:[[g.x,g.y]],hw:g.shoveRadius??g.diameter/2,net:g.net,lo:g.lo,hi:g.hi,owner})]) {
-        const netName = W.netName(h.net);
-        const ok = h.pts.length === 1 ? viaClear(W,rules,h.net,netName,h.pts[0],h.hw,h.lo,h.hi,false)
-          : check(W,rules,{net:netName,layer:layerName(h.lo),width:h.hw*2,points:h.pts}).ok;
+        ? {pts:g.points,hw:g.width/2,net:g.net,net2:-99,lo:layerIndex(g.layer),owner}
+        : {pts:[[g.x,g.y]],hw:g.shoveRadius??g.diameter/2,net:g.net,net2:-99,lo:g.lo,hi:g.hi,owner})]) {
+        const netName = W.netName(h.net), selfOwner = h.owner ?? -1;
+        const ok = h.pts.length === 1 ? viaClear(W,rules,h.net,netName,h.pts[0],h.hw,h.lo,h.hi,false,selfOwner)
+          : check(W,rules,{net:netName,net2:h.net2 >= 0 ? W.netName(h.net2) : undefined,layer:layerName(h.lo),width:h.hw*2,points:h.pts,selfOwner}).ok;
         if (!ok) return fail("clearance",h.owner);
       }
     }
@@ -1544,7 +1564,16 @@ globalThis.AtriumRouter = (() => {
     function anchoredLines(layerI) {
       const lines = [];
       for (const l of st.legs) if (layerIndex(l.layer) === layerI && l.points.length > 1) lines.push({pts:l.points, hw:l.width / 2, net:netId, net2:-99, lo:layerI, hi:layerI});
-      for (const v of st.vias) if (v.lo <= layerI && v.hi >= layerI) lines.push({pts:[[v.x, v.y]], hw:v.diameter / 2, net:netId, net2:-99, lo:v.lo, hi:v.hi});
+      for (const v of st.vias) {
+        for (const part of v.parts || [v]) {
+          const interval = copperInterval(part.fromLayer, part.toLayer);
+          const plo = interval[0] >= 0 ? interval[0] : v.lo, phi = interval[0] >= 0 ? interval[1] : v.hi;
+          if (plo <= layerI && phi >= layerI) {
+            const d = finite(part.extra?.diameter) ? part.extra.diameter : v.diameter;
+            lines.push({pts:[[v.x, v.y]], hw:d / 2, net:netId, net2:-99, lo:plo, hi:phi});
+          }
+        }
+      }
       return lines;
     }
     // Neck-down into pads (Altium): a head that stops short of a same-net pad because its width does
@@ -1609,16 +1638,23 @@ globalThis.AtriumRouter = (() => {
         const r = walkaround(c, a, p, st.bend, sticky(a)); path = r.path; status = r.status; keepSide(a, r);
       }
       // Corner arcs, vetoed per corner where they would cut into a clearance.
+      let filleted = false;
       if (hasArc(st.corner) && path.length > 2 && st.mode !== "ignore") {
         const R = st.arcRadius || Math.max(0.25, 2.5 * st.width);
-        path = fillet(path, R, pts => pathClear(c, pts));
-      } else if (hasArc(st.corner) && path.length > 2) path = fillet(path, st.arcRadius || Math.max(0.25, 2.5 * st.width), null);
+        const fp = fillet(path, R, pts => pathClear(c, pts));
+        if (fp.length > path.length) filleted = true;
+        path = fp;
+      } else if (hasArc(st.corner) && path.length > 2) {
+        const fp = fillet(path, st.arcRadius || Math.max(0.25, 2.5 * st.width), null);
+        if (fp.length > path.length) filleted = true;
+        path = fp;
+      }
       const neck = st.mode !== "ignore" && st.mode !== "stop" ? neckDown(c, path, p) : null;
       if (neck) status = "ok";
       const end = neck ? p : path[path.length - 1];
       const startOwners = new Set(), sAt = sameNetAt(W, netId, c.li, path[0], null); if (sAt) startOwners.add(sAt.owner);
       const reached = (path.length > 1 || neck) && Math.hypot(end[0] - p[0], end[1] - p[1]) < 1e-6 ? sameNetAt(W, netId, c.li, end, startOwners) : null;
-      const r = {path, status, pushed, fallback, reached, neck, ms:0, checks:c.checks};
+      const r = {path, status, pushed, fallback, reached, neck, hasArc:filleted, ms:0, checks:c.checks};
       r.ms = now() - t0;
       return r;
     }
@@ -1671,13 +1707,14 @@ globalThis.AtriumRouter = (() => {
         const neck = r.neck && trackPoints(r.neck.path).length > 1 ? r.neck : null;
         if (trackPoints(r.path).length < 2 && !neck) return {anchored:false, done:false};
         const leg = st.legs[st.legs.length - 1];
-        st.undo.push({legs:st.legs.length, points:leg.points.length, vias:st.vias.length, base:new Map(st.base), width:leg.width, layer:leg.layer});
+        st.undo.push({legs:st.legs.length, points:leg.points.slice(), vias:st.vias.length, base:new Map(st.base), width:leg.width, layer:leg.layer, hasArc:!!leg.hasArc});
         if (leg.points.length > 1 && Math.abs(leg.width - st.width) > 1e-9) {
           // A width change starts a new track segment on the same layer.
           st.legs.push({layer:leg.layer, width:st.width, points:[leg.points[leg.points.length - 1]]});
         }
         const cur = st.legs[st.legs.length - 1]; cur.width = st.width;
         cur.points = simplify([...cur.points, ...r.path.slice(1)]);
+        if (r.hasArc) cur.hasArc = true;
         if (neck) st.legs.push({layer:cur.layer, width:neck.width, points:neck.path.map(q => [q[0], q[1]])});
         st.base = new Map(W.scene.mods);
         st.last = null;
@@ -1689,7 +1726,7 @@ globalThis.AtriumRouter = (() => {
         if (!u) return false;
         const layerChanged = st.legs.at(-1).layer !== u.layer;
         st.legs.length = u.legs; const leg = st.legs[st.legs.length - 1];
-        leg.points.length = u.points; leg.width = u.width; leg.layer = u.layer;
+        leg.points = u.points.slice(); leg.width = u.width; leg.layer = u.layer; leg.hasArc = !!u.hasArc;
         if (layerChanged && !st.widthOverride) st.width = u.width;
         st.vias.length = u.vias; st.base = u.base; st.last = null; ctx = null;
         if (st.cursor) st.last = compute(st.cursor);
@@ -1709,17 +1746,20 @@ globalThis.AtriumRouter = (() => {
         const at = legEnd(), span = viaSpan(board, leg.layer, next);
         const requested = finite(style?.diameter) ? style : st.viaOverride ? st.via : undefined;
         const {diameter, drill} = rules.via(net, requested, at, [span.lo, span.hi]), v = {diameter, drill};
+        const parts = span.parts || [span];
+        const effDia = Math.max(...parts.map(p => finite(p.extra?.diameter) ? p.extra.diameter : v.diameter));
+        const effDrill = Math.max(...parts.map(p => finite(p.extra?.drill) ? p.extra.drill : v.drill));
         // Back off along the anchored leg until the via clears every layer it spans.
         let pos = at, ok = false, legalSize = false, cut = null;
         const pts = leg.points;
         const fits = q => {
           if (!viaFitsSpan(rules, net, v, q, span)) return false;
           legalSize = true;
-          return viaClear(W, rules, netId, net, q, v.diameter / 2, span.lo, span.hi, st.mode === "ignore");
+          return viaSpanClear(W, rules, netId, net, q, v, span, st.mode === "ignore");
         };
         if (fits(pos)) ok = true;
         else if (pts.length > 1) {
-          let remain = Math.min(pathLength(pts), 20), seg = pts.length - 1, t = 1, step = Math.max(0.025, v.diameter / 8);
+          let remain = Math.min(pathLength(pts), 20), seg = pts.length - 1, t = 1, step = Math.max(0.025, effDia / 8);
           for (let walked = step; walked <= remain && !ok; walked += step) {
             let d = step;
             while (seg > 0 && d > 0) {
@@ -1731,9 +1771,9 @@ globalThis.AtriumRouter = (() => {
             if (fits(q)) { ok = true; pos = q; cut = simplify([...pts.slice(0, seg), q]); }
           }
         }
-        const pv = st.vias[st.vias.length - 1], near = o => dist(pos, [o.x, o.y]) < Math.max(o.diameter, v.diameter);
+        const pv = st.vias[st.vias.length - 1], near = o => dist(pos, [o.x, o.y]) < Math.max(o.diameter, effDia);
         const back = pv && st.legs.length > 1 && st.legs[st.legs.length - 2].layer === next;
-        if (back && (dist(at, [pv.x, pv.y]) < Math.max(pv.diameter, v.diameter) || ok && near(pv))) {
+        if (back && (dist(at, [pv.x, pv.y]) < Math.max(pv.diameter, effDia) || ok && near(pv))) {
           restoreState(saved);
           const keep = st.vias.length - 1;
           while (st.vias.length > keep && api.back()) {}
@@ -1746,15 +1786,16 @@ globalThis.AtriumRouter = (() => {
         }
         if (!rules.allowsLayer(net, next, pos)) { restoreState(saved); return {ok:false, message:layerDenial(next)}; }
         if (st.vias.some(near)) { restoreState(saved); return {ok:false, message:"Too close to another via of this route."}; }
+        const prevPoints = leg.points.slice();
         if (cut) leg.points = cut;
         const moved = dist(at, pos);
-        st.undo.push({legs:st.legs.length, points:leg.points.length, vias:st.vias.length, base:new Map(st.base), width:leg.width, layer:leg.layer});
-        st.vias.push({x:pos[0], y:pos[1], diameter:v.diameter, drill:v.drill, lo:span.lo, hi:span.hi, fromLayer:span.fromLayer, toLayer:span.toLayer, ...span.parts ? {parts:span.parts} : {}, ...span.extra ? {extra:span.extra} : {}});
+        st.undo.push({legs:st.legs.length, points:prevPoints, vias:st.vias.length, base:new Map(st.base), width:leg.width, layer:leg.layer, hasArc:!!leg.hasArc});
+        st.vias.push({x:pos[0], y:pos[1], diameter:effDia, drill:effDrill, lo:span.lo, hi:span.hi, fromLayer:span.fromLayer, toLayer:span.toLayer, ...span.parts ? {parts:span.parts} : {}, ...span.extra ? {extra:span.extra} : {}});
         if (!st.widthOverride) st.width = rules.width(net, next, pos).preferred;
         st.legs.push({layer:next, width:st.width, points:[[pos[0], pos[1]]]});
         st.last = null; ctx = null;
         if (st.cursor) st.last = compute(st.cursor);
-        return {ok:true, via:{x:pos[0], y:pos[1], diameter:v.diameter, drill:v.drill}, layer:next,
+        return {ok:true, via:{x:pos[0], y:pos[1], diameter:effDia, drill:effDrill}, layer:next,
           ...moved > 1e-6 ? {moved, message:"Via moved back " + moved.toFixed(2) + " mm to clear; now on " + next + "."} : {}};
       },
       // Altium "2": anchors the head and drops a via, staying on the current layer. Nothing changes
@@ -1763,10 +1804,13 @@ globalThis.AtriumRouter = (() => {
         const saved = saveState();
         if (st.last && st.last.path.length > 1) api.click();
         restoreScene(); // Via clearance only uses shoves retained by an accepted anchor.
-        const leg = st.legs[st.legs.length - 1], at = legEnd(), v = style && finite(style.diameter) ? style : st.via;
-        if (!viaClear(W, rules, netId, net, at, v.diameter / 2, 0, 32, st.mode === "ignore")) { restoreState(saved); return {ok:false, message:"No room for a via here."}; }
+        const leg = st.legs[st.legs.length - 1], at = legEnd();
+        const requested = style && finite(style.diameter) ? style : st.viaOverride ? st.via : undefined;
+        const vr = rules.via(net, requested, at, [0, 127]), v = {diameter:vr.diameter, drill:vr.drill};
+        if (!viaFitsSpan(rules, net, vr, at, {lo:0, hi:127})) { restoreState(saved); return {ok:false, message:"The via diameter and drill do not meet this span's design rules."}; }
+        if (!viaClear(W, rules, netId, net, at, v.diameter / 2, 0, 127, st.mode === "ignore")) { restoreState(saved); return {ok:false, message:"No room for a via here."}; }
         if (st.vias.some(o => dist(at, [o.x, o.y]) < Math.max(o.diameter, v.diameter))) { restoreState(saved); return {ok:false, message:"There is already a via here."}; }
-        st.undo.push({legs:st.legs.length, points:leg.points.length, vias:st.vias.length, base:new Map(st.base), width:leg.width, layer:leg.layer});
+        st.undo.push({legs:st.legs.length, points:leg.points.slice(), vias:st.vias.length, base:new Map(st.base), width:leg.width, layer:leg.layer, hasArc:!!leg.hasArc});
         st.vias.push({x:at[0], y:at[1], diameter:v.diameter, drill:v.drill, lo:0, hi:127});
         st.last = null;
         return {ok:true, via:{x:at[0], y:at[1], diameter:v.diameter, drill:v.drill}};
@@ -1807,7 +1851,7 @@ globalThis.AtriumRouter = (() => {
       setWidth(w) { if (finite(w) && w > 0) { st.width = w; st.widthOverride = true; st.last = null; } return st.width; },
       setVia(v) { if (v && finite(v.diameter) && v.diameter > 0) { st.via = {diameter:v.diameter, drill:finite(v.drill) ? v.drill : v.diameter / 2}; st.viaOverride = true; } return {...st.via}; },
       setArcRadius(r) { st.arcRadius = finite(r) && r > 0 ? r : null; st.last = null; return st.arcRadius; },
-      presets() { return presets(board, net, st.legs[st.legs.length - 1].layer, {rules:o.rules,project:o.project}); },
+      presets() { return presets(board, net, st.legs[st.legs.length - 1].layer, {rules:o.rules, project:o.project, defs}); },
       // Cycles Shift+W width presets; returns the new width.
       nextWidth(step = 1) { const list = api.presets().widths; let i = list.findIndex(w => w > st.width + 1e-9); if (step < 0) i = list.length - 1 - [...list].reverse().findIndex(w => w < st.width - 1e-9); if (i < 0 || i >= list.length) i = step > 0 ? 0 : list.length - 1; return api.setWidth(list[i]); },
       nextVia(step = 1) { const list = api.presets().vias; if (!list.length) return {...st.via}; let i = list.findIndex(v => Math.abs(v.diameter - st.via.diameter) < 1e-9 && Math.abs(v.drill - st.via.drill) < 1e-9); i = (i + step + list.length) % list.length; return api.setVia(list[i]); },
@@ -1818,7 +1862,7 @@ globalThis.AtriumRouter = (() => {
         for (const l of st.legs) {
           let pts = simplify(l.points);
           if (pts.length < 2) continue;
-          if (opt.gloss !== false && !hasArc(st.corner)) {
+          if (opt.gloss !== false && !hasArc(st.corner) && !l.hasArc) {
             const gctx = makeContext(W, rules, {layer:l.layer, hw:l.width / 2, net:netId, netName:net, base:baseCorner(st.corner), dirs:8});
             gctx.deadline = now() + 20;
             restoreScene();
@@ -1835,7 +1879,7 @@ globalThis.AtriumRouter = (() => {
           else modify.push({id:rec.id, x:round6(g.x), y:round6(g.y)});
         }
         const remove = opt.removeLoops === false ? [] : loops(W, netId, add.filter(i => i.kind === "track"), new Set(modify.map(m => m.id)));
-        W.scene.reset();
+        if (!opt.keepScene) W.scene.reset();
         let length = 0; for (const t of add) if (t.points) length += pathLength(t.points);
         return {add, remove, modify, length};
       },
@@ -1869,7 +1913,7 @@ globalThis.AtriumRouter = (() => {
     for (let i = 1; i < pts.length; i++) if (Math.abs(pts[i][0] - pts[i - 1][0]) > 1e-6 && Math.abs(pts[i][1] - pts[i - 1][1]) > 1e-6) return false;
     return true;
   }
-  function viaClear(W, rules, netId, net, q, r, lo, hi, ignore) {
+  function viaClear(W, rules, netId, net, q, r, lo, hi, ignore, selfOwner = -2) {
     if (ignore) return true;
     if (!insideOutline(W, q[0], q[1])) return false;
     const edge = rules.edgeClearance(net), max = rules.maxClearance?.() ?? Math.max(0,...W.netNames.map(n=>rules.clearance(net,n,layerName(lo))));
@@ -1877,6 +1921,7 @@ globalThis.AtriumRouter = (() => {
     const via = {kind:"via", ck:"via", net, layer:"Multi", span:[lo,hi], diameter:2*r, at:q, box:[q[0]-r,q[1]-r,q[0]+r,q[1]+r]};
     const list = Array.from(qb.subarray(0, m));
     for (const f of list) {
+      if (W.own[f] === selfOwner) continue;
       const n = W.net[f]; if (n >= 0 && n === netId) continue;
       let c;
       if (n === OUTLINE) c = edge;
@@ -1895,6 +1940,28 @@ globalThis.AtriumRouter = (() => {
     if (netId < 0 || !added.length) return [];
     const out = [];
     const onRoute = (p, layer) => added.some(t => t.layer === layer && t.points.some((q, i) => i && pt2(p[0], p[1], t.points[i - 1][0], t.points[i - 1][1], q[0], q[1]) < 1e-10));
+    const touchesRoute = (f, layer) => added.some(t => t.layer === layer && t.points.some((q, i) => i && fdist(W, f, t.points[i - 1][0], t.points[i - 1][1], q[0], q[1]) <= (t.width || 0) / 2 + 1e-4));
+    const hasInteriorTouch = (o, rec) => {
+      const p = rec.item.points, tli = layerIndex(rec.item.layer), hw = (rec.item.width || 0) / 2, p0 = p[0], p1 = p[p.length - 1];
+      for (let k = 1; k < p.length; k++) {
+        const pa = p[k - 1], pb = p[k], m2 = candidates(W, pa[0], pa[1], pb[0], pb[1], hw + 1e-4, tli, tli), qb2 = W.qb;
+        for (let j = 0; j < m2; j++) {
+          const f2 = qb2[j], o2 = W.own[f2];
+          if (o2 < 0 || o2 === o || W.net[f2] !== netId) continue;
+          const rec2 = W.owners[o2];
+          if (!rec2 || (rec2.kind !== "pad" && rec2.kind !== "via" && rec2.kind !== "track")) continue;
+          if (fdist(W, f2, pa[0], pa[1], pb[0], pb[1]) > hw + 1e-4) continue;
+          if (fdist(W, f2, p0[0], p0[1], p0[0], p0[1]) <= hw + 1e-4 || fdist(W, f2, p1[0], p1[1], p1[0], p1[1]) <= hw + 1e-4) continue;
+          if (rec2.kind === "track") {
+            const tp = rec2.item.points;
+            if (tp?.length >= 2 && onRoute(tp[0], rec2.item.layer) && onRoute(tp[tp.length - 1], rec2.item.layer)) continue;
+            return true;
+          }
+          if (!touchesRoute(f2, rec.item.layer)) return true;
+        }
+      }
+      return false;
+    };
     const seen = new Set();
     for (const t of added) {
       const li = layerIndex(t.layer);
@@ -1905,7 +1972,7 @@ globalThis.AtriumRouter = (() => {
           const o = W.own[f]; if (o < 0 || seen.has(o) || W.net[f] !== netId) continue; seen.add(o);
           const rec = W.owners[o]; if (rec.kind !== "track" || skip.has(rec.id) || rec.item.locked) continue;
           const p = rec.item.points;
-          if (p.length >= 2 && onRoute(p[0], rec.item.layer) && onRoute(p[p.length - 1], rec.item.layer) && Math.hypot(p[0][0] - p[p.length - 1][0], p[0][1] - p[p.length - 1][1]) > 1e-6) out.push(rec.id);
+          if (p.length >= 2 && onRoute(p[0], rec.item.layer) && onRoute(p[p.length - 1], rec.item.layer) && Math.hypot(p[0][0] - p[p.length - 1][0], p[0][1] - p[p.length - 1][1]) > 1e-6 && !hasInteriorTouch(o, rec)) out.push(rec.id);
         }
       }
     }
@@ -2059,6 +2126,23 @@ globalThis.AtriumRouter = (() => {
         raster(ctxs[l], layerIndex(layers[l]), via.diameter / 2 - hw, tmp, 0);
         for (let i = 0; i < N; i++) if (tmp[i]) viaBlocked[i] = 1;
       }
+      // Rasterize intermediate copper layers spanned by layer-change vias so A* avoids inner obstacles.
+      let minLo = 127, maxHi = 0;
+      for (let a = 0; a < L; a++) for (let b = a + 1; b < L; b++) {
+        const sp = viaSpan(W.board, layers[a], layers[b]);
+        if (sp.lo < minLo) minLo = sp.lo;
+        if (sp.hi > maxHi) maxHi = sp.hi;
+      }
+      const routedSet = new Set(layers);
+      for (const cl of copperLayers(W.board, W.defs)) {
+        if (routedSet.has(cl)) continue;
+        const cli = layerIndex(cl);
+        if (cli < minLo || cli > maxHi) continue;
+        const vc = makeContext(W, rules, {layer:cl, hw, net:netId, netName:net, base:baseCorner(o.corner || "45"), dirs:8});
+        const tmp = new Uint8Array(N);
+        raster(vc, cli, via.diameter / 2 - hw, tmp, 0);
+        for (let i = 0; i < N; i++) if (tmp[i]) viaBlocked[i] = 1;
+      }
       // No vias in the terminal pads unless asked for.
       if (!o.viaInPad) {
         const rad = via.diameter + Math.max(...ctxs.map(c => c.clr[NONET + NET0]));
@@ -2119,34 +2203,49 @@ globalThis.AtriumRouter = (() => {
     for (const s of states) {
       const l = Math.floor(s / N), cell = s - l * N, p = [cellX(cell), cellY(cell)];
       if (!cur || cur.l !== l) {
-        if (cur) { const q = cur.points[cur.points.length - 1]; const sp = viaSpan(W.board, layers[cur.l], layers[l]); if (!viaFitsSpan(rules,net,via,q,sp)) return {ok:false,status:"No legal via dimensions at this layer change."}; vias.push({x:q[0], y:q[1], diameter:via.diameter, drill:via.drill, ...sp.fromLayer ? {fromLayer:sp.fromLayer, toLayer:sp.toLayer} : {}, ...sp.parts ? {parts:sp.parts} : {}, ...sp.extra ? {extra:sp.extra} : {}}); cur = {l, points:[q]}; legs.push(cur); }
+        if (cur) {
+          const q = cur.points[cur.points.length - 1], sp = viaSpan(W.board, layers[cur.l], layers[l]);
+          if (!viaFitsSpan(rules, net, via, q, sp)) return {ok:false, status:"No legal via dimensions at this layer change."};
+          if (!viaSpanClear(W, rules, netId, net, q, via, sp, false)) return {ok:false, status:"violation"};
+          const parts = sp.parts || [sp];
+          const effDia = Math.max(...parts.map(pt => finite(pt.extra?.diameter) ? pt.extra.diameter : via.diameter));
+          const effDrill = Math.max(...parts.map(pt => finite(pt.extra?.drill) ? pt.extra.drill : via.drill));
+          vias.push({x:q[0], y:q[1], diameter:effDia, drill:effDrill, ...sp.fromLayer ? {fromLayer:sp.fromLayer, toLayer:sp.toLayer} : {}, ...sp.parts ? {parts:sp.parts} : {}, ...sp.extra ? {extra:sp.extra} : {}});
+          cur = {l, points:[q]}; legs.push(cur);
+        }
         else { cur = {l, points:[p]}; legs.push(cur); }
         continue;
       }
       cur.points.push(p);
     }
-    // Exact terminals replace the snapped cell centres.
+    // Exact terminals replace the snapped cell centres (try alternate bend / straight if needed).
     const base = baseCorner(o.corner || "45");
+    const pickConnector = (c, a, b) => {
+      for (const cand of [connector(a, b, base, false), connector(a, b, base, true), [a, b]]) {
+        if (!pathHit(c, cand, true)) return cand;
+      }
+      return connector(a, b, base, false);
+    };
     const first = legs[0], last = legs[legs.length - 1];
-    if (first.points.length === 1 && legs.length === 1) first.points = connector([from[0], from[1]], [to[0], to[1]], base, false);
+    if (first.points.length === 1 && legs.length === 1) first.points = pickConnector(ctxs[first.l], [from[0], from[1]], [to[0], to[1]]);
     else {
-      first.points = [...connector([from[0], from[1]], first.points[1] || first.points[0], base, false), ...first.points.slice(2)];
+      first.points = [...pickConnector(ctxs[first.l], [from[0], from[1]], first.points[1] || first.points[0]), ...first.points.slice(2)];
       const n = last.points.length;
-      last.points = n > 1 ? [...last.points.slice(0, n - 1), ...connector(last.points[n - 2], [to[0], to[1]], base, false).slice(1)] : [...last.points, [to[0], to[1]]];
+      last.points = n > 1 ? [...last.points.slice(0, n - 1), ...pickConnector(ctxs[last.l], last.points[n - 2], [to[0], to[1]]).slice(1)] : [...last.points, [to[0], to[1]]];
     }
     const out = [];
     for (const leg of legs) {
       if (simplify(leg.points).length < 2) continue;
       const c = ctxs[leg.l]; c.deadline = now() + 30;
-      let pts = simplify(leg.points);
-      pts = optimize(c, pts, base, 400);
+      const raw = simplify(leg.points);
+      let pts = optimize(c, raw, base, 400);
+      if (pathHit(c, pts, true)) pts = raw;
       out.push({layer:layers[leg.l], points:pts});
     }
     // Validate exactly.
     for (const leg of out) {
       const c = ctxs[layers.indexOf(leg.layer)];
-      const hit = pathHit(c, leg.points, true);
-      if (hit && !(hit.seg === 0 || hit.seg === leg.points.length - 2)) return {ok:false, status:"violation", legs:out};
+      if (pathHit(c, leg.points, true)) return {ok:false, status:"violation", legs:out};
     }
     return {ok:true, legs:out, vias, width, expanded, pitch};
   }
@@ -2162,7 +2261,7 @@ globalThis.AtriumRouter = (() => {
     const modify = [], remove = new Set();
     const key = p => Math.round(p[0] * 1e5) + "," + Math.round(p[1] * 1e5);
     // Merge pairs of tracks that meet end to end where nothing else connects.
-    const work = new Map(tracks.map(t => [t.id, {t, points:t.points.map(p => [p[0], p[1]])}]));
+    const work = new Map(tracks.map(t => [t.id, {t, points:t.points.map(p => [p[0], p[1]]), ids:[t.id]}]));
     if (o.merge !== false) {
       const ends = new Map();
       const all = board.items.filter(i => i.kind === "track" && i.points?.length >= 2);
@@ -2180,19 +2279,28 @@ globalThis.AtriumRouter = (() => {
         if (key(pa[0]) === key(p)) pa = pa.slice().reverse();
         if (key(pb[pb.length - 1]) === key(p)) pb = pb.slice().reverse();
         wa.points = [...pa, ...pb.slice(1)];
+        wa.ids.push(...wb.ids);
         work.delete(b.id); remove.add(b.id);
         // Later merges at b's far end now refer to a.
         for (const l2 of ends.values()) for (let i = 0; i < l2.length; i++) if (l2[i] === b) l2[i] = a;
       }
     }
-    for (const {t, points} of work.values()) {
+    for (const {t, points, ids: mergedIds} of work.values()) {
       let pts = simplify(points);
       if (o.shortcut !== false && pts.length > 2) {
         const nid = W.netIds.has(t.net) ? W.netIds.get(t.net) : t.net ? 1e9 : NONET;
+        if (nid === NONET) {
+          W.scene.reset();
+          for (const mid of mergedIds) {
+            const own = W.ownerById.get(mid);
+            if (own != null) W.scene.set(own, {kind:"track", points:[pts[0]], width:0, layer:t.layer, net:NONET});
+          }
+        }
         const c = makeContext(W, rules, {layer:t.layer, hw:t.width / 2, net:nid, netName:t.net || "", dirs:8});
         c.deadline = now() + (o.budgetMs || 20);
         const style = o.corner ? baseCorner(o.corner) : isOctilinear(pts, 0.01) ? (isOrthogonal(pts) ? "90" : "45") : "any";
         pts = optimize(c, pts, style, 300);
+        if (nid === NONET) W.scene.reset();
       }
       const changed = pts.length !== t.points.length || pts.some((p, i) => Math.abs(p[0] - t.points[i][0]) > 1e-9 || Math.abs(p[1] - t.points[i][1]) > 1e-9);
       if (changed) modify.push({id:t.id, points:pts.map(p => [round6(p[0]), round6(p[1])])});
@@ -2239,7 +2347,7 @@ globalThis.AtriumRouter = (() => {
       const list = Array.from(W.qb.subarray(0, m));
       querySegment(c,a[0],a[1],b[0],b[1]);
       for (const f of list) {
-        const req = required(c, f); if (req < 0 || W.own[f] < 0) continue;
+        const req = required(c, f); if (req < 0 || W.own[f] < 0 || (line.selfOwner >= 0 && W.own[f] === line.selfOwner)) continue;
         const slackV = fdist(W, f, a[0], a[1], b[0], b[1]) - req;
         if (slackV < worst) { worst = slackV; at = {seg:i - 1, owner:W.owners[W.own[f]]?.id ?? null}; }
       }

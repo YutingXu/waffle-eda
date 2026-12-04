@@ -170,7 +170,7 @@ globalThis.AtriumRouteFeel = (() => {
   };
   function resetSession() {
     S.flashes.length = 0; S.rings.length = 0; S.anchoredSig = 0; S.lastHead = null; S.viaCount = 0;
-    S.anchor = null; S.anchorPad = false; S.head = null; S.snap.key = ""; S.snap.grid = null; S.snap.ray = null;
+    S.anchor = null; S.anchorPad = false; S.head = null; S.layer = null; S.nets = null; S.snap.key = ""; S.snap.grid = null; S.snap.ray = null;
   }
 
   // Current displayed geometry of an animation at time t.
@@ -306,6 +306,7 @@ globalThis.AtriumRouteFeel = (() => {
       if (sameGeom(shown, now)) { S.anims.delete(id); continue; }
       retarget(id, a.item, now, t, TK.push, true);
     }
+    S.layer = null; S.nets = null;
     chip(null); offer(null);
   }
   function settleRelease(t) {
@@ -350,11 +351,17 @@ globalThis.AtriumRouteFeel = (() => {
 
   // ---------------------------------------------------------------- snapping
   // Copper side of a pad: drilled pads are on every layer; SMD pads follow the part's side.
-  const flipSide = l => l === "Top" ? "Bottom" : l === "Bottom" ? "Top" : l;
+  const layerIdx = l => globalThis.AtriumPCBAppearance?.index ? AtriumPCBAppearance.index(l)
+    : l === "Top" ? 0 : l === "Bottom" ? 127 : /^Inner (\d+)$/.test(l || "") ? +l.slice(6) : -1;
+  const viaSpan = v => {
+    if (globalThis.AtriumPCBAppearance?.copperSpan) return AtriumPCBAppearance.copperSpan(v);
+    if (v?.fromLayer == null && v?.toLayer == null) return [0, 127];
+    const a = layerIdx(v.fromLayer), b = layerIdx(v.toLayer);
+    return a >= 0 && b >= 0 && a !== b ? [Math.min(a, b), Math.max(a, b)] : null;
+  };
   function padLayer(pad, part) {
-    if (pad.drill > 0 || pad.layer === "Multi") return "Multi";
-    const l = pad.layer || "Top";
-    return part?.layer === "Bottom" || part?.side === "bottom" ? flipSide(l) : l;
+    if (globalThis.AtriumPCBAppearance?.padLayer) return AtriumPCBAppearance.padLayer(part, pad);
+    return pad.layer || (pad.kind === "via" || pad.drill > 0 ? "Multi" : part?.layer || "Top");
   }
   // Pads near p (within r + 6 mm): {at, w, h, angle, id, net, layer, label}.
   function pads(p, r) {
@@ -368,7 +375,8 @@ globalThis.AtriumRouteFeel = (() => {
         for (const pin of A.pins(i, def, "pcb")) {
           if (pin.hidden) continue;
           const w = +pin.w || +pin.size || +pin.diameter || .6, hh = +pin.h || +pin.size || +pin.diameter || .6;
-          out.push({at: pin.at, w, h: hh, angle: (pin.angle || 0) + (i.angle || 0), id: i.id, net: i.pinNets?.[pin.number] ?? pin.net ?? "", layer: padLayer(pin, i),
+          const angle = globalThis.AtriumPCBAppearance?.padTurn ? AtriumPCBAppearance.padTurn(pin, i) : (i.angle || 0) + (i.mirror === true ? -1 : 1) * (pin.angle || 0);
+          out.push({at: pin.at, w, h: hh, angle, id: i.id, net: i.pinNets?.[pin.number] ?? pin.net ?? "", layer: padLayer(pin, i),
             label: "Pad " + (i.ref || "") + (pin.number != null ? "." + pin.number : "")});
         }
       }
@@ -380,8 +388,14 @@ globalThis.AtriumRouteFeel = (() => {
   function filter() {
     const live = host()?.liveRoute?.();
     if (!live) return null;
-    const nets = new Set(S.nets?.length ? S.nets : [live.net ?? ""]), layer = S.layer || live.preview?.layer || null;
-    return c => nets.has(c.net ?? "") && (!layer || !c.layer || c.layer === "Multi" || c.layer === layer);
+    const nets = new Set(S.nets?.length ? S.nets : [live.net ?? ""]), layer = live.preview?.layer || S.layer || null;
+    const li = layer ? layerIdx(layer) : -1;
+    return c => {
+      if (!nets.has(c.net ?? "")) return false;
+      if (!layer) return true;
+      if (c.span) return li < 0 || (c.span[0] <= li && li <= c.span[1]);
+      return !c.layer || c.layer === "Multi" || c.layer === layer;
+    };
   }
   // The pad whose copper contains p (within tol), as {pad, local:[u,v]}.
   function padAt(p, tol = 0, ok = null, list = null) {
@@ -407,11 +421,11 @@ globalThis.AtriumRouteFeel = (() => {
   function objects(p, r, sp, padList) {
     const h = host(), d = h.doc(), defs = h.defs(), view = h.view(), out = [], hidden = h.hiddenLayers?.();
     const visible = i => (!h.selectable || h.selectable(i)) && (!hidden || i.kind === "part" || !i.layer || i.layer === "Multi" || !hidden.has(i.layer));
-    const add = (q, kind, id, net, layer, label) => { const e = Math.hypot(q[0] - p[0], q[1] - p[1]); if (e <= r) out.push({point: [q[0], q[1]], kind, id, net: net ?? "", layer, label, dist: e}); };
+    const add = (q, kind, id, net, layer, label, span = null) => { const e = Math.hypot(q[0] - p[0], q[1] - p[1]); if (e <= r) out.push({point: [q[0], q[1]], kind, id, net: net ?? "", layer, label, span, dist: e}); };
     const items = view.query ? view.query(d, defs, [p[0] - r, p[1] - r, p[0] + r, p[1] + r]) : d.items;
     for (const i of items) {
       if (!visible(i)) continue;
-      if (i.kind === "via") { if (sp.vias !== false) add([i.x, i.y], "via", i.id, i.net, "Multi", "Via"); }
+      if (i.kind === "via") { if (sp.vias !== false) add([i.x, i.y], "via", i.id, i.net, "Multi", "Via", viaSpan(i)); }
       else if (i.kind === "track") {
         if (sp.tracks === false || !i.points?.length) continue;
         i.points.forEach((q, k) => add(q, k === 0 || k === i.points.length - 1 ? "track-end" : "track", i.id, i.net, i.layer, k === 0 || k === i.points.length - 1 ? "Track end" : "Track vertex"));
@@ -497,9 +511,15 @@ globalThis.AtriumRouteFeel = (() => {
     const exact = c.netAt(p); if (exact.hit) return {net: exact.net, point: p};
     const q = c.pointer || p, A = globalThis.Atrium; let best = null;
     for (const i of c.view.query?.(c.doc, c.defs, [q[0] - 3, q[1] - 3, q[0] + 3, q[1] + 3]) || []) {
+      if (i.kind === "pad") {
+        if (i.hidden || (globalThis.AtriumCanvas?.canContact && !globalThis.AtriumCanvas.canContact(i, null, c.opts))) continue;
+        const r = Math.max(+i.w || 0, +i.h || 0, +i.size || 0, +i.diameter || 0) / 2 || .4, d = Math.hypot(i.x - q[0], i.y - q[1]);
+        if (d <= r && (!best || d < best.d)) best = {d, net: i.net ?? "", point: [i.x, i.y]};
+        continue;
+      }
       if (i.kind !== "part") continue;
       for (const pin of A.pins(i, c.defs.get(i.def), "pcb")) {
-        if (pin.hidden || !globalThis.AtriumCanvas.canContact(pin, i, c.opts)) continue;
+        if (pin.hidden || (globalThis.AtriumCanvas?.canContact && !globalThis.AtriumCanvas.canContact(pin, i, c.opts))) continue;
         const r = Math.max(+pin.w || 0, +pin.h || 0, +pin.size || 0, +pin.diameter || 0) / 2 || .4, d = Math.hypot(pin.at[0] - q[0], pin.at[1] - q[1]);
         if (d <= r && (!best || d < best.d)) best = {d, net: i.pinNets?.[pin.number] ?? pin.net ?? "", point: pin.at};
       }
@@ -576,13 +596,22 @@ globalThis.AtriumRouteFeel = (() => {
     "route.pair_offer": "Declare pair {name}",
     "route.pair_offer_title": "{name}: {positive} and {negative} match by name only. Declare it as a differential signal (one undo step)."
   });
-  const declaredPairs = new Set();
   let offered = null;   // the pair the offer button declares
+  function pairDeclared(p) {
+    if (!p) return false;
+    if (p.source === "rules") return true;
+    const h = host(), d = h?.doc?.();
+    if (!d) return false;
+    try {
+      const list = globalThis.AtriumRules?.diffPairs?.(d, {project: h.project?.()}) || [];
+      return list.some(x => x && ((x.positive === p.positive && x.negative === p.negative) || (x.positive === p.negative && x.negative === p.positive)));
+    } catch { return false; }
+  }
   function offer(preview) {
     const D = doc(); if (!D?.getElementById) return;
     let el = D.getElementById("route-pair-offer");
-    const p = preview?.pair, key = p ? p.positive + "\u0001" + p.negative : "";
-    if (!p || p.source !== "names" || declaredPairs.has(key)) { if (el && !el.hidden) el.hidden = true; return; }
+    const p = preview?.pair;
+    if (!p || p.source !== "names" || pairDeclared(p)) { if (el && !el.hidden) el.hidden = true; return; }
     if (!el) {
       const anchor = D.getElementById("route-feel-chip") || D.getElementById("tool-value") || D.getElementById("status"); if (!anchor) return;
       el = D.createElement("button"); el.setAttribute("type", "button"); el.id = "route-pair-offer"; el.className = "route-pair-offer status-action";
@@ -602,7 +631,6 @@ globalThis.AtriumRouteFeel = (() => {
     if (!P?.actions?.accept) { h.info?.("Signals are unavailable in this build."); return; }
     let msg = "";
     try { h.edit(() => { msg = P.actions.accept(h.project(), h.doc(), {suggestion: p}); }); } catch (e) { h.info?.(e.message); return; }
-    declaredPairs.add(p.positive + "\u0001" + p.negative);
     const el = doc()?.getElementById?.("route-pair-offer"); if (el) el.hidden = true;
     if (msg) h.info?.(msg);
   }

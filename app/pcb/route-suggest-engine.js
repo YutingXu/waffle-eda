@@ -26,7 +26,6 @@ globalThis.AtriumRouteSuggestEngine = (() => {
   const finite = v => typeof v === "number" && Number.isFinite(v);
   const dist = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
   const RT = () => globalThis.AtriumRouter;
-  const HOLE = -4, OUTLINE = -3;
 
   // Cost-model weights (mm of track equivalent). Tuned on the evaluation harness
   // (tests/pcb/route-suggest-eval.cjs, 23 human-routed connections): the
@@ -53,10 +52,11 @@ globalThis.AtriumRouteSuggestEngine = (() => {
   function world(board, defs, o = {}) {
     const R = RT();
     if (o.world) return o.world;
+    const holes = !!o.holes;
     const c = worlds.get(board);
-    if (c && c.items === board.items && (o.revision == null || c.revision === o.revision)) { c.W.scene.reset(); return c.W; }
-    const W = R.core.buildWorld(board, defs);
-    worlds.set(board, {W, items: board.items, revision: o.revision});
+    if (c && c.items === board.items && c.defs === defs && c.holes === holes && (o.revision == null || c.revision === o.revision)) { c.W.scene.reset(); return c.W; }
+    const W = R.core.buildWorld(board, defs, holes);
+    worlds.set(board, {W, items: board.items, defs, holes, revision: o.revision});
     return W;
   }
 
@@ -87,20 +87,13 @@ globalThis.AtriumRouteSuggestEngine = (() => {
     // 2 nm of extra half width: optimised paths keep a margin for the 1 nm rounding of stored points.
     const ctxs = layers.map((l, i) => C.makeContext(W, rules, {layer: l, hw: widths[i] / 2 + 2e-6, net: netId, netName: q.net || "", base: "45", dirs: 8,
       ...(q.pair ? {net2: pairId, net2Name: q.pair.partner} : {})}));
-    // All-layer specials (unplated holes, board edges) the router stores on layers 0..32.
-    const specials = [];
-    {
-      const m = C.candidates(W, (x0 + x1) / 2, y0, (x0 + x1) / 2, y1, (x1 - x0) / 2 + 2, 0, 0);
-      for (let i = 0; i < m; i++) { const f = W.qb[i]; if (W.lo[f] === 0 && W.hi[f] === 32 && (W.net[f] === HOLE || W.net[f] === OUTLINE)) specials.push(f); }
-    }
     function stamp(ctx, li, extraCells, mask, off, extra) {
       const m = C.candidates(W, (x0 + x1) / 2, y0, (x0 + x1) / 2, y1, (x1 - x0) / 2 + ctx.reach + extra + pitch, li, li);
       const list = Array.from(W.qb.subarray(0, m));
-      if (li > 32) for (const f of specials) list.push(f);
       for (const f of list) {
         const req = C.required(ctx, f); if (req < 0) continue;
         const lim = req + extra + slack, reach = lim + extraCells * pitch;
-        const cx0 = Math.max(0, Math.floor((W.x0[f] - reach + W.r[f] * 0 - x0) / pitch)), cx1 = Math.min(nx - 1, Math.ceil((W.x1[f] + reach - x0) / pitch));
+        const cx0 = Math.max(0, Math.floor((W.x0[f] - reach - x0) / pitch)), cx1 = Math.min(nx - 1, Math.ceil((W.x1[f] + reach - x0) / pitch));
         const cy0 = Math.max(0, Math.floor((W.y0[f] - reach - y0) / pitch)), cy1 = Math.min(ny - 1, Math.ceil((W.y1[f] + reach - y0) / pitch));
         for (let y = cy0; y <= cy1; y++) {
           const py = y0 + y * pitch, row = off + y * nx;
@@ -121,6 +114,22 @@ globalThis.AtriumRouteSuggestEngine = (() => {
         const vt = new Uint8Array(N);
         stamp(ctxs[l], li, 0, vt, 0, via.diameter / 2 - widths[l] / 2);
         for (let i = 0; i < N; i++) if (vt[i] === 1) viaFree[l * N + i] = 0;
+      }
+    }
+    // Rasterize intermediate copper layers not in `layers` so through/buried vias avoid inner obstacles.
+    const extraViaLayers = [];
+    if (viaFree) {
+      const routedSet = new Set(layers);
+      for (const cl of R.copperLayers(W.board, W.defs)) {
+        if (routedSet.has(cl)) continue;
+        const cli = C.layerIndex(cl); if (cli < 0) continue;
+        const vctx = C.makeContext(W, rules, {layer: cl, hw: via.diameter / 2 + 2e-6, net: netId, netName: q.net || "", base: "45", dirs: 8,
+          ...(q.pair ? {net2: pairId, net2Name: q.pair.partner} : {})});
+        const vt = new Uint8Array(N);
+        stamp(vctx, cli, 0, vt, 0, 0);
+        const free = new Uint8Array(N).fill(1);
+        for (let i = 0; i < N; i++) if (vt[i] === 1) free[i] = 0;
+        extraViaLayers.push({li: cli, free});
       }
     }
     // Board outline and cutouts: scanline fill of the inside, per row.
@@ -153,7 +162,7 @@ globalThis.AtriumRouteSuggestEngine = (() => {
     // Exact contexts for the audit (the search contexts carry the rounding margin).
     const exact = layers.map((l, i) => C.makeContext(W, rules, {layer: l, hw: widths[i] / 2, net: netId, netName: q.net || "", base: "45", dirs: 8,
       ...(q.pair ? {net2: pairId, net2Name: q.pair.partner} : {})}));
-    return {nx, ny, N, L, x0, y0, pitch, blocked, near, viaFree, ctxs, exact, netId, layers, widths, specials};
+    return {nx, ny, N, L, x0, y0, pitch, blocked, near, viaFree, extraViaLayers, ctxs, exact, netId, layers, widths};
   }
 
   // ------------------------------------------------------------------ search
@@ -229,16 +238,10 @@ globalThis.AtriumRouteSuggestEngine = (() => {
     return n;
   }
   const pathLength = pts => { let s = 0; for (let i = 1; i < pts.length; i++) s += dist(pts[i - 1], pts[i]); return s; };
-  // Exact audit of one track polyline on its layer (router clearance + all-layer specials).
+  // Exact audit of one track polyline on its layer (router clearance + outline).
   function legClear(W, ctx, G, pts) {
     const C = RT().core;
     if (C.pathHit(ctx, pts, true)) return false;
-    if (ctx.li > 32 && G.specials.length) {
-      for (let i = 1; i < pts.length; i++) for (const f of G.specials) {
-        const req = C.required(ctx, f); if (req < 0) continue;
-        if (C.fdist(W, f, pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1]) < req - 1e-7) return false;
-      }
-    }
     for (const p of pts) if (!C.insideOutline(W, p[0], p[1])) return false;
     return true;
   }
@@ -258,31 +261,39 @@ globalThis.AtriumRouteSuggestEngine = (() => {
 
   // Length tuning on the ghost: trombone meanders on the longest straight segments until the
   // extra length is reached, each meander checked exactly. Returns the tuned points or null.
-  function tune(ctx, W, G, pts, extra, hw) {
+  function tune(ctx, W, G, pts, extra, hw, ortho = false) {
     if (!(extra > 0.05)) return pts;
+    const C = RT().core;
     let out = pts.map(p => [p[0], p[1]]), need = extra;
-    const gap = Math.max(2 * hw + (ctx.clr[RT().core.NONET + 4] || 0.2), 4 * hw);
+    const gap = Math.max(2 * hw + (ctx.clr[C.NONET + 4] || 0.2), 4 * hw);
     for (let pass = 0; pass < 6 && need > 0.05; pass++) {
       let best = -1, bestL = 0;
       for (let i = 1; i < out.length; i++) { const L = dist(out[i - 1], out[i]); if (L > bestL) { bestL = L; best = i; } }
       if (best < 0 || bestL < 3 * gap) break;
       const a = out[best - 1], b = out[best], u = [(b[0] - a[0]) / bestL, (b[1] - a[1]) / bestL], n = [-u[1], u[0]];
       const usable = bestL - 2 * gap, count = Math.max(1, Math.floor(usable / (2 * gap)));
-      let amp = Math.min(Math.max(need / (2 * count), gap * 0.5), 6 * gap);
-      for (const sign of [1, -1]) {
-        for (let shrink = 0; shrink < 4; shrink++, amp *= 0.6) {
+      const amp0 = Math.min(Math.max(need / (2 * count) + (!ortho ? gap * 0.35 * (2 - Math.SQRT2) : 0), gap * 0.5), 6 * gap);
+      let placed = false;
+      for (let shrink = 0, amp = amp0; shrink < 4 && !placed; shrink++, amp *= 0.6) {
+        for (const sign of [1, -1]) {
           const m = [], start = (bestL - count * 2 * gap) / 2;
-          for (let k = 0; k < count && 2 * amp * (k + 1) <= need + 2 * amp; k++) {
+          const ch = !ortho ? Math.min(amp * 0.35, gap * 0.35) : 0;
+          const perLobe = Math.max(1e-6, 2 * amp - 4 * ch * (2 - Math.SQRT2));
+          for (let k = 0; k < count && perLobe * (k + 1) <= need + perLobe; k++) {
             const s0 = start + k * 2 * gap, s1 = s0 + gap;
-            const p0 = [a[0] + u[0] * s0, a[1] + u[1] * s0], p1 = [a[0] + u[0] * s1, a[1] + u[1] * s1];
-            m.push(p0, [p0[0] + n[0] * amp * sign, p0[1] + n[1] * amp * sign], [p1[0] + n[0] * amp * sign, p1[1] + n[1] * amp * sign], p1);
+            const pt = (s, d) => [C.round6(a[0] + u[0] * s + n[0] * d * sign), C.round6(a[1] + u[1] * s + n[1] * d * sign)];
+            if (ch > 1e-6) {
+              m.push(pt(s0 - ch, 0), pt(s0, ch), pt(s0, amp - ch), pt(s0 + ch, amp), pt(s1 - ch, amp), pt(s1, amp - ch), pt(s1, ch), pt(s1 + ch, 0));
+            } else {
+              m.push(pt(s0, 0), pt(s0, amp), pt(s1, amp), pt(s1, 0));
+            }
           }
           const cand = [...out.slice(0, best), ...m, ...out.slice(best)];
           const added = pathLength(cand) - pathLength(out);
-          if (added > 0 && legClear(W, ctx, G, [a, ...m, b])) { out = cand; need -= added; break; }
+          if (added > 0 && legClear(W, ctx, G, [a, ...m, b])) { out = cand; need -= added; placed = true; break; }
         }
-        if (need <= 0.05) break;
       }
+      if (!placed) break;
     }
     return need <= Math.max(0.05, extra * 0.02) ? out : null;
   }
@@ -292,7 +303,8 @@ globalThis.AtriumRouteSuggestEngine = (() => {
     const t0 = now(), R = RT();
     if (!R?.core) return {ok: false, reason: "The router is not loaded.", alternatives: [], ms: 0};
     const C = R.core;
-    const W = world(board, defs, o), rules = o.rules || C.rulesFor(board, {}, o.project || null);
+    const rules = o.rules || C.rulesFor(board, {}, o.project || null, defs);
+    const W = world(board, defs, {...o, holes: !!rules.holes});
     const net = q.net || "";
     if (!q.from || !q.to) return {ok: false, reason: "No connection to complete.", alternatives: [], ms: 0};
     const span = dist(q.from, q.to);
@@ -369,17 +381,19 @@ globalThis.AtriumRouteSuggestEngine = (() => {
     // Via spans (HDI aware) per layer pair, and which grid layers each must clear.
     const spanOf = new Map();
     const spanFor = (a, b) => {
-      const k = a * 64 + b; if (spanOf.has(k)) return spanOf.get(k);
+      const k = a * 128 + b; if (spanOf.has(k)) return spanOf.get(k);
       const sp = C.viaSpan(board, layers[a], layers[b]);
       const inSpan = layers.map(l => { const li = C.layerIndex(l); return li >= sp.lo && li <= sp.hi; });
+      const extraInSpan = G.extraViaLayers.filter(e => e.li >= sp.lo && e.li <= sp.hi).map(e => e.free);
       const n = inSpan.filter(Boolean).length;
-      const v = {sp, inSpan, n};
+      const v = {sp, inSpan, extraInSpan, n};
       spanOf.set(k, v); return v;
     };
     const viaOK = (a, b, cell) => {
       if (!viaRule.legal) return false;
       const s = spanFor(a, b), N = G.N;
       for (let l = 0; l < G.L; l++) if (s.inSpan[l] && !G.viaFree[l * N + cell]) return false;
+      for (const ef of s.extraInSpan) if (!ef[cell]) return false;
       return true;
     };
     // Soft preferences: rule-free defaults, learned bias, then per-alternative tweaks.
@@ -414,6 +428,10 @@ globalThis.AtriumRouteSuggestEngine = (() => {
         cur.points.push(p);
       }
       const base = C.baseCorner(corner);
+      // Straight terminal runs (exactly checked cells) when a corner-style joint would not clear.
+      const straight = legs.map(l => l.points.slice());
+      straight[0][0] = [q.from[0], q.from[1]];
+      { const L = straight[straight.length - 1]; L[L.length - 1] = [q.to[0], q.to[1]]; }
       // Exact terminals.
       const first = legs[0], last = legs[legs.length - 1];
       first.points[0] = [q.from[0], q.from[1]];
@@ -423,10 +441,6 @@ globalThis.AtriumRouteSuggestEngine = (() => {
         const n = last.points.length;
         last.points = n > 1 ? [...last.points.slice(0, n - 1), ...C.connector(last.points[n - 2], [q.to[0], q.to[1]], base, false).slice(1)] : [...last.points, [q.to[0], q.to[1]]];
       }
-      // Straight terminal runs (exactly checked cells) when a corner-style joint would not clear.
-      const straight = legs.map(l => l.points.slice());
-      straight[0][0] = [q.from[0], q.from[1]];
-      { const L = straight[straight.length - 1]; L[L.length - 1] = [q.to[0], q.to[1]]; }
       const out = [];
       for (const [li, leg] of legs.entries()) {
         let pts = C.simplify(leg.points);
@@ -530,7 +544,7 @@ globalThis.AtriumRouteSuggestEngine = (() => {
           const legI = a.legs.reduce((bi, l, i) => pathLength(l.points) > pathLength(a.legs[bi].points) ? i : bi, 0), leg = a.legs[legI];
           const ctx = G.ctxs[layers.indexOf(leg.layer)];
           ctx.deadline = now() + 10;
-          const t = tune(ctx, W, G, leg.points, min - total + Math.min(0.3, (max - min) / 2), leg.width / 2);
+          const t = tune(ctx, W, G, leg.points, min - total + Math.min(0.3, (max - min) / 2), leg.width / 2, ortho);
           if (t) { leg.points = t; describe(a); a.tuned = true; total = a.length + off; }
         }
         if (total > max + 1e-6) { notes.push(a.label + " is over the length target"); continue; }
@@ -683,13 +697,10 @@ globalThis.AtriumRouteSuggestEngine = (() => {
   }
   // Exact audit of a plan against a world (accept-time check on the main thread's own world).
   function validate(board, defs, alt, o = {}) {
-    const R = RT(), C = R.core, W = world(board, defs, o), rules = o.rules || C.rulesFor(board, {}, o.project || null);
+    const R = RT(), C = R.core, rules = o.rules || C.rulesFor(board, {}, o.project || null, defs);
+    const W = world(board, defs, {...o, holes: !!rules.holes});
     const net = alt.net || o.net || "", netId = W.netIds.has(net) ? W.netIds.get(net) : net ? 1e9 : C.NONET;
-    const G = {specials: []};
-    {
-      const m = C.candidates(W, 0, 0, 0, 0, 1e6, 0, 0);
-      for (let i = 0; i < m; i++) { const f = W.qb[i]; if (W.lo[f] === 0 && W.hi[f] === 32 && (W.net[f] === HOLE || W.net[f] === OUTLINE)) G.specials.push(f); }
-    }
+    const G = {};
     for (const l of alt.legs) {
       const n = l.net || net, id = W.netIds.has(n) ? W.netIds.get(n) : n ? 1e9 : C.NONET;
       const partner = l.net ? net : alt.pairPartner;

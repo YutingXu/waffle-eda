@@ -218,8 +218,10 @@ globalThis.AtriumAuthorV2 = (() => {
     const B = globalThis.AtriumBusRoute || fail("Bus routing is not available in this build (bus-route.js).");
     const p = ctx.mutable(), doc = ctx.board(p, a.document_id), defs = ctx.defsOf(p);
     const r = B.route(doc, defs, {nets: a.nets, netClass: a.net_class, query: a.query, from: a.from, waypoints: a.waypoints || [], layer: a.layer,
-      layers: (a.layer_changes || []).map(c => ({after: c.after, layer: c.layer, pattern: c.pattern})), mode: a.conflict, corner: a.corner, width: a.width, gap: a.gap,
-      viaPattern: a.via_pattern, order: a.order, visits: (a.visits || []).map(v => ({after: v.after, to: v.to})), finish: a.to ? {to: a.to} : null, swap: a.swap_pins !== false, tune: !!a.tune, project: p, budgetMs: a.time_limit_ms});
+      layers: (a.layer_changes || []).map(c => ({after: c.after, layer: c.layer, pattern: c.pattern})), mode: a.conflict, corner: a.corner,
+      arcRadius: a.arc_radius, width: a.width, gap: a.gap, viaPattern: a.via_pattern, order: a.order, neckAt: a.neck_at,
+      visits: (a.visits || []).map(v => ({after: v.after, to: v.to})), finish: a.to ? {to: a.to} : null, swap: a.swap_pins !== false,
+      tune: !!a.tune, target: a.target, tolerance: a.tolerance, hopTargets: a.hop_targets, project: p, budgetMs: a.time_limit_ms});
     if (a.require_finish && !r.done) fail("The bus did not reach its destination pads; nothing was changed (require_finish).");
     if (r.swaps?.length) { const PS = globalThis.AtriumPinSwap; if (PS?.applyPlans && p.documents.some(d => d.kind === "schematic")) PS.applyPlans(p, doc, defs, r.swaps); else B.applySwaps(doc, r.swaps); }
     const counts = ctx.applyPlan(doc, r.plan);

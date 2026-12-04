@@ -212,4 +212,45 @@ test("never two vias of a route within a via diameter", () => {
   const r = s.addVia(); assert.equal(r.ok, false, "a second via on the first");
 });
 
+test("padLayer does not double-flip Bottom SMD pads, blind vias filter by layer, standalone pads work in start()", () => {
+  const prevHost = globalThis.AtriumNavHost;
+  const defs = new Map([["fp", {id: "fp", footprint: {pads: [{number: "1", x: 0, y: 0, w: 1, h: 1, layer: "Bottom"}]}}]]);
+  const b2 = {kind: "pcb", grid: .25, items: [
+    {id: "u1", kind: "part", def: "fp", ref: "U1", x: 2.13, y: 2.13, angle: 0, layer: "Bottom", pinNets: {1: "NET1"}},
+    {id: "bv", kind: "via", x: 8.13, y: 2.13, diameter: .6, drill: .3, fromLayer: "Top", toLayer: "Inner 1", net: "NET1"},
+    {id: "sp", kind: "pad", x: 14, y: 2, w: 2, h: 2, layer: "Top", net: "STANDALONE"}
+  ]};
+  let liveLayer = "Bottom";
+  globalThis.AtriumNavHost = {
+    doc: () => b2, defs: () => defs, revision: () => 2, units: () => "mm",
+    view: () => ({scale: () => 10, query: () => b2.items, hit: () => null}),
+    liveRoute: () => ({net: "NET1", preview: {layer: liveLayer}}),
+    redraw: () => {}
+  };
+  try {
+    // Bottom SMD pad with pad.layer === "Bottom" on a Bottom part must snap on Bottom (not double-flipped to Top).
+    const qBot = F.snap([2.18, 2.18]);
+    assert.ok(nearPt(qBot, [2.13, 2.13]), "snaps to Bottom SMD pad on Bottom: " + JSON.stringify(qBot));
+    // Blind via Top..Inner 1 must NOT snap while routing on Bottom.
+    const qMiss = F.snap([8.18, 2.18]);
+    assert.ok(!nearPt(qMiss, [8.13, 2.13]), "blind Top..Inner 1 via does not snap on Bottom");
+    // Blind via Top..Inner 1 MUST snap while routing on Inner 1.
+    liveLayer = "Inner 1";
+    const qHit = F.snap([8.18, 2.18]);
+    assert.ok(nearPt(qHit, [8.13, 2.13]), "blind Top..Inner 1 via snaps on Inner 1");
+    // Standalone pad off-center start()
+    const st = F.start([14.4, 2.1], {
+      netAt: () => ({hit: false, net: ""}),
+      pointer: [14.4, 2.1],
+      opts: {layer: "Top"},
+      view: {query: () => b2.items, hit: () => null},
+      doc: b2, defs
+    });
+    assert.equal(st.net, "STANDALONE");
+    assert.deepEqual(st.point, [14, 2]);
+  } finally {
+    globalThis.AtriumNavHost = prevHost;
+  }
+});
+
 if (failed) { if (typeof process !== "undefined") process.exitCode = 1; throw Error(failed + " route-feel test(s) failed"); }
