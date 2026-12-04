@@ -149,14 +149,15 @@ globalThis.WaffleRelease = (() => {
     return outputs.map(out => {
       const original = out.options?.variant, requested = out.options && "variant" in out.options ? original : target.ref;
       let variant = requested === "" ? null : requested;
-      if (out.kind === "gerber" && variant != null) {
+      if ((out.kind === "gerber" || out.kind === "ipc356") && variant != null) {
         if (!fabrication.has(variant)) {
           const record = V()?.find(project, variant);
           const assemblyOnly = record && Object.values(record.parts || {}).every(entry => !entry?.alternate && !entry?.params);
           fabrication.set(variant, assemblyOnly ? null : variant);
         }
         // A fit-only assembly variant has no manufacturing changes. Render Gerbers
-        // from the base explicitly so the fabrication README and warnings agree too.
+        // and bare-board test netlists from the base explicitly so the fabrication
+        // README and warnings agree too.
         variant = fabrication.get(variant);
       }
       return variant === original ? out : {...out, options:{...out.options, variant}};

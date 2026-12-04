@@ -30,6 +30,8 @@
 //             drillUnits, drillFormat, drillOrigin) plus profileOnly (false), drill (true), readme (true),
 //             pack ("" or a zip name template, e.g. "{stem}-Gerber.zip")
 //   ipc2581   IPC-2581 rev C (default) / rev B: specRevision C|B, units mm|in, impedance (opt-in Specs)
+//   ipc356    IPC-D-356A bare-board test netlist: units mm|in, origin, tentVias, includeUnplated,
+//             includeBuriedVias, name
 //   notes     board-house order notes (panel.js)
 // Assembly
 //   bom       view (saved BOM view), format csv|xlsx|html, style default|jlc|pcbway, source, name
@@ -115,6 +117,7 @@ globalThis.WaffleOutputJobs = (() => {
       ["origin", "Origin", "select", ORIGINS],
       ["tentVias", "Tent vias", "bool", true],
       ["includeUnplated", "Include unplated holes (367)", "bool", true],
+      ["includeBuriedVias", "Include buried vias (307)", "bool", true],
       ["name", "File name", "text", "", "Template; empty uses {stem}.d356"]]},
     pdf: {label: "PDF documents", folder: "PDF", needs: "WafflePDF", fields: [
       ["paper", "Paper", "select", [["A4", "A4"], ["A3", "A3"], ["Letter", "Letter"], ["Tabloid", "Tabloid"]]], ["color", "Colour", "select", [["color", "Colour"], ["grey", "Greyscale"], ["mono", "Monochrome"]]],
@@ -579,7 +582,8 @@ globalThis.WaffleOutputJobs = (() => {
     ipc356: translatedBy("ipc356", (ctx, opt) => {
       const X = need("WaffleIPC356", "IPC-D-356 export (ipc356.js)");
       const o = {date:ctx.date.toISOString(), units:opt.units === "in" ? "in" : "mm", origin:opt.origin,
-        tentVias:opt.tentVias, includeUnplated:opt.includeUnplated !== false, fileStem:ctx.vars.stem};
+        tentVias:opt.tentVias, includeUnplated:opt.includeUnplated !== false,
+        includeBuriedVias:opt.includeBuriedVias !== false, fileStem:ctx.vars.stem};
       const named = opt.name ? safe(expand(opt.name, ctx.vars)) : null;
       const rename = files => named ? files.map(f => ({...f, name: named})) : files;
       if (ctx.translate) return after(ctx.translate(ctx.project, {...o, documentId:ctx.board.id, panelId:ctx.panel?.id}), r => {
@@ -589,9 +593,9 @@ globalThis.WaffleOutputJobs = (() => {
       });
       const r = X.build(ctx.project, ctx.board, {...o, model:fabModel(ctx), date:ctx.date});
       const c = X.check(r.content);
-      const warnings = [...new Set(r.warnings)];
+      const warnings = [...new Set([...r.warnings, ...c.warnings])];
       if (!c.ok) return {files: rename([{name: r.name, data: r.content}]), warnings, status: "error", message: "The IPC-D-356A file failed validation: " + c.errors.slice(0, 3).join("; "), summary: "validation failed"};
-      return {files: rename([{name: r.name, data: r.content}]), warnings: [...warnings, ...c.warnings],
+      return {files: rename([{name: r.name, data: r.content}]), warnings,
         summary: r.stats.records + " test points, " + r.stats.nets + " nets, format check passed"};
     }),
     pdf(ctx, opt) {

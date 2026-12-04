@@ -428,7 +428,9 @@ globalThis.WaffleFabOutputs = (() => {
         }
         const a = stackIndex.get(bore.from), b = stackIndex.get(bore.to);
         if (a != null && b != null) addDrill({at,d,plated:bore.plated,span:[a,b],via:true,
-          backdrill:operation.side,stop:operation.stop,stub:operation.stub});
+          backdrill:operation.side,stop:operation.stop,stub:operation.stub,
+          ...(meta?.sourceId != null ? {sourceId: meta.sourceId} : {}),
+          viaSpan: span});
         else note("Back-drills that reach layers without copper were omitted. Check the layer stack.");
         note("Back-drilled vias are listed in separate -BackDrill files with their stop layer and maximum stub.");
       }, () => {});
@@ -534,25 +536,27 @@ globalThis.WaffleFabOutputs = (() => {
       const name = pinNames.get(defId).get(number) || "";
       return name && name !== number ? name : "";
     }
+    let featureSeq = 0;
     function via(v, at, parent) {
       const D = v.diameter || v.w, d = v.drill || 0;
       if (!(D > 0)) { note("Vias without a diameter were omitted."); return; }
       const sp = span(v);
+      const fid = ++featureSeq;
       const plain = optionalLands && d > 0 && isPlainThrough(v,sp) && (!v.ipc4761 || v.ipc4761 === "none");
       for (const l of spanLayers(sp)) {
         const land = VS.padOn(v, l);
         if (land.diameter > 0 && !planeLayers.has(l)) {
           const shape = padShape(land.shape,land.diameter,land.diameter);
-          landOn(l,{t:"flash",at,pad:padGeom(shape || "circle",land.diameter,land.diameter,0),fn:"ViaPad",net:v.net || "",use:"via"},d,plain && !!shape);
+          landOn(l,{t:"flash",at,pad:padGeom(shape || "circle",land.diameter,land.diameter,0),fn:"ViaPad",net:v.net || "",use:"via",span:sp,sourceId:fid},d,plain && !!shape);
         }
         if (!planeLayers.has(l) && (land.diameter > D + 1e-6 || land.diameter > 0 && land.shape !== "round")) bigLands.push({v, parent, at, layer: l, land});
       }
       const maskSpan = sp.map(i => stack[i]);
       for (const {mask,land} of M.maskSeeds(v,parent,M.FACES,maskRules,maskSpan))
-        add(mask.face + " mask", {t: "flash", at, pad:land, mask, ruleDefault:maskRules?.defaultExpansion});
+        add(mask.face + " mask", {t: "flash", at, pad:land, mask, ruleDefault:maskRules?.defaultExpansion, use:"via", span:sp, sourceId:fid});
       const ipc = v.ipc4761 && v.ipc4761 !== "none" ? VS.ipcCode(v) : undefined;
       if (!(d > 0)) note("Vias without a drill size have no drill hit.");
-      const laser = drillOperations(v,parent,sp,{ipc,net:v.net || ""});
+      const laser = drillOperations(v,parent,sp,{ipc,net:v.net || "",sourceId:fid});
       if (laser) note("Microvias are listed in separate laser-drill (-Microvia) files.");
       else if (sp[0] !== 0 || sp[1] !== stack.length - 1) note("Blind or buried vias are drilled from separate layer-pair files.");
       if (ipc && /^(III|IV|V|VI|VII)/.test(ipc)) note("Plugged or filled vias (IPC-4761) are tagged with their type in the drill files.");
@@ -569,9 +573,10 @@ globalThis.WaffleFabOutputs = (() => {
       const sp = layer === "Multi" ? span(p) : null;
       const cu = sp ? spanLayers(sp) : copper(layer) ? (stackIndex.has(layer) ? [layer] : []) : [];
       const plain = optionalLands && d > 0 && !npth && sp && isPlainThrough(p,sp);
+      const fid = ++featureSeq;
       // An unnumbered pad (a mechanical or shield tab) has no pin: X2 .P needs one, so it gets only .C.
       const number = p.number != null ? String(p.number).trim() : "";
-      const meta = {net: net || "", ref: parent?.ref, pin: number || undefined, use: "pad", ...(p.thermalVia ? {thermalVia: true} : {})};
+      const meta = {net: net || "", ref: parent?.ref, pin: number || undefined, use: "pad", sourceId: fid, ...(p.thermalVia ? {thermalVia: true} : {})};
       // Pin function for the X2 .P attribute: the schematic pin name when it says more than the number.
       const pinName = parent && meta.pin != null ? pinNameOf(parent.def, meta.pin) : "";
       if (pinName) meta.pinName = pinName;
@@ -588,7 +593,7 @@ globalThis.WaffleFabOutputs = (() => {
         add(layer,{t:"flash",at,pad:M.placedProfile(nominal,parent)});
       for (const {mask,land} of M.maskSeeds(p,parent,M.padFaces(layer,d,copper(layer)),maskRules)) {
         if (!land.min && !(d > 0)) continue;
-        add(mask.face + " mask", {t: "flash", at:L.place(land,parent).at, pad:M.placedProfile(land,parent), mask, ruleDefault:maskRules?.defaultExpansion});
+        add(mask.face + " mask", {t: "flash", at:L.place(land,parent).at, pad:M.placedProfile(land,parent), mask, ruleDefault:maskRules?.defaultExpansion, ref: parent?.ref, pin: number || undefined, use: "pad", sourceId: fid});
       }
       for(const paste of M.paste(p,parent,layer,L.geometry(p,layer,stack),pasteRule))
         add(layer + " paste",{t:"flash",...paste});
@@ -1969,7 +1974,7 @@ globalThis.WaffleFabOutputs = (() => {
     for (const f of p.files) if (f.kind !== "readme") lines.push("  " + f.name.padEnd(40) + " " + f.title);
     if (model.flex?.notes?.length) lines.push("", ...model.flex.notes);
     if (model.hdi?.length) lines.push("", "HDI and via construction:", ...model.hdi.map(n => "  - " + n));
-    const w = warnings(model);
+    const w = [...new Set([...warnings(model), ...(p?.extraWarnings || [])])];
     if (w.length) { lines.push("", "Notes:"); for (const m of w) lines.push("  - " + m); }
     return lines.join("\r\n") + "\r\n";
   }
@@ -1986,7 +1991,11 @@ globalThis.WaffleFabOutputs = (() => {
     if (file.kind === "ipc356") {
       if (!globalThis.WaffleIPC356) throw Error("IPC-D-356 export (ipc356.js) is not available in this build.");
       const r = WaffleIPC356.build(model.project, model.doc, {...p.options, model});
-      return {content: r.content, stats: r.stats};
+      const c = WaffleIPC356.check(r.content);
+      if (!c.ok) throw Error("The IPC-D-356A format check failed. " + c.errors.slice(0, 3).join(" "));
+      const outWarnings = [...new Set([...(r.warnings || []), ...c.warnings])];
+      if (outWarnings.length && p) (p.extraWarnings ??= []).push(...outWarnings);
+      return {content: r.content, stats: r.stats, warnings: outWarnings};
     }
     if (file.kind === "readme") return {content: readme(model, p), stats: {}};
     throw Error("Unknown output " + file.kind);
@@ -2001,7 +2010,7 @@ globalThis.WaffleFabOutputs = (() => {
       files.push({name: f.name, kind: f.kind, title: f.title, ...generate(model, p, f)});
       yield;
     }
-    return {name: stemOf(model, p.options) + "-Fabrication.zip", files, warnings: warnings(model), model, options: p.options};
+    return {name: stemOf(model, p.options) + "-Fabrication.zip", files, warnings: [...new Set([...warnings(model), ...(p.extraWarnings || [])])], model, options: p.options};
   }
   function build(project, requested, options) {
     const steps = packageSteps(analyse(project, requested, {strictLayers:options?.strictLayers, provenance:options?.provenance,
@@ -2173,6 +2182,7 @@ globalThis.WaffleFabOutputs = (() => {
       override.onchange = change(t => { options.overrideExpansions = t.checked; });
       if (model.expansionRules) p.append(row("Override rules", override, "Use the values below instead of the Solder Mask and Paste Mask rules. Pad and via overrides still apply."));
       p.append(row("Mask expansion (mm)", mask, model.expansionRules ? "Used where no rule applies, or with Override" : "Common default 0.1016 mm (4 mil)"), row("Tent vias", tent, "No mask openings over vias"), row("Paste expansion (mm)", paste));
+      p.append(el("h3", "Bare-board test"));
       const ipc356Box = el("input", null, "ui-checkbox"); ipc356Box.type = "checkbox"; ipc356Box.checked = !!options.ipc356; ipc356Box.setAttribute("aria-label", "IPC-D-356 test netlist");
       ipc356Box.onchange = change(t => { options.ipc356 = t.checked; });
       p.append(row("IPC-D-356 test netlist", ipc356Box, "Include bare-board electrical test netlist (.d356)"));

@@ -766,10 +766,22 @@ globalThis.WafflePanel = (() => {
       if (options.odbRepeat && !inst.mirror) continue;
       const m = modelOf(inst.board);
       for (const [msg, n] of m.notes) if (!notes.has(msg)) notes.set(msg, n);
-      for (const [key, list] of m.layers) { const target = layers.get(inst.transform.layer(key)); if (!target) continue; for (const f of list) target.push(xf(f, inst.transform)); }
-      for (const h of m.drills) drills.push({...h, at: inst.T(h.at),
+      for (const [key, list] of m.layers) {
+        const target = layers.get(inst.transform.layer(key));
+        if (!target) continue;
+        for (const f of list) {
+          const placed = xf(f, inst.transform);
+          placed.instance = inst.index;
+          if (inst.mirror && Array.isArray(f.span)) {
+            placed.span = [m.stack.length - 1 - f.span[1], m.stack.length - 1 - f.span[0]];
+          }
+          target.push(placed);
+        }
+      }
+      for (const h of m.drills) drills.push({...h, at: inst.T(h.at), instance: inst.index,
         ...(inst.mirror && {span: [m.stack.length - 1 - h.span[1], m.stack.length - 1 - h.span[0]],
-          ...(h.backdrill && {side: h.side === "top" ? "bottom" : "top", stop: inst.transform.layer(h.stop)})}),
+          ...(Array.isArray(h.viaSpan) ? {viaSpan: [m.stack.length - 1 - h.viaSpan[1], m.stack.length - 1 - h.viaSpan[0]]} : {}),
+          ...(h.backdrill && {backdrill: h.backdrill === "top" ? "bottom" : "top", stop: inst.transform.layer(h.stop)})}),
         ...(h.endpoints ? {endpoints: h.endpoints.map(inst.T)} : {}),
         ...(h.ref ? {ref: h.ref + "_" + inst.index} : {})});
       for (const p of m.parts) {
@@ -840,7 +852,7 @@ globalThis.WafflePanel = (() => {
     const files = p.files.map(f => ({name: f.name, kind: f.kind, title: f.title, ...Fo.generate(model, p, f)}));
     files.push({name: baseName(model.doc.name) + "-Panel.txt", kind: "panel", title: "Panel description", content: describe(model.panel, model.doc.name)});
     files.push({name: baseName(model.doc.name) + "-Panel-Drawing.svg", kind: "panel", title: "Panel drawing (V-cuts, tabs, dimensions)", content: drawingOf(model.panel, model.doc.name, options)});
-    return {name: baseName(model.doc.name) + "-Fabrication.zip", files, warnings: Fo.warnings(model), model, options: p.options};
+    return {name: baseName(model.doc.name) + "-Fabrication.zip", files, warnings: [...new Set([...Fo.warnings(model), ...(p.extraWarnings || [])])], model, options: p.options};
   }
   function describe(G, name) {
     const P = G.params, L = ["Panel " + name, "Size: " + r4(G.W) + " x " + r4(G.H) + " mm", "Array: " + P.rows + " rows x " + P.cols + " columns, " + G.instances.length + " boards",

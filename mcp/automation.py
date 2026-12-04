@@ -499,7 +499,7 @@ class Automation:
         tool("propose_rule_change", "Add, update or remove design rules, net classes or differential pairs. Lengths are in mm. The result is validated by the rules engine.",
              dict(document_id=DOC, target={"enum": ["board"], "description": "The board's rules in the project rule book (the only target)."},
                   changes={"type": "array", "items": RULE_CHANGE, "minItems": 1, "maxItems": 100}, **edit), ["changes"], "edit")
-        tool("generate_fabrication", "Generate Gerber RS-274X, Excellon drill, pick-and-place and assembly drawings into a directory or one ZIP file. Returns paths, sizes and hashes. "
+        tool("generate_fabrication", "Generate Gerber RS-274X, Excellon drill, IPC-D-356A bare-board test netlist, pick-and-place and assembly drawings into a directory or one ZIP file. Returns paths, sizes and hashes. "
              "Files are named like File › Fabrication Outputs: the project name slugified (\"My-sensor.GTL\"), plus the board name when the project has several boards; file_stem overrides it.",
              {"document_id": DOC, "output_dir": OUTPUT, "zip": BOOL, "date": DATE,
               "include": {"type": "array", "items": {"enum": FAB_KINDS}, "minItems": 1, "uniqueItems": True},

@@ -228,7 +228,7 @@ globalThis.WaffleImport = (() => {
         options={...options,notebookProjection};
       }
     }
-    const film = id === "gerber" || id === "fabrication" || id === "odb";
+    const film = id === "gerber" || id === "fabrication" || id === "odb" || id === "ipc356";
     if (film || ["altium","altium-source-copy","kicad","eagle","easyeda"].includes(id)) {
       if(folder && host.project()===model){
         let retained = sourceJob?.retained.get(folder);

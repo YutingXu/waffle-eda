@@ -5,13 +5,13 @@
 // Emits standard fixed-column 80-character IPC-D-356A test records from the
 // shared WaffleFabOutputs fabrication model so every test point agrees with
 // the Gerber, Excellon, IPC-2581 and ODB++ outputs feature for feature:
-//   - C  ...                Header comments
+//   - C  ...                Header comments (<= 80 columns)
 //   - P  JOB / CODE 00 / UNITS CUST 0|1 / DIM N / VER IPC-D-356A / IMAGE PRIMARY
-//   - P  NNAME<nnnn> <net>  IPC-D-356A aliases for net names > 14 characters
+//   - P  NNAME<nnnn> <net>  IPC-D-356A aliases for net names > 14 characters (<= 80 columns)
 //   - 317                   Plated through-hole component pads and through vias
-//   - 327                   Surface-mount pads (top A01, bottom A02)
+//   - 327                   Surface-mount pads and outer-layer copper lands (top A01, bottom A02)
 //   - 307                   Blind and buried vias (A01, A02, or internal A03+)
-//   - 367                   Unplated mechanical / mounting holes (NPTH)
+//   - 367                   Unplated mechanical / mounting holes (NPTH, N/C)
 //   - 999                   End-of-file record
 //
 // Coordinates use the same Y-up CAM frame and origin as Gerber and drill
@@ -33,7 +33,23 @@ globalThis.WaffleIPC356 = (() => {
   };
   const naturalCompare = (a, b) => String(a).localeCompare(String(b), "en", {numeric: true});
   const posKey = at => Math.round(at[0] * 1e4) + "," + Math.round(at[1] * 1e4);
-  const padKey = (ref, pin, at) => (ref || "") + "\0" + (pin || "") + "\0" + posKey(at);
+  const instTag = inst => inst != null ? String(inst) : "";
+  const instPosKey = (at, inst) => instTag(inst) + "\0" + posKey(at);
+  const spanKey = sp => Array.isArray(sp) ? sp[0] + ":" + sp[1] : "";
+  const viaPosSpanKey = (at, sp, inst) => instTag(inst) + "\0" + posKey(at) + "\0" + spanKey(sp);
+  const sourceKey = obj => obj?.sourceId != null ? instTag(obj.instance) + "\0" + obj.sourceId : null;
+  const padKey = (ref, pin, at, inst) => instTag(inst) + "\0" + (ref || "") + "\0" + (pin || "") + "\0" + posKey(at);
+  const refPinKey = (ref, pin) => ref && pin ? ref + "\0" + pin : null;
+  const refPinLayerKey = (ref, pin, layer) => ref && pin ? ref + "\0" + pin + "\0" + layer : null;
+  // Panel layer features retain unsuffixed f.ref (for Gerber X2) plus f.instance;
+  // panel drills already suffix h.ref with _<instance>.
+  const flashRef = f => f?.ref ? (f.instance != null ? f.ref + "_" + f.instance : f.ref) : "";
+  const hitRef = h => h?.ref || "";
+  const scopeNet = (net, inst) => {
+    if (!net) return "";
+    const s = String(net);
+    return inst != null ? "B" + inst + "_" + s : s;
+  };
 
   function sanitizeIdent(value, maxLen, label, truncated) {
     const clean = ascii(value).trim();
@@ -52,6 +68,166 @@ globalThis.WaffleIPC356 = (() => {
     return !DIRECT_NET.test(name) || name === "N/C" || /^NNAME\d+$/.test(name);
   }
 
+  // Pick-and-place DNP notes and polygon-pour notes are not relevant to bare-board test netlists.
+  const NON_IPC356_NOTE = /^(?:Do-not-populate components are left out of the pick and place file:|Copper pours |Poured copper |Stored artwork was cleared around overlapping via-stack lands\.|\d+ imported copper regions? without an editable pour )/;
+
+  // ---------------------------------------------------------------- geometry helpers (non-flash mask openings)
+  function pointInRing(x, y, pts) {
+    if (!Array.isArray(pts) || pts.length < 3) return false;
+    let inside = false;
+    for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+      const xi = pts[i][0], yi = pts[i][1], xj = pts[j][0], yj = pts[j][1];
+      if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+    }
+    return inside;
+  }
+
+  function pointInFlatRing(x, y, ring) {
+    const n = ring ? ring.length : 0;
+    if (n < 6) return false;
+    let inside = false;
+    for (let i = 0, j = n - 2; i < n; j = i, i += 2) {
+      const xi = ring[i], yi = ring[i + 1], xj = ring[j], yj = ring[j + 1];
+      if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+    }
+    return inside;
+  }
+
+  function distToSegmentSq(px, py, ax, ay, bx, by) {
+    const dx = bx - ax, dy = by - ay;
+    const lenSq = dx * dx + dy * dy;
+    if (lenSq <= 1e-18) return (px - ax) * (px - ax) + (py - ay) * (py - ay);
+    const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lenSq));
+    const qx = ax + t * dx, qy = ay + t * dy;
+    return (px - qx) * (px - qx) + (py - qy) * (py - qy);
+  }
+
+  function pointInPad(x, y, at, pad) {
+    if (!at || !pad || !(pad.w > 0) || !(pad.h > 0)) return false;
+    const dx = x - at[0], dy = y - at[1];
+    if (pad.shape === "circle") {
+      const r = pad.w / 2 + 1e-6;
+      return dx * dx + dy * dy <= r * r;
+    }
+    const rad = -((pad.angle || 0) * Math.PI) / 180;
+    const c = Math.cos(rad), s = Math.sin(rad);
+    const lx = dx * c - dy * s, ly = dx * s + dy * c;
+    return Math.abs(lx) <= pad.w / 2 + 1e-6 && Math.abs(ly) <= pad.h / 2 + 1e-6;
+  }
+
+  function buildMaskShape(f, o, FO) {
+    if (f.polarity === "clear") return null;
+    if (f.t === "flash") {
+      const g = FO.plotPad(f, o);
+      if (!g || !f.at) return null;
+      const r = Math.hypot(g.w || 0, g.h || 0) / 2 + 1e-6;
+      return {
+        box: [f.at[0] - r, f.at[1] - r, f.at[0] + r, f.at[1] + r],
+        contains: (x, y) => pointInPad(x, y, f.at, g)
+      };
+    }
+    if (f.t === "region" && Array.isArray(f.points) && f.points.length >= 3) {
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      for (const p of f.points) {
+        if (p[0] < minX) minX = p[0];
+        if (p[1] < minY) minY = p[1];
+        if (p[0] > maxX) maxX = p[0];
+        if (p[1] > maxY) maxY = p[1];
+      }
+      return {
+        box: [minX - 1e-6, minY - 1e-6, maxX + 1e-6, maxY + 1e-6],
+        contains: (x, y) => {
+          if (!pointInRing(x, y, f.points)) return false;
+          if (f.holes) for (const h of f.holes) if (pointInRing(x, y, h)) return false;
+          return true;
+        }
+      };
+    }
+    if (f.t === "pour" && Array.isArray(f.rings) && f.rings.length) {
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      for (const ring of f.rings) {
+        for (let i = 0; i + 1 < ring.length; i += 2) {
+          const rx = ring[i], ry = ring[i + 1];
+          if (rx < minX) minX = rx;
+          if (ry < minY) minY = ry;
+          if (rx > maxX) maxX = rx;
+          if (ry > maxY) maxY = ry;
+        }
+      }
+      return {
+        box: [minX - 1e-6, minY - 1e-6, maxX + 1e-6, maxY + 1e-6],
+        contains: (x, y) => {
+          let inside = false;
+          for (const ring of f.rings) if (pointInFlatRing(x, y, ring)) inside = !inside;
+          return inside;
+        }
+      };
+    }
+    if (f.t === "circle" && f.c && Number.isFinite(f.r)) {
+      const half = (f.width || 0) / 2 + 1e-6;
+      const outer = f.r + half;
+      return {
+        box: [f.c[0] - outer, f.c[1] - outer, f.c[0] + outer, f.c[1] + outer],
+        contains: (x, y) => Math.abs(Math.hypot(x - f.c[0], y - f.c[1]) - f.r) <= half
+      };
+    }
+    if (f.t === "stroke" && Array.isArray(f.points) && f.points.length >= 1) {
+      const half = (f.width || 0) / 2 + 1e-6;
+      const halfSq = half * half;
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      for (const p of f.points) {
+        if (p[0] < minX) minX = p[0];
+        if (p[1] < minY) minY = p[1];
+        if (p[0] > maxX) maxX = p[0];
+        if (p[1] > maxY) maxY = p[1];
+      }
+      if (f.arc && f.arc.c && Number.isFinite(f.arc.r)) {
+        const a = f.arc, outer = a.r + half;
+        return {
+          box: [a.c[0] - outer, a.c[1] - outer, a.c[0] + outer, a.c[1] + outer],
+          contains: (x, y) => {
+            if (Math.abs(Math.hypot(x - a.c[0], y - a.c[1]) - a.r) > half) return false;
+            const span = Math.abs((a.end ?? 0) - (a.start ?? 0));
+            if (span >= 2 * Math.PI - 1e-6) return true;
+            const ang = Math.atan2(y - a.c[1], x - a.c[0]);
+            const norm = v => ((v % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+            const rel = a.ccw === false ? norm(a.start - ang) : norm(ang - a.start);
+            return rel <= span + 1e-4;
+          }
+        };
+      }
+      return {
+        box: [minX - half, minY - half, maxX + half, maxY + half],
+        contains: (x, y) => {
+          if (f.points.length === 1) {
+            const dx = x - f.points[0][0], dy = y - f.points[0][1];
+            return dx * dx + dy * dy <= halfSq;
+          }
+          for (let i = 1; i < f.points.length; i++) {
+            const a = f.points[i - 1], b = f.points[i];
+            if (distToSegmentSq(x, y, a[0], a[1], b[0], b[1]) <= halfSq) return true;
+          }
+          return false;
+        }
+      };
+    }
+    return null;
+  }
+
+  function shapesContainAny(shapes, points) {
+    if (!shapes.length) return false;
+    for (const pt of points) {
+      if (!pt) continue;
+      const x = pt[0], y = pt[1];
+      for (const s of shapes) {
+        const b = s.box;
+        if (x < b[0] || x > b[2] || y < b[1] || y > b[3]) continue;
+        if (s.contains(x, y)) return true;
+      }
+    }
+    return false;
+  }
+
   // ---------------------------------------------------------------- export
   // build(project, requested, options) -> {name, content, stats, warnings, aliases, format, units, model}
   function build(project, requested, options = {}) {
@@ -59,19 +235,27 @@ globalThis.WaffleIPC356 = (() => {
     const model = options.model || FO.analyse(project, requested, {
       variant: options.variant,
       strictLayers: options.strictLayers,
-      provenance: options.provenance
+      provenance: options.provenance,
+      pourFill: "stored",
+      pourCheck: false
     });
     const {model: _m, ...rest} = options;
     void _m;
     const units = options.units === "in" || options.units === "imperial" ? "in" : "mm";
-    const o = FO.settle({...rest, units});
+    let dateOpt = rest.date;
+    if (dateOpt != null && !(dateOpt instanceof Date)) {
+      const parsedDate = new Date(dateOpt);
+      if (Number.isFinite(parsedDate.getTime())) dateOpt = parsedDate;
+    }
+    const o = FO.settle({...rest, ...(dateOpt !== undefined ? {date: dateOpt} : {}), units});
     const doc = model.doc;
-    const warnings = [...FO.warnings(model)];
+    const warnings = FO.warnings(model).filter(w => !NON_IPC356_NOTE.test(w));
     const truncated = new Set();
     const inch = units === "in";
     const scale = inch ? 10000 / 25.4 : 1000; // 0.0001 in (CUST 0) or 0.001 mm (CUST 1)
     const maxDimMm = inch ? 9999 * 0.00254 : 9.999;
     let clampedDims = 0;
+    let slottedCount = 0;
 
     const origin = FO.originFor(model, o);
     const toCam = FO.projectCam(origin, mm => mm);
@@ -102,17 +286,61 @@ globalThis.WaffleIPC356 = (() => {
       return "R" + String(r).padStart(3, "0");
     }
 
-    // ---- solder mask openings (using the same policy as Gerber mask layers)
-    const topMaskOpen = new Set();
-    const botMaskOpen = new Set();
-    for (const [layerKey, set] of [["Top mask", topMaskOpen], ["Bottom mask", botMaskOpen]]) {
+    // ---- solder mask openings (same policy as Gerber mask layers + non-flash openings)
+    function makeMaskIndex(layerKey) {
+      const bySource = new Set();
+      const byViaPosSpan = new Set();
+      const byRefPin = new Set();
+      const byPos = new Set();
+      const manualShapes = [];
       for (const f of model.layers.get(layerKey) || []) {
-        if (f.t === "flash" && FO.plotPad(f, o)) set.add(posKey(f.at));
+        if (f.polarity === "clear") continue;
+        if (f.t === "flash") {
+          if (!FO.plotPad(f, o)) continue;
+          const sk = sourceKey(f);
+          if (sk) bySource.add(sk);
+          if (f.use === "via" && f.span) byViaPosSpan.add(viaPosSpanKey(f.at, f.span, f.instance));
+          const rpk = refPinKey(flashRef(f), f.pin);
+          if (rpk) byRefPin.add(rpk);
+          byPos.add(instPosKey(f.at, f.instance));
+          if (!f.mask && sk == null) {
+            const shape = buildMaskShape(f, o, FO);
+            if (shape) manualShapes.push(shape);
+          }
+        } else {
+          const shape = buildMaskShape(f, o, FO);
+          if (shape) manualShapes.push(shape);
+        }
       }
+      return {bySource, byViaPosSpan, byRefPin, byPos, manualShapes};
     }
 
-    // ---- copper flash index (for pad dimensions & rotation of drilled pads/vias)
+    const topMask = makeMaskIndex("Top mask");
+    const botMask = makeMaskIndex("Bottom mask");
+
+    function isMaskOpen(maskIdx, obj, atPoints, ref, pin, isVia, span) {
+      const sk = sourceKey(obj);
+      if (sk != null) {
+        if (maskIdx.bySource.has(sk)) return true;
+        return shapesContainAny(maskIdx.manualShapes, atPoints);
+      }
+      if (isVia && span && maskIdx.byViaPosSpan.has(viaPosSpanKey(obj.at, span, obj.instance))) return true;
+      if (!isVia) {
+        const rpk = refPinKey(ref, pin);
+        if (rpk && maskIdx.byRefPin.has(rpk)) return true;
+      }
+      for (const pt of atPoints) {
+        if (pt && maskIdx.byPos.has(instPosKey(pt, obj.instance))) return true;
+      }
+      return shapesContainAny(maskIdx.manualShapes, atPoints);
+    }
+
+    // ---- copper flash index (for pad dimensions, offsets, and stacked microvia identity)
+    const padFlashBySourceLayer = new Map();
+    const padFlashByRefPinLayer = new Map();
     const padFlashByKey = new Map();
+    const viaFlashBySourceLayer = new Map();
+    const viaFlashByPosSpanLayer = new Map();
     const viaFlashByLayer = new Map();
     const anyFlashByPos = new Map();
     for (const layerKey of model.stack) {
@@ -120,28 +348,71 @@ globalThis.WaffleIPC356 = (() => {
       viaFlashByLayer.set(layerKey, viaMap);
       for (const f of model.layers.get(layerKey) || []) {
         if (f.t !== "flash" || !f.pad) continue;
-        const pk = posKey(f.at);
+        const ipk = instPosKey(f.at, f.instance);
+        const sk = sourceKey(f);
         if (f.use === "via" || f.thermalVia) {
-          if (!viaMap.has(pk)) viaMap.set(pk, f);
-          if (!anyFlashByPos.has(pk)) anyFlashByPos.set(pk, f);
+          if (sk != null && !viaFlashBySourceLayer.has(sk + "\0" + layerKey)) {
+            viaFlashBySourceLayer.set(sk + "\0" + layerKey, f);
+          }
+          if (f.span) {
+            const vpsk = viaPosSpanKey(f.at, f.span, f.instance) + "\0" + layerKey;
+            if (!viaFlashByPosSpanLayer.has(vpsk)) viaFlashByPosSpanLayer.set(vpsk, f);
+          }
+          if (!viaMap.has(ipk)) viaMap.set(ipk, f);
+          if (!anyFlashByPos.has(ipk)) anyFlashByPos.set(ipk, f);
         } else if (f.use === "pad") {
-          const k = padKey(f.ref, f.pin, f.at);
+          const fRef = flashRef(f);
+          if (sk != null && !padFlashBySourceLayer.has(sk + "\0" + layerKey)) {
+            padFlashBySourceLayer.set(sk + "\0" + layerKey, f);
+          }
+          const rplk = refPinLayerKey(fRef, f.pin, layerKey);
+          if (rplk && !padFlashByRefPinLayer.has(rplk)) padFlashByRefPinLayer.set(rplk, f);
+          const k = padKey(fRef, f.pin, f.at, f.instance);
           if (!padFlashByKey.has(k)) padFlashByKey.set(k, f);
-          if (!anyFlashByPos.has(pk)) anyFlashByPos.set(pk, f);
+          if (!anyFlashByPos.has(ipk)) anyFlashByPos.set(ipk, f);
         }
       }
     }
 
     const lastLayer = model.stack.length - 1;
-    const backdrills = new Map();
+    const backdrillsBySource = new Map();
+    const backdrillsByPosSpan = new Map();
+    const backdrillsByPos = new Map();
+    const addBackdrill = (map, key, side) => {
+      let set = map.get(key);
+      if (!set) { set = new Set(); map.set(key, set); }
+      set.add(side);
+    };
     for (const h of model.drills) {
-      if (h.backdrill) backdrills.set(posKey(h.at), h.backdrill);
+      if (!h.backdrill) continue;
+      const sk = sourceKey(h);
+      if (sk != null) addBackdrill(backdrillsBySource, sk, h.backdrill);
+      if (h.viaSpan) addBackdrill(backdrillsByPosSpan, viaPosSpanKey(h.at, h.viaSpan, h.instance), h.backdrill);
+      if (sk == null && !h.viaSpan) addBackdrill(backdrillsByPos, instPosKey(h.at, h.instance), h.backdrill);
     }
 
-    function maskCode(topOpen, botOpen) {
-      if (topOpen && botOpen) return "S0";
-      if (!topOpen && botOpen) return "S1";
-      if (topOpen && !botOpen) return "S2";
+    function backdrillSidesFor(hit, span) {
+      const sk = sourceKey(hit);
+      if (sk != null && backdrillsBySource.has(sk)) return backdrillsBySource.get(sk);
+      const vpsk = viaPosSpanKey(hit.at, span, hit.instance);
+      if (backdrillsByPosSpan.has(vpsk)) return backdrillsByPosSpan.get(vpsk);
+      return backdrillsByPos.get(instPosKey(hit.at, hit.instance)) || null;
+    }
+
+    // Unified solder-mask access code:
+    //   Dual-sided (A00): both open -> S0, top covered -> S1, bottom covered -> S2, both covered -> S3
+    //   Top-only   (A01): top open -> S0, top covered -> S1
+    //   Bottom-only(A02): bottom open -> S0, bottom covered -> S2
+    //   Buried   (A03+): S3
+    function maskCodeForSides(topReach, botReach, topOpen, botOpen) {
+      if (topReach && botReach) {
+        if (topOpen && botOpen) return "S0";
+        if (!topOpen && botOpen) return "S1";
+        if (topOpen && !botOpen) return "S2";
+        return "S3";
+      }
+      if (topReach) return topOpen ? "S0" : "S1";
+      if (botReach) return botOpen ? "S0" : "S2";
       return "S3";
     }
 
@@ -152,9 +423,62 @@ globalThis.WaffleIPC356 = (() => {
       return {w: g.w, h: g.h, rot};
     }
 
+    function slotDimsOf(hit) {
+      if (!Array.isArray(hit.endpoints) || hit.endpoints.length < 2) return null;
+      const c0 = toCam(hit.endpoints[0]), c1 = toCam(hit.endpoints[1]);
+      const dx = c1[0] - c0[0], dy = c1[1] - c0[1];
+      const dist = Math.hypot(dx, dy);
+      if (!(dist > 1e-9)) return null;
+      const rawDeg = Math.atan2(dy, dx) * 180 / Math.PI;
+      let rot = ((rawDeg % 180) + 180) % 180;
+      if (Math.abs(rot - 180) < 1e-9) rot = 0;
+      return {w: dist + hit.d, h: hit.d, rot};
+    }
+
+    function findPadFlashOnLayer(hit, layerKey) {
+      const sk = sourceKey(hit);
+      if (sk != null) {
+        const bySrc = padFlashBySourceLayer.get(sk + "\0" + layerKey);
+        if (bySrc) return bySrc;
+      }
+      const hRef = hitRef(hit);
+      const rplk = refPinLayerKey(hRef, hit.pin, layerKey);
+      if (rplk) {
+        const byRP = padFlashByRefPinLayer.get(rplk);
+        if (byRP) return byRP;
+      }
+      return null;
+    }
+
+    function findViaFlash(hit, span) {
+      const sk = sourceKey(hit);
+      const layers = [model.stack[span[0]], model.stack[span[1]]];
+      if (sk != null) {
+        for (const l of layers) {
+          const f = viaFlashBySourceLayer.get(sk + "\0" + l);
+          if (f) return f;
+        }
+      }
+      const vpsk = viaPosSpanKey(hit.at, span, hit.instance);
+      for (const l of layers) {
+        const f = viaFlashByPosSpanLayer.get(vpsk + "\0" + l);
+        if (f) return f;
+      }
+      const ipk = instPosKey(hit.at, hit.instance);
+      for (const l of layers) {
+        const f = viaFlashByLayer.get(l)?.get(ipk);
+        if (f) return f;
+      }
+      return anyFlashByPos.get(ipk) || null;
+    }
+
     // ---- collect test points
     const rawRecords = [];
-    const drilledPadKeys = new Set();
+    const platedDrilledSources = new Set();
+    const platedDrilledPadKeys = new Set();
+    const unplatedDrilledSources = new Set();
+    const unplatedDrilledPadKeys = new Set();
+    const unplatedDrilledRefPins = new Set();
     const seenSmd = new Set();
     const stats = {
       records: 0, throughHole: 0, smd: 0, vias: 0,
@@ -164,48 +488,67 @@ globalThis.WaffleIPC356 = (() => {
 
     // 1. Drilled features (THT pads, through vias, blind/buried vias, NPTH holes)
     for (const hit of model.drills) {
-      if (hit.backdrill) continue;
+      if (hit.backdrill) {
+        options.plottedFeature?.(hit, false, "ipc356");
+        continue;
+      }
       const isVia = Boolean(hit.via || hit.thermalVia);
-      const pk = posKey(hit.at);
-      if (!isVia) drilledPadKeys.add(padKey(hit.ref, hit.pin, hit.at));
+      const hRef = hitRef(hit);
+      const sk = sourceKey(hit);
+      const pk = padKey(hRef, hit.pin, hit.at, hit.instance);
+      const slotDims = slotDimsOf(hit);
 
       if (!hit.plated) {
+        if (!isVia) {
+          if (sk != null) unplatedDrilledSources.add(sk);
+          unplatedDrilledPadKeys.add(pk);
+          const rpk = refPinKey(hRef, hit.pin);
+          if (rpk) unplatedDrilledRefPins.add(rpk);
+        }
         if (!includeUnplated) {
           options.plottedFeature?.(hit, false, "ipc356");
           continue;
         }
-        const ref = sanitizeIdent(hit.ref, 6, "Reference designator", truncated);
+        const ref = sanitizeIdent(hRef, 6, "Reference designator", truncated);
         const pin = ref ? sanitizeIdent(hit.pin, 4, "Pin number", truncated) : "";
-        const flash = padFlashByKey.get(padKey(hit.ref, hit.pin, hit.at)) || null;
-        const dims = padDimsOf(flash);
+        const topFlash = findPadFlashOnLayer(hit, "Top");
+        const botFlash = findPadFlashOnLayer(hit, "Bottom");
         const [cx, cy] = toCam(hit.at);
-        const topOpen = topMaskOpen.has(pk);
-        const botOpen = botMaskOpen.has(pk);
+        const topOpen = isMaskOpen(topMask, hit, topFlash ? [topFlash.at, hit.at] : [hit.at], hRef, hit.pin, false, null);
+        const botOpen = isMaskOpen(botMask, hit, botFlash ? [botFlash.at, hit.at] : [hit.at], hRef, hit.pin, false, null);
+        // 367 represents the unplated mechanical hole strictly as N/C (A00).
+        // Any outer-layer copper lands on Top/Bottom are emitted separately as 327 (A01/A02).
         rawRecords.push({
           code: "367",
-          net: hit.net ? String(hit.net) : "",
+          net: "",
           ref, pin,
           midpoint: false,
           drillMm: hit.d,
           plated: false,
           access: "A00",
           xMm: cx, yMm: cy,
-          padW: dims?.w ?? null,
-          padH: dims?.h ?? null,
-          rotDeg: dims?.rot ?? null,
-          mask: maskCode(topOpen, botOpen),
+          padW: slotDims?.w ?? null,
+          padH: slotDims?.h ?? null,
+          rotDeg: slotDims?.rot ?? null,
+          mask: maskCodeForSides(true, true, topOpen, botOpen),
           isVia: false
         });
+        if (slotDims) slottedCount++;
         if (ref) componentRefs.add(ref);
         stats.npth++;
         options.plottedFeature?.(hit, true, "ipc356");
         continue;
       }
 
+      if (!isVia) {
+        if (sk != null) platedDrilledSources.add(sk);
+        platedDrilledPadKeys.add(pk);
+      }
+
       const span = hit.span || [0, lastLayer];
-      const bd = isVia ? backdrills.get(pk) : null;
-      const topReach = span[0] === 0 && bd !== "top";
-      const botReach = span[1] === lastLayer && bd !== "bottom";
+      const bd = isVia ? backdrillSidesFor(hit, span) : null;
+      const topReach = span[0] === 0 && !bd?.has("top");
+      const botReach = span[1] === lastLayer && !bd?.has("bottom");
       const isThrough = span[0] === 0 && span[1] === lastLayer;
       const isBuried = !topReach && !botReach;
 
@@ -222,26 +565,27 @@ globalThis.WaffleIPC356 = (() => {
       else access = "A" + String(Math.min(99, span[0] + 2)).padStart(2, "0");
 
       const code = isThrough ? "317" : "307";
-      const ref = isVia ? "VIA" : sanitizeIdent(hit.ref, 6, "Reference designator", truncated);
+      const ref = isVia ? "VIA" : sanitizeIdent(hRef, 6, "Reference designator", truncated);
       const pin = isVia || !ref ? "" : sanitizeIdent(hit.pin, 4, "Pin number", truncated);
 
-      let flash = null;
+      let flash = null, topFlash = null, botFlash = null;
       if (isVia) {
-        flash = viaFlashByLayer.get(model.stack[span[0]])?.get(pk)
-          || viaFlashByLayer.get(model.stack[span[1]])?.get(pk)
-          || anyFlashByPos.get(pk) || null;
+        flash = findViaFlash(hit, span);
       } else {
-        flash = padFlashByKey.get(padKey(hit.ref, hit.pin, hit.at))
-          || anyFlashByPos.get(pk) || null;
+        topFlash = findPadFlashOnLayer(hit, "Top");
+        botFlash = findPadFlashOnLayer(hit, "Bottom");
+        flash = (topReach && topFlash) || (botReach && botFlash) || topFlash || botFlash
+          || padFlashByKey.get(pk)
+          || anyFlashByPos.get(instPosKey(hit.at, hit.instance)) || null;
       }
-      const dims = padDimsOf(flash);
+      const dims = padDimsOf(flash) || slotDims;
       const [cx, cy] = toCam(hit.at);
-      const topOpen = topReach && topMaskOpen.has(pk);
-      const botOpen = botReach && botMaskOpen.has(pk);
+      const topOpen = topReach && isMaskOpen(topMask, hit, topFlash ? [topFlash.at, hit.at] : [hit.at], hRef, hit.pin, isVia, span);
+      const botOpen = botReach && isMaskOpen(botMask, hit, botFlash ? [botFlash.at, hit.at] : [hit.at], hRef, hit.pin, isVia, span);
 
       rawRecords.push({
         code,
-        net: hit.net ? String(hit.net) : "",
+        net: scopeNet(hit.net, hit.instance),
         ref, pin,
         midpoint: isVia,
         drillMm: hit.d,
@@ -251,9 +595,10 @@ globalThis.WaffleIPC356 = (() => {
         padW: dims?.w ?? null,
         padH: dims?.h ?? null,
         rotDeg: dims?.rot ?? null,
-        mask: maskCode(topOpen, botOpen),
+        mask: maskCodeForSides(topReach, botReach, topOpen, botOpen),
         isVia
       });
+      if (slotDims) slottedCount++;
       if (isVia) {
         if (isThrough) stats.vias++;
         else stats.blindBuriedVias++;
@@ -264,15 +609,25 @@ globalThis.WaffleIPC356 = (() => {
       options.plottedFeature?.(hit, true, "ipc356");
     }
 
-    // 2. SMD pads on Top (A01) and Bottom (A02)
+    // 2. SMD pads & outer-layer copper lands of unplated holes on Top (A01) and Bottom (A02)
     for (const [layerKey, access] of [["Top", "A01"], ["Bottom", "A02"]]) {
       const isTop = layerKey === "Top";
+      const maskIdx = isTop ? topMask : botMask;
       for (const f of model.layers.get(layerKey) || []) {
         if (f.t !== "flash" || f.use !== "pad" || f.thermalVia) continue;
-        if (f.fn === "ComponentPad") continue;
-        const k = padKey(f.ref, f.pin, f.at);
-        if (drilledPadKeys.has(k)) continue;
-        const smdKey = layerKey + "\0" + k;
+        const fRef = flashRef(f);
+        const sk = sourceKey(f);
+        const k = padKey(fRef, f.pin, f.at, f.instance);
+        if (sk != null && platedDrilledSources.has(sk)) continue;
+        if (platedDrilledPadKeys.has(k)) continue;
+        if (f.fn === "ComponentPad") {
+          const rpk = refPinKey(fRef, f.pin);
+          const isUnplatedLand = (sk != null && unplatedDrilledSources.has(sk))
+            || unplatedDrilledPadKeys.has(k)
+            || (rpk != null && unplatedDrilledRefPins.has(rpk));
+          if (!isUnplatedLand) continue;
+        }
+        const smdKey = layerKey + "\0" + (sk != null ? "s:" + sk : k);
         if (seenSmd.has(smdKey)) continue;
         seenSmd.add(smdKey);
 
@@ -281,16 +636,15 @@ globalThis.WaffleIPC356 = (() => {
           options.plottedFeature?.(f, false, layerKey);
           continue;
         }
-        const pk = posKey(f.at);
-        const open = isTop ? topMaskOpen.has(pk) : botMaskOpen.has(pk);
-        const mask = open ? "S0" : (isTop ? "S1" : "S2");
-        const ref = sanitizeIdent(f.ref, 6, "Reference designator", truncated);
+        const open = isMaskOpen(maskIdx, f, [f.at], fRef, f.pin, false, null);
+        const mask = maskCodeForSides(isTop, !isTop, open, open);
+        const ref = sanitizeIdent(fRef, 6, "Reference designator", truncated);
         const pin = ref ? sanitizeIdent(f.pin, 4, "Pin number", truncated) : "";
         const [cx, cy] = toCam(f.at);
 
         rawRecords.push({
           code: "327",
-          net: f.net ? String(f.net) : "",
+          net: scopeNet(f.net, f.instance),
           ref, pin,
           midpoint: false,
           drillMm: null,
@@ -309,9 +663,10 @@ globalThis.WaffleIPC356 = (() => {
       }
     }
 
-    // ---- net alias mapping (P  NNAME<nnnn> for names > 14 chars or non-token chars)
+    // ---- net alias mapping (P  NNAME<nnnn> for names > 14 chars or non-token chars; <= 80 cols)
     const distinctNets = [...new Set(rawRecords.map(r => r.net).filter(Boolean))].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
     const occupied = new Set(distinctNets);
+    const usedAliasValues = new Set(distinctNets.filter(n => !needsAlias(n)));
     const netToField = new Map();
     const aliases = {};
     let aliasSeq = 0;
@@ -328,7 +683,26 @@ globalThis.WaffleIPC356 = (() => {
       } while (occupied.has(token));
       occupied.add(token);
       netToField.set(net, token);
-      aliases[token] = ascii(net);
+
+      const maxFull = 80 - (3 + token.length + 1); // 67 chars for NNAME0001..NNAME9999
+      const rawAscii = ascii(net);
+      let candidate = rawAscii.length > maxFull ? rawAscii.slice(0, maxFull) : rawAscii;
+      let disambiguated = false;
+      if (usedAliasValues.has(candidate)) {
+        let suffixSeq = 2;
+        do {
+          const suffix = "~" + suffixSeq++;
+          candidate = rawAscii.slice(0, Math.max(1, maxFull - suffix.length)) + suffix;
+        } while (usedAliasValues.has(candidate));
+        disambiguated = true;
+      }
+      usedAliasValues.add(candidate);
+      if (rawAscii.length > maxFull) {
+        truncated.add("Net name \"" + rawAscii + "\" exceeded the 80-column IPC-D-356A P NNAME limit and was shortened to \"" + candidate + "\".");
+      } else if (disambiguated) {
+        truncated.add("Net name \"" + rawAscii + "\" collided after ASCII normalization and was disambiguated as \"" + candidate + "\".");
+      }
+      aliases[token] = candidate;
     }
 
     stats.nets = distinctNets.length;
@@ -349,7 +723,16 @@ globalThis.WaffleIPC356 = (() => {
       const pc = naturalCompare(a.pin, b.pin);
       if (pc) return pc;
       if (a.xMm !== b.xMm) return a.xMm - b.xMm;
-      return a.yMm - b.yMm;
+      if (a.yMm !== b.yMm) return a.yMm - b.yMm;
+      if (a.access !== b.access) return a.access < b.access ? -1 : 1;
+      const ad = a.drillMm ?? -1, bd = b.drillMm ?? -1;
+      if (ad !== bd) return ad - bd;
+      const aw = a.padW ?? -1, bw = b.padW ?? -1;
+      if (aw !== bw) return aw - bw;
+      const ah = a.padH ?? -1, bh = b.padH ?? -1;
+      if (ah !== bh) return ah - bh;
+      if (a.mask !== b.mask) return a.mask < b.mask ? -1 : 1;
+      return (a.rotDeg ?? -1) - (b.rotDeg ?? -1);
     });
 
     // ---- emit lines
@@ -389,6 +772,10 @@ globalThis.WaffleIPC356 = (() => {
 
     out.push("999");
 
+    if (slottedCount) {
+      warnings.push(slottedCount + " slotted hole" + (slottedCount === 1 ? " is" : "s are") +
+        " represented by center coordinate, cutter diameter, and bounding extents in IPC-D-356A.");
+    }
     if (clampedDims) {
       warnings.push(clampedDims + " pad or hole dimension" + (clampedDims === 1 ? "" : "s") +
         " exceeded the 4-digit IPC-D-356 limit (" + maxDimMm.toFixed(3) + " mm) and " +
@@ -431,8 +818,14 @@ globalThis.WaffleIPC356 = (() => {
         continue;
       }
       if (line.startsWith("P")) {
-        const body = line.slice(1).trim();
         parameters.raw.push({line: lineNo, text: line});
+        // Preserve leading and trailing spaces in NNAME aliases verbatim from the raw line.
+        const mAlias = /^P  (NNAME\d+) (.+)$/.exec(line);
+        if (mAlias) {
+          aliases[mAlias[1]] = mAlias[2];
+          continue;
+        }
+        const body = line.slice(1).trim();
         const mUnits = /^UNITS\s+CUST\s+([01])$/.exec(body);
         if (mUnits) {
           parameters.unitCode = mUnits[1];
@@ -449,11 +842,6 @@ globalThis.WaffleIPC356 = (() => {
         if (mImg) { parameters.image = mImg[1].trim(); continue; }
         const mDim = /^DIM\s+(.+)$/.exec(body);
         if (mDim) { parameters.dim = mDim[1].trim(); continue; }
-        const mAlias = /^(NNAME\d+)\s+(.+)$/.exec(body);
-        if (mAlias) {
-          aliases[mAlias[1]] = mAlias[2];
-          continue;
-        }
         continue;
       }
       if (/^999\s*$/.test(line)) {
@@ -475,8 +863,8 @@ globalThis.WaffleIPC356 = (() => {
         const holeMatch = /^D(\d{4})([PU])$/.exec(holeField);
         const drill = holeMatch ? {raw: Number(holeMatch[1]), mm: Number(holeMatch[1]) * factor, plated: holeMatch[2] === "P"} : null;
         const access = line.slice(38, 41);
-        const xMatch = /^X([+-]\d{6})$/.exec(line.slice(41, 49));
-        const yMatch = /^Y([+-]\d{6})$/.exec(line.slice(49, 57));
+        const xMatch = /^X([ +-]\d{6})$/.exec(line.slice(41, 49));
+        const yMatch = /^Y([ +-]\d{6})$/.exec(line.slice(49, 57));
         const pxMatch = /^X(\d{4})$/.exec(line.slice(57, 62));
         const pyMatch = /^Y(\d{4})$/.exec(line.slice(62, 67));
         const rotMatch = /^R(\d{3})$/.exec(line.slice(67, 71));
@@ -490,7 +878,7 @@ globalThis.WaffleIPC356 = (() => {
           net,
           noConnect,
           ref,
-          isVia: ref === "VIA",
+          isVia: ref === "VIA" && !pin,
           hasHyphen,
           pin,
           midpoint,
@@ -531,7 +919,7 @@ globalThis.WaffleIPC356 = (() => {
     }
     if (!parsed.eof) errors.push("Missing required 999 end-of-file record.");
 
-    // Check duplicate NNAME declarations and record order relative to 999.
+    // Check duplicate NNAME declarations, 80-column limits, and record order relative to 999.
     const declaredAliases = new Map();
     let seenData = false;
     let seenEof = false;
@@ -541,10 +929,12 @@ globalThis.WaffleIPC356 = (() => {
       if (seenEof) errors.push("Line " + lineNo + ": content found after 999 end-of-file record.");
       if (/^999\s*$/.test(line)) { seenEof = true; continue; }
       if (line.startsWith("C")) {
+        if (line.length > 80) errors.push("Line " + lineNo + ": comment record length is " + line.length + " (must be <= 80).");
         if (!line.startsWith("C  ") && line !== "C") warnings.push("Line " + lineNo + ": comment record should begin with \"C  \".");
         continue;
       }
       if (line.startsWith("P")) {
+        if (line.length > 80) errors.push("Line " + lineNo + ": parameter record length is " + line.length + " (must be <= 80).");
         if (seenData) errors.push("Line " + lineNo + ": parameter record appears after test data records.");
         if (!line.startsWith("P  ")) errors.push("Line " + lineNo + ": parameter record must begin with \"P  \".");
         const mAlias = /^P  (NNAME\d+) (.+)$/.exec(line);
@@ -584,8 +974,8 @@ globalThis.WaffleIPC356 = (() => {
       else if (op === "327" && access !== "A01" && access !== "A02") {
         errors.push("Line " + lineNo + ": SMD record (327) must use A01 or A02 access code, got " + access + ".");
       }
-      if (!/^X[+-]\d{6}$/.test(line.slice(41, 49))) errors.push("Line " + lineNo + ": invalid X coordinate in columns 42-49.");
-      if (!/^Y[+-]\d{6}$/.test(line.slice(49, 57))) errors.push("Line " + lineNo + ": invalid Y coordinate in columns 50-57.");
+      if (!/^X[ +-]\d{6}$/.test(line.slice(41, 49))) errors.push("Line " + lineNo + ": invalid X coordinate in columns 42-49.");
+      if (!/^Y[ +-]\d{6}$/.test(line.slice(49, 57))) errors.push("Line " + lineNo + ": invalid Y coordinate in columns 50-57.");
       const padBox = line.slice(57, 71);
       if (op === "327") {
         if (!/^X\d{4}Y\d{4}R\d{3}$/.test(padBox)) errors.push("Line " + lineNo + ": SMD record (327) missing X/Y dimensions or rotation in columns 58-71.");
@@ -629,7 +1019,7 @@ globalThis.WaffleIPC356 = (() => {
       const doc = d?.kind === "pcb" ? d : p?.documents?.find(x => x.kind === "pcb");
       if (!doc) { host.info("Open a board layout first."); return; }
       const FO = F();
-      let file, stats;
+      let file, stats, exportWarnings = [];
       if (globalThis.WaffleTranslatorClient || globalThis.WaffleLazy) {
         const client = globalThis.WaffleTranslatorClient || await globalThis.WaffleLazy.need("WaffleTranslatorClient");
         const r = await client.export("ipc356", p, {
@@ -641,13 +1031,20 @@ globalThis.WaffleIPC356 = (() => {
         if (host.project() !== p || revision !== host.revision?.()) throw Error("The project changed. Export the IPC-D-356 netlist again.");
         file = r.files[0];
         stats = r.details.stats;
+        exportWarnings = [...new Set([...(r.details.warnings || []), ...(r.details.check?.warnings || [])])];
       } else {
         const r = build(p, doc, {fileStem: FO.defaultStem(p, doc)});
+        const c = check(r.content);
+        if (!c.ok) throw Error("The IPC-D-356A format check failed. " + c.errors.slice(0, 3).join(" "));
         file = {name: r.name, text: r.content};
         stats = r.stats;
+        exportWarnings = [...new Set([...(r.warnings || []), ...c.warnings])];
       }
       if (await host.exportFile(file.name, file.text, {manufacturing: true}) === false) return;
-      host.info("Exported " + file.name + " (" + stats.records + " test points, " + stats.nets + " nets).");
+      const warnNote = exportWarnings.length
+        ? " " + exportWarnings.length + " warning" + (exportWarnings.length === 1 ? "" : "s") + ": " + exportWarnings[0]
+        : "";
+      host.info("Exported " + file.name + " (" + stats.records + " test points, " + stats.nets + " nets)." + warnNote);
     } catch (e) { host.info(e.message); }
   }
   function attach(h) {
