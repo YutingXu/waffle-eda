@@ -77,7 +77,7 @@ async function checkFreshSystemAppearance(browser) {
 
 module.exports = async function homeProjects(browser) {
   await checkFreshSystemAppearance(browser);
-  const context = await browser.newContext({viewport:{width:1440,height:900},colorScheme:"dark"});
+  const context = await browser.newContext({viewport:{width:1440,height:900},colorScheme:"dark",reducedMotion:"no-preference"});
   const page = await context.newPage(), errors = [];
   page.on("pageerror", error => errors.push(error.message));
   page.setDefaultTimeout(8000);

@@ -383,7 +383,9 @@ globalThis.AtriumWelcome = (() => {
     body.append(canvas, side);
     const board = el("div", "wl-mock-board"); board.setAttribute("aria-hidden", "true");
     board.append(...canvas.children);
-    const toast = el("div", "ui-toast wl-mock-toast"); toast.setAttribute("aria-hidden", "true");
+    const toast = el("div", "ui-toast wl-mock-toast"), toastText = el("span", "wl-mock-toast-text");
+    toast.setAttribute("aria-hidden", "true");
+    toast.append(toastText);
     canvas.tabIndex = 0; canvas.setAttribute("role", "button"); canvas.setAttribute("aria-pressed", "false");
     canvas.setAttribute("aria-label", "Toggle board zoom");
     canvas.append(board, toast);
@@ -404,14 +406,22 @@ globalThis.AtriumWelcome = (() => {
       canvas.setAttribute("aria-pressed", String(zoomed));
       clearTimeout(toastTimer);
       if (!announce) { toast.classList.remove("is-shown"); return; }
-      toast.textContent = zoomed ? "Zoomed to R1" : "Fitted to board";
+      toastText.textContent = zoomed ? "Zoomed to R1" : "Fitted to board";
+      if (toast.classList.contains("is-shown")) {
+        toast.style.transition = "none";
+        toast.classList.remove("is-shown");
+        void toast.offsetWidth;
+        toast.style.transition = "";
+      }
       toast.classList.add("is-shown");
       toastTimer = setTimeout(() => toast.classList.remove("is-shown"), 1400);
     }
     setZoom(false, false);
     canvas.addEventListener("click", () => setZoom(!zoomed));
     canvas.addEventListener("keydown", e => {
-      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setZoom(!zoomed); }
+      if ((e.key === "Enter" || e.key === " ") && !e.repeat && !e.altKey && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault(); setZoom(!zoomed);
+      }
     });
     let lastChoice, lastLevel;
     const update = () => {
@@ -425,10 +435,11 @@ globalThis.AtriumWelcome = (() => {
       stage.dataset.level = level;
       caption.textContent = efficient ? "Try clicking the board, R1 or Locked. Efficiency mode turns animations off."
         : choice === "system" ? "Try clicking the board, R1 or Locked. Following your system’s setting."
+        : choice === "full" && system?.matches ? "Try clicking the board, R1 or Locked. Your device’s Reduce Motion setting keeps movement off."
         : "Try clicking the board, R1 or Locked.";
       list.replaceChildren(...MOTION_LIST[level].map(t => el("li", null, t)));
-      // Play one real camera + toast transition when comparing levels.
-      if (changed) setZoom(!zoomed);
+      // Play one real camera + toast transition when comparing levels while this step is open.
+      if (changed && ui?.open === "motion") setZoom(!zoomed);
     };
     ui.syncs.push(update);
     system?.addEventListener?.("change", update);
