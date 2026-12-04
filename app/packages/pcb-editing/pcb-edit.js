@@ -645,7 +645,10 @@ globalThis.WafflePCBEdit = (() => {
       lockCueTimer = setTimeout(() => { if (lockCue === cue) lockCue = null; cue.remove(); lockCueTimer = 0; }, 1100);
     }
     function guardLocked(ids) {
-      const d = ctx.doc(), locked = lockedIn(d, ids);
+      // The journal's index of the document finds the selection without reading the item list
+      // (it is withheld while an edit is unrecorded).
+      const d = ctx.doc(), view = globalThis.WaffleUndoStore?.documentItems?.(d, ctx.project?.());
+      const locked = view ? [...new Set(ids)].map(id => view.byId.get(id)).filter(isLocked) : lockedIn(d, ids);
       if (!locked.length) return true;
       showLockCue(locked);
       const msg = locked.length === 1 ?
