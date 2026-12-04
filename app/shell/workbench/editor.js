@@ -922,9 +922,38 @@
       // The Links section joins the built panel on its own and reads no board geometry: open, it holds nothing back.
       reuseOverview&&!panel.querySelector("details[open]:not(.intel-links)"));
     if(inspectorStamp?.keep)return;
+    if(!overview&&reuseOverview&&selectionStands(panel,d))return;
     const focused=document.activeElement,filter=panel.contains(focused)&&focused.getAttribute("data-selection-kind");
-    inspectBody(panel);gitBlameLine();if(selected&&selectedIds.size===1&&!pcb())globalThis.WaffleConnectionPreview?.properties(panel,d,active());
+    inspectBody(panel);selectionBuilt=overview?null:selectionStamp(d);gitBlameLine();if(selected&&selectedIds.size===1&&!pcb())globalThis.WaffleConnectionPreview?.properties(panel,d,active());
     if(filter&&document.activeElement===document.body)panel.querySelector(`[data-selection-kind="${filter}"]`)?.focus({preventScroll:true});
+  }
+  // What Properties shows of a board selection: the selected objects, fields of the document, the project and
+  // the library, and of other objects only how many share a union, a group or a via fence, and a tuned
+  // length (those selections are not kept). While the change summary names none of these since the panel
+  // was built, an edit leaves the panel as it is.
+  let selectionBuilt=null;
+  const selectionInputs=()=>[tool,unit(),defs,currentLayers(),globalThis.WafflePCBLayerBar?.otherLayers(navHost),layer,[...hidden].join("\n"),selectionVersion,selected,
+    JSON.stringify(globalThis.WafflePCBEdit?.filters?.pcb),globalThis.WaffleComponentClasses?.filterValue?.(),globalThis.WaffleComponentClasses?.names?.(doc(),project).join("\n"),
+    // The modules that build parts of the panel: one that arrives later adds its rows at the next build.
+    pcbEdit,globalThis.WafflePCBSelectionInspector,globalThis.WaffleViaStack,globalThis.WafflePartInspector,globalThis.WaffleSupportPlace,globalThis.WafflePCBDraw,
+    globalThis.WafflePCBText,globalThis.WaffleSchObjects,globalThis.WaffleLength,globalThis.WaffleViaFence,globalThis.WaffleDocumentInspector,globalThis.WaffleRules,globalThis.WaffleStackup];
+  function selectionStamp(d){
+    const E=globalThis.WaffleEditSummary;
+    if(!E||!pcb()||tool!=="select"||!selectedIds.size||globalThis.WafflePCBDraw?.session)return null;
+    const items=selectedItems(),tuned=!!d.lengthTuning?.meanders?.length;
+    if(items.some(i=>i.unionId||i.groupId||tuned&&i.kind==="track"))return null;
+    const cursor=E.cursor(d,{project,defs});
+    return cursor?.stamp?{doc:d,project,cursor,inputs:selectionInputs()}:null;
+  }
+  function selectionStands(panel,d){
+    const built=selectionBuilt,E=globalThis.WaffleEditSummary;
+    if(!built||!E||built.doc!==d||built.project!==project||panel.querySelector("details[open]:not(.intel-links)"))return false;
+    const inputs=selectionInputs();
+    if(inputs.length!==built.inputs.length||inputs.some((value,i)=>value!==built.inputs[i]))return false;
+    const S=E.of(d,built.cursor,{project,defs});
+    if(!S?.outside||S.outside.any||S.outside.pours)return false;
+    for(const id of selectedIds)if(S.objects.has(id))return false;
+    built.cursor=S.cursor;return true;
   }
   // What a board's collapsed overview shows of its objects. While these stand, an edit leaves the panel as it is.
   function overviewFacts(d){
@@ -1230,10 +1259,20 @@
   function deleteSelection(){
     if(!selectedIds.size)return;
     if(pcbEdit&&!pcbEdit.guardLocked(selectedIds,"Delete",()=>deleteSelection()))return;
-    const targets=doc().items.filter(i=>selectedIds.has(i.id));
+    const targets=selectedItems();
     const ids=new Set(targets.map(i=>i.id)),left=[...selectedIds].filter(id=>!ids.has(id));
     const removedAssertions=targets.some(i=>i.calculation?.primaryAssertionId||i.calculation?.assertions?.length);
-    edit(()=>{doc().items=doc().items.filter(i=>!ids.has(i.id));if(removedAssertions)globalThis.WaffleCalculations?.syncRules(project);assignSelection(left);},undefined,[]);
+    // (Asked before the edit: the journal's index is withheld while one is under way.)
+    const byPlace=targets.length<=32&&documentItems(doc())?.byId.size===doc().items.length;
+    edit(()=>{removeItems(doc(),targets,ids,byPlace);if(removedAssertions)globalThis.WaffleCalculations?.syncRules(project);assignSelection(left);},undefined,[]);
+  }
+  // Takes objects off a document's list: a few by their place, many by one pass over the list. The pass
+  // is also taken while two objects share an id (the journal's index then has fewer ids than the list has
+  // objects), as it removes both.
+  function removeItems(d,targets,ids,byPlace){
+    if(byPlace){
+      for(const item of targets){const at=d.items.indexOf(item);if(at>=0)d.items.splice(at,1);}
+    }else d.items=d.items.filter(i=>!ids.has(i.id));
   }
   function storeSelection(copy,cut){
     if(!copy)return;
