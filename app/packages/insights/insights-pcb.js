@@ -161,7 +161,7 @@ globalThis.WaffleInsightsPCB = (() => {
     for (let k = 0; k < E; k++) { const a = rowOf(Math.min(ey0[k], ey1[k])), b = rowOf(Math.max(ey0[k], ey1[k])); for (let r = a; r <= b; r++) list[fill[r]++] = k; if (due && (k & 4095) === 4095 && due()) yield; }
     yield;
     // Scanline fill at cell centres (even-odd).
-    const inside = new Uint8Array(C), xs = [];
+    const inside = new Uint8Array(C), xs = [], ascending = (a, b) => a - b;
     for (let r = 0; r < H; r++) {
       const yc = oy + (r + .5) * h;
       xs.length = 0;
@@ -169,7 +169,7 @@ globalThis.WaffleInsightsPCB = (() => {
         const k = list[q], ya = ey0[k], yb = ey1[k];
         if ((ya <= yc) !== (yb <= yc)) xs.push(ex0[k] + (yc - ya) / (yb - ya) * (ex1[k] - ex0[k]));
       }
-      xs.sort((a, b) => a - b);
+      xs.sort(ascending);
       for (let q = 0; q + 1 < xs.length; q += 2) {
         const c0 = Math.max(0, Math.ceil((xs[q] - ox) / h - .5)), c1 = Math.min(W - 1, Math.floor((xs[q + 1] - ox) / h - .5));
         for (let c = c0; c <= c1; c++) inside[r * W + c] = 1;
@@ -215,13 +215,16 @@ globalThis.WaffleInsightsPCB = (() => {
     const par = new Int32Array(C).fill(-1), size = new Int32Array(C), peak = new Int32Array(C);
     const find = c => { while (par[c] !== c) { par[c] = par[par[c]]; c = par[c]; } return c; };
     const widthAt = c => 2 * (Math.sqrt(f[c]) - .5) * h, cands = [], area = h * h;
-    const NB = [-1, 1, -W, W, -W - 1, -W + 1, W - 1, W + 1];
+    // Neighbour offsets: the four sides first. The loops below index them: inside a generator a
+    // for-of over an array allocates an iterator result per step (hundreds of megabytes of garbage
+    // for one large island), and so does a destructured swap.
+    const NB = Int32Array.of(-1, 1, -W, W, -W - 1, -W + 1, W - 1, W + 1);
     for (let k = 0; k < count; k++) {
       const c = order[k];
       par[c] = c; size[c] = 1; peak[c] = c;
       const ws = widthAt(c);
-      for (const dn of NB) {
-        const m = c + dn;
+      for (let q = 0; q < 8; q++) {
+        const m = c + NB[q];
         if (m < 0 || m >= C || par[m] === -1) continue;
         const ra = find(c), rb = find(m);
         if (ra === rb) continue;
@@ -229,7 +232,7 @@ globalThis.WaffleInsightsPCB = (() => {
           const wa = widthAt(peak[ra]), wb = widthAt(peak[rb]), need = Math.max(ratio * Math.max(ws, h), minSide);
           if (wa >= need && wb >= need && size[ra] * area >= minArea && size[rb] * area >= minArea) cands.push({c, pa: peak[ra], pb: peak[rb], w: ws, sides: [wa, wb]});
         }
-        const [big, small] = size[ra] >= size[rb] ? [ra, rb] : [rb, ra];
+        const big = size[ra] >= size[rb] ? ra : rb, small = big === ra ? rb : ra;
         par[small] = big; size[big] += size[small];
         if (f[peak[small]] > f[peak[big]]) peak[big] = peak[small];
       }
@@ -251,8 +254,8 @@ globalThis.WaffleInsightsPCB = (() => {
       while (head < tail) {
         const c = queue[head++];
         if (c === cd.pb) { reached = true; break; }
-        for (const dn of [-1, 1, -W, W]) {
-          const m = c + dn;
+        for (let q = 0; q < 4; q++) {
+          const m = c + NB[q];
           if (m < 0 || m >= C || !inside[m] || seen[m] === stamp || blocked(m)) continue;
           seen[m] = stamp; queue[tail++] = m;
         }
@@ -271,14 +274,14 @@ globalThis.WaffleInsightsPCB = (() => {
           let c = cd.c;
           for (let k = 0; k < 20000; k++) {
             let best = -1;
-            for (const dn of [-1, 1, -W, W, -W - 1, -W + 1, W - 1, W + 1]) {
-              const m = c + dn;
+            for (let q = 0; q < 8; q++) {
+              const m = c + NB[q];
               if (m < 0 || m >= C || !inside[m] || seen[m] === stamp || f[m] < lo || f[m] > hi) continue;
               if (best < 0 || f[m] > f[best]) best = m;
             }
             if (best < 0) break;
             // Mark the step's neighbourhood so the walk goes on along the channel, not back or sideways.
-            for (const dn of [-1, 1, -W, W, -W - 1, -W + 1, W - 1, W + 1]) { const m = c + dn; if (m >= 0 && m < C) seen[m] = stamp; }
+            for (let q = 0; q < 8; q++) { const m = c + NB[q]; if (m >= 0 && m < C) seen[m] = stamp; }
             path.push(best); c = best;
           }
           return path;
@@ -569,6 +572,25 @@ globalThis.WaffleInsightsPCB = (() => {
   }
 
   // ---------------------------------------------------------------- stubs on high-speed nets
+  // The track of `tracks` that q lies on the interior of a segment of (a T), not at its ends, on b's
+  // layer. Nearly every segment is nowhere near q, and its box says so: only the few that pass are
+  // measured. A plain function with indexed loops, so a net of thousands of segments makes no garbage.
+  const TOUCH = .01;
+  function teeHost(ctx, tracks, b, q) {
+    const x = q[0], y = q[1];
+    for (let i = 0; i < tracks.length; i++) {
+      const a = tracks[i];
+      if (a === b || a.layer !== b.layer) continue;
+      const pts = a.points;
+      for (let k = 1; k < pts.length; k++) {
+        const u = pts[k - 1], v = pts[k];
+        if (x < Math.min(u[0], v[0]) - TOUCH || x > Math.max(u[0], v[0]) + TOUCH || y < Math.min(u[1], v[1]) - TOUCH || y > Math.max(u[1], v[1]) + TOUCH) continue;
+        const r = ctx.segDist(q, u, v);
+        if (r.d < TOUCH && r.t > .001 && r.t < .999) return a;
+      }
+    }
+    return null;
+  }
   function* stubCheck(ctx, scope) {
     const s = ctx.settings, out = [];
     for (const net of trackNets(ctx, scope?.nets)) {
@@ -583,8 +605,7 @@ globalThis.WaffleInsightsPCB = (() => {
       for (const b of tracks) for (const end of [0, b.points.length - 1]) {
         const q = b.points[end];
         if (atStop(q)) continue;
-        // q on the interior of another track's segment (a T), not at its ends.
-        const host = tracks.find(a => a !== b && a.layer === b.layer && a.points.some((p, k) => k && (() => { const r = ctx.segDist(q, a.points[k - 1], p); return r.d < .01 && r.t > .001 && r.t < .999; })()));
+        const host = teeHost(ctx, tracks, b, q);
         if (!host) continue;
         const L = len(b);
         if (L < s.length) continue;
