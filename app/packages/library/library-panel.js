@@ -471,15 +471,22 @@ globalThis.WaffleLibrary = (() => {
   function cachedValidate(def) {
     let v = validated.get(def);
     const version = globalThis.WaffleUndoStore?.definitionVersion?.(def);
-    if (!v || v.version !== version) { v = {version, result: validateDef(def)}; validated.set(def, v); }
+    if (!v || v.version !== version || v.state !== def?.state) { v = {version, state: def?.state, result: validateDef(def)}; validated.set(def, v); }
     return v.result;
   }
+  const LIFECYCLE_STATES = ["draft", "review", "released", "deprecated", "obsolete"];
   function validateDef(def, o = {}) {
     const errors = [], warnings = [];
     if (!isObj(def)) return {ok: false, errors: ["A definition must be an object."], warnings};
     if (typeof def.name !== "string" || !def.name.trim()) errors.push("Give the component a name.");
     if (def.prefix != null && !/^[A-Za-z][A-Za-z0-9_-]*$/.test(String(def.prefix))) errors.push("Use a designator prefix beginning with a letter.");
     if (!def.symbol && !def.footprint) errors.push("Add a symbol or a footprint.");
+    if (def.state != null) {
+      const st = typeof def.state === "string" ? def.state.trim().toLowerCase() : "";
+      if (!LIFECYCLE_STATES.includes(st)) errors.push("Unknown lifecycle state " + JSON.stringify(def.state) + ".");
+      else if (st === "obsolete") warnings.push("This component is obsolete and cannot be placed.");
+      else if (st === "deprecated") warnings.push("This component is deprecated; prefer a newer replacement.");
+    }
     try {
       const copy = JSON.parse(JSON.stringify({...def, id: def.id || "check"}));
       A.validate({format: "atrium", version: 1, name: "check", library: [copy], documents: [A.sheet("schematic", "s")]});
@@ -532,6 +539,8 @@ globalThis.WaffleLibrary = (() => {
   function duplicate(project, def) {
     const copy = JSON.parse(JSON.stringify(def));
     copy.id = A.id(); copy.name = uniqueName(project, def.name + " copy");
+    copy.state = "draft";
+    delete copy.verified; delete copy.releaseNote;
     delete copy.mirrorOf; delete copy.mirrorSig; delete copy.sourceName; delete copy.libraryRef;
     project.library.push(copy);
     return copy;
@@ -712,8 +721,9 @@ globalThis.WaffleLibrary = (() => {
     const params = isObj(def.parameters) ? def.parameters : {}, param = re => Object.entries(params).find(([k, v]) => re.test(k) && typeof v !== "object" && String(v).trim())?.[1] ?? "";
     // The package as the catalogue reads it (a Package / Case parameter, def.package) as well as the footprint name.
     const pkg = [param(/^(package|case|package \/ case)$/i), def.package, def.footprint?.name || def.footprintName].filter(Boolean).join(" ");
+    const state = globalThis.WaffleLibraryStore?.lifecycleOf ? WaffleLibraryStore.lifecycleOf(def) : (typeof def.state === "string" ? def.state : "draft");
     return {pins, pads, prefix: def.prefix || "", pkg, value: def.value || param(/^value$/i) || "", category: def.category || "",
-      params, height: def.footprint?.height || def.height || 0};
+      params, height: def.footprint?.height || def.height || 0, state};
   }
   function search(library, query, o = {}) {
     // One matcher with Place › Component and the catalogue view once the catalogue is loaded;
@@ -738,6 +748,10 @@ globalThis.WaffleLibrary = (() => {
         if ((m = /^has:(symbol|footprint|model|3d)$/.exec(t))) {
           const ok = m[1] === "symbol" ? !!def.symbol : m[1] === "footprint" ? !!def.footprint : !!(def.model3d || def.footprint?.model3d || def.footprint?.bodies3d?.length);
           if (!ok) return false; continue;
+        }
+        if ((m = /^(state|lifecycle):(.+)$/.exec(t))) {
+          const st = fold(f.state || "");
+          if (st !== m[2] && !st.includes(m[2])) return false; continue;
         }
         if ((m = /^(prefix|pkg|package|footprint|fp|value|val|category|cat):(.+)$/.exec(t))) {
           const key = {pkg: "pkg", package: "pkg", footprint: "pkg", fp: "pkg", val: "value", cat: "category"}[m[1]] || m[1];
@@ -773,7 +787,15 @@ globalThis.WaffleLibrary = (() => {
   // ------------------------------------------------------------------ MCP / extension entry points
   // createFootprint(project, {family, preset, density, dims, name, prefix, value, parameters, add_symbol,
   //   footprint (raw {pads, shapes, height}), replace_def_id}) -> {def, report, issues}
+  function checkMcpLifecycle(a) {
+    if (!a || !(a._mcp || a.actor === "mcp")) return;
+    if (a.verified !== undefined) throw Error("MCP cannot set a component's verified record. Only a person in the UI can verify a component.");
+    if (a.state != null && String(a.state).trim().toLowerCase() === "released") {
+      throw Error("MCP cannot set a component's lifecycle state to released. Only a person in the UI can release a component.");
+    }
+  }
   function createFootprint(project, a = {}) {
+    checkMcpLifecycle(a);
     let def;
     if (a.family) {
       if (!globalThis.WaffleFootprintWizard) throw Error("The footprint wizard is not loaded.");
@@ -797,13 +819,21 @@ globalThis.WaffleLibrary = (() => {
       def.id = old.id;
       if (old.symbol && !a.add_symbol) { def.symbol = old.symbol; if (old.schDrawing) def.schDrawing = old.schDrawing; else delete def.schDrawing; }
       if (!a.name) def.name = old.name;
-      for (const k of ["prefix", "value", "category", "parameters", "description"]) if (a[k] == null && old[k] != null) def[k] = old[k];
+      for (const k of ["prefix", "value", "category", "parameters", "description", "state", "verified"]) if (a[k] == null && old[k] != null) def[k] = old[k];
+    } else {
+      def.state = "draft";
+    }
+    if (a.state != null) {
+      const S = globalThis.WaffleLibraryStore;
+      if (S?.setLifecycle) S.setLifecycle(def, a.state, {mcp: !!(a._mcp || a.actor === "mcp")});
+      else def.state = String(a.state).trim().toLowerCase();
     }
     const report = replaceDef(project, def);
     return {def, report, issues: checkFootprint(def.footprint)};
   }
   // createSymbol(project, {name, prefix, value, pins: text | rows, gates, def_id, footprint_def_id, footprint_name, shapes, parameters}) -> {def, report}
   function createSymbol(project, a = {}) {
+    checkMcpLifecycle(a);
     const rows = typeof a.pins === "string" ? pinsFromTable(a.pins) : (a.pins || []).map(r => {
       const side = String(r.side || "").toLowerCase();
       const hasX = r.x != null, hasY = r.y != null;
@@ -837,11 +867,16 @@ globalThis.WaffleLibrary = (() => {
     }
     const built = buildSymbol(model);
     const base = a.def_id ? project.library.find(d => d.id === a.def_id) || (() => { throw Error("The library has no definition " + a.def_id + "."); })() : null;
-    const def = base ? JSON.parse(JSON.stringify(base)) : {id: A.id(), name: a.name || "Component", prefix: a.prefix || "U", value: a.value || "", category: "Project components"};
+    const def = base ? JSON.parse(JSON.stringify(base)) : {id: A.id(), name: a.name || "Component", prefix: a.prefix || "U", value: a.value || "", category: "Project components", state: "draft"};
     if (a.name) def.name = String(a.name);
     if (a.prefix) def.prefix = String(a.prefix);
     if (a.value != null) def.value = String(a.value);
     if (isObj(a.parameters)) def.parameters = {...a.parameters};
+    if (a.state != null) {
+      const S = globalThis.WaffleLibraryStore;
+      if (S?.setLifecycle) S.setLifecycle(def, a.state, {mcp: !!(a._mcp || a.actor === "mcp")});
+      else def.state = String(a.state).trim().toLowerCase();
+    }
     def.symbol = built.symbol;
     if (built.schDrawing) def.schDrawing = built.schDrawing; else delete def.schDrawing;
     delete def.sourceSymbolShapes;
@@ -1909,7 +1944,9 @@ globalThis.WaffleLibrary = (() => {
         made.id = def.id;
         if (def.symbol) { made.symbol = def.symbol; if (def.schDrawing) made.schDrawing = def.schDrawing; else delete made.schDrawing; }
         made.name = def.name === def.footprint?.name ? made.name : def.name;
-        for (const k of ["prefix", "value", "category", "parameters", "model3d", "description", "libraryRef"]) if (def[k] != null) made[k] = def[k];
+        for (const k of ["prefix", "value", "category", "parameters", "model3d", "description", "libraryRef", "state", "verified", "releaseNote"]) if (def[k] != null) made[k] = def[k];
+      } else {
+        made.state = "draft";
       }
       // "Open in Footprint Editor" commits nothing yet: the editor's Save does, Cancel leaves the library alone.
       if (edit) { openFootprintEditor(ctx, made); return true; }

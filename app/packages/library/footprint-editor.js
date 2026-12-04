@@ -1232,7 +1232,7 @@ globalThis.WaffleFootprintEditor = (() => {
   function draftFrom(def, library = []) {
     if (def) return clone(def);
     const name = (globalThis.WaffleLibrary?.uniqueName ? WaffleLibrary.uniqueName({library}, "New footprint") : "New footprint");
-    return {id: A.id(), name, prefix: "U", value: "", category: "Footprints", footprint: {name, pads: [], shapes: []}};
+    return {id: A.id(), name, prefix: "U", value: "", state: "draft", category: "Footprints", footprint: {name, pads: [], shapes: []}};
   }
 
   function open(ctx = {}) {
@@ -2275,6 +2275,11 @@ globalThis.WaffleFootprintEditor = (() => {
       field(s, "Component name", draft.name, v => change(() => { draft.name = String(v).trim(); }));
       field(s, "Prefix", draft.prefix || "U", v => change(() => { draft.prefix = String(v).trim(); }));
       field(s, "Value", draft.value || "", v => change(() => { draft.value = v; }));
+      const S = globalThis.WaffleLibraryStore;
+      const lifeStates = S?.LIFECYCLE_STATES || ["draft", "review", "released", "deprecated", "obsolete"];
+      const lifeLabels = S?.LIFECYCLE_LABELS || {draft: "Draft", review: "In Review", released: "Released", deprecated: "Deprecated", obsolete: "Obsolete"};
+      const life = S?.lifecycleOf ? S.lifecycleOf(draft) : (draft.state || "draft");
+      field(s, "Lifecycle", life, v => change(() => { draft.state = v; }), {values: lifeStates.map(st => [st, lifeLabels[st] || st])});
 
       // Multi-body 3D section (supports extruded + STEP bodies + legacy model3d).
       const bodies = listBodies3d(fp());
@@ -2503,6 +2508,10 @@ globalThis.WaffleFootprintEditor = (() => {
       else checkTimer = setTimeout(runChecks, 120);
       title.textContent = heading();
       saveButton.textContent = snapshot() === saved ? "Save" : "Save •";
+      const S = globalThis.WaffleLibraryStore;
+      const obsolete = S?.isPlaceable ? !S.isPlaceable(draft) : String(draft.state || "").trim().toLowerCase() === "obsolete";
+      placeButton.disabled = obsolete;
+      placeButton.title = obsolete ? "Obsolete components cannot be placed." : "";
       invalidate3D();
       rebuildLayerToggles();
       rebuildActiveLayers();
@@ -2517,6 +2526,15 @@ globalThis.WaffleFootprintEditor = (() => {
     function save(place) {
       const def = build(), v = WaffleLibrary.validateDef(def, {footprintWarnings: false});
       if (!v.ok) { hint.textContent = v.errors[0]; hint.classList.add("bad"); return; }
+      const S = globalThis.WaffleLibraryStore;
+      if (def.state === "released" && S?.canTransition) {
+        const chk = S.canTransition(def, "released");
+        if (!chk.ok) { hint.textContent = chk.errors[0]; hint.classList.add("bad"); return; }
+      }
+      if (place && (S?.isPlaceable ? !S.isPlaceable(def) : String(def.state || "").trim().toLowerCase() === "obsolete")) {
+        hint.textContent = S?.obsoleteMessage ? S.obsoleteMessage(def) : "Obsolete components cannot be placed.";
+        hint.classList.add("bad"); return;
+      }
       hint.classList.remove("bad");
       saved = snapshot();
       dlg.close();

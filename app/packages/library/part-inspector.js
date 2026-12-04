@@ -79,6 +79,50 @@ globalThis.WafflePartInspector = (() => {
     const lib = def ? (def.library || def.source || def.libraryName || (def.builtin || def.id?.startsWith?.("std-") ? "Waffle standard parts" : "Project library")) : "Missing from the library";
     const text = typeof lib === "string" ? lib : "Project library";
     row(section, "Library", text).title = def ? text + " · library component " + def.name : "This part's library component is missing.";
+    if (def) {
+      const S = globalThis.WaffleLibraryStore;
+      const defsMap = typeof ctx.defs === "function" ? ctx.defs() : null;
+      const proj = typeof ctx.project === "function" ? ctx.project() : globalThis.WaffleNavHost?.project?.();
+      const primary = def.mirrorOf
+        ? (defsMap?.get?.(def.mirrorOf) || proj?.library?.find?.(d => d.id === def.mirrorOf) || def)
+        : def;
+      const lifeStates = S?.LIFECYCLE_STATES || ["draft", "review", "released", "deprecated", "obsolete"];
+      const lifeLabels = S?.LIFECYCLE_LABELS || {draft: "Draft", review: "In Review", released: "Released", deprecated: "Deprecated", obsolete: "Obsolete"};
+      const lifeTones = S?.LIFECYCLE_TONES || {draft: "", review: "info", released: "success", deprecated: "warning", obsolete: "danger"};
+      const life = S?.lifecycleOf ? S.lifecycleOf(primary) : (typeof primary.state === "string" && lifeStates.includes(primary.state.trim().toLowerCase()) ? primary.state.trim().toLowerCase() : "draft");
+      const badgeRow = el("div", null, "ui-prop-row");
+      const badge = el("span", lifeLabels[life] || life, "ui-badge");
+      if (lifeTones[life]) badge.dataset.tone = lifeTones[life];
+      badge.title = "Lifecycle: " + (lifeLabels[life] || life);
+      badgeRow.append(el("span", "Status"), badge);
+      section.append(badgeRow);
+      if (typeof ctx.edit === "function") {
+        const lRow = el("label", null, "ui-prop-row");
+        const sel = el("select", null, "ui-field");
+        sel.setAttribute("aria-label", "Lifecycle state");
+        for (const st of lifeStates) sel.add(new Option(lifeLabels[st] || st, st));
+        sel.value = life;
+        sel.onchange = () => {
+          const next = sel.value;
+          try {
+            const check = S?.canTransition ? S.canTransition(primary, next) : {ok: true, warnings: []};
+            if (!check.ok) { sel.value = life; ctx.info?.(check.errors[0]); return; }
+            ctx.edit(() => { if (S?.setLifecycle) S.setLifecycle(primary, next); else primary.state = next; });
+            ctx.info?.((primary.name || primary.id) + " marked " + (lifeLabels[next] || next));
+          } catch (e) { sel.value = life; ctx.info?.(e.message); }
+        };
+        lRow.append(el("span", "Lifecycle"), sel);
+        section.append(lRow);
+      }
+      if (life === "obsolete" || life === "deprecated") {
+        const notice = el("div", null, "ui-notice");
+        notice.dataset.tone = life === "obsolete" ? "danger" : "warning";
+        notice.textContent = life === "obsolete"
+          ? "Obsolete component: already placed on this design, but new placements are blocked. Replace it or change its lifecycle state."
+          : "Deprecated component: prefer a newer replacement for new designs.";
+        section.append(notice);
+      }
+    }
     if (pcb) {
       const pads = def?.footprint?.pads?.length || 0;
       row(section, "Pads", String(pads));

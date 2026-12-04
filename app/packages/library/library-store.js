@@ -35,6 +35,79 @@ globalThis.WaffleLibraryStore = (() => {
   const clone = v => JSON.parse(JSON.stringify(v));
   const SHA = /^[0-9a-f]{64}$/;
 
+  // ------------------------------------------------------------------ lifecycle states
+  const LIFECYCLE_STATES = Object.freeze(["draft", "review", "released", "deprecated", "obsolete"]);
+  const LIFECYCLE_LABELS = Object.freeze({draft: "Draft", review: "In Review", released: "Released", deprecated: "Deprecated", obsolete: "Obsolete"});
+  const LIFECYCLE_TONES = Object.freeze({draft: "", review: "info", released: "success", deprecated: "warning", obsolete: "danger"});
+  const isStarterOrBuiltin = def => obj(def) && (
+    def.source === "atrium-starter" ||
+    def.builtin === true ||
+    /^(?:std|starter)-/.test(String(def.id || "")) ||
+    /^(?:std|starter)-/.test(String(def.catalogueId || ""))
+  );
+  function normalizeLifecycle(value) {
+    if (typeof value !== "string") return null;
+    const s = value.trim().toLowerCase();
+    return LIFECYCLE_STATES.includes(s) ? s : null;
+  }
+  function lifecycleOf(def) {
+    if (!obj(def)) return "draft";
+    const explicit = normalizeLifecycle(def.state);
+    if (explicit) return explicit;
+    if (isStarterOrBuiltin(def)) return "released";
+    return "draft";
+  }
+  const isPlaceable = def => lifecycleOf(def) !== "obsolete";
+  function obsoleteMessage(def) {
+    return (def?.name || def?.id || "This component") + " is marked obsolete and cannot be placed. Replace it with another component or change its lifecycle state.";
+  }
+  function canTransition(def, nextState, opts = {}) {
+    if (!obj(def)) return {ok: false, errors: ["A component definition is required."], warnings: []};
+    const next = normalizeLifecycle(nextState);
+    if (!next) return {ok: false, errors: ["Unknown lifecycle state " + JSON.stringify(String(nextState ?? "")) + ". Choose one of: " + LIFECYCLE_STATES.join(", ") + "."], warnings: []};
+    const mcp = opts.actor === "mcp" || opts.mcp === true;
+    if (mcp && next === "released") {
+      return {ok: false, errors: ["MCP cannot set a component's lifecycle state to released. Only a person in the UI can release a component."], warnings: []};
+    }
+    if (mcp && opts.verified !== undefined) {
+      return {ok: false, errors: ["MCP cannot set a component's verified record. Only a person in the UI can verify a component."], warnings: []};
+    }
+    const errors = [], warnings = [];
+    if (next === "released" && !opts.force) {
+      const candidate = {...def, state: next};
+      const L = globalThis.WaffleLibrary;
+      if (L?.validateDef) {
+        const v = L.validateDef(candidate, {footprintWarnings: false});
+        if (!v.ok) errors.push(...v.errors);
+        if (v.warnings?.length) warnings.push(...v.warnings);
+      }
+      for (const issue of defIssues(candidate, opts.project)) {
+        if (issue.level === "error" && !errors.includes(issue.message)) errors.push(issue.message);
+        else if (issue.level === "warning" && !warnings.includes(issue.message)) warnings.push(issue.message);
+      }
+    }
+    return {ok: !errors.length, errors, warnings, state: next};
+  }
+  function setLifecycle(def, nextState, opts = {}) {
+    const check = canTransition(def, nextState, opts);
+    if (!check.ok) throw Error(check.errors[0]);
+    const previous = lifecycleOf(def);
+    const target = opts.clone ? clone(def) : def;
+    target.state = check.state;
+    if (opts.verified !== undefined) {
+      if (opts.verified === null) delete target.verified;
+      else if (obj(opts.verified)) target.verified = clone(opts.verified);
+    }
+    if (typeof opts.reason === "string" && opts.reason.trim()) {
+      target.releaseNote = opts.reason.trim().slice(0, 300);
+    }
+    if (!opts.clone) {
+      perDef.delete(target);
+      hashes.delete(target);
+    }
+    return {ok: true, def: target, state: check.state, previous, warnings: check.warnings};
+  }
+
   // ------------------------------------------------------------------ hashing
   function sha256(input) {
     const digest = globalThis.WaffleSHA256;
@@ -193,7 +266,16 @@ globalThis.WaffleLibraryStore = (() => {
     const L = globalThis.WaffleLibrary;
     if (fp && L?.checkFootprint) for (const x of L.checkFootprint(fp)) if (x.level === "error") add("error", "footprint-" + x.code, x.message);
     if (fp?.provisional) add("info", "provisional", "The footprint is provisional (a placeholder package).");
-    if (def.state === "released" && !placeholder(def) && !generic) {
+    if (def.state != null && !normalizeLifecycle(def.state)) {
+      add("error", "invalid-lifecycle", "Unknown lifecycle state " + JSON.stringify(def.state) + ".");
+    }
+    const life = lifecycleOf(def);
+    if (life === "obsolete") {
+      add("warning", "obsolete", "Component is marked obsolete and cannot be placed.");
+    } else if (life === "deprecated") {
+      add("warning", "deprecated", "Component is deprecated; prefer a newer replacement.");
+    }
+    if (life === "released" && !placeholder(def) && !generic && !isStarterOrBuiltin(def)) {
       const params = obj(def.parameters) ? def.parameters : {};
       if (!Object.keys(params).some(k => /^(mpn|manufacturer part( number)?|part number)$/i.test(k) && String(params[k]).trim())) add("warning", "no-mpn", "Released without a manufacturer part number.");
       if (!obj(def.verified)) add("warning", "unverified", "Released without a verification record.");
@@ -224,6 +306,33 @@ globalThis.WaffleLibraryStore = (() => {
       }
     }
     if (o.project) {
+      const placedByDef = new Map();
+      const mirrorToPrimary = new Map();
+      for (const d of o.project.library || []) if (obj(d) && d.mirrorOf) mirrorToPrimary.set(d.id, d.mirrorOf);
+      for (const doc of o.project.documents || []) {
+        for (const item of doc.items || []) {
+          if (item.kind !== "part" || !item.def) continue;
+          const id = mirrorToPrimary.get(item.def) || item.def;
+          if (!placedByDef.has(id)) placedByDef.set(id, new Set());
+          placedByDef.get(id).add(item.ref || item.id);
+        }
+      }
+      for (const d of list) {
+        const refs = placedByDef.get(d.id);
+        if (!refs?.size) continue;
+        const life = lifecycleOf(d);
+        if (life === "obsolete" || life === "deprecated") {
+          const refList = [...refs].slice(0, 8).join(", ") + (refs.size > 8 ? "…" : "");
+          issues.push({
+            level: "warning",
+            code: life === "obsolete" ? "obsolete-placed" : "deprecated-placed",
+            def: d.id,
+            name: d.name || d.id,
+            message: (life === "obsolete" ? "Obsolete" : "Deprecated") + " component is placed (" + refList + ")." +
+              (life === "obsolete" ? " Replace it with a current component." : "")
+          });
+        }
+      }
       const unused = unusedBlobs(o.project);
       if (unused.length) issues.push({level: "info", code: "unused-3d", def: null, name: "Project", message: unused.length + " stored 3D model" + (unused.length > 1 ? "s are" : " is") + " no longer used."});
       const inline = list.filter(d => slots(d).some(([x, k]) => typeof x[k].stepText === "string")).length;
@@ -268,6 +377,9 @@ globalThis.WaffleLibraryStore = (() => {
     return {records: out, conflicts};
   }
 
+  const validateProject = project => health(project?.library || [], {project});
+
   return Object.freeze({sha256, canonical, contentHash, sideHash, normalised, stepTextOf, hoist, hoistAll, inflate, portableModels, hoisted, usedBlobs, unusedBlobs, pruneBlobs,
+    LIFECYCLE_STATES, LIFECYCLE_LABELS, LIFECYCLE_TONES, lifecycleOf, isPlaceable, obsoleteMessage, canTransition, setLifecycle, validateProject,
     health, pinNumbers, padNumbers, record, tombstone, merge, serialise});
 })();

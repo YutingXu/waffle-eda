@@ -32,7 +32,8 @@ if (!globalThis.WaffleGeometry && typeof require === "function") require("../../
 globalThis.WaffleDRCFixes = (() => {
   const A = () => globalThis.Waffle, R = () => globalThis.WaffleRules;
   const EXTRA = {netAntennae: {title: "Net Antennae", description: "Track ends that connect to nothing of their net (stubs)."},
-    courtyard: {title: "Missing Courtyard", description: "Placed footprints without a courtyard outline."}};
+    courtyard: {title: "Missing Courtyard", description: "Placed footprints without a courtyard outline."},
+    obsoletePart: {title: "Obsolete Component", description: "Placed components whose library definition is marked obsolete."}};
   const FIXABLE = new Set(["clearance", "width", "netAntennae", "silkToMask", "annularRing", "courtyard"]);
   const clone = v => JSON.parse(JSON.stringify(v));
   const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
@@ -210,6 +211,15 @@ globalThis.WaffleDRCFixes = (() => {
     return {type: "courtyard", ruleId: "atrium-courtyard", ruleName: "Missing Courtyard", typeTitle: "Missing Courtyard", source: "Missing Courtyard", warning: true,
       id: i.id, at: [i.x, i.y], title: (i.ref || "Component") + " (" + (fp.name || d.name || i.def) + ")", detail: "Footprint has no courtyard"};
   }
+  function obsoletePartOf(doc, defs, i) {
+    const d = defs.get(i.def);
+    const primary = d?.mirrorOf ? defs.get(d.mirrorOf) || d : d;
+    if (!primary) return null;
+    const life = globalThis.WaffleLibraryStore?.lifecycleOf ? WaffleLibraryStore.lifecycleOf(primary) : String(primary.state || "").trim().toLowerCase();
+    if (life !== "obsolete") return null;
+    return {type: "obsoletePart", ruleId: "atrium-obsoletePart", ruleName: "Obsolete Component", typeTitle: "Obsolete Component", source: "Obsolete Component", warning: true,
+      id: i.id, at: [i.x, i.y], title: (i.ref || "Component") + " (" + (primary.name || i.def) + ")", detail: "Component is marked obsolete in the library"};
+  }
   const labeller = () => { const labels = new Map(); return l => { let v = labels.get(l); if (v === undefined) labels.set(l, v = R()?.layerLabel?.(l) || l); return v; }; };
   const courter = doc => { const courts = new Map(); return fp => { if (!fp) return hasCourtyard(fp, doc.layerNames); let v = courts.get(fp); if (v === undefined) courts.set(fp, v = hasCourtyard(fp, doc.layerNames)); return v; }; };
   function checks(doc, defs, types = null) {
@@ -222,6 +232,9 @@ globalThis.WaffleDRCFixes = (() => {
     if (!types || types.includes("courtyard")) {
       const court = courter(doc);
       for (const i of doc.items) if (i.kind === "part") { const v = courtyardOf(doc, defs, i, court); if (v) out.push(v); }
+    }
+    if (!types || types.includes("obsoletePart")) {
+      for (const i of doc.items) if (i.kind === "part") { const v = obsoletePartOf(doc, defs, i); if (v) out.push(v); }
     }
     return out;
   }
@@ -274,11 +287,14 @@ globalThis.WaffleDRCFixes = (() => {
     function put(list) { for (const v of list) { let l = st.byTrack.get(v.id); if (!l) st.byTrack.set(v.id, l = []); l.push(v); } }
     function full(doc, defs, hint) {
       st = {at: hint?.to ?? null, outer: hint?.outer, defs, names: JSON.stringify(doc.layerNames ?? null), items: new Map(), members: new Map(), grid: new Map(), big: new Set(), maxW: 0,
-        byTrack: new Map(), byPart: new Map(), copper: WaffleLandContours.copperLookup(doc, defs)};
+        byTrack: new Map(), byPart: new Map(), byObsolete: new Map(), copper: WaffleLandContours.copperLookup(doc, defs)};
       for (const i of doc.items) if (!st.items.has(i.id)) index(doc, defs, i.id, i);
       const court = courter(doc);
       put(antennae(danglingEnds(doc, defs), id => st.items.get(id)?.item, labeller()));
-      for (const [id, e] of st.items) if (e.kind === "part") { const v = courtyardOf(doc, defs, e.item, court); if (v) st.byPart.set(id, v); }
+      for (const [id, e] of st.items) if (e.kind === "part") {
+        const v = courtyardOf(doc, defs, e.item, court); if (v) st.byPart.set(id, v);
+        const ob = obsoletePartOf(doc, defs, e.item); if (ob) st.byObsolete.set(id, ob);
+      }
     }
     const isTrack = e => e?.kind === "track" && e.item.points?.length > 1;
     // The tracks of net n whose antenna status an edit with these boxes can change: those with an end in a box.
@@ -333,7 +349,14 @@ globalThis.WaffleDRCFixes = (() => {
         for (const [n, l] of local) { if (whole.has(n)) continue; tracksNear(n, l.boxes, l.tracks); recheck(doc, defs, n, l.tracks, label); }
         if (parts.size) {
           const court = courter(doc);
-          for (const id of parts) { st.byPart.delete(id); const e = st.items.get(id); if (e?.kind === "part") { const v = courtyardOf(doc, defs, e.item, court); if (v) st.byPart.set(id, v); } }
+          for (const id of parts) {
+            st.byPart.delete(id); st.byObsolete.delete(id);
+            const e = st.items.get(id);
+            if (e?.kind === "part") {
+              const v = courtyardOf(doc, defs, e.item, court); if (v) st.byPart.set(id, v);
+              const ob = obsoletePartOf(doc, defs, e.item); if (ob) st.byObsolete.set(id, ob);
+            }
+          }
         }
       }
       st.at = hint?.to ?? st.at;
@@ -341,6 +364,7 @@ globalThis.WaffleDRCFixes = (() => {
         const out = [];
         for (const l of st.byTrack.values()) for (const v of l) out.push(v);
         for (const v of st.byPart.values()) out.push(v);
+        for (const v of st.byObsolete.values()) out.push(v);
         st.out = out; st.dirty = false;
       }
       return st.out;
@@ -359,6 +383,7 @@ globalThis.WaffleDRCFixes = (() => {
       if (!selected.includes(type)) continue;
       const id = "atrium-" + type;
       const warnings = extra.filter(v => v.type === type);
+      if (type === "obsoletePart" && !warnings.length && !(options.types && options.types.includes(type))) continue;
       result.rules.push({id, type, name: info.title, description: info.title + " (" + info.description + ")", count: warnings.length});
       for (const v of warnings.slice(0, limit)) result.violations.push(v);
       result.total += warnings.length;

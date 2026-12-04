@@ -32,12 +32,13 @@ globalThis.WaffleSymbolEditor = (() => {
   function open(ctx = {}) {
     const L = WaffleLibrary, ui = L.ui, el = ui.el;
     if (!globalThis.WaffleCatalogue) globalThis.WaffleLazy?.need?.("WaffleCatalogue")?.catch?.(() => {}); // unique "Use footprint of" choices
-    const source = ctx.def ? clone(ctx.def) : {id: A.id(), name: L.uniqueName({library: ctx.library || []}, "New component"), prefix: "U", value: "", category: "Project components"};
+    const S = globalThis.WaffleLibraryStore;
+    const source = ctx.def ? clone(ctx.def) : {id: A.id(), name: L.uniqueName({library: ctx.library || []}, "New component"), prefix: "U", value: "", category: "Project components", state: "draft"};
     // Edit on a part whose editor tab is open shows that tab, and builds no second editor.
     const tabId = "symbol-editor:" + source.id, openTab = ui.showOpenTab(tabId, !!ctx.asTab);
     if (openTab) return openTab;
     const model = source.symbol ? L.symbolModel(source.symbol) : {pins: [], shapes: [{kind: "path", style: "body", closed: true, fill: true, points: [[-5.08, -5.08], [5.08, -5.08], [5.08, 5.08], [-5.08, 5.08]]}], parts: 1, alternate: false};
-    const meta = {name: source.name, prefix: source.prefix || "U", value: source.value || "", description: source.description || "", parameters: {...(source.parameters || {})}};
+    const meta = {name: source.name, prefix: source.prefix || "U", value: source.value || "", description: source.description || "", state: S?.lifecycleOf ? S.lifecycleOf(source) : (source.state || "draft"), parameters: {...(source.parameters || {})}};
     const dlg = ui.editorSurface("Symbol Editor", "se-dialog", {tabId, icon: "schematic", hostTab: !!ctx.asTab}), title = dlg.heading.querySelector("h2");
     const shortcutText = text => WaffleNavCommon.shortcutParts(text, {enter:"Enter", escape:"Escape", rotate:"Space"});
     let tool = "select", gate = 1, alt = false, selection = {pins: new Set(), shapes: new Set()}, pointer = [0, 0], screenPointer = null, drag = null, drawing = null;
@@ -86,9 +87,9 @@ globalThis.WaffleSymbolEditor = (() => {
     }
     side.append(tabs, pane, checks);
     const body = el("div", null, "fe-body"); body.append(bar, centre, side);
-    const footer = el("div", null, "lib-actions"), saveButton = ui.button("Save", () => save(false), "lib-primary");
+    const footer = el("div", null, "lib-actions"), saveButton = ui.button("Save", () => save(false), "lib-primary"), placeButton = ui.button("Save and place", () => save(true));
     ui.shortcut(saveButton, "Save", "Mod+S");
-    footer.append(ui.editorKeys("Rotate pin"), ui.button("Cancel", () => tryClose()), ui.button("Save and place", () => save(true)), saveButton);
+    footer.append(ui.editorKeys("Rotate pin"), ui.button("Cancel", () => tryClose()), placeButton, saveButton);
     dlg.append(body, footer);
     const stage = ui.stage(canvas, {kind: "schematic", def, overlay, item: () => ({part: gate, alt}), input:{
       tool:()=>tool, undo:doUndo, precision:{
@@ -341,6 +342,9 @@ globalThis.WaffleSymbolEditor = (() => {
       const pr = el("div", null, "fe-pair"); s.append(pr);
       field(pr, "Prefix", meta.prefix, v => change(() => { meta.prefix = String(v).trim(); })); field(pr, "Default value", meta.value, v => change(() => { meta.value = v; }));
       field(s, "Description", meta.description, v => change(() => { meta.description = v; }));
+      const lifeStates = S?.LIFECYCLE_STATES || ["draft", "review", "released", "deprecated", "obsolete"];
+      const lifeLabels = S?.LIFECYCLE_LABELS || {draft: "Draft", review: "In Review", released: "Released", deprecated: "Deprecated", obsolete: "Obsolete"};
+      field(s, "Lifecycle", meta.state, v => change(() => { meta.state = v; }), {values: lifeStates.map(st => [st, lifeLabels[st] || st])});
       const g = section(pane, "Gates and views");
       const row = el("div", null, "fe-pair"); g.append(row);
       field(row, "Gates", model.parts, v => change(() => { const n = Math.max(1, Math.min(26, Math.round(v))); if (n > 1 && model.parts <= 1) { model.pins.forEach(p => { if (p.part == null) p.part = 1; }); model.shapes.forEach(s => { if (s.part == null && s.style !== "pin") s.part = 1; }); } model.parts = n; if (n <= 1) { model.pins.forEach(p => delete p.part); model.shapes.forEach(s => delete s.part); } gate = Math.min(gate, n); }), {number: true, min: 1});
@@ -485,10 +489,13 @@ globalThis.WaffleSymbolEditor = (() => {
     function refresh() {
       title.textContent = heading();
       saveButton.textContent = state() === saved ? "Save" : "Save •";
+      const obsolete = meta.state === "obsolete";
+      placeButton.disabled = obsolete;
+      placeButton.title = obsolete ? "Obsolete components cannot be placed." : "";
       renderGates(); renderSide(); renderChecks(); stage.render();
     }
     function build() {
-      const b = built(), d = {...source, name: meta.name, prefix: meta.prefix, value: meta.value, symbol: b.symbol};
+      const b = built(), d = {...source, name: meta.name, prefix: meta.prefix, value: meta.value, state: meta.state, symbol: b.symbol};
       b.symbol.pins.forEach((p, i) => { const m = model.pins[i]; if (m?.noConnect) p.noConnect = true; if (m?.alternates?.length) p.alternates = m.alternates.slice(); }); // symwiz: keep no-connect and alternate functions
       if (meta.description) d.description = meta.description; else delete d.description;
       if (Object.keys(meta.parameters).length) d.parameters = {...meta.parameters}; else delete d.parameters;
@@ -499,6 +506,11 @@ globalThis.WaffleSymbolEditor = (() => {
     function save(place) {
       const d = build(), v = L.validateDef(d, {footprintWarnings: false});
       if (!v.ok) { hint.textContent = v.errors[0]; hint.classList.add("bad"); return; }
+      if (d.state === "released" && S?.canTransition) {
+        const chk = S.canTransition(d, "released");
+        if (!chk.ok) { hint.textContent = chk.errors[0]; hint.classList.add("bad"); return; }
+      }
+      if (place && d.state === "obsolete") { hint.textContent = S?.obsoleteMessage ? S.obsoleteMessage(d) : "Obsolete components cannot be placed."; hint.classList.add("bad"); return; }
       saved = state(); dlg.close(); ctx.commit?.(d, place);
     }
     // Unsaved changes ask first: closing the editor, or a project switch closing its tab (dlg.mayDiscard).

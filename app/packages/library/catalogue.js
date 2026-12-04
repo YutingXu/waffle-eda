@@ -107,10 +107,23 @@ globalThis.WaffleCatalogue = (() => {
     const th = pads.some(p => p.drill > 0 && p.plated !== false && (p.w > p.drill || p.h > p.drill)), smd = pads.some(p => !(p.drill > 0));
     return th && smd ? "SMD + TH" : th ? "TH" : smd ? "SMD" : "";
   }
-  const FACETS = Object.freeze([["value", "Value"], ["tolerance", "Tolerance"], ["voltage", "Voltage"], ["package", "Package"], ["pins", "Pins"], ["mounting", "Mounting"]]);
+  const LIFECYCLE_ORDER = Object.freeze(["draft", "review", "released", "deprecated", "obsolete"]);
+  const LIFECYCLE_LABELS = Object.freeze({draft: "Draft", review: "In Review", released: "Released", deprecated: "Deprecated", obsolete: "Obsolete"});
+  const LIFECYCLE_TONES = Object.freeze({draft: "", review: "info", released: "success", deprecated: "warning", obsolete: "danger"});
+  function lifecycleOf(def) {
+    if (globalThis.WaffleLibraryStore?.lifecycleOf) return WaffleLibraryStore.lifecycleOf(def);
+    const s = typeof def?.state === "string" ? def.state.trim().toLowerCase() : "";
+    if (LIFECYCLE_ORDER.includes(s)) return s;
+    if (def?.source === "atrium-starter" || def?.builtin === true || /^(?:std|starter)-/.test(String(def?.id || "")) || /^(?:std|starter)-/.test(String(def?.catalogueId || ""))) return "released";
+    return "draft";
+  }
+  const FACETS = Object.freeze([["state", "Lifecycle"], ["value", "Value"], ["tolerance", "Tolerance"], ["voltage", "Voltage"], ["package", "Package"], ["pins", "Pins"], ["mounting", "Mounting"]]);
   const FACET_KEYS = FACETS.map(([key]) => key);
-  const facets = def => ({value: String(def?.value || param(def, /^value$/i) || "").trim(), tolerance: toleranceOf(def), voltage: voltageOf(def),
-    package: packageOf(def), pins: pinCount(def), mounting: mounting(def)});
+  const facets = def => {
+    const st = lifecycleOf(def);
+    return {state: LIFECYCLE_LABELS[st] || st, value: String(def?.value || param(def, /^value$/i) || "").trim(), tolerance: toleranceOf(def), voltage: voltageOf(def),
+      package: packageOf(def), pins: pinCount(def), mounting: mounting(def)};
+  };
 
   // ------------------------------------------------------------------ index (lazy, per def)
   const recs = new WeakMap();
@@ -119,11 +132,11 @@ globalThis.WaffleCatalogue = (() => {
     let r = recs.get(def);
     const version = globalThis.WaffleUndoStore?.definitionVersion?.(def);
     const height = +(def.footprint?.height || def.height || 0);
-    if (r && version === r.version && r.descr === def.description && r.rawId === def.id && r.n === def.name && r.v === def.value && r.c === def.category && r.fp === def.footprint && r.sy === def.symbol && r.pa === def.parameters && r.pr === def.prefix && r.pkg === def.package && r.num.height === height) return r;
+    if (r && version === r.version && r.rawSt === def.state && r.descr === def.description && r.rawId === def.id && r.n === def.name && r.v === def.value && r.c === def.category && r.fp === def.footprint && r.sy === def.symbol && r.pa === def.parameters && r.pr === def.prefix && r.pkg === def.package && r.num.height === height) return r;
     built++;
-    const f = facets(def), cat = category(def), p = def.parameters && typeof def.parameters === "object" ? def.parameters : {};
+    const f = facets(def), st = lifecycleOf(def), cat = category(def), p = def.parameters && typeof def.parameters === "object" ? def.parameters : {};
     const pins = (def.symbol?.pins || []).map(x => x.name).filter(Boolean);
-    r = {version, descr: def.description, n: def.name, v: def.value, c: def.category, fp: def.footprint, sy: def.symbol, pa: def.parameters, pr: def.prefix,
+    r = {version, rawSt: def.state, state: st, descr: def.description, n: def.name, v: def.value, c: def.category, fp: def.footprint, sy: def.symbol, pa: def.parameters, pr: def.prefix,
       pkg: def.package,
       f, k: {}, cat, group: groupFor(def, cat), name: compact(def.name), fpk: null, prefix: fold(def.prefix), fpName: compact(def.footprint?.name),
       num: {pins: +f.pins || 0, pads: padsOf(def).length, height},
@@ -131,7 +144,7 @@ globalThis.WaffleCatalogue = (() => {
       params: Object.entries(p).filter(([, v]) => typeof v !== "object").map(([k, v]) => [fold(k), compact(v)]),
       hay: compact([def.name, def.category, cat, def.prefix, def.footprint?.name, ...Object.values(f), def.description,
         ...Object.values(p).filter(v => typeof v !== "object"), ...pins].join(" "))};
-    for (const k of FACET_KEYS) r.k[k] = compact(f[k]);
+    for (const k of FACET_KEYS) r.k[k] = k === "state" ? st : compact(f[k]);
     r.categories = [compact(r.cat), compact(r.group), compact(r.c)];
     r.rawId = def.id;
     r.id = fold(def.id);
@@ -142,7 +155,7 @@ globalThis.WaffleCatalogue = (() => {
   // ------------------------------------------------------------------ query parsing
   const FIELD = {value: "value", val: "value", tol: "tolerance", tolerance: "tolerance", v: "voltage", volt: "voltage", voltage: "voltage",
     pkg: "package", package: "package", footprint: "package", fp: "package", pins: "pins", mount: "mounting", mounting: "mounting",
-    cat: "cat", category: "cat", prefix: "prefix", id: "id"};
+    cat: "cat", category: "cat", prefix: "prefix", id: "id", state: "state", lifecycle: "state"};
   const cmp = (a, op, b) => op === ">" ? a > b : op === ">=" ? a >= b : op === "<" ? a < b : op === "<=" ? a <= b : a === b;
   let lastQ = null, lastP = null;
   function parse(q) {
@@ -163,6 +176,7 @@ globalThis.WaffleCatalogue = (() => {
       if ((m = /^([a-z#][a-z# ]*):(.+)$/.exec(t))) {
         const key = m[1], needle = compact(m[2]), field = Object.hasOwn(FIELD, key) ? FIELD[key] : undefined;
         if (field === "pins") tests.push(r => r.k.pins === needle);
+        else if (field === "state") tests.push(r => r.state === needle || compact(r.f.state).includes(needle));
         else if (field === "package") { hints.push([field, needle]); tests.push(r => r.k.package.includes(needle) || r.fpName.includes(needle)); }
         else if (field === "cat") { hints.push([field, needle]); tests.push(r => r.categories.some(c => c.includes(needle))); }
         else if (field === "prefix") tests.push(r => r.prefix.includes(needle));
@@ -286,8 +300,8 @@ globalThis.WaffleCatalogue = (() => {
     const numeric = Object.fromEntries(["pins", "pads", "height", "symbol", "footprint", "model"].map(key => [key, new Float64Array(defs.length)]));
     for (const at of order) {
       const d = defs[at], r = rec(d), i = rows.length;
-      const {id, rawId, name, prefix, fpName, num, has, params, hay, k, f, categories} = r;
-      const search = {id, rawId, name, prefix, fpName, num, has, params, hay, k, f, categories};
+      const {id, rawId, name, prefix, fpName, num, has, params, hay, k, f, categories, state} = r;
+      const search = {id, rawId, name, prefix, fpName, num, has, params, hay, k, f, categories, state};
       rows.push(search); inverse[at] = i;
       if (REPLACEMENTS.has(d.id)) addPosition(replacements, d.id, i);
       if (Object.hasOwn(SUPERSEDED, templateId(d))) superseded.push(i);
@@ -549,7 +563,7 @@ globalThis.WaffleCatalogue = (() => {
   }
   function summary(d) {
     const r = rec(d);
-    return {id: d.id, name: d.name, category: r.cat, group: r.group, prefix: d.prefix || "", ...r.f, footprint: d.footprint?.name || "",
+    return {id: d.id, name: d.name, category: r.cat, group: r.group, prefix: d.prefix || "", ...r.f, state: r.state, footprint: d.footprint?.name || "",
       symbol: !!d.symbol, source: (typeof d.source === "string" ? d.source : d.source?.kind) || (/^std-/.test(templateId(d)) ? "atrium-builtin" : "project"), description: d.description || "",
       ...(SUPERSEDED[templateId(d)] ? {supersededBy: SUPERSEDED[templateId(d)]} : {})};
   }
@@ -624,7 +638,7 @@ globalThis.WaffleCatalogue = (() => {
       const s = el("summary", null, "ui-disclosure-marker"); s.append(el("span", label)); if (sel.size) { const n = el("small", String(sel.size), "ui-count cat-badge"); n.dataset.tone = "accent"; s.append(n); } g.append(s);
       // Pins in numeric order; Value and Package by how many parts share them (the short list shows the common
       // ones); the rest in natural order.
-      const values = [...m].sort((a, b) => (k === "pins" ? (+a[1].label) - (+b[1].label) : k === "value" || k === "package" ? b[1].n - a[1].n : 0) || natural(a[1].label, b[1].label));
+      const values = [...m].sort((a, b) => (k === "state" ? (LIFECYCLE_ORDER.indexOf(a[0]) - LIFECYCLE_ORDER.indexOf(b[0])) : k === "pins" ? (+a[1].label) - (+b[1].label) : k === "value" || k === "package" ? b[1].n - a[1].n : 0) || natural(a[1].label, b[1].label));
       const cap = st.more.has(k) ? Infinity : 8;
       const opts = el("div", null, "cat-opts");
       values.forEach(([v, c], i) => {
@@ -764,10 +778,18 @@ globalThis.WaffleCatalogue = (() => {
       t.append(el("strong", def.name), el("small", location));
       if (o.onPlace) {
         const head = el("div", null, "cat-pv-head"), place = el("button", "Place", "cat-place ui-button"); place.dataset.variant = "primary";
-        place.type = "button"; place.onclick = () => o.onPlace(def);
-        globalThis.WaffleNavCommon?.shortcutTitle(place, "Place " + def.name, "Enter", " from the selected row");
+        const obsolete = r.state === "obsolete";
+        place.type = "button"; place.disabled = obsolete; place.onclick = () => o.onPlace(def);
+        if (obsolete) place.title = "Obsolete components cannot be placed.";
+        else globalThis.WaffleNavCommon?.shortcutTitle(place, "Place " + def.name, "Enter", " from the selected row");
         head.append(t, place); box.append(head);
       } else box.append(t);
+    }
+    if (r.state === "obsolete" || r.state === "deprecated") {
+      const msg = r.state === "obsolete" ? "Obsolete: this component cannot be placed. Choose a replacement or change its lifecycle state." : "Deprecated: prefer a newer replacement for new designs.";
+      const tone = r.state === "obsolete" ? "danger" : "warning";
+      if (globalThis.WaffleUIKit) box.append(WaffleUIKit.notice({tone, text: msg}));
+      else { const n = el("p", msg, "ui-notice"); n.dataset.tone = tone; box.append(n); }
     }
     const pics = el("div", null, "cat-pv-pics"), drawings = [];
     for (const [kind, label] of [["schematic", "Symbol"], ["pcb", "Footprint"]]) {
@@ -912,7 +934,10 @@ globalThis.WaffleCatalogue = (() => {
       name.append(el("span", variant?.label || def.name, "ui-row-title"), el("span", variant ? variant.description : subtitle(def, target), "ui-row-detail"));
       if (variant) name.append(el("span", variant.context, "visually-hidden"));
       name.title = variant ? [variant.label, variant.description].filter(Boolean).join(" · ") : def.name;
-      const f = rec(def).f, tags = el("span", null, "ui-row-meta cat-tags");
+      const r = rec(def), f = r.f, tags = el("span", null, "ui-row-meta cat-tags");
+      const lifeBadge = el("span", LIFECYCLE_LABELS[r.state] || r.state, "ui-badge cat-tag");
+      if (LIFECYCLE_TONES[r.state]) lifeBadge.dataset.tone = LIFECYCLE_TONES[r.state];
+      tags.append(lifeBadge);
       for (const t of [f.mounting, f.pins && f.pins + "p"]) if (t) tags.append(el("span", t, "ui-badge cat-tag"));
       const icons = rowIcons(def, variant ? null : target);
       icons.classList.add("ui-row-icon");

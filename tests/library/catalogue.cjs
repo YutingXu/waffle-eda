@@ -100,7 +100,7 @@ assert.deepEqual(C.find("Sample Chip", {project: groupedProject}), []);
 assert.deepEqual(C.find("Renamed Chip", {project: groupedProject}).map(d => d.id), groupedIds);
 
 // ---- Facets: value, package and voltage.
-assert.deepEqual(C.facets(by("starter-r-0603")), {value: "10 kΩ", tolerance: "1%", voltage: "75 V", package: "0603", pins: "2", mounting: "SMD"});
+assert.deepEqual(C.facets(by("starter-r-0603")), {state: "Released", value: "10 kΩ", tolerance: "1%", voltage: "75 V", package: "0603", pins: "2", mounting: "SMD"});
 assert.deepEqual(C.facets(by("starter-mcu-qfp48")).package, "LQFP-48");
 assert.equal(C.facets(by("starter-hdr-2x5")).package, "2×5 2.54 mm");
 assert.equal(C.facets(by("std-r")).package, "0603", "derived from the footprint name");
