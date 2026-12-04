@@ -2021,8 +2021,11 @@ globalThis.WafflePolygonPour=(()=>{
     }
     function eachTile(s,b,fn){const q=range(s,b);if(!q)return;for(let r=q[2];r<=q[3];r++)for(let c=q[0];c<=q[1];c++)fn(r*s.cols+c);}
     const BIG=64;
+    // An object's ring stays the view of its pack's data that unpack made (one buffer a pack, not a
+    // copy and a buffer a ring: a board's pours hold some hundred thousand rings). Nothing writes a
+    // pack's data after it is built (packJob), and a ring is never written here.
     function addObject(s,o){
-      const ring=Int32Array.from(o.ring),box=boxOf(ring),e={cls:o.cls,sign:o.sign,ring,box,dead:false};
+      const ring=o.ring,box=boxOf(ring),e={cls:o.cls,sign:o.sign,ring,box,dead:false};
       let k=s.byKey.get(o.key);if(!k)s.byKey.set(o.key,k=[]);k.push(e);
       const q=range(s,[box[0]-1,box[1]-1,box[2]+1,box[3]+1]);if(!q)return;
       const list=o.anchor?s.cellAnchors:s.cellShapes;
@@ -3547,7 +3550,14 @@ globalThis.WafflePolygonPour=(()=>{
     // shape and every component the solver keeps with one in it. They start at a multiple of
     // ARC_BLOCK instead (the numbers between name no arc): the same until the table grows past it.
     if(arcs&&offsets)for(let n=3*ARC_BLOCK*Math.ceil(arcs.length/(3*ARC_BLOCK));arcs.length<n;)arcs.push(0);
-    const offsetKey=offsets?[...box,job.S,job.ox,job.oy,tol,!!arcs].join(","):"";
+    // What an offset depends on besides its ring, clearance and side: one token for the frame, clip
+    // box and tolerance (not a text a ring: a pour clears thousands of earlier rings at each refill).
+    let frame=null;
+    if(offsets){
+      const text=[...box,job.S,job.ox,job.oy,tol,!!arcs].join(",");
+      if(offsets.frameText!==text){offsets.frameText=text;offsets.frame={};}
+      frame=offsets.frame;
+    }
     let rebuilt=0,reused=0;
     const offsetShape=(ring,k,c,cls,sink)=>{
       let flat=Array.from(ring);
@@ -3569,23 +3579,26 @@ globalThis.WafflePolygonPour=(()=>{
           if(shape)shapes.push(shape);
           return;
         }
-        const key=offsetKey+","+c+","+(k>0),old=offsets?.get(ring);
-        let entry=old?.key===key?old:null;
+        const hole=k>0,old=offsets.get(ring);
+        let entry=old&&old.frame===frame&&old.c===c&&old.hole===hole?old:null;
         if(entry)reused++;
         else{
           const localArcs=arcs?[]:null,shape=offsetShape(ring,k,c,cls,localArcs);
-          entry={key,shape,arcs:localArcs};rebuilt++;
+          // present: the shape as the task last took it, its tags numbered from entry.base (one
+          // shape and one tag list a ring, not the offset's own beside the task's).
+          entry={frame,c,hole,present:shape,base:0,arcs:localArcs};rebuilt++;
           offsets.set(ring,entry);
         }
         const base=arcs?arcs.length/3:0;
         if(arcs)for(const x of entry.arcs)arcs.push(x);
-        if(!entry.shape)return;
-        if(!entry.present||entry.present.cls!==cls||entry.base!==base){
-          const {shape}=entry,tags=shape.tags&&Int32Array.from(shape.tags,t=>t<0?t:t+base);
-          if(tags){const {ids,pattern}=areaTagInfo(shape.tags);areaTagMemo.set(tags,{ids:ids.map(id=>id+base),pattern});}
-          entry.present={...shape,cls,tags};entry.base=base;
+        let shape=entry.present;
+        if(!shape)return;
+        if(shape.cls!==cls||entry.base!==base){
+          const d=base-entry.base,tags=shape.tags&&d?Int32Array.from(shape.tags,t=>t<0?t:t+d):shape.tags;
+          if(tags&&d){const {ids,pattern}=areaTagInfo(shape.tags);areaTagMemo.set(tags,{ids:ids.map(id=>id+d),pattern});}
+          entry.present=shape={...shape,cls,tags};entry.base=base;
         }
-        shapes.push(entry.present);
+        shapes.push(shape);
       });
     }
     return {shapes,K:6+uClass.size,arcs,preparedOffsets:offsets?{rebuilt,reused}:null};
@@ -3646,13 +3659,24 @@ globalThis.WafflePolygonPour=(()=>{
   // Compare full input geometry and the authored arc identities. Local ordinals
   // preserve distinct arcs even if they describe coincident circles. The mapping
   // between two runs' arc tables must be one-to-one for the retained inputs.
-  // Whether trueArcSteps reads the same of registered arcs A and B (job.arcs, centre and radius per
-  // arc id) for rings rs: none when both are empty, else the arcs their tags name.
-  function areaSameArcs(rs,A,B){
-    if(A===B)return true;
-    if(!A?.length||!B?.length)return !A?.length&&!B?.length;
+  // Whether trueArcSteps reads the same for rings rs of the registered arcs it read before (V) and
+  // of table B (job.arcs, centre and radius per arc id): none when both are empty, else the arcs
+  // the rings' tags name.
+  // A finished island keeps the values (areaArcValues: null for an empty table), not the table: every
+  // refill makes a table, and an island that stands for a hundred refills would hold the one it was
+  // finished with (a pour's islands, between them, one for every refill any of them last changed in).
+  function areaArcValues(rs,A){
+    if(!A?.length)return null;
+    let n=0;for(const r of rs)n+=areaTagInfo(r.tags).ids.length;
+    const V=new Float64Array(3*n);let o=0;
+    for(const r of rs)for(const t of areaTagInfo(r.tags).ids)for(let j=3*t;j<3*t+3;j++)V[o++]=A[j];
+    return V;
+  }
+  function areaSameArcs(rs,V,B){
+    if(!V||!B?.length)return !V&&!B?.length;
+    let o=0;
     for(const r of rs)for(const t of areaTagInfo(r.tags).ids)
-      for(let j=3*t;j<3*t+3;j++)if(!Object.is(A[j],B[j]))return false;
+      for(let j=3*t;j<3*t+3;j++)if(!Object.is(V[o++],B[j]))return false;
     return true;
   }
   // ids: the registered arcs a ring's tags name, in order of first use. pattern: a number for the
@@ -4701,7 +4725,7 @@ globalThis.WafflePolygonPour=(()=>{
       const rs=[{ring:isl.ring,tags:isl.tags},...isl.holes.map(h=>({ring:h.ring,tags:h.tags}))];
       // An island the area patch left as it was (the same object, areaKeep and areaCanonicalIslands)
       // in the same frame was finished before (areaFinished): its true arcs are the ones found then
-      // when the registered arcs its rings are tagged with are the same (areaArcInputs), and it is the
+      // when the registered arcs its rings are tagged with are the same (areaSameArcs), and it is the
       // region made then while the pour still holds that region with the same links and arcs
       // (regionAgain), so its rings are neither scanned for arcs, converted nor encoded again. The arc
       // scan starts a tagged ring at a change of tag (trueArcSteps); the rings it left are kept too.
@@ -4722,7 +4746,7 @@ globalThis.WafflePolygonPour=(()=>{
           const contours=rs.map(r=>r.ring);region=encodeLike(job.prior,contours,layer,net,extra,frame);
           areaRegionContours.set(region,{data:dataKey(region),count:region.count,rings:contours,frame});
         }
-        areaFinished.set(isl,{region,S,ox,oy,layer,net,arcs0:job.arcs,arcs,rings:rs.map(r=>r.ring)});
+        areaFinished.set(isl,{region,S,ox,oy,layer,net,arcs0:arcsAgain?f.arcs0:areaArcValues(rs,job.arcs),arcs,rings:rs.map(r=>r.ring)});
         regions.push(region);
       }else regions.push(encodeLike(job.prior,rs.map(r=>r.ring),layer,net,extra,frame));
       yield;

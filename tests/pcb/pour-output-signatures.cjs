@@ -85,6 +85,26 @@ assert.deepEqual(P.outputCopper(restored, null).regions, initial.pcbDrawing.pour
     else items[k] = row.points ? {...row, points: row.points.map(q => [q[0] + .1, q[1]])} : {...row, x: (row.x || 0) + .1};
     assert.equal(stamp(memo), stamp(null), "kept text, step " + step);
   }
+  // The kept texts are bytes in one buffer. A text with a character past 255 or too long for its
+  // slot stays a string, and the stamp is the same either way.
+  assert.ok(memo.pool.used > 0, "kept texts are in the pool");
+  items.push({id: "wide", kind: "part", def: "d", x: 1, y: 4, angle: 0, ref: "R\u03a9\u4e2d"});
+  const long = n => ({id: "long", kind: "track", layer: "Top", net: "N0", width: .2, points: Array.from({length: 9000}, (_, k) => [k / 1000 + n / 1e4, 5])});
+  items.push(long(0));
+  assert.equal(stamp(memo), stamp(null), "kept text, wide characters and a long row");
+  assert.equal(stamp(memo), stamp(null), "kept text, read again");
+  // Texts of rows that are gone stay in the buffer until they outweigh the live ones; then the
+  // memo starts again.
+  items[items.length - 1] = {id: "mid", kind: "track", layer: "Top", net: "N0", width: .2, points: Array.from({length: 3000}, (_, k) => [k / 1000, 5])};
+  let most = 0, restarted = false;
+  for (let step = 1; step < 60; step++) {
+    items[items.length - 1] = {...items[items.length - 1], points: items[items.length - 1].points.map(q => [q[0] + 1e-4, q[1]])};
+    assert.equal(stamp(memo), stamp(null), "kept text, churn " + step);
+    const used = memo.pool?.used || 0;
+    if (used < most) restarted = true;
+    most = Math.max(most, used);
+  }
+  assert.ok(restarted && most < 4 << 20, "the buffer starts again when dead texts outweigh the live ones");
   // A rule that makes the stamp read component identity changes what an item's text holds.
   board.items = items.filter(i => i.id !== "z");
   assert.equal(stamp(memo), stamp(null));
