@@ -1483,7 +1483,8 @@ globalThis.WafflePolygonPour=(()=>{
               entry.ordinary=result;
               if(content){
                 entry.natural=result.metrics[0]===13;
-                if(entry.natural&&shapes.length>=WIN_MIN){
+                // (cache.witness false: a cache whose large components change whole, so no window is tried on them)
+                if(entry.natural&&shapes.length>=WIN_MIN&&cache.witness!==false){
                   try{entry.witnesses=findWitnesses(shapes,entry.boxes);}catch{entry.witnesses=null;}
                   if(cache.stats)cache.stats.witnesses=(cache.stats.witnesses||0)+(entry.witnesses?.length||0)/4;
                 }
@@ -5580,7 +5581,7 @@ globalThis.WafflePolygonPour=(()=>{
       while(!r.done){
         const task=r.value,refs=[...task.shapes.map(e=>e.ring),...task.anchors],p=prior?.[n];
         const same=p&&p.refs.length===refs.length&&p.refs.every((x,k)=>x===refs[k]);
-        const s3=same?p.solved:yield {task,hash:null,stage:3,j};
+        const s3=same?p.solved:yield {task,hash:null,stage:3,part:n,j,id:list[j].id};
         if(area)(stage3||=[]).push({refs,solved:s3});
         n++;r=g.next(s3);
       }
@@ -5758,7 +5759,8 @@ globalThis.WafflePolygonPour=(()=>{
     'if(task.previewOpts&&typeof PourPreview==="function"){try{const p=PourPreview().solve(task,{...task.previewOpts,core:C});postMessage({id,progress:p},bufs(p));}catch{/* no preview */}}'+
     'if(task.previewOnly){postMessage({id,result:null});return;}const r=C.solve(task);postMessage({id,result:r},r?bufs(r):[]);}catch(err){postMessage({id,error:String(err&&err.message||err)});}};';
   // A solve worker of the live refill (live-pour-worker.js): the same core, with each pour's solved
-  // components kept between its solves (key: the pour and stage; C.solve's content cache), so the
+  // components kept between its solves (key: the pour and stage; C.solve's content cache; only
+  // stage 1 looks for places that prove a component needs the snap round, findWitnesses), so the
   // refill worker can hand every stale pour's solve to the worker that knows the pour. {keep: ids}
   // drops the components of pours not named.
   const stickySolveSource=()=>'"use strict";'+(globalThis.WaffleEngine?.workerSource?.()||"")+'const PourCore='+PourCore.toString()+';const C=PourCore();\n'+
@@ -5767,7 +5769,7 @@ globalThis.WafflePolygonPour=(()=>{
     'onmessage=e=>{const m=e.data;if(m.keep){const keep=new Set(m.keep);for(const k of [...kept.keys()])if(!keep.has(k.slice(0,k.lastIndexOf(":"))))kept.delete(k);return;}'+
     'const id=m.id;try{const task=m.task;'+
     'if(task.groups||task.componentMode){const r=C.solvePiece(task);postMessage({id,result:r},!r?[]:r.edges?[r.edges.buffer]:bufs(r));return;}'+
-    'const cache=m.key?{previous:kept.get(m.key)||new Map(),next:new Map(),content:true,stats:{}}:null;'+
+    'const cache=m.key?{previous:kept.get(m.key)||new Map(),next:new Map(),content:true,stats:{},witness:m.key.endsWith(":1")}:null;'+
     'const r=C.solve(task,cache);'+
     'if(cache){if(cache.next.size)kept.set(m.key,cache.next);else kept.delete(m.key);}'+
     'postMessage({id,result:r,stats:cache?cache.stats:null},r?bufs(r):[]);}catch(err){postMessage({id,error:String(err&&err.message||err)});}};';
@@ -6036,7 +6038,7 @@ globalThis.WafflePolygonPour=(()=>{
         try{
           options.onSolving?.(list[q.j].id,q.stage);
           const preview=q.stage===1&&q.job&&options.preview?options.preview(list[q.j].id,q.job,q.task):null;
-          entry=solve(q.task,q.hash,preview&&{...preview,done:value=>{if(active())preview.done(value);}},q.id!=null?{id:q.id,stage:q.stage}:null);
+          entry=solve(q.task,q.hash,preview&&{...preview,done:value=>{if(active())preview.done(value);}},q.id!=null?{id:q.id,stage:q.stage,part:q.part}:null);
         }catch(e){error=e;break;}
         flying++;
         // The time budget: a solve still running after budgetMs is cancelled (its worker is stopped)
