@@ -15,6 +15,8 @@ async function testToolWindow(browser) {
     const step = () => --n ? requestAnimationFrame(step) : done();
     requestAnimationFrame(step);
   }), n);
+  // The tab strip of the dock group a tool is in: its title bar, which carries the tool's own controls.
+  const strip = id => page.locator('.dock-group:has([data-tool-surface="' + id + '"]) > .dock-tabs');
 
   try {
     await page.goto(pathToFileURL(path.resolve(__dirname, "../../app/index.html")).href);
@@ -83,7 +85,7 @@ async function testToolWindow(browser) {
     await page.waitForFunction(() => !!document.querySelector(".ui-scroll-thumb[data-shown]"));
 
     // 2. Click Pop out to window synchronously and capture the popup page.
-    const popBtn = page.locator('[data-tool-surface="tearoff-test-tool"] .ui-tool-controls button[aria-label="Pop out to window"]');
+    const popBtn = strip("tearoff-test-tool").locator('.ui-tool-strip-end button[aria-label="Pop out to window"]');
     const [popupPage] = await Promise.all([
       context.waitForEvent("page"),
       popBtn.click(),
@@ -96,6 +98,10 @@ async function testToolWindow(browser) {
     await frames(popupPage, 3);
     await frames(page, 2);
     assert.equal(await page.locator(".ui-scroll-thumb").count(), 0, "no orphaned .ui-scroll-thumb left in main window after tear-off");
+    // The window has no tab strip: the controls the strip carried went with the tool, into its header.
+    assert.equal(await page.locator(".ui-tool-strip-lead > *, .ui-tool-strip-end > *").count(), 0, "nothing of the tool is left in the editor's tab strips");
+    assert.deepEqual(await popupPage.evaluate(() => [...document.querySelectorAll(".ui-tool-head button")].filter(b => b.getClientRects().length).map(b => b.textContent)),
+      ["Dock back"], "the torn-off window's header shows Dock back");
     // Adoption into the popup's document drops layout: the scroll offset and the keyboard focus are put back.
     const carried = await popupPage.evaluate(() => ({
       scrollTop: document.querySelector(".tearoff-scroller").scrollTop,
@@ -206,10 +212,10 @@ async function testToolWindow(browser) {
     assert.equal(redocked.selectValue, "gamma", "control state preserved across detach and redock");
 
     // 6. Drag-outside-viewport tear-off trigger in dock.js.
-    await page.locator('[data-tool-surface="tearoff-test-tool"] .ui-tool-controls button[aria-label="Float panel"]').click();
+    await strip("tearoff-test-tool").locator('.ui-tool-strip-end button[aria-label="Float panel"]').click();
     await frames(page, 3);
-    const headBox = await page.locator('[data-tool-surface="tearoff-test-tool"] > .ui-tool-head').boundingBox();
-    await page.mouse.move(headBox.x + 80, headBox.y + headBox.height / 2);
+    const headBox = await page.locator("#dock-tab-tearoff-test-tool").boundingBox();
+    await page.mouse.move(headBox.x + headBox.width / 2, headBox.y + headBox.height / 2);
     await page.mouse.down();
     await page.mouse.move(-40, 120, {steps: 6});
     await frames(page, 2);
@@ -239,7 +245,7 @@ async function testToolWindow(browser) {
         build(ctx) { const d = ctx.doc().createElement("div"); d.textContent = "Geometry"; return d; }});
     });
     await frames(page, 3);
-    const popGeom = () => page.locator('[data-tool-surface="geom-tool"] .ui-tool-controls button[aria-label="Pop out to window"]');
+    const popGeom = () => strip("geom-tool").locator('.ui-tool-strip-end button[aria-label="Pop out to window"]');
     const [geom1] = await Promise.all([context.waitForEvent("page"), popGeom().click()]);
     await geom1.locator('.ui-tool-surface[data-tool-surface="geom-tool"][data-dock-host="window"]').waitFor();
     const moves = await page.evaluate(async () => {
@@ -304,8 +310,8 @@ async function testToolWindow(browser) {
     await page.evaluate(() => WaffleToolSurface.get("geom-tool").close());
     await geom2Closed;
 
-    // 8. Translation. A tool surface is shell text like the dialog it replaced: its header controls
-    //    and its body are translated, in the editor and in a torn-off window (the pseudo-locale
+    // 8. Translation. A tool surface is shell text like the dialog it replaced: its controls (in its
+    //    tab strip, and in the header of a torn-off window) and its body are translated, in the editor and in a torn-off window (the pseudo-locale
     //    wraps every catalogue string in brackets).
     await page.evaluate(async () => {
       await WaffleI18n.setLocale("en-XA");
@@ -317,13 +323,13 @@ async function testToolWindow(browser) {
     await page.waitForFunction(() => /^\[/.test(document.querySelector('[data-tool-surface="locale-tool"] .ui-tool-content button')?.textContent || ""));
     const bracketed = text => /^\[.+\]$/.test(text || "");
     const inEditor = await localeRoot.evaluate(root => ({
-      controls: [...root.querySelectorAll(".ui-tool-controls button")].filter(b => !b.hidden).map(b => b.getAttribute("aria-label")),
+      controls: [...root.closest(".dock-group").querySelectorAll(":scope > .dock-tabs .ui-tool-strip-end button, .ui-tool-controls button")].filter(b => !b.hidden).map(b => b.getAttribute("aria-label")),
       body: root.querySelector(".ui-tool-content button").textContent,
     }));
-    assert.ok(inEditor.controls.length === 3 && inEditor.controls.every(bracketed), "the header controls are translated: " + inEditor.controls.join(" | "));
+    assert.ok(inEditor.controls.length === 2 && inEditor.controls.every(bracketed), "the tool's controls are translated: " + inEditor.controls.join(" | "));
     assert.ok(bracketed(inEditor.body), "the tool body is translated: " + inEditor.body);
     const [localePopup] = await Promise.all([context.waitForEvent("page"),
-      localeRoot.locator(".ui-tool-controls button:not([hidden])").nth(1).click()]);
+      strip("locale-tool").locator(".ui-tool-strip-end button:not([hidden])").first().click()]);
     await localePopup.locator('[data-tool-surface="locale-tool"][data-dock-host="window"]').waitFor();
     // Text a tool adds after it was torn off is translated in the window's own document.
     await page.evaluate(() => {

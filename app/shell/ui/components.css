@@ -663,11 +663,22 @@ button.ui-choice[data-size=touch]:focus-visible {outline:2px solid var(--focus);
   border-radius:var(--chrome-control-radius);color:var(--ink);
 }
 @media (any-pointer:coarse) {
-  :is(.ui-tool-controls) {gap:var(--s-8)}
-  :is(.ui-tool-controls) > :is(.ui-icon-button,.ui-close) {position:relative}
-  :is(.ui-tool-controls) > :is(.ui-icon-button,.ui-close)::after {content:"";position:absolute;inset:calc(50% - var(--ctl-h-touch) / 2)}
+  :is(.ui-tool-controls,.ui-tool-strip-end) {gap:var(--s-8)}
+  :is(.ui-tool-controls,.ui-tool-strip-end) > :is(.ui-icon-button,.ui-close) {position:relative}
+  :is(.ui-tool-controls,.ui-tool-strip-end) > :is(.ui-icon-button,.ui-close)::after {content:"";position:absolute;inset:calc(50% - var(--ctl-h-touch) / 2)}
 }
-:is(.ui-tool-badge)[hidden],:is(.ui-tool-head-actions)[hidden],:is(.ui-tool-controls)[hidden] {display:none}
+:is(.ui-tool-badge)[hidden],:is(.ui-tool-head-actions)[hidden],:is(.ui-tool-controls)[hidden],:is(.ui-tool-head)[hidden] {display:none}
+/* The tool's chrome in its dock group's tab strip, which is its title bar (WaffleToolSurface places it, WaffleDock
+   provides the two slots): the status badge after the tabs where the strip is wide (a floating window, the bottom
+   bar), giving way to them when short of room; header actions, Float and Pop out with the strip's own actions at its
+   end. Empty for any other panel. */
+:is(.ui-tool-strip-lead) {display:flex;align-items:center;flex:0 1 auto;min-inline-size:0;overflow:hidden}
+:is(.ui-tool-strip-lead) > :is(.ui-tool-badge) {margin-inline:var(--s-8)}
+:is(.ui-tool-strip-end) {display:flex;align-items:center;gap:var(--s-4);flex:none}
+:is(.ui-tool-strip-lead,.ui-tool-strip-end):empty {display:none}
+/* While a tool's chrome is in it, the strip answers the tool's own container queries (it is as wide as the surface
+   under it), so a header action that drops its label in a narrow tool drops it in the strip as well. */
+:is(.ui-editor-tab-strip):has(:is(.ui-tool-strip-end):not(:empty)) {container-type:inline-size;container-name:ui-tool}
 :is(.ui-tool-surface) > :is(.ui-tool-content) {flex:1 1 auto;min-inline-size:0;min-block-size:0;overflow:auto;overscroll-behavior:contain;padding:var(--s-12)}
 :is(.ui-tool-surface) > :is(.ui-tool-foot) {
   display:flex;align-items:center;justify-content:flex-end;gap:var(--s-8);flex:none;

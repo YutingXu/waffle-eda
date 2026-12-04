@@ -298,7 +298,10 @@ globalThis.WaffleDock = (() => {
       g = el("div", "dock-group " + cls); g.dataset.dockGroup = key;
       const tabs = el("div", "dock-tabs ui-tabs ui-editor-tab-strip"), tablist = el("div", "visually-hidden"); tabs.dataset.tabStrip = "dock";
       tablist.setAttribute("role", "tablist");
-      tabs.append(tablist, moreButton());
+      // A front tool's status badge sits here where the strip is wide (toolChrome below); empty otherwise.
+      const lead = el("span", "ui-tool-strip-lead");
+      tabs.append(tablist, lead, moreButton());
+      for (const slot of [lead, tabs.querySelector(".ui-tool-strip-end")]) slotObserver?.observe(slot, {subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["hidden"]});
       const body = el("div", "dock-body");
       // The outline's heading for the front panel, whose own heading the tab replaces (visually hidden).
       const heading = el("h2", "visually-hidden dock-heading");
@@ -326,7 +329,8 @@ globalThis.WaffleDock = (() => {
     over.setAttribute("aria-haspopup", "menu"); over.setAttribute("aria-expanded", "false");
     chevrons.setAttribute("class", "icon"); chevrons.setAttribute("aria-hidden", "true"); use.setAttribute("href", "#i-chevrons"); chevrons.append(use);
     over.append(chevrons, el("span", "ui-overflow-n"));
-    wrap.append(over, b); globalThis.WaffleWorkbench?.wholePixels(over); // on whole pixels, as the tabs are
+    // Between them, a front tool's own controls (toolChrome below); empty for any other panel.
+    wrap.append(over, el("span", "ui-tool-strip-end"), b); globalThis.WaffleWorkbench?.wholePixels(over); // on whole pixels, as the tabs are
     return wrap;
   }
   function setOverflow(over, n) {
@@ -349,6 +353,15 @@ globalThis.WaffleDock = (() => {
     for (let i = 0, spare = budget - sum(widths); spare > 0 && i < widths.length; i++) if (widths[i] < natural[i]) {widths[i]++; spare--;}
     tabs.forEach((t, i) => t.style.setProperty("--dock-tab-w", widths[i] + "px"));
   }
+  // The full width of what a tool put after the tabs (its status badge), however little room it has now.
+  function leadWidth(strip) {
+    const lead = strip.querySelector(":scope > .ui-tool-strip-lead");
+    if (!lead?.firstElementChild) return 0;
+    lead.style.flex = "none";
+    const w = Math.ceil(lead.getBoundingClientRect().width);
+    lead.style.flex = "";
+    return w;
+  }
   function fitTabs(strip) {
     const wrap = strip.querySelector(":scope > .dock-tab-overflow");
     if (!wrap) return;
@@ -361,6 +374,9 @@ globalThis.WaffleDock = (() => {
     const natural = tabs.map(t => Math.ceil(t.getBoundingClientRect().width - .01)), mins = natural.map(w => Math.min(w, least));
     const sum = list => list.reduce((a, b) => a + b, 0);
     let budget = strip.clientWidth - wrap.offsetWidth;
+    // A front tool's status badge follows the tabs (toolChrome). It takes the room the tabs can spare above their
+    // minimum widths, so a long tab name ends in an ellipsis before the status is cut short.
+    budget -= Math.min(leadWidth(strip), Math.max(0, budget - sum(mins)));
     strip.scrollLeft = 0;
     if (sum(natural) > budget) {
       strip.classList.add("dock-tabs-shrink");
@@ -425,6 +441,13 @@ globalThis.WaffleDock = (() => {
     openPanel(id);
   }
   const stripObserver = typeof ResizeObserver === "function" ? new ResizeObserver(entries => {for (const en of entries) fitTabs(en.target);}) : null;
+  // A tool changes its badge and its strip controls while it is open: the strip then fits its tabs again, once per frame.
+  const refit = new Set();
+  const slotObserver = typeof MutationObserver === "function" ? new MutationObserver(list => {
+    const first = !refit.size;
+    for (const m of list) {const strip = (m.target.nodeType === 1 ? m.target : m.target.parentElement)?.closest(".dock-tabs"); if (strip) refit.add(strip);}
+    if (first && refit.size) requestAnimationFrame(() => {const strips = [...refit]; refit.clear(); for (const strip of strips) if (strip.isConnected) fitTabs(strip);});
+  }) : null;
   // A tab is its panel's name, in a label that can end in an ellipsis when the strip shrinks its tabs.
   function tabLabel(t, p) {
     let name = t.querySelector(":scope > .dock-tab-label");
@@ -512,6 +535,17 @@ globalThis.WaffleDock = (() => {
       try { p.el.dispatchEvent(new CustomEvent("ui-tool-host-change", {detail})); } catch {}
     }
   }
+  // A tool's tab strip is its title bar, so the front tool's own chrome rides in it: Float and Pop out with the strip's
+  // other actions and, where the strip is wide (a floating window, the bottom bar), its status badge after the tabs and
+  // its header actions before Pop out (WaffleToolSurface places them). A side bar has no room beside its tabs, so there
+  // the badge and the actions keep a row under them. A tool behind another tab takes its chrome back.
+  function toolChrome(strip, ps, front, where) {
+    const lead = strip.querySelector(":scope > .ui-tool-strip-lead"), end = strip.querySelector(":scope > .dock-tab-overflow > .ui-tool-strip-end");
+    if (!lead || !end) return;
+    for (const p of ps) if (p.transient && p !== front) {try {p.placeChrome?.(null);} catch {}}
+    if (front?.transient && front.placeChrome) {try {front.placeChrome({lead: where === "left" || where === "right" ? null : lead, end});} catch {}}
+    else if (lead.firstChild || end.firstChild) {lead.replaceChildren(); end.replaceChildren();}
+  }
   function fillGroup(g, gr, where) {
     // A panel its module moved into a dialog of its own (Calculators' float button) is left there.
     const body = g.lastElementChild, ps = gr.panels.map(id => reg.get(id)).filter(p => p?.el && !p.el.closest("dialog") && p.el.ownerDocument === D);
@@ -534,6 +568,7 @@ globalThis.WaffleDock = (() => {
       syncHostState(p, where, true);
     }
     renderTabs(g, gr, open, (where === "float" ? "Floating" : AREA_NAME[where].replace(/^./, c => c.toUpperCase())) + " tabs");
+    toolChrome(strip, ps, open.find(p => p.id === gr.active), where);
     nameGroup(g, reg.get(gr.active));
     if (switched) animateTabChange(strip,priorRect);
     g.classList.toggle("dock-empty", !open.length);
@@ -801,6 +836,7 @@ globalThis.WaffleDock = (() => {
       rememberPosition: spec.rememberPosition !== false,
       tearable: spec.tearable !== false,
       onHostChange: spec.onHostChange || null,
+      placeChrome: spec.placeChrome || null,
       requestClose: spec.requestClose || null,
     };
     reg.set(id, p);
@@ -1475,7 +1511,7 @@ globalThis.WaffleDock = (() => {
   function floatOf(n) {const w = n.closest?.(".dock-float"); return w ? {w, f: L.floats[+w.dataset.dockFloat.split(":")[1]]} : null;}
   const FLOAT_BAR = ".dock-float > .dock-group > .dock-tabs";
   function floatDown(e) {
-    const bar = e.target.closest?.(FLOAT_BAR); if (!bar || e.button !== 0 || e.target.closest("button, [data-dock-tab]")) return;
+    const bar = e.target.closest?.(FLOAT_BAR); if (!bar || e.button !== 0 || e.target.closest("button, input, select, a, [data-dock-tab]")) return;
     const {w, f} = floatOf(bar) || {}; if (!f) return;
     e.preventDefault();
     const sx = e.clientX - f.x, sy = e.clientY - f.y;

@@ -2585,7 +2585,7 @@
   document.addEventListener("focusin",clearShortcuts);
   function keyState(e){
     return {kind:doc().kind,documentId:current,
-      modal:!!(document.querySelector("dialog:modal, details.work-menu[open]")||e.target.closest?.("dialog[open], .ui-tool-surface")),canvas:e.target===canvas,
+      modal:!!(document.querySelector("dialog:modal, details.work-menu[open]")||e.target.closest?.("dialog[open], .ui-tool-surface, .ui-tool-strip-lead, .ui-tool-strip-end")),canvas:e.target===canvas,
       interactive:!["select","pan"].includes(tool),tool,selected:selectedIds.size>0,selectionCount:selectedIds.size,tuning:!!lengthSession,cursorAt:keyboardPoint,view3d:in3D(activePane),busRouting:!!routeSession?.bus,
       get rotatable(){return !!pending || drag?.kind==="text"&&!!drag.t.key || !!fieldSel&&!drag || movingObject?.item.kind==="part" || tool==="sch-place" || tool==="select"&&!drag&&selectedIds.size===1&&(active()?.kind==="part"||!!globalThis.WaffleSchObjects?.rotatable(active()));},
       canProperties:pcb() && (routing() || tool==="via") || !pcb() && (tool==="place"&&!!pending || tool==="sch-place" || tool==="label"),dragging:drag?.kind==="move"&&!!drag.before,sticky:!!drag?.sticky};

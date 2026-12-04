@@ -19,9 +19,10 @@ globalThis.WaffleI18nDOM = (() => {
   const g = globalThis, I = g.WaffleI18n, doc = g.document;
   // Most specific first: the first scope that contains a node gives its namespaces.
   const SCOPES = [
-    // A tool surface's own header (Dock to side, Float panel, Pop out to window, Dock back) is shell
-    // text whatever namespace the tool's body uses, so it comes before every tool's own scope.
-    {selector: ".ui-tool-head", namespaces: ["shell"]},
+    // A tool surface's own chrome (Float panel, Pop out to window, Dock back), in its header or in
+    // its dock tab strip, is shell text whatever namespace the tool's body uses, so it comes before
+    // every tool's own scope.
+    {selector: ".ui-tool-head, .ui-tool-strip-lead, .ui-tool-strip-end", namespaces: ["shell"]},
     {selector: ".work-menu", namespaces: ["menu"]},
     {selector: ".palette-insert-launch", namespaces: ["shell"]},
     {selector: ".nav-palette", namespaces: ["category"]},

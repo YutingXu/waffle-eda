@@ -436,24 +436,37 @@ globalThis.WaffleUIGallery = (() => {
           split.append(ctrl, stage);
           return split;
         })())),
-      family("tool-surface", "Tool surfaces", "Dockable and tearable CAD tools hosted in WaffleDock, under their dock tab. Container queries adapt the layout at 719, 599 and 419 px of the tool's own width.",
+      family("tool-surface", "Tool surfaces", "Dockable and tearable CAD tools hosted in WaffleDock. The dock tab strip is a tool's title bar and carries its controls. Container queries adapt the layout at 719, 599 and 419 px of the tool's own width.",
         ...(() => {
-          // The real component in each host state (WaffleToolSurface.specimen), not a copy of its DOM.
+          // The real component in each host state (WaffleToolSurface.specimen), not a copy of its DOM,
+          // under a specimen of its dock group's tab strip: the strip is the tool's title bar and
+          // takes its chrome the way WaffleDock's does (the two ui-tool-strip slots).
           const T = globalThis.WaffleToolSurface;
-          const makeSurface = (id, host, tabbed, narrow) => {
-            const s = T.specimen({id: "gallery-" + id, title: "Via Fencing", host, tabbed,
+          const makeTool = (id, host, tabs, narrow) => {
+            const frame = k.el("div", "ui-gallery-tool" + (narrow ? " ui-gallery-tool-narrow" : ""));
+            let slots = null;
+            if (tabs) {
+              const strip = dockStrip(tabs, "Via Fencing"), lead = k.el("span", "ui-tool-strip-lead"), end = k.el("span", "ui-tool-strip-end"), tail = k.el("span", "ui-gallery-strip-end");
+              tail.append(end);
+              if (host === "float") tail.append(k.el("button", "dock-float-dock ui-chrome-action ui-chrome-action-compact", "Dock"));
+              tail.append(k.iconButton("more", "Panels", {size: "sm"}));
+              strip.append(lead, tail); frame.append(strip);
+              slots = {lead: host === "float" ? lead : null, end};
+            }
+            frame.append(T.specimen({id: "gallery-" + id, title: "Via Fencing", host, tabbed: !!tabs, slots,
               badge: k.badge("28 vias", "success"),
+              actions: host === "float" ? k.button("Options", {size: "sm"}) : null,
               content: k.propRow("Pitch", k.field({type: "number", value: "1.2", unit: "mm", label: "Pitch"})),
-              footer: b("Place", {variant: "primary"})});
-            if (narrow) s.classList.add("ui-gallery-tool-narrow");
-            return s;
+              footer: b("Place", {variant: "primary"})}));
+            return frame;
           };
-          // In a dock or a floating window the tool's tab carries its title and close, so the header
-          // keeps the badge and the host controls. Only the torn-off window differs: Dock back.
+          // A floating window (and the bottom bar) has one bar: tab, badge, header actions, Pop out,
+          // Dock. A side bar keeps the badge in a row under its tabs. A torn-off window has no
+          // strip: its header shows the badge and Dock back.
           return [
-            specimen("Floating", makeSurface("float", "float", true, false)),
-            specimen("Docked narrow", makeSurface("docked", "right", true, true)),
-            specimen("Torn-off window", makeSurface("window", "window", false, false))
+            specimen("Floating", makeTool("float", "float", ["Via Fencing"], false)),
+            specimen("Docked narrow", makeTool("docked", "right", ["Properties", "Via Fencing"], true)),
+            specimen("Torn-off window", makeTool("window", "window", null, false))
           ];
         })()),
     ];

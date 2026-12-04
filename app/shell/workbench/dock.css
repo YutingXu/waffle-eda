@@ -95,6 +95,7 @@
 /* The window's tab strip is its title bar: its empty space moves the window, and Dock sits before the ⋯. */
 .dock-float > .dock-group > .dock-tabs {cursor:move}
 .dock-float > .dock-group > .dock-tabs > * {cursor:default}
+.dock-float > .dock-group > .dock-tabs > .ui-tool-strip-lead {cursor:move}
 .dock-float-dock {padding:0 var(--s-6);height:var(--ctl-h-sm);font-size:var(--fs-11);color:var(--muted)}
 .dock-float > .dock-group {flex:1 1 0}
 

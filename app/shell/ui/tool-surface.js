@@ -7,19 +7,15 @@ globalThis.WaffleToolSurface = (() => {
   const G = globalThis;
   const openTools = new Map();
   const t = G.WaffleI18n?.define?.({"shell.tool_close": "Close {title}"}) || ((k, a) => "Close " + a.title);
-  // Header chrome. These are catalogue strings (scripts/i18n-extract.py reads this table), so
-  // the DOM translator renders them in the user's language like the rest of the shell.
-  const LABEL = {dock: "Dock to side", float: "Float panel", popout: "Pop out to window", redock: "Dock back"};
+  // The surface's host controls. These are catalogue strings (scripts/i18n-extract.py reads this
+  // table), so the DOM translator renders them in the user's language like the rest of the shell.
+  const LABEL = {float: "Float panel", popout: "Pop out to window", redock: "Dock back"};
 
   function docOf(node) {
     return node?.ownerDocument || G.document;
   }
   function winOf(node) {
     return docOf(node)?.defaultView || G.window;
-  }
-  function setButtonIcon(btn, name) {
-    const use = btn.querySelector("svg > use");
-    if (use) use.setAttribute("href", "#" + (name.startsWith("i-") ? name : "i-" + name));
   }
   function setButtonLabel(btn, label) {
     btn.setAttribute("aria-label", label);
@@ -50,7 +46,7 @@ globalThis.WaffleToolSurface = (() => {
   // The surface's own DOM: header (title, badge slot, header actions, host controls), content and
   // footer. open() wires it to the dock; specimen() returns it inert for the gallery, so the
   // documented picture is this code and cannot drift from it.
-  function chrome(K, doc, {id, title, className, preferredArea = "right", onDock, onRedock, onPopOut, onClose}) {
+  function chrome(K, doc, {id, title, className, onFloat, onRedock, onPopOut, onClose}) {
     const root = doc.createElement("section");
     root.className = ("ui-tool-surface " + (className || "")).trim();
 
@@ -72,15 +68,14 @@ globalThis.WaffleToolSurface = (() => {
     const controls = doc.createElement("div");
     controls.className = "ui-tool-controls";
 
-    const dockIcon = preferredArea === "left" || preferredArea === "bottom" ? preferredArea : "right";
-    const dockBtn = K.iconButton(dockIcon, LABEL.dock, {size: "sm", run: onDock});
+    const floatBtn = K.iconButton("float", LABEL.float, {size: "sm", run: onFloat});
     const redockBtn = K.button(LABEL.redock, {variant: "quiet", size: "sm", run: onRedock});
     redockBtn.hidden = true;
     const popBtn = K.iconButton("popout", LABEL.popout, {size: "sm", run: onPopOut});
     const closeBtn = K.closeButton(onClose || null, t("shell.tool_close", {title}));
     closeBtn.classList.add("ui-tool-close-btn");
 
-    controls.append(dockBtn, redockBtn, popBtn, closeBtn);
+    controls.append(floatBtn, redockBtn, popBtn, closeBtn);
     head.append(titleEl, badgeSlot, actionsSlot, controls);
 
     const contentEl = doc.createElement("div");
@@ -90,22 +85,41 @@ globalThis.WaffleToolSurface = (() => {
     footEl.hidden = true;
 
     root.append(head, contentEl, footEl);
-    return {root, head, titleEl, badgeSlot, actionsSlot, dockBtn, redockBtn, popBtn, closeBtn, contentEl, footEl, dockIcon};
+    return {root, head, titleEl, badgeSlot, actionsSlot, controls, floatBtn, redockBtn, popBtn, closeBtn, contentEl, footEl, placed: "head"};
   }
-  // Which host controls show, and what the dock button does, for a float, a dock or a window.
-  function hostControls({dockBtn, redockBtn, popBtn, dockIcon}, host, tearable) {
-    const isWin = host === "window", isFloat = host === "float";
-    dockBtn.hidden = isWin;
+  // Which host controls show in a float, a dock or a window. A floating window's tab strip has
+  // the dock's own Dock button, so Float shows only in a side or bottom bar.
+  function hostControls({floatBtn, redockBtn, popBtn}, host, tearable) {
+    const isWin = host === "window";
+    floatBtn.hidden = isWin || host === "float";
     redockBtn.hidden = !isWin;
     popBtn.hidden = isWin || !tearable;
-    if (!isWin) {
-      setButtonIcon(dockBtn, isFloat ? dockIcon : "float");
-      setButtonLabel(dockBtn, isFloat ? LABEL.dock : LABEL.float);
-    }
+  }
+  // Where the surface's chrome sits. A tool always has its dock tab, so its group's tab strip is
+  // its title bar. The strip takes Float and Pop out (slots.end) and, where it is wide (a floating
+  // window, the bottom bar), the status badge (slots.lead) and the header actions too, which
+  // leaves no header row at all. A side bar has no room beside its tabs, so there the badge and
+  // the header actions keep a slim row under them. With no slots (a torn-off window, or before the
+  // dock has drawn) all of it is in the header. Only what is out of place moves: re-parenting a
+  // focused control drops focus.
+  function placeChrome(c, slots) {
+    const fill = (parent, nodes) => nodes.forEach((n, i) => { if (parent.children[i] !== n) parent.insertBefore(n, parent.children[i] || null); });
+    const end = slots?.end || null, lead = end && slots.lead || null;
+    fill(c.head, lead ? [c.titleEl, c.controls] : [c.titleEl, c.badgeSlot, c.actionsSlot, c.controls]);
+    fill(c.controls, end ? [c.redockBtn, c.closeBtn] : [c.floatBtn, c.redockBtn, c.popBtn, c.closeBtn]);
+    if (lead) fill(lead, [c.badgeSlot]);
+    if (end) fill(end, lead ? [c.actionsSlot, c.floatBtn, c.popBtn] : [c.floatBtn, c.popBtn]);
+    c.placed = lead ? "strip" : end ? "split" : "head";
+    syncHead(c);
+  }
+  // The header row shows only while something of the tool's is in it.
+  function syncHead(c) {
+    c.head.hidden = c.placed === "strip" || (c.placed === "split" && c.badgeSlot.hidden && c.actionsSlot.hidden);
   }
   // An inert surface in a given host state, for the UI gallery and its documentation images.
-  // It carries no data-tool-surface: it is a picture of a tool, not an open one.
-  function specimen({id = "specimen", title = "Tool", host = "float", tabbed = false, badge, content, footer, className} = {}) {
+  // It carries no data-tool-surface: it is a picture of a tool, not an open one. `slots` are a
+  // specimen tab strip's {lead, end}, filled as the dock's strip is.
+  function specimen({id = "specimen", title = "Tool", host = "float", tabbed = false, badge, actions, content, footer, className, slots} = {}) {
     const K = G.WaffleUIKit, doc = G.document;
     const c = chrome(K, doc, {id, title, className});
     c.titleEl.textContent = title;
@@ -114,6 +128,8 @@ globalThis.WaffleToolSurface = (() => {
     c.root.dataset.dockTabbed = String(!!tabbed);
     hostControls(c, host, true);
     if (badge) { c.badgeSlot.append(badge); c.badgeSlot.hidden = false; }
+    if (actions) { c.actionsSlot.append(actions); c.actionsSlot.hidden = false; }
+    placeChrome(c, host === "window" ? null : slots);
     if (content) c.contentEl.append(content);
     if (footer) { c.footEl.append(footer); c.footEl.hidden = false; }
     return c.root;
@@ -162,13 +178,14 @@ globalThis.WaffleToolSurface = (() => {
     let lastHostState = {host: initialHost, tabbed: false, width: savedSlot?.w || spec.defaultSize?.w || 480};
 
     const preferredArea = spec.preferredDockArea || "right";
-    const {root, titleEl, badgeSlot, actionsSlot, dockBtn, redockBtn, popBtn, closeBtn, contentEl, footEl, dockIcon} = chrome(K, doc, {
-      id: spec.id, title: baseTitle, className: spec.className, preferredArea,
-      onDock: () => { if (lastHostState.host === "float") handle.dock(preferredArea); else handle.float(); },
+    const parts = chrome(K, doc, {
+      id: spec.id, title: baseTitle, className: spec.className,
+      onFloat: () => handle.float(),
       onRedock: () => handle.dock(preferredArea),
       onPopOut: () => handle.detach(),
       onClose: () => handle.close(),
     });
+    const {root, titleEl, badgeSlot, actionsSlot, popBtn, closeBtn, contentEl, footEl} = parts;
     root.dataset.toolSurface = spec.id;
     popBtn.hidden = spec.tearable === false || !canTearOff();
 
@@ -212,7 +229,9 @@ globalThis.WaffleToolSurface = (() => {
 
     function syncControls(state) {
       lastHostState = state || lastHostState;
-      hostControls({dockBtn, redockBtn, popBtn, dockIcon}, lastHostState.host, spec.tearable !== false && canTearOff());
+      hostControls(parts, lastHostState.host, spec.tearable !== false && canTearOff());
+      // A torn-off window has no tab strip: what the strip held comes back to the header.
+      if (lastHostState.host === "window") placeChrome(parts, null);
     }
 
     const ctx = Object.freeze({
@@ -232,11 +251,13 @@ globalThis.WaffleToolSurface = (() => {
         } else {
           badgeSlot.hidden = true;
         }
+        syncHead(parts);
       },
       setHeaderActions(nodes) {
         const list = Array.isArray(nodes) ? nodes.filter(Boolean) : nodes ? [nodes] : [];
         actionsSlot.replaceChildren(...list);
         actionsSlot.hidden = list.length === 0;
+        syncHead(parts);
       },
       setFooterHidden(hidden) {
         footerHidden = !!hidden;
@@ -303,6 +324,7 @@ globalThis.WaffleToolSurface = (() => {
         if (lastHostState.host === "window") {
           try { G.WaffleToolWindow?.close?.(spec.id); } catch {}
         }
+        placeChrome(parts, null); // out of the tab strip, with the surface
         D.unregisterTool?.(spec.id);
         if (root.isConnected) root.remove();
         try { spec.onClose?.(); } catch (err) { G.console?.error?.(err); }
@@ -405,6 +427,7 @@ globalThis.WaffleToolSurface = (() => {
       rememberPosition: spec.rememberPosition !== false,
       tearable: spec.tearable !== false,
       requestClose: () => handle.close(),
+      placeChrome: slots => { if (!closed && lastHostState.host !== "window") placeChrome(parts, slots); },
       onHostChange(state) {
         syncControls(state);
         watchSize();

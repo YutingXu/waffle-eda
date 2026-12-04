@@ -43,7 +43,7 @@ Because Waffle supports both `butter.windows` (Writer + Mirror windows for one p
    - In web browsers, `window.open` target names are scoped with a per-tab `instanceId` (`waffle-tool:<instanceId>:<panelId>`) so two open Waffle tabs never hijack each other's popup.
 2. **Disambiguating Window Titles (`"<Tool> — <Project>"`)**
    - Dock tabs keep the short tool title (`"Via Fencing"`) so dock tab strips stay compact.
-   - A tool is a dock panel like any other, so in a dock and in a floating window its tab carries the short title and the close (a floating window's tab strip is its title bar). The tool's own header shows neither. Torn-off OS utility windows display `"<Title> — <Project>"` (and append `" · <Document>"` when a multi-window session distinguishes documents).
+   - A tool is a dock panel like any other, so in a dock and in a floating window its tab carries the short title and the close (a floating window's tab strip is its title bar). The tool's own header shows neither, and the strip also carries the tool's controls (see "Float stacking & chrome" below). Torn-off OS utility windows display `"<Title> — <Project>"` (and append `" · <Document>"` when a multi-window session distinguishes documents).
    - `WaffleToolSurface` listens for document switches and project replacement (not for every edit) and updates the OS window title through `WaffleHost.toolWindow({ operation: "update", title })`.
 3. **macOS `NSPanel` Deactivation Policy**
    - Torn-off `NSPanel` windows MUST set `hidesOnDeactivate = false` and `isFloatingPanel = false` so focusing a second Waffle instance, a datasheet viewer, or another app never makes torn-off CAD tools vanish.
@@ -89,8 +89,9 @@ const handle = await WaffleShell.openTool({
     // ctx.win()                     -> current ownerDocument.defaultView
     // ctx.close()                   -> idempotent close (deferred to the end of build when called inside it)
     // ctx.setTitle(str)             -> updates short title + formatted window title
-    // ctx.setBadge(node)            -> live status pill in header (null clears)
-    // ctx.setHeaderActions(nodes)   -> tool-specific header controls
+    // ctx.setBadge(node)            -> live status pill (null clears); the surface places it in the
+    //                                  tab strip or the header row
+    // ctx.setHeaderActions(nodes)   -> tool-specific controls, placed the same way
     // ctx.setFooterHidden(bool)     -> hide the footer for a view that has no actions
     // ctx.hostState()               -> { host, tabbed, width }
     return contentEl;                // Element or { content, footer }
@@ -130,7 +131,7 @@ A dialog blocked the editor; a tool does not. These rules keep a tool honest abo
 - **Transient tool registry**: `registerTool(spec)`, `unregisterTool(id)`, `setToolTitle(id, title)`, `setHostState(id, host, extra)`, `dockTool(id, area)`, `floatTool(id, rect)`, `focusTool(id)`, `toolSlot(id)`.
 - **Clean layout persistence**: `stripTransient(layout, ids)` strips all `transient: true` IDs when `snapshot()` saves `workbench.layout` or named layouts. Tool slots save separately under `workbench.toolSlots`.
 - **Unified drag handling**: `.ui-tool-head` (and `.ui-split-head` when used) joins `HANDLE`; interactive children (`input,select,textarea,a,[contenteditable],[role=tab],[data-no-drag],.dock-tab-close,button:not(.dock-tab)`) never start drags. Dragging a single-panel floating tool moves the float smoothly while live-testing dock landing zones (`left`, `right`, `bottom`, group tabs).
-- **Float stacking & chrome**: `.dock-float` instances live inside `.dock-floats { position: relative; z-index: var(--z-float); }` so clicking/focusing promotes a float above sibling floats while staying strictly below `--z-toast`, `--z-popover`, and `:modal`. A float's tab strip is its title bar, for a tool as for any panel, so the tool header does not repeat the title or the close.
+- **Float stacking & chrome**: `.dock-float` instances live inside `.dock-floats { position: relative; z-index: var(--z-float); }` so clicking/focusing promotes a float above sibling floats while staying strictly below `--z-toast`, `--z-popover`, and `:modal`. A float's tab strip is its title bar, for a tool as for any panel, so the tool header does not repeat the title or the close. The strip carries the front tool's chrome as well: every group strip has two slots (`.ui-tool-strip-lead` after the tabs, `.ui-tool-strip-end` before Dock and ⋯), and `fillGroup()` calls the tool's `placeChrome({lead, end})` (registered with `registerTool`) for the front tool and `placeChrome(null)` for a tool behind another tab. `WaffleToolSurface` then moves its own nodes: Float and Pop out into `end`; in a wide strip (a floating window, the bottom bar, where `lead` is given) the status badge into `lead` and the header actions into `end`, leaving no header row; in a side bar (`lead` is null) the badge and header actions stay in a slim header row. Torn off, or closed, the surface takes everything back first. Only nodes that are out of place move, so a render does not drop the focus. Keys typed on these controls stay in the tool, as for the surface itself.
 - **Host attributes**: `fillGroup()` stamps `data-dock-host="float|left|right|bottom"` and `data-dock-tabbed="true"` (every group shows its tab strip, one tab or many) and emits `ui-tool-host-change` + `onHostChange`. In a torn-off window the root carries `data-dock-host="window"` and `data-dock-tabbed="false"`.
 - **External drop preview**: `previewExternalDrop(panelId, vx, vy)` and `clearExternalDrop()` drive `.dock-preview` for OS window redock.
 
