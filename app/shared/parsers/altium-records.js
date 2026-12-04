@@ -208,6 +208,27 @@ globalThis.WaffleAltiumRecords = (() => {
   function readShortString(bytes) {
     return bytes && bytes.length ? cp1252.decode(bytes.subarray(1, 1 + Math.min(bytes[0], bytes.length - 1))) : "";
   }
+  // Parse and format Altium SWAPIDPART ("GROUP¦&¦SEQUENCE", where "¦" U+00A6 or "Ž" 0x8E
+  // escapes "|" in text records, and "|" is used directly in binary SchLib TPin records).
+  // An empty or "0" group means the pin belongs to no part-swap group.
+  const SWAP_PART_SEP = /[\u00a6\u017d|]&[\u00a6\u017d|]/;
+  function parseSwapIdPart(raw) {
+    if (raw == null) return null;
+    const s = String(raw).trim();
+    if (!s) return null;
+    const [rawGroup = "", rawSeq = ""] = s.split(SWAP_PART_SEP);
+    const group = rawGroup.trim();
+    if (!group || group === "0") return null;
+    const seq = rawSeq.trim();
+    return {group, seq};
+  }
+  function formatSwapIdPart(group, seq, sep = "\u00a6") {
+    const g = group == null ? "" : cleanField(group).trim();
+    if (!g || g === "0") return "";
+    const q = seq == null ? "" : cleanField(seq).trim();
+    return g + sep + "&" + sep + q;
+  }
+
   // Bidirectional binary SchLib TPin (RECORD=2, flag=1) codec.
   function readBinaryPin(bytes) {
     const d = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -233,11 +254,18 @@ globalThis.WaffleAltiumRecords = (() => {
     r.NAME = string();
     r.DESIGNATOR = string();
     if (p < bytes.length) {
-      try { const sw = string(); if (sw && sw !== "0") r.SWAPIDPIN = sw; } catch { /* trailing optional fields */ }
+      try {
+        const swPin = string();
+        if (swPin && swPin !== "0") r.SWAPIDPIN = swPin;
+        if (p < bytes.length) {
+          const swPart = string();
+          if (parseSwapIdPart(swPart)) r.SWAPIDPART = swPart;
+        }
+      } catch { /* trailing optional fields */ }
     }
     return r;
   }
-  function writeBinaryPin({ownerPartId, displayMode, electrical, conglomerate, lengthDxp, xDxp, yDxp, color, name, designator, swapIdPin}) {
+  function writeBinaryPin({ownerPartId, displayMode, electrical, conglomerate, lengthDxp, xDxp, yDxp, color, name, designator, swapIdPin, swapIdPart}) {
     const head = new Uint8Array(12), hdv = new DataView(head.buffer);
     hdv.setInt32(0, 2, true);
     hdv.setInt16(5, ownerPartId, true);
@@ -252,7 +280,7 @@ globalThis.WaffleAltiumRecords = (() => {
     mdv.setInt16(7, Math.round(yDxp), true);
     mdv.setUint32(9, (color || 0) >>> 0, true);
     const empty = new Uint8Array([0]);
-    return concatBytes([head, descB, mid, shortStringBytes(name), shortStringBytes(designator), shortStringBytes(swapIdPin || ""), empty, empty]);
+    return concatBytes([head, descB, mid, shortStringBytes(name), shortStringBytes(designator), shortStringBytes(swapIdPin || ""), shortStringBytes(swapIdPart || ""), empty]);
   }
   // SchLib SectionKeys: text property record |KEYCOUNT=n|LIBREF0=...|SECTIONKEY0=...|.
   function schLibSectionKeys(pairs, report) {
@@ -450,7 +478,7 @@ globalThis.WaffleAltiumRecords = (() => {
     frame, properties, propertyRecord, asciiPropertyRecord, decodeAsciiUtf8Line, textLine,
     cleanField, record, encodeWideText, decodeWideText,
     concatBytes, u32Bytes, binaryFrame, textBlock, shortStringBytes, shortStringBlock, readShortString,
-    schLibSectionKeys, pcbLibSectionKeys, readBinaryPin, writeBinaryPin,
+    schLibSectionKeys, pcbLibSectionKeys, parseSwapIdPart, formatSwapIdPart, readBinaryPin, writeBinaryPin,
     uniqueId, guid,
     pcbLayerFromAltium, pcbLayerToName, pcbLayerToByte, pcbCopperCode, pcbCopperStackIndex,
     V7_LAYER_BY_BYTE, v7LayerId,

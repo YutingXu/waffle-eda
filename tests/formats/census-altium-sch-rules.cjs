@@ -5,8 +5,9 @@
 //
 // It also proves that an approximated Import Report entry excuses only the fields its reason names
 // (an unrelated note on a component must not excuse a rotation or mirror change), that an empty
-// part-swap group ("¦&¦") is no information while a real one is a loss, and that a FileHeader frame
-// cut short by the end of its stream fails the census instead of ending the read without a word.
+// part-swap group ("¦&¦") is no information while a missing or mismatched real one is a loss, and
+// that a FileHeader frame cut short by the end of its stream fails the census instead of ending the
+// read without a word.
 //
 // Fixture: tests/fixtures/altium/pidp11-io-expander (PiDP-11 I/O Expander, BSD-2-Clause).
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
@@ -80,7 +81,7 @@ const CASES = [
   ["PowerPort (RECORD=17).STYLE", m => { for (const i of items(m)) if (i.schPaint?.type === "power") i.schPaint.style += 1; }],
   ["PowerPort (RECORD=17).ORIENTATION", m => { for (const i of items(m)) if (i.schPaint?.type === "power") i.schPaint.direction = (i.schPaint.direction + 1) % 4; }],
   ["Junction (RECORD=29).LOCATION.X", m => { for (const i of items(m)) if (i.kind === "junction") i.x += 1; }],
-  // A real part-swap group has no model field.
+  // A real part-swap group missing from the model pin is caught as lost.
   ["Pin (RECORD=2).SWAPIDPART", (m, imp, entries) => { const e = entries.find(x => x.fields.SWAPIDPART != null); e.extra.utf8Decoded.SWAPIDPART = "G1¦&¦2"; }],
 ];
 for (const [id, edit] of CASES) rejects(pidp, id, edit);

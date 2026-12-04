@@ -618,7 +618,25 @@ globalThis.WaffleEagleExport = (() => {
       // A pad connects to one gate pin. Pins shared by every gate of a multi-gate symbol go to a
       // separate power gate (EAGLE's supply-pin pattern) that is placed with one of the part's gates.
       const {units,shared} = layout(def,pkg,alternate);
-      for (const {unit,shapes:drawn,groups} of units) {
+      // Map uniform per-gate partSwapGroup values onto EAGLE integer gate swaplevel attributes.
+      const gateSwapRaw = units.length > 1 ? units.map(({groups}) => {
+        const vals = [...new Set(groups.flatMap(g => g.members).map(p => String(p.partSwapGroup ?? "").trim()).filter(v => v && v !== "0"))];
+        return vals.length === 1 ? vals[0] : "";
+      }) : [];
+      const usedSwapLevels = new Set(gateSwapRaw.filter(v => /^[1-9]\d*$/.test(v)));
+      const namedSwapLevel = new Map();
+      let nextSwapLevel = 1;
+      const swapLevelFor = raw => {
+        if (!raw) return undefined;
+        if (/^[1-9]\d*$/.test(raw)) return raw;
+        if (namedSwapLevel.has(raw)) return namedSwapLevel.get(raw);
+        while (usedSwapLevels.has(String(nextSwapLevel))) nextSwapLevel++;
+        const level = String(nextSwapLevel++);
+        usedSwapLevels.add(level);
+        namedSwapLevel.set(raw, level);
+        return level;
+      };
+      for (const [unitIdx, {unit,shapes:drawn,groups}] of units.entries()) {
         const gate = "G$"+unit, symbol = reserveSymbol(def.name+"-"+unit,"Symbol");
         const {nodes,byNumber,connects:links} = pinSymbols(groups,pkg,gate,doc,def.id,sink,passive);
         connects.push(...links);
@@ -633,7 +651,8 @@ globalThis.WaffleEagleExport = (() => {
         if (!shapes.some(s=>s.name === "text" && s.children[0] === ">NAME")) shapes.push(text({x:0,y:-2.54,size:1.778,text:">NAME"},95));
         if (!shapes.some(s=>s.name === "text" && s.children[0] === ">VALUE")) shapes.push(text({x:0,y:2.54,size:1.778,text:">VALUE"},96));
         symbols.push(el("symbol",{name:symbol},[...shapes,...nodes]));
-        gates.push(el("gate",{name:gate,symbol,x:0,y:0,addlevel:unit === 1 ? "next" : "request"}));
+        const gateSwap = swapLevelFor(gateSwapRaw[unitIdx]);
+        gates.push(el("gate",{name:gate,symbol,x:0,y:0,addlevel:unit === 1 ? "next" : "request",...(gateSwap ? {swaplevel:gateSwap} : {})}));
         pinMaps.set(unit,byNumber);
       }
       let power = null;
