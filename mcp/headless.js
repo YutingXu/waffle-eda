@@ -178,7 +178,7 @@ globalThis.WaffleHeadless = (() => {
   const board = (p, id) => documentFor(p, id, "pcb");
   function mutable() {
     if (!S.base) fail("Load the saved project first.");
-    if (!S.work) S.work = JSON.parse(JSON.stringify(S.base));
+    if (!S.work) { S.work = JSON.parse(JSON.stringify(S.base)); globalThis.WaffleSignals?.attach?.(S.work); }
     return S.work;
   }
   function touched() { S.version++; S.cache.clear(); S.fab = null; S.checkedButter = null; }
@@ -647,7 +647,7 @@ globalThis.WaffleHeadless = (() => {
   // The length engine (WaffleLength.netLengths, through WaffleRules.netLengths): the numbers Length DRC and
   // the Length Manager show. match: the xSignal path through series parts, as matched-length DRC measures.
   function lengths(p, doc, a, match) {
-    return WaffleRules.netLengths(doc, defsOf(p), {viaHeights: a.via_heights !== false, match});
+    return WaffleRules.netLengths(doc, defsOf(p), {viaHeights: a.via_heights !== false, match, project: p});
   }
   function netLengths(a) {
     const p = project(), doc = board(p, a.document_id), m = lengths(p, doc, a), q = (a.query || "").toLowerCase();
