@@ -4468,7 +4468,8 @@ globalThis.WafflePolygonPour=(()=>{
   // the commit does not void their input key. Nothing moves when any item changed since `seq`.
   // The undo store's touched set for a live commit: apply() edits no item in place (it writes the pours and
   // signatures and drops replaced imported pour tracks from the list); adopting an imported fill can.
-  const hintFor=doc=>doc.pcbDrawing?.sourceFill?undefined:{doc,items:[]};
+  // What a refill writes: the board's drawing (its pours and their markers), no item.
+  const hintFor=doc=>doc.pcbDrawing?.sourceFill?undefined:{doc,items:[],fields:["pcbDrawing"]};
   function restamp(doc,seq){
     const J=journalOf();if(seq==null||!J?.changed)return;
     let ch;try{ch=J.recordedChanges?.(doc,seq)??J.changed(doc,seq);}catch{return;}
@@ -5885,7 +5886,7 @@ globalThis.WafflePolygonPour=(()=>{
     if(!options.detached&&!doc.pcbDrawing.sourceFill){
       stateMemo=null;
       if(live.cache?.doc===doc)live.cache=null;
-      noteAdoption(doc,mode!=="pour"&&!repair?{doc,items:[]}:undefined);
+      noteAdoption(doc,mode!=="pour"&&!repair?hintFor(doc):undefined);
     }
     return changed;
   }
