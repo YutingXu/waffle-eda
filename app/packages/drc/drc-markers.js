@@ -327,7 +327,7 @@ globalThis.WaffleDRCMarkers = (() => {
       if (plan.overview) {
         // A damage strip uses the whole view's cell winners and outline style order.
         const strips = clip && (a.damageRects?.length > 1 ? a.damageRects.map(rect => a.worldViewport(rect, PADDING)) : [clip]);
-        const retain = !plan.cell || plan.clustered.length;
+        const retain = !plan.cell || plan.grouped;
         if (!retain || !retainedOverview(ctx, a, plan, o)) drawOverview(ctx, a, rows, o, plan, strips);
         return;
       }
@@ -463,11 +463,21 @@ globalThis.WaffleDRCMarkers = (() => {
     const at = v.at || v.otherAt;
     return at && Math.floor(at[0] / cell) + "," + Math.floor(at[1] / cell);
   }
+  // span: the world box of the members' anchors, the only places the group's glyph can be drawn.
+  const widen = (s, at) => {
+    if (at[0] < s[0]) s[0] = at[0]; else if (at[0] > s[2]) s[2] = at[0];
+    if (at[1] < s[1]) s[1] = at[1]; else if (at[1] > s[3]) s[3] = at[1];
+  };
+  function spanOf(group) {
+    if (!group.span) { const [x, y] = group.at, s = group.span = [x, y, x, y]; for (const row of group.members) widen(s, atOf(row)); }
+    return group.span;
+  }
   function addIndexedMember(group, row, i) {
     if (!row) return group;
-    if (!group) return {first: i, rep: row, members: [row], at: atOf(row), score: row.score};
-    group.members.push(row);
-    if (row.score > group.score) { group.rep = row; group.at = atOf(row); group.score = row.score; }
+    const at = atOf(row);
+    if (!group) return {first: i, rep: row, members: [row], at, score: row.score, span: [at[0], at[1], at[0], at[1]]};
+    group.members.push(row); widen(group.span, at);
+    if (row.score > group.score) { group.rep = row; group.at = at; group.score = row.score; }
     return group;
   }
   function indexedCells(owner, entry, exceptions, cell) {
@@ -617,6 +627,8 @@ globalThis.WaffleDRCMarkers = (() => {
     const inspect = [], clustered = [], reach = P.hit(z.screen * 1.2);
     const mark = (row, members) => ({row, score: row.score, v: row.v, at: atOf(row), live: row.live,
       members, reach, n: 1, hot: row.v === o.hover, pinned: row.v === o.focused});
+    let distant = false;
+    const screen = P.screenBox(frame);
     for (const group of groups) {
       if (group.members.length === 1) {
         const row = group.rep, m = mark(row, group.members);
@@ -624,8 +636,14 @@ globalThis.WaffleDRCMarkers = (() => {
         else { single.push(m); if (!row.v.waived) outlines.push(row); }
         continue;
       }
-      clustered.push(group);
-      const row = P.visibleWinner(group, frame, atOf, scoreOf);
+      // A group is in the plan when an object of a member reaches the view, but its glyph is drawn at a
+      // member's anchor. With every anchor outside the padded view the glyph is off screen at this
+      // camera and at the one a pan step came from: the group keeps its representative, and has no
+      // pan damage. On a board of long tracks and pours most groups in a close view are like this,
+      // and looking for a visible member would project each of theirs.
+      const near = !o.view || reaches(spanOf(group), o.view);
+      if (near) clustered.push(group); else distant = true;
+      const row = near ? P.visibleWinner(group, frame, atOf, scoreOf, 0, 0, screen) : group.rep;
       if (row.v !== o.hover && row.v !== o.focused) ordinary.push(mark(row, group.members));
       if (o.hover || o.focused) for (const member of group.members) {
         if (member.v !== o.hover && member.v !== o.focused) continue;
@@ -636,7 +654,7 @@ globalThis.WaffleDRCMarkers = (() => {
     // even when a proxy changes at a distant edge. The picker uses this same order.
     ordinary.sort((a, b) => markerStyle(a) - markerStyle(b));
     inspected.sort((a, b) => Number(a.pinned) - Number(b.pinned));
-    return {rows, waived, rowLists, hasRows, overview: true, cell, clustered, ordinary, single, outlines, inspected, inspect,
+    return {rows, waived, rowLists, hasRows, overview: true, cell, grouped: distant || clustered.length > 0, clustered, ordinary, single, outlines, inspected, inspect,
       marks: [...single, ...ordinary, ...inspected]};
   }
   const mergeAt = (rows, scale) => P.cluster(rows, atOf, scale, "pcb", r => RANK_OF[severity(r.v)]);
@@ -751,10 +769,20 @@ globalThis.WaffleDRCMarkers = (() => {
     const px = 1 / a.scale, hot = [], drawn = new Set();
     const lineStyles = new Map(), fixedStyles = [], groups = [], z = P.size(a.scale, "pcb");
     const inDamage = row => (!included || included(row)) && (!strips || strips.some(box => reaches(row.row.box, box)));
+    // An ordinary glyph is ink around its anchor only (no count, no value), well inside a strip's
+    // padding: a strip takes the glyphs anchored in it, not every glyph whose objects reach it. On a
+    // board of long tracks and pours those are most of the view, and the strip is a few pixels.
+    const glyphIn = m => {
+      if (included && !included(m.row)) return false;
+      if (!strips) return true;
+      const x = m.at[0], y = m.at[1];
+      for (const s of strips) if (x >= s[0] && x <= s[2] && y >= s[1] && y <= s[3]) return true;
+      return false;
+    };
     if (plan.cell) {
       if (plan.outlines.length || plan.single.length)
-        drawRows(ctx, a, plan.outlines.filter(inDamage), o, plan.single.filter(m => inDamage(m.row)));
-      drawOverviewGlyphs(ctx, z, px, plan.ordinary, inDamage);
+        drawRows(ctx, a, plan.outlines.filter(inDamage), o, plan.single.filter(glyphIn));
+      drawOverviewGlyphs(ctx, z, px, plan.ordinary, glyphIn);
       if (plan.inspected.length) drawRows(ctx, a, plan.inspect.filter(inDamage), o, plan.inspected.filter(m => inDamage(m.row)));
       return;
     }
@@ -798,11 +826,11 @@ globalThis.WaffleDRCMarkers = (() => {
       ctx.stroke(); ctx.setLineDash([]);
     }
     ctx.restore();
-    drawOverviewGlyphs(ctx, z, px, plan.ordinary, inDamage);
+    drawOverviewGlyphs(ctx, z, px, plan.ordinary, glyphIn);
     if (plan.hot.length) drawRows(ctx, a, hot, o, plan.hot.filter(m => inDamage(m.row)));
   }
   // Markers by style: halo, outline and glyph, each one path.
-  function drawOverviewGlyphs(ctx, z, px, ordinary, inDamage) {
+  function drawOverviewGlyphs(ctx, z, px, ordinary, glyphIn) {
     if (!ordinary.length) return;
     ctx.save(); ctx.lineCap = "round"; ctx.lineJoin = "round";
     const styles = new Map();
@@ -812,7 +840,7 @@ globalThis.WaffleDRCMarkers = (() => {
       const live = row.live, waived = !(score & 4), x = row.cross, key = markerStyle(mark);
       let st = styles.get(key);
       if (!st) styles.set(key, st = {sev, x: x && sev !== "waived", live, waived, list: []});
-      if (inDamage(row)) st.list.push(at);
+      if (glyphIn(mark)) st.list.push(at);
     }
     const {r, w} = z;
     for (const [key, st] of styles) {
