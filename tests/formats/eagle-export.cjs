@@ -258,7 +258,7 @@ assert.deepEqual(padExport.rows.filter(row=>row.kind === "pad").map(row=>[row.so
     const set = sets.get(part.attrs.deviceset), device = allOf(set,"device").find(d=>(d.attrs.name || "") === (part.attrs.device || ""));
     for (const c of device ? allOf(device,"connect") : []) {
       const gate = allOf(set,"gate").find(g=>g.attrs.name === c.attrs.gate), pin = allOf(symbols.get(gate.attrs.symbol),"pin").find(q=>q.attrs.name === c.attrs.pin);
-      const net = wired.get(part.attrs.name+"/"+c.attrs.gate+"/"+c.attrs.pin) ?? (pin.attrs.direction === "pwr" ? c.attrs.pin.replace(/@\d+$/,"") : null);
+      const net = wired.get(part.attrs.name+"/"+c.attrs.gate+"/"+c.attrs.pin) ?? (pin.attrs.direction === "pwr" ? c.attrs.pin.replace(/@.*$/,"") : null);
       for (const pad of c.attrs.pad.split(/\s+/)) if (signal.has(part.attrs.name+"/"+pad)) pads.push({pad:part.attrs.name+"/"+pad,direction:pin.attrs.direction,board:signal.get(part.attrs.name+"/"+pad),net});
     }
   }

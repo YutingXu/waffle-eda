@@ -100,7 +100,8 @@ globalThis.WaffleSCH = (() => {
     const [x,y]=at(r),rx=mm(r,"RADIUS"), ry=t===8||t===11?mm(r,"SECONDARYRADIUS")||rx:rx;
     if(rx<=0||ry<=0)return null;
     const full=t===8,start=full?0:numeric(r.STARTANGLE),end=full?360:numeric(r.ENDANGLE);
-    const span=((end-start)%360+360)%360 || 360;
+    const rawSpan=((end-start)%360+360)%360;
+    const span=Math.round(rawSpan*1e8)/1e8 || 360;
     const n=Math.max(4,Math.ceil(span/8)),s=A.rad(start);
     const points=Array.from({length:n+1},(_,i)=>{
       const a=A.rad(start+span*i/n);return [x+rx*Math.cos(a),y-ry*Math.sin(a)];
@@ -705,11 +706,10 @@ globalThis.WaffleSCH = (() => {
           }
           if(c.mirror&&s.kind==="text"){const flip=swapped(s);if(s.align!==undefined)s.align=flip(s.align);if(s.schPaint)s.schPaint={...s.schPaint,align:flip(s.schPaint.align)};}
           if(s.ellipse){
-            let a=rawNormalize(s.ellipse.a),b=rawNormalize(s.ellipse.b);
-            const sweep=s.ellipse.sweep;
+            let a=rawNormalize(s.ellipse.a),b=rawNormalize(s.ellipse.b),sweep=round(s.ellipse.sweep);
             if(Math.abs(sweep)>=360-1e-9&&s.points?.length>1&&Math.abs(a[0]*a[1]+b[0]*b[1])<=1e-5*(Math.hypot(...a)*Math.hypot(...b)+1)){
               const ec=[round(s.points[0][0]-a[0]),round(s.points[0][1]-a[1])],rx=round(Math.hypot(a[0],b[0])),ry=round(Math.hypot(a[1],b[1])),n=s.points.length-1;
-              a=[rx,0];b=[0,-ry];
+              a=[rx,0];b=[0,-ry];sweep=360;
               s.points=Array.from({length:n+1},(_,i)=>{const ang=A.rad(360*i/n);return [round(ec[0]+rx*Math.cos(ang)),round(ec[1]-ry*Math.sin(ang))];});
             }else if(c.mirror){
               const r=A.rad(sweep),cs=Math.cos(r),sn=Math.sin(r),a0=a,b0=b;
@@ -719,7 +719,7 @@ globalThis.WaffleSCH = (() => {
             }else{
               a=a.map(round);b=b.map(round);
             }
-            s.ellipse={...s.ellipse,a,b};
+            s.ellipse={...s.ellipse,a,b,sweep};
           }
           if(s.bezier)s.bezier={...s.bezier,controlPoints:s.bezier.controlPoints.map(normalize)};
         }

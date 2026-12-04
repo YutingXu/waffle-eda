@@ -260,5 +260,29 @@ for (const [ref] of SPECS) assert.equal(partOf(ref).def, partOf("U1").def, ref +
   const txtShape = textRead.library[0].symbol.shapes.find(s => s.kind === "text");
   assert.equal(txtShape.align, undefined, "RECORD=4 text does not mutate undefined s.align on mirrored parts");
   assert.equal(txtShape.schPaint.align, "left", "schPaint.align normalizes consistently");
+
+  // (d) 1-decimal rotated arcs (179.9..59.9 vs 359.9..239.9, both 240° spans where float subtraction
+  //     otherwise straddles 240.00000000000003 vs 239.99999999999997) deduplicate to 1 definition for
+  //     both RECORD=12 and RECORD=11, and full-ellipse RECORD=11 canonicalizes to sweep: 360.
+  const decimalRows = [
+    "|HEADER=Protel for Windows - Schematic Capture Ascii File Version 5.0|WEIGHT=4",
+    "|RECORD=31|FONTIDCOUNT=1|SIZE1=10|FONTNAME1=Arial",
+    "|RECORD=1|LIBREFERENCE=DecArc|PARTCOUNT=2|DISPLAYMODECOUNT=1|OWNERPARTID=-1|CURRENTPARTID=1|LOCATION.X=100|LOCATION.Y=100",
+    "|RECORD=12|OWNERINDEX=1|OWNERPARTID=1|LOCATION.X=100|LOCATION.Y=100|RADIUS=4|STARTANGLE=179.9|ENDANGLE=59.9",
+    "|RECORD=11|OWNERINDEX=1|OWNERPARTID=1|LOCATION.X=100|LOCATION.Y=100|RADIUS=6|SECONDARYRADIUS=3|STARTANGLE=179.9|ENDANGLE=59.9",
+    "|RECORD=11|OWNERINDEX=1|OWNERPARTID=1|LOCATION.X=100|LOCATION.Y=100|RADIUS=6|SECONDARYRADIUS=3|STARTANGLE=0|ENDANGLE=360",
+    "|RECORD=34|OWNERINDEX=1|OWNERPARTID=-1|LOCATION.X=100|LOCATION.Y=115|NAME=Designator|TEXT=U1",
+    "|RECORD=1|LIBREFERENCE=DecArc|PARTCOUNT=2|DISPLAYMODECOUNT=1|OWNERPARTID=-1|CURRENTPARTID=1|LOCATION.X=300|LOCATION.Y=100|ORIENTATION=2",
+    "|RECORD=12|OWNERINDEX=6|OWNERPARTID=1|LOCATION.X=300|LOCATION.Y=100|RADIUS=4|STARTANGLE=359.9|ENDANGLE=239.9",
+    "|RECORD=11|OWNERINDEX=6|OWNERPARTID=1|LOCATION.X=300|LOCATION.Y=100|RADIUS=6|SECONDARYRADIUS=3|STARTANGLE=359.9|ENDANGLE=239.9",
+    "|RECORD=11|OWNERINDEX=6|OWNERPARTID=1|LOCATION.X=300|LOCATION.Y=100|RADIUS=6|SECONDARYRADIUS=3|STARTANGLE=90|ENDANGLE=90",
+    "|RECORD=34|OWNERINDEX=6|OWNERPARTID=-1|LOCATION.X=300|LOCATION.Y=115|NAME=Designator|TEXT=U2"
+  ];
+  const decRead = WaffleSCH.read("DecArc.SchDoc", null, decimalRows.join("\r\n"));
+  assert.equal(decRead.library.length, 1, "1-decimal rotated RECORD=11/12 arcs (179.9..59.9 vs 359.9..239.9) share one library definition");
+  const decFullEll = decRead.library[0].symbol.shapes.find(s => s.ellipse && s.ellipse.sweep === 360);
+  assert.ok(decFullEll && WaffleSchCurves.ellipse(decFullEll), "full RECORD=11 ellipse canonicalizes to sweep 360");
+  const decPartEll = decRead.library[0].symbol.shapes.find(s => s.ellipse && s.ellipse.sweep === 240);
+  assert.ok(decPartEll && WaffleSchCurves.ellipse(decPartEll), "240° RECORD=11 elliptical arc has exact rounded sweep 240");
 }
 console.log("PASS mirrored Altium components keep part.mirror, their pins, lines and arcs, and one shared symbol");

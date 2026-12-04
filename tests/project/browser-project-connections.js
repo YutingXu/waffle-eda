@@ -247,35 +247,6 @@ module.exports = async function projectConnections(browser) {
         const section = document.querySelector("#inspector .intel-links");
         return {open:section.open, busy:!!section.querySelector("[aria-busy]"), desktop:!!globalThis.WaffleLinksDesktop};
       }), {open:false, busy:false, desktop:false});
-      // Initial-open inspect() whose WaffleLinksDesktop load rejects immediately must not double-fire on queued toggle.
-      assert.deepEqual(await raced.evaluate(async () => {
-        const realLazy = globalThis.WaffleLazy, host = document.createElement("div");
-        document.body.append(host);
-        let desktopLoads = 0;
-        globalThis.WaffleLazy = {...realLazy, need(name) {
-          if (name === "WaffleLinksDesktop") {
-            desktopLoads++;
-            return Promise.reject(Error("Links desktop unavailable"));
-          }
-          return realLazy.need(name);
-        }};
-        try {
-          await WaffleLinksUI.inspect(host, {open:true});
-          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-          const section = host.querySelector(".intel-links");
-          return {
-            desktopLoads,
-            open:section.open,
-            busy:!!section.querySelector("[aria-busy]"),
-            notice:section.querySelector('.ui-notice[data-tone="danger"]')?.textContent || "",
-            desktop:!!globalThis.WaffleLinksDesktop
-          };
-        } finally {
-          host.remove();
-          globalThis.WaffleLazy = realLazy;
-          await WaffleLinksUI.inspect(document.getElementById("inspector"), {open:false});
-        }
-      }), {desktopLoads:1, open:true, busy:false, notice:"Links desktop unavailable", desktop:false});
       // Expanding Links in #inspector when WaffleLinksDesktop fails clears aria-busy, renders a danger notice,
       // and collapsing + re-expanding retries and succeeds.
       await raced.evaluate(() => {
@@ -325,6 +296,34 @@ module.exports = async function projectConnections(browser) {
         linksUi:!!globalThis.WaffleLinksUI,
         linksDesktop:!!globalThis.WaffleLinksDesktop
       })), {linksUi:true, linksDesktop:false});
+      // Initial-open inspect() whose WaffleLinksDesktop load rejects immediately must not double-fire on queued toggle.
+      assert.deepEqual(await openLinkCold.evaluate(async () => {
+        const realLazy = globalThis.WaffleLazy, host = document.createElement("div");
+        document.body.append(host);
+        let desktopLoads = 0;
+        globalThis.WaffleLazy = {...realLazy, need(name) {
+          if (name === "WaffleLinksDesktop") {
+            desktopLoads++;
+            return Promise.reject(Error("Links desktop unavailable"));
+          }
+          return realLazy.need(name);
+        }};
+        try {
+          await WaffleLinksUI.inspect(host, {open:true});
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+          const section = host.querySelector(".intel-links");
+          return {
+            desktopLoads,
+            open:section.open,
+            busy:!!section.querySelector("[aria-busy]"),
+            notice:section.querySelector('.ui-notice[data-tone="danger"]')?.textContent || "",
+            desktop:!!globalThis.WaffleLinksDesktop
+          };
+        } finally {
+          host.remove();
+          globalThis.WaffleLazy = realLazy;
+        }
+      }), {desktopLoads:1, open:true, busy:false, notice:"Links desktop unavailable", desktop:false});
       // Unselected tab switch rebuilds inspector while WaffleLinksUI is loaded: Links stays collapsed & desktop unloaded.
       await openLinkCold.locator('#document-tabs [data-kind="pcb"]').click();
       await openLinkCold.waitForFunction(() => {
@@ -343,6 +342,17 @@ module.exports = async function projectConnections(browser) {
       assert.equal(await openLinkCold.evaluate(() => !!globalThis.WaffleLinksDesktop), true);
       await openLinkCold.keyboard.press("Escape");
       await openDialog.waitFor({state:"detached"});
+      // Selecting an object after assist.open-link + unselected tab switch still auto-expands Links.
+      await openLinkCold.evaluate(() => {
+        const h = WaffleNavHost, doc = h.doc();
+        const via = {id:Waffle.id(), kind:"via", x:10, y:10, diameter:0.6, drill:0.3, layer:"Multi", net:""};
+        h.edit(() => doc.items.push(via), "Add via for links expand check", [{doc, items:[via]}]);
+        h.select([via.id], via.id);
+      });
+      await openLinkCold.waitForFunction(() => {
+        const section = document.querySelector("#inspector .intel-links");
+        return !!section?.open && !section.querySelector("[aria-busy]") && !!section.querySelector(".ui-empty, .ui-section");
+      });
     } finally {await openLinkCold.close();}
     const imported = await fresh();
     let workingCopy, sheetId;

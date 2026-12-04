@@ -313,11 +313,10 @@ globalThis.WaffleIntelUI = (() => {
       // An inspector the editor has not built (a closed dock, or before the first native paint) stays empty.
       if (!enabled("links") || !inspector.childElementCount || inspector.querySelector(":scope > .intel-links")) return;
       const hasSelection = (host()?.selection?.()?.length ?? 0) > 0;
-      if (G.WaffleLinksUI || linksOpen === true || hasSelection) {
-        const open = linksOpen === false || (!linksMounted && !hasSelection && linksOpen !== true) ? false : undefined;
+      if (linksMounted || linksOpen === true || hasSelection) {
+        const open = linksOpen === false ? false : undefined;
         linksOpen = null;
-        linksMounted = true;
-        view("links").then(ui => ui.inspect(inspector, open == null ? undefined : {open})).catch(error => G.console?.warn?.(error));
+        view("links").then(ui => { linksMounted = true; return ui.inspect(inspector, open == null ? undefined : {open}); }).catch(error => G.console?.warn?.(error));
         return;
       }
       const details = D.createElement("details"), summary = D.createElement("summary"),

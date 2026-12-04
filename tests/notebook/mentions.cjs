@@ -277,38 +277,61 @@ function makeProject() {
   assert.equal(richNote.text, "Sheet {sheet.Title} check {@R99}", "item.text projection preserves field delimiters");
 }
 
-// 7. Cold-start savedView/slide mention jump loads WaffleLinksDesktop on demand before calling reveal()
+// 7. Cold-start savedView/slide mention jump loads real WaffleLinksDesktop on demand and calls reveal(),
+//    falling back to camera restore when butter.savedViews is disabled.
 (async () => {
   const { project, schMain } = makeProject();
-  const prevPrefs = globalThis.WafflePrefs, prevLazy = globalThis.WaffleLazy, prevDesktop = globalThis.WaffleLinksDesktop;
-  const revealed = [], needed = [];
+  const prevPrefs = globalThis.WafflePrefs, prevLazy = globalThis.WaffleLazy, prevDesktop = globalThis.WaffleLinksDesktop, prevButterEditor = globalThis.WaffleButterEditor;
+  const applied = [], needed = [], selectedDocs = [], cameras = [];
+  let savedViewsEnabled = true;
+  project.savedViews = [{id: "sv-cold-1", name: "Power view", documentId: schMain.id, camera: {center: [12, 34], scale: 2, referenceScale: 2, flipped: false, rotationRadians: 0}}];
   try {
     delete globalThis.WaffleLinksDesktop;
-    globalThis.WafflePrefs = { get: key => key === "butter.links" };
+    globalThis.WafflePrefs = { get: key => key === "butter.links" || (key === "butter.savedViews" && savedViewsEnabled) };
+    globalThis.WaffleButterEditor = {
+      async apply(command, args) { applied.push({command, args}); return {result: {status: "ready"}}; }
+    };
     globalThis.WaffleLazy = {
       modules: () => ["WaffleLinksDesktop"],
       async need(name) {
         needed.push(name);
         if (name === "WaffleLinksDesktop") {
-          globalThis.WaffleLinksDesktop = {
-            async reveal(target, host, opts) { revealed.push({target, opts}); return {status: "ready"}; }
-          };
+          require(appFile("links-desktop.js"));
           return globalThis.WaffleLinksDesktop;
         }
         return null;
       }
     };
-    const host = { project: () => project, doc: () => schMain, currentId: () => schMain.id };
-    const ok = await M.jump(host, {kind: "savedView", objectId: "sv-cold-1", docId: schMain.id, label: "Power view"});
-    assert.equal(ok, true);
+    const host = {
+      project: () => project, doc: () => schMain, currentId: () => schMain.id,
+      selectDocument: async id => { selectedDocs.push(id); },
+      view: () => ({ restoreCamera: cam => { cameras.push(cam); } }),
+      redraw: () => {}
+    };
+    // Enabled savedViews: cold-start jump loads real WaffleLinksDesktop and invokes reveal() -> butter.savedViews.apply.
+    const okEnabled = await M.jump(host, {kind: "savedView", objectId: "sv-cold-1", docId: schMain.id, label: "Power view"});
+    assert.equal(okEnabled, true);
+    assert.equal(typeof globalThis.WaffleLinksDesktop?.reveal, "function", "real WaffleLinksDesktop exports reveal");
     assert.deepEqual(needed, ["WaffleLinksDesktop"]);
-    assert.equal(revealed.length, 1);
-    assert.equal(revealed[0].target.objectId, "sv-cold-1");
-    assert.equal(revealed[0].target.kind, "savedView");
+    assert.deepEqual(applied, [{command: "butter.savedViews.apply", args: {id: "sv-cold-1"}}]);
+    assert.equal(cameras.length, 0, "reveal handled the jump without falling back to camera restore");
+
+    // Disabled savedViews (while butter.links stays on): reveal() returns {status: "disabled"} so jump falls back to camera restore.
+    savedViewsEnabled = false;
+    const directRes = await globalThis.WaffleLinksDesktop.reveal(
+      {kind: "savedView", projectId: project.id, objectId: "sv-cold-1", documentId: schMain.id, label: "Power view"}, host);
+    assert.deepEqual(directRes, {status: "disabled"});
+    const okFallback = await M.jump(host, {kind: "savedView", objectId: "sv-cold-1", docId: schMain.id, label: "Power view"});
+    assert.equal(okFallback, true);
+    assert.equal(applied.length, 1, "disabled savedViews does not invoke butter.savedViews.apply");
+    assert.deepEqual(selectedDocs, [schMain.id], "fallback selects target document");
+    assert.equal(cameras.length, 1, "fallback restores savedView camera");
+    assert.deepEqual([cameras[0].cx, cameras[0].cy, cameras[0].scale], [12, 34, 2]);
   } finally {
     if (prevPrefs === undefined) delete globalThis.WafflePrefs; else globalThis.WafflePrefs = prevPrefs;
     if (prevLazy === undefined) delete globalThis.WaffleLazy; else globalThis.WaffleLazy = prevLazy;
     if (prevDesktop === undefined) delete globalThis.WaffleLinksDesktop; else globalThis.WaffleLinksDesktop = prevDesktop;
+    if (prevButterEditor === undefined) delete globalThis.WaffleButterEditor; else globalThis.WaffleButterEditor = prevButterEditor;
   }
   console.log("PASS mentions unit: people, completion ranking, targets, live note fields, pin/sheet follow, todo backlinks, atomic swap re-annotation, multi-sheet isolation, cold-start reveal");
 })().catch(e => { console.error(e); process.exitCode = 1; });

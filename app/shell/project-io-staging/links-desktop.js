@@ -151,7 +151,8 @@ globalThis.WaffleLinksDesktop = (() => {
       return;
     }
     const feature = target.kind === "slide" ? "slides" : target.kind === "savedView" ? "savedViews" : null;
-    if (feature && butterEnabled(feature)) {
+    if (feature) {
+      if (!butterEnabled(feature)) return {status:"disabled"};
       const editorCommands = G.WaffleButterEditor ?? await G.WaffleLazy.need("WaffleButterEditor");
       const outcome = (await editorCommands.apply("butter." + feature + ".apply", {id:target.objectId}))?.result;
       if (outcome?.status !== "ready" && outcome?.status !== "partial") return outcome ?? {status:"unavailable-host"};
@@ -284,5 +285,5 @@ globalThis.WaffleLinksDesktop = (() => {
     return result;
   }
   const receive = url => open(url).then(result => result.status === "found");
-  return Object.freeze({index:currentIndex, covered, complete, resolveTargets, gitPage, follow, open, message, copyLink, copyTarget, receive});
+  return Object.freeze({index:currentIndex, covered, complete, resolveTargets, gitPage, reveal, follow, open, message, copyLink, copyTarget, receive});
 })();

@@ -684,7 +684,7 @@ globalThis.WaffleEagleExport = (() => {
     }
     // EAGLE joins a pwr pin to the net named after the pin, whether or not the pin is shown; Waffle
     // leaves a power pin on whatever net it is wired to. Keep direction="pwr" only where the two agree,
-    // comparing the net name with the pin name as they are written, less the pin's @n suffix, which EAGLE
+    // comparing the net name with the pin name as they are written, less the pin's @... suffix, which EAGLE
     // neither shows nor joins on (import-eagle.js pinLabel); EAGLE ignores their case.
     const graphs = new Map(docs.map(doc=>[doc,WaffleERC.graph(doc,defs)]));
     const matches = new Map(), partSlots = new Map(), slotOf = new Map();
