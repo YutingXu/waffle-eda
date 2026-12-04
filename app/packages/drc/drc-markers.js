@@ -170,7 +170,7 @@ globalThis.WaffleDRCMarkers = (() => {
   // A new publication is a new list, but the check keeps the finding objects it did not replace
   // (drc-view.js adopt()). Their rows carry over from the publication before, unless the journal
   // moved one of their objects since those rows were made. One earlier publication is held for this.
-  const NONE = new Set();
+  const NO_IDS = new Set();
   function carried(g, doc, publication, wanted) {
     if (g.recent?.publication !== publication) { g.prior = g.recent; g.recent = {publication, entries: new Map()}; }
     const prior = g.prior;
@@ -179,7 +179,7 @@ globalThis.WaffleDRCMarkers = (() => {
     const rows = new Map();
     for (const e of prior.entries.values()) {
       if (e.preview) continue;
-      const ids = e.seq === g.seq ? NONE : g.store?.recordedChanges(doc, e.seq)?.ids;
+      const ids = e.seq === g.seq ? NO_IDS : g.store?.recordedChanges(doc, e.seq)?.ids;
       if (!ids) continue;
       for (const r of e.rows) if (r && !ids.has(r.id) && !ids.has(r.other)) rows.set(r.v, r);
     }
