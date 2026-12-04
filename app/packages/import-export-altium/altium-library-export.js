@@ -138,7 +138,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
 
   function extractDefs(input, field) {
     const raw = Array.isArray(input) ? input : (input?.library || []);
-    return raw.filter(d => d && !d.mirrorOf && d[field]);
+    return raw.filter(d => d && !d.mirrorOf && (field === "footprint" ? (d.footprint || d.footprints?.length) : d[field]));
   }
 
   // Canonical footprint deduplication shared by exportPcbLib and exportSchLib so
@@ -293,7 +293,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
         while (usedPatterns.has(pattern.toLowerCase())) pattern = base + "_" + (++n);
         if (pattern !== base) report?.("Distinct footprint sharing name \"" + base + "\" exported as \"" + pattern + "\".");
         usedPatterns.add(pattern.toLowerCase());
-        const rec = {def, fp, pattern, sig, extra: useExtra};
+        const rec = {def, fp, pattern, sig, extra: useExtra, primary};
         entries.push(rec);
         if (primary) defToPattern.set(mapKey, pattern);
         defToPattern.set(fp, pattern);
@@ -906,7 +906,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
     }
 
     const fpStreams = [], tocLines = [];
-    entries.forEach(({def, fp, pattern, extra}, idx) => {
+    entries.forEach(({def, fp, pattern, extra, primary}, idx) => {
       const key = keys[idx], primitives = [], wideStrings = [];
       const addWide = s => {
         const wIdx = wideStrings.length;
@@ -1133,7 +1133,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
           emitBody(b, embedded, (def.id || pattern) + "/3D body[" + bi + "] " + (b.identifier || b.modelId || ""));
         }
       } else {
-        const m3 = def.model3d || fp.model3d || extra?.model3d;
+        const m3 = (primary ? def.model3d : null) || fp.model3d || extra?.model3d;
         const resolved = m3 ? AR.resolveStepModel(m3, project) : null;
         const m3Ref = m3 ? (def.id || pattern) + "/3D body " + (m3.file || "") : "";
         if (m3 && resolved?.key && !resolved.corrupt) {
@@ -1141,7 +1141,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
           const x0 = box[0], y0 = box[1], x1 = box[2] > box[0] ? box[2] : box[0] + 1, y1 = box[3] > box[1] ? box[3] : box[1] + 1;
           const off = Array.isArray(m3.offset) ? m3.offset : [0, 0, 0];
           const rot3 = Array.isArray(m3.rotation) ? m3.rotation : [0, 0, 0];
-          const height = Number(m3.height) || Number(fp.height) || Number(def.height) || Number(extra?.height) || 1;
+          const height = Number(m3.height) || Number(fp.height) || (primary ? Number(def.height) : 0) || Number(extra?.height) || 1;
           const embedded = registerEmbeddedStep(resolved.key, {
             file: m3.file || pattern + ".step"
           }, () => {
@@ -1163,7 +1163,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
         }
       }
 
-      const heightVal = Number(fp.height) || Number(def.height) || Number(extra?.height) || 0;
+      const heightVal = Number(fp.height) || (primary ? Number(def.height) : 0) || Number(extra?.height) || 0;
       const paramStr = record([
         ["PATTERN", pattern],
         ...(heightVal > 0 ? [["HEIGHT", mil(heightVal)]] : []),

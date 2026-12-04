@@ -175,11 +175,11 @@ const textVal = (e, key) => e.extra.utf8Decoded?.[key] ?? e.fields[key] ?? "";
 const mod360 = a => ((a % 360) + 360) % 360;
 const sameAngle = (a, b, t = 1e-2) => { const d = Math.abs(mod360(a) - mod360(b)); return d < t || 360 - d < t; };
 
-function graphicMatches(rec, f, shape, part) {
+function graphicMatches(rec, f, shape, part, e = null) {
   const mapPt = p => (part ? toLocal(p, part) : p);
   if (rec === 4) {
     const p = mapPt(pt(f));
-    return shape.kind === "text" && shape.text === f.TEXT && samePt([shape.x, shape.y], p);
+    return shape.kind === "text" && shape.text === (e ? textVal(e, "TEXT") : f.TEXT) && samePt([shape.x, shape.y], p);
   }
   if (rec === 13) {
     const a = mapPt(pt(f)), b = mapPt(pt(f, "CORNER"));
@@ -409,7 +409,7 @@ function locateRecord(M, e, compByFileIdx, sheetSymByFileIdx) {
       const part = compByFileIdx.get(e.extra.file + "\0" + e.extra.owner);
       const def = part && M.defs.get(part.def);
       if (!def?.symbol?.shapes) return null;
-      const sh = def.symbol.shapes.find(s => graphicMatches(rec, f, s, part));
+      const sh = def.symbol.shapes.find(s => graphicMatches(rec, f, s, part, e));
       return sh ? {part, def, shape:sh} : null;
     }
     if (direct) return direct;
@@ -523,8 +523,16 @@ function checkField(M, e, target, normName) {
       if (pc <= 2) return cur <= 1 ? {held:true} : {outside:"Single-part Altium component active part id."};
       return target.schPaint?.designatorUnit === cur || (target.unit || 1) === cur ? {held:true} : {lost:"current part ID"};
     }
-    if (normName === "DISPLAYMODECOUNT") return num(f.DISPLAYMODECOUNT, 1) <= 1 || def?.symbol?.alternate ? {held:true} : {lost:"display mode count"};
-    if (normName === "DISPLAYMODE") return (num(f.DISPLAYMODE, 0) > 0) === !!target.alt ? {held:true} : {lost:"display mode"};
+    if (normName === "DISPLAYMODECOUNT") {
+      const count = num(f.DISPLAYMODECOUNT, 1);
+      if (count <= 1) return {held:true};
+      const hasModes = Array.isArray(def?.symbol?.displayModes) ? def.symbol.displayModes.length >= count : (count === 2 && !!def?.symbol?.alternate);
+      return hasModes ? {held:true} : {lost:"display mode count"};
+    }
+    if (normName === "DISPLAYMODE") {
+      const actualMode = Number.isInteger(target.displayMode) ? target.displayMode : (target.alt ? 1 : 0);
+      return actualMode === num(f.DISPLAYMODE, 0) ? {held:true} : {lost:"display mode"};
+    }
     if (normName === "COMPONENTKIND") return def?.componentKind === COMP_KINDS[num(f.COMPONENTKIND, 0)] ? {held:true} : {lost:"component kind"};
     if (normName === "ISMIRRORED") {
       if (falsy(f.ISMIRRORED)) return !target.mirror ? {held:true} : {lost:"unexpected mirror"};
@@ -660,8 +668,12 @@ function checkField(M, e, target, normName) {
   }
 
   if (rec === 4) {
-    if (normName === "TEXT") return target.text === textVal(e, "TEXT") ? {held:true} : {lost:"text"};
-    if (["LOCATION.X", "LOCATION.Y", "LOCATION.X_FRAC", "LOCATION.Y_FRAC"].includes(normName)) return samePt([target.x, target.y], pt(f)) ? {held:true} : {lost:"text position"};
+    const obj = target?.shape && target?.part ? target.shape : target;
+    if (normName === "TEXT") return obj.text === textVal(e, "TEXT") ? {held:true} : {lost:"text"};
+    if (["LOCATION.X", "LOCATION.Y", "LOCATION.X_FRAC", "LOCATION.Y_FRAC"].includes(normName)) {
+      const pos = target?.shape && target?.part ? world([obj.x, obj.y], target.part) : [obj.x, obj.y];
+      return samePt(pos, pt(f)) ? {held:true} : {lost:"text position"};
+    }
     if (["JUSTIFICATION", "ORIENTATION", "ISHIDDEN"].includes(normName)) return {outside:COSMETIC};
   }
 

@@ -12,7 +12,7 @@ globalThis.WaffleSourceCopy = (() => {
   // Copper certification records Waffle's current fill inputs. The source geometry and
   // every editable polygon field remain independently checked against the original.
   const itemFields = new Set(["id", "link", "def", "sourceRecord", "schSource", "copperBasis"]);
-  const definitionFields = new Set(["id", "mirrorOf", "mirrorSig"]);
+  const definitionFields = new Set(["id", "mirrorOf", "mirrorSig", "state"]);
 
   function equal(a, b, tolerance=0) {
     if (a===b) return true;
@@ -263,6 +263,13 @@ globalThis.WaffleSourceCopy = (() => {
         else if(out.net!==peer.net)mut().net=peer.net;
       }else if(out.net===""&&!Object.hasOwn(peer,"net"))delete mut().net;
       if(out.angle===0&&!Object.hasOwn(peer,"angle"))delete mut().angle;
+      if(out.shape==="custom"&&peer.shape==="custom"&&Array.isArray(out.poly)&&Array.isArray(peer.poly)){
+        const b=Waffle.bounds(peer.poly);
+        if(b){
+          if(!Object.hasOwn(peer,"w")&&equal(out.w,b[2]-b[0],tickTolerance*2))delete mut().w;
+          if(!Object.hasOwn(peer,"h")&&equal(out.h,b[3]-b[1],tickTolerance*2))delete mut().h;
+        }
+      }
       if(out.stackMode==="tmb"&&peer.stackMode==="tmb"&&out.padStack&&peer.padStack){
         let stackCopy=null;
         for(const k of ["Top","Mid","Bottom"]){
@@ -290,7 +297,13 @@ globalThis.WaffleSourceCopy = (() => {
   }
   function sourceItemProjection(original,saved) {
     if(original.kind==="pad")return sourcePadProjection(original,saved);
-    if(original.kind==="part")return original.layer==="Top"&&!Object.hasOwn(saved,"layer")?without(original,new Set(["layer"])):original;
+    if(original.kind==="part"){
+      let out=original;
+      if(out.layer==="Top"&&!Object.hasOwn(saved,"layer"))out=without(out,new Set(["layer"]));
+      if(!out.mirror&&saved?.mirror===false)out={...out,mirror:false};
+      else if(out.mirror===false&&!Object.hasOwn(saved,"mirror"))out=without(out,new Set(["mirror"]));
+      return out;
+    }
     if(original.kind!=="polygon")return original;
     const optional=["sourcePourOver"];
     if(original.fillMode!=="hatched")optional.push("hatchPitch");
@@ -779,6 +792,7 @@ globalThis.WaffleSourceCopy = (() => {
   }
   function equalAddedPcbFootprint(expected, observed, side, tol, pinNets=null) {
     if (!expected || !observed) return false;
+    if (expected.name && observed.name !== expected.name) return false;
     const ep = expected.pads || [], op = observed.pads || [];
     if (ep.length !== op.length) return false;
     for (let k = 0; k < ep.length; k++) {
@@ -826,15 +840,24 @@ globalThis.WaffleSourceCopy = (() => {
   }
   function equalAddedSchSymbol(expected, observed, item, tol) {
     if (!expected?.symbol || !observed?.symbol) return false;
-    if ((expected.footprintName || "") !== (observed.footprintName || "")) return false;
+    const wantFp = String(item?.footprintName || "").trim();
+    const resolvedFp = Waffle.resolveFootprint ? Waffle.resolveFootprint(expected, item) : expected.footprint;
+    const matchedFp = wantFp && resolvedFp && String(resolvedFp.name || "").trim().toLowerCase() === wantFp.toLowerCase() ? resolvedFp : null;
+    const expFpName = wantFp ? (matchedFp?.name?.trim() || wantFp) : String(expected.footprintName || resolvedFp?.name || "").trim();
+    if (expFpName !== String(observed.footprintName || "").trim()) return false;
     const expGate = Waffle.gate(expected.symbol, item), obsGate = Waffle.gate(observed.symbol, item);
     const ep = expGate.pins || [], op = obsGate.pins || [];
     if (ep.length !== op.length) return false;
     const elecCode = globalThis.WaffleAltiumRecords?.pinElectricalCode || (v => String(v || "passive").toLowerCase());
+    const normSwap = v => { const s = v == null ? "" : String(v).trim(); return s === "0" ? "" : s; };
     for (let k = 0; k < ep.length; k++) {
       const a = ep[k], b = op[k];
+      const aPartGroup = normSwap(a.partSwapGroup), bPartGroup = normSwap(b.partSwapGroup);
+      const aPartSeq = aPartGroup ? normSwap(a.partSwapSeq) : "", bPartSeq = bPartGroup ? normSwap(b.partSwapSeq) : "";
       if (String(a.number ?? "") !== String(b.number ?? "") || String(a.name || "") !== String(b.name || "") ||
           !!a.hidden !== !!b.hidden || elecCode(a.electrical) !== elecCode(b.electrical) ||
+          normSwap(a.swapGroup ?? a.pinGroup) !== normSwap(b.swapGroup ?? b.pinGroup) ||
+          aPartGroup !== bPartGroup || aPartSeq !== bPartSeq ||
           Math.abs(a.x - b.x) > tol || Math.abs(a.y - b.y) > tol) return false;
     }
     const expShapes = (expGate.shapes || []).filter(s => !s.schPaint?.pinNameFallback);
@@ -980,7 +1003,13 @@ globalThis.WaffleSourceCopy = (() => {
       if (newRecord && !i.schPaint) ignored.add("schPaint");
       if (newRecord && i.kind === "part" && doc.kind === "schematic") {
         for (const f of ["refAt", "valueAt", "showRef", "showValue", "paramShow", "parameters", "altiumSourceId"]) if (!Object.hasOwn(i, f)) ignored.add(f);
-        if (!i.mirror) ignored.add("mirror");
+        ignored.add("footprintName");
+        if (!i.mirror && !actual?.mirror) ignored.add("mirror");
+        if (Waffle.partDisplayMode) {
+          if (actual && Waffle.partDisplayMode(i) !== Waffle.partDisplayMode(actual))
+            throw Error("Reopening the copy did not reproduce display mode of "+describe(i)+". No file was written.");
+          ignored.add("displayMode"); ignored.add("alt");
+        }
         const expDef = defs.get(i.def);
         if (expDef?.symbol?.parts > 1) {
           const wantGate = i.unit || i.part || 1;
@@ -990,14 +1019,15 @@ globalThis.WaffleSourceCopy = (() => {
         }
       }
       if (newRecord && i.kind === "part" && doc.kind === "pcb") {
-        ignored.add("hiddenBoardLabels"); ignored.add("boardLabels"); ignored.add("altiumSourceId");
+        ignored.add("hiddenBoardLabels"); ignored.add("boardLabels"); ignored.add("altiumSourceId"); ignored.add("footprintName");
         for (const f of ["showRef", "showValue", "designator", "refAt", "valueAt"]) if (!Object.hasOwn(i, f)) ignored.add(f);
       }
       let expectedItem = i, actualItem = actual ? sourceItemProjection(actual, i) : null;
       const expectedDef = i.kind === "part" ? defs.get(i.def) : null;
       if (actualItem && i.kind === "part") {
         if (newRecord && doc.kind === "pcb") {
-          const expectedBodies = Array.isArray(i.bodies3d) && i.bodies3d.length ? i.bodies3d : expectedDef?.footprint?.bodies3d;
+          const expectedFp = Waffle.resolveFootprint ? Waffle.resolveFootprint(expectedDef, i) : expectedDef?.footprint;
+          const expectedBodies = Array.isArray(i.bodies3d) && i.bodies3d.length ? i.bodies3d : expectedFp?.bodies3d;
           if (expectedBodies?.length) {
             const side = i.layer === "Bottom" ? "Bottom" : "Top";
             const projectedBodies = expectedBodies.map(b => {
@@ -1042,8 +1072,9 @@ globalThis.WaffleSourceCopy = (() => {
       if(i.kind==="part"){
         const expected=defs.get(i.def),observed=reopened.defs.get(actual.def);
         if (newRecord) {
+          const expFp = Waffle.resolveFootprint ? Waffle.resolveFootprint(expected, i) : expected?.footprint;
           const ok = doc.kind === "pcb"
-            ? equalAddedPcbFootprint(expected?.footprint, observed?.footprint, i.layer === "Bottom" ? "Bottom" : "Top", tol, i.pinNets)
+            ? equalAddedPcbFootprint(expFp, observed?.footprint, i.layer === "Bottom" ? "Bottom" : "Top", tol, i.pinNets)
             : equalAddedSchSymbol(expected, observed, i, tol);
           if (!ok) throw Error("Reopening the copy changed the library geometry of "+describe(i)+". No file was written.");
         } else if(!equal(geometry(expected,doc.kind,observed,i.pinNets),geometry(observed,doc.kind,expected,i.pinNets),tol))

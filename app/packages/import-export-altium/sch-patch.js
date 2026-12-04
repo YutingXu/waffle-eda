@@ -324,14 +324,20 @@ globalThis.WaffleSchPatch = (() => {
       const mirror=!!item.mirror;
       const placed={...item,angle:q*90,mirror},world=p=>Waffle.world(p,placed);
       const gate=sym.parts>1?(item.unit||item.part||1):1;
-      const view=Waffle.gate?Waffle.gate(sym,item):sym;
+      const modes=Waffle.displayModesOf?Waffle.displayModesOf(sym):(sym.alternate?["Normal","De Morgan"]:["Normal"]);
+      const activeMode=Waffle.partDisplayMode?Waffle.partDisplayMode(item):(Number.isInteger(item.displayMode)&&item.displayMode>=0?item.displayMode:(item.alt?1:0));
+      const modeCount=Math.max(modes.length,activeMode+1,1);
+      const hasAlt=modeCount>1,allModes=Array.from({length:modeCount},(_,m)=>m);
+      const modeOf=x=>Waffle.itemDisplayMode?Waffle.itemDisplayMode(x):(Number.isInteger(x?.displayMode)&&x.displayMode>=0?x.displayMode:(x?.alt===true?1:x?.alt===false?0:null));
       const partCount=(sym.parts>1?sym.parts:1)+1;
       const kindCode=R.COMPONENT_KIND_TO_CODE[def.componentKind]||(sym.netTie?3:0);
       const orient=mirror?q:(4-q)%4;
       const ownerIdx=pushRec([
         ["RECORD",1],["LibReference",def.name||"Symbol"],
         ...(def.description?[["ComponentDescription",def.description]]:[]),
-        ["PartCount",partCount],["DisplayModeCount",1],["IndexInSheet",++highestIndex],["OwnerPartId",-1],
+        ["PartCount",partCount],["DisplayModeCount",modeCount],
+        ...(activeMode>0?[["DisplayMode",activeMode]]:[]),
+        ["IndexInSheet",++highestIndex],["OwnerPartId",-1],
         ...at("Location",[item.x,item.y]),["CurrentPartId",gate],["Orientation",orient],
         ...(mirror?[["IsMirrored","T"]]:[]),
         ...(kindCode?[["ComponentKind",kindCode]]:[]),
@@ -339,48 +345,61 @@ globalThis.WaffleSchPatch = (() => {
         ["UniqueID",uniqueID(item.id+"/comp")],["AreaColor",11599871],["Color",128],["PartIDLocked","F"],
         ["DesignItemId",def.name||"Symbol"]
       ]);
-      const owned=(owner,part,fields)=>pushRec([...fields.slice(0,1),["OwnerIndex",owner],["IsNotAccesible","T"],["OwnerPartId",part],...fields.slice(1)]);
+      const owned=(owner,part,mode,fields)=>pushRec([...fields.slice(0,1),["OwnerIndex",owner],["IsNotAccesible","T"],["OwnerPartId",part],...(mode?[["OwnerPartDisplayMode",mode]]:[]),...fields.slice(1)]);
 
-      // Detect 2-point pin leads and emit RECORD=2 pins
-      const shapes=view.shapes||[],used=new Set();
+      // Detect 2-point pin leads and emit RECORD=2 pins across display modes for the active gate
+      const inGate=x=>!(sym.parts>1)||!(x.part>0)||x.part===gate;
+      const gatePins=(sym.pins||[]).filter(inGate);
+      const shapes=(sym.shapes||[]).filter(inGate),used=new Set();
       const leads=shapes.map((s,k)=>s.kind==="path"&&!s.arc&&!s.closed&&!s.fill&&s.points?.length===2&&!Waffle.same(s.points[0],s.points[1])?k:-1).filter(k=>k>=0);
       let pinSeq=0;
-      for(const pin of view.pins||[]){
+      for(const pin of gatePins){
         const hot=[pin.x,pin.y];
-        const cands=leads.filter(k=>!used.has(k)&&shapes[k].points.some(p=>Waffle.same(p,hot)));
-        let body=hot,len=0;
-        if(!pin.hidden&&cands.length>=1){
-          const best=cands.find(k=>{
-            const o=Waffle.same(shapes[k].points[0],hot)?shapes[k].points[1]:shapes[k].points[0];
-            return Math.abs(o[0]-hot[0])<1e-6||Math.abs(o[1]-hot[1])<1e-6;
-          });
-          if(best!==undefined){
-            const s=shapes[best],o=Waffle.same(s.points[0],hot)?s.points[1]:s.points[0];
-            used.add(best);body=o;len=Math.hypot(hot[0]-o[0],hot[1]-o[1]);
-          }
-        }
-        const wb=world(body),wh=world(hot),d=[wh[0]-wb[0],wh[1]-wb[1]];
-        const rot=len?(Math.abs(d[0])>=Math.abs(d[1])?(d[0]>0?0:2):(d[1]<0?1:3)):0;
-        const flags=rot|(pin.hidden?4:0)|(pin.showName===false?0:8)|(pin.showDesignator===false?0:16);
+        const pMode=modeOf(pin);
+        const pinModes=hasAlt&&pMode==null?allModes:[hasAlt&&pMode!=null?pMode:0];
         const swap=pin.swapGroup??pin.pinGroup,swapId=swap==null?"":String(swap).trim();
-        pushRec([
-          ["RECORD",2],["OwnerIndex",ownerIdx],["OwnerPartId",gate],["OwnerPartDisplayMode",0],
-          ["FormalType",1],["Electrical",R.pinElectricalCode(pin.electrical)],["PinConglomerate",flags],
-          ...R.dxp("PinLength",len),...at("Location",wb),
-          ["Name",pin.name||""],["Designator",pin.number||""],
-          ...(swapId&&swapId!=="0"?[["SwapIdPin",swapId]]:[]),
-          ["UniqueID",uniqueID(item.id+"/pin/"+(pinSeq++))]
-        ]);
+        const swapPart=R.formatSwapIdPart?R.formatSwapIdPart(pin.partSwapGroup,pin.partSwapSeq):"";
+        for(const pinMode of pinModes){
+          const cands=leads.filter(k=>{
+            if(used.has(pinMode+":"+k))return false;
+            const shMode=modeOf(shapes[k]);
+            if(hasAlt&&shMode!=null&&shMode!==pinMode)return false;
+            return shapes[k].points.some(p=>Waffle.same(p,hot));
+          });
+          let body=hot,len=0;
+          if(!pin.hidden&&cands.length>=1){
+            const best=cands.find(k=>{
+              const o=Waffle.same(shapes[k].points[0],hot)?shapes[k].points[1]:shapes[k].points[0];
+              return Math.abs(o[0]-hot[0])<1e-6||Math.abs(o[1]-hot[1])<1e-6;
+            });
+            if(best!==undefined){
+              const s=shapes[best],o=Waffle.same(s.points[0],hot)?s.points[1]:s.points[0];
+              used.add(pinMode+":"+best);body=o;len=Math.hypot(hot[0]-o[0],hot[1]-o[1]);
+            }
+          }
+          const wb=world(body),wh=world(hot),d=[wh[0]-wb[0],wh[1]-wb[1]];
+          const rot=len?(Math.abs(d[0])>=Math.abs(d[1])?(d[0]>0?0:2):(d[1]<0?1:3)):0;
+          const flags=rot|(pin.hidden?4:0)|(pin.showName===false?0:8)|(pin.showDesignator===false?0:16);
+          pushRec([
+            ["RECORD",2],["OwnerIndex",ownerIdx],["OwnerPartId",gate],["OwnerPartDisplayMode",pinMode],
+            ["FormalType",1],["Electrical",R.pinElectricalCode(pin.electrical)],["PinConglomerate",flags],
+            ...R.dxp("PinLength",len),...at("Location",wb),
+            ["Name",pin.name||""],["Designator",pin.number||""],
+            ...(swapId&&swapId!=="0"?[["SwapIdPin",swapId]]:[]),
+            ...(swapPart?[["SwapIdPart",swapPart]]:[]),
+            ["UniqueID",uniqueID(item.id+"/pin/"+(pinSeq++))]
+          ]);
+        }
       }
 
       // Emit owned symbol graphics
       let shSeq=0;
-      const emitShape=s=>{
+      const emitShape=(s,mode)=>{
         const ink=hexToBgr(s.schPaint?.ink,128),fillCol=hexToBgr(s.schPaint?.fill,11599871),lw=lineWidthCode(s.schPaint?.width);
         const uid=["UniqueID",uniqueID(item.id+"/sh/"+(shSeq++))];
         if(s.kind==="path"){
           const C=globalThis.WaffleSchCurves,arc=Waffle.pathArc(s),bezier=!arc&&C?.bezier?.(s);
-          if(bezier){owned(ownerIdx,gate,[["RECORD",5],["LineWidth",lw],["Color",ink],...pts(bezier.map(world)),uid]);return;}
+          if(bezier){owned(ownerIdx,gate,mode,[["RECORD",5],["LineWidth",lw],["Color",ink],...pts(bezier.map(world)),uid]);return;}
           const symArc=!arc&&C?.arc?.(s),el=!arc&&!symArc&&C?.ellipse?.(s);
           if(arc||symArc||el){
             let c,a,b,sweep;
@@ -397,9 +416,9 @@ globalThis.WaffleSchPatch = (() => {
               const [from,to]=full?[0,360]:ccw?[deg(ang(0)),deg(ang(sweep))]:[deg(ang(sweep)),deg(ang(0))];
               const round=Math.abs(rx-ry)<=1e-6*scale+2e-6;
               if(full&&(s.closed||s.fill)){
-                owned(ownerIdx,gate,[["RECORD",8],...at("Location",c),...R.dxp("Radius",rx),...R.dxp("SecondaryRadius",ry),["LineWidth",lw],["Color",ink],["AreaColor",fillCol],["IsSolid",R.T(!!s.fill)],uid]);
+                owned(ownerIdx,gate,mode,[["RECORD",8],...at("Location",c),...R.dxp("Radius",rx),...R.dxp("SecondaryRadius",ry),["LineWidth",lw],["Color",ink],["AreaColor",fillCol],["IsSolid",R.T(!!s.fill)],uid]);
               }else{
-                owned(ownerIdx,gate,[["RECORD",round?12:11],...at("Location",c),...R.dxp("Radius",rx),...(round?[]:R.dxp("SecondaryRadius",ry)),["LineWidth",lw],["StartAngle",from],["EndAngle",to],["Color",ink],uid]);
+                owned(ownerIdx,gate,mode,[["RECORD",round?12:11],...at("Location",c),...R.dxp("Radius",rx),...(round?[]:R.dxp("SecondaryRadius",ry)),["LineWidth",lw],["StartAngle",from],["EndAngle",to],["Color",ink],uid]);
               }
               return;
             }
@@ -408,22 +427,26 @@ globalThis.WaffleSchPatch = (() => {
             let ps=s.points.map(world);
             if((s.closed||s.fill)&&ps.length>=3){
               if(Waffle.same(ps[0],ps.at(-1)))ps=ps.slice(0,-1);
-              owned(ownerIdx,gate,[["RECORD",7],["LineWidth",lw],["Color",ink],["AreaColor",fillCol],["IsSolid",R.T(!!s.fill)],...pts(ps),uid]);
+              owned(ownerIdx,gate,mode,[["RECORD",7],["LineWidth",lw],["Color",ink],["AreaColor",fillCol],["IsSolid",R.T(!!s.fill)],...pts(ps),uid]);
             }else if(ps.length===2){
-              owned(ownerIdx,gate,[["RECORD",13],["LineWidth",lw],["Color",ink],...at("Location",ps[0]),...at("Corner",ps[1]),uid]);
+              owned(ownerIdx,gate,mode,[["RECORD",13],["LineWidth",lw],["Color",ink],...at("Location",ps[0]),...at("Corner",ps[1]),uid]);
             }else{
-              owned(ownerIdx,gate,[["RECORD",6],["LineWidth",lw],["Color",ink],...pts(ps),uid]);
+              owned(ownerIdx,gate,mode,[["RECORD",6],["LineWidth",lw],["Color",ink],...pts(ps),uid]);
             }
           }
         }else if(s.kind==="circle"){
-          owned(ownerIdx,gate,[["RECORD",8],...at("Location",world([s.x,s.y])),...R.dxp("Radius",s.r),...R.dxp("SecondaryRadius",s.r),["LineWidth",lw],["Color",ink],["AreaColor",fillCol],["IsSolid",R.T(!!s.fill)],uid]);
+          owned(ownerIdx,gate,mode,[["RECORD",8],...at("Location",world([s.x,s.y])),...R.dxp("Radius",s.r),...R.dxp("SecondaryRadius",s.r),["LineWidth",lw],["Color",ink],["AreaColor",fillCol],["IsSolid",R.T(!!s.fill)],uid]);
         }else if(s.kind==="text"&&s.text&&!s.schPaint?.pinNameFallback){
           const tp=s.schPaint;
           const j=justCode(tp,mirror),o=textOrient(tp,q*90);
-          owned(ownerIdx,gate,[["RECORD",4],...at("Location",world([s.x,s.y])),["Color",hexToBgr(tp?.ink,8388608)],["FontID",fontIdFor(tp)],...(j?[["Justification",j]]:[]),...(o?[["Orientation",o]]:[]),["Text",s.text],uid]);
+          owned(ownerIdx,gate,mode,[["RECORD",4],...at("Location",world([s.x,s.y])),["Color",hexToBgr(tp?.ink,8388608)],["FontID",fontIdFor(tp)],...(j?[["Justification",j]]:[]),...(o?[["Orientation",o]]:[]),["Text",s.text],uid]);
         }
       };
-      shapes.forEach((s,k)=>{if(!used.has(k))emitShape(s);});
+      shapes.forEach((s,k)=>{
+        const shMode=modeOf(s);
+        const shModes=hasAlt&&shMode==null?allModes:[hasAlt&&shMode!=null?shMode:0];
+        for(const m of shModes)if(!used.has(m+":"+k))emitShape(s,m);
+      });
 
       // Emit RECORD=34 Designator, RECORD=41 Comment & Parameters
       const refPos=item.refAt?world(item.refAt):[item.x,item.y-5];
@@ -464,10 +487,30 @@ globalThis.WaffleSchPatch = (() => {
         ]);
       }
 
-      // Emit RECORD=44/45/46/47 implementation (footprint / models)
-      const fpName=def.footprintName||def.footprint?.name||"";
+      // Emit RECORD=44/45/46/47/48 implementation (footprint / models)
+      const wantFp=String(item.footprintName||"").trim();
+      const resolvedFp=Waffle.resolveFootprint?Waffle.resolveFootprint(def,item):def.footprint;
+      const matchedFp=wantFp&&resolvedFp&&String(resolvedFp.name||"").trim().toLowerCase()===wantFp.toLowerCase()?resolvedFp:null;
+      const activeFpName=wantFp?(matchedFp?.name?.trim()||wantFp):String(def.footprintName||resolvedFp?.name||"").trim();
+      const fpEntries=[],fpSeen=new Set();
+      const addFp=(n,pinMap=null,desc=null)=>{
+        const s=String(n||"").trim();
+        if(!s||fpSeen.has(s.toLowerCase()))return;
+        fpSeen.add(s.toLowerCase());
+        fpEntries.push({name:s,pinMap,description:desc});
+      };
+      if(activeFpName){
+        const activeModel=(def.footprintModels||[]).find(fm=>String(fm?.name||"").trim().toLowerCase()===activeFpName.toLowerCase());
+        const activePinMap=(matchedFp?.pinMap)||(resolvedFp&&String(resolvedFp.name||"").trim().toLowerCase()===activeFpName.toLowerCase()?resolvedFp.pinMap:null)||activeModel?.pinMap||def.pinMap||null;
+        addFp(activeFpName,activePinMap,activeModel?.description||null);
+      }
+      if(def.footprint?.name)addFp(def.footprint.name,def.footprint.pinMap||def.pinMap||null);
+      if(def.footprintName)addFp(def.footprintName,def.pinMap||null);
+      for(const alt of def.footprints||[])if(alt?.name)addFp(alt.name,alt.pinMap||null);
+      for(const fm of def.footprintModels||[])if(fm?.name)addFp(fm.name,fm.pinMap||null,fm.description||null);
       const extraModels=Array.isArray(def.models)?def.models.filter(m=>m&&typeof m==="object"):[];
-      if(fpName||extraModels.length){
+      const hasSim=extraModels.length>0||!!(def.spiceModel||def.ibisModel);
+      if(fpEntries.length||hasSim){
         const listIdx=pushRec([["RECORD",44],["OwnerIndex",ownerIdx],["OwnerPartId",-1]]);
         const writePinMaps=(implIdx,mapObj)=>{
           const entries=mapObj&&typeof mapObj==="object"?Object.entries(mapObj).filter(([k,v])=>k&&Array.isArray(v)&&v.length):[];
@@ -477,14 +520,25 @@ globalThis.WaffleSchPatch = (() => {
             pushRec([["RECORD",47],["OwnerIndex",mapListIdx],["OwnerPartId",-1],["DESINTF",schPin],["DESIMPCOUNT",pads.length],...pads.map((pd,pi)=>["DESIMP"+pi,pd])]);
           }
         };
-        if(fpName){
+        const writeModelParams=(implIdx,paramObj)=>{
+          const mParams=paramObj&&typeof paramObj==="object"?Object.entries(paramObj).filter(([k,v])=>k&&v!=null&&v!==""):[];
+          if(!mParams.length)return;
+          const plIdx=pushRec([["RECORD",48],["OwnerIndex",implIdx],["OwnerPartId",-1]]);
+          for(const [pk,pv] of mParams){
+            const encoded=R.encodeParamText?R.encodeParamText(pv):String(pv);
+            pushRec([["RECORD",41],["OwnerIndex",plIdx],["OwnerPartId",-1],["Name",pk],["Text",String(encoded)]]);
+          }
+        };
+        fpEntries.forEach((fpEntry,fi)=>{
           const implIdx=pushRec([
             ["RECORD",45],["OwnerIndex",listIdx],["OwnerPartId",-1],
-            ["Description",fpName],["ModelName",fpName],["ModelType","PCBLIB"],
-            ["DataFileCount",1],["ModelDataFileEntity0",fpName],["ModelDataFileKind0","PCBLib"],["IsCurrent","T"]
+            ["Description",fpEntry.description||fpEntry.name],["ModelName",fpEntry.name],["ModelType","PCBLIB"],
+            ["DataFileCount",1],["ModelDataFileEntity0",fpEntry.name],["ModelDataFileKind0","PCBLib"],
+            ...(fi===0?[["IsCurrent","T"]]:[])
           ]);
-          if(def.pinMap)writePinMaps(implIdx,def.pinMap);
-        }
+          const pm=fpEntry.pinMap||(fi===0?def.pinMap:null);
+          if(pm)writePinMaps(implIdx,pm);
+        });
         for(const m of extraModels){
           const dfs=Array.isArray(m.dataFiles)?m.dataFiles:[];
           const implIdx=pushRec([
@@ -495,11 +549,27 @@ globalThis.WaffleSchPatch = (() => {
             ...(m.current?[["IsCurrent","T"]]:[])
           ]);
           writePinMaps(implIdx,m.pinMap);
-          const mParams=m.parameters&&typeof m.parameters==="object"?Object.entries(m.parameters).filter(([k,v])=>k&&v!=null&&v!==""):[];
-          if(mParams.length){
-            const plIdx=pushRec([["RECORD",48],["OwnerIndex",implIdx],["OwnerPartId",-1]]);
-            for(const [pk,pv] of mParams)pushRec([["RECORD",41],["OwnerIndex",plIdx],["OwnerPartId",-1],["Name",pk],["Text",String(pv)]]);
-          }
+          writeModelParams(implIdx,m.parameters);
+        }
+        if(!extraModels.some(m=>/^sim$/i.test(m.type||""))&&def.spiceModel){
+          const spObj=typeof def.spiceModel==="object"?def.spiceModel:{name:String(def.spiceModel)};
+          const sp=spObj.name||spObj.subckt||"SPICE";
+          const spFiles=spObj.file?[["DataFileCount",1],["ModelDataFileEntity0",spObj.file],["ModelDataFileKind0",spObj.kind==="subckt"?"CKT":"MDL"]]:[];
+          const implIdx=pushRec([["RECORD",45],["OwnerIndex",listIdx],["OwnerPartId",-1],["ModelName",sp],["ModelType","SIM"],...spFiles,["IsCurrent","T"]]);
+          if(spObj.pinMap&&typeof spObj.pinMap==="object")writePinMaps(implIdx,Object.fromEntries(Object.entries(spObj.pinMap).map(([k,v])=>[k,Array.isArray(v)?v:[String(v)]])));
+          const spParams={};
+          for(const k of ["kind","subckt","file","modelText"])if(spObj[k])spParams[k]=spObj[k];
+          writeModelParams(implIdx,spParams);
+        }
+        if(!extraModels.some(m=>/^si$/i.test(m.type||""))&&def.ibisModel){
+          const ibObj=typeof def.ibisModel==="object"?def.ibisModel:{file:String(def.ibisModel)};
+          const ib=ibObj.model||ibObj.component||ibObj.file||"IBIS";
+          const ibFiles=ibObj.file?[["DataFileCount",1],["ModelDataFileEntity0",ibObj.file],["ModelDataFileKind0","IBIS"]]:[];
+          const implIdx=pushRec([["RECORD",45],["OwnerIndex",listIdx],["OwnerPartId",-1],["ModelName",ib],["ModelType","SI"],...ibFiles,["IsCurrent","T"]]);
+          if(ibObj.pinMap&&typeof ibObj.pinMap==="object")writePinMaps(implIdx,Object.fromEntries(Object.entries(ibObj.pinMap).map(([k,v])=>[k,Array.isArray(v)?v:[String(v)]])));
+          const ibParams={};
+          for(const k of ["file","component","model","text"])if(ibObj[k])ibParams[k]=ibObj[k];
+          writeModelParams(implIdx,ibParams);
         }
       }
 
