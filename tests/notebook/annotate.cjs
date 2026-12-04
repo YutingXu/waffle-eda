@@ -245,6 +245,11 @@ function grid(){
     assert.deepEqual(prep.issues,[],"merged gate link does not produce false PCB duplicate collision");
     assert.equal(prep.board.length,1);
     assert.deepEqual([prep.board[0].targetId,prep.board[0].after],["b1","U1"]);
+    // Dialog carry-over via action:"none" with proposed preserves link unification (no false PCB collision).
+    const plCarry=N.plan(pb,{action:"none",matching:"sheet",order:"across-down",proposed:pl.proposed});
+    const prepCarry=N.prepare(pb,plCarry,{boards:"*"});
+    assert.deepEqual(prepCarry.issues,[],"carry-over plan preserves link unification");
+    assert.equal(plCarry.changes.find(c=>c.id==="s2").link,"L1");
   }
 
   // Pin Altium "Complete Existing Packages" matching modes ("none", "sheet", "project")

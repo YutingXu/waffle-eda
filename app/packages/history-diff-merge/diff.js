@@ -218,12 +218,12 @@ globalThis.WaffleDiff = (() => {
 
   // ------------------------------------------------------------------ geometry for highlighting
   // {box, path, closed, width, round} in the document's coordinates.
-  function shapeOf(item, g, docKind) {
+  function shapeOf(item, g, docKind, def = null) {
     if (!item) return null;
     let pts = null;
     try {
       if (item.kind === "part" && g) {
-        const view = A()?.gate ? A().gate(g, item) : g;
+        const view = A()?.gate ? A().gate(g, item, def) : g;
         pts = (A()?.symbolPoints ? A().symbolPoints(view) : [...(view.pins || []), ...(view.pads || [])].map(p => [p.x, p.y])).map(p => world(p, item));
       } else if (item.kind !== "part") {
         pts = A()?.itemPoints ? A().itemPoints(item, null, docKind) : item.points || [[item.x, item.y]];
@@ -1899,7 +1899,9 @@ globalThis.WaffleDiff = (() => {
         for (const g of ["symbol", "footprint"]) if (!a[g] !== !b[g]) push({kind: "library." + g, category: "library", severity: "cosmetic", target: {type: "definition", id: b.id, beforeId: a.id, afterId: b.id, name: b.name, affected: refs},
           before: a[g] ?? null, after: b[g] ?? null, idSuffix: g, text: (g === "symbol" ? "Symbol" : "Footprint") + " of " + b.name + (a[g] ? " removed" : " added"), geometry: null, match: m, fields: [g]});
         if (a.symbol && b.symbol) {
-          if (pinDiff.length || !same(a.symbol?.shapes, b.symbol?.shapes, o) || !same(a.symbol?.parts, b.symbol?.parts, o)) {
+          const uc = A()?.unitCount;
+          const pa = uc ? (uc(a) || 1) : (a.symbol?.parts || 1), pb = uc ? (uc(b) || 1) : (b.symbol?.parts || 1);
+          if (pinDiff.length || !same(a.symbol?.shapes, b.symbol?.shapes, o) || pa !== pb) {
             push({kind: "library.symbol", category: "library", severity: pinDiff.length ? "electrical" : "cosmetic", target: {type: "definition", id: b.id, beforeId: a.id, afterId: b.id, name: b.name, affected: refs},
               before: a.symbol ?? null, after: b.symbol ?? null, text: "Symbol " + b.name + " changed" + (pinDiff.length ? " (" + list(pinDiff, 4) + ")" : " (graphics)") + affects, geometry: null, match: m, fields: ["symbol"]});
           }

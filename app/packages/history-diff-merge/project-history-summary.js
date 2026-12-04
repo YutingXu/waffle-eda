@@ -153,8 +153,8 @@ globalThis.WaffleHistorySummary = (() => {
     for (const item of doc.items) {
       if (whole && changed.length >= 52 || context.length >= 52 && !shapes.size) break;
       if (context.length >= 52 && !shapes.has(item.id)) continue;
-      const g = A.geometries(defs.get(item.def), doc.kind);
-      const outline = D.shapeOf(item, g, doc.kind);
+      const partDef = defs.get(item.def), g = A.geometries(partDef, doc.kind);
+      const outline = D.shapeOf(item, g, doc.kind, partDef);
       if (!intersects(outline?.box, view.box)) continue;
       const active = whole || shapes.has(item.id);
       if (active && !whole) shapes.delete(item.id);
@@ -163,7 +163,7 @@ globalThis.WaffleHistorySummary = (() => {
           if (changed.length >= 52) break;
           add(bodyOutline(b, item), true);
         }
-        const def = A.gate(g, item);
+        const def = A.gate(g, item, partDef);
         for (const s of (def.shapes || []).slice(0, 12)) {
           const native = s.regionShape && globalThis.WaffleBoardShape?.regionOf(s);
           if (native) {

@@ -394,7 +394,7 @@ globalThis.Waffle = (() => {
   }
   function unitCount(def) {
     const d = Number.isInteger(def?.unitCount) && def.unitCount > 0 ? def.unitCount : 0;
-    const s = def?.symbol?.parts > 1 ? def.symbol.parts : 0;
+    const s = Number.isInteger(def?.symbol?.parts) && def.symbol.parts > 1 ? def.symbol.parts : 0;
     const n = Math.max(d, s);
     return n > 0 ? n : null;
   }

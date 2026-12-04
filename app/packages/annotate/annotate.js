@@ -23,6 +23,7 @@ globalThis.WaffleAnnotate=(()=>{
   const unitOf=item=>A.unitOf(item);
   const unitCountOf=def=>A.unitCount(def);
   const unitLetter=u=>u?(u<=26?String.fromCharCode(64+u):"#"+u):"";
+  const proposedMeta=new WeakMap();
 
   // Designator prefix: the existing ref without its sheet suffix, digits and "?",
   // falling back to the library definition's default prefix.
@@ -103,6 +104,7 @@ globalThis.WaffleAnnotate=(()=>{
     const all=[],listed=[];
     for(const sheet of project.documents.filter(d=>d.kind==="schematic")){
       const cfg=sheetConfig(lookup(options.sheets,sheet.id)),zone=regions(sheet,options),entries=[];
+      const metaBag = options.proposed && typeof options.proposed === "object" ? proposedMeta.get(options.proposed) : null;
       for(const item of sheet.items){
         if(item.kind!=="part")continue;
         const def=defs.get(item.def),at=location(item,def,options.location),lock=lookup(options.locks,item.id);
@@ -113,14 +115,27 @@ globalThis.WaffleAnnotate=(()=>{
         const e={id:item.id,item,def:item.def,unitCount:count,defn:def,
           sheet:sheet.id,sheetName:sheet.name,cfg,current:item.ref,unit:u||(count>1?1:null),autoUnit:!u&&count>1,locked,listed:inScope,
           active:inScope&&!locked,x:at[0],y:at[1],col:zone.column(at[0]),row:zone.row(at[1])};
-        e.proposed=e.active&&typeof proposed==="string"?proposed:item.ref;
+        if(e.active&&typeof proposed==="string"){
+          e.proposed=proposed;
+          const m=metaBag?.get(item.id);
+          if(m&&m.ref===proposed){
+            if(m.unit!=null)e.unit=m.unit;
+            if(m.unitChanged)e.unitChanged=true;
+            if(m.link)e.link=m.link;
+          }
+        } else if(e.active&&proposed&&typeof proposed==="object"&&typeof proposed.ref==="string"){
+          e.proposed=proposed.ref;
+          if(proposed.unit!=null)e.unit=proposed.unit;
+          if(proposed.unitChanged)e.unitChanged=true;
+          if(proposed.link)e.link=proposed.link;
+        } else e.proposed=item.ref;
         entries.push(e);
       }
       entries.sort(cmp);
       for(const e of entries){all.push(e);if(e.listed)listed.push(e);}
     }
     const active=listed.filter(e=>e.active),fixed=all.filter(e=>!e.active);
-    const reset=e=>{e.proposed=prefixOf(e.proposed||e.current,e.defn,e.cfg.suffix)+"?";};
+    const reset=e=>{e.proposed=prefixOf(e.proposed||e.current,e.defn,e.cfg.suffix)+"?";e.link=null;e.unitChanged=false;if(e.autoUnit)e.unit=1;};
 
     if(action==="reset-all"||action==="annotate")for(const e of active)reset(e);
     if(action==="reset-duplicates"){
@@ -175,7 +190,12 @@ globalThis.WaffleAnnotate=(()=>{
     const rows=listed.map(e=>({id:e.id,sheet:e.sheet,sheetName:e.sheetName,current:e.current,proposed:e.proposed,
       unit:e.unit,unitChanged:!!e.unitChanged,...(e.link?{link:e.link}:{}),display:(e.active?e.proposed:e.current)+(e.unitCount>1&&!pending(e.active?e.proposed:e.current)?unitLetter(e.unit):""),locked:e.locked,changed:e.active&&(e.proposed!==e.current||!!e.unitChanged||!!e.link),duplicate:!!e.duplicate,
       location:[e.x,e.y],zone:[e.col,e.row]}));
-    const proposed={};for(const e of active)proposed[e.id]=e.proposed;
+    const proposed={},meta=new Map();
+    for(const e of active){
+      proposed[e.id]=e.proposed;
+      if(e.link||e.unitChanged)meta.set(e.id,{ref:e.proposed,unit:e.unit,unitChanged:!!e.unitChanged,link:e.link||null});
+    }
+    if(meta.size)proposedMeta.set(proposed,meta);
     return {rows,changes:rows.filter(r=>r.changed),proposed,issues:[...issues],duplicates,
       options:{order,matching,action,location:options.location||"designator"}};
   }
