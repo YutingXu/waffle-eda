@@ -805,18 +805,22 @@ globalThis.waffleGpuPixels = async function (o = {}) {
       capLabel={id:"gpu-cap-"+Date.now(),kind:"label",x,y,layer:"Silk",size:10/v.camera().scale,text:"Memory test"};
       H().edit(()=>H().doc().items.push(capLabel));
     }
-    // What the page did while the check waited, reported with a failure. In Chrome this check fails in bursts
-    // (on main as well, 2026-12-02) and it has not failed in WKWebView. The cause is not established: these
-    // counts show whether the page drew at all, or was hidden or throttled meanwhile.
-    const seen = {frames: 0, renders: 0, visibility: document.visibilityState, power: globalThis.WafflePower?.state?.()};
+    // After a reset the renderer is prepared in an idle callback that does not take a timed-out deadline
+    // (canvas-gpu.js render), and until then status() still says "gpu" with no reason. Headless Chrome can go
+    // 20 s without one real idle period (11 timed-out callbacks and none idle, 2026-12-03), which used to fail
+    // this check in bursts. The check is about the cap, not about idle time, so its renders are exact ones
+    // (noReuse), which build at once. A failure still reports what the page did meanwhile, counted with idle
+    // callbacks only: an animation-frame loop here made WebKit's idle scheduler (idle.js) see the page as busy.
+    const seen = {renders: 0, idle: 0, timedOut: 0, visibility: document.visibilityState, power: globalThis.WafflePower?.state?.()};
     let counting = true;
-    const tick = () => { if (counting) { seen.frames++; requestAnimationFrame(tick); } }; requestAnimationFrame(tick);
+    const sample = deadline => { if (!counting) return; if (deadline?.didTimeout) seen.timedOut++; else seen.idle++; WaffleIdle.idle(sample); };
+    WaffleIdle.idle(sample);
     const view = H().view(), render = view.render;
-    view.render = (...a) => { seen.renders++; return render(...a); };
+    view.render = (...a) => { seen.renders++; return render(a[0], a[1], a[2] && {...a[2], noReuse: true}, ...a.slice(3)); };
     globalThis.__waffleGpuCapMB = 1; GPU().reset(); H().redraw();
-    // The renderer is rebuilt in an idle interval, which a full run's queued work can delay by several seconds.
-    await until(() => /GPU memory/.test(GPU().status().reason), 400);
+    await until(() => /GPU memory/.test(GPU().status().reason), 100);
     counting = false; view.render = render;
+    seen.prepared = !!GPU().stats(view.internals());
     seen.visibilityAfter = document.visibilityState; seen.powerAfter = globalThis.WafflePower?.state?.();
     const capped = GPU().status();
     delete globalThis.__waffleGpuCapMB; GPU().reset(); H().redraw(); await settle(60); await ready();
