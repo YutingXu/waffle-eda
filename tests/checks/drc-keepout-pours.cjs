@@ -98,5 +98,28 @@ assert.ok(poured > 0, "the moved keep-out covers poured copper at least once");
   const after = WaffleWaivers.match(p2, [viol]);
   assert.equal(after.stale.length, 1, "until-changed waiver turns stale when keepoutRestrictions changes");
   assert.equal(after.active.length, 1, "violation re-surfaces when waiver turns stale");
+
+  // Waivers: until-changed waiver signature tracks pad slotLength, slotAngle, and holeOnly.
+  const padSlot = {id: "pad-slot", kind: "pad", x: 10, y: 10, w: 3, h: 1.6, shape: "oval", layer: "Multi", drill: .8, plated: true};
+  d2.items.push(padSlot);
+  const sig0 = WaffleWaivers.signature(padSlot, "pcb");
+  const padViol = WaffleChecks.fromDRC({type: "keepout", id: padSlot.id, otherId: koGraphic.id, title: "Pad in keep-out", ruleName: "Keep-out"}, d2);
+  WaffleWaivers.waive(p2, padViol, {note: "ok", holds: "until-changed", doc: d2});
+  assert.equal(WaffleWaivers.match(p2, [padViol]).waived.length, 1);
+
+  padSlot.slotLength = 2.4;
+  const sig1 = WaffleWaivers.signature(padSlot, "pcb");
+  assert.notEqual(sig1, sig0, "waiver signature tracks slotLength");
+  const afterSlot = WaffleWaivers.match(p2, [padViol]);
+  assert.ok(afterSlot.stale.some(w => w.key === padViol.key), "until-changed waiver turns stale when slotLength changes");
+  assert.equal(afterSlot.active.length, 1, "pad violation re-surfaces when slotLength changes");
+
+  padSlot.slotAngle = 45;
+  const sig2 = WaffleWaivers.signature(padSlot, "pcb");
+  assert.notEqual(sig2, sig1, "waiver signature tracks slotAngle");
+
+  padSlot.holeOnly = true;
+  const sig3 = WaffleWaivers.signature(padSlot, "pcb");
+  assert.notEqual(sig3, sig2, "waiver signature tracks holeOnly");
 }
 console.log("PASS online DRC re-checks poured copper under a moved keep-out and after a refill");

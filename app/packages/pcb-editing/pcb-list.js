@@ -37,7 +37,7 @@ globalThis.WafflePCBList = (() => {
     {key:"length", label:"Length", pcb:true, length:true, read:i => i.points && i.kind === "track" ? A().pathLength(i) : null}
   ];
   const FIELD = Object.fromEntries(FIELDS.map(f => [f.key, f]));
-  const editable = (field, item) => !!FIELD[field]?.edit?.includes(item.kind);
+  const editable = (field, item) => !!FIELD[field]?.edit?.includes(item.kind) && !(field === "net" && item.kind === "polygon" && item.cutout);
 
   function rows(doc, defs, {kinds = null, ids = null} = {}) {
     const want = ids ? new Set(ids) : null, ks = kinds ? new Set(kinds) : null, out = [];
@@ -67,7 +67,7 @@ globalThis.WafflePCBList = (() => {
     const refs = field === "name" ? new Set(doc.items.filter(i => i.kind === "part" && !want.has(i.id)).map(i => i.ref)) : null;
     for (const i of doc.items) {
       if (!want.has(i.id)) continue;
-      if (!f.edit.includes(i.kind)) {res.skipped++; continue;}
+      if (!editable(field, i)) {res.skipped++; continue;}
       const def = defs?.get?.(i.def);
       let moved;
       switch (field) {
@@ -276,8 +276,8 @@ globalThis.WafflePCBList = (() => {
   }
   function layerChoices(item) {
     const copper = globalThis.WaffleCanvas?.routingLayers?.(host.doc(), host.defs()) || ["Top", "Bottom"];
-    if (item.kind === "track" || item.kind === "polygon") return copper;
-    if (item.kind === "pad") return [...copper, "Multi"];
+    if (item.kind === "track" || (item.kind === "polygon" && !item.cutout)) return copper;
+    if (item.kind === "pad" || (item.kind === "polygon" && item.cutout)) return [...copper, "Multi"];
     return [...new Set([...copper, "Silk", "Bottom silk", "Mechanical", item.layer].filter(Boolean))];
   }
   function set(ids, field, text) {

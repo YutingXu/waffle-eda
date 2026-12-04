@@ -11,46 +11,10 @@ globalThis.WafflePCBSelectionInspector = (() => {
     text: "Texts", note: "Notes", textframe: "Text frames", noerc: "No ERC markers", line: "Lines", rect: "Rectangles", arc: "Arcs", polygon: "Polygons", image: "Images"};
   function install(ctx, {el, button, isBottom, LABELS, plural, guardLocked, changeSnap}) {
     const {isLocked, applyLock, lockPlan, applyFlip, flipPlan, unionOf, sharedFields, applyField, ruleCheck, VARIES, similarProps, findSimilar, snapPrefs} = globalThis.WafflePCBEdit;
-    const isKeepout = i => !!i && (i.keepout === true || i.layer === "Keepout" || /^keep-?out/i.test(i.layer || "")) && i.kind !== "part";
-    const KEEPOUT_ITEMS = /** @type {const} */ ([["track", "Tracks"], ["via", "Vias"], ["copper", "Copper pours"], ["smdPad", "SMD pads"], ["throughPad", "Through-hole pads"]]);
-    function toggleKeepoutBit(items, key, on) {
-      if (globalThis.WafflePCBDraw?.toggleKeepoutBit) { globalThis.WafflePCBDraw.toggleKeepoutBit(items, key, on); return; }
-      const bit = globalThis.Waffle.keepoutBits[key];
-      for (const it of items) {
-        const cur = Number.isInteger(it.keepoutRestrictions) && it.keepoutRestrictions >= 0 && it.keepoutRestrictions <= 31 ? it.keepoutRestrictions : 31;
-        const next = on ? (cur | bit) : (cur & ~bit);
-        if (next === 31) delete it.keepoutRestrictions;
-        else it.keepoutRestrictions = next;
-      }
-    }
-    function renderKeepoutRestrictions(parent, items) {
-      const onToggle = (key, on) => ctx.edit(() => toggleKeepoutBit(items, key, on), undefined, items);
-      if (globalThis.WafflePCBDraw?.renderKeepoutRestrictions) {
-        globalThis.WafflePCBDraw.renderKeepoutRestrictions(parent, items, onToggle, {doc: parent.ownerDocument});
-        return;
-      }
-      const d = parent.ownerDocument || document;
-      const row = el("div", null, "ui-prop-row"); row.dataset.stacked = "";
-      const caption = el("span", "Restrictions"); caption.title = "Restrictions";
-      const list = el("div", null, "pcbdraw-ko-list");
-      list.setAttribute("role", "group"); list.setAttribute("aria-label", "Keep-out restrictions");
-      for (const [key, label] of KEEPOUT_ITEMS) {
-        const all = items.every(it => globalThis.Waffle.keepoutBlocks(it, key));
-        const any = items.some(it => globalThis.Waffle.keepoutBlocks(it, key));
-        const lab = el("label", null, "ui-checkbox-row"), inp = el("input", null, "ui-checkbox");
-        inp.type = "checkbox"; inp.checked = all; inp.indeterminate = any && !all; inp.dataset.keepoutRestriction = key;
-        inp.onchange = () => {
-          const scope = parent.closest?.("#inspector, dialog") || parent.parentNode || d;
-          const wasFocused = d.activeElement === inp;
-          onToggle(key, inp.checked);
-          if (wasFocused && !inp.isConnected) scope.querySelector?.(`[data-keepout-restriction="${key}"]`)?.focus?.({preventScroll: true});
-        };
-        lab.append(inp, el("span", label));
-        list.append(lab);
-      }
-      row.append(caption, list);
-      parent.append(row);
-    }
+    const isKeepout = i => globalThis.WafflePCBAppearance.isKeepout(i);
+    const renderKeepoutRestrictions = (parent, items) => WaffleNavCommon.renderKeepoutRestrictions(
+      parent, items, (key, on) => ctx.edit(() => globalThis.WafflePCBAppearance.toggleKeepoutBit(items, key, on), undefined, items), {doc: parent.ownerDocument}
+    );
     // ---------- Properties
     // Locked is a switch: it applies at once. A mixed selection shows it off until every object is locked.
     function lockToggle(parent, items) {
@@ -272,14 +236,15 @@ globalThis.WafflePCBSelectionInspector = (() => {
         }
         const l = el("label", null, "ui-prop-row"), mixed = f.value === VARIES;
         let input, unit = "";
-        if (f.type === "layer" || f.type === "anylayer" || f.type === "side" || f.type === "keepout") {
+        if (f.type === "layer" || f.type === "cutoutlayer" || f.type === "anylayer" || f.type === "side" || f.type === "keepout") {
           input = el("select", null, "ui-field");
           const values = f.type === "side" ? ["Top", "Bottom"]
             : f.type === "keepout" ? [...new Set(["Keepout", ...ctx.layers(), ...info.items.map(i => i.layer).filter(l => l && !/^keep-?out/i.test(l))])]
+            : f.type === "cutoutlayer" ? [...new Set([...ctx.layers(), "Multi", ...info.items.map(i => i.layer).filter(Boolean)])]
             : f.type === "layer" ? ctx.layers()
             : [...new Set([...ctx.layers(), "Silk", "Bottom silk", "Mechanical", ...info.items.map(i => i.layer).filter(Boolean)])];
           if (mixed) input.add(new Option("<varies>", ""));
-          for (const v of values) input.add(new Option(f.type === "keepout" && v === "Keepout" ? "All layers" : ctx.layerName?.(v) || v, v));
+          for (const v of values) input.add(new Option(f.type === "keepout" && v === "Keepout" ? "All layers" : f.type === "cutoutlayer" && v === "Multi" ? "All copper layers" : ctx.layerName?.(v) || v, v));
           input.value = mixed ? "" : f.value;
           input.onchange = () => { if (input.value) commit(f.key, input.value); };
         } else {

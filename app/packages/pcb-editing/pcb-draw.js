@@ -148,30 +148,10 @@ globalThis.WafflePCBDraw = (() => {
   }
   // Keep-out: o.layer "Keepout" (or "all") = every layer; a copper layer = that layer only.
   const KEEPOUT_ALL = 31;
-  const KEEPOUT_RESTRICTIONS = Object.freeze([
-    ["track", "Tracks"],
-    ["via", "Vias"],
-    ["copper", "Copper pours"],
-    ["smdPad", "SMD pads"],
-    ["throughPad", "Through-hole pads"]
-  ]);
+  const KEEPOUT_RESTRICTIONS = globalThis.WafflePCBAppearance.KEEPOUT_RESTRICTIONS;
   const keepoutBit = key => A().keepoutBits[key];
-  const keepoutMask = item => {
-    const v = item?.keepoutRestrictions;
-    return Number.isInteger(v) && v >= 0 && v <= KEEPOUT_ALL ? v : KEEPOUT_ALL;
-  };
-  function setKeepoutMask(item, mask) {
-    const clean = Number.isInteger(mask) ? Math.max(0, Math.min(KEEPOUT_ALL, mask)) : KEEPOUT_ALL;
-    if (clean === KEEPOUT_ALL) delete item.keepoutRestrictions;
-    else item.keepoutRestrictions = clean;
-  }
-  function toggleKeepoutBit(items, key, on) {
-    const bit = keepoutBit(key);
-    for (const it of items) {
-      const cur = keepoutMask(it);
-      setKeepoutMask(it, on ? (cur | bit) : (cur & ~bit));
-    }
-  }
+  const keepoutMask = item => globalThis.WafflePCBAppearance.keepoutMask(item);
+  const toggleKeepoutBit = (items, key, on) => globalThis.WafflePCBAppearance.toggleKeepoutBit(items, key, on);
   function keepoutItem(shape, o = {}) {
     const all = !o.layer || o.layer === "all" || o.layer === KEEPOUT, layer = all ? KEEPOUT : o.layer;
     if (!all && !isCopper(layer)) throw Error("A keep-out goes on all layers or on one copper layer.");
@@ -193,7 +173,7 @@ globalThis.WafflePCBDraw = (() => {
     }
     return it;
   }
-  const isKeepout = i => !!i && (i.keepout === true || i.layer === KEEPOUT || /^keep-?out/i.test(i.layer || "")) && i.kind !== "part";
+  const isKeepout = i => globalThis.WafflePCBAppearance.isKeepout(i);
   const keepoutLayers = i => i.keepout === true && isCopper(i.layer) ? [i.layer] : "all";
 
   // ------------------------------------------------------------------ dimensions
@@ -1620,11 +1600,15 @@ globalThis.WafflePCBDraw = (() => {
     ctx.restore();
   }
   function ghostPad(ctx, q, pp, angle) {
-    const w = pp.w, h = pp.h; ctx.save(); ctx.translate(q[0], q[1]); ctx.rotate(angle * D2R); ctx.beginPath();
-    if (pp.shape === "rect") ctx.rect(-w / 2, -h / 2, w, h); else if (pp.shape === "roundrect" && ctx.roundRect) ctx.roundRect(-w / 2, -h / 2, w, h, Math.min(w, h) * A().padCornerRatio(pp));
-    else if (pp.shape === "octagon") { const t = Math.min(w, h) * .25; path(ctx, [[-w / 2 + t, -h / 2], [w / 2 - t, -h / 2], [w / 2, -h / 2 + t], [w / 2, h / 2 - t], [w / 2 - t, h / 2], [-w / 2 + t, h / 2], [-w / 2, h / 2 - t], [-w / 2, -h / 2 + t]], true); }
-    else if (w !== h && ctx.roundRect) ctx.roundRect(-w / 2, -h / 2, w, h, Math.min(w, h) / 2); else ctx.ellipse(0, 0, w / 2, h / 2, 0, 0, Math.PI * 2);
-    ctx.fill();
+    const w = pp.w, h = pp.h; ctx.save(); ctx.translate(q[0], q[1]); ctx.rotate(angle * D2R);
+    const holeOnly = pp.holeOnly === true || (pp.drill > 0 && pp.drill >= Math.min(w, h) - 1e-5);
+    if (!holeOnly) {
+      ctx.beginPath();
+      if (pp.shape === "rect") ctx.rect(-w / 2, -h / 2, w, h); else if (pp.shape === "roundrect" && ctx.roundRect) ctx.roundRect(-w / 2, -h / 2, w, h, Math.min(w, h) * A().padCornerRatio(pp));
+      else if (pp.shape === "octagon") { const t = Math.min(w, h) * .25; path(ctx, [[-w / 2 + t, -h / 2], [w / 2 - t, -h / 2], [w / 2, -h / 2 + t], [w / 2, h / 2 - t], [w / 2 - t, h / 2], [-w / 2 + t, h / 2], [-w / 2, h / 2 - t], [-w / 2, -h / 2 + t]], true); }
+      else if (w !== h && ctx.roundRect) ctx.roundRect(-w / 2, -h / 2, w, h, Math.min(w, h) / 2); else ctx.ellipse(0, 0, w / 2, h / 2, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
     if (pp.drill > 0) {
       const drill = Math.min(pp.drill, w, h);
       ctx.globalAlpha = 1; ctx.fillStyle = "#1d6d8c";
@@ -1802,10 +1786,16 @@ globalThis.WafflePCBDraw = (() => {
         b.type = "button"; b.value = v; b.setAttribute("aria-pressed", String(v === f.value));
         b.onclick = () => {
           if (v === f.value) return;
+          const d = parent.ownerDocument || document;
+          const scope = parent.closest?.("#inspector, .pcbdraw-props, dialog") || parent.parentNode || d;
+          const wasFocused = d.activeElement === b;
           f.value = v;
           for (const btn of group.children) btn.setAttribute("aria-pressed", String(btn.value === v));
           f.set(v);
           H.redraw();
+          if (wasFocused && !b.isConnected) {
+            scope.querySelector?.(`[aria-label="${f.label}"] button[value="${v}"]`)?.focus?.({preventScroll: true});
+          }
         };
         group.append(b);
         first ??= b;
@@ -1848,10 +1838,7 @@ globalThis.WafflePCBDraw = (() => {
   }
   const layerChoices = list => list.map(l => [l, layerName(l)]);
   const cornerField=(pad,set)=>({label:"Corner radius (%)",value:r6(A().padCornerRatio(pad)*200),type:"percent",set:v=>set(v/200)});
-  function defaultSlotLength(pad) {
-    const d = pad.drill > 0 ? pad.drill : .8, span = Math.max(pad.w || 0, pad.h || 0);
-    return span - .2 > d ? r6(Math.min(d * 2, span - .2)) : r6(d * 2);
-  }
+  const defaultSlotLength = pad => globalThis.WafflePCBAppearance.defaultSlotLength(pad);
   function refreshToolProps() {
     H.inspect?.();
     if (dialog?.open && dialog._refresh) dialog._refresh();
@@ -1860,30 +1847,31 @@ globalThis.WafflePCBDraw = (() => {
     const g = s.def.group, out = [];
     if (g === "pad") {
       const pp = prefs.pad;
+      const applyPadPref = (key, v) => {
+        const hadDrill = pp.drill > 0, hadSlot = pp.slotLength > pp.drill, prevDrill = pp.drill, prevLayer = pp.layer;
+        const next = A().padDimensions(pp, key, v);
+        pp[key] = Object.hasOwn(next, key) ? next[key] : 0;
+        pp.drill = next.drill || 0;
+        pp.layer = next.layer || "Top";
+        pp.slotLength = next.slotLength || 0;
+        pp.slotAngle = next.slotAngle || 0;
+        if (Object.hasOwn(next, "plated")) pp.plated = next.plated;
+        else if (!(pp.drill > 0)) pp.plated = true;
+        if (hadDrill !== (pp.drill > 0) || hadSlot !== (pp.slotLength > pp.drill) || prevDrill !== pp.drill || prevLayer !== pp.layer || pp[key] !== v) refreshToolProps();
+      };
       out.push({label: "Designator", value: pp.number, set: v => pp.number = v, type: "text"},
         {label: "Shape", value: pp.shape, set: v => { pp.shape = v; refreshToolProps(); }, type: "select", values: SHAPES.map(x => [x, x[0].toUpperCase() + x.slice(1)])},
-        {label: "X size", value: pp.w, set: v => pp.w = v, type: "length", min: .001}, {label: "Y size", value: pp.h, set: v => pp.h = v, type: "length", min: .001},
-        {label: "Hole (0 = SMD)", value: pp.drill, set: v => {
-          const had = pp.drill > 0, hadSlot = pp.slotLength > pp.drill;
-          pp.drill = v;
-          if (!(v > 0)) { pp.slotLength = 0; pp.slotAngle = 0; }
-          else if (pp.slotLength > 0 && pp.slotLength <= v) { pp.slotLength = 0; pp.slotAngle = 0; }
-          if (had !== (v > 0) || hadSlot !== (pp.slotLength > pp.drill)) refreshToolProps();
-        }, type: "length"});
+        {label: "X size", value: pp.w, set: v => applyPadPref("w", v), type: "length", min: .001},
+        {label: "Y size", value: pp.h, set: v => applyPadPref("h", v), type: "length", min: .001},
+        {label: "Hole (0 = SMD)", value: pp.drill, set: v => applyPadPref("drill", v), type: "length"});
       if (pp.drill > 0) {
         const isSlot = pp.slotLength > pp.drill;
-        out.push({label: "Hole shape", value: isSlot ? "slot" : "round", type: "segmented", values: [["round", "Round"], ["slot", "Slot"]], set: v => {
-          if (v === "slot") pp.slotLength = defaultSlotLength(pp);
-          else { pp.slotLength = 0; pp.slotAngle = 0; }
-          refreshToolProps();
-        }});
+        out.push({label: "Hole shape", value: isSlot ? "slot" : "round", type: "segmented", values: [["round", "Round"], ["slot", "Slot"]],
+          set: v => applyPadPref("slotLength", v === "slot" ? defaultSlotLength(pp) : 0)});
         if (isSlot) {
           out.push(
-            {label: "Slot length", value: pp.slotLength, type: "length", min: 0, set: v => {
-              if (v > pp.drill) pp.slotLength = v;
-              else { pp.slotLength = 0; pp.slotAngle = 0; refreshToolProps(); }
-            }},
-            {label: "Slot angle (°)", value: pp.slotAngle || 0, type: "number", unit: "deg", set: v => { pp.slotAngle = mod(v, 360); }}
+            {label: "Slot length", value: pp.slotLength, type: "length", min: 0, set: v => applyPadPref("slotLength", v)},
+            {label: "Slot angle (°)", value: pp.slotAngle || 0, type: "number", unit: "deg", set: v => applyPadPref("slotAngle", v)}
           );
         }
       }
@@ -1920,60 +1908,7 @@ globalThis.WafflePCBDraw = (() => {
     if (s.def.kind === "poly" || s.def.kind === "line") out.push({label: "Corner mode", value: prefs.corner, set: v => prefs.corner = v, type: "select", values: CORNERS.map(c => [c, CORNER_NAMES[c]])});
     return out;
   }
-  function renderKeepoutRestrictions(parent, itemsOrRead, onToggle, opts = {}) {
-    const d = opts.doc || parent.ownerDocument || document;
-    const mk = (tag, text, cls) => {
-      const n = d.createElement(tag);
-      if (cls) n.className = cls;
-      if (text != null) n.textContent = text;
-      return n;
-    };
-    const row = mk("div", null, "ui-prop-row");
-    row.dataset.stacked = "";
-    const caption = mk("span", "Restrictions");
-    caption.title = "Restrictions";
-    const list = mk("div", null, "pcbdraw-ko-list");
-    list.setAttribute("role", "group");
-    list.setAttribute("aria-label", "Keep-out restrictions");
-    const bits = A().keepoutBits;
-    const read = key => {
-      if (Array.isArray(itemsOrRead)) {
-        const all = itemsOrRead.every(it => A().keepoutBlocks(it, key));
-        const any = itemsOrRead.some(it => A().keepoutBlocks(it, key));
-        return {checked: all, indeterminate: any && !all};
-      }
-      if (typeof itemsOrRead === "function") {
-        const v = itemsOrRead(key);
-        return v === "mixed" ? {checked: false, indeterminate: true} : {checked: !!v, indeterminate: false};
-      }
-      const m = Number.isInteger(itemsOrRead) ? itemsOrRead : KEEPOUT_ALL;
-      return {checked: !!(m & bits[key]), indeterminate: false};
-    };
-    const inputs = {};
-    for (const [key, label] of KEEPOUT_RESTRICTIONS) {
-      const state = read(key);
-      const lab = mk("label", null, "ui-checkbox-row");
-      const inp = mk("input", null, "ui-checkbox");
-      inp.type = "checkbox";
-      inp.checked = state.checked;
-      inp.indeterminate = state.indeterminate;
-      inp.dataset.keepoutRestriction = key;
-      inp.onchange = () => {
-        const scope = parent.closest?.("#inspector, .pcbdraw-props, .fe-props, dialog") || parent.parentNode || d;
-        const wasFocused = d.activeElement === inp;
-        onToggle(key, inp.checked, inp);
-        if (wasFocused && !inp.isConnected) {
-          scope.querySelector?.(`[data-keepout-restriction="${key}"]`)?.focus?.({preventScroll: true});
-        }
-      };
-      lab.append(inp, mk("span", label));
-      list.append(lab);
-      inputs[key] = inp;
-    }
-    row.append(caption, list);
-    parent.append(row);
-    return {row, list, inputs};
-  }
+  const renderKeepoutRestrictions = (parent, itemsOrRead, onToggle, opts) => WaffleNavCommon.renderKeepoutRestrictions(parent, itemsOrRead, onToggle, opts);
   /** Properties panel while a draw tool runs (editor inspect() hook). Returns true when shown. */
   function inspectTool(panel) {
     const s = active(); if (!s) return false;
@@ -2040,7 +1975,7 @@ globalThis.WafflePCBDraw = (() => {
         const hadDrill=item.drill>0, hadSlot=item.slotLength>item.drill;
         edit(()=>{
           const next=A().padDimensions(item,key,v);
-          for(const f of [key,"drill","layer","slotLength","slotAngle","holeOnly","plated"]) {
+          for(const f of [key,...globalThis.WafflePCBAppearance.PAD_DIM_FIELDS]) {
             if(Object.hasOwn(next,f))item[f]=next[f];else delete item[f];
           }
         });

@@ -52,7 +52,7 @@ async function keepoutRestrictions(browser) {
     assert.equal(await inspector.locator("input[data-keepout-restriction]").count(), 5, "placement Properties shows all 5 restriction checkboxes");
 
     // Verify .ui-checkbox-row layout inside #inspector (must NOT be split by space-between).
-    const layout = await inspector.locator(".pcbdraw-ko-list .ui-checkbox-row").first().evaluate(row => {
+    const layout = await inspector.locator(".ui-checkbox-list .ui-checkbox-row").first().evaluate(row => {
       const box = row.querySelector("input.ui-checkbox").getBoundingClientRect();
       const span = row.querySelector("span").getBoundingClientRect();
       const style = getComputedStyle(row);

@@ -847,10 +847,11 @@ globalThis.WaffleCanvas = (() => {
   }
   function distanceToPad(point,pad,layer,declared){
     const g=PCB.padGeometry(pad,layer,declared);
-    let d=g?WaffleResolvedLand.distance(g,point,[g.x,g.y]):Infinity;
-    if(pad.drill>0 && pad.slotLength>pad.drill){
-      const core=A.drillCore(pad,[pad.x,pad.y],pad.angle||0);
-      if(core.length===2)d=Math.min(d,Math.max(0,A.nearSegment(point,core[0],core[1])-pad.drill/2));
+    let d=g&&!g.holeOnly?WaffleResolvedLand.distance(g,point,[g.x,g.y]):Infinity;
+    if(pad.drill>0){
+      const core=pad.slotLength>pad.drill?A.drillCore(pad,[pad.x,pad.y],pad.angle||0):null;
+      if(core?.length===2)d=Math.min(d,Math.max(0,A.nearSegment(point,core[0],core[1])-pad.drill/2));
+      else if(g?.holeOnly)d=Math.min(d,Math.max(0,gap(point,[pad.x,pad.y])-pad.drill/2));
     }
     return d;
   }

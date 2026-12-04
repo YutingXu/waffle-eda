@@ -178,6 +178,7 @@ details[open] > [data-hover=raised]:not([aria-expanded=false]) {background:var(-
 
 /* ---- Radio: a native radio in a row label, like the checkbox ----------------------------------- */
 /* .ui-radio draws its face in shell/ui/controls.css with the checkbox. */
+:is(.ui-checkbox-list) {display:grid;gap:var(--s-2);font-size:var(--fs-12);color:var(--ink)}
 :is(.ui-radio-row) {display:flex;align-items:center;gap:var(--s-6);min-block-size:var(--ctl-h)}
 :is(.ui-radio-group) {display:grid;gap:0;border:0;margin:0;padding:0;min-inline-size:0}
 :is(.ui-radio):focus-visible {outline:var(--focus-w) solid var(--focus);outline-offset:var(--s-2)}

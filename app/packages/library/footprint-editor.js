@@ -97,14 +97,29 @@ globalThis.WaffleFootprintEditor = (() => {
   // ------------------------------------------------------------------ geometry helpers
   function padContains(p, q, tol = 0) {
     const land = WafflePCBAppearance.padGeometry(p, "Top");
-    if (land && WaffleResolvedLand.distance(land, q, [land.x, land.y]) <= tol) return true;
-    if (p.drill > 0 && p.slotLength > p.drill) {
-      const core = A.drillCore(p, [p.x, p.y], p.angle || 0);
-      if (core.length === 2 && A.nearSegment(q, core[0], core[1]) - p.drill / 2 <= tol) return true;
+    if (land && !land.holeOnly && WaffleResolvedLand.distance(land, q, [land.x, land.y]) <= tol) return true;
+    if (p.drill > 0) {
+      if (p.slotLength > p.drill) {
+        const core = A.drillCore(p, [p.x, p.y], p.angle || 0);
+        if (core.length === 2 && A.nearSegment(q, core[0], core[1]) - p.drill / 2 <= tol) return true;
+      } else if (land?.holeOnly) {
+        if (Math.hypot(q[0] - p.x, q[1] - p.y) - p.drill / 2 <= tol) return true;
+      }
     }
     return false;
   }
   function padRectOf(p) {
+    const land = WafflePCBAppearance.padGeometry(p, "Top");
+    if (land?.holeOnly && p.drill > 0) {
+      const r = p.drill / 2;
+      const core = p.slotLength > p.drill ? A.drillCore(p, [p.x, p.y], p.angle || 0) : [[p.x, p.y]];
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const q of core) {
+        x0 = Math.min(x0, q[0] - r); y0 = Math.min(y0, q[1] - r);
+        x1 = Math.max(x1, q[0] + r); y1 = Math.max(y1, q[1] + r);
+      }
+      return [x0, y0, x1, y1];
+    }
     const a = Math.abs(Math.round((p.angle || 0) / 90)) % 2 === 1;
     const w = a ? p.h : p.w, h = a ? p.w : p.h;
     let x0 = p.x - w / 2, y0 = p.y - h / 2, x1 = p.x + w / 2, y1 = p.y + h / 2;
@@ -344,8 +359,9 @@ globalThis.WaffleFootprintEditor = (() => {
       const isSlot = p.drill > 0 && p.slotLength > p.drill;
       const holeOnly = p.holeOnly === true || (p.drill > 0 && p.drill >= Math.min(p.w, p.h) - 1e-5);
       if (isSlot && holeOnly) { box((p.angle || 0) + (p.slotAngle || 0), p.slotLength / 2, p.drill / 2); return; }
+      if (holeOnly && p.drill > 0) { box(p.angle || 0, p.drill / 2, p.drill / 2); return; }
       box(p.angle || 0, p.w / 2, p.h / 2);
-      if (isSlot && p.slotLength > Math.max(p.w, p.h)) box((p.angle || 0) + (p.slotAngle || 0), p.slotLength / 2, p.drill / 2);
+      if (isSlot && p.slotLength > Math.min(p.w, p.h)) box((p.angle || 0) + (p.slotAngle || 0), p.slotLength / 2, p.drill / 2);
     }
 
     // ---------------- arrays
@@ -621,10 +637,6 @@ globalThis.WaffleFootprintEditor = (() => {
       const padType = p => !(p.drill > 0) ? "smd" : p.plated === false ? "npth" : "th";
       const th = pads.every(p => p.drill > 0), smd = pads.every(p => !(p.drill > 0));
       const sameType = pads.every(p => padType(p) === padType(pads[0])) ? padType(pads[0]) : "";
-      const defaultSlot = p => {
-        const d = p.drill > 0 ? p.drill : .8, span = Math.max(p.w || 0, p.h || 0);
-        return span - .2 > d ? r6(Math.min(d * 2, span - .2)) : r6(d * 2);
-      };
       field(parent, "Shape", same("shape") || "", v => apply(p => { p.shape = v; if (v === "custom" && !p.poly) p.poly = [[-p.w / 2, -p.h / 2], [p.w / 2, -p.h / 2], [p.w / 2, p.h / 2], [0, p.h / 2 + p.h * .3], [-p.w / 2, p.h / 2]].map(q => q.map(r6)); }),
         {values: [["", "—"], ["round", "Round"], ["rect", "Rectangle"], ["roundrect", "Rounded rectangle"], ["oval", "Oval"], ["octagon", "Octagon"], ["custom", "Custom polygon"]]});
       if (pads.length === 1 && pads[0].shape === "custom") field(parent, "Polygon (x,y; …)", (pads[0].poly || []).map(q => q.join(",")).join("; "), v => {
@@ -664,10 +676,16 @@ globalThis.WaffleFootprintEditor = (() => {
           b.setAttribute("aria-pressed", String(val === shapeMode));
           b.onclick = () => {
             if (val === shapeMode) return;
+            const d = parent.ownerDocument || document;
+            const scope = parent.closest?.(".fe-props, dialog") || parent.parentNode || d;
+            const wasFocused = d.activeElement === b;
             apply(p => {
-              if (val === "slot") { if (!(p.slotLength > p.drill)) p.slotLength = defaultSlot(p); }
+              if (val === "slot") { if (!(p.slotLength > p.drill)) p.slotLength = WafflePCBAppearance.defaultSlotLength(p); }
               else { delete p.slotLength; delete p.slotAngle; }
             });
+            if (wasFocused && !b.isConnected) {
+              scope.querySelector?.(`[aria-label="Hole shape"] button[value="${val}"]`)?.focus?.({preventScroll: true});
+            }
           };
           seg.append(b);
         }
@@ -749,44 +767,12 @@ globalThis.WaffleFootprintEditor = (() => {
           n.append(ui.button("Number left→right, top→bottom", () => change(() => { const order = [...selection.pads].sort((i, j) => fp().pads[i].y - fp().pads[j].y || fp().pads[i].x - fp().pads[j].x); renumber(fp().pads, order, {start: fp().pads[order[0]].number}); }), "lib-mini"));
         }
       }
-      const isKeepoutShape = sh => !!sh && (sh.keepout === true || /^keep-?out/i.test(sh.layer || ""));
-      const renderKeepoutRestrictions = (parent, list) => {
-        const onToggle = (key, on) => change(() => {
-          const bit = A.keepoutBits[key];
-          for (const it of list) {
-            const cur = Number.isInteger(it.keepoutRestrictions) && it.keepoutRestrictions >= 0 && it.keepoutRestrictions <= 31 ? it.keepoutRestrictions : 31;
-            const next = on ? (cur | bit) : (cur & ~bit);
-            if (next === 31) delete it.keepoutRestrictions;
-            else it.keepoutRestrictions = next;
-          }
-        });
-        if (globalThis.WafflePCBDraw?.renderKeepoutRestrictions) {
-          const res = globalThis.WafflePCBDraw.renderKeepoutRestrictions(parent, list, onToggle, {doc: parent.ownerDocument});
-          res.row.classList.add("fe-field");
-          return;
-        }
-        const d = parent.ownerDocument || document;
-        const row = el("div", null, "ui-prop-row fe-field");
-        row.dataset.stacked = "";
-        const cap = el("span", "Restrictions"); cap.title = "Restrictions";
-        const box = el("div", null, "pcbdraw-ko-list");
-        box.setAttribute("role", "group"); box.setAttribute("aria-label", "Keep-out restrictions");
-        for (const [key, label] of [["track", "Tracks"], ["via", "Vias"], ["copper", "Copper pours"], ["smdPad", "SMD pads"], ["throughPad", "Through-hole pads"]]) {
-          const all = list.every(it => A.keepoutBlocks(it, key)), any = list.some(it => A.keepoutBlocks(it, key));
-          const lab = el("label", null, "ui-checkbox-row"), inp = el("input", null, "ui-checkbox");
-          inp.type = "checkbox"; inp.checked = all; inp.indeterminate = any && !all; inp.dataset.keepoutRestriction = key;
-          inp.onchange = () => {
-            const scope = parent.closest?.(".fe-props, dialog") || parent.parentNode || d;
-            const focused = d.activeElement === inp;
-            onToggle(key, inp.checked);
-            if (focused && !inp.isConnected) scope.querySelector?.(`[data-keepout-restriction="${key}"]`)?.focus?.({preventScroll: true});
-          };
-          lab.append(inp, el("span", label));
-          box.append(lab);
-        }
-        row.append(cap, box);
-        parent.append(row);
-      };
+      const renderKeepoutRestrictions = (parent, list) => WaffleNavCommon.renderKeepoutRestrictions(
+        parent,
+        list,
+        (key, on) => change(() => WafflePCBAppearance.toggleKeepoutBit(list, key, on)),
+        {doc: parent.ownerDocument, rowClass: "fe-field"}
+      );
       if (shapes.length === 1) {
         const sh = shapes[0], s = section(props, {path: sh.closed ? "Polygon" : "Line", circle: "Circle", text: "Text"}[sh.kind] || "Shape");
         field(s, "Layer", layerKey(sh), v => change(() => { const keep = {kind: sh.kind}; for (const k of ["style", "layer", "width"]) delete sh[k]; Object.assign(sh, layerShape(v), keep); if (sh.kind === "text" && v === "silk") sh.layer = "Silk"; }),
@@ -802,11 +788,11 @@ globalThis.WaffleFootprintEditor = (() => {
           field(pr, "Height", sh.size ?? .8, v => change(() => { sh.size = v; }), {number: true, min: .05}); field(pr, "Rotation °", sh.angle ?? 0, v => change(() => { sh.angle = v; }), {number:true,unit:"deg"});
           field(s, "Align", sh.align || "left", v => change(() => { sh.align = v; }), {values: ["left", "center", "right"]});
         }
-        if (isKeepoutShape(sh)) renderKeepoutRestrictions(s, [sh]);
+        if (WafflePCBAppearance.isKeepout(sh)) renderKeepoutRestrictions(s, [sh]);
       } else if (shapes.length > 1) {
         const s = section(props, shapes.length + " shapes");
         field(s, "Layer", "", v => v && change(() => shapes.forEach(sh => { for (const k of ["style", "layer", "width"]) delete sh[k]; Object.assign(sh, layerShape(v)); })), {values: [["", "—"], ...Object.entries(LAYERS).map(([k, l]) => [k, l.title])]});
-        if (shapes.every(isKeepoutShape)) renderKeepoutRestrictions(s, shapes);
+        if (shapes.every(WafflePCBAppearance.isKeepout)) renderKeepoutRestrictions(s, shapes);
       }
       if (!pads.length && !shapes.length) footprintProps();
       else if (!pads.length) quickAddSection();

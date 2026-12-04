@@ -424,6 +424,19 @@ console.log("PASS 2D layer palette; active copper and footprint draw order; exac
   vHit.invalidate(bSlot);
   assert.equal(vHit.hit(bSlot,mountDefs,[3.8,1],{layer:"Top"}),mountPart,"clicking near the overhanging end of a placed part's holeOnly slot selects the part");
   assert.equal(vHit.hit(bSlot,mountDefs,[5.0,1],{layer:"Top"}),null,"outside the placed part's holeOnly slot misses");
+
+  // Implicit holeOnly (drill >= min(w, h) without explicit holeOnly:true): never hit-tests against the invisible w x h copper land.
+  const implicitSlot = {id:"mh-imp-slot",kind:"pad",x:0,y:0,w:4,h:1,shape:"oval",layer:"Multi",drill:1,slotLength:3,slotAngle:90,plated:false};
+  bSlot.items = [implicitSlot];
+  vHit.invalidate(bSlot);
+  assert.equal(vHit.hit(bSlot,new Map(),[1.8,0],{layer:"Top"}),null,"implicit holeOnly 90-deg slot does NOT hit invisible w x h land at [1.8, 0]");
+  assert.equal(vHit.hit(bSlot,new Map(),[0,1.3],{layer:"Top"}),implicitSlot,"implicit holeOnly 90-deg slot hits along its vertical slot at [0, 1.3]");
+
+  const implicitRound = {id:"mh-imp-round",kind:"pad",x:0,y:0,w:4,h:1,shape:"rect",layer:"Multi",drill:1,plated:false};
+  bSlot.items = [implicitRound];
+  vHit.invalidate(bSlot);
+  assert.equal(vHit.hit(bSlot,new Map(),[1.8,0],{layer:"Top"}),null,"implicit holeOnly round pad does NOT hit invisible w x h land at [1.8, 0]");
+  assert.equal(vHit.hit(bSlot,new Map(),[0.3,0],{layer:"Top"}),implicitRound,"implicit holeOnly round pad hits inside its drill disc");
   console.log("PASS 2D slot rendering: padGeometry cache, plated vs NPTH drillEdge, mirrored capsule alignment, batch fallthrough, holeOnly hit.");
 }
 const flag=process.argv.indexOf("--fixtures");

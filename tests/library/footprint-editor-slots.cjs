@@ -194,6 +194,19 @@ const setCheck = (el, checked) => { assert.ok(el, "missing checkbox"); el.checke
   const rv = F.padRectOf(slotV);
   assert.ok(Math.abs(rv[0] + .5) < 1e-6 && Math.abs(rv[1] + 2) < 1e-6 && Math.abs(rv[2] - .5) < 1e-6 && Math.abs(rv[3] - 2) < 1e-6,
     "padRectOf expands to rotated slot length");
+
+  // Implicit holeOnly (drill >= min(w, h), no holeOnly:true): never hit-tests or bounds against the invisible w x h land.
+  const implicitSlot = {number: "", x: 0, y: 0, w: 4, h: 1, drill: 1, slotLength: 3, slotAngle: 90, plated: false};
+  assert.equal(F.padContains(implicitSlot, [1.8, 0]), false, "implicit holeOnly 90-deg slot misses invisible w x h land at [1.8, 0]");
+  assert.equal(F.padContains(implicitSlot, [0, 1.3]), true, "implicit holeOnly 90-deg slot hits along vertical slot");
+  const ri = F.padRectOf(implicitSlot);
+  assert.ok(Math.abs(ri[0] + .5) < 1e-6 && Math.abs(ri[1] + 1.5) < 1e-6 && Math.abs(ri[2] - .5) < 1e-6 && Math.abs(ri[3] - 1.5) < 1e-6,
+    "padRectOf bounds implicit holeOnly slot strictly by slot capsule");
+
+  const implicitRound = {number: "", x: 0, y: 0, w: 4, h: 1, drill: 1, plated: false};
+  assert.equal(F.padContains(implicitRound, [1.8, 0]), false, "implicit holeOnly round pad misses invisible w x h land at [1.8, 0]");
+  assert.equal(F.padContains(implicitRound, [.3, 0]), true, "implicit holeOnly round pad hits inside drill disc");
+  assert.deepEqual(F.padRectOf(implicitRound), [-.5, -.5, .5, .5], "padRectOf bounds implicit holeOnly round pad by drill disc");
 }
 
 // ---------------- 2. Footprint Editor UI: NPTH detection, TH->NPTH preservation, Plated switch,
@@ -408,6 +421,14 @@ const setCheck = (el, checked) => { assert.ok(el, "missing checkbox"); el.checke
   WafflePCBDraw.inspectTool(panel);
   assert.equal(inp("Plated"), null, "Place Pad hides Plated when drill === 0");
   assert.equal(seg("round"), null, "Place Pad hides Hole shape when drill === 0");
+  assert.equal(WafflePCBDraw.prefs.pad.layer, "Top", "Place Pad drill=0 resets layer from Multi to Top via padDimensions");
+
+  // Place Pad tool clamps Hole <= min(w, h) via padDimensions.
+  setVal(inp("X size (mm)"), "1.2");
+  setVal(inp("Y size (mm)"), "1.2");
+  setVal(inp("Hole (0 = SMD) (mm)"), "2.0");
+  assert.equal(WafflePCBDraw.prefs.pad.drill, 1.2, "Place Pad clamps drill to min(w, h)");
+  assert.equal(WafflePCBDraw.prefs.pad.layer, "Multi", "Place Pad drill>0 sets layer to Multi");
 
   assert.doesNotThrow(() => A.validate(JSON.parse(JSON.stringify(proj))));
 }

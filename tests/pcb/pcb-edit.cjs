@@ -1009,6 +1009,30 @@ for (const [end, from] of [[[9.7, 10], [5, 10]], [[10, 10.3], [5, 10.3]]]) {
     assert.equal(maskGroupRequested, false, "legacy track keepout does not open copper Mask expansion group");
     assert.equal(singleSec.all(n => n.getAttribute?.("aria-label") === "Net").length, 0, "legacy track keepout has no Net field");
     assert.equal(singleSec.all(n => n.getAttribute?.("aria-label") === "Locked").length, 1, "legacy track keepout keeps Locked switch");
+
+    // Multi-select cutout polygons: omit Net and include "Multi" in Layer choices.
+    const c1 = {id: "cut1", kind: "polygon", cutout: true, layer: "Top", closed: true, width: 0, points: [[0, 0], [4, 0], [4, 4], [0, 4]]};
+    const c2 = {id: "cut2", kind: "polygon", cutout: true, layer: "Multi", closed: true, width: 0, points: [[6, 0], [10, 0], [10, 4], [6, 4]]};
+    const p1 = {id: "pour1", kind: "polygon", layer: "Top", net: "GND", closed: true, width: 0, points: [[0, 6], [10, 6], [10, 10], [0, 10]]};
+    d.items.push(c1, c2, p1);
+    const cutInfo = E.sharedFields(d, ["cut1", "cut2"]);
+    assert.deepEqual(cutInfo.fields.map(f => f.key), ["layer", "locked"], "all-cutout polygon selection omits Net");
+    assert.equal(cutInfo.fields.find(f => f.key === "layer").type, "cutoutlayer");
+    sel = new Set(["cut1", "cut2"]);
+    const cutPanel = docDom.createElement("div");
+    inspector.inspectMulti(cutPanel, docDom.createElement("section"));
+    assert.equal(cutPanel.all(n => n.getAttribute?.("aria-label") === "Net").length, 0, "cutout multi-select hides Net");
+    const cutLayerSel = cutPanel.all(n => n.tagName === "SELECT" && n.getAttribute?.("aria-label") === "Layer")[0];
+    assert.ok(cutLayerSel, "cutout multi-select renders Layer select");
+    assert.ok(cutLayerSel.children.some(o => o.value === "Multi"), "cutout Layer choices include Multi");
+    E.applyField(d, proj, ["cut1", "cut2"], "layer", "Multi", defs);
+    assert.deepEqual([c1.layer, c2.layer], ["Multi", "Multi"]);
+    // Mixed pour + cutout selection keeps Net scoped to pours and does not pollute cutouts.
+    const mixPoly = E.sharedFields(d, ["cut1", "pour1"]);
+    assert.equal(mixPoly.fields.find(f => f.key === "net").value, "GND", "mixed pour+cutout Net reads pour net");
+    E.applyField(d, proj, ["cut1", "pour1"], "net", "VCC", defs);
+    assert.equal(p1.net, "VCC");
+    assert.equal(c1.net, undefined, "applyField net skips cutout polygons");
   } finally {
     for (const k of ["document", "Option", "WaffleNavHost"]) if (savedDom[k] === undefined) delete globalThis[k]; else globalThis[k] = savedDom[k];
   }

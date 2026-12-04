@@ -229,7 +229,7 @@ globalThis.WafflePCBEdit = (() => {
   const SCH_KINDS = [["parts", "Components"], ["wires", "Wires"], ["buses", "Buses"], ["labels", "Net Labels"], ["ports", "Ports"],
     ["power", "Power Ports"], ["sheets", "Sheet Symbols"], ["text", "Texts"], ["graphics", "Drawing"], ["other", "Other"]];
   const copperName = l => l === "Top" || l === "Bottom" || /^Inner \d+$/.test(l || "");
-  const isKeepout = i => !!i && (i.keepout === true || i.layer === "Keepout" || /^keep-?out/i.test(i.layer || "")) && i.kind !== "part";
+  const isKeepout = i => globalThis.WafflePCBAppearance.isKeepout(i);
   function kindOf(i, docKind = "pcb") {
     if (docKind === "schematic") switch (i?.kind) {
       case "part": return "parts"; case "wire": return "wires"; case "bus": case "busentry": return "buses";
@@ -297,6 +297,13 @@ globalThis.WafflePCBEdit = (() => {
     out.push(["locked", "Locked", "bool"]);
     return out;
   }
+  function polygonSharedDefs(items) {
+    const allCutout = items.every(i => i.cutout);
+    const out = [["layer", "Layer", allCutout ? "cutoutlayer" : "layer"]];
+    if (!allCutout) out.push(["net", "Net", "text"]);
+    out.push(["locked", "Locked", "bool"]);
+    return out;
+  }
   /** Kinds in the selection and, when they share one kind, the shared fields (VARIES when mixed). */
   function sharedFields(doc, ids) {
     const s = ids instanceof Set ? ids : new Set(ids), items = doc.items.filter(i => s.has(i.id)), kinds = new Map();
@@ -304,11 +311,12 @@ globalThis.WafflePCBEdit = (() => {
     const allKeepout = doc?.kind !== "schematic" && items.length > 0 && items.every(isKeepout);
     if (kinds.size !== 1 && !allKeepout) return {kinds, kind: null, items, fields: []};
     const kind = kinds.size === 1 ? items[0].kind : "keepout";
-    const defs = allKeepout ? keepoutSharedDefs(items) : kind === "pad" ? padSharedDefs(items) : (FIELDS[kind] || [["locked", "Locked", "bool"]]);
+    const defs = allKeepout ? keepoutSharedDefs(items) : kind === "pad" ? padSharedDefs(items) : kind === "polygon" ? polygonSharedDefs(items) : (FIELDS[kind] || [["locked", "Locked", "bool"]]);
     const fields = defs.map(([key, label, type]) => {
       const scope = allKeepout && key === "width" ? items.filter(i => !i.fill)
         : kind === "pad" && (key === "plated" || key === "slotLength") ? items.filter(i => i.drill > 0)
         : kind === "pad" && key === "slotAngle" ? items.filter(i => i.drill > 0 && i.slotLength > i.drill)
+        : kind === "polygon" && key === "net" ? items.filter(i => !i.cutout)
         : items;
       const first = read(scope[0], key), same = scope.every(i => { const v = read(i, key); return v === first || typeof v === "number" && Math.abs(v - first) < 1e-9; });
       return {key, label, type, value: same ? first : VARIES};
@@ -369,7 +377,7 @@ globalThis.WafflePCBEdit = (() => {
       if ((key === "slotLength" || key === "slotAngle") && i.kind === "pad") {
         if (!(i.drill > 0)) continue;
         const next = A().padDimensions(i, key, value);
-        for (const f of ["drill", "layer", "slotLength", "slotAngle", "holeOnly", "plated"]) {
+        for (const f of globalThis.WafflePCBAppearance.PAD_DIM_FIELDS) {
           if (Object.hasOwn(next, f)) i[f] = next[f]; else delete i[f];
         }
         n++; continue;
@@ -384,6 +392,7 @@ globalThis.WafflePCBEdit = (() => {
         n++; continue;
       }
       if (key === "width" && isKeepout(i) && i.fill) continue;
+      if (key === "net" && i.kind === "polygon" && i.cutout) continue;
       if (key === "net" && !value) { delete i.net; n++; continue; }
       // A plane pour takes its new layer's internal plane number, or turns positive off a plane layer.
       const PP = key === "layer" && i.kind === "polygon" && i.powerPlane ? globalThis.WafflePolygonPour : null;
