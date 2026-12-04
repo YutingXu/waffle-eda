@@ -273,6 +273,17 @@ COMMANDS = {
                          "track's Width rule is refused for that track.", "edit", ("router", "diffpair"),
                          dict(SEL, mode={"enum": ["walkaround", "push", "hug", "stop", "ignore"]}, width=MM(0.01, 20),
                               push_vias=dict(BOOL, description="Let push and hug modes move vias (default true, as Preferences › Routing)."))),
+    "slide_track": cmd("Slide one segment of a routed track along its normal, keeping it connected (the editor's drag of a track segment): neighbouring "
+                       "segments lengthen or shorten, an end on a pad or via stays and a jog joins it, tracks ending on the segment follow. Walkaround "
+                       "and stop hold at the last clear offset, push and hug shove other-net copper, ignore allows violations; the board edge, keep-outs "
+                       "and locked copper always stop it. Returns what moved, what was pushed and whether (and why) it stopped short. Arc, differential "
+                       "pair, length-tuning and locked tracks are refused.", "edit", ("router", "diffpair"),
+                       dict(document_id=DOC, track=S(description="Track ID."), segment={"type": "integer", "minimum": 0, "maximum": 100000},
+                            at={"type": "array", "items": MM(-10000, 10000), "minItems": 2, "maxItems": 2, "description": "[x, y] mm on the track: picks the nearest segment."},
+                            offset=MM(-1000, 1000, description="Distance in mm along the segment's normal (left of its direction)."),
+                            to={"type": "array", "items": MM(-10000, 10000), "minItems": 2, "maxItems": 2, "description": "[x, y] mm the segment's line should pass through."},
+                            mode={"enum": ["walkaround", "push", "hug", "stop", "ignore"]},
+                            push_vias=dict(BOOL, description="Let push and hug modes move vias (default true, as Preferences › Routing).")), ["track"]),
     "route_tabs": cmd("Tabbed routing: add T or trapezoid tabs along the given tracks.", "edit", ("router",),
                       dict(SEL, shape={"enum": ["T", "trapezoid"]}, side={"enum": ["inner", "outer", "both"]}, pitch=MM(0.01, 100),
                            tab_width=MM(0.01, 100), tab_length=MM(0.01, 100))),
@@ -434,6 +445,8 @@ COVERAGE = {
     "length-tune-phase": (C, "length_tune"), "phase-tune-static": (C, "length_tune"), "length-key": I(CURSOR),
     "diffpair-retrace": (C, "diffpair_retrace"), "diffpair-gloss": (C, "diffpair_gloss"), "route-tabs": (C, "route_tabs"),
     "route-gloss": (C, "route_gloss"), "route-retrace": (C, "route_retrace"),
+    "route-corridor": (T, "route_connection"),
+    "route-follow": I(LIVE_ROUTE),
     "route-tabs-trapezoid": (C, "route_tabs"), "drag-reroute-toggle": I(PREF), "autoroute": (T, "autoroute"), "autoroute-all": (T, "autoroute"),
     "autoroute-net": (T, "autoroute"), "autoroute-connection": (T, "route_connection"), "autoroute-component": (T, "autoroute"),
     "autoroute-area": (T, "autoroute"), "fanout": (T, "fanout"), "length": (T, "matched_length_report"),

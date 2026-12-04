@@ -562,6 +562,32 @@ globalThis.WaffleRouteFeel = (() => {
     try { globalThis.WafflePref?.set?.("routing.glossEffort", next); } catch { /* storage */ }
     return "Gloss on finish: " + GLOSS_NAMES[next];
   }
+  // ---------------------------------------------------------------- route corridor (editor.js route-corridor, mcp route_connection)
+  // The corridor (router.js o.corridor) a room or a closed shape gives. {room}: a room's id or name. {ids}: a
+  // selection, either one closed graphic or region, or objects that all lie in one room (WaffleRooms.roomFor).
+  // {point}: the room under a clicked point. Returns {points, room | item, name}, or {message} saying what to select.
+  const closedShape = i => i?.kind === "graphic" && !i.dimension && Array.isArray(i.points) && i.points.length >= 3 && !!(i.closed || i.fill);
+  function corridorOf(board, o = {}) {
+    const R = globalThis.WaffleRooms, rooms = R ? R.list(board) : Array.isArray(board?.rooms) ? board.rooms : [];
+    const room = r => ({points: r.points.map(p => [p[0], p[1]]), room: r.id, name: "room " + r.name});
+    if (o.room != null) { const r = rooms.find(q => q.id === o.room) || rooms.find(q => q.name === o.room); return r ? room(r) : {message: "This board has no room " + o.room + "."}; }
+    if (o.point) { const r = R?.roomFor(board, {point: o.point}); return r ? room(r) : {message: "No room there."}; }
+    const ids = new Set(o.ids || []), chosen = (board?.items || []).filter(i => ids.has(i.id));
+    if (chosen.length === 1 && closedShape(chosen[0])) {
+      const s = chosen[0], pts = globalThis.WaffleGeometryCurves?.pathPoints(s, .01) || s.points;
+      return {points: pts.map(p => [p[0], p[1]]), item: s.id, name: s.fill ? "region" : "closed shape"};
+    }
+    const found = R && chosen.length ? [...new Set(chosen.map(i => R.roomFor(board, {selection: [i.id]})))] : [];
+    if (found.length === 1 && found[0]) return room(found[0]);
+    return {message: found.length > 1 && !found.includes(null) ? "The selection lies in more than one room. Select objects of one room." :
+      "Select a room's components, or one closed shape or region, to route in."};
+  }
+  // 5 while routing (Altium's Follow Mouse Trail): the head follows the path the cursor took rather than the
+  // shortest way to it. Per route; it starts off.
+  function followKey(session) {
+    if (!session?.toggleFollow) return session ? "Following the cursor applies to single-track routing." : "Start a route, then press 5 to follow the cursor.";
+    return session.toggleFollow() ? "Follow the cursor: on. The route follows the path you move along." : "Follow the cursor: off. The route takes the shortest way to the cursor.";
+  }
   // Timing Vision's live numbers while routing (timing-vision.js hands them over instead of a pop-up).
   function timing(m) {
     const t = !m ? "" : m.bar || !/no target/.test(m.lines?.[1] || "") ? m.lines?.[0] || "" : (m.lines?.[1] || "").replace(/ · no target$/, "");
@@ -575,6 +601,9 @@ globalThis.WaffleRouteFeel = (() => {
     const arc = /arc$/.test(r.corner || "") ? arcRadius() : null;
     const parts = [r.modeName, (r.cornerName || "") + (arc != null ? " R" + len(arc) : ""), r.width != null ? len(r.width) : "", r.layer, r.length != null ? "Length " + len(r.length) : ""];
     if (r.skew != null) parts.push("Skew " + len(r.skew) + (r.uncoupledOk === false ? " · uncoupled too long" : ""));
+    if (r.follow) parts.push("Following the cursor");
+    if (r.corridor) parts.push(r.corridor === "outside" ? "Outside the corridor" : "In corridor");
+    if (r.glossCapped) parts.push("Strong gloss stays weak on followed legs");
     if (r.status === "blocked") parts.push("Blocked"); else if (r.status === "violation") parts.push("Violation");
     if (r.notes?.length) parts.push(...r.notes);
     if (r.transition && r.transition !== "mitered") parts.push(r.transitionName || r.transition);
@@ -942,6 +971,6 @@ globalThis.WaffleRouteFeel = (() => {
   // For tests and probes.
   function debug() { return {anims: S.anims.size, flashes: S.flashes.length, rings: S.rings.length, gloss: !!S.gloss, halo: S.halo.a, conflict: S.conflict.a, snap: {...S.snap}, glyph: {...S.glyph}, routing: S.routing, tip: S.tip && {...S.tip}}; }
 
-  return Object.freeze({snap, frame, paint, committed, spaceAction, status, start, routeOptions, editTracks, arcKey, glossKey, arcRadius, timing, motionOK, fadesOK, level, tokens, debug, pref, pairOffer: offer, declarePair,
+  return Object.freeze({snap, frame, paint, committed, spaceAction, status, start, routeOptions, editTracks, arcKey, glossKey, followKey, corridorOf, arcRadius, timing, motionOK, fadesOK, level, tokens, debug, pref, pairOffer: offer, declarePair,
     interpolate: (from, to, k) => mixPts(pairs(from, to), easeOut(k)), CORNER_NAMES, GLYPH_PATH});
 })();

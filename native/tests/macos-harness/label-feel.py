@@ -50,7 +50,7 @@ def gpu_work(step):
         if type(retained) is not int or not 0 <= retained <= work["frames"]:
             return None
         work["retainedFrames"] = retained
-    for key in ("textSliceRows", "wideSliceRows", "textSliceWorkMs", "wideSliceWorkMs"):
+    for key in ("settleWorkMs", "wideWorkMs"):
         if key in step["before"] or key in step["after"]:
             value = counters.get(key)
             if value is None or not math.isfinite(value) or value < 0:
