@@ -22,6 +22,14 @@ function setup(seed) {
   let uid = 0;
   const id = p => p + "y" + (++uid), kinds = k => doc.items.filter(i => i.kind === k);
   doc.items.push({id: id("g"), kind: "graphic", layer: "Top Silk", width: .15, points: [[1, 1], [4, 1]]});
+  // Two schematic sheets whose parts some board parts are linked to: a sheet is a class of its parts.
+  const refs = new Map(kinds("part").map(p => [p, p.ref]));
+  kinds("part").forEach((p, k) => { if (k % 3 === 0) p.link = "L" + (k % 5); });
+  for (const [name, links] of [["Supply sheet", ["L0", "L1", "L2"]], ["Logic sheet", ["L3", "L4", "L8"]]]) {
+    const sheet = Waffle.sheet("schematic", name);
+    sheet.items.push(...links.map(l => ({id: id("s"), kind: "part", ref: "S" + l, def: kinds("part")[0]?.def, link: l, x: 0, y: 0})));
+    project.documents.push(sheet);
+  }
   U.reset(); U.touch(project); U.sync(project);
   const history = [], future = [];
   const ops = [...B.operations(S, r),
@@ -33,6 +41,8 @@ function setup(seed) {
     ["graphic layer", () => { const g = pick(r, kinds("graphic")); if (!g) return undefined; g.layer = pick(r, ["Mechanical 3", "Bottom Silk", "Keepout", "Top"]); }],
     ["many", () => { for (let k = 0; k < 10; k++) { const t = pick(r, kinds("track")); t.net = pick(r, NETS); t.layer = pick(r, ["Top", "Bottom", "Inner 1"]); } }],
     ["move part", () => { const p = pick(r, kinds("part")); p.x += 1 + r(); p.angle = pick(r, [0, 90, 180, 270]); }],
+    ["link a part to another sheet's part, or to none", () => { const p = pick(r, kinds("part")); p.link = pick(r, ["L0", "L3", "L8", "L9", ""]); }],
+    ["take a part's designator away, or give it back", () => { const p = pick(r, kinds("part")); p.ref = p.ref ? "" : refs.get(p) || "Q" + (++uid); }],
     ["part parameter class", () => { const p = pick(r, kinds("part")); p.parameters = {...p.parameters, "Component Class": pick(r, ["Analog", "Power", "Analog, Fast"])}; }],
     ["outline", () => { doc.outline = [[0, 0], [60 + r(), 0], [60, 40], [0, 40]]; }],
     ["refill", () => { doc.pcbDrawing = {...doc.pcbDrawing, pours: [{polygon: "p", net: "GND", layer: "Top", bounds: [0, 0, 1, 1], count: Math.floor(r() * 9), data: "x"}]}; }],
