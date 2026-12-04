@@ -355,7 +355,7 @@
   function toggleUnits(){
     const next=unit()==="mil"?"mm":"mil";
     if(next==="mil")project.units="mil";else delete project.units;
-    change();if(pointer)showCoords(pointer);
+    change({touched:{fields:["units"]}});if(pointer)showCoords(pointer);
     info("Units "+(next==="mil"?"mils":"millimetres")+" · "+gridText());
   }
   const gridText=()=>"Snap grid "+len(doc().grid);
@@ -860,7 +860,7 @@
   function hintOf(t,d,s){
     if(typeof t==="function")t=t();
     if(!t||!s)return;
-    const scopes=Array.isArray(t)&&t.some(h=>h&&!h.kind&&(h.doc?.items||h.library===true));
+    const scopes=Array.isArray(t)&&t.some(h=>h&&!h.kind&&(h.doc?.items||h.library===true||h.fields));
     if(scopes)return s.library?[...t,{library:true}]:t;
     return {doc:d,items:t,library:s.library};
   }
@@ -1315,11 +1315,13 @@
       return;
     }
     checkpoint();
-    doc().items.push(pcb()?{id:uid(),kind:"track",points:chain,width:routeWidth,layer,net:routeNet}:{id:uid(),kind:"wire",points:chain});
-    if(!pcb())globalThis.WafflePrefs?.junctions?.(doc(),doc().items.at(-1));
+    const made=pcb()?{id:uid(),kind:"track",points:chain,width:routeWidth,layer,net:routeNet}:{id:uid(),kind:"wire",points:chain};
+    doc().items.push(made);
+    // (A wire may gain junctions where it meets others: they are added with it.)
+    const added=[made,...(pcb()?[]:globalThis.WafflePrefs?.junctions?.(doc(),made)||[])];
     chain=[];routeNet="";
     if(wireAtCursor){const at=pointer;resetTools();pointer=at;}
-    change();
+    change({touched:{doc:doc(),items:added}});
     info(pcb()?"Track placed":"Wire placed");
   }
   function clickTool(p,opts){
@@ -1360,7 +1362,7 @@
     if(pcb()&&(routing()||tool==="via")&&!layer){info("Show a copper layer to route or place a via.");return;}
     if(tool==="place"&&pending){if(schPlacementClicks){schPlacementClicks.push({at:p,angle:ghostAngle,amend:!!opts?.amend});return;}if(focusedPart&&doc().items.some(i=>i.kind==="part"&&i.ref===focusedPart.ref)){info(focusedPart.ref+" already exists on this board.");return;}checkpoint(undefined,undefined,undefined,!!opts?.amend);const part=A.instantiate(project,pending,p,ghostAngle,focusedPart),repeat=!pcb()&&!focusedPart&&globalThis.WaffleSchPlace;if(repeat)WaffleSchPlace.decorate(part,pending,project);
       if(pcb()&&focusedPart){const sd=project.documents.find(d=>d.items.includes(focusedPart));if(sd){const n=globalThis.WaffleHierarchy?WaffleHierarchy.sheetNets(project,sd,defs):A.connectivity(sd,defs);for(const pad of A.pins(part,pending,"pcb"))part.pinNets[pad.number]=n.byPin.get(focusedPart.id+"/"+pad.number)||"";}}
-      doc().items.push(part);pcbEdit?.commitGhost(part);if(repeat){change();info(part.ref+" placed. Click to place "+WaffleSchPlace.ghostPart(pending,project).ref+"; Tab edits, Escape or right-click ends.");return;}resetTools();single(part.id);change();info(part.ref+" placed");}
+      doc().items.push(part);pcbEdit?.commitGhost(part);const placed={doc:doc(),items:[part],library:true};if(repeat){change({touched:placed});info(part.ref+" placed. Click to place "+WaffleSchPlace.ghostPart(pending,project).ref+"; Tab edits, Escape or right-click ends.");return;}resetTools();single(part.id);change({touched:placed});info(part.ref+" placed");}
     else if(routeArm)routeArm.anchor??={point:pointer||p,revision,layer};
     else if(useRouter())routerClick(p);
     else if(tool==="route"){const n=netAt(p);if(chain.length){if(pcb()&&n.net&&routeNet&&routeNet!==n.net){info("This terminal belongs to "+n.net+".");return;}if(!routeNet&&pcb())routeNet=n.net;
@@ -1381,7 +1383,8 @@
         promptValue(board?"Board text":"Net name",board?"Text":"SIGNAL",text=>{
           // Text follows the current non-signal layer, except keep-out layers: an item there is a keep-out.
           const textLayer=board?(layer&&layer!=="Multi"&&!isCopperLayer(layer)&&!/^keep-?out/i.test(layer)?layer:"Silk"):undefined;
-          if(project===owner&&doc()===target)edit(()=>target.items.push({id:uid(),kind:board?"label":"netlabel",x:p[0],y:p[1],text,...(board?{layer:textLayer,size:1}:{})}));
+          const made={id:uid(),kind:board?"label":"netlabel",x:p[0],y:p[1],text,...(board?{layer:textLayer,size:1}:{})};
+          if(project===owner&&doc()===target)edit(()=>target.items.push(made),undefined,[made]);
         });
       };
       if(!board||!lazyRetry("place-board-text","WafflePCBText",prompt))prompt();
@@ -2458,12 +2461,13 @@
         // G steps up through the presets of the current unit; Shift+G steps down.
         const sizes=U.presets(unit(),doc().kind),g=doc().grid;
         const next=param===-1?[...sizes].reverse().find(n=>n<g-1e-9)??sizes.at(-1):sizes.find(n=>n>g+1e-9)??sizes[0];
-        edit(()=>{doc().grid=next;});info(gridText());return;}
+        edit(()=>{doc().grid=next;},undefined,[{doc:doc(),items:[],fields:["grid"]}]);info(gridText());return;}
       case "grid-picker":case "grid-custom":{
         const d=doc(),target={scope:"document",documentId:d.id,path:["grid"]};
         WaffleEditorKeys.gridPicker(d.grid,action==="grid-custom",(value,entry)=>{
           const fields=globalThis.WaffleNumericFields;
-          if(value!==d.grid || entry || fields?.stored(project,target))edit(()=>{d.grid=value;fields?.remember(project,target,entry);});
+          // The grid, and what was typed for it (kept with the document or the project).
+          if(value!==d.grid || entry || fields?.stored(project,target))edit(()=>{d.grid=value;fields?.remember(project,target,entry);},undefined,[{doc:d,items:[],fields:true},{fields:true}]);
           info(gridText());
         },{unit:unit(),kind:d.kind,target});return;}
       case "layer-controls":if(pcb()){WafflePCBLayerBar.controls();syncTools();}return;

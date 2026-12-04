@@ -173,7 +173,7 @@ globalThis.WaffleSchObjectTools = (() => {
     }
     return null;
   }
-  function push(item) {ctx.edit(() => ctx.doc().items.push(item)); return item;}
+  function push(item) {ctx.edit(() => ctx.doc().items.push(item), undefined, [item]); return item;}
   async function click(p) {
     if (!state) return;
     const s = state, o = s.opts, P = s.points, doc = ctx.doc();

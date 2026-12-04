@@ -517,10 +517,10 @@ globalThis.WaffleBoardShapeUI = (() => {
           if (ctx.currentProject && ctx.currentProject() !== project || live() !== target) throw Error("The target board changed. Import the drawing again.");
           const added = r.model.documents[0];
           if (kind === "shape") {
-            ctx.edit(() => apply(target, globalThis.WaffleBoardShape.fresh(added), "dxf"));
+            ctx.edit(() => apply(target, globalThis.WaffleBoardShape.fresh(added), "dxf"), undefined, [{doc: target, items: [], fields: true}]);
             done("Board shape imported from " + st.name + ". " + summaryText(current(target), u) + ".");
           } else {
-            ctx.edit(() => { for (const item of added.items) target.items.push(item); });
+            ctx.edit(() => { for (const item of added.items) target.items.push(item); }, undefined, [{doc: target, items: added.items}]);
             done("Imported " + added.items.length + " graphics onto " + st.target + ".");
           }
           await globalThis.WaffleNavHost.showImportReport(r, [target.id], [st.name]);

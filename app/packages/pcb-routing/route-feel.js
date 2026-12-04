@@ -877,7 +877,9 @@ globalThis.WaffleRouteFeel = (() => {
 
   // Applies a plan as one undo step. False when the editor refused the edit (a read-only revision, a
   // locked document): its guard has said why, so the caller reports nothing.
-  const applied = (host, doc, plan) => host.edit(() => WaffleRouter.apply(doc, plan)) !== false;
+  // The plan names what it changes and removes; what it adds joins the end of the list.
+  const planned = (doc, plan) => [{doc, items: [...(plan?.modify || []).map(m => m.id), ...(plan?.remove || [])].filter(id => typeof id === "string")}];
+  const applied = (host, doc, plan) => host.edit(() => WaffleRouter.apply(doc, plan), undefined, planned(doc, plan)) !== false;
 
   // Post-route commands share the same first-use gate as the interactive router.
   function trackOptions(host) {

@@ -1715,7 +1715,7 @@ globalThis.WaffleBusRoute = (() => {
     let out;
     try { out = reroutePlan(d, host.defs(), rec); } catch (e) { host.info("Re-route bus: " + e.message + " The bus is unchanged."); return; }
     const plan = {add: out.r.plan.add, remove: out.remove, modify: out.r.plan.modify};
-    host.edit(() => RT().apply(d, plan)); RT().invalidate?.(d);
+    host.edit(() => RT().apply(d, plan), undefined, [{doc: d, items: [...(plan.modify || []).map(m => m.id), ...(plan.remove || [])].filter(id => typeof id === "string")}]); RT().invalidate?.(d);
     rec.ids = plan.add.map(i => i.id); rec.hops = out.r.hops;
     rec.sig = padSig(rec, laneInventory(d, host.defs(), rec.nets, {project: host.project?.()}).ends);
     host.info("Bus re-routed from its pads' new positions: " + out.r.tracks + " tracks, " + out.r.vias + " vias" + (out.r.done ? "." : " (unfinished, as before).") + " Tune Bus Group matches the lengths again.");

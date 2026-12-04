@@ -87,7 +87,9 @@ globalThis.WaffleImportRules = (() => {
   // Converts every pending board in one undo step. Returns the rows to show.
   function use(host, list) {
     const project = host.project(), done = [];
-    host.edit(() => {for (const x of list) done.push({...x, ...apply(x.doc, project, host.defs())});});
+    // Each board's fields and the project's rule book: no object's content.
+    host.edit(() => {for (const x of list) done.push({...x, ...apply(x.doc, project, host.defs())});}, undefined,
+      [...list.map(x => ({doc: x.doc, items: [], fields: true})), {fields: true}]);
     const skipped = done.reduce((n, x) => n + x.total - x.converted, 0);
     host.info("Using the board's design rules: " + done.map(x => x.converted + " of " + x.total + " converted").join(", ") +
       (skipped ? " · " + plural(skipped, "record") + " without a Waffle equivalent (Design › Rules › Altium Source Rules)" : ""));
