@@ -375,21 +375,36 @@ async function supersededManualOffline(page) {
   assert.deepEqual({out:r.out, after:r.after, status:r.status}, {out:null, after:0, status:null}, "the superseded run's findings are withdrawn");
 }
 
-// A page whose board worker cannot start checks on the editor thread.
-async function workerless(browser) {
-  const fixture = async () => {
+// A page whose board worker cannot start never checks on the editor thread: Manual and Online DRC are
+// reported as unavailable while the editor keeps taking edits, and each new request tries the worker again.
+async function workerUnavailable(browser) {
+  const setup = async () => {
     const h = WaffleNavHost, p = Waffle.project("No worker", []);
     p.documents = [{...Waffle.sheet("pcb","No worker"),id:"nw",outline:[[-2,-2],[12,-2],[12,12],[-2,12]],
       items:[{id:"a",kind:"track",layer:"Top",net:"A",width:.2,points:[[0,0],[10,0]]},
         {id:"b",kind:"track",layer:"Top",net:"B",width:.1,points:[[0,.05],[10,.05]]},
         {id:"v",kind:"via",layer:"Multi",net:"A",x:5,y:3,diameter:.3,drill:.25}]}];
-    await WaffleLazy.need(["WaffleDRCView", "WaffleDRC", "WaffleMessages", "WaffleEditorWorkflows"]);
+    const engines = [["WaffleRules",["drc"]],["WaffleDRC",["batch"]],["WaffleDRCFixes",["checks","online","augment"]],["WaffleDRCPours",["verify","steps"]]];
+    await WaffleLazy.need(["WaffleDRCView", "WaffleMessages", "WaffleEditorWorkflows",
+      ...engines.map(([name]) => name).filter(name => !globalThis[name] && WaffleLazy.modules().includes(name))]);
+    // Any rule engine executing in the editor from here on is recorded and fails.
+    const local = window.localRuleRuns = [];
+    for (const [name, methods] of engines) if (globalThis[name]) globalThis[name] = {...globalThis[name],
+      ...Object.fromEntries(methods.map(m => [m, () => {local.push(name+"."+m); throw Error("Rule evaluation ran in the editor");}]))};
     await h.replaceProject(p,{force:true,dirty:false});
-    const key = v => [v.type, v.ruleId, v.id, v.otherId].join("|");
-    const manual = await WaffleDRCView.run();
-    const macro = (await WaffleButter.run("butter.macros.check-design-rules", {})).result;
-    return {manual:manual && manual.violations.map(key).sort(), total:manual?.total, macro:macro.total};
   };
+  const manual = async () => {
+    const key = v => [v.type, v.ruleId, v.id, v.otherId].join("|");
+    const result = await WaffleDRCView.run();
+    let macro;
+    try {macro = (await WaffleButter.run("butter.macros.check-design-rules", {})).result.total;}
+    catch (error) {macro = "failed: " + error.message;}
+    return {manual:result && result.violations.map(key).sort(), total:result?.total ?? null, macro};
+  };
+  const state = () => ({status:WaffleDRCView.status(), store:WaffleChecks.meta("nw","drc")?.unavailable ?? null,
+    foot:document.querySelector(".msg-foot")?.textContent || "", local:window.localRuleRuns.slice(),
+    rerun:[...document.querySelectorAll(".msg-head button")].some(b => b.textContent.trim() === "Run DRC" && !b.disabled)});
+  const move = y => {const h = WaffleNavHost; h.edit(() => {h.doc().items[1].points = [[0,y],[10,y]];}); return h.doc().items[1].points[0][1];};
   const open = async block => {
     const page = await browser.newPage();
     page.setDefaultTimeout(20000);
@@ -397,22 +412,50 @@ async function workerless(browser) {
       const Real = window.Worker;
       window.Worker = function () {throw new DOMException("blocked", "SecurityError");};
       window.Worker.prototype = Real.prototype;
+      window.allowWorkers = () => {window.Worker = Real;};
     });
     await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
     await page.evaluate(() => WafflePrefs.set("butter.macros", true));
     await page.waitForFunction(() => Boolean(globalThis.WaffleKeymap?.command("butter.macros.check-design-rules")));
+    await page.evaluate(setup);
     return page;
   };
   const normal = await open(false), blocked = await open(true);
   try {
-    const expected = await normal.evaluate(fixture), actual = await blocked.evaluate(fixture);
-    assert.ok(expected.total > 0);
-    assert.deepEqual(actual, expected, "the editor thread finds what the worker finds");
-    await blocked.evaluate(() => {const h = WaffleNavHost; h.edit(() => {h.doc().items[1].points = [[0,5],[10,5]];});});
+    const expected = await normal.evaluate(manual);
+    assert.ok(expected.total > 0 && expected.macro > 0);
+    // Manual DRC and the macro's rule check fail instead of running in the editor.
+    const failed = await blocked.evaluate(manual);
+    assert.equal(failed.manual, null, "Manual DRC publishes nothing without its worker");
+    assert.match(String(failed.macro), /^failed: .*board worker could not start/, "the macro's rule check fails without its worker");
+    let seen = await blocked.evaluate(state);
+    assert.equal(seen.status, "DRC unavailable");
+    assert.match(seen.store || "", /board worker could not start/, "the check store carries the reason");
+    assert.match(seen.foot, /Could not run Design Rule Check\. The board worker could not start\./);
+    assert.ok(seen.rerun, "Messages keeps its Run DRC action");
+    // Online DRC: each edit is applied at once, asks for the worker again and reports the check as unavailable.
+    for (const y of [5, .05]) {
+      assert.equal(await blocked.evaluate(move, y), y, "the editor applies the edit");
+      await blocked.waitForFunction(() => WaffleDRCView.status() === "DRC unavailable" && !!WaffleChecks.meta("nw","drc")?.unavailable);
+    }
+    seen = await blocked.evaluate(state);
+    assert.deepEqual(seen.local, [], "no rule engine ran in the editor");
+    assert.equal(await blocked.evaluate(() => WaffleDRCView.violations("nw").length), 0, "an unavailable check shows no findings");
+    // Once a worker can start, Messages' Run DRC and the next edits check in it.
+    await blocked.evaluate(() => {
+      window.allowWorkers();
+      [...document.querySelectorAll(".msg-head button")].find(b => b.textContent.trim() === "Run DRC").click();
+    });
+    await blocked.waitForFunction(() => WaffleDRCView.status() === null && WaffleDRCView.violations("nw").length > 0 &&
+      !/Could not run/.test(document.querySelector(".msg-foot")?.textContent || ""));
+    assert.deepEqual(await blocked.evaluate(manual), expected, "the retried worker finds what a normal page finds");
+    await blocked.evaluate(move, 5);
     await blocked.waitForFunction(() => WaffleDRCView.status() === null && !WaffleDRCView.violations("nw").some(v => v.type === "clearance"));
-    await blocked.evaluate(() => {const h = WaffleNavHost; h.edit(() => {h.doc().items[1].points = [[0,.05],[10,.05]];});});
+    await blocked.evaluate(move, .05);
     await blocked.waitForFunction(() => WaffleDRCView.status() === null && WaffleDRCView.violations("nw").some(v => v.type === "clearance"));
+    seen = await blocked.evaluate(state);
+    assert.deepEqual({local:seen.local, store:seen.store}, {local:[], store:null}, "the recovered checks ran in the worker");
   } finally {await normal.close(); await blocked.close();}
 }
 
@@ -627,7 +670,7 @@ async function run(browser) {
     await supersededManualOffline(page);
     await insightStatus(page);
     assert.deepEqual(errors, []);
-    await workerless(page.context().browser());
+    await workerUnavailable(page.context().browser());
     console.log("PASS hosted DRC waits for its revision, filters, locates both objects, changes units, discloses rules and runs from Rules");
   } finally {await page.close();}
 }
