@@ -1598,7 +1598,8 @@ void main(){
     return S.outline;
   }
   function airwires(S, result, tint) {
-    if (S.airRes === result && S.airTint === tint.key) return;
+    // The same wires as the last result's (a list that stands while no wire changed) are in the buffer already.
+    if (S.airRes?.airwires === result?.airwires && S.airTint === tint.key) { S.airRes = result; return; }
     S.airRes = result; S.airTint = tint.key; S.airGroups = null;
     const b = S.air; clear(b); b.glCap = 0;
     const wires = result?.airwires || [], colours = tint.byNet;

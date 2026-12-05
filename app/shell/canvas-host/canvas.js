@@ -1465,7 +1465,11 @@ globalThis.WaffleCanvas = (() => {
       };
     }
     const clock=()=>globalThis.performance?.now?.()??0;
-    function saveConnectivity(doc,rev,result,cost){connectivity={doc,rev,result,index:null,cost};}
+    // The same list of airwires as the last answer's (connectivity-live.js keeps it while no wire changed) keeps its index.
+    function saveConnectivity(doc,rev,result,cost){
+      const same=connectivity?.doc===doc&&connectivity.result?.airwires===result?.airwires;
+      connectivity={doc,rev,result,index:same?connectivity.index:null,cost};
+    }
     const showingAirwires=()=>last?.[0].kind==="pcb"&&last[2].showUnrouted&&!last[2].transientGeometry;
     function cancelAirwires(){
       const job=deferred?.job;deferred=null;job?.cancel();
