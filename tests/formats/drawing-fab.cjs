@@ -472,13 +472,121 @@ function makeFabProject() {
   assert.equal(tbRes.h, 44, "fabrication title block is 44 mm tall");
   assert(revBox[3] <= tbTop - 5.5, "revisions bottom (" + revBox[3] + ") sits cleanly above 44 mm title block top (" + tbTop + ")");
 
-  // A4 template size override runs before populate() so tables fit inside A4
+  // A4 template size override runs before populate() so tables fit inside A4 AND notes & revisions never overlap
   const a4Doc = DR.create(project, {name: "Fab A4", template: "fabrication", size: "A4", date});
   project.documents.push(a4Doc);
   const a4Sum = DR.summary(project, a4Doc, {date});
   assert.equal(a4Sum.sheets[0].size, "A4");
   for (const v of a4Sum.sheets[0].views) {
     assert(v.box && v.box[2] <= a4Sum.sheets[0].width_mm - 9.9, "A4 view " + v.type + " fits horizontally inside A4: " + JSON.stringify(v.box));
+  }
+  const a4Notes = a4Sum.sheets[0].views.find(v => v.type === "notes");
+  const a4Rev = a4Sum.sheets[0].views.find(v => v.type === "revisions");
+  assert(a4Notes && a4Rev, "A4 fabrication sheet has both notes and revisions");
+  const overlapA4 = a4Notes.box[0] < a4Rev.box[2] && a4Notes.box[2] > a4Rev.box[0] && a4Notes.box[1] < a4Rev.box[3] && a4Notes.box[3] > a4Rev.box[1];
+  assert.equal(overlapA4, false, "A4 notes " + JSON.stringify(a4Notes.box) + " and revisions " + JSON.stringify(a4Rev.box) + " do not overlap");
+
+  // Multi-sheet drawing: preset template with replaceViews: true preserves all sheets and other sheets' views/dimensions/callouts
+  const msDoc = DR.create(project, {name: "MultiSheet", preset: "full", date});
+  project.documents.push(msDoc);
+  assert.equal(msDoc.drawing.sheets.length, 2, "full preset creates 2 sheets");
+  const sh1Id = msDoc.drawing.sheets[0].id, sh2Id = msDoc.drawing.sheets[1].id;
+  const sh2ViewsBefore = msDoc.drawing.views.filter(v => v.sheet === sh2Id).map(v => v.id);
+  const sh1ViewsBefore = msDoc.drawing.views.filter(v => v.sheet === sh1Id).map(v => v.id);
+  const sh1DimsBefore = msDoc.drawing.dimensions.filter(m => m.sheet === sh1Id).map(m => m.id);
+  const sh1CallsBefore = msDoc.drawing.callouts.filter(c => c.sheet === sh1Id).map(c => c.id);
+  assert(sh2ViewsBefore.length > 0 && sh1ViewsBefore.length > 0 && sh1DimsBefore.length > 0 && sh1CallsBefore.length > 0);
+  // Replace Sheet 1 with assembly preset template -> Sheet 2 preserved untouched
+  DR.apply(project, msDoc, [{op: "apply_template", template: "assembly", sheet: sh1Id, replaceViews: true, date}]);
+  assert.deepEqual(msDoc.drawing.sheets.map(s => s.id), [sh1Id, sh2Id], "apply_template replaceViews preserves sheet IDs and count");
+  assert.deepEqual(msDoc.drawing.views.filter(v => v.sheet === sh2Id).map(v => v.id), sh2ViewsBefore, "Sheet 2 views preserved");
+  assert(msDoc.drawing.views.filter(v => v.sheet === sh1Id).some(v => v.type === "assembly"), "Sheet 1 populated with assembly views");
+  // Replace Sheet 2 with fabrication preset template (targeting Sheet 2) -> Sheet 1 preserved untouched
+  const sh1After = msDoc.drawing.views.filter(v => v.sheet === sh1Id).map(v => v.id);
+  DR.apply(project, msDoc, [{op: "apply_template", template: "fabrication", sheet: 2, replaceViews: true, date}]);
+  assert.deepEqual(msDoc.drawing.sheets.map(s => s.id), [sh1Id, sh2Id], "targeting Sheet 2 preserves both sheets");
+  assert.deepEqual(msDoc.drawing.views.filter(v => v.sheet === sh1Id).map(v => v.id), sh1After, "Sheet 1 views untouched when replacing Sheet 2");
+  assert(msDoc.drawing.views.filter(v => v.sheet === sh2Id).some(v => v.type === "stackup-legend"), "Sheet 2 populated with fabrication-full views");
+  // Also verify preset template targeting Sheet 2 with A4 size sets sheet size before laying out views
+  const a4FabTpl = {...TPL.getTemplate(project, "fabrication"), id: "fab-a4-preset", name: "Fab A4 Preset", builtin: false, size: "A4"};
+  DR.apply(project, msDoc, [{op: "apply_template", template: a4FabTpl, sheet: 2, replaceViews: true, date}]);
+  const msSum = DR.summary(project, msDoc, {date});
+  assert.equal(msSum.sheets[1].size, "A4");
+  for (const v of msSum.sheets[1].views) {
+    assert(v.box && v.box[2] <= msSum.sheets[1].width_mm - 9.9, "Sheet 2 A4 preset view " + v.type + " fits inside A4");
+  }
+
+  // User template storage failure throws cleanly on saveTemplate and deleteTemplate (scope: "user")
+  {
+    const prevLS = globalThis.localStorage;
+    try {
+      globalThis.localStorage = {
+        getItem: () => JSON.stringify([{version: 1, id: "u-fail", name: "User Tpl", size: "A3", orientation: "landscape"}]),
+        setItem: () => { throw new Error("QuotaExceededError"); }
+      };
+      assert.throws(() => TPL.saveTemplate(project, {name: "Fail User", size: "A4"}, {scope: "user"}),
+        /Could not save user template to browser storage\./);
+      assert.throws(() => TPL.deleteTemplate(project, "u-fail", {scope: "user"}),
+        /Could not delete user template from browser storage\./);
+      assert.equal(TPL.deleteTemplate(project, "u-fail"), false, "unscoped delete returns false when user storage write fails");
+    } finally {
+      globalThis.localStorage = prevLS;
+    }
+  }
+
+  // svgZipEntries handles colliding names with incrementing suffix & sanitizes control characters
+  {
+    const entries = DR.svgZipEntries(project, msDoc, {
+      multiDoc: true,
+      sheets: [
+        {doc: {id: "d1", name: "Board\x01A"}, sh: {name: "2-X", svg: "<svg>1</svg>"}},
+        {doc: {id: "d2", name: "Board\x01A-1"}, sh: {name: "X", svg: "<svg>2</svg>"}},
+        {doc: {id: "d3", name: "Board\x01A"}, sh: {name: "2-X", svg: "<svg>3</svg>"}}
+      ]
+    });
+    assert.equal(entries.length, 3);
+    assert.equal(new Set(entries.map(e => e.name)).size, 3, "svgZipEntries produces unique filenames");
+    assert(entries.every(e => !/[\u0000-\u001f]/.test(e.name)), "svgZipEntries strips control characters");
+    // Explicit collision: identical prefix+index+slug via duplicate doc/sheet name
+    const dupEntries = DR.svgZipEntries(project, msDoc, {
+      multiDoc: true,
+      sheets: [
+        {doc: {id: "d1", name: "A"}, sh: {name: "2-X", svg: "<svg>1</svg>"}},
+        {doc: {id: "d2", name: "A-1"}, sh: {name: "X", svg: "<svg>2</svg>"}},
+        {doc: {id: "d3", name: "A-1-2"}, sh: {name: "X-2", svg: "<svg>3</svg>"}}
+      ]
+    });
+    assert.equal(new Set(dupEntries.map(e => e.name)).size, 3, "svgZipEntries terminates and deduplicates colliding names");
+  }
+
+  // Substack span mapping in collectStackupSpans: maps master indices by copper key and skips out-of-substack spans
+  {
+    const subSpans = FAB.collectStackupSpans(G, ["Inner 1", "Inner 2"]);
+    assert(subSpans.some(s => s.from === 0 && s.to === 1 && s.kind === "through"), "buried L2-L3 maps onto Inner 1-Inner 2 substack");
+    assert(!subSpans.some(s => s.kind === "blind" || s.kind === "buried"), "Top-Inner 1 blind span skipped on Inner 1-Inner 2 substack");
+    assert(!subSpans.some(s => s.kind === "backdrill"), "Bottom-to-Inner 2 backdrill skipped when Bottom is absent from substack");
+    // Board with ONLY Top-Inner 1 microvia (no Inner 1-Inner 2 microvia) must NOT map [0,1] onto Inner 1-Inner 2
+    const onlyTopUvG = {...G, drill: G.drill.filter(d => d.span[0] === 0 && d.span[1] === 1 && d.laser), backdrillGroups: []};
+    const subOnlyFallback = FAB.collectStackupSpans(onlyTopUvG, ["Inner 1", "Inner 2"]);
+    assert(!subOnlyFallback.some(s => s.kind === "microvia"), "Top-Inner 1 microvia is NOT falsely mapped onto Inner 1-Inner 2 substack");
+  }
+
+  // Deterministic tie-breaker for backdrill groups sharing diameter, span, and side (sorted by stub then stopIdx)
+  {
+    const tieModel = {
+      stack: ["Top", "Inner 1", "Inner 2", "Bottom"],
+      drills: [
+        {at: [10, 10], d: 0.55, span: [2, 3], backdrill: "bottom", stop: "Inner 2", stub: 0.25},
+        {at: [20, 10], d: 0.55, span: [2, 3], backdrill: "bottom", stop: "Inner 1", stub: 0.15},
+        {at: [30, 10], d: 0.55, span: [2, 3], backdrill: "bottom", stop: "Inner 2", stub: 0.15}
+      ]
+    };
+    const a1 = FAB.analyzeDrills(tieModel, {items: []}, pcb.stackup);
+    const a2 = FAB.analyzeDrills({...tieModel, drills: [...tieModel.drills].reverse()}, {items: []}, pcb.stackup);
+    assert.deepEqual(a1.backdrillGroups.map(g => [g.stub, g.stopIdx, g.bdLabel]), [[0.15, 1, "B1"], [0.15, 2, "B2"], [0.25, 2, "B3"]],
+      "backdrill groups sort deterministically by stub then stopIdx");
+    assert.deepEqual(a2.backdrillGroups.map(g => [g.stub, g.stopIdx, g.bdLabel]), a1.backdrillGroups.map(g => [g.stub, g.stopIdx, g.bdLabel]),
+      "backdrill sort order is independent of input drill order");
   }
 
   // Drill table layerPairs: false hides Layer Pair column WITHOUT dropping backdrills or slots; compact: true preserves them too
@@ -664,6 +772,17 @@ function makeFabProject() {
       assert.equal(titleInput.value, "Custom =Board =Revision", "token chip inserted =Revision into focused field");
       const addFieldBtn = dlg.findAll(n => n.tagName === "BUTTON" && n.textContent === "Add field")[0];
       addFieldBtn.click();
+      // Focus the newly added custom field input, then remove it and click a token chip -> must fall back to Title (not detached input)
+      const customValInputs = dlg.findAll(n => n.tagName === "INPUT" && /Custom field .* value/.test(n.getAttribute("aria-label") || ""));
+      const lastCustomIn = customValInputs.at(-1);
+      lastCustomIn.focus();
+      const removeCustomBtns = dlg.findAll(n => n.tagName === "BUTTON" && n.getAttribute("aria-label") === "Remove custom field");
+      removeCustomBtns.at(-1).click();
+      const layerChip = chips.find(n => n.textContent === "=LayerCount");
+      layerChip.click();
+      assert(titleInput.value.includes("=LayerCount"), "token chip falls back to Title after focused custom input is removed");
+      titleInput.setValue("Custom =Board =Revision");
+      addFieldBtn.click();
       const applyBtn = dlg.findAll(n => n.tagName === "BUTTON" && n.textContent === "Apply")[0];
       applyBtn.click();
       assert.equal(dlg.open, false, "dialog closed on Apply");
@@ -673,13 +792,21 @@ function makeFabProject() {
       assert.equal(doc.drawing.titleBlock.customFields.length, 5, "4 fabrication custom fields + 1 newly added");
       assert(redrawn >= 1, "host redrawn after title block update");
 
-      // 2. Open Templates dialog: verify <div class="ui-row" role="option" tabindex="0"> (no nested <button>),
+      // 2. Open Templates dialog: verify <div class="ui-row" role="option"> with roving tabindex (0 on selected, -1 on others),
       //    Enter on nameField saves, host.edit refusal guards saved, Export/Import use host.exportFile/pickFile
       return TBUI.openTemplatesDialog(host).then(async tdlg => {
         assert(tdlg && tdlg.open, "Templates dialog opened");
         const rows = tdlg.findAll(n => n.className === "ui-row");
-        assert(rows.length >= 8 && rows.every(r => r.tagName === "DIV" && r.getAttribute("role") === "option" && r.getAttribute("tabindex") === "0"),
-          "template rows are <div role='option' tabindex='0'> with no nested buttons");
+        assert(rows.length >= 8 && rows.every(r => r.tagName === "DIV" && r.getAttribute("role") === "option" &&
+            r.getAttribute("tabindex") === (r.getAttribute("aria-selected") === "true" ? "0" : "-1")),
+          "template rows are <div role='option'> with roving tabindex (0 on selected, -1 on others)");
+        assert.equal(rows.filter(r => r.getAttribute("tabindex") === "0").length, 1, "exactly one listbox option is in tab order");
+        // ArrowDown moves selection and roving tabindex="0" to next option
+        const selRow0 = rows.find(r => r.getAttribute("tabindex") === "0");
+        selRow0.dispatchEvent({type: "keydown", key: "ArrowDown"});
+        const rowsAfterKey = tdlg.findAll(n => n.className === "ui-row");
+        assert.equal(rowsAfterKey.filter(r => r.getAttribute("tabindex") === "0").length, 1, "still exactly one tabindex='0' after ArrowDown");
+        assert.notEqual(rowsAfterKey.find(r => r.getAttribute("tabindex") === "0").dataset.templateId, selRow0.dataset.templateId, "ArrowDown advances roving tabindex");
         // Refused host.edit must not crash on saved.id
         editRefused = true;
         const saveBtn = tdlg.findAll(n => n.tagName === "BUTTON" && n.textContent === "Save current")[0];

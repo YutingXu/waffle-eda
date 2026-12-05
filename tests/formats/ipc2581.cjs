@@ -543,12 +543,35 @@ assert.match(mutate("<LogisticHeader>", "<LogisticHeader><Bogus/>").errors.join(
     assert.equal(r1Text.MPN, "ALT-MPN-999");
     assert.equal(r1Text.Manufacturer, "Murata");
     assert.equal(r1Text.Description, "Alt Resistor");
+
+    // Pass-2 Finding 5: uppercase scientific inch "1E-1\"" parses via Waffle.units.parse; variant Height: null clears param height instead of falling back to raw item/def parameters (while still respecting def.model3d.size[2]).
+    const sciDef = {id: "r-sci", name: "R_SCI", parameters: {Height: "1.1mm"},
+      footprint: {name: "FP_SCI", pads: [{number: "1", x: 0, y: 0, w: 0.6, h: 0.6, shape: "rect", layer: "Top"}]}};
+    const modelDef = {id: "r-m3d", name: "R_M3D", parameters: {Height: "2.2mm"}, model3d: {size: [2, 1.2, 0.85]},
+      footprint: {name: "FP_M3D", pads: [{number: "1", x: 0, y: 0, w: 0.6, h: 0.6, shape: "rect", layer: "Top"}]}};
+    vp.library.push(sciDef, modelDef);
+    const itSci = {id: "u-sci", kind: "part", def: "r-sci", ref: "R7", value: "10k", x: 5, y: 18, angle: 0, layer: "Top", parameters: {Height: '1E-1"'}};
+    const itClr = {id: "u-clr", kind: "part", def: "r-sci", ref: "R8", value: "10k", x: 15, y: 18, angle: 0, layer: "Top", parameters: {Height: "3mm"}};
+    const itM3d = {id: "u-m3d", kind: "part", def: "r-m3d", ref: "R9", value: "10k", x: 25, y: 18, angle: 0, layer: "Top", parameters: {Height: "3mm"}};
+    vpcb.items.push(itSci, itClr, itM3d);
+    const vClr = WaffleVariants.create(vp, {name: "ClearHeight"});
+    WaffleVariants.setParts(vp, vClr.id, [WaffleVariants.keyOf(itClr), WaffleVariants.keyOf(itM3d)], {params: {Height: null}});
+    const outClr = X.build(vp, vpcb, {date, origin: "absolute", variant: vClr.id}), chkClr = X.check(outClr.content), tClr = X.parse(outClr.content);
+    assert.deepEqual(chkClr.errors, []);
+    const byRefClr = new Map(all(tClr, "Component").map(c => [c.attrs.refDes, c.attrs]));
+    assert.equal(byRefClr.get("R7").height, "2.54", 'Uppercase scientific inch 1E-1" -> 2.54 mm');
+    assert.equal(byRefClr.get("R8").height, undefined, "Variant-cleared Height: null does not fall back to item/def parameters");
+    assert.equal(byRefClr.get("R9").height, "0.85", "Variant-cleared Height: null falls back to def.model3d.size[2]");
   }
 
-  // Finding 6 & 8b: BendArea order=0 / radius=0 passes check(), regionsResolved exposes normalized order, colliding substack IDs get unique StackupGroup names.
+  // Finding 6 & 8b + Pass-2 Finding 4: BendArea order=0 / radius=0 / tiny positive 1e-9 rounding to 0 passes check(), regionsResolved exposes normalized order, colliding substack IDs get unique StackupGroup names.
   {
     const bp = A.project("BendEdge", WaffleParts.catalogue), bpcb = bp.documents.find(d => d.kind === "pcb");
     bpcb.outline = [[0, 0], [30, 0], [30, 15], [0, 15]];
+    const tinyDef = {id: "tiny-h", name: "TINY_H", height: 1e-9,
+      footprint: {name: "FP_TINY", pads: [{number: "1", x: 0, y: 0, w: 0.6, h: 0.6, shape: "rect", layer: "Top"}]}};
+    bp.library.push(tinyDef);
+    bpcb.items.push({id: "u-tiny", kind: "part", def: "tiny-h", ref: "U1", x: 5, y: 5, angle: 0, layer: "Top", height: 1e-9});
     const b4 = WaffleStackup.preset("4").layers;
     const flA = WaffleStackup.flexLayers(["Inner 1", "Inner 2"], b4);
     const flB = WaffleStackup.flexLayers(["Inner 1", "Inner 2"], b4);
@@ -564,28 +587,33 @@ assert.match(mutate("<LogisticHeader>", "<LogisticHeader><Bogus/>").errors.join(
         {id: "r3", name: "Zone", stack: "flex 1", points: [[20, 0], [30, 0], [30, 15], [20, 15]]}
       ],
       bends: [
-        {id: "b0", name: "Bend", a: [15, 0], b: [15, 15], angle: 90, radius: 0, width: 1, dynamic: false, order: 0},
+        {id: "b0", name: "Bend", a: [15, 0], b: [15, 15], angle: 90, radius: 1e-9, width: 1, dynamic: false, order: 0},
         {id: "b1", name: "Bend", a: [25, 0], b: [25, 15], angle: 45, radius: 1.2, width: 1, dynamic: true, order: 2}
       ]
     };
     const resolved = WaffleRigidFlex.regionsResolved(bpcb, new Map());
     assert.deepEqual(resolved.bends.map(b => b.order), [null, 2], "regionsResolved normalizes bend order");
+    const notes = WaffleRigidFlex.fabNotes(bpcb, new Map(), resolved);
+    assert.ok(notes.some(l => l.includes("fold order 2")), "fabNotes reads normalized b.order");
     const outB = X.build(bp, bpcb, {date, origin: "absolute"}), chkB = X.check(outB.content), tB = X.parse(outB.content);
     assert.deepEqual(chkB.errors, []);
     const bendsOut = all(tB, "BendArea");
-    assert.equal(bendsOut[0].attrs.innerRadius, undefined, "radius=0 omits innerRadius");
+    assert.equal(bendsOut[0].attrs.innerRadius, undefined, "tiny positive radius rounding to 0 omits innerRadius");
     assert.equal(bendsOut[0].attrs.sequenceNumber, undefined, "order=0 omits sequenceNumber");
     assert.equal(bendsOut[1].attrs.innerRadius, "1.2");
     assert.equal(bendsOut[1].attrs.sequenceNumber, "2");
+    assert.equal(all(tB, "Package").find(n => n.attrs.name === "FP_TINY").attrs.height, undefined, "tiny positive Package height rounding to 0 is omitted");
+    assert.equal(all(tB, "Component").find(n => n.attrs.refDes === "U1").attrs.height, undefined, "tiny positive Component height rounding to 0 is omitted");
     const sgNames = all(tB, "StackupGroup").map(n => n.attrs.name);
     assert.equal(new Set(sgNames).size, sgNames.length, "StackupGroup names are unique even when substack IDs collide");
   }
 
-  // Finding 7: pure-flex board emits COVERLAY_TOP and COVERLAY_BOTTOM LayerFeatures.
+  // Finding 7 + Pass-2 Finding 2: pure-flex board emits POSITIVE COVERLAY_TOP/BOTTOM (board outline Polygon + pad Cutouts) and STIFFENER_BOTTOM LayerFeature.
   {
     const fp = A.project("PureFlex", WaffleParts.catalogue), fpcb = fp.documents.find(d => d.kind === "pcb");
     fpcb.outline = [[0, 0], [20, 0], [20, 12], [0, 12]];
     const fl = WaffleStackup.flexLayers(["Top", "Bottom"], WaffleStackup.preset("2").layers);
+    fl.push({type: "Stiffener", name: "Bottom Stiffener", material: "FR-4", thickness: 0.3});
     fpcb.stackup = {version: 1, main: {name: "Pure Flex", flex: true}, layers: fl};
     fpcb.items.push(
       {id: "p1", kind: "pad", layer: "Top", x: 5, y: 6, w: 1.2, h: 0.8, shape: "rect", net: "SIG1"},
@@ -593,11 +621,24 @@ assert.match(mutate("<LogisticHeader>", "<LogisticHeader><Bogus/>").errors.join(
     );
     const outF = X.build(fp, fpcb, {date, origin: "absolute"}), chkF = X.check(outF.content), tF = X.parse(outF.content);
     assert.deepEqual(chkF.errors, []);
-    const lfRefs = new Set(all(tF, "LayerFeature").map(n => n.attrs.layerRef));
-    assert.ok(lfRefs.has("COVERLAY_TOP"), "Pure-flex COVERLAY_TOP LayerFeature emitted");
-    assert.ok(lfRefs.has("COVERLAY_BOTTOM"), "Pure-flex COVERLAY_BOTTOM LayerFeature emitted");
+    const lfByRef = new Map(all(tF, "LayerFeature").map(n => [n.attrs.layerRef, n]));
+    assert.ok(lfByRef.has("COVERLAY_TOP"), "Pure-flex COVERLAY_TOP LayerFeature emitted");
+    assert.ok(lfByRef.has("COVERLAY_BOTTOM"), "Pure-flex COVERLAY_BOTTOM LayerFeature emitted");
+    assert.ok(lfByRef.has("STIFFENER_BOTTOM"), "Pure-flex STIFFENER_BOTTOM LayerFeature emitted");
     assert.equal(chkF.counts.byLayer.COVERLAY_TOP.contours, 1);
     assert.equal(chkF.counts.byLayer.COVERLAY_BOTTOM.contours, 1);
+    assert.equal(chkF.counts.byLayer.STIFFENER_BOTTOM.contours, 1);
+    // Verify positive polarity: outer Polygon is the 20x12 board outline and pad opening is a Cutout.
+    for (const ref of ["COVERLAY_TOP", "COVERLAY_BOTTOM"]) {
+      const c = all(lfByRef.get(ref), "Contour")[0];
+      const pg = child(c, "Polygon"), cutouts = all(c, "Cutout");
+      const xs = pg.children.map(q => +q.attrs.x), ys = pg.children.map(q => +q.attrs.y);
+      assert.equal(Math.max(...xs) - Math.min(...xs), 20, ref + " outer Polygon spans board width");
+      assert.equal(Math.max(...ys) - Math.min(...ys), 12, ref + " outer Polygon spans board height");
+      assert.equal(cutouts.length, 1, ref + " has 1 pad opening Cutout");
+    }
+    const stiffPoly = child(all(lfByRef.get("STIFFENER_BOTTOM"), "Contour")[0], "Polygon");
+    assert.equal(Math.max(...stiffPoly.children.map(q => +q.attrs.x)) - Math.min(...stiffPoly.children.map(q => +q.attrs.x)), 20, "STIFFENER_BOTTOM spans board width");
   }
 
   // Finding 8c: check() rejects Rev C-only features in Rev B, invalid Color RGB, Package height<=0, and duplicate IDs/names.

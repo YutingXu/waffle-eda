@@ -1004,6 +1004,41 @@ function profileNormalization() {
       assert.ok(Math.abs(area - 4200) < 0.05, units + " area: " + area);
     }
   }
+  // Pass-2 regression: Unicode names collapsing under ascii() and duplicate display names stay unique and agree across stackup.xml and rigid_flex_zones.
+  {
+    const ST = G.WaffleStackup;
+    const {project: pDup, board: bDup} = synthetic();
+    bDup.outline = [[0,0],[40,0],[40,12],[0,12]];
+    const base = ST.stored(bDup).layers;
+    const fl = ST.flexLayers(["Top","Bottom"], base);
+    bDup.stackup = {
+      version: 1,
+      main: {name: "Stack™", flex: false},
+      layers: base,
+      substacks: [
+        {id: "sub-copy", name: "Stack©", flex: true, layers: JSON.parse(JSON.stringify(fl))},
+        {id: "flex-a", name: "Flex", flex: true, layers: JSON.parse(JSON.stringify(fl))},
+        {id: "flex-b", name: "Flex", flex: true, layers: JSON.parse(JSON.stringify(fl))}
+      ],
+      regions: [
+        {id: "r0", name: "R0", stack: "main", points: [[0,0],[10,0],[10,12],[0,12]]},
+        {id: "r1", name: "R1", stack: "sub-copy", points: [[10,0],[20,0],[20,12],[10,12]]},
+        {id: "r2", name: "R2", stack: "flex-a", points: [[20,0],[30,0],[30,12],[20,12]]},
+        {id: "r3", name: "R3", stack: "flex-b", points: [[30,0],[40,0],[40,12],[30,12]]}
+      ]
+    };
+    const out = R.read(O.build(pDup, bDup.id, {date, origin:"absolute"}).bytes);
+    const xmlNames = [out.stack.name, ...out.stack.substacks.map(s => s.name)];
+    assert.deepEqual(xmlNames, ["Stack?", "Stack?_2", "Flex", "Flex_2"], "post-ascii deduplicated stackup names in stackup.xml");
+    assert.deepEqual(out.stack.zones.map(z => z.stackup), xmlNames, "stackup.xml zones match canonical stackup names");
+    const rfFeat = out.entries.get("steps/pcb/layers/rigid_flex_zones/features");
+    assert.ok(rfFeat, "rigid_flex_zones features present");
+    for (const name of xmlNames) {
+      assert.ok(rfFeat.includes(" " + name + "\n"), "rigid_flex_zones .stackup_name contains canonical name " + name);
+    }
+    const zoneStrs = [...rfFeat.matchAll(/^&\d+ (.+)$/gm)].map(m => m[1]);
+    for (const name of xmlNames) assert.ok(zoneStrs.includes(name), "string table includes " + name);
+  }
 }
 
 function main() {

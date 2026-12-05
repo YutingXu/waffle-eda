@@ -317,14 +317,30 @@ globalThis.WaffleDrawing = (() => {
   // Starting layout: a fabrication sheet (board view with overall and hole dimensions, drill
   // and layer stack tables, notes, revisions) and an assembly sheet (top and bottom assembly,
   // 3D view, BOM). Every position stays editable.
-  function populate(project, doc, preset, date) {
+  function populate(project, doc, preset, date, opts = {}) {
     const D = doc.drawing, board = boardOf(project, D, null), e = extentsOf(project, board), bw = e[2] - e[0], bh = e[3] - e[1];
     const ctx = contextFor(project, doc, {date});
     const S = s => V().sheetSize(s), fit = V().fitScale;
     const boxOf = v => { try { return V().box(v, ctx); } catch { return [v.x, v.y, v.x + 60, v.y + 30]; } };
     const sheets = [];
     const want = preset === "fabrication" || preset === "fabrication-full" ? [preset] : preset === "assembly" ? ["asm"] : ["fab", "asm"];
-    D.sheets = want.map((k, i) => ({id: newId(), name: k === "asm" ? "Assembly" : "Fabrication", size: D.sheets[i]?.size || D.sheets[0]?.size || "A3", orientation: D.sheets[i]?.orientation || D.sheets[0]?.orientation || "landscape", titleBlock: true}));
+    let targets;
+    if (opts.sheet) {
+      const sh = typeof opts.sheet === "object" ? opts.sheet : sheetRef(D, opts.sheet);
+      if (opts.size) sh.size = opts.size;
+      if (opts.orientation) sh.orientation = opts.orientation;
+      targets = [{sh, sheetIndex: Math.max(0, D.sheets.indexOf(sh)), k: want[0]}];
+      for (let j = 1; j < want.length; j++) {
+        const extra = {id: newId(), name: want[j] === "asm" ? "Assembly" : "Fabrication", size: sh.size || "A3", orientation: sh.orientation || "landscape", titleBlock: true};
+        D.sheets.push(extra);
+        targets.push({sh: extra, sheetIndex: D.sheets.length - 1, k: want[j]});
+      }
+    } else {
+      const baseSize = opts.size || D.sheets[0]?.size || "A3";
+      const baseOrientation = opts.orientation || D.sheets[0]?.orientation || "landscape";
+      D.sheets = want.map((k, i) => ({id: newId(), name: k === "asm" ? "Assembly" : "Fabrication", size: opts.size || D.sheets[i]?.size || baseSize, orientation: opts.orientation || D.sheets[i]?.orientation || baseOrientation, titleBlock: true}));
+      targets = want.map((k, i) => ({sh: D.sheets[i], sheetIndex: i, k}));
+    }
     if (!D.notes.length) D.notes = (preset === "fabrication-full" && globalThis.WaffleDrawingTemplates?.FAB_NOTES ? globalThis.WaffleDrawingTemplates.FAB_NOTES : DEFAULT_NOTES).map(t => ({id: newId(), text: t}));
     if (!D.revisions.length) D.revisions = [{id: newId(), rev: "A", date: (date instanceof Date ? date : new Date()).toISOString().slice(0, 10), description: "Initial release", by: ""}];
     const fitRight = (v, maxX) => {
@@ -345,8 +361,8 @@ globalThis.WaffleDrawing = (() => {
       }
       return {w: V().TB.w, h: V().TB.h};
     };
-    for (const [i, k] of want.entries()) {
-      const sh = D.sheets[i], z = S(sh), m = z.margin, aw = z.w - 2 * m, ah = z.h - 2 * m;
+    for (const {sh, sheetIndex, k} of targets) {
+      const z = S(sh), m = z.margin, aw = z.w - 2 * m, ah = z.h - 2 * m;
       sheets.push(sh);
       if (k === "fab" || k === "fabrication" || k === "fabrication-full") {
         const fabFull = k === "fabrication-full";
@@ -377,13 +393,15 @@ globalThis.WaffleDrawing = (() => {
           fitRight(ls, maxX);
           D.views.push(ls);
         }
-        const notes = {id: newId(), sheet: sh.id, type: "notes", x: m + 8, y: vb[3] + 12, scale: 1, options: {width: Math.min(150, aw * .45)}};
-        D.views.push(notes);
-        const tbDim = titleBlockSize(sh, i);
+        const tbDim = titleBlockSize(sh, sheetIndex);
         const rev = {id: newId(), sheet: sh.id, type: "revisions", x: Math.max(m, z.w - m - tbDim.w), y: 0, scale: 1, options: {}};
         const rb = fitRight(rev, maxX);
         rev.y = z.h - m - tbDim.h - 6 - (rb[3] - rb[1]);
-        D.views.push(rev);
+        const notesBaseW = Math.min(150, aw * .45);
+        const availLeft = rev.x - (m + 8) - 6;
+        const notesW = availLeft >= 40 ? Math.min(notesBaseW, availLeft) : Math.max(40, Math.min(notesBaseW, aw - 16));
+        const notes = {id: newId(), sheet: sh.id, type: "notes", x: m + 8, y: vb[3] + 12, scale: 1, options: {width: notesW}};
+        D.views.push(notes, rev);
         // A callout from the last note to the board's upper-right corner.
         const note = D.notes.at(-1);
         D.callouts.push({id: newId(), sheet: sh.id, note: note.id, view: view.id, at: {k: "corner", c: "tr"}, x: r4(vb[2] + 8), y: r4(view.y - 4)});
@@ -432,16 +450,16 @@ globalThis.WaffleDrawing = (() => {
     if (Array.isArray(tpl.notes) && tpl.notes.length && (o.replaceNotes || !D.notes.length)) {
       D.notes = tpl.notes.map(t => ({id: newId(), text: String(t)}));
     }
+    const targetId = sheet?.id || D.sheets[0].id;
     if (o.replaceViews) {
-      const targetId = sheet?.id || D.sheets[0].id;
       const gone = new Set(D.views.filter(v => v.sheet === targetId).map(v => v.id));
       D.views = D.views.filter(v => v.sheet !== targetId);
       D.dimensions = D.dimensions.filter(m => !gone.has(m.view));
       D.callouts = D.callouts.filter(c => !gone.has(c.view));
     }
+    const sheetEmpty = !D.views.some(v => v.sheet === targetId);
     if (o.populate !== false) {
-      if (tpl.views?.length && (o.replaceViews || !D.views.length)) {
-        const targetId = sheet?.id || D.sheets[0].id;
+      if (tpl.views?.length && (o.replaceViews || sheetEmpty)) {
         for (const tv of tpl.views) {
           if (!VIEW_TYPES.includes(tv.type)) continue;
           D.views.push({
@@ -450,9 +468,11 @@ globalThis.WaffleDrawing = (() => {
             options: options(tv.type, tv.options)
           });
         }
-      } else if (tpl.preset && tpl.preset !== "empty" && boardOf(project, D, null) && (o.replaceViews || !D.views.length)) {
-        populate(project, doc, tpl.preset, o.date);
-        D.sheets.forEach(s => { s.size = targetSize; s.orientation = targetOrientation; });
+      } else if (tpl.preset && tpl.preset !== "empty" && boardOf(project, D, null) && (o.replaceViews || sheetEmpty)) {
+        const useSheet = sheet && (o.replaceViews || o.sheet != null || D.sheets.length > 1);
+        populate(project, doc, tpl.preset, o.date, useSheet
+          ? {sheet, size: targetSize, orientation: targetOrientation}
+          : {size: targetSize, orientation: targetOrientation});
       }
     }
     doc.drawing = normalize(D);
@@ -482,8 +502,7 @@ globalThis.WaffleDrawing = (() => {
         ...(o.orientation === "portrait" || o.orientation === "landscape" ? {orientation: o.orientation} : {})
       });
     } else if (board && o.preset !== "empty") {
-      populate(project, doc, o.preset || "full", o.date);
-      D.sheets.forEach(s => { s.size = size; s.orientation = orientation; });
+      populate(project, doc, o.preset || "full", o.date, {size, orientation});
     }
     doc.drawing = normalize(doc.drawing);
     syncSheet(doc);
@@ -848,7 +867,9 @@ globalThis.WaffleDrawing = (() => {
       }};
   }
   const exportPDF = (project, o) => build(project, o).bytes();
-  const fileName = (name) => String(name || "Drawing").replace(/[\\/:*?"<>|\u0000-\u001f]/g, "-").trim() + ".pdf";
+  const safeStem = (name, fallback = "Drawing") =>
+    String(name || fallback).replace(/[\\/:*?"<>|\u0000-\u001f]/g, "-").trim() || fallback;
+  const fileName = (name) => safeStem(name, "Drawing") + ".pdf";
   // Vector SVG export: renders each drawing sheet through WafflePDF.recorder + WafflePDF.svg
   // (the same vector pipeline used by PDF export and print.js).
   function svgPages(project, ref, o = {}) {
@@ -868,15 +889,42 @@ globalThis.WaffleDrawing = (() => {
     const idx = fin(o.sheetIndex) ? Math.max(0, Math.min(res.list.length - 1, o.sheetIndex)) : 0;
     return res.list[idx]?.svg || "";
   }
+  function svgZipEntries(project, ref, o = {}) {
+    const items = Array.isArray(o.sheets) ? o.sheets
+      : (() => {
+        const docs = Array.isArray(ref) ? ref.map(r => drawingOf(project, r)) : [drawingOf(project, ref)];
+        const out = [];
+        for (const doc of docs) for (const sh of svgPages(project, doc, o).list) out.push({doc, sh});
+        return out;
+      })();
+    const multiDoc = o.multiDoc ?? (new Set(items.map(x => x.doc?.id).filter(Boolean)).size > 1);
+    const defaultPrefix = safeStem(o.baseName || items[0]?.doc?.name, "Drawing");
+    const used = new Set();
+    return items.map((item, i) => {
+      const sh = item.sh || item;
+      const doc = item.doc;
+      const prefix = multiDoc ? safeStem(doc?.name, "Drawing") : defaultPrefix;
+      const slug = String(sh.name || "Sheet").replace(/[^\w-]+/g, "-").replace(/^-+|-+$/g, "") || ("Sheet-" + (i + 1));
+      const stem = prefix + "-" + (i + 1) + "-" + slug;
+      let entryName = stem + ".svg";
+      let k = 2;
+      while (used.has(entryName)) {
+        entryName = stem + "-" + k + ".svg";
+        k++;
+      }
+      used.add(entryName);
+      return {name: entryName, data: sh.svg};
+    });
+  }
   async function downloadSVG(host) {
     const d = liveDoc();
     if (!d) { host?.info?.("Open a drawing first: Project › Add New Drawing…"); return; }
     const exporter = host?.exportFile || globalThis.WaffleIO?.exportFile;
     if (!exporter) { host?.info?.("File export is unavailable."); return; }
     const date = new Date();
-    const sheets = svgPages(host.project(), d, {date}).list;
-    const safe = String(d.name || "Drawing").replace(/[\\/:*?"<>|\u0000-\u001f]/g, "-").trim() || "Drawing";
     try {
+      const sheets = svgPages(host.project(), d, {date}).list;
+      const safe = safeStem(d.name, "Drawing");
       if (sheets.length === 1) {
         const name = safe + ".svg";
         const saved = await exporter(name, sheets[0].svg);
@@ -885,14 +933,7 @@ globalThis.WaffleDrawing = (() => {
       }
       const Z = globalThis.WaffleZip || await globalThis.WaffleLazy?.need?.("WaffleZip");
       if (!Z?.create) { host?.info?.("ZIP packaging is unavailable for multi-sheet SVG export."); return; }
-      const used = new Set();
-      const entries = sheets.map((sh, i) => {
-        const slug = String(sh.name || "Sheet").replace(/[^\w-]+/g, "-").replace(/^-|-$/g, "") || ("Sheet-" + (i + 1));
-        let entryName = safe + "-" + (i + 1) + "-" + slug + ".svg";
-        while (used.has(entryName)) entryName = safe + "-" + (i + 1) + "-" + slug + "-" + used.size + ".svg";
-        used.add(entryName);
-        return {name: entryName, data: sh.svg};
-      });
+      const entries = svgZipEntries(host.project(), d, {sheets: sheets.map(sh => ({doc: d, sh})), baseName: safe, multiDoc: false});
       const zipName = safe + "-svg.zip";
       const saved = await exporter(zipName, Z.create(entries, {date}));
       if (saved !== false) host?.info?.("Exported " + sheets.length + " drawing sheets to " + zipName + ".");
@@ -1820,7 +1861,7 @@ globalThis.WaffleDrawing = (() => {
   }
   if (hasDOM()) install();
 
-  return Object.freeze({VERSION, VIEW_TYPES, VIEW_LABELS, normalize, validate, create, populate, apply, summary, pages, build, exportPDF, svgPages, exportSVG, fileName, contextFor, inputAt, paintPresentation,
+  return Object.freeze({VERSION, VIEW_TYPES, VIEW_LABELS, normalize, validate, create, populate, apply, summary, pages, build, exportPDF, svgPages, exportSVG, svgZipEntries, fileName, contextFor, inputAt, paintPresentation,
     drawingOf, inspect, fitBox, sheetOrigins, locate, retainSelection, selectIds, selection:() => state.sel ? [state.sel.id] : [], placeAt(kind, op, point) {
       const doc = liveDoc(), at = doc && locate(doc.drawing, point);
       if (!at) { H?.info("Choose a point on a drawing sheet."); return; }

@@ -786,18 +786,32 @@ globalThis.WaffleODB = (() => {
     layers.forEach((l,i)=>{l.number=i; l.uid=i+1;});
     let rigidFlex=null;
     if (isRigidFlex) {
+      const usedStackupNames=new Set(), stackupNameById=new Map();
+      const canonicalStackupName=(raw,fallback)=>{
+        const base=odbText(raw)||odbText(fallback)||"PCB";
+        let name=base, n=1;
+        while (usedStackupNames.has(name)) name=base+"_"+ ++n;
+        usedStackupNames.add(name);
+        return name;
+      };
+      const mainName=canonicalStackupName(subs[0].name,"PCB");
+      stackupNameById.set("main",mainName);
       const substacks=[
-        {id:"main",name:subs[0].name,flex:!!subs[0].flex,materials},
-        ...subChains.map(({sub,entries})=>({
-          id:sub.id,name:sub.name,flex:!!sub.flex,
-          materials:entries.map(({id,row})=>({layer:nodeLayers.get(id),row}))
-        }))
+        {id:"main",name:mainName,flex:!!subs[0].flex,materials},
+        ...subChains.map(({sub,entries})=>{
+          const name=canonicalStackupName(sub.name,sub.id);
+          stackupNameById.set(sub.id,name);
+          return {
+            id:sub.id,name,flex:!!sub.flex,
+            materials:entries.map(({id,row})=>({layer:nodeLayers.get(id),row}))
+          };
+        })
       ];
       const regionsById=new Map((rf?.regions||[]).map(r=>[r.id,r]));
-      const zones=(rf?.regions||[]).map(r=>({id:r.id,name:r.name,stackId:r.stack,stackName:r.stackName,flex:!!r.flex,thickness:r.thickness,points:r.points,stiffeners:r.stiffeners}));
+      const zones=(rf?.regions||[]).map(r=>({id:r.id,name:r.name,stackId:r.stack,stackName:stackupNameById.get(r.stack)||mainName,flex:!!r.flex,thickness:r.thickness,points:r.points,stiffeners:r.stiffeners}));
       const bends=(rf?.bends||[]).map(b=>({id:b.id,name:b.name,regionName:regionsById.get(b.region)?.name||"",angle:b.angle,radius:b.radius,width:b.width,
         dynamic:!!b.dynamic,order:b.order,a:b.a,b:b.b,zone:b.zone}));
-      rigidFlex={substacks,zones,bends};
+      rigidFlex={substacks,zones,bends,stackupNameById};
     }
     return {layers,keys,copper,materials,materialRows,drills,films,rigidFlex};
   }
@@ -875,10 +889,11 @@ globalThis.WaffleODB = (() => {
         }
       } else if (layer.subtype==="RIGID_FLEX") {
         for (const reg of rfStep?.regions||[]) {
+          const sName=schema.rigidFlex?.stackupNameById?.get(reg.stack)||reg.stackName;
           const fields=[
             t.attr(reg.flex?".flex_region":".rigid_region"),
             t.attr(".region_name")+"="+t.str(reg.name),
-            t.attr(".stackup_name")+"="+t.str(reg.stackName),
+            t.attr(".stackup_name")+"="+t.str(sName),
             t.attr(".board_thickness")+"="+xy.dimension(reg.thickness)
           ];
           surface(t,pointRing(cwPoints(reg.points),xy.raw),[],"P",";"+fields.join(","));

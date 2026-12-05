@@ -1005,26 +1005,19 @@ globalThis.WaffleHeadless = (() => {
         for (const sh of list) sheets.push({doc: d, sh});
       }
       const pagesMeta = sheets.map(({doc, sh}) => ({document_id: doc.id, sheet_id: sh.sheet, width_mm: round(sh.w, 1), height_mm: round(sh.h, 1)}));
-      const baseName = (docs.length === 1 ? docs[0].name : String(p.name || "Waffle") + "-Drawings").replace(/[\\/:*?"<>|]/g, "-").trim() || "Drawing";
+      const baseName = (docs.length === 1 ? docs[0].name : String(p.name || "Waffle") + "-Drawings").replace(/[\\/:*?"<>|\u0000-\u001f]/g, "-").trim() || "Drawing";
+      const fontsEmbedded = sheets.some(({sh}) => sh.svg.includes("@font-face"));
       if (sheets.length === 1) {
         return [{name: baseName + ".svg", binary: false, format: "svg", notes: [...new Set(notes)], variant: variantName(p),
-          fonts_embedded: !!globalThis.WafflePDF?.embeddedFont, pages: pagesMeta}, sheets[0].sh.svg];
+          fonts_embedded: fontsEmbedded, pages: pagesMeta}, sheets[0].sh.svg];
       }
       const Z = need("WaffleZip", "shared/encoding-crypto/zip.js");
-      const used = new Set();
-      const entries = sheets.map(({doc, sh}, i) => {
-        const prefix = docs.length > 1 ? String(doc.name || "Drawing").replace(/[\\/:*?"<>|]/g, "-").trim() + "-" : baseName + "-";
-        const slug = String(sh.name || "Sheet").replace(/[^\w-]+/g, "-").replace(/^-|-$/g, "") || ("Sheet-" + (i + 1));
-        let entryName = prefix + (i + 1) + "-" + slug + ".svg";
-        while (used.has(entryName)) entryName = prefix + (i + 1) + "-" + slug + "-" + used.size + ".svg";
-        used.add(entryName);
-        return {name: entryName, data: sh.svg};
-      });
+      const entries = DR.svgZipEntries(p, docs, {sheets, baseName, multiDoc: docs.length > 1});
       const bytes = Z.create(entries, {date: o.date instanceof Date ? o.date : new Date(0)});
       let body = "";
       for (let i = 0; i < bytes.length; i += 8192) body += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
       return [{name: baseName + "-svg.zip", binary: true, format: "svg", notes: [...new Set(notes)], variant: variantName(p),
-        fonts_embedded: !!globalThis.WafflePDF?.embeddedFont, pages: pagesMeta}, body];
+        fonts_embedded: fontsEmbedded, pages: pagesMeta}, body];
     }
     const r = DR.build(p, o), bytes = r.bytes(), P = globalThis.WafflePDF;
     let body = "";

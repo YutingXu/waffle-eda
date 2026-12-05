@@ -65,6 +65,7 @@ globalThis.WaffleIPC2581 = (() => {
     const doc = model.doc, defs = model.defs, warnings = [...FO.warnings(model)];
     const inch = o.units === "in", k = inch ? 1 / 25.4 : 1, dp = inch ? 7 : 6, unitName = inch ? "INCH" : "MILLIMETER";
     const n = v => trim(v * k, dp);
+    const posStr = v => { const s = v > 0 ? n(v) : ""; return s && +s > 0 ? s : undefined; };
     const locate = FO.projectCam(FO.originFor(model, o), n);
     const xy = p => { const [x, y] = locate(p); return {x, y}; };
     const stepName = ident(doc.name || "Board"), stats = {pads: 0, lines: 0, contours: 0, holes: 0, components: 0, packages: 0, nets: 0, layers: 0};
@@ -288,20 +289,17 @@ globalThis.WaffleIPC2581 = (() => {
     // ---- packages and components
     const A = globalThis.Waffle, packages = new Map(), pkgNames = new Set(), refNames = new Map();
     const HEIGHT_KEYS = new Set(["HEIGHT", "COMPONENT HEIGHT", "BODY HEIGHT", "MAX HEIGHT", "3D HEIGHT", "PACKAGE HEIGHT"]);
-    const HEIGHT_TO_MM = {mm: 1, mil: 0.0254, mils: 0.0254, th: 0.0254, thou: 0.0254, in: 25.4, inch: 25.4, inches: 25.4, um: 0.001, "µm": 0.001, "μm": 0.001, cm: 10};
+    const HEIGHT_TO_MM = {mm: 1, mil: 0.0254, mils: 0.0254, th: 0.0254, thou: 0.0254, in: 25.4, inch: 25.4, inches: 25.4, "\"": 25.4, um: 0.001, "µm": 0.001, "μm": 0.001, cm: 10};
     const parseHeight = v => {
       if (typeof v === "number") return Number.isFinite(v) && v > 0 && v < 1000 ? v : null;
       if (typeof v !== "string") return null;
       const s = v.trim();
       if (!s) return null;
       let mm = NaN;
-      if (s.endsWith("\"")) {
-        const m = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)\s*"$/.exec(s);
-        if (m) mm = Number(m[1]) * 25.4;
-      } else if (A.units?.parse) {
+      if (A.units?.parse) {
         mm = A.units.parse(s, "mm");
       } else {
-        const m = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)\s*(mm|mils?|thou|th|inch(?:es)?|in|um|µm|μm|cm)?$/i.exec(s);
+        const m = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)\s*(mm|mils?|thou|th|inch(?:es)?|in|"|um|µm|μm|cm)?$/i.exec(s);
         if (m) mm = Number(m[1]) * HEIGHT_TO_MM[(m[2] || "mm").toLowerCase()];
       }
       return Number.isFinite(mm) && mm > 0 && mm < 1000 ? Math.round(mm * 1e6) / 1e6 : null;
@@ -317,12 +315,14 @@ globalThis.WaffleIPC2581 = (() => {
       return null;
     };
     const partHeight = (item, def, params) => {
-      for (const v of [item?.height, item?.model3d?.height]) { const h = parseHeight(v); if (h) return h; }
-      const paramH = item ? findHeightParam(params) : null;
+      for (const v of [item?.height, item?.model3d?.height, item?.model3d?.size?.[2]]) { const h = parseHeight(v); if (h) return h; }
+      const defH = [def?.height, def?.model3d?.size?.[2], def?.footprint?.height].map(parseHeight).find(Boolean) ?? null;
+      const paramH = params != null ? findHeightParam(params) : (item ? findHeightParam(item.parameters) : null);
       const defParamH = findHeightParam(def?.parameters);
-      if (paramH && (paramH !== defParamH || (parseHeight(def?.height) == null && parseHeight(def?.footprint?.height) == null))) return paramH;
-      for (const v of [def?.height, def?.footprint?.height]) { const h = parseHeight(v); if (h) return h; }
-      for (const src of [params, item?.parameters, def?.parameters, def?.footprint?.parameters]) {
+      if (paramH && (paramH !== defParamH || defH == null)) return paramH;
+      if (defH != null) return defH;
+      if (params != null) return paramH || findHeightParam(def?.footprint?.parameters);
+      for (const src of [item?.parameters, def?.parameters, def?.footprint?.parameters]) {
         const h = findHeightParam(src);
         if (h) return h;
       }
@@ -434,19 +434,40 @@ globalThis.WaffleIPC2581 = (() => {
     const featureXML = [], phy = new Map();
     const isVia = f => f.use === "via" || Boolean(f.thermalVia);
     const useOf = f => isVia(f) ? "VIA" : f.use === "pad" ? "TERMINATION" : null;
-    let pureCoverlay = null;
-    const coverlayFallback = key => {
-      if (key !== "Top coverlay" && key !== "Bottom coverlay") return null;
-      if (!pureCoverlay) {
-        const layers = !model.panel && globalThis.WaffleRigidFlex?.fabLayers
-          ? (WaffleRigidFlex.fabLayers(doc, defs, {coverlayOnly: true})?.layers || []) : [];
-        pureCoverlay = new Map(layers.map(l => [l.key, (l.openings || []).map(op => ({t: "region", points: op.poly}))]));
+    const flatRing = pts => pts.flatMap(p => [p[0], p[1]]);
+    const boardOutlinePts = () => {
+      if (model.outline.length >= 3) return model.outline;
+      if (model.extents) {
+        const b = model.extents;
+        return [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]];
       }
-      return pureCoverlay.get(key) || null;
+      return null;
+    };
+    let pureCoverlay = null;
+    const primaryStackLayers = new Set(stackRows.map(r => r.layer));
+    const coverlayFallback = L => {
+      if (model.panel || rf?.split) return null;
+      if (L.key === "Top coverlay" || L.key === "Bottom coverlay") {
+        if (!pureCoverlay) {
+          const layers = globalThis.WaffleRigidFlex?.fabLayers
+            ? (WaffleRigidFlex.fabLayers(doc, defs, {coverlayOnly: true})?.layers || []) : [];
+          pureCoverlay = new Map(layers.map(l => [l.key, l.openings || []]));
+        }
+        if (!pureCoverlay.has(L.key) && !primaryStackLayers.has(L.name)) return null;
+        const outlinePts = boardOutlinePts();
+        if (!outlinePts) return null;
+        const openings = (pureCoverlay.get(L.key) || []).map(op => flatRing(op.poly));
+        return [{t: "pour", rings: [flatRing(outlinePts), ...openings]}];
+      }
+      if ((L.key === "Top stiffener" || L.key === "Bottom stiffener") && primaryStackLayers.has(L.name)) {
+        const outlinePts = boardOutlinePts();
+        return outlinePts ? [{t: "region", points: outlinePts}] : null;
+      }
+      return null;
     };
     for (const L of layerDefs) {
       if (L.fn === "DRILL" || L.fn === "ROUT") continue;
-      const list = model.layers.get(L.key) || coverlayFallback(L.key);
+      const list = model.layers.get(L.key) || coverlayFallback(L);
       if (!list?.length) continue;
       const cu = model.stack.includes(L.key), sets = new Map(), order = [];
       const signed = list.some(f => f.polarity === "clear");
@@ -561,7 +582,7 @@ globalThis.WaffleIPC2581 = (() => {
         bendXML.push(tag("BendArea", {
           name: uniqueLabel(usedBendNames, b.name, "Bend"),
           bendAngle: trim(b.angle, 4),
-          innerRadius: b.radius > 0 ? n(b.radius) : undefined,
+          innerRadius: posStr(b.radius),
           bendWidth: n(b.width),
           dynamic: b.dynamic ? "true" : "false",
           sequenceNumber: Number.isInteger(b.order) && b.order >= 1 ? String(b.order) : undefined
@@ -652,7 +673,7 @@ globalThis.WaffleIPC2581 = (() => {
     out.push("<Step name=\"" + esc(stepName) + "\">" + tag("Datum", {x: "0", y: "0"}) + "<Profile>" + profile() + "</Profile>");
     out.push(...zoneXML, ...bendXML);
     for (const p of packages.values()) {
-      out.push(tag("Package", {name: p.name, type: "OTHER", pinOne: p.pinOne, pinOneOrientation: "OTHER", height: revC && p.height ? n(p.height) : undefined},
+      out.push(tag("Package", {name: p.name, type: "OTHER", pinOne: p.pinOne, pinOneOrientation: "OTHER", height: revC ? posStr(p.height) : undefined},
         "<Outline>" + p.outline + tag("LineDesc", {lineEnd: "ROUND", lineWidth: n(.1)}) + "</Outline>" +
         p.pins.map(q => tag("Pin", {number: q.number, type: q.thru ? "THRU" : "SURFACE", electricalType: "ELECTRICAL"},
           rotation(q.angle) + tag("Location", p.local(q.at)) + tag("StandardPrimitiveRef", {id: q.prim}))).join("")));
@@ -660,7 +681,7 @@ globalThis.WaffleIPC2581 = (() => {
     for (const c of comps) {
       const it = c.part.item;
       out.push(tag("Component", {refDes: c.ref, packageRef: c.pkg.name, layerRef: c.part.side === "Bottom" ? "BOTTOM" : "TOP", part: c.oem,
-        mountType: c.pkg.thru ? "THMT" : c.pkg.pins.length ? "SMT" : "OTHER", height: revC && c.height ? n(c.height) : undefined},
+        mountType: c.pkg.thru ? "THMT" : c.pkg.pins.length ? "SMT" : "OTHER", height: revC ? posStr(c.height) : undefined},
         rotation(-(it.angle || 0)) + tag("Location", xy([it.x, it.y]))));
     }
     for (const [net, pins] of [...logical].sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)) out.push(tag("LogicalNet", {name: net}, pins.map(p => tag("PinRef", p)).join("")));

@@ -66,13 +66,14 @@ globalThis.WaffleODBData = (() => {
     const extra=[];
     let primaryName="PCB", primaryTypeAttr="";
     if (schema.rigidFlex) {
+      const cleanStackup=value=>ascii(value).replace(/[\r\n]+/g," ").replace(/;/g,"_").trim();
       const stackupNames=new Set(), stackupById=new Map();
       const mainSub=schema.rigidFlex.substacks[0];
-      primaryName=unique(stackupNames,mainSub?.name||"PCB");
+      primaryName=unique(stackupNames,cleanStackup(mainSub?.name)||"PCB");
       primaryTypeAttr=' StackupType="'+(mainSub?.flex?"FLEX":"RIGID")+'"';
       stackupById.set("main",{name:primaryName,thickness:total});
       for (const sub of schema.rigidFlex.substacks.slice(1)) {
-        const sName=unique(stackupNames,sub.name||sub.id);
+        const sName=unique(stackupNames,cleanStackup(sub.name)||cleanStackup(sub.id)||"STACKUP");
         const subTotal=sub.materials.reduce((sum,{row})=>sum+(row.thickness||0),0);
         const subLayers=renderLayers(sub.materials);
         stackupById.set(sub.id,{name:sName,thickness:subTotal});
@@ -84,7 +85,7 @@ globalThis.WaffleODBData = (() => {
         extra.push('<Zones>',
           ...schema.rigidFlex.zones.map(z=>{
             const ref=stackupById.get(z.stackId);
-            const sName=ref?.name??z.stackName;
+            const sName=ref?.name??cleanStackup(z.stackName);
             const thick=ref?ref.thickness:(z.thickness||0);
             return '<Zone ZoneName="'+xml(z.name)+'" StackupName="'+xml(sName)+
               '" Type="'+(z.flex?"FLEX":"RIGID")+'" Thickness="'+Number(thick.toFixed(6))+'" Units="MM"/>';

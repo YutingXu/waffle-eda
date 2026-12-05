@@ -472,7 +472,8 @@ globalThis.WaffleDrawingTemplates = (() => {
 
   function saveUserTemplates(list) {
     try {
-      globalThis.localStorage?.setItem?.(STORAGE_KEY, JSON.stringify(list));
+      if (!globalThis.localStorage?.setItem) return false;
+      globalThis.localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
       return true;
     } catch { return false; }
   }
@@ -506,7 +507,7 @@ globalThis.WaffleDrawingTemplates = (() => {
     if (scope === "user") {
       const list = loadUserTemplates().filter(t => t.id !== tpl.id);
       list.push(tpl);
-      saveUserTemplates(list);
+      if (!saveUserTemplates(list)) throw Error("Could not save user template to browser storage.");
       return {...tpl, scope: "user"};
     }
     if (!project) throw Error("Project is required to save a project template.");
@@ -528,7 +529,13 @@ globalThis.WaffleDrawingTemplates = (() => {
     if (!scope || scope === "user") {
       const user = loadUserTemplates();
       const filtered = user.filter(t => t.id !== id);
-      if (filtered.length !== user.length) { saveUserTemplates(filtered); removed = true; }
+      if (filtered.length !== user.length) {
+        if (!saveUserTemplates(filtered)) {
+          if (scope === "user") throw Error("Could not delete user template from browser storage.");
+          return removed;
+        }
+        removed = true;
+      }
     }
     return removed;
   }

@@ -626,8 +626,7 @@ globalThis.WaffleRigidFlex = (() => {
     }
     for (const b of R.bends) {
       const reg = R.regions.find(g => g.id === b.region), need = reg?.flex ? minBendRadius(reg.thickness, reg.copper.length, b.dynamic) : null;
-      const raw = bends(doc).find(x => x.id === b.id);
-      lines.push(n++ + ". Bend " + b.name + ": " + b.angle + " deg, inside radius " + f(b.radius) + " mm, " + (b.dynamic ? "dynamic" : "static") + (raw?.order ? ", fold order " + raw.order : "") +
+      lines.push(n++ + ". Bend " + b.name + ": " + b.angle + " deg, inside radius " + f(b.radius) + " mm, " + (b.dynamic ? "dynamic" : "static") + (b.order ? ", fold order " + b.order : "") +
         (need ? " (IPC-2223 minimum " + f(need.radius) + " mm = " + need.ratio + "x " + f(reg.thickness) + " mm)" : "") + "; bend zone " + f(b.width) + " mm.");
     }
     const cov = ["Top", "Bottom"].filter(s => R.regions.some(g => g.coverlay[s]));

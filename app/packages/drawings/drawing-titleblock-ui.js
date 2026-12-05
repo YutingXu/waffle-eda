@@ -139,7 +139,8 @@ globalThis.WaffleDrawingTitleBlockUI = (() => {
       title: t.desc + " (click to insert)",
       onToggle: (_on, chipEl) => {
         chipEl?.setAttribute?.("aria-pressed", "false");
-        insertAtCursor(lastInput || fieldInputs.title, t.token);
+        const targetInput = (lastInput && lastInput.isConnected !== false) ? lastInput : fieldInputs.title;
+        insertAtCursor(targetInput, t.token);
       }
     })), "Insert live token");
 
@@ -177,8 +178,12 @@ globalThis.WaffleDrawingTitleBlockUI = (() => {
     const customList = targetDoc.createElement("div");
     customList.className = "drawing-tb-custom-list";
 
+    const customInputs = new Set();
     const rebuildCustom = () => {
+      if (lastInput && (customInputs.has(lastInput) || customList.contains?.(lastInput))) lastInput = null;
+      customInputs.clear();
       customList.replaceChildren();
+      if (lastInput && lastInput.isConnected === false) lastInput = null;
       if (!draft.customFields.length) {
         customList.append(K.statusLine("No custom fields. Add fields such as =BoardThickness or =LayerCount."));
         return;
@@ -198,6 +203,8 @@ globalThis.WaffleDrawingTitleBlockUI = (() => {
           label: "Custom field " + (idx + 1) + " value",
           onInput: v => { cf.value = v; refresh(); }
         });
+        customInputs.add(labelIn);
+        customInputs.add(valIn);
         labelIn.addEventListener("focus", () => { lastInput = labelIn; });
         valIn.addEventListener("focus", () => { lastInput = valIn; });
         const rm = K.iconButton("delete", "Remove custom field", {
@@ -325,9 +332,11 @@ globalThis.WaffleDrawingTitleBlockUI = (() => {
             run: ev => {
               ev.stopPropagation();
               if (tpl.scope === "user") {
-                DT.deleteTemplate(project, tpl.id, {scope: "user"});
-                setStatus(status, "Deleted user template “" + tpl.name + "”.");
-                renderList();
+                try {
+                  DT.deleteTemplate(project, tpl.id, {scope: "user"});
+                  setStatus(status, "Deleted user template “" + tpl.name + "”.");
+                  renderList();
+                } catch (e) { setStatus(status, e.message || String(e)); }
               } else {
                 if (host.project() !== project) { dialog.close(); return; }
                 if (!host.edit(() => { DT.deleteTemplate(project, tpl.id, {scope: "project"}); }, "Delete drawing template")) return;
@@ -350,8 +359,8 @@ globalThis.WaffleDrawingTitleBlockUI = (() => {
         });
         row.setAttribute("role", "option");
         row.setAttribute("aria-selected", String(isSel));
-        row.setAttribute("tabindex", "0");
-        row.tabIndex = 0;
+        row.setAttribute("tabindex", isSel ? "0" : "-1");
+        row.tabIndex = isSel ? 0 : -1;
         row.dataset.templateId = tpl.id;
         row.addEventListener("click", ev => {
           if (ev.target?.closest?.("button")) return;

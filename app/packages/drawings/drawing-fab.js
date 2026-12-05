@@ -228,7 +228,7 @@ globalThis.WaffleDrawingFab = (() => {
 
     const sideCounts = {Top: 0, Bottom: 0};
     const backdrillGroups = [...bdGroups.values()]
-      .sort((a, b) => a.d - b.d || a.span[0] - b.span[0] || a.span[1] - b.span[1] || (a.side < b.side ? -1 : a.side > b.side ? 1 : 0))
+      .sort((a, b) => a.d - b.d || a.span[0] - b.span[0] || a.span[1] - b.span[1] || (a.side < b.side ? -1 : a.side > b.side ? 1 : 0) || a.stub - b.stub || a.stopIdx - b.stopIdx)
       .map((g, i) => {
         const prefix = g.side === "Top" ? "T" : "B";
         const bdIndex = ++sideCounts[g.side];
@@ -415,6 +415,13 @@ globalThis.WaffleDrawingFab = (() => {
   // ------------------------------------------------------------------ graphical stackup legend
   function collectStackupSpans(G, cuKeys) {
     const n = cuKeys.length, last = Math.max(0, n - 1);
+    const masterStack = Array.isArray(G.model?.stack) && G.model.stack.length ? G.model.stack : cuKeys;
+    const isSubstack = masterStack.length !== cuKeys.length || masterStack.some((k, i) => k !== cuKeys[i]);
+    const mapMasterIdx = idx => {
+      if (!isSubstack) return idx >= 0 && idx < n ? idx : -1;
+      const key = masterStack[idx];
+      return key != null ? cuKeys.indexOf(key) : -1;
+    };
     const spans = [];
     const seen = new Set();
     const coveredPairs = new Set();
@@ -429,9 +436,11 @@ globalThis.WaffleDrawingFab = (() => {
     // 1. Actual primary drill spans from board holes/vias first (so laser microvias are not
     //    duplicated as generic "blind" bars when WaffleStackup.drillPairs also lists them).
     for (const g of G.drill || []) {
-      const [lo, hi] = g.span || [0, last];
-      if (lo >= 0 && hi < n && lo !== hi) {
-        const kind = g.laser ? "microvia" : g.spanKind || (lo === 0 && hi === last ? "through" : (lo === 0 || hi === last) ? "blind" : "buried");
+      const [mLo, mHi] = g.span || [0, masterStack.length - 1];
+      const a = mapMasterIdx(mLo), b = mapMasterIdx(mHi);
+      if (a >= 0 && b >= 0 && a !== b) {
+        const lo = Math.min(a, b), hi = Math.max(a, b);
+        const kind = g.laser ? "microvia" : (!isSubstack && g.spanKind) ? g.spanKind : (lo === 0 && hi === last ? "through" : (lo === 0 || hi === last) ? "blind" : "buried");
         add({kind, from: lo, to: hi, label: layerNum(lo) + "-" + layerNum(hi) + (g.laser ? " uV" : ""), title: kind});
       }
     }
@@ -449,14 +458,20 @@ globalThis.WaffleDrawingFab = (() => {
     }
     // 3. Backdrill spans
     for (const bd of G.backdrillGroups || []) {
-      const [lo, hi] = bd.span || [0, 0];
-      if (lo >= 0 && hi < n) {
+      const [mLo, mHi] = bd.span || [0, 0];
+      const a = mapMasterIdx(mLo), b = mapMasterIdx(mHi);
+      if (a >= 0 && b >= 0) {
+        const lo = Math.min(a, b), hi = Math.max(a, b);
         const side = bd.side === "Bottom" ? "bottom" : "top";
-        const stopIdx = bd.stopIdx >= 0 ? bd.stopIdx : (side === "bottom" ? Math.max(0, lo - 1) : Math.min(last, hi + 1));
+        const mappedStop = bd.stop ? cuKeys.indexOf(bd.stop) : (bd.stopIdx >= 0 ? mapMasterIdx(bd.stopIdx) : -1);
+        if (isSubstack && mappedStop < 0) continue;
+        const stopIdx = mappedStop >= 0 ? mappedStop : (side === "bottom" ? Math.max(0, lo - 1) : Math.min(last, hi + 1));
+        const spanLabel = isSubstack ? spanLabelOf([lo, hi], side === "bottom") : bd.spanLabel;
+        const stopLabel = isSubstack ? layerNum(stopIdx) : bd.stopLabel;
         add({
           kind: "backdrill", side, from: side === "bottom" ? last : 0, to: stopIdx,
           removed: [lo, hi], stopIdx, stub: bd.stub, depth: bd.depth,
-          label: "BD " + bd.spanLabel, title: "Backdrill stop " + bd.stopLabel
+          label: "BD " + spanLabel, title: "Backdrill stop " + stopLabel
         });
       }
     }
