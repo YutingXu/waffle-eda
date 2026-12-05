@@ -43,7 +43,8 @@ module.exports = async function propertiesKeep(browser) {
         const out = [], mine = n => !n.closest(".blame-line,[data-blame],.intel-links");
         for (const n of panel.querySelectorAll(".inspect-section")) out.push("section " + (n.querySelector("h3")?.textContent.trim() ?? "") + (n.classList.contains("collapsed") ? " collapsed" : ""));
         for (const n of panel.querySelectorAll("details:not(.intel-links)")) out.push("fold " + n.dataset.disclosureKey + (n.open ? " open" : ""));
-        for (const n of panel.querySelectorAll("[data-tooltip],[title]")) if (mine(n) && !n.closest("[data-butter-datasheet]")) out.push("tip " + (n.getAttribute("title") || n.dataset.tooltip));
+        // (A title the tooltip module has not taken up yet reads differently from one it has.)
+        for (const n of panel.querySelectorAll("[data-tooltip],[title]")) if (mine(n) && !n.closest("[data-butter-datasheet]")) out.push("tip " + (n.hasAttribute("title") ? "(title) " + n.getAttribute("title") : n.dataset.tooltip) + (n.getAttribute("aria-label") ? " named " + n.getAttribute("aria-label") : ""));
         for (const n of panel.querySelectorAll("input")) { const w = n.waffleNumeric; if (w && mine(n)) out.push("stored " + n.getAttribute("aria-label") + " " + JSON.stringify([w.unit, w.storageUnit, w.target, w.declaration && [w.declaration.kind, w.declaration.item?.id, w.declaration.definition?.id, w.declaration.field], w.min, w.max, w.period, w.optional, w.integer, w.textValue])); }
         for (const n of panel.querySelectorAll("select")) if (mine(n)) out.push("choices " + n.getAttribute("aria-label") + " " + [...n.options].map(o => o.value + "=" + o.text).join(","));
         for (const n of panel.querySelectorAll("[placeholder]")) if (mine(n)) out.push("placeholder " + n.placeholder);
@@ -181,6 +182,8 @@ module.exports = async function propertiesKeep(browser) {
         // A track that is an arc: its centre, radius and angles have fields of their own.
         const arc = {kind: "arc", c: [10, 10], r: 1, start: 0, end: 90, ccw: true};
         items.push(track("ft5", Waffle.arcProjection(arc, 5), nets[0], .2, "Top", {arc}));
+        const arc2 = {kind: "arc", c: [14, 10], r: 2, start: 90, end: 180, ccw: false};
+        items.push(track("ft7", Waffle.arcProjection(arc2, 5), nets[1], .3, "Bottom", {arc: arc2}));
         // A track on the keep-out layer is a keep-out: it has restrictions, and no net.
         items.push(track("ft6", [[4, 13], [6, 13]], "", .2, "Keepout"));
         h.edit(() => { d.items.push(...items); }, "Add", items);
@@ -251,6 +254,20 @@ module.exports = async function propertiesKeep(browser) {
       await to(["ft3"], true, "a track with a mask opening: the form stays");
       if (made.inner) { await to(["ft4"], false, "a track on an inner layer has no mask openings: a form of its own"); await to(["ft1"], true, "and the outer tracks' form is put back after it"); }
       await to(["ft5"], false, "an arc has fields of its own: a form of its own"); await to(["ft3"], true, "and the straight tracks' form is put back after it");
+      r = await to(["ft7"], true, "another curved track, of another net, width and side: the curved tracks' form is put back");
+      assert.ok(r.shown.includes("<SELECT Direction=cw>") && r.shown.includes("=" + made.nets[1] + ">"), "and shows its curve and its net");
+      r = await run(async () => {
+        const h = WaffleNavHost, d = h.doc(), by = id => d.items.find(i => i.id === id), panel = document.getElementById("inspector"), U = Waffle.units, unit = U.normal(h.project().units);
+        // (The form is built for the first curve and taken over by the second.)
+        h.select(["ft5"]); h.flushChrome(); h.inspect(); await __quiet(); const form = __mark(); h.select(["ft7"]); h.flushChrome(); const taken = __mark() === form;
+        const before = JSON.stringify(by("ft5")), radius = [...panel.querySelectorAll("input")].find(i => i.getAttribute("aria-label") === "Radius (" + unit + ")");
+        radius.value = String(U.value(3, unit)); radius.dispatchEvent(new Event("change", {bubbles: true})); h.flushChrome(); await __quiet();
+        const out = {taken, radius: by("ft7").arc.r, untouched: JSON.stringify(by("ft5")) === before};
+        h.act("undo"); h.flushChrome(); await __quiet(); out.back = by("ft7").arc.r;
+        return out;
+      });
+      assert.deepEqual(r, {taken: true, radius: 3, untouched: true, back: 2}, "the radius field of a kept form changes the curved track it shows");
+      await to(["ft1"], true, "and the straight tracks' form is put back");
       await to(["ft6"], false, "a keep-out drawn as a track: a form of its own"); await to(["ft1"], true, "and the tracks' form is put back after it");
       r = await run(async () => {
         const h = WaffleNavHost, d = h.doc(), by = id => d.items.find(i => i.id === id), panel = document.getElementById("inspector");
@@ -302,7 +319,7 @@ module.exports = async function propertiesKeep(browser) {
       assert.equal(r.kept, false, "after an object was added the overview is built again"); same(r, "and counts it");
       // Seeded random walk over the objects, the empty selection and edits between: always as one built afresh.
       r = await run(async () => {
-        const h = WaffleNavHost, d = h.doc(), pool = ["fv1", "fv2", "fv3", "fv4", "fv5", "ft1", "ft2", "ft3", "ft4", "ft5", "ft6"].filter(id => d.items.some(i => i.id === id));
+        const h = WaffleNavHost, d = h.doc(), pool = ["fv1", "fv2", "fv3", "fv4", "fv5", "ft1", "ft2", "ft3", "ft4", "ft5", "ft6", "ft7"].filter(id => d.items.some(i => i.id === id));
         let seed = 20261205; const rnd = n => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };
         const bad = []; let kept = 0, steps = 0;
         for (let k = 0; k < 140 && bad.length < 3; k++) {

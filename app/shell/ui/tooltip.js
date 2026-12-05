@@ -87,6 +87,10 @@ globalThis.WaffleTooltip = (() => {
   function anchor(element) {
     return element?.closest?.(selector);
   }
+  // Nodes that were scanned while they stood in the document, were taken out whole and are put back as they
+  // were (a Properties form kept for the next object, editor.js): their owner says so, and they are not
+  // scanned again when they return. What changes in them after that is seen like any other change.
+  const standing = new WeakSet();
   function scan(root) {
     if (root?.nodeType !== 1) return;
     if (root.matches(selector)) manage(root);
@@ -459,7 +463,7 @@ globalThis.WaffleTooltip = (() => {
               if (record.target.hasAttribute("title") || record.attributeName !== "title") manage(record.target);
               if (visible?.element === record.target && record.attributeName !== "title") changed = true;
             } else {
-              for (const element of record.addedNodes) scan(element);
+              for (const element of record.addedNodes) if (!standing.delete(element)) scan(element);
             }
           }
           if (trigger && !trigger.isConnected) hide();
@@ -516,5 +520,5 @@ globalThis.WaffleTooltip = (() => {
       else if (event.type === "pointerdown") pointerDown(event);
     }
   }
-  return Object.freeze({dismiss, begin});
+  return Object.freeze({dismiss, begin, standing(nodes) { for (const node of nodes) if (node.nodeType === 1) standing.add(node); }});
 })();

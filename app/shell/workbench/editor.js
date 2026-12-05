@@ -984,7 +984,7 @@
       // The Links section joins the built panel on its own and reads no board geometry: open, it holds nothing back.
       aside?true:reuseOverview&&!panel.querySelector("details[open]:not(.intel-links)"));
     if(inspectorStamp?.keep){
-      if(aside){setAside(panel,null);overviewAside=null;panel.replaceChildren(...aside.nodes);selectionBuilt=null;}
+      if(aside){setAside(panel,null);overviewAside=null;globalThis.WaffleTooltip?.standing?.(aside.nodes);panel.replaceChildren(...aside.nodes);selectionBuilt=null;}
       return;
     }
     if(!overview&&reuseOverview===true&&selectionStands(panel,d))return;
@@ -1011,7 +1011,7 @@
   // values; the rest of the form stands, because every other property is the same. A few forms are kept for
   // each kind of object (vias of two sizes, tracks on outer and on inner layers), and the board's overview
   // beside them: the panel shows one and the others wait, set aside.
-  const forms=new Map(),FORMS=6;let formShown=null,formBuilding=null,overviewAside=null;
+  const forms=new Map(),FORMS=16;let formShown=null,formBuilding=null,overviewAside=null;
   // The Links section and the history line join a built panel on their own and follow the selection: they
   // are not the form's, and are made again for each selection.
   const own=n=>!n.classList?.contains("intel-links")&&!n.classList?.contains("blame-line");
@@ -1083,7 +1083,8 @@
       const S=stands?E.of(d,built.cursor,{project,defs}):null;
       if(!S?.outside||S.outside.any||S.outside.pours||S.objects.has(was.id)||!(there?atRest(null,panel):form.nodes&&atRest(form.nodes))){forget(form);continue;}
       // The form is in the panel before its parts take the object: a part may add a row beside what stands there.
-      if(!there){setAside(panel,overviewStamp);panel.replaceChildren(...form.nodes);form.nodes=null;formShown=form;}
+      // (Nothing touched the form while it waited: its tooltips stand, tooltip.js.)
+      if(!there){setAside(panel,overviewStamp);globalThis.WaffleTooltip?.standing?.(form.nodes);panel.replaceChildren(...form.nodes);form.nodes=null;formShown=form;}
       else panel.querySelector(":scope > .intel-links")?.remove();
       for(const b of form.binders)b.to(next,changed);
       for(const tag of ["input","select"])for(const i of panel.getElementsByTagName(tag)){if(i._shows&&changed.includes(i._shows))i._show(next[i._shows]);i._rewire?.();}

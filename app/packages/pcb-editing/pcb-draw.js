@@ -2145,6 +2145,8 @@ globalThis.WafflePCBDraw = (() => {
     }
     // Nothing here is this object's. The form then serves another object that brings nothing here either.
     if (item.kind !== "graphic" && !arc) rebinds({free: "*", can: next => !arcOf(next) && !isKeepout(next), to() {}});
+    // A curved track: the next one's curve is shown in the fields of this one's.
+    else if (item.kind !== "graphic") rebinds({free: "*", can: next => !!arcOf(next) && !isKeepout(next), to(next) { item = next; curved(next); }});
     if (item.kind !== "graphic") return;
     if (item.dimension) {
       const dim = item.dimension, g = dimensionGeometry(item, {units: displayUnits()});

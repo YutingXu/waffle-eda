@@ -91,8 +91,9 @@ globalThis.WafflePCBSelectionInspector = (() => {
         const lock=lockToggle(s, own);
         // The form serves another track whose net, width, layer, path, lock and mask openings differ (Properties
         // in editor.js, showForm): the fields that show one of those are given its value. The mask openings are
-        // offered on the outer layers only, so a track of the other sort is built its own form.
-        rebinds?.({free:["net","width","layer","points","locked","maskExpansion","pasteExpansion"],can:next=>outer(next)===masked&&[...onLayer.options].some(o=>o.value===(next.layer||"Top")),
+        // offered on the outer layers only, so a track of the other sort is built its own form. (A curved
+        // track's curve is the drawing module's to show; nothing here reads it.)
+        rebinds?.({free:["net","width","layer","points","arc","locked","maskExpansion","pasteExpansion"],can:next=>outer(next)===masked&&[...onLayer.options].some(o=>o.value===(next.layer||"Top")),
           to(next){item=own[0]=next;selVer=ctx.selectionVersion?.();onLayer._show(next.layer||"Top");lock.checked=isLocked(next);lock.indeterminate=false;}});
         if(masked){
           const mask=group("Mask expansion");
