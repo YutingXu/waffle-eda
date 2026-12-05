@@ -46,12 +46,13 @@ globalThis.WafflePCBLayerBar = (() => {
     }
     for (const name of names) add(name);
   }
-  // The answer is kept under the board it is of, weakly: a closed project is not held by it.
-  const layersOf = new WeakMap();
+  // The answer is kept under the board's list of objects, weakly: a closed project is not held by it. (A list
+  // that was replaced has no answer yet; the names are then read from the kept tally, not from the board.)
+  let layersOf = new WeakMap();
   let otherTally = null, footprintOther = new WeakMap(), footprintOtherAt, summaryAsked = false;
   function otherLayers(host) {
     const doc = host.doc(), defs = host.defs(), revision = host.revision();
-    let cachedLayers = layersOf.get(doc), tallied = null;
+    let cachedLayers = layersOf.get(doc.items), tallied = null;
     if (cachedLayers?.items === doc.items && cachedLayers.length === doc.items.length &&
         cachedLayers.defs === defs && cachedLayers.revision === revision) return cachedLayers.names;
     const names = new Set(["Silk", "Multi", "Mechanical", "Keepout"]), E = globalThis.WaffleEditSummary;
@@ -79,7 +80,7 @@ globalThis.WafflePCBLayerBar = (() => {
       /keep/i.test(key) ? 6 : key === "Multi" ? 8 : 7;
     cachedLayers = {items:doc.items, length:doc.items.length, defs, revision, state: tallied, version: tallied?.version,
       names:[...names].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b, undefined, {numeric:true}))};
-    layersOf.set(doc, cachedLayers);
+    layersOf.set(doc.items, cachedLayers);
     return cachedLayers.names;
   }
 
@@ -270,7 +271,7 @@ globalThis.WafflePCBLayerBar = (() => {
     }
   }
   function release(bar) {
-    renderedDoc = undefined;
+    layersOf = new WeakMap(); renderedDoc = undefined;
     if (menuTrigger?.getAttribute("aria-expanded") === "true") globalThis.WaffleContextMenu?.close(false, true);
     if (bar) {
       bar.replaceChildren();

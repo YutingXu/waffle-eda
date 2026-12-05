@@ -824,7 +824,7 @@
     const collapse=el("div",null,"ui-collapse"),content=el("div",null,"ui-collapse-content");content.append(body);collapse.append(content);
     const key=doc().id+"/"+(selected||"document")+"/"+title;let populated=false;
     details.dataset.disclosureKey=key;
-    function populate(){if(!populated){build(body);populated=true;}}
+    function populate(){if(!populated){build(body);populated=details._built=true;}}
     details.append(summary,collapse);details.open=expanded.has(key);if(details.open)populate();
     details.ontoggle=()=>{if(!details.isConnected)return;if(details.open){expanded.add(key);populate();}else expanded.delete(key);};
     parent.append(details);
@@ -849,15 +849,19 @@
     else if(opt.length){inp.type="text";inp.inputMode="decimal";inp.autocomplete="off";inp.spellcheck=false;inp.dataset.unit=unit();inp.title="Value in "+unit()+". Suffixes such as mil, mm or in are accepted.";value=value==null?"":String(U.value(value,unit()));}
     else {inp.type=opt.number?"number":"text";if(opt.number)inp.step=String(opt.step||"any");if(opt.min!=null)inp.min=String(opt.min);}
     inp.value=value??"";inp.setAttribute("aria-label",label);
-    // A field that shows one property of the object says which, and can be given its new value (showPlaced).
-    if(opt.key){inp._shows=opt.key;inp._show=v=>{value=opt.length?v==null?"":String(U.value(v,unit())):v;inp.value=value??"";};}
+    // A field that shows one property of the object says which, and can be given its new value (showPlaced, showForm).
+    inp._show=v=>{value=opt.length?v==null?"":String(U.value(v,unit())):v;inp.value=value??"";};if(opt.key)inp._shows=opt.key;
     if(opt.length || opt.number || opt.numericUnit) {
-      const item=active(),d=doc(),u=opt.length?unit():opt.numericUnit || "";
-      const target=opt.key && item ? {scope:"item",documentId:d.id,itemId:item.id,path:[opt.key]} : undefined;
-      globalThis.WaffleLazy?.numericField?.(inp,{unit:u,storageUnit:opt.length?"mm":u,nanometres:!!opt.length,
-        declaration:opt.valueUnit ? {kind:"part",item,definition:defs.get(item.def),field:"value",documentId:d.id}:undefined,
-        min:opt.min,max:opt.length||opt.number?1e7:undefined,period:opt.period,optional:!!opt.allowEmpty,integer:opt.step===1,target,textValue:!!opt.valueUnit,allowText:!!opt.valueUnit,
-        locals:()=>globalThis.WaffleNumericFields.geometryLocals(item,d.id)});
+      // The entry is wired to the object selected now. A form shown for another object is wired again (showForm).
+      const wire=()=>{
+        const item=active(),d=doc(),u=opt.length?unit():opt.numericUnit || "";
+        const target=opt.key && item ? {scope:"item",documentId:d.id,itemId:item.id,path:[opt.key]} : undefined;
+        globalThis.WaffleLazy?.numericField?.(inp,{unit:u,storageUnit:opt.length?"mm":u,nanometres:!!opt.length,
+          declaration:opt.valueUnit ? {kind:"part",item,definition:defs.get(item.def),field:"value",documentId:d.id}:undefined,
+          min:opt.min,max:opt.length||opt.number?1e7:undefined,period:opt.period,optional:!!opt.allowEmpty,integer:opt.step===1,target,textValue:!!opt.valueUnit,allowText:!!opt.valueUnit,
+          locals:()=>globalThis.WaffleNumericFields.geometryLocals(item,d.id)});
+      };
+      wire();inp._rewire=wire;
     }
     inp.onchange=()=>{
       if(opt.length){
@@ -957,30 +961,137 @@
   function inspectInBackground(reuseOverview=false,launch=false){
     const was=backgroundInspect;backgroundInspect=true;try{inspect(reuseOverview,launch);}finally{backgroundInspect=was;}
   }
+  // reuseOverview: true after an edit (what the panel shows stays where the change summary names nothing it
+  // shows), "selection" after a change of selection alone, false when the caller knows of something else.
   function inspect(reuseOverview=false,launch=false){
     if(chromeAsked)chromeAsked.panel=false;
     inspectorDirty=!inspectorVisible||!viewportVisible&&!launch;if(inspectorDirty)return;
     if(backgroundInspect&&draftInInspector($("inspector"))){holdInspector($("inspector"));return;}
     inspectorHeld=false;
     const panel=$("inspector"),d=doc(),overview=pcb()&&tool==="select"&&!selectedIds.size&&!globalThis.WafflePCBDraw?.session;
-    const facts=overview&&overviewFacts(d);
-    inspectorStamp=facts&&globalThis.WaffleUndoStore?.trackOverview?.(d,project,inspectorStamp,
+    const facts=overview&&overviewFacts(d),shown=inspectorStamp,aside=!shown&&overviewAside||null;
+    // An overview set aside while a selection was shown is put back when it would be built the same.
+    inspectorStamp=facts&&globalThis.WaffleUndoStore?.trackOverview?.(d,project,aside?aside.stamp:shown,
       [defs,unit(),globalThis.WaffleBoardShape,globalThis.WaffleComponentClasses,globalThis.WaffleRooms,
         pcbEdit,JSON.stringify(globalThis.WafflePCBEdit?.filters?.pcb),...facts],
       // The Links section joins the built panel on its own and reads no board geometry: open, it holds nothing back.
-      reuseOverview&&!panel.querySelector("details[open]:not(.intel-links)"));
-    if(inspectorStamp?.keep)return;
-    if(!overview&&reuseOverview&&selectionStands(panel,d))return;
+      aside?true:reuseOverview&&!panel.querySelector("details[open]:not(.intel-links)"));
+    if(inspectorStamp?.keep){
+      if(aside){setAside(panel,null);overviewAside=null;panel.replaceChildren(...aside.nodes);selectionBuilt=null;}
+      return;
+    }
+    if(!overview&&reuseOverview===true&&selectionStands(panel,d))return;
+    if(!overview&&showForm(panel,d,reuseOverview==="selection",shown))return;
     const focused=document.activeElement,filter=panel.contains(focused)&&focused.getAttribute("data-selection-kind");
-    inspectBody(panel);selectionBuilt=overview?null:selectionStamp(d);gitBlameLine();if(selected&&selectedIds.size===1&&!pcb())globalThis.WaffleConnectionPreview?.properties(panel,d,active());
+    // (A form built again for the object it shows is not kept beside the new one.)
+    if(formShown&&!overview&&selectedIds.size===1&&formShown.built.items[0]===selectedItems()[0])forget(formShown);
+    setAside(panel,shown);if(overview)overviewAside=null;
+    const form=formBuilding=overview?null:{binders:[],ok:true};
+    try{inspectBody(panel);}finally{formBuilding=null;}
+    selectionBuilt=overview?null:selectionStamp(d);
+    if(form?.ok&&form.binders.length&&selectionBuilt&&selectionBuilt.items.length===1){
+      form.built=selectionBuilt;form.kind=selectionBuilt.items[0].kind;form.mark=panel.querySelector(":scope > .inspect-section:not(.pcb-edit-filter-section)");form.nodes=null;
+      const list=forms.get(form.kind)||[];if(!list.length)forms.set(form.kind,list);
+      list.unshift(formShown=form);if(list.length>FORMS)list.pop();
+    }
+    gitBlameLine();if(selected&&selectedIds.size===1&&!pcb())globalThis.WaffleConnectionPreview?.properties(panel,d,active());
     if(filter&&document.activeElement===document.body)panel.querySelector(`[data-selection-kind="${filter}"]`)?.focus({preventScroll:true});
+  }
+  // A form built for one object serves the next of its kind. Each part of the panel that can be given another
+  // object says so while it builds (ui.rebinds): which properties may differ between the two objects and
+  // still leave what it built right (free), a test of its own (can), and how it takes the object (to). A part
+  // that says nothing is built again for every object. The fields that show one property are given the new
+  // values; the rest of the form stands, because every other property is the same. A few forms are kept for
+  // each kind of object (vias of two sizes, tracks on outer and on inner layers), and the board's overview
+  // beside them: the panel shows one and the others wait, set aside.
+  const forms=new Map(),FORMS=6;let formShown=null,formBuilding=null,overviewAside=null;
+  // The Links section and the history line join a built panel on their own and follow the selection: they
+  // are not the form's, and are made again for each selection.
+  const own=n=>!n.classList?.contains("intel-links")&&!n.classList?.contains("blame-line");
+  // Nothing in these nodes is under the caret, holds a draft or a control of its own, or has been opened.
+  function atRest(nodes,panel){
+    const N=globalThis.WaffleNumericFields,busy=i=>i===document.activeElement||N?.draft?.(i)||N?.attached?.(i);
+    // (The panel's own lists of its elements are kept by the browser from one call to the next.)
+    if(panel){
+      for(const x of panel.getElementsByTagName("details"))if((x.open||x._built)&&!x.classList.contains("intel-links"))return false;
+      for(const tag of ["input","select","textarea"])for(const i of panel.getElementsByTagName(tag))if(busy(i))return false;
+      return true;
+    }
+    for(const n of nodes){
+      if(n.nodeType!==1)continue;
+      for(const x of n.matches("details")?[n]:n.querySelectorAll("details"))if(x.open||x._built)return false;
+      for(const i of n.querySelectorAll("input,select,textarea"))if(busy(i))return false;
+    }
+    return true;
+  }
+  const forget=form=>{
+    if(form===formShown)formShown=null;
+    const list=forms.get(form.kind),at=list?list.indexOf(form):-1;if(at>=0)list.splice(at,1);
+  };
+  // What the panel shows, before it is replaced.
+  function setAside(panel,overviewStamp){
+    const form=formShown;formShown=null;
+    if(!overviewStamp&&!form)return;
+    const nodes=[...panel.childNodes].filter(own),whole=nodes.length&&atRest(nodes);
+    if(overviewStamp)overviewAside=whole?{stamp:overviewStamp,nodes}:null;
+    else if(whole&&form.mark?.parentNode===panel)form.nodes=nodes;
+    else forget(form);
+  }
+  // Another project: nothing built for the last one is kept, shown or set aside.
+  function dropForms(){forms.clear();formShown=null;overviewAside=null;inspectorStamp=null;selectionBuilt=null;}
+  const SELECTION_OWN=2;
+  function changedKeys(a,b){
+    const keys=[];
+    for(const k in a)if(!(k in b))keys.push(k);
+    for(const k in b){
+      if(!(k in a)){keys.push(k);continue;}
+      const u=a[k],v=b[k];
+      if(u!==v&&k!=="id"&&!(u&&v&&typeof u==="object"&&typeof v==="object"&&JSON.stringify(u)===JSON.stringify(v)))keys.push(k);
+    }
+    return keys;
+  }
+  function showForm(panel,d,same,overviewStamp){
+    const E=globalThis.WaffleEditSummary;
+    if(!E||selectedIds.size!==1||!pcb()||tool!=="select"||globalThis.WafflePCBDraw?.session||project.numericExpressions?.length)return false;
+    const next=selectedItems()[0],list=next&&forms.get(next.kind);
+    if(!list?.length)return false;
+    let inputs=null;
+    for(const form of [...list]){
+      const built=form.built,was=built.items[0],there=form===formShown;
+      if(built.doc!==d||built.project!==project||there&&form.mark?.parentNode!==panel){forget(form);continue;}
+      // The form shown, asked for its own object again, is the caller's to decide: after a change of
+      // selection alone it stands, otherwise it is built again.
+      if(was===next&&there&&!same)continue;
+      // Can this form serve the object? Each part of it is asked.
+      const changed=changedKeys(was,next);let serves=true;
+      for(const b of form.binders){
+        const free=typeof b.free==="function"?b.free():b.free;
+        if(free!=="*"&&changed.some(k=>!free.includes(k))||b.can&&!b.can(next,changed)){serves=false;break;}
+      }
+      if(!serves)continue;
+      // Does it still stand? What it reads besides the object is as it was, and nothing in it is in use.
+      inputs||=selectionInputs();
+      let stands=inputs.length===built.inputs.length;
+      for(let i=SELECTION_OWN;stands&&i<inputs.length;i++)stands=inputs[i]===built.inputs[i];
+      const S=stands?E.of(d,built.cursor,{project,defs}):null;
+      if(!S?.outside||S.outside.any||S.outside.pours||S.objects.has(was.id)||!(there?atRest(null,panel):form.nodes&&atRest(form.nodes))){forget(form);continue;}
+      for(const b of form.binders)b.to(next,changed);
+      if(!there){setAside(panel,overviewStamp);panel.replaceChildren(...form.nodes);form.nodes=null;formShown=form;}
+      else panel.querySelector(":scope > .intel-links")?.remove();
+      for(const tag of ["input","select"])for(const i of panel.getElementsByTagName(tag)){if(i._shows&&changed.includes(i._shows))i._show(next[i._shows]);i._rewire?.();}
+      if(list[0]!==form){list.splice(list.indexOf(form),1);list.unshift(form);}
+      built.items=[next];built.cursor=S.cursor;built.inputs=inputs;selectionBuilt=built;
+      gitBlameLine();navEmit("properties");
+      return true;
+    }
+    return false;
   }
   // What Properties shows of a board selection: the selected objects, fields of the document, the project and
   // the library, and of other objects only how many share a union, a group or a via fence, and a tuned
   // length (those selections are not kept). While the change summary names none of these since the panel
   // was built, an edit leaves the panel as it is.
   let selectionBuilt=null;
-  const selectionInputs=()=>[tool,unit(),defs,currentLayers(),globalThis.WafflePCBLayerBar?.otherLayers(navHost),layer,[...hidden].join("\n"),selectionVersion,selected,
+  const selectionInputs=()=>[selectionVersion,selected,tool,unit(),defs,currentLayers(),globalThis.WafflePCBLayerBar?.otherLayers(navHost),layer,[...hidden].join("\n"),
     JSON.stringify(globalThis.WafflePCBEdit?.filters?.pcb),globalThis.WaffleComponentClasses?.filterValue?.(),globalThis.WaffleComponentClasses?.names?.(doc(),project).join("\n"),
     // The modules that build parts of the panel: one that arrives later adds its rows at the next build.
     pcbEdit,globalThis.WafflePCBSelectionInspector,globalThis.WaffleViaStack,globalThis.WafflePartInspector,globalThis.WaffleSupportPlace,globalThis.WafflePCBDraw,
@@ -1077,7 +1188,7 @@
       if(details.open)expanded.add(key);else expanded.delete(key);
       details.ontoggle=null;
     }
-    panel.replaceChildren();const item=active(), d=doc();if(d.kind==="panel"){globalThis.WafflePanel?.inspect(panel,navHost);return;}if(d.kind==="drawing"&&globalThis.WaffleDrawing){WaffleDrawing.inspect(panel,navHost);return;}pcbEdit?.filterBar(panel);if(pcb()&&globalThis.WafflePCBDraw?.inspectTool(panel))return;
+    panel.replaceChildren();let item=active();const d=doc();if(d.kind==="panel"){globalThis.WafflePanel?.inspect(panel,navHost);return;}if(d.kind==="drawing"&&globalThis.WaffleDrawing){WaffleDrawing.inspect(panel,navHost);return;}pcbEdit?.filterBar(panel);if(pcb()&&globalThis.WafflePCBDraw?.inspectTool(panel))return;
     if(fieldSel&&d.kind==="schematic"&&SF()?.inspect(panel,{doc,defs:()=>defs,edit:(fn,touched)=>edit(fn,undefined,touched),field,section,row,select:id=>{choose(id);inspect();syncTools();draw();}},fieldSel))return;
     if(d.kind==="schematic" && selectedIds.size===1 && globalThis.WaffleReviewNotes?.inspect(panel,item,navHost))return;
     const availableCopper=()=>currentLayers();
@@ -1102,6 +1213,14 @@
       if(routing())field(s,unitLabel("Width"),routeWidth,v=>{routeWidth=v;routeWidthSet=true;routeSession?.setWidth?.(v);routePointer=null;draw();},{length:true,min:.001});
       field(s,"Net",routeNet,v=>{routeNet=v;},{allowEmpty:true});}
     if(item){
+      // A via's or a track's form serves the next one (showForm): this part of it reads the object's kind and
+      // where it is, and takes the next object as its own. The parts built elsewhere say the same for themselves.
+      const formed=pcb()&&(item.kind==="via"||item.kind==="track")&&!item.calculation,placed="x" in item,arc=!!A.pathArc(item);
+      if(formBuilding){
+        if(formed)formBuilding.binders.push({free:"*",can:next=>!next.calculation&&("x" in next)===placed&&!!A.pathArc(next)===arc,to:next=>{item=next;}});
+        else formBuilding.ok=false;
+      }
+      const bound=fn=>{const f=formBuilding;if(!f){fn();return;}const n=f.binders.length;fn();if(f.binders.length===n)f.ok=false;};
       const def=defs.get(item.def),editItem=(fn,label,touched)=>edit(fn,label,touched??[item]),board=pcb()&&item.kind==="part";const s=section(panel,item.kind==="part"?item.ref:globalThis.WaffleSchObjects?.isFrame(item)?"Frame":item.calculation?"Calculation":propLabel[item.kind]||"Object");
       // group(key): a named section in a fixed order, whoever asks first; another key is s. A module that
       // loads after shell.js has made the section collapsible gets its body, so its rows collapse too.
@@ -1154,8 +1273,8 @@
         for(const k of ["x","y"])field(p,unitLabel(k.toUpperCase()),item[k],v=>{if(pcbEdit&&!pcbEdit.guardLocked([item.id],"Move")){inspect();return;}item.kind==="part"?editTransform(item,{[k]:v}):globalThis.WaffleSchObjects?.isFrame(item)?nudgeSelection(k==="x"?v-item.x:0,k==="y"?v-item.y:0):editItem(()=>{item[k]=v;});},{length:true,key:k});
         if(item.kind==="part")field(p,"Rotation (°)",item.angle||0,v=>{if(pcbEdit&&!pcbEdit.guardLocked([item.id],"Rotate")){inspect();return;}editTransform(item,{angle:v%360});},{number:true,numericUnit:"deg",key:"angle",period:360});
       }
-      if(pcb())globalThis.WafflePCBDraw?.inspectItem(s,item);
-      pcbEdit?.inspectItem(s,item,group);
+      bound(()=>{if(pcb())globalThis.WafflePCBDraw?.inspectItem(s,item);});
+      bound(()=>pcbEdit?.inspectItem(s,item,group));
       if(pcb()&&item.kind==="track"&&d.lengthTuning?.meanders?.length&&globalThis.WaffleLength){const meanderId=WaffleLength.meanderOfSelection(d,[item.id]);if(meanderId)WaffleLength.inspector(panel,{doc:d,defs,project,edit,info,len,units:unit(),select:ids=>{assignSelection(ids);inspect();syncTools();draw();},meanderId});}
       if(item.kind==="part"){
         const extend=(inspector,target)=>inspector.extend(target,item,def,{pcb:pcb(),unit:unit(),edit:editItem,info,group});
@@ -1223,7 +1342,9 @@
   let chromeAsked=null;
   function chromeLater(reuseOverview){
     if(!chromeAsked){chromeAsked={panel:false,tools:false,reuse:true};queueMicrotask(flushChrome);}
-    chromeAsked.reuse=chromeAsked.panel?chromeAsked.reuse&&reuseOverview:reuseOverview;chromeAsked.panel=chromeAsked.tools=true;
+    // (An edit and a change of selection in one task: the panel is asked as for the selection.)
+    const was=chromeAsked.panel?chromeAsked.reuse:true;
+    chromeAsked.reuse=!was||!reuseOverview?false:was===true?reuseOverview:was;chromeAsked.panel=chromeAsked.tools=true;
   }
   function flushChrome(){
     const asked=chromeAsked;if(!asked)return;chromeAsked=null;
@@ -1775,7 +1896,7 @@
       globalThis.WafflePCBLayerBar?.release($("layer-tabs"));
       for(const pane of panes){pane.view?.invalidate?.();if(pane.view)globalThis.WaffleCanvasGPU?.release?.(pane.view.internals());}
     }
-    project=p;current=id;navEmit("replace",replacement&&!same?undefined:{sameProject:true});documentViews.clear();globalThis.WaffleMessages?.clear?.(null,{replacement});single(null);
+    project=p;current=id;dropForms();navEmit("replace",replacement&&!same?undefined:{sameProject:true});documentViews.clear();globalThis.WaffleMessages?.clear?.(null,{replacement});single(null);
     hidden=new Set();highlight="";schematicNetHighlight=null;resetTools();
     if(clean){
       revision++;starter=false;dirtyState(false);refreshDefs(true);refresh();
@@ -3012,7 +3133,7 @@
     },
     select(ids,primary=null,{afterMenu=false}={}){
       const owner=doc(),byId=documentItems(owner)?.byId;
-      assignSelection(ids.filter(id=>byId?.has(id)||owner.items.some(i=>i.id===id)),primary);selectComponent();chromeLater(false);
+      assignSelection(ids.filter(id=>byId?.has(id)||owner.items.some(i=>i.id===id)),primary);selectComponent();chromeLater("selection");
       if(!afterMenu){draw();return;}
       // A warm menu is ready to paint. Submit the selection's canvas update on
       // the following frame, provided the same pane and selection still own it.
@@ -3068,7 +3189,9 @@
     addRenderer(f){navRenderers.add(f);return ()=>navRenderers.delete(f);},routeSessionNow:()=>routeSession,startRoute(s){const p=pointer;resetTools();pointer=p;tool="route";routeSession=s;const sl=s?.state?.layer;if(sl&&sl!==layer){layer=sl;navEmit("layer",layer);}syncTools();draw();},
     registerAction(id,f){navActions.set(id,f);},
     // integ-ui: the Properties panel's row helpers, so module sections look like the editor's.
-    ui:{section:(p,t)=>section(p,t),row:(p,l,v)=>row(p,l,v),field:(...a)=>field(...a),disclosure:(...a)=>disclosure(...a),button:inspectorButton},
+    ui:{section:(p,t)=>section(p,t),row:(p,l,v)=>row(p,l,v),field:(...a)=>field(...a),disclosure:(...a)=>disclosure(...a),button:inspectorButton,
+      // What a part of the Properties form says while it builds, so that the form can serve the next object (showForm).
+      rebinds:binder=>{formBuilding?.binders.push(binder);}},
     // Autosave and recovery (autosave.js), recent projects (palette.js), board modules that load after first paint (lazy.js).
     // History panel (history-panel.js): the undo states, and jumps of n steps or to an alternate branch's state.
     undoSteps:()=>({history,future}),historyGo:(n,tree)=>undo(n>0,n,tree),
