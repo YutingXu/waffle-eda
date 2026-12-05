@@ -144,8 +144,10 @@ const extrasState = st => ({members: byKey(st.members), grid: byKey(st.grid), bi
 const netlist = X => ({parts: sorted(X.parts.keys()).join(","), pins: sorted([...X.pinsOf].map(([net, l]) => net + " = " + sorted(l.map(e => e.id + "/" + e.pin)).join(","))).join("\n")});
 const QUERIES = ["IsTrack", "IsVia", "IsPad", "IsComponent", "InNet('N1')", "InNet('GND') And OnLayer('Top')", "Width > 0.25mm", "net", "net where name = \"N3\"", "pad where net.name = \"N2\""];
 
-async function run(label, count, {seed, steps, checks}) {
-  const r = rng(seed), B = board(r, count), ed = editor(B.project), doc = B.doc, ops = operations(B);
+// script: the changes to make, in order, in place of random ones ((B, ed) → [[name, apply(ed, r)], …]).
+async function run(label, count, {seed, steps, checks, script}) {
+  const r = rng(seed), B = board(r, count), ed = editor(B.project), doc = B.doc, ops = operations(B), scripted = script?.(B, ed);
+  if (scripted) steps = scripted.length;
   const defs = new Map(B.project.library.map(d => [d.id, d])), opts = {prefs: false, checks};
   // Readers: [every how many steps it runs, the reader]. Two of each of the first two, at different intervals.
   const readers = [];
@@ -188,7 +190,8 @@ async function run(label, count, {seed, steps, checks}) {
   await pass(0, "open");
   for (let s = 1; s <= steps; s++) {
     let kind, guard = 0;
-    do kind = pick(r, ops); while (!kind[1](ed, r) && ++guard < 30);
+    if (scripted) { kind = scripted[s - 1]; kind[1](ed, r); }
+    else do kind = pick(r, ops); while (!kind[1](ed, r) && ++guard < 30);
     tally.steps++;
     await pass(s, kind[0]);
   }
@@ -197,6 +200,30 @@ async function run(label, count, {seed, steps, checks}) {
 }
 
 // ------------------------------------------------------------------ single cases
+// Nets and designators that only one object carries: each appears with one edit and is gone with the
+// next, by a change of the object, its removal, its replacement or Undo.
+const comeAndGo = (B, ed) => {
+  const {doc, make} = B, of = k => doc.items.filter(i => i.kind === k), on = (...items) => ({doc, items});
+  const t = of("track")[3], v = of("via")[2], p = of("part")[1], q = of("part")[4], d = of("pad")[0];
+  const added = {...make.track(), net: "ADDED"}, twin = {...JSON.parse(JSON.stringify(v)), net: "TWIN"};
+  return [
+    ["track on a net of its own", () => ed.edit(() => { t.net = "ONLY-T"; }, on(t))],
+    ["track back on a shared net", () => ed.edit(() => { t.net = "N1"; }, on(t))],
+    ["via on a net of its own", () => ed.edit(() => { v.net = "ONLY-V"; }, on(v))],
+    ["via replaced by one on another net", () => ed.edit(() => { doc.items[doc.items.indexOf(v)] = twin; }, on(v, twin))],
+    ["the replacement removed", () => ed.edit(() => { doc.items.splice(doc.items.indexOf(twin), 1); }, on(twin))],
+    ["pin on a net of its own", () => ed.edit(() => { p.pinNets = {...p.pinNets, "1": "ONLY-P", "2": "ONLY-P2"}; }, on(p))],
+    ["pins unconnected", () => ed.edit(() => { p.pinNets = {"1": "", "2": null}; }, on(p))],
+    ["part with nets of its own removed", () => ed.edit(() => { q.pinNets = {"1": "ONLY-Q", "2": "GND"}; }, on(q))],
+    ["undo", () => ed.go(-1)], ["redo", () => ed.go(1)],
+    ["that part deleted", () => ed.edit(() => { doc.items.splice(doc.items.indexOf(q), 1); }, on(q))],
+    ["pad on a net of its own", () => ed.edit(() => { d.net = "ONLY-D"; }, on(d))],
+    ["pad without a net", () => ed.edit(() => { delete d.net; }, on(d))],
+    ["object added on a net of its own", () => ed.edit(() => { doc.items.push(added); }, on(added))],
+    ["undo", () => ed.go(-1)], ["redo", () => ed.go(1)], ["undo", () => ed.go(-1)],
+    ["renamed with its net", () => ed.edit(() => { t.id = "t-renamed"; t.net = "ONLY-R"; }, on(t))],
+    ["renamed back off it", () => ed.edit(() => { t.id = "t-again"; t.net = "N2"; }, on(t))]];
+};
 // Signals: a move of a part is no change of the netlist (the model stays the same object), and an
 // edit made beside the journal (not recorded yet) is taken up, then the journal is followed again.
 async function signalCases() {
@@ -258,6 +285,9 @@ async function oneReading() {
   await test("board of thousands: every reader equals a fresh one after each random edit", async () => {
     const t = await run("large board", quick ? 1500 : 3000, {seed: 9, steps: quick ? 20 : 50, checks: light});
     assert.ok(t.insights.incremental > 5 && t.extras.incremental > 10, "most edits are read from the journal");
+  });
+  await test("nets that only one object carries come and go with it", async () => {
+    await run("nets of their own", 140, {seed: 21, checks: light, script: comeAndGo});
   });
   await test("signals: a move is no change, and an unrecorded edit is taken up", signalCases);
   await test("the edited objects are read once for every reader", oneReading);
