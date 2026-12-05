@@ -508,7 +508,7 @@
     workspaceProjects.splice(idx,1);
     releaseProjectEntry(entry);
     if(closedImport)globalThis.WaffleForeignDrafts?.release?.(closedImport);
-    const settled=hadNative&&!hasNativeBindings()?trackNativeClose(true,closing):closing;
+    const settled=trackNativeClose(hadNative,closing);
     syncHostDirty();
     renderExplorer();
     return o.closingPromise?settled:true;
@@ -525,7 +525,7 @@
     resetHistory();
     workspaceProjects.splice(idx,1);
     releaseProjectEntry(old);
-    if(hadNative&&!hasNativeBindings())trackNativeClose(true,closing);
+    trackNativeClose(hadNative,closing);
     restoreProjectEntry(next);
     return true;
   }
