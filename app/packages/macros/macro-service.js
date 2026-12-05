@@ -261,7 +261,7 @@ globalThis.WaffleMacros = (() => {
     const doc = documentFor(a, {...c, documentId:current?.id}, "pcb"), R = G.WaffleRules, D = G.WaffleDRC;
     const defs = new Map(c.project.library.map(def => [def.id, def]));
     if (a.rules?.some(type => !own(R.types, type))) invalid("Choose known PCB rule types.");
-    // The rule engines in this thread: headless, or a page whose board worker cannot start.
+    // The rule engines in this thread, for headless callers. A page checks in its board worker only.
     const here = async () => {
       const rules = R.stored(doc, c.project) || R.defaults(), pending = D.prepare(rules);
       if (pending) await pending;
@@ -273,10 +273,7 @@ globalThis.WaffleMacros = (() => {
       if (!G.WaffleLivePourClient) await G.WaffleLazy.need("WaffleLivePourClient");
       const still = () => c.isCurrent?.() !== false;
       try {({result} = await G.WaffleLivePourClient.check(doc,defs,c.project,still,{operation:"report",types:a.rules,copy:clone}));}
-      catch (error) {
-        if (error.unavailable) result = await here();
-        else if (!error.cancelled) throw error;
-      }
+      catch (error) {if (!error.cancelled) throw error;}
       if (!result || !still()) fail("stale_source", "The design changed during the rule check.");
     } else result = await here();
     if (doc.drcWaivers?.length) result = G.WaffleDRCWaivers.apply(doc, result).result;

@@ -8,7 +8,7 @@ globalThis.WafflePCBSelectionInspector = (() => {
   // Plural kind names for schematic objects (boards use pcb-edit's LABELS).
   const SCH_LABELS = {part: "Components", wire: "Wires", bus: "Buses", busentry: "Bus entries", netlabel: "Net labels", power: "Power ports",
     port: "Ports", offsheet: "Off sheet connectors", junction: "Junctions", sheetsymbol: "Sheet symbols", sheetentry: "Sheet entries",
-    text: "Texts", note: "Notes", textframe: "Text frames", noerc: "No ERC markers", line: "Lines", rect: "Rectangles", arc: "Arcs", polygon: "Polygons", image: "Images"};
+    label: "Texts", note: "Notes", textframe: "Text frames", noerc: "No ERC markers", graphic: "Graphics", image: "Images", imageMarkup: "Image annotations"};
   function install(ctx, {el, button, isBottom, LABELS, plural, guardLocked, changeSnap}) {
     const {isLocked, applyLock, lockPlan, applyFlip, flipPlan, unionOf, sharedFields, applyField, ruleCheck, VARIES, similarProps, findSimilar, snapPrefs} = globalThis.WafflePCBEdit;
     const isKeepout = i => globalThis.WafflePCBAppearance.isKeepout(i);
@@ -187,7 +187,7 @@ globalThis.WafflePCBSelectionInspector = (() => {
       if (info.kinds.size > 1 && !allKeepout) {
         // Kind chips: narrow the selection to one kind, as Altium's selection filter chips.
         const chips = el("div", null, "ui-chips pcb-edit-chips"); chips.setAttribute("role", "group"); chips.setAttribute("aria-label", "Narrow selection to one kind");
-        for (const [kind, n] of info.kinds) chips.append(button(kindLabel(kind) + " (" + n + ")", () => ctx.select(info.items.filter(i => i.kind === kind).map(i => i.id)), "ui-chip pcb-edit-chip"));
+        for (const [kind, n] of info.kinds) chips.append(button(kindLabel(kind) + " (" + n + ")", () => ctx.select((info.byKind?.get(kind) || info.items.filter(i => i.kind === kind)).map(i => i.id)), "ui-chip pcb-edit-chip"));
         section.append(chips);
         lockToggle(section, info.items);
         return true;
@@ -222,7 +222,7 @@ globalThis.WafflePCBSelectionInspector = (() => {
         if (chk.issues.length) ruleDialog(chk, () => apply(key, value), () => apply(key, value, chk.values)); else apply(key, value);
       };
       for (const f of info.fields) {
-        if (f.type === "side" && !ctx.pcb()) continue;
+        if (!ctx.pcb() && (f.type === "side" || f.type === "layer" || f.type === "anylayer" || f.type === "keepout" || f.type === "cutoutlayer")) continue;
         if (f.type === "bool") {
           if (f.key === "locked") {
             if (allKeepout) renderKeepoutRestrictions(s, info.items);

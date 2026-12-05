@@ -244,12 +244,15 @@ globalThis.WaffleChecks = (() => {
     return check + "|" + (v.doc ?? "") + "|" + ids + "|" + at;
   }
   // violations → the merged list (others pass through unchanged, in order).
+  // A publication keeps the violation objects its check did not replace, so each one's group is worked out once.
+  const mergeGroups = new WeakMap();
   function merge(list) {
     const groups = new Map(), out = [];
     for (const v of list) {
       const m = mergedId(v.check);
       if (!MERGES[m]) { out.push(v); continue; }
-      const k = mergeGroup(v, m);
+      let k = mergeGroups.get(v);
+      if (k === undefined) mergeGroups.set(v, k = mergeGroup(v, m));
       let g = groups.get(k);
       if (!g) { groups.set(k, g = []); out.push(g); }
       g.push(v);

@@ -7,6 +7,21 @@ globalThis.WaffleDRCWorker = (() => {
   let numbered = 0;
   const serials = list => list && Float64Array.from(list, v => numbers.get(v) ?? (numbers.set(v, ++numbered), numbered));
   const pause = () => new Promise(resolve => setTimeout(resolve, 0));
+  // Every reply that carries findings is marked. The editor names the marked reply whose findings it
+  // still holds (request.have); an online reply then leaves those out, since the editor fills them in
+  // from its own copies by number. Any other request gets every finding.
+  const epoch = Math.random().toString(36).slice(2);
+  let marks = 0;
+  function marked(state, request, out, lists, partial) {
+    const known = partial && state.sent && request.have === state.sent.mark ? state.sent.numbers : null, numbers = new Set();
+    for (const [list, serial] of lists) {
+      if (!out[list] || !out[serial]) continue;
+      for (const n of out[serial]) numbers.add(n);
+      if (known) {const all = out[serial]; out[list] = out[list].filter((v, k) => !known.has(all[k]));}
+    }
+    state.sent = {mark:epoch + "/" + ++marks, numbers};
+    return {...out, mark:state.sent.mark, partial:!!known};
+  }
   // stopped(): the editor cancelled this request. Only the certificate store, which is idle work
   // with no partial state, stops early; a rule pass always completes so the mirror stays consistent.
   async function check(project, doc, defs, request, changes, stopped = () => false) {
@@ -45,8 +60,9 @@ globalThis.WaffleDRCWorker = (() => {
         while (!step.done) step = steps.next();
         copper = step.value;
       }
-      return {...result,complete:result.complete !== false && !copper?.pending,violations:list,pours:copper?.violations,
-        serials:serials(list),pourSerials:serials(copper?.violations),seeded:engine.seeded(),wantsStore:engine.wantsStore()};
+      return marked(state,request,{...result,complete:result.complete !== false && !copper?.pending,violations:list,pours:copper?.violations,
+        serials:serials(list),pourSerials:serials(copper?.violations),seeded:engine.seeded(),wantsStore:engine.wantsStore()},
+        [["violations","serials"],["pours","pourSerials"]],true);
     }
     options.compiled = WaffleRules.compiled(doc,{rules,defs,project});
     let pours;
@@ -57,7 +73,8 @@ globalThis.WaffleDRCWorker = (() => {
     const local = engine.seed(doc,defs,rules,result.violations,hint.to,hint.outer,hint.library,hint.pours,project,
       {...options,seedOnline:request.seedOnline},undefined,hint.floor);
     const list = local.filter(v => !Object.hasOwn(WaffleDRCFixes.EXTRA,v.type)).concat(findings.filter(v => online(v.type)));
-    return {result,pours,list,serials:serials(list),pourSerials:serials(pours),seeded:engine.seeded(),wantsStore:engine.wantsStore()};
+    return marked(state,request,{result,pours,list,serials:serials(list),pourSerials:serials(pours),seeded:engine.seeded(),wantsStore:engine.wantsStore()},
+      [["list","serials"],["pours","pourSerials"]],false);
   }
   return {check, forget:doc => boards.delete(doc)};
 })();

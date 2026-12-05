@@ -235,6 +235,7 @@ globalThis.WafflePCBEdit = (() => {
       case "part": return "parts"; case "wire": return "wires"; case "bus": case "busentry": return "buses";
       case "netlabel": return "labels"; case "port": case "offsheet": return "ports"; case "power": return "power";
       case "sheetsymbol": case "sheetentry": return "sheets"; case "text": case "note": case "label": return "text";
+      case "textframe": return globalThis.Waffle?.isRichTextFrame?.(i) ? "other" : "text";
       case "graphic": case "line": case "rect": case "arc": case "polygon": case "image": return "graphics";
       default: return "other";
     }
@@ -269,7 +270,12 @@ globalThis.WafflePCBEdit = (() => {
     graphic: [["layer", "Layer", "anylayer"], ["width", "Width", "length"], ["net", "Net", "text"], ["locked", "Locked", "bool"]],
     polygon: [["layer", "Layer", "layer"], ["net", "Net", "text"], ["locked", "Locked", "bool"]]
   };
-  function read(i, key) {
+  const SCH_FIELDS = {
+    part: [["value", "Comment", "text"], ["angle", "Rotation (°)", "number"], ["locked", "Locked", "bool"]],
+    label: [["size", "Text height", "length"], ["locked", "Locked", "bool"]],
+    graphic: [["width", "Width", "length"], ["locked", "Locked", "bool"]]
+  };
+  function read(i, key, doc) {
     if (key === "side") return isBottom(i) ? "Bottom" : "Top";
     if (key === "locked") return isLocked(i);
     if (key === "plated") return i.plated !== false;
@@ -278,9 +284,10 @@ globalThis.WafflePCBEdit = (() => {
     if (key === "angle") return norm(i.angle || 0);
     if (key === "net") return i.net || "";
     if (key === "layer") return isKeepout(i) && /^keep-?out/i.test(i.layer || "") ? "Keepout" : i.layer || (i.kind === "label" ? "Silk" : "Top");
-    if (key === "size") return i.size ?? .75;
+    if (key === "size") return i.size ?? (doc?.kind === "schematic" ? 2 : .75);
     return i[key];
   }
+  const bucketKind = (doc, i) => doc?.kind === "schematic" && A()?.isNoteTextFrame?.(i) ? "note" : i.kind;
   function padSharedDefs(items) {
     const out = [["net", "Net", "text"]];
     if (items.some(i => i.drill > 0)) {
@@ -306,22 +313,31 @@ globalThis.WafflePCBEdit = (() => {
   }
   /** Kinds in the selection and, when they share one kind, the shared fields (VARIES when mixed). */
   function sharedFields(doc, ids) {
-    const s = ids instanceof Set ? ids : new Set(ids), items = doc.items.filter(i => s.has(i.id)), kinds = new Map();
-    for (const i of items) kinds.set(i.kind, (kinds.get(i.kind) || 0) + 1);
+    const s = ids instanceof Set ? ids : new Set(ids), items = doc.items.filter(i => s.has(i.id)), kinds = new Map(), byKind = new Map();
+    for (const i of items) {
+      const k = bucketKind(doc, i);
+      kinds.set(k, (kinds.get(k) || 0) + 1);
+      if (!byKind.has(k)) byKind.set(k, []);
+      byKind.get(k).push(i);
+    }
     const allKeepout = doc?.kind !== "schematic" && items.length > 0 && items.every(isKeepout);
-    if (kinds.size !== 1 && !allKeepout) return {kinds, kind: null, items, fields: []};
-    const kind = kinds.size === 1 ? items[0].kind : "keepout";
-    const defs = allKeepout ? keepoutSharedDefs(items) : kind === "pad" ? padSharedDefs(items) : kind === "polygon" ? polygonSharedDefs(items) : (FIELDS[kind] || [["locked", "Locked", "bool"]]);
+    if (kinds.size !== 1 && !allKeepout) return {kinds, byKind, kind: null, items, fields: []};
+    const kind = kinds.size === 1 ? [...kinds.keys()][0] : "keepout";
+    const table = doc?.kind === "schematic" ? SCH_FIELDS : FIELDS;
+    const defs = allKeepout ? keepoutSharedDefs(items)
+      : doc?.kind !== "schematic" && kind === "pad" ? padSharedDefs(items)
+      : doc?.kind !== "schematic" && kind === "polygon" ? polygonSharedDefs(items)
+      : (table[kind] || [["locked", "Locked", "bool"]]);
     const fields = defs.map(([key, label, type]) => {
       const scope = allKeepout && key === "width" ? items.filter(i => !i.fill)
-        : kind === "pad" && (key === "plated" || key === "slotLength") ? items.filter(i => i.drill > 0)
-        : kind === "pad" && key === "slotAngle" ? items.filter(i => i.drill > 0 && i.slotLength > i.drill)
-        : kind === "polygon" && key === "net" ? items.filter(i => !i.cutout)
+        : doc?.kind !== "schematic" && kind === "pad" && (key === "plated" || key === "slotLength") ? items.filter(i => i.drill > 0)
+        : doc?.kind !== "schematic" && kind === "pad" && key === "slotAngle" ? items.filter(i => i.drill > 0 && i.slotLength > i.drill)
+        : doc?.kind !== "schematic" && kind === "polygon" && key === "net" ? items.filter(i => !i.cutout)
         : items;
-      const first = read(scope[0], key), same = scope.every(i => { const v = read(i, key); return v === first || typeof v === "number" && Math.abs(v - first) < 1e-9; });
+      const first = read(scope[0], key, doc), same = scope.every(i => { const v = read(i, key, doc); return v === first || typeof v === "number" && Math.abs(v - first) < 1e-9; });
       return {key, label, type, value: same ? first : VARIES};
     });
-    return {kinds, kind, ...(allKeepout ? {keepout: true} : {}), items, fields};
+    return {kinds, byKind, kind, ...(allKeepout ? {keepout: true} : {}), items, fields};
   }
   /**
    * Design rules a multi-edit would break (WaffleRules.resolver): track width against the
@@ -382,7 +398,13 @@ globalThis.WafflePCBEdit = (() => {
         }
         n++; continue;
       }
-      if (key === "angle" && i.kind === "part") { const moved = A().transformPart(doc, i, defs.get(i.def), {angle: norm(value)}, undefined, {defs}); if (o.touched) for (const obj of moved) o.touched.add(obj); n++; continue; }
+      if (key === "angle" && i.kind === "part") {
+        const deg = doc?.kind === "schematic" ? norm(Math.round(value / 90) * 90) : norm(value);
+        const moved = A().transformPart(doc, i, defs.get(i.def), {angle: deg}, undefined, {defs});
+        if (o.touched) for (const obj of moved) o.touched.add(obj);
+        n++; continue;
+      }
+      if (doc?.kind === "schematic" && key === "net" && i.kind === "graphic") continue;
       if ((key === "diameter" && !(value > (i.drill || 0))) || (key === "drill" && !(value < i.diameter))) continue;
       if (key === "layer" && isKeepout(i)) {
         const all = !value || value === "all" || value === "Keepout" || /^keep-?out/i.test(value);

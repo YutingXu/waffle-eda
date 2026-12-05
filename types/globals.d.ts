@@ -165,6 +165,10 @@ interface WaffleBoardTransform {
 interface WaffleModelAPI {
   /** An authored notebook item, including its compatibility representation in the editor. */
   notebookItemKind(item: {kind?: string} | null | undefined): string | null;
+  /** True when a textframe carries rich notebook, markup, sketch or checklist content. */
+  isRichTextFrame(item: {kind?: string} | null | undefined): boolean;
+  /** True when a schematic textframe is classified as a Note (plain note, sticky, callout or ink). */
+  isNoteTextFrame(item: {kind?: string} | null | undefined): boolean;
   notebookImage: {
     readonly MEDIA: ReadonlySet<string>;
     valid(image: object): boolean;
@@ -270,16 +274,31 @@ interface WaffleModelAPI {
   /** A new project with one schematic and one board. (Literal fields are widened: model.js builds it untyped.) */
   project(name: string, library?: Definition[]): Built<Project, "format" | "version">;
   preferredDocument<D extends DocumentBase>(project: {documents: D[]}, kind: DocumentKind, activeId?: string | null): D | null;
+  childSheet<D extends DocumentBase>(project: {documents?: D[]} | null | undefined, doc: {id?: string} | null | undefined, symbol: {sheet?: string} | null | undefined): D | null;
   pristineImportPlaceholder(doc: DocumentBase): boolean;
   isOffsheet(item: {kind: string; schPaint?: any}): boolean;
   offsheetAngle(item: {angle?: number; schPaint?: any}): number;
   offsheetIO(value?: unknown): PortIO;
   geometries(def: Definition | undefined | null, kind: DocumentKind): Geometry | undefined;
-  gate<G extends Geometry | undefined | null>(g: G, item?: Partial<PartItem> | null): G;
+  gate<G extends Geometry | undefined | null>(g: G, item?: Partial<PartItem> | null, count?: number | Definition | null): G;
+  unitOf(item?: {unit?: unknown; part?: unknown} | null): number | null;
+  unitCount(def?: {unitCount?: unknown; symbol?: {parts?: number} | null} | null): number | null;
+  designatorPrefix(ref?: unknown, def?: {prefix?: unknown} | null, suffix?: string): string;
   gateLabel<T extends {ref?: string}>(item: T, def?: Definition | null): T;
+  parseGateRef(raw: unknown, count?: number | Definition | null): {ref: string; unit: number | null; explicit: boolean; letter: string; outOfRange: boolean};
+  packageTracker(proj?: Project | null): {
+    used: Map<string, any[]>;
+    packages: Map<string, any>;
+    reserve(ref: string, entry: any, fresh?: boolean): void;
+    finalize(): void;
+    freeUnit(p: any, unit: number | null | undefined, autoUnit?: boolean): number;
+    findFit(entry: any, opts?: {match?: (pkg: any, unit: number) => boolean; preferSheet?: string | null}): {pkg: any; unit: number} | null;
+  };
   padsForPin(def: Definition | undefined | null, pinNum: string | number | null | undefined): string[];
   pinForPad(def: Definition | undefined | null, padNum: string | number | null | undefined): string | null;
-  special<S>(s: S, item?: {ref?: string; value?: string} | null): S;
+  fieldReference(text: unknown): {whole: boolean; name?: string; eagle?: boolean} | null;
+  partText(text: string, item?: {ref?: string; value?: string; parameters?: unknown} | null, def?: Definition | null): string;
+  special<S>(s: S, item?: {ref?: string; value?: string; parameters?: unknown} | null, def?: Definition | null): S;
   projectText(project: {parameters?: unknown} | null | undefined, text: string): string;
   pins(item: Item, def: Definition | undefined | null, kind: DocumentKind): PlacedPin[];
   symbolPoints(g: Partial<SymbolDef & FootprintDef> | undefined | null): Point[];

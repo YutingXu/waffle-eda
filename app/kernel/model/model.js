@@ -407,6 +407,9 @@ globalThis.Waffle = (() => {
     return choices.find(d=>d.sourceName)||choices.find(d=>d.items.length||d.outline.length)||
       choices.find(d=>!pristineImportPlaceholder(d))||active||choices[0]||null;
   }
+  function childSheet(project, doc, symbol) {
+    return project?.documents?.find(d => d.kind === "schematic" && d.id === symbol?.sheet && d.id !== doc?.id) || null;
+  }
   function project(name, library = []) {
     return {format:"atrium",version:1,formatVersion:"1.5",name,library:clone(library),documents:[sheet("schematic","Schematic"),sheet("pcb","Board layout")],id:id()};
   }
@@ -416,28 +419,57 @@ globalThis.Waffle = (() => {
   // Pins and shapes without a part (or part 0) belong to every gate; shape.alt true/false
   // keeps a shape to one view. Other geometry is returned unchanged.
   let gateViews = new WeakMap(), gateVersion;
-  function gate(g, item) {
-    if (!g || !(g.parts > 1 || g.alternate)) return g;
+  function gate(g, item, count) {
+    const parts = (typeof count === "number" ? (Number.isInteger(count) && count > 1 ? count : 0) : count ? (unitCount(count) || 0) : 0) || (Number.isInteger(g?.parts) && g.parts > 1 ? g.parts : 0);
+    if (!g || !(parts > 1 || g.alternate)) return g;
     const store = globalThis.WaffleUndoStore, version = store?.libraryVersion?.();
     if (version !== gateVersion) { gateVersion = version; gateViews = new WeakMap(); }
-    const part = item?.unit || item?.part || 1, alt = !!item?.alt, key = part + (alt ? "a" : "n");
+    const part = unitOf(item) || 1, alt = !!item?.alt, key = parts + ":" + part + (alt ? "a" : "n");
     let views = store?.unrecorded?.() ? new Map() : gateViews.get(g);
     if (!views) gateViews.set(g, views = new Map());
     let v = views.get(key);
     if (!v) {
-      const inGate = x => !(x.part > 0) || x.part === part;
+      const inGate = x => !(parts > 1) || !(x.part > 0) || x.part === part;
       const inView = x => x.alt == null || !!x.alt === alt;
       v = {...g, pins:(g.pins || []).filter(p => inGate(p) && inView(p)), shapes:(g.shapes || []).filter(s => inGate(s) && inView(s))};
       views.set(key, v);
     }
     return v;
   }
+  function unitOf(item) {
+    if (Number.isInteger(item?.unit) && item.unit > 0) return item.unit;
+    if (Number.isInteger(item?.part) && item.part > 0) return item.part;
+    return null;
+  }
+  function unitCount(def) {
+    const d = Number.isInteger(def?.unitCount) && def.unitCount > 0 ? def.unitCount : 0;
+    const s = Number.isInteger(def?.symbol?.parts) && def.symbol.parts > 1 ? def.symbol.parts : 0;
+    const n = Math.max(d, s);
+    return n > 0 ? n : null;
+  }
+  function designatorPrefix(ref, def, suffix = "") {
+    let r = String(ref ?? "").trim();
+    if (suffix && r.toUpperCase().endsWith(suffix.toUpperCase())) r = r.slice(0, r.length - suffix.length);
+    const lead = r.match(/^[^\d?]+/)?.[0]?.trim();
+    return lead || String(def?.prefix || "").replace(/[\d?]/g, "").trim() || "U";
+  }
   // The designator shown on a gate of a multi-gate part: U1A, U1B, ... (the stored ref stays U1).
   function gateLabel(item, def) {
     const sourceUnit = item?.schPaint?.designatorUnit;
-    if (!(def?.symbol?.parts > 1 || Number.isInteger(sourceUnit) && sourceUnit > 0) || !item?.ref || String(item.ref).includes("?")) return item;
-    const u = item.unit || item.part || sourceUnit || 1;
+    if (!((unitCount(def) || 1) > 1 || Number.isInteger(sourceUnit) && sourceUnit > 0) || !item?.ref || String(item.ref).includes("?")) return item;
+    const u = unitOf(item) || sourceUnit || 1;
     return {...item, ref: item.ref + (u <= 26 ? String.fromCharCode(64 + u) : "#" + u)};
+  }
+  function parseGateRef(raw, count) {
+    const s = String(raw ?? "").trim(), n = typeof count === "number" ? count : (unitCount(count) || 1);
+    if (n > 1) {
+      const m = /^(.*\d)([A-Za-z])$/.exec(s);
+      if (m) {
+        const letter = m[2].toUpperCase(), u = letter.charCodeAt(0) - 64;
+        return {ref:m[1], unit:u, explicit:true, letter, outOfRange:u < 1 || u > n};
+      }
+    }
+    return {ref:s, unit:n > 1 ? 1 : null, explicit:false, letter:"", outOfRange:false};
   }
   function padsForPin(def, pinNum) {
     const k = String(pinNum ?? "");
@@ -631,7 +663,7 @@ globalThis.Waffle = (() => {
     return art;
   }
   function pins(item, def, kind) {
-    const g = gate(geometries(def, kind), item);
+    const g = gate(geometries(def, kind), item, kind === "pcb" ? 1 : def);
     return (g?.pins || g?.pads || []).map(p => ({...p,at:world([p.x,p.y],item)}));
   }
   function terminalId(owner, pin, number, occurrence) {
@@ -662,7 +694,7 @@ globalThis.Waffle = (() => {
     if (item.dimension && globalThis.WafflePCBDraw) return WafflePCBDraw.dimensionPoints(item);
     if (item.points) return item.points;
     if (item.kind === "part") {
-      const pts = symbolPoints(gate(geometries(def,kind),item));
+      const pts = symbolPoints(gate(geometries(def,kind),item,kind==="pcb"?1:def));
       if (pts.length) return pts.map(p=>world(p,item));
     }
     if (item.kind === "pad" || item.kind === "via") return symbolPoints({pads:[{...item,w:item.w||item.diameter,h:item.h||item.diameter}]});
@@ -686,11 +718,79 @@ globalThis.Waffle = (() => {
     }
     return bounds(extents) || [-24,-16,24,16];
   }
+  const naturalCmp = typeof Intl !== "undefined" && Intl.Collator
+    ? new Intl.Collator("en", {numeric:true, sensitivity:"base"}).compare
+    : (a, b) => a < b ? -1 : a > b ? 1 : 0;
+  // Shared multi-part package index for schematic annotation and headless authoring.
+  function packageTracker(proj = null) {
+    const used = new Map(), packages = new Map();
+    const reserve = (ref, entry, fresh = false) => {
+      const key = upper(ref);
+      if (!key) return;
+      if (!used.has(key)) used.set(key, []);
+      used.get(key).push(entry);
+      if (entry?.unit) {
+        if (!packages.has(key)) packages.set(key, {ref, def:entry.def, units:new Set(), sheets:new Set(), fresh, count:entry.unitCount, open:true, part:entry.item || null});
+        const p = packages.get(key);
+        if (p.def !== entry.def) p.open = false;
+        p.units.add(entry.unit);
+        if (entry.sheet) p.sheets.add(entry.sheet);
+        if (!p.part && entry.item) p.part = entry.item;
+      } else if (packages.has(key)) packages.get(key).open = false;
+    };
+    const finalize = () => {
+      for (const p of packages.values()) if ((used.get(upper(p.ref)) || []).length !== p.units.size) p.open = false;
+    };
+    const freeUnit = (p, unit, autoUnit) => {
+      if (!(p.count > 1)) return 0;
+      if (Number.isInteger(unit) && unit >= 1 && unit <= p.count && !p.units.has(unit)) return unit;
+      if (autoUnit) for (let u = 1; u <= p.count; u++) if (!p.units.has(u)) return u;
+      return 0;
+    };
+    const findFit = (entry, opts = {}) => {
+      const match = opts.match || (() => true), preferSheet = opts.preferSheet || null;
+      let best = null, bestUnit = 0;
+      for (const p of packages.values()) {
+        if (!p.open || p.def !== entry.def || !(p.count > 1) || p.units.size >= p.count) continue;
+        const u = freeUnit(p, entry.unit, entry.autoUnit);
+        if (!u || !match(p, u)) continue;
+        if (!best) { best = p; bestUnit = u; continue; }
+        const sheetDiff = preferSheet ? Number(p.sheets.has(preferSheet)) - Number(best.sheets.has(preferSheet)) : 0;
+        if (sheetDiff > 0) { best = p; bestUnit = u; continue; }
+        if (sheetDiff < 0) continue;
+        const freshDiff = Number(p.fresh) - Number(best.fresh);
+        if (freshDiff > 0 || (freshDiff === 0 && naturalCmp(p.ref, best.ref) < 0)) { best = p; bestUnit = u; }
+      }
+      return best ? {pkg:best, unit:bestUnit} : null;
+    };
+    if (proj) {
+      const defs = new Map((proj.library || []).map(d => [d.id, d]));
+      for (const d of proj.documents || []) {
+        if (d.kind !== "schematic") continue;
+        for (const i of d.items) {
+          if (i.kind !== "part" || !i.ref || String(i.ref).includes("?")) continue;
+          const count = unitCount(defs.get(i.def));
+          reserve(i.ref, {def:i.def, unit:unitOf(i) || (count > 1 ? 1 : null), unitCount:count, sheet:d.id, item:i});
+        }
+      }
+      finalize();
+      for (const d of proj.documents || []) {
+        if (d.kind === "schematic") continue;
+        for (const i of d.items) {
+          if (i.kind !== "part" || !i.ref || String(i.ref).includes("?")) continue;
+          const key = upper(i.ref);
+          if (!used.has(key)) used.set(key, []);
+        }
+      }
+    }
+    return {used, packages, reserve, finalize, freeUnit, findFit};
+  }
   function nextRef(proj, prefix) {
-    const used = new Set(proj.documents.flatMap(d=>d.items.filter(i=>i.kind==="part").map(i=>i.ref)));
+    const base = String(prefix || "U").replace(/\?/g, "") || "U";
+    const used = new Set(proj.documents.flatMap(d=>d.items.filter(i=>i.kind==="part"&&i.ref).map(i=>i.ref)));
     let n = 1;
-    while (used.has(prefix+n)) n++;
-    return prefix+n;
+    while (used.has(base+n)) n++;
+    return base+n;
   }
   function instantiate(proj,def,p,angle=0,other=null) {
     return {id:id(),kind:"part",def:def.id,ref:other?.ref||nextRef(proj,def.prefix||"U"),value:other?.value??def.value??def.name,
@@ -1197,6 +1297,13 @@ globalThis.Waffle = (() => {
     if (item.math === true) return "math";
     return item.richText != null ? "richtext" : null;
   }
+  function isRichTextFrame(item) {
+    if (item?.kind !== "textframe") return false;
+    return !!(notebookItemKind(item) || globalThis.WaffleMarkup?.kind?.(item) || item.sketch || item.reviewChecklist || item.notebook);
+  }
+  function isNoteTextFrame(item) {
+    return item?.kind === "textframe" && !!(item.note || item.sticky != null || item.callout != null || item.ink != null);
+  }
   // Sheet image records use integer millionths of the full oriented image.
   // Validation is shared by the renderer, the worker and the headless reader.
   const notebookImage = (() => {
@@ -1631,5 +1738,5 @@ globalThis.Waffle = (() => {
     do{step=steps.next();}while(!step.done);
     return step.value;
   }
-  return {gate,gateLabel,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,padCornerRatio,padNumericSpec,padDimensions,partParameters,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,transformArc,boardTransform,transformItem,pathArc,pathLength,pinArt,nearSegment,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,preferredDocument,pristineImportPlaceholder,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,pcbMirror,footprintPadKeys,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireArms,wireTaps,isImplicitWire,implicitExclusive,implicitPinWires,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,AUTO_NET_NAME,isAutoNetName};
+  return {gate,gateLabel,parseGateRef,unitOf,unitCount,designatorPrefix,packageTracker,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,padCornerRatio,padNumericSpec,padDimensions,partParameters,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,transformArc,boardTransform,transformItem,pathArc,pathLength,pinArt,nearSegment,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,preferredDocument,childSheet,pristineImportPlaceholder,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,pcbMirror,footprintPadKeys,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireArms,wireTaps,isImplicitWire,implicitExclusive,implicitPinWires,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,isRichTextFrame,isNoteTextFrame,AUTO_NET_NAME,isAutoNetName};
 })();

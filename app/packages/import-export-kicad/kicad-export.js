@@ -866,7 +866,7 @@ globalThis.WaffleKiCad = (() => {
       diagnostics.push(...r.diagnostics.map(m=>board.name+": "+m));Object.assign(counts,r.counts);
       if(!r.files.some(f=>f.name.endsWith(".kicad_pro")))files.push({name:base+".kicad_pro",content:JSON.stringify({meta:{filename:base+".kicad_pro",version:1},sheets:[],text_variables:{}},null,2)+"\n"});
     }else files.push({name:base+".kicad_pro",content:JSON.stringify({meta:{filename:base+".kicad_pro",version:1},sheets:[],text_variables:{}},null,2)+"\n"});
-    const S=globalThis.WaffleKiCadSchematic,children=new Set(sheets.flatMap(d=>d.items.filter(i=>i.kind==="sheetsymbol"&&i.sheet).map(i=>i.sheet)));
+    const S=globalThis.WaffleKiCadSchematic,children=new Set(sheets.flatMap(d=>d.items.filter(i=>i.kind==="sheetsymbol").map(i=>A.childSheet(project,d,i)?.id).filter(Boolean)));
     const root=sheets.find(d=>!children.has(d.id)), hierarchy=sheetHierarchy(sheets,root,base);
     if(sheets.length&&!S)diagnostics.push("Schematic sheets were not exported: the KiCad schematic writer is not loaded.");
     counts.sheets=0;
