@@ -256,30 +256,41 @@ globalThis.WaffleView3DEdit = (() => {
     return effectiveSide === "Bottom" ? -1 : 1;
   }
 
+  function hasOwnModel3dPayload(m3, defM3) {
+    if (!m3) return false;
+    if (m3.stepText || m3.sha256 || m3.model) return true;
+    if (m3.file && (/^\$\{KICAD[0-9]*_3DMODEL_DIR\}/i.test(m3.file) || (!defM3?.model && !defM3?.stepText && !defM3?.sha256))) return true;
+    return false;
+  }
+
+  function resolvedModel3d(part, def) {
+    const defM3 = def?.model3d || def?.footprint?.model3d || null;
+    const own = part?.model3d || null;
+    if (own && defM3 && !hasOwnModel3dPayload(own, defM3)) return {...defM3, ...own};
+    return own || defM3;
+  }
+
   // Clone a component's inherited model3d or bodies3d onto the instance so edits affect only that instance.
   // For Format 2 native STEP models (owned by def.id), keep only transform overrides on part.model3d so
   // step-export.js preserves def.id ownership for folder.readModel verification.
   function ensureOwnModel3d(part, def) {
+    const src = def?.model3d || def?.footprint?.model3d;
     if (part.model3d) {
+      const base = src && !hasOwnModel3dPayload(part.model3d, src) ? src : null;
+      const offSrc = Array.isArray(part.model3d.offset) ? part.model3d.offset : base?.offset;
+      const rotSrc = Array.isArray(part.model3d.rotation) ? part.model3d.rotation : base?.rotation;
       part.model3d = {
         ...part.model3d,
-        offset: Array.isArray(part.model3d.offset) ? part.model3d.offset.slice(0, 3).map(v => +v || 0) : [0, 0, 0],
-        rotation: Array.isArray(part.model3d.rotation) ? part.model3d.rotation.slice(0, 3).map(v => +v || 0) : [0, 0, 0]
+        offset: Array.isArray(offSrc) ? offSrc.slice(0, 3).map(v => +v || 0) : [0, 0, 0],
+        rotation: Array.isArray(rotSrc) ? rotSrc.slice(0, 3).map(v => +v || 0) : [0, 0, 0]
       };
       return part.model3d;
     }
-    const src = def?.model3d || def?.footprint?.model3d;
     if (!src) return null;
     const offset = Array.isArray(src.offset) ? src.offset.slice(0, 3).map(v => +v || 0) : [0, 0, 0];
     const rotation = Array.isArray(src.rotation) ? src.rotation.slice(0, 3).map(v => +v || 0) : [0, 0, 0];
     if (src.model && !src.stepText && !src.zlib) {
-      part.model3d = {
-        ...(src.file ? {file: src.file} : {}),
-        ...(src.flip ? {flip: src.flip} : {}),
-        ...(src.height != null ? {height: src.height} : {}),
-        offset,
-        rotation
-      };
+      part.model3d = {offset, rotation};
       return part.model3d;
     }
     part.model3d = {...src, offset, rotation};
@@ -322,7 +333,7 @@ globalThis.WaffleView3DEdit = (() => {
   }
 
   function readPartStandoff(part, def) {
-    const m3 = part?.model3d || def?.model3d || def?.footprint?.model3d;
+    const m3 = resolvedModel3d(part, def);
     if (m3) return +m3.offset?.[2] || 0;
     const bodies = part?.bodies3d?.length ? part.bodies3d : def?.footprint?.bodies3d;
     const stepBody = bodies?.find(b => b.type === "step") || bodies?.[0];
@@ -930,7 +941,7 @@ globalThis.WaffleView3DEdit = (() => {
     const side = item.layer === "Bottom" ? "Bottom" : "Top";
     const theta = -(item.angle || 0) * D2R;
     const ref = [Math.cos(theta), Math.sin(theta), 0];
-    const m3 = item.model3d || def?.model3d || def?.footprint?.model3d;
+    const m3 = resolvedModel3d(item, def);
     const flip = m3?.flip === "y" ? "y" : "x";
     const axis = side === "Top" ? [0, 0, 1] : [0, 0, -1];
     const rd = side === "Top" || flip === "x" ? ref : [-ref[0], -ref[1], 0];
@@ -1012,7 +1023,7 @@ globalThis.WaffleView3DEdit = (() => {
     const side = item.layer === "Bottom" ? "Bottom" : "Top";
     const ownerFrame = ownerPlacementFrame(item, def, thickness, partCtx.seatingZ, partCtx);
     const P0 = ownerFrame.origin;
-    const m3Src = item.model3d || def?.model3d || def?.footprint?.model3d || null;
+    const m3Src = resolvedModel3d(item, def);
     const bodiesSrc = item.bodies3d?.length ? item.bodies3d : (def?.footprint?.bodies3d?.length ? def.footprint.bodies3d : null);
 
     // Case 1: Both nS and nWant lie in the horizontal XY plane (vertical wall faces -> pure PCB Z-rotation + XY move!).

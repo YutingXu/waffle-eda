@@ -331,7 +331,7 @@ globalThis.WaffleCollision3D = (() => {
   // Uses top-left half-open edge tie-breaking and distinct irrational ray perturbations
   // with 2-of-3 majority vote (short-circuiting when +X and +Y agree).
   function pointInsideBVH(bvh, p) {
-    if (!bvh.count) return false;
+    if (!bvh.count || bvh.open) return false;
     const b0 = bvh.box;
     if (p[0] <= b0[0] || p[0] >= b0[3] || p[1] <= b0[1] || p[1] >= b0[4] || p[2] <= b0[2] || p[2] >= b0[5]) return false;
     const T = bvh.tris, nodes = bvh.nodes, order = bvh.order;
@@ -410,6 +410,7 @@ globalThis.WaffleCollision3D = (() => {
   // triangles of `srcBvh` overlapping `dstBvh.box` (spatially bucketed to cover multi-solid parts
   // without false positives on concave cavities).
   function findContainedPoint(srcBvh, dstBvh) {
+    if (dstBvh.open) return null;
     const tris = collectOverlappingTris(srcBvh, dstBvh.box);
     if (!tris.length) return null;
     const T = srcBvh.tris, db = dstBvh.box;
@@ -440,6 +441,14 @@ globalThis.WaffleCollision3D = (() => {
       const a1x = T[k + 3], a1y = T[k + 4], a1z = T[k + 5];
       const a2x = T[k + 6], a2y = T[k + 7], a2z = T[k + 8];
       const cx = (a0x + a1x + a2x) / 3, cy = (a0y + a1y + a2y) / 3, cz = (a0z + a1z + a2z) / 3;
+      if (srcBvh.open) {
+        const pts = [[cx, cy, cz], [a0x, a0y, a0z], [a1x, a1y, a1z], [a2x, a2y, a2z]];
+        for (let m = 0; m < 4; m++) {
+          const p = pts[m];
+          if (p[0] > db[0] && p[0] < db[3] && p[1] > db[1] && p[1] < db[4] && p[2] > db[2] && p[2] < db[5] && pointInsideBVH(dstBvh, p)) return p;
+        }
+        continue;
+      }
       if (cx <= db[0] - 1e-3 || cx >= db[3] + 1e-3 || cy <= db[1] - 1e-3 || cy >= db[4] + 1e-3 || cz <= db[2] - 1e-3 || cz >= db[5] + 1e-3) continue;
       const e1x = a1x - a0x, e1y = a1y - a0y, e1z = a1z - a0z;
       const e2x = a2x - a0x, e2y = a2y - a0y, e2z = a2z - a0z;
@@ -490,6 +499,7 @@ globalThis.WaffleCollision3D = (() => {
     let maxDepth = 0, bestPt = null;
     const seenA = new Set(), seenB = new Set();
     const probe = (p, otherBvh, seen) => {
+      if (otherBvh.open) return false;
       const pk = Math.round(p[0] * 1e4) + "," + Math.round(p[1] * 1e4) + "," + Math.round(p[2] * 1e4);
       if (seen.has(pk)) return false;
       seen.add(pk);
@@ -501,7 +511,7 @@ globalThis.WaffleCollision3D = (() => {
     const inBox = (x, y, z, b) => x >= b[0] - EPS && x <= b[3] + EPS && y >= b[1] - EPS && y <= b[4] + EPS && z >= b[2] - EPS && z <= b[5] + EPS;
     const testedA = new Set(), testedB = new Set();
     const probeTri = (T, idx, otherBvh, tested, seen) => {
-      if (tested.has(idx)) return 0;
+      if (otherBvh.open || tested.has(idx)) return 0;
       tested.add(idx);
       const k = idx * 9, ob = otherBvh.box;
       let n = 0;
@@ -519,6 +529,7 @@ globalThis.WaffleCollision3D = (() => {
     // Unconditionally traverse the BVH overlap region and probe a well-distributed budget
     // of vertices/centroids so deep overlaps on finely tessellated meshes are never underestimated.
     const scanOverlap = (src, dst, tested, seen, budget) => {
+      if (dst.open) return;
       const tris = collectOverlappingTris(src, dst.box);
       if (!tris.length) return;
       const T = src.tris;
@@ -641,9 +652,9 @@ globalThis.WaffleCollision3D = (() => {
     // Closed-solid containment check when surfaces do not intersect but AABBs overlap.
     let contained = null;
     if (!hit && rootSq <= EPS * EPS && opts.containment !== false) {
-      const pAB = findContainedPoint(bvhA, bvhB);
+      const pAB = !bvhB.open ? findContainedPoint(bvhA, bvhB) : null;
       if (pAB) { hit = true; contained = "a-in-b"; bestSq = 0; bestPA = pAB; bestPB = pAB; }
-      else {
+      else if (!bvhA.open) {
         const pBA = findContainedPoint(bvhB, bvhA);
         if (pBA) { hit = true; contained = "b-in-a"; bestSq = 0; bestPA = pBA; bestPB = pBA; }
       }
@@ -782,11 +793,13 @@ globalThis.WaffleCollision3D = (() => {
             } else {
               const dh = Math.hypot(r.pA[0] - r.pB[0], r.pA[1] - r.pB[1]) / sh;
               const dv = Math.abs(r.pA[2] - r.pB[2]) / sv;
-              let m = metric(dh, dv);
+              const m = metric(dh, dv);
               if (m < bestM) {
                 bestM = m; bestPA = toWorld(r.pA, sh, sv); bestPB = toWorld(r.pB, sh, sv); bestDH = dh; bestDV = dv;
-              } else if (hasH && hasV && r.dSq < 2 * bestM * bestM) {
-                // Sloped-triangle refinement: blend between L2-scaled pair and the dominant-axis pair.
+              }
+              if (hasH && hasV && r.dSq < 2 * bestM * bestM) {
+                // Sloped-triangle refinement: 1D golden-section search along p1 → p2 minimizes the
+                // unimodal convex max(dh(t)/h, dv(t)/v) between the L2-scaled pair and dominant-axis pair.
                 const sx2 = dh * invH >= dv * invV ? sh * 4 : sh * 0.25;
                 const sz2 = dh * invH >= dv * invV ? sv * 0.25 : sv * 4;
                 toScaled(TA, ta * 9, S1, sx2, sz2);
@@ -795,8 +808,8 @@ globalThis.WaffleCollision3D = (() => {
                 if (r2 && !r2.hit) {
                   const pA1 = toWorld(r.pA, sh, sv), pB1 = toWorld(r.pB, sh, sv);
                   const pA2 = toWorld(r2.pA, sx2, sz2), pB2 = toWorld(r2.pB, sx2, sz2);
-                  for (let step = 1; step <= 8; step++) {
-                    const t = step / 8, it = 1 - t;
+                  const evalT = t => {
+                    const it = 1 - t;
                     const qA = [pA1[0] * it + pA2[0] * t, pA1[1] * it + pA2[1] * t, pA1[2] * it + pA2[2] * t];
                     const qB = [pB1[0] * it + pB2[0] * t, pB1[1] * it + pB2[1] * t, pB1[2] * it + pB2[2] * t];
                     const dp = sub(qA, qB);
@@ -804,6 +817,26 @@ globalThis.WaffleCollision3D = (() => {
                     const qv = flat ? Math.abs(dp[2]) : Math.abs(dot(dp, ax));
                     const qm = metric(qh, qv);
                     if (qm < bestM) { bestM = qm; bestPA = qA; bestPB = qB; bestDH = qh; bestDV = qv; }
+                    return qm;
+                  };
+                  evalT(1);
+                  const dMove = (pA1[0] - pA2[0]) ** 2 + (pA1[1] - pA2[1]) ** 2 + (pA1[2] - pA2[2]) ** 2
+                    + (pB1[0] - pB2[0]) ** 2 + (pB1[1] - pB2[1]) ** 2 + (pB1[2] - pB2[2]) ** 2;
+                  if (dMove > 1e-18) {
+                    let lo = 0, hi = 1;
+                    const phi = 0.6180339887498949;
+                    let t1 = hi - phi * (hi - lo), f1 = evalT(t1);
+                    let t2 = lo + phi * (hi - lo), f2 = evalT(t2);
+                    for (let iter = 0; iter < 20; iter++) {
+                      if (f1 < f2) {
+                        hi = t2; t2 = t1; f2 = f1;
+                        t1 = hi - phi * (hi - lo); f1 = evalT(t1);
+                      } else {
+                        lo = t1; t1 = t2; f1 = f2;
+                        t2 = lo + phi * (hi - lo); f2 = evalT(t2);
+                      }
+                    }
+                    evalT(0.5 * (lo + hi));
                   }
                 }
               }
@@ -826,9 +859,9 @@ globalThis.WaffleCollision3D = (() => {
 
     let contained = null;
     if (!hit && rootSq <= EPS * EPS && opts.containment !== false) {
-      const pAB = findContainedPoint(bvhA, bvhB);
+      const pAB = !bvhB.open ? findContainedPoint(bvhA, bvhB) : null;
       if (pAB) { hit = true; contained = "a-in-b"; bestM = 0; bestPA = pAB; bestPB = pAB; }
-      else {
+      else if (!bvhA.open) {
         const pBA = findContainedPoint(bvhB, bvhA);
         if (pBA) { hit = true; contained = "b-in-a"; bestM = 0; bestPA = pBA; bestPB = pBA; }
       }
@@ -982,6 +1015,7 @@ globalThis.WaffleCollision3D = (() => {
     const ox = b.M[12], oy = b.M[13], oz = b.M[14];
     const nx = b.M[8], ny = b.M[9], nz = b.M[10];
     const out = [];
+    let clipped = false;
     const lerp = (a, bPt, da, db) => {
       const t = da / (da - db);
       return [a[0] + (bPt[0] - a[0]) * t, a[1] + (bPt[1] - a[1]) * t, a[2] + (bPt[2] - a[2]) * t];
@@ -1002,8 +1036,9 @@ globalThis.WaffleCollision3D = (() => {
         const d2 = (p2[0] - ox) * nx + (p2[1] - oy) * ny + (p2[2] - oz) * nz - SEAT;
         const in0 = d0 > 0, in1 = d1 > 0, in2 = d2 > 0;
         const cnt = (in0 ? 1 : 0) + (in1 ? 1 : 0) + (in2 ? 1 : 0);
-        if (cnt === 0) continue;
+        if (cnt === 0) { clipped = true; continue; }
         if (cnt === 3) { pushTri(p0, p1, p2); continue; }
+        clipped = true;
         // Sutherland-Hodgman clip against z_local >= SEAT preserving triangle winding.
         if (cnt === 1) {
           if (in0) pushTri(p0, lerp(p0, p1, d0, d1), lerp(p0, p2, d0, d2));
@@ -1016,7 +1051,10 @@ globalThis.WaffleCollision3D = (() => {
         }
       }
     }
-    return out.length ? buildBVH(new Float64Array(out)) : null;
+    if (!out.length) return null;
+    const bvh = buildBVH(new Float64Array(out));
+    if (clipped) bvh.open = true;
+    return bvh;
   }
 
   function bvhOf(b, lift = false) {

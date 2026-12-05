@@ -1568,6 +1568,7 @@ globalThis.WaffleView3DMeasureLayers = (() => {
         const reg = flexRegions?.regionAt(at) || null;
         const isThrough = topL === topEntry.key && botL === botEntry.key;
         const [zBot, zTop] = clampZToRegion(Math.min(A.z0, B.z0), Math.max(A.z1, B.z1), reg, isThrough);
+        if (!(zTop > zBot + 1e-6)) return;
         if (layerSnapVisible(topL)) {
           points.push({point: mapPt([x, y, zTop]), kind, priority: SNAP_PRIORITY[kind], label: label + " (" + topL + ")", layer: topL, ref: parent?.ref || null, id: parent?.id || pad.id || null});
           if (plated) stats.pads++; else stats.holes++;
@@ -1605,6 +1606,7 @@ globalThis.WaffleView3DMeasureLayers = (() => {
         const bd = resolveBackdrill(item, span, elevations);
         const reg = flexRegions?.regionAt([item.x, item.y]) || null;
         const [zBot, zTop] = clampZToRegion(bd ? bd.platedZ0 : span.zBot, bd ? bd.platedZ1 : span.zTop, reg, span.kind === "via" && !bd);
+        if (!(zTop > zBot + 1e-6)) continue;
         const topLayer = bd && bd.side === "top" ? bd.stopLayer : span.from;
         const botLayer = bd && bd.side === "bottom" ? bd.stopLayer : span.to;
         const topSuffix = bd && bd.side === "top" ? bd.stopLayer + " stub" : span.from;

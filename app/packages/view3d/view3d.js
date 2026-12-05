@@ -1630,10 +1630,11 @@ void main(){
       const ML = globalThis.WaffleView3DMeasureLayers, d = docOf();
       if (!ML || !d || !scene) return null;
       const includeInner = !!(opt.copper && opt.innerLayers && (opt.xray || opt.boardOpacity < 0.99 || clip || !opt.board));
+      const rev = built.revision;
       const sig = [includeInner, (opt.hiddenInnerLayers || []).join(","), fold.t, opt.sides, opt.components, opt.board, opt.copper].join("|");
-      if (snapCache && snapCache.scene === scene && snapCache.doc === d && snapCache.sig === sig) return snapCache.targets;
+      if (snapCache && snapCache.scene === scene && snapCache.doc === d && snapCache.revision === rev && snapCache.sig === sig) return snapCache.targets;
       const targets = ML.extractSnapTargets(projectOf(), d, {scene, geometryView: built.mesh?.geometryView, elevations: cachedElevations(), includeBoard: opt.board, includeInner, hiddenInnerLayers: opt.hiddenInnerLayers, visibleInst, foldT: fold.t});
-      snapCache = {scene, doc: d, sig, targets};
+      snapCache = {scene, doc: d, revision: rev, sig, targets};
       return targets;
     }
     function snapAt(x, y, opts = {}) {

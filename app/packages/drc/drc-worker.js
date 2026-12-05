@@ -1,19 +1,19 @@
 "use strict";
 // Manual and online checks share the ordered board mirror and the same rule engines.
 globalThis.WaffleDRCWorker = (() => {
-  const onlineMode = {checkMode:"online"}, boards = new WeakMap();
+  const onlineMode = {checkMode:"online"}, boards = new WeakMap(), enclosures = new WeakMap();
   // Each finding object keeps its number while the engine keeps it, so the editor can keep its own copy.
   const numbers = new WeakMap();
   let numbered = 0;
   const serials = list => list && Float64Array.from(list, v => numbers.get(v) ?? (numbers.set(v, ++numbered), numbered));
   const pause = () => new Promise(resolve => setTimeout(resolve, 0));
-  function enclosureFor(state, raw) {
+  function enclosureFor(doc, raw) {
     if (!raw || typeof raw !== "object") return raw || null;
     const off = Array.isArray(raw.offset) ? raw.offset.map(v => +v || 0) : [0, 0, 0];
     const rz = Number.isFinite(+raw.rz) ? +raw.rz : 0;
     const id = raw.digest || ((raw.name || "") + ":" + (raw.bbox ? raw.bbox.join(",") : ""));
     const key = raw.key || (id + "|" + off.join(",") + "|" + rz);
-    const held = state.enclosure;
+    const held = enclosures.get(doc);
     if (raw.cached) {
       if (held && held.key === key) return {...held.enc, name: raw.name || held.enc.name, gap: raw.gap};
       return null;
@@ -23,10 +23,14 @@ globalThis.WaffleDRCWorker = (() => {
         return {...held.enc, name: raw.name || held.enc.name, gap: raw.gap};
       }
       const enc = {...raw, offset: off, rz};
-      state.enclosure = {key, enc};
+      enclosures.set(doc, {key, enc});
       return enc;
     }
     return raw;
+  }
+  function rememberEnclosure(doc, raw) {
+    if (!doc || !raw || typeof raw !== "object" || raw.cached || !raw.tris?.length) return null;
+    return enclosureFor(doc, raw);
   }
   // stopped(): the editor cancelled this request. Only the certificate store, which is idle work
   // with no partial state, stops early; a rule pass always completes so the mirror stays consistent.
@@ -36,8 +40,8 @@ globalThis.WaffleDRCWorker = (() => {
     // Project fields and other documents can be replaced between checks.
     WaffleSignals.attach(project);
     let state = boards.get(doc);
-    if (!state) boards.set(doc, state = {engine:WaffleDRCOnline.create({budget:request.budget}), extras:WaffleDRCFixes.extras(), enclosure:null});
-    const enc = request.enclosure ? enclosureFor(state, request.enclosure) : null;
+    if (!state) boards.set(doc, state = {engine:WaffleDRCOnline.create({budget:request.budget}), extras:WaffleDRCFixes.extras()});
+    const enc = request.enclosure ? enclosureFor(doc, request.enclosure) : null;
     const {engine, extras} = state, options = {project,checkMode,ordered:true,...(enc ? {enclosure:enc} : null)};
     const online = type => WaffleRules.checkSelected(doc,type,onlineMode);
     const hint = {...changes,project,ordered:true,from:request.from,to:version?.seq,outer:request.outer,
@@ -81,5 +85,5 @@ globalThis.WaffleDRCWorker = (() => {
     const list = local.filter(v => !Object.hasOwn(WaffleDRCFixes.EXTRA,v.type)).concat(findings.filter(v => online(v.type)));
     return {result,pours,list,serials:serials(list),pourSerials:serials(pours),seeded:engine.seeded(),wantsStore:engine.wantsStore()};
   }
-  return {check, forget:doc => boards.delete(doc)};
+  return {check, rememberEnclosure, forget:doc => {boards.delete(doc); enclosures.delete(doc);}};
 })();

@@ -793,12 +793,14 @@ function buildWorldScene(project, doc) {
   // Case A: def.model3d Format 2 native asset owned by defU1.id
   delete u1.model3d; delete u1.bodies3d;
   delete defU1.footprint.bodies3d; delete defU1.footprint.bodyModels;
-  defU1.model3d = {file: "ic-native.step", model: nativeModelRef, offset: [0, 0, 0], rotation: [0, 0, 0]};
+  defU1.model3d = {file: "ic-native.step", model: nativeModelRef, flip: "y", offset: [0, 0, 0], rotation: [0, 0, 0]};
   U.record(project);
 
   const resA = E.setPartStandoff(ctx, [u1.id], 1.25);
   assert.equal(resA.ok, true);
   assert.equal(u1.model3d.model, undefined, "Format 2 native model ref is NOT copied onto part.model3d");
+  assert.equal(u1.model3d.file, undefined, "transform-only override omits src.file so library inheritance stays intact");
+  assert.equal(u1.model3d.flip, undefined, "transform-only override omits non-overridden flip");
   near(u1.model3d.offset[2], 1.25, 1e-6);
 
   const modelA = S.model(project, doc, {copper: false, silk: false, deferBodyModels: true, deferNativeModels: true});
@@ -806,6 +808,36 @@ function buildWorldScene(project, doc) {
   assert.ok(partA?.model?.asset, "Format 2 native model resolved in WaffleSTEP.model");
   assert.equal(partA.model.asset.ownerId, defU1.id, "ownerId stays def.id (NOT doc.id) for folder.readModel verification");
   near(partA.model.placement.origin[2], 1.25, 1e-6, "instance Z standoff override applied");
+
+  // Updating defU1.model3d to inline stepText still inherits into transform-only u1.model3d (even with legacy file field):
+  const replacedStep = boxStep(-2, -2, 0, 2, 2, 3, "ReplacedIC");
+  defU1.model3d = {file: "replaced.step", stepText: replacedStep, flip: "y", offset: [0, 0, 0], rotation: [0, 0, 0]};
+  const modelReplaced = S.model(project, doc, {copper: false, silk: false});
+  const partReplaced = modelReplaced.parts.find(p => p.id === u1.id);
+  assert.ok(partReplaced?.model?.data, "transform-only override inherits updated def.model3d stepText");
+  near(partReplaced.model.placement.origin[2], 1.25, 1e-6, "updated def keeps instance Z standoff override");
+
+  // Legacy saved transform-only override that still carries a non-KiCad file name also inherits def.model3d stepText:
+  u1.model3d.file = "old-native.step";
+  const modelLegacy = S.model(project, doc, {copper: false, silk: false});
+  assert.ok(modelLegacy.parts.find(p => p.id === u1.id)?.model?.data,
+    "legacy non-KiCad file field on part.model3d does not block def.model3d payload inheritance");
+
+  // External KiCad library path on part.model3d IS treated as ownPayload (resolves via resolveModel):
+  let resolvedExternal = null;
+  u1.model3d.file = "${KICAD8_3DMODEL_DIR}/Package_SO.3dshapes/SOIC-8.step";
+  const modelExt = S.model(project, doc, {
+    copper: false, silk: false,
+    resolveModel(m3) { resolvedExternal = m3.file; return replacedStep; }
+  });
+  assert.equal(resolvedExternal, "${KICAD8_3DMODEL_DIR}/Package_SO.3dshapes/SOIC-8.step",
+    "external KiCad 3D model path on part.model3d is treated as ownPayload");
+  assert.ok(modelExt.parts.find(p => p.id === u1.id)?.model?.data);
+
+  // Restore native defU1.model3d and check view3d-edit reads inherited offset/flip from defM3 when part.model3d is partial:
+  u1.model3d = {rotation: [0, 0, 90]};
+  defU1.model3d = {file: "ic-native.step", model: nativeModelRef, flip: "y", offset: [0, 0, 0.4], rotation: [0, 0, 0]};
+  near(E.readPartStandoff(u1, defU1), 0.4, 1e-6, "readPartStandoff merges defM3 offset into transform-only override");
 
   ctx.undo();
   assert.equal(u1.model3d, undefined, "undo cleanly removed instance model3d override");

@@ -791,3 +791,158 @@ function makeRigidFlexBoard(angle, items, lib, bendX = 50, radius = 2) {
   assert.equal(C.check(holeBoard.doc, holeBoard.defs, {gap: 0.5, vertical: 0.5, project: holeBoard.project}).findings.length, 0,
     "STEP pin passing cleanly through an extruded prism's inner hole reports 0 collisions");
 }
+
+// 7.11 Pass-2 Finding #2: layout.componentClearance waivers stay non-stale on Online DRC!
+{
+  assert.equal(WaffleChecks.check("layout.componentClearance")?.incremental, "net",
+    "layout.componentClearance is registered as net-wide (batch-only)");
+  const LID_ENC = makeStepSolids("OnlineWaiverEnc", [
+    {name: "Lid", loops: [rectLoop(-5, -35, 105, 5)], z0: 2, z1: 4}
+  ]);
+  const lib = [stepDef("tallW", cubeStep(6, 6, 5, "TallW"))];
+  const {doc, defs, project} = makeFlatBoard([{def: "tallW", ref: "U1", x: 30, y: 20}], lib);
+  doc.mcad = {version: 1, enclosure: {name: "online-waiver.step", digest: "ow1", bytes: LID_ENC.length, offset: [0, 0, 0], rz: 0, gap: 0.5, text: LID_ENC}};
+  const batchRes = DRC.batch(doc, defs, R.create(), {types: ["componentClearance"], project});
+  const viol = batchRes.violations.find(v => v.type === "componentClearance" && v.id);
+  assert.ok(viol, "batch DRC reports componentClearance violation on U1");
+  WaffleWaivers.waive(project, viol, {doc, note: "verified mechanically"});
+
+  WaffleChecks.clear();
+  const adapt = v => WaffleChecks.fromDRC(v, doc.id);
+  // Online DRC pass publishes drc (pending:false) and drc-net (batch:false): waiver must NOT turn stale!
+  WaffleChecks.publish(doc.id, "drc", [], adapt, {pending: false});
+  WaffleChecks.publish(doc.id, "drc-net", [], adapt, {batch: false});
+  const onlineReport = WaffleChecks.problemReport(project);
+  assert.equal(onlineReport.stale.length, 0,
+    "layout.componentClearance waiver does NOT turn stale on Online DRC pass (drc-net batch:false)");
+
+  // Once a fresh Batch DRC pass (drc-net batch:true) runs with the violation gone, waiver turns stale.
+  WaffleChecks.publish(doc.id, "drc-net", [], adapt, {batch: true});
+  const batchReport = WaffleChecks.problemReport(project);
+  assert.equal(batchReport.stale.length, 1,
+    "layout.componentClearance waiver properly turns stale after Batch DRC confirms violation resolved");
+  WaffleChecks.clear();
+}
+
+// 7.12 Pass-2 Finding #3: Open clipped stepBVH on 45° folded board produces 0 false collisions & valid penetration!
+{
+  // THT connector on a 45° folded rigid-flex board: pins extend below z_local = 0 so stepBVH(b, true)
+  // clips triangles at z_local >= SEAT and marks bvh.open = true.
+  const THT45_STEP = makeStepSolids("THT45", [
+    {name: "Body", loops: [rectLoop(-4, -3, 4, 3)], z0: 0, z1: 5},
+    {name: "Lead1", loops: [S.circleLoop([-2, 0], 0.35, true)], z0: -2.2, z1: 0},
+    {name: "Lead2", loops: [S.circleLoop([2, 0], 0.35, true)], z0: -2.2, z1: 0}
+  ]);
+  const tht45Def = {
+    id: "tht45", name: "tht45", prefix: "J",
+    footprint: {
+      name: "tht45",
+      pads: [
+        {number: "1", x: -2, y: 0, w: 1.6, h: 1.6, drill: 1.0, shape: "round", layer: "Multi", plated: true},
+        {number: "2", x: 2, y: 0, w: 1.6, h: 1.6, drill: 1.0, shape: "round", layer: "Multi", plated: true}
+      ],
+      model3d: {stepText: THT45_STEP, offset: [0, 0, 0], rotation: [0, 0, 0]}
+    }
+  };
+  const {doc, defs, project} = makeRigidFlexBoard(45, [
+    {def: "tht45", ref: "J1", x: 18, y: 15},
+    {def: "tht45", ref: "J2", x: 82, y: 15}
+  ], [tht45Def]);
+  const res45 = C.check(doc, defs, {gap: 0.25, vertical: 0.25, t: 1, project});
+  assert.equal(res45.findings.filter(f => f.kind === "board").length, 0,
+    "open clipped STEP body on 45° folded board reports 0 false-positive board collisions: " + JSON.stringify(res45.findings));
+
+  // Synthetic open-box (bottom face removed) whose AABB overlaps a closed slab underneath without intersecting:
+  // bvhMeshDistance must NOT falsely report b-in-a containment, and on a real 0.4 mm overlap must report
+  // penetration ~0.4 mm (never bogus ray-escape depth against the open mesh).
+  const fullBoxTris = MCST.enclosure(cubeStep(6, 6, 6, "OpenBox"), {offset: [0, 0, 0]}).tris;
+  const openTrisArr = [];
+  for (let i = 0; i < fullBoxTris.length; i += 9) {
+    if (fullBoxTris[i + 2] <= 1e-6 && fullBoxTris[i + 5] <= 1e-6 && fullBoxTris[i + 8] <= 1e-6) continue;
+    for (let k = 0; k < 9; k++) openTrisArr.push(fullBoxTris[i + k]);
+  }
+  const openBvh = C.buildBVH(new Float64Array(openTrisArr));
+  openBvh.open = true;
+  // Tilted/overlapping AABB slab sitting strictly outside the open box (z in [-2..-0.2], x in [-2..2], y in [-2..2])
+  // shifted slightly into the open bottom cavity only via AABB overlap by putting an inner closed block at z in [1..2]
+  // Wait: place closed block strictly BELOW z=0 except a tiny AABB-only overlap? Better: put closed block at [0,0,-1.5.. -0.5]
+  // and tilt/offset open box so AABBs overlap without surface touch: a small cube inside the open cavity z in [0.5..1.5]
+  // has no surface intersection with openBvh and must NOT report b-in-a because openBvh is open!
+  const innerBlock = C.buildBVH(MCST.enclosure(cubeStep(1, 1, 1, "Inner"), {offset: [0, 0, 0.5]}).tris);
+  assert.equal(C.pointInsideBVH(openBvh, [0, 0, 1]), false, "pointInsideBVH returns false for open BVH");
+  assert.equal(C.bvhMeshDistance(openBvh, innerBlock, 0, {containment: true}), null,
+    "bvhMeshDistance never calls pointInsideBVH on open BVH as dst");
+  // Real penetration: closed slab z in [-2..0.4] overlaps open box bottom edge z = 0..6 by 0.4 mm.
+  const slabBvh = C.buildBVH(MCST.enclosure(cubeStep(20, 20, 2.4, "Slab"), {offset: [0, 0, -2.0]}).tris);
+  const pen = C.bvhMeshDistance(openBvh, slabBvh, 0, {collectHits: true, penetration: true, containment: true});
+  assert.ok(pen && pen.hit, "open mesh intersecting closed slab still detects real collision");
+  assert.ok(pen.penetration >= 0.35 && pen.penetration <= 0.45,
+    "penetration against closed slab is ~0.4 mm without bogus open-mesh probing: " + pen.penetration);
+}
+
+// 7.13 Pass-2 Finding #4: bvhMeshDistanceAniso sloped-triangle refinement (golden-section search)!
+{
+  // Exact sloped ramp repro:
+  //   U1: 4 x 4 x 1 box at X in [16..20], Y in [-22..-18], Z in [0..1] (right top edge at X=20, Z=1).
+  //   Ramp U2: extruded in local XY as right-trapezoid [(0.208, 0), (2, 0), (2, 10), (0, 10)] with z0=-2, z1=2,
+  //   rotated +90 deg about X and placed at (20, 20) with offset [0, 0, 1], so its slanted face runs from
+  //   (X=20.208, Z=1) to (X=20.0, Z=11) — relative to U1's top-right edge (X=20, Z=1):
+  //     dh(z) = 0.208 * (1 - z / 10), dv(z) = z; with h = 0.2, v = 1.0:
+  //     dh(z)/h == dv(z)/v at z* = 1.04 / 1.104 ≈ 0.94203 -> m* ≈ 0.94203 < 1.0 (VIOLATION!).
+  const RAMP_STEP = makeStepSolids("Ramp", [{
+    name: "Ramp",
+    loops: [loopFromPts([[0.208, 0], [2, 0], [2, 10], [0, 10]])],
+    z0: -2, z1: 2
+  }]);
+  const lib = [
+    stepDef("u1Box", cubeStep(4, 4, 1, "U1Box")),
+    {
+      id: "ramp", name: "ramp", prefix: "U",
+      footprint: {
+        name: "ramp",
+        pads: [{number: "1", x: 0, y: 0, w: 0.5, h: 0.5}],
+        model3d: {stepText: RAMP_STEP, offset: [0, 0, 1], rotation: [90, 0, 0]}
+      }
+    }
+  ];
+  const {doc, defs, project} = makeFlatBoard([
+    {def: "u1Box", ref: "U1", x: 18, y: 20},
+    {def: "ramp", ref: "U2", x: 20, y: 20}
+  ], lib);
+  const rampRes = C.check(doc, defs, {gap: 0.2, vertical: 1.0, project});
+  assert.equal(rampRes.findings.length, 1,
+    "sloped ramp (0.208,0)->(0,10) with h=0.2, v=1.0 detects exact violation via golden-section refinement");
+  const f = rampRes.findings[0];
+  const mFound = Math.max(f.horizontal / 0.2, f.vertical / 1.0);
+  near(f.vertical, 0.94203, 5e-3, "sloped ramp vertical distance z* ≈ 0.942");
+  near(f.horizontal, 0.208 * (1 - 0.94203 / 10), 2e-3, "sloped ramp horizontal distance dh(z*) ≈ 0.1884");
+  assert.ok(mFound < 0.95 && mFound > 0.935, "sloped ramp anisotropic metric m ≈ 0.942 < 1.0: " + mFound);
+
+  // Also test refinement tightening when L2-scaled pair ALREADY beats bestM (if vs else if):
+  // Ramp from (0.19, 0) -> (0, 10) has L2-scaled m ≈ 0.948 < 1.0, yet true optimum is z* = 0.95/1.095 ≈ 0.8676!
+  const RAMP2_STEP = makeStepSolids("Ramp2", [{
+    name: "Ramp2",
+    loops: [loopFromPts([[0.19, 0], [2, 0], [2, 10], [0, 10]])],
+    z0: -2, z1: 2
+  }]);
+  const lib2 = [
+    stepDef("u1Box2", cubeStep(4, 4, 1, "U1Box2")),
+    {
+      id: "ramp2", name: "ramp2", prefix: "U",
+      footprint: {
+        name: "ramp2",
+        pads: [{number: "1", x: 0, y: 0, w: 0.5, h: 0.5}],
+        model3d: {stepText: RAMP2_STEP, offset: [0, 0, 1], rotation: [90, 0, 0]}
+      }
+    }
+  ];
+  const b2 = makeFlatBoard([
+    {def: "u1Box2", ref: "U1", x: 18, y: 20},
+    {def: "ramp2", ref: "U2", x: 20, y: 20}
+  ], lib2);
+  const ramp2Res = C.check(b2.doc, b2.defs, {gap: 0.2, vertical: 1.0, project: b2.project});
+  assert.equal(ramp2Res.findings.length, 1);
+  const f2 = ramp2Res.findings[0];
+  const m2 = Math.max(f2.horizontal / 0.2, f2.vertical / 1.0);
+  near(m2, 0.95 / 1.095, 5e-3, "refinement also tightens bestM when L2 pair already hit (< 1.0)");
+}

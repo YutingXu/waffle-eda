@@ -709,7 +709,8 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
           continue;
         }
         const defM3 = def.model3d || fp.model3d;
-        const ownPayload = !!(i.model3d && (i.model3d.stepText || i.model3d.sha256 || i.model3d.model || (i.model3d.file && !defM3?.model)));
+        const ownPayload = !!(i.model3d && (i.model3d.stepText || i.model3d.sha256 || i.model3d.model ||
+          (i.model3d.file && (/^\$\{KICAD[0-9]*_3DMODEL_DIR\}/i.test(i.model3d.file) || (!defM3?.model && !defM3?.stepText && !defM3?.sha256)))));
         const m3 = i.model3d && defM3 && !ownPayload ? {...defM3, ...i.model3d} : (i.model3d || defM3);
         let text = null, asset = null, decoded = null;
         if (m3 && o.models !== false) {

@@ -719,6 +719,17 @@ function make4LayerProject() {
   assert.ok(flexCornerPts.some(p => Math.abs(p.point[2] - flexZ0) < 1e-4), "flex region bottom corner snaps at flexZ0");
   assert.ok(flexCornerPts.some(p => Math.abs(p.point[2] - flexZ1) < 1e-4), "flex region top corner snaps at flexZ1");
 
+  // Blind via & partial-span drilled pad outside thin flex region Z span must NOT emit phantom inverted-Z snaps!
+  const blindFlexVia = {id: "v-flex-blind-oob", kind: "via", x: 45, y: 15, diameter: 0.6, drill: 0.3, fromLayer: "Inner 2", toLayer: "Bottom"};
+  const partialFlexPad = {id: "p-flex-oob", kind: "pad", x: 46, y: 15, w: 1.0, h: 1.0, drill: 0.4, plated: true, fromLayer: "Inner 2", toLayer: "Bottom"};
+  doc.items.push(blindFlexVia, partialFlexPad);
+  const oobTargets = ML.extractSnapTargets(proj, doc, {scene, foldT: 0, includeInner: true});
+  assert.equal(oobTargets.points.filter(p => p.id === "v-flex-blind-oob").length, 0,
+    "blind via whose span falls outside flex region Z interval emits 0 snap targets");
+  assert.equal(oobTargets.points.filter(p => p.id === "p-flex-oob").length, 0,
+    "partial-span drilled pad outside flex region Z interval emits 0 snap targets");
+  doc.items.pop(); doc.items.pop();
+
   // Folded snap targets use exact same thickness datum as WaffleFlexFold.fold(scene)
   const foldedTargets = ML.extractSnapTargets(proj, doc, {scene, foldT: 1});
   const plan = F.plan(doc, new Map(), {thickness: model.board.thickness});
@@ -1085,12 +1096,31 @@ function make4LayerProject() {
     while (!bg.next().done) barrelYields++;
     assert.ok(barrelYields >= 2, "barrelSteps yields during backdrill loop when pause() is true");
 
-    // wantLayers gated on opt.copper && opt.innerLayers
+    // wantLayers gated on opt.copper && opt.innerLayers, AND snapCache invalidates on standalone SMD pad edit!
     v.setOption("copper", false);
     v.setOption("silk", false);
     v.setOption("barrels", false);
     v.setOption("innerLayers", true);
     assert.equal(v.wantLayers(), false, "wantLayers is false when copper=false, silk=false, barrels=false even if innerLayers=true");
+    v.command("view3d-top"); v.renderNow();
+    const smdPad = {id: "pad-smd-standalone", kind: "pad", x: 6, y: 24, w: 1.2, h: 1.2, layer: "Top", shape: "rect"};
+    applyEdit(() => { doc.items.push(smdPad); }, "add standalone SMD pad");
+    v.refresh();
+    const smdTopZ = ML.computeLayerElevations(doc, new Map(proj.library.map(d => [d.id, d]))).copper.get("Top").z1;
+    const scrPad1 = M.project(v.lastMatrices.vp, [6, -24, smdTopZ], 600, 400);
+    const snapPad1 = v.snapAt(scrPad1[0], scrPad1[1]);
+    assert.equal(snapPad1.snapped, true, "snaps to standalone SMD pad when wantLayers() is false");
+    vnear(snapPad1.point, [6, -24, smdTopZ], 1e-3, "initial standalone SMD pad snap position");
+    const sceneBeforePadEdit = v.scene();
+    applyEdit(() => { smdPad.x = 12; }, "move standalone SMD pad");
+    v.refresh();
+    assert.strictEqual(v.scene(), sceneBeforePadEdit, "scene object reused when wantLayers() is false and only standalone SMD pad moved");
+    const scrPad2 = M.project(v.lastMatrices.vp, [12, -24, smdTopZ], 600, 400);
+    const snapPad2 = v.snapAt(scrPad2[0], scrPad2[1]);
+    assert.equal(snapPad2.snapped, true, "snapCache invalidates on built.revision change and snaps to moved SMD pad");
+    vnear(snapPad2.point, [12, -24, smdTopZ], 1e-3, "moved standalone SMD pad snap reflects updated x=12");
+    applyEdit(() => { doc.items = doc.items.filter(i => i.id !== "pad-smd-standalone"); }, "remove standalone SMD pad");
+    v.refresh();
     v.setOption("copper", true);
     v.setOption("barrels", true);
     run(timers); run(frames);

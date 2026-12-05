@@ -88,7 +88,7 @@ globalThis.WaffleChecks = (() => {
   const DRC_TYPES = ("clearance zClearance creepage short currentCapacity unrouted:net modifiedPolygon:net componentHeight width routingTopology routingPriority routingLayers routingCorners viaStyle " +
     "fanoutControl diffPairsRouting solderMask pasteMask supplyNets fabricationTestpoint polygonConnect annularRing holeSize holeToHole layerPairs hdiVias boardOutlineClearance " +
     "silkToMask silkToSilk length:net matchedLengths:net returnPathVia delay:net matchedDelays:net parallelSegment returnPath viaStub dfaSpacing " +
-    "componentClearance flexLayers flexVias bendKeepout bendCrossing bendRadius flexCopper stiffener flexRouting flexBuild").split(" ");
+    "componentClearance:net flexLayers flexVias bendKeepout bendCrossing bendRadius flexCopper stiffener flexRouting flexBuild").split(" ");
   for (const s of DRC_TYPES) {
     const [type, inc] = s.split(":");
     register({id: "layout." + type, source: "drc", ruleTypes: [type], domains: ["layout"], tiers: ["error", "warning"], module: "WaffleRules", incremental: inc || "area", cost: "cheap"});
@@ -436,7 +436,7 @@ globalThis.WaffleChecks = (() => {
     if (check.startsWith("cross.")) return layers.has("project|cross");
     if (check.startsWith("schematic.")) return layers.has("project|erc");
     if (check.startsWith("layout.fab.")) return layers.has(doc + "|dfm");
-    if (/^layout\.(?:unrouted|length|matchedLengths|delay|matchedDelays)$/.test(check)) return !!meta(doc, "drc-net")?.batch;
+    if (/^layout\.(?:unrouted|length|matchedLengths|delay|matchedDelays|componentClearance)$/.test(check)) return !!meta(doc, "drc-net")?.batch;
     const drc = meta(doc, "drc");
     return !!drc && !drc.pending;
   }
