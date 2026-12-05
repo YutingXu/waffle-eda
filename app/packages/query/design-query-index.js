@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleEditSummary && typeof require === "function") require("../../kernel/transactions/edit-summary.js");
 // Per-document query projections. An accepted journal cursor belongs to the exact installed projection.
 globalThis.WaffleDesignQueryIndex = (() => {
   const G = globalThis, byProject = new WeakMap(), receipts = new WeakMap();
@@ -73,7 +74,7 @@ globalThis.WaffleDesignQueryIndex = (() => {
     const children=mode==="object" || mode==="pin" || mode==="pad";
     return {mode,prefix:idOf({docId,instanceId}),rows:new Map(),postings:new Map(),owners:children ? new Map() : null,
       keys:new Map(),sorted:new Map(),sortedAll:null,
-      netMembers:new Map(),netsByOwner:new Map()};
+      netMembers:new Map()};
   }
   const exactKeys=new Set(["kind","designator","component.designator","net.name","name","layer","pin.number"]);
   const schematicNetField=key=>["net","net.name","hasnet"].includes(key.toLowerCase());
@@ -110,17 +111,16 @@ globalThis.WaffleDesignQueryIndex = (() => {
     }
     cache.owners?.delete(owner);
   }
-  function itemRows(cache,view,doc,item,ctx) {
+  // names: in net mode, the nets the owner joins are added to it.
+  function itemRows(cache,view,doc,item,ctx,names) {
     const {mode}=view,owner=item.id;
     const projection = G.WaffleDesignQueryContext;
     if (mode === "net") {
       if(ctx.authority?.canReadItem && !ctx.authority.canReadItem(owner,doc.id))return;
-      const names=[];
       for(const name of projection.projectOwner(doc,item,ctx,{nets:true})) {
-        names.push(name);
+        names?.add(name);
         addKey(cache.netMembers,name,owner);
       }
-      if(names.length)cache.netsByOwner.set(owner,names);
       return;
     }
     const kind=projection.placedKind(doc,item), childKind=doc.kind === "pcb" ? "pad" : "pin";
@@ -250,31 +250,36 @@ globalThis.WaffleDesignQueryIndex = (() => {
     if (view.cache && sameSchema && signature[1]===view.signature[1] &&
         (seq != null ? seq===view.seq : o.revision!=null && o.revision===view.revision)) return view.index;
     const serial=++view.serial;
-    const delta=!derivedNets && view.cache && sameSchema && seq!=null && store.recordedChanges?.(doc,view.seq);
-    const useDelta=!!(delta?.ids && delta.items);
+    // What the journal's edits since this projection changed: one summary (WaffleEditSummary), shared
+    // with the journal's other readers. It also holds each edited object as it was.
+    const E=G.WaffleEditSummary, journal=E && seq!=null ? {store,project,defs:ctx.defs} : null;
+    const S=journal && !derivedNets && view.cache && sameSchema && view.cursor ? E.of(doc,view.cursor,journal) : null;
+    const useDelta=!!S && S.to===seq;
+    const cursor=useDelta ? S.cursor : journal ? E.cursor(doc,journal) : null;
     let cache=useDelta ? view.cache : createCache(view,doc.id);
     let end=now()+6;
     const before=new Set(),changedNets=new Set();
     if (useDelta) {
-      for (const id of delta.ids) {
+      const projection=G.WaffleDesignQueryContext;
+      for (const [id,edit] of S.objects) {
         if(view.mode==="net") {
-          for(const name of cache.netsByOwner.get(id) || []) {
+          // The owner leaves the nets it stood under: those of the object as it was.
+          if(!edit.was || ctx.authority?.canReadItem && !ctx.authority.canReadItem(id,doc.id))continue;
+          for(const name of projection.projectOwner(doc,edit.was.item,ctx,{nets:true})) {
             changedNets.add(name);
-            const members=cache.netMembers.get(name);members.delete(id);
-            if(!members.size)cache.netMembers.delete(name);
+            const members=cache.netMembers.get(name);
+            if(members?.delete(id) && !members.size)cache.netMembers.delete(name);
           }
-          cache.netsByOwner.delete(id);
           continue;
         }
         for (const key of ownedRows(cache,id))if(cache.rows.has(key))before.add(key);
         remove(cache,id);
       }
     }
-    const items=useDelta ? delta.items.values() : doc.items || [];
+    const items=useDelta ? S.items.values() : doc.items || [];
     let scanned=0;
     for (const item of items) {
-      itemRows(cache,view,doc,item,ctx);
-      if(useDelta && view.mode==="net")for(const name of cache.netsByOwner.get(item.id) || [])changedNets.add(name);
+      itemRows(cache,view,doc,item,ctx,useDelta ? changedNets : null);
       // Incremental edits are committed atomically before yielding.
       if (!useDelta && (++scanned & 127)===0 && (o.signal?.aborted || now()>=end)) {
         const bad=current(o);
@@ -304,13 +309,13 @@ globalThis.WaffleDesignQueryIndex = (() => {
       return bad || issue("stale","The projection changed.");
     }
     const after=new Set(before);
-    if (useDelta) for(const id of delta.ids)for(const key of ownedRows(cache,id))if(cache.rows.has(key))after.add(key);
+    if (useDelta) for(const id of S.ids)for(const key of ownedRows(cache,id))if(cache.rows.has(key))after.add(key);
     if(!useDelta || after.size) {
       cache.sorted.clear();
       cache.sortedAll=null;
     }
     const previous=view.version;
-    Object.assign(view,{cache,signature,seq,revision:o.revision,version:serial});
+    Object.assign(view,{cache,signature,seq,cursor:cursor?.seq===seq ? cursor : null,revision:o.revision,version:serial});
     view.index=createIndex(cache,ctx,serial,useDelta ? after : null,previous,view,()=>serial===view.serial && currentRevision());
     return view.index;
   }
