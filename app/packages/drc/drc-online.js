@@ -5,7 +5,8 @@ globalThis.WaffleDRCOnline = (() => {
   const R = () => globalThis.WaffleRules;
   const onlineMode = {checkMode:"online"};
   // Net-wide checks stay in batch DRC; unrouted connections show as ratsnest, not markers.
-  const NET_WIDE = new Set(["unrouted", "modifiedPolygon", "length", "matchedLengths", "delay", "matchedDelays"]);
+  const FALLBACK_NET_WIDE = new Set(["unrouted", "modifiedPolygon", "length", "matchedLengths", "delay", "matchedDelays"]);
+  const NET_WIDE = R()?.NET_WIDE || FALLBACK_NET_WIDE;
   // Checks that read poured copper (pcbDrawing.pours): a refill re-runs only these. Creepage Distance
   // (creepage.js regionFeatures) measures poured regions too, so a pour that refills closer to a mains net
   // shows its marker without another edit.
@@ -136,7 +137,7 @@ globalThis.WaffleDRCOnline = (() => {
   }
   function online({budget = 30, maxDirty = 400} = {}) {
     let state = null, partMs = 8;
-    const types = (doc = state?.doc) => (R().checkedTypes || Object.keys(R().types)).filter(t => !NET_WIDE.has(t) && R().checkSelected(doc,t,onlineMode));
+    const types = (doc = state?.doc) => (R().checkedTypes || Object.keys(R().types)).filter(t => !(R()?.NET_WIDE || NET_WIDE).has(t) && R().checkSelected(doc,t,onlineMode));
     const ownerBounds = (geometry, doc, id) => WaffleGeometryReceipts.ownerBounds(geometry,
       {documentId:doc.id,instancePath:[],kind:"item",id});
     function boundsOf(doc, defs, project, view) {

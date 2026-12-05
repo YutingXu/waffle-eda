@@ -895,4 +895,208 @@ for (const [end, from] of [[[9.7, 10], [5, 10]], [[10, 10.3], [5, 10.3]]]) {
     assert.throws(() => A.validate(bad), /Invalid/, "teardropStyle is checked");
   }
 }
+// ---------------------------------------------------------------- multi-select pad slots & plating, Find Similar
+{
+  const proj = A.project("Pad slots multi-edit"), d = board(proj), defs = defsOf(proj);
+  const p1 = {id: "p1", kind: "pad", x: 0, y: 0, w: 3, h: 1.6, shape: "oval", layer: "Multi", drill: .8, net: "GND"};
+  const p2 = {id: "p2", kind: "pad", x: 5, y: 0, w: 3, h: 1.6, shape: "oval", layer: "Multi", drill: .8, plated: false, net: "GND"};
+  const smd1 = {id: "s1", kind: "pad", x: 10, y: 0, w: 1.2, h: .8, shape: "rect", layer: "Top", net: "SIG"};
+  const smd2 = {id: "s2", kind: "pad", x: 12, y: 0, w: 1.2, h: .8, shape: "rect", layer: "Top", net: "SIG"};
+  d.items = [p1, p2, smd1, smd2];
+
+  // SMD-only selection hides slot and plated fields.
+  const smdFields = E.sharedFields(d, ["s1", "s2"]).fields.map(f => f.key);
+  assert.deepEqual(smdFields, ["net", "locked"]);
+
+  // Drilled pads expose slotLength and plated (mixed -> VARIES); slotAngle appears once any pad is slotted.
+  const thBefore = E.sharedFields(d, ["p1", "p2"]);
+  assert.equal(thBefore.fields.find(f => f.key === "plated").value, E.VARIES);
+  assert.equal(thBefore.fields.find(f => f.key === "slotLength").value, 0);
+  assert.equal(thBefore.fields.find(f => f.key === "slotAngle"), undefined);
+
+  // Applying plated and slotLength updates drilled pads cleanly; SMD pads in a mixed selection are untouched.
+  E.applyField(d, proj, ["p1", "p2", "s1"], "plated", false, defs);
+  assert.equal(p1.plated, false); assert.equal(p2.plated, false); assert.equal(smd1.plated, undefined);
+  E.applyField(d, proj, ["p1", "p2"], "plated", true, defs);
+  assert.equal(p1.plated, undefined); assert.equal(p2.plated, undefined);
+
+  E.applyField(d, proj, ["p1", "p2", "s1"], "slotLength", 2.2, defs);
+  assert.equal(p1.slotLength, 2.2); assert.equal(p2.slotLength, 2.2); assert.equal(smd1.slotLength, undefined);
+  const thSlotted = E.sharedFields(d, ["p1", "p2"]);
+  assert.equal(thSlotted.fields.find(f => f.key === "slotLength").value, 2.2);
+  assert.equal(thSlotted.fields.find(f => f.key === "slotAngle").value, 0);
+
+  E.applyField(d, proj, ["p1", "p2"], "slotAngle", -30, defs);
+  assert.equal(p1.slotAngle, 330); assert.equal(p2.slotAngle, 330);
+
+  // Find Similar sees slotLength, slotAngle, and plated on pads.
+  p2.plated = false; p2.slotAngle = 90;
+  const props = E.similarProps(d, defs, p1);
+  assert.equal(props.find(p => p.key === "slotLength").value, 2.2);
+  assert.equal(props.find(p => p.key === "slotAngle").value, 330);
+  assert.equal(props.find(p => p.key === "plated").value, true);
+  assert.deepEqual(E.findSimilar(d, defs, p1, {slotLength: "same"}).sort(), ["p1", "p2"]);
+  assert.deepEqual(E.findSimilar(d, defs, p1, {slotAngle: "same"}), ["p1"]);
+  assert.deepEqual(E.findSimilar(d, defs, p1, {plated: "same"}), ["p1"]);
+  assert.deepEqual(E.findSimilar(d, defs, p2, {plated: "same"}), ["p2"]);
+
+  // Mixed TH + SMD selection scopes drill-only fields to the pads they apply to (not falsely VARIES).
+  const mixedSmdTh = E.sharedFields(d, ["s1", "p1"]);
+  assert.equal(mixedSmdTh.fields.find(f => f.key === "plated").value, true, "plated reads from drilled pads only");
+  assert.equal(mixedSmdTh.fields.find(f => f.key === "slotLength").value, 2.2, "slotLength reads from drilled pads only");
+  assert.equal(mixedSmdTh.fields.find(f => f.key === "slotAngle").value, 330, "slotAngle reads from slotted pads only");
+  // Even when a round TH pad is included alongside a slotted TH pad, slotAngle reads from slotted pads only.
+  const pRound = {id: "p3", kind: "pad", x: 15, y: 0, w: 2, h: 2, shape: "round", layer: "Multi", drill: .8, plated: false};
+  d.items.push(pRound);
+  const mixedRoundSlot = E.sharedFields(d, ["s1", "p1", "p3"]);
+  assert.equal(mixedRoundSlot.fields.find(f => f.key === "plated").value, E.VARIES);
+  assert.equal(mixedRoundSlot.fields.find(f => f.key === "slotLength").value, E.VARIES);
+  assert.equal(mixedRoundSlot.fields.find(f => f.key === "slotAngle").value, 330, "slotAngle scoped to slotted pads");
+  d.items.pop();
+
+  // Resetting slotLength to 0 clears slotLength & slotAngle and keeps project valid.
+  E.applyField(d, proj, ["p1", "p2"], "slotLength", 0, defs);
+  assert.equal(p1.slotLength, undefined); assert.equal(p1.slotAngle, undefined);
+  assert.equal(p2.slotLength, undefined); assert.equal(p2.slotAngle, undefined);
+  assert.doesNotThrow(() => A.validate(JSON.parse(JSON.stringify(proj))));
+}
+// ---------------------------------------------------------------- multi-select keepouts & restriction checkboxes
+{
+  const proj = A.project("Keepout multi-edit"), d = board(proj), defs = defsOf(proj);
+  const k1 = {id: "k1", kind: "graphic", layer: "Keepout", fill: true, closed: true, width: 0, points: [[0, 0], [3, 0], [3, 3], [0, 3]], keepoutRestrictions: 3}; // via | track
+  const k2 = {id: "k2", kind: "graphic", layer: "Top", keepout: true, fill: true, closed: true, width: 0, points: [[5, 0], [8, 0], [8, 3], [5, 3]], keepoutRestrictions: 5}; // via | copper
+  const k3 = {id: "k3", kind: "track", layer: "Top", keepout: true, width: .3, points: [[0, 6], [6, 6]]}; // legacy track keepout, all 5 (undefined)
+  d.items = [k1, k2, k3];
+
+  // Pure-keepout filled graphic selection: no Net, no Width, Layer is keepout type (<varies>).
+  const filledInfo = E.sharedFields(d, ["k1", "k2"]);
+  assert.equal(filledInfo.keepout, true);
+  assert.deepEqual(filledInfo.fields.map(f => f.key), ["layer", "locked"], "pure filled keepouts omit Net and Width");
+  assert.equal(filledInfo.fields.find(f => f.key === "layer").type, "keepout");
+  assert.equal(filledInfo.fields.find(f => f.key === "layer").value, E.VARIES);
+
+  // Mixed graphic + legacy track keepout selection: still treated as pure-keepout, includes Width scoped to non-fill, omits Net.
+  const mixedKo = E.sharedFields(d, ["k1", "k3"]);
+  assert.equal(mixedKo.keepout, true);
+  assert.equal(mixedKo.kinds.size, 2);
+  assert.deepEqual(mixedKo.fields.map(f => f.key), ["layer", "width", "locked"]);
+  assert.equal(mixedKo.fields.find(f => f.key === "width").value, .3, "width scoped to non-fill keepouts");
+
+  // applyField Layer keeps item.keepout in sync when switching between "Keepout" and a copper layer.
+  E.applyField(d, proj, ["k1", "k2", "k3"], "layer", "Bottom", defs);
+  assert.deepEqual([k1.layer, k1.keepout, k2.layer, k2.keepout, k3.layer, k3.keepout], ["Bottom", true, "Bottom", true, "Bottom", true]);
+  E.applyField(d, proj, ["k1", "k2", "k3"], "layer", "Keepout", defs);
+  assert.deepEqual([k1.layer, k1.keepout, k2.layer, k2.keepout, k3.layer, k3.keepout], ["Keepout", undefined, "Keepout", undefined, "Keepout", undefined]);
+
+  // applyField Width updates non-fill keepout tracks without modifying filled keepout regions.
+  E.applyField(d, proj, ["k1", "k3"], "width", .45, defs);
+  assert.equal(k1.width, 0, "filled keepout keeps width 0");
+  assert.equal(k3.width, .45, "track keepout width updated");
+
+  // ruleCheck does not treat legacy kind:"track" keepouts as copper tracks.
+  assert.deepEqual(E.ruleCheck(d, proj, ["k3"], "width", .01).issues, []);
+
+  // Multi-select inspector: indeterminate states, per-bit non-destructive toggle in one edit, no Net, legacy track guarded in inspectItem.
+  const appFile = require("../support/app-source-paths.cjs").appFile;
+  require(appFile("nav-common.js"));
+  require(appFile("pcb-selection-inspector.js"));
+  class MiniEl {
+    constructor(tag, doc) {
+      this.tagName = tag.toUpperCase(); this.ownerDocument = doc; this.children = []; this.attrs = {}; this.dataset = {};
+      this.className = ""; this.textContent = ""; this.value = ""; this.type = ""; this.checked = false; this.indeterminate = false;
+      this.parentNode = null;
+      this.classList = {add: (...cs) => { this.className = [...new Set([...this.className.split(/\s+/).filter(Boolean), ...cs])].join(" "); }};
+    }
+    append(...xs) { for (const x of xs) if (x) { x.parentNode = this; this.children.push(x); } }
+    add(opt) { this.children.push(opt); }
+    setAttribute(k, v) { this.attrs[k] = String(v); }
+    getAttribute(k) { return this.attrs[k] ?? null; }
+    all(pred) { const out = []; const w = n => { for (const c of n.children || []) { if (pred(c)) out.push(c); w(c); } }; w(this); return out; }
+  }
+  const savedDom = {document: globalThis.document, Option: globalThis.Option, WaffleNavHost: globalThis.WaffleNavHost};
+  try {
+    const docDom = {activeElement: null, createElement(tag) { return new MiniEl(tag, docDom); }};
+    globalThis.document = docDom;
+    globalThis.Option = function (text, value) { return {text, value: value ?? text}; };
+    globalThis.WaffleNavHost = {ui: {
+      section(p, title) { const s = docDom.createElement("section"); s.title = title; p.append(s); return s; },
+      row(p, k, v) { const r = docDom.createElement("div"); r.textContent = k + ":" + v; p.append(r); return r; },
+      field(p, label) { const i = docDom.createElement("input"); i.setAttribute("aria-label", label); p.append(i); return i; }
+    }};
+    let editCalls = 0, lastTouched = null, sel = new Set(["k1", "k2"]);
+    const inspector = WafflePCBSelectionInspector.install({
+      pcb: () => true, doc: () => d, project: () => proj, defs: () => defs, selection: () => sel,
+      layers: () => ["Top", "Bottom"], unit: () => "mm", inspect() {}, info() {}, len: v => v + "mm",
+      edit(fn, _l, touched) { editCalls++; lastTouched = touched; fn(); }
+    }, {
+      el: (t, txt, cls) => { const n = docDom.createElement(t); if (txt != null) n.textContent = txt; if (cls) n.className = cls; return n; },
+      button: (t, fn, cls) => { const b = docDom.createElement("button"); b.textContent = t; b.className = cls || ""; b.onclick = fn; return b; },
+      isBottom: () => false, LABELS: {graphic: "Graphics", track: "Tracks"}, plural: n => String(n), guardLocked: () => true, changeSnap() {}
+    });
+
+    // k1 = 3 (via|track), k2 = 5 (via|copper): via=checked, track=indeterminate, copper=indeterminate, smdPad=off, throughPad=off
+    const panel = docDom.createElement("div"), summary = docDom.createElement("section");
+    inspector.inspectMulti(panel, summary);
+    const boxes = Object.fromEntries(panel.all(n => n.tagName === "INPUT" && n.dataset.keepoutRestriction).map(n => [n.dataset.keepoutRestriction, n]));
+    assert.deepEqual([boxes.via.checked, boxes.via.indeterminate], [true, false]);
+    assert.deepEqual([boxes.track.checked, boxes.track.indeterminate], [false, true]);
+    assert.deepEqual([boxes.copper.checked, boxes.copper.indeterminate], [false, true]);
+    assert.deepEqual([boxes.smdPad.checked, boxes.smdPad.indeterminate], [false, false]);
+    assert.deepEqual([boxes.throughPad.checked, boxes.throughPad.indeterminate], [false, false]);
+    assert.equal(panel.all(n => n.getAttribute?.("aria-label") === "Net").length, 0, "Net field is hidden for pure-keepout multi-select");
+
+    // Toggle track ON -> k1 stays 3 (via|track), k2 becomes 7 (via|track|copper) without disturbing k2's copper bit!
+    boxes.track.checked = true; boxes.track.onchange();
+    assert.equal(editCalls, 1, "one ctx.edit for multi-select bit toggle");
+    assert.equal(lastTouched.length, 2);
+    assert.equal(k1.keepoutRestrictions, 3, "k1 preserved other bits");
+    assert.equal(k2.keepoutRestrictions, 7, "k2 gained track bit while preserving copper & via");
+
+    // Mixed graphic (k1=3) + legacy track (k3=undefined/31): toggle via OFF -> k1=2, k3=30 in one edit.
+    sel = new Set(["k1", "k3"]);
+    const panel2 = docDom.createElement("div");
+    inspector.inspectMulti(panel2, docDom.createElement("section"));
+    const boxes2 = Object.fromEntries(panel2.all(n => n.tagName === "INPUT" && n.dataset.keepoutRestriction).map(n => [n.dataset.keepoutRestriction, n]));
+    assert.deepEqual([boxes2.via.checked, boxes2.via.indeterminate], [true, false]);
+    assert.deepEqual([boxes2.smdPad.checked, boxes2.smdPad.indeterminate], [false, true]);
+    boxes2.via.checked = false; boxes2.via.onchange();
+    assert.equal(k1.keepoutRestrictions, 2);
+    assert.equal(k3.keepoutRestrictions, 30);
+
+    // Single-select inspectItem on legacy kind:"track" keepout does NOT render copper Net/Mask fields, DOES render Locked.
+    const singleSec = docDom.createElement("section");
+    let maskGroupRequested = false;
+    inspector.inspectItem(singleSec, k3, key => { if (key === "Mask expansion") maskGroupRequested = true; return singleSec; });
+    assert.equal(maskGroupRequested, false, "legacy track keepout does not open copper Mask expansion group");
+    assert.equal(singleSec.all(n => n.getAttribute?.("aria-label") === "Net").length, 0, "legacy track keepout has no Net field");
+    assert.equal(singleSec.all(n => n.getAttribute?.("aria-label") === "Locked").length, 1, "legacy track keepout keeps Locked switch");
+
+    // Multi-select cutout polygons: omit Net and include "Multi" in Layer choices.
+    const c1 = {id: "cut1", kind: "polygon", cutout: true, layer: "Top", closed: true, width: 0, points: [[0, 0], [4, 0], [4, 4], [0, 4]]};
+    const c2 = {id: "cut2", kind: "polygon", cutout: true, layer: "Multi", closed: true, width: 0, points: [[6, 0], [10, 0], [10, 4], [6, 4]]};
+    const p1 = {id: "pour1", kind: "polygon", layer: "Top", net: "GND", closed: true, width: 0, points: [[0, 6], [10, 6], [10, 10], [0, 10]]};
+    d.items.push(c1, c2, p1);
+    const cutInfo = E.sharedFields(d, ["cut1", "cut2"]);
+    assert.deepEqual(cutInfo.fields.map(f => f.key), ["layer", "locked"], "all-cutout polygon selection omits Net");
+    assert.equal(cutInfo.fields.find(f => f.key === "layer").type, "cutoutlayer");
+    sel = new Set(["cut1", "cut2"]);
+    const cutPanel = docDom.createElement("div");
+    inspector.inspectMulti(cutPanel, docDom.createElement("section"));
+    assert.equal(cutPanel.all(n => n.getAttribute?.("aria-label") === "Net").length, 0, "cutout multi-select hides Net");
+    const cutLayerSel = cutPanel.all(n => n.tagName === "SELECT" && n.getAttribute?.("aria-label") === "Layer")[0];
+    assert.ok(cutLayerSel, "cutout multi-select renders Layer select");
+    assert.ok(cutLayerSel.children.some(o => o.value === "Multi"), "cutout Layer choices include Multi");
+    E.applyField(d, proj, ["cut1", "cut2"], "layer", "Multi", defs);
+    assert.deepEqual([c1.layer, c2.layer], ["Multi", "Multi"]);
+    // Mixed pour + cutout selection keeps Net scoped to pours and does not pollute cutouts.
+    const mixPoly = E.sharedFields(d, ["cut1", "pour1"]);
+    assert.equal(mixPoly.fields.find(f => f.key === "net").value, "GND", "mixed pour+cutout Net reads pour net");
+    E.applyField(d, proj, ["cut1", "pour1"], "net", "VCC", defs);
+    assert.equal(p1.net, "VCC");
+    assert.equal(c1.net, undefined, "applyField net skips cutout polygons");
+  } finally {
+    for (const k of ["document", "Option", "WaffleNavHost"]) if (savedDom[k] === undefined) delete globalThis[k]; else globalThis[k] = savedDom[k];
+  }
+  assert.doesNotThrow(() => A.validate(JSON.parse(JSON.stringify(proj))));
+}
 console.log("PASS pcb-edit");

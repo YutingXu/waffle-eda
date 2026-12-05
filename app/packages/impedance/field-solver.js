@@ -296,11 +296,11 @@ function WaffleFieldSolverFactory() {
       if (c.t > 0) feat = Math.min(feat, 2 * c.t);
     }
     const sorted = cs.slice().sort((a, b) => a.x0 - b.x0);
-    for (let i = 1; i < sorted.length; i++) {const gap = sorted[i].x0 - sorted[i - 1].x1; if (gap > 0) feat = Math.min(feat, gap);}
-    for (const y of p.planes) {ymin = Math.min(ymin, y); ymax = Math.max(ymax, y); for (const c of cs) {const d = y < c.y ? c.y - y : y - c.y - c.t; if (d > 0) feat = Math.min(feat, 2 * d);}}
+    for (let i = 1; i < sorted.length; i++) {const gap = sorted[i].x0 - sorted[i - 1].x1; if (gap > 1e-12) feat = Math.min(feat, gap);}
+    for (const y of p.planes) {ymin = Math.min(ymin, y); ymax = Math.max(ymax, y); for (const c of cs) {const d = y < c.y ? c.y - y : y - (c.y + c.t); if (d > 1e-12) feat = Math.min(feat, 2 * d);}}
     for (const d of p.dielectrics) for (const y of [d.y0, d.y1]) {
       ymin = Math.min(ymin, y); ymax = Math.max(ymax, y);
-      for (const c of cs) {const dd = Math.min(Math.abs(y - c.y), Math.abs(y - c.y - c.t)); if (dd > 0) feat = Math.min(feat, 2 * dd);}
+      for (const c of cs) {const dd = Math.min(Math.abs(y - c.y), Math.abs(y - (c.y + c.t))); if (dd > 1e-12) feat = Math.min(feat, 2 * dd);}
     }
     for (const k of p.coats) {feat = Math.min(feat, 2 * k.c); ymax = Math.max(ymax, k.ySurf + k.c, ...cs.map(c => c.y + c.t + k.c));}
     const hEdge = feat * Q.edge, span = Math.max(xmax - xmin, ymax - ymin);
@@ -706,27 +706,113 @@ function WaffleFieldSolverFactory() {
     return {solver, closedForm, deltaPct};
   }
   // Width (or gap) for a target impedance: secant steps on ln(Z) vs ln(x),
-  // safeguarded by bisection inside a bracket.
-  function synthesize(geom, {target, vary = "w", min, max, quality = "normal", tolerance = 1e-3, iterations = 30} = {}) {
+  // locally bracketed around the closed-form seed x0 first (falling back to
+  // [lo, hi] only if needed) and safeguarded by bisection inside the bracket.
+  function synthesize(geom, {target, vary = "w", min, max, quality = "normal", tolerance = 1e-3, iterations = 30, seed, fGHz, freq, sigma, roughness: roughOpt, dispersion, fRef} = {}) {
     if (!(target > 0)) return {ok: false, error: "Choose a target impedance."};
+    if (min > 0 && max > 0 && !(max > min)) return {ok: false, error: "Maximum must be above minimum."};
     const key = vary;
-    const zAt = v => {const r = solve({...geom, [key]: v}, {quality}); return r.ok ? r.z : NaN;};
+    const freqVal = fGHz > 0 ? +fGHz : freq > 0 ? +freq : 0;
+    const finalOpts = {quality};
+    if (freqVal > 0) finalOpts.fGHz = freqVal;
+    if (sigma > 0) finalOpts.sigma = +sigma;
+    if (roughOpt) finalOpts.roughness = roughOpt;
+    if (dispersion) {finalOpts.dispersion = dispersion; if (fRef > 0) finalOpts.fRef = +fRef;}
+    const iterOpts = dispersion && freqVal > 0 ? {quality, fGHz: freqVal, dispersion, ...(fRef > 0 ? {fRef: +fRef} : null)} : {quality};
+    const needFinal = (freqVal > 0 && !dispersion) || sigma > 0 || !!roughOpt;
     let lo = min > 0 ? min : (geom[key] > 0 ? geom[key] / 8 : 0.01), hi = max > lo ? max : (geom[key] > 0 ? geom[key] * 8 : 10);
-    let x0 = geom[key] > 0 ? Math.min(hi, Math.max(lo, +geom[key])) : Math.sqrt(lo * hi);
+    let x0 = seed > 0 ? Math.min(hi, Math.max(lo, +seed)) : (geom[key] > 0 ? Math.min(hi, Math.max(lo, +geom[key])) : Math.sqrt(lo * hi));
+    let seeded = seed > 0;
     const I = globalThis.WaffleImpedance;
-    if (I && (key === "w" || key === "s")) {try {const s = I.synthesize(geom, {target, vary: key, min: lo, max: hi}); if (s.ok && s[key] > 0) x0 = s[key];} catch (e) { /* closed form unavailable */ }}
-    let a = Math.log(lo), b = Math.log(hi), fa = Math.log(zAt(lo) / target), fb = Math.log(zAt(hi) / target);
-    if (!fin(fa) || !fin(fb)) return {ok: false, error: "The solver failed at the limits."};
-    if (fa * fb > 0) {const v = Math.abs(fa) < Math.abs(fb) ? lo : hi; return {ok: false, clamped: true, [key]: v, result: solve({...geom, [key]: v}, {quality}), error: "The target is outside the limits."};}
-    let x = Math.log(x0), fx = Math.log(zAt(x0) / target), n = 3;
-    for (; n < iterations && Math.abs(fx) > tolerance * 0.5; n++) {
-      if (fx * fa < 0) {b = x; fb = fx;} else {a = x; fa = fx;}
-      let xn = x - fx * (b - a) / (fb - fa);
-      if (!(xn > a && xn < b)) xn = (a + b) / 2;
-      x = xn; fx = Math.log(zAt(Math.exp(x)) / target);
+    if (!seeded && I && (key === "w" || key === "s")) {
+      try {const s = I.synthesize(geom, {target, vary: key, min: lo, max: hi}); if (s.ok && s[key] > 0) {x0 = Math.min(hi, Math.max(lo, s[key])); seeded = true;}}
+      catch (e) { /* closed form unavailable */ }
     }
-    const v = Math.exp(x);
-    return {ok: Math.abs(fx) <= tolerance, [key]: v, solves: n, result: solve({...geom, [key]: v}, {quality})};
+    const lnLo = Math.log(lo), lnHi = Math.log(hi);
+    const cache = new Map();
+    let solves = 0;
+    function evalLog(lx) {
+      const k = lx.toFixed(12);
+      if (cache.has(k)) return cache.get(k);
+      solves++;
+      const r = solve({...geom, [key]: Math.exp(lx)}, iterOpts);
+      const entry = {f: r.ok && r.z > 0 ? Math.log(r.z / target) : NaN, r};
+      cache.set(k, entry);
+      return entry;
+    }
+    function finish(lx, okFlag, extra = {}) {
+      const v = Math.exp(lx);
+      const k = lx.toFixed(12);
+      const cached = cache.get(k);
+      const result = !needFinal && cached?.r?.ok ? cached.r : solve({...geom, [key]: v}, finalOpts);
+      return {ok: okFlag, [key]: v, solves, result, ...extra};
+    }
+    // 1. Evaluate seed x0 first and try local bracketing around it.
+    let a = NaN, fa = NaN, b = NaN, fb = NaN;
+    let x = Math.log(x0), ex = evalLog(x), fx = ex.f;
+    if (fin(fx) && Math.abs(fx) <= tolerance * 0.5) return finish(x, true);
+    if (fin(fx)) {
+      // Expected slope sign of ln(Z) vs ln(x): negative for trace width w, positive for gaps/heights.
+      const dir = key === "w" ? -1 : 1;
+      const stepSign = (fx > 0 ? -1 : 1) * dir;
+      const step = Math.min(Math.log(1.5), Math.max(Math.log(1.06), Math.abs(fx) * 2.5));
+      const x1 = Math.min(lnHi, Math.max(lnLo, x + stepSign * step));
+      if (Math.abs(x1 - x) > 1e-9) {
+        const fx1 = evalLog(x1).f;
+        if (fin(fx1) && Math.abs(fx1) <= tolerance * 0.5) return finish(x1, true);
+        if (fin(fx1) && fx * fx1 < 0) {
+          if (x < x1) {a = x; fa = fx; b = x1; fb = fx1;} else {a = x1; fa = fx1; b = x; fb = fx;}
+        } else if (fin(fx1) && Math.abs(fx1 - fx) > 1e-12) {
+          // One safeguarded secant jump from (x, fx) and (x1, fx1) toward the root.
+          const x2 = x1 - fx1 * (x1 - x) / (fx1 - fx);
+          if (fin(x2)) {
+            const xc = Math.min(lnHi, Math.max(lnLo, x2));
+            if (Math.abs(xc - x1) > 1e-9 && Math.abs(xc - x) > 1e-9) {
+              const fxc = evalLog(xc).f;
+              if (fin(fxc) && Math.abs(fxc) <= tolerance * 0.5) return finish(xc, true);
+              if (fin(fxc) && fx1 * fxc < 0) {
+                if (x1 < xc) {a = x1; fa = fx1; b = xc; fb = fxc;} else {a = xc; fa = fxc; b = x1; fb = fx1;}
+              } else if (fin(fxc) && fx * fxc < 0) {
+                if (x < xc) {a = x; fa = fx; b = xc; fb = fxc;} else {a = xc; fa = fxc; b = x; fb = fx;}
+              }
+            }
+          }
+        }
+      }
+    }
+    // 2. Fallback to [lo, hi] bracketing if local bracketing did not bracket the root.
+    if (!fin(a) || !fin(b)) {
+      const fLo = evalLog(lnLo).f, fHi = evalLog(lnHi).f;
+      if (!fin(fLo) || !fin(fHi)) return {ok: false, error: "The solver failed at the limits."};
+      if (Math.abs(fLo) <= tolerance * 0.5) return finish(lnLo, true);
+      if (Math.abs(fHi) <= tolerance * 0.5) return finish(lnHi, true);
+      if (fLo * fHi > 0) {
+        const useLo = Math.abs(fLo) < Math.abs(fHi);
+        return finish(useLo ? lnLo : lnHi, false, {clamped: true, error: "The target is outside the limits."});
+      }
+      a = lnLo; fa = fLo; b = lnHi; fb = fHi;
+      if (fin(fx) && x > a && x < b) {
+        if (fx * fa < 0) {b = x; fb = fx;} else {a = x; fa = fx;}
+      }
+    }
+    // 3. Safeguarded secant inside [a, b].
+    let bestX = Math.abs(fa) <= Math.abs(fb) ? a : b, bestF = Math.abs(fa) <= Math.abs(fb) ? fa : fb;
+    while (solves < iterations && Math.abs(bestF) > tolerance * 0.5 && b - a > 1e-9) {
+      let xn = a - fa * (b - a) / (fb - fa);
+      if (!(xn > a + 1e-12 && xn < b - 1e-12)) xn = (a + b) / 2;
+      const fn = evalLog(xn).f;
+      if (!fin(fn)) {
+        xn = (a + b) / 2;
+        const fm = evalLog(xn).f;
+        if (!fin(fm)) break;
+        if (Math.abs(fm) < Math.abs(bestF)) {bestX = xn; bestF = fm;}
+        if (fm * fa < 0) {b = xn; fb = fm;} else {a = xn; fa = fm;}
+        continue;
+      }
+      if (Math.abs(fn) < Math.abs(bestF)) {bestX = xn; bestF = fn;}
+      if (fn * fa < 0) {b = xn; fb = fn;} else {a = xn; fa = fn;}
+    }
+    return finish(bestX, Math.abs(bestF) <= tolerance);
   }
 
   // ------------------------------------------------------------------ worker
@@ -745,9 +831,9 @@ function WaffleFieldSolverFactory() {
     try {if (scriptURL) return new Worker(new URL("./field-solver-worker.js", scriptURL).href);} catch (e) { /* fall back */ }
     return null;
   }
-  // One worker serves every solve, in order, and retires after 30 s idle. Each solve gets 10 s once it
-  // reaches the front: a slow cross-section is reported, never re-run on the UI thread (security
-  // review), and the worker is replaced so the solves queued behind it still run.
+  // One worker serves every solve/synthesize, in order, and retires after 30 s idle. Each job gets
+  // 10 s (20 s for synthesis) once it reaches the front: a slow cross-section is reported, never
+  // re-run on the UI thread (security review), and the worker is replaced so queued jobs still run.
   let shared = null, idleTimer = null;
   const jobs = new Map();
   function retire() {const w = shared; shared = null; if (w) try {w.terminate();} catch (e) { /* already stopped */ }}
@@ -756,19 +842,20 @@ function WaffleFieldSolverFactory() {
     if (jobs.size) {
       const [id, job] = jobs.entries().next().value;
       if (!job.timer) {
+        const limitMs = job.type === "synthesize" ? 20000 : 10000;
         job.span?.start();
-        job.timer = setTimeout(() => timedOut(id), 10000);
+        job.timer = setTimeout(() => timedOut(id, limitMs), limitMs);
       }
       return;
     }
     idleTimer = setTimeout(() => {if (!jobs.size) retire();}, 30000);
     idleTimer?.unref?.();
   }
-  function timedOut(id) {
+  function timedOut(id, limitMs = 10000) {
     const job = jobs.get(id);
     if (!job) return;
     jobs.delete(id); retire();
-    job.resolve({ok: false, error: "The field solver took longer than 10 s on this cross-section."});
+    job.resolve({ok: false, error: "The field solver took longer than " + Math.round(limitMs / 1000) + " s on this cross-section."});
     const rest = [...jobs.values()]; jobs.clear();
     for (const j of rest) submit(j);
     if (!rest.length) settle();
@@ -793,16 +880,14 @@ function WaffleFieldSolverFactory() {
   function submit(job) {
     const w = worker();
     if (!w) {Promise.resolve().then(job.fallback); return;}
-    const id = ++seq, {geom, opts} = job;
-    try {w.postMessage({type: "solve", id, geom, opts});}
+    const id = ++seq, {type = "solve", geom, opts} = job;
+    try {w.postMessage({type, id, geom, opts});}
     catch (e) {job.resolve({ok: false, error: "The cross-section could not be sent to the field solver."}); return;}
     jobs.set(id, job);
     settle();
   }
 
-  // Promise of solve(geom, opts) computed off the UI thread when a worker is
-  // available, else synchronously on a later tick.
-  function solveAsync(geom, opts = {}) {
+  function runAsync(type, geom, opts = {}) {
     const perf = globalThis.WaffleDiagnostics?.performance;
     const span = perf?.queue("analysis", "request");
     return new Promise((resolve, reject) => {
@@ -815,7 +900,7 @@ function WaffleFieldSolverFactory() {
         span?.start();
         const local = perf?.begin("analysis", "fallback");
         try {
-          const result = solve(geom, opts);
+          const result = type === "synthesize" ? synthesize(geom, opts) : solve(geom, opts);
           local?.end(result?.ok ? "completed" : "failed");
           finish(result);
         } catch (error) {
@@ -824,23 +909,30 @@ function WaffleFieldSolverFactory() {
           reject(error);
         }
       }
-      submit({geom, opts, span, resolve: finish, fallback, timer: null});
+      submit({type, geom, opts, span, resolve: finish, fallback, timer: null});
     });
   }
+  // Promise of solve(geom, opts) computed off the UI thread when a worker is
+  // available, else synchronously on a later tick.
+  function solveAsync(geom, opts = {}) {return runAsync("solve", geom, opts);}
+  // Promise of synthesize(geom, opts) computed off the UI thread when a worker
+  // is available, else synchronously on a later tick.
+  function synthesizeAsync(geom, opts = {}) {return runAsync("synthesize", geom, opts);}
 
-  return Object.freeze({solve, async: solveAsync, compare, synthesize, mesh, normalize, roughness: Object.freeze(roughness), dielectric: Object.freeze(dielectric),
+  return Object.freeze({solve, async: solveAsync, synthesizeAsync, compare, synthesize, mesh, normalize, serve: WaffleFieldSolverServe, roughness: Object.freeze(roughness), dielectric: Object.freeze(dielectric),
     skinDepthUm, QUALITY, ETA0, PS_PER_MM});
 }
 
-// Worker entry: answers {type:"solve", id, geom, opts} with {id, result}. Serialised
+// Worker entry: answers {type:"solve"|"synthesize", id, geom, opts} with {id, result}. Serialised
 // into a Blob with WaffleFieldSolverFactory, so it must not close over anything.
 function WaffleFieldSolverServe(scope, api) {
   "use strict";
   scope.onmessage = event => {
     const msg = event.data || {};
-    if (msg.type !== "solve") return;
+    if (msg.type !== "solve" && msg.type !== "synthesize") return;
     let result;
-    try {result = api.solve(msg.geom, msg.opts || {});} catch (e) {result = {ok: false, error: String(e && e.message || e)};}
+    try {result = msg.type === "synthesize" ? api.synthesize(msg.geom, msg.opts || {}) : api.solve(msg.geom, msg.opts || {});}
+    catch (e) {result = {ok: false, error: String(e && e.message || e)};}
     scope.postMessage({type: "result", id: msg.id, result});
   };
 }

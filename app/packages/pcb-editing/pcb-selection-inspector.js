@@ -11,6 +11,10 @@ globalThis.WafflePCBSelectionInspector = (() => {
     label: "Texts", note: "Notes", textframe: "Text frames", noerc: "No ERC markers", graphic: "Graphics", image: "Images", imageMarkup: "Image annotations"};
   function install(ctx, {el, button, isBottom, LABELS, plural, guardLocked, changeSnap}) {
     const {isLocked, applyLock, lockPlan, applyFlip, flipPlan, unionOf, sharedFields, applyField, ruleCheck, VARIES, similarProps, findSimilar, snapPrefs} = globalThis.WafflePCBEdit;
+    const isKeepout = i => globalThis.WafflePCBAppearance.isKeepout(i);
+    const renderKeepoutRestrictions = (parent, items) => WaffleNavCommon.renderKeepoutRestrictions(
+      parent, items, (key, on) => ctx.edit(() => globalThis.WafflePCBAppearance.toggleKeepoutBit(items, key, on), undefined, items), {doc: parent.ownerDocument}
+    );
     // ---------- Properties
     // Locked is a switch: it applies at once. A mixed selection shows it off until every object is locked.
     function lockToggle(parent, items) {
@@ -42,19 +46,19 @@ globalThis.WafflePCBSelectionInspector = (() => {
         }
         row.append(el("span", "Side"), sides); at.append(row);
       }
-      if (item.kind !== "track") lockToggle(at, [item]);
+      if (item.kind !== "track" || isKeepout(item)) lockToggle(at, [item]);
       if (unionOf(item)) {
         const u = unionOf(item);
         ui.row(section, "Union", ctx.doc().items.filter(i => unionOf(i) === u).length + " objects");
       }
-      if (item.kind === "track" || item.kind === "pad" || item.kind === "via") copperFields(section, item, group);
+      if ((item.kind === "track" && !isKeepout(item)) || item.kind === "pad" || item.kind === "via") copperFields(section, item, group);
     }
     function copperFields(s, item, group) {
       const {field, row} = globalThis.WaffleNavHost.ui, {inspect, info, len} = ctx;
       const edit = fn => ctx.edit(fn, undefined, [item]);
       const d = ctx.doc(), defs = ctx.defs(), project = ctx.project(), selVer = ctx.selectionVersion?.();
       const unitLabel = name => name + " (" + ctx.unit() + ")";
-      if(item.kind==="track"){
+      if(item.kind==="track" && !isKeepout(item)){
         // Track: Net, Layer, Width and Locked; the mask openings in their own group.
         field(s,"Net",item.net||"",v=>edit(()=>item.net=v),{allowEmpty:true});
         field(s,"Layer",item.layer||"Top",v=>edit(()=>item.layer=v),{values:ctx.layers()});
@@ -179,7 +183,8 @@ globalThis.WafflePCBSelectionInspector = (() => {
     }
     function inspectMulti(panel, section) {
       const d = ctx.doc(), ids = ctx.selection(), info = sharedFields(d, ids), selVer = ctx.selectionVersion?.();
-      if (info.kinds.size > 1) {
+      const allKeepout = ctx.pcb() && info.items.length > 1 && info.items.every(isKeepout);
+      if (info.kinds.size > 1 && !allKeepout) {
         // Kind chips: narrow the selection to one kind, as Altium's selection filter chips.
         const chips = el("div", null, "ui-chips pcb-edit-chips"); chips.setAttribute("role", "group"); chips.setAttribute("aria-label", "Narrow selection to one kind");
         for (const [kind, n] of info.kinds) chips.append(button(kindLabel(kind) + " (" + n + ")", () => ctx.select((info.byKind?.get(kind) || info.items.filter(i => i.kind === kind)).map(i => i.id)), "ui-chip pcb-edit-chip"));
@@ -187,10 +192,10 @@ globalThis.WafflePCBSelectionInspector = (() => {
         lockToggle(section, info.items);
         return true;
       }
-      const s = globalThis.WaffleNavHost.ui.section(panel, kindLabel(info.kind) + " · " + info.items.length);
+      const s = globalThis.WaffleNavHost.ui.section(panel, (allKeepout ? "Keep-outs" : kindLabel(info.kind)) + " · " + info.items.length);
       const apply = (key, value, values) => {
         const touched = new Set(info.items);
-        const macros = info.kind === "track" && key === "width" && globalThis.WaffleMacros;
+        const macros = info.kind === "track" && !allKeepout && key === "width" && globalThis.WaffleMacros;
         const before = macros ? new Map(info.items.map(item => [item.id, item.width])) : null;
         const accepted = ctx.edit(() => applyField(d, ctx.project(), ids, key, value, ctx.defs(), {values, touched}), undefined,
           () => [{doc:d, items:touched, library:key === "side"}]);
@@ -217,33 +222,51 @@ globalThis.WafflePCBSelectionInspector = (() => {
         if (chk.issues.length) ruleDialog(chk, () => apply(key, value), () => apply(key, value, chk.values)); else apply(key, value);
       };
       for (const f of info.fields) {
-        if (!ctx.pcb() && (f.type === "side" || f.type === "layer" || f.type === "anylayer")) continue;
-        if (f.type === "bool") { lockToggle(s, info.items); continue; }
+        if (!ctx.pcb() && (f.type === "side" || f.type === "layer" || f.type === "anylayer" || f.type === "keepout" || f.type === "cutoutlayer")) continue;
+        if (f.type === "bool") {
+          if (f.key === "locked") {
+            if (allKeepout) renderKeepoutRestrictions(s, info.items);
+            lockToggle(s, info.items);
+            continue;
+          }
+          const mixed = f.value === VARIES;
+          const box = WaffleNavCommon.appendSwitchRow(s, f.label, !mixed && !!f.value, on => commit(f.key, on));
+          box.indeterminate = mixed;
+          continue;
+        }
         const l = el("label", null, "ui-prop-row"), mixed = f.value === VARIES;
         let input, unit = "";
-        if (f.type === "layer" || f.type === "anylayer" || f.type === "side") {
+        if (f.type === "layer" || f.type === "cutoutlayer" || f.type === "anylayer" || f.type === "side" || f.type === "keepout") {
           input = el("select", null, "ui-field");
-          const values = f.type === "side" ? ["Top", "Bottom"] : f.type === "layer" ? ctx.layers() : [...new Set([...ctx.layers(), "Silk", "Bottom silk", "Mechanical", ...info.items.map(i => i.layer).filter(Boolean)])];
+          const values = f.type === "side" ? ["Top", "Bottom"]
+            : f.type === "keepout" ? [...new Set(["Keepout", ...ctx.layers(), ...info.items.map(i => i.layer).filter(l => l && !/^keep-?out/i.test(l))])]
+            : f.type === "cutoutlayer" ? [...new Set([...ctx.layers(), "Multi", ...info.items.map(i => i.layer).filter(Boolean)])]
+            : f.type === "layer" ? ctx.layers()
+            : [...new Set([...ctx.layers(), "Silk", "Bottom silk", "Mechanical", ...info.items.map(i => i.layer).filter(Boolean)])];
           if (mixed) input.add(new Option("<varies>", ""));
-          for (const v of values) input.add(new Option(ctx.layerName?.(v) || v, v));
+          for (const v of values) input.add(new Option(f.type === "keepout" && v === "Keepout" ? "All layers" : f.type === "cutoutlayer" && v === "Multi" ? "All copper layers" : ctx.layerName?.(v) || v, v));
           input.value = mixed ? "" : f.value;
           input.onchange = () => { if (input.value) commit(f.key, input.value); };
         } else {
           input = el("input", null, "ui-field"); input.type = "text"; input.autocomplete = "off"; input.spellcheck = false;
           if(f.type==="length" || f.type==="number") {
-            const length=f.type==="length",numeric=length ? ctx.unit() : f.key==="angle" ? "deg" : "";
+            const length=f.type==="length",numeric=length ? ctx.unit() : f.key==="angle" || f.key==="slotAngle" ? "deg" : "";
+            const allowZero=f.key==="slotLength";
             input.inputMode="decimal";
-            globalThis.WaffleLazy?.numericField?.(input,{unit:numeric,storageUnit:length?"mm":numeric,nanometres:length,min:length ? .000001 : undefined});
+            globalThis.WaffleLazy?.numericField?.(input,{unit:numeric,storageUnit:length?"mm":numeric,nanometres:length,min:length ? (allowZero ? 0 : .000001) : undefined,optional:allowZero});
             unit = numeric === "deg" ? "°" : numeric;
           }
-          input.placeholder = mixed ? "<varies>" : "";
-          input.value = mixed || f.value == null ? "" : String(f.type === "length" && ctx.unitValue ? ctx.unitValue(f.value) : f.value);
+          input.placeholder = mixed ? "<varies>" : f.key === "slotLength" ? "Round" : "";
+          input.value = mixed || f.value == null || (f.key === "slotLength" && f.value === 0) ? "" : String(f.type === "length" && ctx.unitValue ? ctx.unitValue(f.value) : f.value);
           input.onchange = () => {
             const t = input.value.trim();
             if (f.type === "text") { commit(f.key, t); return; }
-            if (!t) return;
+            if (!t) {
+              if (f.key === "slotLength") commit(f.key, 0);
+              return;
+            }
             const v = f.type === "length" ? ctx.parseLength(t) : Number(t);
-            if (!Number.isFinite(v) || f.type === "length" && v <= 0) { ctx.info("Enter a length such as 0.25mm or 10mil."); input.value = ""; return; }
+            if (!Number.isFinite(v) || f.type === "length" && (f.key === "slotLength" ? v < 0 : v <= 0)) { ctx.info("Enter a length such as 0.25mm or 10mil."); input.value = ""; return; }
             commit(f.key, v);
           };
         }
@@ -276,7 +299,7 @@ globalThis.WafflePCBSelectionInspector = (() => {
     // ---------- Find Similar (shared dialog; this adapter keeps board field semantics)
     function findSimilarDialog() {
       const d = ctx.doc(), defs = ctx.defs(), item = d.items.find(i => i.id === ctx.primary()) || d.items.find(i => ctx.selection().has(i.id));
-      const fmt = p => typeof p.value === "number" && ["width", "diameter", "drill", "w", "h", "size"].includes(p.key) ? ctx.len(p.value) : typeof p.value === "boolean" ? (p.value ? "Yes" : "No") : String(p.value === "" ? "—" : p.value);
+      const fmt = p => typeof p.value === "number" && ["width", "diameter", "drill", "slotLength", "w", "h", "size"].includes(p.key) ? ctx.len(p.value) : typeof p.value === "boolean" ? (p.value ? "Yes" : "No") : String(p.value === "" ? "—" : p.value);
       globalThis.WaffleFindSimilarDialog.open(ctx, {
         kind: () => d.kind,
         item: () => item,

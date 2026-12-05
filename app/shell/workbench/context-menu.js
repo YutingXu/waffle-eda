@@ -134,14 +134,19 @@ globalThis.WaffleContextMenu = (() => {
       ...EDIT, ...TAIL
     ],
     pour: [
-      ["Repour", "repour-selected", {kind:"pcb", label:ctx => ctx.item?.name ? t("ctx.repour", {name:ctx.item.name}) : tx("Repour This Pour"), run:repourThis}],
+      ["Repour", "repour-selected", {kind:"pcb", when:ctx => !ctx.item?.cutout, label:ctx => ctx.item?.name ? t("ctx.repour", {name:ctx.item.name}) : tx("Repour This Pour"), run:repourThis}],
       ["Repour All", "repour", {kind:"pcb"}],
       ["Edit Outline", "board-edit-vertices", {kind:"pcb", label:() => "Edit Outline", run:editOutline}],
-      ["Pour Properties…", "polygon-pour", {kind:"pcb", run:pourProperties}],
+      ["Pour Properties…", "polygon-pour", {kind:"pcb", when:ctx => !ctx.item?.cutout, run:pourProperties}],
+      SEP,
+      ["Slice Polygon Pour", "polygon-slice", {kind:"pcb", when:ctx => ctx.item?.kind === "polygon" && !ctx.item?.cutout, run:runPourOp}],
+      ["Combine Selected Polygons", "polygon-combine", {kind:"pcb", when:ctx => ctx.item?.kind === "polygon" && !ctx.item?.cutout, enabled:canCombinePours, run:runPourOp}],
+      ["Subtract Polygons from Selected", "polygon-subtract", {kind:"pcb", when:ctx => ctx.item?.kind === "polygon" && !ctx.item?.cutout, enabled:canSubtractPours, run:runPourOp}],
       SEP,
       ["Polygon Pour Manager", "pour-manager", {kind:"pcb"}],
       ["Live Pours", "pour-live", {kind:"pcb", check:checked, when:hasAction}],
-      ...NET, FILTER,
+      ...NET.map(([label, action, opts]) => [label, action, {...opts, when:ctx => !ctx.item?.cutout && (!opts?.when || opts.when(ctx))}]),
+      FILTER,
       ...EDIT, ...TAIL
     ],
     frame: [
@@ -183,7 +188,7 @@ globalThis.WaffleContextMenu = (() => {
         ["Port", "sch-port", {kind:"schematic"}], ["Junction", "junction", {kind:"schematic"}], ["Dynamic Connector", "dynamic-connector", {kind:"schematic"}],
         ["Text String…", "sch-text", {kind:"schematic"}],
         ["Track", "route", {kind:"pcb"}], ["Differential Pair", "route-diffpair", {kind:"pcb"}], ["Via", "via", {kind:"pcb"}],
-        ["Polygon Pour", "polygon-pour", {kind:"pcb"}], ["Fill", "pcb-fill", {kind:"pcb"}], ["String", "label", {kind:"pcb"}], ["Linear Dimension", "pcb-dim-linear", {kind:"pcb"}]]),
+        ["Polygon Pour", "polygon-pour", {kind:"pcb"}], ["Polygon Pour Cutout", "pcb-pour-cutout", {kind:"pcb"}], ["Fill", "pcb-fill", {kind:"pcb"}], ["String", "label", {kind:"pcb"}], ["Linear Dimension", "pcb-dim-linear", {kind:"pcb"}]]),
       sub("View", [
         WaffleKeymap.documentFitEntry(), ["Fit All Objects", "fit-objects"], SEP,
         ["Board Planning Mode", "view-planning", {kind:"pcb"}], ["2D Layout Mode", "view-2d", {kind:"pcb"}], ["3D Layout Mode", "view-3d", {kind:"pcb"}],
@@ -194,7 +199,7 @@ globalThis.WaffleContextMenu = (() => {
       SEP,
       ["Select All", "select-all"], ["Filter Panel", "query-panel", {check:checked, when:hasAction}], ["Navigator", "navigator-panel", {check:checked, when:hasAction}],
       ["Update PCB Document…", "eco", {kind:"schematic"}], ["Annotate Schematics…", "annotate", {kind:"schematic"}],
-      ["Run Design Rule Check", "drc", {kind:"pcb"}], ["Board Shape…", "board-dimensions", {kind:"pcb"}],
+      ["Run Design Rule Check", "drc", {kind:"pcb"}], ["Board Shape…", "board-dimensions", {kind:"pcb"}], ["Board Cutouts…", "board-cutouts", {kind:"pcb"}],
       ["Compare With…", "diff-compare-with"],
       ...TAIL
     ]
@@ -217,6 +222,28 @@ globalThis.WaffleContextMenu = (() => {
     const P = globalThis.WafflePolygonPour, h = ctx.host;
     if (!P?.open) {h.act("polygon-pour"); return;}
     P.open({doc:h.doc(), defs:h.defs(), unit:h.units(), edit:h.edit, info:h.info, layer:ctx.item.layer || h.activeLayer?.() || "Top", options:{project:h.project()}, polygon:ctx.item});
+  }
+  function selectedPours(ctx) {
+    const byId = new Map((ctx.doc?.items || []).map(i => [i.id, i]));
+    return (ctx.sel || []).map(id => byId.get(id)).filter(i => i?.kind === "polygon" && !i.cutout);
+  }
+  function canCombinePours(ctx) {
+    const list = selectedPours(ctx);
+    return list.length >= 2 && list.every(p => p.layer === list[0].layer);
+  }
+  function canSubtractPours(ctx) {
+    return selectedPours(ctx).length >= 1 || (ctx.item?.kind === "polygon" && !ctx.item?.cutout);
+  }
+  function runPourOp(ctx, action) {
+    const doc = ctx.doc, targetId = ctx.item?.id || null;
+    const go = () => {
+      if (ctx.host.doc() !== doc) return;
+      globalThis.WafflePCBDraw?.setContextTarget?.(targetId);
+      ctx.host.act(action);
+    };
+    const L = globalThis.WaffleLazy, mods = L?.forAction?.(action, ctx.kind);
+    if (mods && !L.has(mods)) L.need(mods).then(go, err => ctx.host.info(err.message));
+    else go();
   }
   // The signal the net under the pointer belongs to, and a name-matched pair it could declare (signals.js).
   function signalOf(ctx) {
@@ -334,7 +361,7 @@ globalThis.WaffleContextMenu = (() => {
     const R = globalThis.WaffleRules;
     if (ctx.type === "marker") {const v = ctx.marker; return t("ctx.head_drc", {rule:v.ruleName || R?.types?.[v.type]?.title || v.type});}
     if (ctx.type === "canvas") return tx(ctx.kind === "pcb" ? "Board" : "Sheet");
-    const i = ctx.item, names = {frame:"Frame", part:ctx.kind === "pcb" ? "Component" : "Part", track:"Track", via:i?.kind === "pad" ? "Pad" : "Via", pour:"Polygon Pour", region:"Region", room:"Room", wire:i?.kind === "netlabel" ? "Net Label" : "Wire", object:ctx.sel.length + (ctx.sel.length === 1 ? " Object" : " Objects")};
+    const i = ctx.item, names = {frame:"Frame", part:ctx.kind === "pcb" ? "Component" : "Part", track:"Track", via:i?.kind === "pad" ? "Pad" : "Via", pour:i?.cutout ? "Polygon Pour Cutout" : "Polygon Pour", region:"Region", room:"Room", wire:i?.kind === "netlabel" ? "Net Label" : "Wire", object:ctx.sel.length + (ctx.sel.length === 1 ? " Object" : " Objects")};
     return tx(names[ctx.type] || "Object") + (ctx.type === "frame" ? " " + i.text : i?.ref ? " " + i.ref : i?.name ? " " + i.name : "") + (ctx.net ? " · " + ctx.net : "");
   }
 

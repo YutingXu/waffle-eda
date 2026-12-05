@@ -95,7 +95,7 @@ async function contract(browser) {
     assert.equal(bad[5], 0, "a list of only junk draws an empty bar, without an error");
     // Board: the markup's PCB buttons, no power ports.
     await kind(page, "pcb");
-    assert.deepEqual(await visible(page), ["select", "pan", "|", "library", "route", "via", "label", "|", "measure", "comment-mode"]);
+    assert.deepEqual(await visible(page), ["select", "pan", "|", "library", "route", "via", "polygon-pour", "label", "|", "measure", "comment-mode"]);
     // The tutorial's bar highlights still resolve.
     assert.equal(await page.evaluate(() => ["library", "route"].every(a => document.querySelector('#tools [data-action="' + a + '"]')?.getClientRects().length)), true);
     assert.deepEqual(page.errors || [], []);
@@ -608,7 +608,7 @@ async function iconsAfterKindSwitch(browser) {
     await kind(page, "pcb");
     await page.evaluate(() => globalThis.__release());
     await settle(page); await wait(300);
-    assert.deepEqual(await visible(page), ["select", "pan", "|", "library", "route", "via", "label", "|", "measure", "comment-mode"], "the board keeps its own bar");
+    assert.deepEqual(await visible(page), ["select", "pan", "|", "library", "route", "via", "polygon-pour", "label", "|", "measure", "comment-mode"], "the board keeps its own bar");
     await kind(page, "schematic");
     assert.deepEqual(await visible(page), ["select", "paste", "pan"]);
     console.log("PASS icon loads draw the current kind");

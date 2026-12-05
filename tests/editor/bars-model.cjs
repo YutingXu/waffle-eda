@@ -20,7 +20,7 @@ const entries = [...bar.matchAll(/<span class="tool-divider"[^>]*>|<button\b([^>
   // The default is the markup, per kind: scoped buttons only on their kind, separators tidied.
   assert.deepEqual(B.defaults(entries, "schematic"),
     ["select", "pan", SEP, "library", "route", "junction", "label", "power:GND", "power:VDD", "insert-palette", SEP, "measure", "comment-mode"]);
-  assert.deepEqual(B.defaults(entries, "pcb"), ["select", "pan", SEP, "library", "route", "via", "label", SEP, "measure", "comment-mode"]);
+  assert.deepEqual(B.defaults(entries, "pcb"), ["select", "pan", SEP, "library", "route", "via", "polygon-pour", "label", SEP, "measure", "comment-mode"]);
   assert.deepEqual(B.defaults(entries, "drawing").filter(id => id.startsWith("drawing-")),
     ["drawing-view", "drawing-dim-linear", "drawing-callout", "drawing-table", "drawing-text", "drawing-line"]);
   // Extension buttons follow, for the kinds their context allows.

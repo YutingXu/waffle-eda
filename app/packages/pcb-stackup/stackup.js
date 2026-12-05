@@ -18,8 +18,9 @@
 //   regions, bends                 board regions and bend lines (rigid-flex.js)
 //   impedanceProfiles: [{id, name, type:"single"|"diff"|"cpw"|"cpw-diff",
 //     target, tolerance (%), window? (%), policy?:"fab", neck?:{maxLength},
+//     solver?:"closed-form"|"field-solver", solverQuality?:"fast"|"normal"|"fine",
 //     stack?, layers:{KEY:{width?, gap?, ground?, reference:[KEY|null, KEY|null],
-//     etch, enabled}}}]
+//     etch, enabled, field?:{sig, quality, width, gap?, ground?, solved, step?, z, ...}}}}]
 //     width null = solved from the target; gap = pair gap; ground = gap to
 //     coplanar ground. Keys follow the master copper layers when they move.
 //     tolerance is the fab's spec (DRC flags outside it); window is the DRC
@@ -205,6 +206,54 @@ globalThis.WaffleStackup = (() => {
     return {id:str(raw.id, 64) || "substack-" + (n + 1), name, flex:!!raw.flex, layers};
   }
   const PROFILE_TYPES = ["single", "diff", "cpw", "cpw-diff"];
+  const SOLVER_QUALITIES = ["fast", "normal", "fine"];
+  const FIELD_STEPS = ["fixed", "gap", "pin-width", "legacy"];
+  function cleanField(raw) {
+    if (!obj(raw) || typeof raw.sig !== "string" || !raw.sig || raw.sig.length > 512) return null;
+    const num = (v, lo, hi) => {const x = Number(v); return v != null && v !== "" && Number.isFinite(x) && x >= lo && x <= hi ? x : null;};
+    const width = num(raw.width, 1e-4, 100), z = num(raw.z, 0.1, 1e4), eeff = num(raw.eeff, 0.5, 100), delayVal = num(raw.delay, 0.1, 100);
+    if (width == null || z == null || eeff == null || delayVal == null) return null;
+    const out = {
+      sig:raw.sig,
+      quality:SOLVER_QUALITIES.includes(raw.quality) ? raw.quality : "normal",
+      width:round(width, 4),
+      solved:!!raw.solved,
+      z:round(z, 4),
+      eeff:round(eeff, 5),
+      delay:round(delayVal, 5)
+    };
+    if (FIELD_STEPS.includes(raw.step)) out.step = raw.step;
+    for (const [f, lo, hi, d] of /** @type {const} */ ([
+      ["gap", 1e-4, 100, 4], ["ground", 1e-4, 100, 4],
+      ["z0", 0.1, 1e4, 4], ["zodd", 0.1, 1e4, 4], ["zeven", 0.1, 1e4, 4], ["zdiff", 0.1, 1e4, 4], ["zcommon", 0.1, 1e4, 4],
+      ["eeffOdd", 0.5, 100, 5], ["eeffEven", 0.5, 100, 5], ["delayOdd", 0.1, 100, 5], ["delayEven", 0.1, 100, 5],
+      ["kb", -10, 10, 6], ["kf", -10, 10, 6], ["kfPsPerMm", -100, 100, 6],
+      ["c", 0, 1e4, 5], ["l", 0, 1e4, 5], ["cm", -1e4, 1e4, 5], ["lm", -1e4, 1e4, 5]
+    ])) {
+      const v = num(raw[f], lo, hi);
+      if (v != null) out[f] = round(v, d);
+    }
+    if (obj(raw.loss)) {
+      const cond = num(raw.loss.conductor ?? raw.loss.alpha_c, 0, 1e4);
+      const diel = num(raw.loss.dielectric ?? raw.loss.alpha_d, 0, 1e4);
+      const fGHz = num(raw.loss.fGHz, 1e-6, 1e4) ?? 1;
+      if (cond != null && diel != null) {
+        const tot = num(raw.loss.total, 0, 2e4) ?? (cond + diel);
+        out.loss = {fGHz:round(fGHz, 4), conductor:round(cond, 6), dielectric:round(diel, 6), total:round(tot, 6)};
+      }
+    }
+    if (obj(raw.mesh)) {
+      const nx = num(raw.mesh.nx, 1, 1e6), ny = num(raw.mesh.ny, 1, 1e6), nodes = num(raw.mesh.nodes, 1, 1e9), iterations = num(raw.mesh.iterations, 0, 1e7);
+      if (nx != null && ny != null) out.mesh = {nx:Math.round(nx), ny:Math.round(ny), nodes:Math.round(nodes ?? nx * ny), iterations:Math.round(iterations ?? 0)};
+    }
+    const ms = num(raw.ms, 0, 1e7);
+    if (ms != null) out.ms = Math.round(ms);
+    if (Array.isArray(raw.warnings) && raw.warnings.length) {
+      const ws = raw.warnings.filter(w => typeof w === "string" && w.trim()).slice(0, 6).map(w => w.trim().slice(0, 200));
+      if (ws.length) out.warnings = ws;
+    }
+    return out;
+  }
   function cleanProfile(raw, n, keys) {
     if (!obj(raw)) return null;
     const num = (v, lo, hi) => {const x = Number(v); return v != null && v !== "" && Number.isFinite(x) && x >= lo && x <= hi ? x : null;};
@@ -213,6 +262,8 @@ globalThis.WaffleStackup = (() => {
     const win = num(raw.window, 0, 100);
     if (win != null) p.window = win;
     if (raw.policy === "fab") p.policy = "fab";
+    if (raw.solver === "field-solver") p.solver = "field-solver";
+    if (SOLVER_QUALITIES.includes(raw.solverQuality)) p.solverQuality = raw.solverQuality;
     const neck = obj(raw.neck) ? num(raw.neck.maxLength, 0, 1000) : null;
     if (neck != null) p.neck = {maxLength:neck};
     if (str(raw.stack, 64)) p.stack = str(raw.stack, 64);
@@ -222,6 +273,10 @@ globalThis.WaffleStackup = (() => {
       const out = {enabled:e.enabled !== false, reference:[keys.includes(ref[0]) ? ref[0] : null, keys.includes(ref[1]) ? ref[1] : null], etch:num(e.etch, 0, 100) ?? 0};
       for (const f of ["width", "gap", "ground"]) {const v = num(e[f], 1e-4, 100); if (v != null && v > 0) out[f] = v;}
       if (!Array.isArray(e.reference)) delete out.reference;
+      if (p.solver === "field-solver" && e.field) {
+        const cf = cleanField(e.field);
+        if (cf) out.field = cf;
+      }
       p.layers[k] = out;
     }
     return p;
@@ -676,6 +731,75 @@ globalThis.WaffleStackup = (() => {
   // opts.limits {track, space} (mm): the fab limits a policy "fab" profile
   // uses (profileValues passes fabLimits(doc)); opts.clearance (mm) the
   // layer's Clearance rule, which also floors the auto gap.
+  function fieldSignature(profile, entry, g, quality, L) {
+    const q = SOLVER_QUALITIES.includes(quality) ? quality : "normal";
+    const r6 = v => Number.isFinite(v) ? round(v, 6) : null;
+    const fab = profile.policy === "fab";
+    const geo = g.structure === "stripline"
+      ? ["sl", r6(g.h1), r6(g.h2), r6(g.t), r6(g.er1 ?? g.er), r6(g.er2 ?? g.er), r6(g.tanD1 ?? g.tanD), r6(g.tanD2 ?? g.tanD)]
+      : ["ms", r6(g.h), r6(g.t), r6(g.er), r6(g.tanD), g.cover ? [r6(g.cover.t), r6(g.cover.er), r6(g.cover.tanD ?? 0.02)] : null];
+    return JSON.stringify([
+      1, profile.type, r6(profile.target),
+      fab ? "fab" : "legacy", fab && L ? [r6(L.track), r6(L.space), r6(L.clearance || 0)] : null, q,
+      entry.width > 0 ? r6(entry.width) : null, entry.gap > 0 ? r6(entry.gap) : null, entry.ground > 0 ? r6(entry.ground) : null,
+      r6(entry.etch || 0), geo
+    ]);
+  }
+  function profileGeom(g, entry, diff, cop, fab, L) {
+    const hRef = g.structure === "stripline" ? Math.min(g.h1, g.h2) : g.h;
+    // Auto gaps: legacy clamp(h, 0.075, 0.5); fab max(min space, clearance, gapPerH * h).
+    const dflt = fab ? Math.max(L.space, L.clearance, SOLVER_POLICY.gapPerH * hRef) : Math.min(LEGACY_POLICY.gapMax, Math.max(LEGACY_POLICY.gapMin, hRef));
+    const geom = {structure:g.structure, t:g.t, er:g.er, tanD:g.tanD, h:g.h, h1:g.h1, h2:g.h2, cover:g.cover, etch:entry.etch || 0};
+    if (g.structure === "stripline") {
+      if (g.er1 > 0) geom.er1 = g.er1;
+      if (g.er2 > 0) geom.er2 = g.er2;
+      if (g.tanD1 >= 0) geom.tanD1 = g.tanD1;
+      if (g.tanD2 >= 0) geom.tanD2 = g.tanD2;
+    }
+    if (diff) geom.s = entry.gap > 0 ? entry.gap : dflt;
+    if (cop) geom.g = entry.ground > 0 ? entry.ground : dflt;
+    return {geom, hRef};
+  }
+  function compareKey(v, quality) {
+    return v.fieldSig + "|cmp|" + quality + "|" + r4(v.width) + "|" + r4(v.gap || 0);
+  }
+  function packFieldResult(sig, quality, width, gap, ground, solved, step, r) {
+    const lossObj = r.loss || {};
+    const cond = lossObj.alpha_c ?? lossObj.conductor ?? r.alpha_c;
+    const diel = lossObj.alpha_d ?? lossObj.dielectric ?? r.alpha_d;
+    const tot = lossObj.total ?? (Number.isFinite(cond) && Number.isFinite(diel) ? cond + diel : undefined);
+    const out = {
+      sig, quality:SOLVER_QUALITIES.includes(quality) ? quality : "normal",
+      width:r4(width), solved:!!solved, step, z:round(r.z, 4), eeff:round(r.eeff, 5), delay:round(r.delay, 5)
+    };
+    if (gap > 0) out.gap = r4(gap);
+    if (ground > 0) out.ground = r4(ground);
+    if (Number.isFinite(r.z0)) out.z0 = round(r.z0, 4);
+    if (Number.isFinite(r.zodd)) out.zodd = round(r.zodd, 4);
+    if (Number.isFinite(r.zeven)) out.zeven = round(r.zeven, 4);
+    if (Number.isFinite(r.zdiff)) out.zdiff = round(r.zdiff, 4);
+    if (Number.isFinite(r.zcommon)) out.zcommon = round(r.zcommon, 4);
+    if (Number.isFinite(r.eeffOdd)) out.eeffOdd = round(r.eeffOdd, 5);
+    if (Number.isFinite(r.eeffEven)) out.eeffEven = round(r.eeffEven, 5);
+    if (Number.isFinite(r.delayOdd)) out.delayOdd = round(r.delayOdd, 5);
+    if (Number.isFinite(r.delayEven)) out.delayEven = round(r.delayEven, 5);
+    if (Number.isFinite(r.kb)) out.kb = round(r.kb, 6);
+    if (Number.isFinite(r.kf)) out.kf = round(r.kf, 6);
+    if (Number.isFinite(r.kfPsPerMm)) out.kfPsPerMm = round(r.kfPsPerMm, 6);
+    if (Number.isFinite(cond) && Number.isFinite(diel)) {
+      out.loss = {fGHz:lossObj.fGHz > 0 ? round(lossObj.fGHz, 4) : 1, conductor:round(cond, 6), dielectric:round(diel, 6), total:round(tot, 6)};
+    }
+    if (Number.isFinite(r.matrices?.C?.[0]?.[0])) out.c = round(r.matrices.C[0][0], 5);
+    if (Number.isFinite(r.matrices?.L?.[0]?.[0])) out.l = round(r.matrices.L[0][0], 5);
+    if (Number.isFinite(r.matrices?.C?.[0]?.[1])) out.cm = round(-r.matrices.C[0][1], 5);
+    if (Number.isFinite(r.matrices?.L?.[0]?.[1])) out.lm = round(r.matrices.L[0][1], 5);
+    if (r.mesh && Number.isFinite(r.mesh.nx) && Number.isFinite(r.mesh.ny)) {
+      out.mesh = {nx:Math.round(r.mesh.nx), ny:Math.round(r.mesh.ny), nodes:Math.round(r.mesh.nodes ?? r.mesh.nx * r.mesh.ny), iterations:Math.round(r.mesh.iterations ?? 0)};
+    }
+    if (Number.isFinite(r.ms)) out.ms = Math.round(r.ms);
+    if (Array.isArray(r.warnings) && r.warnings.length) out.warnings = r.warnings.slice(0, 6).map(w => String(w).slice(0, 200));
+    return out;
+  }
   function resolveProfileLayer(stack, profile, key, stackId, opts = {}) {
     const I = globalThis.WaffleImpedance;
     if (!I) return {error:"Impedance solver unavailable."};
@@ -695,17 +819,75 @@ globalThis.WaffleStackup = (() => {
     const g = I.geometry(sub.layers, key, entry.reference || undefined);
     if (!g || g.structure === "none") return {error:"Choose a reference plane" + (foreign ? " in substack " + sub.name : "") + "."};
     const diff = profile.type === "diff" || profile.type === "cpw-diff", cop = profile.type === "cpw" || profile.type === "cpw-diff";
-    const hRef = g.structure === "stripline" ? Math.min(g.h1, g.h2) : g.h, fab = profile.policy === "fab";
+    const fab = profile.policy === "fab";
     const L = fab ? policyLimits(opts) : null, lim = fab ? {min:L.track, max:SOLVER_POLICY.maxWidth} : {min:LEGACY_POLICY.minWidth, max:LEGACY_POLICY.maxWidth};
-    // Auto gaps: legacy clamp(h, 0.075, 0.5); fab max(min space, clearance, gapPerH * h).
-    const dflt = fab ? Math.max(L.space, L.clearance, SOLVER_POLICY.gapPerH * hRef) : Math.min(LEGACY_POLICY.gapMax, Math.max(LEGACY_POLICY.gapMin, hRef));
-    const geom = {structure:g.structure, t:g.t, er:g.er, tanD:g.tanD, h:g.h, h1:g.h1, h2:g.h2, cover:g.cover, etch:entry.etch || 0};
-    if (diff) geom.s = entry.gap > 0 ? entry.gap : dflt;
-    if (cop) geom.g = entry.ground > 0 ? entry.ground : dflt;
+    const {geom, hRef} = profileGeom(g, entry, diff, cop, fab, L);
     const target = profile.target, tol = profile.tolerance / 100;
     const winPct = profile.window != null ? Math.min(profile.window, profile.tolerance) : fab ? profile.tolerance * SOLVER_POLICY.windowShare : profile.tolerance, win = winPct / 100;
-    let width = entry.width > 0 ? entry.width : null, solved = false, step = entry.width > 0 ? "fixed" : fab ? "gap" : "legacy";
+    const wantField = profile.solver === "field-solver";
+    const quality = SOLVER_QUALITIES.includes(profile.solverQuality) ? profile.solverQuality : "normal";
+    const fSig = fieldSignature(profile, entry, g, quality, L);
+    const cached = wantField && !foreign && entry.field && entry.field.sig === fSig ? entry.field : null;
     const base = {stack:sub.id, policy:fab ? "fab" : "legacy", ...(fab ? {limits:L} : null)};
+    if (cached) {
+      const fWidth = cached.width;
+      const fGap = diff ? (cached.gap > 0 ? cached.gap : geom.s) : null;
+      const fGround = cop ? (cached.ground > 0 ? cached.ground : geom.g) : null;
+      const fGeom = {...geom, w:fWidth, ...(diff ? {s:fGap} : null), ...(cop ? {g:fGround} : null)};
+      const cf = I.solve(fGeom);
+      const cfLoss = cf.ok ? cf.loss : {conductor:0, dielectric:0, total:0};
+      const loss = cached.loss ? {
+        fGHz:cached.loss.fGHz ?? 1, conductor:cached.loss.conductor, dielectric:cached.loss.dielectric,
+        alpha_c:cached.loss.conductor, alpha_d:cached.loss.dielectric, total:cached.loss.total
+      } : {fGHz:1, conductor:cfLoss.conductor, dielectric:cfLoss.dielectric, alpha_c:cfLoss.conductor, alpha_d:cfLoss.dielectric, total:cfLoss.total};
+      const fResult = {
+        ok:true, solver:"field-solver", quality:cached.quality || quality, model:"2D FD · " + (cached.quality || quality),
+        z:cached.z, z0:cached.z0 ?? cached.z, eeff:cached.eeff, delay:cached.delay,
+        ...(diff ? {
+          zodd:cached.zodd, zeven:cached.zeven, zdiff:cached.zdiff ?? cached.z,
+          ...(Number.isFinite(cached.zcommon) ? {zcommon:cached.zcommon} : Number.isFinite(cached.zeven) ? {zcommon:cached.zeven / 2} : null),
+          eeffOdd:cached.eeffOdd ?? cached.eeff, eeffEven:cached.eeffEven ?? cached.eeff,
+          delayOdd:cached.delayOdd ?? cached.delay, delayEven:cached.delayEven ?? cached.delay,
+          ...(Number.isFinite(cached.kb) ? {kb:cached.kb} : null),
+          ...(Number.isFinite(cached.kf) ? {kf:cached.kf} : null),
+          ...(Number.isFinite(cached.kfPsPerMm) ? {kfPsPerMm:cached.kfPsPerMm} : null)
+        } : {}),
+        loss,
+        ...(Number.isFinite(cached.c) ? {c:cached.c} : null),
+        ...(Number.isFinite(cached.l) ? {l:cached.l} : null),
+        ...(Number.isFinite(cached.cm) ? {cm:cached.cm} : null),
+        ...(Number.isFinite(cached.lm) ? {lm:cached.lm} : null),
+        ...(cached.mesh ? {mesh:cached.mesh} : null),
+        ...(Number.isFinite(cached.ms) ? {ms:cached.ms} : null),
+        warnings:Array.isArray(cached.warnings) ? [...cached.warnings] : []
+      };
+      const kScale = cf.ok && cf.z > 0 && cached.z > 0 ? cached.z / cf.z : 1;
+      const wBase = {...geom, ...(diff ? {s:fGap} : null), ...(cop ? {g:fGround} : null)};
+      const wBand = z => I.synthesize(wBase, {target:z / kScale, ...lim});
+      const sGap = z => I.synthesize({...wBase, w:fWidth}, {target:z / kScale, vary:"s", min:fab ? L.space : LEGACY_POLICY.gapSolveMin, max:5});
+      const lo = tol > 0 ? wBand(target * (1 + tol)) : {w:fWidth}, hi = tol > 0 ? wBand(target * (1 - tol)) : {w:fWidth};
+      const band = (f, at, edge, keyOf) => win > 0 && win < tol ? f(at) : win >= tol ? edge : {[keyOf]:keyOf === "w" ? fWidth : fGap};
+      const wlo = band(wBand, target * (1 + win), lo, "w"), whi = band(wBand, target * (1 - win), hi, "w");
+      const solved = !(entry.width > 0) && cached.solved !== false;
+      const step = cached.step || (entry.width > 0 ? "fixed" : fab ? "gap" : "legacy");
+      const fixedZ = solved ? target : fResult.z;
+      const deltaPct = cf.ok && cf.z > 0 ? (fResult.z - cf.z) / cf.z * 100 : null;
+      const out = {key, stack:sub.id, stackName:sub.name, width:r4(fWidth), solved, gap:diff ? r4(fGap) : null, ground:cop ? r4(fGround) : null, z:fResult.z, target, tolerance:profile.tolerance,
+        minWidth:r4(Math.min(lo.w, hi.w)), maxWidth:r4(Math.max(lo.w, hi.w)), within:Math.abs(fixedZ - target) <= target * tol * (1 + 1e-9) + 1e-9, result:fResult, geometry:g, geom:fGeom,
+        window:winPct, warnMinWidth:r4(Math.min(wlo.w, whi.w)), warnMaxWidth:r4(Math.max(wlo.w, whi.w)), policy:base.policy, step,
+        solver:"field-solver", solverQuality:fResult.quality, stale:false, fieldSig:fSig, closedForm:cf.ok ? cf : null, deltaPct};
+      if (fab) out.limits = L;
+      if (!out.within) out.warning = "Width " + r4(fWidth) + " mm gives " + fResult.z.toFixed(1) + " \u03a9, outside " + target + " \u03a9 \u00b1" + profile.tolerance + " %.";
+      if (diff) {
+        const a = tol > 0 ? sGap(target * (1 - tol)) : {s:fGap}, b = tol > 0 ? sGap(target * (1 + tol)) : {s:fGap};
+        out.minGap = r4(Math.min(a.s, b.s)); out.maxGap = r4(Math.max(a.s, b.s));
+        const c = band(sGap, target * (1 - win), a, "s"), d = band(sGap, target * (1 + win), b, "s");
+        out.warnMinGap = r4(Math.min(c.s, d.s)); out.warnMaxGap = r4(Math.max(c.s, d.s));
+      }
+      return out;
+    }
+    let width = entry.width > 0 ? entry.width : null, solved = false, step = entry.width > 0 ? "fixed" : fab ? "gap" : "legacy";
+    const meta = {solver:"closed-form", stale:wantField, fieldSig:fSig, ...(wantField ? {requestedSolver:"field-solver", solverQuality:quality} : null)};
     if (!width) {
       const r = I.synthesize(geom, {target, ...lim});
       width = r.w; solved = true;
@@ -714,25 +896,26 @@ globalThis.WaffleStackup = (() => {
         // widen the gap (Zdiff rises with the gap) up to maxGapPerH * h.
         const sMax = Math.max(geom.s * 1.001, SOLVER_POLICY.maxGapPerH * hRef), q = I.synthesize({...geom, w:lim.min}, {target, vary:"s", min:geom.s, max:sMax});
         if (q.ok) {geom.s = q.s; step = "pin-width";}
-        else return {error:"The target needs a width below the fab minimum " + r4(lim.min) + " mm even at gap " + r4(sMax) + " mm.", unreachable:true, reason:"width", width:r4(lim.min), geometry:g, solved, ...base};
+        else return {error:"The target needs a width below the fab minimum " + r4(lim.min) + " mm even at gap " + r4(sMax) + " mm.", unreachable:true, reason:"width", width:r4(lim.min), geometry:g, solved, ...base, ...meta};
       } else if (!r.ok) {
-        if (!fab) return {error:r.error, width:r4(width), geometry:g, solved, stack:sub.id};
+        if (!fab) return {error:r.error, width:r4(width), geometry:g, solved, stack:sub.id, ...meta};
         const need = I.synthesize(geom, {target, min:0.001, max:100}).w, low = r.w === lim.min;
         return {error:low ? "The target needs " + r4(need) + " mm, below the fab minimum width " + r4(lim.min) + " mm." : "The target needs " + r4(need) + " mm, above the " + lim.max + " mm width limit.",
-          unreachable:true, reason:low ? "width" : "maxWidth", need:r4(need), width:r4(width), geometry:g, solved, ...base};
+          unreachable:true, reason:low ? "width" : "maxWidth", need:r4(need), width:r4(width), geometry:g, solved, ...base, ...meta};
       }
     }
     const result = I.solve({...geom, w:width});
-    if (!result.ok) return {error:result.error, geometry:g, stack:sub.id};
+    if (!result.ok) return {error:result.error, geometry:g, stack:sub.id, ...meta};
     const w = z => I.synthesize({...geom}, {target:z, ...lim}), sGap = z => I.synthesize({...geom, w:width}, {target:z, vary:"s", min:fab ? L.space : LEGACY_POLICY.gapSolveMin, max:5});
     // Wider is lower impedance: the max width gives target (1 - tol).
     const lo = tol > 0 ? w(target * (1 + tol)) : {w:width}, hi = tol > 0 ? w(target * (1 - tol)) : {w:width};
     const band = (f, at, edge, keyOf) => win > 0 && win < tol ? f(at) : win >= tol ? edge : {[keyOf]:keyOf === "w" ? width : geom.s};
     const wlo = band(w, target * (1 + win), lo, "w"), whi = band(w, target * (1 - win), hi, "w");
     const fixedZ = solved ? target : result.z;
+    /** @type {any} */
     const out = {key, stack:sub.id, stackName:sub.name, width:r4(width), solved, gap:diff ? r4(geom.s) : null, ground:cop ? r4(geom.g) : null, z:result.z, target, tolerance:profile.tolerance,
       minWidth:r4(Math.min(lo.w, hi.w)), maxWidth:r4(Math.max(lo.w, hi.w)), within:Math.abs(fixedZ - target) <= target * tol * (1 + 1e-9) + 1e-9, result, geometry:g, geom:{...geom, w:width},
-      window:winPct, warnMinWidth:r4(Math.min(wlo.w, whi.w)), warnMaxWidth:r4(Math.max(wlo.w, whi.w)), policy:base.policy, step};
+      window:winPct, warnMinWidth:r4(Math.min(wlo.w, whi.w)), warnMaxWidth:r4(Math.max(wlo.w, whi.w)), policy:base.policy, step, ...meta};
     if (fab) out.limits = L;
     if (!out.within) out.warning = "Width " + r4(width) + " mm gives " + result.z.toFixed(1) + " \u03a9, outside " + target + " \u03a9 \u00b1" + profile.tolerance + " %.";
     if (diff) {
@@ -827,10 +1010,15 @@ globalThis.WaffleStackup = (() => {
     const gap = opts?.gap > 0 ? +opts.gap : prof?.gap > 0 ? prof.gap : 0;
     const k = key + "|" + Math.round(w * 1e4) + (gap ? "|s" + Math.round(gap * 1e4) : "") + (prof ? "|p" + opts.profile : "");
     if (!c.values.has(k)) {
-      const g = prof ? prof.geom : I.geometry(c.stack.layers, key);
-      const r = g && g.structure !== "none" ? I.solve({...g, w, ...(gap ? {s:gap} : null)}) : null;
-      // No reference plane (or no solution): WaffleImpedance's one fallback, with the layer's Dk and height when known.
-      c.values.set(k, r?.ok ? r.delay : I.delayFallback({outer:key === "Top" || key === "Bottom", w, er:g?.er, h:g?.h}).delay);
+      if (prof && prof.solver === "field-solver" && !prof.stale && prof.result?.delay > 0 &&
+          Math.abs(w - prof.width) <= 1e-4 && (!gap || Math.abs(gap - (prof.gap || 0)) <= 1e-4)) {
+        c.values.set(k, prof.result.delay);
+      } else {
+        const g = prof ? prof.geom : I.geometry(c.stack.layers, key);
+        const r = g && g.structure !== "none" ? I.solve({...g, w, ...(gap ? {s:gap} : null)}) : null;
+        // No reference plane (or no solution): WaffleImpedance's one fallback, with the layer's Dk and height when known.
+        c.values.set(k, r?.ok ? r.delay : I.delayFallback({outer:key === "Top" || key === "Bottom", w, er:g?.er, h:g?.h}).delay);
+      }
     }
     return c.values.get(k);
   }
@@ -968,7 +1156,11 @@ globalThis.WaffleStackup = (() => {
       if (bendsState.length) out.bends = bendsState;
       if (profiles.length) out.impedanceProfiles = profiles.map(p => {
         const layers = {};
-        for (const [r, e] of p.layers) if (live(r)) layers[live(r)] = {...e, ...(e.reference ? {reference:e.reference.map(live)} : {})};
+        for (const [r, e] of p.layers) if (live(r)) {
+          const copy = {...e, ...(e.reference ? {reference:e.reference.map(live)} : {})};
+          if (p.solver !== "field-solver") delete copy.field;
+          layers[live(r)] = copy;
+        }
         return {...p, layers};
       });
       return JSON.parse(JSON.stringify(out));
@@ -1005,7 +1197,9 @@ globalThis.WaffleStackup = (() => {
     const message = el("div", null, "stk-message", {role:"status", "aria-live":"polite"});
     const summary = el("div", null, "stk-summary");
     function say(text, kind) {message.replaceChildren(); message.dataset.kind = kind || ""; message.className = kind === "error" ? "ui-notice stk-message" : "ui-status-line stk-message"; if (kind === "error") message.dataset.tone = "danger"; else delete message.dataset.tone; if (text) message.append(el("span", text));}
-    function changed() {dirty = true; paintSummary(); paintInspector();}
+    let solveEpoch = 0, solveDebounce = null, dialogClosed = false, fieldRun = null;
+    function cancelFieldSolve() {solveEpoch++; clearTimeout(solveDebounce); solveDebounce = null; fieldRun = null;}
+    function changed() {dirty = true; cancelFieldSolve(); paintSummary(); paintInspector();}
 
     // Active drill spans resolved to row indices in the current list.
     function resolvedSpans() {
@@ -1788,7 +1982,7 @@ globalThis.WaffleStackup = (() => {
       pairs = pairs.map(pr => ({a:into.get(pr.a), b:into.get(pr.b)})).filter(pr => pr.a && pr.b);
       for (const s of subs) s.rows = s.rows.filter(r => !r.ref || into.has(r.ref)).map(r => r.ref ? {...r, ref:into.get(r.ref)} : r);
       for (const pf of profiles) pf.layers = new Map([...pf.layers].filter(([r]) => into.has(r)).map(([r, e]) => [into.get(r), {...e, ...(e.reference ? {reference:e.reference.map(x => x ? into.get(x) || null : null)} : {})}]));
-      pendingRuleLayers = null; stackSource = null;
+      pendingRuleLayers = null; stackSource = null; fieldRun = null;
       rows = next; selected = nextCu[0]; changed(); paintRows(); paintVias();
       say("Applied the " + PRESETS.find(v => v.id === id).label + " preset. Click OK to keep it.", "");
     }
@@ -1822,7 +2016,7 @@ globalThis.WaffleStackup = (() => {
         }
         return {...JSON.parse(JSON.stringify(p)), layers};
       });
-      profile = profiles[0] || null; profileRow = null;
+      profile = profiles[0] || null; profileRow = null; fieldRun = null;
       stackSource = impStack.source || null;
       pendingRuleLayers = impRuleLayers && Object.keys(impRuleLayers).length ? {...impRuleLayers} : null;
       regionsState = JSON.parse(JSON.stringify(impStack.regions || []));
@@ -1906,6 +2100,7 @@ globalThis.WaffleStackup = (() => {
 
     // Impedance tab: profiles (Altium's Impedance tab), solved live from the edited stack.
     const TYPE_LABEL = {single:"Single-ended", diff:"Differential", cpw:"Coplanar (CPWG)", "cpw-diff":"Coplanar differential"};
+    const QUALITY_LABEL = {fast:"Fast", normal:"Normal", fine:"Fine"};
     const impList = el("div", null, "ui-list stk-imp-list", {role:"listbox", "aria-label":"Impedance profiles"});
     const impMain = el("div", null, "stk-imp-main");
     const newType = el("select", null, "stk-select", {"aria-label":"New profile type"});
@@ -1914,29 +2109,269 @@ globalThis.WaffleStackup = (() => {
     const addBtn = button("Add profile · Single-ended", () => addProfile(newType.value), "", "Add an impedance profile of the type chosen on the left");
     newType.onchange = () => {addBtn.textContent = "Add profile · " + TYPE_LABEL[newType.value];};
     impTools.append(newType, addBtn,
-      button("Delete profile", () => {if (!profile) return; profiles = profiles.filter(p => p !== profile); profile = profiles[0] || null; changed(); paintImpedance();}, "stk-danger", "Delete the selected profile"),
-      button("Field solver", () => verifyField(), "", "Check each layer of this profile with the 2D field solver (field-solver.js)")/* hs-field */);
+      button("Delete profile", () => {if (!profile) return; profiles = profiles.filter(p => p !== profile); profile = profiles[0] || null; fieldRun = null; changed(); paintImpedance();}, "stk-danger", "Delete the selected profile"));
     const impBody = el("div", null, "stk-imp");
     const impSide = el("div", null, "stk-imp-side"); impSide.append(impTools, impList);
     impBody.append(impSide, impMain);
-    panels.impedance.append(impBody, el("p", "Quasi-static models: Hammerstad-Jensen microstrip with a filling-factor solder mask / coverlay model (±3 %), Cohn and Wheeler stripline (0.5 %), Kirschning-Jansen coupled microstrip (about 1 %), Cohn coupled stripline with a field-solver thickness correction (0.6 %), Ghione CPWG (3–5 %). Offset stripline beyond h2/h1 = 3 and coplanar pairs are rougher (5–10 %); confirm controlled-impedance widths with your fabricator. In rigid-flex boards each region is checked against the profile solved on its own substack. Width left blank is solved from the target. Width and Differential Pairs Routing rules can use a profile.", "stk-note stk-approx"));
-    // hs-field: the selected profile's layers solved by the 2D field solver, against the closed-form models.
-    async function verifyField() {
-      if (!profile) return;
-      let st; try {st = draft();} catch (error) {say(error.message, "error"); return;}
-      const cleaned = (st.impedanceProfiles || []).find(x => x.id === profile.id); if (!cleaned) return;
-      let FS = globalThis.WaffleFieldSolver;
-      try {FS ||= await globalThis.WaffleLazy?.need("WaffleFieldSolver");} catch (error) {say(error.message, "error"); return;}
-      if (!FS) {say("The field solver (field-solver.js) is not available.", "error"); return;}
-      say("Solving the cross-sections…");
-      const sub = substacks(st).find(s => s.id === (profile.stack || "main")) || substacks(st)[0], parts = [];
-      for (const key of sub.layers.filter(isCopper).map(l => l.key)) {
-        let v = null; try {v = resolveProfileLayer(st, cleaned, key);} catch {v = null;}
-        if (!v || v.error || !v.geom) continue;
-        let r = null; try {r = await FS.async(v.geom, {quality:"normal"});} catch {r = null;}
-        if (r?.ok) {const d = (r.z - v.z) / v.z * 100; parts.push(key + " " + r.z.toFixed(1) + " Ω (closed form " + v.z.toFixed(1) + ", " + (d >= 0 ? "+" : "") + d.toFixed(1) + " %)");}
+    panels.impedance.append(impBody, el("p", "Closed-form models: Hammerstad-Jensen microstrip with a filling-factor solder mask / coverlay model (±3 %), Cohn and Wheeler stripline (0.5 %), Kirschning-Jansen coupled microstrip (about 1 %), Cohn coupled stripline with a field-solver thickness correction (0.6 %), Ghione CPWG (3–5 %). Switch a profile to 2D Field Solver for a graded-mesh finite-volume Laplace solution (dual dielectrics, conformal solder mask, trapezoidal etch, RLGC matrices and loss @1 GHz). In rigid-flex boards each region is checked against the profile solved on its own substack. Width left blank is solved from the target. Width and Differential Pairs Routing rules can use a profile.", "stk-note stk-approx"));
+
+    // Dialog-local 2D field solver caches and async worker orchestrator.
+    const fieldMemo = new Map();   // fieldSignature -> packed field result
+    const compareMemo = new Map(); // compareKey -> packed field result
+    const fieldErrors = new Map(); // fieldSignature | compareKey -> error string
+    let solverStatusNode = null;
+    const fmtDelta = pct => (pct >= 0 ? "+" : "") + pct.toFixed(1) + " %";
+    function segmented(ariaLabel, items, value, onChange) {
+      const grp = el("div", null, "ui-segmented", {role:"group", "aria-label":ariaLabel});
+      for (const [val, label, title] of items) {
+        const b = el("button", label, "ui-segment", {type:"button", "aria-pressed":String(val === value), ...(title ? {title} : null)});
+        b.onclick = () => {if (val !== value) onChange(val);};
+        grp.append(b);
       }
-      say(parts.length ? "Field solver: " + parts.join("; ") : "No enabled layers to solve.");
+      return grp;
+    }
+    function setSolverStatus(text, tone, spinning) {
+      if (!solverStatusNode) return;
+      solverStatusNode.replaceChildren();
+      if (tone) solverStatusNode.dataset.tone = tone; else delete solverStatusNode.dataset.tone;
+      if (spinning) solverStatusNode.append(el("span", null, "ui-spinner", {"data-size":"sm", "aria-hidden":"true"}));
+      if (text) solverStatusNode.append(el("span", text, "ui-status-text"));
+    }
+    function scheduleFieldSolve(p, opts = {}) {
+      if (dialogClosed || tab !== "impedance" || !p || p !== profile) return;
+      clearTimeout(solveDebounce);
+      const delayMs = opts.immediate ? 0 : 40;
+      if (!delayMs) {solveProfileField(p, opts); return;}
+      solveDebounce = setTimeout(() => {solveDebounce = null; solveProfileField(p, opts);}, delayMs);
+    }
+    async function solveProfileField(p, {mode = "field", force = false} = {}) {
+      if (dialogClosed || !p || p !== profile) return;
+      const I = globalThis.WaffleImpedance;
+      if (!I) return;
+      let st;
+      try {st = draft();} catch (error) {
+        fieldRun = {epoch:solveEpoch, profileId:p.id, mode, pendingSigs:new Set(), done:0, total:0, text:"Fix the layer stack first", tone:"danger", notice:error.message};
+        paintImpedance({skipAutoSolve:true});
+        return;
+      }
+      const cleaned = (st.impedanceProfiles || []).find(x => x.id === p.id);
+      if (!cleaned) return;
+      const sub = substacks(st).find(s => s.id === (p.stack || "main")) || substacks(st)[0];
+      const subKeys = sub.layers.filter(isCopper).map(l => l.key);
+      const cuRows = copperRows();
+      const subRows = subKeys.map(k => cuRows[cuRows.findIndex(r => keyOfRow(r) === k)]).filter(Boolean);
+      const diff = p.type === "diff" || p.type === "cpw-diff", cop = p.type === "cpw" || p.type === "cpw-diff";
+      const fab = cleaned.policy === "fab";
+      const limits = fabLimits(doc);
+      const L = fab ? policyLimits({limits}) : null;
+      const lim = fab ? {min:L.track, max:SOLVER_POLICY.maxWidth} : {min:LEGACY_POLICY.minWidth, max:LEGACY_POLICY.maxWidth};
+      const quality = SOLVER_QUALITIES.includes(p.solverQuality) ? p.solverQuality : "normal";
+      const queue = [];
+      let restored = false;
+
+      for (const r of subRows) {
+        const key = keyOfRow(r), entry = p.layers.get(r), cEntry = cleaned.layers?.[key];
+        if (!entry || entry.enabled === false || !cEntry) continue;
+        if (mode === "field") {
+          const g = I.geometry(sub.layers, key, cEntry.reference || undefined);
+          if (!g || g.structure === "none") continue;
+          const fSig = fieldSignature(cleaned, cEntry, g, quality, L);
+          if (force) {fieldMemo.delete(fSig); fieldErrors.delete(fSig); delete entry.field;}
+          else if (entry.field && entry.field.sig === fSig) continue;
+          else if (fieldMemo.has(fSig)) {entry.field = fieldMemo.get(fSig); fieldErrors.delete(fSig); restored = true; continue;}
+          else if (fieldErrors.has(fSig)) continue;
+          const {geom, hRef} = profileGeom(g, cEntry, diff, cop, fab, L);
+          queue.push({r, key, entry, cEntry, g, geom, fSig, hRef, sig:fSig});
+        } else {
+          let v = null;
+          try {v = resolveProfileLayer(st, cleaned, key, undefined, {limits});} catch {v = null;}
+          if (!v || v.error || !v.geom) continue;
+          const cKey = compareKey(v, quality);
+          if (force) {compareMemo.delete(cKey); fieldErrors.delete(cKey);}
+          else if (compareMemo.has(cKey)) continue;
+          queue.push({r, key, entry, v, cKey, sig:cKey});
+        }
+      }
+
+      if (!queue.length) {
+        if (restored) {
+          fieldRun = {epoch:solveEpoch, profileId:p.id, mode, pendingSigs:new Set(), done:0, total:0, text:"2D field cached · " + quality, tone:"success", notice:null};
+          paintImpedance({skipAutoSolve:true});
+        } else if (mode === "compare") {
+          const deltas = [];
+          for (const r of subRows) {
+            const key = keyOfRow(r), entry = p.layers.get(r);
+            if (!entry || entry.enabled === false) continue;
+            let v = null; try {v = resolveProfileLayer(st, cleaned, key, undefined, {limits});} catch {v = null;}
+            if (!v || v.error || !v.geom) continue;
+            const cKey = compareKey(v, quality);
+            const cmp = compareMemo.get(cKey);
+            if (cmp && v.z > 0) deltas.push(Math.abs((cmp.z - v.z) / v.z * 100));
+          }
+          fieldRun = {epoch:solveEpoch, profileId:p.id, mode, pendingSigs:new Set(), done:deltas.length, total:deltas.length,
+            text:deltas.length ? "2D comparison ready · max Δ " + Math.max(...deltas).toFixed(1) + " %" : "No enabled layers to compare",
+            tone:deltas.length ? "info" : "", notice:null};
+          paintImpedance({skipAutoSolve:true});
+        }
+        return;
+      }
+
+      const epoch = ++solveEpoch;
+      const pendingSigs = new Set(queue.map(q => q.sig));
+      fieldRun = {epoch, profileId:p.id, mode, pendingSigs, done:0, total:queue.length,
+        text:"Loading 2D field solver…", tone:"", notice:null};
+      paintImpedance({skipAutoSolve:true});
+
+      let FS = globalThis.WaffleFieldSolver;
+      try {FS ||= await globalThis.WaffleLazy?.need("WaffleFieldSolver");}
+      catch (error) {
+        if (dialogClosed || epoch !== solveEpoch) return;
+        fieldRun = {epoch, profileId:p.id, mode, pendingSigs:new Set(), done:0, total:queue.length,
+          text:"2D field solver unavailable", tone:"danger", notice:error?.message || String(error)};
+        paintImpedance({skipAutoSolve:true});
+        return;
+      }
+      if (dialogClosed || epoch !== solveEpoch) return;
+      if (!FS) {
+        fieldRun = {epoch, profileId:p.id, mode, pendingSigs:new Set(), done:0, total:queue.length,
+          text:"2D field solver unavailable", tone:"danger", notice:"The 2D field solver (field-solver.js) is not available."};
+        paintImpedance({skipAutoSolve:true});
+        return;
+      }
+
+      let okCount = 0, errCount = 0, totalMs = 0, firstErr = null, maxDelta = null;
+      for (const item of queue) {
+        if (dialogClosed || epoch !== solveEpoch) return;
+        const stepLabel = (mode === "compare" ? "Comparing 2D (" : "Solving 2D field (") + (fieldRun.done + 1) + "/" + queue.length + " · " + item.key + ")…";
+        fieldRun.text = stepLabel;
+        setSolverStatus(stepLabel, "", true);
+
+        if (mode === "compare") {
+          let r = null;
+          try {r = await FS.async(item.v.geom, {quality, fGHz:1});} catch (e) {r = {ok:false, error:e?.message || String(e)};}
+          if (dialogClosed || epoch !== solveEpoch) return;
+          if (r?.ok) {
+            const packed = packFieldResult(item.cKey, quality, item.v.width, item.v.gap, item.v.ground, item.v.solved, item.v.step, r);
+            compareMemo.set(item.cKey, packed);
+            fieldErrors.delete(item.cKey);
+            okCount++; totalMs += r.ms || 0;
+            if (item.v.z > 0) {const dPct = Math.abs((r.z - item.v.z) / item.v.z * 100); maxDelta = maxDelta == null ? dPct : Math.max(maxDelta, dPct);}
+          } else {
+            const msg = r?.error || "2D field solver failed.";
+            fieldErrors.set(item.cKey, msg);
+            errCount++; if (!firstErr) firstErr = item.key + ": " + msg;
+          }
+        } else {
+          let packed = null, errMsg = null;
+          const cEntry = item.cEntry, geom = item.geom;
+          if (cEntry.width > 0) {
+            let r = null;
+            try {r = await FS.async({...geom, w:cEntry.width}, {quality, fGHz:1});} catch (e) {r = {ok:false, error:e?.message || String(e)};}
+            if (dialogClosed || epoch !== solveEpoch) return;
+            if (r?.ok) {packed = packFieldResult(item.fSig, quality, cEntry.width, diff ? geom.s : null, cop ? geom.g : null, false, "fixed", r); totalMs += r.ms || 0;}
+            else errMsg = r?.error || "2D field solver failed.";
+          } else {
+            // Auto width: seed from closed-form synthesis so worker converges in ~3 solves.
+            let seedW = null;
+            try {const cs = I.synthesize(geom, {target:cleaned.target, ...lim}); if (cs.w > 0) seedW = cs.w;} catch { /* optional seed */ }
+            let s = null;
+            try {s = await FS.synthesizeAsync(geom, {target:cleaned.target, vary:"w", min:lim.min, max:lim.max, quality, fGHz:1, ...(seedW > 0 ? {seed:seedW} : null)});}
+            catch (e) {s = {ok:false, error:e?.message || String(e)};}
+            if (dialogClosed || epoch !== solveEpoch) return;
+            if (s?.ok && s.result?.ok) {
+              packed = packFieldResult(item.fSig, quality, s.w, diff ? geom.s : null, cop ? geom.g : null, true, fab ? "gap" : "legacy", s.result);
+              totalMs += s.result.ms || 0;
+            } else if (!s?.ok && s?.clamped && fab && diff && !(cEntry.gap > 0) && Math.abs((s.w ?? 0) - lim.min) <= 1e-9) {
+              // Policy "fab" step 2: pin width at fab minimum and widen differential gap up to maxGapPerH * h.
+              const sMax = Math.max(geom.s * 1.001, SOLVER_POLICY.maxGapPerH * item.hRef);
+              let seedS = null;
+              try {const cs = I.synthesize({...geom, w:lim.min}, {target:cleaned.target, vary:"s", min:geom.s, max:sMax}); if (cs.s > 0) seedS = cs.s;} catch { /* optional seed */ }
+              let q = null;
+              try {q = await FS.synthesizeAsync({...geom, w:lim.min}, {target:cleaned.target, vary:"s", min:geom.s, max:sMax, quality, fGHz:1, ...(seedS > 0 ? {seed:seedS} : null)});}
+              catch (e) {q = {ok:false, error:e?.message || String(e)};}
+              if (dialogClosed || epoch !== solveEpoch) return;
+              if (q?.ok && q.result?.ok) {
+                packed = packFieldResult(item.fSig, quality, lim.min, q.s, cop ? geom.g : null, true, "pin-width", q.result);
+                totalMs += q.result.ms || 0;
+              } else {
+                errMsg = "The target needs a width below the fab minimum " + r4(lim.min) + " mm even at gap " + r4(sMax) + " mm.";
+              }
+            } else {
+              if (fab && s?.clamped) {
+                const low = Math.abs((s.w ?? 0) - lim.min) <= 1e-9;
+                errMsg = low ? "The target needs a width below the fab minimum " + r4(lim.min) + " mm." : "The target needs a width above the " + lim.max + " mm width limit.";
+              } else errMsg = s?.error || "2D field solver could not reach the target impedance.";
+            }
+          }
+          if (packed) {
+            fieldMemo.set(item.fSig, packed);
+            fieldErrors.delete(item.fSig);
+            item.entry.field = packed;
+            okCount++;
+          } else {
+            fieldErrors.set(item.fSig, errMsg);
+            delete item.entry.field;
+            errCount++; if (!firstErr) firstErr = item.key + ": " + errMsg;
+          }
+        }
+        fieldRun.pendingSigs.delete(item.sig);
+        fieldRun.done++;
+        paintImpedance({skipAutoSolve:true});
+      }
+
+      if (dialogClosed || epoch !== solveEpoch) return;
+      if (mode === "field") {
+        fieldRun = {
+          epoch, profileId:p.id, mode, pendingSigs:new Set(), done:queue.length, total:queue.length,
+          text:errCount
+            ? "2D field solved · " + okCount + "/" + queue.length + " layers (" + errCount + " failed)"
+            : "2D field solved · " + okCount + " layer" + (okCount === 1 ? "" : "s") + (totalMs ? " · " + Math.round(totalMs) + " ms" : ""),
+          tone:errCount ? "warning" : "success",
+          notice:errCount === queue.length ? firstErr : null
+        };
+      } else {
+        fieldRun = {
+          epoch, profileId:p.id, mode, pendingSigs:new Set(), done:queue.length, total:queue.length,
+          text:errCount && !okCount
+            ? "2D comparison failed"
+            : "2D comparison · " + okCount + " layer" + (okCount === 1 ? "" : "s") + (maxDelta != null ? " · max Δ " + maxDelta.toFixed(1) + " %" : ""),
+          tone:errCount ? "warning" : "info",
+          notice:errCount === queue.length ? firstErr : null
+        };
+      }
+      paintImpedance({skipAutoSolve:true});
+    }
+    function applySolvedWidths(p, st, cleaned, subRows) {
+      const limits = fabLimits(doc), diff = p.type === "diff" || p.type === "cpw-diff", fab = cleaned.policy === "fab";
+      const L = fab ? policyLimits({limits}) : null, quality = SOLVER_QUALITIES.includes(p.solverQuality) ? p.solverQuality : "normal";
+      const sub = substacks(st).find(s => s.id === (p.stack || "main")) || substacks(st)[0];
+      const I = globalThis.WaffleImpedance;
+      let applied = 0;
+      for (const r of subRows) {
+        const key = keyOfRow(r), entry = p.layers.get(r);
+        if (!entry || entry.enabled === false || entry.width > 0) continue;
+        let v = null;
+        try {v = resolveProfileLayer(st, cleaned, key, undefined, {limits});} catch {v = null;}
+        if (!v || v.error || v.solver !== "field-solver" || v.stale || !(v.width > 0)) continue;
+        entry.width = round(v.width, 4);
+        if (diff && !(entry.gap > 0) && v.step === "pin-width" && v.gap > 0) entry.gap = round(v.gap, 4);
+        // Re-stamp the identical cross-section cache under the new fixed-width signature so it stays fresh without re-solving.
+        if (entry.field && I) {
+          const refKeys = entry.reference ? entry.reference.map(x => x && rows.includes(x) ? keyOfRow(x) : null) : undefined;
+          const g = I.geometry(sub.layers, key, refKeys);
+          if (g && g.structure !== "none") {
+            const nextEntry = {...entry, ...(refKeys ? {reference:refKeys} : null)};
+            const newSig = fieldSignature(cleaned, nextEntry, g, quality, L);
+            const restamped = {...entry.field, sig:newSig, solved:false, step:"fixed"};
+            entry.field = restamped;
+            fieldMemo.set(newSig, restamped);
+          }
+        }
+        applied++;
+      }
+      if (!applied) return;
+      changed(); paintImpedance();
+      say("Applied 2D solved width" + (applied === 1 ? "" : "s") + " to " + applied + " layer" + (applied === 1 ? "" : "s") + ".", "");
     }
     function addProfile(type) {
       const ids = new Set(profiles.map(p => p.id));
@@ -1944,7 +2379,7 @@ globalThis.WaffleStackup = (() => {
       const target = type === "diff" || type === "cpw-diff" ? 90 : 50, layers = new Map();
       for (const r of copperRows().filter(r => r.layer.type === "Signal")) layers.set(r, {enabled:true, etch:0});
       profile = {id:"profile-" + n, name:TYPE_LABEL[type] + " " + target + " Ω", type, target, tolerance:10, policy:"fab", layers};
-      profiles.push(profile); profileRow = null; changed(); paintImpedance();
+      profiles.push(profile); profileRow = null; fieldRun = null; changed(); paintImpedance();
     }
     // Cross-section of the line on its layer: references, dielectrics, cover, traces.
     function crossSection(sub, p, v) {
@@ -1976,20 +2411,25 @@ globalThis.WaffleStackup = (() => {
       out.append(svg("text", {x:W - 20, y:H - 6, class:"stk-x-dim", "text-anchor":"end"}, g.structure === "stripline" ? "H1 " + show(g.h1) + " · H2 " + show(g.h2) + " · T " + show(g.t) : "H " + show(g.h) + " · T " + show(g.t) + (g.cover ? " · cover " + show(g.cover.t) : "")));
       return out;
     }
-    function paintImpedance() {
+    function paintImpedance(opts = {}) {
       impList.replaceChildren();
       for (const p of profiles) {
         // A library list row: the profile, then its type and target as the detail.
-        const b = el("button", null, "ui-row stk-imp-item"), text = el("span", null, "ui-row-text"); b.type = "button"; b.onclick = () => {profile = p; profileRow = null; paintImpedance();};
+        const b = el("button", null, "ui-row stk-imp-item"), text = el("span", null, "ui-row-text"); b.type = "button";
+        b.onclick = () => {if (profile !== p) {profile = p; profileRow = null; fieldRun = null; cancelFieldSolve(); paintImpedance();}};
         b.setAttribute("role", "option"); b.setAttribute("aria-selected", String(p === profile));
-        text.append(el("span", p.name, "ui-row-title"), el("span", TYPE_LABEL[p.type] + " · " + p.target + " Ω ±" + p.tolerance + " %", "ui-row-detail")); b.append(text);
+        text.append(el("span", p.name, "ui-row-title"), el("span", TYPE_LABEL[p.type] + " · " + p.target + " Ω ±" + p.tolerance + " %", "ui-row-detail"));
+        b.append(text);
+        if (p.solver === "field-solver") b.append(el("span", "2D", "ui-badge ui-row-meta", {"data-tone":"accent", title:"2D Field Solver"}));
         impList.append(b);
       }
       impMain.replaceChildren();
+      solverStatusNode = null;
       if (!profile) {impMain.append(el("p", "No impedance profiles yet. Add one, then point Width or Differential Pairs Routing rules at it.", "stk-note")); return;}
       let st = null;
       try {st = draft();} catch (error) {impMain.append(el("p", "Fix the layer stack to calculate impedance: " + error.message, "stk-warn")); return;}
-      const p = profile, form = el("div", null, "stk-imp-form");
+      const p = profile, isField = p.solver === "field-solver", quality = SOLVER_QUALITIES.includes(p.solverQuality) ? p.solverQuality : "normal";
+      const form = el("div", null, "stk-imp-form");
       const field = (label, input, suffix) => {const f = el("label", null, "stk-field"); input.classList.add("ui-field"); f.append(el("span", label)); const box = el("span", null, "stk-field-box"); box.append(input); if (suffix) box.append(el("span", suffix, "stk-unit")); f.append(box); return f;};
       const name = el("input", null, "stk-text", {type:"text", "aria-label":"Profile name"}); name.value = p.name;
       name.onchange = () => {p.name = name.value.trim().slice(0, 80) || p.name; changed(); paintImpedance();};
@@ -2004,21 +2444,84 @@ globalThis.WaffleStackup = (() => {
       form.append(field("Name", name), field("Type", type), field("Target", num(p.target, "Target impedance in ohms", x => {p.target = x;}, 1, 1000,"Ω"), "Ω"),
         field("Tolerance", num(p.tolerance, "Tolerance in percent", x => {p.tolerance = x;}, 0, 100,"%"), "%"), field("Substack", stackSel));
       impMain.append(form);
+
       const cleaned = (st.impedanceProfiles || []).find(x => x.id === p.id), sub = substacks(st).find(s => s.id === (p.stack || "main")) || substacks(st)[0];
       const subKeys = sub.layers.filter(isCopper).map(l => l.key), subRows = subKeys.map(k => copperRows()[copperRows().findIndex(r => keyOfRow(r) === k)]).filter(Boolean);
       const diff = p.type.includes("diff"), cop = p.type.startsWith("cpw");
+      const limits = fabLimits(doc);
+      const activeRun = fieldRun && fieldRun.epoch === solveEpoch && fieldRun.profileId === p.id ? fieldRun : null;
+      const solving = !!(activeRun && activeRun.pendingSigs && activeRun.pendingSigs.size > 0);
+
+      // Pre-resolve every layer so toolbar actions (Apply solved widths) know current solved state.
+      const resolved = new Map();
+      let autoSolvedCount = 0, needsFieldSolve = false;
+      for (const r of subRows) {
+        const key = keyOfRow(r), entry = p.layers.get(r), on = !!entry && entry.enabled !== false;
+        let v = null;
+        if (on && cleaned) try {v = resolveProfileLayer(st, cleaned, key, undefined, {limits});} catch (error) {v = {error:error.message};}
+        resolved.set(r, v);
+        if (on && isField && v && v.stale && v.fieldSig && !fieldErrors.has(v.fieldSig)) needsFieldSolve = true;
+        if (on && isField && !(entry.width > 0) && v && !v.error && v.solver === "field-solver" && !v.stale && v.width > 0) autoSolvedCount++;
+      }
+
+      // Solver control bar (Altium-style solver & quality selector + actions + live status).
+      const solverBar = el("div", null, "stk-toolbar stk-solver-bar", {role:"toolbar", "aria-label":"Impedance solver options"});
+      const solverSeg = segmented("Impedance solver", [
+        ["closed-form", "Closed-form", "Fast analytical quasi-static models"],
+        ["field-solver", "2D Field Solver", "Graded-mesh 2D finite-volume Laplace field solver"]
+      ], isField ? "field-solver" : "closed-form", next => {
+        if (next === "field-solver") {p.solver = "field-solver"; if (!SOLVER_QUALITIES.includes(p.solverQuality)) p.solverQuality = "normal";}
+        else delete p.solver;
+        fieldRun = null; changed(); paintImpedance({immediate:true});
+      });
+      solverBar.append(el("span", "Solver", "stk-label"), solverSeg);
+      if (isField) {
+        const qualSeg = segmented("Field solver quality", [
+          ["fast", "Fast", "Coarser graded mesh (~10 ms/layer)"],
+          ["normal", "Normal", "Balanced accuracy (~20–100 ms/layer)"],
+          ["fine", "Fine", "High-resolution mesh (~150–800 ms/layer)"]
+        ], quality, next => {
+          p.solverQuality = next; fieldRun = null; changed(); paintImpedance({immediate:true});
+        });
+        const reSolveBtn = button("Re-solve", () => {fieldRun = null; cancelFieldSolve(); solveProfileField(p, {mode:"field", force:true});}, "", "Re-run the 2D field solver for every enabled layer", {size:"sm", ariaLabel:"Re-solve"});
+        const applyBtn = button("Apply solved widths", () => applySolvedWidths(p, st, cleaned, subRows), "", "Lock the 2D field-solved widths into the layer table", {size:"sm", ariaLabel:"Apply solved widths"});
+        applyBtn.disabled = solving || !autoSolvedCount;
+        solverBar.append(el("span", null, "stk-sep"), el("span", "Quality", "stk-label"), qualSeg, el("span", null, "stk-sep"), reSolveBtn, applyBtn);
+      } else {
+        const cmpBtn = button("Compare 2D", () => {fieldRun = null; cancelFieldSolve(); solveProfileField(p, {mode:"compare", force:true});}, "", "Compare each enabled layer against the 2D field solver", {size:"sm", ariaLabel:"Compare 2D"});
+        solverBar.append(el("span", null, "stk-sep"), cmpBtn);
+      }
+      solverStatusNode = el("div", null, "ui-status-line stk-solver-status", {role:"status", "aria-live":"polite"});
+      if (activeRun && activeRun.text) setSolverStatus(activeRun.text, activeRun.tone, solving);
+      else if (isField && needsFieldSolve) setSolverStatus("2D field solve queued…", "", true);
+      else if (isField) setSolverStatus("2D field · " + QUALITY_LABEL[quality], "success", false);
+      solverBar.append(solverStatusNode);
+      impMain.append(solverBar);
+
+      if (activeRun && activeRun.notice) {
+        const notice = el("div", activeRun.notice, "ui-notice stk-solver-notice", {"data-tone":activeRun.tone || "danger", role:"alert"});
+        impMain.append(notice);
+      }
+
       const tw = el("div", null, "stk-table-wrap stk-imp-table"), t = el("table", null, "ui-table stk-table", {"aria-label":"Profile values per layer"}), th = el("tr"), tb = el("tbody");
       for (const h of ["On", "Layer", "Reference above", "Reference below", "Width (" + unit + ")", diff ? "Gap" : null, cop ? "Ground gap" : null, "Etch E", diff ? "Zdiff" : "Z0", diff ? "Zodd / Zeven" : null, "εeff", "Delay", "Loss @1 GHz", "Model"].filter(Boolean)) th.append(el("th", h, null, {scope:"col"}));
       const thd = el("thead"); thd.append(th); t.append(thd, tb); tw.append(t);
-      let shown = null;
+      let shown = null, shownCmp = null;
       for (const r of subRows) {
         const key = keyOfRow(r), entry = p.layers.get(r), on = !!entry && entry.enabled !== false, tr = el("tr", null, "stk-row");
         tr.setAttribute("aria-selected", String(r === profileRow));
-        let v = null;
-        if (on && cleaned) try {v = resolveProfileLayer(st, cleaned, key, undefined, {limits:fabLimits(doc)});} catch (error) {v = {error:error.message};}
+        const v = resolved.get(r) || null;
+        const fErr = isField && v?.fieldSig ? fieldErrors.get(v.fieldSig) || null : null;
+        const cKey = !isField && v && !v.error && v.geom ? compareKey(v, quality) : null;
+        const cmp = cKey ? compareMemo.get(cKey) || null : null;
+        const cErr = cKey ? fieldErrors.get(cKey) || null : null;
+        const isPending = on && (
+          (isField && v?.fieldSig && (activeRun?.pendingSigs?.has(v.fieldSig) || (v.stale && !fErr && (!v.error || v.unreachable)))) ||
+          (!isField && cKey && activeRun?.pendingSigs?.has(cKey))
+        );
         if (on && !profileRow) profileRow = r;
-        if (r === profileRow && v && !v.error) shown = v;
-        tr.onclick = e => {if (profileRow !== r && !["INPUT", "SELECT"].includes(e.target.tagName)) {profileRow = r; paintImpedance();}};
+        if (r === profileRow && v && !v.error && !fErr) {shown = v; shownCmp = cmp;}
+        tr.onclick = e => {if (profileRow !== r && !["INPUT", "SELECT", "BUTTON"].includes(e.target.tagName)) {profileRow = r; paintImpedance({skipAutoSolve:true});}};
         const box = el("input", null, null, {type:"checkbox", "aria-label":"Use " + r.layer.name});
         box.checked = on; box.onchange = () => {if (box.checked) p.layers.set(r, {...(entry || {}), enabled:true, etch:entry?.etch || 0}); else p.layers.delete(r); profileRow = r; changed(); paintImpedance();};
         const c0 = el("td"); c0.append(box); tr.append(c0, el("td", r.layer.name + " (" + key + ")"));
@@ -2034,8 +2537,11 @@ globalThis.WaffleStackup = (() => {
             const val = x => x === "auto" ? undefined : x === "none" ? null : copperRows().find(rr => String(rr.uid) === x);
             const pick = [refsSel[0].value, refsSel[1].value];
             if (pick.every(x => x === "auto")) delete entry.reference;
-            else {const auto = v?.geometry ? [v.geometry.refTop, v.geometry.refBottom].map(k => k ? copperRows().find(rr => keyOfRow(rr) === k) : null) : [null, null];
-              entry.reference = pick.map((x, i) => x === "auto" ? auto[i] : val(x));}
+            else {
+              const adj = globalThis.WaffleImpedance?.geometry?.(sub.layers, key);
+              const auto = adj ? [adj.refTop, adj.refBottom].map(k => k ? copperRows().find(rr => keyOfRow(rr) === k) : null) : [null, null];
+              entry.reference = pick.map((x, i) => x === "auto" ? auto[i] : val(x));
+            }
             changed(); paintImpedance();
           };
           const td = el("td"); td.append(s); tr.append(td); return s;
@@ -2052,26 +2558,86 @@ globalThis.WaffleStackup = (() => {
         const etch = el("input", null, "stk-num", {type:"text", inputmode:"decimal", "aria-label":"Etch factor " + r.layer.name}); etch.value = entry?.etch ? String(entry.etch) : ""; etch.placeholder = "none"; etch.disabled = !on;
         etch.onchange = () => {const x = Number(etch.value || 0); if (!(x >= 0 && x <= 100)) {say("Etch factor: enter 0 (rectangular) to 100.", "error"); return;} entry.etch = x; changed(); paintImpedance();};
         const te = el("td"); te.append(etch); tr.append(te);
-        const R = v?.result, ok = v && !v.error && R;
-        const zc = el("td", ok ? R.z.toFixed(1) + " Ω" : v?.error ? "—" : "", ok ? (v.within ? "stk-strong" : "stk-warn") : "");
-        if (v?.error) zc.title = v.error;
+
+        const errText = fErr || v?.error || null;
+        const R = v?.result, ok = !fErr && v && !v.error && R;
+        const cellState = errText && !isPending ? "error" : isPending || (isField && v?.stale) ? "stale" : null;
+        const markCell = (td, state) => {if (state) td.dataset.state = state; return td;};
+        const zc = markCell(el("td", ok ? R.z.toFixed(1) + " Ω" : errText ? "—" : "", ok ? (v.within ? "stk-strong" : "stk-warn") : ""), cellState);
+        if (errText) zc.title = errText;
         tr.append(zc);
-        if (diff) tr.append(el("td", ok ? R.zodd.toFixed(1) + " / " + R.zeven.toFixed(1) : ""));
-        tr.append(el("td", ok ? R.eeff.toFixed(3) : ""), el("td", ok ? R.delay.toFixed(2) + " ps/mm" : ""), el("td", ok ? (R.loss.total * 1000).toFixed(1) + " dB/m" : ""),
-          el("td", ok ? R.model : v?.error || "", v?.error ? "stk-warn" : "stk-muted"));
+        if (diff) tr.append(markCell(el("td", ok && Number.isFinite(R.zodd) && Number.isFinite(R.zeven) ? R.zodd.toFixed(1) + " / " + R.zeven.toFixed(1) : ""), cellState));
+        tr.append(
+          markCell(el("td", ok && Number.isFinite(R.eeff) ? R.eeff.toFixed(3) : ""), cellState),
+          markCell(el("td", ok && Number.isFinite(R.delay) ? R.delay.toFixed(2) + " ps/mm" : ""), cellState),
+          markCell(el("td", ok && Number.isFinite(R.loss?.total) ? (R.loss.total * 1000).toFixed(1) + " dB/m" : ""), cellState)
+        );
+        const mc = markCell(el("td", null, errText && !isPending ? "stk-warn" : "stk-muted"), cellState);
+        if (isPending) {
+          mc.textContent = isField ? "Solving 2D…" : "Comparing 2D…";
+        } else if (errText) {
+          mc.textContent = errText;
+          mc.title = errText;
+        } else if (ok) {
+          mc.append(el("span", R.model));
+          if (v.solver === "field-solver" && Number.isFinite(v.deltaPct)) {
+            mc.append(el("span", " (" + fmtDelta(v.deltaPct) + ")", "stk-imp-delta"));
+          } else if (cmp && v.z > 0) {
+            const cmpDelta = (cmp.z - v.z) / v.z * 100;
+            mc.append(el("span", " · 2D " + cmp.z.toFixed(1) + " Ω (" + fmtDelta(cmpDelta) + ")", "stk-imp-delta"));
+          } else if (cErr) {
+            mc.append(el("span", " · 2D err", "stk-warn"));
+            mc.title = cErr;
+          }
+        }
+        tr.append(mc);
         tb.append(tr);
       }
       impMain.append(tw);
       if (shown) {
         const xs = el("div", null, "stk-xsec-wrap"); xs.append(crossSection(sub, p, shown));
         const facts = el("dl", null, "stk-imp-values"), row = (k, val) => facts.append(el("dt", k), el("dd", val));
+        const R = shown.result;
         row("Width range for ±" + p.tolerance + " %", show(shown.minWidth) + " – " + show(shown.maxWidth) + " " + unit);
         if (shown.window < p.tolerance) row("DRC warns outside ±" + round(shown.window, 2) + " %", show(shown.warnMinWidth) + " – " + show(shown.warnMaxWidth) + " " + unit);
         if (diff) row("Gap range", show(shown.minGap) + " – " + show(shown.maxGap) + " " + unit);
-        row("Zcommon", shown.result.zcommon.toFixed(1) + " Ω");
-        row("Loss @1 GHz", (shown.result.loss.conductor * 1000).toFixed(2) + " conductor + " + (shown.result.loss.dielectric * 1000).toFixed(2) + " dielectric dB/m");
-        if (shown.result.warnings.length) row("Note", shown.result.warnings.join(" "));
+        if (Number.isFinite(R.zcommon)) row("Zcommon", R.zcommon.toFixed(1) + " Ω");
+        const lc = R.loss?.conductor ?? R.loss?.alpha_c, ld = R.loss?.dielectric ?? R.loss?.alpha_d;
+        if (Number.isFinite(lc) && Number.isFinite(ld)) {
+          row("Loss @1 GHz", (lc * 1000).toFixed(2) + " conductor + " + (ld * 1000).toFixed(2) + " dielectric dB/m");
+        }
+        if (shown.solver === "field-solver") {
+          if (shown.closedForm && Number.isFinite(shown.deltaPct)) {
+            row("Δ vs closed-form", fmtDelta(shown.deltaPct) + " (closed-form " + shown.closedForm.z.toFixed(1) + " Ω, εeff " + shown.closedForm.eeff.toFixed(3) + ")");
+          }
+          if (Number.isFinite(R.c) && Number.isFinite(R.l)) {
+            row("C / L", R.c.toFixed(4) + " pF/mm · " + R.l.toFixed(3) + " nH/mm");
+          }
+          if (diff && Number.isFinite(R.kb) && Number.isFinite(R.kf)) {
+            row("Kb / Kf", (R.kb * 100).toFixed(2) + " % / " + (R.kf * 100).toFixed(2) + " %" + (Number.isFinite(R.kfPsPerMm) ? " (" + R.kfPsPerMm.toFixed(3) + " ps/mm)" : ""));
+          }
+          if (R.mesh) {
+            row("Mesh", R.mesh.nx + " × " + R.mesh.ny + " · " + R.mesh.iterations + " iters" + (Number.isFinite(R.ms) ? " · " + R.ms + " ms" : ""));
+          }
+        } else if (shownCmp && shown.z > 0) {
+          const cmpDelta = (shownCmp.z - shown.z) / shown.z * 100;
+          row("2D Field Solver", shownCmp.z.toFixed(1) + " Ω (" + fmtDelta(cmpDelta) + " vs closed-form · εeff " + shownCmp.eeff.toFixed(3) + " · " + shownCmp.delay.toFixed(2) + " ps/mm)");
+          if (Number.isFinite(shownCmp.c) && Number.isFinite(shownCmp.l)) {
+            row("C / L (2D)", shownCmp.c.toFixed(4) + " pF/mm · " + shownCmp.l.toFixed(3) + " nH/mm");
+          }
+          if (diff && Number.isFinite(shownCmp.kb) && Number.isFinite(shownCmp.kf)) {
+            row("Kb / Kf (2D)", (shownCmp.kb * 100).toFixed(2) + " % / " + (shownCmp.kf * 100).toFixed(2) + " %");
+          }
+          if (shownCmp.mesh) {
+            row("Mesh (2D)", shownCmp.mesh.nx + " × " + shownCmp.mesh.ny + " · " + shownCmp.mesh.iterations + " iters" + (Number.isFinite(shownCmp.ms) ? " · " + shownCmp.ms + " ms" : ""));
+          }
+        }
+        if (Array.isArray(R.warnings) && R.warnings.length) row("Note", R.warnings.join(" "));
         xs.append(facts); impMain.append(xs);
+      }
+
+      if (!opts.skipAutoSolve && isField && needsFieldSolve) {
+        scheduleFieldSolve(p, {mode:"field", immediate:!!opts.immediate});
       }
     }
 
@@ -2171,6 +2737,7 @@ globalThis.WaffleStackup = (() => {
     }
 
     function select(id) {
+      if (tab === "impedance" && id !== "impedance") cancelFieldSolve();
       tab = id;
       for (const [k, b] of Object.entries(tabButtons)) {b.setAttribute("aria-selected", String(k === id)); b.tabIndex = k === id ? 0 : -1; panels[k].hidden = k !== id;}
       if (id === "vias") paintVias();
@@ -2218,7 +2785,7 @@ globalThis.WaffleStackup = (() => {
     d.append(head, tabs, panels.stackup, panels.vias, panels.impedance, panels.regions, message, foot);
     d.addEventListener("cancel", e => {if (dirty && !confirmDiscard()) e.preventDefault();});
     function confirmDiscard() {return typeof confirm !== "function" || confirm("Discard the layer stack changes?");}
-    d.addEventListener("close", () => d.remove(), {once:true});
+    d.addEventListener("close", () => {dialogClosed = true; cancelFieldSolve(); d.remove();}, {once:true});
     document.body.append(d);
     const preImport = ctx.importStackup || ctx.importedStack;
     if (preImport) {
@@ -2232,7 +2799,7 @@ globalThis.WaffleStackup = (() => {
 
   return Object.freeze({VERSION, OZ, TYPES, PRESETS, UNASSIGNED_PLANE, guard, newerStack, copperIndex, keyAt, weight, isCopper, isReferenceNet, boardNets, planeNet, build, preset, blank, normalize, problems,
     stored, derive, get, copperLayers, thickness, layerDepths, layerInfo, drillPairs, mirrorProblem, usage, describe, plan, apply, kicad, open,
-    substacks, flexLayers, impedanceProfiles, profileValues, profileAlong, stackAt, signature, revision, touch, resolveProfileLayer, delay, pairDelay,
+    substacks, flexLayers, impedanceProfiles, profileValues, profileAlong, stackAt, signature, revision, touch, resolveProfileLayer, fieldSignature, packFieldResult, delay, pairDelay,
     fabLimits, SOLVER_POLICY, LEGACY_POLICY, DEFAULT_FAB,
     regions, splitRegion, assignStack, regionsResolved, setPlanning, planning, isPlanning:planning});
 })();

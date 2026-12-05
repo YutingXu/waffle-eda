@@ -166,7 +166,7 @@ globalThis.WaffleLazy = (() => {
     WaffleBoardShapeAuthoring: {scripts:["packages/pcb-editing/board-shape.js"], deps:["WaffleGeometryCurves"]},
     WaffleBoardShapeSources: {scripts:["packages/translator-worker/board-shape-sources.js"], deps:["WaffleBoardShapeAuthoring"]},
     WaffleBoardShapeEditing: {scripts:["packages/pcb-editing/board-shape-editing.js"], deps:["WaffleBoardShapeAuthoring"]},
-    WaffleBoardShapeUI: {scripts:["packages/pcb-editing/board-shape-ui.js"], css: ["packages/pcb-editing/board-shape.css"], deps:["WaffleBoardShapeEditing"]},
+    WaffleBoardShapeUI: {scripts:["packages/pcb-editing/board-shape-ui.js"], css: ["packages/pcb-editing/board-shape.css"], deps:["WaffleBoardShapeEditing", "WaffleUIKit"]},
     // Timing Vision; the length engine uses its via delay model.
     WaffleTiming: {scripts: ["packages/pcb-routing/timing-vision.js"], css: ["packages/pcb-routing/timing-vision.css"], deps: ["WaffleLayer","WaffleRules"]},
     WaffleLength: {scripts: ["packages/pcb-routing/length-tuning.js"], css: ["packages/pcb-routing/length-tuning.css"], deps: ["WaffleRules", "WaffleTiming", "WaffleXSignals"]},
@@ -234,7 +234,7 @@ globalThis.WaffleLazy = (() => {
     WaffleVariants: {scripts: ["packages/editor-tools/variants.js"], css: ["packages/editor-tools/variants.css"]},
     // PDF writer and printing (pdf.js, print.js). The Path2D recorder stays eager (path-record.js).
     WafflePDF: {scripts: ["shared/pdf-fonts/pdf.js"], deps: ["WafflePCBText"]},
-    WafflePrint: {scripts: ["packages/fab-outputs/print.js"], css: ["packages/fab-outputs/print.css"], deps: ["WafflePDF", "WafflePDFFonts", "WaffleFabOutputs", "WaffleSchCurves"]},
+    WafflePrint: {scripts: ["packages/fab-outputs/print.js"], css: ["packages/fab-outputs/print.css"], deps: ["WafflePDF", "WafflePDFFonts", "WaffleFabOutputs", "WaffleSchCurves", "WaffleVariants"]},
     // Reports (BOM, Messages, comparisons) as PDF pages for the same print path and dialog.
     WafflePrintReport: {scripts: ["packages/fab-outputs/print-report.js"], deps: ["WafflePrint"]},
     WaffleNotebookOutput: {scripts:["packages/fab-outputs/notebook-output.js"]},
@@ -253,7 +253,7 @@ globalThis.WaffleLazy = (() => {
     WaffleQueryService: {scripts:["packages/query/query-service.js"],deps:["WaffleDesignQuery","WaffleFormat2Closure","WaffleMultichannel","WaffleQueryPresentation"]},
     WaffleQueryFieldUI: {scripts:["packages/query/query-field-ui.js"],css:["packages/query/query-field-ui.css"],deps:["WaffleQueryFields"]},
     WaffleQueryExchange: {scripts:["packages/query/query-exchange.js"], deps:["WaffleDesignQueryRecord"]},
-    WaffleQuery: {scripts: ["packages/query/query.js"], css: ["packages/query/query.css"], deps: ["WaffleGeometry", "WaffleDesignQuery", "WaffleQueryExchange"]},
+    WaffleQuery: {scripts: ["packages/query/query-complete.js", "packages/query/query.js"], css: ["packages/query/query.css"], deps: ["WaffleGeometry", "WaffleDesignQuery", "WaffleQueryExchange"]},
     WaffleNavigatorPanel: {scripts: ["shell/navigation/navigator-panel.js"], css: ["packages/query/query.css"], deps: ["WaffleQuery", "WaffleCrossProbe", "WaffleLiveSchematic"]},
     WafflePCBLayerBar: {scripts: ["packages/pcb-editing/pcb-layer-bar.js"]},
     WaffleLayerSets: {scripts: ["packages/pcb-editing/layer-sets.js"], css: ["packages/query/query.css"], deps: ["WaffleStackup"]},
@@ -397,9 +397,11 @@ globalThis.WaffleLazy = (() => {
   on(["WafflePCBDraw"], "pcb-pad", "pcb-fill", "pcb-region", "pcb-polygon", "pcb-keepout-track", "pcb-keepout-arc", "pcb-keepout-fill", "pcb-keepout-region",
     "pcb-line", "pcb-arc-center", "pcb-arc-edge", "pcb-arc-3pt", "pcb-dim-linear", "pcb-dim-aligned", "pcb-dim-radial", "pcb-dim-angular",
     "measure-primitives", "measure-selected", "polygon-pour");
-  on(["WafflePCBDraw","WaffleBoardShapeEditing"], "board-edit-vertices");
+  on(["WafflePCBDraw", "WafflePolygonPour"], "pcb-pour-cutout");
+  on(["WafflePCBDraw", "WafflePolygonPour", "WafflePCBEdit", "WaffleRules"], "polygon-slice", "polygon-combine", "polygon-subtract");
+  on(["WafflePCBDraw","WaffleBoardShapeEditing"], "board-edit-vertices", "board-cutout-rect", "board-cutout-poly");
   on(["WafflePCBDraw","WaffleRooms"], "room-rect", "room-poly", "room-edit-vertices");
-  on(["WaffleAnnotate"], "annotate");
+  on(["WaffleAnnotate"], "annotate", "annotate-quiet", "annotate-force", "annotate-reset");
   on(["WafflePrint"], "print", "export-pdf");
   on(["WaffleCalculationSheet"], "sch-calculation");
   on(["WaffleDrawing"], "add-drawing", "drawing-view", "drawing-dim-linear", "drawing-dim-radial", "drawing-dim-ordinate", "drawing-callout", "drawing-sheet");
@@ -411,7 +413,7 @@ globalThis.WaffleLazy = (() => {
   register("WaffleRevisionsUI", {scripts: ["packages/history-diff-merge/revisions-ui.js"], css: ["packages/history-diff-merge/revisions.css"], deps: ["WaffleRevisions", "WaffleVariants"]}, ["revisions", "revision-new", "revision-release", "revision-compare"]);
   on(["WaffleAutorouter"], "autoroute", "autoroute-all", "autoroute-area", "autoroute-component", "autoroute-connection", "autoroute-net", "fanout");
   on(["WaffleBlocks"], "blocks");
-  on(["WaffleDXF", "WaffleMessages", "WaffleBoardShapeUI"], "board-shape", "board-dimensions", "board-wizard", "import-dxf", "export-dxf");
+  on(["WaffleDXF", "WaffleMessages", "WaffleBoardShapeUI"], "board-shape", "board-dimensions", "board-cutouts", "board-wizard", "import-dxf", "export-dxf");
   on(["WaffleBOM"], "bom");
   on(["WaffleRevisionReview"], "compare");
   on(["WaffleERC"], "compile", "erc");
@@ -645,7 +647,7 @@ globalThis.WaffleLazy = (() => {
     "save":"save","save-all":"save","save-as":"save","save-project-zip":"save",
     "open":"project","new":"project","drc":"drc","erc":"erc","connectivity":"connectivity","review-changes":"history",
     "import-altium":"import","import-dxf":"import","import-stackup":"import","import-rules":"import","export-dxf":"export","export":"export",
-    "repour":"pours","repour-selected":"pours","polygon-pour":"pours","undo":"history","redo":"history",
+    "repour":"pours","repour-selected":"pours","polygon-pour":"pours","pcb-pour-cutout":"pours","polygon-slice":"pours","polygon-combine":"pours","polygon-subtract":"pours","undo":"history","redo":"history",
     "view-3d":"3d","view-2d":"3d","panelize":"panel","mcp":"automation","preferences":"settings","preferences-page":"settings"
   };
   function diagnosticAction(action,kind) {

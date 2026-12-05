@@ -754,7 +754,10 @@ declare var WaffleKeymapEditor: WaffleGen<"WaffleKeymapEditor">; // app/keymap-e
 declare var WaffleKeymapPresets: WaffleGen<"WaffleKeymapPresets">; // app/keymap-presets.js
 declare var WaffleKiCad: WaffleGen<"WaffleKiCad">; // app/kicad-export.js
 declare var WaffleKiCadImport: WaffleGen<"WaffleKiCadImport">; // app/import-kicad.js
+declare var WaffleKiCadLibraryExport: WaffleGen<"WaffleKiCadLibraryExport">; // app/packages/import-export-kicad/kicad-library-export.js
+declare var WaffleKiCadLibraryUI: WaffleGen<"WaffleKiCadLibraryUI">; // app/packages/import-export-kicad/kicad-library-ui.js
 declare var WaffleKiCadModels: WaffleGen<"WaffleKiCadModels">;
+declare var WaffleKiCadRecords: WaffleGen<"WaffleKiCadRecords">; // app/shared/parsers/kicad-records.js
 declare var WaffleKiCadSchematic: WaffleGen<"WaffleKiCadSchematic">; // app/kicad-schematic.js
 declare var WaffleLabs: WaffleGen<"WaffleLabs">; // app/labs.js
 declare var WaffleLasso: WaffleGen<"WaffleLasso">; // app/lasso.js
@@ -897,6 +900,7 @@ declare var WaffleProjectTree: WaffleGen<"WaffleProjectTree">; // app/project-tr
 declare var WaffleProjectWindows: WaffleGen<"WaffleProjectWindows">; // app/project-windows.js
 declare var WaffleProposal: WaffleGen<"WaffleProposal">; // app/proposal.js
 declare var WaffleQuery: WaffleGen<"WaffleQuery">; // app/query.js
+declare var WaffleQueryComplete: WaffleGen<"WaffleQueryComplete">; // app/packages/query/query-complete.js
 declare var WaffleQueryExchange: WaffleGen<"WaffleQueryExchange">; // app/query-exchange.js
 declare var WaffleQueryFields: WaffleGen<"WaffleQueryFields">; // app/query-fields.js
 declare var WaffleQueryFieldUI: WaffleGen<"WaffleQueryFieldUI">; // app/query-field-ui.js

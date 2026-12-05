@@ -10,7 +10,7 @@ globalThis.WaffleCanvasBoardBatches = { create({A,PCB,T,chosen,netInk,boardLayer
   function batchPad(p){
     if(PCB.hasPadRows(p))return null;
     const g=PCB.padGeometry(p);
-    if(!g || g.holeOnly || g.drill>0 && PCB.partialSpan(p))return null;
+    if(!g || g.holeOnly || g.slotLength>g.drill || g.drill>0 && (p.plated===false || PCB.partialSpan(p)))return null;
     if((g.shape==="roundrect" || g.shape==="obround") && (!Path2D.prototype.roundRect || typeof DOMMatrix!=="function"))return null;
     return g;
   }

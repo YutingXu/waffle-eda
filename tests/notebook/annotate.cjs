@@ -288,4 +288,225 @@ function grid(){
     assert.deepEqual(N.plan(pr,{matching:"project",order:"across-down"}).rows.map(r=>r.display),["U1A","U1B"]);
   }
 }
+
+// One-click Quiet, Force and Reset via run(ctx, mode) & workflows.
+{
+  const storage=new Map();
+  const prevStorage=globalThis.localStorage;
+  const prevToast=globalThis.WaffleToast;
+  globalThis.localStorage={
+    getItem:k=>storage.has(k)?storage.get(k):null,
+    setItem:(k,v)=>storage.set(k,String(v)),
+    removeItem:k=>storage.delete(k)
+  };
+  const toasts=[];
+  globalThis.WaffleToast={show:(text,opts={})=>toasts.push({text,kind:opts.kind||"info"})};
+
+  function makeCtx(project,{rejectEdit=false}={}){
+    const infos=[],edits=[],history=[];
+    return {
+      project,
+      infos,
+      edits,
+      history,
+      info(msg){infos.push(msg);},
+      edit(fn,label,touched,scope){
+        edits.push({label,touched,scope});
+        if(rejectEdit)return false;
+        const snap=JSON.stringify(project);
+        fn();
+        history.push(snap);
+        return true;
+      },
+      undo(){
+        assert.ok(history.length>0,"nothing to undo");
+        const prev=JSON.parse(history.pop());
+        project.documents.length=0;
+        project.documents.push(...prev.documents);
+      }
+    };
+  }
+
+  try{
+    assert.ok(typeof N.run==="function","WaffleAnnotate.run exported");
+    assert.ok(N.workflows && typeof N.workflows["annotate-quiet"]?.open==="function","workflows annotate-quiet");
+    assert.ok(typeof N.workflows["annotate-force"]?.open==="function","workflows annotate-force");
+    assert.ok(typeof N.workflows["annotate-reset"]?.open==="function","workflows annotate-reset");
+
+    // Empty project (no schematic parts): no-op, no undo step.
+    {
+      const p=A.project("Empty",WaffleParts.catalogue);
+      const ctx=makeCtx(p);
+      toasts.length=0;
+      const res=N.run(ctx,"quiet");
+      assert.equal(res.schematic,0);
+      assert.equal(ctx.edits.length,0,"no-op does not push undo step");
+      assert.equal(ctx.infos.length,1);
+      assert.equal(toasts.at(-1).kind,"info");
+      assert.match(toasts.at(-1).text,/no schematic components/i);
+    }
+
+    // Quiet: annotates "?" only, honors remembered order & matching, syncs linked PCB.
+    {
+      const p=A.project("Quiet",WaffleParts.catalogue);
+      const [s,b]=p.documents;
+      const opamp=p.library.find(d=>d.id==="std-opamp");opamp.unitCount=2;
+      s.items.push(
+        {id:"r-kept",kind:"part",def:"std-r",ref:"R5",value:"1k",x:10,y:20,angle:0,refAt:[0,0],link:"lk-r5",pinNets:{}},
+        {id:"r-q1",kind:"part",def:"std-r",ref:"R?",value:"1k",x:80,y:20,angle:0,refAt:[0,0],link:"lk-q1",pinNets:{}},
+        {id:"r-q2",kind:"part",def:"std-r",ref:"R?",value:"1k",x:20,y:80,angle:0,refAt:[0,0],link:"lk-q2",pinNets:{}},
+        {id:"u-1a",kind:"part",def:"std-opamp",ref:"U1",value:"",x:10,y:10,angle:0,refAt:[0,0],unit:1,pinNets:{}},
+        {id:"u-q2",kind:"part",def:"std-opamp",ref:"U?",value:"",x:90,y:90,angle:0,refAt:[0,0],unit:2,pinNets:{}}
+      );
+      b.items.push(
+        {id:"b-r5",kind:"part",def:"std-r",ref:"R5",value:"1k",x:10,y:10,angle:0,link:"lk-r5",pinNets:{}},
+        {id:"b-q1",kind:"part",def:"std-r",ref:"R99",value:"1k",x:20,y:10,angle:0,link:"lk-q1",pinNets:{}},
+        {id:"b-q2",kind:"part",def:"std-r",ref:"R98",value:"1k",x:30,y:10,angle:0,link:"lk-q2",pinNets:{}}
+      );
+      // Remember across-down & sheet matching.
+      storage.set("atrium-annotate-v1",JSON.stringify({order:"across-down",matching:"sheet"}));
+      const ctx=makeCtx(p);
+      toasts.length=0;
+      const res=N.run(ctx,"quiet");
+      assert.equal(res.schematic,3);
+      assert.equal(res.board,2);
+      assert.equal(ctx.edits.length,1,"single edit step");
+      assert.deepEqual(ctx.edits[0].scope.documents.sort(),[s.id,b.id].sort(),"scope.documents includes schematic and board");
+      assert.equal(s.items.find(i=>i.id==="r-kept").ref,"R5","existing numbered ref untouched");
+      // across-down: (80,20) comes before (20,80).
+      assert.equal(s.items.find(i=>i.id==="r-q1").ref,"R1","remembered across-down order");
+      assert.equal(s.items.find(i=>i.id==="r-q2").ref,"R2");
+      assert.equal(b.items.find(i=>i.id==="b-q1").ref,"R1","board synced");
+      assert.equal(b.items.find(i=>i.id==="b-q2").ref,"R2","board synced");
+      assert.equal(s.items.find(i=>i.id==="u-q2").ref,"U1","remembered sheet matching completes U1");
+      assert.equal(toasts.at(-1).kind,"ok");
+      assert.match(toasts.at(-1).text,/Undo reverts/);
+
+      // Second Quiet run is a clean no-op with no undo step.
+      toasts.length=0;
+      const noop=N.run(ctx,"quiet");
+      assert.equal(noop.schematic,0);
+      assert.equal(ctx.edits.length,1,"no second undo step on no-op");
+      assert.equal(toasts.at(-1).kind,"info");
+      assert.match(toasts.at(-1).text,/already annotated/i);
+
+      // Single Undo reverts schematic and board together.
+      ctx.undo();
+      assert.equal(p.documents[0].items.find(i=>i.id==="r-q1").ref,"R?");
+      assert.equal(p.documents[1].items.find(i=>i.id==="b-q1").ref,"R99");
+    }
+
+    // Quiet warns via toast when duplicates exist (with no "?" parts left).
+    {
+      const p=WaffleParts.example(),[s]=p.documents;
+      byRef(s,"R2").ref="R1";
+      const ctx=makeCtx(p);
+      toasts.length=0;
+      const res=N.run(ctx,"quiet");
+      assert.equal(res.schematic,0);
+      assert.equal(ctx.edits.length,0,"duplicate warning does not push undo step");
+      assert.equal(toasts.at(-1).kind,"warn");
+      assert.match(toasts.at(-1).text,/duplicates/i);
+      assert.match(toasts.at(-1).text,/R1/);
+    }
+
+    // Force: multi-sheet renumbering, skips locked schematic parts, syncs PCB, warns when board part locked.
+    {
+      const p=WaffleParts.example(),[s,b]=p.documents;
+      const s2=A.sheet("schematic","Sheet2");
+      s2.items.push({id:"s2-r",kind:"part",def:"std-r",ref:"R99",value:"10k",x:20,y:20,angle:0,refAt:[0,0],link:"lk-s2-r",pinNets:{}});
+      p.documents.push(s2);
+      b.items.push({id:"b-s2-r",kind:"part",def:"std-r",ref:"R99",value:"10k",x:40,y:10,angle:0,link:"lk-s2-r",pinNets:{}});
+      // Lock schematic R1 so it stays R1; across-down swaps C1 and C2 on s1.
+      byRef(s,"R1").designatorLocked=true;
+      storage.set("atrium-annotate-v1",JSON.stringify({order:"across-down",matching:"none"}));
+      const ctx=makeCtx(p);
+      toasts.length=0;
+      N.workflows["annotate-force"].open(ctx);
+      assert.equal(ctx.edits.length,1,"single edit step across sheets and board");
+      assert.deepEqual(ctx.edits[0].scope.documents.sort(),[s.id,s2.id,b.id].sort(),"scope.documents covers both sheets and board");
+      assert.equal(s.items.find(i=>i.id==="s-R1").ref,"R1","locked schematic part untouched");
+      assert.equal(s.items.find(i=>i.id==="s-C2").ref,"C1","across-down swapped C2->C1");
+      assert.equal(b.items.find(i=>i.id==="b-C2").ref,"C1","PCB footprint synced");
+      assert.equal(s2.items.find(i=>i.id==="s2-r").ref,"R3","second sheet renumbered");
+      assert.equal(b.items.find(i=>i.id==="b-s2-r").ref,"R3","second sheet PCB footprint synced");
+      assert.equal(toasts.at(-1).kind,"ok");
+      assert.match(toasts.at(-1).text,/Undo reverts/);
+
+      // Second Force run is a no-op (already in order).
+      toasts.length=0;
+      N.run(ctx,"force");
+      assert.equal(ctx.edits.length,1,"already in order pushes no undo step");
+      assert.equal(toasts.at(-1).kind,"info");
+      assert.match(toasts.at(-1).text,/already in order/i);
+
+      // Single Undo reverts all sheets and board.
+      ctx.undo();
+      assert.equal(p.documents[0].items.find(i=>i.id==="s-C2").ref,"C2");
+      assert.equal(p.documents[1].items.find(i=>i.id==="b-C2").ref,"C2");
+      assert.equal(p.documents[2].items.find(i=>i.id==="s2-r").ref,"R99");
+
+      // Locked board footprint triggers warn toast.
+      p.documents[1].items.find(i=>i.id==="b-C2").designatorLocked=true;
+      toasts.length=0;
+      const warnRes=N.run(ctx,"force");
+      assert.ok(warnRes.issues.length>0);
+      assert.equal(toasts.at(-1).kind,"warn");
+      assert.match(toasts.at(-1).text,/Undo reverts/);
+    }
+
+    // Reset: resets unlocked parts to "?", leaves PCB intact, preserves item.unit, skips locked parts.
+    {
+      const p=WaffleParts.example(),[s,b]=p.documents;
+      const opamp=p.library.find(d=>d.id==="std-opamp");opamp.unitCount=2;
+      s.items.push(
+        {id:"u-a",kind:"part",def:"std-opamp",ref:"U5",value:"",x:10,y:90,angle:0,refAt:[0,0],unit:1,pinNets:{}},
+        {id:"u-b",kind:"part",def:"std-opamp",ref:"U5",value:"",x:30,y:90,angle:0,refAt:[0,0],unit:2,pinNets:{}}
+      );
+      byRef(s,"U1").designatorLocked=true;
+      const boardRefsBefore=parts(b).map(i=>i.ref);
+      const ctx=makeCtx(p);
+      toasts.length=0;
+      N.workflows["annotate-reset"].open(ctx);
+      assert.equal(ctx.edits.length,1);
+      assert.deepEqual(ctx.edits[0].scope.documents,[s.id],"reset scope.documents only includes schematic");
+      assert.equal(s.items.find(i=>i.id==="s-U1").ref,"U1","locked part not reset");
+      assert.ok(parts(s).filter(i=>i.id!=="s-U1").every(i=>i.ref.endsWith("?")),"unlocked parts reset to ?");
+      assert.deepEqual(parts(b).map(i=>i.ref),boardRefsBefore,"PCB footprints completely untouched");
+      assert.equal(s.items.find(i=>i.id==="u-a").unit,1,"unit 1 preserved on reset");
+      assert.equal(s.items.find(i=>i.id==="u-b").unit,2,"unit 2 preserved on reset");
+      assert.equal(toasts.at(-1).kind,"ok","reset reports ok, not warn");
+      assert.match(toasts.at(-1).text,/Undo reverts/);
+
+      // Second Reset is a clean no-op.
+      toasts.length=0;
+      N.run(ctx,"reset");
+      assert.equal(ctx.edits.length,1,"second reset pushes no undo step");
+      assert.equal(toasts.at(-1).kind,"info");
+      assert.match(toasts.at(-1).text,/already reset/i);
+
+      // Single Undo restores all schematic designators.
+      ctx.undo();
+      assert.equal(p.documents[0].items.find(i=>i.id==="s-R1").ref,"R1");
+      assert.equal(p.documents[0].items.find(i=>i.id==="u-b").ref,"U5");
+    }
+
+    // Guard when ctx.edit returns false (read-only / frozen / collab-locked document).
+    {
+      const p=WaffleParts.example(),[s,b]=p.documents;
+      byRef(s,"R1").ref="R?";
+      const ctx=makeCtx(p,{rejectEdit:true});
+      toasts.length=0;
+      const res=N.run(ctx,"quiet");
+      assert.equal(res.aborted,true);
+      assert.equal(ctx.edits.length,1);
+      assert.equal(s.items.find(i=>i.id==="s-R1").ref,"R?","model untouched when edit rejected");
+      assert.equal(ctx.infos.length,0,"no false info message");
+      assert.equal(toasts.length,0,"no false success toast");
+    }
+  }finally{
+    if(prevStorage===undefined)delete globalThis.localStorage;else globalThis.localStorage=prevStorage;
+    if(prevToast===undefined)delete globalThis.WaffleToast;else globalThis.WaffleToast=prevToast;
+  }
+}
 console.log("annotate tests passed");

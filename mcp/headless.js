@@ -968,7 +968,7 @@ globalThis.WaffleHeadless = (() => {
     for (const [k, v] of [["documents", "documents"], ["layer_sets", "layerSets"], ["paper", "paper"], ["orientation", "orientation"], ["scale", "scale"],
       ["infinite_layout", "infiniteLayout"], ["infinite_scale", "infiniteScale"],
       ["margin", "margin"], ["color", "color"], ["white_background", "whiteBackground"], ["links", "links"], ["bookmarks", "bookmarks"],
-      ["footer", "footer"], ["parameters", "parameters"], ["viewer_layers","viewerLayers"], ["properties","properties"],
+      ["footer", "footer"], ["not_fitted", "notFitted"], ["parameters", "parameters"], ["viewer_layers","viewerLayers"], ["properties","properties"],
       ["searchable","searchable"], ["attachments","attachments"]]) if (a[k] !== undefined) o[v] = a[k];
     const r = PR.build(p, o), bytes = r.bytes();
     let body = "";

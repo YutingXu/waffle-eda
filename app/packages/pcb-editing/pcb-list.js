@@ -66,6 +66,7 @@ globalThis.WafflePCBList = (() => {
   const editable = (field, item, doc) => {
     const f = FIELD[field];
     if (!item || !f?.edit?.includes(item.kind) || (f.pcb && doc?.kind === "schematic")) return false;
+    if (field === "net" && item.kind === "polygon" && item.cutout) return false;
     if (field === "name" && isRichTextFrame(item)) return false;
     if (field === "rotation") return canRotate(item, doc);
     return true;
@@ -124,7 +125,14 @@ globalThis.WafflePCBList = (() => {
         case "width": i.width = num; break;
         case "drill":
           if (i.kind === "via" && num >= i.diameter) {res.skipped++; continue;}
-          if (i.kind === "pad" && num >= Math.min(i.w, i.h) && num > 0) {res.skipped++; continue;}
+          if (i.kind === "pad") {
+            if (num >= Math.min(i.w, i.h) && num > 0) {res.skipped++; continue;}
+            const next = A().padDimensions(i, "drill", num);
+            for (const k of ["drill", "layer", "slotLength", "slotAngle", "holeOnly", "plated"]) {
+              if (Object.hasOwn(next, k)) i[k] = next[k]; else delete i[k];
+            }
+            break;
+          }
           i.drill = num; break;
         case "size":
           if (i.kind === "via") {if (num <= (i.drill || 0)) {res.skipped++; continue;} i.diameter = num;}
@@ -314,8 +322,8 @@ globalThis.WafflePCBList = (() => {
   }
   function layerChoices(item) {
     const copper = globalThis.WaffleCanvas?.routingLayers?.(host.doc(), host.defs()) || ["Top", "Bottom"];
-    if (item.kind === "track" || item.kind === "polygon") return copper;
-    if (item.kind === "pad") return [...copper, "Multi"];
+    if (item.kind === "track" || (item.kind === "polygon" && !item.cutout)) return copper;
+    if (item.kind === "pad" || (item.kind === "polygon" && item.cutout)) return [...copper, "Multi"];
     return [...new Set([...copper, "Silk", "Bottom silk", "Mechanical", item.layer].filter(Boolean))];
   }
   function set(ids, field, text) {

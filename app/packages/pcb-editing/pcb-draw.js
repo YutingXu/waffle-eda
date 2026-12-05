@@ -104,7 +104,16 @@ globalThis.WafflePCBDraw = (() => {
     if (drill > 0) layer = "Multi";
     const it = {id: o.id || newId(), kind: "pad", x: r6(at[0]), y: r6(at[1]), w, h, shape: SHAPES.includes(o.shape) ? o.shape : "round", layer, net: o.net || ""};
     if (it.shape === "roundrect" && o.roundrectRadiusRatio != null) it.roundrectRadiusRatio = A().padCornerRatio(o);
-    if (drill > 0) { it.drill = Math.min(drill, Math.min(w, h)); if (o.plated === false) it.plated = false; }
+    if (drill > 0) {
+      it.drill = Math.min(drill, Math.min(w, h));
+      if (o.plated === false) it.plated = false;
+      const sl = +o.slotLength || 0;
+      if (sl > it.drill) {
+        it.slotLength = r6(sl);
+        const sa = Number.isFinite(+o.slotAngle) ? mod(+o.slotAngle, 360) : 0;
+        if (sa) it.slotAngle = r6(sa);
+      }
+    }
     if (o.angle) it.angle = mod(+o.angle, 360);
     if (o.number != null && o.number !== "") it.number = String(o.number);
     return it;
@@ -119,6 +128,12 @@ globalThis.WafflePCBDraw = (() => {
     if (!Array.isArray(points) || points.length < 3) throw Error("A region needs at least three vertices.");
     return shapeItem(points, o, {fill: true, closed: true, width: 0});
   }
+  function pourCutoutItem(points, o = {}) {
+    if (!Array.isArray(points) || points.length < 3) throw Error("A polygon pour cutout needs at least three vertices.");
+    const layer = o.layer || "Top";
+    if (layer !== "Multi" && !isCopper(layer)) throw Error("A polygon pour cutout goes on a copper layer or Multi.");
+    return {id: o.id || newId(), kind: "polygon", points: points.map(P), closed: true, cutout: true, layer, width: 0, ...(o.name ? {name: o.name} : {})};
+  }
   function lineItem(points, o = {}) {
     if (!Array.isArray(points) || points.length < 2) throw Error("A line needs two points.");
     return shapeItem(points, o, {width: o.width ?? .2});
@@ -132,6 +147,11 @@ globalThis.WafflePCBDraw = (() => {
     return shapeItem(A().arcProjection(arc, 5), o, {width:o.width ?? .2, arc});
   }
   // Keep-out: o.layer "Keepout" (or "all") = every layer; a copper layer = that layer only.
+  const KEEPOUT_ALL = 31;
+  const KEEPOUT_RESTRICTIONS = globalThis.WafflePCBAppearance.KEEPOUT_RESTRICTIONS;
+  const keepoutBit = key => A().keepoutBits[key];
+  const keepoutMask = item => globalThis.WafflePCBAppearance.keepoutMask(item);
+  const toggleKeepoutBit = (items, key, on) => globalThis.WafflePCBAppearance.toggleKeepoutBit(items, key, on);
   function keepoutItem(shape, o = {}) {
     const all = !o.layer || o.layer === "all" || o.layer === KEEPOUT, layer = all ? KEEPOUT : o.layer;
     if (!all && !isCopper(layer)) throw Error("A keep-out goes on all layers or on one copper layer.");
@@ -146,9 +166,14 @@ globalThis.WafflePCBDraw = (() => {
     }
     delete it.net;
     if (!all) it.keepout = true;
+    if (o.keepoutRestrictions != null) {
+      const v = o.keepoutRestrictions;
+      if (!Number.isInteger(v) || v < 0 || v > KEEPOUT_ALL) throw Error("Keep-out restrictions must be an integer from 0 to 31.");
+      if (v !== KEEPOUT_ALL) it.keepoutRestrictions = v;
+    }
     return it;
   }
-  const isKeepout = i => !!i && (i.keepout === true || i.layer === KEEPOUT || /^keep-?out/i.test(i.layer || "")) && i.kind !== "part";
+  const isKeepout = i => globalThis.WafflePCBAppearance.isKeepout(i);
   const keepoutLayers = i => i.keepout === true && isCopper(i.layer) ? [i.layer] : "all";
 
   // ------------------------------------------------------------------ dimensions
@@ -757,7 +782,7 @@ globalThis.WafflePCBDraw = (() => {
     if (item.kind !== "polygon" || !PP?.apply) return out;
     const ids = affectedPours(doc, item, defs, o); if (!ids.length) return out;
     const t0 = Date.now();
-    try { PP.apply(doc, defs, {project: o.project, only: ids}); out.repoured = ids; } catch (err) { out.error = err.message; }
+    try { PP.apply(doc, defs, {project: o.project, only: ids, reuse: false}); out.repoured = ids; } catch (err) { out.error = err.message; }
     out.ms = Date.now() - t0;
     return out;
   }
@@ -782,6 +807,8 @@ globalThis.WafflePCBDraw = (() => {
       case "pad": return padItem(spec.at || [spec.x, spec.y], spec);
       case "fill": return fillItem(spec.a, spec.b, spec);
       case "region": return regionItem(spec.points, spec);
+      case "pour-cutout":
+      case "cutout": return pourCutoutItem(spec.points, spec);
       case "line": return lineItem(spec.points, spec);
       case "arc": return arcItem(arcOf(spec), spec);
       case "keepout": {
@@ -799,11 +826,11 @@ globalThis.WafflePCBDraw = (() => {
   }
 
   // ================================================================== editor integration (DOM)
-  let H = null, session = null, result = null, hover = null, vdrag = null, dialog = null, spaceHeld = false;
+  let H = null, session = null, result = null, hover = null, vdrag = null, dialog = null, spaceHeld = false, pendingContextTarget = null;
   const displayUnits = () => { try { return H?.units?.() === "mil" ? "mil" : "mm"; } catch { return "mm"; } };
   const prefs = {
-    pad: {number: "1", shape: "round", w: 1.5, h: 1.5, drill: .8, layer: "Multi", plated: true, net: "", angle: 0},
-    copper: {layer: null, net: ""}, keepout: {layer: KEEPOUT, width: .25},
+    pad: {number: "1", shape: "round", w: 1.5, h: 1.5, drill: .8, slotLength: 0, slotAngle: 0, layer: "Multi", plated: true, net: "", angle: 0},
+    copper: {layer: null, net: ""}, cutout: {layer: null}, slice: {gap: 0}, keepout: {layer: KEEPOUT, width: .25, restrictions: KEEPOUT_ALL},
     line: {layer: null, width: .2}, dimension: {layer: "Mechanical 2", width: .1, textHeight: 1, units: "auto", precision: null, export: true},
     room: {bind: ""}, corner: "45"
   };
@@ -814,6 +841,8 @@ globalThis.WafflePCBDraw = (() => {
     "pcb-fill": {kind: "rect", group: "copper", title: "Place Fill"},
     "pcb-region": {kind: "poly", group: "copper", title: "Place Solid Region"},
     "pcb-polygon": {kind: "poly", group: "pour", title: "Place Polygon Pour"},
+    "pcb-pour-cutout": {kind: "poly", group: "cutout", title: "Place Polygon Pour Cutout"},
+    "polygon-slice": {kind: "line", group: "polygon-slice", title: "Slice Polygon Pour"},
     "pcb-keepout-track": {kind: "line", group: "keepout", shape: "track", title: "Place Keepout Track"},
     "pcb-keepout-arc": {kind: "arc-center", group: "keepout", shape: "arc", title: "Place Keepout Arc"},
     "pcb-keepout-fill": {kind: "rect", group: "keepout", shape: "fill", title: "Place Keepout Fill"},
@@ -828,19 +857,26 @@ globalThis.WafflePCBDraw = (() => {
     "pcb-dim-angular": {kind: "dim", dim: "angular", group: "dimension", title: "Place Angular Dimension"},
     "measure-primitives": {kind: "measure", title: "Measure Primitives"},
     "board-edit-vertices": {kind: "board", title: "Edit Board Shape"},
+    "board-cutout-rect": {kind: "rect", group: "board-cutout", title: "Place Rectangular Board Cutout"},
+    "board-cutout-poly": {kind: "poly", group: "board-cutout", title: "Place Polygonal Board Cutout"},
     // Rooms (WaffleRooms): drawn like a fill or region, reshaped like the board outline.
     "room-rect": {kind: "rect", group: "room", title: "Place Rectangular Room"},
     "room-poly": {kind: "poly", group: "room", title: "Place Polygonal Room"},
     "room-edit-vertices": {kind: "room", title: "Edit Room Shape"}
   };
-  const ACTIONS = [...Object.keys(TOOLS), "measure-selected", "polygon-pour"];
+  const ACTIONS = [...Object.keys(TOOLS), "measure-selected", "polygon-pour", "polygon-combine", "polygon-subtract"];
 
   function prompt(s) {
     const n = s.pts.length, k = s.def.kind;
+    if (s.def.group === "polygon-slice") {
+      const scope = s.sliceIds?.length ? " (" + s.sliceIds.length + " selected)" : "";
+      const gapNote = prefs.slice.gap > 0 ? " · gap " + fmt(prefs.slice.gap) : "";
+      return (n ? "Click to add a slice corner. Right-click, double-click or Enter slices." : "Click to start the slice line" + scope + ".") + gapNote + " Tab gap width, Backspace removes vertex, " + CORNER_NAMES[prefs.corner] + ": Space flips, Shift+Space mode, Esc cancels.";
+    }
     const tail = " Tab properties, Esc ends.";
     switch (k) {
       case "point": return "Click to place a pad. Space rotates." + tail;
-      case "rect": return (n ? "Click the opposite corner." : "Click the first corner.") + tail;
+      case "rect": return (n ? "Click the opposite corner." : "Click the first corner.") + (s.def.group === "board-cutout" ? " Esc ends." : tail);
       case "poly": return (n < 3 ? "Click to add vertices." : "Click the first vertex, double-click, Enter or Esc to close.") + " Backspace removes the last vertex. " + CORNER_NAMES[prefs.corner] + ": Space flips the corner, Shift+Space changes the mode.";
       case "line": return (n ? "Click to add a corner. Right-click, Enter or Esc finishes." : "Click the start of the line.") + " " + CORNER_NAMES[prefs.corner] + ": Space flips the corner, Shift+Space changes the mode.";
       case "arc-center": return ["Click the arc centre.", "Click the start point (radius).", "Click the end point. Space reverses the direction."][n] + tail;
@@ -875,6 +911,7 @@ globalThis.WafflePCBDraw = (() => {
   const onBoard = l => l && allDrawLayers().includes(l) ? l : null;
   const lineLayer = () => onBoard(prefs.line.layer) || activeDrawLayer();
   const regionLayer = () => onBoard(prefs.copper.layer) || activeDrawLayer();
+  const cutoutLayer = () => prefs.cutout.layer === "Multi" ? "Multi" : (prefs.cutout.layer && copperLayers().includes(prefs.cutout.layer) ? prefs.cutout.layer : activeCopper());
   const isPcb = () => H?.doc?.()?.kind === "pcb";
 
   function ensureBoard() {
@@ -900,9 +937,15 @@ globalThis.WafflePCBDraw = (() => {
     if (!ensureBoard()) return;
     projectPrefs();
     const def = TOOLS[id];
-    if (def.kind === "board") {
+    if (def.kind === "board" || def.group === "board-cutout") {
       const S = globalThis.WaffleBoardShape;
       if (!S || !S.current(H.doc())) { H.info("Set the board shape first (Design → Board Shape)."); return; }
+    }
+    if (def.group === "polygon-slice") {
+      const d = H.doc(), sel = H.selection?.() || [];
+      if (!d.items.some(i => i.kind === "polygon" && !i.cutout)) { notifyPoly("This board has no polygon pours to slice."); return; }
+      const selPours = sel.filter(pid => { const it = d.items.find(i => i.id === pid); return it?.kind === "polygon" && !it.cutout; });
+      extra = {sliceIds: selPours, ...extra};
     }
     if (def.group === "room" || def.kind === "room") {
       const R = globalThis.WaffleRooms;
@@ -980,7 +1023,7 @@ globalThis.WafflePCBDraw = (() => {
     }
     return "";
   }
-  const keepOpts = () => ({layer: prefs.keepout.layer || KEEPOUT, width: prefs.keepout.width});
+  const keepOpts = () => ({layer: prefs.keepout.layer || KEEPOUT, width: prefs.keepout.width, keepoutRestrictions: prefs.keepout.restrictions ?? KEEPOUT_ALL});
   const lineOpts = () => ({layer: lineLayer(), width: prefs.line.width});
   const dimOpts = () => ({...prefs.dimension, precision: prefs.dimension.precision ?? undefined});
   function arcSpec(s, q) {
@@ -1005,9 +1048,59 @@ globalThis.WafflePCBDraw = (() => {
       dlg?.addEventListener?.("close", () => { if (count() === before && active() === s && !s.pts.length) { s.pts = pts; s.kept = true; H.info("Pour cancelled; the outline is kept. Enter reopens the properties, Esc discards it."); H.redraw(); } }, {once: true});
       H.info("Polygon outline drawn: set its properties. Then click to draw another, or Esc."); H.redraw(); return;
     }
+    if (s.def.group === "cutout") {
+      const layer = cutoutLayer(), it = pourCutoutItem(pts, {layer}), d = H.doc(), PP = globalThis.WafflePolygonPour;
+      let repoured = 0, err = null;
+      try {
+        H.edit(() => {
+          d.items.push(it);
+          const ids = PP?.apply ? affectedPours(d, it, H.defs(), {project: H.project()}) : [];
+          if (ids.length) {
+            try { PP.apply(d, H.defs(), {project: H.project(), only: ids, reuse: false}); repoured = ids.length; }
+            catch (e) { err = e.message; }
+          }
+        });
+        const hidden = H.hiddenLayers?.();
+        if (hidden && it.layer && hidden.has(it.layer)) {
+          hidden.delete(it.layer);
+          try { globalThis.dispatchEvent?.(new Event("atrium-pcb-appearance")); } catch { H.redraw?.(); }
+        }
+        H.info("Polygon pour cutout placed on " + (layer === "Multi" ? "All copper layers" : layerName(layer)) +
+          (repoured ? " · repoured " + repoured + " pour" + (repoured === 1 ? "" : "s") : "") +
+          (err ? " · repour failed (" + err + "); pours are marked stale" : "") + ". " + prompt(s));
+      } catch (e) { H.info(e.message); }
+      H.redraw(); return;
+    }
+    if (s.def.group === "board-cutout") {
+      if (!placeBoardCutout(s, pts)) { s.pts = pts; s.kept = true; }
+      H.redraw(); return;
+    }
     if (s.def.group === "room") { placeRoom(s, pts); H.redraw(); return; }
     if (s.def.group === "keepout") commit(keepoutItem({type: "region", points: pts}, keepOpts()));
     else commit(regionItem(pts, copperOpts(s)), regionMessage(s));
+  }
+  function placeBoardCutout(s, pts) {
+    const S = globalThis.WaffleBoardShape, E = globalThis.WaffleBoardShapeEditing, d = H.doc();
+    const shape = S?.current(d);
+    if (!shape || !E?.cutoutProblem) { H.info("Set the board shape first (Design → Board Shape)."); return false; }
+    const contour = S.fromPolygon(pts).contour;
+    const problem = E.cutoutProblem(shape, contour);
+    if (problem) { H.info(problem); return false; }
+    try {
+      H.edit(() => S.apply(d, E.addCutout(shape, contour), shape.source));
+      H.info("Board cutout placed. " + prompt(s));
+      return true;
+    } catch (err) { H.info(err.message); return false; }
+  }
+  function boardContourProblem(before, next, ci) {
+    const S = globalThis.WaffleBoardShape, E = globalThis.WaffleBoardShapeEditing;
+    if (!S || !next) return null;
+    if (ci != null && ci >= 0 && E?.cutoutProblem) return E.cutoutProblem(before, next.cutouts?.[ci], ci);
+    if (!next.contour?.length || !(Math.abs(S.signedArea(next.contour)) >= 1e-9)) return "The board outline encloses no area.";
+    const cross = S.crossingProblem(next, next.contour);
+    if (cross) return cross;
+    const pre = new Set(S.misplacedCutouts(before));
+    return S.misplacedCutouts(next).some(i => !pre.has(i)) ? "A cutout would end up outside the board or inside another cutout." : null;
   }
   // Rooms: the Bind to choice (Tab properties), else the components selected when the tool started, else
   // (WaffleRooms.add) the components whose origin lies inside the shape.
@@ -1033,9 +1126,67 @@ globalThis.WafflePCBDraw = (() => {
     return (s.id === "pcb-fill" ? "Fill" : "Region") + " placed on " + layerName(o.layer) +
       (isCopper(o.layer) ? (o.net ? " · net " + o.net : " · no net: it joins every net it touches") : "") + ". " + prompt(s);
   }
+  function notifyPoly(msg, kind = "info") {
+    if (!msg) return;
+    H.info(msg);
+    globalThis.WaffleToast?.show?.(msg, {kind});
+  }
+  function guardLockedIds(ids) {
+    const E = globalThis.WafflePCBEdit;
+    if (E?.guardLocked) return E.guardLocked(ids);
+    const d = H.doc(), set = new Set(ids || []);
+    const locked = (d?.items || []).filter(i => set.has(i.id) && i.locked);
+    if (!locked.length) return true;
+    notifyPoly(locked.length === 1 ? "That polygon pour is locked — unlock in Inspector" : locked.length + " objects are locked — unlock in Inspector", "warning");
+    return false;
+  }
+  function sliceLayerOpts(s) {
+    if (s.sliceIds?.length) return {ids: s.sliceIds};
+    const activePane = H.panes?.()?.find?.(p => p.active);
+    if (activePane?.options?.layerMode === "single") return {layers: [activeCopper()]};
+    return {hiddenLayers: H.hiddenLayers?.() || new Set()};
+  }
+  function sliceCandidates(s) {
+    const d = H.doc();
+    if (!d?.items) return [];
+    const opts = sliceLayerOpts(s);
+    if (opts.ids?.length) {
+      const set = new Set(opts.ids);
+      return d.items.filter(i => i.kind === "polygon" && !i.cutout && set.has(i.id));
+    }
+    const allow = opts.layers ? new Set(opts.layers) : null;
+    const hidden = opts.hiddenLayers ? new Set(opts.hiddenLayers) : null;
+    return d.items.filter(i => i.kind === "polygon" && !i.cutout && (!allow || allow.has(i.layer)) && (!hidden || !hidden.has(i.layer)));
+  }
   function finishLine(s) {
     const pts = s.pts.slice(); s.pts = [];
     if (pts.length < 2) { H.redraw(); return; }
+    if (s.def.group === "polygon-slice") {
+      const PP = globalThis.WafflePolygonPour, d = H.doc();
+      if (!PP?.slicePolygons) { notifyPoly("Polygon pours are unavailable in this build."); H.redraw(); return; }
+      const opts = {...sliceLayerOpts(s), gap: prefs.slice.gap || 0, project: H.project()};
+      const check = PP.slicePolygons(d, H.defs(), pts, {...opts, dryRun: true});
+      if (!check.ok) {
+        if (check.reason === "locked" && check.lockedIds?.length) guardLockedIds(check.lockedIds);
+        else notifyPoly(check.message, check.reason === "missed" ? "info" : "warning");
+        H.redraw();
+        return;
+      }
+      let res = null;
+      try {
+        H.edit(() => { res = PP.slicePolygons(d, H.defs(), pts, opts); });
+      } catch (err) {
+        notifyPoly(err.message, "danger");
+        H.redraw();
+        return;
+      }
+      if (!res?.ok) { notifyPoly(res?.message || "Could not slice polygon.", "warning"); H.redraw(); return; }
+      stop();
+      if (res.resultIds?.length) H.select(res.resultIds, res.resultIds[0]);
+      notifyPoly(res.message, "success");
+      H.redraw();
+      return;
+    }
     commit(s.def.group === "keepout" ? keepoutItem({type: "track", points: pts}, keepOpts()) : lineItem(pts, lineOpts()));
   }
   function dimFrom(s, q) {
@@ -1073,6 +1224,7 @@ globalThis.WafflePCBDraw = (() => {
       if (s.pts.length === 2) {
         const [a, b] = s.pts; s.pts = [];
         if (Math.abs(a[0] - b[0]) < EPS || Math.abs(a[1] - b[1]) < EPS) { H.info("Drag out a rectangle with some area."); return; }
+        if (s.def.group === "board-cutout") { placeBoardCutout(s, rectPoints(a, b)); H.redraw(); return; }
         if (s.def.group === "room") { placeRoom(s, rectPoints(a, b)); H.redraw(); return; }
         if (s.def.group === "keepout") commit(keepoutItem({type: "fill", a, b}, keepOpts()));
         else commit(fillItem(a, b, copperOpts(s)), regionMessage(s));
@@ -1140,7 +1292,7 @@ globalThis.WafflePCBDraw = (() => {
   }
   const fmt = (mm, which) => { const u = displayUnits(), w = which === "other" ? (u === "mil" ? "mm" : "mil") : u; return A().units.format(mm, w, w === "mil" ? 2 : 4); };
   const describe = i => i.kind === "part" ? i.ref : i.kind === "track" ? "Track" + (i.net ? " " + i.net : "") : i.kind === "via" ? "Via" + (i.net ? " " + i.net : "") :
-    i.kind === "pad" ? "Pad" + (i.net ? " " + i.net : "") : i.kind === "polygon" ? "Polygon" + (i.net ? " " + i.net : "") : isKeepout(i) ? "Keep-out" : i.kind[0].toUpperCase() + i.kind.slice(1);
+    i.kind === "pad" ? "Pad" + (i.net ? " " + i.net : "") : i.kind === "polygon" ? (i.cutout ? "Polygon cutout" : "Polygon" + (i.net ? " " + i.net : "")) : isKeepout(i) ? "Keep-out" : i.kind[0].toUpperCase() + i.kind.slice(1);
   function nearScreen(a, b, px) { const v = H.view(), s = v.worldToScreen(a), t = v.worldToScreen(b); return Math.hypot(s[0] - t[0], s[1] - t[1]) <= px; }
   function pourBase() {
     return {doc: H.doc(), defs: H.defs(), unit: H.project().units || "mm", edit: H.edit, info: H.info, layer: activeCopper(), options: {project: H.project()}};
@@ -1153,7 +1305,7 @@ globalThis.WafflePCBDraw = (() => {
     if (!s) return selectKey(e);
     if (e.key === "Escape") {
       const k = s.def.kind;
-      if (k === "line" && s.pts.length >= 2) { finishLine(s); return true; }
+      if (k === "line" && s.pts.length >= 2 && s.def.group !== "polygon-slice") { finishLine(s); return true; }
       if (k === "poly" && s.pts.length >= 3 && !s.kept) { closePoly(s); if (s.pts.length) s.kept = true; return true; }
       s.kept = false;
       if (s.pts.length || s.first) { s.pts = []; s.refs = []; s.first = null; s.circle = null; H.info("Cancelled. " + prompt(s)); H.redraw(); return true; }
@@ -1292,8 +1444,13 @@ globalThis.WafflePCBDraw = (() => {
   function boardDelete() {
     const S = globalThis.WaffleBoardShape;
     if (hover?.board !== true || hover.type !== "vertex") { H.info("Point at a vertex to delete it."); return; }
-    try { const next = globalThis.WaffleBoardShapeEditing.deleteVertex(S.current(H.doc()), hover.ref); H.edit(() => S.apply(H.doc(), next, "vertices")); H.info("Board vertex removed"); }
-    catch (err) { H.info(err.message); }
+    try {
+      const cur = S.current(H.doc()), next = globalThis.WaffleBoardShapeEditing.deleteVertex(cur, hover.ref);
+      const problem = boardContourProblem(cur, next, hover.ref?.contour ?? -1);
+      if (problem) { H.info(problem + " Nothing changed."); hover = null; H.redraw(); return; }
+      H.edit(() => S.apply(H.doc(), next, "vertices"));
+      H.info("Board vertex removed");
+    } catch (err) { H.info(err.message); }
     hover = null; H.redraw();
   }
 
@@ -1384,6 +1541,8 @@ globalThis.WafflePCBDraw = (() => {
     swallow(e);
     if (!d.moved || !d.preview) { H.redraw(); return; }
     if (d.board) {
+      const problem = boardContourProblem(d.shape, d.preview, d.h?.ref?.contour ?? -1);
+      if (problem) { H.info(problem + " Nothing changed."); H.redraw(); return; }
       try { const S = globalThis.WaffleBoardShape; H.edit(() => S.apply(H.doc(), d.preview, "vertices")); H.info("Board shape changed"); }
       catch (err) { H.info(err.message); }
       H.redraw(); return;
@@ -1411,7 +1570,7 @@ globalThis.WafflePCBDraw = (() => {
     }
     if (H.tool() !== "select") return;
     const hit = H.hit?.(H.canvas(), e.clientX, e.clientY)?.item;
-    if (hit?.kind !== "polygon" || !globalThis.WafflePolygonPour?.open) return;
+    if (hit?.kind !== "polygon" || hit.cutout || !globalThis.WafflePolygonPour?.open) return;
     swallow(e);
     H.select([hit.id], hit.id);
     WafflePolygonPour.open({...pourBase(), polygon: hit});
@@ -1463,12 +1622,34 @@ globalThis.WafflePCBDraw = (() => {
     ctx.restore();
   }
   function ghostPad(ctx, q, pp, angle) {
-    const w = pp.w, h = pp.h; ctx.save(); ctx.translate(q[0], q[1]); ctx.rotate(angle * D2R); ctx.beginPath();
-    if (pp.shape === "rect") ctx.rect(-w / 2, -h / 2, w, h); else if (pp.shape === "roundrect" && ctx.roundRect) ctx.roundRect(-w / 2, -h / 2, w, h, Math.min(w, h) * A().padCornerRatio(pp));
-    else if (pp.shape === "octagon") { const t = Math.min(w, h) * .25; path(ctx, [[-w / 2 + t, -h / 2], [w / 2 - t, -h / 2], [w / 2, -h / 2 + t], [w / 2, h / 2 - t], [w / 2 - t, h / 2], [-w / 2 + t, h / 2], [-w / 2, h / 2 - t], [-w / 2, -h / 2 + t]], true); }
-    else if (w !== h && ctx.roundRect) ctx.roundRect(-w / 2, -h / 2, w, h, Math.min(w, h) / 2); else ctx.ellipse(0, 0, w / 2, h / 2, 0, 0, Math.PI * 2);
-    ctx.fill();
-    if (pp.drill > 0) { ctx.globalAlpha = 1; ctx.fillStyle = "#1d6d8c"; ctx.beginPath(); ctx.arc(0, 0, Math.min(pp.drill, w, h) / 2, 0, Math.PI * 2); ctx.fill(); }
+    const w = pp.w, h = pp.h; ctx.save(); ctx.translate(q[0], q[1]); ctx.rotate(angle * D2R);
+    const holeOnly = pp.holeOnly === true || (pp.drill > 0 && pp.drill >= Math.min(w, h) - 1e-5);
+    if (!holeOnly) {
+      ctx.beginPath();
+      if (pp.shape === "rect") ctx.rect(-w / 2, -h / 2, w, h); else if (pp.shape === "roundrect" && ctx.roundRect) ctx.roundRect(-w / 2, -h / 2, w, h, Math.min(w, h) * A().padCornerRatio(pp));
+      else if (pp.shape === "octagon") { const t = Math.min(w, h) * .25; path(ctx, [[-w / 2 + t, -h / 2], [w / 2 - t, -h / 2], [w / 2, -h / 2 + t], [w / 2, h / 2 - t], [w / 2 - t, h / 2], [-w / 2 + t, h / 2], [-w / 2, h / 2 - t], [-w / 2, -h / 2 + t]], true); }
+      else if (w !== h && ctx.roundRect) ctx.roundRect(-w / 2, -h / 2, w, h, Math.min(w, h) / 2); else ctx.ellipse(0, 0, w / 2, h / 2, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    if (pp.drill > 0) {
+      const drill = Math.min(pp.drill, w, h);
+      ctx.globalAlpha = 1; ctx.fillStyle = "#1d6d8c";
+      if (pp.slotLength > drill) {
+        const r = drill / 2, half = (pp.slotLength - drill) / 2;
+        ctx.save();
+        if (pp.slotAngle) ctx.rotate(pp.slotAngle * D2R);
+        ctx.beginPath();
+        ctx.arc(-half, 0, r, Math.PI / 2, Math.PI * 1.5);
+        ctx.arc(half, 0, r, -Math.PI / 2, Math.PI / 2);
+        ctx.closePath();
+        ctx.fill();
+        if (pp.plated === false) { ctx.strokeStyle = "#9c9c9c"; ctx.lineWidth = Math.max(drill * .08, .04); ctx.stroke(); }
+        ctx.restore();
+      } else {
+        ctx.beginPath(); ctx.arc(0, 0, drill / 2, 0, Math.PI * 2); ctx.fill();
+        if (pp.plated === false) { ctx.strokeStyle = "#9c9c9c"; ctx.lineWidth = Math.max(drill * .08, .04); ctx.stroke(); }
+      }
+    }
     ctx.restore();
   }
   function paint(ctx, info) {
@@ -1493,7 +1674,15 @@ globalThis.WafflePCBDraw = (() => {
   function paintSession(ctx, info, s, px) {
     const k = s.def.kind, q = cursor();
     if (k === "board") {
-      if (vdrag?.preview) { const S = globalThis.WaffleBoardShape, pts = S.flattenContour(vdrag.preview.contour); ctx.strokeStyle = "#ffd400"; ctx.lineWidth = 1.5 * px; ctx.setLineDash([5 * px, 3 * px]); path(ctx, pts, true); ctx.stroke(); ctx.setLineDash([]); }
+      if (vdrag?.preview) {
+        const S = globalThis.WaffleBoardShape, ci = vdrag.h?.ref?.contour ?? -1;
+        const target = ci >= 0 ? vdrag.preview.cutouts?.[ci] : vdrag.preview.contour;
+        if (target?.length) {
+          const pts = S.flattenContour(target);
+          ctx.strokeStyle = boardContourProblem(vdrag.shape, vdrag.preview, ci) ? "#ff3b30" : "#ffd400";
+          ctx.lineWidth = 1.5 * px; ctx.setLineDash([5 * px, 3 * px]); path(ctx, pts, true); ctx.stroke(); ctx.setLineDash([]);
+        }
+      }
       if (hover?.board && hover.type === "edge") { const S = globalThis.WaffleBoardShape, sh = S.current(H.doc()), c = hover.ref.contour < 0 ? sh.contour : sh.cutouts[hover.ref.contour], g = c?.[hover.ref.index]; if (g?.kind === "line") { ctx.strokeStyle = "#ffd400"; ctx.lineWidth = 3 * px; path(ctx, [g.a, g.b]); ctx.stroke(); } }
       return;
     }
@@ -1505,24 +1694,87 @@ globalThis.WafflePCBDraw = (() => {
       return;
     }
     if (!q) return;
-    const group = s.def.group, layer = group === "keepout" ? (prefs.keepout.layer === KEEPOUT ? KEEPOUT : prefs.keepout.layer) : group === "line" ? lineLayer() : group === "dimension" ? prefs.dimension.layer : group === "pad" ? (prefs.pad.drill > 0 ? "Multi" : prefs.pad.layer === "Multi" ? "Top" : prefs.pad.layer) : copperOpts().layer;
-    const color = group === "pour" ? ink(s.pourBase?.layer || activeCopper()) : group === "room" ? "#b07cff" : ink(layer);  // rooms.js PALETTE[0]
+    const group = s.def.group, layer = group === "keepout" ? (prefs.keepout.layer === KEEPOUT ? KEEPOUT : prefs.keepout.layer) : group === "cutout" ? cutoutLayer() : group === "line" ? lineLayer() : group === "dimension" ? prefs.dimension.layer : group === "pad" ? (prefs.pad.drill > 0 ? "Multi" : prefs.pad.layer === "Multi" ? "Top" : prefs.pad.layer) : copperOpts().layer;
+    const color = group === "pour" ? ink(s.pourBase?.layer || activeCopper()) : group === "room" ? "#b07cff" : group === "board-cutout" ? "#ff9f1a" : ink(layer);  // rooms.js PALETTE[0]
     ctx.globalAlpha = .7; ctx.strokeStyle = ctx.fillStyle = color;
     const width = group === "keepout" ? prefs.keepout.width : group === "line" ? prefs.line.width : 0;
     ctx.lineWidth = Math.max(width, 1.5 * px);
     if (k === "point") { ghostPad(ctx, q, prefs.pad, s.angle); }
     else if (k === "rect") {
-      if (s.pts.length) { const r = rectPoints(s.pts[0], q); path(ctx, r, true); ctx.globalAlpha = .45; ctx.fill(); ctx.globalAlpha = .9; ctx.lineWidth = 1.5 * px; ctx.stroke(); screenText(ctx, info, q, fmt(Math.abs(q[0] - s.pts[0][0])) + " × " + fmt(Math.abs(q[1] - s.pts[0][1]))); }
+      if (s.pts.length) {
+        const r = rectPoints(s.pts[0], q);
+        if (group === "board-cutout") {
+          const S = globalThis.WaffleBoardShape, E = globalThis.WaffleBoardShapeEditing, sh = S?.current(H.doc());
+          const bad = Math.abs(q[0] - s.pts[0][0]) >= EPS && Math.abs(q[1] - s.pts[0][1]) >= EPS && sh && E?.cutoutProblem ? !!E.cutoutProblem(sh, S.fromPolygon(r).contour) : false;
+          if (bad) ctx.strokeStyle = ctx.fillStyle = "#ff3b30";
+          path(ctx, r, true); ctx.globalAlpha = .18; ctx.fill(); ctx.globalAlpha = .9; ctx.lineWidth = 1.5 * px; ctx.setLineDash([4 * px, 3 * px]); ctx.stroke(); ctx.setLineDash([]);
+        } else {
+          path(ctx, r, true); ctx.globalAlpha = .45; ctx.fill(); ctx.globalAlpha = .9; ctx.lineWidth = 1.5 * px; ctx.stroke();
+        }
+        screenText(ctx, info, q, fmt(Math.abs(q[0] - s.pts[0][0])) + " × " + fmt(Math.abs(q[1] - s.pts[0][1])));
+      }
     } else if (k === "poly" || k === "line") {
       if (s.pts.length) {
-        const pts = [...s.pts, ...legs(s, q)], bad = k === "poly" && pts.length >= 4 && selfIntersects(pts);
-        if (bad) ctx.strokeStyle = ctx.fillStyle = "#ff3b30";
-        if (k === "poly" && pts.length >= 3) { path(ctx, pts, true); ctx.globalAlpha = .25; ctx.fill(); ctx.globalAlpha = .9; }
-        ctx.lineWidth = k === "poly" ? 1.5 * px : Math.max(width, 1.5 * px); path(ctx, pts); ctx.stroke();
-        if (k === "poly" && pts.length >= 3) { ctx.setLineDash([4 * px, 3 * px]); ctx.lineWidth = 1 * px; path(ctx, [q, s.pts[0]]); ctx.stroke(); ctx.setLineDash([]); }
-        ctx.globalAlpha = 1;
-        if (k === "poly") vertexMarks(ctx, info, s.pts, s.pts.length >= 3 && nearScreen(snapped(H.pointer()), s.pts[0], 7));
-        screenText(ctx, info, q, fmt(dist(s.pts.at(-1), q)));
+        const pts = [...s.pts, ...legs(s, q)];
+        let bad = k === "poly" ? (pts.length >= 4 && selfIntersects(pts)) : (group === "polygon-slice" && !!globalThis.WafflePolygonPour?.polylineSelfIntersects?.(pts));
+        if (group === "polygon-slice") {
+          const PP = globalThis.WafflePolygonPour, gap = prefs.slice.gap || 0;
+          if (!bad && PP?.slicePolygonPoints) {
+            const cands = sliceCandidates(s);
+            const cacheKey = gap + "|" + pts.map(p => p[0] + "," + p[1]).join(";") + "|" + cands.map(p => p.id).join(",");
+            let hitIds = s._sliceHi?.key === cacheKey ? s._sliceHi.ids : null;
+            if (!hitIds) {
+              hitIds = new Set();
+              let lx0 = Infinity, ly0 = Infinity, lx1 = -Infinity, ly1 = -Infinity;
+              for (const p of pts) { if (p[0] < lx0) lx0 = p[0]; if (p[0] > lx1) lx1 = p[0]; if (p[1] < ly0) ly0 = p[1]; if (p[1] > ly1) ly1 = p[1]; }
+              const pad = gap / 2 + 1e-4;
+              lx0 -= pad; ly0 -= pad; lx1 += pad; ly1 += pad;
+              for (const poly of cands) {
+                const outline = poly.points?.length ? poly.points : poly.outline;
+                if (!outline?.length) continue;
+                let ox0 = Infinity, oy0 = Infinity, ox1 = -Infinity, oy1 = -Infinity;
+                for (const p of outline) { if (p[0] < ox0) ox0 = p[0]; if (p[0] > ox1) ox1 = p[0]; if (p[1] < oy0) oy0 = p[1]; if (p[1] > oy1) oy1 = p[1]; }
+                if (ox1 < lx0 || ox0 > lx1 || oy1 < ly0 || oy0 > ly1) continue;
+                if (PP.slicePolygonPoints(outline, pts, gap).length > 0) hitIds.add(poly.id);
+              }
+              s._sliceHi = {key: cacheKey, ids: hitIds};
+            }
+            for (const poly of cands) {
+              if (!hitIds.has(poly.id)) continue;
+              const outline = poly.points?.length ? poly.points : poly.outline;
+              if (!outline?.length) continue;
+              const hi = poly.locked ? "#ff3b30" : "#ffd400";
+              path(ctx, outline, true);
+              ctx.globalAlpha = .16; ctx.fillStyle = hi; ctx.fill();
+              ctx.globalAlpha = .85; ctx.strokeStyle = hi; ctx.lineWidth = 2 * px; ctx.stroke();
+            }
+          }
+          if (gap > 0) {
+            ctx.globalAlpha = .22; ctx.strokeStyle = bad ? "#ff3b30" : "#ffd400"; ctx.lineWidth = gap;
+            path(ctx, pts); ctx.stroke();
+          }
+          ctx.globalAlpha = .95; ctx.strokeStyle = bad ? "#ff3b30" : "#ffd400"; ctx.lineWidth = 1.75 * px;
+          ctx.setLineDash([6 * px, 4 * px]); path(ctx, pts); ctx.stroke(); ctx.setLineDash([]);
+          ctx.globalAlpha = 1;
+          vertexMarks(ctx, info, s.pts, false);
+          screenText(ctx, info, q, fmt(dist(s.pts.at(-1), q)) + (gap > 0 ? " · gap " + fmt(gap) : ""));
+        } else {
+          if (!bad && group === "board-cutout" && pts.length >= 3) {
+            const S = globalThis.WaffleBoardShape, E = globalThis.WaffleBoardShapeEditing, sh = S?.current(H.doc()), cp = cleanPoints(pts);
+            if (cp.length >= 3 && sh && E?.cutoutProblem) bad = !!E.cutoutProblem(sh, S.fromPolygon(cp).contour);
+          }
+          if (bad) ctx.strokeStyle = ctx.fillStyle = "#ff3b30";
+          const dashed = group === "cutout" || group === "board-cutout";
+          if (k === "poly" && pts.length >= 3) { path(ctx, pts, true); ctx.globalAlpha = dashed ? .16 : .25; ctx.fill(); ctx.globalAlpha = .9; }
+          ctx.lineWidth = k === "poly" ? 1.5 * px : Math.max(width, 1.5 * px);
+          if (dashed) ctx.setLineDash([4 * px, 3 * px]);
+          path(ctx, pts); ctx.stroke();
+          if (dashed) ctx.setLineDash([]);
+          if (k === "poly" && pts.length >= 3) { ctx.setLineDash([4 * px, 3 * px]); ctx.lineWidth = 1 * px; path(ctx, [q, s.pts[0]]); ctx.stroke(); ctx.setLineDash([]); }
+          ctx.globalAlpha = 1;
+          if (k === "poly") vertexMarks(ctx, info, s.pts, s.pts.length >= 3 && nearScreen(snapped(H.pointer()), s.pts[0], 7));
+          screenText(ctx, info, q, fmt(dist(s.pts.at(-1), q)));
+        }
       }
     } else if (k.startsWith("arc")) {
       const spec = arcSpec(s, q);
@@ -1563,6 +1815,36 @@ globalThis.WafflePCBDraw = (() => {
   // properties dialog (.pcbdraw-fields) keeps its own rows.
   function field(parent, f) {
     const prop = !parent.matches?.(".pcbdraw-fields"), check = f.type === "check";
+    if (f.type === "segmented") {
+      const row = el("div", null, prop ? "ui-prop-row" : "field-row");
+      const group = el("div", null, "ui-segmented");
+      group.setAttribute("role", "group");
+      group.setAttribute("aria-label", f.label);
+      let first = null;
+      for (const [v, text] of f.values) {
+        const b = el("button", text, "ui-segment");
+        b.type = "button"; b.value = v; b.setAttribute("aria-pressed", String(v === f.value));
+        b.onclick = () => {
+          if (v === f.value) return;
+          const d = parent.ownerDocument || document;
+          const scope = parent.closest?.("#inspector, .pcbdraw-props, dialog") || parent.parentNode || d;
+          const wasFocused = d.activeElement === b;
+          f.value = v;
+          for (const btn of group.children) btn.setAttribute("aria-pressed", String(btn.value === v));
+          f.set(v);
+          H.redraw();
+          if (wasFocused && !b.isConnected) {
+            scope.querySelector?.(`[aria-label="${f.label}"] button[value="${v}"]`)?.focus?.({preventScroll: true});
+          }
+        };
+        group.append(b);
+        first ??= b;
+      }
+      const name = WaffleNavCommon.elWithAttributes("span", f.label, null, {title: f.label});
+      row.append(name, group);
+      parent.append(row);
+      return first;
+    }
     const l = el("label", null, prop ? (check ? "ui-switch-row" : "ui-prop-row") : "field-row" + (check ? " pcbdraw-check" : "")), U = A().units, u = displayUnits();
     let inp;
     if (f.type === "select") { inp = el("select"); for (const [v, t] of f.values) inp.add(new Option(t, v)); inp.value = f.value ?? ""; }
@@ -1596,22 +1878,58 @@ globalThis.WafflePCBDraw = (() => {
   }
   const layerChoices = list => list.map(l => [l, layerName(l)]);
   const cornerField=(pad,set)=>({label:"Corner radius (%)",value:r6(A().padCornerRatio(pad)*200),type:"percent",set:v=>set(v/200)});
+  const defaultSlotLength = pad => globalThis.WafflePCBAppearance.defaultSlotLength(pad);
+  function refreshToolProps() {
+    H.inspect?.();
+    if (dialog?.open && dialog._refresh) dialog._refresh();
+  }
   function toolFields(s) {
     const g = s.def.group, out = [];
     if (g === "pad") {
       const pp = prefs.pad;
+      const applyPadPref = (key, v) => {
+        const hadDrill = pp.drill > 0, hadSlot = pp.slotLength > pp.drill, prevDrill = pp.drill, prevLayer = pp.layer;
+        const next = A().padDimensions(pp, key, v);
+        pp[key] = Object.hasOwn(next, key) ? next[key] : 0;
+        pp.drill = next.drill || 0;
+        pp.layer = next.layer || "Top";
+        pp.slotLength = next.slotLength || 0;
+        pp.slotAngle = next.slotAngle || 0;
+        if (Object.hasOwn(next, "plated")) pp.plated = next.plated;
+        else if (!(pp.drill > 0)) pp.plated = true;
+        if (hadDrill !== (pp.drill > 0) || hadSlot !== (pp.slotLength > pp.drill) || prevDrill !== pp.drill || prevLayer !== pp.layer || pp[key] !== v) refreshToolProps();
+      };
       out.push({label: "Designator", value: pp.number, set: v => pp.number = v, type: "text"},
-        {label: "Shape", value: pp.shape, set: v => pp.shape = v, type: "select", values: SHAPES.map(x => [x, x[0].toUpperCase() + x.slice(1)])},
-        {label: "X size", value: pp.w, set: v => pp.w = v, type: "length", min: .001}, {label: "Y size", value: pp.h, set: v => pp.h = v, type: "length", min: .001},
-        {label: "Hole (0 = SMD)", value: pp.drill, set: v => pp.drill = v, type: "length"},
+        {label: "Shape", value: pp.shape, set: v => { pp.shape = v; refreshToolProps(); }, type: "select", values: SHAPES.map(x => [x, x[0].toUpperCase() + x.slice(1)])},
+        {label: "X size", value: pp.w, set: v => applyPadPref("w", v), type: "length", min: .001},
+        {label: "Y size", value: pp.h, set: v => applyPadPref("h", v), type: "length", min: .001},
+        {label: "Hole (0 = SMD)", value: pp.drill, set: v => applyPadPref("drill", v), type: "length"});
+      if (pp.drill > 0) {
+        const isSlot = pp.slotLength > pp.drill;
+        out.push({label: "Hole shape", value: isSlot ? "slot" : "round", type: "segmented", values: [["round", "Round"], ["slot", "Slot"]],
+          set: v => applyPadPref("slotLength", v === "slot" ? defaultSlotLength(pp) : 0)});
+        if (isSlot) {
+          out.push(
+            {label: "Slot length", value: pp.slotLength, type: "length", min: 0, set: v => applyPadPref("slotLength", v)},
+            {label: "Slot angle (°)", value: pp.slotAngle || 0, type: "number", unit: "deg", set: v => applyPadPref("slotAngle", v)}
+          );
+        }
+      }
+      out.push(
         {label: "Layer", value: pp.layer, set: v => pp.layer = v, type: "select", values: layerChoices(["Multi", ...copperLayers()])},
-        {label: "Plated", value: pp.plated, set: v => pp.plated = v, type: "check"}, {label: "Net", value: pp.net, set: v => pp.net = v, type: "net"},
-        {label: "Rotation (°)", value: s.angle, set: v => { s.angle = mod(v, 360); pp.angle = s.angle; }, type: "number",unit:"deg"});
-      if(pp.shape === "roundrect")out.push(cornerField(pp,r=>pp.roundrectRadiusRatio=r));
+        ...(pp.drill > 0 ? [{label: "Plated", value: pp.plated, set: v => pp.plated = v, type: "check"}] : []),
+        {label: "Net", value: pp.net, set: v => pp.net = v, type: "net"},
+        {label: "Rotation (°)", value: s.angle, set: v => { s.angle = mod(v, 360); pp.angle = s.angle; }, type: "number", unit: "deg"});
+      if (pp.shape === "roundrect") out.push(cornerField(pp, r => pp.roundrectRadiusRatio = r));
     } else if (g === "copper") {
       const rl = regionLayer();
       out.push({label: "Layer", value: rl, set: v => { prefs.copper.layer = v; H.inspect?.(); }, type: "select", values: layerChoices(allDrawLayers())});
       if (isCopper(rl)) out.push({label: "Net", value: prefs.copper.net, set: v => prefs.copper.net = v, type: "net"});
+    } else if (g === "cutout") {
+      out.push({label: "Layer", value: cutoutLayer(), set: v => { prefs.cutout.layer = v; H.inspect?.(); }, type: "select",
+        values: [...layerChoices(copperLayers()), ["Multi", "All copper layers"]]});
+    } else if (g === "polygon-slice") {
+      out.push({label: "Gap", value: prefs.slice.gap, set: v => { prefs.slice.gap = v; H.inspect?.(); }, type: "length", min: 0});
     } else if (g === "keepout") {
       out.push({label: "Keep-out layer", value: prefs.keepout.layer, set: v => prefs.keepout.layer = v, type: "select", values: [[KEEPOUT, "All layers (Keep-Out Layer)"], ...layerChoices(copperLayers())]});
       if (s.def.shape === "track" || s.def.shape === "arc") out.push({label: "Width", value: prefs.keepout.width, set: v => prefs.keepout.width = v, type: "length"});
@@ -1630,11 +1948,20 @@ globalThis.WafflePCBDraw = (() => {
     if (s.def.kind === "poly" || s.def.kind === "line") out.push({label: "Corner mode", value: prefs.corner, set: v => prefs.corner = v, type: "select", values: CORNERS.map(c => [c, CORNER_NAMES[c]])});
     return out;
   }
+  const renderKeepoutRestrictions = (parent, itemsOrRead, onToggle, opts) => WaffleNavCommon.renderKeepoutRestrictions(parent, itemsOrRead, onToggle, opts);
   /** Properties panel while a draw tool runs (editor inspect() hook). Returns true when shown. */
   function inspectTool(panel) {
     const s = active(); if (!s) return false;
     const sec = el("section", null, "inspect-section pcbdraw-tool"); sec.append(el("h3", s.def.title.replace(/^Place /, "")));
     for (const f of toolFields(s)) field(sec, f);
+    if (s.def.group === "keepout") {
+      renderKeepoutRestrictions(sec, prefs.keepout.restrictions ?? KEEPOUT_ALL, (key, on) => {
+        const bit = keepoutBit(key), cur = prefs.keepout.restrictions ?? KEEPOUT_ALL;
+        prefs.keepout.restrictions = on ? (cur | bit) : (cur & ~bit);
+        if (dialog?.open && dialog._refresh) dialog._refresh();
+        H.redraw();
+      }, {doc: sec.ownerDocument});
+    }
     if (s.def.group === "pour") {
       const b = el("button", "Pour the board outline…"); b.type = "button";
       globalThis.WaffleUI?.button(b, "secondary");
@@ -1650,9 +1977,24 @@ globalThis.WafflePCBDraw = (() => {
     const dlg = el("dialog", null, "ui-dialog message-dialog pcbdraw-props"); dlg.setAttribute("aria-label", s.def.title + " properties");
     dlg.append(el("h2", s.def.title, "ui-dialog-title"));
     const body = el("div", null, "pcbdraw-fields ui-dialog-body"); dlg.append(body);
-    const list = toolFields(s); let first = null;
-    for (const f of list) { const i = field(body, f); first ??= i; }
-    if (!list.length) body.append(el("p", "This tool has no properties."));
+    const fillBody = () => {
+      body.replaceChildren();
+      const list = toolFields(s); let first = null;
+      for (const f of list) { const i = field(body, f); first ??= i; }
+      if (s.def.group === "keepout") {
+        const res = renderKeepoutRestrictions(body, prefs.keepout.restrictions ?? KEEPOUT_ALL, (key, on) => {
+          const bit = keepoutBit(key), cur = prefs.keepout.restrictions ?? KEEPOUT_ALL;
+          prefs.keepout.restrictions = on ? (cur | bit) : (cur & ~bit);
+          H.inspect?.();
+          H.redraw();
+        }, {doc: body.ownerDocument});
+        first ??= res.inputs.track;
+      }
+      if (!list.length && s.def.group !== "keepout") body.append(el("p", "This tool has no properties."));
+      return first;
+    };
+    const first = fillBody();
+    dlg._refresh = fillBody;
     const ok = el("button", "Resume", "ui-button"); ok.dataset.variant = "primary"; ok.type = "button"; ok.onclick = () => dlg.close();
     const row = el("div", null, "pcbdraw-actions ui-dialog-actions"); row.append(ok); dlg.append(row);
     dlg.addEventListener("close", () => { dlg.remove(); if (dialog === dlg) dialog = null; try { H.canvas().focus(); } catch {} H.redraw(); }, {once: true});
@@ -1669,23 +2011,68 @@ globalThis.WafflePCBDraw = (() => {
       if (item.shape === "roundrect") add(cornerField(item,r=>edit(()=>{item.roundrectRadiusRatio=r;})));
       const docId=H.doc().id;
       const address=key=>({scope:"item",documentId:docId,itemId:item.id,path:[key]});
+      const applyDim=(key,v)=>{
+        const hadDrill=item.drill>0, hadSlot=item.slotLength>item.drill;
+        edit(()=>{
+          const next=A().padDimensions(item,key,v);
+          for(const f of [key,...globalThis.WafflePCBAppearance.PAD_DIM_FIELDS]) {
+            if(Object.hasOwn(next,f))item[f]=next[f];else delete item[f];
+          }
+        });
+        if(hadDrill!==(item.drill>0) || hadSlot!==(item.slotLength>item.drill)) H.inspect?.();
+      };
       for(const [key,label] of /** @type {const} */ ([["w","X size"],["h","Y size"],["drill","Hole"]])) {
         const spec=A().padNumericSpec(key);
         add({label,value:item[key] ?? 0,type:"length",min:spec.min,
           numeric:{...spec,target:address(key),locals:()=>globalThis.WaffleNumericFields.geometryLocals(item,docId)},
-          set:v=>edit(()=>{
-            const next=A().padDimensions(item,key,v);
-            for(const field of [key,"drill","layer"]) {
-              if(Object.hasOwn(next,field))item[field]=next[field];else delete item[field];
-            }
-          })});
+          set:v=>applyDim(key,v)});
+      }
+      if (item.drill > 0) {
+        const isSlot = item.slotLength > item.drill;
+        add({label: "Hole shape", value: isSlot ? "slot" : "round", type: "segmented", values: [["round", "Round"], ["slot", "Slot"]],
+          set: v => applyDim("slotLength", v === "slot" ? defaultSlotLength(item) : 0)});
+        if (isSlot) {
+          const slSpec = A().padNumericSpec("slotLength"), saSpec = A().padNumericSpec("slotAngle");
+          add({label: "Slot length", value: item.slotLength, type: "length", min: slSpec.min,
+            numeric: {...slSpec, target: address("slotLength"), locals: () => globalThis.WaffleNumericFields.geometryLocals(item, docId)},
+            set: v => applyDim("slotLength", v)});
+          add({label: "Slot angle (°)", value: item.slotAngle || 0, type: "number", unit: "deg",
+            numeric: {...saSpec, target: address("slotAngle")},
+            set: v => applyDim("slotAngle", v)});
+        }
       }
       add({label: "Layer", value: item.layer || "Multi", set: v => edit(() => item.layer = v), type: "select", values: layerChoices(["Multi", ...copperLayers()])});
       add({label: "Rotation (°)", value: item.angle || 0, set: v => edit(() => { item.angle = mod(v, 360); }), type: "number",unit:"deg",
         numeric:{...A().padNumericSpec("angle"),target:address("angle")}});
       return;
     }
-    if (item.kind === "polygon") { sec.append(el("p", "Drag vertex handles to reshape, midpoints to add a vertex, edges to move them. Double-click for pour properties.", "pcbdraw-hint")); return; }
+    if (item.kind === "polygon") {
+      if (item.cutout) {
+        add({label: "Name", value: item.name || "", set: v => edit(() => { if (v) item.name = v; else delete item.name; }), type: "text"});
+        const layers = copperLayers();
+        const opts = [...layerChoices(layers), ["Multi", "All copper layers"]];
+        if (item.layer && item.layer !== "Multi" && !layers.includes(item.layer)) opts.unshift([item.layer, layerName(item.layer)]);
+        add({label: "Layer", value: item.layer || "Top", type: "select", values: opts, set: v => {
+          if (v === item.layer) return;
+          const d = H.doc(), PP = globalThis.WafflePolygonPour;
+          try {
+            H.edit(() => {
+              const before = PP?.apply ? affectedPours(d, item, H.defs(), {project: H.project()}) : [];
+              item.layer = v;
+              const after = PP?.apply ? affectedPours(d, item, H.defs(), {project: H.project()}) : [];
+              const ids = [...new Set([...before, ...after])];
+              if (ids.length) {
+                try { PP.apply(d, H.defs(), {project: H.project(), only: ids, reuse: false}); } catch (e) { H.info("Repour failed: " + e.message); }
+              }
+            });
+          } catch (e) { H.info(e.message); }
+        }});
+        sec.append(el("p", "Drag vertex handles to reshape, midpoints to add a vertex, edges to move them.", "pcbdraw-hint"));
+        return;
+      }
+      sec.append(el("p", "Drag vertex handles to reshape, midpoints to add a vertex, edges to move them. Double-click for pour properties.", "pcbdraw-hint"));
+      return;
+    }
     // Display the former editor's fitted properties for legacy paths. Only an
     // explicit change to an arc property replaces their stored chords with a curve.
     const arc = item.arc === true ? nativeArc(arcFit(item.points)) : A().pathArc(item);
@@ -1702,6 +2089,14 @@ globalThis.WafflePCBDraw = (() => {
       add({label:"End angle (°)", value:mod(arc.end,360), set:v=>regen(()=>({end:v})), type:"number",unit:"deg"});
       add({label:"Direction", value:arc.ccw?"ccw":"cw", set:v=>regen(()=>({ccw:v==="ccw"})), type:"select", values:[["ccw","Counter-clockwise"],["cw","Clockwise"]]});
     }
+    if (isKeepout(item)) {
+      const layerVal = isCopper(item.layer) ? item.layer : KEEPOUT;
+      add({label: "Keep-out layer", value: layerVal, set: v => edit(() => { item.layer = v; if (v === KEEPOUT) delete item.keepout; else item.keepout = true; delete item.net; }), type: "select", values: [[KEEPOUT, "All layers"], ...layerChoices(copperLayers())]});
+      if (!item.fill) add({label: "Width", value: item.width || 0, set: v => edit(() => item.width = v), type: "length"});
+      renderKeepoutRestrictions(sec, [item], (key, on) => edit(() => toggleKeepoutBit([item], key, on)), {doc: sec.ownerDocument});
+      if (editable(item)) sec.append(el("p", "Drag vertex handles on the canvas to reshape.", "pcbdraw-hint"));
+      return;
+    }
     if (item.kind !== "graphic") return;
     if (item.dimension) {
       const dim = item.dimension, g = dimensionGeometry(item, {units: displayUnits()});
@@ -1717,12 +2112,8 @@ globalThis.WafflePCBDraw = (() => {
       if (dim.refs || dim.circle) WaffleNavCommon.appendPropertyRow(sec, "Associative", "follows its objects");
       return;
     }
-    if (isKeepout(item)) {
-      add({label: "Keep-out layer", value: item.layer, set: v => edit(() => { item.layer = v; if (v === KEEPOUT) delete item.keepout; else item.keepout = true; }), type: "select", values: [[KEEPOUT, "All layers"], ...layerChoices(copperLayers())]});
-    } else {
-      add({label: "Layer", value: item.layer, set: v => edit(() => { item.layer = v; if (!isCopper(v)) delete item.net; }), type: "select", values: layerChoices([...new Set([item.layer, ...allDrawLayers().filter(l => l !== KEEPOUT)])])});
-      if (isCopper(item.layer)) add({label: "Net", value: item.net || "", set: v => edit(() => { if (v) item.net = v; else delete item.net; }), type: "net"});
-    }
+    add({label: "Layer", value: item.layer, set: v => edit(() => { item.layer = v; if (!isCopper(v)) delete item.net; }), type: "select", values: layerChoices([...new Set([item.layer, ...allDrawLayers().filter(l => l !== KEEPOUT)])])});
+    if (isCopper(item.layer)) add({label: "Net", value: item.net || "", set: v => edit(() => { if (v) item.net = v; else delete item.net; }), type: "net"});
     if (!item.fill) add({label: "Width", value: item.width || 0, set: v => edit(() => item.width = v), type: "length"});
     if (editable(item)) sec.append(el("p", "Drag vertex handles on the canvas to reshape.", "pcbdraw-hint"));
   }
@@ -1746,9 +2137,108 @@ globalThis.WafflePCBDraw = (() => {
     start("room-edit-vertices", {room: room.id});
     if (session) H.info("Editing room " + room.name + ". " + prompt(session));
   }
+  function combineAction(primaryId) {
+    if (!ensureBoard()) return;
+    const PP = globalThis.WafflePolygonPour, d = H.doc();
+    if (!PP?.combinePolygons) { notifyPoly("Polygon pours are unavailable in this build."); return; }
+    const sel = H.selection?.() || [], byId = new Map(d.items.map(i => [i.id, i]));
+    const pours = sel.map(id => byId.get(id)).filter(i => i?.kind === "polygon" && !i.cutout);
+    if (pours.length < 2) { notifyPoly("Select at least two polygon pours on the same layer and net to combine."); return; }
+    if (!guardLockedIds(pours.map(p => p.id))) return;
+    const ids = pours.map(p => p.id);
+    const opts = {primaryId: primaryId && ids.includes(primaryId) ? primaryId : ids[0], project: H.project()};
+    const check = PP.combinePolygons(d, H.defs(), ids, {...opts, dryRun: true});
+    if (!check.ok) { notifyPoly(check.message, "warning"); return; }
+    let res = null;
+    try {
+      H.edit(() => { res = PP.combinePolygons(d, H.defs(), ids, opts); });
+    } catch (err) {
+      notifyPoly(err.message, "danger");
+      return;
+    }
+    if (!res?.ok) { notifyPoly(res?.message || "Could not combine polygons.", "warning"); return; }
+    if (res.resultIds?.length) H.select(res.resultIds, res.resultIds[0]);
+    notifyPoly(res.message, "success");
+    H.redraw();
+  }
+  function pickCutterAt(doc, target, point) {
+    const hit = H.hitAt?.(point);
+    if (hit?.kind === "polygon" && !hit.cutout && hit.id !== target.id && hit.layer === target.layer) return hit;
+    const PP = globalThis.WafflePolygonPour;
+    const polyPts = i => i.points?.length ? i.points : i.outline;
+    const inside = (pt, ring) => Array.isArray(ring) && ring.length >= 3 && (PP?.pointInPoly?.(pt[0], pt[1], ring) ?? -1) >= 0;
+    const sameLayer = doc.items
+      .filter(i => i.kind === "polygon" && !i.cutout && i.id !== target.id && i.layer === target.layer && inside(point, polyPts(i)))
+      .sort((a, b) => Math.abs(area(polyPts(a))) - Math.abs(area(polyPts(b))));
+    if (sameLayer.length) return sameLayer[0];
+    const otherLayer = doc.items.find(i => i.kind === "polygon" && !i.cutout && i.id !== target.id && inside(point, polyPts(i)));
+    if (otherLayer) return {wrongLayer: otherLayer.layer};
+    return null;
+  }
+  async function subtractAction(contextTargetId) {
+    if (!ensureBoard()) return;
+    const PP = globalThis.WafflePolygonPour, d = H.doc();
+    if (!PP?.subtractPolygons) { notifyPoly("Polygon pours are unavailable in this build."); return; }
+    const sel = H.selection?.() || [], byId = new Map(d.items.map(i => [i.id, i]));
+    const pours = sel.map(id => byId.get(id)).filter(i => i?.kind === "polygon" && !i.cutout);
+    if (!pours.length && contextTargetId) {
+      const ctxPour = byId.get(contextTargetId);
+      if (ctxPour?.kind === "polygon" && !ctxPour.cutout) pours.push(ctxPour);
+    }
+    if (!pours.length) { notifyPoly("Select a target polygon pour first."); return; }
+    let targetId = null, cutterIds = [];
+    if (pours.length === 1) {
+      targetId = pours[0].id;
+      if (!guardLockedIds([targetId])) return;
+      const p = await H.pickPoint("Subtract Polygons: click the cutter polygon pour on " + layerName(pours[0].layer) + ". Escape cancels.");
+      if (!p || H.doc() !== d) return;
+      const picked = pickCutterAt(d, pours[0], H.pointer?.() || p) || pickCutterAt(d, pours[0], p);
+      if (!picked) { notifyPoly("No other polygon pour at that point."); return; }
+      if (picked.wrongLayer) { notifyPoly("Polygons to subtract must be on the same copper layer.", "warning"); return; }
+      cutterIds = [picked.id];
+    } else {
+      const ids = pours.map(p => p.id);
+      targetId = contextTargetId && ids.includes(contextTargetId) ? contextTargetId : ids[0];
+      if (!guardLockedIds([targetId])) return;
+      cutterIds = ids.filter(id => id !== targetId);
+    }
+    const opts = {project: H.project()};
+    const check = PP.subtractPolygons(d, H.defs(), targetId, cutterIds, {...opts, dryRun: true});
+    if (!check.ok) {
+      if (check.reason === "locked" && check.lockedIds?.length) guardLockedIds(check.lockedIds);
+      else notifyPoly(check.message, "warning");
+      return;
+    }
+    let res = null;
+    try {
+      H.edit(() => { res = PP.subtractPolygons(d, H.defs(), targetId, cutterIds, opts); });
+    } catch (err) {
+      notifyPoly(err.message, "danger");
+      return;
+    }
+    if (!res?.ok) { notifyPoly(res?.message || "Could not subtract polygons.", "warning"); return; }
+    if (res.resultIds?.length) H.select(res.resultIds, res.resultIds[0]);
+    notifyPoly(res.message, "success");
+    H.redraw();
+  }
   function run(a) {
+    const ctxTarget = pendingContextTarget;
+    pendingContextTarget = null;
     if (a === "room-edit-vertices") { editRoom(); return; }
     if (a === "polygon-pour") { if (!ensureBoard()) return; start("pcb-polygon", {pourBase: pourBase()}); return; }
+    if (a === "polygon-combine") { combineAction(ctxTarget); return; }
+    if (a === "polygon-subtract") { subtractAction(ctxTarget); return; }
+    if (a === "polygon-slice") {
+      if (!ensureBoard()) return;
+      const extra = {};
+      if (ctxTarget) {
+        const d = H.doc(), sel = H.selection?.() || [];
+        const hasSelectedPour = sel.some(id => { const it = d.items.find(i => i.id === id); return it?.kind === "polygon" && !it.cutout; });
+        if (!hasSelectedPour && d.items.some(i => i.id === ctxTarget && i.kind === "polygon" && !i.cutout)) extra.sliceIds = [ctxTarget];
+      }
+      start("polygon-slice", extra);
+      return;
+    }
     if (a === "measure-selected") {
       if (!ensureBoard()) return;
       const m = measureSelected(H.doc(), H.selection());
@@ -1771,7 +2261,7 @@ globalThis.WafflePCBDraw = (() => {
       try { const d = H.doc(); if (d.kind === "pcb" && syncDimensions(d)) { H.view()?.invalidate?.(d); } } catch {}
     });
     host.on("selection", () => { hover = null; });
-    host.on("layer", () => { prefs.line.layer = null; prefs.copper.layer = null; });
+    host.on("layer", () => { prefs.line.layer = null; prefs.copper.layer = null; prefs.cutout.layer = null; });
     host.on("document", () => { session = null; vdrag = null; result = null; hover = null; });
     if (typeof window !== "undefined") {
       window.addEventListener("pointerdown", onPointerDown, true);
@@ -1792,14 +2282,14 @@ globalThis.WafflePCBDraw = (() => {
   const api = {
     // geometry and plans (DOM-free)
     arcPoints: projectedArc, arcFromCenter, arcFromEdge, arcThrough, arcFit, altiumAngles, fromAltium,
-    padItem, fillItem, regionItem, lineItem, arcItem, keepoutItem, dimensionItem, rectPoints, create, place,
-    isKeepout, keepoutLayers, keepoutViolations,
+    padItem, fillItem, regionItem, pourCutoutItem, lineItem, arcItem, keepoutItem, dimensionItem, rectPoints, create, place,
+    isKeepout, keepoutLayers, keepoutViolations, KEEPOUT_RESTRICTIONS, keepoutMask, toggleKeepoutBit, renderKeepoutRestrictions,
     dimensionGeometry, dimensionPoints, dimensionHit, dimensionOffset, linearDir, drawDimension, dimensionPrimitives, forExport, syncDimensions, resolveDimension, circleOf,
     itemFeatures, featureGap, measure, measureSelected,
     editable, handles, outlineProblem, modifyOutline, cleanPoints, selfIntersects, affectedPours, keepoutOutlines, drawKeepout, pourFeatures, moveVertex, insertVertex, deleteVertex, moveEdge, arcEdge,
     TOOLS, ACTIONS, prefs,
     // editor integration
-    install, drawPour, startAt(id, point, net) {
+    install, drawPour, setContextTarget(id) { pendingContextTarget = id || null; }, startAt(id, point, net) {
       if (!TOOLS[id] || !isPcb()) return;
       run(id);
       if (!active()) return;
@@ -1807,7 +2297,7 @@ globalThis.WafflePCBDraw = (() => {
       click(at, null, at);
       if (net && session) session.net = net;
       H.redraw();
-    }, inspectTool, inspectItem, touchGrips, get session() { return session; }, get result() { return result; }
+    }, inspectTool, inspectItem, openProperties, touchGrips, get session() { return session; }, get result() { return result; }
   };
   globalThis.WaffleNavCommon?.ready?.(install);
   return api;

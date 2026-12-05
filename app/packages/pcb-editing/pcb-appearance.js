@@ -333,11 +333,15 @@ globalThis.WafflePCBAppearance = (() => {
     const w=source.w??source.diameter,h=source.h??source.diameter;
     if(!(w>0&&h>0))return null;
     const {x,y,shape:raw,roundrectRadiusRatio:ratio,drill,poly}=source,angle=source.angle||0;
+    const slotLength=drill>0&&source.slotLength>drill?source.slotLength:0;
+    const slotAngle=slotLength?source.slotAngle||0:0;
+    const plated=source.plated!==false;
     const holeOnly=source.holeOnly===true||drill>=Math.min(w,h)-.00001;
     const prior=padGeometries.get(p);
     if(prior?.w===w&&prior.h===h&&prior.raw===raw&&prior.ratio===ratio&&prior.drill===drill&&prior.poly===poly&&
-        prior.x===x&&prior.y===y&&prior.angle===angle&&prior.holeOnly===holeOnly)return prior;
-    const result={...padProfile(padShape(raw,w,h),w,h,angle,source),x,y,raw,ratio,drill,holeOnly};
+        prior.x===x&&prior.y===y&&prior.angle===angle&&prior.holeOnly===holeOnly&&
+        prior.slotLength===slotLength&&prior.slotAngle===slotAngle&&prior.plated===plated)return prior;
+    const result={...padProfile(padShape(raw,w,h),w,h,angle,source),x,y,raw,ratio,drill,slotLength,slotAngle,plated,holeOnly};
     padGeometries.set(p,result);
     return result;
   }
@@ -614,7 +618,29 @@ globalThis.WafflePCBAppearance = (() => {
     workspaceGridCoarse:"Workspace Grid - Large", dim:"Dimmed Layers", origin:"Origin Marker",
     drillEdge:"Non-plated Hole Edge", padText:"Pad Numbers and Nets", marquee:"Selection Box"
   });
+  const KEEPOUT_RESTRICTIONS=Object.freeze([
+    ["track","Tracks"],["via","Vias"],["copper","Copper pours"],["smdPad","SMD pads"],["throughPad","Through-hole pads"]
+  ]);
+  const isKeepout=item=>!!item&&(item.keepout===true||item.layer==="Keepout"||/^keep-?out/i.test(item.layer||""))&&item.kind!=="part";
+  const keepoutMask=item=>{const v=item?.keepoutRestrictions;return Number.isInteger(v)&&v>=0&&v<=31?v:31;};
+  function toggleKeepoutBit(items,key,on){
+    const bit=Waffle.keepoutBits[key];
+    if(!bit)return;
+    const list=Array.isArray(items)?items:items?[items]:[];
+    for(const it of list){
+      const cur=keepoutMask(it),next=on?(cur|bit):(cur&~bit);
+      if(next===31)delete it.keepoutRestrictions;
+      else it.keepoutRestrictions=next;
+    }
+  }
+  const PAD_DIM_FIELDS=Object.freeze(["drill","layer","slotLength","slotAngle","holeOnly","plated"]);
+  function defaultSlotLength(pad){
+    const d=pad.drill>0?pad.drill:.8,span=Math.max(pad.w||0,pad.h||0);
+    const v=span-.2>d?Math.min(d*2,span-.2):d*2;
+    return Math.round(v*1e6)/1e6+0;
+  }
   return Object.freeze({sourceLabelRows,sourceLabels,annotationText,annotationVisible,partText,partTextLayers,partBounds,localBounds,placeText,textAnchors,textJustification,textMirrored,color,name,system,index,order,layerRank,displayPad,padGeometry,padPolygon,padCenter,footprintPlacement,padTurn,padDrillCore,padNet,padPlated,padCaption,padCaptionMinPx,readDefinition,retainedMirrorSource,copperInterval,copperSpan,throughSpan,partialSpan,padLayer,hasPadRows,padPlanes,boardLayer,shapeLayer,overlay,traceOpenings,curvedRegion,shapeStrokeWidth,boardStrokeWidth,onLayer,visible,ink,viaInk,footprintLayers,
+    KEEPOUT_RESTRICTIONS,isKeepout,keepoutMask,toggleKeepoutBit,PAD_DIM_FIELDS,defaultSlotLength,
     defaultColor,defaultSystem,defaultOpacity,opacity,layerOpacity,layerAlpha,setLayerOpacity,setColor,setSystem,setOpacity,reset,onChange,isCustom,
     setThemeBase,withPalette,themeLayerColors,baseSystem,isCustomSystem,themeBase:()=>({...themeBase}),group,systemNames,storageKey:STORE});
 })();

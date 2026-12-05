@@ -280,6 +280,63 @@
    "target": "annotate"
   },
   {
+   "action": "annotate-force",
+   "commands": [
+    "annotate-force"
+   ],
+   "labels": [
+    "Force Annotate All Schematics",
+    "Force annotate all schematics"
+   ],
+   "menus": [
+    "tools"
+   ],
+   "sources": [
+    "index.html",
+    "shell/commands-keymap/keymap.js"
+   ],
+   "status": "tool",
+   "target": "annotate"
+  },
+  {
+   "action": "annotate-quiet",
+   "commands": [
+    "annotate-quiet"
+   ],
+   "labels": [
+    "Annotate Schematics Quietly",
+    "Annotate schematics quietly"
+   ],
+   "menus": [
+    "tools"
+   ],
+   "sources": [
+    "index.html",
+    "shell/commands-keymap/keymap.js"
+   ],
+   "status": "tool",
+   "target": "annotate"
+  },
+  {
+   "action": "annotate-reset",
+   "commands": [
+    "annotate-reset"
+   ],
+   "labels": [
+    "Reset Schematic Designators",
+    "Reset schematic designators"
+   ],
+   "menus": [
+    "tools"
+   ],
+   "sources": [
+    "index.html",
+    "shell/commands-keymap/keymap.js"
+   ],
+   "status": "tool",
+   "target": "annotate"
+  },
+  {
    "action": "arrange-board",
    "commands": [],
    "labels": [
@@ -477,6 +534,63 @@
     "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
+  },
+  {
+   "action": "board-cutout-poly",
+   "commands": [
+    "board-cutout-poly"
+   ],
+   "labels": [
+    "Place Polygonal Cutout",
+    "Place polygonal board cutout"
+   ],
+   "menus": [
+    "design"
+   ],
+   "sources": [
+    "index.html",
+    "shell/commands-keymap/keymap.js"
+   ],
+   "status": "tool",
+   "target": "set_board_outline"
+  },
+  {
+   "action": "board-cutout-rect",
+   "commands": [
+    "board-cutout-rect"
+   ],
+   "labels": [
+    "Place Rectangular Cutout",
+    "Place rectangular board cutout"
+   ],
+   "menus": [
+    "design"
+   ],
+   "sources": [
+    "index.html",
+    "shell/commands-keymap/keymap.js"
+   ],
+   "status": "tool",
+   "target": "set_board_outline"
+  },
+  {
+   "action": "board-cutouts",
+   "commands": [
+    "board-cutouts"
+   ],
+   "labels": [
+    "Board Cutouts\u2026",
+    "Board cutouts\u2026"
+   ],
+   "menus": [
+    "design"
+   ],
+   "sources": [
+    "index.html",
+    "shell/commands-keymap/keymap.js"
+   ],
+   "status": "tool",
+   "target": "set_board_outline"
   },
   {
    "action": "board-dimensions",
@@ -6281,6 +6395,25 @@
    "target": "add_items"
   },
   {
+   "action": "pcb-pour-cutout",
+   "commands": [
+    "pcb-pour-cutout"
+   ],
+   "labels": [
+    "Polygon Pour Cutout",
+    "Place polygon pour cutout"
+   ],
+   "menus": [
+    "place"
+   ],
+   "reason": "pointer placement tool; covered by run_command add_items (and place_part, add_wire, add_net_label, add_power_port). Cutouts are polygons with cutout: true; repour with pour_polygons.",
+   "sources": [
+    "index.html",
+    "shell/commands-keymap/keymap.js"
+   ],
+   "status": "interactive"
+  },
+  {
    "action": "pcb-region",
    "commands": [
     "pcb-region"
@@ -6459,6 +6592,25 @@
    "target": "propose_planes"
   },
   {
+   "action": "polygon-combine",
+   "commands": [
+    "polygon-combine"
+   ],
+   "labels": [
+    "Combine Selected Polygons",
+    "Combine selected polygons"
+   ],
+   "menus": [
+    "tools"
+   ],
+   "reason": "interactive selection boolean merge; headless polygon outlines are edited with edit_items / delete_items and repoured with pour_polygons.",
+   "sources": [
+    "index.html",
+    "shell/commands-keymap/keymap.js"
+   ],
+   "status": "interactive"
+  },
+  {
    "action": "polygon-pour",
    "commands": [
     "polygon-pour"
@@ -6468,9 +6620,48 @@
     "Place polygon pour\u2026"
    ],
    "menus": [
-    "place"
+    "place",
+    "toolbar"
    ],
    "reason": "pointer placement tool; covered by run_command add_items (and place_part, add_wire, add_net_label, add_power_port). Pour with pour_polygons.",
+   "sources": [
+    "index.html",
+    "shell/commands-keymap/keymap.js"
+   ],
+   "status": "interactive"
+  },
+  {
+   "action": "polygon-slice",
+   "commands": [
+    "polygon-slice"
+   ],
+   "labels": [
+    "Slice Polygon Pour",
+    "Slice polygon pour"
+   ],
+   "menus": [
+    "tools"
+   ],
+   "reason": "interactive canvas polyline slice tool; headless polygon outlines are edited with edit_items / add_items and repoured with pour_polygons.",
+   "sources": [
+    "index.html",
+    "shell/commands-keymap/keymap.js"
+   ],
+   "status": "interactive"
+  },
+  {
+   "action": "polygon-subtract",
+   "commands": [
+    "polygon-subtract"
+   ],
+   "labels": [
+    "Subtract Polygons from Selected",
+    "Subtract polygons from selected"
+   ],
+   "menus": [
+    "tools"
+   ],
+   "reason": "interactive selection boolean subtraction; headless polygon outlines or cutouts are edited with edit_items / add_items and repoured with pour_polygons.",
    "sources": [
     "index.html",
     "shell/commands-keymap/keymap.js"
@@ -10853,10 +11044,10 @@
  ],
  "summary": {
   "command": 128,
-  "headless": 293,
-  "interactive": 321,
+  "headless": 299,
+  "interactive": 325,
   "missing": 0,
-  "tool": 165,
-  "total": 614
+  "tool": 171,
+  "total": 624
  }
 }

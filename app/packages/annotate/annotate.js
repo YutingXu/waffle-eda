@@ -578,5 +578,72 @@ globalThis.WaffleAnnotate=(()=>{
     globalThis.WaffleShell?.adoptDialog?.(dialog, {title:head.querySelector("h2"), body:split, actions});
     refresh("none");dialog.showModal();
   }
-  return {ORDERS,MATCHING,SCOPES,plan,prepare,apply,backAnnotation,prefixOf,location,regions,open};
+  function run(ctx,mode){
+    const spec={
+      quiet:{action:"update",boards:"*",label:"Annotate schematics quietly"},
+      force:{action:"annotate",boards:"*",label:"Force annotate all schematics"},
+      reset:{action:"reset-all",boards:null,label:"Reset schematic designators"}
+    }[mode];
+    if(!spec)throw Error("Unknown annotation mode: "+mode);
+    const project=ctx.project,sheets=project.documents.filter(d=>d.kind==="schematic");
+    const notify=(msg,kind="info")=>{ctx.info?.(msg);globalThis.WaffleToast?.show(msg,{kind});};
+    if(!sheets.some(s=>s.items.some(i=>i.kind==="part"))){
+      notify("There are no schematic components to annotate.","info");
+      return {schematic:0,board:0,locks:0,issues:[]};
+    }
+    const saved=mode==="reset"?{}:remember.get();
+    const order=ORDERS.some(o=>o.key===saved.order)?saved.order:"up-across";
+    const matching=MATCHING.some(m=>m.key===saved.matching)?saved.matching:"none";
+    const result=plan(project,{order,matching,action:spec.action});
+    const emitRan=()=>{
+      if((mode==="quiet"||mode==="force")&&typeof document!=="undefined"&&typeof CustomEvent==="function"){
+        document.dispatchEvent(new CustomEvent("atrium-annotate",{detail:{mode}}));
+      }
+    };
+    if(!result.changes.length){
+      if(mode==="quiet"){
+        if(result.duplicates.length)notify("All designators are numbered, but duplicates remain: "+result.duplicates.join(", ")+".","warn");
+        else if(result.rows.some(r=>r.locked&&pending(r.current)))notify("No unlocked unannotated designators to update.","info");
+        else notify("All schematic designators are already annotated.","info");
+      }else if(mode==="force"){
+        if(result.duplicates.length)notify("No unlocked designators changed, but duplicates remain: "+result.duplicates.join(", ")+".","warn");
+        else if(result.rows.length&&result.rows.every(r=>r.locked))notify("All schematic designators are locked.","info");
+        else notify("All schematic designators are already in order.","info");
+      }else{
+        if(result.rows.length&&result.rows.every(r=>r.locked))notify("No unlocked schematic designators to reset.","info");
+        else notify("All unlocked schematic designators are already reset.","info");
+      }
+      emitRan();
+      return {schematic:0,board:0,locks:0,issues:result.issues};
+    }
+    const fresh=prepare(project,result,{boards:spec.boards});
+    const touchedDocs=[...new Set([...fresh.schematic.map(c=>c.sheet),...fresh.board.map(r=>r.board)].filter(Boolean))];
+    let counts=null;
+    if(ctx.edit(()=>{counts=fresh.execute();},spec.label,null,{documents:touchedDocs})===false){
+      return {schematic:0,board:0,locks:0,issues:[],aborted:true};
+    }
+    if(!counts)return {schematic:0,board:0,locks:0,issues:[]};
+    const warnIssues=mode==="reset"?[]:[...result.issues,...fresh.issues];
+    const parts=[];
+    if(mode==="reset"){
+      parts.push("Reset "+counts.schematic+" schematic designator"+(counts.schematic===1?"":"s")+" to ?");
+      if(project.documents.some(d=>d.kind==="pcb"))parts.push("board footprints unchanged");
+    }else{
+      const verb=mode==="force"?"Force-annotated ":"Annotated ";
+      parts.push(verb+counts.schematic+" schematic designator"+(counts.schematic===1?"":"s"));
+      if(counts.board)parts.push("updated "+counts.board+" board footprint"+(counts.board===1?"":"s"));
+    }
+    let message=parts.join(", ")+".";
+    if(warnIssues.length)message+=" "+warnIssues.length+" note"+(warnIssues.length===1?"":"s")+" ("+warnIssues[0]+")";
+    message+=" Undo reverts.";
+    notify(message,warnIssues.length?"warn":"ok");
+    emitRan();
+    return {...counts,issues:warnIssues};
+  }
+  const workflows={
+    "annotate-quiet":{open:c=>run(c,"quiet")},
+    "annotate-force":{open:c=>run(c,"force")},
+    "annotate-reset":{open:c=>run(c,"reset")}
+  };
+  return {ORDERS,MATCHING,SCOPES,plan,prepare,apply,backAnnotation,prefixOf,location,regions,open,run,workflows};
 })();

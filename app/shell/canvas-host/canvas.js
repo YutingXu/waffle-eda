@@ -120,6 +120,14 @@ globalThis.WaffleCanvas = (() => {
     ctx.beginPath();
     ctx.arc(x, y, Math.max(0, r), 0, Math.PI * 2);
   }
+  function capsule(ctx, length, width) {
+    const r = Math.max(0, width / 2), half = Math.max(0, (length - width) / 2);
+    ctx.beginPath();
+    if (!(half > 0)) { ctx.arc(0, 0, r, 0, Math.PI * 2); return; }
+    ctx.arc(-half, 0, r, Math.PI / 2, Math.PI * 1.5);
+    ctx.arc(half, 0, r, -Math.PI / 2, Math.PI / 2);
+    ctx.closePath();
+  }
   function textAt(ctx, text, x, y, size, ink, align = "left", weight = 500, mono = false) {
     ctx.font = weight + " " + size + "px " + (mono ? monoFont : labelFont);
     ctx.textAlign = align;
@@ -160,10 +168,25 @@ globalThis.WaffleCanvas = (() => {
     }
     if (drill > 0) {
       const [dx,dy]=A.rotate([p.x-geometry.x,p.y-geometry.y],-geometry.angle);
-      circle(ctx, dx, dy, drill/2);
       // Via holes and pad holes have their own system colours.
-      ctx.fillStyle=boardView ? (p.kind==="via" ? PCB.system.hole : PCB.system.padHole) : "#f4f5f6";ctx.fill();
-      if(isHole){circle(ctx,dx,dy,drill/2);ctx.strokeStyle=PCB.system.drillEdge;ctx.lineWidth=.8/scale;ctx.stroke();}
+      const holeInk=boardView ? (p.kind==="via" ? PCB.system.hole : PCB.system.padHole) : "#f4f5f6";
+      const unplated=isHole || p.plated===false;
+      if (geometry.slotLength > drill) {
+        ctx.save();
+        ctx.translate(dx, dy);
+        // drawPart/drawBoard already applied ctx.scale(-1, 1) for mirrored parts, so
+        // local rotation aligns the capsule with Waffle.drillCore in world space.
+        const turn=(p.angle||0)-geometry.angle+(geometry.slotAngle||0);
+        if(turn)ctx.rotate(A.rad(turn));
+        capsule(ctx, geometry.slotLength, drill);
+        ctx.fillStyle=holeInk;ctx.fill();
+        if(unplated){ctx.strokeStyle=PCB.system.drillEdge;ctx.lineWidth=.8/scale;ctx.stroke();}
+        ctx.restore();
+      } else {
+        circle(ctx, dx, dy, drill/2);
+        ctx.fillStyle=holeInk;ctx.fill();
+        if(unplated){circle(ctx,dx,dy,drill/2);ctx.strokeStyle=PCB.system.drillEdge;ctx.lineWidth=.8/scale;ctx.stroke();}
+      }
     }
     if (boardView && PCB.padCaption(p,parent,geometry,scale,opts)) padText(ctx,p,geometry,scale,opts,parent,land);
     else if (!isHole && !boardView && parent && p.number && (selected || Math.min(w,h) * scale > 23)) {
@@ -438,7 +461,7 @@ globalThis.WaffleCanvas = (() => {
   // A custom land and the active-layer pad stack can both exceed the nominal pad rectangle.
   function padOverhang(p) {
     const r=(p.drill||0)*(p.tent ? .6 : .5);
-    let b=discBox(p.x,p.y,r);
+    let b=p.drill>0&&p.slotLength>p.drill?expand(A.bounds(A.drillCore(p,[p.x,p.y],p.angle||0)),r):discBox(p.x,p.y,r);
     const L=WaffleResolvedLand;
     const nominal=L.geometry(p);
     if(nominal?.poly)b=union(b,A.bounds(nominal.poly.map(q=>A.world(q,p))));
@@ -608,8 +631,12 @@ globalThis.WaffleCanvas = (() => {
       if (!exact && !(i.kind==="wire"&&schObj&&schObj.hopPath(ctx,i,doc,opts.wireHops)) && !drawItemPath(ctx,i)) return;
       if(i.fill){ctx.fillStyle=pcb?PCB.ink(boardLayer(i),i,opts,selected||lit):i.schPaint?.fill||"#ffffb0";if(exact)ctx.fill("evenodd");else ctx.fill();}
       if(stroke!==null){
+        ctx.save();
         ctx.strokeStyle = (selected || lit) ? accent : pcb ? netInk(i,opts)||PCB.ink(boardLayer(i),i,opts,false) : i.schPaint?.ink || (i.kind==="wire" ? SCH?.wire||color.wire : SCH?.body||color.ink);
-        ctx.lineWidth = Math.max(1/scale,stroke);ctx.stroke();
+        ctx.lineWidth = Math.max(1/scale,stroke);
+        if(pcb&&i.cutout)ctx.setLineDash?.([4/scale,3/scale]);
+        ctx.stroke();
+        ctx.restore();
       }
       if (selected && i.kind!=="graphic" && pcb) {
         // Altium's square edit handles.
@@ -822,7 +849,13 @@ globalThis.WaffleCanvas = (() => {
   }
   function distanceToPad(point,pad,layer,declared){
     const g=PCB.padGeometry(pad,layer,declared);
-    return g?WaffleResolvedLand.distance(g,point,[g.x,g.y]):Infinity;
+    let d=g&&!g.holeOnly?WaffleResolvedLand.distance(g,point,[g.x,g.y]):Infinity;
+    if(pad.drill>0){
+      const core=pad.slotLength>pad.drill?A.drillCore(pad,[pad.x,pad.y],pad.angle||0):null;
+      if(core?.length===2)d=Math.min(d,Math.max(0,A.nearSegment(point,core[0],core[1])-pad.drill/2));
+      else if(g?.holeOnly)d=Math.min(d,Math.max(0,gap(point,[pad.x,pad.y])-pad.drill/2));
+    }
+    return d;
   }
   function distanceToShape(p,s) {
     if(s.kind==="circle") {
@@ -933,7 +966,7 @@ globalThis.WaffleCanvas = (() => {
       }
       const box=localBox(filtered);
       const dist=Math.hypot(Math.max(box[0]-q[0],q[0]-box[2],0),Math.max(box[1]-q[1],q[1]-box[3],0));
-      if(bodyVisible && (dist<=tol||doc.kind==="pcb"&&filtered.pads?.some(p=>p.padStack||p.poly))){
+      if(bodyVisible && (dist<=tol||doc.kind==="pcb"&&filtered.pads?.some(p=>p.padStack||p.poly||p.slotLength>p.drill))){
         let nearest=Infinity;
         for(const pad of filtered.pads || [])nearest=Math.min(nearest,distanceToPad(q,pad,opts.layer||"Top",layerOf(i,pad)));
         for(const shape of filtered.shapes)if(shape.kind!=="text" || (doc.kind==="pcb"?!T:!glyphs))nearest=Math.min(nearest,distanceToShape(q,shape));
