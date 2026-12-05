@@ -259,6 +259,32 @@ async function signalCases() {
   ed.edit(() => { q.pinNets = {...q.pinNets, "2": "N3"}; }, {doc, items: [q]});
   assert.deepEqual(netlist(SG.index(doc, ed.project)), netlist(SG.index(A.clone(ed.project).documents[0], A.clone(ed.project))));
 }
+// Design Insights walks the board in slices. An edit that lands between two slices of a walk the
+// caller does not abandon leaves indexes of no one position: the next pass starts over.
+async function editDuringWalk() {
+  const B = board(rng(79), 400), ed = editor(B.project), doc = B.doc, defs = new Map(B.project.library.map(d => [d.id, d]));
+  const e = I.engine(), opts = {prefs: false, checks: ["acuteAngle"]}, real = performance.now;
+  const late = doc.items.filter(i => i.kind === "track").at(-1);
+  let clock = 0, mid = 0;
+  // A clock that moves a millisecond with every reading, so the walk yields every few objects.
+  performance.now = () => ++clock;
+  try {
+    const it = e.update(ed.project, doc, defs, {store: U}, opts);
+    let r = it.next();
+    assert.equal(r.value?.phase, "snapshot");
+    // The walk has not reached the last track yet: it is indexed as the edit leaves it.
+    ed.edit(() => { late.net = "DURING"; late.points = late.points.map(q => [q[0] + 20, q[1]]); }, {doc, items: [late]});
+    while (!r.done) { r = it.next(); mid++; }
+    assert.ok(mid > 3, "the walk was in slices");
+  } finally { performance.now = real; }
+  ed.edit(() => { late.net = "AFTER"; late.points = late.points.map(q => [q[0] - 9, q[1] + 6]); }, {doc, items: [late]});
+  const res = drain(e.update(ed.project, doc, defs, {store: U}, opts)), fresh = I.engine();
+  assert.equal(res.mode + " " + res.why, "full journal", "the pass after an interrupted walk starts over");
+  drain(fresh.update(ed.project, doc, defs, null, opts));
+  assert.deepEqual(insightsState(e.state(doc.id)), insightsState(fresh.state(doc.id)));
+  ed.edit(() => { late.net = "N1"; }, {doc, items: [late]});
+  assert.equal(drain(e.update(ed.project, doc, defs, {store: U}, opts)).mode, "incremental", "and the one after reads the journal again");
+}
 // The edited objects are read from the journal once, whichever reader comes first.
 async function oneReading() {
   const B = board(rng(78), 300), ed = editor(B.project), doc = B.doc, defs = new Map(B.project.library.map(d => [d.id, d]));
@@ -290,6 +316,7 @@ async function oneReading() {
     await run("nets of their own", 140, {seed: 21, checks: light, script: comeAndGo});
   });
   await test("signals: a move is no change, and an unrecorded edit is taken up", signalCases);
+  await test("an edit that lands while Design Insights walks the board", editDuringWalk);
   await test("the edited objects are read once for every reader", oneReading);
   console.log(passed + " change summary reader tests passed");
 })().catch(e => { console.error(e); process.exitCode = 1; });
