@@ -822,15 +822,17 @@
   function disclosure(parent,title,build) {
     const details=el("details",null,"inspector-disclosure"),summary=el("summary",title,"ui-disclosure-marker"),body=el("div",null,"inspector-disclosure-body");summary.dataset.t=title;
     const collapse=el("div",null,"ui-collapse"),content=el("div",null,"ui-collapse-content");content.append(body);collapse.append(content);
+    // Whether a disclosure is open is remembered for each object: the key names the document, the object and
+    // the title. The element carries the document and the title; the object is the one shown now.
     let key=doc().id+"/"+(selected||"document")+"/"+title,populated=false;
-    details.dataset.disclosureKey=key;
+    details.dataset.disclosureKey=doc().id+"/"+title;details._key=()=>key;
     function populate(){if(!populated){build(body);populated=details._built=true;}}
     details.append(summary,collapse);details.open=expanded.has(key);if(details.open)populate();
     details.ontoggle=()=>{if(!details.isConnected)return;if(details.open){expanded.add(key);populate();}else expanded.delete(key);};
     // A form shown for another object (showForm): the disclosure is that object's, under the title it has
     // for it, and open when the user left that object's open.
-    details._retitle=text=>{if(text!==title){title=text;summary.textContent=text;summary.dataset.t=text;}};
-    details._rekey=()=>{key=doc().id+"/"+(selected||"document")+"/"+title;details.dataset.disclosureKey=key;if(expanded.has(key)&&!details.open){details.open=true;populate();}};
+    details._retitle=text=>{if(text!==title){title=text;summary.textContent=text;summary.dataset.t=text;details.dataset.disclosureKey=doc().id+"/"+title;}};
+    details._rekey=()=>{key=doc().id+"/"+(selected||"document")+"/"+title;if(expanded.has(key)&&!details.open){details.open=true;populate();}};
     formBuilding?.folds.push(details);
     parent.append(details);return details;
   }
@@ -1103,7 +1105,7 @@
     // The modules that build parts of the panel: one that arrives later adds its rows at the next build.
     pcbEdit,globalThis.WafflePCBSelectionInspector,globalThis.WaffleViaStack,globalThis.WafflePartInspector,globalThis.WaffleSupportPlace,globalThis.WafflePCBDraw,
     globalThis.WafflePCBText,globalThis.WaffleSchObjects,globalThis.WaffleLength,globalThis.WaffleViaFence,globalThis.WaffleDocumentInspector,globalThis.WaffleRules,globalThis.WaffleStackup,
-    globalThis.WaffleSchObjectInspector,globalThis.WaffleMultichannel,globalThis.WaffleLibraryStore,globalThis.WaffleGenericPartsUI];
+    globalThis.WaffleSchObjectInspector,globalThis.WaffleMultichannel,globalThis.WaffleLibraryStore,globalThis.WaffleGenericPartsUI,globalThis.WafflePCBTextInspector];
   function selectionStamp(d){
     const E=globalThis.WaffleEditSummary;
     if(!E||!pcb()||tool!=="select"||!selectedIds.size||globalThis.WafflePCBDraw?.session)return null;
@@ -1209,7 +1211,7 @@
   function inspectBody(panel){
     // A lazy extension or selection refresh can rebuild the panel before the browser's toggle event.
     for(const details of panel.querySelectorAll("details[data-disclosure-key]")){
-      const key=details.dataset.disclosureKey;
+      const key=details._key();
       if(details.open)expanded.add(key);else expanded.delete(key);
       details.ontoggle=null;
     }
@@ -1244,7 +1246,7 @@
       // elsewhere say the same for themselves (bound): one that says nothing ends the form's keeping.
       const titleOf=i=>i.kind==="part"?i.ref:globalThis.WaffleSchObjects?.isFrame(i)?"Frame":i.calculation?"Calculation":propLabel[i.kind]||"Object";
       const board=pcb()&&item.kind==="part",title=titleOf(item);
-      const formed=pcb()&&(item.kind==="via"||item.kind==="track"||board)&&!item.calculation,placed="x" in item,arc=!!A.pathArc(item),whatNext=[];
+      const formed=pcb()&&(item.kind==="via"||item.kind==="track"||item.kind==="graphic"||item.kind==="polygon"||item.kind==="label"||board)&&!item.calculation,placed="x" in item,arc=!!A.pathArc(item),whatNext=[];
       let def=defs.get(item.def);
       if(formBuilding){
         if(formed)formBuilding.binders.push({free:"*",can:next=>!next.calculation&&("x" in next)===placed&&!!A.pathArc(next)===arc&&(board?!!defs.get(next.def):titleOf(next)===title),
@@ -1326,8 +1328,8 @@
         if(item.kind==="part")bound(()=>WaffleSchObjects.partParameters(panel,item,def,{...schCtx(editItem),linked:()=>linkedParts,place:node=>group("Web links",node),displace:()=>{delete at["Web links"];}}));
         else if(!pcb()&&WaffleSchObjects.KINDS.has(item.kind))WaffleSchObjects.inspector(s,item,schCtx(editItem));
       }else if(board&&formBuilding)formBuilding.ok=false;
-      if(item.kind==="label"&&pcb()&&globalThis.WafflePCBText)WafflePCBText.inspector(s,item,fn=>editItem(()=>fn(item)),unit(),{info});
-      else if(item.kind==="label"||item.kind==="netlabel")field(s,"Text",item.text,v=>editItem(()=>{item.text=v;if(item.autoName)delete item.autoName;}));
+      if(item.kind==="label"&&pcb()&&globalThis.WafflePCBText)bound(()=>WafflePCBText.inspector(s,item,fn=>editItem(()=>fn(item)),unit(),{info}));
+      else if(item.kind==="label"||item.kind==="netlabel"){if(formBuilding)formBuilding.ok=false;field(s,"Text",item.text,v=>editItem(()=>{item.text=v;if(item.autoName)delete item.autoName;}));}
       if(!pcb())globalThis.WaffleSchObjects?.directives?.(s,item,schCtx(editItem));
       if("x" in item){
         const p=group("Placement");

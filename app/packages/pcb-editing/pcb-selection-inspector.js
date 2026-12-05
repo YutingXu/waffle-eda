@@ -49,10 +49,13 @@ globalThis.WafflePCBSelectionInspector = (() => {
         }
         row.append(el("span", "Side"), sides); at.append(row);
       }
-      // The form serves the next via, track or part (Properties in editor.js, showForm): the switch and the side
-      // then show that object and act on it. A part without a footprint has no side: a form of its own.
+      // The form serves the next object of its kind (Properties in editor.js, showForm): the switch and the side
+      // then show that object and act on it. A part without a footprint has no side: a form of its own. A
+      // graphic, a polygon and a text bring only the switch, keep-out or not; a keep-out drawn as a track has
+      // rows that a track has not, and a pad has rows of its own below: those are built for each object.
       const own = [item], lock = item.kind !== "track" || isKeepout(item) ? lockToggle(at, own) : null;
-      if (item.kind === "via" || item.kind === "part" || item.kind === "track" && !isKeepout(item)) ui.rebinds?.({free: "*", can: next => !isKeepout(next) && !unionOf(next) && footprint(next) === placed,
+      const drawn = item.kind === "graphic" || item.kind === "polygon" || item.kind === "label";
+      if (drawn || item.kind === "via" || item.kind === "part" || item.kind === "track" && !isKeepout(item)) ui.rebinds?.({free: "*", can: next => (drawn || !isKeepout(next)) && !unionOf(next) && footprint(next) === placed,
         to(next) {
           item = own[0] = next;
           if (lock) { lock.checked = isLocked(next); lock.indeterminate = false; }
