@@ -487,7 +487,8 @@ module.exports = async function propertiesKeep(browser) {
         const b = await __to(["fp9"]); out.again = b.state === b.stateAfresh && section().classList.contains("collapsed");
         section().querySelector(".section-toggle").click(); await __quiet();
         // The Parameters of one part are opened: for another part they are closed, for this one open again.
-        h.select(["fp8"]); h.flushChrome(); await __quiet(); h.select(["fp2"]); h.flushChrome(); await __quiet();
+        // (The form is built for the first part and taken over by the second: its disclosures were made for the first.)
+        h.select(["fp8"]); h.flushChrome(); h.inspect(); await __quiet(); const form = section(); h.select(["fp2"]); h.flushChrome(); out.taken = section() === form; await __quiet();
         const fold = () => [...panel.querySelectorAll("details")].find(x => x.querySelector("summary")?.textContent.startsWith("Parameters"));
         fold().open = true; fold().dispatchEvent(new Event("toggle")); await __quiet();
         out.grid = fold().querySelectorAll(".sch-param-name").length;
@@ -497,7 +498,7 @@ module.exports = async function propertiesKeep(browser) {
         fold().open = false; fold().dispatchEvent(new Event("toggle")); await __quiet(); h.select([]); h.flushChrome(); await __quiet();
         return out;
       });
-      assert.deepEqual(r, {collapsed: true, other: true, again: true, grid: 2, closed: true, served: true, opened: true}, "collapsed sections and open disclosures follow the part shown");
+      assert.deepEqual(r, {collapsed: true, other: true, again: true, taken: true, grid: 2, closed: true, served: true, opened: true}, "collapsed sections and open disclosures follow the part shown");
 
       // The symbol of a part changes on the sheet while the form waits: it is not put back.
       r = await run(async () => {
@@ -567,6 +568,8 @@ module.exports = async function propertiesKeep(browser) {
           g("fg5", "Mechanical", [[2, 22], [4, 22]], {width: .3}), g("fg6", "Silk", [], arc(11, 20)), g("fg7", "Top", [], {...arc(14, 20), net: nets[0]}),
           g("fg8", "Keepout", [[2, 23], [4, 23]]), g("fg9", "Top", square(10, 23), {fill: true, closed: true, keepout: true, keepoutRestrictions: 3}), g("fg10", "Keepout", [[2, 24], [5, 24]], {width: .4}),
           g("fg11", "Silk", square(12, 23), {closed: true}), g("fg12", "Fixture notes", [[2, 25], [4, 25]]), g("fg13", "Bottom silk", [[2, 26], [4, 26]], {locked: true}),
+          g("fg14", "Silk", Waffle.arcProjection({kind: "arc", c: [17, 20], r: 1, start: 0, end: 90, ccw: true}, 5), {arc: true}),   // a curve of an older file: chords marked as an arc
+          g("fg15", "Bottom", [[2, 27], [5, 27]], {keepout: true, keepoutRestrictions: 5}),                                         // a keep-out on one copper layer, for tracks and pours only
           {id: "fq1", kind: "polygon", layer: "Top", net: nets[0], closed: true, points: square(20, 20), name: "Pour A"}, {id: "fq2", kind: "polygon", layer: "Bottom", net: nets[1], closed: true, points: square(22, 20), locked: true},
           {id: "fq3", kind: "polygon", layer: "Top", cutout: true, closed: true, points: square(20, 22), name: "Cut A"}, {id: "fq4", kind: "polygon", layer: "Multi", cutout: true, closed: true, points: square(22, 22)},
           {id: "fq5", kind: "polygon", layer: "Fixture notes", cutout: true, closed: true, points: square(24, 22)},
@@ -579,7 +582,7 @@ module.exports = async function propertiesKeep(browser) {
         h.select([]); h.flushChrome(); await __quiet();
         return {nets: nets.slice(0, 2), dim: !!dim, arc: !!Waffle.pathArc(items.find(i => i.id === "fg6")), keepout: items.filter(i => WafflePCBAppearance.isKeepout(i)).map(i => i.id).join()};
       });
-      assert.equal(made.arc, true, "the test's curve is a curve"); assert.equal(made.keepout, "fg8,fg9,fg10", "the test's keep-outs are keep-outs");
+      assert.equal(made.arc, true, "the test's curve is a curve"); assert.equal(made.keepout, "fg8,fg9,fg10,fg15", "the test's keep-outs are keep-outs");
       await to(["fg1"], null, "a line on the silkscreen");
       let r = await to(["fg2"], true, "a line on copper with a net: the form stays");
       assert.ok(r.shown.includes("<INPUT Net=" + made.nets[0] + ">") && r.shown.includes("<SELECT Layer=Top>"), "and shows its layer and its net");
@@ -596,8 +599,15 @@ module.exports = async function propertiesKeep(browser) {
       r = await to(["fg7"], true, "a curve on copper: the curves' form stays");
       assert.ok(r.shown.includes("<INPUT Net=" + made.nets[0] + ">"), "and shows its net");
       await to(["fg1"], true, "the lines' form is put back after the curves");
+      r = await to(["fg14"], false, "chords marked as a curve in an older file have the curve's fields: a form of their own");
+      assert.ok(r.shown.includes("Radius"), "with the radius fitted to them");
+      await to(["fg5"], true, "and the lines' form is put back after it");
       await to(["fg8"], false, "a keep-out line: a form of its own");
       r = await to(["fg10"], true, "another keep-out line: the form stays");
+      r = await to(["fg15"], true, "a keep-out line on one copper layer, for tracks and pours only: the form stays");
+      assert.ok(r.shown.includes("<SELECT Keep-out layer=Bottom>"), "and shows its layer");
+      r = await run(() => [...document.querySelectorAll("#inspector [data-keepout-restriction]")].map(i => i.dataset.keepoutRestriction + "=" + i.checked).join());
+      assert.ok(/=true/.test(r) && /=false/.test(r), "and what it keeps out: " + r);
       await to(["fg9"], false, "a filled keep-out on one layer: a form of its own");
       await to(["fg8"], true, "and the keep-out lines' form is put back");
       if (made.dim) { await to(["fgd"], false, "a dimension is built"); await to(["fg2"], true, "and the lines' form is put back after it"); }
@@ -685,6 +695,41 @@ module.exports = async function propertiesKeep(browser) {
       assert.deepEqual(r.bad, [], "a random walk over drawn objects reads as built afresh at every step");
       assert.ok(r.kept > r.steps / 2, "and most steps kept what was shown (" + r.kept + " of " + r.steps + ")");
       await run(async () => { const h = WaffleNavHost, d = h.doc(); h.select([]); h.flushChrome(); const gone = d.items.filter(i => /^f[gqx]\w+$/.test(i.id)); h.edit(() => { d.items = d.items.filter(i => !gone.includes(i)); }, "Remove", gone); await __quiet(); });
+    }
+
+    // A board of thousands of objects (the journal keeps a long list differently, and the kept answers follow
+    // it through its index): a walk over vias, parts and graphics among them, with edits between.
+    {
+      const r = await run(async () => {
+        const h = WaffleNavHost, d = h.doc(), parts = d.items.filter(i => i.kind === "part"), added = [];
+        for (let k = 0; k < 2400; k++) added.push({id: "big-v" + k, kind: "via", x: 60 + k % 60, y: 60 + Math.floor(k / 60), net: k % 3 ? "BIG" + k % 7 : "", layer: "Multi", diameter: .6, drill: .3});
+        for (let k = 0; k < 600; k++) { const p = {...structuredClone(parts[k % parts.length]), id: "big-p" + k, ref: "B" + k, x: 60 + (k % 30) * 4, y: 120 + Math.floor(k / 30) * 4}; if (k % 4 === 0) delete p.link; if (k % 5 === 0) p.locked = true; added.push(p); }
+        for (let k = 0; k < 600; k++) added.push({id: "big-g" + k, kind: "graphic", layer: ["Top", "Bottom", "Silk", "Mechanical"][k % 4], width: .15,
+          points: k % 3 ? [[60 + k * .2, 220], [60.1 + k * .2, 221]] : [[60 + k * .2, 222], [60.1 + k * .2, 222], [60.1 + k * .2, 223]], ...(k % 3 ? {} : {fill: true, closed: true}), ...(k % 4 < 2 && k % 5 ? {net: "BIG" + k % 7} : {})});
+        h.select([]); h.flushChrome();
+        h.edit(() => { d.items.push(...added); }, "Add many", added); h.flushChrome(); await __quiet();
+        let seed = 20261208; const rnd = n => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };
+        const bad = []; let kept = 0, steps = 0;
+        for (let k = 0; k < 90 && bad.length < 3; k++) {
+          const what = rnd(10), o = added[rnd(added.length)], next = added[rnd(added.length)];
+          const edit = (fn, label) => { h.edit(fn, label, [o]); h.flushChrome(); };
+          if (what === 0) edit(() => { if (o.points) o.points = o.points.map(p => [p[0] + .05, p[1]]); else { o.x += .25; o.y += .25; } }, "Move");
+          else if (what === 1 && o.kind !== "part") edit(() => { if (o.net) delete o.net; else o.net = "BIGWALK"; if (o.kind === "via") o.net ||= ""; }, "Net");
+          else if (what === 2) edit(() => { if (o.locked) delete o.locked; else o.locked = true; }, "Lock");
+          else if (what === 3 && o.kind === "part") edit(() => { o.ref = o.ref + "x"; o.value = "1 kΩ"; }, "Rename");
+          else if (what === 4 && o.kind === "graphic") edit(() => { o.layer = ["Top", "Bottom", "Silk"][rnd(3)]; if (o.layer === "Silk") delete o.net; }, "Layer");
+          else if (what === 5) { const gone = added.splice(rnd(added.length), 1)[0]; if (gone !== next) { h.edit(() => { d.items.splice(d.items.indexOf(gone), 1); }, "Remove", [gone]); h.flushChrome(); } else added.push(gone); }
+          const r = await __to(what === 6 ? [] : [next.id]); steps++; if (r.kept) kept++;
+          for (const [x, y] of [[r.shown, r.afresh], [r.state, r.stateAfresh]]) if (x !== y) { const a = x.split("|"), b = y.split("|"), at = a.findIndex((v, i) => v !== b[i]); bad.push(k + " (" + what + ", then " + next.id + "): kept “" + a.slice(Math.max(0, at - 1), at + 2).join(" | ") + "”, afresh “" + b.slice(Math.max(0, at - 1), at + 2).join(" | ") + "”"); }
+          if (r.told !== r.toldAfresh) bad.push(k + ": canvas description “" + r.told + "”, afresh “" + r.toldAfresh + "”");
+        }
+        h.select([]); h.flushChrome();
+        h.edit(() => { const gone = new Set(added); d.items = d.items.filter(i => !gone.has(i)); }, "Remove many", added); await __quiet();
+        return {bad, kept, steps, objects: added.length, missed: WaffleUndoStore.stats?.().missed ?? 0};
+      });
+      assert.deepEqual(r.bad, [], "a random walk on a board of thousands reads as built afresh at every step");
+      assert.ok(r.kept > r.steps / 2, "and most steps kept what was shown (" + r.kept + " of " + r.steps + ")");
+      assert.equal(r.missed, 0, "the journal missed nothing");
     }
 
     // The filter section: one node while it would be built the same, a new one when a filter changes.
