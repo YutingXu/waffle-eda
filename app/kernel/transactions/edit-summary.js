@@ -7,6 +7,8 @@
 //   S = WaffleEditSummary.of(doc, cursor, {store, defs, project})
 //     cursor   S.cursor of the consumer's last pass (or WaffleEditSummary.cursor(doc, env) for a
 //              first one); a bare journal position works too, but then S.outside is not known
+//     defs     the definitions an object's boxes are read with; a consumer that reads no boxes
+//              leaves them out
 //     null     the journal cannot say (a gap, too many items, an unrecorded edit): redo everything
 //   S.from, S.to      journal positions
 //   S.cursor          pass it back next time
@@ -233,7 +235,9 @@ globalThis.WaffleEditSummary = (() => {
     const before = typeof from === "number" ? null : from.stamp;
     let list = memo.get(doc);
     if (!list) memo.set(doc, list = []);
-    const hit = list.find(e => e.store === store && e.project === project && e.defs === defs && e.from === since && e.to === to && e.stamp === stamp?.text && e.before === before?.text);
+    // A reader that gives no definitions reads no boxes, and shares a summary made with any.
+    const any = env.defs === undefined;
+    const hit = list.find(e => e.store === store && e.project === project && (any || e.defs === defs) && e.from === since && e.to === to && e.stamp === stamp?.text && e.before === before?.text);
     if (hit) { stats.shared++; return hit.summary; }
     const read = store.recordedSides(doc, since, env.limit ?? 8192);
     if (!read?.sides || read.seq !== to) return null;

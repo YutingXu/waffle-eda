@@ -394,13 +394,14 @@ globalThis.WaffleInsights = (() => {
         if ((++n & 15) === 0 && due()) { yield {phase: "snapshot"}; paced = now(); }
       }
     }
-    // updates: [id, the object as it was (the summary's side) or null, {nets, box, item} as it is or null].
-    // An object leaves the indexes by its nets and box as they were, which the journal holds.
+    // updates: [id, the object as it was (the summary's side) or null, its box then, {nets, box, item} as it is or null].
+    // An object leaves the indexes by its nets as they were, which the journal holds, and by the
+    // box the engine indexed it with (the summary's, kept in st.boxes).
     // An object that is indexed again goes to the end of its nets' lists. Those nets are noted
     // (st.unordered), and their lists are put back in document order when they are read.
     function commit(st, updates) {
-      for (const [id, was, next] of updates) {
-        if (was) index(st, id, was.nets, was.box(BOX), false);
+      for (const [id, was, wasBox, next] of updates) {
+        if (was) index(st, id, was.nets, wasBox, false);
         if (next) { st.boxes.set(id, next.box); st.live.set(id, next.item); index(st, id, next.nets, next.box, true); for (const n of next.nets) if (n) (st.unordered ??= new Set()).add(n); }
         else { st.boxes.delete(id); st.live.delete(id); }
       }
@@ -475,12 +476,13 @@ globalThis.WaffleInsights = (() => {
         if (S.objects.size > Math.max(400, doc.items.length * .25)) { full = true; why = "large edit"; }
         else {
           // Each side's nets, box and kind are read now, while the journal stands where the summary ends.
-          const note = x => { const b = x.box(BOX); for (const n of x.nets) if (n) nets.add(n); if (b) boxes.push(b); kinds.add(x.kind); return b; };
+          // The box of an object as it was is the one it is indexed with.
+          const note = (x, b) => { for (const n of x.nets) if (n) nets.add(n); if (b) boxes.push(b); kinds.add(x.kind); return b; };
           for (const [id, o] of S.objects) {
             dirty.add(id);
             edits.push({id, was: o.was, now: o.now});
-            if (o.was) note(o.was);
-            updates.push([id, o.was, o.now ? {nets: o.now.nets, box: note(o.now), item: S.items.get(id)} : null]);
+            const wasBox = o.was ? note(o.was, st.boxes.get(id)) : null;
+            updates.push([id, o.was, wasBox, o.now ? {nets: o.now.nets, box: note(o.now, o.now.box(BOX)), item: S.items.get(id)} : null]);
           }
         }
       }
@@ -515,7 +517,7 @@ globalThis.WaffleInsights = (() => {
       // A stopped iterator must not publish partial check results.
       if (!full) st = {...st, cache:new Map(st.cache), owed:new Set(st.owed || [])};
       else st.owed = new Set();
-      const v = views(st, full ? new Map() : new Map(updates.map(([id, , next]) => [id, next])), doc);
+      const v = views(st, full ? new Map() : new Map(updates.map(([id, , , next]) => [id, next])), doc);
       const ctx = context(project, doc, defs, {...opts, memo: st.memo, sheetMemo, due, ...v});
       const change = {edits, dirty, kinds, copper: refill};
       if (boxes && boxes.length > 24) boxes = [boxes.reduce((u, b) => union(u, b), null)];

@@ -272,7 +272,8 @@ globalThis.WaffleDRCFixes = (() => {
     }
     const overlaps = (a, b) => !!a && !!b && a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1];
     // The copper objects of the board: id → {item, box}, each under its nets (st.members) and in the grid.
-    // An object joins with its nets and box as they are, and leaves with them as they were.
+    // An object joins with its nets and box as they are. It leaves with its nets as they were, which
+    // the journal holds, and with the box it joined with.
     function index(id, item, nets, box) {
       st.items.set(id, {item, box});
       for (const n of nets) { let m = st.members.get(n); if (!m) st.members.set(n, m = new Set()); m.add(id); }
@@ -354,7 +355,7 @@ globalThis.WaffleDRCFixes = (() => {
         for (const [id, o] of S.objects) {
           const was = o.was, live = o.now ? S.items.get(id) : null;
           const wasNets = was ? copperNets(was.item, was.nets) : NONE, nowNets = live ? copperNets(live, o.now.nets) : NONE;
-          const wasBox = wasNets.length ? reachBox(was.box()) : null, nowBox = nowNets.length ? reachBox(o.now.box()) : null;
+          const wasBox = wasNets.length ? st.items.get(id)?.box ?? null : null, nowBox = nowNets.length ? reachBox(o.now.box()) : null;
           if (wasNets.length) unindex(id, wasNets, wasBox);
           if (nowNets.length) index(id, live, nowNets, nowBox);
           if (was?.kind === "track" || live?.kind === "track") st.byTrack.delete(id);

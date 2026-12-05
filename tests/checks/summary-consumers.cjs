@@ -296,7 +296,7 @@ async function oneReading() {
     ed.edit(() => { if (o.points) o.points = o.points.map(q => [q[0] + .1, q[1]]); else o.x += .1; }, {doc, items: [o]});
     const before = E.stats(); await all(); const after = E.stats();
     assert.equal(after.parses - before.parses, 1, "a moved " + kind + " is read from the journal once for the four readers");
-    assert.ok(after.summaries - before.summaries <= 2, "a moved " + kind + ": the readers that hold the same definitions share one summary");
+    assert.equal(after.summaries - before.summaries, 1, "a moved " + kind + " makes one summary: readers with the same definitions, and the one that reads no boxes, share it");
   }
 }
 
