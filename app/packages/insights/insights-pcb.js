@@ -386,7 +386,7 @@ globalThis.WaffleInsightsPCB = (() => {
   // What the return path of other nets reads of an object (as si.js takes them up): a via or a
   // plated hole stitches planes ("hole"), a capacitor joins two of them ({cap: its origin}), a
   // polygon or a filled shape is reference copper as drawn ("polygon:<layer>", "fill:<layer>").
-  function returnRemember(i, defs) {
+  function returnRole(i, defs) {
     if (i.kind === "via") return "hole";
     if (i.kind === "pad") return i.drill > 0 && i.plated !== false ? "hole" : null;
     if (i.kind === "part") {
@@ -427,18 +427,20 @@ globalThis.WaffleInsightsPCB = (() => {
       const polygon = ctx.byId.get(id), box = polygon && ctx.boxOf(polygon);
       if (box) boxes.push(box);
     }
-    const drawn = x => { const role = x?.kept?.returnPlane; return typeof role === "string" && (role.startsWith("polygon:") || role.startsWith("fill:")) ? role : null; };
-    const isCutoutRole = x => { const role = x?.kept?.returnPlane; return typeof role === "string" && role.startsWith("cutout:"); };
+    // What each side of an edit is to the return path: of the object as it was (the journal's value of it) and as it is.
+    const roleOf = x => x ? returnRole(x.item, ctx.defs) : null;
+    const drawn = role => typeof role === "string" && (role.startsWith("polygon:") || role.startsWith("fill:")) ? role : null;
     const added = new Map(); // layer → drawn copper objects it gained (lost: negative)
     for (const e of change.edits) {
+      const roles = [roleOf(e.was), roleOf(e.now)];
       for (const x of [e.was, e.now]) {
-        const role = x?.kept?.returnPlane;
+        const role = roles[x === e.was ? 0 : 1], box = x?.box("extent");
         if (role?.cap) { const [px, py] = role.cap; boxes.push([px - far, py - far, px + far, py + far]); }
-        else if (!x?.box) continue;
-        else if (role === "hole") boxes.push(grow(x.box, near));
-        else if (isCutoutRole(x) || (drawn(x) && (x.kind !== "polygon" || !(x === e.was ? pouredWas : pouredNow).has(e.id)))) boxes.push(x.box);
+        else if (!box) continue;
+        else if (role === "hole") boxes.push(grow(box, near));
+        else if (typeof role === "string" && role.startsWith("cutout:") || (drawn(role) && (x.kind !== "polygon" || !(x === e.was ? pouredWas : pouredNow).has(e.id)))) boxes.push(box);
       }
-      const a = drawn(e.was), b = drawn(e.now);
+      const a = drawn(roles[0]), b = drawn(roles[1]);
       if (a === b) continue;
       if (a) { const l = a.slice(a.indexOf(":") + 1); added.set(l, (added.get(l) || 0) - 1); }
       if (b) { const l = b.slice(b.indexOf(":") + 1); added.set(l, (added.get(l) || 0) + 1); }
@@ -446,7 +448,7 @@ globalThis.WaffleInsightsPCB = (() => {
     for (const [layer, n] of added) {
       if (stored.some(r => r.layer === layer)) continue; // the layer has poured copper either way
       let count = 0;
-      for (const i of ctx.doc.items) { const role = returnRemember(i, ctx.defs); if (typeof role === "string" && role.endsWith(":" + layer)) count++; }
+      for (const i of ctx.doc.items) { const role = returnRole(i, ctx.defs); if (typeof role === "string" && role.endsWith(":" + layer)) count++; }
       if (!count !== !(count - n)) return null;
     }
     const nets = new Set();
@@ -763,7 +765,7 @@ globalThis.WaffleInsightsPCB = (() => {
   const XT_REACH = 2.01;
   function xtalkAlsoNets(ctx, change) {
     const boxes = [], nets = new Set();
-    for (const e of change.edits) for (const x of [e.was, e.now]) if (x?.kind === "track" && x.box) boxes.push(ctx.grow(x.box, XT_REACH));
+    for (const e of change.edits) for (const x of [e.was, e.now]) { const box = x?.kind === "track" ? x.box("extent") : null; if (box) boxes.push(ctx.grow(box, XT_REACH)); }
     if (boxes.length) for (const i of ctx.itemsIn(boxes)) if (i.kind === "track" && i.net) nets.add(i.net);
     return nets;
   }
@@ -800,7 +802,8 @@ globalThis.WaffleInsightsPCB = (() => {
     const near = scope?.boxes ? scope.boxes.map(b => ctx.grow(b, 3)) : null;
     for (const i of ctx.itemsIn(near)) {
       if (!(i.kind === "graphic" || i.kind === "label") || !SILK.test(i.layer || "")) continue;
-      const box = ctx.boxOf(i);
+      // The label's own box: the pads it is tested against are found from it and, where it has no lines, in it.
+      const box = ctx.itemBox(i);
       if (!box || (near && !near.some(b => ctx.overlaps(box, b)))) continue;
       silk.push([i, box]);
     }
@@ -959,7 +962,7 @@ globalThis.WaffleInsightsPCB = (() => {
     R({id: "neck", kind: "pcb", severity: "advice", title: t("insights.neck.title"), why: t("insights.neck.why"), prefHelp: () => t("insights.neck.pref_help"), learnMore: t("insights.neck.learn"), scope: "pour", heavy: true, copper: true, needs: ["WafflePolygonPour"],
       defaults: {width: {low: .3, normal: .5, high: .8}, ratio: 2.5}, settings: [{key: "width", label: "Neck narrower than", unit: "mm", min: .05, max: 5, step: .05}], run: neckCheck});
     R({id: "returnPlane", kind: "pcb", severity: "advice", title: t("insights.return.title"), why: t("insights.return.why"), prefHelp: () => t("insights.return.pref_help"), learnMore: t("insights.return.learn"), scope: "net", heavy: true,
-      needs: ["WaffleSI", "WaffleReturnPath"], alsoNets: returnAlsoNets, remember: returnRemember, copper: true,
+      needs: ["WaffleSI", "WaffleReturnPath"], alsoNets: returnAlsoNets, copper: true,
       defaults: {viaDistance: {low: 3, normal: 2, high: 1}, capDistance: {low: 8, normal: 5, high: 3}, minVoid: {low: 1, normal: .3, high: .1}, minPartial: {low: 3, normal: 1, high: .5}},
       settings: [{key: "viaDistance", label: "Stitching via within", unit: "mm", min: .2, max: 20, step: .1}, {key: "capDistance", label: "Stitching capacitor within", unit: "mm", min: .5, max: 50, step: .5}],
       run: returnCheck});

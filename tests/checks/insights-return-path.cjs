@@ -69,14 +69,9 @@ function editor(project) {
 }
 function client(ed, docOf, efficient = false) {
   const e = I.engine();
-  let since;
   return {
     pass(o = {}) {
-      const doc = docOf(), ch = U.changed(doc, since);
-      const hint = since != null ? {from: since, to: ch.seq, ids: ch.ids, items: ch.items} : {from: null, to: ch.seq, ids: null, items: null};
-      const r = drain(e.update(ed.project, doc, defs, hint, {prefs: false, outer: U.outer(), skipHeavy: efficient && !o.heavy}));
-      since = ch.seq;
-      return r;
+      return drain(e.update(ed.project, docOf(), defs, {store: U}, {prefs: false, skipHeavy: efficient && !o.heavy}));
     }, engine: e};
 }
 const full = (ed, doc) => I.analyze(ed.project, doc, defs, {}).insights;

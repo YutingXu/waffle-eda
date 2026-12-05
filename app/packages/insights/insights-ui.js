@@ -145,7 +145,7 @@ globalThis.WaffleInsightsUI = (() => {
   function* start(d, o) {
     if (!enabled || !d || !["pcb", "schematic"].includes(d.kind)) return;
     const remote = workerSchematic(d), U = G.WaffleUndoStore;
-    const opts = {outer: U?.outer?.(), skipHeavy: efficient() && !o.heavy, allSignals: pref("insights.allSignals", false) === true, force: !!o.force};
+    const opts = {skipHeavy: efficient() && !o.heavy, allSignals: pref("insights.allSignals", false) === true, force: !!o.force};
     const project = host.project(), initialStamp = stampOf(d), revision = host.revision?.(), disk = U?.reconciledVersion?.();
     const isCurrent = () => host.project() === project && host.doc() === d && host.revision?.() === revision &&
       U?.reconciledVersion?.() === disk;
@@ -194,15 +194,15 @@ globalThis.WaffleInsightsUI = (() => {
       const want = needed(d);
       if (want.length) G.WaffleLazy.need(want).then(() => schedule({now:true}), () => {});
       const since = seqs.get(d.id);
-      const ch = remote ? U?.recordedChanges?.(d, since) : U?.changed?.(d, since);
-      const hint = ch ? {from:since ?? null, to:ch.seq, ids:ch.ids, items:ch.items} : null;
-      seq = ch?.seq;
       opts.sheetChanged = sheet => {
         if (since == null || !U?.changed) return true;
         const c = remote ? U.recordedChanges(sheet, since) : U.changed(sheet, since);
         return c.ids == null || c.ids.size > 0;
       };
-      local = yield* engine.update(project, d, host.defs(), hint, opts);
+      // The engine reads the journal from where its last pass ended. A sheet the worker also checks
+      // leaves an edit that is not recorded yet alone.
+      local = yield* engine.update(project, d, host.defs(), U ? {store:U, settle:!remote} : null, opts);
+      seq = local.at;
     }
     if (remote) {
       if (!isCurrent()) return;
