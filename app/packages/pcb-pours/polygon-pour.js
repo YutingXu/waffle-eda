@@ -5547,8 +5547,9 @@ globalThis.WafflePolygonPour=(()=>{
           // Local edges alone cannot distinguish a surrounding island from a surrounding hole.
           if((y1>area[1])!==(y2>area[1])&&area[0]<x1+(area[1]-y1)*(x2-x1)/(y2-y1))occupied=!occupied;
           if((x1<x2?x2:x1)<area[0]||(x1<x2?x1:x2)>area[2]||(y1<y2?y2:y1)<area[1]||(y1<y2?y1:y2)>area[3])continue;
+          // (the four coordinates in turn, without a list of them for each edge)
           let a=2166136261,c=5381;
-          for(const v of [x1,y1,x2,y2]){F64[0]=v;a=Math.imul(a^U32[0],16777619);a=Math.imul(a^U32[1],16777619);c=(Math.imul(c,33)^U32[0])|0;c=(Math.imul(c,33)^U32[1])|0;}
+          for(let q=0;q<4;q++){F64[0]=q===0?x1:q===1?y1:q===2?x2:y2;a=Math.imul(a^U32[0],16777619);a=Math.imul(a^U32[1],16777619);c=(Math.imul(c,33)^U32[0])|0;c=(Math.imul(c,33)^U32[1])|0;}
           s1=(s1+(a>>>0))>>>0;s2=(s2+(c>>>0))>>>0;
         }
       }

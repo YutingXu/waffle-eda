@@ -202,16 +202,19 @@ globalThis.WafflePCBPours=(()=>{
   }
   function signature(doc,defs,project,verify=false,ruleBook,publication){const g=signatureSteps(doc,defs,Infinity,project,verify,ruleBook,publication);let r=g.next();while(!r.done)r=g.next();return r.value;}
   function* signatureSteps(doc,defs,chunk=Infinity,project,verify=false,ruleBook,publication,memo=null){
-    let hash1=2166136261,hash2=5381,n=0;
+    // The stamp's two running words, in a typed array: as variables of this function, read by the
+    // closures below, each write would make a heap number, and the walk writes them for every item.
+    const H=new Int32Array(2);H[0]=2166136261;H[1]=5381;
+    let n=0;
     let published=null,sink=null;
     const numberText=new Map(),digest=(a,b)=>(a>>>0).toString(16).padStart(8,"0")+(b>>>0).toString(16).padStart(8,"0");
     // (the running words in locals for the loop: as this closure's variables each character would
     // make heap numbers of them)
     function text(s){
       if(sink){sink.push(s);return;}
-      const n=s.length;let a=hash1,b=hash2;
+      const n=s.length;let a=H[0],b=H[1];
       for(let i=0;i<n;i++){const c=s.charCodeAt(i);a=Math.imul(a^c,16777619);b=Math.imul(b,33)^c;}
-      hash1=a;hash2=b;
+      H[0]=a;H[1]=b;
       if(published){
         let p=published[0],q=published[1];
         for(let i=0;i<n;i++){const c=s.charCodeAt(i);p=Math.imul(p^c,16777619);q=Math.imul(q,33)^c;}
@@ -250,7 +253,7 @@ globalThis.WafflePCBPours=(()=>{
         // The input-only pass excludes all stored regions, including the artwork being verified.
         // Both stamps have the same item stream. The source stamp alone
         // includes this prefix. Feed the common suffix to both in one walk.
-        const before=publication&&[hash1,hash2];
+        const before=publication&&[H[0],H[1]];
         text("scoped source copper");
         if(engine?.polygonSignatureSteps&&G.WaffleRules?.kit){
           value(yield* engine.polygonSignatureSteps(doc,defs,{rules,project:project||p||undefined,sourceInputs:true,keepItemHashes:publication?.keepItemHashes},chunk));
@@ -280,7 +283,7 @@ globalThis.WafflePCBPours=(()=>{
       let s=object?map.get(key):undefined;
       if(s===undefined){sink=[];write(key);s=sink.join("");sink=null;if(object){s=keepText(memo,s);map.set(key,s);}}
       const bytes=typeof s==="number"?memo.pool.bytes:null;
-      hashWords[0]=hash1;hashWords[1]=hash2;if(bytes)live+=hashKeptBytes(bytes,s);else hashKept(s);hash1=hashWords[0];hash2=hashWords[1];
+      hashWords[0]=H[0];hashWords[1]=H[1];if(bytes)live+=hashKeptBytes(bytes,s);else hashKept(s);H[0]=hashWords[0];H[1]=hashWords[1];
       if(published){hashWords[0]=published[0];hashWords[1]=published[1];if(bytes)hashKeptBytes(bytes,s);else hashKept(s);published[0]=hashWords[0];published[1]=hashWords[1];}
     };
     for(const i of doc.items){
@@ -295,7 +298,7 @@ globalThis.WafflePCBPours=(()=>{
       text(";");
     }
     if(memo?.pool&&memo.pool.used>2*live+(1<<20)){memo.items=null;memo.pool=null;}
-    const stamp=digest(hash1,hash2);
+    const stamp=digest(H[0],H[1]);
     if(publication)publication.sig=published?digest(...published):stamp;
     return stamp;
   }
