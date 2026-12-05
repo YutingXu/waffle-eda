@@ -153,9 +153,15 @@ async function run(label, count, {seed, steps, checks, script}) {
   // Readers: [every how many steps it runs, the reader]. Two of each of the first two, at different intervals.
   const readers = [];
   const tally = {steps: 0, insights: {full: 0, incremental: 0, none: 0}, extras: {full: 0, incremental: 0}, shared: 0, objects: 0};
-  const insights = every => { const e = I.engine(); readers.push([every, "insights/" + every, async (step, kind) => {
+  const insights = every => { const e = I.engine(); let listed = null; readers.push([every, "insights/" + every, async (step, kind) => {
     const res = drain(e.update(ed.project, doc, defs, {store: U}, opts)), st = e.state(doc.id), where = label + " seed " + seed + " step " + step + " (" + kind + ", insights " + res.mode + (res.why ? " " + res.why : "") + ")";
     tally.insights[res.mode]++;
+    // The sorted list of findings is kept from pass to pass: a pass that ran no check hands out the same list.
+    if (res.mode === "none") assert.equal(res.insights, listed, where + ": the list of findings is kept");
+    assert.equal(e.list(doc.id), res.insights);
+    listed = res.insights;
+    // Where the engine keeps the document's order, it describes the list as it is.
+    if (st.order) { assert.equal(st.order.n, doc.items.length, where); let last = -Infinity; for (const x of doc.items) { const at = st.order.at.get(x); assert.ok(at > last, where + ": the kept document order follows the list"); last = at; } }
     const want = I.analyze(ed.project, doc, defs, {checks}).insights.map(shown), got = res.insights.map(shown);
     assert.equal(got.join("\n"), want.join("\n"), where + ": the findings equal a full pass");
     const fresh = I.engine(); drain(fresh.update(ed.project, doc, defs, null, opts));
@@ -332,6 +338,53 @@ async function partEdits() {
   assert.equal(await changed("pad"), null, "a library edit rebuilds the projection");
   await answers();
 }
+// Design Insights keeps the order of the document's objects from pass to pass: an object added at
+// the end, removed, put back by Undo or put in place of another costs that object. Only one placed
+// elsewhere inside the list makes the order be read from the list again.
+async function documentOrder() {
+  const B = board(rng(81), 600), ed = editor(B.project), doc = B.doc, defs = new Map(B.project.library.map(d => [d.id, d]));
+  const e = I.engine(), opts = {prefs: false, checks: ["acuteAngle", "viaInPad", "silk", "edgeCopper"]};
+  const pass = what => { const r = drain(e.update(ed.project, doc, defs, {store: U}, opts)), want = I.analyze(ed.project, doc, defs, {checks: opts.checks}).insights.map(shown);
+    assert.equal(r.insights.map(shown).join("\n"), want.join("\n"), what); return r; };
+  const tracks = () => doc.items.filter(i => i.kind === "track");
+  pass("open");
+  // A bend among other tracks: the check sorts what it finds there, so the order is read once.
+  const t = tracks()[5];
+  ed.edit(() => { t.points[1] = [t.points[1][0] + .4, t.points[1][1] + .3]; }, {doc, items: [t]});
+  assert.equal(pass("bend").mode, "incremental");
+  const order = e.state(doc.id).order;
+  assert.ok(order && order.n === doc.items.length, "the document's order is kept once a check asked for it");
+  const kept = what => { assert.equal(e.state(doc.id).order, order, what + ": the order was read from the list again"); assert.equal(order.n, doc.items.length, what); };
+  const added = {...B.make.track(), points: t.points.map(q => [q[0] + .2, q[1] + .2])}, gone = tracks()[9];
+  ed.edit(() => { doc.items.push(added); }, {doc, items: [added]}); pass("added at the end"); kept("an object added at the end");
+  ed.edit(() => { doc.items.splice(doc.items.indexOf(gone), 1); }, {doc, items: [gone]}); pass("removed"); kept("an object removed");
+  assert.ok(ed.go(-1)); pass("undo"); kept("an object put back where it was");
+  assert.ok(ed.go(1)); pass("redo"); kept("removed again");
+  const old = tracks()[12], twin = JSON.parse(JSON.stringify(old)); twin.points = twin.points.map(q => [q[0] + .3, q[1]]);
+  ed.edit(() => { doc.items[doc.items.indexOf(old)] = twin; }, {doc, items: [old, twin]}); pass("replaced"); kept("an object put in place of another");
+  ed.edit(() => { added.id = "renamed-track"; added.width = .3; }, {doc, items: [added]}); pass("renamed"); kept("a renamed object");
+  // A new object inside the list: where it stands is not known from the edit, and the order is read again.
+  const inside = {...B.make.track(), points: t.points.map(q => [q[0] - .2, q[1] + .1])};
+  ed.edit(() => { doc.items.splice(40, 0, inside); }, {doc, items: [inside]}); pass("put inside the list");
+  const again = e.state(doc.id).order;
+  assert.ok(again !== order, "an object placed inside the list");
+  if (again) assert.equal(again.n, doc.items.length);
+}
+// A check that finds one key twice lists it once, whichever pass found it.
+async function keyFoundTwice() {
+  I.register({id: "testTwice", kind: "pcb", severity: "tip", title: "Twice", why: "test", scope: "area", reach: 1,
+    run: (ctx, scope) => ctx.itemsIn(scope?.boxes || null).filter(i => i.kind === "track" && i.points?.length > 1 && i.width > .25)
+      .flatMap(i => [i.points[0], i.points[0]].map(at => ({objects: [i.id], at: at.slice(), net: i.net || null, message: "wide " + i.id, sig: "wide"})))});
+  const B = board(rng(82), 200), ed = editor(B.project), doc = B.doc, defs = new Map(B.project.library.map(d => [d.id, d])), ops = operations(B), r = rng(83);
+  const e = I.engine(), checks = ["testTwice", "acuteAngle", "viaInPad"];
+  for (let step = 0; step <= 60; step++) {
+    if (step) { let kind, guard = 0; do kind = pick(r, ops); while (!kind[1](ed, r) && ++guard < 30); }
+    const res = drain(e.update(ed.project, doc, defs, {store: U}, {prefs: false, checks})), want = I.analyze(ed.project, doc, defs, {checks}).insights;
+    assert.equal(res.insights.map(shown).join("\n"), want.map(shown).join("\n"), "step " + step + " (" + res.mode + ")");
+    assert.equal(new Set(res.insights.map(x => x.key)).size, res.insights.length, "one finding per key");
+  }
+  assert.ok(e.list(doc.id).some(x => x.check === "testTwice"), "the check found something");
+}
 // The edited objects are read from the journal once, whichever reader comes first.
 async function oneReading() {
   const B = board(rng(78), 300), ed = editor(B.project), doc = B.doc, defs = new Map(B.project.library.map(d => [d.id, d]));
@@ -366,5 +419,7 @@ async function oneReading() {
   await test("an edit that lands while Design Insights walks the board", editDuringWalk);
   await test("an edit of a part costs the query index that part", partEdits);
   await test("the edited objects are read once for every reader", oneReading);
+  await test("Design Insights keeps the document's order across edits", documentOrder);
+  await test("a key found twice is listed once", keyFoundTwice);
   console.log(passed + " change summary reader tests passed");
 })().catch(e => { console.error(e); process.exitCode = 1; });

@@ -338,6 +338,68 @@ globalThis.WaffleInsights = (() => {
   }
   // The incremental engine for one editor (insights-ui.js) or a headless run.
   function engine() {
+    // Every finding of a document in one list, kept from pass to pass (st.listing): one finding per
+    // key (two checks never share a key; one check may find the same object twice, and its first
+    // counts), sorted as a pass that sorted them all would: by order(), then by the check's place
+    // among the checks, then by the finding's place among its check's findings. A pass changes the
+    // list by the findings its checks dropped and found.
+    const born = new WeakMap(); // finding → the turn it joined its check's findings (their order within a check)
+    let births = 0;
+    const enter = list => { for (const x of list) if (!born.has(x)) born.set(x, ++births); return list; };
+    const firsts = list => { const seen = new Set(); return list.filter(x => !seen.has(x.key) && seen.add(x.key)); };
+    // cache: check → findings. changes: check → {removed, added} for a check that kept part of its
+    // findings, null for one whose findings were replaced; without changes everything is listed anew.
+    function relist(old, cache, changes) {
+      const ids = [...cache.keys()], ranks = ids.join("\n"), rank = new Map(ids.map((id, k) => [id, k]));
+      const cmp = (a, b) => order(a, b) || rank.get(a.check) - rank.get(b.check) || born.get(a) - born.get(b);
+      if (!old || old.ranks !== ranks || !changes) {
+        const per = new Map(), out = [];
+        for (const [id, list] of cache) {
+          const f = firsts(enter(list));
+          per.set(id, {keys: new Map(f.map(x => [x.key, x])), twice: list.length - f.length});
+          for (const x of f) out.push(x);
+        }
+        return {out: out.sort(cmp), per, ranks};
+      }
+      if (!changes.size) return old;
+      const gone = new Set(), added = [];
+      for (const [id, change] of changes) {
+        const list = enter(cache.get(id) || []), p = old.per.get(id);
+        // A check with a key found twice, or one whose findings were replaced, is read whole: the
+        // findings it had listed against those it lists now.
+        if (!change || !p || p.twice) {
+          const f = firsts(list), now = new Set(f);
+          if (p) for (const x of p.keys.values()) if (!now.has(x)) gone.add(x);
+          for (const x of f) if (!p || p.keys.get(x.key) !== x) added.push(x);
+          old.per.set(id, {keys: new Map(f.map(x => [x.key, x])), twice: list.length - f.length});
+          continue;
+        }
+        for (const x of change.removed) if (p.keys.get(x.key) === x) { p.keys.delete(x.key); gone.add(x); }
+        // A key the check already lists is found a second time: the listed one stays.
+        for (const x of change.added) { if (p.keys.has(x.key)) p.twice++; else { p.keys.set(x.key, x); added.push(x); } }
+      }
+      if (!gone.size && !added.length) return old;
+      added.sort(cmp);
+      let out;
+      if ((gone.size + added.length) * 8 > old.out.length) {
+        // Many: one walk of the list, the new findings merged in.
+        out = [];
+        let k = 0;
+        for (const x of old.out) {
+          if (gone.has(x)) continue;
+          while (k < added.length && cmp(added[k], x) < 0) out.push(added[k++]);
+          out.push(x);
+        }
+        while (k < added.length) out.push(added[k++]);
+      } else {
+        // Few: each is taken out of, or put into, its place.
+        out = old.out.slice();
+        const lower = x => { let lo = 0, hi = out.length; while (lo < hi) { const mid = lo + hi >> 1; if (cmp(out[mid], x) < 0) lo = mid + 1; else hi = mid; } return lo; };
+        for (const x of gone) { const k = lower(x); if (out[k] === x) out.splice(k, 1); }
+        for (const x of added) out.splice(lower(x), 0, x);
+      }
+      return {out, per: old.per, ranks};
+    }
     const docs = new Map(); // docId → {at, cursor, optsSig, live, boxes, byNet, grid, big, cache:Map(checkId→insights[]), memo, project}
     // Project-wide name groups reference the shared per-sheet results.
     const sheetMemo = new WeakMap();
@@ -399,7 +461,8 @@ globalThis.WaffleInsights = (() => {
     // box the engine indexed it with (the summary's, kept in st.boxes).
     // An object that is indexed again goes to the end of its nets' lists. Those nets are noted
     // (st.unordered), and their lists are put back in document order when they are read.
-    function commit(st, updates) {
+    function commit(st, updates, count) {
+      if (st.order) { if (count == null) st.order = null; else st.order.n = count; }
       for (const [id, was, wasBox, next] of updates) {
         if (was) index(st, id, was.nets, wasBox, false);
         if (next) { st.boxes.set(id, next.box); st.live.set(id, next.item); index(st, id, next.nets, next.box, true); for (const n of next.nets) if (n) (st.unordered ??= new Set()).add(n); }
@@ -408,20 +471,61 @@ globalThis.WaffleInsights = (() => {
     }
     // Views of the indexes for one pass, with the pass's pending changes (id → {nets, box, item}, or
     // null for an object that is gone) laid over them.
+    // Document order, kept from pass to pass (st.order): every object of the list has a label that
+    // grows along the list, so two objects are put in order by their labels. An edit keeps the
+    // labels true at the cost of its own objects: a removed object needs nothing, an object added at
+    // the end (or moved there) takes the next label, one put back where it was (Undo) or put in
+    // place of another keeps the label that stands there. Only an object placed anywhere else inside
+    // the list makes the labels be read from the list again.
+    function ordered(st, doc) {
+      const at = new WeakMap(), items = doc.items;
+      for (let k = 0; k < items.length; k++) at.set(items[k], k);
+      return st.order = {items, at, n: items.length, last: items.length - 1};
+    }
+    // The labels brought up to this pass's changes: the number of objects they then describe, or
+    // null when they have to be read again.
+    function follow(st, pending, doc) {
+      const o = st.order, items = doc.items;
+      if (!o) return null;
+      if (o.items !== items) { st.order = null; return null; }
+      const at = o.at;
+      // Where the object with this label stands in the list (-1: nowhere).
+      const place = L => { let lo = 0, hi = items.length - 1; while (lo <= hi) { const mid = lo + hi >> 1, m = at.get(items[mid]); if (m === undefined) return -1; if (m === L) return mid; if (m < L) lo = mid + 1; else hi = mid - 1; } return -1; };
+      let n = o.n, tail = null;
+      for (const [id, next] of pending) {
+        const old = st.live.get(id);
+        if (!next) { if (old) n--; continue; }
+        if (!old) n++;
+        const x = next.item;
+        if (old && old !== x && !at.has(x) && at.has(old)) at.set(x, at.get(old));
+        const L = at.get(x);
+        if (L === undefined || items[place(L)] !== x) (tail ??= new Set()).add(x);
+      }
+      if (n !== items.length) { st.order = null; return null; }
+      if (tail) {
+        let k = items.length;
+        while (tail.size && k > 0 && tail.delete(items[k - 1])) k--;
+        if (tail.size) { st.order = null; return null; }
+        for (; k < items.length; k++) at.set(items[k], ++o.last);
+      }
+      return n;
+    }
     function views(st, pending, doc) {
       const item = id => pending.has(id) ? pending.get(id)?.item ?? null : st.live.get(id);
       const boxOf = id => pending.has(id) ? pending.get(id)?.box : st.boxes.get(id);
       // Items in document order, as a full pass visits them: a check that keeps the first of several
       // hits (silk over pads) then picks the same one from the index as from the whole board.
-      // The positions are kept between passes while the list is the same and every changed item is
-      // still where they say (an insertion, removal or reorder moves one of them).
-      let order = null;
-      const valid = o => o && o.items === doc.items && o.length === doc.items.length && [...pending.values()].every(n => !n || doc.items[o.at.get(n.item)] === n.item);
+      let count = pending.size ? follow(st, pending, doc) : st.order?.items === doc.items ? st.order.n : null, order = null;
       const rank = i => {
-        if (!order) { order = valid(st.order) ? st.order.at : (st.order = {items: doc.items, length: doc.items.length, at: new Map(doc.items.map((x, k) => [x, k]))}).at; }
+        if (!order) {
+          if (st.order?.items === doc.items) order = st.order.at;
+          else { order = ordered(st, doc).at; count = doc.items.length; }
+        }
         return order.get(i) ?? Infinity;
       };
       return {
+        // The number of objects the kept document order describes after this pass (null: none kept).
+        get count() { return count; },
         boxOf,
         itemsIn(boxes) {
           const ids = new Set(st.big);
@@ -522,7 +626,7 @@ globalThis.WaffleInsights = (() => {
       const ctx = context(project, doc, defs, {...opts, memo: st.memo, sheetMemo, due, ...v});
       const change = {edits, dirty, kinds, copper: refill};
       if (boxes && boxes.length > 24) boxes = [boxes.reduce((u, b) => union(u, b), null)];
-      const ran = [];
+      const ran = [], changes = new Map(); // check → what the pass changed of its findings (relist)
       try {
         for (const check of active) {
           if (check.heavy && opts.skipHeavy && st.cache.has(check.id)) { if (dirty?.size || refill && check.copper || changedInputs.has(check.id) || opts.force) st.owed.add(check.id); continue; }
@@ -531,7 +635,7 @@ globalThis.WaffleInsights = (() => {
           const areaInput = check.areaInput?.(ctx, dirty, kinds);
           const areaChanged = areaInput && (areaInput.changed || st.inputStamps?.get(check.id) !== areaInput.stamp);
           if (areaInput) inputStamps.set(check.id, areaInput.stamp);
-          let scope = null, keep = [];
+          let scope = null, keep = [], dropped = null;
           if (!full && prev && !changedInputs.has(check.id) && !areaChanged && !st.owed.has(check.id)) {
             if (check.scope === "net") {
               let all = !!check.alsoKinds && [...kinds].some(k => check.alsoKinds.includes(k)), more = null; // e.g. a moved capacitor changes every net it serves
@@ -540,13 +644,15 @@ globalThis.WaffleInsights = (() => {
               if (!all) {
                 scope = {nets: new Set(nets), dirty};
                 if (more) for (const n of more) scope.nets.add(n);
-                keep = scope.kept = prev.filter(x => !(x.net != null && scope.nets.has(x.net)) && !x.objects.some(o => dirty.has(o)));
+                dropped = [];
+                keep = scope.kept = prev.filter(x => !(x.net != null && scope.nets.has(x.net)) && !x.objects.some(o => dirty.has(o)) || (dropped.push(x), false));
               }
             } else if (check.scope === "area") {
               if (!boxes.length) continue;
               const reach = Number.isFinite(check.reach) ? check.reach : 1, near = boxes.map(b => grow(b, reach));
               scope = {boxes: near, dirty};
-              keep = prev.filter(x => !near.some(b => inBox(x.at, b)) && !x.objects.some(o => dirty.has(o)));
+              dropped = [];
+              keep = prev.filter(x => !near.some(b => inBox(x.at, b)) && !x.objects.some(o => dirty.has(o)) || (dropped.push(x), false));
             } else if (check.scope === "doc") {
               if (check.dirtyKinds && ![...kinds].some(k => check.dirtyKinds.includes(k))) continue;
             }
@@ -556,8 +662,10 @@ globalThis.WaffleInsights = (() => {
           try { got = yield* runCheck(check, ctx, scope); }
           catch (e) { ctx.notes.push(check.title + ": " + e.message); got = []; }
           const fresh = got.map(r => finish(check, ctx, r));
-          if (scope && check.scope === "area") { const near = scope.boxes; st.cache.set(check.id, keep.concat(fresh.filter(x => near.some(b => inBox(x.at, b)) || x.objects.some(o => dirty.has(o))))); }
-          else st.cache.set(check.id, scope ? keep.concat(fresh) : fresh);
+          // The findings the check now has: those it kept and those it found (an area check's, inside the region asked).
+          const found = scope && check.scope === "area" ? fresh.filter(x => scope.boxes.some(b => inBox(x.at, b)) || x.objects.some(o => dirty.has(o))) : fresh;
+          st.cache.set(check.id, dropped ? keep.concat(found) : found);
+          changes.set(check.id, dropped ? {removed: dropped, added: found} : null);
           st.owed.delete(check.id);
           ran.push({id: check.id, ms: r3(now() - t1), count: fresh.length, ...(scope?.nets ? {nets: scope.nets.size} : null)});
           yield {phase: "check", id: check.id};
@@ -569,20 +677,15 @@ globalThis.WaffleInsights = (() => {
       const on = new Set(active.map(c => c.id));
       for (const k of [...st.cache.keys()]) if (!on.has(k)) st.cache.delete(k);
       for (const k of [...st.owed]) if (!on.has(k)) st.owed.delete(k);
-      if (!full) { commit(st, updates); st.at = cursor.seq; st.cursor = cursor; }
+      st.listing = relist(full ? null : st.listing, st.cache, full ? null : changes);
+      if (!full) { commit(st, updates, v.count); st.at = cursor.seq; st.cursor = cursor; }
       st.notes = ctx.notes; st.inputStamps = inputStamps; st.pours = pours;
       docs.set(doc.id, st);
       return {insights: list(doc.id), mode: full ? "full" : "incremental", why, ms: now() - t0, at: st.at, ran, dirty: dirty?.size ?? doc.items.length, notes: ctx.notes, owed: [...st.owed]};
     }
-    function list(docId) {
-      const st = docs.get(docId);
-      if (!st) return [];
-      const out = [];
-      for (const v of st.cache.values()) out.push(...v);
-      // De-duplicate by key (two checks never share a key; one check may find the same object twice).
-      const seen = new Set();
-      return out.filter(x => !seen.has(x.key) && seen.add(x.key)).sort(order);
-    }
+    // The findings of a document, sorted: the list the last pass left (relist). It is never changed
+    // once returned; a pass that changes findings leaves a new one.
+    function list(docId) { return docs.get(docId)?.listing?.out || []; }
     return {update, list, reset(docId) { if (docId == null) docs.clear(); else docs.delete(docId); }, state: docId => docs.get(docId) || null, notes: docId => docs.get(docId)?.notes || []};
   }
   // Insights not dismissed for this project.
