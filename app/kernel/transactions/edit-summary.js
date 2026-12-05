@@ -287,7 +287,7 @@ globalThis.WaffleEditSummary = (() => {
   }
 
   // ---------------------------------------------------------------- rule scopes
-  // One membership table per document and set of rule types on this thread. It is brought up to
+  // One membership table per document, journal and set of rule types on this thread. It is brought up to
   // the journal's position when a consumer asks, one step per call, and the last steps' answers
   // are kept: a consumer that is several steps behind gets them joined.
   // S.scope(types, {rules}) reads a rule set the consumer holds in place of the stored one (as
@@ -310,8 +310,11 @@ globalThis.WaffleEditSummary = (() => {
     if (!K?.membership) return everything("rules");
     // The table follows the board as it is: a summary the journal has moved past cannot ask.
     if (seqOf(store, doc) !== S.to || stampOf(store, doc, project)?.text !== stamp?.text) return everything("stale");
-    let byDoc = tables.get(doc);
-    if (!byDoc) tables.set(doc, byDoc = new Map());
+    // (A table follows one journal: two holders of a board that each keep their own do not share one.)
+    let byStore = tables.get(doc);
+    if (!byStore) tables.set(doc, byStore = new WeakMap());
+    let byDoc = byStore.get(store);
+    if (!byDoc) byStore.set(store, byDoc = new Map());
     const key = typesKey(types, o);
     let T = byDoc.get(key);
     if (!T || T.store !== store || T.project !== project) byDoc.set(key, T = {store, project, table: K.membership(types, {boxes: true}), seq: null, stamp: null, ring: [], dropped: -1});
