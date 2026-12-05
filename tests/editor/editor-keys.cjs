@@ -50,7 +50,35 @@ assert.equal(key("z",{ctrlKey:true},state,readOnly).defaultPrevented,undefined);
 assert.equal(key("s",{metaKey:true},state,readOnly).defaultPrevented,true);
 assert.equal(key("s",{metaKey:true},{...state,modal:true},readOnly).defaultPrevented,undefined);
 key("w",{isComposing:true});assert.equal(last(),"save");
-console.log("PASS schematic and PCB command sequences, context precedence, rotation, routing, forms, dialogs, modifiers and repeat keys.");
+
+// WaffleDocViews tabs (Gerber Viewer, Diff, Sheet Overview, etc.) allow global workbench shortcuts
+// like Mod+S (save), split/panel toggles, shortcuts, and history while blocking canvas editing shortcuts.
+const docView={...pcb,docView:true,selected:true};
+const mod=WaffleKeymap.mac?{metaKey:true}:{ctrlKey:true};
+const beforeDocView=events.length;
+assert.equal(key("s",mod,docView).defaultPrevented,true,"Mod+S saves while a docView tab is active");
+assert.equal(last(),"save");
+assert.equal(key("\\",mod,docView).defaultPrevented,true,"Mod+\\ toggles split while a docView tab is active");
+assert.equal(last(),"split-toggle");
+assert.equal(key("\\",{...mod,altKey:true},docView).defaultPrevented,true,"Mod+Alt+\\ splits counterpart while a docView tab is active");
+assert.equal(last(),"split-counterpart");
+assert.equal(key("e",{...mod,shiftKey:true},docView).defaultPrevented,true,"Mod+Shift+E focuses Projects in docView");
+assert.equal(last(),"focus-projects");
+assert.equal(key("x",{...mod,shiftKey:true},docView).defaultPrevented,true,"Mod+Shift+X shows Extensions in docView");
+assert.equal(last(),"extensions");
+assert.equal(key("`",{ctrlKey:true},docView).defaultPrevented,true,"Ctrl+` toggles Scripting Console in docView");
+assert.equal(last(),"scripting-console");
+assert.equal(key("F1",{shiftKey:true},docView).defaultPrevented,true,"Shift+F1 opens shortcuts in docView");
+assert.equal(last(),"shortcuts");
+assert.equal(key("z",{...mod,altKey:true},docView).defaultPrevented,true,"Mod+Alt+Z opens history in docView");
+assert.equal(last(),"history");
+assert.equal(events.length,beforeDocView+8);
+const blockedBefore=events.length;
+for(const [k,fl] of [["z",mod],["z",{...mod,shiftKey:true}],["p",{}],["g",{}],["d",mod],["Delete",{}],["ArrowRight",mod]]){
+  assert.equal(key(k,fl,docView).defaultPrevented,undefined,`canvas shortcut ${k} stays blocked in docView`);
+}
+assert.equal(events.length,blockedBefore,"no canvas editing actions fire in docView");
+console.log("PASS schematic and PCB command sequences, context precedence, rotation, routing, forms, dialogs, modifiers, docView isolation and repeat keys.");
 
 async function editor(){
   if(!process.argv.includes("--dom"))return;

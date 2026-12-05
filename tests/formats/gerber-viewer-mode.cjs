@@ -84,6 +84,62 @@ assert.equal(P.isCamContent("netlist.txt", "[\nR1\n]\nT1,GND,C1\n"), false);
 assert.equal(P.isExcellonText("INCH,00.0000 ; imperial\nT01F00S00C0.0315\n", "drill_custom.txt"), true);
 assert.equal(P.isCamContent("drill_custom.txt", "T1C.0315\n"), true);
 
+// 2b2. CAM_DOC_IGNORE_RE uses word/delimiter boundaries so valid Excellon .txt drill names
+// containing substrings like "pos"/"cpl" are accepted while real README/BOM/CPL/POS/notes are ignored
+for (const drillName of [
+  "PositionSensor-RoundHoles.txt",
+  "ExposedPad-Plated.txt",
+  "PositiveSupply_drill.txt",
+  "ACPL_Isolator_PTH.txt",
+  "Board-Non-Plated.txt"
+]) {
+  assert.equal(P.CAM_DOC_IGNORE_RE.test(drillName), false, `${drillName} must not be matched by CAM_DOC_IGNORE_RE`);
+  assert.equal(P.isCamContent(drillName, SAMPLE_DRL), true, `${drillName} accepted as Excellon CAM content`);
+  assert.equal(P.isExcellonText(SAMPLE_DRL, drillName), true, `${drillName} recognized as Excellon text`);
+}
+assert.equal(P.isCamFilename("PositionSensor-RoundHoles.txt"), true);
+assert.equal(P.isCamFilename("ExposedPad-Plated.txt"), true);
+assert.equal(P.isCamFilename("Board-Non-Plated.txt"), true);
+assert.equal(P.isExcellonText("X005000Y005000\n", "Board-Non-Plated.txt"), true);
+for (const docName of [
+  "README.txt",
+  "Board-all-pos.txt",
+  "Board_BOM.txt",
+  "Board_CPL.txt",
+  "fab_notes.txt"
+]) {
+  assert.equal(P.CAM_DOC_IGNORE_RE.test(docName), true, `${docName} matched by CAM_DOC_IGNORE_RE`);
+  assert.equal(P.isCamFilename(docName), false, `${docName} rejected by isCamFilename`);
+  assert.equal(P.isCamContent(docName, SAMPLE_DRL), false, `${docName} rejected by isCamContent`);
+}
+const drillBoundaryZip = WaffleZip.create([
+  {name: "cam/PositionSensor-RoundHoles.txt", data: SAMPLE_DRL},
+  {name: "cam/ExposedPad-Plated.txt", data: SAMPLE_DRL},
+  {name: "cam/PositiveSupply_drill.txt", data: SAMPLE_DRL},
+  {name: "cam/ACPL_Isolator_PTH.txt", data: SAMPLE_DRL},
+  {name: "cam/Board-Non-Plated.txt", data: SAMPLE_DRL},
+  {name: "cam/README.txt", data: SAMPLE_DRL},
+  {name: "cam/Board-all-pos.txt", data: SAMPLE_DRL},
+  {name: "cam/Board_BOM.txt", data: SAMPLE_DRL},
+  {name: "cam/Board_CPL.txt", data: SAMPLE_DRL},
+  {name: "cam/fab_notes.txt", data: SAMPLE_DRL}
+]);
+assert.deepEqual(
+  P.extractArchive(drillBoundaryZip).map(f => f.name).sort(),
+  [
+    "cam/ACPL_Isolator_PTH.txt",
+    "cam/Board-Non-Plated.txt",
+    "cam/ExposedPad-Plated.txt",
+    "cam/PositionSensor-RoundHoles.txt",
+    "cam/PositiveSupply_drill.txt"
+  ],
+  "extractArchive keeps valid Excellon .txt drill files and ignores doc/BOM/CPL/POS/notes .txt files"
+);
+
+// 2b3. Native File > Open does not pass #file-input's full accept list into WaffleHost.open()
+const editorSource = fs.readFileSync(appFile("editor.js"), "utf8");
+assert.match(editorSource, /if\(globalThis\.WaffleHost\)WaffleHost\.open\(extensions\)\.then/, "openFilePicker forwards extensions directly without splitting #file-input accept");
+
 // 2c. #file-input accept attribute includes standard CAM extensions
 const indexHtml = fs.readFileSync(path.resolve(__dirname, "../../app/index.html"), "utf8");
 const fileInputMatch = /<input id="file-input"[^>]*accept="([^"]+)"/.exec(indexHtml);

@@ -695,6 +695,7 @@ globalThis.WaffleGerberDiff = (() => {
         let tone, badgeText = "Pending";
         if (!pair.a || !pair.b) { badgeText = pair.a ? "A only" : "B only"; tone = "warning"; }
         else if (pair.computing) { badgeText = "…"; }
+        else if (pair.error) { badgeText = "Error"; tone = "danger"; }
         else if (pair.result) {
           if (pair.result.kind === "excellon") {
             const d = pair.result.drills;
@@ -776,6 +777,10 @@ globalThis.WaffleGerberDiff = (() => {
             kit.propRow("Flashes M/E", `${res.flashes?.missing?.length || 0} / ${res.flashes?.extra?.length || 0}`)
           );
         }
+      } else if (pair.error) {
+        statusBadge.textContent = "Compare failed";
+        statusBadge.dataset.tone = "danger";
+        rows.push(kit.propRow("Error", pair.error));
       } else {
         statusBadge.textContent = pair.a ? "Only in A" : "Only in B";
         statusBadge.dataset.tone = "warning";
@@ -784,7 +789,9 @@ globalThis.WaffleGerberDiff = (() => {
 
       state.clusters = buildClusters(pair);
       if (!state.clusters.length) {
-        clusterList.append(kit.empty({ text: pair.a && pair.b ? "No geometric discrepancies detected." : "Layer missing on one side." }));
+        const emptyText = pair.error ? "Comparison failed for this layer."
+          : pair.a && pair.b ? "No geometric discrepancies detected." : "Layer missing on one side.";
+        clusterList.append(kit.empty({ text: emptyText }));
       } else {
         const focusClusterId = state.clusters.some(c => c.id === state.selectedClusterId) ? state.selectedClusterId : state.clusters[0]?.id;
         for (const cl of state.clusters) {
@@ -824,6 +831,7 @@ globalThis.WaffleGerberDiff = (() => {
     async function computePair(pair) {
       if (!pair || !pair.a || !pair.b || pair.result || pair.computing) return;
       pair.computing = true;
+      pair.error = null;
       renderPairs();
       if (pair.id === state.selectedPairId) renderSidebar();
       try {
@@ -924,7 +932,8 @@ globalThis.WaffleGerberDiff = (() => {
 
     async function loadFilesFor(sideKey, items, label, opts = {}) {
       const genKey = sideKey === "before" ? "loadGenA" : "loadGenB";
-      const gen = ++state[genKey];
+      const gen = opts.gen ?? ++state[genKey];
+      if (state.disposed || gen !== state[genKey]) return [];
       const raw = [];
       const errors = [];
       let emptyArchives = 0;
@@ -996,6 +1005,8 @@ globalThis.WaffleGerberDiff = (() => {
           return;
         }
       }
+      const genKey = sideKey === "before" ? "loadGenA" : "loadGenB";
+      const gen = ++state[genKey];
       let loaded;
       try {
         loaded = await Promise.all(list.map(async f => ({
@@ -1003,13 +1014,13 @@ globalThis.WaffleGerberDiff = (() => {
           data: new Uint8Array(await f.arrayBuffer())
         })));
       } catch (err) {
-        notifyUser(`Couldn’t read files: ${err?.message || err}`, "error");
+        if (!state.disposed && gen === state[genKey]) notifyUser(`Couldn’t read files: ${err?.message || err}`, "error");
         return;
       }
-      if (state.disposed) return;
+      if (state.disposed || gen !== state[genKey]) return;
       if (opts.routeDesigns && loaded.length === 1 && /\.zip$/i.test(loaded[0].name)) {
         await G.WaffleLazy?.need?.("WaffleImportFormats");
-        if (state.disposed) return;
+        if (state.disposed || gen !== state[genKey]) return;
         if (hasWaffleManifest(loaded[0].data)) {
           let hasCamInZip = false;
           try { hasCamInZip = parser.extractArchive(loaded[0].data).length > 0; } catch {}
@@ -1020,7 +1031,7 @@ globalThis.WaffleGerberDiff = (() => {
         }
       }
       const lbl = list[0].name + (list.length > 1 ? ` +${list.length - 1}` : "");
-      await loadFilesFor(sideKey, loaded, lbl, { filterNonCam: true });
+      await loadFilesFor(sideKey, loaded, lbl, { filterNonCam: true, gen });
     }
 
     async function handleInput(input, sideKey) {

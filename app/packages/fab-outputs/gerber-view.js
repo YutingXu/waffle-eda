@@ -860,10 +860,11 @@ globalThis.WaffleGerberViewer = (() => {
 
     async function loadRawFiles(items, opts = {}) {
       if (!items?.length) {
-        state.lastLoadedCount = 0;
+        if (opts.gen == null || opts.gen === state.loadGen) state.lastLoadedCount = 0;
         return [];
       }
-      const gen = ++state.loadGen;
+      const gen = opts.gen ?? ++state.loadGen;
+      if (state.disposed || gen !== state.loadGen) return [];
       const toParse = [];
       const errors = [];
       let emptyArchives = 0;
@@ -930,6 +931,7 @@ globalThis.WaffleGerberViewer = (() => {
           return;
         }
       }
+      const gen = ++state.loadGen;
       let loaded;
       try {
         loaded = await Promise.all(list.map(async file => ({
@@ -937,13 +939,13 @@ globalThis.WaffleGerberViewer = (() => {
           data: new Uint8Array(await file.arrayBuffer())
         })));
       } catch (err) {
-        notifyUser(`Couldn’t read dropped files: ${err?.message || err}`, "error");
+        if (!state.disposed && gen === state.loadGen) notifyUser(`Couldn’t read dropped files: ${err?.message || err}`, "error");
         return;
       }
-      if (state.disposed) return;
+      if (state.disposed || gen !== state.loadGen) return;
       if (opts.routeDesigns && loaded.length === 1 && /\.zip$/i.test(loaded[0].name)) {
         await G.WaffleLazy?.need?.("WaffleImportFormats");
-        if (state.disposed) return;
+        if (state.disposed || gen !== state.loadGen) return;
         if (hasWaffleManifest(loaded[0].data)) {
           let hasCamInZip = false;
           try { hasCamInZip = parser.extractArchive(loaded[0].data).length > 0; } catch {}
@@ -953,11 +955,11 @@ globalThis.WaffleGerberViewer = (() => {
           }
         }
       }
-      await loadRawFiles(loaded, { source: list.map(f => f.name).join(", "), append, filterNonCam: true });
+      await loadRawFiles(loaded, { source: list.map(f => f.name).join(", "), append, filterNonCam: true, gen });
     }
 
     async function loadFromPCB(opts = {}) {
-      const gen = state.loadGen;
+      const gen = ++state.loadGen;
       const fab = G.WaffleFabOutputs || await G.WaffleLazy?.need?.("WaffleFabOutputs");
       if (state.disposed || gen !== state.loadGen) return [];
       const host = G.WaffleNavHost;
@@ -978,7 +980,7 @@ globalThis.WaffleGerberViewer = (() => {
       state.pcbDoc = doc;
       const pkg = fab.build(project, doc, opts.fabOptions);
       const camFiles = (pkg?.files || []).filter(f => parser.isCamFilename(f.name) && typeof f.content === "string");
-      return loadRawFiles(camFiles.map(f => ({ name: f.name, data: f.content })), { source: doc.name + " (PCB Outputs)" });
+      return loadRawFiles(camFiles.map(f => ({ name: f.name, data: f.content })), { source: doc.name + " (PCB Outputs)", gen });
     }
 
     async function sendToOverlay() {

@@ -7,10 +7,11 @@ globalThis.WaffleEditorKeys = (() => {
   const isForm=el=>!!(el?.isContentEditable||el?.closest?.("input,textarea,select,[contenteditable=true],[contenteditable=plaintext-only],[role=textbox]"));
   const ownsHistory=el=>el?.hasAttribute?.("data-editor-history")===true&&!isForm(el);
   const modalHistory=({command:{action}})=>action==="undo"||action==="redo"||PRINT.has(action);
-  const DOC_VIEW_GLOBAL=new Set(["open","new","quick-open","command-palette","print","export-pdf",
-    "focus-part-next","focus-part-prev","focus-pane-next","focus-pane-prev","close-document","doc-next","doc-prev",
-    "toggle-left","toggle-right","messages","zen-mode","keyboard-shortcuts","theme-picker","split-close","cheatsheet"]);
-  const docViewAccept=({command:{action}})=>DOC_VIEW_GLOBAL.has(action);
+  const DOC_VIEW_GLOBAL=new Set(["open","new","save","save-all","save-as","quick-open","command-palette","print","export-pdf",
+    "focus-part-next","focus-part-prev","focus-pane-next","focus-pane-prev","focus-pane-other","close-document","reopen-document",
+    "doc-next","doc-prev","toggle-left","toggle-right","focus-projects","focus-extensions","extensions","toggle-console","scripting-console",
+    "messages","zen-mode","keyboard-shortcuts","shortcuts","history","theme-picker","split-toggle","split-counterpart","split-close","cheatsheet"]);
+  const docViewAccept=({command:{id,action}})=>DOC_VIEW_GLOBAL.has(id)||DOC_VIEW_GLOBAL.has(action);
   // Dispatch runs through WaffleKeymap's compiled table: one Map lookup per key, then the
   // first binding whose context passes. A live sequence prefix wins over a single key.
   function create(run,hint,passThrough=null){

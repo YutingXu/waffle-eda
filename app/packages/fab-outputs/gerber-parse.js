@@ -1067,7 +1067,7 @@
     const CAM_ACCEPT = ".gbr,.gtl,.gbl,.gts,.gbs,.gto,.gbo,.gtp,.gbp,.gko,.gm1,.gm2,.gm3,.gm4,.gm5,.gm6,.gm7,.gm8,.gm9,.gml,.gd1,.gd2,.gp1,.gp2,.g1,.g2,.g3,.g4,.g5,.g6,.g7,.g8,.g9,.drl,.xln,.ncd,.txt,.zip";
     const GERBER_EXT_RE = /\.(?:gbr|gtl|gbl|gto|gbo|gts|gbs|gtp|gbp|gko|gm\d+|gml|gd\d+|gp\d+|g\d+)$/i;
     const CAM_EXT_RE = /\.(?:gbr|gtl|gbl|gto|gbo|gts|gbs|gtp|gbp|gko|gm\d+|gml|gd\d+|gp\d+|g\d+|drl|xln|ncd)$/i;
-    const CAM_DOC_IGNORE_RE = /(?:report|readme|notes|summary|manifest|bom|cpl|pos|pick|license|changelog)/i;
+    const CAM_DOC_IGNORE_RE = /(?:^|[\s._-])(?:report|readme|notes|summary|manifest|bom|cpl|pos|pick|license|changelog)(?:[\s._-]|\.txt$|$)/i;
     const EXCELLON_M48_RE = /^\s*M48\s*$/m;
     const EXCELLON_UNIT_RE = /^\s*(?:METRIC|INCH)(?:,(?:LZ|TZ))?(?:,\d+\.\d+)?\s*(?:;.*)?$/m;
     const EXCELLON_TOOL_RE = /^\s*T0*\d+(?:[FS]\d+(?:\.\d+)?)*C(?:\d+(?:\.\d+)?|\.\d+)\s*(?:;.*)?$/m;
@@ -1077,7 +1077,7 @@
       const head = String(text || "").slice(0, 4096);
       if (/^%FS|^%MO(?:MM|IN)\*%|%TF\.FileFunction/m.test(head)) return false;
       if (EXCELLON_M48_RE.test(head) || EXCELLON_UNIT_RE.test(head) || EXCELLON_TOOL_RE.test(head)) return true;
-      return /\.(?:drl|xln|ncd)$/i.test(name) || /(?:roundholes|slotholes|rectholes|plated|nonplated)\.txt$/i.test(name);
+      return /\.(?:drl|xln|ncd)$/i.test(name) || /(?:roundholes|slotholes|rectholes|plated|non[-_]?plated)\.txt$/i.test(name);
     }
     function isCamFilename(name) {
       const base = String(name || "").split("/").pop();

@@ -443,6 +443,40 @@ module.exports = async function gerberViewerMode(browser) {
     assert.match(diffMetrics, /Hausdorff maxDev/, "standalone Gerber-vs-Gerber diff computes Hausdorff maxDev");
     assert.match(diffMetrics, /XOR area/, "standalone Gerber-vs-Gerber diff computes XOR area");
 
+    // 9b. pair.error renders visibly in both pair list badge ("Error" / danger) and sidebar ("Compare failed" + error row)
+    const errState = await page.evaluate(async () => {
+      const diff = WaffleGerberDiff.current();
+      const pair = diff.state().pairs.find(x => x.aName === "Board.GBL");
+      pair.result = null;
+      pair.error = null;
+      const prevPool = globalThis.WaffleWorkerPool;
+      globalThis.WaffleWorkerPool = { get: () => ({ run: () => Promise.reject(new Error("Simulated diff worker failure")) }) };
+      try {
+        await diff.selectPair(pair.id);
+      } finally {
+        globalThis.WaffleWorkerPool = prevPool;
+      }
+      const row = [...document.querySelectorAll(".gd-root .dv-docs .ui-row")].find(r => r.textContent.includes("Board.GBL"));
+      const rowBadge = row?.querySelector(".ui-badge");
+      const statusBadge = document.querySelector(".gd-root .dv-summary .ui-badge");
+      return {
+        pairError: pair.error,
+        rowBadgeText: rowBadge?.textContent?.trim(),
+        rowBadgeTone: rowBadge?.dataset?.tone,
+        statusText: statusBadge?.textContent?.trim(),
+        statusTone: statusBadge?.dataset?.tone,
+        metricsText: document.querySelector(".gd-metrics")?.textContent || "",
+        clustersText: document.querySelector(".gd-root .dv-side .dv-list")?.textContent || ""
+      };
+    });
+    assert.equal(errState.pairError, "Simulated diff worker failure", "computePair captures error message on pair.error");
+    assert.equal(errState.rowBadgeText, "Error", "pair list row badge displays Error");
+    assert.equal(errState.rowBadgeTone, "danger", "pair list row badge uses danger tone");
+    assert.equal(errState.statusText, "Compare failed", "sidebar status badge displays Compare failed");
+    assert.equal(errState.statusTone, "danger", "sidebar status badge uses danger tone");
+    assert.match(errState.metricsText, /Error.*Simulated diff worker failure/, "sidebar renders Error propRow with message");
+    assert.doesNotMatch(errState.clustersText, /No geometric discrepancies detected/, "failed pair does not falsely claim zero discrepancies");
+
     // Close Viewer while Diff is open -> symmetrically shows Diff and keeps gerber-viewer-mode
     await page.evaluate(() => WaffleDocViews.show("gerber-viewer"));
     await page.locator(".gv-head").getByRole("button", {name: "Close Viewer"}).click();
