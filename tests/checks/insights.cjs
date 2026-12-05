@@ -530,6 +530,26 @@ test("silk tests the entire stroke against placed land", () => {
   assert.equal(check(crosses,"Silk"),0,"silk on the opposite face");
 });
 
+test("silk over two pads names the first in the document, from the stroke's own reach", () => {
+  // The stroke touches both pads. The later one also reaches into the grid cell before the stroke's:
+  // a search wider than the stroke's own box would meet it first.
+  const first = {id: "pad-first", kind: "pad", number: "1", x: 3.5, y: 1, w: .6, h: .6, shape: "rect", layer: "Top", net: "A"};
+  const later = {id: "pad-later", kind: "pad", number: "2", x: 2, y: 1, w: 1, h: .6, shape: "rect", layer: "Top", net: "B"};
+  const stroke = {id: "silk", kind: "graphic", layer: "Silk", width: .15, points: [[2.1, 1], [3.9, 1]]};
+  const [hit] = run(board([first, later, stroke]), "silk");
+  assert.deepEqual(hit?.objects, ["silk", "pad-first"]);
+  // The same from the engine's index after an edit of the stroke.
+  const doc = board([first, later, stroke]), p = project(doc), e = I.engine();
+  const pass = () => { const it = e.update(p, doc, defs, {store: U}, {prefs: false, checks: ["silk"]}); let r = it.next(); while (!r.done) r = it.next(); return r.value; };
+  U.reset(); U.mark(p); U.prime();
+  try {
+    assert.deepEqual(pass().insights.map(x => x.objects), [["silk", "pad-first"]]);
+    stroke.points = [[2.1, 1], [3.9, 1.01]]; U.record(p, {doc, items: [stroke]});
+    const r = pass();
+    assert.equal(r.mode, "incremental"); assert.deepEqual(r.insights.map(x => x.objects), [["silk", "pad-first"]]);
+  } finally { U.reset(); }
+});
+
 test("silk keeps an elliptical tangent across board scales and placement angles", () => {
   const theta=Math.PI/6, c=Math.cos(theta), s=Math.sin(theta), normal=Math.hypot(c/2,s/.5);
   for (const scale of [.001,1,16]) for (const angle of [0,17,47]) {
