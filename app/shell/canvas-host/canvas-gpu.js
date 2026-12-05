@@ -2561,17 +2561,33 @@ void main(){
   }
 
   // Layers that tie in PCB.order paint in the order the objects in view are met (scope). An edit
-  // of objects leaves that order when every layer they paint, before and after, is a layer of the
-  // scene with a rank of its own: such an object is not one a tied layer is first met at, and it
-  // brings or takes no layer. The change summary (edit-summary.js) names the objects; anything
-  // else that changed, or an edit the journal cannot name, asks the order again.
-  function orderStands(I, S, doc, defs) {
+  // of objects leaves that order in two cases. Every layer the objects paint, before and after, is
+  // a layer of the scene with a rank of its own: such an object is not one a tied layer is first
+  // met at, and it brings or takes no layer. Or an object changed where it stands in the list (a
+  // part moved or turned), paints the same layers as before, and is in view as before: it is met
+  // at the same place with the same layers. The change summary (edit-summary.js) names the
+  // objects; anything else that changed, an object that came or went on a tied layer, or an edit
+  // the journal cannot name, asks the order again.
+  function orderStands(I, S, doc, defs, c) {
     const E = G.WaffleEditSummary, at = S.orderAt;
-    if (!E || !at || at.doc !== doc || at.defs !== defs || at.size !== S.layers.size || !I.paintLayers || G.WaffleUndoStore?.unrecorded?.()) return false;
+    if (!E || !at || at.doc !== doc || at.defs !== defs || at.size !== S.layers.size || at.lod !== c.lod || !I.paintLayers || G.WaffleUndoStore?.unrecorded?.()) return false;
+    const B = c.bounds, v = at.viewport, whole = !!(B && v[0] <= B[0] && v[1] <= B[1] && v[2] >= B[2] && v[3] >= B[3]);
+    if (whole !== at.whole) return false;
     const sum = E.of(doc, at.cursor, {defs});
     if (!sum?.outside || sum.outside.any || sum.outside.pours) return false;
-    for (const o of sum.objects.values()) for (const side of [o.was, o.now])
-      if (side) for (const layer of I.paintLayers(doc, defs, side.item)) if (!at.alone.has(layer)) return false;
+    const alone = side => !side || I.paintLayers(doc, defs, side.item).every(layer => at.alone.has(layer));
+    // Met by the painter: every object with a box when the view holds the whole board, else those whose box reaches the view.
+    const met = box => !!box && box.every(Number.isFinite) && (whole || box[0] <= v[2] && box[2] >= v[0] && box[1] <= v[3] && box[3] >= v[1]);
+    // Whether no object the journal names was taken out of the list and put back (it may stand elsewhere in it): asked once.
+    let stayed;
+    const inPlace = () => stayed ??= !!G.WaffleUndoStore?.orderedItemChanges?.(doc, sum.from, id => !!sum.objects.get(id)?.was);
+    for (const o of sum.objects.values()) {
+      if (alone(o.was) && alone(o.now)) continue;
+      if (!o.was || !o.now || !o.live || !I.itemBox || !inPlace()) return false;
+      const before = I.paintLayers(doc, defs, o.was.item), after = I.paintLayers(doc, defs, o.live);
+      if (before.length !== after.length || before.some((layer, i) => layer !== after[i])) return false;
+      if (met(I.itemBox(doc, defs, o.was.item)) !== met(I.itemBox(doc, defs, o.live))) return false;
+    }
     at.cursor = sum.cursor;
     return true;
   }
@@ -2593,7 +2609,7 @@ void main(){
       ...(opts.selectedIds || []), ...(goneIds(opts) || [])].join("|") : null, key = tied ? c.rev + "|" + viewKey : null;
     // The same view after an edit that cannot change the order (orderStands): the order is not asked again.
     if (tied && key !== S.orderKey && S.order && S.orderView === viewKey && S.orderPours === list && !opts.transientGeometry &&
-        orderStands(I, S, doc, defs)) S.orderKey = key;
+        orderStands(I, S, doc, defs, c)) S.orderKey = key;
     const orderChanged = tied && (key !== S.orderKey || S.orderPours !== list);
     if (orderChanged) {
       let pourLayers = null;
@@ -2633,7 +2649,8 @@ void main(){
             const r = plan.rank(layer);
             if (scene.has(layer) && (!i || plan.rank(names[i - 1]) !== r) && (i + 1 === names.length || plan.rank(names[i + 1]) !== r)) alone.add(layer);
           });
-          S.orderAt = {doc, defs, cursor, size: S.layers.size, alone};
+          S.orderAt = {doc, defs, cursor, size: S.layers.size, alone, viewport, lod: c.lod,
+            whole: !!(B && viewport[0] <= B[0] && viewport[1] <= B[1] && viewport[2] >= B[2] && viewport[3] >= B[3])};
         }
       }
       S.orderPours = list;

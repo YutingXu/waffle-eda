@@ -42,7 +42,7 @@ function run(size, steps, seed, label) {
   const inside = (i, v) => { const b = boxOf(i); return !(b[0] > v[2] || b[1] > v[3] || b[2] < v[0] || b[3] < v[1]); };
   const paintLayers = (d, f, i) => { const layer = PCB.boardLayer(i); return [layer, ...PCB.traceOpenings(i, layer).map(o => o.layer)]; };
   function painter(counter) {
-    return {paintLayers, query: (d, f, viewport) => doc.items.filter(i => inside(i, viewport)),
+    return {paintLayers, itemBox: (d, f, i) => boxOf(i), query: (d, f, viewport) => doc.items.filter(i => inside(i, viewport)),
       paintOrder(d, f, opts, candidates, viewport) {
         counter.asked++;
         const names = new Set();
@@ -82,6 +82,7 @@ function run(size, steps, seed, label) {
     ["a via comes", () => { const v = make.via(); doc.items.push(v); return [v]; }],
     ["a track comes in the middle of the list", () => { const t = make.track(); doc.items.splice(Math.floor(r() * doc.items.length), 0, t); return [t]; }],
     ["copper goes", () => { const l = doc.items.filter(i => i.kind !== "graphic"); if (l.length < 4) return undefined; const i = pick(l); doc.items.splice(doc.items.indexOf(i), 1); return [i]; }],
+    ["nudge a mechanical line", () => { const g = pick(kinds("graphic")); if (!g) return undefined; g.points = g.points.map(q => [q[0] + .5, q[1]]); return [g]; }],
     ["move a mechanical line", () => { const g = pick(kinds("graphic")); if (!g) return undefined; const [x, y] = at(); g.points = [[x, y], [x + 1, y]]; return [g]; }],
     ["a mechanical line changes layer", () => { const g = pick(kinds("graphic")); if (!g || r() < .4) return undefined; g.layer = pick([...MECH, "Mechanical 9"]); return [g]; }],
     ["a mechanical line comes", () => { if (r() < .5) return undefined; const g = make.graphic(); doc.items.splice(Math.floor(r() * doc.items.length), 0, g); return [g]; }],
