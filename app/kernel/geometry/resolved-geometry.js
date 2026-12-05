@@ -324,7 +324,19 @@ globalThis.WaffleResolvedGeometry = (() => {
       documentId: panelProfile ? binding.root.id : doc.id, instancePath: Object.freeze(instancePath), panelProfile};
   }
   function sourceBoard(project, doc, binding, transform, instancePath, panelProfile) {
-    const geometry = boardGeometry(project, doc, binding, transform, instancePath, panelProfile);
+    return withCopper(boardGeometry(project, doc, binding, transform, instancePath, panelProfile), project, doc, binding);
+  }
+  // The board again after an edit of its items alone. Its other fields, its layers and its rules
+  // are those of `geometry` (nothing outside the items changed: advance() has compared the
+  // journal's versions and the layers), so none of them is copied, walked or compiled again. Only
+  // the copper is read afresh, as it is for a new board.
+  function sourceBoardAgain(geometry, project, doc, binding) {
+    const next = {};
+    // (copper and copperProblem are read on demand: their accessors are not asked here.)
+    for (const [key, field] of Object.entries(Object.getOwnPropertyDescriptors(geometry))) if (!field.get) next[key] = field.value;
+    return withCopper(next, project, doc, binding);
+  }
+  function withCopper(geometry, project, doc, binding) {
     const {doc:source, defs} = geometry;
     // The editor's own definition index for the editor's project: the copper report is then the one
     // online DRC and the live refill read (inspectCopper keeps one per revision and definition index).
@@ -524,7 +536,10 @@ globalThis.WaffleResolvedGeometry = (() => {
       if (copperVersion(v) !== copperVersion(old) || !input.panelProfile && (v?.items !== old?.items || definitionChanges?.size) &&
           (input.doc.pcbDrawing?.pours?.length || group.geometry.copper || group.geometry.copperProblem)) {
         const {doc: authored, instancePath, transform, panelProfile} = input;
-        const nextBoard = rowFor(sourceBoard(binding.project, authored, binding, transform, instancePath, panelProfile), null);
+        // Only items changed (no field of the board, no pour, no definition): the board's geometry stands.
+        const itemsOnly = !definitionChanges?.size && copperVersion(v) === copperVersion(old) && v.outer === old.outer;
+        const nextBoard = rowFor(itemsOnly ? sourceBoardAgain(group.board.geometry, binding.project, authored, binding) :
+          sourceBoard(binding.project, authored, binding, transform, instancePath, panelProfile), null);
         // Its kept regions reuse the inks of the last resolved board row (resolved(): row.prior).
         nextBoard.prior = group.board.result ? group.board : group.board.prior;
         remember(changed, group.board, nextBoard);
