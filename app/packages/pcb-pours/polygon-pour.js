@@ -3785,7 +3785,9 @@ globalThis.WafflePolygonPour=(()=>{
   }
   // The earlier copper stage 2 clears, as integer shapes in the job's frame (classes 6.. per
   // earlier pour), and the arc list extended by its offsets. Yields between earlier regions.
-  const ARC_BLOCK=1024;
+  // (ARC_ROOM: the values a table under construction starts with room for beyond what it holds; it
+  // doubles from there)
+  const ARC_BLOCK=1024,ARC_ROOM=192;
   function* earlierSteps(job,poured,offsets){
     const {P,layer,net}=job,{clearance,tol,work}=job.clear,box=clipBox(work),uClass=new Map(),shapes=[];
     const near=b=>b[0]<=work[2]&&b[2]>=work[0]&&b[1]<=work[3]&&b[3]>=work[1];
@@ -3812,18 +3814,21 @@ globalThis.WafflePolygonPour=(()=>{
     // array (a pour that clears much copper has some hundred thousand values in it, and as a list
     // they would stay in the JavaScript heap from refill to refill).
     const start=own&&offsets?3*ARC_BLOCK*Math.ceil(own.length/(3*ARC_BLOCK)):0;
-    let arcs=null,table=null,seq=null,at=0,len=0;
+    // arcs: the list as it always was, where no table is kept (no offsets). With offsets the table
+    // is either the kept one (table, read up to len) or one being built: A, its first n values.
+    let arcs=null,table=null,seq=null,at=0,len=0,A=null,n=0;
     if(own&&offsets){
       const T=offsets.table;
       let same=!!T&&T.frame===frame&&T.start===start&&own.length>=T.own;
       for(let i=0;same&&i<T.own;i++)if(!Object.is(own[i],T.arcs[i]))same=false;
       if(same){table=T;len=start;}
-      else{arcs=own.slice();while(arcs.length<start)arcs.push(0);seq=[];}
+      else{A=new Float64Array(Math.max(start+ARC_ROOM,T?T.arcs.length:0));A.set(own);n=start;seq=[];}
     }else if(own)arcs=own.slice();
     // The kept table ends before its place `len`: a copy up to there, with the own arcs added since.
     const leave=()=>{
-      arcs=Array.from(table.arcs.subarray(0,len));for(let i=table.own;i<own.length;i++)arcs[i]=own[i];
-      seq=table.seq.slice(0,at);table=null;
+      A=new Float64Array(Math.max(table.arcs.length,len+ARC_ROOM));A.set(table.arcs.subarray(0,len));
+      for(let i=table.own;i<own.length;i++)A[i]=own[i];
+      n=len;seq=table.seq.slice(0,at);table=null;
     };
     let rebuilt=0,reused=0;
     const offsetShape=(ring,k,c,cls,sink)=>{
@@ -3860,8 +3865,12 @@ globalThis.WafflePolygonPour=(()=>{
           if(table.seq[at]===entry&&entry.base===len/3){at++;len+=entry.arcs.length;}
           else leave();
         }
-        const base=arcs?arcs.length/3:table?entry.base:0;
-        if(arcs){for(const x of entry.arcs)arcs.push(x);if(seq)seq.push(entry);}
+        const base=A?n/3:table?entry.base:0;
+        if(A){
+          const m=entry.arcs.length;
+          if(n+m>A.length){const B=new Float64Array(Math.max(2*A.length,n+m));B.set(A.subarray(0,n));A=B;}
+          A.set(entry.arcs,n);n+=m;seq.push(entry);
+        }
         let shape=entry.present;
         if(!shape)return;
         if(shape.cls!==cls||entry.base!==base){
@@ -3877,7 +3886,7 @@ globalThis.WafflePolygonPour=(()=>{
       if(at===table.seq.length){for(let i=table.own;i<own.length;i++)table.arcs[i]=own[i];table.own=own.length;arcs=table.arcs;}
       else leave();
     }
-    if(seq){arcs=Float64Array.from(arcs);offsets.table={arcs,own:own.length,start,frame,seq};}
+    if(A){arcs=A.length===n?A:A.slice(0,n);offsets.table={arcs,own:own.length,start,frame,seq};}
     return {shapes,K:6+uClass.size,arcs,preparedOffsets:offsets?{rebuilt,reused,table:!!table}:null};
   }
   // Stage 2 of `job` given stage 1's solution and the earlier regions it may read (in pour order):
@@ -5383,8 +5392,13 @@ globalThis.WafflePolygonPour=(()=>{
   // in the two-word hashes of the objects near them.
   const F64=new Float64Array(1),U32=new Uint32Array(F64.buffer);
   function fastHasher(projectPrecision=false,seed){
-    let h1=seed?seed[0]:2166136261,h2=seed?seed[1]:5381;
-    const mix=x=>{h1=Math.imul(h1^x,16777619);h2=(Math.imul(h2,33)^x)|0;};
+    // The two running words, in a typed array: as variables of this closure every mix would make a
+    // heap number of each (a 32-bit value that is no small integer is boxed there), and a signing
+    // pass mixes about a million words a refill on a large board.
+    const H=new Int32Array(2);H[0]=seed?seed[0]:2166136261;H[1]=seed?seed[1]:5381;
+    const mix=x=>{H[0]=Math.imul(H[0]^x,16777619);H[1]=Math.imul(H[1],33)^x;};
+    // mix of every word of a list, in order, the running words in locals for the loop.
+    const mixAll=M=>{let a=H[0],b=H[1];for(let i=0;i<M.length;i++){const x=M[i];a=Math.imul(a^x,16777619);b=Math.imul(b,33)^x;}H[0]=a;H[1]=b;};
     function value(v){
       if(typeof v==="number"){F64[0]=projectPrecision&&globalThis.Waffle?.projectNumber?(Waffle.projectNumber(v)||0):v;mix(U32[0]);mix(U32[1]);}
       else if(typeof v==="string"){mix(0x73000000|v.length);for(let i=0;i<v.length;i++)mix(v.charCodeAt(i));}
@@ -5401,7 +5415,7 @@ globalThis.WafflePolygonPour=(()=>{
       else if(v!==null&&typeof v==="object"){out.push(0x7b7b7b7b);for(const k of Object.keys(v).sort())if(k!=="sourceDrillTool"){record(k,out);record(v[k],out);}out.push(0x7d7d7d7d);}
       else out.push(v===true?1:v===false?2:v===null?3:4);
     }
-    return {mix,value,record,words:()=>[h1>>>0,h2>>>0],hex:()=>(h1>>>0).toString(16).padStart(8,"0")+(h2>>>0).toString(16).padStart(8,"0")};
+    return {mix,mixAll,value,record,words:()=>[H[0]>>>0,H[1]>>>0],hex:()=>(H[0]>>>0).toString(16).padStart(8,"0")+(H[1]>>>0).toString(16).padStart(8,"0")};
   }
   const geometryFields=["kind","id","x","y","angle","points","outline","arc","fillRect","sourcePour","number","ref","slotLength","slotAngle","holeOnly","roundrectRadiusRatio","w","h","width","diameter","drill","shape","layer","fromLayer","toLayer","plated","net","pinNets","closed","fill","size","text","keepout","cutout","planeVoid","keepoutRestrictions","stackMode","padStack","backdrill","tent","ipc4761"];
   function landExtent(p){
@@ -5511,14 +5525,15 @@ globalThis.WafflePolygonPour=(()=>{
     }
     return pages;
   }
-  // Hash of a region's edges that reach into `area` (both end points).
-  function regionWords(r,area){
+  // Hash of a region's edges that reach into `area` (both end points). key: the area as text, when
+  // the caller has it (it asks for one area against many regions).
+  function regionWords(r,area,key=area.join(",")){
     let entry=regionHashes.get(r);
     if(!entry||entry.data!==dataKey(r)||entry.count!==r.count||entry.layer!==r.layer||entry.net!==r.net){
       entry={data:dataKey(r),count:r.count,layer:r.layer,net:r.net,areas:new Map()};regionHashes.set(r,entry);
     }
     const m=entry.areas;
-    const key=area.join(",");let w=m.get(key);
+    let w=m.get(key);
     if(!w){
       const h=fastHasher();h.value(r.layer||"");h.value(r.net||"");
       let rs;try{rs=rings(r);}catch{rs=[];h.value(r.data||"");}
@@ -5566,18 +5581,20 @@ globalThis.WafflePolygonPour=(()=>{
   // ones, and each of those gives as many words as it did, `old` is written in place and returned:
   // nothing is rebuilt for the rows that stand. Returns the record, or null where compute emitted
   // for no row (the caller then signs the list whole, without a record).
-  function* signRows(h,rows,dirty,old,compute){
-    const n=rows.length,need=[];
+  // known: {place, need}, from a caller that read `rows` against old.rows itself (followRows): rows
+  // is then old.rows, and need[k] is the row now at place[k].
+  function* signRows(h,rows,dirty,old,compute,known){
+    const n=rows.length;let need=known?known.need:[];
     // place: where the rows to read again are, while every other row is the one `old` has there.
-    let place=old&&old.rows.length===n?[]:null,from=null;
-    if(place)for(let j=0;j<n;j++){
+    let place=known?known.place:old&&old.rows.length===n?[]:null,from=null;
+    if(place&&!known)for(let j=0;j<n;j++){
       const row=rows[j];
       if(dirty&&dirty(row)){need.push(row);place.push(j);}
       else if(old.rows[j]!==row){place=null;break;}
     }
     if(!place){
       // from[j]: where `old` has rows[j], -1 for a row to read again.
-      from=new Int32Array(n).fill(-1);need.length=0;
+      from=new Int32Array(n).fill(-1);need=[];
       if(old){
         const at=new Map();
         for(let i=0;i<old.rows.length;i++)at.set(old.rows[i],i);
@@ -5602,13 +5619,14 @@ globalThis.WafflePolygonPour=(()=>{
       for(let k=0;fits&&k<place.length;k++){const j=place[k];if(old.ends[j+1]-old.ends[j]!==starts[k+1]-starts[k])fits=false;}
       if(fits){
         const M=old.mixed;
-        for(let k=0;k<place.length;k++){const j=place[k];old.rows[j]=rows[j];for(let i=starts[k],o=old.ends[j];i<starts[k+1];i++,o++)M[o]=fresh[i];}
-        for(let i=0;i<M.length;i++)h.mix(M[i]);
+        for(let k=0;k<place.length;k++){const j=place[k];old.rows[j]=need[k];for(let i=starts[k],o=old.ends[j];i<starts[k+1];i++,o++)M[o]=fresh[i];}
+        h.mixAll(M);
         return old;
       }
       // A row gives another number of words: the record is built again, every other row where it was.
       from=new Int32Array(n);for(let j=0;j<n;j++)from[j]=j;
       for(let k=0;k<place.length;k++)from[place[k]]=-1;
+      if(known){rows=old.rows.slice();for(let k=0;k<place.length;k++)rows[place[k]]=need[k];}
     }
     const ends=new Uint32Array(n+1);
     for(let j=0,k=0;j<n;j++)ends[j+1]=ends[j]+(from[j]>=0?old.ends[from[j]+1]-old.ends[from[j]]:starts[k+1]-starts[k++]);
@@ -5617,8 +5635,31 @@ globalThis.WafflePolygonPour=(()=>{
       if(from[j]>=0)mixed.set(old.mixed.subarray(old.ends[from[j]],old.ends[from[j]+1]),ends[j]);
       else{for(let i=starts[k],o=ends[j];i<starts[k+1];i++,o++)mixed[o]=fresh[i];k++;}
     }
-    for(let i=0;i<mixed.length;i++)h.mix(mixed[i]);
+    h.mixAll(mixed);
     return {rows,ends,mixed};
+  }
+  // A list of rows read against the one a record keeps (a record's rows): while each row comes where
+  // the record has it, or is a changed row in the place of one, nothing is built, and the changed
+  // rows are noted with their places. The record's list is not written: a pass may end before it
+  // signs. followedRows: the rows so far as a list of their own; signFollowed: signRows, by the
+  // places noted where the list was the record's own to its end.
+  const followRows=kept=>({kept:kept||null,n:0,own:kept?null:[],at:[],rows:[]});
+  function followedRows(F){
+    if(F.own)return F.own;
+    const own=F.kept.slice(0,F.n);for(let q=0;q<F.at.length;q++)own[F.at[q]]=F.rows[q];
+    return own;
+  }
+  function takeRow(F,row,changed){
+    if(!F.own){
+      const K=F.kept,n=F.n;
+      if(n<K.length&&(changed||K[n]===row)){if(changed){F.at.push(n);F.rows.push(row);}F.n=n+1;return;}
+      F.own=followedRows(F);
+    }
+    F.own.push(row);
+  }
+  function* signFollowed(h,F,dirty,old,compute){
+    if(!F.own&&old&&old.rows===F.kept&&F.n===F.kept.length)return yield* signRows(h,F.kept,dirty,old,compute,{place:F.at,need:F.rows});
+    return yield* signRows(h,F.own||(F.own=followedRows(F)),dirty,old,compute);
   }
   // The circuit inputs and resolved rules do not read the newly poured regions.
   // A revision-guarded repour prepares them once while the geometry worker runs.
@@ -5754,8 +5795,8 @@ globalThis.WafflePolygonPour=(()=>{
     }
     for(const p of list){
       const s=settings(p),h=fastHasher(projectPrecision),area=signatureArea(s,reach);
-      const targets=projectPrecision&&variableConnections(s,connectRules)?[]:null;
-      const nearby=queryClearance&&s.clearance==null?[]:null;
+      const targets=!!(projectPrecision&&variableConnections(s,connectRules));
+      const nearby=!!(queryClearance&&s.clearance==null);
       h.mix(version);h.mix(common[0]);h.mix(common[1]);
       if(changedFallback&&s.clearance==null&&!finite(options.clearance)&&!options.clearanceFor)h.value("native clearance fallback");
       const {id,...rest}=s;h.value(rest);
@@ -5769,6 +5810,12 @@ globalThis.WafflePolygonPour=(()=>{
         if(chunk!==Infinity)yield;
         continue;
       }
+      // What the mirror last signed for this polygon still stands for the rows that did not change.
+      const was=head?kept.get(p.id):null;
+      const last=was&&changedIds&&was.h0===head[0]&&was.h1===head[1]&&!changedIds.has(p.id)?was:null;
+      // The rows that give connect decisions and the rows near the polygon, read against the lists
+      // the last pass kept (followRows).
+      const Ft=targets?followRows(last?.decisions?.rows):null,Fn=nearby?followRows(last?.gaps?.rows):null;
       let changedNear=false;
       for(let start=0,page=0;start<items.length;start+=pageSize,page+=4){
         if(pages&&missesSignatureArea(pages,page,area))continue;
@@ -5776,14 +5823,13 @@ globalThis.WafflePolygonPour=(()=>{
         for(let k=start;k<end;k++){
           if(missesSignatureArea(boxes,4*k,area)||(layerOf[k]&&layerOf[k]!==p.layer))continue;
           h.mix(words[2*k]);h.mix(words[2*k+1]);
-          if(changedAt&&changedAt[k])changedNear=true;
-          if(nearby)nearby.push(items[k]);
-          if(targets&&(items[k].kind==="part"||items[k].kind==="pad"||items[k].kind==="via"))targets.push(items[k]);
+          const changed=!!changedAt&&changedAt[k]===1;
+          if(changed)changedNear=true;
+          if(Fn)takeRow(Fn,items[k],changed);
+          if(Ft&&(items[k].kind==="part"||items[k].kind==="pad"||items[k].kind==="via"))takeRow(Ft,items[k],changed);
         }
       }
-      const pre=head?h.words():null,was=head?kept.get(p.id):null;
-      // What the mirror last signed for this polygon still stands for the rows that did not change.
-      const last=was&&changedIds&&was.h0===head[0]&&was.h1===head[1]&&!changedIds.has(p.id)?was:null;
+      const pre=head?h.words():null;
       if(last&&!changedNear&&last.a===pre[0]&&last.b===pre[1]){
         let regionGap;
         if(nearby){connect||=connectContext(doc,defs,options);regionGap=clearanceFor(doc,s,{...options,connect,defs,owner:p});}
@@ -5795,14 +5841,14 @@ globalThis.WafflePolygonPour=(()=>{
       // A transistor elsewhere on the net, copper thickness or a component-scoped rule can
       // change a local pad's connection. Fingerprint the copper-making decisions, not labels.
       let decisions=null,gaps=null;
-      if(targets?.length){
+      if(Ft&&(Ft.own?Ft.own.length:Ft.n)){
         connect||=connectContext(doc,defs,options);
         const decide=(visit,rows)=>connectTargets(doc,defs,s,o=>{
           const d=connect.decide(o);visit(o,d.key);visit(o,d.style);
           if(d.style==="relief")visit(o,[d.spokeWidth,d.entries,d.angle,d.airGap]);
         },rows);
-        if(head)decisions=yield* signRows(h,targets,changedRow,last?.decisions,function*(rows,emit){decide((o,value)=>emit(o.parent||o.pad,value),rows);});
-        if(!decisions)decide((o,value)=>h.value(value),targets);
+        if(head)decisions=yield* signFollowed(h,Ft,changedRow,last?.decisions,function*(rows,emit){decide((o,value)=>emit(o.parent||o.pad,value),rows);});
+        if(!decisions)decide((o,value)=>h.value(value),followedRows(Ft));
       }
       // A typed clearance scope can read comments, custom fields, or geometry
       // elsewhere on the board. Sign the gaps the physical solver selected for
@@ -5813,8 +5859,8 @@ globalThis.WafflePolygonPour=(()=>{
         h.value("scoped-clearance");
         const read=(rows,traceClearance,traceItem)=>prepareSteps(doc,defs,p,{...options,connect,items:rows,noGlobals:true,arcs:false,
           slices:chunk!==Infinity,stats:{},traceClearance,traceItem});
-        if(head)gaps=yield* signRows(h,nearby,changedRow,last?.gaps,function*(rows,emit){let row=null;yield* read(rows,gap=>emit(row,gap),i=>{row=i;});});
-        if(!gaps)yield* read(nearby,gap=>h.value(gap));
+        if(head)gaps=yield* signFollowed(h,Fn,changedRow,last?.gaps,function*(rows,emit){let row=null;yield* read(rows,gap=>emit(row,gap),i=>{row=i;});});
+        if(!gaps)yield* read(followedRows(Fn),gap=>h.value(gap));
         regionGap=clearanceFor(doc,s,{...options,connect,defs,owner:p});
       }
       const signed=h.words();
@@ -5829,7 +5875,7 @@ globalThis.WafflePolygonPour=(()=>{
     const byPolygon=new Map(),earlier=new Map(),out={};
     if(regions)for(const r of regions)if(r.polygon!=null){let rows=byPolygon.get(r.polygon);if(!rows)byPolygon.set(r.polygon,rows=[]);rows.push(r);}
     for(const {p,net,area,words,regionGap} of basis){
-      const h=fastHasher(true,words);
+      const h=fastHasher(true,words),areaKey=regions?area.join(","):null;
       // Only earlier copper on this layer that reaches the polygon enters the signature.
       const layer=earlier.get(p.layer);
       if(regions||regionGap)for(const q of layer||[]){
@@ -5838,7 +5884,7 @@ globalThis.WafflePolygonPour=(()=>{
         for(const r of byPolygon.get(q.id)||[]){
           const b=r.bounds;if(!Array.isArray(b)||b[0]>area[2]||b[2]<area[0]||b[1]>area[3]||b[3]<area[1])continue;
           if(regionGap)h.value(regionGap(r.net||"","poly",q));
-          const w=regionWords(r,area);h.mix(w[0]);h.mix(w[1]);
+          const w=regionWords(r,area,areaKey);h.mix(w[0]);h.mix(w[1]);
         }
       }
       out[p.id]=SIGNATURE_VERSION+":"+h.hex();
@@ -6814,11 +6860,11 @@ globalThis.WafflePolygonPour=(()=>{
     function* doneSteps(id,regions){
       const at=list.findIndex(p=>p.id===id);if(at<0)return;
       const reach=ruleReach(pourRules(doc,options),options);
-      const prior=list[at],later=list.slice(at+1).filter(q=>q.layer===prior.layer&&!(q.net&&q.net===prior.net)).map(q=>signatureArea(settings(q),reach));
+      const prior=list[at],later=list.slice(at+1).filter(q=>q.layer===prior.layer&&!(q.net&&q.net===prior.net)).map(q=>signatureArea(settings(q),reach)),keys=later.map(a=>a.join(","));
       for(const r of regions){
         if(P?.warm){P.warm(r);yield;}
         const b=r.bounds;if(!Array.isArray(b))continue;
-        for(const area of later)if(!(b[0]>area[2]||b[2]<area[0]||b[1]>area[3]||b[3]<area[1])){regionWords(r,area);yield;}
+        for(let q=0;q<later.length;q++){const area=later[q];if(!(b[0]>area[2]||b[2]<area[0]||b[1]>area[3]||b[3]<area[1])){regionWords(r,area,keys[q]);yield;}}
       }
     }
     function* rest(){
@@ -9805,5 +9851,5 @@ globalThis.WafflePolygonPour=(()=>{
     signature: (doc,defs,project,rules) => WafflePCBPours.signature(doc,defs,project,false,rules),
     copperBases,adoptSourceCopper,adoptRuleTransition,needsScopeTrace,polygonSignatureSteps,polygonSignatures,rings,encode,protectStoredLands,svgPath,fromAltium,polygons,adopt,adoptAsync,pendingPlanes,linkStored,repourOne,
     boolean:booleanMm,union,difference,intersection,open,defaultNet,
-    mainSolve,_internal:{heldRules,signedKept,signRows,fastHasher,areaArcValues,areaSameArcs,stickySolveSource,repourParallel,itemsByLayer,keepRefillWorker,narrowScopes,scopeTable,scopeTouched,mirrorBoard,forwardMarkPrerequisites,MAIN,interacting,liveWorkerSteps,yieldTurn,scopedWorkerSnapshot,itemBox,pool:solvePool,discTemplate,morphOf,rounded,overlayInt,pointInRing,area2,core:CORE,prepare,prepareSteps,finish,finishSteps,PourCore,PourTiles,offsetRing,jobWords,clipRing,stage2Steps,finalize,solveStages,CLIP_MM}});
+    mainSolve,_internal:{heldRules,signedKept,signRows,followRows,takeRow,followedRows,signFollowed,fastHasher,areaArcValues,areaSameArcs,stickySolveSource,repourParallel,itemsByLayer,keepRefillWorker,narrowScopes,scopeTable,scopeTouched,mirrorBoard,forwardMarkPrerequisites,MAIN,interacting,liveWorkerSteps,yieldTurn,scopedWorkerSnapshot,itemBox,pool:solvePool,discTemplate,morphOf,rounded,overlayInt,pointInRing,area2,core:CORE,prepare,prepareSteps,finish,finishSteps,PourCore,PourTiles,offsetRing,jobWords,clipRing,stage2Steps,finalize,solveStages,CLIP_MM}});
 })();

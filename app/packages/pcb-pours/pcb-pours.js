@@ -205,11 +205,17 @@ globalThis.WafflePCBPours=(()=>{
     let hash1=2166136261,hash2=5381,n=0;
     let published=null,sink=null;
     const numberText=new Map(),digest=(a,b)=>(a>>>0).toString(16).padStart(8,"0")+(b>>>0).toString(16).padStart(8,"0");
+    // (the running words in locals for the loop: as this closure's variables each character would
+    // make heap numbers of them)
     function text(s){
       if(sink){sink.push(s);return;}
-      for(let i=0;i<s.length;i++){
-        const c=s.charCodeAt(i);hash1=Math.imul(hash1^c,16777619);hash2=Math.imul(hash2,33)^c;
-        if(published){published[0]=Math.imul(published[0]^c,16777619);published[1]=Math.imul(published[1],33)^c;}
+      const n=s.length;let a=hash1,b=hash2;
+      for(let i=0;i<n;i++){const c=s.charCodeAt(i);a=Math.imul(a^c,16777619);b=Math.imul(b,33)^c;}
+      hash1=a;hash2=b;
+      if(published){
+        let p=published[0],q=published[1];
+        for(let i=0;i<n;i++){const c=s.charCodeAt(i);p=Math.imul(p^c,16777619);q=Math.imul(q,33)^c;}
+        published[0]=p;published[1]=q;
       }
     }
     function value(v){

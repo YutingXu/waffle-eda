@@ -11,6 +11,9 @@
 //   strings    a changed row whose value is another string of the same length
 //   shifted    rows added, removed and reordered: kept by row, read again where a row is new
 //   loose      a value emitted for a row that was not asked for: no record (the caller signs whole)
+// Each case runs twice: with the list of rows given whole, and with the rows read one by one against
+// the list the record keeps (followRows, takeRow, signFollowed), as polygonBasisSteps reads them:
+// that way no list is built while the rows come as kept.
 const assert = require("node:assert/strict");
 const paths = require("../support/app-source-paths.cjs");
 for (const f of ["model", "parts", "sch-objects", "hierarchy", "board-shape", "stackup", "query", "viastack", "rooms", "component-classes", "pcb-pours", "polygon-pour", "rules"])
@@ -41,6 +44,17 @@ function pass(rows, given, old, dirty, precise) {
   const record = drain(I.signRows(h, rows, dirty, old, function* (subset, emit) { for (const r of subset) { read.push(r); for (const v of given.get(r)) emit(r, v); } }));
   return {words: h.words(), record, read};
 }
+// The same pass with the rows taken one by one against the record's list. built: a list was made.
+function followed(rows, given, old, dirty, precise) {
+  const h = I.fastHasher(precise), read = [], F = I.followRows(old?.rows);
+  h.mix(7);
+  for (const r of rows) I.takeRow(F, r, !!(dirty && dirty(r)));
+  const built = !!F.own;
+  assert.deepEqual(I.followedRows(F), rows, "the rows followed are the rows given");
+  const record = drain(I.signFollowed(h, F, dirty, old, function* (subset, emit) { for (const r of subset) { read.push(r); for (const v of given.get(r)) emit(r, v); } }));
+  return {words: h.words(), record, read, built};
+}
+const forms = [["whole", pass], ["followed", followed]];
 
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log("ok - " + name); };
@@ -59,7 +73,7 @@ test("record: the words kept for a value, mixed later, are value() of it", () =>
 });
 
 test("in place: only the changed rows are read, and the record is the one kept", () => {
-  for (const precise of [false, true]) {
+  for (const [form, pass] of forms) for (const precise of [false, true]) {
     const rows = Array.from({length: 60}, (_, k) => ({id: "r" + k})), given = new Map(rows.map(r => [r, valuesOf()]));
     let now = pass(rows, given, null, null, precise);
     assert.deepEqual(now.words, whole(rows, given, precise), "first pass");
@@ -76,7 +90,8 @@ test("in place: only the changed rows are read, and the record is the one kept",
         list[k] = row; changed.add(row); given.set(row, values);
       }
       const before = now.record, mixed = before.mixed, next = pass(list, given, before, r => changed.has(r), precise);
-      assert.deepEqual(next.words, whole(list, given, precise), "step " + step);
+      assert.deepEqual(next.words, whole(list, given, precise), "step " + step + " (" + form + ")");
+      if (form === "followed") assert.equal(next.built, false, "no list is built while the rows come as kept, step " + step);
       assert.deepEqual(new Set(next.read), changed, "only the changed rows are read, step " + step);
       if (next.record === before && next.record.mixed === mixed) kept++;
       assert.deepEqual(next.record.rows, list, "the record names the rows of this pass, step " + step);
@@ -86,7 +101,7 @@ test("in place: only the changed rows are read, and the record is the one kept",
   }
 });
 
-test("counts and strings: a changed row that gives more, fewer or no values, or another string as long", () => {
+for (const [form, pass] of forms) test("counts and strings (" + form + "): a changed row that gives more, fewer or no values, or another string as long", () => {
   const rows = Array.from({length: 40}, (_, k) => ({id: "r" + k})), given = new Map(rows.map(r => [r, valuesOf()]));
   let now = pass(rows, given, null, null, true), rebuilt = 0;
   for (let step = 0; step < 80; step++) {
@@ -96,6 +111,7 @@ test("counts and strings: a changed row that gives more, fewer or no values, or 
     const before = now.record, next = pass(list, given, before, r => r === row, true);
     assert.deepEqual(next.words, whole(list, given, true), "step " + step + " (kind " + kind + ")");
     assert.deepEqual(next.read, [row], "only the changed row is read, step " + step);
+    assert.deepEqual(next.record.rows, list, "the record names the rows of this pass, step " + step);
     if (next.record !== before) rebuilt++;
     rows.splice(0, rows.length, ...list); now = next;
   }
@@ -105,7 +121,7 @@ test("counts and strings: a changed row that gives more, fewer or no values, or 
   assert.notDeepEqual(pass([a], one, null, null, true).words, pass([a], two, null, null, true).words, "two strings as long as each other");
 });
 
-test("shifted: rows added, removed and reordered are kept by row", () => {
+for (const [form, pass] of forms) test("shifted (" + form + "): rows added, removed and reordered are kept by row", () => {
   let rows = Array.from({length: 50}, (_, k) => ({id: "r" + k}));
   const given = new Map(rows.map(r => [r, valuesOf()]));
   let now = pass(rows, given, null, null, false);
