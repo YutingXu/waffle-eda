@@ -250,6 +250,16 @@ await test("the journal says when it cannot tell", () => {
   doc.items.filter(i => i.kind === "via").slice(0, 6).forEach((via, k) => { via.x = k; U.touch(project); U.sync(project); });
   assert.equal(E.of(doc, c, {...env, limit: 3}), null, "more items than the reader allows");
   assert.equal(E.of(doc, c, env).objects.size > 3, true);
+  // An object replaced by a new one under its id is that id as it was and as it is.
+  {
+    const old = doc.items.find(i => i.kind === "via"), at = doc.items.indexOf(old), fresh = {...old, x: old.x + 3}, c1 = E.of(doc, c, env).cursor;
+    doc.items[at] = fresh;
+    U.touch(project, {doc, items: [old, fresh]}); U.sync(project);
+    const o = E.of(doc, c1, env)?.objects.get(old.id);
+    assert.ok(o?.was && o.now, "a replaced object has both sides");
+    assert.equal(o.was.item.x, old.x); assert.equal(o.now.item, fresh); assert.equal(o.live, fresh);
+    assert.equal(E.of(doc, c1, env).items.get(old.id), fresh);
+  }
   // Two objects under one id.
   const twin = doc.items.find(i => i.kind === "via"), other = doc.items.find(i => i.kind === "via" && i !== twin), c2 = E.of(doc, c, env).cursor;
   other.id = twin.id; other.x = 55; twin.x = 54;
@@ -270,7 +280,7 @@ await test("what changed outside the items is named", () => {
   U.touch(project); U.sync(project);
   let c = E.cursor(doc, env);
   const after = change => { change(); U.touch(project); U.sync(project); const S = E.of(doc, c, env); assert.ok(S); c = S.cursor; return {...S.outside, keys: sorted(S.outside.keys), size: S.objects.size}; };
-  const quiet = {library: false, project: false, parameters: false, pours: false, documents: false, keys: [], any: false, size: 0};
+  const quiet = {library: false, project: false, parameters: false, pours: false, documents: false, documentFields: false, keys: [], any: false, size: 0};
   assert.deepEqual(after(() => {}), quiet);
   assert.deepEqual(after(() => { doc.items.find(i => i.kind === "track").width = .33; }), {...quiet, size: 1});
   assert.deepEqual(after(() => { doc.rules = {...doc.rules, netClasses: {...doc.rules.netClasses, Power: ["N0"]}}; }), {...quiet, keys: ["rules"], any: true});
@@ -279,8 +289,8 @@ await test("what changed outside the items is named", () => {
   assert.deepEqual(after(() => { doc.outline = [[0, 0], [61, 0], [61, 40], [0, 40]]; doc.stackup = {layers: [{key: "Top"}, {key: "Bottom"}]}; }), {...quiet, keys: ["outline", "stackup"], any: true});
   assert.deepEqual(after(() => { project.parameters = {...project.parameters, Extra: {id: "p-x", value: "1"}}; }), {...quiet, parameters: true, any: true});
   assert.deepEqual(after(() => { project.library[0].name += " "; }), {...quiet, library: true, any: true});
-  assert.deepEqual(after(() => { sheet.items[0].points = [[0, 0], [2, 0]]; }), {...quiet, documents: true, any: true});
-  assert.deepEqual(after(() => { sheet.name = "Renamed"; }), {...quiet, documents: true, any: true}, "a field of another document");
+  assert.deepEqual(after(() => { sheet.items[0].points = [[0, 0], [2, 0]]; }), {...quiet, documents: true, any: true}, "an object of another document");
+  assert.deepEqual(after(() => { sheet.name = "Renamed"; }), {...quiet, documents: true, documentFields: true, any: true}, "a field of another document");
   // A position reads the journal's count for the other documents, not the documents: a folder project
   // holds them unread, and reading one would load it.
   {
