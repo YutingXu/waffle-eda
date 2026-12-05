@@ -21,66 +21,79 @@ globalThis.WafflePanelUI = (() => {
   const SVGNS = "http://www.w3.org/2000/svg";
   let H = null;                      // the navigation host (WaffleNavHost)
   const state = {hover: null, drag: null, sel: null, tab: null, draft: null, G: null, Gsig: "", settle: null, raf: 0, inspector: null};
-  let dialog = null;
+
+  function ensureCss() {
+    if (typeof document === "undefined" || !document.head || document.querySelector?.('link[href="packages/panelize/panel.css"]')) return;
+    const l = document.createElement("link"); l.rel = "stylesheet"; l.href = "packages/panelize/panel.css"; document.head.append(l);
+  }
 
   // ------------------------------------------------------------------ small DOM helpers
-  function el(tag, text, cls) { return WaffleNavCommon.el(tag, text, cls); }
-  function button(text, fn, cls, variant) {
-    const b = el("button", text, cls ? "ui-button " + cls : "ui-button");
+  function el(tag, text, cls, doc = document) {
+    const n = (doc || document).createElement(tag);
+    if (text != null) n.textContent = text;
+    if (cls) n.className = cls;
+    return n;
+  }
+  function button(text, fn, cls, variant, doc = document) {
+    const b = el("button", text, cls ? "ui-button " + cls : "ui-button", doc);
     b.type = "button";
     if (variant) b.dataset.variant = variant;
     b.onclick = fn;
     return b;
   }
-  function propRow(label, control) {
-    const isLabelable = control instanceof HTMLInputElement || control instanceof HTMLSelectElement || control instanceof HTMLTextAreaElement || control.classList?.contains("ui-field-measure");
-    const r = el(isLabelable ? "label" : "div", null, "ui-prop-row");
-    r.append(el("span", label), control);
+  function propRow(label, control, doc = document) {
+    const isLabelable = /^(INPUT|SELECT|TEXTAREA)$/.test(control?.tagName || "") || control?.classList?.contains("ui-field-measure");
+    const r = el(isLabelable ? "label" : "div", null, "ui-prop-row", doc);
+    r.append(el("span", label, null, doc), control);
     return r;
   }
-  function switchRow(label, input) {
+  function switchRow(label, input, doc = document) {
     input.classList.add("ui-switch");
     input.setAttribute("role", "switch");
-    const r = el("label", null, "ui-switch-row");
-    r.append(el("span", label), input);
+    const r = el("label", null, "ui-switch-row", doc);
+    r.append(el("span", label, null, doc), input);
     return r;
   }
-  function measure(input, unit) {
-    const wrap = el("span", null, "ui-field-measure");
-    wrap.append(input, el("span", unit, "ui-field-unit"));
+  function measure(input, unit, doc = document) {
+    const wrap = el("span", null, "ui-field-measure", doc);
+    wrap.append(input, el("span", unit, "ui-field-unit", doc));
     return wrap;
   }
-  function pairX(a, sep, b) {
-    const wrap = el("span", null, "panel-pair-x");
-    wrap.append(a, el("span", sep, "panel-sep"), b);
+  function pairX(a, sep, b, doc = document) {
+    const wrap = el("span", null, "panel-pair-x", doc);
+    wrap.append(a, el("span", sep, "panel-sep", doc), b);
     return wrap;
   }
-  function num(v, step, min, max, label, unit = "mm") {
-    const i = el("input", null, "ui-field");
+  function num(v, step, min, max, label, unit = "mm", doc = document) {
+    const i = el("input", null, "ui-field", doc);
     i.dataset.numericUnit = unit;
     i.type = "number"; i.step = String(step); i.min = String(min); i.max = String(max); i.value = String(v);
     if (label) i.setAttribute("aria-label", label);
     return i;
   }
-  function checkbox(v, label) {
-    const i = el("input");
+  function checkbox(v, label, doc = document) {
+    const i = el("input", null, null, doc);
     i.type = "checkbox"; i.checked = !!v;
     if (label) i.setAttribute("aria-label", label);
     return i;
   }
-  function sel(values, v, label) {
-    const s = el("select", null, "ui-field");
-    for (const [k, t] of values) s.add(new Option(t, k));
+  function sel(values, v, label, doc = document) {
+    const s = el("select", null, "ui-field", doc);
+    for (const [k, t] of values) {
+      const opt = el("option", t, null, doc);
+      opt.value = String(k);
+      s.append(opt);
+    }
     s.value = String(v);
     if (label) s.setAttribute("aria-label", label);
     return s;
   }
-  function sec(title) {
-    const d = el("section", null, "panel-sec");
-    d.append(el("h3", title, "panel-sec-title"));
+  function sec(title, doc = document) {
+    const d = el("section", null, "panel-sec", doc);
+    d.append(el("h3", title, "panel-sec-title", doc));
     return d;
   }
-  const svg = (tag, attrs = {}) => { const n = document.createElementNS(SVGNS, tag); for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v)); return n; };
+  const svg = (tag, attrs = {}, doc = document) => { const n = (doc || document).createElementNS(SVGNS, tag); for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v)); return n; };
   const css = name => { try { return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || null; } catch { return null; } };
 
   // ------------------------------------------------------------------ the live panel document
@@ -337,45 +350,63 @@ globalThis.WafflePanelUI = (() => {
   }
 
   // ------------------------------------------------------------------ live preview (SVG)
-  function preview(G, onPick) {
+  function preview(G, onPick, doc = document) {
     const pad = Math.max(G.W, G.H) * .03 + 1, s = svg("svg", {viewBox: [-pad, -pad, r4(G.W + 2 * pad), r4(G.H + 2 * pad)].join(" "), class: "panel-preview", role: "img",
-      "aria-label": "Panel preview: " + fmt(G.W) + " by " + fmt(G.H) + " mm, " + G.instances.length + " boards"});
+      "aria-label": "Panel preview: " + fmt(G.W) + " by " + fmt(G.H) + " mm, " + G.instances.length + " boards"}, doc);
     const path = loops => loops.map(l => "M" + l.map(q => r4(q[0]) + " " + r4(q[1])).join("L") + "Z").join("");
-    s.append(svg("path", {d: path([...G.profile.outer, ...G.profile.holes]), class: "pv-profile", "fill-rule": "evenodd"}));
-    for (const r of G.rails) s.append(svg("rect", {x: r.rect[0], y: r.rect[1], width: r4(r.rect[2] - r.rect[0]), height: r4(r.rect[3] - r.rect[1]), class: "pv-rail"}));
-    if (G.thieving.dots.length) { const g = svg("g", {class: "pv-thief"}); for (const d of G.thieving.dots.slice(0, 1500)) g.append(svg("circle", {cx: d[0], cy: d[1], r: r4(G.thieving.size / 2)})); s.append(g); }
-    if (G.thieving.hatch.length) { const g = svg("g", {class: "pv-thief-hatch", "stroke-width": G.thieving.size}); for (const h of G.thieving.hatch.slice(0, 1500)) g.append(svg("line", {x1: h[0][0], y1: h[0][1], x2: h[1][0], y2: h[1][1]})); s.append(g); }
-    for (const t of G.tabs) s.append(svg("rect", {x: t.rect[0], y: t.rect[1], width: r4(t.rect[2] - t.rect[0]), height: r4(t.rect[3] - t.rect[1]), class: "pv-tab" + (t.manual ? " is-manual" : "")}));
+    s.append(svg("path", {d: path([...G.profile.outer, ...G.profile.holes]), class: "pv-profile", "fill-rule": "evenodd"}, doc));
+    for (const r of G.rails) s.append(svg("rect", {x: r.rect[0], y: r.rect[1], width: r4(r.rect[2] - r.rect[0]), height: r4(r.rect[3] - r.rect[1]), class: "pv-rail"}, doc));
+    if (G.thieving.dots.length) { const g = svg("g", {class: "pv-thief"}, doc); for (const d of G.thieving.dots.slice(0, 1500)) g.append(svg("circle", {cx: d[0], cy: d[1], r: r4(G.thieving.size / 2)}, doc)); s.append(g); }
+    if (G.thieving.hatch.length) { const g = svg("g", {class: "pv-thief-hatch", "stroke-width": G.thieving.size}, doc); for (const h of G.thieving.hatch.slice(0, 1500)) g.append(svg("line", {x1: h[0][0], y1: h[0][1], x2: h[1][0], y2: h[1][1]}, doc)); s.append(g); }
+    for (const t of G.tabs) s.append(svg("rect", {x: t.rect[0], y: t.rect[1], width: r4(t.rect[2] - t.rect[0]), height: r4(t.rect[3] - t.rect[1]), class: "pv-tab" + (t.manual ? " is-manual" : "")}, doc));
     const fs = Math.max(1.6, Math.min(G.W, G.H) * .05);
     for (const i of G.instances) {
       const g = svg("g", {class: "pv-board" + (state.sel === i.row + "," + i.col ? " is-selected" : ""), "data-cell": i.row + "," + i.col, tabindex: "0", role: "button",
-        "aria-label": "Board " + i.index + ", " + i.board.name + ", row " + (i.row + 1) + " column " + (i.col + 1) + (i.rotation ? ", " + i.rotation + " degrees" : "")});
-      g.append(svg("path", {d: path([i.poly])}));
-      const t = svg("text", {x: r4((i.box[0] + i.box[2]) / 2), y: r4((i.box[1] + i.box[3]) / 2 + fs / 3), "font-size": r4(fs), "text-anchor": "middle"}); t.textContent = String(i.index);
+        "aria-label": "Board " + i.index + ", " + i.board.name + ", row " + (i.row + 1) + " column " + (i.col + 1) + (i.rotation ? ", " + i.rotation + " degrees" : "")}, doc);
+      g.append(svg("path", {d: path([i.poly])}, doc));
+      const t = svg("text", {x: r4((i.box[0] + i.box[2]) / 2), y: r4((i.box[1] + i.box[3]) / 2 + fs / 3), "font-size": r4(fs), "text-anchor": "middle"}, doc); t.textContent = String(i.index);
       g.append(t);
       if (onPick) { g.addEventListener("click", () => onPick(i)); g.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onPick(i); } }); }
       s.append(g);
     }
-    const bites = svg("g", {class: "pv-bite"}); for (const b of G.bites.slice(0, 3000)) bites.append(svg("circle", {cx: b.at[0], cy: b.at[1], r: r4(b.d / 2)})); s.append(bites);
-    for (const t of G.tooling) s.append(svg("circle", {cx: t.at[0], cy: t.at[1], r: r4(t.d / 2), class: "pv-tool"}));
-    for (const f of G.fiducials) s.append(svg("circle", {cx: f.at[0], cy: f.at[1], r: r4(f.opening / 2), class: "pv-fid"}));
-    for (const l of G.vlines) s.append(svg("line", {x1: l.a[0], y1: l.a[1], x2: l.b[0], y2: l.b[1], class: "pv-vcut"}));
+    const bites = svg("g", {class: "pv-bite"}, doc); for (const b of G.bites.slice(0, 3000)) bites.append(svg("circle", {cx: b.at[0], cy: b.at[1], r: r4(b.d / 2)}, doc)); s.append(bites);
+    for (const t of G.tooling) s.append(svg("circle", {cx: t.at[0], cy: t.at[1], r: r4(t.d / 2), class: "pv-tool"}, doc));
+    for (const f of G.fiducials) s.append(svg("circle", {cx: f.at[0], cy: f.at[1], r: r4(f.opening / 2), class: "pv-fid"}, doc));
+    for (const l of G.vlines) s.append(svg("line", {x1: l.a[0], y1: l.a[1], x2: l.b[0], y2: l.b[1], class: "pv-vcut"}, doc));
     return s;
   }
 
-  // ------------------------------------------------------------------ dialog
+  // ------------------------------------------------------------------ tool surface
   function open(host, options = {}) {
     H ||= host;
+    if (globalThis.WaffleProjectWindowClient?.isMirror?.()) {
+      return globalThis.WaffleShell?.openTool?.({
+        id: "panelize",
+        title: "Panelize",
+        scope: ["pcb", "panel"],
+        requiresWriter: true,
+        action: "panelize",
+        // The Writer shows its own document: name the board or panel this window is on.
+        args: {...options, docId: host.doc()?.id},
+        build: () => null,
+      }) ?? null;
+    }
+    ensureCss();
     const project = host.project();
     let doc = host.doc();
+    // A request forwarded from a Mirror window names the board or panel that window shows; it
+    // takes the place of this window's own document.
+    const asked = options.docId ? project.documents.find(x => x.id === options.docId) : null;
+    if (asked?.kind === "panel" && asked.id !== doc.id && !options.create) { host.selectDocument(asked.id); doc = host.doc(); }
+    const from = asked?.kind === "pcb" || asked?.kind === "panel" ? asked : doc;
     if (doc.kind !== "panel" && !options.create) {
-      const board = doc.kind === "pcb" ? doc : PN().panelBoards(project)[0];
+      const board = from.kind === "pcb" ? from : PN().panelBoards(project)[0];
       const existing = board && project.documents.find(x => x.kind === "panel" && x.panel?.board === board.id);
       if (existing) { host.selectDocument(existing.id); doc = host.doc(); }
     }
     if (doc.kind !== "panel" || options.create) {
       const boards = PN().panelBoards(project);
-      const board = doc.kind === "pcb" ? doc : doc.kind === "panel" ? boards.find(b => b.id === doc.panel?.board) || boards[0] : boards[0];
+      const board = from.kind === "pcb" ? from : from.kind === "panel" ? boards.find(b => b.id === from.panel?.board) || boards[0] : boards[0];
       if (!board) { host.info("Add a board layout first, then panelize it."); return null; }
       const created = PN().create(project, {board: board.id, preset: "mousebite-5mm-rails"});
       created.panel = PN().applyPreset(created.panel, "mousebite-5mm-rails");
@@ -384,291 +415,323 @@ globalThis.WafflePanelUI = (() => {
       doc = host.doc();
       host.info("Panel " + created.name + " created from the “Mouse-bite tabs, 5 mm rails” preset. Its boards stay linked: board edits show here.");
     }
-    dialog?.close();
-    const d = el("dialog", null, "work-dialog ui-dialog ui-split-dialog panel-dialog");
-    d.setAttribute("aria-label", "Panelize");
-    dialog = d;
-    const pid = doc.id, cur = () => docById(pid) || host.doc(), P = () => PN().normalize(cur().panel);
-    const set = (fn, message) => { if (cur().kind !== "panel") return; if (commit(pid, fn, message)) { fill(); refresh(); } };
 
-    // Header: title, status badge, live summary, Dock toggle, Close.
-    const heading = el("h2", "Panelize", "ui-dialog-title");
-    const statusBadge = el("span", "", "ui-badge");
-    const summary = el("span", null, "panel-summary");
-    const status = el("span", null, "panel-status");
-    status.setAttribute("role", "status");
-    const headMain = el("div", null, "ui-split-head-main");
-    headMain.append(heading, statusBadge, summary);
+    let pid = doc.id;
+    let closed = false, offs = [], reuseFn = null, refreshFn = null, winFn = () => globalThis.window;
 
-    const dockBtn = el("button", null, "ui-icon-button");
-    dockBtn.type = "button";
-    dockBtn.setAttribute("aria-label", "Dock panelize to side");
-    dockBtn.setAttribute("aria-pressed", "false");
-    dockBtn.title = "Dock to side";
-    dockBtn.append(WaffleNavCommon.icon("right"));
-    dockBtn.onclick = () => {
-      const docked = d.dataset.docked === "true";
-      if (docked) delete d.dataset.docked; else d.dataset.docked = "true";
-      dockBtn.setAttribute("aria-pressed", docked ? "false" : "true");
-      dockBtn.title = docked ? "Dock to side" : "Float dialog";
-      dockBtn.setAttribute("aria-label", docked ? "Dock panelize to side" : "Float panelize dialog");
-    };
-    const closeX = el("button", "", "ui-close");
-    closeX.type = "button";
-    closeX.setAttribute("aria-label", "Close Panelize");
-    closeX.onclick = () => d.close();
-    const headTools = el("div", null, "ui-split-head-actions");
-    headTools.append(dockBtn, closeX);
-    const head = el("header", null, "ui-split-head");
-    head.append(headMain, headTools);
+    return globalThis.WaffleShell.openTool({
+      id: "panelize",
+      title: "Panelize",
+      scope: ["pcb", "panel"],
+      requiresWriter: true,
+      action: "panelize",
+      defaultHost: "float",
+      preferredDockArea: "right",
+      defaultSize: {w: 840, h: 620},
+      minSize: {w: 340, h: 320},
+      rememberPosition: true,
+      tearable: true,
+      className: "ui-split-dialog panel-dialog",
+      args: {...options, docId: doc.id},
+      build(sctx) {
+        const tDoc = () => sctx.doc(), tWin = () => sctx.win();
+        winFn = tWin;
+        const pel = (tag, text, cls) => el(tag, text, cls, tDoc());
+        const pbtn = (text, fn, cls, variant) => button(text, fn, cls, variant, tDoc());
+        const pPropRow = (label, ctl) => propRow(label, ctl, tDoc());
+        const pSwitchRow = (label, input) => switchRow(label, input, tDoc());
+        const pMeasure = (input, unit) => measure(input, unit, tDoc());
+        const pPairX = (a, sep, b) => pairX(a, sep, b, tDoc());
+        const pNum = (v, step, min, max, label, unit = "mm") => num(v, step, min, max, label, unit, tDoc());
+        const pCheckbox = (v, label) => checkbox(v, label, tDoc());
+        const pSel = (values, v, label) => sel(values, v, label, tDoc());
+        const pSec = title => sec(title, tDoc());
 
-    // Preset selector (replaces boxed preset cards).
-    const p0 = P(), boards = PN().panelBoards(project);
-    const presetList = PN().PRESETS;
-    const presetSel = sel([["", "Custom"], ...presetList.map(pr => [pr.id, pr.name])], p0.preset || "", "Preset");
-    const presetHint = el("p", "", "panel-hint");
-    presetSel.onchange = () => {
-      const pr = presetList.find(x => x.id === presetSel.value);
-      if (!pr) return;
-      set(next => { const q = PN().applyPreset(next, pr.id); Object.keys(next).forEach(k => delete next[k]); Object.assign(next, q); }, "Preset applied: " + pr.name + ".");
-      pv.classList.remove("is-changing"); void pv.offsetWidth; pv.classList.add("is-changing");
-    };
-    const presetBar = el("div", null, "panel-preset-bar");
-    presetBar.append(propRow("Preset", presetSel), presetHint);
+        const cur = () => docById(pid) || host.doc(), P = () => PN().normalize(cur().panel);
+        const set = (fn, message) => { if (cur().kind !== "panel") return; if (commit(pid, fn, message)) { fill(); refresh(); } };
 
-    // Right CAD preview pane.
-    const cadDim = el("span", "", "panel-cad-dim");
-    const cadHead = el("div", null, "ui-workspace-stage-hd");
-    cadHead.append(el("span", "Live Panel Preview"), cadDim);
-    const pv = el("div", null, "ui-cad-well panel-preview-wrap");
-    const pvCaption = el("p", "Click a board to edit its cell; drag tabs, gaps or rails on the canvas.", "panel-hint");
-    const cellBox = el("div", null, "panel-cell");
-    const cadPane = el("div", null, "ui-workspace-stage panel-cad");
-    cadPane.append(cadHead, pv, cellBox, pvCaption);
+        const statusBadge = pel("span", "", "ui-badge");
+        sctx.setBadge(statusBadge);
+        const summary = pel("p", null, "panel-summary");
+        const status = pel("span", null, "panel-status");
+        status.setAttribute("role", "status");
 
-    // Array.
-    const name = el("input", null, "ui-field"); name.value = cur().name; name.setAttribute("aria-label", "Panel name");
-    name.onchange = () => { host.edit(() => { const t = docById(pid); if (t) t.name = name.value.trim() || "Panel"; }, undefined, () => { const t = docById(pid); return t ? [{doc: t, items: [], fields: ["name"]}] : []; }); };
-    const board = sel(boards.map(b => [b.id, b.name]), p0.board, "Board"); board.onchange = () => set(p => { p.board = board.value; });
-    const rows = num(p0.rows, 1, 1, 30, "Rows", "ea"), cols = num(p0.cols, 1, 1, 30, "Columns", "ea");
-    rows.onchange = () => set(p => { p.rows = +rows.value; }); cols.onchange = () => set(p => { p.cols = +cols.value; });
-    const sx = num(p0.spacing, .1, 0, 50, "Column gap"), sy = num(p0.spacingY ?? p0.spacing, .1, 0, 50, "Row gap"), link = checkbox(p0.spacingY == null, "Same X and Y gap");
-    sx.onchange = () => set(p => { p.spacing = +sx.value; if (link.checked) delete p.spacingY; });
-    sy.onchange = () => set(p => { if (link.checked) { p.spacing = +sy.value; delete p.spacingY; } else p.spacingY = +sy.value; });
-    link.onchange = () => set(p => { if (link.checked) delete p.spacingY; else p.spacingY = p.spacing; });
-    const rot = sel([[0, "0°"], [90, "90°"], [180, "180°"], [270, "270°"]], p0.rotation, "Rotation"); rot.onchange = () => set(p => { p.rotation = +rot.value; });
-    const alt = sel([["none", "None"], ["rows", "Every other row 180°"], ["cols", "Every other column 180°"], ["both", "Checkerboard 180°"]], p0.alternate || "none", "Alternate");
-    alt.onchange = () => set(p => { if (alt.value === "none") delete p.alternate; else p.alternate = alt.value; });
-    const fitW = num(100, 1, 10, 600, "Fill width"), fitH = num(100, 1, 10, 600, "Fill height");
-    const fit = button("Fill", () => {
-      try {
-        const f = PN().fitArray(host.project(), cur(), [+fitW.value, +fitH.value]);
-        if (!f.count) { status.textContent = "Not even one board fits " + fitW.value + " × " + fitH.value + " mm with these rails and gaps."; return; }
-        set(p => { p.rows = f.rows; p.cols = f.cols; p.rotation = f.rotation; }, f.rows + " × " + f.cols + " boards fit (" + f.size.join(" × ") + " mm).");
-      } catch (e) { status.textContent = e.message; }
-    }, null, "secondary");
-    const fitRow = el("span", null, "panel-fit");
-    fitRow.append(fitW, el("span", "×", "panel-sep"), fitH, fit);
-    const arr = sec("Array");
-    arr.append(
-      propRow("Board", board),
-      propRow("Rows × Columns", pairX(rows, "×", cols)),
-      propRow("Gap X / Y (mm)", pairX(sx, "/", sy)),
-      switchRow("Same X and Y gap", link),
-      propRow("Rotation", rot),
-      propRow("Alternate", alt),
-      propRow("Fill size (mm)", fitRow)
-    );
+        // Preset selector (replaces boxed preset cards).
+        const p0 = P(), boards = PN().panelBoards(project);
+        const presetList = PN().PRESETS;
+        const presetSel = pSel([["", "Custom"], ...presetList.map(pr => [pr.id, pr.name])], p0.preset || "", "Preset");
+        const presetHint = pel("p", "", "panel-hint");
+        presetSel.onchange = () => {
+          const pr = presetList.find(x => x.id === presetSel.value);
+          if (!pr) return;
+          set(next => { const q = PN().applyPreset(next, pr.id); Object.keys(next).forEach(k => delete next[k]); Object.assign(next, q); }, "Preset applied: " + pr.name + ".");
+          pv.classList.remove("is-changing"); void pv.offsetWidth; pv.classList.add("is-changing");
+        };
+        const presetBar = pel("div", null, "panel-preset-bar");
+        presetBar.append(pPropRow("Preset", presetSel), presetHint);
 
-    // Separation.
-    const seg = el("div", null, "ui-segmented panel-segmented"); seg.setAttribute("role", "radiogroup"); seg.setAttribute("aria-label", "Separation");
-    const sepBtn = (v, text) => {
-      const b = el("button", text, "ui-segment"); b.type = "button"; b.dataset.value = v; b.setAttribute("role", "radio");
-      b.onclick = () => set(p => { p.separation = v; if (v === "vscore") { p.spacing = 0; delete p.spacingY; } else if (!(p.spacing > 0)) p.spacing = 2; });
-      return b;
-    };
-    seg.append(sepBtn("mousebite", "Mouse-bite tabs"), sepBtn("vscore", "V-score"));
-    const tw = num(p0.tabs.width, .1, .3, 50, "Tab width"), tn = num(p0.tabs.perEdge, 1, 0, 12, "Tabs per edge", "ea");
-    const th = num(p0.tabs.hole, .05, 0, 3, "Mouse-bite hole"), tp = num(p0.tabs.pitch, .05, .1, 10, "Hole pitch"), to = num(p0.tabs.offset, .05, -2, 2, "Hole offset");
-    tw.onchange = () => set(p => { p.tabs.width = +tw.value; }); tn.onchange = () => set(p => { p.tabs.perEdge = +tn.value; });
-    th.onchange = () => set(p => { p.tabs.hole = +th.value; }); tp.onchange = () => set(p => { p.tabs.pitch = +tp.value; }); to.onchange = () => set(p => { p.tabs.offset = +to.value; });
-    const mill = num(p0.mill?.radius || 0, .1, 0, 5, "Mill radius"); mill.onchange = () => set(p => { if (+mill.value > 0) p.mill = {radius: +mill.value}; else delete p.mill; });
-    const resetTabs = button("Reset dragged tabs", () => set(p => { delete p.tabs.manual; }, "Every tab is automatic again."), null, "secondary");
-    const resetRow = el("div", null, "panel-reset-row"); resetRow.append(resetTabs);
-    const tabRows = el("div", null, "panel-grid");
-    tabRows.append(
-      propRow("Tab width", measure(tw, "mm")),
-      propRow("Tabs per edge", measure(tn, "ea")),
-      propRow("Hole / pitch (mm)", pairX(th, "/", tp)),
-      propRow("Hole offset", measure(to, "mm")),
-      propRow("Mill radius", measure(mill, "mm")),
-      resetRow
-    );
-    const sepS = sec("Separation");
-    sepS.append(seg, tabRows);
+        // Right CAD preview pane.
+        const cadDim = pel("span", "", "panel-cad-dim");
+        const cadHead = pel("div", null, "ui-workspace-stage-hd");
+        cadHead.append(pel("span", "Live Panel Preview"), cadDim);
+        const pv = pel("div", null, "ui-cad-well panel-preview-wrap");
+        const pvCaption = pel("p", "Click a board to edit its cell; drag tabs, gaps or rails on the canvas.", "panel-hint");
+        const cellBox = pel("div", null, "panel-cell");
+        const cadPane = pel("div", null, "ui-workspace-stage panel-cad");
+        cadPane.append(cadHead, summary, pv, cellBox, pvCaption);
 
-    // Rails & Features.
-    const rails = el("div", null, "panel-sides"), railW = num(p0.rails.width, .5, 0, 50, "Rail width");
-    const railLabels = {top: "Top", bottom: "Bottom", left: "Left", right: "Right"};
-    for (const s of ["top", "bottom", "left", "right"]) {
-      const c = checkbox(p0.rails[s], railLabels[s] + " rail");
-      c.onchange = () => set(p => { p.rails[s] = c.checked; });
-      const l = el("label", null, "ui-checkbox-row");
-      l.append(c, el("span", railLabels[s]));
-      rails.append(l);
-    }
-    railW.onchange = () => set(p => { p.rails.width = +railW.value; });
+        // Array.
+        const name = pel("input", null, "ui-field"); name.value = cur().name; name.setAttribute("aria-label", "Panel name");
+        name.onchange = () => { host.edit(() => { const t = docById(pid); if (t) t.name = name.value.trim() || "Panel"; }, undefined, () => { const t = docById(pid); return t ? [{doc: t, items: [], fields: ["name"]}] : []; }); };
+        const board = pSel(boards.map(b => [b.id, b.name]), p0.board, "Board"); board.onchange = () => set(p => { p.board = board.value; });
+        const rows = pNum(p0.rows, 1, 1, 30, "Rows", "ea"), cols = pNum(p0.cols, 1, 1, 30, "Columns", "ea");
+        rows.onchange = () => set(p => { p.rows = +rows.value; }); cols.onchange = () => set(p => { p.cols = +cols.value; });
+        const sx = pNum(p0.spacing, .1, 0, 50, "Column gap"), sy = pNum(p0.spacingY ?? p0.spacing, .1, 0, 50, "Row gap"), link = pCheckbox(p0.spacingY == null, "Same X and Y gap");
+        sx.onchange = () => set(p => { p.spacing = +sx.value; if (link.checked) delete p.spacingY; });
+        sy.onchange = () => set(p => { if (link.checked) { p.spacing = +sy.value; delete p.spacingY; } else p.spacingY = +sy.value; });
+        link.onchange = () => set(p => { if (link.checked) delete p.spacingY; else p.spacingY = p.spacing; });
+        const rot = pSel([[0, "0°"], [90, "90°"], [180, "180°"], [270, "270°"]], p0.rotation, "Rotation"); rot.onchange = () => set(p => { p.rotation = +rot.value; });
+        const alt = pSel([["none", "None"], ["rows", "Every other row 180°"], ["cols", "Every other column 180°"], ["both", "Checkerboard 180°"]], p0.alternate || "none", "Alternate");
+        alt.onchange = () => set(p => { if (alt.value === "none") delete p.alternate; else p.alternate = alt.value; });
+        const fitW = pNum(100, 1, 10, 600, "Fill width"), fitH = pNum(100, 1, 10, 600, "Fill height");
+        const fit = pbtn("Fill", () => {
+          try {
+            const f = PN().fitArray(host.project(), cur(), [+fitW.value, +fitH.value]);
+            if (!f.count) { status.textContent = "Not even one board fits " + fitW.value + " × " + fitH.value + " mm with these rails and gaps."; return; }
+            set(p => { p.rows = f.rows; p.cols = f.cols; p.rotation = f.rotation; }, f.rows + " × " + f.cols + " boards fit (" + f.size.join(" × ") + " mm).");
+          } catch (e) { status.textContent = e.message; }
+        }, null, "secondary");
+        const fitRow = pel("span", null, "panel-fit");
+        fitRow.append(fitW, pel("span", "×", "panel-sep"), fitH, fit);
+        const arr = pSec("Array");
+        arr.append(
+          pPropRow("Board", board),
+          pPropRow("Rows × Columns", pPairX(rows, "×", cols)),
+          pPropRow("Gap X / Y (mm)", pPairX(sx, "/", sy)),
+          pSwitchRow("Same X and Y gap", link),
+          pPropRow("Rotation", rot),
+          pPropRow("Alternate", alt),
+          pPropRow("Fill size (mm)", fitRow)
+        );
 
-    const fe = checkbox(p0.fiducials.enabled, "Fiducials"), fd = num(p0.fiducials.diameter, .1, .2, 5, "Fiducial diameter"), fo = num(p0.fiducials.opening, .1, .2, 10, "Fiducial mask opening");
-    fe.onchange = () => set(p => { p.fiducials.enabled = fe.checked; }); fd.onchange = () => set(p => { p.fiducials.diameter = +fd.value; }); fo.onchange = () => set(p => { p.fiducials.opening = +fo.value; });
-    const fidSub = el("div", null, "panel-sub");
-    fidSub.append(propRow("Copper / mask (mm)", pairX(fd, "/", fo)));
+        // Separation.
+        const seg = pel("div", null, "ui-segmented panel-segmented"); seg.setAttribute("role", "radiogroup"); seg.setAttribute("aria-label", "Separation");
+        const sepBtn = (v, text) => {
+          const b = pel("button", text, "ui-segment"); b.type = "button"; b.dataset.value = v; b.setAttribute("role", "radio");
+          b.onclick = () => set(p => { p.separation = v; if (v === "vscore") { p.spacing = 0; delete p.spacingY; } else if (!(p.spacing > 0)) p.spacing = 2; });
+          return b;
+        };
+        seg.append(sepBtn("mousebite", "Mouse-bite tabs"), sepBtn("vscore", "V-score"));
+        const tw = pNum(p0.tabs.width, .1, .3, 50, "Tab width"), tn = pNum(p0.tabs.perEdge, 1, 0, 12, "Tabs per edge", "ea");
+        const th = pNum(p0.tabs.hole, .05, 0, 3, "Mouse-bite hole"), tp = pNum(p0.tabs.pitch, .05, .1, 10, "Hole pitch"), to = pNum(p0.tabs.offset, .05, -2, 2, "Hole offset");
+        tw.onchange = () => set(p => { p.tabs.width = +tw.value; }); tn.onchange = () => set(p => { p.tabs.perEdge = +tn.value; });
+        th.onchange = () => set(p => { p.tabs.hole = +th.value; }); tp.onchange = () => set(p => { p.tabs.pitch = +tp.value; }); to.onchange = () => set(p => { p.tabs.offset = +to.value; });
+        const mill = pNum(p0.mill?.radius || 0, .1, 0, 5, "Mill radius"); mill.onchange = () => set(p => { if (+mill.value > 0) p.mill = {radius: +mill.value}; else delete p.mill; });
+        const resetTabs = pbtn("Reset dragged tabs", () => set(p => { delete p.tabs.manual; }, "Every tab is automatic again."), null, "secondary");
+        const resetRow = pel("div", null, "panel-reset-row"); resetRow.append(resetTabs);
+        const tabRows = pel("div", null, "panel-grid");
+        tabRows.append(
+          pPropRow("Tab width", pMeasure(tw, "mm")),
+          pPropRow("Tabs per edge", pMeasure(tn, "ea")),
+          pPropRow("Hole / pitch (mm)", pPairX(th, "/", tp)),
+          pPropRow("Hole offset", pMeasure(to, "mm")),
+          pPropRow("Mill radius", pMeasure(mill, "mm")),
+          resetRow
+        );
+        const sepS = pSec("Separation");
+        sepS.append(seg, tabRows);
 
-    const ge = checkbox(p0.tooling.enabled, "Tooling holes"), gd = num(p0.tooling.diameter, .1, .5, 6.5, "Tooling hole diameter");
-    ge.onchange = () => set(p => { p.tooling.enabled = ge.checked; }); gd.onchange = () => set(p => { p.tooling.diameter = +gd.value; });
-    const toolSub = el("div", null, "panel-sub");
-    toolSub.append(propRow("Hole diameter", measure(gd, "mm")));
+        // Rails & Features.
+        const rails = pel("div", null, "panel-sides"), railW = pNum(p0.rails.width, .5, 0, 50, "Rail width");
+        const railLabels = {top: "Top", bottom: "Bottom", left: "Left", right: "Right"};
+        for (const s of ["top", "bottom", "left", "right"]) {
+          const c = pCheckbox(p0.rails[s], railLabels[s] + " rail");
+          c.onchange = () => set(p => { p.rails[s] = c.checked; });
+          const l = pel("label", null, "ui-checkbox-row");
+          l.append(c, pel("span", railLabels[s]));
+          rails.append(l);
+        }
+        railW.onchange = () => set(p => { p.rails.width = +railW.value; });
 
-    const xe = checkbox(p0.text.enabled, "Rail text"), xr = el("input", null, "ui-field"), xd = checkbox(p0.text.date, "Date on rail");
-    xr.value = p0.text.revision; xr.placeholder = "A"; xr.setAttribute("aria-label", "Revision");
-    xe.onchange = () => set(p => { p.text.enabled = xe.checked; }); xr.onchange = () => set(p => { p.text.revision = xr.value; }); xd.onchange = () => set(p => { p.text.date = xd.checked; });
-    const dateLbl = el("label", null, "ui-checkbox-row"); dateLbl.append(xd, el("span", "Date"));
-    const revRow = el("span", null, "panel-rev-row"); revRow.append(xr, dateLbl);
-    const textSub = el("div", null, "panel-sub");
-    textSub.append(propRow("Revision", revRow));
+        const fe = pCheckbox(p0.fiducials.enabled, "Fiducials"), fd = pNum(p0.fiducials.diameter, .1, .2, 5, "Fiducial diameter"), fo = pNum(p0.fiducials.opening, .1, .2, 10, "Fiducial mask opening");
+        fe.onchange = () => set(p => { p.fiducials.enabled = fe.checked; }); fd.onchange = () => set(p => { p.fiducials.diameter = +fd.value; }); fo.onchange = () => set(p => { p.fiducials.opening = +fo.value; });
+        const fidSub = pel("div", null, "panel-sub");
+        fidSub.append(pPropRow("Copper / mask (mm)", pPairX(fd, "/", fo)));
 
-    const T0 = p0.thieving || PN().THIEVING, ce = checkbox(T0.enabled, "Copper thieving"), cp = sel([["dots", "Dots"], ["hatch", "Hatch"]], T0.pattern, "Thieving pattern");
-    const cs = num(T0.size, .1, .2, 5, "Thieving size"), cg = num(T0.pitch, .1, .5, 20, "Thieving pitch");
-    const thv = fn => set(p => { p.thieving = {...(p.thieving || PN().THIEVING)}; fn(p.thieving); });
-    ce.onchange = () => thv(t => { t.enabled = ce.checked; }); cp.onchange = () => thv(t => { t.pattern = cp.value; }); cs.onchange = () => thv(t => { t.size = +cs.value; }); cg.onchange = () => thv(t => { t.pitch = +cg.value; });
-    const thvSub = el("div", null, "panel-sub");
-    thvSub.append(propRow("Pattern", cp), propRow("Size / pitch (mm)", pairX(cs, "/", cg)));
+        const ge = pCheckbox(p0.tooling.enabled, "Tooling holes"), gd = pNum(p0.tooling.diameter, .1, .5, 6.5, "Tooling hole diameter");
+        ge.onchange = () => set(p => { p.tooling.enabled = ge.checked; }); gd.onchange = () => set(p => { p.tooling.diameter = +gd.value; });
+        const toolSub = pel("div", null, "panel-sub");
+        toolSub.append(pPropRow("Hole diameter", pMeasure(gd, "mm")));
 
-    const frame = sec("Rails & Features");
-    frame.append(
-      propRow("Rails", rails),
-      propRow("Rail width", measure(railW, "mm")),
-      switchRow("Fiducials", fe), fidSub,
-      switchRow("Tooling holes", ge), toolSub,
-      switchRow("Rail text", xe), textSub,
-      switchRow("Copper thieving", ce), thvSub
-    );
+        const xe = pCheckbox(p0.text.enabled, "Rail text"), xr = pel("input", null, "ui-field"), xd = pCheckbox(p0.text.date, "Date on rail");
+        xr.value = p0.text.revision; xr.placeholder = "A"; xr.setAttribute("aria-label", "Revision");
+        xe.onchange = () => set(p => { p.text.enabled = xe.checked; }); xr.onchange = () => set(p => { p.text.revision = xr.value; }); xd.onchange = () => set(p => { p.text.date = xd.checked; });
+        const dateLbl = pel("label", null, "ui-checkbox-row"); dateLbl.append(xd, pel("span", "Date"));
+        const revRow = pel("span", null, "panel-rev-row"); revRow.append(xr, dateLbl);
+        const textSub = pel("div", null, "panel-sub");
+        textSub.append(pPropRow("Revision", revRow));
 
-    // Panel Check.
-    const FP = globalThis.WaffleFabProfiles, profs = FP?.list ? (() => { try { return FP.list(); } catch { return FP.BUILTIN || []; } })() : FP?.BUILTIN || [];
-    const fab = sel([["", "From board (default JLCPCB 2-layer)"], ...profs.map(x => [x.id, x.name])], p0.fabProfile || "", "Check against");
-    fab.onchange = () => set(p => { if (fab.value) p.fabProfile = fab.value; else delete p.fabProfile; });
-    const drcList = el("ul", null, "panel-drc");
-    const chk = sec("Panel Check (approximate)");
-    chk.append(propRow("Fab profile", fab), drcList);
+        const T0 = p0.thieving || PN().THIEVING, ce = pCheckbox(T0.enabled, "Copper thieving"), cp = pSel([["dots", "Dots"], ["hatch", "Hatch"]], T0.pattern, "Thieving pattern");
+        const cs = pNum(T0.size, .1, .2, 5, "Thieving size"), cg = pNum(T0.pitch, .1, .5, 20, "Thieving pitch");
+        const thv = fn => set(p => { p.thieving = {...(p.thieving || PN().THIEVING)}; fn(p.thieving); });
+        ce.onchange = () => thv(t => { t.enabled = ce.checked; }); cp.onchange = () => thv(t => { t.pattern = cp.value; }); cs.onchange = () => thv(t => { t.size = +cs.value; }); cg.onchange = () => thv(t => { t.pitch = +cg.value; });
+        const thvSub = pel("div", null, "panel-sub");
+        thvSub.append(pPropRow("Pattern", cp), pPropRow("Size / pitch (mm)", pPairX(cs, "/", cg)));
 
-    const more = el("details", null, "panel-more");
-    more.append(el("summary", "Panel Name", "ui-disclosure-marker"), propRow("Name", name));
+        const frame = pSec("Rails & Features");
+        frame.append(
+          pPropRow("Rails", rails),
+          pPropRow("Rail width", pMeasure(railW, "mm")),
+          pSwitchRow("Fiducials", fe), fidSub,
+          pSwitchRow("Tooling holes", ge), toolSub,
+          pSwitchRow("Rail text", xe), textSub,
+          pSwitchRow("Copper thieving", ce), thvSub
+        );
 
-    const form = el("div", null, "ui-workspace-controls panel-form");
-    form.append(presetBar, arr, sepS, frame, chk, more);
-    const body = el("div", null, "ui-split-workspace");
-    body.append(form, cadPane);
+        // Panel Check.
+        const FP = globalThis.WaffleFabProfiles, profs = FP?.list ? (() => { try { return FP.list(); } catch { return FP.BUILTIN || []; } })() : FP?.BUILTIN || [];
+        const fab = pSel([["", "From board (default JLCPCB 2-layer)"], ...profs.map(x => [x.id, x.name])], p0.fabProfile || "", "Check against");
+        fab.onchange = () => set(p => { if (fab.value) p.fabProfile = fab.value; else delete p.fabProfile; });
+        const drcList = pel("ul", null, "panel-drc");
+        const chk = pSec("Panel Check (approximate)");
+        chk.append(pPropRow("Fab profile", fab), drcList);
 
-    // Footer: Export… menu + New panel on left; Close + Export fab ZIP on right.
-    async function save(fileName, data) { const ok = await WaffleIO.exportFile(fileName, data); if (ok) status.textContent = "Exported " + fileName + "."; }
-    const now = () => new Date();
-    const exportMenuBtn = button("Export…", null, null, "secondary");
-    WaffleNavCommon.actionMenu(exportMenuBtn, () => [
-      {label: "Panel Drawing (SVG)…", run: async () => { try { const r = PN().drawing(host.project(), cur(), {date: now()}); await save(r.name, r.content); } catch (e) { status.textContent = e.message; } }},
-      {label: "Order Notes (.txt)…", run: async () => { try { const r = PN().orderNotes(host.project(), cur(), {date: now()}); await save(globalThis.WaffleFabOutputs.baseName(cur().name) + "-Order-Notes.txt", r.text); } catch (e) { status.textContent = e.message; } }},
-      {label: "3D Model (STEP)…", run: async () => {
-        try { const L = globalThis.WaffleLazy; if (L && !globalThis.WaffleSTEP) await L.need("WaffleSTEP"); const r = PN().step(host.project(), cur(), {format: "step"}); await save(r.name, r.data); }
-        catch (e) { status.textContent = e.message; }
-      }}
-    ]);
-    const foot = el("footer", null, "ui-split-foot panel-foot");
-    const footStart = el("div", null, "ui-split-foot-start");
-    footStart.append(exportMenuBtn, button("New panel", () => open(host, {create: true}), null, "secondary"), status);
-    const actions = el("div", null, "ui-split-foot-end work-actions");
-    actions.append(
-      button("Close", () => d.close(), "panel-close", "secondary"),
-      button("Export fab ZIP", async () => {
-        try { const r = PN().build(host.project(), cur(), {date: now()}); await save(r.name, globalThis.WaffleFabOutputs.zip(r)); if (r.warnings.length) status.textContent += " " + r.warnings.length + " note(s) in the readme."; }
-        catch (e) { status.textContent = e.message; }
-      }, "is-primary", "primary")
-    );
-    foot.append(footStart, actions);
+        const more = pel("details", null, "panel-more");
+        more.append(pel("summary", "Panel Name", "ui-disclosure-marker"), pPropRow("Name", name));
 
-    d.append(head, body, foot);
-    d.addEventListener("keydown", e => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); d.close(); } });
+        const form = pel("div", null, "ui-workspace-controls panel-form");
+        form.append(presetBar, arr, sepS, frame, chk, more);
+        const body = pel("div", null, "ui-split-workspace");
+        body.append(form, cadPane);
 
-    function pick(i) { state.sel = i.row + "," + i.col; state.tab = null; refresh(); refreshInspector(); H.redraw(); }
-    function refresh() {
-      const dd = cur();
-      if (dd.kind !== "panel") return;
-      const q = P();
-      let G = null;
-      try { G = layoutOf(dd); } catch { G = null; }
-      if (G) {
-        const old = pv.querySelector("svg");
-        const next = preview(G, pick);
-        if (old) old.replaceWith(next); else pv.append(next);
-        cadDim.textContent = fmt(G.W) + " × " + fmt(G.H) + " mm";
+        // Footer: Export… menu + New panel on left; Export fab ZIP on right.
+        async function save(fileName, data) { const ok = await WaffleIO.exportFile(fileName, data); if (ok) status.textContent = "Exported " + fileName + "."; }
+        const now = () => new Date();
+        const exportMenuBtn = pbtn("Export…", null, null, "secondary");
+        WaffleNavCommon.actionMenu(exportMenuBtn, () => [
+          {label: "Panel Drawing (SVG)…", run: async () => { try { const r = PN().drawing(host.project(), cur(), {date: now()}); await save(r.name, r.content); } catch (e) { status.textContent = e.message; } }},
+          {label: "Order Notes (.txt)…", run: async () => { try { const r = PN().orderNotes(host.project(), cur(), {date: now()}); await save(globalThis.WaffleFabOutputs.baseName(cur().name) + "-Order-Notes.txt", r.text); } catch (e) { status.textContent = e.message; } }},
+          {label: "3D Model (STEP)…", run: async () => {
+            try { const L = globalThis.WaffleLazy; if (L && !globalThis.WaffleSTEP) await L.need("WaffleSTEP"); const r = PN().step(host.project(), cur(), {format: "step"}); await save(r.name, r.data); }
+            catch (e) { status.textContent = e.message; }
+          }}
+        ]);
+        const footFrag = tDoc().createDocumentFragment ? tDoc().createDocumentFragment() : pel("div");
+        const footStart = pel("div", null, "ui-split-foot-start");
+        footStart.append(exportMenuBtn, pbtn("New panel", () => open(host, {create: true}), null, "secondary"), status);
+        const actions = pel("div", null, "ui-split-foot-end work-actions");
+        actions.append(
+          pbtn("Export fab ZIP", async () => {
+            try { const r = PN().build(host.project(), cur(), {date: now()}); await save(r.name, globalThis.WaffleFabOutputs.zip(r)); if (r.warnings.length) status.textContent += " " + r.warnings.length + " note(s) in the readme."; }
+            catch (e) { status.textContent = e.message; }
+          }, "is-primary", "primary")
+        );
+        globalThis.WaffleUI?.orderActions?.(actions);
+        footFrag.append(footStart, actions);
+
+        function pick(i) { state.sel = i.row + "," + i.col; state.tab = null; refresh(); refreshInspector(); H.redraw(); }
+        function refresh() {
+          if (closed) return;
+          const dd = cur();
+          if (dd.kind !== "panel") return;
+          const q = P();
+          let G = null;
+          try { G = layoutOf(dd); } catch { G = null; }
+          if (G) {
+            const old = pv.querySelector("svg");
+            const next = preview(G, pick, tDoc());
+            if (old) old.replaceWith(next); else pv.append(next);
+            cadDim.textContent = fmt(G.W) + " × " + fmt(G.H) + " mm";
+          }
+          const pr = presetList.find(x => x.id === q.preset);
+          presetSel.value = pr ? pr.id : "";
+          presetHint.textContent = pr ? pr.hint : "Custom panel parameters.";
+          for (const b of seg.children) b.setAttribute("aria-checked", String(q.separation === b.dataset.value));
+          tabRows.hidden = q.separation === "vscore";
+          resetRow.hidden = !q.tabs.manual;
+          fidSub.hidden = !q.fiducials.enabled;
+          toolSub.hidden = !q.tooling.enabled;
+          textSub.hidden = !q.text.enabled;
+          thvSub.hidden = !(q.thieving || PN().THIEVING).enabled;
+          cellBox.replaceChildren(...cellEditor(dd, () => { refresh(); refreshInspector(); }, tDoc()));
+          try {
+            const r = PN().check(host.project(), dd);
+            const e = r.items.filter(i => i.level === "error").length, w = r.items.filter(i => i.level === "warning").length;
+            summary.textContent = fmt(r.size[0]) + " × " + fmt(r.size[1]) + " mm · " + r.boards + " board" + (r.boards === 1 ? "" : "s") + " · " +
+              (q.separation === "vscore" ? r.vlines + " V-score lines" : r.tabs + " tabs, " + r.bites + " mouse bites");
+            statusBadge.textContent = e ? e + " error" + (e === 1 ? "" : "s") : w ? w + " warning" + (w === 1 ? "" : "s") : "Ready for fab";
+            statusBadge.dataset.tone = e ? "danger" : w ? "warning" : "success";
+            drcList.replaceChildren(...(r.items.length ? r.items : [{level: "ok", message: "No panel problems found."}]).map(i => {
+              const li = pel("li", null); li.dataset.level = i.level;
+              const text = (i.level === "error" ? "Error: " : i.level === "warning" ? "Warning: " : "") + i.message;
+              if (i.at) { const b = pbtn(text, () => zoomTo(i.at), "panel-finding", "quiet"); li.append(b); } else li.textContent = text;
+              return li;
+            }));
+          } catch (e) { summary.textContent = e.message; statusBadge.textContent = "Error"; statusBadge.dataset.tone = "danger"; }
+        }
+        function fill() {
+          if (closed) return;
+          const q = P(), v = (i, x) => { if (tDoc().activeElement !== i) i.value = String(x); };
+          if (cur().kind !== "panel") return;
+          if (tDoc().activeElement !== name) name.value = cur().name;
+          v(board, q.board); v(rows, q.rows); v(cols, q.cols); v(sx, q.spacing); v(sy, q.spacingY ?? q.spacing); link.checked = q.spacingY == null; v(rot, q.rotation); v(alt, q.alternate || "none");
+          v(railW, q.rails.width); [...rails.querySelectorAll("input")].forEach((c, k) => { c.checked = q.rails[["top", "bottom", "left", "right"][k]]; });
+          v(tw, q.tabs.width); v(tn, q.tabs.perEdge); v(th, q.tabs.hole); v(tp, q.tabs.pitch); v(to, q.tabs.offset); v(mill, q.mill?.radius || 0);
+          fe.checked = q.fiducials.enabled; v(fd, q.fiducials.diameter); v(fo, q.fiducials.opening); ge.checked = q.tooling.enabled; v(gd, q.tooling.diameter);
+          xe.checked = q.text.enabled; v(xr, q.text.revision); xd.checked = q.text.date; v(fab, q.fabProfile || "");
+          const T = q.thieving || PN().THIEVING; ce.checked = T.enabled; v(cp, T.pattern); v(cs, T.size); v(cg, T.pitch);
+        }
+        // Typing previews at once; the value commits on change (one undo step).
+        for (const i of body.querySelectorAll("input[type=number]")) i.addEventListener("input", () => { if (i.onchange && i.value !== "" && Number.isFinite(+i.value)) livePreview(); });
+        function livePreview() {
+          const q = P(), dd = cur(), n = (x, k) => Number.isFinite(+x.value) && x.value !== "" ? +x.value : k;
+          const draft = {...q, rows: n(rows, q.rows), cols: n(cols, q.cols), spacing: n(sx, q.spacing), rails: {...q.rails, width: n(railW, q.rails.width)}, tabs: {...q.tabs, width: n(tw, q.tabs.width), perEdge: n(tn, q.tabs.perEdge)}};
+          if (!link.checked) draft.spacingY = n(sy, q.spacingY ?? q.spacing);
+          const G = layoutOf(dd, PN().normalize(draft));
+          if (G) {
+            const old = pv.querySelector("svg"), next = preview(G, pick, tDoc());
+            if (old) old.replaceWith(next); else pv.append(next);
+            cadDim.textContent = fmt(G.W) + " × " + fmt(G.H) + " mm";
+          }
+        }
+        syncHook = () => { if (!closed) { fill(); refresh(); } };
+        refreshFn = refresh;
+        reuseFn = nextArgs => {
+          if (nextArgs?.docId && nextArgs.docId !== pid) {
+            pid = nextArgs.docId;
+            state.sel = null;
+            state.tab = null;
+          }
+          fill();
+          refresh();
+        };
+        offs = [
+          host.on?.("change", () => { if (!closed) { fill(); refresh(); } }),
+          host.on?.("document", () => {
+            if (closed) return;
+            if (!host.project().documents.some(x => x.id === pid)) sctx.close();
+            else { fill(); refresh(); }
+          })
+        ];
+        fill(); refresh();
+        return {content: body, footer: footFrag};
+      },
+      onReuse(sctx, nextArgs) {
+        reuseFn?.(nextArgs);
+      },
+      onHostChange() {
+        const raf = winFn()?.requestAnimationFrame || globalThis.requestAnimationFrame;
+        raf?.(() => { if (!closed) refreshFn?.(); });
+      },
+      onClose() {
+        closed = true;
+        offs.forEach(f => f?.());
+        offs = [];
+        syncHook = null;
+        reuseFn = null;
+        refreshFn = null;
       }
-      const pr = presetList.find(x => x.id === q.preset);
-      presetSel.value = pr ? pr.id : "";
-      presetHint.textContent = pr ? pr.hint : "Custom panel parameters.";
-      for (const b of seg.children) b.setAttribute("aria-checked", String(q.separation === b.dataset.value));
-      tabRows.hidden = q.separation === "vscore";
-      resetRow.hidden = !q.tabs.manual;
-      fidSub.hidden = !q.fiducials.enabled;
-      toolSub.hidden = !q.tooling.enabled;
-      textSub.hidden = !q.text.enabled;
-      thvSub.hidden = !(q.thieving || PN().THIEVING).enabled;
-      cellBox.replaceChildren(...cellEditor(dd, () => { refresh(); refreshInspector(); }));
-      try {
-        const r = PN().check(host.project(), dd);
-        const e = r.items.filter(i => i.level === "error").length, w = r.items.filter(i => i.level === "warning").length;
-        summary.textContent = fmt(r.size[0]) + " × " + fmt(r.size[1]) + " mm · " + r.boards + " board" + (r.boards === 1 ? "" : "s") + " · " +
-          (q.separation === "vscore" ? r.vlines + " V-score lines" : r.tabs + " tabs, " + r.bites + " mouse bites");
-        statusBadge.textContent = e ? e + " error" + (e === 1 ? "" : "s") : w ? w + " warning" + (w === 1 ? "" : "s") : "Ready for fab";
-        statusBadge.dataset.tone = e ? "danger" : w ? "warning" : "success";
-        drcList.replaceChildren(...(r.items.length ? r.items : [{level: "ok", message: "No panel problems found."}]).map(i => {
-          const li = el("li", null); li.dataset.level = i.level;
-          const text = (i.level === "error" ? "Error: " : i.level === "warning" ? "Warning: " : "") + i.message;
-          if (i.at) { const b = button(text, () => zoomTo(i.at), "panel-finding", "quiet"); li.append(b); } else li.textContent = text;
-          return li;
-        }));
-      } catch (e) { summary.textContent = e.message; statusBadge.textContent = "Error"; statusBadge.dataset.tone = "danger"; }
-    }
-    function fill() {
-      const q = P(), v = (i, x) => { if (document.activeElement !== i) i.value = String(x); };
-      if (cur().kind !== "panel") return;
-      if (document.activeElement !== name) name.value = cur().name;
-      v(board, q.board); v(rows, q.rows); v(cols, q.cols); v(sx, q.spacing); v(sy, q.spacingY ?? q.spacing); link.checked = q.spacingY == null; v(rot, q.rotation); v(alt, q.alternate || "none");
-      v(railW, q.rails.width); [...rails.querySelectorAll("input")].forEach((c, k) => { c.checked = q.rails[["top", "bottom", "left", "right"][k]]; });
-      v(tw, q.tabs.width); v(tn, q.tabs.perEdge); v(th, q.tabs.hole); v(tp, q.tabs.pitch); v(to, q.tabs.offset); v(mill, q.mill?.radius || 0);
-      fe.checked = q.fiducials.enabled; v(fd, q.fiducials.diameter); v(fo, q.fiducials.opening); ge.checked = q.tooling.enabled; v(gd, q.tooling.diameter);
-      xe.checked = q.text.enabled; v(xr, q.text.revision); xd.checked = q.text.date; v(fab, q.fabProfile || "");
-      const T = q.thieving || PN().THIEVING; ce.checked = T.enabled; v(cp, T.pattern); v(cs, T.size); v(cg, T.pitch);
-    }
-    // Typing previews at once; the value commits on change (one undo step).
-    for (const i of d.querySelectorAll("input[type=number]")) i.addEventListener("input", () => { if (i.onchange && i.value !== "" && Number.isFinite(+i.value)) livePreview(); });
-    function livePreview() {
-      const q = P(), dd = cur(), n = (x, k) => Number.isFinite(+x.value) && x.value !== "" ? +x.value : k;
-      const draft = {...q, rows: n(rows, q.rows), cols: n(cols, q.cols), spacing: n(sx, q.spacing), rails: {...q.rails, width: n(railW, q.rails.width)}, tabs: {...q.tabs, width: n(tw, q.tabs.width), perEdge: n(tn, q.tabs.perEdge)}};
-      if (!link.checked) draft.spacingY = n(sy, q.spacingY ?? q.spacing);
-      const G = layoutOf(dd, PN().normalize(draft));
-      if (G) {
-        const old = pv.querySelector("svg"), next = preview(G, pick);
-        if (old) old.replaceWith(next); else pv.append(next);
-        cadDim.textContent = fmt(G.W) + " × " + fmt(G.H) + " mm";
-      }
-    }
-    syncHook = () => { if (d.open) { fill(); refresh(); } };
-    const offs = [host.on?.("change", () => { if (!d.open) return; fill(); refresh(); }), host.on?.("document", () => { if (!host.project().documents.some(x => x.id === pid)) d.close(); })];
-    d.onclose = () => { offs.forEach(f => f?.()); if (dialog === d) { dialog = null; syncHook = null; } d.remove(); };
-    document.body.append(d);
-    globalThis.WaffleShell?.adoptDialog?.(d, {title: heading, body: [body], actions, modeless: true, order: "provided", defaultAction: false});
-    d.show();
-    fill(); refresh();
-    return d;
+    });
   }
   let syncHook = null;
   const syncDialog = () => syncHook?.();
@@ -678,23 +741,23 @@ globalThis.WafflePanelUI = (() => {
   }
 
   // The picked cell: board, rotation and skip (mixed-board panels without a text syntax).
-  function cellEditor(doc, after) {
+  function cellEditor(doc, after, domDoc = document) {
     if (!state.sel) return [];
     const P = PN().normalize(doc.panel), [r, c] = state.sel.split(",").map(Number);
     if (r >= P.rows || c >= P.cols) { state.sel = null; return []; }
     const cell = P.cells[state.sel] || {}, boards = PN().panelBoards(H.project());
-    const box = el("div", null, "panel-cell-editor");
-    const cellHead = el("div", null, "panel-cell-head");
+    const box = el("div", null, "panel-cell-editor", domDoc);
+    const cellHead = el("div", null, "panel-cell-head", domDoc);
     const change = (fn, msg) => { if (commit(doc.id, next => { const k = state.sel, o = {...(next.cells[k] || {})}; fn(o); if (Object.keys(o).length) next.cells[k] = o; else delete next.cells[k]; }, msg)) { syncDialog(); after?.(); } };
-    const reset = button("Reset cell", () => change(o => { Object.keys(o).forEach(k => delete o[k]); }), null, "quiet");
-    cellHead.append(el("p", "Cell row " + (r + 1) + ", column " + (c + 1), "panel-cell-title"), reset);
-    const b = sel([["", "Panel board (" + (boards.find(x => x.id === P.board)?.name || "?") + ")"], ...boards.map(x => [x.id, x.name])], cell.board || "", "Board in this cell");
+    const reset = button("Reset cell", () => change(o => { Object.keys(o).forEach(k => delete o[k]); }), null, "quiet", domDoc);
+    cellHead.append(el("p", "Cell row " + (r + 1) + ", column " + (c + 1), "panel-cell-title", domDoc), reset);
+    const b = sel([["", "Panel board (" + (boards.find(x => x.id === P.board)?.name || "?") + ")"], ...boards.map(x => [x.id, x.name])], cell.board || "", "Board in this cell", domDoc);
     b.onchange = () => change(o => { if (b.value) o.board = b.value; else delete o.board; });
-    const rot = sel([["", "Panel rotation"], [0, "0°"], [90, "90°"], [180, "180°"], [270, "270°"]], cell.rotation ?? "", "Rotation of this cell");
+    const rot = sel([["", "Panel rotation"], [0, "0°"], [90, "90°"], [180, "180°"], [270, "270°"]], cell.rotation ?? "", "Rotation of this cell", domDoc);
     rot.onchange = () => change(o => { if (rot.value === "") delete o.rotation; else o.rotation = +rot.value; });
-    const skip = checkbox(cell.skip, "Leave this cell empty"); skip.onchange = () => change(o => { if (skip.checked) o.skip = true; else delete o.skip; });
-    const skipL = el("label", null, "ui-checkbox-row panel-inline"); skipL.append(skip, el("span", "Leave this cell empty"));
-    box.append(cellHead, propRow("Board", b), propRow("Rotation", rot), skipL);
+    const skip = checkbox(cell.skip, "Leave this cell empty", domDoc); skip.onchange = () => change(o => { if (skip.checked) o.skip = true; else delete o.skip; });
+    const skipL = el("label", null, "ui-checkbox-row panel-inline", domDoc); skipL.append(skip, el("span", "Leave this cell empty", null, domDoc));
+    box.append(cellHead, propRow("Board", b, domDoc), propRow("Rotation", rot, domDoc), skipL);
     return [box];
   }
 

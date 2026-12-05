@@ -40,7 +40,7 @@ SCALE = ["s-2", "s-4", "s-6", "s-8", "s-12", "s-16", "s-24",
          "z-sticky", "z-float", "z-toast", "z-popover", "z-alert", "z-top",
          "ctl-h-sm", "ctl-h", "ctl-h-lg", "ctl-px", "focus-w", "focus-ring",
          "surface", "overlay", "text", "success", "error",
-         "tint-danger", "tint-warning", "tint-success", "tint-info", "tint-accent", "icon-close", "sel-bar",
+         "tint-danger", "tint-warning", "tint-success", "tint-info", "tint-accent", "tint-insight", "icon-close", "sel-bar",
          "accent-text", "accent-strong", "on-accent-strong", "chrome-menu-height", "chrome-tab-height", "chrome-row-height",
          "chrome-icon-width", "chrome-icon-height", "chrome-control-radius", "chrome-chip-height", "chrome-layer-height",
          "chrome-layer-swatch", "chrome-pill-height"]
@@ -81,10 +81,10 @@ COPPER = ["Top", "Bottom"] + ["Inner %d" % i for i in range(1, 7)]
 CVD_THEMES = {"clearview"}
 HARNESS = r"""
 LOAD(APP + "/shell/prefs-theme-i18n/theme.js"); LOAD(APP + "/shell/prefs-theme-i18n/theme-library.js");
-var T = globalThis.WaffleTheme, L = globalThis.WaffleThemes, out = {pairs: L.TEXT, presets: {}, themes: {}};
-T.PRESET_IDS.forEach(function (id) { out.presets[id] = T.tokensFor({...T.DEFAULTS, preset:id, followSystem:false}); });
+var T = globalThis.WaffleTheme, L = globalThis.WaffleThemes, out = {pairs: L.TEXT, tints: L.TINTS, tintSurfaces: L.TINT_SURFACES, tintAlpha: L.TINT_ALPHA, presets: {}, themes: {}};
+T.PRESET_IDS.forEach(function (id) { out.presets[id] = {tokens: T.tokensFor({...T.DEFAULTS, preset:id, followSystem:false}), base: id, family: T.PRESETS[id].family, hc: id === "hc"}; });
 L.BUILTIN_IDS.forEach(function (id) { var r = L.resolved(id), d = L.get(id).doc;
-  out.themes[id] = {tokens: r.tokens, layers: r.canvas.pcb.layers, board: r.canvas.pcb.system.board, ownLayers: !!(d.canvas && d.canvas.pcb && d.canvas.pcb.layers),
+  out.themes[id] = {tokens: r.tokens, base: r.base, family: r.family, hc: r.type === "hc-dark" || r.type === "hc-light", layers: r.canvas.pcb.layers, board: r.canvas.pcb.system.board, ownLayers: !!(d.canvas && d.canvas.pcb && d.canvas.pcb.layers),
     syntax: r.syntax, field: r.tokens.field, warnings: r.report.warnings}; });
 PRINT(JSON.stringify(out));
 """
@@ -152,13 +152,94 @@ def check_pairs(problems, where, tokens, pairs):
     return f"{where:11} text ≥ {worst[4.5]:.2f}:1  UI ≥ {worst[3]:.2f}:1"
 
 
+def mix_rgb(a, b, t):
+    return [round((x * (1 - t) + y * t) * 255) / 255 for x, y in zip(a, b)]
+
+
+def parse_css_tints(problems, alphas):
+    """Parse real color-mix(... N%) tint strengths and --insight* tokens from authored CSS and verify parity with TINT_ALPHA."""
+    style_css = (APP / "style.css").read_text(encoding="utf8")
+    theme_css = (APP / "shell/prefs-theme-i18n/theme.css").read_text(encoding="utf8")
+    controls_css = (APP / "shell/ui/controls.css").read_text(encoding="utf8")
+    root_block = style_css[style_css.index(":root {"):style_css.index("}", style_css.index(":root {"))]
+
+    def block_for(css, selector):
+        idx = css.find(selector)
+        if idx < 0:
+            problems.append(f"CSS block missing: {selector}")
+            return ""
+        return css[idx:css.index("}", idx)]
+
+    light_tint_block = block_for(theme_css, ":root:is([data-theme=light],[data-theme=classic]) {")
+    btn_block = block_for(controls_css, ":root:not([data-theme=hc],[data-theme-id=hc-light],[data-hc]) {")
+
+    def pct(block, token, where):
+        m = re.search(rf"--{re.escape(token)}\s*:\s*color-mix\(\s*in\s+srgb\s*,[^,]+?\s(\d+(?:\.\d+)?)%\s*,\s*transparent\s*\)", block)
+        if not m:
+            problems.append(f"{where}: could not parse color-mix percentage for --{token}")
+            return None
+        return float(m.group(1)) / 100.0
+
+    for fam, block, where in (("dark", root_block, "app/style.css"), ("light", light_tint_block, "theme.css")):
+        for tok, role in (("tint-danger", "status"), ("tint-warning", "status"), ("tint-success", "status"),
+                          ("tint-info", "status"), ("tint-insight", "status"), ("tint-accent", "accent")):
+            val = pct(block, tok, where)
+            want = alphas[fam][role]
+            if val is not None and abs(val - want) > 1e-6:
+                problems.append(f"{where}: --{tok} is {val * 100:.0f}% in CSS but WaffleThemes.TINT_ALPHA.{fam}.{role} is {want * 100:.0f}%")
+    btn_pct = pct(btn_block, "button-face", "controls.css")
+    for fam in ("dark", "light"):
+        if btn_pct is not None and abs(btn_pct - alphas[fam]["neutral"]) > 1e-6:
+            problems.append(f"controls.css: --button-face is {btn_pct * 100:.0f}% in CSS but WaffleThemes.TINT_ALPHA.{fam}.neutral is {alphas[fam]['neutral'] * 100:.0f}%")
+
+    insight = {}
+    for pid, block in (("dark", root_block),
+                       ("light", block_for(theme_css, ":root[data-theme=light] {")),
+                       ("hc", block_for(theme_css, ":root[data-theme=hc] {")),
+                       ("classic", block_for(theme_css, ":root[data-theme=classic] {"))):
+        ins = re.search(r"--insight\s*:\s*(#[0-9a-fA-F]{3,8})", block)
+        ink = re.search(r"--insight-ink\s*:\s*(#[0-9a-fA-F]{3,8})", block)
+        if not ins or not ink:
+            problems.append(f"CSS block for {pid} missing --insight or --insight-ink")
+        else:
+            insight[pid] = {"insight": ins.group(1).lower(), "insight-ink": ink.group(1).lower()}
+    return insight
+
+
+def check_tints(problems, where, tokens, base, family, hc, tints, surfaces, alphas, insight):
+    family_alpha = alphas["dark" if family == "dark" else "light"]
+    merged = {**tokens, **insight.get(base, {})}
+    all_tints = list(tints) + [["insight-ink", "insight", "status", 4.5]]
+    for fg, tint, role, need in all_tints:
+        hc_solid = role == "neutral" and hc
+        for bg in (["soft"] if hc_solid else surfaces):
+            missing = [k for k in (fg, bg) if k not in merged] + ([] if hc_solid or tint in merged else [tint])
+            if missing:
+                problems.append(f"{where}: missing " + ", ".join(f"--{k}" for k in missing))
+                continue
+            if hc_solid:
+                fill = opaque(merged["soft"], rgb(merged["panel"]))
+                tname = "soft"
+            else:
+                back = opaque(merged[bg], rgb(merged["panel"]))
+                fill = mix_rgb(back, opaque(merged[tint], back), family_alpha[role])
+                tname = "button-face" if role == "neutral" else "tint-" + ("success" if tint == "ok-ink" else tint)
+            r = contrast(opaque(merged[fg], fill), fill)
+            if r < need - 1e-9:
+                label = f"--{fg} on --soft" if hc_solid else f"--{fg} on --{tname} over --{bg}"
+                problems.append(f"{where}: {label} is {r:.2f}:1 (needs {need}:1)")
+
+
 def check_library(problems, report):
     data = library_themes()
-    for pid, t in data["presets"].items():
-        report.append(check_pairs(problems, pid, t, data["pairs"]))
+    insight = parse_css_tints(problems, data["tintAlpha"])
+    for pid, entry in data["presets"].items():
+        report.append(check_pairs(problems, pid, entry["tokens"], data["pairs"]))
+        check_tints(problems, pid, entry["tokens"], entry["base"], entry["family"], entry["hc"], data["tints"], data["tintSurfaces"], data["tintAlpha"], insight)
     for tid, th in data["themes"].items():
         t = th["tokens"]
         result = check_pairs(problems, tid, t, data["pairs"])
+        check_tints(problems, tid, t, th["base"], th["family"], th["hc"], data["tints"], data["tintSurfaces"], data["tintAlpha"], insight)
         for k, v in th["syntax"].items():
             if contrast(v, th["field"]) < 4.5 - 1e-9:
                 problems.append(f"theme-library {tid}: syntax {k} on --field is {contrast(v, th['field']):.2f}:1")

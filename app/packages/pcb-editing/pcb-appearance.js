@@ -333,11 +333,15 @@ globalThis.WafflePCBAppearance = (() => {
     const w=source.w??source.diameter,h=source.h??source.diameter;
     if(!(w>0&&h>0))return null;
     const {x,y,shape:raw,roundrectRadiusRatio:ratio,drill,poly}=source,angle=source.angle||0;
+    const slotLength=drill>0&&source.slotLength>drill?source.slotLength:0;
+    const slotAngle=slotLength?source.slotAngle||0:0;
+    const plated=source.plated!==false;
     const holeOnly=source.holeOnly===true||drill>=Math.min(w,h)-.00001;
     const prior=padGeometries.get(p);
     if(prior?.w===w&&prior.h===h&&prior.raw===raw&&prior.ratio===ratio&&prior.drill===drill&&prior.poly===poly&&
-        prior.x===x&&prior.y===y&&prior.angle===angle&&prior.holeOnly===holeOnly)return prior;
-    const result={...padProfile(padShape(raw,w,h),w,h,angle,source),x,y,raw,ratio,drill,holeOnly};
+        prior.x===x&&prior.y===y&&prior.angle===angle&&prior.holeOnly===holeOnly&&
+        prior.slotLength===slotLength&&prior.slotAngle===slotAngle&&prior.plated===plated)return prior;
+    const result={...padProfile(padShape(raw,w,h),w,h,angle,source),x,y,raw,ratio,drill,slotLength,slotAngle,plated,holeOnly};
     padGeometries.set(p,result);
     return result;
   }
@@ -439,18 +443,23 @@ globalThis.WafflePCBAppearance = (() => {
   // A native reopen can change field order and terminal row IDs. Prove the
   // retained definition is exactly the old derivation before projecting a
   // correction. Source edits and local overrides remain authoritative.
-  function readDefinition(defs,id,doc){
+  function resolveItemDef(def, item) {
+    if (!def || !item?.footprintName) return def;
+    const fp = Waffle.resolveFootprint?.(def, item);
+    return fp && fp !== def.footprint ? {...def, footprint: fp} : def;
+  }
+  function readDefinition(defs,id,doc,item){
     const def=defs?.get(id);
-    if(!def?.mirrorOf)return def;
+    if(!def?.mirrorOf)return resolveItemDef(def, item);
     const legacy=legacyMirror.exec(def.mirrorSig||"");
-    if(!legacy)return def;
+    if(!legacy)return resolveItemDef(def, item);
     const source=defs.get(def.mirrorOf);
-    if(!source?.footprint || source.stub || source.mirrorOf || !def.footprint)return def;
+    if(!source?.footprint || source.stub || source.mirrorOf || !def.footprint)return resolveItemDef(def, item);
     const innerBefore=+legacy[2]||0;
     const inner=Array.isArray(doc?.stackup?.layers) ? doc.stackup.layers.filter(l=>/^Inner \d+$/.test(l?.key)).length : innerBefore;
     const committed=doc && globalThis.WaffleUndoStore?.documentVersions?.(doc);
     const prior=committed && mirrorReads.get(def);
-    if(prior?.source===source && prior.inner===inner && prior.version===committed.library)return prior.value;
+    if(prior?.source===source && prior.inner===inner && prior.version===committed.library)return resolveItemDef(prior.value, item);
     const pads=def.footprint.pads||[], mirror=Waffle.pcbMirror;
     const fixArtwork=!legacy[1] && pads.some(padArtwork) &&
       (inner || !pads.some(p=>Object.keys(p.padStack||{}).some(k=>/^Inner \d+$/.test(k))));
@@ -468,7 +477,7 @@ globalThis.WafflePCBAppearance = (() => {
       }
     }
     if(committed)mirrorReads.set(def,{source,inner,version:committed.library,value});
-    return value;
+    return resolveItemDef(value, item);
   }
   let geometryLayers=new WeakMap(),geometryVersion;
   function footprintLayers(item,g){
@@ -583,7 +592,7 @@ globalThis.WafflePCBAppearance = (() => {
     }else if(!native && part.showRef!==false && part.ref){
       const layer=overlay(part);
       if(layersOnly){yield layer;return;}
-      const [x,y]=part.refAt?Waffle.world(part.refAt,part):referenceAnchor(part,def?.footprint);
+      const [x,y]=part.refAt?Waffle.world(part.refAt,part):referenceAnchor(part,Waffle.resolveFootprint?Waffle.resolveFootprint(def,part):def?.footprint);
       const text={kind:"text",text:part.ref,x,y,size:.68,angle:0,layer,justify:part.refAt?"bottom-left":"bottom-center",
         mirrored:textMirrored({},layer)};
       yield {kind:"reference",field:"ref",member:["reference"],authoredDegrees:0,text};
@@ -609,7 +618,29 @@ globalThis.WafflePCBAppearance = (() => {
     workspaceGridCoarse:"Workspace Grid - Large", dim:"Dimmed Layers", origin:"Origin Marker",
     drillEdge:"Non-plated Hole Edge", padText:"Pad Numbers and Nets", marquee:"Selection Box"
   });
+  const KEEPOUT_RESTRICTIONS=Object.freeze([
+    ["track","Tracks"],["via","Vias"],["copper","Copper pours"],["smdPad","SMD pads"],["throughPad","Through-hole pads"]
+  ]);
+  const isKeepout=item=>!!item&&(item.keepout===true||item.layer==="Keepout"||/^keep-?out/i.test(item.layer||""))&&item.kind!=="part";
+  const keepoutMask=item=>{const v=item?.keepoutRestrictions;return Number.isInteger(v)&&v>=0&&v<=31?v:31;};
+  function toggleKeepoutBit(items,key,on){
+    const bit=Waffle.keepoutBits[key];
+    if(!bit)return;
+    const list=Array.isArray(items)?items:items?[items]:[];
+    for(const it of list){
+      const cur=keepoutMask(it),next=on?(cur|bit):(cur&~bit);
+      if(next===31)delete it.keepoutRestrictions;
+      else it.keepoutRestrictions=next;
+    }
+  }
+  const PAD_DIM_FIELDS=Object.freeze(["drill","layer","slotLength","slotAngle","holeOnly","plated"]);
+  function defaultSlotLength(pad){
+    const d=pad.drill>0?pad.drill:.8,span=Math.max(pad.w||0,pad.h||0);
+    const v=span-.2>d?Math.min(d*2,span-.2):d*2;
+    return Math.round(v*1e6)/1e6+0;
+  }
   return Object.freeze({sourceLabelRows,sourceLabels,annotationText,annotationVisible,partText,partTextLayers,partBounds,localBounds,placeText,textAnchors,textJustification,textMirrored,color,name,system,index,order,layerRank,displayPad,padGeometry,padPolygon,padCenter,footprintPlacement,padTurn,padDrillCore,padNet,padPlated,padCaption,padCaptionMinPx,readDefinition,retainedMirrorSource,copperInterval,copperSpan,throughSpan,partialSpan,padLayer,hasPadRows,padPlanes,boardLayer,shapeLayer,overlay,traceOpenings,curvedRegion,shapeStrokeWidth,boardStrokeWidth,onLayer,visible,ink,viaInk,footprintLayers,
+    KEEPOUT_RESTRICTIONS,isKeepout,keepoutMask,toggleKeepoutBit,PAD_DIM_FIELDS,defaultSlotLength,
     defaultColor,defaultSystem,defaultOpacity,opacity,layerOpacity,layerAlpha,setLayerOpacity,setColor,setSystem,setOpacity,reset,onChange,isCustom,
     setThemeBase,withPalette,themeLayerColors,baseSystem,isCustomSystem,themeBase:()=>({...themeBase}),group,systemNames,storageKey:STORE});
 })();

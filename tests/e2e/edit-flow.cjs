@@ -469,7 +469,9 @@ function eagleSchMutation(name, text) {
     return r ? text.slice(0, r.at) + '<pinref part="' + r.part + '" gate="' + r.gate + '" pin="EDIT_FLOW_MUTATION"/>' + text.slice(r.at + r.len) : null;
   }
   if (name === "saved-sch-pin-electrical") {
-    const m = /<pin [^>]*direction="(?!sup")([^"]*)"/.exec(text);
+    // Damage a pin written with a direction of its own where there is one: a pin the writer wrote
+    // passive on purpose (a power pin off the net named after it) may already differ from the source.
+    const m = /<pin [^>]*direction="(?!sup"|pas")([^"]*)"/.exec(text) || /<pin [^>]*direction="(?!sup")([^"]*)"/.exec(text);
     if (!m) return null;
     const alt = m[1] === "pas" ? "out" : "pas";
     const at = m.index + m[0].indexOf('direction="' + m[1] + '"') + 11;

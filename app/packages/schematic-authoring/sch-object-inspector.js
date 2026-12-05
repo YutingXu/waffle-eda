@@ -91,8 +91,9 @@ globalThis.WaffleSchObjectInspector = (() => {
   const linkable = i => globalThis.WaffleSchObjects.linkable(i);
   function partLinks(panel, part, def, c, {el}) {
     const defs = c.defs?.(), other = [];
-    const linked = Array.isArray(c.linked) ? c.linked : !part.link ? [] :
-      (c.project()?.documents || []).flatMap(d => d === c.doc() ? [] : d.items.filter(i => i.kind === "part" && i.link === part.link));
+    const baseLink = l => globalThis.WaffleMultichannel?.baseLink ? WaffleMultichannel.baseLink(l) : String(l || "").split("@")[0], wantLink = baseLink(part.link);
+    const linked = Array.isArray(c.linked) ? c.linked : !wantLink ? [] :
+      (c.project()?.documents || []).flatMap(d => d === c.doc() ? [] : d.items.filter(i => i.kind === "part" && (part.link.includes("@") && i.link?.includes("@") ? i.link === part.link : baseLink(i.link) === wantLink)));
     for (const i of linked) other.push(i.parameters, defs?.get(i.def)?.parameters);
     const links = linksOf(part.parameters, def?.parameters, ...other);
     if (!links.length) return;
@@ -154,17 +155,17 @@ globalThis.WaffleSchObjectInspector = (() => {
         len("Width", "w"); len("Height", "h");
         const rep = repeatOf(item);
         if (rep) s.append(el("p", "Repeats " + (Math.abs(rep.to - rep.from) + 1) + " channels: " + rep.name + rep.from + " … " + rep.name + rep.to + ".", "side-note"));
-        const child = project.documents.find(d => d.id === item.sheet);
+        const child = A.childSheet(project, c.doc(), item);
         const actions = el("div", null, "inspect-actions");
         if (child) actions.append(button("Open " + child.name, () => descend(item, null, c)), button("Sync entries", () => command("sch-sync-entries", {...c, selected:() => item})));
+        else actions.append(button("Create child sheet", () => {
+          const d = A.sheet("schematic", item.name.replace(/^U_/, "") || "Sheet"), {entryPort} = globalThis.WaffleSchObjects;
+          item.entries.forEach((e, n) => d.items.push(make("port", [0, n * grid * 2], {text:entryPort(e.name), io:e.io})));
+          edit(() => {c.project().documents.push(d); item.sheet = d.id;});
+        }));
         if (item.entries.length) actions.append(button("Fit to entries", () => {
           let touched;
           edit(() => { const wires = entryWires(c.doc(), c.defs?.(), item); fitSymbol(item, {snug:true}); wires.apply(); wires.finish(); touched = [item, ...wires.affected]; }, () => touched);
-        }));
-        else actions.append(button("Create child sheet", () => {
-          const d = A.sheet("schematic", item.name.replace(/^U_/, "") || "Sheet");
-          item.entries.forEach((e, n) => d.items.push(make("port", [0, n * grid * 2], {text:e.name, io:e.io})));
-          edit(() => {c.project().documents.push(d); item.sheet = d.id;});
         }));
         s.append(actions);
         const list = el("div", null, "sch-entries");

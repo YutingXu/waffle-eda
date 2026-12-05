@@ -152,7 +152,7 @@ globalThis.WaffleTiming = (() => {
   const lengthFor = (board, defs, net, ps, t) => { t ||= netTiming(board, defs, net); return t.length + (ps - t.delay) / speedOf(board, defs, net, t); };
 
   // ------------------------------------------------------------------ rules helpers
-  function query(board, type, o) { try { return Rl()?.query?.(board, type, o) ?? null; } catch { return null; } }
+  function query(board, type, o, project) { try { return Rl()?.query?.(board, type, o, project ? {project} : undefined) ?? null; } catch { return null; } }
   function boardNets(board) {
     const s = new Set();
     for (const i of board?.items || []) { if (i.net) s.add(i.net); if (i.pinNets) for (const k in i.pinNets) if (i.pinNets[k]) s.add(i.pinNets[k]); }
@@ -244,7 +244,7 @@ globalThis.WaffleTiming = (() => {
       const E = L();
       if (E?.evaluate) {
         try {
-          for (const g of E.evaluate(board, defs)) {
+          for (const g of E.evaluate(board, defs, o)) {
             if (g.basis !== "delay") continue;
             const m = g.members.find(x => x.nets.includes(net));
             if (!m) continue;
@@ -253,7 +253,7 @@ globalThis.WaffleTiming = (() => {
         } catch { /* no groups */ }
       }
       if (ps == null) {
-        const r = query(board, "delay", {net});
+        const r = query(board, "delay", {net}, o.project);
         if (r && (num(r.min) || num(r.max))) { const lo = r.min || 0, hi = num(r.max) ? r.max : null; ps = hi != null ? (lo + hi) / 2 : lo; tolPs ??= hi != null ? (hi - lo) / 2 : 5; }
       }
     }
@@ -280,14 +280,14 @@ globalThis.WaffleTiming = (() => {
   // Map net → {net, basis, value, unit, min, max, target, tolerance, state, source, ratio}.
   const statusCache = new WeakMap();
   function targets(board, defs, o = {}) {
-    const key = o.revision ?? null;
+    const key = o.revision ?? null, proj = o.project || null;
     const c = statusCache.get(board);
-    if (key != null && c && c.key === key) return c.map;
+    if (key != null && c && c.key === key && c.project === proj) return c.map;
     const map = new Map();
     const put = (net, rec) => { const prev = map.get(net); if (!prev || prev.state === "ok" && rec.state !== "ok") map.set(net, rec); };
     const E = L();
     let groups = [];
-    if (E?.evaluate) { try { groups = E.evaluate(board, defs, {revision: o.revision}); } catch { groups = []; } }
+    if (E?.evaluate) { try { groups = E.evaluate(board, defs, {revision: o.revision, ...(proj ? {project: proj} : null)}); } catch { groups = []; } }
     for (const g of groups) {
       // Groups with a rule or an explicit target are constraints; plain net-class groups are not.
       if (!(g.rule || g.kind === "custom" || g.kind === "delay" || g.basis === "delay" || g.explicit != null)) continue;
@@ -304,30 +304,30 @@ globalThis.WaffleTiming = (() => {
     }
     // Length and Propagation Delay rules.
     let lengths = null;
-    try { lengths = Rl()?.netLengths?.(board, defs, key != null ? {revision: key} : {}) || null; } catch { lengths = null; }
+    try { lengths = Rl()?.netLengths?.(board, defs, {...(key != null ? {revision: key} : null), ...(proj ? {project: proj} : null)}) || null; } catch { lengths = null; }
     for (const net of boardNets(board)) {
-      const lr = query(board, "length", {net});
+      const lr = query(board, "length", {net}, proj);
       if (lr && (num(lr.min) && lr.min > 0 || num(lr.max))) {
-        const value = lengths?.get(net)?.length ?? netTiming(board, defs, net).length, lo = lr.min || 0, hi = num(lr.max) ? lr.max : Infinity;
+        const value = lengths?.get(net)?.length ?? netTiming(board, defs, net, o).length, lo = lr.min || 0, hi = num(lr.max) ? lr.max : Infinity;
         put(net, {net, basis: "length", unit: "mm", value, min: lo, max: hi, target: hi < Infinity ? (lo + hi) / 2 : lo, tolerance: hi < Infinity ? (hi - lo) / 2 : 0,
           state: value < lo - EPS ? "short" : value > hi + EPS ? "long" : "ok", source: lr.ruleName || "Length"});
       }
-      const dr = query(board, "delay", {net});
+      const dr = query(board, "delay", {net}, proj);
       if (dr && (num(dr.min) && dr.min > 0 || num(dr.max))) {
-        const t = netTiming(board, defs, net), lo = dr.min || 0, hi = num(dr.max) ? dr.max : Infinity;
+        const t = netTiming(board, defs, net, o), lo = dr.min || 0, hi = num(dr.max) ? dr.max : Infinity;
         put(net, {net, basis: "delay", unit: "ps", value: t.delay, length: t.length, delay: t.delay, min: lo, max: hi, target: hi < Infinity ? (lo + hi) / 2 : lo,
           tolerance: hi < Infinity ? (hi - lo) / 2 : 0, state: t.delay < lo - EPS ? "short" : t.delay > hi + EPS ? "long" : "ok", source: dr.ruleName || "Propagation delay"});
       }
     }
-    if (key != null) statusCache.set(board, {key, map});
+    if (key != null) statusCache.set(board, {key, project: proj, map});
     return map;
   }
   // Status of a hypothetical value against a target record.
   const judge = (rec, value) => value < rec.min - EPS ? "short" : value > rec.max + EPS ? "long" : "ok";
 
   // ------------------------------------------------------------------ DRC (rules.js)
-  function drc(doc, defs, {R, active, flag, notes, routingIndex}) {
-    const options = {routingIndex:routingIndex ?? L()?.routingIndex?.(doc, defs)};
+  function drc(doc, defs, {R, active, flag, notes, routingIndex, project}) {
+    const options = {routingIndex:routingIndex ?? L()?.routingIndex?.(doc, defs), ...(project ? {project} : null)};
     const nets = options.routingIndex ? [...options.routingIndex.groups.keys()].sort() : boardNets(doc);
     const timing = new Map(), t = n => {if (!timing.has(n)) timing.set(n, netTiming(doc, defs, n, options)); return timing.get(n);};
     const fmt = v => v.toFixed(1) + " ps";

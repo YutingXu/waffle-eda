@@ -5,7 +5,8 @@ globalThis.WaffleDRCOnline = (() => {
   const R = () => globalThis.WaffleRules;
   const onlineMode = {checkMode:"online"};
   // Net-wide checks stay in batch DRC; unrouted connections show as ratsnest, not markers.
-  const NET_WIDE = new Set(["unrouted", "modifiedPolygon", "length", "matchedLengths", "delay", "matchedDelays"]);
+  const FALLBACK_NET_WIDE = new Set(["unrouted", "modifiedPolygon", "length", "matchedLengths", "delay", "matchedDelays"]);
+  const NET_WIDE = R()?.NET_WIDE || FALLBACK_NET_WIDE;
   // Checks that read poured copper (pcbDrawing.pours): a refill re-runs only these. Creepage Distance
   // (creepage.js regionFeatures) measures poured regions too, so a pour that refills closer to a mains net
   // shows its marker without another edit.
@@ -29,7 +30,7 @@ globalThis.WaffleDRCOnline = (() => {
   function dependencies(doc, defs, rules, hint) {
     // The undo journal tracks edits outside items. Headless callers without a journal can
     // change the outline, stackup or a footprint in place, so compare their content instead.
-    const geometry = hint?.outer ?? JSON.stringify([doc.outline, doc.boardShape, doc.stackup, doc.thickness, doc.layers,
+    const geometry = hint?.outer ?? JSON.stringify([doc.outline, doc.boardShape, doc.stackup, doc.layerNames, doc.thickness, doc.layers,
       doc.origin, doc.rooms, doc.hdi, doc.viaTemplates, doc.netClasses, doc.componentClasses, doc.sourceRules, doc.ruleCheckSelection,
       doc.pcbDrawing?.annotations, doc.pcbDrawing?.letterSets, hint?.project?.parameters,
       [...(defs?.values?.() || [])].map(def => [def.id, def.footprint])]);
@@ -49,7 +50,7 @@ globalThis.WaffleDRCOnline = (() => {
   function outerPrint(doc, project) {
     const p = {};
     if (project) for (const k of PROJECT_DRC) if (project[k] !== undefined) p[k] = project[k];
-    return JSON.stringify([doc.outline, doc.boardShape, doc.stackup, doc.thickness, doc.layers, doc.origin, doc.rooms, doc.hdi, doc.viaTemplates, doc.netClasses,
+    return JSON.stringify([doc.outline, doc.boardShape, doc.stackup, doc.layerNames, doc.thickness, doc.layers, doc.origin, doc.rooms, doc.hdi, doc.viaTemplates, doc.netClasses,
       doc.componentClasses, doc.sourceRules, doc.ruleCheckSelection, doc.pcbDrawing?.annotations, doc.pcbDrawing?.letterSets, p]); // the board fields dependencies() signs without a journal
 
   }
@@ -80,10 +81,47 @@ globalThis.WaffleDRCOnline = (() => {
     }
     return out;
   }
+  // Board-wide negative-Plane summary: detects when a Plane layer flips between an implicit
+  // solid plane and explicit polygons/fills, changes explicit plane nets, or gains/loses the
+  // sole board carrier of its label net. Empty string on boards without Plane layers.
+  function planeState(doc, defs) {
+    const S = globalThis.WaffleStackup;
+    if (!S?.get || !S?.planeNet) return "";
+    let planes;
+    try { planes = (S.get(doc, defs)?.layers || []).filter(l => l.type === "Plane" && l.key); } catch { return ""; }
+    if (!planes.length) return "";
+    const byLayer = new Map(planes.map(l => [l.key, {explicit: false, nets: new Set()}]));
+    for (const i of doc.items || []) {
+      const entry = byLayer.get(i.layer);
+      if (!entry || !Array.isArray(i.points) || i.points.length < 3 || i.shelved || i.keepout) continue;
+      if (i.kind === "polygon") {
+        if (i.cutout || !i.net) continue;
+        entry.explicit = true; entry.nets.add(i.net);
+      } else if ((i.kind === "track" || i.kind === "graphic") && i.fill && i.closed !== false && i.net) {
+        entry.explicit = true; entry.nets.add(i.net);
+      }
+    }
+    let nets = null;
+    const getBoardNets = () => (nets ??= S.boardNets(doc));
+    return planes.map(l => {
+      const e = byLayer.get(l.key);
+      return l.key + ":" + (e.explicit ? "1:" + [...e.nets].sort().join(",") : "0") + ":" + S.planeNet(doc, defs, l.key, l, {getBoardNets});
+    }).join("|");
+  }
+  function polyBounds(pts) {
+    if (!Array.isArray(pts) || !pts.length) return null;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const p of pts) {
+      if (!Array.isArray(p) || !Number.isFinite(p[0]) || !Number.isFinite(p[1])) continue;
+      if (p[0] < x0) x0 = p[0]; if (p[1] < y0) y0 = p[1];
+      if (p[0] > x1) x1 = p[0]; if (p[1] > y1) y1 = p[1];
+    }
+    return x0 <= x1 ? [x0, y0, x1, y1] : null;
+  }
   function withPours(doc, bounds) {
     if (!bounds) return bounds;
     let poured = null;
-    return item => bounds(item) ?? (item.kind === "polygon" ? (poured ??= pouredExtents(doc)).get(item.id) ?? null : null);
+    return item => bounds(item) ?? (item.kind === "polygon" ? (poured ??= pouredExtents(doc)).get(item.id) ?? polyBounds(item.points) : null);
   }
   // After a refill, move each polygon's box to its new copper (the spatial index follows).
   function repoured(doc, boxes) {
@@ -91,7 +129,7 @@ globalThis.WaffleDRCOnline = (() => {
     const poured = pouredExtents(doc), index = spatialPicks.get(boxes);
     for (const item of doc.items) {
       if (item.kind !== "polygon" || !boxes.has(item.id)) continue;
-      const old = boxes.get(item.id), next = poured.get(item.id) ?? old;
+      const old = boxes.get(item.id), next = poured.get(item.id) ?? polyBounds(item.points) ?? old;
       if (old === next || old && next && old.every((v, k) => v === next[k])) continue;
       boxes.set(item.id, next);
       if (index) {index.remove(item.id); index.insert(item.id, 0);}
@@ -99,7 +137,7 @@ globalThis.WaffleDRCOnline = (() => {
   }
   function online({budget = 30, maxDirty = 400} = {}) {
     let state = null, partMs = 8;
-    const types = (doc = state?.doc) => (R().checkedTypes || Object.keys(R().types)).filter(t => !NET_WIDE.has(t) && R().checkSelected(doc,t,onlineMode));
+    const types = (doc = state?.doc) => (R().checkedTypes || Object.keys(R().types)).filter(t => !(R()?.NET_WIDE || NET_WIDE).has(t) && R().checkSelected(doc,t,onlineMode));
     const ownerBounds = (geometry, doc, id) => WaffleGeometryReceipts.ownerBounds(geometry,
       {documentId:doc.id,instancePath:[],kind:"item",id});
     function boundsOf(doc, defs, project, view) {
@@ -150,7 +188,7 @@ globalThis.WaffleDRCOnline = (() => {
         const old = boxes.get(id), item = items.get(id);
         const current = item && bounds(item);
         // Pair the canonical old and new extents with their owner for idle slicing.
-        regions.set(id,[old,current].map(box => !box || !extents ? box : extents.get(box.join(","))).filter(Boolean));
+        regions.set(id,[old,current].map(box => !box || !extents ? box : extents.get(box.join(",")) ?? box).filter(Boolean));
         if (item) boxes.set(id,current);
         else boxes.delete(id);
       }
@@ -183,7 +221,7 @@ globalThis.WaffleDRCOnline = (() => {
       const c = hint?.connections ?? connections(doc, defs, hint), r = R().drc(doc, defs, rules, {compiled,project:hint?.project,types:types(doc), limit:5000, ...(c ? {connections:c} : null)});
       const geometry = hint?.geometry;
       state = {rulesSig, rulesObj:rules, lib:defs, ...deps, compiled, ...indexBoard(doc, bounds, !!geometry || hint?.ordered), revision:geometry?.revision, floor:hint?.floor,
-        violations:r.violations, at, certs:null, print:hint ? outerPrint(doc, hint.project) : null,
+        violations:r.violations, at, certs:null, print:hint ? outerPrint(doc, hint.project) : null, planeSig:planeState(doc, defs),
         content:hint?.library == null ? (({geometry, copper}) => ({geometry, copper}))(hint?.outer != null ? dependencies(doc, defs, rules, null) : deps) : null};
       return {violations:r.violations, complete:r.complete, mode:"full", why, ms:now() - t0, dirty:doc.items.length};
     }
@@ -240,7 +278,9 @@ globalThis.WaffleDRCOnline = (() => {
       const deps = dependencies(doc, defs, rules, hint), geometry = hint?.geometry;
       let bounds;
       const physical = () => bounds === undefined ? (bounds = boundsOf(doc,defs,hint?.project,geometry)) : bounds;
-      const rebuild = why => full(doc, defs, rules, rulesSig, t0, why, at, deps, hint, physical());
+      // A whole-board pass ends in a new state. The old one (its findings, item extents, the spatial index
+      // over them and the certificate store) is let go first, so the pass never holds two boards' worth.
+      const rebuild = why => {const extents = physical(); state = null; return full(doc, defs, rules, rulesSig, t0, why, at, deps, hint, extents);};
       const known = !!hint?.ids && hint.from != null && state?.at === hint.from;
       // A first check made before the journal knew the project (a board just opened) signed the board's
       // content; when the content is still the same, the journal's versions take over (the first edit
@@ -311,6 +351,7 @@ globalThis.WaffleDRCOnline = (() => {
       // the edited copper's neighborhood. Rebuild the scope against the full board
       // before reusing geometric certificates or publishing an incremental result.
       if (dirty.size) {
+        if (planeState(doc, defs) !== state.planeSig) return rebuild("negative plane state changed");
         // Only the scopes of the rules online DRC runs (rules.js recheckFor): net-wide rules stay in batch DRC.
         const prior=state.compiled, dep=prior.recheckFor?.(types(doc)) ?? prior.recheckBoardItems;
         const scoped=dep.dependencies ?? prior.dependencies, changesGeometry=scoped.has("geometry:body") || scoped.has("geometry:origin");
@@ -393,9 +434,17 @@ globalThis.WaffleDRCOnline = (() => {
         state = null;return local;
       }
       const compiled = batchOptions?.compiled ?? R().compiled(doc,{rules,defs,project});
-      const index = indexBoard(doc, boundsOf(doc,defs,project,geometry), !!geometry || batchOptions?.ordered);
-      state = {rulesSig:JSON.stringify(rules), rulesObj:rules, lib:defs, compiled, ...dependencies(doc, defs, rules, {outer,library,pours,project}),
-        ...index, violations:local, at, revision:geometry?.revision, floor, certs:null, print:outerPrint(doc,project)};
+      const deps = dependencies(doc, defs, rules, {outer,library,pours,project});
+      // An engine that already follows this board at this journal position holds its item extents, and
+      // the spatial index over them: a Manual DRC of a checked board keeps both instead of resolving
+      // every object again. Poured polygons follow their copper (repoured), as after a refill.
+      const held = state && !geometry && batchOptions?.ordered && state.doc === doc && state.boxes && !state.sigs && !state.revision &&
+        at != null && state.at === at && state.floor === floor && state.geometry === deps.geometry && state.defs === deps.defs &&
+        !state.pending?.length ? state.boxes : null;
+      if (held) repoured(doc, held);
+      const index = held ? {sigs:null, boxes:held} : indexBoard(doc, boundsOf(doc,defs,project,geometry), !!geometry || batchOptions?.ordered);
+      state = {rulesSig:JSON.stringify(rules), rulesObj:rules, lib:defs, compiled, ...deps,
+        ...index, violations:local, at, revision:geometry?.revision, floor, certs:null, print:outerPrint(doc,project), planeSig:planeState(doc, defs)};
       return state.violations;
     }
     // The certificate store: wanted once a board is checked (idle work, buildStore), not for rule sets

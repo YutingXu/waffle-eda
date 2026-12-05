@@ -133,9 +133,6 @@
   "app/packages/notebook-authoring/rich-text-editor.css": [
     [".rn-editor", "border-radius", "2px"]
   ],
-  "app/packages/widgets/sheet-widgets.css": [
-    [".sw-body fieldset", "border-radius", "5px"]
-  ],
   "app/shell/navigation/split-view.css": [
     [".pane-caption i", "border-radius", "50%"]
   ],

@@ -171,6 +171,25 @@ try {
   const annotated = edit(() => { board.pcbDrawing.annotations = {note: 1}; });
   assert.equal(versions().sourceFill, at.sourceFill);
   assert.ok(annotated.changes(since).owners.length > 1, "an ordinary board field still changes every owner");
+  // The board's copy of a poured region shares the region's compact copper. Resolving the board
+  // again compares and copies the region without joining its copper into base64 text (tens of
+  // megabytes on a large board, on every edit).
+  {
+    const P = WafflePCBPours, region = board.pcbDrawing.pours[0], own = Object.getOwnPropertyDescriptor(region, "data");
+    assert.ok(P.copperOf(region) && own.get, "the pour engine holds this region's copper as runs");
+    const text = region.data;
+    let reads = 0;
+    Object.defineProperty(region, "data", {...own, get() { reads++; return own.get.call(this); }});
+    const poured = view => view.owner(boardKey).features.some(f => f.key.role === "pour");
+    assert.ok(poured(edit(() => { board.pcbDrawing.annotations = {note: 2}; })));
+    const again = edit(() => { board.pcbDrawing.annotations = {note: 3}; });
+    assert.ok(poured(again));
+    assert.equal(reads, 0, "a new revision of the board does not read a region's copper as text");
+    Object.defineProperty(region, "data", own);
+    assert.equal(region.data, text);
+    // The copper drawn from the shared copy is the copper a snapshot decodes from the text.
+    snapshotsAgree(again);
+  }
   console.log("PASS authored geometry order, identity and preview overlays through append, insertion, tuning and history");
 } finally {
   U.reset();

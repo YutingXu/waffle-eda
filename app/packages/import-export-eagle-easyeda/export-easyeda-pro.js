@@ -53,7 +53,7 @@ globalThis.WaffleEasyEDAProWriter = (() => {
       const sid=uuid("symbol/"+key),kind=flag?18:2;
       symbolIds.set(key,sid);meta.symbols[sid]={title:name,type:kind,desc:""};
       const rows=[...header("SYMBOL","1.1",{symbolType:kind,originX:0,originY:0,version:"2"}),lineStyle,font];
-      const total=geo?.parts || 1;
+      const total=Math.max(1, Waffle.unitCount(def) || 1);
       for(let unit=1;unit<=total;unit++){
         rows.push(["PART",flag?"":name+"."+unit,{}]);
         if(flag){
@@ -61,7 +61,7 @@ globalThis.WaffleEasyEDAProWriter = (() => {
           rows.push(["PIN",k,1,1,0,0,5,90,null,0,0],attr(id(),k,"NUMBER","1"),attr(id(),k,"NAME","NET"),["POLY",id(),[-3,5,3,5],0,"st1",0]);
           continue;
         }
-        const part=Waffle.gate(geo,{unit});
+        const part=Waffle.gate(geo,{unit},def);
         for(const sh of part.shapes || []){
           const k=id();let rec;
           if(sh.kind==="path" && sh.points?.length>=2)rec=["POLY",k,sh.points.flatMap(sp),+!!sh.closed,"st1",0];

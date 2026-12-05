@@ -5,7 +5,8 @@ if (!globalThis.WaffleAltiumRecords) { if (typeof importScripts === "function" &
 // supported coordinates, dimensions and net/layer fields are rewritten. Unknown
 // bytes, including version-specific trailing properties, are copied verbatim.
 globalThis.WafflePCBPatch = (() => {
-  const UNIT = 0.00000254; // mm per Altium internal coordinate unit
+  const R = WaffleAltiumRecords;
+  const UNIT = R.TICK; // mm per Altium internal coordinate unit
   const NONE = 0xffff;
   const knownTop = 0x01000001, knownBottom = 0x0100ffff;
   function same(a,b) {
@@ -39,11 +40,7 @@ globalThis.WafflePCBPatch = (() => {
     if(!Number.isFinite(value)||n< -2147483648||n>2147483647||(positive&&n<=0))fail(record,"Value is outside the representable PCB range.");
     return n;
   }
-  function code(layer){
-    if(layer==="Top")return 1;
-    if(layer==="Bottom")return 32;
-    const m=/^Inner ([1-9]|[12]\d|30)$/.exec(layer);return m?Number(m[1])+1:null;
-  }
+  const code = R.pcbCopperCode;
   // Every record of a primitive stream: its geometry block (a pad's fifth block, after its name and
   // three auxiliary blocks; a text's first, before its string), padDetails (a pad's sixth block), and end.
   function primitiveFrames(bytes,type,path){
@@ -51,18 +48,284 @@ globalThis.WafflePCBPatch = (() => {
     for(let pos=0;pos<bytes.length;){
       const at=pos;
       if(bytes[pos++]!==type)fail(path,"Unexpected record framing.");
-      let geom=blockAt(bytes,pos,path),padDetails=null;pos=geom.end;
-      if(type===2){for(let n=0;n<4;n++){geom=blockAt(bytes,pos,path);pos=geom.end;}padDetails=blockAt(bytes,pos,path);pos=padDetails.end;}
-      else if(type===5)pos=blockAt(bytes,pos,path).end;
-      rows.push({at,end:pos,geom,padDetails});
+      let geom=blockAt(bytes,pos,path),padDetails=null,nameBlock=null,auxBlocks=null;pos=geom.end;
+      if(type===2){
+        nameBlock=geom;auxBlocks=[];
+        for(let n=0;n<3;n++){const aux=blockAt(bytes,pos,path);auxBlocks.push(aux);pos=aux.end;}
+        geom=blockAt(bytes,pos,path);pos=geom.end;
+        padDetails=blockAt(bytes,pos,path);pos=padDetails.end;
+      }else if(type===5)pos=blockAt(bytes,pos,path).end;
+      rows.push({at,end:pos,geom,padDetails,nameBlock,auxBlocks});
     }
     return rows;
   }
   function frames(source,type,path){
-    return primitiveFrames(source,type,path).map(({geom})=>{
+    return primitiveFrames(source,type,path).map(row=>{
+      const {geom}=row;
       if(geom.size<({1:45,2:60,4:36,5:21}[type]||31))fail(path,"Truncated or unrecognised PCB record.");
-      return {pos:geom.start,length:geom.size};
+      return {pos:geom.start,length:geom.size,row};
     });
+  }
+  // ------------------------------------------------------------------ net resolver & binary primitive codecs
+  function createNetResolver(streams,replacements){
+    const path="nets6/data";
+    const names=WafflePCB.netNames(new Map([...streams,...replacements]));
+    const map=indexes(names);
+    const usedUids=new Set();
+    const netSrc=replacements.get(path)||streams.get(path);
+    if(netSrc?.length){
+      for(const r of propBlocks(netSrc,path)){
+        const u=prop(r.raw,"UNIQUEID",path);
+        if(u)usedUids.add(u.toUpperCase());
+      }
+    }
+    return function resolveNet(netName,label,allowAdd=false){
+      if(!netName)return NONE;
+      if(map.has(netName)){
+        const idx=map.get(netName);
+        if(!Number.isInteger(idx)||idx>=NONE)fail(label,"Choose one existing unambiguous net or clear the net.");
+        return idx;
+      }
+      if(!allowAdd)fail(label,"Choose one existing unambiguous net or clear the net.");
+      if(names.length>=NONE)fail(label,"Maximum number of PCB nets exceeded.");
+      const newIdx=names.length;
+      let uid,n=0;
+      do{uid=R.uniqueId("Waffle/Net/"+netName+"/"+(n++));}while(usedUids.has(uid));
+      usedUids.add(uid);
+      const recBlock=R.textBlock(R.record([
+        ["SELECTION","FALSE"],["LAYER","TOP"],["LOCKED","FALSE"],["POLYGONOUTLINE","FALSE"],
+        ["USERROUTED","TRUE"],["KEEPOUT","FALSE"],["UNIONINDEX",0],["PRIMITIVELOCK","FALSE"],
+        ["NAME",netName],["VISIBLE","TRUE"],["COLOR",7709086],["LOOPREMOVAL","TRUE"],
+        ["OVERRIDECOLORFORDRAW","FALSE"],["UNIQUEID",uid]
+      ]));
+      const cur=replacements.get(path)||streams.get(path)||new Uint8Array(0);
+      replacements.set(path,R.concatBytes([cur,recBlock]));
+      setHeaderCount(streams,replacements,"nets6",names.length,newIdx+1,true);
+      names.push(netName);
+      map.set(netName,newIdx);
+      return newIdx;
+    };
+  }
+  const PAD_FIELDS=new Set(["x","y","w","h","shape","roundrectRadiusRatio","angle","drill","slotLength","slotAngle",
+    "plated","layer","number","net","maskExpansion","pasteExpansion","tent","fabTestpoint","holeOnly","plotLand","stackMode","padStack"]);
+  function legacyPadShapeByte(shape,label){
+    const b=R.PAD_SHAPE_TO_BYTE[String(shape||"round").toLowerCase()];
+    if(!b)fail(label,"Unsupported pad shape: "+shape);
+    return b===9?2:b;
+  }
+  const isRoundRectShape=shape=>R.PAD_SHAPE_TO_BYTE[String(shape||"round").toLowerCase()]===9;
+  function padCornerPct(pad,row){
+    const ratio=Number.isFinite(row?.roundrectRadiusRatio)?Math.max(0,Math.min(.5,row.roundrectRadiusRatio)):
+      Number.isFinite(pad?.roundrectRadiusRatio)?Math.max(0,Math.min(.5,pad.roundrectRadiusRatio)):
+      (globalThis.Waffle?.padCornerRatio?.({...pad,...row})??0.18);
+    return Math.min(100,Math.max(0,Math.round(ratio*200)));
+  }
+  function normalizePadLayer(layerName,drill,label){
+    if(drill>0)return 74;
+    const raw=layerName==="Multi-Layer"?"Multi":(layerName||"Top");
+    const b=R.pcbLayerToByte(raw);
+    if(!b)fail(label,"Unsupported pad layer: "+layerName);
+    return b;
+  }
+  function wrapTyped(type,...blocks){
+    const parts=[new Uint8Array([type])];
+    for(const b of blocks)parts.push(R.binaryFrame(b,0));
+    return R.concatBytes(parts);
+  }
+  function initPrimHeader(buf,layerByte,{net=NONE,poly=NONE,owner=NONE,locked=false,keepout=false,tentTop=false,tentBottom=false,testTop=false,testBottom=false}={}){
+    const dv=new DataView(buf.buffer,buf.byteOffset,buf.byteLength);
+    buf[0]=layerByte&0xff;
+    buf[1]=(locked?0:4)|(tentTop?32:0)|(tentBottom?64:0)|(testTop?0x80:0);
+    buf[2]=(keepout?2:0)|(testBottom?1:0);
+    dv.setUint16(3,net,true);
+    dv.setUint16(5,poly,true);
+    dv.setUint16(7,owner,true);
+    dv.setUint16(9,NONE,true);
+    dv.setUint16(11,NONE,true);
+    return dv;
+  }
+  function buildBinaryPad(o,owner,netIdx,label){
+    const drill=o.drill>0?o.drill:0;
+    const layerByte=normalizePadLayer(o.layer,drill,label);
+    const rawShape=String(o.shape||"round").toLowerCase();
+    const isTmb=o.stackMode==="tmb"&&["Top","Mid","Bottom"].every(k=>o.padStack?.[k]);
+    if(o.stackMode==="full")fail(label,"Full per-layer pad stacks cannot be written to this Altium source format yet.");
+    const topR=isTmb?o.padStack.Top:{w:o.holeOnly?0:o.w,h:o.holeOnly?0:o.h,shape:rawShape};
+    const midR=isTmb?o.padStack.Mid:topR;
+    const botR=isTmb?o.padStack.Bottom:topR;
+    const geom=new Uint8Array(120);
+    const dv=initPrimHeader(geom,layerByte,{
+      net:netIdx,owner,locked:o.locked===true,
+      tentTop:!!o.tent?.top,tentBottom:!!o.tent?.bottom,
+      testTop:!!o.fabTestpoint&&o.fabTestpoint!=="Bottom",
+      testBottom:!!o.fabTestpoint&&o.fabTestpoint!=="Top"
+    });
+    dv.setInt32(13,units(o.x,label),true);dv.setInt32(17,units(-o.y,label),true);
+    dv.setInt32(21,units(topR.w,label),true);dv.setInt32(25,units(topR.h,label),true);
+    dv.setInt32(29,units(midR.w,label),true);dv.setInt32(33,units(midR.h,label),true);
+    dv.setInt32(37,units(botR.w,label),true);dv.setInt32(41,units(botR.h,label),true);
+    dv.setInt32(45,units(drill,label),true);
+    geom[49]=legacyPadShapeByte(topR.shape,label);
+    geom[50]=legacyPadShapeByte(midR.shape,label);
+    geom[51]=legacyPadShapeByte(botR.shape,label);
+    dv.setFloat64(52,R.mod(-(o.angle||0),360),true);
+    geom[60]=o.plated===false?0:1;
+    geom[62]=isTmb?1:0;
+    if(Number.isFinite(o.pasteExpansion)&&!drill){dv.setInt32(86,units(o.pasteExpansion,label),true);geom[101]=2;}
+    if(Number.isFinite(o.maskExpansion)){dv.setInt32(90,units(o.maskExpansion,label),true);geom[102]=2;}
+    const v7=R.v7LayerId(layerByte);
+    if(v7)dv.setUint32(114,v7,true);
+    const hasSlot=drill>0&&Number.isFinite(o.slotLength)&&o.slotLength>drill;
+    const hasRR=isTmb?[topR,midR,botR].some(r=>isRoundRectShape(r.shape)):isRoundRectShape(rawShape);
+    let details=new Uint8Array(0);
+    if(hasSlot||hasRR){
+      details=new Uint8Array(596);
+      const ddv=new DataView(details.buffer);
+      if(hasSlot){
+        details[262]=2;
+        ddv.setInt32(263,units(o.slotLength,label,true),true);
+        ddv.setFloat64(267,R.mod(-(o.slotAngle||0),360),true);
+      }
+      const setRR=(idx,row)=>{
+        if(isRoundRectShape(row.shape)){details[532+idx]=9;details[564+idx]=padCornerPct(o,row);}
+      };
+      if(isTmb){setRR(0,topR);for(let k=1;k<=30;k++)setRR(k,midR);setRR(31,botR);}
+      else if(hasRR){for(let k=0;k<32;k++)setRR(k,topR);}
+    }
+    const nul=R.shortStringBytes(""),sig=R.shortStringBytes("|&|0");
+    return wrapTyped(2,R.shortStringBytes(o.number??""),nul,sig,nul,geom,details);
+  }
+  function patchPadFrame(sourceBytes,row,before,after,fields,resolveNet,label){
+    const origGeom=sourceBytes.subarray(row.geom.start,row.geom.end);
+    const origDetails=sourceBytes.subarray(row.padDetails.start,row.padDetails.end);
+    const geom=new Uint8Array(origGeom),dv=new DataView(geom.buffer);
+    let details=new Uint8Array(origDetails);
+    const ensureDetails=minLen=>{
+      if(details.length<minLen){
+        const grown=new Uint8Array(Math.max(596,minLen));
+        grown.set(details,0);details=grown;
+      }
+      return new DataView(details.buffer);
+    };
+    const fieldSet=new Set(fields);
+    if(fieldSet.has("locked"))writeLock(geom,0,after.locked===true);
+    if(fieldSet.has("x"))dv.setInt32(13,units(after.x,label),true);
+    if(fieldSet.has("y"))dv.setInt32(17,units(-after.y,label),true);
+    if(fieldSet.has("angle"))dv.setFloat64(52,R.mod(-(after.angle||0),360),true);
+    if(fieldSet.has("plated")){
+      if(geom.length<=60)fail(label,"This pad record is too short for the plated flag.");
+      geom[60]=after.plated===false?0:1;
+    }
+    if(fieldSet.has("tent")){
+      geom[1]=(geom[1]&~96)|(after.tent?.top?32:0)|(after.tent?.bottom?64:0);
+    }
+    if(fieldSet.has("fabTestpoint")){
+      const tp=after.fabTestpoint;
+      geom[1]=(geom[1]&~0x80)|(tp&&tp!=="Bottom"?0x80:0);
+      geom[2]=(geom[2]&~1)|(tp&&tp!=="Top"?1:0);
+    }
+    const drill=after.drill>0?after.drill:0;
+    const drillChanged=fieldSet.has("drill")||fieldSet.has("slotLength")||fieldSet.has("slotAngle");
+    if(drillChanged){
+      if(after.drill!==undefined&&(!Number.isFinite(after.drill)||after.drill<0))fail(label,"Pad drill diameter must be non-negative.");
+      dv.setInt32(45,units(drill,label),true);
+      const hasSlot=drill>0&&Number.isFinite(after.slotLength)&&after.slotLength>drill;
+      if(hasSlot){
+        const ddv=ensureDetails(596);
+        details[262]=2;
+        ddv.setInt32(263,units(after.slotLength,label,true),true);
+        ddv.setFloat64(267,R.mod(-(after.slotAngle||0),360),true);
+      }else if(details.length>=275&&details[262]!==0){
+        const ddv=new DataView(details.buffer);
+        details[262]=0;ddv.setInt32(263,0,true);ddv.setFloat64(267,0,true);
+      }
+    }
+    if(fieldSet.has("layer")||fieldSet.has("drill")){
+      const layerByte=normalizePadLayer(after.layer,drill,label);
+      geom[0]=layerByte;
+      if(geom.length>=118&&dv.getUint32(114,true)!==0){
+        const v7=R.v7LayerId(layerByte);
+        if(!v7)fail(label,"The extended pad layer mapping is unavailable.");
+        dv.setUint32(114,v7,true);
+      }
+    }
+    const geomSizeChanged=fieldSet.has("w")||fieldSet.has("h")||fieldSet.has("shape")||fieldSet.has("roundrectRadiusRatio")||
+      fieldSet.has("holeOnly")||fieldSet.has("plotLand")||fieldSet.has("stackMode")||fieldSet.has("padStack");
+    if(geomSizeChanged){
+      if(origGeom.length>62&&origGeom[62]>1)fail(label,"Editing a pad with a full per-layer pad stack requires editing in Altium.");
+      if(after.stackMode==="full")fail(label,"Full per-layer pad stacks cannot be written to this Altium source format yet.");
+      const isTmb=after.stackMode==="tmb"&&["Top","Mid","Bottom"].every(k=>after.padStack?.[k]);
+      if((isTmb||fieldSet.has("stackMode")||fieldSet.has("padStack"))&&geom.length<=62)
+        fail(label,"This pad record is too short for pad stack mode changes.");
+      if(isTmb){
+        geom[62]=1;
+        let {Top:topR,Mid:midR,Bottom:botR}=after.padStack;
+        if(!fieldSet.has("padStack")&&(fieldSet.has("w")||fieldSet.has("h")||fieldSet.has("shape")||fieldSet.has("roundrectRadiusRatio"))){
+          const syncRow=r=>{
+            const next={...r};
+            if(fieldSet.has("w")&&(r===topR||r.w===before.w))next.w=after.w;
+            if(fieldSet.has("h")&&(r===topR||r.h===before.h))next.h=after.h;
+            if(fieldSet.has("shape")&&(r===topR||r.shape===before.shape))next.shape=after.shape;
+            if(fieldSet.has("roundrectRadiusRatio")&&(r===topR||r.roundrectRadiusRatio===before.roundrectRadiusRatio))next.roundrectRadiusRatio=after.roundrectRadiusRatio;
+            return next;
+          };
+          topR=syncRow(topR);midR=syncRow(midR);botR=syncRow(botR);
+        }
+        for(const [r,off] of [[topR,21],[midR,29],[botR,37]]){
+          if(r.w<0||r.h<0||Boolean(r.w)!==Boolean(r.h))fail(label,"Invalid TMB pad stack dimensions.");
+          dv.setInt32(off,units(r.w,label),true);dv.setInt32(off+4,units(r.h,label),true);
+        }
+        geom[49]=legacyPadShapeByte(topR.shape,label);
+        geom[50]=legacyPadShapeByte(midR.shape,label);
+        geom[51]=legacyPadShapeByte(botR.shape,label);
+        const anyRR=[topR,midR,botR].some(r=>isRoundRectShape(r.shape));
+        if(anyRR||details.length>=596){
+          if(anyRR)ensureDetails(596);
+          const setRR=(idx,r)=>{
+            if(isRoundRectShape(r.shape)){details[532+idx]=9;details[564+idx]=padCornerPct(after,r);}
+            else{details[532+idx]=0;details[564+idx]=0;}
+          };
+          setRR(0,topR);for(let k=1;k<=30;k++)setRR(k,midR);setRR(31,botR);
+        }
+      }else{
+        if(geom.length>62)geom[62]=0;
+        const pw=after.holeOnly?0:after.w,ph=after.holeOnly?0:after.h;
+        if(!after.holeOnly&&(!(pw>0)||!(ph>0)))fail(label,"Pad copper dimensions must be positive.");
+        const wt=units(pw,label),ht=units(ph,label);
+        dv.setInt32(21,wt,true);dv.setInt32(25,ht,true);
+        dv.setInt32(29,wt,true);dv.setInt32(33,ht,true);
+        dv.setInt32(37,wt,true);dv.setInt32(41,ht,true);
+        const lb=legacyPadShapeByte(after.shape,label);
+        geom[49]=lb;geom[50]=lb;geom[51]=lb;
+        if(isRoundRectShape(after.shape)){
+          ensureDetails(596);
+          const pct=padCornerPct(after,after);
+          for(let k=0;k<32;k++){details[532+k]=9;details[564+k]=pct;}
+        }else if(details.length>=596){
+          for(let k=0;k<32;k++){details[532+k]=0;details[564+k]=0;}
+        }
+      }
+    }
+    if(fieldSet.has("maskExpansion")){
+      if(geom.length<103)fail(label,"This pad record is too short for manual solder mask expansion.");
+      if(Number.isFinite(after.maskExpansion)){dv.setInt32(90,units(after.maskExpansion,label),true);geom[102]=2;}
+      else{dv.setInt32(90,0,true);geom[102]=1;}
+    }
+    if(fieldSet.has("pasteExpansion")||(fieldSet.has("drill")&&drill>0&&geom.length>=103&&geom[101]===2)){
+      if(geom.length<103)fail(label,"This pad record is too short for manual paste mask expansion.");
+      if(Number.isFinite(after.pasteExpansion)&&!drill){dv.setInt32(86,units(after.pasteExpansion,label),true);geom[101]=2;}
+      else{dv.setInt32(86,0,true);geom[101]=1;}
+    }
+    if(fieldSet.has("net")){
+      const netIdx=resolveNet(after.net||"",label,true);
+      dv.setUint16(3,netIdx,true);
+    }
+    const nameBytes=fieldSet.has("number")?R.shortStringBytes(after.number??""):sourceBytes.subarray(row.nameBlock.start,row.nameBlock.end);
+    const aux=row.auxBlocks.map(b=>sourceBytes.subarray(b.start,b.end));
+    const full=wrapTyped(2,nameBytes,...aux,geom,details);
+    const origSlice=sourceBytes.subarray(row.at,row.end);
+    const changed=full.length!==origSlice.length||full.some((v,i)=>v!==origSlice[i]);
+    return {bytes:full,changed};
   }
   const types={arcs6:1,pads6:2,vias6:3,tracks6:4,texts6:5,fills6:6,regions6:11,shapebasedregions6:11,componentbodies6:12,shapebasedcomponentbodies6:12};
   // The flags byte at offset 1 of every primitive header: bit 2 set means unlocked (WafflePCB.primitiveLocked).
@@ -90,12 +353,14 @@ globalThis.WafflePCBPatch = (() => {
   function standalone(streams,edits){
     const replacements=new Map(),changes=[],groups=new Map(),seen=new Set();
     const names=WafflePCB.netNames(streams),nets=indexes(names);
+    let resolveNet=null;
+    const netResolver=()=>{resolveNet??=createNetResolver(streams,replacements);return resolveNet;};
     let twins;
     function group(path,type,track){
       if(!groups.has(path)){
         const source=streams.get(path);if(!source)fail(path,"Source stream is missing.");
         const rows=frames(source,type,path),bytes=new Uint8Array(source),data=new DataView(bytes.buffer);
-        groups.set(path,{source,bytes,data,rows,touched:[],layerIds:track?layerIds(data,rows):null});
+        groups.set(path,{source,bytes,data,rows,touched:[],rebuilt:new Map(),layerIds:track?layerIds(data,rows):null});
       }
       return groups.get(path);
     }
@@ -107,20 +372,33 @@ globalThis.WafflePCBPatch = (() => {
       const fields=[...new Set([...Object.keys(before),...Object.keys(after)])].filter(k=>k!=="id"&&k!=="sourceRecord"&&!same(before[k],after[k]));
       if(!fields.length)continue;
       const match=/^((tracks6|vias6|arcs6|pads6|texts6|fills6|regions6|shapebasedregions6)\/data)#(0|[1-9]\d*)$/.exec(record);
-      if(!match)fail(label,"Only existing standalone copper tracks and vias, and standalone arcs, support native changes. Undo this edit, or export as KiCad / Save as Waffle Project.");
-      const section=match[2],track=section==="tracks6",arc=section==="arcs6",via=section==="vias6",type=types[section];
-      // Every free primitive keeps its lock in its header; only tracks, arcs and vias have editable geometry here.
+      if(!match)fail(label,"Only existing standalone copper tracks, pads, vias, and standalone arcs support native changes. Undo this edit, or export as KiCad / Save as Waffle Project.");
+      const section=match[2],track=section==="tracks6",arc=section==="arcs6",via=section==="vias6",pad=section==="pads6",type=types[section];
+      // Every free primitive keeps its lock in its header; tracks, arcs, vias and pads have editable geometry here.
       const shaped=fields.filter(k=>k!=="locked");
       const line=track&&before.kind==="graphic"&&!before.closed&&!before.fill&&before.points?.length===2;
-      const supported=arc?["arc","points","width","net"]:track?(line?["width","net","points"]:["width","net","points","layer"]):via?["x","y","net","diameter","drill"]:[];
-      if(shaped.length&&((arc?!["graphic","track"].includes(before.kind):track?(!line&&before.kind!=="track"):before.kind!=="via")||shaped.some(k=>!supported.includes(k))))fail(label,"Unsupported source edit ("+fields.join(", ")+"). Undo this edit, or export as KiCad / Save as Waffle Project.");
+      const supported=arc?["arc","points","width","net"]:track?(line?["width","net","points"]:["width","net","points","layer"]):via?["x","y","net","diameter","drill"]:pad?[...PAD_FIELDS]:[];
+      if(shaped.length&&((arc?!["graphic","track"].includes(before.kind):track?(!line&&before.kind!=="track"):via?before.kind!=="via":pad?before.kind!=="pad":true)||shaped.some(k=>!supported.includes(k))))fail(label,"Unsupported source edit ("+fields.join(", ")+"). Undo this edit, or export as KiCad / Save as Waffle Project.");
       const path=match[1],index=Number(match[3]);
       const g=group(path,type,track),frame=g.rows[index];
       if(!frame)fail(label,"Source record is missing.");
-      const {pos,length}=frame, d=g.data;
+      const {pos,length,row}=frame, d=g.data;
       const byte=k=>d.getUint8(pos+k),short=k=>d.getUint16(pos+k,true),int=k=>d.getInt32(pos+k,true),u32=k=>d.getUint32(pos+k,true);
       const setInt=(offset,n)=>d.setInt32(pos+offset,n,true);
       const requireSame=(ok)=>{if(!ok)fail(label,"Record fields differ from the source import.");};
+      if(pad&&shaped.length){
+        if(short(7)!==NONE||short(5)!==NONE)fail(label,"Owned or polygon-generated copper requires editing in Altium. Undo this edit, or export as KiCad / Save as Waffle Project.");
+        const oldNet=short(3);requireSame((before.net||"")===(oldNet===NONE?"":names[oldNet]||"Net "+oldNet));
+        requireSame(units(before.x,label)===int(13)&&units(-before.y,label)===int(17));
+        if(fields.includes("locked"))requireSame(WafflePCB.primitiveLocked(g.bytes,pos)===(before.locked===true));
+        const patched=patchPadFrame(g.source,row,before,after,fields,netResolver(),label);
+        if(patched.changed){
+          g.rebuilt.set(row.at,{end:row.end,record:patched.bytes});
+          if(!g.touched.includes(index))g.touched.push(index);
+        }
+        for(const field of fields)changes.push({record,object:label,field,before:before[field],after:after[field]});
+        continue;
+      }
       if(fields.includes("locked")){
         requireSame(WafflePCB.primitiveLocked(g.bytes,pos)===(before.locked===true));
         writeLock(g.bytes,pos,after.locked===true);
@@ -218,7 +496,14 @@ globalThis.WafflePCBPatch = (() => {
     for(const path of [...groups.keys()].sort()){
       const group=groups.get(path);
       if(!group.touched.length)continue;
-      replacements.set(path,group.bytes);
+      let out=group.bytes;
+      if(group.rebuilt.size){
+        const pieces=[];let pos=0;
+        for(const [at,{end,record}] of [...group.rebuilt].sort((a,b)=>a[0]-b[0])){pieces.push(out.subarray(pos,at),record);pos=end;}
+        pieces.push(out.subarray(pos));
+        out=R.concatBytes(pieces);
+      }
+      replacements.set(path,out);
       for(const index of group.touched.sort((a,b)=>a-b))records.push(path+"#"+index);
     }
     return {records,replacements,changes};
@@ -319,11 +604,7 @@ globalThis.WafflePCBPatch = (() => {
   // the new one, optionally reflected across X = o[0], then turned by q quarter turns counter-clockwise
   // (Altium's Y is up). Both reflection and quarter turns map the integer tick grid onto itself.
   const FLIP_LAYERS=new Map([[1,32],[32,1],[33,34],[34,33],[35,36],[36,35],[37,38],[38,37]]);
-  const V7_LAYER_IDS=new Map([
-    [1,0x01000001],[32,0x0100ffff],[33,0x01030006],[34,0x01030007],
-    [35,0x01030008],[36,0x01030009],[37,0x0103000a],[38,0x0103000b],
-    [55,0x0103000c],[56,0x0103000d],[73,0x0103000e],[74,0x0103000f]
-  ]);
+  const V7_LAYER_IDS=new Map(Object.entries(WaffleAltiumRecords.V7_LAYER_BY_BYTE).map(([k,v])=>[Number(k),v]));
   const FLIP_V7_NAMES=new Map([
     ["TOP","BOTTOM"],["BOTTOM","TOP"],
     ["TOPLAYER","BOTTOMLAYER"],["BOTTOMLAYER","TOPLAYER"],
@@ -390,35 +671,45 @@ globalThis.WafflePCBPatch = (() => {
     if(size>0xffffff)fail(key,"The contour record is too large.");
     return record;
   }
-  function placementMove(o,n,q,flip,id,label,innerFlipMap){
+  function placementMove(o,n,turnDeg,flip,id,label,innerFlipMap){
     const dx=n[0]-o[0],dy=n[1]-o[1];
+    const normTurn=((turnDeg%360)+360)%360;
+    const q=Math.round(normTurn/90)%4;
+    const quarter=sameAngle(normTurn,90*q);
+    const hasTurn=quarter?q!==0:Math.abs(normTurn)>1e-9&&Math.abs(normTurn-360)>1e-9;
+    const rad=normTurn*Math.PI/180,cos=Math.cos(rad),sin=Math.sin(rad);
     const point=(x,y)=>{
-      if(!q&&!flip)return [x+dx,y+dy];
+      if(!hasTurn&&!flip)return [x+dx,y+dy];
       let u=x-o[0],v=y-o[1];
       if(flip)u=-u;
-      for(let k=0;k<q;k++)[u,v]=[-v,u];
+      if(quarter){for(let k=0;k<q;k++)[u,v]=[-v,u];}
+      else{[u,v]=[u*cos-v*sin,u*sin+v*cos];}
       return [n[0]+u,n[1]+v];
+    };
+    const pointInt=(x,y)=>{
+      const [rx,ry]=point(x,y);
+      return quarter?[rx,ry]:[Math.round(rx),Math.round(ry)];
     };
     const turn=a=>{
       const base=flip?-a:a;
-      return q||flip?((base+90*q)%360+360)%360:a;
+      return hasTurn||flip?((base+normTurn)%360+360)%360:a;
     };
-    const arcStart=(a,b)=>flip?((180-b+90*q)%360+360)%360:turn(a);
-    return {id,label,q,flip,dx,dy,point,turn,arcStart,innerFlipMap};
+    const arcStart=(a,b)=>flip?((180-b+normTurn)%360+360)%360:turn(a);
+    return {id,label,q:quarter?q:0,quarter,turnDeg:hasTurn?normTurn:0,hasTurn,flip,dx,dy,point,pointInt,turn,arcStart,innerFlipMap};
   }
   const inRange=(v,key)=>{if(!Number.isInteger(v)||v< -2147483648||v>2147483647)fail(key,"Moving this footprint would exceed PCB coordinate limits.");return v;};
   function moveInts(view,at,move,key){
-    const [x,y]=move.point(view.getInt32(at,true),view.getInt32(at+4,true));
+    const [x,y]=move.pointInt(view.getInt32(at,true),view.getInt32(at+4,true));
     view.setInt32(at,inRange(x,key),true);view.setInt32(at+4,inRange(y,key),true);
   }
   function moveDoubles(view,at,move){
     const [x,y]=move.point(view.getFloat64(at,true),view.getFloat64(at+8,true));
     view.setFloat64(at,x,true);view.setFloat64(at+8,y,true);
   }
-  const turnAt=(view,at,move)=>{if(move.q||move.flip)view.setFloat64(at,move.turn(view.getFloat64(at,true)),true);};
+  const turnAt=(view,at,move)=>{if(move.hasTurn||move.flip)view.setFloat64(at,move.turn(view.getFloat64(at,true)),true);};
   // An arc's start turns; its end keeps its exact sweep from the start (a full circle stays 360 degrees).
   const turnArc=(view,start,end,move)=>{
-    if(!move.q&&!move.flip)return;
+    if(!move.hasTurn&&!move.flip)return;
     const a=view.getFloat64(start,true),b=view.getFloat64(end,true),next=move.arcStart(a,b);
     view.setFloat64(start,next,true);view.setFloat64(end,next+(b-a),true);
   };
@@ -458,19 +749,21 @@ globalThis.WafflePCBPatch = (() => {
       if(milText(n)!==text.trim())fail(key,"The 3D body placement uses an unfamiliar number format.");
       return n;
     });
-    const [x,y]=move.point(at[0],at[1]);
+    const [x,y]=move.pointInt(at[0],at[1]);
     output=output.replace(field("MODEL.2D.X"),(_,p,k)=>p+k+milText(inRange(x,key))).replace(field("MODEL.2D.Y"),(_,p,k)=>p+k+milText(inRange(y,key)));
     if(move.flip){
       const bp=prop(output,"BODYPROJECTION",key);
       if(!/^[01]$/.test(bp||""))fail(key,"The 3D body projection uses an unfamiliar number format.");
       output=setProp(output,"BODYPROJECTION",bp==="1"?"0":"1",key);
     }
-    if(move.q||move.flip){
+    if(move.hasTurn||move.flip){
       const text=prop(raw,"MODEL\\.2D\\.ROTATION",key);
-      if(!/^-?\d+\.\d{3}$/.test(text||""))fail(key,"The 3D body rotation uses an unfamiliar number format.");
+      if(!/^-?\d+(?:\.\d+)?$/.test((text||"").trim()))fail(key,"The 3D body rotation uses an unfamiliar number format.");
       if(prop(raw,"TEXTURE",key))fail(key,"A textured 3D body requires turning in Altium.");
-      const next=((move.flip?180-Number(text):Number(text))+90*move.q)%360;
-      output=output.replace(field("MODEL.2D.ROTATION"),(_,p,k)=>p+k+((next+360)%360).toFixed(3));
+      const next=((move.flip?180-Number(text):Number(text))+move.turnDeg)%360;
+      const trimmed=text.trim(),origDec=trimmed.includes(".")?trimmed.split(".")[1].length:0;
+      const decimals=move.quarter?origDec:Math.max(3,origDec);
+      output=output.replace(field("MODEL.2D.ROTATION"),(_,p,k)=>p+k+((next+360)%360).toFixed(decimals));
     }
     for(const name of ["TEXTURECENTERX","TEXTURECENTERY"]){
       const text=prop(raw,name,key);
@@ -483,12 +776,7 @@ globalThis.WafflePCBPatch = (() => {
     return {...a,at:[-a.at[0],a.at[1]],angle:v===0?0:v,layer:Waffle.pcbMirror.layer(a.layer),mirrored:!a.mirrored};
   });
   // Components6 ROTATION in Delphi's float text, " 1.80000000000000E+0002".
-  function delphiFloat(v){
-    if(v===0)return " 0.00000000000000E+0000";
-    let e=Math.floor(Math.log10(Math.abs(v))),m=(Math.abs(v)/10**e).toFixed(14);
-    if(m.startsWith("10")){e++;m=(Math.abs(v)/10**e).toFixed(14);}
-    return (v<0?"-":" ")+m+"E"+(e<0?"-":"+")+String(Math.abs(e)).padStart(4,"0");
-  }
+  const delphiFloat = R.delphiFloat;
   const sameAngle=(a,b)=>Math.abs(((a-b)%360+540)%360-180)<1e-9;
   function placements(streams,edits){
     const path="components6/data",source=streams.get(path);
@@ -505,12 +793,12 @@ globalThis.WafflePCBPatch = (() => {
       if(!m || after.sourceRecord!==id || !components[+m[1]])fail(label,"Source component is missing.");
       const index=Number(m[1]),owner=ownerAt[index],r=components[index];
       const fields=changed(before,after);
-      if(before.kind!=="part" || fields.some(f=>f!=="x"&&f!=="y"&&f!=="locked"&&f!=="angle"&&f!=="layer"&&f!=="boardLabels"&&f!=="hiddenBoardLabels"))
-        fail(label,"Only X/Y translation, quarter turns and board-side flips of an existing footprint are supported. Undo this edit ("+fields.join(", ")+"), or export as KiCad / Save as Waffle Project.");
+      if(before.kind!=="part" || fields.some(f=>f!=="x"&&f!=="y"&&f!=="locked"&&f!=="angle"&&f!=="layer"&&f!=="boardLabels"&&f!=="hiddenBoardLabels"&&f!=="pinNets"))
+        fail(label,"Only X/Y translation, rotation, board-side flips and pin-net edits of an existing footprint are supported. Undo this edit ("+fields.join(", ")+"), or export as KiCad / Save as Waffle Project.");
       if(!fields.length)continue;
       let output=r.raw;
       if(fields.includes("locked"))output=lockProp(output,before,after,label);
-      for(const field of fields)changes.push({record:id,object:label,field,before:before[field],after:after[field]});
+      for(const field of fields)if(field!=="pinNets")changes.push({record:id,object:label,field,before:before[field],after:after[field]});
       if(fields.includes("x")||fields.includes("y")||fields.includes("angle")||fields.includes("layer")||fields.includes("boardLabels")||fields.includes("hiddenBoardLabels")){
         // The lock is the user's to override (the editor asks first); a union moves as one in Altium.
         if(Number(prop(r.raw,"UNIONINDEX",label)||0)!==0 || Number(prop(r.raw,"GROUPNUM",label)||0)!==0)
@@ -534,20 +822,22 @@ globalThis.WafflePCBPatch = (() => {
           output=output.replace(new RegExp("(^|\\|)("+key+"=)[^|\\x00]*","i"),(_,p,k)=>p+k+milText(coords[key]));
         }
         // Waffle's angle is clockwise (its Y is down): ROTATION is its negative.
-        let q=0;
+        let turnDeg=0;
         if(fields.includes("angle")||flip){
           const text=prop(r.raw,"ROTATION",label),old=Number(text);
           if(!Number.isFinite(old)||delphiFloat(old)!==text)fail(label,"The source rotation uses an unfamiliar number format.");
           if(!sameAngle(-old,before.angle||0))fail(label,"Component rotation differs from the source.");
-          const base=flip?-old:old,turn=((-(after.angle||0)-base)%360+360)%360;
-          q=Math.round(turn/90)%4;
-          if(!Number.isFinite(turn)||!sameAngle(turn,90*q))
-            fail(label,"A turn of "+Math.round(turn*1000)/1000+"° puts this footprint's records between Altium's 2.54 nm coordinates; only quarter turns can be written exactly. Undo this rotation, or export as KiCad / Save as Waffle Project.");
-          output=setProp(output,"ROTATION",delphiFloat(((base+90*q)%360+360)%360),label);
+          if(!Number.isFinite(after.angle||0))fail(label,"Component rotation must be a finite number.");
+          const base=flip?-old:old;
+          turnDeg=((-(after.angle||0)-base)%360+360)%360;
+          if(Math.abs(turnDeg-360)<1e-12||Math.abs(turnDeg)<1e-12)turnDeg=0;
+          let nextRot=((base+turnDeg)%360+360)%360;
+          if(Math.abs(nextRot-360)<1e-12||Math.abs(nextRot)<1e-12)nextRot=0;
+          output=setProp(output,"ROTATION",delphiFloat(nextRot),label);
         }
-        if(oldX!==x||oldY!==y||q||flip){
+        if(oldX!==x||oldY!==y||turnDeg||flip){
           if(flip&&innerFlipMap===undefined)innerFlipMap=boardInnerFlipMap(streams);
-          moves.set(owner,placementMove([oldX,oldY],[x,y],q,flip,id,label,innerFlipMap));
+          moves.set(owner,placementMove([oldX,oldY],[x,y],turnDeg,flip,id,label,innerFlipMap));
         }
       }
       if(output!==r.raw){r.output=output;records.push(id);}
@@ -613,15 +903,24 @@ globalThis.WafflePCBPatch = (() => {
         }else{
           flipV7(output,geom,V7_OFFSET[type],oldLayer,newLayer,key);
           const offsets=type===5 && geom.size>=252 && bytes[geom.start+240] ? [...coordinateOffsets,244] : coordinateOffsets;
-          if(type===6&&(move.q||move.flip)){
+          if(type===6&&(move.hasTurn||move.flip)){
             // A fill is a rectangle between two corners, turned about its centre (at 29): turn the centre and the angle.
-            // When a quarter turn pairs opposite-parity tick extents, swap the unrotated half-extents instead of adding 90° so corners stay exact integers.
-            const g=geom.start,c=[0,4].map(k=>(data.getInt32(g+13+k,true)+data.getInt32(g+21+k,true))/2),h=[0,4].map(k=>(data.getInt32(g+21+k,true)-data.getInt32(g+13+k,true))/2);
-            const [cx,cy]=move.point(c[0],c[1]),swap=(move.q&1)&&(!Number.isInteger(cx-h[0])||!Number.isInteger(cy-h[1]));
-            const [hx,hy]=swap?[Math.abs(h[1]),Math.abs(h[0])]:h;
-            for(const [at,v] of [[13,cx-hx],[17,cy-hy],[21,cx+hx],[25,cy+hy]])output.setInt32(g+at,inRange(v,key),true);
-            if(swap){if(move.flip)output.setFloat64(g+29,((-data.getFloat64(g+29,true))%360+360)%360,true);}
-            else turnAt(output,g+29,move);
+            // For quarter turns with opposite-parity tick extents, swap half-extents so corners stay exact integers.
+            // For arbitrary turns, preserve exact integer width/height around the rounded new centre.
+            const g=geom.start,x1=data.getInt32(g+13,true),y1=data.getInt32(g+17,true),x2=data.getInt32(g+21,true),y2=data.getInt32(g+25,true);
+            const c=[(x1+x2)/2,(y1+y2)/2],h=[(x2-x1)/2,(y2-y1)/2];
+            const [cx,cy]=move.point(c[0],c[1]);
+            if(move.quarter){
+              const swap=(move.q&1)&&(!Number.isInteger(cx-h[0])||!Number.isInteger(cy-h[1]));
+              const [hx,hy]=swap?[Math.abs(h[1]),Math.abs(h[0])]:h;
+              for(const [at,v] of [[13,cx-hx],[17,cy-hy],[21,cx+hx],[25,cy+hy]])output.setInt32(g+at,inRange(v,key),true);
+              if(swap){if(move.flip)output.setFloat64(g+29,((-data.getFloat64(g+29,true))%360+360)%360,true);}
+              else turnAt(output,g+29,move);
+            }else{
+              const w=x2-x1,ht=y2-y1,nx1=Math.round(cx-w/2),ny1=Math.round(cy-ht/2);
+              for(const [at,v] of [[13,nx1],[17,ny1],[21,nx1+w],[25,ny1+ht]])output.setInt32(g+at,inRange(v,key),true);
+              turnAt(output,g+29,move);
+            }
           }else for(const offset of offsets)moveInts(output,geom.start+offset,move,key);
           if(move.flip&&type===2){
             if(written[geom.start+62]>1)fail(key,"Flipping a pad with a full per-layer pad stack requires editing in Altium.");
@@ -792,7 +1091,7 @@ globalThis.WafflePCBPatch = (() => {
     const dv=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength), out=[];
     for(let pos=0;pos<bytes.length;){
       if(pos+6>bytes.length)fail(path,"Truncated dimension subrecord.");
-      const len=dv.getUint32(pos+2,true);
+      const kind=dv.getUint16(pos,true),len=dv.getUint32(pos+2,true);
       if(pos+6+len>bytes.length)fail(path,"Truncated dimension subrecord.");
       const raw=rawString(bytes.subarray(pos+6,pos+6+len)), refs=[];
       const count=Number(prop(raw,"REFERENCES_COUNT",path)||0);
@@ -802,10 +1101,10 @@ globalThis.WafflePCBPatch = (() => {
         if(objId>=0 && prim>=0){
           const sec=dimRefSections[objId];
           if(!sec)fail(path,"Unsupported dimension reference object type ("+objId+").");
-          refs.push({section:sec,index:prim});
+          refs.push({slot:i,section:sec,index:prim});
         }
       }
-      out.push({raw,refs});
+      out.push({pos,len,kind,raw,refs});
       pos+=6+len;
     }
     return out;
@@ -828,7 +1127,7 @@ globalThis.WafflePCBPatch = (() => {
   const kindOf=item=>item.kind==="via"?"vias6":item.arc?.kind==="arc"&&(item.kind==="track"||item.kind==="graphic")?"arcs6":
     item.kind==="track"||item.kind==="graphic"&&!item.closed&&!item.fill&&item.points?.length===2?"tracks6":null;
   function routing(streams,context,original=streams){
-    const additions=context.additions||[],removals=(context.removals||[]).filter(i=>i.kind!=="part");
+    const additions=(context.additions||[]).filter(i=>i.kind!=="part"),removals=(context.removals||[]).filter(i=>i.kind!=="part");
     const replacements=new Map(),records=[],changes=[],appended=new Map(),renamed=new Map();
     if(!additions.length&&!removals.length)return {replacements,records,changes,appended,renamed};
     const removed=new Map(),added=new Map();
@@ -913,12 +1212,16 @@ globalThis.WafflePCBPatch = (() => {
     return {replacements,records,changes,appended,renamed};
   }
   // Indexes into a stream that lost records: drop what named a removed record, renumber the rest.
-  function setHeaderCount(streams,replacements,section,oldLen,newLen){
+  function setHeaderCount(streams,replacements,section,oldLen,newLen,create=false){
     const headerPath=section+"/header",header=replacements.get(headerPath)||streams.get(headerPath);
-    if(header?.length===4&&oldLen!==newLen){
-      const out=new Uint8Array(header),v=new DataView(out.buffer);
-      if(v.getUint32(0,true)!==oldLen)fail(headerPath,"The record count differs from the stream.");
-      v.setUint32(0,newLen,true);replacements.set(headerPath,out);
+    if(header?.length===4){
+      if(oldLen!==newLen){
+        const out=new Uint8Array(header),v=new DataView(out.buffer);
+        if(v.getUint32(0,true)!==oldLen)fail(headerPath,"The record count differs from the stream.");
+        v.setUint32(0,newLen,true);replacements.set(headerPath,out);
+      }
+    }else if(create&&!header&&oldLen===0&&newLen>0){
+      replacements.set(headerPath,R.u32Bytes(newLen));
     }
   }
   function renumberWideStrings(streams,replacements,rows,source,gone,map){
@@ -1260,8 +1563,114 @@ globalThis.WafflePCBPatch = (() => {
     });
     return {replacements,records,changes,newUnions,edits:synced};
   }
+  // ------------------------------------------------------------------ component-owned pad edits
+  function footprintPads(streams,context,partEdits){
+    const padEdits=context.footprintPadEdits||[];
+    const pinNetEdits=(partEdits||[]).filter(e=>!same(e.before.pinNets,e.after.pinNets));
+    const replacements=new Map(),records=[],changes=[];
+    if(!padEdits.length&&!pinNetEdits.length)return {replacements,records,changes};
+    const compPath="components6/data",compSrc=streams.get(compPath);
+    if(!compSrc)fail(compPath,"The supported Components6 placement stream is missing.");
+    const components=propBlocks(compSrc,compPath),ownerByRec=new Map();
+    components.forEach(({raw},index)=>{
+      const id=prop(raw,"ID",compPath),owner=id===undefined?index:Number(id);
+      if(id!==undefined&&!/^\d+$/.test(id)||!Number.isInteger(owner)||owner<0||owner>=NONE)fail(compPath,"Component ownership is ambiguous.");
+      ownerByRec.set(compPath+"#"+index,owner);
+    });
+    const padPath="pads6/data",padSrc=streams.get(padPath);
+    if(!padSrc?.length)fail(padPath,"Source Pads6 stream is missing.");
+    const padRows=primitiveFrames(padSrc,2,padPath);
+    const pdv=new DataView(padSrc.buffer,padSrc.byteOffset,padSrc.byteLength);
+    const ownerPads=new Map();
+    padRows.forEach((row,idx)=>{
+      if(row.geom.size<60)fail(padPath,"Truncated PCB pad record.");
+      const owner=pdv.getUint16(row.geom.start+7,true);
+      if(owner===NONE)return;
+      if(!ownerPads.has(owner))ownerPads.set(owner,[]);
+      ownerPads.get(owner).push(idx);
+    });
+    const resolveNet=createNetResolver(streams,replacements);
+    const byPadIndex=new Map();
+    for(const edit of padEdits){
+      const owner=ownerByRec.get(edit.componentSourceRecord);
+      if(owner===undefined)fail(describeItem(edit.afterPart),"Source component is missing.");
+      const padList=ownerPads.get(owner)||[];
+      const streamIdx=padList[edit.padIndex];
+      if(streamIdx===undefined)fail(describeItem(edit.afterPart),"Source footprint pad #"+edit.padIndex+" is missing.");
+      const {beforePad,afterPad,afterPart}=edit;
+      const fields=[...new Set([...Object.keys(beforePad),...Object.keys(afterPad)])].filter(k=>PAD_FIELDS.has(k)&&!same(beforePad[k],afterPad[k]));
+      if(fields.includes("x")&&!fields.includes("y"))fields.push("y");
+      if(fields.includes("y")&&!fields.includes("x"))fields.push("x");
+      const afterNet=afterPart.pinNets?(afterPart.pinNets[afterPad.number]||""):(afterPad.net||"");
+      const beforeNet=edit.beforePart?.pinNets?(edit.beforePart.pinNets[beforePad.number]||""):(beforePad.net||"");
+      if(afterNet!==beforeNet&&!fields.includes("net"))fields.push("net");
+      if(!fields.length)continue;
+      const [wx,wy]=Waffle.world([afterPad.x,afterPad.y],afterPart);
+      const wAngle=(afterPad.angle||0)+(afterPart.angle||0);
+      const afterWorld={...afterPad,x:wx,y:wy,angle:wAngle,net:afterNet};
+      const label=describeItem(edit.afterPart)+" pad "+(afterPad.number||edit.padIndex+1);
+      byPadIndex.set(streamIdx,{before:beforePad,after:afterWorld,fields,label});
+    }
+    // Pin-net changes on a component whose footprint definition itself wasn't changed.
+    for(const {before,after} of pinNetEdits){
+      const owner=ownerByRec.get(before.sourceRecord);
+      if(owner===undefined)continue;
+      const padList=ownerPads.get(owner)||[];
+      const def=context.afterDefs?.get(after.def);
+      const pads=(def?.footprint?.pads||[]).filter(p=>p.kind!=="via");
+      pads.forEach((p,k)=>{
+        const streamIdx=padList[k];
+        if(streamIdx===undefined||byPadIndex.has(streamIdx))return;
+        const oldNet=before.pinNets?(before.pinNets[p.number]||""):(p.net||"");
+        const newNet=after.pinNets?(after.pinNets[p.number]||""):(p.net||"");
+        if(oldNet===newNet)return;
+        byPadIndex.set(streamIdx,{
+          before:{...p,net:oldNet},
+          after:{...p,net:newNet},
+          fields:["net"],
+          label:describeItem(after)+" pad "+(p.number||k+1)
+        });
+      });
+    }
+    if(!byPadIndex.size)return {replacements,records,changes};
+    const rebuilt=new Map();
+    for(const [idx,{before,after,fields,label}] of [...byPadIndex.entries()].sort((a,b)=>a[0]-b[0])){
+      const row=padRows[idx];
+      const patched=patchPadFrame(padSrc,row,before,after,fields,resolveNet,label);
+      if(patched.changed){
+        rebuilt.set(row.at,{end:row.end,record:patched.bytes});
+        records.push(padPath+"#"+idx);
+        for(const f of fields)changes.push({record:padPath+"#"+idx,object:label,field:f,before:before[f],after:after[f]});
+      }
+    }
+    if(rebuilt.size){
+      const pieces=[];let pos=0;
+      for(const [at,{end,record}] of [...rebuilt].sort((a,b)=>a[0]-b[0])){pieces.push(padSrc.subarray(pos,at),record);pos=end;}
+      pieces.push(padSrc.subarray(pos));
+      replacements.set(padPath,R.concatBytes(pieces));
+    }
+    return {replacements,records,changes};
+  }
   // ------------------------------------------------------------------ deleted footprints
-  const deleteSafe=new Set([...indexFree,"polygons6","embeddedboards6","rules6","classes6","signalclasses","nets6","board6"]);
+  const deleteSafe=new Set([...indexFree,"polygons6","embeddedboards6","dimensions6","rules6","classes6","signalclasses","nets6","board6"]);
+  function stripClassMembers(raw,deletedRefs,path){
+    if(prop(raw,"KIND",path)!=="1"||yes(prop(raw,"SUPERCLASS",path)))return raw;
+    const hasNul=raw.endsWith("\0"),body=hasNul?raw.slice(0,-1):raw;
+    const tokens=body.split("|");
+    let firstMember=-1,removed=false;
+    const keptMembers=[],other=[];
+    for(const tok of tokens){
+      const m=/^M(\d+)=(.*)$/i.exec(tok);
+      if(!m){other.push(tok);continue;}
+      if(firstMember<0)firstMember=other.length;
+      if(deletedRefs.has(m[2].trim()))removed=true;
+      else keptMembers.push(m[2]);
+    }
+    if(!removed)return raw;
+    const rebuiltMembers=keptMembers.map((name,i)=>"M"+i+"="+name);
+    other.splice(firstMember,0,...rebuiltMembers);
+    return other.join("|")+(hasNul?"\0":"");
+  }
   function deleteFootprints(streams,context,result){
     const removedParts=(context.removals||[]).filter(i=>i.kind==="part");
     const replacements=new Map(),records=[],changes=[];
@@ -1283,14 +1692,17 @@ globalThis.WafflePCBPatch = (() => {
       byOwner.add(owner);return owner;
     });
     if(anyExplicit&&!allExplicit)fail(path,"Mixed explicit and implicit component IDs cannot be renumbered safely.");
-    const goneComps=new Set(),deletedOwners=new Set();
+    const goneComps=new Set(),deletedOwners=new Set(),deletedRefs=new Set();
     for(const item of removedParts){
       const m=/^components6\/data#(0|[1-9]\d*)$/.exec(item.sourceRecord||"");
       if(!m||!components[+m[1]])fail(item.sourceRecord||"PCB","Source component is missing.");
       const idx=Number(m[1]),u=Number(prop(components[idx].raw,"UNIONINDEX",item.sourceRecord)||0);
       if(u&&smart.has(u))fail(item.sourceRecord,"Removing a footprint from a SmartUnion requires editing in Altium.");
       goneComps.add(idx);deletedOwners.add(ownerAt[idx]);
-      records.push(item.sourceRecord);changes.push({record:item.sourceRecord,field:"Removed part",before:item.ref||item.id,after:"—"});
+      if(item.ref)deletedRefs.add(item.ref.trim());
+      const srcDes=prop(components[idx].raw,"SOURCEDESIGNATOR",path)||prop(components[idx].raw,"DESIGNATOR",path)||prop(components[idx].raw,"NAME",path);
+      if(srcDes)deletedRefs.add(srcDes.trim());
+      records.push(item.sourceRecord);changes.push({record:item.sourceRecord,object:describeItem(item),field:"Removed part",before:item.ref||item.id,after:"—"});
     }
     const compMap=new Map(),ownerMap=new Map();let nextComp=0;
     components.forEach((_,i)=>{
@@ -1304,14 +1716,21 @@ globalThis.WafflePCBPatch = (() => {
       const p=sec+"/data",b=streams.get(p);if(!b?.length)continue;
       const rows=propBlocks(b,p);let touched=false;
       for(const r of rows){
-        const owned=prop(r.raw,"COMPONENT",p);if(owned===undefined)continue;
-        const n=Number(owned);
+        const owned=prop(r.raw,"COMPONENT",p);
+        if(owned===undefined)continue;
+        const trimmed=owned.trim();
+        if(!trimmed||trimmed==="-1")continue;
+        if(!/^-?\d+$/.test(trimmed))fail(p,"A "+sec+" record has an unrecognized component owner.");
+        const n=Number(trimmed);
+        if(n<0||n===NONE)continue;
         if(deletedOwners.has(n))fail(p,"A deleted footprint owns an unsupported "+sec+" record.");
+        if(!ownerMap.has(n))fail(p,"A "+sec+" record references an unknown component owner.");
         if(ownerMap.get(n)!==n){r.output=setProp(r.raw,"COMPONENT",String(ownerMap.get(n)),p);touched=true;}
       }
       if(touched)replacements.set(p,writeProps(b,rows));
     }
     let padGone=null,padMap=null,viaGone=null,viaMap=null;
+    const sectionGone=new Map(),sectionMap=new Map();
     const primSections=["arcs6","pads6","vias6","tracks6","texts6","fills6","regions6","shapebasedregions6","componentbodies6","shapebasedcomponentbodies6"];
     for(const section of primSections){
       const p=section+"/data",src=replacements.get(p)||streams.get(p);
@@ -1339,6 +1758,7 @@ globalThis.WafflePCBPatch = (() => {
         }
         pos+=slice.length;
       });
+      if(gone.size){sectionGone.set(section,gone);sectionMap.set(section,map);}
       if(!gone.size&&!ownerChanged)continue;
       replacements.set(p,outBytes);
       if(gone.size){
@@ -1372,19 +1792,80 @@ globalThis.WafflePCBPatch = (() => {
         if(section==="vias6"){viaGone=gone;viaMap=map;}
       }
     }
+    // Check and renumber Dimensions6 safely (refuse if referencing deleted component/primitives).
+    const dimPath="dimensions6/data",dimBytes=streams.get(dimPath);
+    if(dimBytes?.length){
+      const dimRows=dimensionRecords(dimBytes,dimPath);
+      const chunks=[];let dimTouched=false;
+      for(const row of dimRows){
+        let nextRaw=row.raw;
+        const comp=prop(nextRaw,"COMPONENT",dimPath);
+        if(comp!==undefined&&comp!=="-1"&&Number(comp)!==NONE){
+          const cn=Number(comp);
+          if(deletedOwners.has(cn))fail(dimPath,"A dimension references a deleted footprint.");
+          if(ownerMap.has(cn)&&ownerMap.get(cn)!==cn){nextRaw=setProp(nextRaw,"COMPONENT",String(ownerMap.get(cn)),dimPath);dimTouched=true;}
+        }
+        for(const ref of row.refs){
+          if(sectionGone.get(ref.section)?.has(ref.index))fail(dimPath,"A dimension references a primitive of a deleted footprint.");
+          const mapped=sectionMap.get(ref.section)?.get(ref.index);
+          if(mapped!==undefined&&mapped!==ref.index){
+            nextRaw=setProp(nextRaw,"REFERENCE"+ref.slot+"PRIM",String(mapped),dimPath);dimTouched=true;
+          }
+        }
+        if(nextRaw===row.raw){chunks.push(dimBytes.subarray(row.pos,row.pos+6+row.len));}
+        else{
+          const rec=new Uint8Array(6+nextRaw.length),rv=new DataView(rec.buffer);
+          rv.setUint16(0,row.kind,true);rv.setUint32(2,nextRaw.length,true);
+          for(let i=0;i<nextRaw.length;i++)rec[6+i]=nextRaw.charCodeAt(i);
+          chunks.push(rec);
+        }
+      }
+      if(dimTouched)replacements.set(dimPath,R.concatBytes(chunks));
+    }
+    // Clean deleted component refs from Classes6 KIND=1 component classes.
+    const clsPath="classes6/data",clsBytes=streams.get(clsPath);
+    if(clsBytes?.length&&deletedRefs.size){
+      const clsRows=propBlocks(clsBytes,clsPath);let clsTouched=false;
+      for(const r of clsRows){
+        const cleaned=stripClassMembers(r.raw,deletedRefs,clsPath);
+        if(cleaned!==r.raw){r.output=cleaned;clsTouched=true;}
+      }
+      if(clsTouched)replacements.set(clsPath,writeProps(clsBytes,clsRows));
+    }
     if(padGone?.size||viaGone?.size)renumberDrillManager(streams,replacements,padGone,padMap,viaGone,viaMap);
     const ppPath="primitiveparameters/data",ppBytes=streams.get(ppPath);
     if(ppBytes?.length){
+      const secByObj=new Map(Object.entries(objectNames).map(([sec,name])=>[name.toLowerCase(),sec]));
       const rows=propBlocks(ppBytes,ppPath),keep=[];let touched=false,oldHdr=0,keptHdr=0;
       for(let i=0;i<rows.length;){
         const r=rows[i];
-        if(prop(r.raw,"PRIMITIVEID",ppPath)===undefined)fail(ppPath,"Unexpected PrimitiveParameters row framing.");
+        const primId=prop(r.raw,"PRIMITIVEID",ppPath);
+        if(primId===undefined)fail(ppPath,"Unexpected PrimitiveParameters row framing.");
         oldHdr++;
         const count=Number(prop(r.raw,"COUNT",ppPath)||0);
         if(!Number.isInteger(count)||count<0||i+1+count>rows.length)fail(ppPath,"Invalid PrimitiveParameters group count.");
-        const m=/^Component#(\d+)$/i.exec(prop(r.raw,"ID",ppPath)||"");
-        if(m&&goneComps.has(Number(m[1]))){touched=true;i+=1+count;continue;}
-        if(m&&compMap.get(Number(m[1]))!==Number(m[1])){r.output=setProp(r.raw,"ID","Component#"+compMap.get(Number(m[1])),ppPath);touched=true;}
+        const idVal=(prop(r.raw,"ID",ppPath)||"").trim();
+        const m=/^([A-Za-z]+)#(\d+)$/.exec(idVal);
+        if(m){
+          const kindKey=m[1].toLowerCase(),idx=Number(m[2]);
+          if(kindKey==="component"){
+            if(goneComps.has(idx)){touched=true;i+=1+count;continue;}
+            if(!compMap.has(idx))fail(ppPath,"PrimitiveParameters references an unknown component index ("+idVal+").");
+            if(compMap.get(idx)!==idx){r.output=setProp(r.raw,"ID",m[1]+"#"+compMap.get(idx),ppPath);touched=true;}
+          }else if(secByObj.has(kindKey)){
+            const sec=secByObj.get(kindKey);
+            if(sectionGone.get(sec)?.has(idx)){touched=true;i+=1+count;continue;}
+            if(sectionMap.has(sec)){
+              const mapped=sectionMap.get(sec).get(idx);
+              if(mapped===undefined)fail(ppPath,"PrimitiveParameters references an unknown primitive index ("+idVal+").");
+              if(mapped!==idx){r.output=setProp(r.raw,"ID",m[1]+"#"+mapped,ppPath);touched=true;}
+            }
+          }else if(sectionGone.size||goneComps.size){
+            fail(ppPath,"PrimitiveParameters references an unsupported primitive group ("+idVal+").");
+          }
+        }else if(primId.trim().toLowerCase()!=="board"&&(sectionGone.size||goneComps.size)){
+          fail(ppPath,"PrimitiveParameters uses an unrecognized ID ("+idVal+").");
+        }
         keptHdr++;
         for(let k=0;k<=count;k++)keep.push(rows[i+k]);
         i+=1+count;
@@ -1399,6 +1880,548 @@ globalThis.WafflePCBPatch = (() => {
     replacements.set(path,writeProps(source,keptComps));
     setHeaderCount(streams,replacements,"components6",components.length,keptComps.length);
     return {replacements,records,changes};
+  }
+  // ------------------------------------------------------------------ added footprints
+  const TEXT_JUSTIFICATIONS=["top-left","middle-left","bottom-left","top-center","center","bottom-center","top-right","middle-right","bottom-right"];
+  function buildBinaryTrack(a,b,layerByte,width,owner,netIdx,opts,label){
+    const geom=new Uint8Array(49),dv=initPrimHeader(geom,layerByte,{net:netIdx,owner,keepout:!!opts?.keepout});
+    dv.setInt32(13,units(a[0],label),true);dv.setInt32(17,units(-a[1],label),true);
+    dv.setInt32(21,units(b[0],label),true);dv.setInt32(25,units(-b[1],label),true);
+    dv.setInt32(29,Math.max(1,units(width,label)),true);
+    const v7=R.v7LayerId(layerByte);
+    if(v7)dv.setUint32(41,v7,true);
+    if(opts?.keepout&&opts.keepoutRestrictions!=null)geom[45]=opts.keepoutRestrictions&0xff;
+    return wrapTyped(4,geom);
+  }
+  function buildBinaryArc(c,r,startDeg,endDeg,layerByte,width,owner,netIdx,opts,label){
+    const hasKeep=!!(opts?.keepout&&opts.keepoutRestrictions!=null);
+    const geom=new Uint8Array(hasKeep?60:56),dv=initPrimHeader(geom,layerByte,{net:netIdx,owner,keepout:!!opts?.keepout});
+    dv.setInt32(13,units(c[0],label),true);dv.setInt32(17,units(-c[1],label),true);
+    dv.setInt32(21,Math.max(1,units(r,label)),true);
+    dv.setFloat64(25,startDeg,true);dv.setFloat64(33,endDeg,true);
+    dv.setInt32(41,Math.max(1,units(width,label)),true);
+    const v7=R.v7LayerId(layerByte);
+    if(v7)dv.setUint32(52,v7,true);
+    if(hasKeep)geom[56]=opts.keepoutRestrictions&0xff;
+    return wrapTyped(1,geom);
+  }
+  function buildBinaryFill(x1,y1,x2,y2,angleDeg,layerByte,owner,netIdx,opts,label){
+    const geom=new Uint8Array(50),dv=initPrimHeader(geom,layerByte,{net:netIdx,owner,keepout:!!opts?.keepout});
+    dv.setInt32(13,units(x1,label),true);dv.setInt32(17,units(-y1,label),true);
+    dv.setInt32(21,units(x2,label),true);dv.setInt32(25,units(-y2,label),true);
+    dv.setFloat64(29,R.mod(-(angleDeg||0),360),true);
+    const v7=R.v7LayerId(layerByte);
+    if(v7)dv.setUint32(42,v7,true);
+    if(opts?.keepout&&opts.keepoutRestrictions!=null)geom[46]=opts.keepoutRestrictions&0xff;
+    return wrapTyped(6,geom);
+  }
+  function buildBinaryVia(o,pos,owner,netIdx,label){
+    const geom=new Uint8Array(316),dv=initPrimHeader(geom,74,{
+      net:netIdx,owner,
+      tentTop:!!o.tent?.top,tentBottom:!!o.tent?.bottom,
+      testTop:!!o.fabTestpoint&&o.fabTestpoint!=="Bottom",
+      testBottom:!!o.fabTestpoint&&o.fabTestpoint!=="Top"
+    });
+    const dia=units(o.diameter,label,true),drill=units(o.drill,label,true);
+    dv.setInt32(13,units(pos[0],label),true);dv.setInt32(17,units(-pos[1],label),true);
+    dv.setInt32(21,dia,true);dv.setInt32(25,drill,true);
+    geom[29]=R.pcbLayerToByte(o.fromLayer||"Top")||1;
+    geom[30]=R.pcbLayerToByte(o.toLayer||"Bottom")||32;
+    if(Number.isFinite(o.maskExpansion)){dv.setInt32(54,units(o.maskExpansion,label),true);geom[66]=2;}
+    geom[74]=0;
+    for(let i=0;i<32;i++)dv.setInt32(75+i*4,dia,true);
+    return wrapTyped(3,geom);
+  }
+  function buildBinaryText(o,layerByte,owner,wideIdx,role,label){
+    const size=o.size>0?o.size:1,width=o.width>0?o.width:Math.min(.25,size/8);
+    const ttf=o.font==="truetype",mirrored=!!o.mirrored,angle=o.angle||0;
+    const geom=new Uint8Array(252),dv=initPrimHeader(geom,layerByte,{owner});
+    let bx=o.x,by=o.y;
+    const jIdx=o.justify?TEXT_JUSTIFICATIONS.indexOf(o.justify):-1;
+    const box=o.sourceTextBox;
+    if(jIdx>=0){
+      geom[132]=jIdx+1;geom[240]=1;
+      dv.setInt32(244,units(o.x,label),true);dv.setInt32(248,units(-o.y,label),true);
+      if(Array.isArray(box?.writingOffset)&&box.writingOffset.length===2&&box.writingOffset.every(Number.isFinite)){
+        const v=Waffle.rotate([mirrored?-box.writingOffset[0]:box.writingOffset[0],box.writingOffset[1]],angle);
+        bx=o.x+v[0];by=o.y+v[1];
+      }
+    }
+    dv.setInt32(13,units(bx,label),true);dv.setInt32(17,units(-by,label),true);
+    dv.setInt32(21,units(size,label),true);
+    dv.setUint16(25,o.strokeFont==="sans"?2:o.strokeFont==="serif"?3:1,true);
+    dv.setFloat64(27,R.mod(-angle,360),true);
+    geom[35]=mirrored?1:0;
+    dv.setInt32(36,units(width,label),true);
+    geom[40]=role==="comment"?1:0;
+    geom[41]=role==="designator"?1:0;
+    if(ttf){
+      geom[43]=1;geom[44]=o.bold?1:0;geom[45]=o.italic?1:0;
+      const fam=String(o.family||"Arial").slice(0,31);
+      for(let i=0;i<fam.length;i++)dv.setUint16(46+i*2,fam.charCodeAt(i),true);
+      if(o.inverted){geom[110]=1;if(Number.isFinite(o.margin))dv.setInt32(111,units(o.margin,label),true);}
+    }
+    dv.setUint32(115,wideIdx>>>0,true);
+    if(box&&box.width>0&&box.height>0){
+      const pen=ttf?0:(o.width||0);
+      dv.setInt32(124,units(box.width+pen,label),true);
+      dv.setInt32(128,units(box.height+pen,label),true);
+      if(box.mode==="frame"){
+        geom[230]=1;
+        if(box.margin>0){geom[231]=1;dv.setInt32(133,units(box.margin,label),true);}
+      }
+    }
+    const v7=R.v7LayerId(layerByte);
+    if(v7)dv.setUint32(226,v7,true);
+    return wrapTyped(5,geom,R.shortStringBytes(o.text??""));
+  }
+  function buildWideStringEntry(idx,text){
+    const str=String(text??""),enc=new Uint8Array((str.length+1)*2),ev=new DataView(enc.buffer);
+    for(let i=0;i<str.length;i++)ev.setUint16(i*2,str.charCodeAt(i),true);
+    const out=new Uint8Array(8+enc.length),ov=new DataView(out.buffer);
+    ov.setUint32(0,idx>>>0,true);ov.setUint32(4,enc.length,true);
+    out.set(enc,8);
+    return out;
+  }
+  function buildContourRecord(type,layerByte,owner,netIdx,rings,contourSegs,propsStr,extended,keepout,label){
+    const cleanRings=rings.map(r=>r.length>3&&Math.hypot(r[0][0]-r.at(-1)[0],r[0][1]-r.at(-1)[1])<1e-8?r.slice(0,-1):r).filter(r=>r.length>=3);
+    if(!cleanRings.length)return null;
+    const propBytes=R.concatBytes([R.encodeCp1252(propsStr,true),new Uint8Array([0])]);
+    const header=new Uint8Array(22);
+    const hdv=initPrimHeader(header,layerByte,{net:netIdx,owner,keepout});
+    hdv.setUint16(14,Math.max(0,cleanRings.length-1),true);
+    hdv.setUint32(18,propBytes.length,true);
+    const chunks=[header,propBytes];
+    if(extended){
+      const segs=contourSegs?.length?contourSegs:cleanRings[0].map((a,i)=>({kind:"line",a,b:cleanRings[0][(i+1)%cleanRings[0].length]}));
+      const buf=new Uint8Array(4+37*(segs.length+1)),bv=new DataView(buf.buffer);
+      bv.setUint32(0,segs.length,true);
+      const writeEdge=(i,seg)=>{
+        const base=4+37*i;
+        const pt=seg.kind==="arc"?Waffle.arcPoint(seg,seg.start):seg.a;
+        bv.setInt32(base+1,units(pt[0],label),true);
+        bv.setInt32(base+5,units(-pt[1],label),true);
+        if(seg.kind==="arc"){
+          buf[base]=1;
+          bv.setInt32(base+9,units(seg.c[0],label),true);
+          bv.setInt32(base+13,units(-seg.c[1],label),true);
+          bv.setInt32(base+17,Math.max(1,units(seg.r,label)),true);
+          const s0=seg.ccw?seg.start:seg.end,e0=seg.ccw?seg.end:seg.start;
+          bv.setFloat64(base+21,R.mod(s0,360),true);
+          bv.setFloat64(base+29,R.mod(e0,360),true);
+        }
+      };
+      for(let i=0;i<segs.length;i++)writeEdge(i,segs[i]);
+      const firstPt=segs[0].kind==="arc"?Waffle.arcPoint(segs[0],segs[0].start):segs[0].a;
+      const closeBase=4+37*segs.length;
+      bv.setInt32(closeBase+1,units(firstPt[0],label),true);
+      bv.setInt32(closeBase+5,units(-firstPt[1],label),true);
+      chunks.push(buf);
+    }
+    const startRing=extended?1:0;
+    for(let r=startRing;r<cleanRings.length;r++){
+      const ring=cleanRings[r],rb=new Uint8Array(4+16*ring.length),rdv=new DataView(rb.buffer);
+      rdv.setUint32(0,ring.length,true);
+      ring.forEach(([x,y],k)=>{rdv.setFloat64(4+16*k,x/UNIT,true);rdv.setFloat64(4+16*k+8,-y/UNIT,true);});
+      chunks.push(rb);
+    }
+    return wrapTyped(type,R.concatBytes(chunks));
+  }
+  function buildGuidRow(codeVal,primIdx,seed){
+    const out=new Uint8Array(24),dv=new DataView(out.buffer);
+    dv.setUint32(0,codeVal>>>0,true);dv.setUint32(4,primIdx>>>0,true);
+    const hex=R.guid(seed).replace(/[{} -]/g,"");
+    for(let i=0;i<16;i++)out[8+i]=parseInt(hex.slice(i*2,i*2+2),16);
+    return out;
+  }
+  function decodeBase64Bytes(b64){
+    if(globalThis.WaffleBase64?.decode)return globalThis.WaffleBase64.decode(b64);
+    const bin=atob(b64),out=new Uint8Array(bin.length);
+    for(let i=0;i<bin.length;i++)out[i]=bin.charCodeAt(i);
+    return out;
+  }
+  function addFootprints(streams,context,result){
+    const addedParts=(context.additions||[]).filter(i=>i.kind==="part");
+    const replacements=new Map(),records=[],changes=[],appended=new Map();
+    if(!addedParts.length)return {replacements,records,changes,appended};
+    const compPath="components6/data",compSrc=streams.get(compPath)||new Uint8Array(0);
+    const components=compSrc.length?propBlocks(compSrc,compPath):[];
+    let anyExplicit=false,allExplicit=components.length>0,maxOwner=-1;
+    const usedUids=new Set();
+    components.forEach(({raw},index)=>{
+      const id=prop(raw,"ID",compPath),uid=prop(raw,"UNIQUEID",compPath);
+      if(uid)usedUids.add(uid.toUpperCase());
+      if(id===undefined)allExplicit=false;else anyExplicit=true;
+      const owner=id===undefined?index:Number(id);
+      if(id!==undefined&&!/^\d+$/.test(id)||!Number.isInteger(owner)||owner<0||owner>=NONE)fail(compPath,"Component ownership is ambiguous.");
+      if(owner>maxOwner)maxOwner=owner;
+    });
+    if(anyExplicit&&!allExplicit)fail(compPath,"Mixed explicit and implicit component IDs cannot be extended safely.");
+    const nextUid=seed=>{
+      for(let n=0;;n++){
+        const u=R.uniqueId("Waffle/Pcb/"+seed+"/"+n);
+        if(!usedUids.has(u)){usedUids.add(u);return u;}
+      }
+    };
+    const resolveNet=createNetResolver(streams,replacements);
+    const secCount=sec=>{
+      const hdr=replacements.get(sec+"/header")||streams.get(sec+"/header");
+      if(hdr?.length===4)return new DataView(hdr.buffer,hdr.byteOffset,hdr.byteLength).getUint32(0,true);
+      const data=replacements.get(sec+"/data")||streams.get(sec+"/data");
+      if(!data?.length)return 0;
+      if(sec==="components6")return components.length;
+      if(sec==="widestrings6"){
+        let n=0,p=0,dv=new DataView(data.buffer,data.byteOffset,data.byteLength);
+        while(p<data.length){p+=8+dv.getUint32(p+4,true);n++;}
+        return n;
+      }
+      const t=types[sec];
+      return t?primitiveFrames(data,t,sec+"/data").length:0;
+    };
+    const buckets=new Map();
+    const bucket=sec=>{
+      if(!buckets.has(sec))buckets.set(sec,{origCount:secCount(sec),count:secCount(sec),chunks:[]});
+      return buckets.get(sec);
+    };
+    const pushPrim=(sec,bytes)=>{
+      const b=bucket(sec),idx=b.count++;
+      b.chunks.push(bytes);
+      return idx;
+    };
+    // Track existing PrimitiveGuids and UniqueIDPrimitiveInformation if non-empty in source.
+    const origGuids=streams.get("primitiveguids/data"),hasGuids=!!origGuids?.length;
+    const newGuids=[];
+    const noteGuid=(sec,idx,seed)=>{if(hasGuids&&guidCodes[sec])newGuids.push(buildGuidRow(guidCodes[sec],idx,seed));};
+    const origUidInfo=streams.get("uniqueidprimitiveinformation/data"),hasUidInfo=!!origUidInfo?.length;
+    const newUidInfos=[];
+    const notePadUid=(idx,seed)=>{
+      if(!hasUidInfo)return;
+      newUidInfos.push(R.textBlock(R.record([["PRIMITIVEINDEX",idx],["PRIMITIVEOBJECTID","Pad"],["UNIQUEID",nextUid("paduid/"+seed)]])));
+    };
+    // Track existing Models/Data for STEP body reuse or new embed.
+    const existingModels=new Map();
+    const modelSrc=streams.get("models/data")||new Uint8Array(0);
+    const modelRows=modelSrc.length?propBlocks(modelSrc,"models/data"):[];
+    modelRows.forEach(({raw},i)=>{const mid=prop(raw,"ID","models/data");if(mid)existingModels.set(mid.trim().toUpperCase(),i);});
+    const newModelMeta=[];
+    const bodyModelCatalog=new Map((context.afterDoc?.bodyModels||[]).map(a=>[a.id,a]));
+    const ensureStepModel=(b,fp,label)=>{
+      if(b.modelId&&existingModels.has(b.modelId.trim().toUpperCase()))return {id:b.modelId,embed:true};
+      const rawAsset=bodyModelCatalog.get(b.modelId)||fp?.bodyModels?.find(a=>a.id===b.modelId);
+      const actual=rawAsset?.assetId?(bodyModelCatalog.get(rawAsset.assetId)||rawAsset):rawAsset;
+      let zlibBytes=null,checksum=rawAsset?.checksum;
+      if(actual?.zlib){zlibBytes=decodeBase64Bytes(actual.zlib);}
+      else if(typeof actual?.stepText==="string"){
+        const rawBytes=new TextEncoder().encode(actual.stepText);
+        zlibBytes=globalThis.WaffleAltiumLibraryExport?.zlibCompress?.(rawBytes)||null;
+        if(checksum==null&&globalThis.WaffleZip?.crc32)checksum=globalThis.WaffleZip.crc32(rawBytes);
+      }
+      if(!zlibBytes?.length)return {id:b.modelId||R.guid(label),embed:false,file:rawAsset?.file||""};
+      const idx=modelRows.length+newModelMeta.length;
+      const mid=b.modelId||R.guid("Waffle/Model/"+idx+"/"+label);
+      const fileName=(rawAsset?.file||"model.step").split(/[\\/]/).pop()||"model.step";
+      const recStr=R.record([["EMBED","TRUE"],["MODELSOURCE","Undefined"],["ID",mid],["ROTX","0.000"],["ROTY","0.000"],["ROTZ","0.000"],["DZ",0],["CHECKSUM",(checksum??0)|0],["NAME",fileName]]).slice(1);
+      newModelMeta.push(R.textBlock(recStr));
+      replacements.set("models/"+idx,zlibBytes);
+      existingModels.set(mid.trim().toUpperCase(),idx);
+      return {id:mid,embed:true,file:fileName,checksum:(checksum??0)|0};
+    };
+    const hasShapeRegs=streams.has("shapebasedregions6/data");
+    const hasShapeBodies=streams.has("shapebasedcomponentbodies6/data");
+    const newParamBlocks=[];let newParamHeaders=0;
+    const origPP=streams.get("primitiveparameters/data"),hasPP=streams.has("primitiveparameters/data");
+
+    const newCompBlocks=[];
+    let nextCompIdx=components.length;
+    for(const item of addedParts){
+      const label=describeItem(item);
+      if(item.unionId)fail(label,"Adding a footprint directly into a union requires editing in Altium.");
+      if(!context.afterDoc?.sourceLockVersion&&item.locked===true)fail(label,"Locking a source object requires editing in Altium.");
+      const def=context.afterDefs?.get(item.def);
+      const fp=Waffle.resolveFootprint?Waffle.resolveFootprint(def,item):def?.footprint;
+      if(!fp)fail(label,"Added footprint has no library geometry.");
+      const compIdx=nextCompIdx++;
+      const owner=allExplicit?++maxOwner:compIdx;
+      if(owner>=NONE)fail(label,"Maximum number of PCB components exceeded.");
+      const side=item.layer==="Bottom"?"Bottom":"Top";
+      const {item:frame,footprint:localFp}=Waffle.pcbMirror.placed(item,fp);
+      const place=p=>Waffle.world(p,frame);
+      const partAngle=frame.angle||0;
+      const boardLabels=Array.isArray(item.boardLabels)?item.boardLabels:null;
+      const hiddenLabels=Array.isArray(item.hiddenBoardLabels)?item.hiddenBoardLabels:null;
+      const nameOn=item.showRef??(boardLabels?boardLabels.some(a=>a.field==="ref"):hiddenLabels?!hiddenLabels.some(a=>a.field==="ref"):true);
+      const commentOn=item.showValue??(boardLabels?boardLabels.some(a=>a.field==="value"):false);
+      const compUid=nextUid("comp/"+item.id);
+      const rotAlt=R.mod(-(item.angle||0),360);
+      const compFields=[
+        ...(allExplicit?[["ID",owner]]:[]),
+        ["SELECTION","FALSE"],["LAYER",side==="Bottom"?"BOTTOM":"TOP"],
+        ["LOCKED",item.locked===true?"TRUE":"FALSE"],["POLYGONOUTLINE","FALSE"],
+        ["USERROUTED","TRUE"],["KEEPOUT","FALSE"],["PRIMITIVELOCK","TRUE"],
+        ["X",milText(units(item.x,label))],["Y",milText(units(-item.y,label))],
+        ["PATTERN",fp.name||def.name||item.ref||"Footprint"],
+        ["NAMEON",nameOn?"TRUE":"FALSE"],["COMMENTON",commentOn?"TRUE":"FALSE"],
+        ["GROUPNUM",0],["COUNT",0],
+        ["ROTATION",delphiFloat(Math.abs(rotAlt-360)<1e-12||Math.abs(rotAlt)<1e-12?0:rotAlt)],
+        ...(Number.isFinite(item.height)?[["HEIGHT",milText(units(item.height,label))]]:[]),
+        ["UNIONINDEX",0],["SOURCEDESIGNATOR",item.ref||""],["SOURCECOMMENT",item.value||""],
+        ["UNIQUEID",compUid]
+      ];
+      newCompBlocks.push(R.textBlock(R.record(compFields)));
+      noteGuid("components6",compIdx,"comp/"+item.id);
+      appended.set(item.id,compPath+"#"+compIdx);
+      records.push(compPath+"#"+compIdx);
+      changes.push({record:compPath+"#"+compIdx,object:label,field:"Added part",before:"—",after:[item.x,item.y]});
+
+      // Emit designator & comment Texts6 (+ WideStrings6)
+      const emitRoleText=(a,role,textVal)=>{
+        const tl=a.layer||(role==="designator"?(side==="Bottom"?"Bottom silk":"Silk"):"Mechanical 13");
+        const lb=R.pcbLayerToByte(tl);
+        if(!lb)return;
+        const q=place(a.at);
+        const wsIdx=pushPrim("widestrings6",buildWideStringEntry(bucket("widestrings6").count,textVal));
+        const tIdx=pushPrim("texts6",buildBinaryText({...a,x:q[0],y:q[1],angle:(a.angle||0)+partAngle,text:textVal},lb,owner,wsIdx,role,label));
+        noteGuid("texts6",tIdx,"text/"+item.id+"/"+tIdx);
+      };
+      const allLabels=[...(boardLabels||[]),...(hiddenLabels||[])];
+      if(allLabels.length){
+        for(const a of allLabels)emitRoleText(a,a.field==="value"?"comment":"designator",a.field==="value"?(item.value||""):(item.ref||""));
+      }else{
+        const box=Waffle.bounds(Waffle.symbolPoints(localFp))||[0,0,0,0];
+        emitRoleText({at:[(box[0]+box[2])/2,box[1]-.7],angle:0,size:1,width:.15,layer:side==="Bottom"?"Bottom silk":"Silk",mirrored:side==="Bottom"},"designator",item.ref||"");
+        emitRoleText({at:[(box[0]+box[2])/2,box[3]+1],angle:0,size:1,width:.15,layer:side==="Bottom"?"Bottom silk":"Silk",mirrored:side==="Bottom"},"comment",item.value||"");
+      }
+
+      // Emit pads & footprint vias
+      let padSeq=0,customPadSeq=0;
+      for(const p of localFp.pads||[]){
+        const netName=item.pinNets?(item.pinNets[p.number]||""):(p.net||"");
+        const netIdx=resolveNet(netName,label,true);
+        const pos=place([p.x,p.y]);
+        if(p.kind==="via"){
+          const vIdx=pushPrim("vias6",buildBinaryVia(p,pos,owner,netIdx,label));
+          noteGuid("vias6",vIdx,"via/"+item.id+"/"+vIdx);
+          continue;
+        }
+        const drill=p.drill>0?p.drill:0;
+        const customPoly=!p.holeOnly&&String(p.shape||"").toLowerCase()==="custom"&&Array.isArray(p.poly)&&p.poly.length>=3&&p.poly.every(q=>Number.isFinite(q?.[0])&&Number.isFinite(q?.[1]))?p.poly:null;
+        if(customPoly){
+          let pw=p.w||0,ph=p.h||0;
+          if(!(pw>0&&ph>0)){
+            const b=Waffle.bounds(customPoly);
+            if(b){if(!(pw>0))pw=b[2]-b[0];if(!(ph>0))ph=b[3]-b[1];}
+          }
+          const anchor=Math.max(drill>0?drill:UNIT,R.inscribedPadSize(customPoly,pw,ph,drill));
+          const padWorld={...p,x:pos[0],y:pos[1],w:anchor,h:anchor,shape:"round",stackMode:undefined,padStack:undefined,angle:(p.angle||0)+partAngle};
+          const localPadIdx=padSeq++;
+          const pIdx=pushPrim("pads6",buildBinaryPad(padWorld,owner,netIdx,label));
+          noteGuid("pads6",pIdx,"pad/"+item.id+"/"+localPadIdx);
+          notePadUid(pIdx,item.id+"/"+(localPadIdx+1));
+          const tag="cp"+(++customPadSeq);
+          const padFrame={x:p.x,y:p.y,angle:p.angle||0};
+          const ring=customPoly.map(q=>place(Waffle.world(q,padFrame)));
+          const targetLayers=drill>0?["Top","Bottom"]:[p.layer||"Top"];
+          for(const tl of targetLayers){
+            const lb=R.pcbLayerToByte(tl)||1,ln=R.pcbLayerToName(tl)||"TOP";
+            const rProps=R.record([
+              ["V7_LAYER",ln],["KIND",0],["SUBPOLYINDEX",-1],["ISBOARDCUTOUT","FALSE"],
+              ["WAFFLE.CUSTOMPAD",tag],["WAFFLE.CUSTOMPADINDEX",localPadIdx],
+              ["WAFFLE.CUSTOMPADW",R.mil(pw)],["WAFFLE.CUSTOMPADH",R.mil(ph)],
+              ...(Number.isFinite(p.maskExpansion)?[["SOLDERMASKEXPANSION_MODE","Manual"],["SOLDERMASKEXPANSION_MANUAL",R.mil(p.maskExpansion)]]:[]),
+              ...(Number.isFinite(p.pasteExpansion)?[["PASTEMASKEXPANSION_MODE","Manual"],["PASTEMASKEXPANSION_MANUAL",R.mil(p.pasteExpansion)]]:[])
+            ]).slice(1);
+            const flatRec=buildContourRecord(11,lb,owner,netIdx,[ring],null,rProps,false,false,label);
+            if(flatRec){const rIdx=pushPrim("regions6",flatRec);noteGuid("regions6",rIdx,"reg/"+item.id+"/"+rIdx);}
+            if(hasShapeRegs){
+              const shapeRec=buildContourRecord(11,lb,owner,netIdx,[ring],null,rProps,true,false,label);
+              if(shapeRec){const srIdx=pushPrim("shapebasedregions6",shapeRec);noteGuid("shapebasedregions6",srIdx,"sreg/"+item.id+"/"+srIdx);}
+            }
+          }
+          continue;
+        }
+        const padWorld={...p,x:pos[0],y:pos[1],angle:(p.angle||0)+partAngle};
+        const pIdx=pushPrim("pads6",buildBinaryPad(padWorld,owner,netIdx,label));
+        noteGuid("pads6",pIdx,"pad/"+item.id+"/"+(padSeq++));
+        notePadUid(pIdx,item.id+"/"+padSeq);
+      }
+
+      // Emit footprint shapes
+      for(const s of localFp.shapes||[]){
+        const isKeepLayer=/^keep-?out/i.test(s.layer||"");
+        const keep=s.keepout===true||isKeepLayer;
+        const rawLayer=s.layer||(s.style==="package"?"Mechanical 13":side==="Bottom"?"Bottom silk":"Silk");
+        const layerByte=isKeepLayer?56:R.pcbLayerToByte(rawLayer);
+        const layerName=isKeepLayer?"KEEPOUT":R.pcbLayerToName(rawLayer)||rawLayer;
+        if(!layerByte)fail(label,"Unsupported footprint shape layer: "+rawLayer);
+        const netIdx=s.net?resolveNet(s.net,label,true):NONE;
+        const keepOpts={keepout:keep,keepoutRestrictions:s.keepoutRestrictions};
+        if(s.kind==="text"||s.kind==="label"){
+          if(!s.text&&s.kind==="text")continue;
+          const q=place([s.x,s.y]);
+          const wsIdx=pushPrim("widestrings6",buildWideStringEntry(bucket("widestrings6").count,s.text||""));
+          const tIdx=pushPrim("texts6",buildBinaryText({...s,x:q[0],y:q[1],angle:(s.angle||0)+partAngle},layerByte,owner,wsIdx,null,label));
+          noteGuid("texts6",tIdx,"text/"+item.id+"/"+tIdx);
+          continue;
+        }
+        if(s.kind==="circle"){
+          if(s.fill&&s.r>0){
+            const ring=[];for(let k=0;k<32;k++){const a=(k/32)*Math.PI*2;ring.push(place([s.x+s.r*Math.cos(a),s.y+s.r*Math.sin(a)]));}
+            const rProps=R.record([["V7_LAYER",layerName],["KIND",0],["SUBPOLYINDEX",-1],["ISBOARDCUTOUT","FALSE"],...(keep?[["KEEPOUT","TRUE"]]:[])]).slice(1);
+            const rIdx=pushPrim("regions6",buildContourRecord(11,layerByte,owner,netIdx,[ring],null,rProps,false,keep,label));
+            noteGuid("regions6",rIdx,"reg/"+item.id+"/"+rIdx);
+            if(hasShapeRegs){const srIdx=pushPrim("shapebasedregions6",buildContourRecord(11,layerByte,owner,netIdx,[ring],null,rProps,true,keep,label));noteGuid("shapebasedregions6",srIdx,"sreg/"+item.id+"/"+srIdx);}
+          }else{
+            const aIdx=pushPrim("arcs6",buildBinaryArc(place([s.x,s.y]),s.r,0,360,layerByte,s.width||.12,owner,netIdx,keepOpts,label));
+            noteGuid("arcs6",aIdx,"arc/"+item.id+"/"+aIdx);
+          }
+          continue;
+        }
+        const arc=Waffle.pathArc(s);
+        if(arc&&!s.fill){
+          const trArc=Waffle.transformArc(arc,place,partAngle,false);
+          const start=R.mod(trArc.ccw?trArc.start:trArc.end,360);
+          const full=Math.abs(Waffle.arcSweep(trArc))===360;
+          const end=full?start+360:R.mod(trArc.ccw?trArc.end:trArc.start,360);
+          const aIdx=pushPrim("arcs6",buildBinaryArc(trArc.c,trArc.r,start,end,layerByte,s.width>0?s.width:.1,owner,netIdx,keepOpts,label));
+          noteGuid("arcs6",aIdx,"arc/"+item.id+"/"+aIdx);
+          continue;
+        }
+        const pts=(s.points||[]).map(place);
+        if(pts.length<2)continue;
+        if((s.fill||s.cutout)&&pts.length>=3){
+          const shape=globalThis.WaffleBoardShape?.regionOf?.(s);
+          const hasMask=Number.isFinite(s.maskExpansion)||Number.isFinite(s.pasteExpansion);
+          let handledFill=false;
+          if(!shape&&!s.cutout&&!hasMask&&(s.fillRect||s.width!==0)){
+            let ps=pts;if(ps.length===5&&Waffle.same(ps[0],ps[4]))ps=ps.slice(0,-1);
+            if(ps.length===4){
+              const [a,b,c,d]=ps,u=[b[0]-a[0],b[1]-a[1]],v=[c[0]-b[0],c[1]-b[1]];
+              const rw=Math.hypot(...u),rh=Math.hypot(...v);
+              if(rw>0&&rh>0&&Math.abs(u[0]*v[0]+u[1]*v[1])<=1e-7*rw*rh&&Math.hypot(c[0]-u[0]-d[0],c[1]-u[1]-d[1])<=1e-6){
+                const cx=(a[0]+c[0])/2,cy=(a[1]+c[1])/2,ang=Math.atan2(u[1],u[0])*180/Math.PI;
+                const fIdx=pushPrim("fills6",buildBinaryFill(cx-rw/2,cy+rh/2,cx+rw/2,cy-rh/2,ang,layerByte,owner,netIdx,keepOpts,label));
+                noteGuid("fills6",fIdx,"fill/"+item.id+"/"+fIdx);
+                handledFill=true;
+              }
+            }
+          }
+          if(!handledFill){
+            const S=globalThis.WaffleBoardShape;
+            const placedContour=shape&&S?S.placeContour(shape.contour,place,partAngle,false):null;
+            const outerRing=placedContour?S.flattenContour(placedContour):pts;
+            const holeRings=shape&&S?shape.cutouts.map(c=>S.flattenContour(S.placeContour(c,place,partAngle,false))):[];
+            const rFields=[
+              ["V7_LAYER",layerName],["KIND",s.cutout?1:0],["SUBPOLYINDEX",-1],["ISBOARDCUTOUT","FALSE"],
+              ...(keep?[["KEEPOUT","TRUE"],...(s.keepoutRestrictions!=null?[["KEEPOUTRESTRICTIONS",s.keepoutRestrictions]]:[])]:[]),
+              ...(Number.isFinite(s.maskExpansion)?[["SOLDERMASKEXPANSION_MODE","Manual"],["SOLDERMASKEXPANSION_MANUAL",R.mil(s.maskExpansion)]]:[]),
+              ...(Number.isFinite(s.pasteExpansion)?[["PASTEMASKEXPANSION_MODE","Manual"],["PASTEMASKEXPANSION_MANUAL",R.mil(s.pasteExpansion)]]:[])
+            ];
+            const rProps=R.record(rFields).slice(1);
+            const flatRec=buildContourRecord(11,layerByte,owner,netIdx,[outerRing,...holeRings],null,rProps,false,keep,label);
+            if(flatRec){const rIdx=pushPrim("regions6",flatRec);noteGuid("regions6",rIdx,"reg/"+item.id+"/"+rIdx);}
+            if(hasShapeRegs){
+              const shapeRec=buildContourRecord(11,layerByte,owner,netIdx,[outerRing,...holeRings],placedContour,rProps,true,keep,label);
+              if(shapeRec){const srIdx=pushPrim("shapebasedregions6",shapeRec);noteGuid("shapebasedregions6",srIdx,"sreg/"+item.id+"/"+srIdx);}
+            }
+          }
+          continue;
+        }
+        const closed=(s.closed||s.fill)&&pts.length>=3&&!Waffle.same(pts[0],pts.at(-1))?[...pts,pts[0]]:pts;
+        for(let k=1;k<closed.length;k++){
+          if(Waffle.same(closed[k-1],closed[k]))continue;
+          const tIdx=pushPrim("tracks6",buildBinaryTrack(closed[k-1],closed[k],layerByte,s.width>0?s.width:.1,owner,netIdx,keepOpts,label));
+          noteGuid("tracks6",tIdx,"trk/"+item.id+"/"+tIdx);
+        }
+      }
+
+      // Emit 3D bodies (ComponentBodies6 + ShapeBasedComponentBodies6 + Models)
+      const partBodies=item.bodies3d?.length?item.bodies3d:fp.bodies3d;
+      if(partBodies?.length){
+        for(const b of partBodies){
+          const bLayer=b.layer||"Mechanical 13";
+          const lb=R.pcbLayerToByte(bLayer)||69;
+          const ln=R.pcbLayerToName(bLayer)||bLayer;
+          const sideFlipped=side!==(b.ownerSide||side);
+          const mirrorX=sideFlipped!==!!item.mirror;
+          const bSide=sideFlipped?(b.side==="Bottom"?"Top":"Bottom"):(b.side||side);
+          const worldB=q=>Waffle.world(mirrorX?[-q[0],q[1]]:q,frame);
+          const rings=(b.rings||[]).map(r=>r.map(worldB));
+          const contourB=b.contour?.length?b.contour.map(g=>g.kind==="line"?{kind:"line",a:worldB(g.a),b:worldB(g.b)}:Waffle.transformArc(g,worldB,partAngle,mirrorX)):null;
+          const atW=worldB(b.at||[0,0]);
+          const rot2d=R.mod((mirrorX?180-(b.angle||0):(b.angle||0))-partAngle,360);
+          const modelType=b.type==="step"?1:b.type==="extruded"?0:(Number(b.modelType)||0);
+          const stepInfo=b.type==="step"?ensureStepModel(b,fp,label):null;
+          const bFields=[
+            ["V7_LAYER",ln],["NAME"," "],["KIND",0],["SUBPOLYINDEX",-1],["UNIONINDEX",0],
+            ["ARCRESOLUTION","0.5mil"],["ISSHAPEBASED","TRUE"],
+            ["STANDOFFHEIGHT",milText(units(b.minZ||0,label))],["OVERALLHEIGHT",milText(units(b.maxZ||0,label))],
+            ["BODYPROJECTION",bSide==="Bottom"?1:0],
+            ...(b.color!=null?[["BODYCOLOR3D",b.color]]:[]),...(b.opacity!=null?[["BODYOPACITY3D",b.opacity]]:[]),
+            ["IDENTIFIER",R.encodeWideText(b.identifier||"")],
+            ["MODELID",stepInfo?.id||b.modelId||R.guid(item.id+"/body")],
+            ["MODEL.MODELTYPE",modelType],
+            ["MODEL.2D.X",milText(units(atW[0],label))],["MODEL.2D.Y",milText(units(-atW[1],label))],
+            ["MODEL.2D.ROTATION",rot2d.toFixed(3)],
+            ["MODEL.3D.ROTX",b.rotation?.[0]||0],["MODEL.3D.ROTY",b.rotation?.[1]||0],["MODEL.3D.ROTZ",b.rotation?.[2]||0],
+            ["MODEL.3D.DZ",milText(units(b.dz||0,label))]
+          ];
+          if(b.type==="extruded")bFields.push(["MODEL.EXTRUDED.MINZ",milText(units(b.minZ||0,label))],["MODEL.EXTRUDED.MAXZ",milText(units(b.maxZ||0,label))]);
+          if(b.type==="step"&&stepInfo){
+            bFields.push(["MODEL.EMBED",stepInfo.embed?"TRUE":"FALSE"]);
+            if(stepInfo.checksum!=null)bFields.push(["MODEL.CHECKSUM",stepInfo.checksum]);
+            if(stepInfo.file)bFields.push(["MODEL.NAME",stepInfo.file]);
+          }
+          const bProps=R.record(bFields).slice(1);
+          const flatB=buildContourRecord(12,lb,owner,NONE,rings,null,bProps,false,false,label);
+          if(flatB){const bIdx=pushPrim("componentbodies6",flatB);noteGuid("componentbodies6",bIdx,"body/"+item.id+"/"+bIdx);}
+          if(hasShapeBodies){
+            const shapeB=buildContourRecord(12,lb,owner,NONE,rings,contourB,bProps,true,false,label);
+            if(shapeB){const sbIdx=pushPrim("shapebasedcomponentbodies6",shapeB);noteGuid("shapebasedcomponentbodies6",sbIdx,"sbody/"+item.id+"/"+sbIdx);}
+          }
+        }
+      }
+
+      // Emit PrimitiveParameters if present on board and definition has parameters
+      if(hasPP&&def.parameters&&typeof def.parameters==="object"){
+        const entries=Object.entries(def.parameters).filter(([k,v])=>k&&v!=null);
+        if(entries.length){
+          newParamHeaders++;
+          newParamBlocks.push(R.textBlock(R.record([["PRIMITIVEID","Component"],["ID","Component#"+compIdx],["COUNT",entries.length]])));
+          for(const [k,v] of entries)newParamBlocks.push(R.textBlock(R.record([["NAME",k],["VALUE",String(v)]])));
+        }
+      }
+    }
+
+    // Flush Components6
+    replacements.set(compPath,R.concatBytes([compSrc,...newCompBlocks]));
+    setHeaderCount(streams,replacements,"components6",components.length,components.length+newCompBlocks.length,true);
+    // Flush all primitive streams
+    for(const [sec,b] of buckets){
+      if(!b.chunks.length)continue;
+      const p=sec+"/data",cur=replacements.get(p)||streams.get(p)||new Uint8Array(0);
+      replacements.set(p,R.concatBytes([cur,...b.chunks]));
+      setHeaderCount(streams,replacements,sec,b.origCount,b.count,true);
+    }
+    if(newModelMeta.length){
+      replacements.set("models/data",R.concatBytes([modelSrc,...newModelMeta]));
+      setHeaderCount(streams,replacements,"models",modelRows.length,modelRows.length+newModelMeta.length,true);
+    }
+    if(newGuids.length){
+      replacements.set("primitiveguids/data",R.concatBytes([origGuids,...newGuids]));
+      setHeaderCount(streams,replacements,"primitiveguids",origGuids.length/24,origGuids.length/24+newGuids.length,true);
+    }
+    if(newUidInfos.length){
+      const origCount=propBlocks(origUidInfo,"uniqueidprimitiveinformation/data").length;
+      replacements.set("uniqueidprimitiveinformation/data",R.concatBytes([origUidInfo,...newUidInfos]));
+      setHeaderCount(streams,replacements,"uniqueidprimitiveinformation",origCount,origCount+newUidInfos.length,true);
+    }
+    if(newParamBlocks.length){
+      const origHdr=streams.get("primitiveparameters/header");
+      const oldCount=origHdr?.length===4?new DataView(origHdr.buffer,origHdr.byteOffset,origHdr.byteLength).getUint32(0,true):0;
+      replacements.set("primitiveparameters/data",R.concatBytes([origPP||new Uint8Array(0),...newParamBlocks]));
+      setHeaderCount(streams,replacements,"primitiveparameters",oldCount,oldCount+newParamHeaders,true);
+    }
+    return {replacements,records,changes,appended};
   }
   function plan(streams,edits,context={}){
     const seen=new Set();
@@ -1420,9 +2443,17 @@ globalThis.WafflePCBPatch = (() => {
     for(const [path,bytes] of unionResult.replacements)if(!result.replacements.has(path))result.replacements.set(path,bytes);
     result.records.unshift(...unionResult.records);result.changes.unshift(...unionResult.changes);
     result.appended=new Map();result.renamed=new Map();result.unions=unionResult.newUnions;
-    // Routing and deleted footprints go last: they adjust streams after property/placement edits.
+    // Footprint pad edits follow placements; routing, deleted footprints, then newly added footprints go last.
     /** @type {[(streams: Map<string, Uint8Array>, edits: any) => any, any][]} */
-    const steps=[[polygonLocks,polygonEdits],[placements,partEdits],[combined=>pourFill(combined,context),null],[combined=>routing(combined,context,streams),null],[combined=>deleteFootprints(combined,context,result),null]];
+    const steps=[
+      [polygonLocks,polygonEdits],
+      [placements,partEdits],
+      [combined=>footprintPads(combined,context,partEdits),null],
+      [combined=>pourFill(combined,context),null],
+      [combined=>routing(combined,context,streams),null],
+      [combined=>deleteFootprints(combined,context,result),null],
+      [combined=>addFootprints(combined,context,result),null]
+    ];
     for(const [run,list] of steps){
       if(list&&!list.length)continue;
       // A stream can contain both owned artwork and an independently edited track.

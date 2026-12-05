@@ -1,0 +1,306 @@
+"use strict";
+// "Not fitted" crosses on exported schematic and PCB PDFs for assembly variants
+// (app/packages/editor-tools/variants.js, app/packages/fab-outputs/print.js, output-jobs.js).
+const assert = require("node:assert/strict");
+const {appFile} = require("../support/app-source-paths.cjs");
+for (const m of [
+  "model", "parts", "spatial", "connectivity", "pcb-appearance", "pcb-pours", "board-shape", "stackup",
+  "sch-appearance", "sch-objects", "hierarchy", "vectorize", "pcb-text-rich", "pcb-text", "canvas",
+  "zip", "bom", "variants", "fab-outputs", "path-record", "pdf", "print", "output-jobs"
+]) {
+  require(appFile(m + ".js"));
+}
+
+const A = Waffle, V = WaffleVariants, P = WafflePDF, PR = WafflePrint, J = WaffleOutputJobs;
+const date = new Date(Date.UTC(2026, 10, 18));
+const latin1 = bytes => new TextDecoder("latin1").decode(bytes);
+
+// Build a project with:
+// - R1 (Top, fitted everywhere)
+// - R2 (Top, fitted in base, NOT fitted in Lite)
+// - R3 (Bottom, fitted in base, NOT fitted in Lite)
+// - R4 (Bottom, fitted everywhere)
+// - C1 (Top, base DNP via parameter, inherited in Lite, FITTED override in Pro)
+// - U1 (multi-part 2-gate schematic symbol U1A + U1B sharing link-U1, Top PCB footprint, NOT fitted in Lite)
+function makeProject() {
+  const sample = WaffleParts.example();
+  const rDef = A.clone(sample.library.find(d => d.id === "std-r"));
+  const cDef = A.clone(sample.library.find(d => d.id === "std-c"));
+  const dualDef = A.clone(sample.library.find(d => d.id === "std-opamp"));
+  dualDef.id = "dual-opamp";
+  dualDef.name = "Dual Op-Amp";
+  dualDef.units = [
+    {name: "A", symbol: A.clone(dualDef.symbol)},
+    {name: "B", symbol: A.clone(dualDef.symbol)}
+  ];
+  const project = A.project("Board PDF Test", [rDef, cDef, dualDef]);
+  const [sch, brd] = project.documents;
+  brd.outline = [[0, 0], [50, 0], [50, 30], [0, 30]];
+  brd.stackup = WaffleStackup.preset("4");
+
+  const addPair = (def, ref, schPos, brdPos, opts = {}) => {
+    const link = "link-" + ref;
+    const sItem = {...A.instantiate(project, def, schPos, 0, {ref, link}), ...(opts.sch || {})};
+    const bItem = {...A.instantiate(project, def, brdPos, 0, {ref, link}), layer: opts.layer || "Top", ...(opts.brd || {})};
+    if (opts.layer === "Bottom") bItem.mirror = true;
+    sch.items.push(sItem);
+    brd.items.push(bItem);
+  };
+  addPair(rDef, "R1", [20, 20], [8, 10], {layer: "Top"});
+  addPair(rDef, "R2", [40, 20], [18, 10], {layer: "Top"});
+  addPair(rDef, "R3", [60, 20], [28, 10], {layer: "Bottom"});
+  addPair(rDef, "R4", [80, 20], [38, 10], {layer: "Bottom"});
+  addPair(cDef, "C1", [20, 40], [12, 22], {layer: "Top", sch: {parameters: {DNP: "Yes"}}});
+
+  // Multi-part dual op-amp: two schematic gates + one board footprint sharing link-U1.
+  sch.items.push(
+    {...A.instantiate(project, dualDef, [45, 45], 0, {ref: "U1", link: "link-U1"}), unit: 1},
+    {...A.instantiate(project, dualDef, [75, 45], 0, {ref: "U1", link: "link-U1"}), unit: 2}
+  );
+  brd.items.push({...A.instantiate(project, dualDef, [30, 22], 0, {ref: "U1", link: "link-U1"}), layer: "Top"});
+
+  const lite = V.create(project, {name: "Lite"});
+  const pro = V.create(project, {name: "Pro"});
+  V.setParts(project, lite.id, ["link-R2", "link-R3", "link-U1"], {fitted: false});
+  V.setParts(project, pro.id, ["link-C1"], {fitted: true});
+  A.validate(project);
+  return {project, sch, brd, lite, pro};
+}
+
+// Helpers to inspect recorded "Not fitted" overlay ops on a page.
+const nfOps = (page, doc) => page.list.filter(op => op.layer?.name === doc.name + " · Not fitted");
+const nfCrosses = (page, doc) => nfOps(page, doc).filter(op => op.k === "p" && !op.fill);
+const nfVeils = (page, doc) => nfOps(page, doc).filter(op => op.k === "p" && op.fill);
+
+// Extract the [x0, y0, x1, y1] bounding box of a cross stroke op (`M x0 y0 L x1 y1 M x1 y0 L x0 y1`).
+function crossBounds(op) {
+  assert.equal(op.d.length, 12, "cross op has two diagonal line segments");
+  assert.equal(op.d[0], 0); assert.equal(op.d[3], 1); assert.equal(op.d[6], 0); assert.equal(op.d[9], 1);
+  const xs = [op.d[1], op.d[4], op.d[7], op.d[10]], ys = [op.d[2], op.d[5], op.d[8], op.d[11]];
+  return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+}
+function hasCrossAt(crosses, page, worldBox, tol = 1.5) {
+  const p0 = page.map([worldBox[0], worldBox[1]]), p1 = page.map([worldBox[2], worldBox[3]]);
+  const want = [Math.min(p0[0], p1[0]), Math.min(p0[1], p1[1]), Math.max(p0[0], p1[0]), Math.max(p0[1], p1[1])];
+  return crosses.some(op => {
+    const got = crossBounds(op);
+    return got.every((v, i) => Math.abs(v - want[i]) < tol);
+  });
+}
+function worldBoxOf(project, doc, item) {
+  const def = project.library.find(d => d.id === item.def);
+  return A.bounds(A.itemPoints(item, def, doc.kind));
+}
+
+// ------------------------------------------------------------------ 1. notFittedBoxes filter & degenerate box padding
+{
+  const {project, sch, brd, lite} = makeProject();
+  const allBrd = V.notFittedBoxes(project, brd, lite.id);
+  assert.equal(allBrd.length, 4, "R2 (Top), R3 (Bottom), C1 (Top base DNP), U1 (Top)");
+  const topOnly = V.notFittedBoxes(project, brd, lite.id, item => item.layer !== "Bottom");
+  const botOnly = V.notFittedBoxes(project, brd, lite.id, item => item.layer === "Bottom");
+  assert.equal(topOnly.length, 3, "Top not-fitted parts: R2, C1, U1");
+  assert.equal(botOnly.length, 1, "Bottom not-fitted parts: R3");
+
+  // Degenerate zero-area point-only part gets padded cleanly so it still draws a visible cross.
+  const pDeg = A.clone(project);
+  pDeg.library.push({id: "pt-only", name: "Point", prefix: "TP", symbol: {shapes: [], pins: []}, footprint: {shapes: [], pads: []}});
+  pDeg.documents[0].items.push({id: "tp1", kind: "part", def: "pt-only", ref: "TP1", x: 10, y: 10, dnp: true});
+  const degBoxes = V.notFittedBoxes(pDeg, pDeg.documents[0], null);
+  const tpBox = degBoxes.find(b => b[0] <= 10 && b[2] >= 10 && b[1] <= 10 && b[3] >= 10);
+  assert.ok(tpBox && tpBox[2] - tpBox[0] >= 1 - 1e-9 && tpBox[3] - tpBox[1] >= 1 - 1e-9, "zero-area part padded to visible box");
+  void sch;
+}
+
+// ------------------------------------------------------------------ 2. Schematic PDF: active variant, explicit o.variant, base DNP, fitted override, multi-part gates
+{
+  const {project, sch, lite, pro} = makeProject();
+
+  // Base design (no active variant): only C1 (base DNP) is crossed.
+  const baseRes = PR.build(project, {date, documents: [sch.id], viewerLayers: true});
+  const basePage = baseRes.pages[0];
+  assert.equal(nfCrosses(basePage, sch).length, 1, "base design crosses only base-DNP C1");
+  assert.equal(nfVeils(basePage, sch).length, 1);
+  assert.ok(hasCrossAt(nfCrosses(basePage, sch), basePage, worldBoxOf(project, sch, sch.items.find(i => i.ref === "C1"))));
+  assert.ok(!hasCrossAt(nfCrosses(basePage, sch), basePage, worldBoxOf(project, sch, sch.items.find(i => i.ref === "R1"))));
+
+  // Active variant = Lite: R2, R3, C1 (inherited), U1A + U1B (both gates) -> 5 crosses on schematic; R1 and R4 NOT crossed.
+  V.setActive(project, lite.id);
+  const activeRes = PR.build(project, {date, documents: [sch.id], viewerLayers: true});
+  const activePage = activeRes.pages[0];
+  const activeCrosses = nfCrosses(activePage, sch);
+  assert.equal(activeCrosses.length, 5, "Lite active variant crosses R2, R3, C1, U1A, U1B");
+  assert.equal(nfVeils(activePage, sch).length, 5);
+  for (const item of sch.items.filter(i => ["R2", "R3", "C1", "U1"].includes(i.ref))) {
+    assert.ok(hasCrossAt(activeCrosses, activePage, worldBoxOf(project, sch, item)), "cross present on schematic " + item.ref + (item.unit ? " unit " + item.unit : ""));
+  }
+  for (const item of sch.items.filter(i => ["R1", "R4"].includes(i.ref))) {
+    assert.ok(!hasCrossAt(activeCrosses, activePage, worldBoxOf(project, sch, item)), "fitted part " + item.ref + " is not crossed");
+  }
+
+  // Explicit o.variant = "Pro" while active is Lite: C1 has {fitted: true} override -> 0 crosses!
+  const proRes = PR.build(project, {date, documents: [sch.id], variant: "Pro", viewerLayers: true});
+  assert.equal(nfCrosses(proRes.pages[0], sch).length, 0, "Pro overrides base DNP C1 to fitted -> 0 crosses");
+
+  // Explicit o.variant = "" (Base design) while active is Lite: back to only C1.
+  const explicitBase = PR.build(project, {date, documents: [sch.id], variant: "", viewerLayers: true});
+  assert.equal(nfCrosses(explicitBase.pages[0], sch).length, 1, "explicit base design ignores active variant Lite");
+
+  // Explicit o.variant = lite.id when no activeVariant is set.
+  V.setActive(project, null);
+  const explicitLite = PR.build(project, {date, documents: [sch.id], variant: lite.id, viewerLayers: true});
+  assert.equal(nfCrosses(explicitLite.pages[0], sch).length, 5, "explicit o.variant draws Lite crosses");
+  void pro;
+}
+
+// ------------------------------------------------------------------ 3. PCB layer sets (top, silk-top, bottom, silk-bottom, composite, inner, mask-top) + footer
+{
+  const {project, brd, lite} = makeProject();
+  const sets = ["top", "silk-top", "bottom", "silk-bottom", "composite", "inner", "mask-top"];
+  const r = PR.build(project, {date, documents: [brd.id], variant: lite.id, layerSets: sets, viewerLayers: true, footer: true});
+  // inner expands to Inner 1 and Inner 2 on a 4-layer stackup -> 8 pages total.
+  assert.equal(r.pages.length, 8);
+  const bySet = id => r.pages.filter(p => p.set === id);
+  const r2Box = worldBoxOf(project, brd, brd.items.find(i => i.ref === "R2")); // Top NF
+  const r3Box = worldBoxOf(project, brd, brd.items.find(i => i.ref === "R3")); // Bottom NF
+  const c1Box = worldBoxOf(project, brd, brd.items.find(i => i.ref === "C1")); // Top base DNP
+  const u1Box = worldBoxOf(project, brd, brd.items.find(i => i.ref === "U1")); // Top NF
+  const r1Box = worldBoxOf(project, brd, brd.items.find(i => i.ref === "R1")); // Top fitted
+  const r4Box = worldBoxOf(project, brd, brd.items.find(i => i.ref === "R4")); // Bottom fitted
+
+  // top & silk-top: Top not-fitted parts ONLY (R2, C1, U1 = 3), NOT R3 (Bottom), NOT R1/R4.
+  for (const id of ["top", "silk-top"]) {
+    const page = bySet(id)[0], crosses = nfCrosses(page, brd);
+    assert.equal(crosses.length, 3, id + " crosses only the 3 Top not-fitted parts");
+    assert.ok(hasCrossAt(crosses, page, r2Box) && hasCrossAt(crosses, page, c1Box) && hasCrossAt(crosses, page, u1Box), id + " crosses R2, C1, U1");
+    assert.ok(!hasCrossAt(crosses, page, r3Box), id + " does not cross Bottom part R3");
+    assert.ok(!hasCrossAt(crosses, page, r1Box) && !hasCrossAt(crosses, page, r4Box), id + " does not cross fitted parts");
+  }
+
+  // bottom & silk-bottom (mirrored): Bottom not-fitted part ONLY (R3 = 1), mirrored via boardTransform().
+  for (const id of ["bottom", "silk-bottom"]) {
+    const page = bySet(id)[0], crosses = nfCrosses(page, brd);
+    assert.equal(page.flip, true, id + " is mirrored");
+    assert.equal(crosses.length, 1, id + " crosses only Bottom not-fitted part R3");
+    assert.ok(hasCrossAt(crosses, page, r3Box), id + " cross aligns with mirrored R3 footprint");
+    assert.ok(!hasCrossAt(crosses, page, r2Box), id + " does not cross Top part R2");
+    assert.ok(!hasCrossAt(crosses, page, r4Box), id + " does not cross fitted Bottom part R4");
+  }
+
+  // Verify the bottom cross really IS horizontally mirrored relative to top's R3 position!
+  const topPage = bySet("top")[0], botPage = bySet("bottom")[0];
+  const r3TopX = topPage.map([28, 10])[0], r3BotCross = crossBounds(nfCrosses(botPage, brd)[0]);
+  const r3BotCenterX = (r3BotCross[0] + r3BotCross[2]) / 2;
+  assert.ok(Math.abs(r3TopX - (topPage.w - r3BotCenterX)) < 2, "bottom cross is mirrored across the page centre");
+
+  // composite: ALL 4 not-fitted parts (Top + Bottom).
+  {
+    const page = bySet("composite")[0], crosses = nfCrosses(page, brd);
+    assert.equal(crosses.length, 4, "composite crosses both Top and Bottom not-fitted parts");
+    assert.ok(hasCrossAt(crosses, page, r2Box) && hasCrossAt(crosses, page, r3Box) && hasCrossAt(crosses, page, c1Box) && hasCrossAt(crosses, page, u1Box));
+  }
+
+  // inner & mask-top: NO crosses!
+  for (const page of [...bySet("inner"), ...bySet("mask-top")]) {
+    assert.equal(nfCrosses(page, brd).length, 0, page.title + " draws no not-fitted crosses");
+  }
+
+  // Footer includes variant name when a variant is applied, and omits it for base design.
+  assert.ok(topPage.list.some(op => op.k === "t" && op.u.includes("· Variant Lite")), "PCB footer shows variant name");
+  const baseTop = PR.build(project, {date, documents: [brd.id], variant: "", layerSets: ["top"], footer: true}).pages[0];
+  assert.ok(!baseTop.list.some(op => op.k === "t" && op.u.includes("· Variant ")), "base design PCB footer omits Variant");
+}
+
+// ------------------------------------------------------------------ 4. Tiled fixed-scale (scale: 8)
+{
+  const {project, brd, lite} = makeProject();
+  const tiled = PR.build(project, {date, documents: [brd.id], variant: lite.id, layerSets: ["top"], scale: 8, paper: "A4", viewerLayers: true});
+  assert.ok(tiled.pages.length > 1 && tiled.pages.every(p => p.tile), "scale 8 tiles across multiple pages");
+  const totalCrosses = tiled.pages.reduce((n, p) => n + nfCrosses(p, brd).length, 0);
+  assert.ok(totalCrosses >= 3, "tiled pages carry the not-fitted crosses (found " + totalCrosses + ")");
+
+  const tiledOff = PR.build(project, {date, documents: [brd.id], variant: lite.id, layerSets: ["top"], scale: 8, paper: "A4", viewerLayers: true, notFitted: false});
+  assert.equal(tiledOff.pages.reduce((n, p) => n + nfCrosses(p, brd).length, 0), 0, "notFitted: false suppresses crosses on tiled pages");
+}
+
+// ------------------------------------------------------------------ 5. notFitted: false opt-out, color: grey & mono, viewerLayers OCG
+{
+  const {project, sch, brd, lite} = makeProject();
+
+  // Opt-out: notFitted: false produces zero Not fitted ops on schematic and PCB.
+  const optOut = PR.build(project, {date, variant: lite.id, layerSets: ["top", "bottom"], viewerLayers: true, notFitted: false});
+  assert.equal(nfOps(optOut.pages[0], sch).length, 0, "schematic opt-out has no crosses");
+  assert.equal(nfOps(optOut.pages[1], brd).length, 0, "PCB top opt-out has no crosses");
+  assert.equal(nfOps(optOut.pages[2], brd).length, 0, "PCB bottom opt-out has no crosses");
+  assert.equal(PR.settle({notFitted: false}).notFitted, false);
+  assert.equal(PR.settle({}).notFitted, true);
+
+  // Greyscale invariant: every colour op has R === G === B, with crosses drawn.
+  const grey = PR.build(project, {date, variant: lite.id, layerSets: ["top", "bottom"], color: "grey", viewerLayers: true});
+  assert.ok(nfCrosses(grey.pages[0], sch).length === 5 && nfCrosses(grey.pages[1], brd).length === 3 && nfCrosses(grey.pages[2], brd).length === 1);
+  for (const p of grey.pages) for (const op of p.list) if (op.c) {
+    assert.equal(op.c[0], op.c[1], "grey R === G");
+    assert.equal(op.c[1], op.c[2], "grey G === B");
+  }
+
+  // Monochrome invariant: every colour op has RGB all 0 or all 1, with crosses drawn.
+  const mono = PR.build(project, {date, variant: lite.id, layerSets: ["top", "bottom"], color: "mono", viewerLayers: true});
+  assert.ok(nfCrosses(mono.pages[0], sch).length === 5 && nfCrosses(mono.pages[1], brd).length === 3 && nfCrosses(mono.pages[2], brd).length === 1);
+  for (const p of mono.pages) for (const op of p.list) if (op.c) {
+    assert.ok(op.c.slice(0, 3).every(v => v === 0) || op.c.slice(0, 3).every(v => v === 1), "mono ink is pure black or white");
+  }
+
+  // viewerLayers: true writes "Not fitted" OCGs in the PDF; viewerLayers: false still draws crosses without layer tags.
+  const withOCG = PR.build(project, {date, variant: lite.id, layerSets: ["top"], viewerLayers: true});
+  const pdfText = latin1(withOCG.bytes({compress: false}));
+  assert.match(pdfText, /\/OCProperties/, "PDF has OCG properties");
+  // pdf.js encodes non-ASCII strings ("·" = U+00B7) as UTF-16BE hex <feff...>; check "Not fitted" in UTF-16BE!
+  const utf16Hex = s => Array.from(s, ch => ch.charCodeAt(0).toString(16).padStart(4, "0")).join("");
+  assert.ok(pdfText.toLowerCase().includes(utf16Hex("Not fitted")), "PDF OCG contains Not fitted layer");
+
+  const withoutOCG = PR.build(project, {date, variant: lite.id, layerSets: ["top"], viewerLayers: false});
+  const rawCrosses = p => p.list.filter(op => op.k === "p" && !op.fill && Math.abs(op.a - 0.45) < 1e-6 && op.d.length === 12);
+  assert.equal(rawCrosses(withoutOCG.pages[0]).length, 5, "schematic crosses still drawn with viewerLayers: false");
+  assert.equal(rawCrosses(withoutOCG.pages[1]).length, 3, "PCB crosses still drawn with viewerLayers: false");
+  assert.ok(rawCrosses(withoutOCG.pages[0]).every(op => op.layer === undefined), "no OCG layer tag when viewerLayers: false");
+}
+
+// ------------------------------------------------------------------ 6. Presentation viewportPage PCB layer filtering
+{
+  const {project, brd, lite} = makeProject();
+  const baseJob = {
+    id: "v1", title: "Board view", documentId: brd.id,
+    viewport: {pixelWidth: 500, pixelHeight: 300},
+    camera: {cx: 25, cy: 15, scale: 8, referenceScale: 8}
+  };
+  const topView = PR.build(project, {date, variant: lite.id, attachments: false, viewerLayers: true, presentation: [
+    {...baseJob, layers: {mode: "all", active: "Top", hidden: ["Bottom", "Bottom silk"]}}
+  ]}).pages[0];
+  assert.equal(nfCrosses(topView, brd).length, 3, "viewport with Bottom hidden crosses only Top NF parts");
+
+  const botView = PR.build(project, {date, variant: lite.id, attachments: false, viewerLayers: true, presentation: [
+    {...baseJob, layers: {mode: "all", active: "Bottom", hidden: ["Top", "Silk"]}}
+  ]}).pages[0];
+  assert.equal(nfCrosses(botView, brd).length, 1, "viewport with Top hidden crosses only Bottom NF part");
+}
+
+// ------------------------------------------------------------------ 7. Output Jobs GEN.pdf with options.variant & options.notFitted
+{
+  assert.ok(J.KINDS.pdf.fields.some(f => f[0] === "notFitted" && f[2] === "bool" && f[3] === true), "Output Jobs PDF exposes notFitted field");
+  const {project, lite} = makeProject();
+  const utf16Hex = s => Array.from(s, ch => ch.charCodeAt(0).toString(16).padStart(4, "0")).join("");
+  const runJob = options => J.run(project, {
+    name: "Variant PDF Job", folder: "out",
+    outputs: [{id: "pdf", kind: "pdf", options: {variant: lite.id, viewerLayers: true, compress: false, attachments: false, ...options}}]
+  }, {date});
+
+  const on = runJob({});
+  assert.equal(on.report.ok, true);
+  assert.ok(latin1(on.files[0].data).toLowerCase().includes(utf16Hex("Not fitted")), "Output Jobs PDF includes Not fitted crosses for variant");
+
+  const off = runJob({notFitted: false});
+  assert.equal(off.report.ok, true);
+  assert.ok(!latin1(off.files[0].data).toLowerCase().includes(utf16Hex("Not fitted")), "Output Jobs PDF honors notFitted: false");
+}
+
+console.log("print-variants: ok");

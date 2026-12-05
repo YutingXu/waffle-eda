@@ -97,6 +97,19 @@ const previousDefault = {v:1, name:"Default", custom:false, areas:{
   assert.deepEqual(ids(L).right, ["properties"], "startup panels keep a place in the layout (closing one hides it there)");
   assert.equal(D.move(L, "navigator", {area: "nowhere"}).areas.left.length, L.areas.left.length, "an unknown area changes nothing");
   assert.equal(D.locate(L, "missing"), null);
+
+  // Transient tools: stripTransient removes them cleanly while keeping core panels and layout metadata.
+  let T = D.builtin("default");
+  T = D.move(T, "via-fence", {area: "float", rect: {x: 40, y: 50, w: 100, h: 100}, minW: 300, minH: 280});
+  const vf = D.locate(T, "via-fence");
+  assert.equal(vf.where, "float");
+  assert.deepEqual([vf.group.w, vf.group.h], [300, 280], "float move enforces per-tool minW/minH");
+  T = D.move(T, "pdn", {area: "right", mode: "end"});
+  const stripped = D.stripTransient(T, new Set(["via-fence", "pdn"]));
+  assert.equal(D.locate(stripped, "via-fence"), null, "stripTransient removes floating tool");
+  assert.equal(D.locate(stripped, "pdn"), null, "stripTransient removes docked tool");
+  assert.deepEqual(ids(stripped), ids(D.builtin("default")), "core panels stay untouched after stripping transient tools");
+  assert.equal(stripped.custom, false, "default layout remains non-custom after stripping transient tools");
 }
 
 // ---- wiring in shared files --------------------------------------------------------------------------
@@ -107,9 +120,15 @@ const previousDefault = {v:1, name:"Default", custom:false, areas:{
   assert.ok(eager[0].length < 1200, "the eager snippet stays tiny: " + eager[0].length);
   assert.ok(html.indexOf(eager[0]) < html.indexOf('<main id="workbench"'), "it runs before the workbench is parsed");
   assert.ok(/WaffleLazy\.register\("WaffleDock",\{scripts:\["shell\/workbench\/dock\.js"\],css:\["shell\/workbench\/dock\.css"\](?:,deps:\[[^\]]+\])?\}/.test(html), "dock.js is lazy");
+  assert.ok(html.includes('id="i-popout"'), "index.html defines #i-popout symbol");
+  assert.ok(html.includes('id="i-float"'), "index.html defines #i-float symbol");
+  assert.ok(html.includes('<script src="shell/ui/host-documents.js"></script>'), "index.html loads shell/ui/host-documents.js eagerly");
   for (const a of ["layout-save", "layout-manage", "layout-default", "layout-schematic", "layout-pcb", "layout-review", "layout-auto", "move-panel", "zen-mode", "focus-pane-other"])
     assert.ok(html.includes('data-action="' + a + '"'), "Window menu has " + a);
   assert.ok(html.includes("<hr data-dock-user>"), "saved layouts have a place in Window › Layouts");
+  const lazy = read("app/lazy.js");
+  assert.ok(lazy.includes("WaffleToolSurface:") && lazy.includes("WaffleToolWindow:"), "lazy.js registers WaffleToolSurface and WaffleToolWindow");
+  assert.ok(read("app/shell/workbench/shell.js").includes("openTool"), "shell.js exposes openTool");
   const km = read("app/shell/commands-keymap/keymap.js");
   assert.ok(km.includes('["F6","focus-part-next"],["Shift+F6","focus-part-prev"],["Mod+K Z","zen-mode"]'));
   assert.ok(!/\["F6","focus-pane-other"\]/.test(km), "F6 cycles parts (panes included), not only panes");

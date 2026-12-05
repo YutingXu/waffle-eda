@@ -700,13 +700,22 @@ globalThis.WaffleLength = (() => {
     return t;
   }
   // xSignals are the signal model's (signals.js); this is the board's view of them (shared, read only).
-  const xsList = board => globalThis.WaffleSignals?.xsView?.(board).xSignals || [];
-  function xSignals(board) { return xsList(board).map(x => ({...x})); }
-  const SERIES = /^(R|L|FB|C|RN|RP|J?P)\d/i;
+  const xsList = (board, project) => globalThis.WaffleSignals?.xsView?.(board, project).xSignals || [];
+  function xSignals(board, project) { return xsList(board, project).map(x => ({...x})); }
   function partsByRef(board) {
     const m = new Map(); for (const i of board.items || []) if (i.kind === "part" && i.ref) m.set(i.ref, i); return m;
   }
-  // Pad-to-pad path that may cross series parts (two pads on different nets).
+  const libDefsCache = new WeakMap();
+  function defsForProject(proj) {
+    const lib = proj?.library;
+    if (!Array.isArray(lib) || !lib.length) return null;
+    const c = libDefsCache.get(lib);
+    if (c && c.snap.length === lib.length && c.snap.every((d, i) => d === lib[i])) return c.map;
+    const map = new Map(lib.map(d => [d.id, d]));
+    libDefsCache.set(lib, {snap: lib.slice(), map});
+    return map;
+  }
+  // Pad-to-pad path that may cross series parts (two pads on different nets, or paired pins on a multi-pad network/choke).
   // xs: {name, from:{ref,pin}, to:{ref,pin}, through?:[refs]}.
   function xSignalLength(board, defs, xs, opts = {}) {
     const s = ensure(board, defs, opts), viasOn = opts.vias !== false, dieOn = opts.die !== false;
@@ -715,15 +724,17 @@ globalThis.WaffleLength = (() => {
     if (!from || !to) return fail("Missing component");
     const startNet = from.pinNets?.[xs.from.pin], endNet = to.pinNets?.[xs.to.pin];
     if (!startNet || !endNet) return fail("Unassigned pin");
+    const sigStore = (opts.project || globalThis.WaffleSignals?.projectOf?.(board))?.signals || null;
     const allowed = xs.through ? new Set(xs.through) : null;
-    const best = new Map(); // net -> {pad, dist, prev}
+    const best = new Map(); // net\0ref\0pin -> cur
     const queue = [{net: startNet, pad: {ref: from.ref, pin: xs.from.pin}, d: 0, chain: [], parts: []}];
     let result = null, guard = 0;
     while (queue.length && guard++ < 64) {
       queue.sort((a, b) => a.d - b.d);
       const cur = queue.shift();
-      if (best.has(cur.net)) continue;
-      best.set(cur.net, cur);
+      const visitKey = cur.net + "\0" + cur.pad.ref + "\0" + String(cur.pad.pin);
+      if (best.has(visitKey)) continue;
+      best.set(visitKey, cur);
       const g = graphOf(s, cur.net); if (!g) continue;
       const src = findPad(g, cur.pad); if (src < 0) continue;
       const sp = shortest(g, g.padNode[src], viasOn);
@@ -736,12 +747,14 @@ globalThis.WaffleLength = (() => {
       for (let p = 0; p < g.pads.length; p++) {
         const pad = g.pads[p]; if (p === src || !pad.ref || sp.dist[g.padNode[p]] === Infinity) continue;
         const part = parts.get(pad.ref); if (!part || part === from && cur.chain.length === 0 && pad.number === String(xs.from.pin)) continue;
-        if (allowed ? !allowed.has(pad.ref) : !SERIES.test(pad.ref)) continue;
-        const fp = defOf(defs, part.def)?.footprint, padsOf = (fp?.pads || []).filter(q => part.pinNets?.[q.number]);
-        if (padsOf.length !== 2) continue;
-        const other = padsOf.find(q => String(q.number) !== pad.number), net = part.pinNets[other.number];
-        if (!net || net === cur.net || best.has(net)) continue;
-        queue.push({net, pad: {ref: part.ref, pin: other.number}, d: cur.d + sp.dist[g.padNode[p]],
+        if (allowed && !allowed.has(pad.ref)) continue;
+        const otherPin = seriesOther(part, pad.number, sigStore, defs, !!allowed);
+        if (otherPin == null) continue;
+        const net = part.pinNets?.[otherPin];
+        if (!net || net === cur.net || net === startNet || cur.chain.some(c => c.net === net)) continue;
+        const nextKey = net + "\0" + part.ref + "\0" + otherPin;
+        if (best.has(nextKey)) continue;
+        queue.push({net, pad: {ref: part.ref, pin: otherPin}, d: cur.d + sp.dist[g.padNode[p]],
           chain: [...cur.chain, {net: cur.net, src, dst: p}], parts: [...cur.parts, part.ref]});
       }
     }
@@ -773,7 +786,7 @@ globalThis.WaffleLength = (() => {
       die = (pa?.die || 0) + (pz?.die || 0);
       delay += (pa ? pa.dieDelay ?? pa.die * s.stack.viaFactor : 0) + (pz ? pz.dieDelay ?? pz.die * s.stack.viaFactor : 0);
     }
-    return {name: xs.name, length: track + via + die + series, track, via, die, series, delay, layers, transitions, nets, through: result.cur.parts, unrouted: false};
+    return {name: xs.name, length: track + via + die + series, track, via, die, series, delay, layers, transitions, nets, through: [...new Set(result.cur.parts)], unrouted: false};
   }
   // ------------------------------------------------------------------ series terminations (automatic xSignals)
   // A net matched for length or delay that runs point to point into a two-pin series part (a
@@ -781,7 +794,7 @@ globalThis.WaffleLength = (() => {
   // also point to point is measured source pin → part → load pin, as an xSignal, without having
   // to define one. Stored xSignals (xsignals.js) take precedence. board.lengthTuning.autoXSignals
   // = false turns this off.
-  const SERIES_PART = /^(R|C|L|FB|JP|NT|Z|RN|RA|RP|RR)\d/i;
+  const SERIES_PART = /^(R|C|L|FB|JP|NT|Z)\d/i;
   // Rails and grounds: net-intent.js when loaded (isSupply), else this regex (one release).
   const POWER_RE = /^(?:[ADPS]?GND\w*|GND\w*|VSS\w*|VCC\w*|VDD\w*|VEE\w*|VBUS\w*|VBAT\w*|VIN\w*|VREF\w*|VTT\w*|VPP\w*|PWR\w*|[+-]?\d+V\d*\w*|[+-]?\d+(?:\.\d+)?V\w*|P\d+V\d*\w*|\+\w+)$/i;
   const POWER_NET = {test: n => { const N = globalThis.WaffleNetIntent; return N?.isSupply ? N.isSupply(n) : POWER_RE.test(n); }};
@@ -797,23 +810,19 @@ globalThis.WaffleLength = (() => {
     pinCache.set(board, {items: board.items, n: (board.items || []).length, rev, map});
     return map;
   }
-  // The pin across a series part. signals.js decides when loaded (designator, resistor networks, the
-  // SeriesPins parameter and the store's series overrides); the rule below is its fallback.
-  function seriesOther(part, pin, store, defs) {
+  // The pin across a series part. signals.js (WaffleSignals.seriesAcross) is the single source of truth;
+  // the two-pin check below is only for isolated unit tests that load length-tuning.js without signals.js.
+  function seriesOther(part, pin, store, defs, through = false) {
+    const def = defOf(defs, part.def) || null, key = String(pin);
     const S = globalThis.WaffleSignals;
-    if (S?.series) { const pp = S.series(part, defs?.get ? defs.get(part.def) : defs?.[part.def] || null, store); for (const [a, b] of pp) { if (a === String(pin)) return b; if (b === String(pin)) return a; } return null; }
-    if (!SERIES_PART.test(part.ref)) return null;
+    if (S?.seriesAcross) return S.seriesAcross(part, key, def, store, {through});
     const pins = Object.keys(part.pinNets || {}).filter(k => part.pinNets[k]);
-    if (pins.length === 2) return pins.find(k => k !== String(pin)) ?? null;
-    if (/^(RN|RA|RP|RR)\d/i.test(part.ref)) {
-      const all = Object.keys(part.pinNets || {}).map(Number).filter(Number.isFinite), n = all.length ? Math.max(...all) : 0, i = +pin;
-      if (n >= 4 && n % 2 === 0 && Number.isFinite(i)) { const j = String(n + 1 - i); return part.pinNets[j] ? j : null; }
-    }
-    return null;
+    return pins.length === 2 && (through || SERIES_PART.test(part.ref || "")) ? (pins.find(k => k !== key) ?? null) : null;
   }
   // The automatic xSignal through `net`, or null: {name, from, to, through, nets, auto:true}.
   function seriesXSignal(board, net, o = {}) {
-    const sigStore = globalThis.WaffleSignals?.projectOf?.(board)?.signals || null;
+    const proj = o.project || globalThis.WaffleSignals?.projectOf?.(board) || null;
+    const sigStore = proj?.signals || null, defs = o.defs || defsForProject(proj);
     if (store(board)?.autoXSignals === false || !net || POWER_NET.test(net)) return null;
     const getPins = o.routingIndex ? o.routingIndex.pinsFor : n => pinsOfNets(board, o.revision).get(n), own = getPins(net);
     if (!own || own.length !== 2) return null;
@@ -822,7 +831,7 @@ globalThis.WaffleLength = (() => {
     const extend = start => {
       let end = start; const nets = [];
       for (let k = 0; k < 3; k++) {
-        const other = seriesOther(end.part, end.pin, sigStore, o.defs); if (other == null) break;
+        const other = seriesOther(end.part, end.pin, sigStore, defs); if (other == null) break;
         const next = end.part.pinNets[other];
         if (!next || seen.has(next) || POWER_NET.test(next)) break;
         const np = getPins(next); if (!np || np.length !== 2) break;
@@ -842,8 +851,8 @@ globalThis.WaffleLength = (() => {
     return {name: nets[0], from: {ref: src.ref, pin: src.pin}, to: {ref: dst.ref, pin: dst.pin}, through: [...new Set(through)], nets, auto: true};
   }
   // The stored xSignal that runs through `net` (its stored nets, else its end pins' nets).
-  function storedXSignalOf(board, net, index) {
-    const list = xsList(board);
+  function storedXSignalOf(board, net, index, project) {
+    const list = xsList(board, project);
     if (!list.length) return null;
     const parts = index?.parts || partsByRef(board);
     for (const x of list) {
@@ -857,7 +866,7 @@ globalThis.WaffleLength = (() => {
   // check (Length Manager, Constraint Manager, matched DRC, timing, tuning targets).
   // Returns netLength's fields plus {xSignal, auto, nets, through, series}.
   function matchLength(board, defs, net, o = {}, base = null) {
-    const xs = (o.xSignals !== false && (storedXSignalOf(board, net, o.routingIndex) || seriesXSignal(board, net, o.defs ? o : {...o, defs}))) || null;
+    const xs = (o.xSignals !== false && (storedXSignalOf(board, net, o.routingIndex, o.project) || seriesXSignal(board, net, o.defs ? o : {...o, defs}))) || null;
     base ||= netLength(board, defs, net, o);
     if (!xs) return base;
     const r = xSignalLength(board, defs, xs, o);
@@ -2381,12 +2390,13 @@ globalThis.WaffleLength = (() => {
   // Groups shown by the manager: Matched Lengths rule groups, diff-pair groups, net
   // classes and user groups (which may include xSignals by name).
   function groups(board, defs, opts = {}) {
-    const out = [], stored = store(board), targets = stored?.targets || {}, xsAll = xsList(board), xs = new Map(xsAll.map(x => [x.name, x]));
+    const out = [], stored = store(board), targets = stored?.targets || {}, xsAll = xsList(board, opts.project), xs = new Map(xsAll.map(x => [x.name, x]));
     const pairs = diffPairList(board), pairOf = new Map();
     for (const p of pairs) { pairOf.set(p.positive, p); pairOf.set(p.negative, p); }
     // A net through a series part is matched as its automatic xSignal (source → part → load).
+    const xsOpts = opts.defs ? opts : {...opts, defs};
     const memberOf = net => {
-      const x = opts.xSignals === false ? null : seriesXSignal(board, net, opts);
+      const x = opts.xSignals === false ? null : seriesXSignal(board, net, xsOpts);
       if (x) return {name: net, kind: "xsignal", xs: x, nets: [net, ...x.nets.filter(n => n !== net)], pair: pairOf.get(net)?.name, auto: true};
       return {name: net, kind: "net", nets: [net], pair: pairOf.get(net)?.name};
     };
@@ -2432,7 +2442,7 @@ globalThis.WaffleLength = (() => {
       g.members = g.members.filter(m => m.auto ? autos.has(m) : !covered.has(m.nets[0]));
     }
     // Matched Lengths / Delays rules scoped to xSignals (xsignals.js): one group per rule, measured per xSignal.
-    try { const X = globalThis.WaffleXSignals, RC = globalThis.WaffleRules?.compiled; if (X && RC && xsAll.length) out.push(...X.ruleGroups(board, RC(board,{project:opts.project}), opts.routingIndex?.parts)); } catch { /* no rules */ }
+    try { const X = globalThis.WaffleXSignals, RC = globalThis.WaffleRules?.compiled; if (X && RC && xsAll.length) out.push(...X.ruleGroups(board, RC(board,{project:opts.project}), opts.routingIndex?.parts, opts.project)); } catch { /* no rules */ }
     return out;
   }
   function measure(board, defs, m, o) {

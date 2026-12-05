@@ -340,7 +340,7 @@ module.exports = async function panelsMenu(browser) {
     const rows = () => menu.locator(":scope > :is(hr, [role^=menuitem])").evaluateAll(nodes => nodes.map(n => n.localName === "hr" ? "-" :
       n.textContent.trim() + (n.getAttribute("aria-checked") === "true" ? " ✓" : "")));
     const panelList = () => page.evaluate(() => {
-      const ids = [...new Set(["projects", ...[...document.querySelectorAll(".menubar [data-dock-target]")].map(b => b.dataset.dockTarget)])];
+      const ids = [...new Set(["projects", ...[...document.querySelectorAll("#sub-window-panels [data-dock-target]")].map(b => b.dataset.dockTarget)])];
       return ids.map(id => {const p = WaffleDock.panels().find(p => p.id === id); return p.title + (p.open ? " ✓" : "");});
     });
     // The counted overflow button lists the hidden tabs; ⋯ lists only the panels.
@@ -398,7 +398,7 @@ module.exports = async function panelsMenu(browser) {
     const barRows = await sub.locator("[data-dock-target], [data-action=toggle-left]").evaluateAll(nodes => nodes.filter(n => n.getClientRects().length).map(n => {
       const range = document.createRange(); range.selectNodeContents(n.firstChild?.nodeType === 3 ? n : n.querySelector("span") || n);
       const r = range.getClientRects()[0];
-      return {checked:n.getAttribute("aria-checked") === "true" || n.dataset.checked === "true", x:Math.round(r.left - n.getBoundingClientRect().left)};
+      return {checked:n.getAttribute("aria-checked") === "true", x:Math.round(r.left - n.getBoundingClientRect().left)};
     }));
     await page.keyboard.press("Escape"); await page.keyboard.press("Escape");
     assert.ok(barRows.some(r => r.checked) && barRows.some(r => !r.checked), "Window › Panels has checked and unchecked rows");

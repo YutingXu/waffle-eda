@@ -5,7 +5,7 @@ globalThis.WaffleDocumentInspector = (() => {
   const t=globalThis.WaffleI18n?.define({"props.hop_over_wire_crossings":"Hop-over wire crossings"});
   function layers(s,{d,defs,view,hidden,availableCopper,btn,el,toggle}){
       const layers=new Set([...availableCopper(),"Silk","Mechanical"]);
-      for(const i of d.items){if(i.layer&&i.layer!=="Multi")layers.add(i.layer);if(i.kind==="part"){const g=defs.get(i.def)?.footprint;for(const p of [...(g?.shapes||[]),...(g?.pads||[])])if(p.layer&&p.layer!=="Multi")layers.add(p.layer);}}
+      for(const i of d.items){if(i.layer&&i.layer!=="Multi")layers.add(i.layer);if(i.kind==="part"){const def=defs.get(i.def),g=globalThis.Waffle?.resolveFootprint?Waffle.resolveFootprint(def,i):def?.footprint;for(const p of [...(g?.shapes||[]),...(g?.pads||[])])if(p.layer&&p.layer!=="Multi")layers.add(p.layer);}}
       for(const k of layers){const b=btn(null,()=>toggle(k,true),"layer-row");b.setAttribute("aria-pressed",String(!hidden.has(k)));b.title=(hidden.has(k)?"Show ":"Hide ")+k;const sw=el("i",null,"layer-dot");sw.style.setProperty("--swatch", globalThis.WafflePCBAppearance?.color(k)||"#888");b.append(sw,el("span",({Top:"Top copper",Bottom:"Bottom copper",Silk:"Silkscreen"})[k]||k),el("small",hidden.has(k)?"Hidden":"Visible"));s.append(b);}
       const state=view.pourState(d,defs);
       if(state!=="none"){

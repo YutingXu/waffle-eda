@@ -8,9 +8,13 @@ globalThis.WaffleActiveBarMenu = (() => {
   // Rows in each tool group: [action, label, scope?]
   const GROUPS = {
     select:[["select", "Select"], ["pan", "Pan"], ["move-object", "Move Object"], ["select-all", "Select All"], ["deselect", "Deselect All"]],
-    library:[["library", "Component"], ["via", "Via", "pcb"], ["polygon-pour", "Polygon Pour", "pcb"], ["label", "String", "pcb"], ["logo", "Graphic / Logo from Image…", "pcb"],
+    library:[["library", "Component"], ["via", "Via", "pcb"], ["pcb-pad", "Pad", "pcb"], ["polygon-pour", "Polygon Pour", "pcb"], ["pcb-pour-cutout", "Polygon Pour Cutout", "pcb"], ["label", "String", "pcb"], ["logo", "Graphic / Logo from Image…", "pcb"],
       ["via-fence", "Via Fencing…", "pcb"], ["junction", "Junction", "schematic"], ["label", "Net Label", "schematic"],
       ["sch-power", "Power Port", "schematic"], ["sch-port", "Port", "schematic"], ["sch-text", "Text String…", "schematic"]],
+    via:[["via", "Via", "pcb"], ["pcb-pad", "Pad", "pcb"], ["via-fence", "Via Fencing…", "pcb"]],
+    polygon:[["polygon-pour", "Polygon Pour", "pcb"], ["pcb-pour-cutout", "Polygon Pour Cutout", "pcb"], ["pcb-region", "Solid Region", "pcb"], ["pcb-fill", "Fill", "pcb"],
+      ["pcb-keepout-region", "Keepout Region", "pcb"], ["pcb-keepout-track", "Keepout Track", "pcb"],
+      ["board-cutout-poly", "Board Cutout (Polygon)", "pcb"], ["board-cutout-rect", "Board Cutout (Rectangle)", "pcb"]],
     route:[["route", "Interactive Routing", "pcb"], ["route-diffpair", "Interactive Differential Pair Routing", "pcb"], ["length-tune", "Interactive Length Tuning", "pcb"],
       ["length-tune-pair", "Interactive Diff Pair Length Tuning", "pcb"], ["length-tune-skew", "Diff Pair Skew Tuning", "pcb"], ["autoroute-net", "Auto Route » Net…", "pcb"],
       ["fanout", "Auto Route » Fanout…", "pcb"], ["route", "Wire", "schematic"], ["split-wire", "Split Wire", "schematic"]],
@@ -55,21 +59,36 @@ globalThis.WaffleActiveBarMenu = (() => {
     if (G.WaffleNavHost) WaffleNavHost.executeKey(row.id); else G.dispatchEvent(new CustomEvent("atrium-command", {detail:row.id}));
   }
   function show(fly, button, list, kind, switching) {
-    const C = G.WaffleNavCommon, K = G.WaffleKeymap;
+    const C = G.WaffleNavCommon, K = G.WaffleKeymap, rich = button.dataset.toolGroup === "widgets";
     fly.className = "nav-menu nav-flyout"; G.WaffleWorkbench?.wholePixels(fly);
+    if (rich) fly.dataset.flyout = "widgets";
     fly.setAttribute("role", "menu");
     fly.setAttribute("aria-label", (button.getAttribute("aria-label") || "Tools") + " tools");
     const items = [];
     for (const row of list) {
       if (row.sep) { fly.append(C.el("hr")); continue; }
+      if (row.heading) {
+        const head = C.el("div", row.heading, "nav-menu-head");
+        head.setAttribute("role", "presentation");
+        fly.append(head); continue;
+      }
       const b = C.el("button", null, "nav-menu-item"); b.type = "button"; b.tabIndex = -1; b.setAttribute("role", "menuitem");
-      b.append(C.el("span", row.label));
+      if (rich) {
+        const iconName = /^[a-z0-9-]+$/i.test(row.icon || "") && D.getElementById("i-" + row.icon) ? row.icon : "widgets";
+        const glyph = C.el("span", null, "nav-flyout-glyph"); glyph.setAttribute("aria-hidden", "true");
+        const svg = D.createElementNS("http://www.w3.org/2000/svg", "svg"); svg.setAttribute("class", "icon"); svg.setAttribute("aria-hidden", "true");
+        const use = D.createElementNS("http://www.w3.org/2000/svg", "use"); use.setAttribute("href", "#i-" + iconName);
+        svg.append(use); glyph.append(svg);
+        const text = C.el("span", null, "nav-flyout-text");
+        text.append(C.el("span", row.label, "nav-flyout-title"));
+        if (row.detail) text.append(C.el("span", row.detail, "nav-flyout-detail"));
+        b.append(glyph, text);
+      } else b.append(C.el("span", row.label));
       b.setAttribute("aria-label", row.label);
       const key = K?.hintKey(row.id, kind);
-      if (key) {
-        b.setAttribute("aria-description", K.display(key, true));
-        C.shortcutBadge(b, key);
-      }
+      const desc = [rich && row.detail, key && K.display(key, true)].filter(Boolean).join(" — ");
+      if (desc) b.setAttribute("aria-description", desc);
+      if (key) C.shortcutBadge(b, key);
       b.onclick = () => {
         close();
         try { run(row); } finally { G.WaffleBars?.choose(button, row, kind); }

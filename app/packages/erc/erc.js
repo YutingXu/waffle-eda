@@ -14,6 +14,8 @@ globalThis.WaffleERC = (() => {
       help:"A component designator is empty or still contains '?'."},
     {id:"missingFootprint", group:"Components", name:"Components without a footprint", level:"Warning",
       help:"The component has no footprint model and no linked board component."},
+    {id:"obsoletePart", group:"Components", name:"Obsolete components", level:"Warning",
+      help:"A placed component's library definition is marked obsolete."},
     {id:"floatingInputs", group:"Nets", name:"Floating input pins", level:"Error",
       help:"An input pin is not connected to anything."},
     {id:"unconnectedPins", group:"Nets", name:"Unconnected pins", level:"Warning",
@@ -411,10 +413,10 @@ globalThis.WaffleERC = (() => {
       // Altium multi-part components share one designator: the parts come from
       // one library reference and their visible pins do not overlap.
       const ds = group.map(p => defs.get(p.i.def));
-      if (ds[0]?.symbol?.parts > 1 && group.every(p => p.i.def === group[0].i.def)) {
+      if ((A.unitCount(ds[0]) || 1) > 1 && group.every(p => p.i.def === group[0].i.def)) {
         const seen = new Map();
         for (const p of group) {
-          const u = p.i.unit || p.i.part || 1;
+          const u = A.unitOf(p.i) || 1;
           if (seen.has(u)) report("duplicateGate", p.doc, "Gate " + (u <= 26 ? String.fromCharCode(64 + u) : u) + " of " + p.i.ref + " is placed more than once", p.i, undefined, {sig:"gate:" + u});
           else seen.set(u, p);
         }
@@ -431,10 +433,10 @@ globalThis.WaffleERC = (() => {
     }
 
     for (const group of byRef.values()) {
-      const d = defs.get(group[0].i.def);
-      if (!(d?.symbol?.parts > 1) || !group.every(p => p.i.def === d.id)) continue;
-      const used = new Set(group.map(p => p.i.unit || p.i.part || 1));
-      for (let g = 1; g <= d.symbol.parts; g++) {
+      const d = defs.get(group[0].i.def), count = A.unitCount(d) || 1;
+      if (!(count > 1) || !group.every(p => p.i.def === d.id)) continue;
+      const used = new Set(group.map(p => A.unitOf(p.i) || 1));
+      for (let g = 1; g <= count; g++) {
         const own = (d.symbol.pins || []).filter(x => x.part === g);
         if (!used.has(g) && own.length && own.every(x => pinType(x) === PWR))
           report("missingPowerGate", group[0].doc, "Power gate " + (g <= 26 ? String.fromCharCode(64 + g) : g) + " of " + group[0].i.ref + " is not placed; pins " + own.map(x => x.number).join(", ") + " are unconnected", group[0].i, undefined, {sig:"gate:" + g});
@@ -449,6 +451,9 @@ globalThis.WaffleERC = (() => {
       const d = defs.get(p.i.def);
       if (!d?.footprint && !String(d?.footprintName || "").trim() && !onBoard(p))
         report("missingFootprint", p.doc, "Component " + p.i.ref + " " + (d?.name || "") + " has no footprint", p.i);
+      const life = globalThis.WaffleLibraryStore?.lifecycleOf ? WaffleLibraryStore.lifecycleOf(d) : String(d?.state || "").trim().toLowerCase();
+      if (life === "obsolete")
+        report("obsoletePart", p.doc, "Component " + p.i.ref + " (" + (d?.name || p.i.def) + ") uses an obsolete library definition", p.i);
     }
     for (const board of boards) {
       const placed = boardParts.filter(p => p.doc === board);
@@ -494,8 +499,8 @@ globalThis.WaffleERC = (() => {
         report("busWidth", doc, "Bus widths differ on one bus: " + list(names.map(n => n.name + " (" + S.busWidth(n.name) + ")"), 6), names[1].item, at, {sig:"bus:" + names.map(n => n.name).sort().join(",")});
       }
       for (const sym of doc.items.filter(i => i.kind === "sheetsymbol")) {
-        const child = sheets.find(d => d.id === sym.sheet);
-        if (!child || child === doc) continue;
+        const child = A.childSheet(project, doc, sym);
+        if (!child) continue;
         const ports = child.items.filter(i => (i.kind === "port" || i.kind === "netlabel" && i.schPaint?.type === "port") && S.isBus(i.text));
         for (const e of sym.entries || []) {
           if (!S.isBus(e.name) || ports.some(p => p.text.trim() === e.name.trim())) continue;

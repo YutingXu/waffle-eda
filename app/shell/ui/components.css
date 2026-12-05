@@ -140,7 +140,8 @@ details[open] > [data-hover=raised]:not([aria-expanded=false]) {background:var(-
 /* ---- Avatar: a person's initials (presence) or a monogram (extensions) -------------------------
    An identity colour, not a status: data-hue 0-4 picks ink on its tint from a stable hash of the id.
    Round with a hairline ring; data-shape=square is a monogram without one. data-state=active rings it in
-   its own ink (editing), away fades it (viewing), stale fades and strikes it (a lock left behind). */
+   its own ink (editing), away softens it to a dashed ring without fill (viewing, keeps full text contrast),
+   stale fades and strikes it (a lock left behind). */
 :is(.ui-avatar) {
   --ui-avatar-size:var(--s-24);
   box-sizing:border-box;display:inline-grid;grid-template:minmax(0,1fr) / minmax(0,1fr);place-items:center;flex:none;
@@ -157,7 +158,7 @@ details[open] > [data-hover=raised]:not([aria-expanded=false]) {background:var(-
 :is(.ui-avatar)[data-hue="3"] {color:var(--insight-ink);background:var(--tint-insight)}
 :is(.ui-avatar)[data-hue="4"] {color:var(--danger);background:var(--tint-danger)}
 :is(.ui-avatar)[data-state=active] {outline:1.5px solid currentColor}
-:is(.ui-avatar)[data-state=away] {opacity:.8}
+:is(.ui-avatar)[data-state=away] {background:transparent;outline:1px dashed var(--line-strong)}
 :is(.ui-avatar)[data-state=stale] {opacity:.55;text-decoration:line-through}
 
 /* ---- Overlay label: a short label over artwork (a template's layer count, a page number) ---------
@@ -177,6 +178,7 @@ details[open] > [data-hover=raised]:not([aria-expanded=false]) {background:var(-
 
 /* ---- Radio: a native radio in a row label, like the checkbox ----------------------------------- */
 /* .ui-radio draws its face in shell/ui/controls.css with the checkbox. */
+:is(.ui-checkbox-list) {display:grid;gap:var(--s-2);font-size:var(--fs-12);color:var(--ink)}
 :is(.ui-radio-row) {display:flex;align-items:center;gap:var(--s-6);min-block-size:var(--ctl-h)}
 :is(.ui-radio-group) {display:grid;gap:0;border:0;margin:0;padding:0;min-inline-size:0}
 :is(.ui-radio):focus-visible {outline:var(--focus-w) solid var(--focus);outline-offset:var(--s-2)}
@@ -386,7 +388,7 @@ details[open] > [data-hover=raised]:not([aria-expanded=false]) {background:var(-
 .ui-project-row > .tree-icon {grid-column:2;width:var(--s-16);height:var(--s-16);color:var(--icon-sch)}
 :is(.ui-row,.ui-project-row):where(:not(.ui-list[data-select-on-focus]:not(:focus) .ui-row)):is([aria-selected=true],[aria-current=true],[aria-pressed=true],[aria-checked=true]) {background:var(--ui-row-selected-fill,var(--selection));color:var(--ui-row-selected-ink,var(--selection-ink))}
 :is(.ui-row):where(:not(.ui-list[data-select-on-focus]:not(:focus) .ui-row)):is([aria-selected=true],[aria-current=true],[aria-pressed=true],[aria-checked=true]) :is(.ui-row-detail,.ui-row-subtitle,.ui-row-meta,.ui-row-icon) {color:var(--ui-row-selected-meta,inherit)}
-:is(.ui-row):where(:not(.ui-list[data-select-on-focus]:not(:focus) .ui-row)):is([aria-selected=true],[aria-current=true],[aria-pressed=true],[aria-checked=true]) :is(.ui-badge):where(:not([data-outline])) {background:color-mix(in srgb,var(--selection-ink) 18%,transparent);color:var(--selection-ink)}
+:is(.ui-row):where(:not(.ui-list[data-select-on-focus]:not(:focus) .ui-row)):is([aria-selected=true],[aria-current=true],[aria-pressed=true],[aria-checked=true]) :is(.ui-badge:where(:not([data-outline])),.ui-count:not([data-strong])) {background:transparent;outline:1px solid color-mix(in srgb,var(--selection-ink) 45%,transparent);outline-offset:-1px;color:var(--selection-ink)}
 :is(.ui-row):is(:disabled,[aria-disabled=true]) {color:var(--ui-row-disabled-ink,var(--muted))}
 :is(.ui-row)[data-state=broken] :is(.ui-row-title) {color:var(--error);text-decoration:line-through var(--error)}
 :is(.ui-row)[data-state=pending] {color:var(--muted)}
@@ -532,7 +534,7 @@ button.ui-choice[data-size=touch]:focus-visible {outline:2px solid var(--focus);
    Shared shell for full-bleed 2-column dialogs: compact header, unified --panel footer, optional
    dock-to-side mode respecting --window-safe-top, flush edge-to-edge tables and compact stat grids. */
 :is(.ui-split-dialog).ui-dialog {--ui-dialog-padding:0;display:flex;flex-direction:column;overflow:hidden}
-:is(.ui-split-dialog):not([open]) {display:none}
+:is(.ui-split-dialog).ui-dialog:not([open]) {display:none}
 :is(.ui-split-dialog).ui-dialog[data-docked=true] {
   position:fixed;inset:var(--window-safe-top,0px) 0 calc(24px + var(--d-bar,0px)) auto;margin:0;translate:none;
   inline-size:var(--ui-dock-width,420px);max-inline-size:calc(100vw - var(--s-16));
@@ -552,7 +554,8 @@ button.ui-choice[data-size=touch]:focus-visible {outline:2px solid var(--focus);
   padding:var(--s-12) var(--s-16);border-block-start:1px solid var(--line);background:var(--panel);
 }
 :is(.ui-split-foot-start,.ui-split-foot-end) {display:flex;align-items:center;gap:var(--s-8);min-inline-size:0;margin:0}
-:is(.ui-split-dialog) > :is(.ui-tabs)[data-strip] {flex:none;padding-inline:var(--s-8)}
+:is(.ui-split-dialog) > :is(.ui-tabs)[data-strip],
+:is(.ui-tool-surface).ui-split-dialog > :is(.ui-tool-content) > :is(.ui-tabs)[data-strip] {flex:none;padding-inline:var(--s-8)}
 
 /* Archetype A: Master-Detail Manager (Rule Sets, Component Classes, Variant Management). */
 :is(.ui-split-manager) {
@@ -636,6 +639,88 @@ button.ui-choice[data-size=touch]:focus-visible {outline:2px solid var(--focus);
   :is(.ui-manager-side,.ui-workspace-controls) {border-inline-end:0;border-block-end:1px solid var(--line);overflow:visible}
   :is(.ui-manager-main,.ui-workspace-stage) {overflow:visible}
 }
+
+/* ---- Tool surface: dockable, tearable CAD tool host (container-name: ui-tool) ----------------- */
+:is(.ui-tool-surface) {
+  container-type:inline-size;container-name:ui-tool;
+  display:flex;flex-direction:column;inline-size:100%;block-size:100%;min-inline-size:0;min-block-size:0;
+  overflow:hidden;background:var(--surface);color:var(--ink);
+}
+:is(.ui-tool-surface)[hidden] {display:none}
+:is(.ui-tool-surface) > :is(.ui-tool-head) {
+  display:flex;align-items:center;gap:var(--s-6);flex:none;min-block-size:var(--chrome-tab-height);
+  padding:var(--s-4) var(--s-8) var(--s-4) var(--s-12);background:var(--panel-head);border-bottom:1px solid var(--divider);cursor:default;
+}
+:is(.ui-tool-surface) > :is(.ui-tool-head) :is(button,input,select) {cursor:default}
+:is(.ui-tool-title) {
+  flex:1 1 8ch;min-inline-size:6ch;margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  color:var(--head-ink);font:var(--fw-semibold) var(--fs-12)/var(--lh) var(--font-ui);
+}
+:is(.ui-tool-badge) {display:flex;align-items:center;gap:var(--s-4);flex:0 1 auto;min-inline-size:0;overflow:hidden}
+:is(.ui-tool-badge) > :is(.ui-badge) {min-inline-size:0;max-inline-size:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+:is(.ui-tool-head-actions),:is(.ui-tool-controls) {display:flex;align-items:center;gap:var(--s-4);flex:none}
+/* Header actions sit on a title bar (the dock tab strip, or the header row): each is as tall as the strip's other
+   controls whatever it holds. An icon beside its label would otherwise add the button's padding to its height. */
+:is(.ui-tool-head-actions) > :is(.ui-button) {--ui-control-height:var(--ctl-h-sm);padding-block:0}
+:is(.ui-tool-controls) > :is(.ui-tool-close-btn) {
+  inline-size:var(--ctl-h-sm);block-size:var(--ctl-h-sm);min-inline-size:var(--ctl-h-sm);min-block-size:var(--ctl-h-sm);
+  border-radius:var(--chrome-control-radius);color:var(--ink);
+}
+@media (any-pointer:coarse) {
+  :is(.ui-tool-controls,.ui-tool-strip-end) {gap:var(--s-8)}
+  :is(.ui-tool-controls,.ui-tool-strip-end) > :is(.ui-icon-button,.ui-close) {position:relative}
+  :is(.ui-tool-controls,.ui-tool-strip-end) > :is(.ui-icon-button,.ui-close)::after {content:"";position:absolute;inset:calc(50% - var(--ctl-h-touch) / 2)}
+}
+:is(.ui-tool-badge)[hidden],:is(.ui-tool-head-actions)[hidden],:is(.ui-tool-controls)[hidden],:is(.ui-tool-head)[hidden] {display:none}
+/* The tool's chrome in its dock group's tab strip, which is its title bar (WaffleToolSurface places it, WaffleDock
+   provides the two slots): the status badge after the tabs where the strip is wide (a floating window, the bottom
+   bar), giving way to them when short of room; header actions, Float and Pop out with the strip's own actions at its
+   end. Empty for any other panel. */
+:is(.ui-tool-strip-lead) {display:flex;align-items:center;flex:0 1 auto;min-inline-size:0;overflow:hidden}
+:is(.ui-tool-strip-lead) > :is(.ui-tool-badge) {margin-inline:var(--s-8)}
+:is(.ui-tool-strip-end) {display:flex;align-items:center;gap:var(--s-4);flex:none}
+:is(.ui-tool-strip-lead,.ui-tool-strip-end):empty {display:none}
+/* While a tool's chrome is in it, the strip answers the tool's own container queries (it is as wide as the surface
+   under it), so a header action that drops its label in a narrow tool drops it in the strip as well. */
+:is(.ui-editor-tab-strip):has(:is(.ui-tool-strip-end):not(:empty)) {container-type:inline-size;container-name:ui-tool}
+:is(.ui-tool-surface) > :is(.ui-tool-content) {flex:1 1 auto;min-inline-size:0;min-block-size:0;overflow:auto;overscroll-behavior:contain;padding:var(--s-12)}
+:is(.ui-tool-surface) > :is(.ui-tool-foot) {
+  display:flex;align-items:center;justify-content:flex-end;gap:var(--s-8);flex:none;
+  padding:var(--s-8) var(--s-12);border-top:1px solid var(--divider);background:var(--surface);
+}
+:is(.ui-tool-surface) > :is(.ui-tool-foot)[hidden] {display:none}
+/* Tabbed in a dock group or torn off into a window: slim hairline strip so docked tab doesn't clash with --panel-head. */
+:is(.ui-tool-surface):is([data-dock-tabbed=true],[data-dock-host=window]) > :is(.ui-tool-head) {
+  min-block-size:var(--ctl-h);padding:var(--s-2) var(--s-8);background:var(--surface);border-bottom:1px solid var(--line);
+}
+:is(.ui-tool-surface)[data-dock-tabbed=true] > :is(.ui-tool-head) > :is(.ui-tool-title),
+:is(.ui-tool-surface)[data-dock-tabbed=true] > :is(.ui-tool-head) > :is(.ui-tool-controls) > :is(.ui-tool-close-btn) {display:none}
+/* Torn-off OS utility window: native window titlebar owns title & close; tool header shows Dock back. */
+:is(.ui-tool-surface)[data-dock-host=window] > :is(.ui-tool-head) > :is(.ui-tool-title),
+:is(.ui-tool-surface)[data-dock-host=window] > :is(.ui-tool-head) > :is(.ui-tool-controls) > :is(.ui-tool-close-btn) {display:none}
+:is(.ui-tool-surface):is([data-dock-tabbed=true],[data-dock-host=window]) > :is(.ui-tool-head) > :is(.ui-tool-controls) {margin-inline-start:auto}
+:is(.ui-tool-surface):is([data-dock-tabbed=true],[data-dock-host=window]) > :is(.ui-tool-head) > :is(.ui-tool-head-actions:not([hidden])) {margin-inline-start:auto}
+:is(.ui-tool-surface):is([data-dock-tabbed=true],[data-dock-host=window]) > :is(.ui-tool-head) > :is(.ui-tool-head-actions:not([hidden])) + :is(.ui-tool-controls) {margin-inline-start:0}
+/* Responsive container query breakpoints driven by actual panel width (not viewport width). */
+:is(.ui-tool-surface).ui-split-dialog > :is(.ui-tool-content) {padding:0;display:flex;flex-direction:column;overflow:hidden}
+:is(.ui-tool-surface) :is(.ui-tool-foot) > :is(.ui-split-foot-start,.ui-split-foot-end) {display:flex;align-items:center;gap:var(--s-8);min-inline-size:0}
+:is(.ui-tool-surface) :is(.ui-tool-foot) > :is(.ui-split-foot-start) {flex:1 1 auto}
+@container ui-tool (max-width:719px) {
+  :is(.ui-tool-surface) :is(.ui-split-manager,:is(.ui-split-workspace)) {grid-template-columns:minmax(0,1fr);overflow:auto}
+  :is(.ui-tool-surface) :is(.ui-manager-side,:is(.ui-workspace-controls)) {border-inline-end:0;border-block-end:1px solid var(--line);overflow:visible}
+  :is(.ui-tool-surface) :is(.ui-manager-main,:is(.ui-workspace-stage)) {overflow:visible}
+}
+@container ui-tool (max-width:599px) {
+  :is(.ui-tool-surface) > :is(.ui-tool-head) {padding-inline:var(--s-8);gap:var(--s-4)}
+  :is(.ui-tool-surface) > :is(.ui-tool-content) {padding:var(--s-8)}
+  :is(.ui-tool-surface) :is(.ui-split) {grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,auto) 1px minmax(0,1fr)}
+  :is(.ui-tool-surface) :is(.ui-split) > :is(.ui-splitter) {inline-size:auto;block-size:1px}
+}
+@container ui-tool (max-width:419px) {
+  :is(.ui-tool-surface) > :is(.ui-tool-head) {padding-inline:var(--s-6)}
+  :is(.ui-tool-surface) > :is(.ui-tool-foot) {padding:var(--s-6) var(--s-8);gap:var(--s-6)}
+}
+.dock-float :is(.ui-tool-surface) > :is(.ui-tool-foot) {padding-inline-end:var(--s-16)}
 
 /* ---- Splitter: a 1 px divider with a 4 px hit area that lights on hover, drag and keyboard focus - */
 :is(.ui-splitter) {position:relative;flex:none;inline-size:1px;align-self:stretch;background:var(--divider);touch-action:none;cursor:ew-resize}

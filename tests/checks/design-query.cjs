@@ -398,5 +398,21 @@ async function coreSecurityAndFieldsRegressions() {
     if (savedDFA !== undefined) globalThis.WaffleDFA = savedDFA; else delete globalThis.WaffleDFA;
     if (savedLazy !== undefined) globalThis.WaffleLazy = savedLazy; else delete globalThis.WaffleLazy;
   }
+
+  // PR 2 regression: kind: "label" is text, never aliased to "netlabel" (IsText vs IsNetLabel).
+  assert.equal(WaffleDesignQueryContext.kind({kind:"label"}),"label");
+  const labelSheet = {id:"ls",kind:"schematic",name:"Labels",items:[
+    {id:"txt",kind:"label",x:10,y:20,text:"Rev A"},
+    {id:"nl",kind:"netlabel",x:0,y:0,text:"VCC"}
+  ]};
+  const labelBoard = {id:"lb",kind:"pcb",name:"Silk",items:[
+    {id:"plbl",kind:"label",x:0,y:0,text:"R1",layer:"Silk"}
+  ]};
+  const labelProj = {id:"lp",documents:[labelSheet,labelBoard],library:[]};
+  assert.equal((await Q.count("label",{project:labelProj,documentId:"ls",revision:1})).count,1);
+  assert.deepEqual(WaffleQuery.run(labelProj,labelSheet,"IsText").ids,["txt"]);
+  assert.deepEqual(WaffleQuery.run(labelProj,labelSheet,"IsNetLabel").ids,["nl"]);
+  assert.deepEqual(WaffleQuery.run(labelProj,labelBoard,"IsText").ids,["plbl"]);
+  assert.deepEqual(WaffleQuery.run(labelProj,labelBoard,"IsNetLabel").ids,[]);
 }
 read().catch(e=>{ console.error(e);process.exitCode=1;});

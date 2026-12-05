@@ -155,6 +155,7 @@ async function warmWorker(page) {
         const reply = e => {
           if (e.data.type !== "result" || e.data.id !== data.id) return;
           call.mode = e.data.result?.mode;
+          call.partial = e.data.result?.partial; call.sent = e.data.result?.violations?.length; call.all = e.data.result?.serials?.length;
           this.removeEventListener("message", reply);
         };
         this.addEventListener("message", reply);
@@ -239,7 +240,84 @@ async function warmWorker(page) {
     assert.ok(online.length >= 8 && online.every(c => c.incremental), "every online check used the mirror");
     assert.ok(online.every(c => c.mode == null || c.mode === "incremental" || c.mode === "none"),
       "every completed online check was incremental: " + JSON.stringify(online));
+    // A reply leaves out the findings the editor holds from the reply it named.
+    const partial = online.filter(c => c.partial);
+    assert.ok(partial.length >= 4 && partial.some(c => c.all > 0 && c.sent < c.all), "online replies carry only new findings: " + JSON.stringify(online));
   } finally {await page.evaluate(() => warm.restore());}
+}
+
+// A record that only changes stored length-tuning meanders does not repeat the whole-board pass: the
+// journal counts such records (documentVersions().meanders). Any other change outside the items does.
+async function meanderRecords(page) {
+  await page.evaluate(async () => {
+    const h = WaffleNavHost, A = Waffle, U = WaffleUndoStore, p = A.project("Meanders", []);
+    const track = (id, net, y) => ({id,kind:"track",layer:"Top",net,width:.2,points:[[0,y],[10,y]]});
+    p.documents = [{...A.sheet("pcb","Meander board"),id:"meander-board",outline:[[-2,-2],[12,-2],[12,12],[-2,12]],
+      items:[track("a","A",0),track("b","B",.05),track("c","C",9)]}];
+    const log = window.meander = {modes:[]};
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (data, ...rest) {
+      if (data?.type === "drc" && data.operation === "online") {
+        const reply = e => {
+          if (e.data.type !== "result" || e.data.id !== data.id) return;
+          log.modes.push(e.data.result?.mode);
+          this.removeEventListener("message", reply);
+        };
+        this.addEventListener("message", reply);
+      }
+      return post.call(this, data, ...rest);
+    };
+    log.restore = () => {Worker.prototype.postMessage = post;};
+    await h.replaceProject(p,{force:true,dirty:false});
+    U.sync(h.project());
+    await WaffleDRCView.run();
+  });
+  const settled = () => page.waitForFunction(() => WaffleDRCView.status() === null);
+  const step = async edit => {
+    const before = await page.evaluate(() => meander.modes.length);
+    await page.evaluate(edit);
+    await page.waitForFunction(n => meander.modes.length > n, before);
+    await settled();
+    return page.evaluate(n => meander.modes.slice(n), before);
+  };
+  const counts = () => page.evaluate(() => {const v = WaffleUndoStore.documentVersions(WaffleNavHost.doc()); return {outer:v.outer, meanders:v.meanders};});
+  try {
+    await settled();
+    const start = await counts();
+    // A tuning commit: the meander record and the retuned track, in one edit.
+    const tuned = await step(() => {
+      const h = WaffleNavHost, board = h.doc();
+      h.edit(() => {
+        board.lengthTuning = {version:1, groups:[], targets:{}, meanders:[{id:"m1", kind:"single", net:"C", source:{trackId:"c"}}]};
+        board.items.find(i => i.id === "c").points = [[0,9],[5,9.4],[10,9]];
+      });
+    });
+    const first = await counts();
+    assert.ok(first.outer > start.outer && first.outer - start.outer === first.meanders - start.meanders, "the journal counts the commit's record outside the items as a meander record: " + JSON.stringify([start, first]));
+    assert.ok(tuned.length && tuned.every(mode => mode === "incremental" || mode === "none"), "a tuning commit is checked incrementally: " + JSON.stringify(tuned));
+    // A later commit on the same store: another meander record and the track again.
+    const again = await step(() => {
+      const h = WaffleNavHost, board = h.doc();
+      h.edit(() => {board.lengthTuning.meanders.push({id:"m2", kind:"single", net:"C", source:{trackId:"c"}});
+        board.items.find(i => i.id === "c").points = [[0,9],[10,9]];});
+    });
+    const second = await counts();
+    assert.ok(second.outer > first.outer && second.outer - first.outer === second.meanders - first.meanders, "a later meander record is counted too: " + JSON.stringify([first, second]));
+    assert.ok(again.length && again.every(mode => mode === "incremental" || mode === "none"), "a later tuning commit is checked incrementally: " + JSON.stringify(again));
+    // Changes outside the items that rules do read: a tuning target and the outline both check the whole board.
+    const target = await step(() => {
+      const h = WaffleNavHost, board = h.doc();
+      h.edit(() => {board.lengthTuning.targets = {C:{length:12, tolerance:.1}};});
+    });
+    assert.equal((await counts()).meanders, second.meanders, "a tuning target is not a meander record");
+    assert.ok(target.includes("full"), "a tuning target repeats the whole-board pass: " + JSON.stringify(target));
+    const outline = await step(() => {
+      const h = WaffleNavHost, board = h.doc();
+      h.edit(() => {board.outline = [[-2,-2],[12,-2],[12,12.5],[-2,12.5]];});
+    });
+    assert.ok(outline.includes("full"), "an outline edit repeats the whole-board pass: " + JSON.stringify(outline));
+    assert.ok(await page.evaluate(() => WaffleDRCView.violations("meander-board").some(v => v.type === "clearance")), "the findings are still published");
+  } finally {await page.evaluate(() => meander.restore());}
 }
 
 // The first Manual DRC after opening a board, before anything recorded the journal.
@@ -297,21 +375,36 @@ async function supersededManualOffline(page) {
   assert.deepEqual({out:r.out, after:r.after, status:r.status}, {out:null, after:0, status:null}, "the superseded run's findings are withdrawn");
 }
 
-// A page whose board worker cannot start checks on the editor thread.
-async function workerless(browser) {
-  const fixture = async () => {
+// A page whose board worker cannot start never checks on the editor thread: Manual and Online DRC are
+// reported as unavailable while the editor keeps taking edits, and each new request tries the worker again.
+async function workerUnavailable(browser) {
+  const setup = async () => {
     const h = WaffleNavHost, p = Waffle.project("No worker", []);
     p.documents = [{...Waffle.sheet("pcb","No worker"),id:"nw",outline:[[-2,-2],[12,-2],[12,12],[-2,12]],
       items:[{id:"a",kind:"track",layer:"Top",net:"A",width:.2,points:[[0,0],[10,0]]},
         {id:"b",kind:"track",layer:"Top",net:"B",width:.1,points:[[0,.05],[10,.05]]},
         {id:"v",kind:"via",layer:"Multi",net:"A",x:5,y:3,diameter:.3,drill:.25}]}];
-    await WaffleLazy.need(["WaffleDRCView", "WaffleDRC", "WaffleMessages", "WaffleEditorWorkflows"]);
+    const engines = [["WaffleRules",["drc"]],["WaffleDRC",["batch"]],["WaffleDRCFixes",["checks","online","augment"]],["WaffleDRCPours",["verify","steps"]]];
+    await WaffleLazy.need(["WaffleDRCView", "WaffleMessages", "WaffleEditorWorkflows",
+      ...engines.map(([name]) => name).filter(name => !globalThis[name] && WaffleLazy.modules().includes(name))]);
+    // Any rule engine executing in the editor from here on is recorded and fails.
+    const local = window.localRuleRuns = [];
+    for (const [name, methods] of engines) if (globalThis[name]) globalThis[name] = {...globalThis[name],
+      ...Object.fromEntries(methods.map(m => [m, () => {local.push(name+"."+m); throw Error("Rule evaluation ran in the editor");}]))};
     await h.replaceProject(p,{force:true,dirty:false});
-    const key = v => [v.type, v.ruleId, v.id, v.otherId].join("|");
-    const manual = await WaffleDRCView.run();
-    const macro = (await WaffleButter.run("butter.macros.check-design-rules", {})).result;
-    return {manual:manual && manual.violations.map(key).sort(), total:manual?.total, macro:macro.total};
   };
+  const manual = async () => {
+    const key = v => [v.type, v.ruleId, v.id, v.otherId].join("|");
+    const result = await WaffleDRCView.run();
+    let macro;
+    try {macro = (await WaffleButter.run("butter.macros.check-design-rules", {})).result.total;}
+    catch (error) {macro = "failed: " + error.message;}
+    return {manual:result && result.violations.map(key).sort(), total:result?.total ?? null, macro};
+  };
+  const state = () => ({status:WaffleDRCView.status(), store:WaffleChecks.meta("nw","drc")?.unavailable ?? null,
+    foot:document.querySelector(".msg-foot")?.textContent || "", local:window.localRuleRuns.slice(),
+    rerun:[...document.querySelectorAll(".msg-head button")].some(b => b.textContent.trim() === "Run DRC" && !b.disabled)});
+  const move = y => {const h = WaffleNavHost; h.edit(() => {h.doc().items[1].points = [[0,y],[10,y]];}); return h.doc().items[1].points[0][1];};
   const open = async block => {
     const page = await browser.newPage();
     page.setDefaultTimeout(20000);
@@ -319,22 +412,50 @@ async function workerless(browser) {
       const Real = window.Worker;
       window.Worker = function () {throw new DOMException("blocked", "SecurityError");};
       window.Worker.prototype = Real.prototype;
+      window.allowWorkers = () => {window.Worker = Real;};
     });
     await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
     await page.evaluate(() => WafflePrefs.set("butter.macros", true));
     await page.waitForFunction(() => Boolean(globalThis.WaffleKeymap?.command("butter.macros.check-design-rules")));
+    await page.evaluate(setup);
     return page;
   };
   const normal = await open(false), blocked = await open(true);
   try {
-    const expected = await normal.evaluate(fixture), actual = await blocked.evaluate(fixture);
-    assert.ok(expected.total > 0);
-    assert.deepEqual(actual, expected, "the editor thread finds what the worker finds");
-    await blocked.evaluate(() => {const h = WaffleNavHost; h.edit(() => {h.doc().items[1].points = [[0,5],[10,5]];});});
+    const expected = await normal.evaluate(manual);
+    assert.ok(expected.total > 0 && expected.macro > 0);
+    // Manual DRC and the macro's rule check fail instead of running in the editor.
+    const failed = await blocked.evaluate(manual);
+    assert.equal(failed.manual, null, "Manual DRC publishes nothing without its worker");
+    assert.match(String(failed.macro), /^failed: .*board worker could not start/, "the macro's rule check fails without its worker");
+    let seen = await blocked.evaluate(state);
+    assert.equal(seen.status, "DRC unavailable");
+    assert.match(seen.store || "", /board worker could not start/, "the check store carries the reason");
+    assert.match(seen.foot, /Could not run Design Rule Check\. The board worker could not start\./);
+    assert.ok(seen.rerun, "Messages keeps its Run DRC action");
+    // Online DRC: each edit is applied at once, asks for the worker again and reports the check as unavailable.
+    for (const y of [5, .05]) {
+      assert.equal(await blocked.evaluate(move, y), y, "the editor applies the edit");
+      await blocked.waitForFunction(() => WaffleDRCView.status() === "DRC unavailable" && !!WaffleChecks.meta("nw","drc")?.unavailable);
+    }
+    seen = await blocked.evaluate(state);
+    assert.deepEqual(seen.local, [], "no rule engine ran in the editor");
+    assert.equal(await blocked.evaluate(() => WaffleDRCView.violations("nw").length), 0, "an unavailable check shows no findings");
+    // Once a worker can start, Messages' Run DRC and the next edits check in it.
+    await blocked.evaluate(() => {
+      window.allowWorkers();
+      [...document.querySelectorAll(".msg-head button")].find(b => b.textContent.trim() === "Run DRC").click();
+    });
+    await blocked.waitForFunction(() => WaffleDRCView.status() === null && WaffleDRCView.violations("nw").length > 0 &&
+      !/Could not run/.test(document.querySelector(".msg-foot")?.textContent || ""));
+    assert.deepEqual(await blocked.evaluate(manual), expected, "the retried worker finds what a normal page finds");
+    await blocked.evaluate(move, 5);
     await blocked.waitForFunction(() => WaffleDRCView.status() === null && !WaffleDRCView.violations("nw").some(v => v.type === "clearance"));
-    await blocked.evaluate(() => {const h = WaffleNavHost; h.edit(() => {h.doc().items[1].points = [[0,.05],[10,.05]];});});
+    await blocked.evaluate(move, .05);
     await blocked.waitForFunction(() => WaffleDRCView.status() === null && WaffleDRCView.violations("nw").some(v => v.type === "clearance"));
+    seen = await blocked.evaluate(state);
+    assert.deepEqual({local:seen.local, store:seen.store}, {local:[], store:null}, "the recovered checks ran in the worker");
   } finally {await normal.close(); await blocked.close();}
 }
 
@@ -543,12 +664,13 @@ async function run(browser) {
     await supersedeRunningBatch(page);
     await incrementalWorker(page);
     await warmWorker(page);
+    await meanderRecords(page);
     await freshManual(page);
     await hudAfterManual(page);
     await supersededManualOffline(page);
     await insightStatus(page);
     assert.deepEqual(errors, []);
-    await workerless(page.context().browser());
+    await workerUnavailable(page.context().browser());
     console.log("PASS hosted DRC waits for its revision, filters, locates both objects, changes units, discloses rules and runs from Rules");
   } finally {await page.close();}
 }

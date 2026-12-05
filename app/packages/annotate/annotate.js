@@ -20,17 +20,14 @@ globalThis.WaffleAnnotate=(()=>{
   const natural=new Intl.Collator("en",{numeric:true,sensitivity:"base"});
   const upper=s=>String(s??"").trim().toUpperCase();
   const pending=ref=>!String(ref??"").trim()||String(ref).includes("?");
-  const unitOf=item=>Number.isInteger(item.unit)&&item.unit>0?item.unit:null;
+  const unitOf=item=>A.unitOf(item);
+  const unitCountOf=def=>A.unitCount(def);
   const unitLetter=u=>u?(u<=26?String.fromCharCode(64+u):"#"+u):"";
+  const proposedMeta=new WeakMap();
 
   // Designator prefix: the existing ref without its sheet suffix, digits and "?",
   // falling back to the library definition's default prefix.
-  function prefixOf(ref,def,suffix=""){
-    let r=String(ref??"").trim();
-    if(suffix&&r.toUpperCase().endsWith(suffix.toUpperCase()))r=r.slice(0,r.length-suffix.length);
-    const lead=r.match(/^[^\d?]+/)?.[0]?.trim();
-    return lead||String(def?.prefix||"").replace(/[\d?]/g,"").trim()||"U";
-  }
+  const prefixOf=(ref,def,suffix="")=>A.designatorPrefix(ref,def,suffix);
 
   // The same page rectangle and reference zones the schematic renderer draws.
   function pageBounds(doc){
@@ -107,23 +104,38 @@ globalThis.WaffleAnnotate=(()=>{
     const all=[],listed=[];
     for(const sheet of project.documents.filter(d=>d.kind==="schematic")){
       const cfg=sheetConfig(lookup(options.sheets,sheet.id)),zone=regions(sheet,options),entries=[];
+      const metaBag = options.proposed && typeof options.proposed === "object" ? proposedMeta.get(options.proposed) : null;
       for(const item of sheet.items){
         if(item.kind!=="part")continue;
         const def=defs.get(item.def),at=location(item,def,options.location),lock=lookup(options.locks,item.id);
         const inScope=cfg.enabled&&(cfg.scope==="all"||(cfg.scope==="only-selected")===selected.has(item.id));
         const locked=lock===undefined?item.designatorLocked===true:!!lock;
         const proposed=lookup(options.proposed,item.id);
-        const e={id:item.id,item,def:item.def,unitCount:Number.isInteger(def?.unitCount)?def.unitCount:def?.symbol?.parts>1?def.symbol.parts:null,defn:def,
-          sheet:sheet.id,sheetName:sheet.name,cfg,current:item.ref,unit:unitOf(item)||unitOf({unit:item.part})||(def?.symbol?.parts>1?1:null),autoUnit:!unitOf(item)&&!unitOf({unit:item.part})&&def?.symbol?.parts>1,locked,listed:inScope,
+        const count=unitCountOf(def),u=unitOf(item);
+        const e={id:item.id,item,def:item.def,unitCount:count,defn:def,
+          sheet:sheet.id,sheetName:sheet.name,cfg,current:item.ref,unit:u||(count>1?1:null),autoUnit:!u&&count>1,locked,listed:inScope,
           active:inScope&&!locked,x:at[0],y:at[1],col:zone.column(at[0]),row:zone.row(at[1])};
-        e.proposed=e.active&&typeof proposed==="string"?proposed:item.ref;
+        if(e.active&&typeof proposed==="string"){
+          e.proposed=proposed;
+          const m=metaBag?.get(item.id);
+          if(m&&m.ref===proposed){
+            if(m.unit!=null)e.unit=m.unit;
+            if(m.unitChanged)e.unitChanged=true;
+            if(m.link)e.link=m.link;
+          }
+        } else if(e.active&&proposed&&typeof proposed==="object"&&typeof proposed.ref==="string"){
+          e.proposed=proposed.ref;
+          if(proposed.unit!=null)e.unit=proposed.unit;
+          if(proposed.unitChanged)e.unitChanged=true;
+          if(proposed.link)e.link=proposed.link;
+        } else e.proposed=item.ref;
         entries.push(e);
       }
       entries.sort(cmp);
       for(const e of entries){all.push(e);if(e.listed)listed.push(e);}
     }
     const active=listed.filter(e=>e.active),fixed=all.filter(e=>!e.active);
-    const reset=e=>{e.proposed=prefixOf(e.proposed||e.current,e.defn,e.cfg.suffix)+"?";};
+    const reset=e=>{e.proposed=prefixOf(e.proposed||e.current,e.defn,e.cfg.suffix)+"?";e.link=null;e.unitChanged=false;if(e.autoUnit)e.unit=1;};
 
     if(action==="reset-all"||action==="annotate")for(const e of active)reset(e);
     if(action==="reset-duplicates"){
@@ -139,32 +151,26 @@ globalThis.WaffleAnnotate=(()=>{
     if(action==="update"||action==="annotate"){
       // Every numbered designator outside the run, and every proposal already
       // numbered inside it, is reserved across all sheets.
-      const used=new Map(),packages=new Map(),counters=new Map();
-      const reserve=(ref,e,fresh=false)=>{
-        const key=upper(ref);if(!used.has(key))used.set(key,[]);used.get(key).push(e);
-        if(e.unit){
-          if(!packages.has(key))packages.set(key,{ref,def:e.def,units:new Set(),sheets:new Set(),fresh,count:e.unitCount,open:true});
-          const p=packages.get(key);p.units.add(e.unit);p.sheets.add(e.sheet);
-        }else if(packages.has(key))packages.get(key).open=false;
-      };
-      for(const e of all){const ref=e.active?e.proposed:e.current;if(!pending(ref))reserve(ref,e);}
-      for(const p of packages.values())if((used.get(upper(p.ref))||[]).length!==p.units.size)p.open=false;
+      const tracker=A.packageTracker(),counters=new Map();
+      for(const e of all){const ref=e.active?e.proposed:e.current;if(!pending(ref))tracker.reserve(ref,e);}
+      tracker.finalize();
       for(const e of active){
         if(!pending(e.proposed))continue;
         const prefix=prefixOf(e.proposed||e.current,e.defn,e.cfg.suffix),suffix=e.cfg.suffix;
         if(e.unit){
           // A gate placed without a chosen unit takes the package's first free gate (U1A, then U1B…).
-          const free=p=>{if(!p.units.has(e.unit))return e.unit;if(e.autoUnit&&p.count)for(let u=1;u<=p.count;u++)if(!p.units.has(u))return u;return 0;};
-          const room=p=>p.open&&p.def===e.def&&free(p)&&(!p.count||p.units.size<p.count)&&
-            upper(prefixOf(p.ref,e.defn,suffix))===upper(prefix)&&
-            (p.fresh||e.autoUnit&&matching==="none"?p.sheets.has(e.sheet):matching==="project"||(matching==="sheet"&&p.sheets.has(e.sheet)));
-          const fit=[...packages.values()].filter(room).sort((a,b)=>Number(b.fresh)-Number(a.fresh)||natural.compare(a.ref,b.ref))[0];
-          if(fit){const u=free(fit);if(u!==e.unit){e.unit=u;e.unitChanged=true;}e.proposed=fit.ref;reserve(fit.ref,e);continue;}
+          const fit=tracker.findFit(e,{match:p=>upper(prefixOf(p.ref,e.defn,suffix))===upper(prefix)&&
+            (matching==="project"||((p.fresh||matching==="sheet")&&p.sheets.has(e.sheet)))});
+          if(fit){
+            if(fit.unit!==e.unit||e.autoUnit){e.unit=fit.unit;e.unitChanged=true;}
+            if(fit.pkg.part?.link&&fit.pkg.part.link!==e.item.link)e.link=fit.pkg.part.link;
+            e.proposed=fit.pkg.ref;tracker.reserve(fit.pkg.ref,e);continue;
+          }
         }
         const start=e.cfg.startIndex||1,key=upper(prefix)+"\u0000"+upper(suffix)+"\u0000"+start;
         let n=counters.get(key)||start;
-        while(used.has(upper(prefix+n+suffix)))n++;
-        e.proposed=prefix+n+suffix;counters.set(key,n+1);reserve(e.proposed,e,true);
+        while(tracker.used.has(upper(prefix+n+suffix)))n++;
+        e.proposed=prefix+n+suffix;counters.set(key,n+1);tracker.reserve(e.proposed,e,true);
       }
     }
 
@@ -179,12 +185,23 @@ globalThis.WaffleAnnotate=(()=>{
     }
     duplicates.sort(natural.compare);
     if(duplicates.length)issues.add("Duplicate designators: "+duplicates.join(", ")+".");
+    // Drop any carried-over link unification whose package owner is no longer in the same proposed package.
+    for(const e of active){
+      if(!e.link)continue;
+      const g=pending(e.proposed)?null:groups.get(upper(e.proposed));
+      if(!g||!g.some(o=>o!==e&&o.def===e.def&&o.item.link===e.link))e.link=null;
+    }
     const unresolved=listed.filter(e=>e.active&&pending(e.proposed)).length;
     if(unresolved)issues.add(unresolved+" designator"+(unresolved===1?" is":"s are")+" not annotated yet.");
     const rows=listed.map(e=>({id:e.id,sheet:e.sheet,sheetName:e.sheetName,current:e.current,proposed:e.proposed,
-      unit:e.unit,unitChanged:!!e.unitChanged,display:(e.active?e.proposed:e.current)+(e.unitCount>1&&!pending(e.active?e.proposed:e.current)?unitLetter(e.unit):""),locked:e.locked,changed:e.active&&(e.proposed!==e.current||!!e.unitChanged),duplicate:!!e.duplicate,
+      unit:e.unit,unitChanged:!!e.unitChanged,...(e.link?{link:e.link}:{}),display:(e.active?e.proposed:e.current)+(e.unitCount>1&&!pending(e.active?e.proposed:e.current)?unitLetter(e.unit):""),locked:e.locked,changed:e.active&&(e.proposed!==e.current||!!e.unitChanged||!!e.link),duplicate:!!e.duplicate,
       location:[e.x,e.y],zone:[e.col,e.row]}));
-    const proposed={};for(const e of active)proposed[e.id]=e.proposed;
+    const proposed={},meta=new Map();
+    for(const e of active){
+      proposed[e.id]=e.proposed;
+      if(e.link||e.unitChanged)meta.set(e.id,{ref:e.proposed,unit:e.unit,unitChanged:!!e.unitChanged,link:e.link||null});
+    }
+    if(meta.size)proposedMeta.set(proposed,meta);
     return {rows,changes:rows.filter(r=>r.changed),proposed,issues:[...issues],duplicates,
       options:{order,matching,action,location:options.location||"designator"}};
   }
@@ -194,12 +211,16 @@ globalThis.WaffleAnnotate=(()=>{
   function backAnnotation(project,changes,boards="*"){
     const targets=project.documents.filter(d=>d.kind==="pcb"&&(boards==="*"||(Array.isArray(boards)?boards.includes(d.id):d.id===boards)));
     const renamed=new Map(changes.map(c=>[c.id,c.proposed]));
+    const relinked=new Map(changes.filter(c=>c.link).map(c=>[c.id,c.link]));
     const finalRef=new Map(),changedLinks=new Set();
     for(const d of project.documents)if(d.kind==="schematic")for(const i of d.items){
-      if(i.kind!=="part"||!i.link)continue;
-      if(!finalRef.has(i.link))finalRef.set(i.link,new Set());
-      finalRef.get(i.link).add(renamed.has(i.id)?renamed.get(i.id):i.ref);
-      if(renamed.has(i.id)&&renamed.get(i.id)!==i.ref)changedLinks.add(i.link);
+      if(i.kind!=="part")continue;
+      const effLink=relinked.get(i.id)||i.link;
+      if(!effLink)continue;
+      const effRef=renamed.has(i.id)?renamed.get(i.id):i.ref;
+      if(!finalRef.has(effLink))finalRef.set(effLink,new Set());
+      finalRef.get(effLink).add(effRef);
+      if((renamed.has(i.id)&&effRef!==i.ref)||relinked.has(i.id))changedLinks.add(effLink);
     }
     const rows=[],issues=new Set();
     for(const board of targets){
@@ -338,7 +359,7 @@ globalThis.WaffleAnnotate=(()=>{
       }
     };
     const execute=()=>{
-      for(const c of result.changes){const it=items.get(c.id);it.ref=c.proposed;if(c.unitChanged){it.unit=c.unit;delete it.part;}}
+      for(const c of result.changes){const it=items.get(c.id);it.ref=c.proposed;if(c.unitChanged){it.unit=c.unit;delete it.part;}if(c.link)it.link=c.link;}
       for(const [i,lock] of lockChanges){if(lock)i.designatorLocked=true;else delete i.designatorLocked;}
       for(const r of board.rows)boardParts.get(r.targetId).ref=r.after;
       if(options.boards)globalThis.WaffleMultichannel?.renameChannels(project,options.boards);
@@ -399,7 +420,8 @@ globalThis.WaffleAnnotate=(()=>{
     orderRow.append(orderPick,orderPic);orderBox.append(orderRow);
 
     // Matching options.
-    const multi=sheets.some(s=>s.items.some(i=>i.kind==="part"&&unitOf(i)));
+    const defs=new Map(project.library.map(d=>[d.id,d]));
+    const multi=sheets.some(s=>s.items.some(i=>i.kind==="part"&&(unitOf(i)||(unitCountOf(defs.get(i.def))||1)>1)));
     const matchBox=node("div",null,"ann-group");matchBox.append(node("h3","Matching Options"));
     const matchSelect=node("select");matchSelect.setAttribute("aria-label","Matching options");
     for(const m of MATCHING)matchSelect.add(new Option(m.label,m.key));
@@ -556,5 +578,72 @@ globalThis.WaffleAnnotate=(()=>{
     globalThis.WaffleShell?.adoptDialog?.(dialog, {title:head.querySelector("h2"), body:split, actions});
     refresh("none");dialog.showModal();
   }
-  return {ORDERS,MATCHING,SCOPES,plan,prepare,apply,backAnnotation,prefixOf,location,regions,open};
+  function run(ctx,mode){
+    const spec={
+      quiet:{action:"update",boards:"*",label:"Annotate schematics quietly"},
+      force:{action:"annotate",boards:"*",label:"Force annotate all schematics"},
+      reset:{action:"reset-all",boards:null,label:"Reset schematic designators"}
+    }[mode];
+    if(!spec)throw Error("Unknown annotation mode: "+mode);
+    const project=ctx.project,sheets=project.documents.filter(d=>d.kind==="schematic");
+    const notify=(msg,kind="info")=>{ctx.info?.(msg);globalThis.WaffleToast?.show(msg,{kind});};
+    if(!sheets.some(s=>s.items.some(i=>i.kind==="part"))){
+      notify("There are no schematic components to annotate.","info");
+      return {schematic:0,board:0,locks:0,issues:[]};
+    }
+    const saved=mode==="reset"?{}:remember.get();
+    const order=ORDERS.some(o=>o.key===saved.order)?saved.order:"up-across";
+    const matching=MATCHING.some(m=>m.key===saved.matching)?saved.matching:"none";
+    const result=plan(project,{order,matching,action:spec.action});
+    const emitRan=()=>{
+      if((mode==="quiet"||mode==="force")&&typeof document!=="undefined"&&typeof CustomEvent==="function"){
+        document.dispatchEvent(new CustomEvent("atrium-annotate",{detail:{mode}}));
+      }
+    };
+    if(!result.changes.length){
+      if(mode==="quiet"){
+        if(result.duplicates.length)notify("All designators are numbered, but duplicates remain: "+result.duplicates.join(", ")+".","warn");
+        else if(result.rows.some(r=>r.locked&&pending(r.current)))notify("No unlocked unannotated designators to update.","info");
+        else notify("All schematic designators are already annotated.","info");
+      }else if(mode==="force"){
+        if(result.duplicates.length)notify("No unlocked designators changed, but duplicates remain: "+result.duplicates.join(", ")+".","warn");
+        else if(result.rows.length&&result.rows.every(r=>r.locked))notify("All schematic designators are locked.","info");
+        else notify("All schematic designators are already in order.","info");
+      }else{
+        if(result.rows.length&&result.rows.every(r=>r.locked))notify("No unlocked schematic designators to reset.","info");
+        else notify("All unlocked schematic designators are already reset.","info");
+      }
+      emitRan();
+      return {schematic:0,board:0,locks:0,issues:result.issues};
+    }
+    const fresh=prepare(project,result,{boards:spec.boards});
+    const touchedDocs=[...new Set([...fresh.schematic.map(c=>c.sheet),...fresh.board.map(r=>r.board)].filter(Boolean))];
+    let counts=null;
+    if(ctx.edit(()=>{counts=fresh.execute();},spec.label,null,{documents:touchedDocs})===false){
+      return {schematic:0,board:0,locks:0,issues:[],aborted:true};
+    }
+    if(!counts)return {schematic:0,board:0,locks:0,issues:[]};
+    const warnIssues=mode==="reset"?[]:[...result.issues,...fresh.issues];
+    const parts=[];
+    if(mode==="reset"){
+      parts.push("Reset "+counts.schematic+" schematic designator"+(counts.schematic===1?"":"s")+" to ?");
+      if(project.documents.some(d=>d.kind==="pcb"))parts.push("board footprints unchanged");
+    }else{
+      const verb=mode==="force"?"Force-annotated ":"Annotated ";
+      parts.push(verb+counts.schematic+" schematic designator"+(counts.schematic===1?"":"s"));
+      if(counts.board)parts.push("updated "+counts.board+" board footprint"+(counts.board===1?"":"s"));
+    }
+    let message=parts.join(", ")+".";
+    if(warnIssues.length)message+=" "+warnIssues.length+" note"+(warnIssues.length===1?"":"s")+" ("+warnIssues[0]+")";
+    message+=" Undo reverts.";
+    notify(message,warnIssues.length?"warn":"ok");
+    emitRan();
+    return {...counts,issues:warnIssues};
+  }
+  const workflows={
+    "annotate-quiet":{open:c=>run(c,"quiet")},
+    "annotate-force":{open:c=>run(c,"force")},
+    "annotate-reset":{open:c=>run(c,"reset")}
+  };
+  return {ORDERS,MATCHING,SCOPES,plan,prepare,apply,backAnnotation,prefixOf,location,regions,open,run,workflows};
 })();

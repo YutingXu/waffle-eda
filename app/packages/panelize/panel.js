@@ -1027,7 +1027,13 @@ globalThis.WafflePanel = (() => {
         const source = PCB.readDefinition(originalDefs, item.def, inst.board);
         if (source?.footprint) {
           out.def = occurrenceId(inst,item.def);
-          if (!mappedDefs.has(out.def)) mappedDefs.set(out.def, {...source, id:out.def, footprint:M.footprint(source.footprint, inner)});
+          if (!mappedDefs.has(out.def)) {
+            const fpList = Array.isArray(source.footprints) ? source.footprints.map(f => f ? M.footprint(f, inner) : f) : null;
+            const activeIdx = fpList ? source.footprints.indexOf(source.footprint) : -1;
+            const mirrored = {...source, id:out.def, footprint: activeIdx >= 0 ? fpList[activeIdx] : M.footprint(source.footprint, inner)};
+            if (fpList) mirrored.footprints = fpList;
+            mappedDefs.set(out.def, mirrored);
+          }
         }
         for (const key of ["refAt", "valueAt"])
           if (item[key]) out[key] = [-item[key][0], item[key][1]];
@@ -1210,7 +1216,7 @@ globalThis.WafflePanel = (() => {
     for (const i of board.items) {
       if (i.kind === "pad" && fin(i.x) && fin(i.y)) { padAt(i, null, i.number ? "pad " + i.number : "pad"); continue; }
       if (i.kind !== "part") continue;
-      const fp = defs.get(i.def)?.footprint;
+      const def = defs.get(i.def), fp = A().resolveFootprint ? A().resolveFootprint(def, i) : def?.footprint;
       if (!fp) continue;
       const court = Array.isArray(fp.courtyard) ? fp.courtyard.filter(q => Array.isArray(q)) : [];
       let local = court.length >= 3 ? court : null;

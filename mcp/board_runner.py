@@ -86,6 +86,7 @@ MODULES = {
     "hierarchy": _app("kernel/model/hierarchy", "model", "sch-objects", "design-query-record"),
     "sheet-connections": _app("packages/schematic-authoring/sheet-connections", "hierarchy", optional=True),
     "altium-records": _app("shared/parsers/altium-records"),
+    "kicad-records": _app("shared/parsers/kicad-records"),
     "altium-rules": _app("packages/drc/altium-rules", "altium-records"),
     "pcb-appearance": _app("packages/pcb-editing/pcb-appearance"),
     "geometry": _app("shared/geometry-graphics/geometry"),
@@ -136,11 +137,13 @@ MODULES = {
     "rule-scope-demand": _app("kernel/records/rule-scope-demand"),
     "polygon-pour": _app("packages/pcb-pours/polygon-pour", "rule-scope-demand", "geometry", "model", "pour-marker", "pcb-appearance", "pcb-pours", "board-shape", "stackup", "rules", "engine-core", "rooms", "dfa", "viastack"),
     "pour-manager": _app("packages/pcb-pours/pour-manager", "polygon-pour"),
-    "kicad-export": _app("packages/import-export-kicad/kicad-export", "model", "stackup", "pcb-draw", "rules", "pcb-pours", "pcb-appearance",
+    "kicad-export": _app("packages/import-export-kicad/kicad-export", "kicad-records", "model", "stackup", "pcb-draw", "rules", "pcb-pours", "pcb-appearance",
                         "pcb-text", "designator-place", "board-shape", "zip", "variants"),
+    "kicad-library-export": _app("packages/import-export-kicad/kicad-library-export", "kicad-records", "model", "pcb-appearance", "sch-curves", "board-shape", "zip"),
     "frame-conversion": _app("packages/translator-worker/frame-conversion", "hierarchy", "sch-objects", "sch-appearance", "multichannel", "erc"),
     "schematic-output": _app("packages/fab-outputs/schematic-output", "sch-appearance", "sch-curves", "sch-objects", "canvas"),
-    "altium-export": _app("packages/import-export-altium/altium-export", "schematic-output", "sch-curves", "hierarchy", "sexpr", "model", "stackup", "board-shape", "pcb-draw", "designator-place", "rules", "zip", "sch-objects"),
+    "altium-library-export": _app("packages/import-export-altium/altium-library-export", "model", "altium-records", "cfb", "sexpr", "zip", "zipjs-deflate", "base64", "sch-curves", "board-shape", "library-store"),
+    "altium-export": _app("packages/import-export-altium/altium-export", "altium-records", "altium-library-export", "schematic-output", "sch-curves", "hierarchy", "sexpr", "model", "stackup", "board-shape", "pcb-draw", "designator-place", "rules", "rooms", "component-classes", "zip", "sch-objects"),
     "geometry-curves": _app("kernel/geometry/resolved-geometry-curves"),
     "board-shape-core": _app("kernel/geometry/board-shape-core", "model", "geometry-curves"),
     "board-shape": _app("packages/pcb-editing/board-shape", "board-shape-core", optional=True),
@@ -149,7 +152,7 @@ MODULES = {
     "rigid-flex": _app("packages/pcb-stackup/rigid-flex", "geometry", "land-contours", "stackup", optional=True),
     "step-import": _app("packages/mcad-dxf/step-import", optional=True),
     "step-export": _app("packages/mcad-dxf/step-export", "sexpr", "step-import", "model", "stackup", "board-shape", "rigid-flex", "fab-outputs", "flex-fold"),
-    "kicad-schematic": _app("packages/import-export-kicad/kicad-schematic", "schematic-output", "kicad-export", "sch-objects"),
+    "kicad-schematic": _app("packages/import-export-kicad/kicad-schematic", "kicad-records", "schematic-output", "kicad-export", "sch-objects"),
     "spatial": _app("kernel/model/spatial"),
     "sch-appearance": _app("packages/schematic-authoring/sch-appearance", "model"),
     "sch-curves": _app("packages/schematic-authoring/sch-curves", "model"),
@@ -206,9 +209,9 @@ MODULES = {
     "drawing": _app("packages/drawings/drawing", "drawing-views", optional=True),
     "messages": _app("shell/problems-diagnostics/messages"),
     "sexpr": _app("shared/parsers/sexpr", "base64", "model", "geometry-curves"),
-    "import-kicad": _app("packages/import-export-kicad/import-kicad", "sexpr"),
+    "import-kicad": _app("packages/import-export-kicad/import-kicad", "sexpr", "kicad-records"),
     # KiCad symbol and footprint libraries paired into components; folder libraries (library-sources.js).
-    "library-import-kicad": _app("packages/import-export-kicad/library-import-kicad", "import-kicad", "library-store"),
+    "library-import-kicad": _app("packages/import-export-kicad/library-import-kicad", "kicad-records", "import-kicad", "library-store"),
     "catalogue": _app("packages/library/catalogue", "model", "component-families"),
     "library-sources": _app("packages/library/library-sources", "library", "catalogue", "library-import-kicad", "altium-io", "import-eagle"),
     "import-eagle": _app("packages/import-export-eagle-easyeda/import-eagle", "sexpr", "component-families"),
@@ -227,7 +230,7 @@ MODULES = {
     "sch-import": _app("packages/import-export-altium/sch-import", "model", "sch-objects", "altium-ids", "altium-records"),
     "altium-typefaces": _app("shared/parsers/altium-typefaces", "sexpr", "typeface-reader"),
     "typeface-reader": _app("shared/pdf-fonts/pdf-fonts", "base64"),
-    "pcb-import": _app("packages/import-export-altium/pcb-import", "altium-typefaces", "model", "pcb-pours", "altium-rules", "board-shape-sources", "stackup", "altium-ids"),
+    "pcb-import": _app("packages/import-export-altium/pcb-import", "altium-records", "altium-typefaces", "model", "pcb-pours", "altium-rules", "board-shape-sources", "stackup", "altium-ids"),
     "altium-io": _app("packages/import-export-altium/io", "model", "cfb", "source-file", "sexpr", "sch-import", "pcb-import", "library-import-altium"),
     "library-import-altium": _app("packages/import-export-altium/library-import-altium", "library-pairing"),  # SchLib + PcbLib pairs into components
     "release-preview": _app("shell/project-io-staging/release-preview"),
@@ -1056,7 +1059,9 @@ class BoardRunner:
         modules = translator_modules(entries, direction) + tuple(notebook_modules)
         if imported:
             modules += ("import-export",)
-        if direction == "export" and translator in ("kicad", "altium") and options.get("pageMode") == "frames":
+        is_lib_export = ((translator == "altium" and options.get("scope") in ("schlib", "pcblib", "libraries")) or
+                         (translator == "kicad" and options.get("scope") in ("kicad-sym", "kicad-mod", "symlib", "modlib", "libraries")))
+        if direction == "export" and translator in ("kicad", "altium") and options.get("pageMode") == "frames" and not is_lib_export:
             modules += ("frame-conversion",)
         request = {"op": "translate", "args": {"direction": direction, "translator": translator, "options": options, "imported": imported}}
         return self._translate(request, modules, body, timeout, memory, companion, output, cancel_event)

@@ -1,11 +1,5 @@
-/* Thermal Analysis dialog (packages/thermal/thermal-view.js). Uses shared .ui-split-dialog / .ui-split-workspace primitives. */
-.thm-dialog.ui-dialog {
-  --ui-dialog-width:min(920px,calc(100vw - 32px));
-  --ui-dialog-max-height:min(86vh,740px);
-  --ui-workspace-side:410px;
-  --ui-dock-width:440px;
-  z-index:var(--z-popover);
-}
+/* Thermal Analysis (packages/thermal/thermal-view.js). Hosted on WaffleToolSurface using .ui-split-dialog / .ui-split-workspace. */
+.thermal-dialog {--ui-workspace-side:410px}
 .thm-form .ui-prop-row {grid-template-columns:96px minmax(0,1fr);align-items:center;min-block-size:var(--field-height);padding-block:0}
 .thm-checks {display:flex;flex-direction:column;gap:var(--s-2)}
 .thm-checks .ui-checkbox-row {min-block-size:var(--ctl-h);font-size:var(--fs-12)}
@@ -43,5 +37,18 @@
 .thm-status[data-kind=error] {color:var(--error)}
 .thm-status[data-kind=warn] {color:var(--warning)}
 .thm-status[data-kind=ok] {color:var(--success)}
-.thm-dialog[data-docked=true] .thm-stats {--ui-stat-cols:2}
-.thm-dialog[data-docked=true] .thm-canvas {block-size:164px}
+@container ui-tool (max-width: 719px) {
+  .thm-stats {--ui-stat-cols:2}
+  .thm-canvas {block-size:164px}
+}
+
+@container ui-tool (max-width: 599px) {
+  .thm-two {grid-template-columns:minmax(0,1fr)}
+  .thermal-dialog > .ui-tool-foot {flex-wrap:wrap}
+  .thermal-dialog > .ui-tool-foot > .ui-split-foot-start {flex-wrap:wrap}
+}
+
+@container ui-tool (max-width: 419px) {
+  .thm-form .ui-prop-row,.thm-two .ui-prop-row {grid-template-columns:minmax(0,1fr)}
+  .thm-tbl-frame {overflow-x:auto}
+}
