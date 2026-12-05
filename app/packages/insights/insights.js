@@ -469,8 +469,9 @@ globalThis.WaffleInsights = (() => {
       let why = known ? null : !st ? "first" : !S || !outside ? "journal" : outsideMoved(outside, opts) ? "outside items" : "options";
       let full = !known, dirty = null, nets = null, boxes = null, kinds = null;
       const updates = [], edits = []; // applied to the indexes only when the run finishes, so an abandoned run leaves no trace
-      // Poured copper as this pass sees it, and what a refill changed since the last pass.
-      const pours = poursOf(doc), refill = known ? copperChange(st.pours, pours) : null;
+      // Poured copper as this pass sees it, and what a refill changed since the last pass. The journal
+      // counts every replacement of the regions; where it counted none, they are not read.
+      const refilled = !known || outside.pours, pours = refilled ? poursOf(doc) : st.pours, refill = known && refilled ? copperChange(st.pours, pours) : null;
       if (known) {
         dirty = new Set(); nets = new Set(); boxes = []; kinds = new Set();
         if (S.objects.size > Math.max(400, doc.items.length * .25)) { full = true; why = "large edit"; }

@@ -354,6 +354,18 @@ await test("what changed outside the items is named", () => {
   }
   assert.deepEqual(after(() => { doc.pcbDrawing = {pours: []}; }), {...quiet, keys: ["pcbDrawing"], any: true});
   assert.deepEqual(after(() => { doc.pcbDrawing.pours = [{id: "r1", polygon: "x", layer: "Top", net: "N0", data: "0"}]; }), {...quiet, pours: true}, "a refill alone is not an outside change");
+  // A refill after a summary of the same range was made: the next summary of that range says so,
+  // and its cursor is past it.
+  {
+    const quietly = E.of(doc, c, env);
+    assert.equal(quietly.outside.pours, false); assert.equal(quietly.objects.size, 0);
+    doc.pcbDrawing.pours = [{id: "r2", polygon: "x", layer: "Top", net: "N0", data: "1"}]; U.touch(project); U.sync(project);
+    const refilled = E.of(doc, c, env);
+    assert.notEqual(refilled, quietly); assert.equal(refilled.outside.pours, true); assert.equal(refilled.outside.any, false);
+    assert.equal(E.of(doc, c, env), refilled, "asked again, the same summary");
+    assert.equal(E.of(doc, refilled.cursor, env).outside.pours, false, "a reader past the refill");
+    c = refilled.cursor;
+  }
   // A bare journal position cannot say.
   assert.equal(E.of(doc, c.seq, env).outside, null);
 });

@@ -237,7 +237,9 @@ globalThis.WaffleEditSummary = (() => {
     if (!list) memo.set(doc, list = []);
     // A reader that gives no definitions reads no boxes, and shares a summary made with any.
     const any = env.defs === undefined;
-    const hit = list.find(e => e.store === store && e.project === project && (any || e.defs === defs) && e.from === since && e.to === to && e.stamp === stamp?.text && e.before === before?.text);
+    // (A refill moves neither the position nor a stamp's text, only its count of poured regions.)
+    const hit = list.find(e => e.store === store && e.project === project && (any || e.defs === defs) && e.from === since && e.to === to && e.stamp === stamp?.text && e.before === before?.text &&
+      e.pours === stamp?.pours && e.poursBefore === before?.pours);
     if (hit) { stats.shared++; return hit.summary; }
     const read = store.recordedSides(doc, since, env.limit ?? 8192);
     if (!read?.sides || read.seq !== to) return null;
@@ -303,7 +305,7 @@ globalThis.WaffleEditSummary = (() => {
         return touched.get(key);
       }
     };
-    list.unshift({store, project, defs, from: since, to, stamp: stamp?.text, before: before?.text, summary});
+    list.unshift({store, project, defs, from: since, to, stamp: stamp?.text, before: before?.text, pours: stamp?.pours, poursBefore: before?.pours, summary});
     if (list.length > KEEP) list.length = KEEP;
     return summary;
   }
