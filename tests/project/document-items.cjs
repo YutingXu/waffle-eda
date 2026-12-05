@@ -32,6 +32,13 @@ function compare() {
   assert.deepEqual(new Map([...view.counts].filter(([,n]) => n > 0)), expected);
   assert.deepEqual(view.byId, matches);
   assert.deepEqual(view.components, board.items.filter(item => item.kind === "part"));
+  // named: the ids of the items that bear a designator or a name, by it.
+  const named = new Map();
+  for (const item of board.items) for (const label of [item.ref, item.name]) if (typeof label === "string" && label) {
+    if (!named.has(label)) named.set(label, new Set());
+    named.get(label).add(item.id);
+  }
+  assert.deepEqual(new Map([...view.named].map(([label, ids]) => [label, new Set(ids)])), named);
   return view;
 }
 function edit(fn, items = []) {
@@ -58,6 +65,14 @@ edit(() => { parts[1].ref = "R1X"; }, [parts[1]]);
 assert.notEqual(compare().components,beforePartEdit);
 step(-1); assert.equal(compare().components[1].ref,"R1");
 step(1); assert.equal(compare().components[1].ref,"R1X");
+// A name given, shared and taken away again.
+edit(() => { tracks[0].name = "R1X"; tracks[1].name = "Feed"; }, [tracks[0], tracks[1]]);
+assert.deepEqual([...compare().named.get("R1X")].sort(), [parts[1].id, tracks[0].id].sort());
+edit(() => { delete tracks[0].name; parts[1].ref = "R1Y"; }, [tracks[0], parts[1]]);
+assert.equal(compare().named.has("R1X"), false);
+step(-1); assert.equal(compare().named.get("R1X").size, 2);
+step(1); step(-1); step(-1); assert.equal(compare().named.has("Feed"), false);
+step(1); step(1); compare();
 assert.equal(visits,0,"part updates are journal patches through Undo and Redo");
 
 const addition = {id:"added",kind:"part",ref:"R0",def:"def",x:5,y:0};
@@ -71,9 +86,21 @@ edit(() => board.items.splice(2,0,board.items.pop()), [addition]);
 assert.equal(compare().components[2],addition,"middle insertion uses true document order");
 assert.equal(visits,board.items.length,"ambiguous reordering uses the full projection");
 visits = 0;
+// A replaced item list is in the journal like any other change.
 edit(() => { board.items = [...board.items]; }, [addition]);
 compare();
-assert.equal(visits,board.items.length,"replacing the item array uses the full projection");
+assert.equal(visits,0,"a new list of the same items in the same order changes nothing");
+const gone = tracks[7];
+edit(() => { board.items = board.items.filter(item => item !== gone); }, [gone]);
+assert.equal(compare().byId.has(gone.id),false);
+assert.equal(visits,0,"a filter that takes items out reads as their removal");
+step(-1); assert.equal(compare().byId.get(gone.id),gone);
+assert.equal(visits,board.items.length,"putting one back in the middle uses the full projection");
+visits = 0;
+edit(() => { board.items = [...board.items.slice(1), board.items[0]]; }, []);
+compare();
+assert.equal(visits,board.items.length,"a new list in another order uses the full projection");
+visits = 0;
 U.touch(project, {doc:board, items:[parts[0]]});
 assert.equal(U.documentItems(board,project),null,"the committed projection is withheld while an edit is unrecorded");
 U.record(project);

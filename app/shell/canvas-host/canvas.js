@@ -35,23 +35,53 @@ globalThis.WaffleCanvas = (() => {
   const layerSide=(l,flip)=>/^bottom/i.test(l)?"Bottom":/^top/i.test(l)||l==="Silk"?"Top":flip?"Bottom":"Top";
   const boardVisible=(i,opts)=>i.kind==="part" || PCB.visible(boardLayer(i),i,opts);
   const mayHaveViaMark=i=>i.kind==="via" && (i.backdrill || i.ipc4761 && i.ipc4761!=="none");
-  function routingLayers(doc,defs) {
-    const names=new Set(["Top","Bottom"]),footprints=new Set();
+  // The copper layers an object names; for a part, those its footprint names too.
+  // memo: footprint -> names, for one reading of a board or for as long as the library stands.
+  function copperNames(item,doc,defs,add,memo) {
+    for(const name of [item.layer,item.fromLayer,item.toLayer])if(copperIndex(name)>=0)add(name);
+    if(item.kind!=="part")return;
+    const fp=getDef(defs,item,doc)?.footprint;
+    if(!fp)return;
+    let names=memo.get(fp);
+    if(!names){
+      const found=new Set(),take=x=>{for(const name of [x.layer,x.fromLayer,x.toLayer])if(copperIndex(name)>=0)found.add(name);};
+      fp.pads?.forEach(take);fp.shapes?.forEach(take);
+      memo.set(fp,names=[...found]);
+    }
+    for(const name of names)add(name);
+  }
+  let copperTally=null,footprintCopper=new WeakMap(),footprintCopperAt,summaryAsked=false;
+  // A change outside the items that can change what a part's footprint names: the library, and the
+  // layer stack (a mirrored footprint is read against the board's inner layers, pcb-appearance.js).
+  const changesFootprints=o=>o.library||o.keys.has("stackup")||o.keys.has("*");
+  const copperLists=new WeakMap();
+  // env ({project}): the document is the editor's own. Its layers are then kept from edit to edit by
+  // the change summary (edit-summary.js) and the board is not read again after each one.
+  function routingLayers(doc,defs,env) {
+    const E=env&&globalThis.WaffleEditSummary;
+    let state=null;
+    if(E){
+      const library=globalThis.WaffleUndoStore?.libraryVersion?.();
+      if(library!==footprintCopperAt){footprintCopper=new WeakMap();footprintCopperAt=library;}
+      copperTally??=E.tally({keys:(item,d,f,count)=>copperNames(item,d,f,count,footprintCopper),outside:changesFootprints});
+      state=copperTally.read(doc,{defs,project:env.project});
+      // The same list for as long as the board uses the same layers: a reader sees by it that nothing moved.
+      // (A changed layer stack starts the tally again, changesFootprints.)
+      const kept=state.kept&&copperLists.get(doc);
+      if(kept&&kept.state===state&&kept.version===state.version)return kept.list;
+    }
+    const names=new Set(["Top","Bottom"]),add=name=>names.add(name);
     // A stored layer stack lists every copper layer, used or not.
     for(const key of globalThis.WaffleStackup?.stored(doc)?.layers.map(l=>l.key).filter(Boolean)||[])names.add(key);
-    function collect(item) {
-      for(const name of [item.layer,item.fromLayer,item.toLayer])if(copperIndex(name)>=0)names.add(name);
+    if(state)for(const name of state.counts.keys())names.add(name);
+    else{
+      if(env&&!summaryAsked){summaryAsked=true;globalThis.WaffleLazy?.need?.("WaffleEditSummary")?.catch?.(()=>{});}
+      const memo=new Map();
+      for(const item of doc.items)copperNames(item,doc,defs,add,memo);
     }
-    for(const item of doc.items){
-      collect(item);
-      if(item.kind==="part"&&!footprints.has(item.def)){
-        footprints.add(item.def);
-        const fp=getDef(defs,item,doc)?.footprint;
-        fp?.pads?.forEach(collect);
-        fp?.shapes?.forEach(collect);
-      }
-    }
-    return [...names].sort((a,b)=>copperIndex(a)-copperIndex(b));
+    const list=[...names].sort((a,b)=>copperIndex(a)-copperIndex(b));
+    if(state?.kept)copperLists.set(doc,{state,version:state.version,list});else if(state)copperLists.delete(doc);
+    return list;
   }
   function canContact(item,parent,opts) {
     const declared=layerOf(parent,item);

@@ -69,7 +69,8 @@ globalThis.WaffleShell = (() => {
   function describeCanvas() {
     const host = globalThis.WaffleNavHost;
     if (!host || !inspector) return;
-    const design = host.doc(), ids = host.selection(), selected = ids.length === 1 ? design.items.find(i => i.id === ids[0]) : null;
+    // The one selected object, by the journal's index of the document (host.selectedItems), not by going through the list.
+    const design = host.doc(), ids = host.selection(), selected = ids.length === 1 ? (host.selectedItems ? host.selectedItems()[0] : design.items.find(i => i.id === ids[0])) ?? null : null;
     let summary = "No objects selected.";
     if (ids.length > 1) {
       const section = inspector.querySelector(":scope > .inspect-section:not(.pcb-edit-filter-section)");
@@ -119,6 +120,8 @@ globalThis.WaffleShell = (() => {
     describeCanvas();
   }
   globalThis.WaffleNavHost?.on("panes", describeCanvas);
+  // Properties took another object without rebuilding its sections (editor.js showForm).
+  globalThis.WaffleNavHost?.on("properties", describeCanvas);
   if (inspector && typeof MutationObserver !== "undefined") {
     new MutationObserver(decorateInspector).observe(inspector, { childList: true });
     decorateInspector();

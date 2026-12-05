@@ -366,8 +366,18 @@ globalThis.WafflePCBDraw = (() => {
     if (dim.type === "linear") dim.offset = r6((dim.offset || 0) + (dim.dir === "v" ? delta[0] : delta[1]));
     else if (dim.type === "aligned") { const n = normalOf(a[0], a[1]); dim.offset = r6((dim.offset || 0) + delta[0] * n[0] + delta[1] * n[1]); }
   }
-  function syncDimensions(doc) {
-    const dims = doc.items.filter(i => i.dimension && (i.dimension.refs || i.dimension.circle));
+  // env ({project}): the document is the editor's own. Whether it has any associative dimension is
+  // then kept from edit to edit by the change summary (edit-summary.js), and a board without one is
+  // not read after each edit to find that out.
+  const associative = i => !!(i.dimension && (i.dimension.refs || i.dimension.circle));
+  let dimensionTally = null;
+  function syncDimensions(doc, env) {
+    const E = env && globalThis.WaffleEditSummary;
+    if (E) {
+      dimensionTally ??= E.tally({keys: (item, d, f, add) => { if (associative(item)) add("associative"); }, outside: () => false});
+      if (!dimensionTally.read(doc, env).counts.has("associative")) return 0;
+    }
+    const dims = doc.items.filter(associative);
     if (!dims.length) return 0;
     const byId = new Map(doc.items.map(i => [i.id, i]));
     let n = 0;
@@ -2097,6 +2107,9 @@ globalThis.WafflePCBDraw = (() => {
       if (editable(item)) sec.append(el("p", "Drag vertex handles on the canvas to reshape.", "pcbdraw-hint"));
       return;
     }
+    // Nothing here is this object's. The form then serves another object that brings nothing here either
+    // (Properties in editor.js, showForm).
+    if (item.kind !== "graphic" && !arc) H.ui?.rebinds?.({free: "*", can: next => !(next.arc === true || A().pathArc(next)) && !isKeepout(next), to() {}});
     if (item.kind !== "graphic") return;
     if (item.dimension) {
       const dim = item.dimension, g = dimensionGeometry(item, {units: displayUnits()});
@@ -2258,7 +2271,7 @@ globalThis.WafflePCBDraw = (() => {
     installed = true;
     host.addRenderer(render);
     host.on("change", () => {
-      try { const d = H.doc(); if (d.kind === "pcb" && syncDimensions(d)) { H.view()?.invalidate?.(d); } } catch {}
+      try { const d = H.doc(); if (d.kind === "pcb" && syncDimensions(d, {project: H.project()})) { H.view()?.invalidate?.(d); } } catch {}
     });
     host.on("selection", () => { hover = null; });
     host.on("layer", () => { prefs.line.layer = null; prefs.copper.layer = null; prefs.cutout.layer = null; });

@@ -290,13 +290,14 @@ async function canvasContextMenu(page) {
       await nextPaint();
       await nextPaint();
       const h = WaffleNavHost, v = h.view(), panel = document.getElementById("inspector");
-      const render = v.render, content = panel.firstElementChild;
+      // (The selection filter section is one node across builds; the section after it is built each time.)
+      const built = () => panel.querySelector(":scope > .inspect-section:not(.pcb-edit-filter-section)"), render = v.render, content = built();
       let draws = 0;
       v.render = (...args) => {draws++; return render.apply(v, args);};
       window.menuFirstFrame = new Promise(resolve => {
         document.addEventListener("contextmenu", async () => {
           await nextPaint();
-          const first = {draws, selection:h.selection(), rebuilt:content !== panel.firstElementChild};
+          const first = {draws, selection:h.selection(), rebuilt:content !== built()};
           await nextPaint();
           v.render = render;
           resolve({...first, finalDraws:draws});

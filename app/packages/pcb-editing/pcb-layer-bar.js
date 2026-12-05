@@ -3,7 +3,7 @@
 // The active board's copper tabs, layer visibility and named sets.
 globalThis.WafflePCBLayerBar = (() => {
   const groupSize = 16;
-  let group = "auto", cachedLayers, renderedDoc, menuTrigger;
+  let group = "auto", renderedDoc, menuTrigger;
   globalThis.WaffleI18n?.define({
     "pcb_layers.display": "Layer display · {mode}",
     "pcb_layers.all": "All layers",
@@ -30,25 +30,57 @@ globalThis.WafflePCBLayerBar = (() => {
     return typeof name === "string" && name ? name : WafflePCBAppearance.name(key);
   }
 
+  // The layers outside the copper stack that an object names; for a part, those of its footprint.
+  function otherNames(item, defs, add, memo) {
+    const other = layer => layer && WafflePCBAppearance.index(layer) < 0;
+    if (other(item.layer)) add(item.layer);
+    if (item.kind !== "part") return;
+    const footprint = defs.get(item.def)?.footprint;
+    if (!footprint) return;
+    let names = memo.get(footprint);
+    if (!names) {
+      const found = new Set();
+      for (const shape of footprint.shapes || []) if (other(shape.layer)) found.add(shape.layer);
+      for (const pad of footprint.pads || []) if (other(pad.layer)) found.add(pad.layer);
+      memo.set(footprint, names = [...found]);
+    }
+    for (const name of names) add(name);
+  }
+  // The answer is kept under the board's list of objects, weakly: a closed project is not held by it. (A list
+  // that was replaced has no answer yet; the names are then read from the kept tally, not from the board.)
+  let layersOf = new WeakMap();
+  let otherTally = null, footprintOther = new WeakMap(), footprintOtherAt, summaryAsked = false;
   function otherLayers(host) {
     const doc = host.doc(), defs = host.defs(), revision = host.revision();
+    let cachedLayers = layersOf.get(doc.items), tallied = null;
     if (cachedLayers?.items === doc.items && cachedLayers.length === doc.items.length &&
         cachedLayers.defs === defs && cachedLayers.revision === revision) return cachedLayers.names;
-    const names = new Set(["Silk", "Multi", "Mechanical", "Keepout"]), footprints = new Set();
-    const add = layer => { if (layer && WafflePCBAppearance.index(layer) < 0) names.add(layer); };
-    for (const item of doc.items) {
-      add(item.layer);
-      if (item.kind === "part") footprints.add(defs.get(item.def)?.footprint);
-    }
-    for (const footprint of footprints) {
-      for (const shape of footprint?.shapes || []) add(shape.layer);
-      for (const pad of footprint?.pads || []) add(pad.layer);
+    const names = new Set(["Silk", "Multi", "Mechanical", "Keepout"]), E = globalThis.WaffleEditSummary;
+    if (E) {
+      // Kept from edit to edit by the change summary: the board is not read again after each one.
+      const library = globalThis.WaffleUndoStore?.libraryVersion?.();
+      if (library !== footprintOtherAt) { footprintOther = new WeakMap(); footprintOtherAt = library; }
+      otherTally ??= E.tally({keys: (item, d, f, add) => otherNames(item, f, add, footprintOther),
+        outside: o => o.library || o.keys.has("*")});
+      const state = otherTally.read(doc, {defs, project: host.project?.()});
+      if (state.kept && cachedLayers?.state === state && cachedLayers.version === state.version) {
+        cachedLayers.items = doc.items; cachedLayers.length = doc.items.length; cachedLayers.defs = defs; cachedLayers.revision = revision;
+        return cachedLayers.names;
+      }
+      for (const name of state.counts.keys()) names.add(name);
+      tallied = state;
+    } else {
+      if (!summaryAsked) { summaryAsked = true; globalThis.WaffleLazy?.need?.("WaffleEditSummary")?.catch?.(() => {}); }
+      const add = name => names.add(name), memo = new Map();
+      for (const item of doc.items) otherNames(item, defs, add, memo);
+      tallied = null;
     }
     const rank = key => /^Mechanical/.test(key) ? 0 : key === "Silk" ? 1 : key === "Bottom silk" ? 2 :
       /paste/i.test(key) ? 3 : /mask|solder/i.test(key) ? 4 : /drill/i.test(key) ? 5 :
       /keep/i.test(key) ? 6 : key === "Multi" ? 8 : 7;
-    cachedLayers = {items:doc.items, length:doc.items.length, defs, revision,
+    cachedLayers = {items:doc.items, length:doc.items.length, defs, revision, state: tallied, version: tallied?.version,
       names:[...names].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b, undefined, {numeric:true}))};
+    layersOf.set(doc.items, cachedLayers);
     return cachedLayers.names;
   }
 
@@ -239,7 +271,7 @@ globalThis.WafflePCBLayerBar = (() => {
     }
   }
   function release(bar) {
-    cachedLayers = renderedDoc = undefined;
+    layersOf = new WeakMap(); renderedDoc = undefined;
     if (menuTrigger?.getAttribute("aria-expanded") === "true") globalThis.WaffleContextMenu?.close(false, true);
     if (bar) {
       bar.replaceChildren();

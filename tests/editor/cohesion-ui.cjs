@@ -105,7 +105,7 @@ async function run() {
     assert.equal(form.getAttribute("role"), "region");
     assert.ok(form.querySelector('[aria-label="Comment"]'));
     assert.equal(globalThis.WaffleSchPlace.isOpen(), true);
-    H.select([]); // a Properties refresh replaces it
+    H.select([]); H.flushChrome(); // a Properties refresh replaces it (Properties is drawn when the task ends, or on request)
     assert.equal(globalThis.WaffleSchPlace.isOpen(), false);
     globalThis.WaffleSchPlace.closePopover();
   });

@@ -522,7 +522,7 @@ globalThis.WaffleSupportPlace = (() => {
   }
 
   // ------------------------------------------------------------------ editor UI (browser)
-  let H = null, card = null, session = null, inspectObs = null, cache = null;
+  let H = null, card = null, session = null, inspectObs = null;
   const hasDOM = () => typeof document !== "undefined" && !!document.createElement;
   const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
   const css = (name, fallback) => { try { return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback; } catch { return fallback; } };
@@ -666,20 +666,51 @@ globalThis.WaffleSupportPlace = (() => {
     ok.focus({preventScroll: true});
   }
   // Properties panel: the association of the selected part, and a way to change it.
-  function roleOf(board, id) {
-    const rev = H.revision?.();
-    if (!cache || cache.rev !== rev || cache.board !== board) {
-      let a = null; try { a = associate(H.project(), board, {termination: prefsOf(board).termination}); } catch { a = {roles: [], model: null}; }
-      cache = {rev, board, a, by: new Map(a.roles.map(r => [r.id, r]))};
+  // The roles follow the parts (what each is, its nets, value and link), the schematic, the library and the
+  // board's own overrides, and not where a part stands. They are worked out once, and again only after an
+  // edit that the change summary (edit-summary.js) shows to have changed one of those: a part that only
+  // moved or turned leaves them standing. Without the summary, any revision works them out again.
+  const PLACED = new Set(["x", "y", "angle"]);
+  function placedOnly(a, b) {
+    for (const k in a) if (!(k in b)) return false;
+    for (const k in b) {
+      if (!(k in a)) return false;
+      const u = a[k], v = b[k];
+      if (u === v || PLACED.has(k) && typeof u === "number" && typeof v === "number") continue;
+      if (!(u && v && typeof u === "object" && typeof v === "object" && JSON.stringify(u) === JSON.stringify(v))) return false;
     }
-    return cache;
+    return true;
+  }
+  // Kept under the board they are of, weakly: a closed project is not held by them.
+  const rolesOf = new WeakMap();
+  function rolesStand(board, project) {
+    const E = globalThis.WaffleEditSummary, c = rolesOf.get(board);
+    if (!c || c.project !== project) return false;
+    if (!E || !c.cursor) return !c.cursor && c.rev === H.revision?.();
+    const S = E.of(board, c.cursor, {project, defs: H.defs?.()});
+    if (!S?.outside || S.outside.any) return false;
+    for (const x of S.objects.values()) {
+      if (x.was?.kind !== "part" && x.now?.kind !== "part") continue;
+      if (!x.was || !x.now || !placedOnly(x.was.item, x.now.item)) return false;
+    }
+    c.cursor = S.cursor;
+    return true;
+  }
+  function roleOf(board, id) {
+    const project = H.project();
+    if (!rolesStand(board, project)) {
+      let a = null; try { a = associate(project, board, {termination: prefsOf(board).termination}); } catch { a = {roles: [], model: null}; }
+      const cursor = globalThis.WaffleEditSummary?.cursor?.(board, {project, defs: H.defs?.()});
+      rolesOf.set(board, {rev: H.revision?.(), project, a, by: new Map(a.roles.map(r => [r.id, r])), cursor: cursor?.stamp ? cursor : null});
+    }
+    return rolesOf.get(board);
   }
   function decorate() {
     const panel = document.getElementById("inspector"), board = H.doc();
     if (!panel || board?.kind !== "pcb" || panel.querySelector(".spc-section")) return;
     const sel = H.selection();
     if (sel.length !== 1) return;
-    const item = board.items.find(i => i.id === sel[0]);
+    const item = H.selectedItems ? H.selectedItems()[0] : board.items.find(i => i.id === sel[0]);
     if (item?.kind !== "part") return;
     const c = roleOf(board, item.id), r = c.by.get(item.id), part = c.a.model?.byId.get(item.id);
     if (!part || !(r || part.pads.length === 2 || part.type === "crystal" || part.type === "connector")) return;

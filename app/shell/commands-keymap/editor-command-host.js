@@ -52,7 +52,8 @@
         if (!insp) return;
         if (!enabled("datasheets")) { insp.querySelector("[data-butter-datasheet]")?.remove(); return; }
         const sel = host.selection?.() || [], d = host.doc?.(), p = host.project?.();
-        const item = sel.length === 1 ? d?.items?.find(i => i.id === sel[0] && i.kind === "part") : null;
+        const one = sel.length === 1 ? host.selectedItems ? host.selectedItems()[0] : d?.items?.find(i => i.id === sel[0]) : null;
+        const item = one?.kind === "part" ? one : null;
         if (!item) { insp.querySelector("[data-butter-datasheet]")?.remove(); return; }
         const sec = insp.querySelector(":scope > .inspect-section:not(.pcb-edit-filter-section)");
         const target = sec?.querySelector(":scope > .ui-collapse > .ui-collapse-content") || sec;

@@ -1229,7 +1229,8 @@ globalThis.WaffleUndoStore = (() => {
   function documentItems(doc, project, version = documentVersions(doc, project, true)) {
     if (!version) return null;
     let entry = itemProjections.get(doc);
-    if (!entry || entry.project !== project || entry.source !== doc.items || entry.version.floor !== version.floor || entry.version.seq > version.seq)
+    // (A replaced item list is in the journal like any other change: a filter reads as removals.)
+    if (!entry || entry.project !== project || entry.version.floor !== version.floor || entry.version.seq > version.seq)
       entry = null;
     if (entry?.version.items !== version.items) {
       const delta = entry && orderedItemChanges(doc, entry.version.seq, id => entry.byId.has(id));
@@ -1239,12 +1240,12 @@ globalThis.WaffleUndoStore = (() => {
         for (const id of delta.change.ids) if (entry.byId.has(id)) updateProjection(entry, id, delta.change.items.get(id));
         for (const item of delta.append) updateProjection(entry, item.id, item);
       } else {
-        entry = {project, source: doc.items, byId: new Map(), kinds: new Map(), counts: new Map(), parts: new Map(), components: null};
+        entry = {project, source: doc.items, byId: new Map(), kinds: new Map(), counts: new Map(), parts: new Map(), components: null, named: new Map(), labels: new Map()};
         for (const item of doc.items) updateProjection(entry, item.id, item);
         itemProjections.set(doc, entry);
       }
     }
-    entry.version = version;
+    entry.version = version; entry.source = doc.items;
     entry.components ??= [...entry.parts.values()];
     return entry;
   }
@@ -1256,16 +1257,21 @@ globalThis.WaffleUndoStore = (() => {
     }
     if (item) { entry.byId.set(id, item); entry.kinds.set(id, after); }
     else { entry.byId.delete(id); entry.kinds.delete(id); }
+    // named: the ids of the items that bear a designator or a name, by it (a rule scope that names a
+    // component is bound through it and not by reading the list).
+    const was = entry.labels.get(id), now = item ? [item.ref, item.name].filter(v => typeof v === "string" && v) : [];
+    if (was) for (const k of was) { const s = entry.named.get(k); if (s && s.delete(id) && !s.size) entry.named.delete(k); }
+    if (now.length) { entry.labels.set(id, now); for (const k of now) { let s = entry.named.get(k); if (!s) entry.named.set(k, s = new Set()); s.add(id); } }
+    else if (was) entry.labels.delete(id);
     if (after === "part") { entry.parts.set(id, item); entry.components = null; }
     else if (entry.parts.delete(id)) entry.components = null;
   }
-  // A collapsed board overview can survive an unchanged revision or a geometry-only track edit.
+  // A collapsed board overview survives every revision that leaves what it shows as it is. What it shows of
+  // the items (their counts, the class names) is among the caller's inputs: no edit is classified here.
   function trackOverview(doc, project, previous, inputs, reuse) {
     const v = documentVersions(doc, project); if (!v) return null;
-    const key = [doc, doc.items, project, v.floor, v.outer, v.library, v.project, v.parameters, v.assembly, ...inputs];
-    const keep = reuse && previous?.key?.every((value, i) => key[i] === value) &&
-      (previous.seq === v.seq || onlyRecordedItemUpdates(doc, previous.seq, (a, b) => a.kind === "track" &&
-        b.kind === a.kind && a.id === b.id && a.layer === b.layer && a.net === b.net));
+    const key = [doc, project, v.floor, v.outer, v.library, v.project, v.parameters, ...inputs];
+    const keep = !!reuse && previous?.key?.length === key.length && key.every((value, i) => previous.key[i] === value);
     return {key, seq: v.seq, keep};
   }
   // One record forward (dir 1) or backward (dir -1), on the live project and the shadow alike.

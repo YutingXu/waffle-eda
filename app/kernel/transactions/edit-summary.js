@@ -39,9 +39,13 @@
 // a summary that starts where another ended takes over what that one worked out, so an object
 // edited step after step (a drag) costs one reading of it per step.
 // A worker's mirror answers the same questions from the rows it replaced (design-worker.js).
+//
+//   T = WaffleEditSummary.tally({keys, outside})   a count of keys over a document's objects that
+//     the summaries keep up to date (see tally below): the layers, classes or nets a board uses,
+//     without reading the board after each edit.
 globalThis.WaffleEditSummary = (() => {
   const G = globalThis, A = () => G.Waffle;
-  const stats = {summaries: 0, shared: 0, sides: 0, carried: 0, parses: 0, boxes: 0, compiles: 0, scopeUpdates: 0, scans: 0};
+  const stats = {summaries: 0, shared: 0, sides: 0, carried: 0, parses: 0, boxes: 0, compiles: 0, scopeUpdates: 0, scans: 0, tallies: 0};
   const union = (a, b) => !a ? b : !b ? a : [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])];
   const grow = (b, d) => [b[0] - d, b[1] - d, b[2] + d, b[3] + d];
   const finite = b => !!b && b.length === 4 && b.every(Number.isFinite);
@@ -373,9 +377,54 @@ globalThis.WaffleEditSummary = (() => {
     }
     return out;
   }
+  // ---------------------------------------------------------------- tallies
+  // A count of keys over a document's objects, kept up to date from the summaries: for a reader
+  // that asks "which layers (classes, nets …) does this board use" after every edit, and would
+  // otherwise read the whole board to answer.
+  //   const T = WaffleEditSummary.tally({keys(item, doc, defs, add), outside(o)})
+  //     keys     calls add(key) for each key an object counts under
+  //     outside  given S.outside, says whether a change outside the items changes any object's
+  //              keys (default: any change does, a refill included)
+  //   T.read(doc, env) -> {counts: Map<key, count>, version, kept}
+  //     version  changes when a key enters or leaves the tally
+  //     kept     false when the journal could not be read: the counts come from reading the
+  //              board, and the next read reads it again
+  function tally(spec) {
+    const states = new WeakMap(), outside = spec.outside || (o => o.any || o.pours);
+    function read(doc, env = {}) {
+      const store = env.store || G.WaffleUndoStore, defs = env.defs ?? null, project = store ? projectOf(store, env) : null;
+      // (Another map of the same library gives the same keys: a library change is in S.outside.)
+      let st = states.get(doc);
+      if (st && (st.store !== store || st.project !== project)) st = null;
+      if (st) {
+        const S = of(doc, st.cursor, env);
+        if (S && S.outside && !outside(S.outside)) {
+          let moved = false;
+          const counts = st.counts;
+          const dec = k => { const n = counts.get(k) - 1; if (n > 0) counts.set(k, n); else { counts.delete(k); moved = true; } };
+          const inc = k => { const n = counts.get(k); if (n) counts.set(k, n + 1); else { counts.set(k, 1); moved = true; } };
+          // What the objects count under now, then what they counted under: a key that only moves
+          // from one object to another never leaves the tally on the way.
+          for (const o of S.objects.values()) if (o.now) spec.keys(o.now.item, doc, defs, inc);
+          for (const o of S.objects.values()) if (o.was) spec.keys(o.was.item, doc, defs, dec);
+          if (moved) st.version++;
+          st.cursor = S.cursor;
+          return st;
+        }
+      }
+      stats.tallies++;
+      const at = store ? cursor(doc, env) : null, counts = new Map();
+      const add = k => counts.set(k, (counts.get(k) || 0) + 1);
+      for (const item of doc.items || []) spec.keys(item, doc, defs, add);
+      const next = {counts, version: (states.get(doc)?.version || 0) + 1, cursor: at, store, project, kept: !!at?.stamp};
+      if (next.kept) states.set(doc, next); else states.delete(doc);
+      return next;
+    }
+    return {read, forget: doc => states.delete(doc)};
+  }
   function reset(doc) {
     if (doc) { memo.delete(doc); tables.delete(doc); compiledAt.delete(doc); coppers.delete(doc); }
     for (const k of Object.keys(stats)) stats[k] = 0;
   }
-  return Object.freeze({of, cursor, facts, netsOf, layersOf, box: boxOf, stats: () => ({...stats}), reset});
+  return Object.freeze({of, cursor, facts, netsOf, layersOf, box: boxOf, tally, stats: () => ({...stats}), reset});
 })();
