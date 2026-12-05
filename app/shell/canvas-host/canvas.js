@@ -707,6 +707,8 @@ globalThis.WaffleCanvas = (() => {
   }
   // Layers tied in PCB.order paint in the order met. Local paints share the full viewport's order.
   const boardOrder={force:null,last:null};
+  // More objects than this leaving at once rebuild the list of drawn objects in one pass.
+  const TAIL_MAX=32;
   function collectBoardLayers(items,doc,defs,scale,opts,pours,viewport,lod,orderOnly=false){
     const names=orderOnly?new Set():null, layers=orderOnly?null:new Map(), selectedParts=orderOnly?null:[];
     function bucket(layer){
@@ -1281,22 +1283,32 @@ globalThis.WaffleCanvas = (() => {
     }
     // complete: the changed list is exact without the undo journal's ids (a full scan compared every item
     // with its print, or the editor named the items it changed in place); structural changes need known ids.
-    function apply(changed,poursChanged=false,known=false,removed=[],complete=known,exact=false){
+    // tidy: the journal named every object that came or went, and no object it named moved in the list
+    // without changing (sync). Objects that came are then either at the end of the list, where every
+    // other object keeps its place and nothing else is read (tail), or the list is compared as before.
+    function apply(changed,poursChanged=false,known=false,removed=[],complete=known,exact=false,tidy=false){
       const c=cache,priorBounds=c.bounds;let box=null,shrinking=false,sizeDelta=0;
       const added=changed.filter(i=>c.byId.get(i.id)!==i),structural=!!(added.length || removed.length);
       if(!exact && c.preparation && (changed.length || removed.length))c.incrementalGeometry=true;
-      let appendOnly=true;
+      let appendOnly=true,tail=false;
       if(structural){
         if(!known){setCache();return;}
-        const gone=new Set(removed.map(r=>r.item)),fresh=new Set(added),before=c.all.filter(i=>!gone.has(i));
-        let pos=0,sawNew=false;
-        for(const i of c.doc.items){
-          if(fresh.has(i)){sawNew=true;continue;}
-          if(!c.boxes.has(i))continue;
-          if(before[pos++]!==i){setCache();return;}
-          if(sawNew)appendOnly=false;
+        const items=c.doc.items,fresh=new Set(added);
+        if(tidy && removed.length<=TAIL_MAX && c.length-removed.length+added.length===items.length){
+          tail=true;
+          for(let k=items.length-added.length;k<items.length;k++)if(!fresh.has(items[k])){tail=false;break;}
         }
-        if(pos!==before.length){setCache();return;}
+        if(!tail){
+          const gone=new Set(removed.map(r=>r.item)),before=c.all.filter(i=>!gone.has(i));
+          let pos=0,sawNew=false;
+          for(const i of items){
+            if(fresh.has(i)){sawNew=true;continue;}
+            if(!c.boxes.has(i))continue;
+            if(before[pos++]!==i){setCache();return;}
+            if(sawNew)appendOnly=false;
+          }
+          if(pos!==before.length){setCache();return;}
+        }
         for(const {id,item} of removed){
           const old=c.boxes.get(item);if(old)box=box?union(box,old):old.slice();
           c.index?.remove(item);if(c.lod)batches.remove(c.lod,item);
@@ -1338,7 +1350,20 @@ globalThis.WaffleCanvas = (() => {
         }
         if(c.bounds && !samePrint(priorBounds,c.bounds))c.lod=null;
       }
-      if(structural){c.length=c.doc.items.length;c.all=c.doc.items.filter(i=>c.boxes.has(i));c.index?.reorder(c.doc.items);
+      if(structural){
+        if(tail){
+          // The list of drawn objects loses what went and gains what came, at its end. In the index an
+          // object's rank only orders it among the others: what went leaves a gap, what came ranks last.
+          for(const {item} of removed){const k=c.all.indexOf(item);if(k>=0)c.all.splice(k,1);}
+          let rank=Math.max(c.rank||0,c.length);
+          for(let k=c.doc.items.length-added.length;k<c.doc.items.length;k++){
+            const i=c.doc.items[k];
+            if(c.boxes.has(i)){c.all.push(i);c.index?.insert(i,rank);}
+            rank++;
+          }
+          c.rank=rank;
+        }else{c.all=c.doc.items.filter(i=>c.boxes.has(i));c.index?.reorder(c.doc.items);}
+        c.length=c.doc.items.length;
         if(c.preparation)c.preparation={next:0,index:null};}
       if(SCH?.isInfinite(c.doc) && (changed.length || removed.length)){
         if(structural || !c.extents)c.extents=extentTree(c.boxes);
@@ -1397,14 +1422,16 @@ globalThis.WaffleCanvas = (() => {
           const changed=[],removed=[];
           if(known)for(const id of changes.ids){const prior=cache.byId.get(id);if(prior && prior!==changes.items.get(id))removed.push({id,item:prior});}
           const all=cache.all, allHaveBounds=all.length===doc.items.length;
-          let at=0,reordered=false;
+          // tidy: every object the journal names changed, came or went. One it names that reads as it
+          // did may have moved in the list (apply then compares the list).
+          let at=0,reordered=false,tidy=known;
           for(const i of known?changes.items.values():doc.items){
             if(!known && (allHaveBounds || cache.boxes.has(i)) && all[at++]!==i){reordered=true;break;}
-            if(!unchanged(i,cache.prints.get(i)))changed.push(i);
+            if(!unchanged(i,cache.prints.get(i)))changed.push(i);else tidy=false;
           }
           if(reordered)rebuild(doc,defs,lib,exactFallback);
           else{
-            if(changed.length || removed.length || poursChanged)apply(changed,poursChanged,known,removed,known || cache.length===doc.items.length,exactFallback);
+            if(changed.length || removed.length || poursChanged)apply(changed,poursChanged,known,removed,known || cache.length===doc.items.length,exactFallback,tidy);
             if(!cache)rebuild(doc,defs,lib,exactFallback);
           }
         }
