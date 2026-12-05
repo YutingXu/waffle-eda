@@ -277,7 +277,8 @@ globalThis.WaffleSignals = (() => {
   function versionKey(board, project, o) {
     const U = G.WaffleUndoStore;
     let v = null;
-    try { v = project && U?.documentVersions ? U.documentVersions(board, project) : null; } catch { v = null; }
+    // As the journal's records stand: Undo and Redo move them at once.
+    try { v = project && U?.documentVersions ? U.documentVersions(board, project, true) : null; } catch { v = null; }
     return v ? {seq: v.seq, floor: v.floor, library: v.library, key: "u:" + v.items + ":" + v.library} :
       {seq: null, key: o.revision != null ? "r:" + o.revision : null};
   }

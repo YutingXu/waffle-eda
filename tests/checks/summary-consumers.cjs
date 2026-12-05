@@ -142,7 +142,8 @@ const insightsState = st => ({nets: byKey(st.byNet), grid: byKey(st.grid), big: 
 const extrasState = st => ({members: byKey(st.members), grid: byKey(st.grid), big: sorted(st.big).join(","),
   items: sorted([...st.items].map(([id, e]) => id + " " + boxText(e.box))).join("\n")});
 const netlist = X => ({parts: sorted(X.parts.keys()).join(","), pins: sorted([...X.pinsOf].map(([net, l]) => net + " = " + sorted(l.map(e => e.id + "/" + e.pin)).join(","))).join("\n")});
-const QUERIES = ["IsTrack", "IsVia", "IsPad", "IsComponent", "InNet('N1')", "InNet('GND') And OnLayer('Top')", "Width > 0.25mm", "net", "net where name = \"N3\"", "pad where net.name = \"N2\""];
+const QUERIES = ["IsTrack", "IsVia", "IsPad", "IsComponent", "InNet('N1')", "InNet('GND') And OnLayer('Top')", "Width > 0.25mm", "net", "net where name = \"N3\"", "pad where net.name = \"N2\"",
+  "resistor", "capacitor", "pad where hasNet", "pad where pin.number = \"2\"", "part where value = \"1k\"", "IsPad And InNet('GND')", "object where component.designator = \"R3\"", "part where designator = \"U5\""];
 
 // script: the changes to make, in order, in place of random ones ((B, ed) → [[name, apply(ed, r)], …]).
 async function run(label, count, {seed, steps, checks, script}) {
@@ -246,6 +247,11 @@ async function signalCases() {
   ed.edit(() => { p.pinNets = {...p.pinNets, "1": p.pinNets["1"] === "N4" ? "N5" : "N4"}; }, {doc, items: [p]});
   assert.equal(SG.index(doc, ed.project), X); assert.equal(X.gen, gen2 + 1, "a pin's net is a change of it");
   assert.ok(X.pinsOf.get(p.pinNets["1"]).some(e => e.id === p.id));
+  // Undo and Redo are read from the journal like any edit: the index is neither rebuilt nor compared whole.
+  const before = X.gen;
+  assert.ok(ed.go(-1)); assert.equal(SG.index(doc, ed.project), X); assert.equal(X.gen, before + 1); assert.equal(X.loose, false, "Undo is read from the journal");
+  assert.ok(ed.go(1)); assert.equal(SG.index(doc, ed.project), X); assert.equal(X.gen, before + 2); assert.equal(X.loose, false);
+  assert.deepEqual(netlist(X), netlist(SG.index(A.clone(ed.project).documents[0], A.clone(ed.project))));
   // Not recorded yet: the journal has no position, and the parts are compared as they are.
   const q = doc.items.filter(i => i.kind === "part")[1], net = q.pinNets["2"] === "N0" ? "N1" : "N0";
   q.pinNets = {...q.pinNets, "2": net}; U.touch(ed.project, {doc, items: [q]});
@@ -285,6 +291,43 @@ async function editDuringWalk() {
   ed.edit(() => { late.net = "N1"; }, {doc, items: [late]});
   assert.equal(drain(e.update(ed.project, doc, defs, {store: U}, opts)).mode, "incremental", "and the one after reads the journal again");
 }
+// An edit of a part costs the query index that part: in every projection its rows are replaced and
+// the nets it stood under or stands under are read again, and nothing else is.
+async function partEdits() {
+  const B = board(rng(80), 3000), ed = editor(B.project), doc = B.doc, defs = new Map(B.project.library.map(d => [d.id, d]));
+  const DQ = WaffleDesignQuery, QI = WaffleDesignQueryIndex, parts = () => doc.items.filter(i => i.kind === "part");
+  const ctx = DQ.context(ed.project, doc, {defs, store: U}), plans = {};
+  for (const text of ["part", "pad", "object", "net", "track", "resistor"]) { const p = await DQ.prepare(text, ctx); assert.ok(p.ok, text); plans[text] = p.plan; }
+  // The projection of each kind, brought up to date: the rows it changed (null: built whole).
+  const changed = async text => { const index = await QI.documentIndex(ed.project, doc, ctx, plans[text], {project: ed.project, revision: U.recordedChanges(doc).seq, store: U}); assert.ok(!index.diagnostic, text); return index.changed; };
+  const answers = async () => { for (const text of ["IsComponent", "pad where hasNet", "net", "resistor", "pad where pin.number = \"2\"", "part where value = \"1k\""]) {
+    const got = await Q.runIndexed(ed.project, doc, text, {defs, store: U, revision: U.recordedChanges(doc).seq}), want = Q.run(ed.project, doc, text, {defs});
+    assert.deepEqual(sorted(got.ids), sorted(want.ids), text); assert.deepEqual(sorted(got.subs.map(x => x.id)), sorted(want.subs.map(x => x.id)), text); } };
+  for (const text of Object.keys(plans)) assert.equal(await changed(text), null, "the first projection of " + text + " reads the board");
+  const p = parts()[7], fresh = B.make.part(), gone = parts()[20];
+  const edits = [
+    ["moved", () => ed.edit(() => { p.x += 3; p.y -= 2; }, {doc, items: [p]})],
+    ["renamed", () => ed.edit(() => { p.ref = "R7001"; }, {doc, items: [p]})],
+    ["given another definition", () => ed.edit(() => { p.def = p.def === "std-r" ? "holes" : "std-r"; delete p.footprintName; }, {doc, items: [p]})],
+    ["given other pin nets", () => ed.edit(() => { p.pinNets = {"1": "ONLY-HERE", "2": "N2"}; }, {doc, items: [p]})],
+    ["added", () => ed.edit(() => { doc.items.push(fresh); }, {doc, items: [fresh]})],
+    ["removed", () => ed.edit(() => { doc.items.splice(doc.items.indexOf(gone), 1); }, {doc, items: [gone]})],
+    ["restored by Undo", () => ed.go(-1)]];
+  for (const [what, apply] of edits) {
+    apply();
+    for (const text of Object.keys(plans)) {
+      const rows = await changed(text);
+      assert.ok(rows, "a part " + what + ": the projection of " + text + " was built whole");
+      // The part and its pads, or the nets it stood under and stands under; the projection of tracks has nothing to change.
+      assert.ok(rows.size <= (text === "track" ? 0 : 8), "a part " + what + ": " + text + " changed " + rows.size + " rows");
+    }
+    await answers();
+  }
+  // What every projection depends on still rebuilds it: here the library.
+  ed.edit(pr => { pr.library.find(d => d.id === "two-fp").footprint.pads[0].w = 1.1; }, {library: true});
+  assert.equal(await changed("pad"), null, "a library edit rebuilds the projection");
+  await answers();
+}
 // The edited objects are read from the journal once, whichever reader comes first.
 async function oneReading() {
   const B = board(rng(78), 300), ed = editor(B.project), doc = B.doc, defs = new Map(B.project.library.map(d => [d.id, d]));
@@ -317,6 +360,7 @@ async function oneReading() {
   });
   await test("signals: a move is no change, and an unrecorded edit is taken up", signalCases);
   await test("an edit that lands while Design Insights walks the board", editDuringWalk);
+  await test("an edit of a part costs the query index that part", partEdits);
   await test("the edited objects are read once for every reader", oneReading);
   console.log(passed + " change summary reader tests passed");
 })().catch(e => { console.error(e); process.exitCode = 1; });

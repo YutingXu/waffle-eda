@@ -227,7 +227,7 @@ globalThis.WaffleDesignQueryIndex = (() => {
     if(denied)return denied;
     if(o.budget && now()>o.budget.deadline)return issue("budget","The query work budget was reached.",plan.source);
     const view=partition(project,doc,plan.kind,o.instanceId,o.authority),store=o.store || G.WaffleUndoStore;
-    const seq=store?.documentVersions?.(doc,project)?.seq;
+    const seq=store?.documentVersions?.(doc,project,true)?.seq;
     const prior=view.job;
     if(prior && prior.seq===seq && prior.revision===o.revision && prior.items===doc.items && prior.count===doc.items?.length &&
         prior.occurrence===ctx.occurrence) {
@@ -241,10 +241,16 @@ globalThis.WaffleDesignQueryIndex = (() => {
     try{return await job.promise;}finally{if(view.job===job)view.job=null;}
   }
   async function buildIndex(project,doc,ctx,plan,o,view,store) {
-    const version=store?.documentVersions?.(doc,project), seq=version?.seq;
+    // The journal's position and versions as its records stand, which Undo and Redo move at once
+    // (the store checks the project against them when idle, and records what it finds).
+    const version=store?.documentVersions?.(doc,project,true), seq=version?.seq;
     const derivedNets = ctx.derivedNets && view.mode==="net";
+    // What every row of a projection is read with: the list, the library, the document's own fields,
+    // parameters and the hierarchy instance. A change of one builds the projection whole. An edit of
+    // objects, parts included, changes the rows of those objects and the nets they stand under, which
+    // the journal's summary names below.
     const signature=[doc.items,doc.items?.length,project.library,store?.libraryVersion?.(),doc.kind,version?.outer,version?.parameters,
-      version?.assembly,ctx.occurrence,derivedNets ? store?.hierarchyVersion?.(project) ?? o.revision : undefined];
+      ctx.occurrence,derivedNets ? store?.hierarchyVersion?.(project) ?? o.revision : undefined];
     const sameSchema = view.signature && signature[0]===view.signature[0] && signature[2]===view.signature[2] &&
       signature[3]===view.signature[3] && signature[4]===view.signature[4] && signature.slice(5).every((v,i)=>v===view.signature[5+i]);
     if (view.cache && sameSchema && signature[1]===view.signature[1] &&
@@ -302,7 +308,7 @@ globalThis.WaffleDesignQueryIndex = (() => {
       }
     }
     const currentRevision=()=>doc.items===signature[0] && doc.items?.length===signature[1] &&
-      (seq==null || store.documentVersions(doc,project)?.seq===seq) && signature[3]===store?.libraryVersion?.();
+      (seq==null || store.documentVersions(doc,project,true)?.seq===seq) && signature[3]===store?.libraryVersion?.();
     const bad=current(o) || (!currentRevision() ? issue("stale","The design changed during indexing.") : null);
     if (bad || view.serial!==serial) {
       if(useDelta)view.cache=null;
