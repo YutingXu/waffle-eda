@@ -242,7 +242,8 @@ globalThis.WaffleInsightsUI = (() => {
   // The insights to show for a document: the engine's, without dismissed ones (re-read when the store changes).
   function current(d) {
     if (!d || !engine) return [];
-    const p = host.project(), s = p?.insights, K = G.WaffleChecks, sig = (s && typeof s === "object" ? Object.keys(s.dismissed || {}).join() + "|" + Object.keys(s.muted || {}).join() : "") + "|" + (K?.revision?.() ?? "");
+    // (What shadows a hint, not the store's revision: the list stands over a publication that changes no shadow, this panel's own included.)
+    const p = host.project(), s = p?.insights, K = G.WaffleChecks, sig = (s && typeof s === "object" ? Object.keys(s.dismissed || {}).join() + "|" + Object.keys(s.muted || {}).join() : "") + "|" + (K?.shadowVersion?.() ?? K?.revision?.() ?? "");
     const c = shown.get(d.id);
     if (c && c.sig === sig && c.project === p) return c.list;
     // A hint the rule or the fab already reports for the same object is left out (one check per question).

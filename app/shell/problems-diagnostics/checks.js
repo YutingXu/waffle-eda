@@ -294,7 +294,7 @@ globalThis.WaffleChecks = (() => {
 
   // ---------------------------------------------------------------- the live store
   const layers = new Map(), listeners = new Set();
-  let revision = 0, notifying = false;
+  let revision = 0, notifying = false, shadow = {read: false, set: null, version: 0};
   const performanceComponent = source => {
     switch (source) {
       case "drc": case "drc-waived": case "drc-net": case "pour-drc": case "drc-certs": return "drc";
@@ -318,6 +318,7 @@ globalThis.WaffleChecks = (() => {
     const component = performanceComponent(source);
     const span = component && G.WaffleDiagnostics?.performance?.begin(component, "publish");
     layers.set(k, {scope, source, raw: list, adapt, meta, list: null, at: Date.now()});
+    if (source !== "insights") shadow.read = false;
     revision++; notify();
     span?.end("completed");
     return true;
@@ -333,13 +334,13 @@ globalThis.WaffleChecks = (() => {
       if (l.scope !== "project" && !ids.has(l.scope)) { layers.delete(k); n++; continue; }
       if (l.source === "dfm" && l.meta?.version != null) { const d = p.documents.find(x => x.id === l.scope); if (docVersion(d, p) !== l.meta.version) { layers.delete(k); n++; } }
     }
-    if (n) { revision++; notify(); }
+    if (n) { shadow.read = false; revision++; notify(); }
   }
   function docVersion(d, p) { const v = d && G.WaffleUndoStore?.documentVersions?.(d, p); return v ? v.floor + "/" + v.items + "/" + v.outer : null; }
   function clear(scope, source) {
     let n = 0;
     for (const [k, l] of [...layers]) if ((scope == null || l.scope === scope) && (source == null || l.source === source)) { layers.delete(k); n++; }
-    if (n) { revision++; notify(); }
+    if (n) { shadow.read = false; revision++; notify(); }
     return n;
   }
   function listOf(l) {
@@ -373,21 +374,34 @@ globalThis.WaffleChecks = (() => {
     return out;
   }
   // A hint that a stricter finding of the same question already reports (insights-ui leaves its marker out).
-  let shadowCache = {rev: -1, set: null};
-  function shadowed(v) {
-    const m = MERGED_INTO.get(v?.check);
-    if (!m) return false;
-    if (shadowCache.rev !== revision) {
-      const set = new Set();
-      for (const x of violations({})) {
+  // What shadows a hint is read from every layer but the insights' own, and read again only after
+  // one of those layers was published or cleared (shadow.read). shadowVersion() changes when what
+  // was read differs from before: a reader of hints (insights-ui.js) keeps its list until then, so
+  // neither the insights' own publication nor a check that reports the same findings again costs it.
+  function shadows() {
+    if (shadow.read) return shadow.set;
+    const set = new Set();
+    for (const l of layers.values()) {
+      // (Waived board violations shadow nothing, as violations() leaves them out.)
+      if (l.source === "insights" || l.source === "drc-waived") continue;
+      for (const x of listOf(l)) {
         const check = mergedId(x.check);
         if (x.source === "insights" || !MERGES[check]) continue;
         if (check === ANNULAR_RING) set.add(mergeGroup(x, check));
         else for (const o of x.objects) set.add(check + "|" + o.id);
       }
-      shadowCache = {rev: revision, set};
     }
-    return m === ANNULAR_RING ? shadowCache.set.has(mergeGroup(v, m)) : v.objects.some(o => shadowCache.set.has(m + "|" + o.id));
+    const old = shadow.set;
+    let same = !!old && old.size === set.size;
+    if (same) for (const k of set) if (!old.has(k)) { same = false; break; }
+    if (same) shadow.read = true; else shadow = {read: true, set, version: shadow.version + 1};
+    return shadow.set;
+  }
+  function shadowed(v) {
+    const m = MERGED_INTO.get(v?.check);
+    if (!m) return false;
+    const set = shadows();
+    return m === ANNULAR_RING ? set.has(mergeGroup(v, m)) : v.objects.some(o => set.has(m + "|" + o.id));
   }
   function summary(f = {}) {
     const c = {fatal: 0, error: 0, warning: 0, hint: 0, total: 0, revision};
@@ -1132,7 +1146,7 @@ globalThis.WaffleChecks = (() => {
 
   return Object.freeze({register, check: lookup, checks: f => (syncInsights(), [...REG.values()]).filter(e => !f || (!f.source || e.source === f.source) && (!f.domain || e.domains.includes(f.domain))),
     title, checkId, keyOf, hash, adapters, MERGES, mergedId, merge, shadowed, fromDRC, fromERC, fromInsight, fromDFM, TIERS, DOMAINS, SEV_RANK,
-    publish, clear, violations, summary, problemReport, meta, sources, on, revision: () => revision,
+    publish, clear, violations, summary, problemReport, meta, sources, on, revision: () => revision, shadowVersion: () => (shadows(), shadow.version),
     scheduler, attach, compiled, live: () => ({...live, compiled: live.compiled.size}), liveSeverity, t, focus, inspect, navigable, checkDesign, publishDFM, headless});
 })();
 globalThis.WaffleNavCommon?.ready?.(h => globalThis.WaffleChecks.attach(h));
