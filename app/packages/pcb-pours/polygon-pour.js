@@ -6330,10 +6330,15 @@ globalThis.WafflePolygonPour=(()=>{
       if(sameInputs)m.environment[lengthModule]=environment[lengthModule];
     }
     if(sameInputs&&(m.rev===rev||version&&H===G.WaffleNavHost&&H.defs?.()===defs))return m.report;
-    // "stale": no report is made. True when the last one's stale verdict stands (staleStands), else false.
-    if(cachedOnly==="stale")return !!(sameBoard&&version&&m.environment[lengthModule]===environment[lengthModule])&&staleStands(m,doc,project,undo,version.seq);
+    // Whether the last report's stale verdict stands over the edits since (staleStands). The frame
+    // asks only that ("stale": no report is made). The live refill asks for a report after every
+    // edit ("live"): where the verdict stands, the board is not signed again to learn that it
+    // does not match, and the report signs only what each pour reads.
+    const stood=(cachedOnly==="stale"||cachedOnly==="live")&&!!(sameBoard&&version&&m.environment[lengthModule]===environment[lengthModule])&&
+      staleStands(m,doc,project,undo,version.seq);
+    if(cachedOnly==="stale")return stood;
 
-    if(cachedOnly)return null;
+    if(cachedOnly===true)return null;
     const context=project===options.project?options:{...options,project};
     const source=sourceMode(doc),evaluated=evaluatedPours(doc);
     const active=polygons(doc);
@@ -6352,7 +6357,7 @@ globalThis.WafflePolygonPour=(()=>{
       report.state="unknown";
       report.reason="source-fill";
     }else{
-      let matched;
+      let matched=stood?false:undefined;
       // The status read already walks the source items and, when stale, signs
       // the effective polygon inputs. Keep both results for this editor revision.
       const check=source&&environment&&version?{drawing:d,saved:doc.sourcePourSignature??d.sourceHatchSignature,revision:rev}:null;
@@ -6942,7 +6947,7 @@ globalThis.WafflePolygonPour=(()=>{
       // What stale() computes, in steps.
       sigs=yield* polygonSignatureSteps(doc,defs,{...options,keepBasis:b=>{basis=b;}},chunk);
       all=staleFromSignatures(doc,sigs);
-    }else all=stale(doc,defs,options);
+    }else all=inspectCopper(doc,defs,options,"live").stale.slice();
     const eligible=new Set(eligibleStale(doc,all));
     const ids=runnableStale(doc,defs,options,all,sigs,failed,id=>eligible.has(id));
     live.cache={doc,rev,defs,ids,all,runnable:true,basis:ids.length?basis:null};
@@ -7133,7 +7138,8 @@ globalThis.WafflePolygonPour=(()=>{
     if(live.running){live.again=true;return;}
     if(!doc||doc.kind!=="pcb"||!(doc.items||[]).some(i=>i.kind==="polygon"))return;
     const defs=H.defs(),project=H.project?.(),rev=H.revision(),t0=now();let main=0,steps=0;const slices=[];
-    if(sourceMode(doc)&&sourceMode(doc)!=="fill")adopt(doc,defs,{project},false);
+    // (Copper that stands as stale does not match its board: there is nothing to adopt, and the board is not signed to find that out.)
+    if(sourceMode(doc)&&sourceMode(doc)!=="fill"&&inspectCopper(doc,defs,{project},"stale")!==true)adopt(doc,defs,{project},false);
     const timed=(fn,what="step")=>{const t=now();try{return fn();}finally{const d=now()-t;main+=d;steps=Math.max(steps,d);slices.push([what,+d.toFixed(2)]);}};
     // Every main-thread step runs in its own idle slice and the job is dropped as soon as the
     // board changes (cancellable). The canvas keeps showing the last good copper meanwhile

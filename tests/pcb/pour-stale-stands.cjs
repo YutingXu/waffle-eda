@@ -68,37 +68,53 @@ function setup(extra, seed, imported = true) {
   // The state as the frame asks it, and as a report made afresh gives it (an option beyond the
   // project: such a report is neither kept nor read from the kept one).
   const shown = report => report.reason === "source-adoption" || report.state === "current" ? "source" : report.state === "none" ? "none" : "stale";
-  const fresh = () => shown(P.inspectCopper(doc, defs, {project, afresh: true}));
+  const afresh = () => P.inspectCopper(doc, defs, {project, afresh: true});
+  const fresh = () => shown(afresh());
+  // The report the live refill asks for after an edit: where the stale verdict stands, the board is not signed again.
+  const refill = () => P.inspectCopper(doc, defs, {project}, "live");
   // Whether the frame's answer made a report: one made for this position is then the kept one.
   const reported = () => !!P.inspectCopper(doc, defs, {}, true);
-  return {r, pick, doc, defs, project, ops, edit, fresh, reported, kept: () => P.displayState(doc, defs), kinds, bytes: () => JSON.stringify(project)};
+  return {r, pick, doc, defs, project, ops, edit, fresh, afresh, refill, shown, reported, kept: () => P.displayState(doc, defs), kinds, bytes: () => JSON.stringify(project)};
 }
 
-function run(extra, steps, seed, label, imported = true) {
-  const S = setup(extra, seed, imported), seen = new Set();
+// live: the refill's report is asked first at every step, as the live refill does after an edit.
+function run(extra, steps, seed, label, imported = true, live = false) {
+  const S = setup(extra, seed, imported), seen = new Set(), unread = new Set();
+  let apart = false;
   let stood = 0, reports = 0, stale = 0, unseen = 0, n = 0, before = null;
   const check = (name, step) => {
-    const want = S.fresh(), got = S.kept(), was = before;
+    const report = S.afresh(), want = S.shown(report), mine = live ? S.refill() : null, got = S.kept(), was = before;
     before = want;
+    if (mine && S.shown(mine) === want) {
+      // The pours the refill is to pour again are those of a report made afresh.
+      assert.deepEqual([[...mine.stale].sort(), [...mine.unpoured].sort(), [...mine.verified].sort()], [[...report.stale].sort(), [...report.unpoured].sort(), [...report.verified].sort()], label + ", " + name + ": the refill's report names the pours a fresh one names");
+      assert.equal(got, want, label + ", " + name + ": the frame reads the refill's report");
+    }
     n++; if (S.reported()) reports++; else stood++;
     const bytes = S.bytes(), known = seen.has(bytes);
     if (want !== "stale") seen.add(bytes); else stale++;
-    if (got === want) return;
+    if (got === want) { apart = false; return; }
+    // With the live refill no other report is made: a board it left as stale reads so until
+    // something outside the objects changes, over further edits of objects and when an undo returns to it.
+    if (live && (unread.has(bytes) || apart && step === "objects")) { assert.equal(got, "stale"); unread.add(bytes); apart = true; unseen++; return; }
     // The one difference allowed: an edit of objects gave a stale board the objects its copper was
     // made for, and the board is not, byte for byte with what surrounds it, any board a report
     // found not stale (the two cases shown below).
     assert.ok(imported && got === "stale" && was === "stale" && step === "objects", label + ", " + name + ": the kept state is " + got + ", a report made afresh says " + want);
     assert.ok(!known, label + ", " + name + ": a board a report found not stale reads as stale");
     unseen++;
-    // The next report that is made (the Pour Manager asks for one) puts the frame's answer right.
+    // With the live refill the copper that reads as stale is poured again. Without it, the next
+    // report that is made (the Pour Manager asks for one) puts the frame's answer right.
+    if (live) { unread.add(bytes); apart = true; return; }
     P.inspectCopper(S.doc, S.defs);
     assert.equal(S.kept(), want, label + ", " + name + ": after a report the frame agrees");
   };
   check("first");
   for (let k = 0; k < steps; k++) { const [name, apply] = S.pick(S.ops), step = S.edit(name, apply); if (step) check(name + " (step " + k + ")", step); }
-  console.log("ok - " + label + ": " + S.doc.items.length + " objects, " + n + " states equal a fresh report's (" + stale + " stale), " + stood + " without a report, " + reports + " with one, " + unseen + " put right by the next report");
+  console.log("ok - " + label + ": " + S.doc.items.length + " objects, " + n + " states equal a fresh report's (" + stale + " stale), " + stood + " without a report, " + reports + " with one, " + unseen + " stale where a fresh report was not (the cases shown at the end)");
   // Copper the engine poured is stale pour by pour: its state is asked of a report every time.
-  if (imported) assert.ok(stood > n * .3, label + ": the stale state stood without a report (" + stood + " of " + n + ")");
+  if (live) assert.equal(stood, 0, label + ": the refill made a report at every step");
+  else if (imported) assert.ok(stood > n * .3, label + ": the stale state stood without a report (" + stood + " of " + n + ")");
   else assert.equal(stood, 0, label + ": every state came from a report");
   assert.ok(stale < n && stale > 0, label + ": the board was stale at some steps and not at others");
   U.reset();
@@ -107,6 +123,9 @@ run(0, quick ? 150 : 600, 3, "small board");
 run(0, quick ? 150 : 600, 77, "small board, another seed");
 run(3000, quick ? 40 : 160, 5, "board of thousands");
 run(0, quick ? 150 : 500, 9, "copper the engine poured", false);
+run(0, quick ? 150 : 600, 14, "small board, with the live refill's report", true, true);
+run(3000, quick ? 40 : 120, 6, "board of thousands, with the live refill's report", true, true);
+run(0, quick ? 100 : 300, 15, "copper the engine poured, with the live refill's report", false, true);
 
 // What the kept state cannot see.
 {
