@@ -56,6 +56,9 @@ globalThis.WaffleSchAuthor = (() => {
   // ------------------------------------------------------------------ schematic
   function placePart(p, a) {
     const doc = documentOf(p, a.sheet, "schematic"), def = resolveDef(p, a.def);
+    const primary = def.mirrorOf ? p.library.find(d => d.id === def.mirrorOf) || def : def;
+    const obsolete = globalThis.WaffleLibraryStore?.isPlaceable ? !WaffleLibraryStore.isPlaceable(primary) : String(primary?.state || "").trim().toLowerCase() === "obsolete";
+    if (obsolete) fail(globalThis.WaffleLibraryStore?.obsoleteMessage ? WaffleLibraryStore.obsoleteMessage(primary) : (primary.name || primary.id) + " is marked obsolete and cannot be placed. Replace it with another component or change its lifecycle state.");
     if (!def.symbol) fail(def.name + " has no schematic symbol.");
     if (!num(a.x) || !num(a.y)) fail("Give the position as x and y in mm.");
     const parts = p.documents.flatMap(d => d.kind === "schematic" ? d.items.filter(i => i.kind === "part") : []);

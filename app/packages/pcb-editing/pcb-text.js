@@ -672,7 +672,7 @@ globalThis.WafflePCBText = (() => {
         {kind:"region",islands:[{outer:edges(poly.outer,true),holes:poly.holes.map(h=>edges(h,true))}]},metadata);
     }
     if(item.kind==="part"){
-      const def=partDef=PCB.readDefinition(defs,item.def,doc);
+      const def=partDef=PCB.readDefinition(defs,item.def,doc,item);
       if(!def?.footprint)return;
       for(const [i,shape] of (def.footprint.shapes||[]).entries())if(shape.kind==="text")
         emitText(shape,["shape",String(i)],PCB.shapeLayer(item,shape),"text",item);

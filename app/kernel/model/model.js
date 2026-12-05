@@ -413,24 +413,73 @@ globalThis.Waffle = (() => {
   function project(name, library = []) {
     return {format:"atrium",version:1,formatVersion:"1.5",name,library:clone(library),documents:[sheet("schematic","Schematic"),sheet("pcb","Board layout")],id:id()};
   }
-  const geometries = (def, kind) => kind === "pcb" ? def?.footprint : def?.symbol;
-  // Multi-gate symbols (symbol.parts > 1) and De Morgan views (symbol.alternate): a placed
-  // part shows gate item.part (default 1) in its normal or alternate (item.alt) drawing.
-  // Pins and shapes without a part (or part 0) belong to every gate; shape.alt true/false
-  // keeps a shape to one view. Other geometry is returned unchanged.
+  function footprintsOf(def) {
+    if (!def) return [];
+    const list = Array.isArray(def.footprints) ? def.footprints.filter(f => f && typeof f === "object") : [];
+    if (!list.length) return def.footprint ? [def.footprint] : [];
+    if (!def.footprint) return list;
+    const activeName = String(def.footprint.name || "").trim().toUpperCase();
+    const hasActive = list.some(f => String(f.name || "").trim().toUpperCase() === activeName);
+    return hasActive ? list : [def.footprint, ...list];
+  }
+  function resolveFootprint(def, item) {
+    if (!def) return null;
+    const want = typeof item === "string" ? item.trim() : typeof item?.footprintName === "string" ? item.footprintName.trim() : "";
+    const list = Array.isArray(def.footprints) ? def.footprints : null;
+    if (want) {
+      if (def.footprint && String(def.footprint.name || "").trim() === want) return def.footprint;
+      if (list?.length) {
+        const exact = list.find(f => f && f.name === want);
+        if (exact) return exact;
+        const u = want.toUpperCase();
+        if (def.footprint && String(def.footprint.name || "").trim().toUpperCase() === u) return def.footprint;
+        const ci = list.find(f => f && String(f.name || "").trim().toUpperCase() === u);
+        if (ci) return ci;
+      }
+      if (def.footprint && String(def.footprint.name || "").trim().toUpperCase() === want.toUpperCase()) return def.footprint;
+    }
+    if (def.footprint) return def.footprint;
+    if (list?.length) {
+      const active = typeof def.activeFootprint === "string" && def.activeFootprint.trim() || typeof def.footprintName === "string" && def.footprintName.trim();
+      if (active) {
+        const u = active.toUpperCase();
+        const hit = list.find(f => f && String(f.name || "").trim().toUpperCase() === u);
+        if (hit) return hit;
+      }
+      return list[0] || null;
+    }
+    return null;
+  }
+  const geometries = (def, kind, item) => kind === "pcb" ? resolveFootprint(def, item) : def?.symbol;
+  // Multi-gate symbols (symbol.parts > 1) and alternate display modes (symbol.displayModes /
+  // symbol.alternate): a placed part shows gate item.part (default 1) in display mode
+  // item.displayMode (or item.alt ? 1 : 0). Pins and shapes without a part (or part 0) belong to
+  // every gate; displayMode (or alt true/false) keeps a pin/shape to one view (null = all modes).
+  function displayModesOf(sym) {
+    if (Array.isArray(sym?.displayModes) && sym.displayModes.length) return sym.displayModes;
+    return sym?.alternate ? ["Normal", "De Morgan"] : ["Normal"];
+  }
+  function itemDisplayMode(x) {
+    if (Number.isInteger(x?.displayMode) && x.displayMode >= 0) return x.displayMode;
+    return x?.alt === true ? 1 : x?.alt === false ? 0 : null;
+  }
+  function partDisplayMode(item) {
+    if (Number.isInteger(item?.displayMode) && item.displayMode >= 0) return item.displayMode;
+    return item?.alt ? 1 : 0;
+  }
   let gateViews = new WeakMap(), gateVersion;
   function gate(g, item, count) {
     const parts = (typeof count === "number" ? (Number.isInteger(count) && count > 1 ? count : 0) : count ? (unitCount(count) || 0) : 0) || (Number.isInteger(g?.parts) && g.parts > 1 ? g.parts : 0);
-    if (!g || !(parts > 1 || g.alternate)) return g;
+    if (!g || !(parts > 1 || g.alternate || (Array.isArray(g.displayModes) && g.displayModes.length > 1))) return g;
     const store = globalThis.WaffleUndoStore, version = store?.libraryVersion?.();
     if (version !== gateVersion) { gateVersion = version; gateViews = new WeakMap(); }
-    const part = unitOf(item) || 1, alt = !!item?.alt, key = parts + ":" + part + (alt ? "a" : "n");
+    const part = unitOf(item) || 1, mode = partDisplayMode(item), key = parts + ":" + part + ":" + mode;
     let views = store?.unrecorded?.() ? new Map() : gateViews.get(g);
     if (!views) gateViews.set(g, views = new Map());
     let v = views.get(key);
     if (!v) {
       const inGate = x => !(parts > 1) || !(x.part > 0) || x.part === part;
-      const inView = x => x.alt == null || !!x.alt === alt;
+      const inView = x => { const m = itemDisplayMode(x); return m == null || m === mode; };
       v = {...g, pins:(g.pins || []).filter(p => inGate(p) && inView(p)), shapes:(g.shapes || []).filter(s => inGate(s) && inView(s))};
       views.set(key, v);
     }
@@ -471,22 +520,27 @@ globalThis.Waffle = (() => {
     }
     return {ref:s, unit:n > 1 ? 1 : null, explicit:false, letter:"", outOfRange:false};
   }
-  function padsForPin(def, pinNum) {
+  function pinMapFor(def, item) {
+    const fp = item !== undefined ? resolveFootprint(def, item) : def?.footprint;
+    if (fp && fp.pinMap && typeof fp.pinMap === "object") return fp.pinMap;
+    return (!fp || fp === def?.footprint) && def?.pinMap && typeof def.pinMap === "object" ? def.pinMap : null;
+  }
+  function padsForPin(def, pinNum, item) {
     const k = String(pinNum ?? "");
     if (!k) return [];
-    const map = def?.pinMap;
-    if (!map || typeof map !== "object" || !Object.hasOwn(map, k)) return [k];
+    const map = pinMapFor(def, item);
+    if (!map || !Object.hasOwn(map, k)) return [k];
     const mapped = map[k];
     if (Array.isArray(mapped)) return mapped.map(x => String(x ?? "")).filter(Boolean);
     return mapped != null && mapped !== "" ? [String(mapped)] : [];
   }
-  function pinForPad(def, padNum) {
+  function pinForPad(def, padNum, item) {
     const p = String(padNum ?? "");
     if (!p) return null;
-    const map = def?.pinMap;
-    if (map && typeof map === "object") {
+    const map = pinMapFor(def, item);
+    if (map) {
       for (const pin of Object.keys(map)) {
-        if (padsForPin(def, pin).includes(p)) return pin;
+        if (padsForPin(def, pin, item).includes(p)) return pin;
       }
       if (Object.hasOwn(map, p)) return null;
     }
@@ -566,14 +620,16 @@ globalThis.Waffle = (() => {
     return geometry;
   }
   function definitionGeometry(definition) {
-    const symbol = definition?.symbol, footprint = definition?.footprint;
+    const symbol = definition?.symbol, footprint = definition?.footprint, footprints = definition?.footprints;
     const pins = symbol?.pins, pads = footprint?.pads;
     const hasIdentity = terminal => terminal && Object.hasOwn(terminal, "nativeId");
     const symbolChanged = pins?.some(hasIdentity), footprintChanged = pads?.some(hasIdentity);
-    if (!symbolChanged && !footprintChanged) return definition;
+    const footprintsChanged = Array.isArray(footprints) && footprints.some(fp => fp?.pads?.some(hasIdentity));
+    if (!symbolChanged && !footprintChanged && !footprintsChanged) return definition;
     return {...definition,
       ...(symbolChanged && {symbol:{...symbol, pins:pins.map(terminalGeometry)}}),
-      ...(footprintChanged && {footprint:{...footprint, pads:pads.map(terminalGeometry)}})};
+      ...(footprintChanged && {footprint:{...footprint, pads:pads.map(terminalGeometry)}}),
+      ...(footprintsChanged && {footprints:footprints.map(fp => fp?.pads?.some(hasIdentity) ? {...fp, pads:fp.pads.map(terminalGeometry)} : fp)})};
   }
   const pcbMirror = (() => {
     const opposite={Top:"Bottom",Bottom:"Top",Silk:"Bottom silk","Bottom silk":"Silk","Top mask":"Bottom mask","Bottom mask":"Top mask",
@@ -663,7 +719,7 @@ globalThis.Waffle = (() => {
     return art;
   }
   function pins(item, def, kind) {
-    const g = gate(geometries(def, kind), item, kind === "pcb" ? 1 : def);
+    const g = gate(geometries(def, kind, item), item, kind === "pcb" ? 1 : def);
     return (g?.pins || g?.pads || []).map(p => ({...p,at:world([p.x,p.y],item)}));
   }
   function terminalId(owner, pin, number, occurrence) {
@@ -694,7 +750,7 @@ globalThis.Waffle = (() => {
     if (item.dimension && globalThis.WafflePCBDraw) return WafflePCBDraw.dimensionPoints(item);
     if (item.points) return item.points;
     if (item.kind === "part") {
-      const pts = symbolPoints(gate(geometries(def,kind),item,kind==="pcb"?1:def));
+      const pts = symbolPoints(gate(geometries(def,kind,item),item,kind==="pcb"?1:def));
       if (pts.length) return pts.map(p=>world(p,item));
     }
     if (item.kind === "pad" || item.kind === "via") return symbolPoints({pads:[{...item,w:item.w||item.diameter,h:item.h||item.diameter}]});
@@ -793,8 +849,9 @@ globalThis.Waffle = (() => {
     return base+n;
   }
   function instantiate(proj,def,p,angle=0,other=null) {
+    const fpName=other?.footprintName && footprintsOf(def).some(f=>String(f.name||"").trim().toUpperCase()===String(other.footprintName).trim().toUpperCase()) ? other.footprintName : null;
     return {id:id(),kind:"part",def:def.id,ref:other?.ref||nextRef(proj,def.prefix||"U"),value:other?.value??def.value??def.name,
-      link:other?.link||id(),x:p[0],y:p[1],angle,pinNets:{}};
+      link:other?.link||id(),x:p[0],y:p[1],angle,pinNets:{},...(fpName?{footprintName:fpName}:{})};
   }
   // Unnamed nets on Altium sheets get Altium's name, Net<designator>_<pin> of the lowest designator (NetC1_2), as in the PcbDoc.
   function autoNetName(doc,pins){if(doc?.netNaming!=="first-pin"&&!/\.schdoc$/i.test(doc?.sourceName||""))return "";let b=pins[0];for(const p of pins)if(p[0]<b[0]||p[0]===b[0]&&p[1]<b[1])b=p;return "Net"+b[0]+"_"+b[1];}
@@ -1608,7 +1665,7 @@ globalThis.Waffle = (() => {
       if(obj(v.padStack))for(const land of Object.values(v.padStack))cornerRatio(land?.roundrectRadiusRatio);
       if(v.tent!=null&&(!obj(v.tent)||[v.tent.top,v.tent.bottom].some(x=>x!=null&&typeof x!=="boolean")))invalid();
     }
-    function shape(s){if(!obj(s))invalid();if(s.schPaint!=null)schPaint(s.schPaint);if(s.width!=null&&(!xy(s.width)||s.width<0))invalid();if(s.alt!=null&&typeof s.alt!=="boolean")invalid();if(s.kind==="path"){points(s.points);if(!s.points.length)invalid();}
+    function shape(s){if(!obj(s))invalid();if(s.schPaint!=null)schPaint(s.schPaint);if(s.width!=null&&(!xy(s.width)||s.width<0))invalid();if(s.alt!=null&&typeof s.alt!=="boolean")invalid();if(s.displayMode!=null&&(!Number.isInteger(s.displayMode)||s.displayMode<0))invalid();if(s.kind==="path"){points(s.points);if(!s.points.length)invalid();}
       else if(s.kind==="circle"){pos(s);if(!xy(s.r)||s.r<=0)invalid();}
       else if(s.kind==="text"){pos(s);if(!str(s.text))invalid();}else invalid();}
     if(scoped){
@@ -1616,23 +1673,31 @@ globalThis.Waffle = (() => {
       for(const [d,items] of scoped)for(const i of items??d.items)if(i.kind==="part")needed.add(i.def);
       if(needed.size)for(const d of p.library){if(needed.delete(d.id))defs.set(d.id,d);if(!needed.size)break;}
     }
-    for(const d of scoped?[]:p.library){identity(d);defs.set(d.id,d);if(!str(d.name)||(!d.symbol&&!d.footprint))invalid();if(d.mirrorOf!=null&&!str(d.mirrorOf))invalid();
+    function* validateFootprint(fp){
+      if(!obj(fp)||!Array.isArray(fp.shapes)||!Array.isArray(fp.pads))invalid();
+      if(fp.name!=null&&!str(fp.name))invalid();
+      if(fp.pinMap!=null){if(!obj(fp.pinMap)||Array.isArray(fp.pinMap))invalid();for(const [k,v] of Object.entries(fp.pinMap)){if(!str(k)||!Array.isArray(v)||v.some(x=>!str(x)))invalid();}}
+      fp.shapes.forEach(shape);
+      yield* bodyGeometry(fp);
+      for(const s of fp.shapes){
+        if(s.arc?.kind==="arc"&&!validPathArc(s.arc))invalid();
+        if(s.regionShape!=null){if(s.kind!=="path")invalid();region(s.regionShape);}
+        if(s.kind==="text")sourceText(s);
+        keepout(s);
+      }
+      fp.pads.forEach(pad);
+    }
+    for(const d of scoped?[]:p.library){identity(d);defs.set(d.id,d);if(!str(d.name)||(!d.symbol&&!d.footprint&&!(Array.isArray(d.footprints)&&d.footprints.length)))invalid();if(d.mirrorOf!=null&&!str(d.mirrorOf))invalid();
+      if(d.activeFootprint!=null&&!str(d.activeFootprint))invalid();
       if(d.pinMap!=null){if(!obj(d.pinMap)||Array.isArray(d.pinMap))invalid();for(const [k,v] of Object.entries(d.pinMap)){if(!str(k)||!Array.isArray(v)||v.some(x=>!str(x)))invalid();}}
       if(d.models!=null&&(!Array.isArray(d.models)||d.models.some(m=>!obj(m))))invalid();
-      for(const g of [d.symbol,d.footprint].filter(Boolean)){
-        if(!Array.isArray(g.shapes))invalid();g.shapes.forEach(shape);
-      }
+      if(d.symbol){if(!Array.isArray(d.symbol.shapes))invalid();d.symbol.shapes.forEach(shape);}
       if(d.schDrawing!=null){if(!obj(d.schDrawing))invalid();pinAnnotations(d.schDrawing.pins);if(d.schDrawing.pinFont!=null)schPaint(d.schDrawing.pinFont);}
-      if(d.symbol){if(d.symbol.alternate!=null&&typeof d.symbol.alternate!=="boolean")invalid();if(!Array.isArray(d.symbol.pins))invalid();d.symbol.pins.forEach(v=>{pos(v);if(!str(v.number))invalid();if(v.alt!=null&&typeof v.alt!=="boolean")invalid();});}
-      if(d.footprint){
-        yield* bodyGeometry(d.footprint);
-        for(const s of d.footprint.shapes){
-          if(s.arc?.kind==="arc"&&!validPathArc(s.arc))invalid();
-          if(s.regionShape!=null){if(s.kind!=="path")invalid();region(s.regionShape);}
-          if(s.kind==="text")sourceText(s);
-          keepout(s);
-        }
-        if(!Array.isArray(d.footprint.pads))invalid();d.footprint.pads.forEach(pad);
+      if(d.symbol){if(d.symbol.alternate!=null&&typeof d.symbol.alternate!=="boolean")invalid();if(d.symbol.displayModes!=null&&(!Array.isArray(d.symbol.displayModes)||d.symbol.displayModes.some(m=>!str(m))))invalid();if(!Array.isArray(d.symbol.pins))invalid();d.symbol.pins.forEach(v=>{pos(v);if(!str(v.number))invalid();if(v.alt!=null&&typeof v.alt!=="boolean")invalid();if(v.displayMode!=null&&(!Number.isInteger(v.displayMode)||v.displayMode<0))invalid();});}
+      if(d.footprint)yield* validateFootprint(d.footprint);
+      if(d.footprints!=null){
+        if(!Array.isArray(d.footprints))invalid();
+        for(const fp of d.footprints)yield* validateFootprint(fp);
       }
       if(++count%128===0)yield;
     }
@@ -1698,7 +1763,7 @@ globalThis.Waffle = (() => {
           globalThis.WaffleCalculationRecords&&!WaffleCalculationRecords.valid(i,lenient)))invalid();
         if(i.pinNets!=null&&(!obj(i.pinNets)||!Object.values(i.pinNets).every(str)))invalid();
         if(i.width!=null&&(!xy(i.width)||i.width<0))invalid();
-        if(i.kind==="part"&&(!geometries(defs.get(i.def),d.kind)||!str(i.ref)||!str(i.value)))invalid();
+        if(i.kind==="part"&&(i.footprintName!=null&&!str(i.footprintName)||!geometries(defs.get(i.def),d.kind,i)||!str(i.ref)||!str(i.value)))invalid();
         if((i.kind==="label"||i.kind==="netlabel")&&!str(i.text))invalid();
         if(i.autoName!==undefined){
           if(d.kind==="schematic"&&i.kind==="netlabel"){
@@ -1709,7 +1774,7 @@ globalThis.Waffle = (() => {
         }
         if(i.kind==="label"&&globalThis.WafflePCBText&&!WafflePCBText.valid(i,lenient))invalid();
         if(i.groupId!=null&&!str(i.groupId))invalid();
-        if(i.kind==="part"&&(i.channel!=null&&!str(i.channel)||i.sourceLink!=null&&!str(i.sourceLink)))invalid();
+        if(i.kind==="part"&&(i.channel!=null&&!str(i.channel)||i.sourceLink!=null&&!str(i.sourceLink)||i.displayMode!=null&&(!Number.isInteger(i.displayMode)||i.displayMode<0)))invalid();
         if(i.kind==="textframe"&&i.math===true&&d.kind!=="schematic")invalid();
         if(globalThis.WaffleSchObjects)WaffleSchObjects.validateItem(i,invalid,lenient);
         if(i.locked!=null&&typeof i.locked!=="boolean"||i.teardrop!=null&&typeof i.teardrop!=="boolean"||i.implicitNet!==undefined&&typeof i.implicitNet!=="boolean")invalid();
@@ -1738,5 +1803,5 @@ globalThis.Waffle = (() => {
     do{step=steps.next();}while(!step.done);
     return step.value;
   }
-  return {gate,gateLabel,parseGateRef,unitOf,unitCount,designatorPrefix,packageTracker,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,padCornerRatio,padNumericSpec,padDimensions,partParameters,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,transformArc,boardTransform,transformItem,pathArc,pathLength,pinArt,nearSegment,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,preferredDocument,childSheet,pristineImportPlaceholder,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,pcbMirror,footprintPadKeys,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireArms,wireTaps,isImplicitWire,implicitExclusive,implicitPinWires,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,isRichTextFrame,isNoteTextFrame,AUTO_NET_NAME,isAutoNetName};
+  return {gate,gateLabel,parseGateRef,unitOf,unitCount,designatorPrefix,packageTracker,displayModesOf,itemDisplayMode,partDisplayMode,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,padCornerRatio,padNumericSpec,padDimensions,partParameters,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,transformArc,boardTransform,transformItem,pathArc,pathLength,pinArt,nearSegment,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,preferredDocument,childSheet,pristineImportPlaceholder,footprintsOf,resolveFootprint,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,pcbMirror,footprintPadKeys,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireArms,wireTaps,isImplicitWire,implicitExclusive,implicitPinWires,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,isRichTextFrame,isNoteTextFrame,AUTO_NET_NAME,isAutoNetName};
 })();

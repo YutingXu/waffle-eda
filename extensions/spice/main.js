@@ -79,7 +79,7 @@ exports.activate = function (api, context) {
     const parts = [];
     for (const doc of info.documents.filter(d => d.kind === "schematic"))
       parts.push(...await api.items.list({doc: doc.id, kind: "part", fields: ["id", "ref", "value", "def", "unit", "part", "parameters", "dnp", "doNotPopulate", "populate", "fitted", "sim"]}));
-    const defs = await api.defs.list({fields: ["id", "name", "parameters", "category", "package", "generic", "sim"]});
+    const defs = await api.defs.list({fields: ["id", "name", "parameters", "category", "package", "generic", "sim", "spiceModel", "models"]});
     const sch = new Set((netlist.components || []).map(c => c.id));
     const schParts = parts.filter(p => sch.has(p.id));
     // Fitted state and parameter values under the active assembly variant come from the BOM feature.

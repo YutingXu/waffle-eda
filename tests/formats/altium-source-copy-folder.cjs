@@ -44,7 +44,11 @@ async function main(){
   const changedTerminal=structuredClone(project), placed=board.items.find(i=>i.ref==="J4");
   const definition=changedTerminal.library.find(row=>row.id===placed.def);
   definition.footprint.pads[0].w+=0.0254;
-  await assert.rejects(()=>copy(changedTerminal),/library definition for Component J4 .* differs from the source/);
+  const padEdited=await copy(changedTerminal);
+  assert.ok(Array.from(padEdited.details.records).some(r=>r.startsWith("pads6/data#")));
+  const changedShape=structuredClone(project), shapeDef=changedShape.library.find(row=>row.id===placed.def);
+  shapeDef.footprint.shapes[0].width=(shapeDef.footprint.shapes[0].width||0.1)+0.1;
+  await assert.rejects(()=>copy(changedShape),/library definition for Component J4 .* differs from the source/);
   const polygonEdit=structuredClone(project), polygon=polygonEdit.documents.find(d=>d.id===board.id)
     .items.find(i=>i.kind==="polygon" && i.copperBasis);
   assert.ok(polygon?.points?.length,"the fixture contains a certified filled polygon");

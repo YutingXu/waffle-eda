@@ -44,7 +44,10 @@ globalThis.WaffleRouter = (() => {
     const note = n => { if (layerIndex(n) >= 0) names.add(n); };
     for (const i of board.items || []) {
       note(i.layer); note(i.fromLayer); note(i.toLayer);
-      if (i.kind === "part") for (const p of defs?.get?.(i.def)?.footprint?.pads || []) note(p.layer);
+      if (i.kind === "part") {
+        const def = defs?.get?.(i.def), fp = globalThis.Waffle?.resolveFootprint ? Waffle.resolveFootprint(def, i) : def?.footprint;
+        for (const p of fp?.pads || []) note(p.layer);
+      }
     }
     return [...names].sort((a, b) => layerIndex(a) - layerIndex(b));
   }
@@ -675,7 +678,7 @@ globalThis.WaffleRouter = (() => {
   function addBoardItem(W, it, defs) {
     const first = W.owners.length;
     if (it.kind === "part") {
-      const fp = defs?.get?.(it.def)?.footprint;
+      const def = defs?.get?.(it.def), fp = globalThis.Waffle?.resolveFootprint ? Waffle.resolveFootprint(def, it) : def?.footprint;
       (fp?.pads || []).forEach((p, j) => addItem(W, {...p, kind:p.kind === "via" ? "via" : "pad", diameter:p.diameter || p.w}, it, "pad" + j));
       // Only shapes that explicitly name a copper or keep-out layer are routing obstacles.
       (fp?.shapes || []).forEach((s, j) => { if (s.points && (layerIndex(s.layer) >= 0 || s.layer === "Keepout")) addItem(W, {...s, kind:"graphic"}, it, "shape" + j); });
@@ -3381,7 +3384,9 @@ globalThis.WaffleRouter = (() => {
         for (const [id, at] of origin) { const it = byId.get(id); if (it && at) { put(it, "x", at[0]); put(it, "y", at[1]); } }
         for (const [id, pts] of trackFrom) { const it = byId.get(id); if (it) put(it, "points", pts.map(p => [p[0], p[1]])); }
         for (const c of conns) {
-          const part = c.pad && byId.get(c.pad.part), pad = part && defs2.get(part.def)?.footprint?.pads?.find(p => String(p.number) === String(c.pad.number));
+          const part = c.pad && byId.get(c.pad.part);
+          const def = part && defs2.get(part.def), fp = def && (globalThis.Waffle?.resolveFootprint ? Waffle.resolveFootprint(def, part) : def.footprint);
+          const pad = fp?.pads?.find(p => String(p.number) === String(c.pad.number));
           if (!pad) continue;
           const layer = pad.layer || (pad.drill > 0 ? "Multi" : part.layer || "Top");
           if (layer !== "Multi" && layer !== c.layer) continue;

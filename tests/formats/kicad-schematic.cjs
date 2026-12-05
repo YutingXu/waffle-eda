@@ -283,6 +283,83 @@ try{
       inp.value="VOUT";inp.onchange();
     }),{"1":"power_in","2":"power_out","3":"power_out"},"symbol-editor name-only edit keeps power_out");
   }
+  // Round-2 C2 (switchable footprints in schematic export) & C4 (multi-display-mode symbols including mode >= 2)
+  {
+    const fpA={name:"SOIC-8",pads:[{number:"1",x:-2,y:0,w:1,h:0.5,shape:"rect",layer:"Top"}],shapes:[]};
+    const fpB={name:"QFN-16",pads:[{number:"1",x:-1,y:0,w:0.5,h:0.3,shape:"rect",layer:"Top"}],shapes:[]};
+    const dmDef={
+      id:"def-sch-dm",name:"TRI_MODE",prefix:"U",value:"TRI",
+      footprint:fpA,footprints:[fpA,fpB],activeFootprint:"SOIC-8",
+      symbol:{
+        displayModes:["Normal","De Morgan","IEEE"],
+        pins:[
+          {x:-5.08,y:-2.54,number:"1",name:"A",electrical:0,displayMode:0},
+          {x:-5.08,y:2.54,number:"2",name:"B",electrical:0,displayMode:0},
+          {x:-7.62,y:-2.54,number:"1",name:"A",electrical:0,displayMode:1},
+          {x:-7.62,y:2.54,number:"2",name:"B",electrical:0,displayMode:1},
+          {x:-10.16,y:-5.08,number:"1",name:"A",electrical:0,displayMode:2},
+          {x:-10.16,y:5.08,number:"2",name:"B",electrical:0,displayMode:2},
+          {x:5.08,y:0,number:"3",name:"Y",electrical:2}
+        ],
+        shapes:[
+          {kind:"path",style:"body",points:[[-2.54,-2.54],[2.54,-2.54],[2.54,2.54],[-2.54,2.54]],closed:true,width:0.2,displayMode:0},
+          {kind:"path",style:"body",points:[[-5.08,-2.54],[2.54,0],[-5.08,2.54]],closed:true,width:0.2,displayMode:1},
+          {kind:"circle",style:"body",x:-2.54,y:0,r:2.54,width:0.2,displayMode:2}
+        ]
+      }
+    };
+    const proj=A.project("SchC2C4",[dmDef]),sch=proj.documents[0],pcb=proj.documents[1];
+    sch.items.push(
+      {id:"u1",kind:"part",def:dmDef.id,ref:"U1",value:"TRI",link:"link-u1",x:20,y:20,angle:0,displayMode:0},
+      {id:"u2",kind:"part",def:dmDef.id,ref:"U2",value:"TRI",x:50,y:20,angle:0,displayMode:1,footprintName:"TSSOP-8"},
+      {id:"u3",kind:"part",def:dmDef.id,ref:"U3",value:"TRI",x:80,y:20,angle:0,displayMode:2}
+    );
+    pcb.items.push(
+      {id:"pcb-u1",kind:"part",def:dmDef.id,ref:"U1",value:"TRI",link:"link-u1",x:10,y:10,angle:0,layer:"Top",footprintName:"QFN-16"}
+    );
+    const out=K.exportSheet(proj,sch),root=parse(out.content);
+    const libSyms=new Map(children(child(root,"lib_symbols"),"symbol").map(s=>[s[1],s]));
+    const placed=children(root,"symbol");
+    const byRef=ref=>placed.find(s=>children(s,"property").some(p=>p[1]==="Reference"&&p[2]===ref));
+    const fpOf=sym=>children(sym,"property").find(p=>p[1]==="Footprint")?.[2];
+    const sU1=byRef("U1"),sU2=byRef("U2"),sU3=byRef("U3");
+    // C2: linked board alternate footprint & unlinked schematic item.footprintName
+    assert.equal(fpOf(sU1),"Waffle:QFN-16","C2: linked board part's alternate footprint propagates to schematic");
+    assert.equal(fpOf(sU2),"Waffle:TSSOP-8","C2: schematic item.footprintName honored");
+    assert.equal(fpOf(sU3),"Waffle:SOIC-8","C2: default primary footprint preserved");
+    // C4: mode 0, mode 1 (convert 2), and mode 2 (mode-specific embedded library symbol with zero duplicate pins)
+    assert.equal(child(sU1,"convert"),undefined,"C4: mode 0 has no convert 2");
+    assert.equal(child(sU2,"convert")?.[1],"2","C4: displayMode 1 emits (convert 2)");
+    assert.equal(child(sU3,"convert"),undefined,"C4: displayMode 2 uses mode-specific single-style symbol without convert");
+    assert.equal(child(sU1,"lib_id")[1],child(sU2,"lib_id")[1],"C4: mode 0 and mode 1 share one embedded library symbol");
+    assert.notEqual(child(sU3,"lib_id")[1],child(sU1,"lib_id")[1],"C4: mode 2 gets its own mode-specific embedded library symbol");
+    const u1Lib=libSyms.get(child(sU1,"lib_id")[1]);
+    const u1SecNames=children(u1Lib,"symbol").map(u=>u[1]);
+    assert.ok(u1SecNames.some(n=>n.endsWith("_0_0")),"C4: shared section 0_0 emitted");
+    assert.ok(u1SecNames.some(n=>n.endsWith("_0_1")),"C4: mode 0 section 0_1 emitted");
+    assert.ok(u1SecNames.some(n=>n.endsWith("_0_2")),"C4: mode 1 section 0_2 emitted");
+    assert.equal(children(u1Lib,"symbol").flatMap(u=>children(u,"circle")).length,0,"C4: mode 2 shape excluded from normal lib symbol");
+    const u3Lib=libSyms.get(child(sU3,"lib_id")[1]);
+    const u3LibPins=children(u3Lib,"symbol").flatMap(u=>children(u,"pin"));
+    const u3PinNums=u3LibPins.map(p=>child(p,"number")[1]).sort();
+    assert.deepEqual(u3PinNums,["1","2","3"],"C4: mode 2 embedded library symbol has zero duplicate pins");
+    assert.equal(children(u3Lib,"symbol").flatMap(u=>children(u,"circle")).length,1,"C4: mode 2 embedded library symbol keeps mode 2 shape");
+    assert.equal(children(sU3,"pin").length,3,"C4: placed mode 2 symbol lists exactly 3 pins");
+    assert.ok(out.diagnostics.some(d=>/at most 2 symbol body styles/i.test(d)),"C4: diagnostic emitted for mode >= 2 placement");
+    // Re-import exported schematic and verify placements (U1 mode 0, U2 convert 2, U3 mode 2 exact pins with zero duplicates).
+    const re=WaffleKiCadImport.readSheet(out.name,out.content);
+    const reDefs=new Map(re.library.map(d=>[d.id,d]));
+    for(const orig of sch.items){
+      const rePart=re.documents[0].items.find(i=>i.kind==="part"&&i.ref===orig.ref);
+      assert.ok(rePart,"reimported "+orig.ref);
+      const got=A.pins(rePart,reDefs.get(rePart.def),"schematic").map(p=>[p.number,Math.round(p.at[0]*1000),Math.round(p.at[1]*1000)]).sort();
+      assert.equal(got.length,3,"C4: zero duplicate pins on re-import for "+orig.ref);
+      if(orig.ref==="U2"){assert.equal(rePart.alt,true,"C4: U2 round-trips (convert 2) as alt: true");continue;}
+      const want=A.pins(orig,dmDef,"schematic").map(p=>[p.number,Math.round((p.at[0]+out.offset[0])*1000),Math.round((p.at[1]+out.offset[1])*1000)]).sort();
+      assert.deepEqual(got,want,"C4: round-tripped active pins & positions match for "+orig.ref);
+    }
+    console.log("PASS Round-2 C2/C4 KiCad schematic export regressions (switchable footprints + multi-display-mode >= 2)");
+  }
   const fx=process.argv.indexOf("--fixtures");
   if(fx>=0){
     global.CFB=require("../../app/shared/encoding-crypto/vendor/cfb.min.js");require("../../app/packages/import-export-altium/sch-import.js");require("../../app/packages/import-export-altium/io.js");

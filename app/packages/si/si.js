@@ -1555,6 +1555,16 @@ globalThis.WaffleSI = (() => {
   }
   if (typeof document !== "undefined" && globalThis.WaffleNavCommon?.ready) WaffleNavCommon.ready(install);
 
-  return Object.freeze({DEFAULTS, context, contextSteps, analyzeNet, netSteps, analyze, steps, summarize, violations, walk, kb, broadside, crosstalk, copperIndex, planeNet, draw, headless, open, install,
+  function ibisBinding(def) {
+    if (globalThis.WaffleLibraryStore?.readIbisModel) return globalThis.WaffleLibraryStore.readIbisModel(def);
+    if (!def || typeof def !== "object") return null;
+    if (def.ibisModel && typeof def.ibisModel === "object") return def.ibisModel;
+    const si = (def.models || []).find(m => m && /^si$/i.test(m.type || ""));
+    if (!si) return null;
+    const p = si.parameters && typeof si.parameters === "object" ? si.parameters : {};
+    return {file: p.file || si.dataFiles?.[0]?.entity || "", component: p.component || "", model: p.model || si.name || "", text: p.text || si.text || "", pinMap: si.pinMap || {}};
+  }
+
+  return Object.freeze({DEFAULTS, context, contextSteps, analyzeNet, netSteps, analyze, steps, summarize, violations, walk, kb, broadside, crosstalk, copperIndex, planeNet, draw, headless, open, install, ibisBinding,
     state: () => ({result: last, open: isOpen, modes: [...modes], focus: focusNet})});
 })();

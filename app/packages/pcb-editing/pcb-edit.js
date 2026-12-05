@@ -53,8 +53,10 @@ globalThis.WafflePCBEdit = (() => {
   function signature(def, inner = 0) {
     const {id, mirrorOf, mirrorSig, ...rest} = A().definitionGeometry(def) || {};
     const pads=rest.footprint?.pads||[];
+    const allFps=Array.isArray(rest.footprints)?rest.footprints:[];
+    const hasInner=usesInner(def?.footprint)||allFps.some(usesInner);
     const version=pads.some(A().pcbMirror.rotatedSlot)?"p3:":pads.some(p=>p.poly || p.padStack)?"p2:":"";
-    return version+hash(JSON.stringify(rest)) + (usesInner(def?.footprint) ? "/i" + inner : "");
+    return version+hash(JSON.stringify(rest)) + (hasInner ? "/i" + inner : "");
   }
   const sigInner = sig => { const m = /\/i(\d+)$/.exec(sig || ""); return m ? +m[1] : null; };
   const sameMirror = (a, b) => {
@@ -77,6 +79,7 @@ globalThis.WafflePCBEdit = (() => {
     const inner = o.inner ?? sigInner(m?.mirrorSig) ?? 0, sig = signature(def, inner);
     if (m && m.mirrorSig === sig) return m;
     const fresh = {...clone(def), id: m?.id || A().id(), mirrorOf: def.id, mirrorSig: sig, footprint: mirrorFootprint(def.footprint, inner)};
+    if (Array.isArray(def.footprints)) fresh.footprints = def.footprints.map(fp => mirrorFootprint(fp, inner));
     if (m) {
       // A signature from an older build with the same content: just restamp it.
       if (sameMirror(m, fresh)) { m.mirrorSig = sig; return m; }
@@ -92,7 +95,7 @@ globalThis.WafflePCBEdit = (() => {
     const lib = project?.library || [], refreshed = [];
     for (const m of lib.filter(d => d.mirrorOf)) {
       const orig = lib.find(d => d.id === m.mirrorOf && !d.mirrorOf);
-      if (orig) counterpart(project, orig, null, {inner: usesInner(orig.footprint) ? o.inner ?? sigInner(m.mirrorSig) ?? 0 : 0, refreshed});
+      if (orig) counterpart(project, orig, null, {inner: (usesInner(orig.footprint) || (Array.isArray(orig.footprints) && orig.footprints.some(usesInner))) ? o.inner ?? sigInner(m.mirrorSig) ?? 0 : 0, refreshed});
     }
     return refreshed;
   }
@@ -101,7 +104,7 @@ globalThis.WafflePCBEdit = (() => {
   function previewDef(def) {
     if (!def) return def;
     let m = previews.get(def);
-    if (!m) { m = {...def, id: "mirror-preview:" + def.id, footprint: mirrorFootprint(def.footprint), mirrorOf: def.id}; previews.set(def, m); }
+    if (!m) { m = {...def, id: "mirror-preview:" + def.id, footprint: mirrorFootprint(def.footprint), ...(Array.isArray(def.footprints) ? {footprints: def.footprints.map(fp => mirrorFootprint(fp))} : {}), mirrorOf: def.id}; previews.set(def, m); }
     return m;
   }
   function mirrorRows(rows) {

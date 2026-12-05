@@ -190,10 +190,11 @@ globalThis.WaffleSCH = (() => {
       let tagging=null;
       const tag=()=>{
         if(!tagging)return;
-        const {c,part,alt,s,p,x}=tagging;
+        const {c,part,alt,displayMode,s,p,x}=tagging;
         for(const list of [[c.symbol.shapes,s],[c.symbol.pins,p],[c.pinText,x]])for(let k=list[1];k<list[0].length;k++){
           if(part)list[0][k].part=part;
           if(alt!==undefined)list[0][k].alt=alt;
+          if(displayMode!==undefined)list[0][k].displayMode=displayMode;
         }
       };
       // Parameter sets (Altium directives) become signal directive fields on the wire, or the net
@@ -305,10 +306,11 @@ globalThis.WaffleSCH = (() => {
         }
         if(t===1){
           const defName=r.LIBREFERENCE||r.DESIGNITEMID||"Symbol";
-          const modeCount=numeric(r.DISPLAYMODECOUNT,1),mode=numeric(r.DISPLAYMODE),alternate=modeCount>1 || mode>0;
-          const c={origin:at(r),activePart:numeric(r.CURRENTPARTID,1)||1,partCount:numeric(r.PARTCOUNT),mode,
+          const modeCount=Math.max(numeric(r.DISPLAYMODECOUNT,1),1),mode=numeric(r.DISPLAYMODE),totalModes=Math.max(modeCount,mode+1),alternate=totalModes>1;
+          const displayModes=totalModes>2?Array.from({length:totalModes},(_,i)=>i===0?"Normal":i===1?"De Morgan":"Mode "+(i+1)):null;
+          const c={origin:at(r),activePart:numeric(r.CURRENTPARTID,1)||1,partCount:numeric(r.PARTCOUNT),mode,modeCount:totalModes,
             angle:libraryStream?0:componentAngle(r),mirror:!libraryStream&&isTrue(r.ISMIRRORED),
-            symbol:alternate?{shapes:[],pins:[],alternate:true}:{shapes:[],pins:[]},params:Object.create(null),paramNames:Object.create(null),prefix:"U",ref:"",value:"",name:defName,
+            symbol:alternate?{shapes:[],pins:[],alternate:true,...(displayModes?{displayModes}:{})}:{shapes:[],pins:[]},params:Object.create(null),paramNames:Object.create(null),prefix:"U",ref:"",value:"",name:defName,
             footprintName:"",desc:r.COMPONENTDESCRIPTION||"",index:idx,pinText:[],captions:[],kind:numeric(r.COMPONENTKIND,0),pinRanges:[]};
           kept();ancestors[idx]=c;components.set(idx,c);activeLibraryRoot=idx;recognized++;continue;
         }
@@ -316,7 +318,7 @@ globalThis.WaffleSCH = (() => {
         const c=ancestor || (libraryStream ? components.get(activeLibraryRoot) : null);
         const ownerPart=numeric(r.OWNERPARTID,-1),gates=libraryStream && c && c.partCount>2;
         const recMode=numeric(r.OWNERPARTDISPLAYMODE);
-        const modeMatch=c && (c.symbol.alternate ? (recMode===0 || recMode===1) : recMode===c.mode);
+        const modeMatch=c && (c.symbol.alternate ? (recMode>=0 && recMode<c.modeCount) : recMode===c.mode);
         const partMatch=c && (gates || ownerPart<=0 || ownerPart===c.activePart);
         if(c && (!partMatch || !modeMatch)){
           dropped("Inactive component part or alternate display mode.");
@@ -325,7 +327,7 @@ globalThis.WaffleSCH = (() => {
           continue;
         }
         if((gates && ownerPart>0) || c?.symbol.alternate)
-          tagging={c,part:gates&&ownerPart>0?ownerPart:0,alt:c.symbol.alternate?recMode>0:undefined,s:c.symbol.shapes.length,p:c.symbol.pins.length,x:c.pinText.length};
+          tagging={c,part:gates&&ownerPart>0?ownerPart:0,alt:c.symbol.alternate?(recMode<=1?recMode>0:undefined):undefined,displayMode:c.symbol.displayModes?recMode:undefined,s:c.symbol.shapes.length,p:c.symbol.pins.length,x:c.pinText.length};
         if(t===31){if(doc&&settings)kept(settings);recognized++;continue;}
         if([44,46,47,48].includes(t)){
           const impl=t===44?null:(t===47?(modelListsByRecord.get(owner)||modelsByRecord.get(owner)):modelsByRecord.get(owner))||(libraryStream&&c?.lastImpl)||null;
@@ -365,13 +367,17 @@ globalThis.WaffleSCH = (() => {
             dataFiles,pinMap:Object.create(null),params:Object.create(null)}:null;
           if(impl){modelsByRecord.set(idx,impl);c.lastImpl=impl;}
           const footprint=c && type==="PCBLIB";
-          if(footprint && (!c.footprintName || isTrue(r.ISCURRENT))){
-            // A current footprint replaces an alternate read before it.
-            if(c.footprintRecord!=null)mark(c.footprintRecord,"dropped",null,"Alternate footprint. Waffle keeps the component's current footprint.");
-            c.footprintName=r.MODELNAME||"";c.footprintRecord=c.footprintName?idx:null;c.pcblibImpl=impl;
-            if(c.footprintName)approximated("Footprint name retained as a component association.");
-          }else if(footprint && r.MODELNAME)dropped("Alternate footprint. Waffle keeps the component's current footprint.");
-          else if(impl && type!=="PCBLIB"){(c.models||=[]).push(impl);kept(impl);recognized++;}
+          if(footprint){
+            if(impl)(c.pcblibImpls||=[]).push(impl);
+            if(!c.footprintName || isTrue(r.ISCURRENT)){
+              // A current footprint replaces an alternate read before it; the earlier alternate is still retained.
+              if(c.footprintRecord!=null)mark(c.footprintRecord,"approximated",null,"Alternate footprint name retained as a component association.");
+              c.footprintName=r.MODELNAME||"";c.footprintRecord=c.footprintName?idx:null;c.pcblibImpl=impl;
+              if(c.footprintName)approximated("Footprint name retained as a component association.");
+            }else if(r.MODELNAME){
+              approximated("Alternate footprint name retained as a component association.");
+            }
+          }else if(impl && type!=="PCBLIB"){(c.models||=[]).push(impl);kept(impl);recognized++;}
           else if(impl && !c.pcblibImpl)c.pcblibImpl=impl;
           continue;
         }
@@ -393,7 +399,7 @@ globalThis.WaffleSCH = (() => {
           if(t===41 && ownerRecord===48 && /^Available Preview Images$/i.test(r.NAME||"")){inapplicable("Altium's list of preview images for this model.");continue;}
           const implModel=t===41 && ownerRecord===48 ? modelListsByRecord.get(owner) : null;
           if(implModel){
-            if(r.NAME){implModel.params[r.NAME]=r.TEXT??"";kept(implModel.params);}
+            if(r.NAME){implModel.params[r.NAME]=R.decodeParamText?R.decodeParamText(r.TEXT??""):(r.TEXT??"");kept(implModel.params);}
             else inapplicable("Unnamed model parameter.");
             continue;
           }
@@ -430,7 +436,8 @@ globalThis.WaffleSCH = (() => {
           const hidden=Boolean(flags&4), s0=c.symbol.shapes.length, x0=c.pinText.length;
           if(hidden)simplified.add("Hidden pins retain their locations. Implicit hidden-pin net assignments require review.");
           const swap=r.SWAPIDPIN!=null?String(r.SWAPIDPIN).trim():"";
-          c.symbol.pins.push({...xy(end),number,name:pinName,hidden,electrical:numeric(r.ELECTRICAL,4),...(swap&&swap!=="0"?{swapGroup:swap}:{}),...(flags&8?{}:{showName:false}),...(flags&16?{}:{showDesignator:false})});
+          const swapPart=R.parseSwapIdPart(r.SWAPIDPART);
+          c.symbol.pins.push({...xy(end),number,name:pinName,hidden,electrical:numeric(r.ELECTRICAL,4),...(swap&&swap!=="0"?{swapGroup:swap}:{}),...(swapPart?{partSwapGroup:swapPart.group,...(swapPart.seq?{partSwapSeq:swapPart.seq}:{})}:{}),...(flags&8?{}:{showName:false}),...(flags&16?{}:{showDesignator:false})});
           kept(c.symbol.pins.at(-1));if(hidden)approximated("Implicit hidden-pin net assignment requires review.");
           if(!hidden){
             // A pin record has no width. Altium draws the pin line with the Small pen, the same as a Small wire.
@@ -567,7 +574,7 @@ globalThis.WaffleSCH = (() => {
       }
       tag();tagging=null;
       const deduplicateDeMorganPins = c => {
-        if (!c.symbol.alternate || !c.pinRanges.length) return;
+        if (!c.symbol.alternate || c.modeCount > 2 || !c.pinRanges.length) return;
         const clearAlt = e => {
           delete c.symbol.pins[e.pinIdx].alt;
           for (let k = e.s0; k < e.s1; k++) delete c.symbol.shapes[k].alt;
@@ -600,7 +607,8 @@ globalThis.WaffleSCH = (() => {
             const count = Math.min(norm.length, alt.length);
             for (let i = 0; i < count; i++) {
               const n = norm[i], a = alt[i], pn = c.symbol.pins[n.pinIdx], pa = c.symbol.pins[a.pinIdx];
-              if (Math.hypot(pn.x - pa.x, pn.y - pa.y) < 1e-4 && !!pn.hidden === !!pa.hidden && pn.electrical === pa.electrical && pn.name === pa.name) {
+              if (Math.hypot(pn.x - pa.x, pn.y - pa.y) < 1e-4 && !!pn.hidden === !!pa.hidden && pn.electrical === pa.electrical && pn.name === pa.name &&
+                  (pn.swapGroup || "") === (pa.swapGroup || "") && (pn.partSwapGroup || "") === (pa.partSwapGroup || "") && (pn.partSwapSeq || "") === (pa.partSwapSeq || "")) {
                 const sameStem = near(n.start, a.start) && near(n.end, a.end);
                 if (sameStem) clearAlt(n); else delete pn.alt;
                 dropEntry(a, !sameStem);
@@ -692,13 +700,28 @@ globalThis.WaffleSCH = (() => {
         for(const p of c.symbol.pins)Object.assign(p,xy(normalize([p.x,p.y])));
         const def={id:A.id(),name:c.name,description:c.desc,category:"Imported symbols",prefix:c.prefix,value,
           symbol:c.symbol,footprintName:c.footprintName,parameters:params,sourceName:name};
-        const rawMap=c.pcblibImpl?.pinMap;
-        if(rawMap){
+        const cleanPinMap=rawMap=>{
+          if(!rawMap)return null;
           const nonTrivial=Object.create(null);let hasNonTrivial=false;
           for(const [pin,pads] of Object.entries(rawMap)){
             if(pads.length!==1 || pads[0]!==pin){nonTrivial[pin]=pads;hasNonTrivial=true;}
           }
-          if(hasNonTrivial)def.pinMap=Object.assign({},nonTrivial);
+          return hasNonTrivial?Object.assign({},nonTrivial):null;
+        };
+        const activePinMap=cleanPinMap(c.pcblibImpl?.pinMap);
+        if(activePinMap)def.pinMap=activePinMap;
+        if(c.pcblibImpls?.length>1){
+          const seenFp=new Map(),fpModels=[];
+          for(const impl of c.pcblibImpls){
+            const nm=String(impl.name||"").trim();
+            if(!nm)continue;
+            const k=nm.toUpperCase(),pm=cleanPinMap(impl.pinMap);
+            const cur=impl===c.pcblibImpl||impl.isCurrent;
+            const entry={name:nm,...(cur?{current:true}:{}),...(impl.description&&impl.description!==nm?{description:impl.description}:{}),...(pm?{pinMap:pm}:{})};
+            if(seenFp.has(k)){if(cur)fpModels[seenFp.get(k)]=entry;}
+            else{seenFp.set(k,fpModels.length);fpModels.push(entry);}
+          }
+          if(fpModels.length>1)def.footprintModels=fpModels;
         }
         if(c.models?.length){
           def.models=c.models.map(m=>({type:m.type,name:m.name,...(m.isCurrent?{current:true}:{}),...(m.description?{description:m.description}:{}),
@@ -710,7 +733,7 @@ globalThis.WaffleSCH = (() => {
         if(kind){def.componentKind=kind;if(c.kind===3||c.kind===4)c.symbol.netTie=true;kinds.set(kind,(kinds.get(kind)||0)+1);}
         if(appearance&&c.pinText.length)def.schDrawing={...(pinFont?{pinFont}:{}),pins:c.pinText.map(pin=>({...pin,start:normalize(pin.start),
           end:normalize(pin.end),direction:normalize(pin.direction)}))};
-        const key=JSON.stringify([def.name,def.value,def.symbol,def.footprintName,params,def.schDrawing,kind,def.pinMap,def.models]);
+        const key=JSON.stringify([def.name,def.value,def.symbol,def.footprintName,def.footprintModels,params,def.schDrawing,kind,def.pinMap,def.models]);
         const existing=symbolDefs.get(key);
         if(!existing){if(ids)def.id=ids.def(key);library.push(def);symbolDefs.set(key,def);}
         const matched=existing||def;
@@ -718,7 +741,8 @@ globalThis.WaffleSCH = (() => {
           /** @type {PartItem} */
           const item={id:A.id(),kind:"part",def:matched.id,ref:c.ref||c.prefix+"?",value,link:ids&&records[c.index]?.UNIQUEID?ids.link("part:"+records[c.index].UNIQUEID):A.id(),pinNets:{},...xy(c.origin),angle:c.angle};
           if(c.mirror)item.mirror=true;
-          if(c.mode>0)item.alt=true;
+          if(c.mode>1)item.displayMode=c.mode;
+          else if(c.mode===1)item.alt=true;
           const sourceId=ids&&globalThis.WaffleAltiumIds.sourceLink(records[c.index]?.UNIQUEID);
           if(sourceId)item.link=item.altiumSourceId=sourceId;
           if(appearance && (c.refPaint||c.valuePaint))item.schPaint={...(c.refPaint?{ref:c.refPaint}:{}),...(c.valuePaint?{value:c.valuePaint}:{})};

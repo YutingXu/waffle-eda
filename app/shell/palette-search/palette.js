@@ -740,28 +740,41 @@ globalThis.WafflePalette = (() => {
       else if (d?.kind === "schematic") e.badge = t("palette.badge_schematic");
       else if (d?.kind === "drawing") e.badge = t("palette.badge_drawing");
     }
+    const primaryDef = def => def?.mirrorOf && host?.defs?.() ? host.defs().get(def.mirrorOf) || def : def;
+    const isPlaceableDef = def => {
+      const p = primaryDef(def);
+      return globalThis.WaffleLibraryStore?.isPlaceable ? WaffleLibraryStore.isPlaceable(p) : String(p?.state || "").trim().toLowerCase() !== "obsolete";
+    };
+    const obsoleteMsg = def => {
+      const p = primaryDef(def);
+      return globalThis.WaffleLibraryStore?.obsoleteMessage ? WaffleLibraryStore.obsoleteMessage(p) : (p?.name || p?.id || "This component") + " is marked obsolete and cannot be placed. Replace it with another component or change its lifecycle state.";
+    };
     if (rec.kind === "library") {
       if (rec.family) e.family = rec.family;
+      if (rec.def && !isPlaceableDef(rec.def)) { e.badge = "Obsolete"; e.badgeTone = "danger"; }
       e.preview = async req => {
         const def = await definition(rec);
         if (req.signal?.aborted || !def) return null;
         const rows = [];
+        const placeable = isPlaceableDef(def);
         if (def.footprint?.name) rows.push({label:t("palette.meta_package"), value:def.footprint.name});
         const pinCount = def.symbol?.pins?.length || def.footprint?.pads?.length || 0;
         if (pinCount) rows.push({label:t(req.context.kind === "pcb" ? "palette.meta_pads" : "palette.meta_pins"), value:String(pinCount)});
         if (rec.library?.name) rows.push({label:t("palette.meta_library"), value:rec.library.name});
+        if (!placeable) rows.push({label:"Lifecycle", value:"Obsolete (cannot be placed)"});
         return {
           kind:req.context.kind === "pcb" ? "footprint" : "symbol",
           def,
-          badge:t(req.context.kind === "pcb" ? "palette.badge_footprint" : "palette.badge_symbol"),
-          badgeTone:"accent",
+          badge:placeable ? t(req.context.kind === "pcb" ? "palette.badge_footprint" : "palette.badge_symbol") : "Obsolete",
+          badgeTone:placeable ? "accent" : "danger",
           rows,
-          actions:[{label:t("palette.place"), primary:true, run:() => runEntry(e)}]
+          actions:placeable ? [{label:t("palette.place"), primary:true, run:() => runEntry(e)}] : []
         };
       };
       e.run = async req => {
         const def = await definition(rec);
         if (!def || req.signal?.aborted || req.context.docId !== host.currentId()) return;
+        if (!isPlaceableDef(def)) { host.info(obsoleteMsg(def)); return; }
         return globalThis.WafflePaletteActions?.placeLibrary ? WafflePaletteActions.placeLibrary(def,{...req,library:rec.library}) : placeLibrary(def.id);
       };
     } else {

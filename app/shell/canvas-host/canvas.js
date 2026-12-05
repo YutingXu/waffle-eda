@@ -21,7 +21,7 @@ globalThis.WaffleCanvas = (() => {
   // WebKitGTK repeats font fallback when drawing each new pad-caption size.
   const monoFont = (webKitGTK() ? dejavu + ", " + systemMono : systemMono + ", " + dejavu) + ", monospace";
   const bounded = (x, low, high) => Math.max(low, Math.min(high, x));
-  const getDef = (defs, item, doc) => doc?.kind==="pcb" ? PCB.readDefinition(defs,item.def,doc) : defs.get(item.def);
+  const getDef = (defs, item, doc) => doc?.kind==="pcb" ? PCB.readDefinition(defs,item.def,doc,item) : defs.get(item.def);
   const layerOf = PCB.padLayer;
   const visible = (item, hidden) => item.kind === "part" || (!A.isImplicitWire?.(item) && !hidden?.has(item.layer || ""));
   const silkLayer = PCB.overlay, shapeLayer=PCB.shapeLayer, copperIndex=PCB.index;
@@ -73,7 +73,7 @@ globalThis.WaffleCanvas = (() => {
   }
   const gap = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
   const localBox=PCB.localBounds, partBox=PCB.partBounds;
-  const partGeom=(def,kind,i)=>{const g=A.geometries(def,kind);return A.gate?A.gate(g,i,kind==="pcb"?1:def):g;};
+  const partGeom=(def,kind,i)=>{const g=A.geometries(def,kind,i);return A.gate?A.gate(g,i,kind==="pcb"?1:def):g;};
   function boxCorners(b) { return [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]]; }
   function drawPath(ctx, points, closed = false) {
     if (!points?.length) return false;
@@ -306,7 +306,7 @@ globalThis.WaffleCanvas = (() => {
     return d;
   }
   function drawPart(ctx,i,def,kind,scale,opts,substrate,preview=false) {
-    const g = A.gate ? A.gate(A.geometries(def,kind),i,kind==="pcb"?1:def) : A.geometries(def,kind);
+    const g = A.gate ? A.gate(A.geometries(def,kind,i),i,kind==="pcb"?1:def) : A.geometries(def,kind,i);
     if (!g) return;
     const pcb = kind === "pcb", selected = chosen(i,opts);
     ctx.save();
@@ -552,7 +552,9 @@ globalThis.WaffleCanvas = (() => {
       }
       if(!pcb&&SCH&&!def?.sourceSymbolShapes)for(const pin of def?.schDrawing?.pins||[]){
         if(pin.part>0&&pin.part!==(i.unit||i.part||1))continue;
-        if(pin.alt!=null&&!!pin.alt!==!!i.alt)continue;
+        const pm=A.itemDisplayMode?A.itemDisplayMode(pin):(Number.isInteger(pin.displayMode)&&pin.displayMode>=0?pin.displayMode:(pin.alt==null?null:pin.alt?1:0));
+        const im=A.partDisplayMode?A.partDisplayMode(i):(Number.isInteger(i.displayMode)&&i.displayMode>=0?i.displayMode:(i.alt?1:0));
+        if(pm!=null&&pm!==im)continue;
         const start=A.world(pin.start,i),end=A.world(pin.end,i),mid=[(start[0]+end[0])/2,(start[1]+end[1])/2];
         const font=def.schDrawing.pinFont;
         if(pin.name)b=union(b,discBox(...start,(font?Math.abs(pin.nameMargin??1.778):.6)+textHalo(pin.name,pin.nameFont?.size||font?.size||SCH.fontSize)));
@@ -944,7 +946,7 @@ globalThis.WaffleCanvas = (() => {
     }
     let b;
     if(i.kind==="part"){
-      const def=getDef(defs,i,doc),g=A.geometries(def,doc.kind);
+      const def=getDef(defs,i,doc),g=A.geometries(def,doc.kind,i);
       const q=A.rotate([p[0]-i.x,p[1]-i.y],-(i.angle || 0));if(i.mirror)q[0]=-q[0];
       const filtered=doc.kind==="pcb"?filteredFootprint(i,g,opts):g;
       const bodyVisible=filtered && (filtered.shapes.length || filtered.pads?.length || filtered.pins?.length);
@@ -1018,7 +1020,7 @@ globalThis.WaffleCanvas = (() => {
     let rev=libraryRevs.get(defs);
     if(rev===undefined){
       let sig="";
-      if(typeof defs[Symbol.iterator]==="function")for(const [k,d] of defs)sig+=k+":"+oid(d)+"."+oid(d?.footprint)+"."+oid(d?.symbol)+";";
+      if(typeof defs[Symbol.iterator]==="function")for(const [k,d] of defs)sig+=k+":"+oid(d)+"."+oid(d?.footprint)+"."+oid(d?.footprints)+"."+oid(d?.symbol)+";";
       rev=libraryKeys.get(sig);
       if(rev===undefined){if(libraryKeys.size>64)libraryKeys.clear();rev=++nextLibrary;libraryKeys.set(sig,rev);}
       libraryRevs.set(defs,rev);

@@ -657,8 +657,27 @@ globalThis.WaffleSymbolWizard = (() => {
       pitch: a.pitch === 5.08 ? 5.08 : G, length: [2.54, 5.08, 7.62].includes(a.pin_length) ? a.pin_length : 2 * G, power: ok(a.power_pins, ["separate", "shared"], "separate"),
       name: a.name || base?.name || "New component", prefix: a.prefix || base?.prefix || "U", value: a.value ?? base?.value ?? "", description: a.description ?? base?.description,
       footprint: fpDef?.footprint || base?.footprint, id: base?.id};
+    if (a.verified !== undefined) throw Error("MCP cannot set a component's verified record. Only a person in the UI can verify a component.");
+    if (a.state != null && String(a.state).trim().toLowerCase() === "released") throw Error("MCP cannot set a component's lifecycle state to released. Only a person in the UI can release a component.");
     const {def} = build(pins, o);
-    if (base) for (const k of ["category", "parameters", "model3d", "libraryRef"]) if (base[k] != null && def[k] == null) def[k] = base[k];
+    if (base) {
+      for (const k of ["category", "parameters", "model3d", "libraryRef", "footprints", "activeFootprint", "pinMap", "spiceModel", "ibisModel", "models"]) {
+        if (base[k] != null && def[k] == null) def[k] = typeof base[k] === "object" ? JSON.parse(JSON.stringify(base[k])) : base[k];
+      }
+      if (Array.isArray(def.footprints) && base.footprint?.name && !def.activeFootprint) def.activeFootprint = base.footprint.name;
+      if (fpDef?.footprint) globalThis.WaffleLibraryStore?.syncActiveFootprint?.(def);
+      delete def.verified;
+      delete def.releaseNote;
+      def.state = "draft";
+    } else {
+      def.state = "draft";
+      if (!def.source) def.source = {kind: "ai"};
+    }
+    if (a.state != null) {
+      const S = globalThis.WaffleLibraryStore;
+      if (S?.setLifecycle) S.setLifecycle(def, a.state, {mcp: true});
+      else def.state = String(a.state).trim().toLowerCase();
+    }
     if (a.parameters && typeof a.parameters === "object") def.parameters = {...a.parameters};
     const report = L.replaceDef(p, def);
     ctx.touched();
