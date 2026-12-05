@@ -30,6 +30,8 @@ async function run() {
       // roles, the panel's position in the journal) have been built for this board.
       try { await WaffleLazy.need(["WaffleSupportPlace", "WaffleEditSummary"].filter(n => WaffleLazy.modules().includes(n))); } catch {}
       for (const part of board.items.filter(i => i.kind === "part").slice(0, 4)) { WaffleNavHost.select([part.id]); await new Promise(resolve => setTimeout(resolve, 200)); }
+      // A via, a track and nothing, twice over: Properties keeps a form for each kind and the board's overview.
+      for (let k = 0; k < 2; k++) for (const kind of ["via", "track", null]) { const o = kind && board.items.find(i => i.kind === kind); WaffleNavHost.select(o ? [o.id] : []); await new Promise(resolve => setTimeout(resolve, 150)); }
       WaffleNavHost.select([]); await new Promise(resolve => setTimeout(resolve, 300));
       globalThis.__closed = {project: new WeakRef(project), board: new WeakRef(board), name: project.name};
       return seen;

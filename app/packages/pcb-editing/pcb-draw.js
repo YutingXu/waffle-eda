@@ -2107,6 +2107,9 @@ globalThis.WafflePCBDraw = (() => {
       if (editable(item)) sec.append(el("p", "Drag vertex handles on the canvas to reshape.", "pcbdraw-hint"));
       return;
     }
+    // Nothing here is this object's. The form then serves another object that brings nothing here either
+    // (Properties in editor.js, showForm).
+    if (item.kind !== "graphic" && !arc) H.ui?.rebinds?.({free: "*", can: next => !(next.arc === true || A().pathArc(next)) && !isKeepout(next), to() {}});
     if (item.kind !== "graphic") return;
     if (item.dimension) {
       const dim = item.dimension, g = dimensionGeometry(item, {units: displayUnits()});

@@ -120,6 +120,8 @@ globalThis.WaffleShell = (() => {
     describeCanvas();
   }
   globalThis.WaffleNavHost?.on("panes", describeCanvas);
+  // Properties took another object without rebuilding its sections (editor.js showForm).
+  globalThis.WaffleNavHost?.on("properties", describeCanvas);
   if (inspector && typeof MutationObserver !== "undefined") {
     new MutationObserver(decorateInspector).observe(inspector, { childList: true });
     decorateInspector();

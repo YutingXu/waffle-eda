@@ -46,7 +46,10 @@ globalThis.WafflePCBSelectionInspector = (() => {
         }
         row.append(el("span", "Side"), sides); at.append(row);
       }
-      if (item.kind !== "track" || isKeepout(item)) lockToggle(at, [item]);
+      // (A via's or a track's form serves the next one, Properties in editor.js: the switch then acts on that object.)
+      const own = [item], lock = item.kind !== "track" || isKeepout(item) ? lockToggle(at, own) : null;
+      if (item.kind === "via" || item.kind === "track" && !isKeepout(item)) ui.rebinds?.({free: "*", can: next => !isKeepout(next) && !unionOf(next),
+        to(next) { own[0] = next; if (lock) { lock.checked = isLocked(next); lock.indeterminate = false; } }});
       if (unionOf(item)) {
         const u = unionOf(item);
         ui.row(section, "Union", ctx.doc().items.filter(i => unionOf(i) === u).length + " objects");
@@ -56,12 +59,14 @@ globalThis.WafflePCBSelectionInspector = (() => {
     function copperFields(s, item, group) {
       const {field, row} = globalThis.WaffleNavHost.ui, {inspect, info, len} = ctx;
       const edit = fn => ctx.edit(fn, undefined, [item]);
-      const d = ctx.doc(), defs = ctx.defs(), project = ctx.project(), selVer = ctx.selectionVersion?.();
+      const d = ctx.doc(), defs = ctx.defs(), project = ctx.project(), rebinds = globalThis.WaffleNavHost.ui.rebinds;
+      let selVer = ctx.selectionVersion?.();
       const unitLabel = name => name + " (" + ctx.unit() + ")";
       if(item.kind==="track" && !isKeepout(item)){
         // Track: Net, Layer, Width and Locked; the mask openings in their own group.
-        field(s,"Net",item.net||"",v=>edit(()=>item.net=v),{allowEmpty:true});
-        field(s,"Layer",item.layer||"Top",v=>edit(()=>item.layer=v),{values:ctx.layers()});
+        const outer=i=>i.layer==="Top" || i.layer==="Bottom", masked=outer(item), own=[item];
+        field(s,"Net",item.net||"",v=>edit(()=>item.net=v),{allowEmpty:true,key:"net"});
+        const onLayer=field(s,"Layer",item.layer||"Top",v=>edit(()=>item.layer=v),{values:ctx.layers()});
         field(s,unitLabel("Width"),item.width,v=>{
           const changed = item.width !== v;
           const accepted = edit(() => item.width = v);
@@ -72,8 +77,13 @@ globalThis.WafflePCBSelectionInspector = (() => {
           }
           return accepted;
         },{length:true,min:.001,key:"width"});
-        lockToggle(s, [item]);
-        if(item.layer==="Top" || item.layer==="Bottom"){
+        const lock=lockToggle(s, own);
+        // The form serves another track whose net, width, layer, path, lock and mask openings differ (Properties
+        // in editor.js, showForm): the fields that show one of those are given its value. The mask openings are
+        // offered on the outer layers only, so a track of the other sort is built its own form.
+        rebinds?.({free:["net","width","layer","points","locked","maskExpansion","pasteExpansion"],can:next=>outer(next)===masked&&[...onLayer.options].some(o=>o.value===(next.layer||"Top")),
+          to(next){item=own[0]=next;selVer=ctx.selectionVersion?.();onLayer._show(next.layer||"Top");lock.checked=isLocked(next);lock.indeterminate=false;}});
+        if(masked){
           const mask=group("Mask expansion");
           for(const [key,label] of [["maskExpansion","Solder mask"],["pasteExpansion","Paste mask"]]){
             const input=field(mask,label,item[key],v=>edit(()=>{if(v==null)delete item[key];else item[key]=v;}),{length:true,allowEmpty:true,key});
@@ -83,10 +93,12 @@ globalThis.WafflePCBSelectionInspector = (() => {
           }
         }
       }
-      if(item.kind==="via"||item.kind==="pad")field(s,"Net",item.net||"",v=>edit(()=>item.net=v),{allowEmpty:true});
+      if(item.kind==="via"||item.kind==="pad")field(s,"Net",item.net||"",v=>edit(()=>item.net=v),{allowEmpty:true,key:"net"});
       if(item.kind==="pad")padFields(s,item,edit,unitLabel);
       if(item.kind!=="via")return;
       const VS=globalThis.WaffleViaStack;
+      // The form serves another via that differs in where it is, its net and its lock (Properties in editor.js, showForm).
+      rebinds?.({free:["x","y","net","locked"],to(next){item=next;}});
       if(!VS){
         field(s,unitLabel("Diameter"),item.diameter,v=>{if(v<=item.drill){info("Diameter must exceed drill size.");inspect();return;}edit(()=>item.diameter=v);},{length:true,min:.001,key:"diameter"});
         field(s,unitLabel("Drill"),item.drill,v=>{if(v>=item.diameter){info("Drill size must be smaller than the diameter.");inspect();return;}edit(()=>item.drill=v);},{length:true,min:.001,key:"drill"});
@@ -174,12 +186,30 @@ globalThis.WafflePCBSelectionInspector = (() => {
         field(s,unitLabel("Max stub"),bd.stubMax??.2,v=>setBd({stubMax:v}),{length:true,min:0});
         field(s,unitLabel("Tool ⌀"),bd.diameter??null,v=>change(()=>{item.backdrill={...item.backdrill};if(v==null)delete item.backdrill.diameter;else item.backdrill.diameter=v;}),{length:true,min:.001,allowEmpty:true}).placeholder="Drill + oversize";
       }
-      // What the fab will see: rings, aspect ratio and any problem, under the values.
-      const r=VS.validate(item,d,{defs,project});
-      const bad=r.messages.filter(m=>m.level!=="info");
-      if(bad.length)for(const m of bad)s.append(el("p",m.text,m.level==="error"?"side-note ui-prop-error":"side-note"));
-      else row(s,"Rings",(r.rings.filter(x=>x.ring!=null).map(x=>ctx.len(x.ring)).join(" · ")||"—")+(Number.isFinite(r.aspect)?" · "+r.aspect.toFixed(1)+":1":""));
+      // What the fab will see: rings, aspect ratio and any problem, under the values. The smallest ring allowed
+      // follows the via's net (a rule may name it), so the verdict is kept for each net the form has shown.
+      const verdicts=new Map(),said=[];
+      const verdict=()=>{
+        const net=item.net||"";let v=verdicts.get(net);
+        if(!v){
+          const r=VS.validate(item,d,{defs,project}),bad=r.messages.filter(m=>m.level!=="info");
+          v=bad.length?{bad}:{rings:(r.rings.filter(x=>x.ring!=null).map(x=>ctx.len(x.ring)).join(" · ")||"—")+(Number.isFinite(r.aspect)?" · "+r.aspect.toFixed(1)+":1":"")};
+          v.reads=JSON.stringify(v);verdicts.set(net,v);
+        }
+        return v;
+      };
+      const say=v=>{
+        for(const n of said)n.remove();said.length=0;
+        const made=document.createDocumentFragment();
+        if(v.bad)for(const m of v.bad)made.append(el("p",m.text,m.level==="error"?"side-note ui-prop-error":"side-note"));
+        else row(made,"Rings",v.rings);
+        said.push(...made.childNodes);more.before(made);
+      };
       const more=globalThis.WaffleNavHost.ui.button("Cross-section…",()=>globalThis.WaffleNavHost.act("viaStack"));more.title="The via drawn through the layer stack, with a land shape per layer";s.append(more);
+      let shown=verdict();say(shown);
+      // The form serves another via of the same construction (Properties in editor.js, showForm): where it is,
+      // its net and its lock may differ, and of those this section shows only what the net makes of the rings.
+      globalThis.WaffleNavHost.ui.rebinds?.({free:["x","y","net","locked"],to(next){item=next;const v=verdict();if(v.reads!==shown.reads)say(v);shown=v;}});
     }
     function inspectMulti(panel, section) {
       const d = ctx.doc(), ids = ctx.selection(), info = sharedFields(d, ids), selVer = ctx.selectionVersion?.();
