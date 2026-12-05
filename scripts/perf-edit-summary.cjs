@@ -10,8 +10,9 @@
 // Per board: what the consumers keep per object today (time to build, heap), and per moved part, via,
 // track and 500-object group (through the real undo journal): the summary's cost for the first edit
 // of an object and for the same object edited again, beside the consumers' own journal reads and
-// derivations, and what today's rule-scope tests decide against what the scope table answers.
-// --drc also runs the real online DRC engine, to show which edits it re-checks whole today.
+// derivations, and what the rule kit's recheckFor flags say of the edit (the pour engine still reads them;
+// online DRC and pour DRC read the scope table) against what the scope table answers.
+// --drc also runs the real online DRC engine, to show which edits it re-checks whole.
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path"), os = require("node:os");
 const {appFile} = require("../tests/support/app-source-paths.cjs");
 const O = require("../tests/support/pour-oracle.cjs");
@@ -97,7 +98,8 @@ const today = (doc, defs, copper) => ({
   },
   query: i => !i.net && !i.pinNets ? null : [...new Set([i.net, ...Object.values(i.pinNets || {})])].filter(n => typeof n === "string" && n)   // design-query-index.js netsByOwner
 });
-// Online DRC's test of the rule scopes for one edit (drc-online.js update): "local", or why the board is checked whole.
+// What the recheckFor flags say of one edit for the rules online DRC runs: "local", or why a reader of the
+// flags would check the board whole. (Online DRC made this test before it read the scope table.)
 function onlineGate(compiled, types, items) {
   const dep = compiled.recheckFor(types), scoped = dep.dependencies ?? compiled.dependencies, geometry = scoped.has("geometry:body") || scoped.has("geometry:origin");
   if (compiled.diagnostics.length || compiled.measurementIssues.size || dep.length) return "whole board: rule scope dependencies";
@@ -105,7 +107,7 @@ function onlineGate(compiled, types, items) {
     if (dep.anchors.has(item.id) || dep.names.has(item.ref) || dep.names.has(item.name) || dep.usesParts && item.kind === "part") return "whole board: referenced object";
   return "local";
 }
-// Pour DRC's (drc-pours.js local()).
+// The same for the Clearance rules alone (pour DRC made this test before it read the scope table).
 function pourGate(compiled) {
   const dep = compiled.recheckFor(["clearance"]), deps = dep?.dependencies ?? compiled.dependencies;
   return !compiled.diagnostics?.length && !compiled.measurementIssues?.size && !!dep && !dep.length && !dep.bound && !dep.usesParts &&
@@ -205,7 +207,7 @@ function measureBoard(name, make) {
     out.edits[kind] = {n: rows.length, objects: list[0].length, journal: col("journal"), first: part(rows.filter(r => !r.again)), again: part(rows.filter(r => r.again)),
       scope: col("scope"), compile: col("recompile"), scan: col("scan"), secondConsumer: col("second"), scopeTable: {all: tally("all"), touched: median(rows.map(r => r.touched ?? -1))}, onlineDRC: tally("online")};
   }
-  // The real online DRC engine: which edits it re-checks whole today.
+  // The real online DRC engine: which edits it re-checks whole.
   if (flag("--drc")) {
     try {
       for (const file of WaffleLazy.files(["WaffleDRC", "WaffleDRCView", "WaffleResolvedGeometry"])) require(appFile(file));
@@ -236,14 +238,14 @@ function show(r) {
   console.log("\n" + r.board + ": " + r.objects + " objects, " + r.regions + " regions; copper rules " + r.rules.copper + " (" + r.rules.copperScoped + " scoped); online DRC runs " + r.rules.online + " rule types with " + r.rules.allScoped + " scoped rules");
   console.log("  compile " + r.compile + " ms; first scope update " + r.scopeTable.firstUpdate + " ms, " + r.scopeTable.mb + " MB; journal start " + r.journalStart + " ms");
   console.log("  kept per object today: " + t + "; by the summary: nothing");
-  console.log("  today's scope tests: pour DRC " + r.gates.pourDRC + "; pour engine resends the board per edit: " + r.gates.pourEngineResendsBoard);
+  console.log("  recheckFor flags for Clearance: " + r.gates.pourDRC + "; pour engine resends the board per edit: " + r.gates.pourEngineResendsBoard);
   for (const [kind, e] of Object.entries(r.edits)) {
     const line = (label, x) => "    " + label.padEnd(13) + "n=" + String(x.n).padEnd(3) + " summary " + x.summary + " ms (journal read " + x.journalRead + ", facts " + x.facts + "; " + x.parses + " parsed) | today " + x.today + " ms (three journal reads " + x.journalReads + ", derivations " + x.derivations + ")";
     console.log("  " + (kind === "group" ? e.objects + " objects" : kind) + ": nets and boxes of the edited objects");
     console.log(line("first edit", e.first));
     console.log(line("edited again", e.again));
     console.log("    scope answer " + e.scope + " ms (a rules compile today: " + e.compile + "), scan " + e.scan + "; second consumer " + e.secondConsumer +
-      " | table: " + JSON.stringify(e.scopeTable.all).replace(/"null"/, '"narrow"') + ", names " + e.scopeTable.touched + " | online DRC gate: " + JSON.stringify(e.onlineDRC));
+      " | table: " + JSON.stringify(e.scopeTable.all).replace(/"null"/, '"narrow"') + ", names " + e.scopeTable.touched + " | recheckFor flags: " + JSON.stringify(e.onlineDRC));
   }
   if (r.drc) console.log("  online DRC engine: " + JSON.stringify(r.drc));
 }
