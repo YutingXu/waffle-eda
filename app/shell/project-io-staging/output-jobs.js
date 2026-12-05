@@ -472,7 +472,7 @@ globalThis.WaffleOutputJobs = (() => {
         ...(opt.direction ? {pnpDirection: opt.direction} : {}),
         ...(opt.angleRange ? {pnpAngleRange: opt.angleRange} : {}),
         ...(opt.rotationOverrides != null ? {pnpRotationOverrides: opt.rotationOverrides} : {}),
-        ...(opt.provenance === true ? {pnpProvenance: true} : {}),
+        ...(typeof opt.provenance === "boolean" ? {pnpProvenance: opt.provenance} : {}),
         ...(ctx.fabProfile ? {fabProfile: ctx.fabProfile} : {}),
         readme: false, assemblyTop: false, assemblyBottom: false
       };

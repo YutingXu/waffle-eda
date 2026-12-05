@@ -171,30 +171,29 @@ globalThis.WaffleIPC356 = (() => {
         contains: (x, y) => Math.abs(Math.hypot(x - f.c[0], y - f.c[1]) - f.r) <= half
       };
     }
-    if (f.t === "stroke" && Array.isArray(f.points) && f.points.length >= 1) {
+    if (f.t === "stroke" && ((f.arc && f.arc.c && Number.isFinite(f.arc.r)) || (Array.isArray(f.points) && f.points.length >= 1))) {
       const half = (f.width || 0) / 2 + 1e-6;
       const halfSq = half * half;
-      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-      for (const p of f.points) {
-        if (p[0] < minX) minX = p[0];
-        if (p[1] < minY) minY = p[1];
-        if (p[0] > maxX) maxX = p[0];
-        if (p[1] > maxY) maxY = p[1];
-      }
       if (f.arc && f.arc.c && Number.isFinite(f.arc.r)) {
         const a = f.arc, outer = a.r + half;
         return {
           box: [a.c[0] - outer, a.c[1] - outer, a.c[0] + outer, a.c[1] + outer],
           contains: (x, y) => {
             if (Math.abs(Math.hypot(x - a.c[0], y - a.c[1]) - a.r) > half) return false;
-            const span = Math.abs((a.end ?? 0) - (a.start ?? 0));
-            if (span >= 2 * Math.PI - 1e-6) return true;
-            const ang = Math.atan2(y - a.c[1], x - a.c[0]);
-            const norm = v => ((v % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
-            const rel = a.ccw === false ? norm(a.start - ang) : norm(ang - a.start);
-            return rel <= span + 1e-4;
+            const sweep = globalThis.Waffle?.arcSweep ? globalThis.Waffle.arcSweep(a) : ((a.end ?? 0) - (a.start ?? 0));
+            if (Math.abs(sweep) >= 360 - 1e-6) return true;
+            const ang = Math.atan2(-(y - a.c[1]), x - a.c[0]) * 180 / Math.PI;
+            const rel = sweep < 0 ? norm360((a.start ?? 0) - ang) : norm360(ang - (a.start ?? 0));
+            return rel <= Math.abs(sweep) + 1e-3;
           }
         };
+      }
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      for (const p of f.points) {
+        if (p[0] < minX) minX = p[0];
+        if (p[1] < minY) minY = p[1];
+        if (p[0] > maxX) maxX = p[0];
+        if (p[1] > maxY) maxY = p[1];
       }
       return {
         box: [minX - half, minY - half, maxX + half, maxY + half],

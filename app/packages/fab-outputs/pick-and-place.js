@@ -241,21 +241,21 @@ globalThis.WafflePickAndPlace = (() => {
 
   // Static ReDoS guard: rejects backreferences, lookarounds, excessive alternation,
   // large repetition bounds, stacked quantifiers, and quantified groups containing
-  // inner quantifiers or alternations.
+  // inner quantifiers, variable-length quantifiers, or alternations.
   function isSafeRegex(body) {
     if (!body || body.length > MAX_PATTERN_LEN) return false;
-    const stack = [{hasRep: false, hasAlt: false}];
+    const stack = [{hasRep: false, hasAlt: false, hasVar: false}];
     let inClass = false, altCount = 0, lastWasQuant = false;
     const readRepetition = idx => {
       const ch = body[idx];
-      if (ch === "+" || ch === "*") return {end: idx + 1, repeats: true};
-      if (ch === "?") return {end: idx + 1, repeats: false};
+      if (ch === "+" || ch === "*") return {end: idx + 1, repeats: true, variable: true};
+      if (ch === "?") return {end: idx + 1, repeats: false, variable: true};
       if (ch === "{") {
         const m = /^\{(\d+)(?:,(\d*))?\}/.exec(body.slice(idx));
         if (!m) return null;
         const lo = Number(m[1]), hi = m[2] === undefined ? lo : (m[2] === "" ? Infinity : Number(m[2]));
         if (lo > 100 || (Number.isFinite(hi) && hi > 100) || hi < lo) return {invalid: true};
-        return {end: idx + m[0].length, repeats: hi > 1};
+        return {end: idx + m[0].length, repeats: hi > 1, variable: lo !== hi};
       }
       return null;
     };
@@ -283,8 +283,14 @@ globalThis.WafflePickAndPlace = (() => {
         if (body[i + 1] === "?") {
           const t = body[i + 2];
           if (t === "=" || t === "!" || (t === "<" && (body[i + 3] === "=" || body[i + 3] === "!"))) return false;
+          if (t === ":") i += 2;
+          else if (t === "<") {
+            const close = body.indexOf(">", i + 3);
+            if (close === -1) return false;
+            i = close;
+          }
         }
-        stack.push({hasRep: false, hasAlt: false});
+        stack.push({hasRep: false, hasAlt: false, hasVar: false});
         lastWasQuant = false;
         continue;
       }
@@ -294,21 +300,24 @@ globalThis.WafflePickAndPlace = (() => {
         const rep = readRepetition(i + 1);
         if (rep?.invalid) return false;
         if (rep?.repeats) {
-          if (grp.hasRep || grp.hasAlt) return false;
+          if (grp.hasRep || grp.hasAlt || grp.hasVar) return false;
           i = rep.end - 1;
           if (body[i + 1] === "?") i++;
           lastWasQuant = true;
           stack[stack.length - 1].hasRep = true;
+          if (rep.variable) stack[stack.length - 1].hasVar = true;
         } else {
           if (rep) {
             i = rep.end - 1;
             if (body[i + 1] === "?") i++;
             lastWasQuant = true;
+            if (rep.variable) stack[stack.length - 1].hasVar = true;
           } else {
             lastWasQuant = false;
           }
           if (grp.hasRep) stack[stack.length - 1].hasRep = true;
           if (grp.hasAlt) stack[stack.length - 1].hasAlt = true;
+          if (grp.hasVar) stack[stack.length - 1].hasVar = true;
         }
         continue;
       }
@@ -324,6 +333,7 @@ globalThis.WafflePickAndPlace = (() => {
         if (rep.invalid) return false;
         if (lastWasQuant) return false;
         if (rep.repeats) stack[stack.length - 1].hasRep = true;
+        if (rep.variable) stack[stack.length - 1].hasVar = true;
         i = rep.end - 1;
         if (body[i + 1] === "?") i++;
         lastWasQuant = true;
@@ -490,8 +500,12 @@ globalThis.WafflePickAndPlace = (() => {
         const t = s.trim();
         return !t || /^(?:ref|refdes|designator|fp|footprint|pkg|package|mpn|val|value)\s*:$/i.test(t);
       };
-      const isRefListPrefix = s => /^(?:(?:ref|refdes|designator)\s*:\s*)?[A-Z]{1,4}\d+(?:_\d+)?(?:\s*,\s*[A-Z]{1,4}\d+(?:_\d+)?)*$/i.test(s.trim());
-      const hasSemiOrNewline = /[;\n\r]/.test(input);
+      const hasCompleteEntry = s => {
+        const t = s.trim();
+        if (!t) return false;
+        const body = t.replace(/^(?:ref|refdes|designator|fp|footprint|pkg|package|mpn|val|value)\s*:\s*/i, "");
+        return /^.+\s*(?:\+=|[:=])\s*[+-]?\d+(?:\.\d+)?\s*(?:°|deg)?$/i.test(body);
+      };
       let cur = "", inRegex = false, inClass = false;
       const parts = [];
       for (let i = 0; i < input.length; i++) {
@@ -510,7 +524,7 @@ globalThis.WafflePickAndPlace = (() => {
         if (!inRegex && (ch === ";" || ch === "\n" || ch === "\r")) {
           if (cur.trim()) parts.push(cur.trim());
           cur = "";
-        } else if (!inRegex && ch === "," && (parseOverrideEntry(cur) || (!hasSemiOrNewline && !isRefListPrefix(cur)))) {
+        } else if (!inRegex && ch === "," && hasCompleteEntry(cur)) {
           if (cur.trim()) parts.push(cur.trim());
           cur = "";
         } else {
@@ -992,27 +1006,50 @@ globalThis.WafflePickAndPlace = (() => {
       ? (options.pnpPadFilter ?? options.padFilter)
       : (docCfg.padFilter || projCfg.padFilter || profCfg.padFilter || "electrical");
 
-    const assemblerId = (options.pnpAssembler ?? options.assembler) != null && (options.pnpAssembler ?? options.assembler) !== ""
-      ? assembler(options.pnpAssembler ?? options.assembler).id
-      : (docCfg.assembler || projCfg.assembler || profCfg.assembler || "none");
+    // Track which tier supplied assemblerId (0 = options, 1 = docCfg, 2 = projCfg,
+    // 3 = profCfg, 4 = default) so lower-priority convention fields do not leak across
+    // a higher-priority assembler switch.
+    const optAsm = options.pnpAssembler ?? options.assembler;
+    let assemblerId, asmTier;
+    if (optAsm != null && optAsm !== "") {
+      assemblerId = assembler(optAsm).id;
+      asmTier = 0;
+    } else if (docCfg.assembler) {
+      assemblerId = docCfg.assembler;
+      asmTier = 1;
+    } else if (projCfg.assembler) {
+      assemblerId = projCfg.assembler;
+      asmTier = 2;
+    } else if (profCfg.assembler) {
+      assemblerId = profCfg.assembler;
+      asmTier = 3;
+    } else {
+      assemblerId = "none";
+      asmTier = 4;
+    }
 
     const profile = assembler(assemblerId);
-    const bottomConvention = BOTTOM_CONVENTION_IDS.has(options.pnpBottomConvention ?? options.bottomConvention)
-      ? (options.pnpBottomConvention ?? options.bottomConvention)
-      : (docCfg.bottomConvention || projCfg.bottomConvention || profCfg.bottomConvention || profile.bottomConvention);
+    const tierCfgs = [null, docCfg, projCfg, profCfg];
+    const pickTier = (optVal, isValid, field, maxTier) => {
+      if (isValid(optVal)) return {value: optVal, tier: 0};
+      for (let t = 1; t <= Math.min(maxTier, 3); t++) {
+        if (tierCfgs[t][field] !== undefined) return {value: tierCfgs[t][field], tier: t};
+      }
+      return null;
+    };
 
-    const direction = (options.pnpDirection ?? options.direction) === "cw" || (options.pnpDirection ?? options.direction) === "ccw"
-      ? (options.pnpDirection ?? options.direction)
-      : (docCfg.direction || projCfg.direction || profCfg.direction || profile.direction);
+    const convPick = pickTier(options.pnpBottomConvention ?? options.bottomConvention, v => BOTTOM_CONVENTION_IDS.has(v), "bottomConvention", asmTier);
+    const bottomConvention = convPick ? convPick.value : profile.bottomConvention;
+    const convTier = convPick ? convPick.tier : asmTier;
 
-    const angleRange = ANGLE_RANGES.includes(options.pnpAngleRange ?? options.angleRange)
-      ? (options.pnpAngleRange ?? options.angleRange)
-      : (docCfg.angleRange || projCfg.angleRange || profCfg.angleRange || profile.angleRange);
+    const dirPick = pickTier(options.pnpDirection ?? options.direction, v => v === "cw" || v === "ccw", "direction", asmTier);
+    const direction = dirPick ? dirPick.value : profile.direction;
 
-    const explicitSign = options.pnpBottomOffsetSign ?? options.bottomOffsetSign;
-    const bottomOffsetSign = (explicitSign === -1 || explicitSign === 1)
-      ? explicitSign
-      : (docCfg.bottomOffsetSign ?? projCfg.bottomOffsetSign ?? profCfg.bottomOffsetSign ?? defaultBottomOffsetSign(bottomConvention));
+    const rangePick = pickTier(options.pnpAngleRange ?? options.angleRange, v => ANGLE_RANGES.includes(v), "angleRange", asmTier);
+    const angleRange = rangePick ? rangePick.value : profile.angleRange;
+
+    const signPick = pickTier(options.pnpBottomOffsetSign ?? options.bottomOffsetSign, v => v === -1 || v === 1, "bottomOffsetSign", convTier);
+    const bottomOffsetSign = signPick ? signPick.value : defaultBottomOffsetSign(bottomConvention);
 
     const provenance = typeof (options.pnpProvenance ?? options.provenance) === "boolean"
       ? !!(options.pnpProvenance ?? options.provenance)
@@ -1404,7 +1441,10 @@ globalThis.WafflePickAndPlace = (() => {
     const saveToProject = () => {
       if (!ctx?.project) return;
       const valid = state.overrides.map(cleanRule).filter(Boolean);
+      const prev = getProjectSettings(ctx.project);
+      const prevConv = prev.bottomConvention || assembler(prev.assembler || "none").bottomConvention;
       const next = {
+        ...prev,
         centroidMode: state.centroidMode,
         padFilter: state.padFilter,
         assembler: state.assembler,
@@ -1412,6 +1452,7 @@ globalThis.WafflePickAndPlace = (() => {
         provenance: state.provenance,
         overrides: valid
       };
+      if (prevConv !== state.bottomConvention) delete next.bottomOffsetSign;
       if (typeof ctx.edit === "function") {
         ctx.edit(() => setProjectSettings(ctx.project, next), "Update pick-and-place settings");
       } else {

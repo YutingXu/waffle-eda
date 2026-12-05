@@ -2350,6 +2350,8 @@ globalThis.WaffleFabOutputs = (() => {
       busy = true;
       try {
         const selected = choice;
+        if (!settling && modelVersion && !sameVersion(modelVersion, version())) load();
+        if (!model) throw Error(status.textContent || "The outputs could not be analysed.");
         await ready();
         const source = modelVersion;
         checkDownload(selected, source);

@@ -716,11 +716,29 @@ const parseCsv = raw => raw.trim().split(/\r?\n/).map(line =>
   assert.ok(commaFmt.includes(";"), "formatOverrides uses semicolon when a rule pattern contains comma");
   assert.deepEqual(P.parseOverrides(commaFmt), commaRules, "comma-pattern rules round-trip cleanly");
 
-  // ReDoS rejection & case-sensitive regex flag
+  // Single-rule comma patterns (values / footprints containing commas) round-trip losslessly (Pass-2 #7)
+  const singleComma = P.parseOverrides("val:10k, 1%:+180");
+  assert.deepEqual(singleComma, [{match: "value", pattern: "10k, 1%", offset: 180, mode: "replace"}], "single comma-pattern value rule parses intact");
+  assert.equal(P.formatOverrides(singleComma), "val:10k, 1%:+180");
+  assert.deepEqual(P.parseOverrides(P.formatOverrides(singleComma)), singleComma, "single comma-pattern rule round-trips losslessly");
+  assert.deepEqual(P.parseOverrides("val:100, 1%:+180"), [{match: "value", pattern: "100, 1%", offset: 180, mode: "replace"}], "numeric value before comma does not prematurely split");
+  assert.deepEqual(P.parseOverrides("fp:QFN-32, 5x5mm:+270"), [{match: "footprint", pattern: "QFN-32, 5x5mm", offset: 270, mode: "replace"}], "footprint with comma parses intact");
+  assert.deepEqual(P.parseOverrides("val:10k, 1%:+180, U1:+90"), [
+    {match: "value", pattern: "10k, 1%", offset: 180, mode: "replace"},
+    {match: "ref", pattern: "U1", offset: 90, mode: "replace"}
+  ], "comma-pattern rule followed by comma-separated second rule parses both");
+
+  // ReDoS rejection & case-sensitive regex flag (including optional/variable quantifiers in repeated groups, Pass-2 #2)
   for (const evil of [
     "/(a+)+$/:+90",
     "/([a-z]+)*$/:+90",
     "/(a|aa)+$/:+90",
+    "/(a?a?)+b/:+90",
+    "/(a?a)+b/:+90",
+    "/(a{0,1}a{0,1})+b/:+90",
+    "/(a?a?){25}b/:+90",
+    "/((a?)b)+/:+90",
+    "/((a)?b)+/:+90",
     "/(a)\\1/:+90",
     "/(?=a)a/:+90",
     "/(?<=a)a/:+90",
@@ -729,6 +747,10 @@ const parseCsv = raw => raw.trim().split(/\r?\n/).map(line =>
     "/SOIC-8/ii:+90"
   ]) {
     assert.deepEqual(P.parseOverrides(evil), [], "rejects unsafe/invalid regex " + evil);
+  }
+  assert.equal(P.parseOverrides("/(?:ab)+/:+90").length, 1, "safe non-capturing repeated group accepted");
+  for (const r of P.ASSEMBLERS.jlcpcb.rules) {
+    assert.ok(P.cleanRule(r), "built-in JLCPCB rule remains accepted: " + r.pattern);
   }
   assert.equal(P.matchPattern("/SOIC-8/", "SOIC-8", "footprint"), true, "case-sensitive regex matches exact case");
   assert.equal(P.matchPattern("/SOIC-8/", "soic-8", "footprint"), false, "case-sensitive regex rejects wrong case");
@@ -794,10 +816,62 @@ const parseCsv = raw => raw.trim().split(/\r?\n/).map(line =>
     assert.equal(out.report.ok, true, JSON.stringify(out.report.outputs));
     const cplRows = parseCsv(text(out.files.find(f => f.name === "CPL.csv").data));
     assert.equal(cplRows.find(r => r[0] === "U1")[4], "120", "Output Job forwards ctx.fabProfile to pick-and-place");
+
+    // Output Job explicit provenance: false overrides project.pickAndPlace.provenance: true (Pass-2 #5)
+    P.setProjectSettings(proj, {provenance: true});
+    const outNoProv = J.run(proj, {
+      name: "NoProv Job", folder: "",
+      outputs: [{kind: "pnp", id: "p2", folder: "", options: {style: "jlc", name: "CPL_NO_PROV.csv", provenance: false}}]
+    }, {date: DATE});
+    assert.equal(outNoProv.report.ok, true, JSON.stringify(outNoProv.report.outputs));
+    assert.doesNotMatch(text(outNoProv.files.find(f => f.name === "CPL_NO_PROV.csv").data), /Centroid Source/,
+      "explicit Output Job provenance: false overrides project provenance: true");
+    const outInheritProv = J.run(proj, {
+      name: "InheritProv Job", folder: "",
+      outputs: [{kind: "pnp", id: "p3", folder: "", options: {style: "jlc", name: "CPL_INHERIT_PROV.csv"}}]
+    }, {date: DATE});
+    assert.match(text(outInheritProv.files.find(f => f.name === "CPL_INHERIT_PROV.csv").data), /Centroid Source/,
+      "omitted Output Job provenance still inherits project provenance: true");
   } finally {
     if (prevStorage === undefined) delete globalThis.localStorage;
     else globalThis.localStorage = prevStorage;
   }
+}
+
+// ---- 13b. Regression test: cross-tier bottomConvention/sign/direction/angleRange isolation (Pass-2 #1)
+{
+  const proj = {pickAndPlace: {assembler: "macrofab", bottomConvention: "bottom-view-mirror", bottomOffsetSign: 1, direction: "cw", angleRange: "(-180,180]"}};
+  const resOpt = P.resolveProjectSettings({project: proj, doc: {}}, {pnpAssembler: "jlcpcb"});
+  assert.equal(resOpt.assembler, "jlcpcb");
+  assert.equal(resOpt.bottomConvention, "top-view", "options assembler blocks project bottomConvention leakage");
+  assert.equal(resOpt.bottomOffsetSign, -1, "options assembler blocks project bottomOffsetSign leakage");
+  assert.equal(resOpt.direction, "ccw", "options assembler blocks project direction leakage");
+  assert.equal(resOpt.angleRange, "[0,360)", "options assembler blocks project angleRange leakage");
+
+  // doc-tier assembler blocks proj-tier convention fields
+  const resDoc = P.resolveProjectSettings({project: proj, doc: {pickAndPlace: {assembler: "jlcpcb"}}}, {});
+  assert.equal(resDoc.assembler, "jlcpcb");
+  assert.equal(resDoc.bottomConvention, "top-view");
+  assert.equal(resDoc.bottomOffsetSign, -1);
+  assert.equal(resDoc.direction, "ccw");
+  assert.equal(resDoc.angleRange, "[0,360)");
+
+  // doc-tier bottomConvention blocks proj-tier bottomOffsetSign (convTier isolation)
+  const resConv = P.resolveProjectSettings(
+    {project: {pickAndPlace: {assembler: "custom", bottomConvention: "bottom-view-mirror", bottomOffsetSign: 1}},
+      doc: {pickAndPlace: {bottomConvention: "top-view"}}},
+    {}
+  );
+  assert.equal(resConv.assembler, "custom");
+  assert.equal(resConv.bottomConvention, "top-view");
+  assert.equal(resConv.bottomOffsetSign, -1, "doc bottomConvention does not inherit stale proj bottomOffsetSign");
+
+  // Same-tier explicit bottomOffsetSign is preserved
+  const resSame = P.resolveProjectSettings(
+    {project: {pickAndPlace: {assembler: "custom", bottomConvention: "bottom-view-mirror", bottomOffsetSign: -1}}, doc: {}},
+    {}
+  );
+  assert.equal(resSame.bottomOffsetSign, -1, "same-tier explicit bottomOffsetSign honored");
 }
 
 // ---- 14. Regression test: openOverridesDialog smoke check (UI contract) --------
@@ -854,7 +928,14 @@ const parseCsv = raw => raw.trim().split(/\r?\n/).map(line =>
     for (let i = 1; i <= 105; i++) {
       pcbDoc.items.push({id: "r" + i, kind: "part", def: "r", ref: "R" + i, value: "10k", x: (i % 10) * 5, y: Math.floor(i / 10) * 4, angle: 0, layer: "Top", pinNets: {}});
     }
-    P.setProjectSettings(proj, {overrides: [{ref: "R1", offset: 90}]});
+    P.setProjectSettings(proj, {
+      assembler: "custom",
+      bottomConvention: "bottom-view-mirror",
+      bottomOffsetSign: -1,
+      direction: "cw",
+      angleRange: "(-180,180]",
+      overrides: [{ref: "R1", offset: 90}]
+    });
     const model = F.analyse(proj, pcbDoc);
 
     let editCalled = 0, infoMsg = "", applied = null;
@@ -886,11 +967,25 @@ const parseCsv = raw => raw.trim().split(/\r?\n/).map(line =>
     assert.match(previewSection.opts.note, /showing first 100 of 105/, "truncation noted in section summary");
     assert.ok(previewSection.content.some(c => c.kind === "statusLine" && /100 of 105/.test(c.text)), "truncation statusLine rendered");
 
-    // Verify "Save to project" uses ctx.edit and returns false (keeps dialog open)
+    // Verify "Save to project" uses ctx.edit, keeps dialog open, and preserves direction/angleRange/bottomOffsetSign (Pass-2 #8)
     const saveAct = dialogArgs.actions.find(a => a.label === "Save to project");
     assert.equal(saveAct.run(), false, "Save to project keeps dialog open");
     assert.equal(editCalled, 1, "Save to project runs inside ctx.edit");
     assert.match(infoMsg, /Saved pick-and-place/);
+    assert.equal(proj.pickAndPlace.direction, "cw", "Save to project preserves direction");
+    assert.equal(proj.pickAndPlace.angleRange, "(-180,180]", "Save to project preserves angleRange");
+    assert.equal(proj.pickAndPlace.bottomOffsetSign, -1, "Save to project preserves bottomOffsetSign when bottomConvention unchanged");
+
+    // Changing assembler (which changes bottomConvention) drops stale bottomOffsetSign on Save to project while keeping direction/angleRange
+    const settingsSection = dialogArgs.body[0].children[0].children[0];
+    const asmRow = settingsSection.content.find(r => r.label === "Assembler");
+    asmRow.control.opts.onChange("jlcpcb");
+    assert.equal(saveAct.run(), false);
+    assert.equal(proj.pickAndPlace.assembler, "jlcpcb");
+    assert.equal(proj.pickAndPlace.bottomConvention, "top-view");
+    assert.equal(proj.pickAndPlace.direction, "cw", "Save to project still preserves direction");
+    assert.equal(proj.pickAndPlace.angleRange, "(-180,180]", "Save to project still preserves angleRange");
+    assert.equal(proj.pickAndPlace.bottomOffsetSign, undefined, "Save to project clears stale bottomOffsetSign when bottomConvention changes");
 
     // Delete the rule and click Apply: must NOT silently fall back to project overrides!
     iconCalls[0].opts.run();
@@ -903,6 +998,144 @@ const parseCsv = raw => raw.trim().split(/\r?\n/).map(line =>
     const resolvedAfterDelete = P.resolveProjectSettings(model, applied);
     assert.deepEqual(resolvedAfterDelete.rotationOverrides, []);
     assert.deepEqual(resolvedAfterDelete.projectOverrides, [], "deleted project override does not resurrect");
+
+    // ---- 15. Regression test: Fab dialog single-file Download after Save to project (Pass-2 #3)
+    //          and Release UI clearing stale hidden bottomConvention on assembler change (Pass-2 #6)
+    class MockNode {
+      constructor(tag) {
+        this.tagName = tag.toUpperCase(); this.children = []; this.attrs = {}; this.dataset = {}; this.hidden = false;
+        this.textContent = ""; this.className = ""; this.value = ""; this.parent = null; this.style = {setProperty() {}};
+        this.listeners = new Map();
+        this.classList = {
+          contains: name => this.className.split(/\s+/).includes(name),
+          add: name => { if (!this.classList.contains(name)) this.className = (this.className + " " + name).trim(); },
+          remove: name => { this.className = this.className.split(/\s+/).filter(x => x && x !== name).join(" "); },
+          toggle: (name, on) => { if (on ?? !this.classList.contains(name)) this.classList.add(name); else this.classList.remove(name); }
+        };
+      }
+      matches(selectors) {
+        return selectors.split(",").some(s => {
+          s = s.trim();
+          if (/^\.[\w-]+$/.test(s)) return this.classList.contains(s.slice(1));
+          if (s === "[data-variant=danger][data-ui-default]:not([data-ui-default=false])") {
+            return this.dataset.variant === "danger" && "uiDefault" in this.dataset && this.dataset.uiDefault !== "false";
+          }
+          return false;
+        });
+      }
+      append(...list) { for (const c of list) { if (c == null) continue; const n = typeof c === "string" ? Object.assign(new MockNode("#text"), {textContent: c}) : c; n.parent?.removeChild?.(n); n.parent = this; this.children.push(n); } }
+      prepend(...list) { this.append(...list); this.children.unshift(...this.children.splice(-list.length)); }
+      removeChild(n) { this.children = this.children.filter(x => x !== n); n.parent = null; }
+      replaceChildren(...list) { for (const c of this.children) c.parent = null; this.children = []; this.append(...list); }
+      remove() { this.parent?.removeChild(this); }
+      setAttribute(k, v) { this.attrs[k] = String(v); }
+      getAttribute(k) { return this.attrs[k] ?? null; }
+      hasAttribute(k) { return Object.hasOwn(this.attrs, k); }
+      get type() { return this.getAttribute("type") || (this.tagName === "BUTTON" ? "submit" : "text"); }
+      set type(v) { this.setAttribute("type", v); }
+      addEventListener(type, fn) { if (!this.listeners.has(type)) this.listeners.set(type, []); this.listeners.get(type).push(fn); }
+      get childElementCount() { return this.children.length; }
+      get isConnected() { return !!this.parent; }
+      add(o) { this.children.push(o); if (this.children.length === 1) this.value = o.value; }
+      showModal() { this.open = true; }
+      close() { if (!this.open) return; this.open = false; this.onclose?.(); (this.listeners.get("close") || []).forEach(fn => fn()); }
+      contains(n) { return n === this || this.children.some(c => c.contains?.(n)); }
+      querySelector() { return null; }
+      querySelectorAll() { return []; }
+      find(f) { if (f(this)) return this; for (const c of this.children) { const r = c.find?.(f); if (r) return r; } return null; }
+    }
+    const prevOption = globalThis.Option, prevLazy = globalThis.WaffleLazy, prevPrev = globalThis.WaffleReleasePreview;
+    try {
+      const body = new MockNode("body");
+      globalThis.document = {
+        createElement: tag => new MockNode(tag),
+        createElementNS: (_ns, tag) => new MockNode(tag),
+        body,
+        querySelectorAll: () => [],
+        querySelector: () => null,
+        getElementById: () => null,
+        addEventListener() {}
+      };
+      globalThis.Option = class { constructor(t, v) { this.text = t; this.value = v; } };
+      globalThis.WaffleReleasePreview = {revokeAll() {}};
+      require("../../app/shell/workbench/nav-common.js");
+      require("../../app/shell/ui/dialog.js");
+      require("../../app/shell/project-io-staging/release.js");
+      require("../../app/shell/project-io-staging/release-ui.js");
+      globalThis.WaffleShell = {adoptDialog: WaffleUI.adoptDialog};
+      globalThis.WaffleLazy = {
+        need: async name => {
+          if (name === "WaffleTranslatorClient") {
+            return {
+              export: async (_kind, _p, o) => ({files: [{name: o.fileName || "out.csv", text: "ok"}]})
+            };
+          }
+          return globalThis[name];
+        }
+      };
+
+      // 15a. Single-file Download refreshes stale modelVersion after Save to project bumps revision
+      let rev = 1;
+      const exported = [];
+      const fabCtx = {
+        project: proj,
+        doc: pcbDoc,
+        revision: () => rev,
+        currentProject: () => proj,
+        info() {},
+        exportFile: async (name, data) => { exported.push({name, data}); return true; }
+      };
+      F.open(fabCtx);
+      const fabDlg = body.children.at(-1);
+      // Simulate "Save to project" bumping editor revision while dialog stays open
+      rev = 2;
+      const filesTab = fabDlg.find(n => n.dataset?.tab === "files");
+      assert.ok(filesTab, "Files tab present");
+      filesTab.onclick();
+      const dlBtn = fabDlg.find(n => n.tagName === "BUTTON" && n.textContent === "Download");
+      assert.ok(dlBtn, "single-file Download button present");
+      await dlBtn.onclick();
+      const fabStatus = fabDlg.find(n => n.className === "fab-status");
+      assert.equal(fabStatus.textContent, "", "single-file Download after Save to project has no stale-version error");
+      assert.equal(exported.length, 1, "single-file Download exported file cleanly after revision bump");
+      fabDlg.close();
+
+      // 15b. Release UI clears stale hidden out.options.bottomConvention when assembler switches from custom
+      const relProj = A.project("RelBottomConv", []);
+      const jobSet = {
+        name: "PnP Test Job", folder: "",
+        outputs: [{id: "pnp1", kind: "pnp", enabled: true, folder: "", options: {assembler: "custom", bottomConvention: "bottom-view-mirror"}}]
+      };
+      relProj.outputJobs = [jobSet];
+      const relCtx = {project: relProj, currentProject: () => relProj, edit(fn) { fn(); }, info() {}};
+      const relDlg = WaffleReleaseUI.open(relCtx, {job: "PnP Test Job"});
+      const asmSelect = relDlg.find(n => n.tagName === "SELECT" && n.getAttribute("aria-label") === "Assembler offsets");
+      const convSelect = relDlg.find(n => n.tagName === "SELECT" && n.getAttribute("aria-label") === "Bottom-side rotation");
+      assert.ok(asmSelect && convSelect, "assembler and bottomConvention selects rendered");
+      assert.equal(convSelect.value, "bottom-view-mirror");
+      assert.equal(convSelect.parent.hidden, false, "bottomConvention row visible when assembler is custom");
+
+      // Switch assembler from custom -> jlcpcb and save job set: verify out.options.bottomConvention is deleted!
+      asmSelect.value = "jlcpcb";
+      asmSelect.onchange();
+      assert.equal(convSelect.value, "", "bottomConvention select reset to empty when switching away from custom");
+      assert.equal(convSelect.parent.hidden, true, "bottomConvention row hidden when switching away from custom");
+      const saveJobBtn = relDlg.find(n => n.tagName === "BUTTON" && n.textContent === "Save");
+      assert.ok(saveJobBtn, "Save job set button present");
+      saveJobBtn.onclick();
+      assert.equal(relProj.outputJobs[0].outputs[0].options.assembler, "jlcpcb");
+      assert.equal(relProj.outputJobs[0].outputs[0].options.bottomConvention, undefined, "stale out.options.bottomConvention deleted on assembler switch");
+      // Switch back to custom: stale bottomConvention must NOT come back
+      asmSelect.value = "custom";
+      asmSelect.onchange();
+      assert.equal(convSelect.value, "", "stale bottomConvention stays cleared after switching back to custom");
+      assert.equal(convSelect.parent.hidden, false, "bottomConvention row shown again for custom");
+      relDlg.close();
+    } finally {
+      if (prevOption === undefined) delete globalThis.Option; else globalThis.Option = prevOption;
+      if (prevLazy === undefined) delete globalThis.WaffleLazy; else globalThis.WaffleLazy = prevLazy;
+      if (prevPrev === undefined) delete globalThis.WaffleReleasePreview; else globalThis.WaffleReleasePreview = prevPrev;
+    }
   } finally {
     if (prevDoc === undefined) delete globalThis.document; else globalThis.document = prevDoc;
     if (prevKit === undefined) delete globalThis.WaffleUIKit; else globalThis.WaffleUIKit = prevKit;

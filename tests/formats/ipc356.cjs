@@ -643,6 +643,48 @@ function assertStrict80(text) {
   assert.equal(viaPartRec.isVia, false, "component named VIA with pin is not a via");
 }
 
+// ---- 7b. Regression test: non-flash mask arc containment uses degrees & Y-up (Pass-2 #4) ----
+{
+  const p = A.project("MaskArcTest", []);
+  p.library.push({
+    id: "def-tp-tented", name: "TP", prefix: "TP",
+    symbol: {pins: [{number: "1", name: "1", x: 0, y: 0}], shapes: []},
+    footprint: {
+      name: "TP",
+      pads: [{number: "1", x: 0, y: 0, w: 0.4, h: 0.4, shape: "round", drill: 0, tent: {top: true}}],
+      shapes: []
+    }
+  });
+  const pcb = p.documents.find(d => d.kind === "pcb");
+  pcb.outline = [[0, 0], [40, 0], [40, 40], [0, 40]];
+  const ccwArc = {kind: "arc", c: [20, 20], r: 5, start: 0, end: 90, ccw: true};
+  const cwArc = {kind: "arc", c: [20, 20], r: 5, start: 270, end: 180, ccw: false};
+  const ptOnCcw = A.arcPoint(ccwArc, 45);     // Y-up 45° -> (23.536, 16.464) ON ccwArc
+  const ptMirrorY = A.arcPoint(ccwArc, -45);  // Y-up -45° -> (23.536, 23.536) NOT on ccwArc (Y-down trap!)
+  const ptOffAng = A.arcPoint(ccwArc, 135);   // Y-up 135° -> (16.464, 16.464) NOT on either arc
+  const ptOnCw = A.arcPoint(cwArc, 225);      // Y-up 225° -> (16.464, 23.536) ON cwArc
+  pcb.items.push(
+    {id: "tp1", kind: "part", def: "def-tp-tented", ref: "TP1", value: "TP", x: ptOnCcw[0], y: ptOnCcw[1], angle: 0, layer: "Top", pinNets: {"1": "N1"}},
+    {id: "tp2", kind: "part", def: "def-tp-tented", ref: "TP2", value: "TP", x: ptMirrorY[0], y: ptMirrorY[1], angle: 0, layer: "Top", pinNets: {"1": "N2"}},
+    {id: "tp3", kind: "part", def: "def-tp-tented", ref: "TP3", value: "TP", x: ptOffAng[0], y: ptOffAng[1], angle: 0, layer: "Top", pinNets: {"1": "N3"}},
+    {id: "tp4", kind: "part", def: "def-tp-tented", ref: "TP4", value: "TP", x: ptOnCw[0], y: ptOnCw[1], angle: 0, layer: "Top", pinNets: {"1": "N4"}},
+    {id: "ma1", kind: "graphic", layer: "Top mask", width: 1.2, arc: ccwArc, points: A.arcProjection(ccwArc)},
+    {id: "ma2", kind: "graphic", layer: "Top mask", width: 1.2, arc: cwArc, points: A.arcProjection(cwArc)}
+  );
+
+  // Confirm fab-outputs actually emitted arc strokes on Top mask
+  const m = F.analyse(p, pcb, {pourFill: "stored", pourCheck: false});
+  const maskArcs = (m.layers.get("Top mask") || []).filter(f => f.t === "stroke" && f.arc);
+  assert.equal(maskArcs.length, 2, "Top mask contains both arc strokes");
+
+  const res = I.build(p, pcb, {date});
+  const recs = assertStrict80(res.content).parsed.records;
+  assert.equal(recs.find(r => r.ref === "TP1").mask, "S0", "pad on 0..90° CCW Y-up mask arc is exposed");
+  assert.equal(recs.find(r => r.ref === "TP2").mask, "S1", "pad at Y-mirrored -45° stays tented (no Y-down bug)");
+  assert.equal(recs.find(r => r.ref === "TP3").mask, "S1", "pad outside arc angle span at 135° stays tented");
+  assert.equal(recs.find(r => r.ref === "TP4").mask, "S0", "pad on 270..180° CW Y-up mask arc is exposed");
+}
+
 // ---- 8. Warning propagation, MCP include=["ipc356"], DNP/pour filtering, OutputJobs & Release ----
 {
   const project = WaffleParts.example();

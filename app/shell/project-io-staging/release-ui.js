@@ -582,7 +582,7 @@ globalThis.WaffleReleaseUI = (() => {
         field("Label", input(out.label || "", v => { if (v.trim()) out.label = v; else delete out.label; onLabelChange?.(v.trim()); }, {"aria-label": "Output label", placeholder: K?.label || out.kind})),
         field("Sub-folder", input(out.folder ?? "", v => { out.folder = v; }, {"aria-label": "Sub-folder", placeholder: K?.folder || "(top level)"}))
       );
-      let tileScaleRow, bottomConvRow;
+      let tileScaleRow, bottomConvRow, bottomConvSelect;
       for (const [key, label, type, values, hint, attributes] of K?.fields || []) {
         const v = out.options[key], set = x => { if (x === "" || x === undefined) delete out.options[key]; else out.options[key] = x; };
         if (out.kind === "pdf" && key.startsWith("infinite") && !live().documents.some(d => d.sheet?.infinite === true)) continue;
@@ -593,7 +593,13 @@ globalThis.WaffleReleaseUI = (() => {
         else if (type === "select") c = choose(values, key === "infiniteLayout" && !values.some(([k]) => k === v) ? "" : v ?? values[0][0], x => {
           set(x);
           if (key === "infiniteLayout" && tileScaleRow) tileScaleRow.hidden = x !== "tile";
-          if (key === "assembler" && bottomConvRow) bottomConvRow.hidden = x !== "custom";
+          if (key === "assembler") {
+            if (x !== "custom") {
+              delete out.options.bottomConvention;
+              if (bottomConvSelect) bottomConvSelect.value = "";
+            }
+            if (bottomConvRow) bottomConvRow.hidden = x !== "custom";
+          }
         }, label);
         else if (type === "number") c = input(v ?? "", x => set(x === "" ? undefined : Number(x)), {type: "number", step: "0.01", "aria-label": label, placeholder: String(values), ...attributes});
         else if (type === "count") c = input(v == null ? "" : String(v), x => { if (x === "") out.options[key] = null; else if (Number.isInteger(+x) && +x >= 0) out.options[key] = +x; }, {type: "number", min: "0", step: "1", "aria-label": label});
@@ -605,7 +611,7 @@ globalThis.WaffleReleaseUI = (() => {
         }
         const row = field(label, c, hint);
         if (key === "infiniteScale") { tileScaleRow = row; row.hidden = out.options.infiniteLayout !== "tile"; }
-        if (key === "bottomConvention") { bottomConvRow = row; row.hidden = out.options.assembler !== "custom" && !out.options.bottomConvention; }
+        if (key === "bottomConvention") { bottomConvRow = row; bottomConvSelect = c; row.hidden = out.options.assembler !== "custom" && !out.options.bottomConvention; }
         box.append(row);
       }
       return box;
