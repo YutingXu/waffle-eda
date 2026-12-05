@@ -173,6 +173,38 @@ test("mergeVias skips illegal merges that violate clearance and updates interior
   assert.deepEqual(bOk.items.find(i => i.id === "t1").points, [[0, 0], [6, 0]], "interior vertex updated and simplified");
 });
 
+test("mergeVias uses exact AtriumRouter.check (rejects keepouts and uses exact rectangular pad geometry)", () => {
+  // 1. Keepout in the path of the relocated track must block the merge.
+  const bKeep = {kind: "pcb", outline: [[-2, -4], [12, -4], [12, 4], [-2, 4]], items: [
+    {id: "v1", kind: "via", x: 2, y: 0, diameter: 0.6, drill: 0.3, layer: "Multi", net: "A"},
+    {id: "v2", kind: "via", x: 2.4, y: 0, diameter: 0.6, drill: 0.3, layer: "Multi", net: "A"},
+    {id: "ko", kind: "graphic", layer: "Keepout", fill: true, points: [[1.8, 0.5], [2.25, 0.5], [2.25, 1.2], [1.8, 1.2]]},
+    {id: "t1", kind: "track", layer: "Top", width: 0.25, net: "A", points: [[2.4, 0], [2.4, 3]]}
+  ]};
+  assert.equal(RP.mergeVias(bKeep, new Set(["ko"]), null, new Map()), 0, "keepout blocks illegal via merge");
+  assert.equal(bKeep.items.filter(i => i.kind === "via").length, 2);
+
+  // 2. Elongated rectangular pad (w=3.0, h=0.4) at (3.2, 1.5): narrow edge is at x=1.7, y=1.3..1.7.
+  // Relocated segment from (2,0) to (2.4,3) passes at x ≈ 2.2 at y=1.5 — INSIDE the rectangle, so rejected.
+  const bRectHit = {kind: "pcb", outline: [[-2, -4], [12, -4], [12, 4], [-2, 4]], items: [
+    {id: "v1", kind: "via", x: 2, y: 0, diameter: 0.6, drill: 0.3, layer: "Multi", net: "A"},
+    {id: "v2", kind: "via", x: 2.4, y: 0, diameter: 0.6, drill: 0.3, layer: "Multi", net: "A"},
+    {id: "rpad", kind: "pad", x: 3.2, y: 1.5, w: 3.0, h: 0.4, shape: "rect", layer: "Top", net: "B"},
+    {id: "t1", kind: "track", layer: "Top", width: 0.25, net: "A", points: [[2.4, 0], [2.4, 3]]}
+  ]};
+  assert.equal(RP.mergeVias(bRectHit, new Set(["rpad"]), null, new Map()), 0, "exact rectangular pad collision blocks merge");
+
+  // 3. Elongated rectangular pad (w=0.4, h=3.0) at (3.4, 1.5): exact x-edge is at 3.2 (clear of x=2..2.4 by >=0.8 mm),
+  // whereas an approximate circular pad of radius max(w,h)/2 = 1.5 would falsely reach x=1.9 and reject!
+  const bRectClear = {kind: "pcb", outline: [[-2, -4], [12, -4], [12, 4], [-2, 4]], items: [
+    {id: "v1", kind: "via", x: 2, y: 0, diameter: 0.6, drill: 0.3, layer: "Multi", net: "A"},
+    {id: "v2", kind: "via", x: 2.4, y: 0, diameter: 0.6, drill: 0.3, layer: "Multi", net: "A"},
+    {id: "rpad", kind: "pad", x: 3.4, y: 1.5, w: 0.4, h: 3.0, shape: "rect", layer: "Top", net: "B"},
+    {id: "t1", kind: "track", layer: "Top", width: 0.25, net: "A", points: [[2.4, 0], [2.4, 3]]}
+  ]};
+  assert.equal(RP.mergeVias(bRectClear, new Set(["rpad"]), null, new Map()), 1, "exact rectangular pad geometry allows clear merge");
+});
+
 let failed = 0;
 for (const t of tests) {
   try { t.fn(); console.log("ok   " + t.name); }

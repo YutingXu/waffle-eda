@@ -46,30 +46,20 @@ globalThis.AtriumRouteSuggestEngine = (() => {
   });
 
   // ------------------------------------------------------------------ world
-  // The world is the router's (exact features, uniform grid). A board passed with a revision is
-  // cached until that revision or its item array changes.
-  const worlds = new WeakMap();
+  // Delegates to AtriumRouter.world so AtriumRouter.invalidate(board) always invalidates suggestions too.
   function world(board, defs, o = {}) {
     const R = RT();
     if (o.world) return o.world;
-    const holes = !!o.holes;
-    const c = worlds.get(board);
-    if (c && c.items === board.items && c.defs === defs && c.holes === holes && (o.revision == null || c.revision === o.revision)) { c.W.scene.reset(); return c.W; }
-    const W = R.core.buildWorld(board, defs, holes);
-    worlds.set(board, {W, items: board.items, defs, holes, revision: o.revision});
-    return W;
+    const opts = {project: o.project, revision: o.revision};
+    if (o.rules !== undefined) opts.rules = o.rules;
+    if (o.holes !== undefined) opts.holes = !!o.holes;
+    else if (o.rules) opts.holes = !!o.rules.holes;
+    return R.world(board, defs, opts);
   }
 
   // Routing layers for a net: copper layers less planes and the Routing Layers rule's exclusions.
   function routingLayers(board, defs, rules, net, at) {
-    const R = RT();
-    let list = R.copperLayers(board, defs);
-    try {
-      const st = globalThis.AtriumStackup?.get?.(board, defs);
-      const planes = new Set((st?.layers || []).filter(l => l.type === "Plane" && l.key).map(l => l.key));
-      if (planes.size && list.some(l => !planes.has(l))) list = list.filter(l => !planes.has(l));
-    } catch { /* no stack-up module */ }
-    return list.filter(layer => rules.allowsLayer?.(net, layer, at) !== false);
+    return RT().routingLayers(board, defs, rules, net, at);
   }
 
   // ------------------------------------------------------------------ grid
@@ -116,22 +106,17 @@ globalThis.AtriumRouteSuggestEngine = (() => {
         for (let i = 0; i < N; i++) if (vt[i] === 1) viaFree[l * N + i] = 0;
       }
     }
-    // Rasterize intermediate copper layers not in `layers` so through/buried vias avoid inner obstacles.
-    const extraViaLayers = [];
+    // Rasterize intermediate copper layers spanned by at least one (a, b) via span so unspanned HDI layers are skipped.
+    let extraViaGrid = null;
     if (viaFree) {
-      const routedSet = new Set(layers);
-      for (const cl of R.copperLayers(W.board, W.defs)) {
-        if (routedSet.has(cl)) continue;
-        const cli = C.layerIndex(cl); if (cli < 0) continue;
-        const vctx = C.makeContext(W, rules, {layer: cl, hw: via.diameter / 2 + 2e-6, net: netId, netName: q.net || "", base: "45", dirs: 8,
-          ...(q.pair ? {net2: pairId, net2Name: q.pair.partner} : {})});
-        const vt = new Uint8Array(N);
-        stamp(vctx, cli, 0, vt, 0, 0);
-        const free = new Uint8Array(N).fill(1);
-        for (let i = 0; i < N; i++) if (vt[i] === 1) free[i] = 0;
-        extraViaLayers.push({li: cli, free});
-      }
+      extraViaGrid = C.rasterViaLayers(W, rules, {
+        layers, x0, y0, x1, y1, nx, ny, pitch, slack,
+        net: q.net || "", netId, via, margin: 2e-6,
+        extraOnly: true, invert: true,
+        ...(q.pair ? {net2: pairId, net2Name: q.pair.partner} : {})
+      });
     }
+    const extraViaLayers = extraViaGrid ? extraViaGrid.extra : [];
     // Board outline and cutouts: scanline fill of the inside, per row.
     const outside = new Uint8Array(N);
     const polys = [];
@@ -162,7 +147,7 @@ globalThis.AtriumRouteSuggestEngine = (() => {
     // Exact contexts for the audit (the search contexts carry the rounding margin).
     const exact = layers.map((l, i) => C.makeContext(W, rules, {layer: l, hw: widths[i] / 2, net: netId, netName: q.net || "", base: "45", dirs: 8,
       ...(q.pair ? {net2: pairId, net2Name: q.pair.partner} : {})}));
-    return {nx, ny, N, L, x0, y0, pitch, blocked, near, viaFree, extraViaLayers, ctxs, exact, netId, layers, widths};
+    return {nx, ny, N, L, x0, y0, pitch, blocked, near, viaFree, extraViaLayers, extraViaGrid, ctxs, exact, netId, layers, widths};
   }
 
   // ------------------------------------------------------------------ search
@@ -237,25 +222,14 @@ globalThis.AtriumRouteSuggestEngine = (() => {
     }
     return n;
   }
-  const pathLength = pts => { let s = 0; for (let i = 1; i < pts.length; i++) s += dist(pts[i - 1], pts[i]); return s; };
+  const {pointSegmentDistanceSquared, polylineLength, polylineDistance} = globalThis.AtriumGeometry;
+  const pathLength = polylineLength;
   // Exact audit of one track polyline on its layer (router clearance + outline).
   function legClear(W, ctx, G, pts) {
     const C = RT().core;
     if (C.pathHit(ctx, pts, true)) return false;
     for (const p of pts) if (!C.insideOutline(W, p[0], p[1])) return false;
     return true;
-  }
-  // Octilinear offset of a polyline (miter joins) by d to the left.
-  function offset(pts, d) {
-    const out = [];
-    for (let i = 0; i < pts.length; i++) {
-      const a = pts[Math.max(0, i - 1)], b = pts[i], c = pts[Math.min(pts.length - 1, i + 1)];
-      const n1 = i > 0 ? norm(a, b) : norm(b, c), n2 = i < pts.length - 1 ? norm(b, c) : n1;
-      let nx = n1[0] + n2[0], ny = n1[1] + n2[1]; const L = Math.hypot(nx, ny) || 1; nx /= L; ny /= L;
-      const cos = nx * n1[0] + ny * n1[1], k = d / Math.max(0.2, cos);
-      out.push([b[0] + nx * k, b[1] + ny * k]);
-    }
-    return out;
   }
   function norm(a, b) { const dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy) || 1; return [-dy / L, dx / L]; }
 
@@ -304,7 +278,7 @@ globalThis.AtriumRouteSuggestEngine = (() => {
     if (!R?.core) return {ok: false, reason: "The router is not loaded.", alternatives: [], ms: 0};
     const C = R.core;
     const rules = o.rules || C.rulesFor(board, {}, o.project || null, defs);
-    const W = world(board, defs, {...o, holes: !!rules.holes});
+    const W = world(board, defs, {...o, rules, holes: !!rules.holes});
     const net = q.net || "";
     if (!q.from || !q.to) return {ok: false, reason: "No connection to complete.", alternatives: [], ms: 0};
     const span = dist(q.from, q.to);
@@ -382,18 +356,17 @@ globalThis.AtriumRouteSuggestEngine = (() => {
     const spanOf = new Map();
     const spanFor = (a, b) => {
       const k = a * 128 + b; if (spanOf.has(k)) return spanOf.get(k);
-      const sp = C.viaSpan(board, layers[a], layers[b]);
+      const sp = G.extraViaGrid?.spans?.get(k)?.sp || C.viaSpan(board, layers[a], layers[b]);
       const inSpan = layers.map(l => { const li = C.layerIndex(l); return li >= sp.lo && li <= sp.hi; });
-      const extraInSpan = G.extraViaLayers.filter(e => e.li >= sp.lo && e.li <= sp.hi).map(e => e.free);
       const n = inSpan.filter(Boolean).length;
-      const v = {sp, inSpan, extraInSpan, n};
+      const v = {sp, inSpan, n};
       spanOf.set(k, v); return v;
     };
     const viaOK = (a, b, cell) => {
       if (!viaRule.legal) return false;
       const s = spanFor(a, b), N = G.N;
       for (let l = 0; l < G.L; l++) if (s.inSpan[l] && !G.viaFree[l * N + cell]) return false;
-      for (const ef of s.extraInSpan) if (!ef[cell]) return false;
+      if (G.extraViaGrid && G.extraViaGrid.isBlocked(a, b, cell)) return false;
       return true;
     };
     // Soft preferences: rule-free defaults, learned bias, then per-alternative tweaks.
@@ -461,8 +434,8 @@ globalThis.AtriumRouteSuggestEngine = (() => {
       for (const v of vias) {
         const sp = spanFor(v.a, v.b).sp;
         v.at = [C.round6(v.at[0]), C.round6(v.at[1])];
-        if (!C.viaFitsSpan(rules,net,via,v.at,sp) || !C.viaClear(W, rules, netId, net, v.at, via.diameter / 2, sp.lo, sp.hi, false)) return null;
-        vout.push({x: C.round6(v.at[0]), y: C.round6(v.at[1]), diameter: via.diameter, drill: via.drill, ...(sp.fromLayer ? {fromLayer: sp.fromLayer, toLayer: sp.toLayer} : {}),
+        if (!C.viaFitsSpan(rules, net, via, v.at, sp) || !C.viaSpanClear(W, rules, netId, net, v.at, via, sp, false)) return null;
+        vout.push({x: v.at[0], y: v.at[1], diameter: via.diameter, drill: via.drill, ...(sp.fromLayer ? {fromLayer: sp.fromLayer, toLayer: sp.toLayer} : {}),
           ...(sp.parts ? {parts: sp.parts} : {}), ...(sp.extra ? {extra: sp.extra} : {})});
       }
       return describe({kind, label, legs: out, vias: vout, modify: [], corner});
@@ -570,7 +543,6 @@ globalThis.AtriumRouteSuggestEngine = (() => {
     for (let i = 0; i < pa.length; i++) { let m = Infinity; for (let j = 1; j < pb.length; j++) m = Math.min(m, Math.sqrt(segD2(pa[i], pb[j - 1], pb[j]))); s += m; n++; }
     return n ? s / n < 0.25 : true;
   }
-  const {pointSegmentDistanceSquared, segmentDistanceSquared} = globalThis.AtriumGeometry;
   const segD2 = (p, a, b) => pointSegmentDistanceSquared(p[0], p[1], a[0], a[1], b[0], b[1]);
   // Why the suggestion looks the way it does: rules first, then the learned habits that applied.
   function explain(a, q, bias, rules, net, cornerRule, widths, layers) {
@@ -638,7 +610,7 @@ globalThis.AtriumRouteSuggestEngine = (() => {
     const half = (p.gap + p.width) / 2;
     const side = (pt, path) => { const a = path[0], b = path[1] || path[0], n = norm(a, b); return (pt[0] - a[0]) * n[0] + (pt[1] - a[1]) * n[1]; };
     const sign = side(q.from, centre) >= 0 ? 1 : -1;
-    const A1 = offset(centre, sign * half), B1 = offset(centre, -sign * half);
+    const A1 = C.offsetPolyline(centre, sign * half), B1 = C.offsetPolyline(centre, -sign * half);
     const pathA = C.simplify([[q.from[0], q.from[1]], ...A1, [q.to[0], q.to[1]]]), pathB = C.simplify([[p.from2[0], p.from2[1]], ...B1, [p.to2[0], p.to2[1]]]);
     const r6 = q2 => q2.map(pt => [C.round6(pt[0]), C.round6(pt[1])]);
     pathA.splice(0, pathA.length, ...r6(pathA)); pathB.splice(0, pathB.length, ...r6(pathB));
@@ -649,13 +621,10 @@ globalThis.AtriumRouteSuggestEngine = (() => {
     const ctxB = C.makeContext(W, rules, {layer: layers[l], hw: p.width / 2, net: partId, netName: p.partner, net2: netId, net2Name: q.net});
     if (!legClear(W, ctxA, G, pathA) || !legClear(W, ctxB, G, pathB)) return {reason: "The coupled pair does not clear here; use the pair router (U I)."};
     // The two tracks keep the gap (each segment pair checked).
-    for (let i = 1; i < pathA.length; i++) for (let j = 1; j < pathB.length; j++) {
-      const d = Math.sqrt(segSeg2(pathA[i - 1], pathA[i], pathB[j - 1], pathB[j])) - p.width;
-      if (d < Math.min(p.gap, rules.clearance(q.net, p.partner, layers[l])) - 1e-6) return {reason: "The pair gap cannot be kept at the pads; use the pair router (U I)."};
-    }
+    if (polylineDistance(pathA, pathB) - p.width < Math.min(p.gap, rules.clearance(q.net, p.partner, layers[l])) - 1e-6)
+      return {reason: "The pair gap cannot be kept at the pads; use the pair router (U I)."};
     return {alt: {kind: "pair", label: "Coupled pair", legs: [{layer: layers[l], width: p.width, points: pathA}, {layer: layers[l], width: p.width, points: pathB, net: p.partner}], vias: [], modify: [], corner}};
   }
-  const segSeg2 = (a, b, c, d) => segmentDistanceSquared(a[0], a[1], b[0], b[1], c[0], c[1], d[0], d[1]);
 
   // ------------------------------------------------------------------ plans and partial accept
   // Accept points along the suggestion: every bend and via, in route order.
@@ -684,21 +653,13 @@ globalThis.AtriumRouteSuggestEngine = (() => {
     const R = RT(), idOf = o.makeId || (() => globalThis.Atrium?.id?.() || "s" + Math.random().toString(36).slice(2));
     const add = [];
     for (const l of alt.legs) if (l.points.length > 1) add.push({id: idOf(), kind: "track", points: l.points.map(p => [p[0], p[1]]), width: l.width, layer: l.layer, net: l.net || o.net || alt.net || ""});
-    for (const v of alt.vias) add.push(...R.core && R.core.viaSpan ? viaItems(v, idOf, o.net || alt.net || "") : []);
+    for (const v of alt.vias) add.push(...(R.core?.viaItems ? R.core.viaItems(v, idOf, o.net || alt.net || "") : []));
     return {add, remove: [], modify: (alt.modify || []).map(m => ({...m})), length: alt.length};
-  }
-  function viaItems(v, idOf, net) {
-    return (v.parts || [v]).map(p => {
-      const via = {id: idOf(), kind: "via", x: v.x, y: v.y, diameter: v.diameter, drill: v.drill, layer: "Multi", net};
-      if (p.fromLayer) { via.fromLayer = p.fromLayer; via.toLayer = p.toLayer; }
-      if (p.extra) Object.assign(via, p.extra);
-      return via;
-    });
   }
   // Exact audit of a plan against a world (accept-time check on the main thread's own world).
   function validate(board, defs, alt, o = {}) {
     const R = RT(), C = R.core, rules = o.rules || C.rulesFor(board, {}, o.project || null, defs);
-    const W = world(board, defs, {...o, holes: !!rules.holes});
+    const W = world(board, defs, {...o, rules, holes: !!rules.holes});
     const net = alt.net || o.net || "", netId = W.netIds.has(net) ? W.netIds.get(net) : net ? 1e9 : C.NONET;
     const G = {};
     for (const l of alt.legs) {
@@ -708,9 +669,8 @@ globalThis.AtriumRouteSuggestEngine = (() => {
       if (!legClear(W, ctx, G, l.points)) return {ok: false, reason: "A track would violate a clearance on " + l.layer + "."};
     }
     for (const v of alt.vias) {
-      const lo = v.fromLayer ? Math.min(C.layerIndex(v.fromLayer), C.layerIndex(v.toLayer)) : 0, hi = v.fromLayer ? Math.max(C.layerIndex(v.fromLayer), C.layerIndex(v.toLayer)) : 127;
-      if (!C.viaFitsSpan(rules,net,v,[v.x,v.y],{...v,lo,hi})) return {ok:false,reason:"The suggested via no longer meets its diameter, drill and annular ring rules."};
-      if (!C.viaClear(W, rules, netId, net, [v.x, v.y], v.diameter / 2, lo, hi, false)) return {ok: false, reason: "A via would violate a clearance."};
+      if (!C.viaFitsSpan(rules, net, v, [v.x, v.y], v)) return {ok: false, reason: "The suggested via no longer meets its diameter, drill and annular ring rules."};
+      if (!C.viaSpanClear(W, rules, netId, net, [v.x, v.y], v, v, false)) return {ok: false, reason: "A via would violate a clearance."};
     }
     return {ok: true};
   }

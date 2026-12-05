@@ -22,9 +22,9 @@ Choose **Route › Interactive Routing** (`P` `T`, `Ctrl+W`, or `U` `T`), or pic
 | `Shift+R` | Cycle the conflict mode: **Walkaround**, **Push**, **Hug** (*Hug and push*), **Stop** and **Ignore**. |
 | `Space` / `Shift+Space` | Flip the bend direction (`Space`) or cycle the corner style (`Shift+Space`): **45°**, **45° with arc**, **90°**, **90° with arc**, and **Any angle**. Swap `Space` and `Shift+Space` in **Preferences › Routing › Space cycles corner style**. |
 | `,` / `.` | Decrease or increase the arc radius when routing with rounded corners. |
-| `*` | Switch to the next allowed signal layer (skipping plane layers and layers excluded by Routing Layers rules) and drop a via at the route head. |
-| `+` / `-` | Step to the next or previous copper layer, skipping excluded and plane layers. |
-| `2` | Drop a via and switch layer. On HDI boards (**Design › HDI Via Setup…**), the router places configured microvia spans and stacked or staggered microvia chains automatically. |
+| `*` | Switch to the next allowed signal layer (skipping plane layers and layers excluded by Routing Layers rules) and drop a via at the route head. On HDI boards (**Design › HDI Via Setup…**), the router places configured microvia spans and stacked or staggered microvia chains automatically. |
+| `+` / `-` | Step to the next or previous allowed copper layer, dropping a via (using HDI microvia spans and stacks on HDI boards) and skipping excluded and plane layers. |
+| `2` | Drop a through-via at the route head and stay on the current layer. |
 | `3` / `Shift+W` | Cycle track width presets (`3`) or open the width picker (`Shift+W`). |
 | `4` / `Shift+V` | Cycle via size presets (`4`) or open the via picker (`Shift+V`). |
 | `Ctrl+click` | Auto-complete the connection to the target pad (walkaround first, then grid search). |
@@ -131,9 +131,9 @@ The same routing and pair-editing engines are available headless over MCP (retur
 |---|---|
 | `route_connection` | Routes one connection between two pads or coordinates using the interactive router (walkaround first, then grid search). |
 | `suggest_route` | Returns the best legal Route Suggestion completion and up to three alternatives for a connection. |
-| `diffpair_retrace` | Retraces selected differential pair tracks at `min`, `max`, `preferred`, `current` or a `custom` gap with `mitered`, `rounded` or `step` transitions. |
-| `diffpair_gloss` | Smooths differential pair width and gap transitions (`mitered` or `rounded`). |
-| `route_tabs` | Adds `T` or `trapezoid` impedance tabs along selected tracks. |
+| `run_command` (`diffpair_retrace`) | Retraces selected differential pair tracks at `min`, `max`, `preferred`, `current` or a `custom` gap with `mitered`, `rounded` or `step` transitions. |
+| `run_command` (`diffpair_gloss`) | Smooths differential pair width and gap transitions (`mitered` or `rounded`). |
+| `run_command` (`route_tabs`) | Adds `T` or `trapezoid` impedance tabs along selected tracks. |
 
 ## Related guides
 

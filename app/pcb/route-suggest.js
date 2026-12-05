@@ -429,7 +429,7 @@ globalThis.AtriumRouteSuggest = (() => {
   // ------------------------------------------------------------------ keys
   const visible = () => !!(enabled() && current() && S.query && routeTool());
   const tabAccepts = () => visible() && pref(PREFS.tab, "ghost") !== "altium";
-  function validatePush(doc, defs, part, net, pairPartner, project) {
+  function validatePush(doc, defs, part, net, pairPartner, project, revision) {
     const R = globalThis.AtriumRouter, C = R?.core, Eg = E();
     if (!R || !C || !Eg) return {ok: false, reason: "router unavailable"};
     const modMap = new Map();
@@ -439,24 +439,38 @@ globalThis.AtriumRouteSuggest = (() => {
       const orig = byId.get(id);
       if (!orig || orig.locked) return {ok: false, reason: "a shoved item changed or is locked"};
     }
-    const tmpDoc = {...doc, items: (doc.items || []).map(it => modMap.has(it.id) ? {...it, ...modMap.get(it.id)} : it)};
-    const rules = C.rulesFor(tmpDoc, {}, project, defs);
-    const W = C.buildWorld(tmpDoc, defs, !!rules.holes);
-    const baseCheck = Eg.validate(tmpDoc, defs, {...part, net, pairPartner}, {world: W, rules, net, project});
-    if (!baseCheck.ok) return baseCheck;
-    for (const m of part.modify || []) {
-      const orig = byId.get(m.id), it = {...orig, ...m}, own = W.ownerById.get(m.id);
-      if (it.kind === "track" && Array.isArray(it.points) && it.points.length > 1) {
-        const res = R.check(W, rules, {net: it.net || "", layer: it.layer, width: it.width, points: it.points, selfOwner: own});
-        if (!res.ok || !it.points.every(p => C.insideOutline(W, p[0], p[1]))) return {ok: false, reason: "a shoved track would violate a clearance"};
-      } else if (it.kind === "via") {
-        const span = globalThis.AtriumPCBAppearance?.copperSpan?.(it) || [0, 127];
-        const nid = W.netIds.has(it.net) ? W.netIds.get(it.net) : it.net ? 1e9 : C.NONET;
-        if (!C.viaClear(W, rules, nid, it.net || "", [it.x, it.y], (it.diameter || 0.6) / 2, span[0], span[1], false, own ?? -2))
-          return {ok: false, reason: "a shoved via would violate a clearance"};
+    const rules = C.rulesFor(doc, {}, project, defs);
+    const W = R.world(doc, defs, {revision: revision ?? host()?.revision?.(), project, rules});
+    W.scene.reset();
+    try {
+      for (const m of part.modify || []) {
+        const ow = W.ownerById.get(m.id);
+        if (ow == null) return {ok: false, reason: "a shoved item changed or is locked"};
+        const orig = byId.get(m.id), it = {...orig, ...m}, rec = W.owners[ow];
+        if (it.kind === "track" && Array.isArray(it.points) && it.points.length > 1) {
+          W.scene.set(ow, {kind: "track", points: it.points, width: it.width, layer: it.layer, net: rec.net});
+        } else if (it.kind === "via") {
+          const span = globalThis.AtriumPCBAppearance?.copperSpan?.(it) || [0, 127];
+          W.scene.set(ow, {kind: "via", x: it.x, y: it.y, diameter: finite(it.diameter) ? it.diameter : 0.6, lo: span[0], hi: span[1], net: rec.net});
+        }
       }
+      const baseCheck = Eg.validate(doc, defs, {...part, net, pairPartner}, {world: W, rules, net, project});
+      if (!baseCheck.ok) return baseCheck;
+      for (const m of part.modify || []) {
+        const orig = byId.get(m.id), it = {...orig, ...m}, own = W.ownerById.get(m.id);
+        if (it.kind === "track" && Array.isArray(it.points) && it.points.length > 1) {
+          const res = R.check(W, rules, {net: it.net || "", layer: it.layer, width: it.width, points: it.points, selfOwner: own});
+          if (!res.ok || !it.points.every(p => C.insideOutline(W, p[0], p[1]))) return {ok: false, reason: "a shoved track would violate a clearance"};
+        } else if (it.kind === "via") {
+          const nid = W.netIds.has(it.net) ? W.netIds.get(it.net) : it.net ? 1e9 : C.NONET;
+          if (!C.viaParts(it).every(pt => C.viaClear(W, rules, nid, it.net || "", [it.x, it.y], pt.diameter / 2, pt.lo, pt.hi, false, own ?? -2)))
+            return {ok: false, reason: "a shoved via would violate a clearance"};
+        }
+      }
+      return {ok: true};
+    } finally {
+      W.scene.reset();
     }
-    return {ok: true};
   }
   function accept(mode = "all") {
     const H = host(), alt0 = current(); if (!alt0 || !H) return false;
@@ -466,7 +480,7 @@ globalThis.AtriumRouteSuggest = (() => {
     if (mode === "word") { const st = Eg.steps(alt0); if (st.length > 1) { ({head: part, rest} = Eg.prefix(alt0, 0)); atVia = !!st[0].via; } }
     // Re-check on the full board before it becomes copper (the worker saw a window).
     const v = part.modify?.length
-      ? validatePush(doc, defs, part, net, S.query.pair?.partner, H.project?.())
+      ? validatePush(doc, defs, part, net, S.query.pair?.partner, H.project?.(), H.revision?.())
       : Eg.validate(doc, defs, {...part, net, pairPartner: S.query.pair?.partner}, {revision: H.revision?.(), net, project: H.project?.()});
     if (!v.ok) { H.info?.("Suggestion is out of date (" + v.reason + ") — recomputing."); S.key = ""; probe(S.lastPointer); return true; }
     const plan = Eg.toPlan(part, {net, makeId: () => globalThis.Atrium.id()});

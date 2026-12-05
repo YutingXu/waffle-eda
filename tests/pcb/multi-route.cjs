@@ -123,4 +123,22 @@ const startsOf = b => b.items.filter(i => /^s\d$/.test(i.id)).map(p => ({at: [p.
   for (const t of r2.plan.add.filter(i => i.kind === "track")) assert.ok(padGap(t, blk) >= 0.28 - 1e-6, "custom rules clearance respected: " + padGap(t, blk));
 }
 
+// 6. Wave 2B: shadowBoard preserves project-stored rules and sibling document ownership in AtriumSignals.
+{
+  for (const m of ["net-intent", "signals", "project-rules", "rules"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  const b = board(true);
+  const sheet = {id: "sch", kind: "schematic", name: "Sheet", items: []};
+  const project = {documents: [b, sheet], library: []};
+  const set = AtriumRules.defaults();
+  set.defaults.clearance = 0.3;
+  delete b.rules;
+  AtriumRules.store(b, project, set);
+  AtriumSignals.attach(project);
+  const r = M.plan(b, defs, {starts: startsOf(b), to: [30, 11.5], layer: "Top", width: 0.2, project});
+  assert.equal(r.ok, true, JSON.stringify(r.members));
+  assert.ok(Math.abs(r.gap - 0.3) < 1e-9, "project-stored clearance rule preserved: " + r.gap);
+  assert.equal(AtriumSignals.projectOf(sheet), project, "sibling schematic ownership preserved");
+  assert.equal(AtriumSignals.projectOf(b), project, "original board ownership preserved");
+}
+
 console.log("SHIM-OK multi-route");

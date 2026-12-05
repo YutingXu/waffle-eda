@@ -253,4 +253,44 @@ test("padLayer does not double-flip Bottom SMD pads, blind vias filter by layer,
   }
 });
 
+test("pairDeclared memoises within a revision and updates immediately when revision changes", () => {
+  const prevHost = globalThis.AtriumNavHost, prevDoc = globalThis.document, prevRules = globalThis.AtriumRules;
+  let rev = 1, calls = 0, declared = [];
+  const offerBtn = {id: "route-pair-offer", hidden: true, textContent: "", title: "", setAttribute() {}, after() {}};
+  const d = {kind: "pcb", items: []};
+  globalThis.document = {
+    getElementById: id => id === "route-pair-offer" ? offerBtn : null,
+    documentElement: {getAttribute: () => "off"}
+  };
+  globalThis.AtriumRules = {
+    diffPairs: () => { calls++; return declared; }
+  };
+  globalThis.AtriumNavHost = {
+    doc: () => d, project: () => null, revision: () => rev, defs: () => new Map(),
+    view: () => ({scale: () => 10}), redraw: () => {}
+  };
+  const pv = {pair: {name: "USB", positive: "USB_P", negative: "USB_N", source: "names"}, preview: [], pushed: [], hidden: []};
+  try {
+    for (let i = 0; i < 5; i++) F.frame(pv, true);
+    assert.equal(calls, 1, "diffPairs called once across 5 frames at the same revision");
+    assert.equal(offerBtn.hidden, false, "declare offer shown for undeclared name-matched pair");
+    // Declare the pair and advance revision: cache must immediately refresh and hide the offer.
+    declared = [{name: "USB", positive: "USB_P", negative: "USB_N"}];
+    rev = 2;
+    F.frame(pv, true); F.frame(pv, true);
+    assert.equal(calls, 2, "diffPairs re-evaluated once on new revision");
+    assert.equal(offerBtn.hidden, true, "declare offer hidden once declared");
+    // Undo declaration and advance revision: offer must reappear immediately.
+    declared = [];
+    rev = 3;
+    F.frame(pv, true);
+    assert.equal(calls, 3, "diffPairs re-evaluated after undo revision bump");
+    assert.equal(offerBtn.hidden, false, "declare offer shown again after undo");
+  } finally {
+    globalThis.AtriumNavHost = prevHost;
+    globalThis.document = prevDoc;
+    globalThis.AtriumRules = prevRules;
+  }
+});
+
 if (failed) { if (typeof process !== "undefined") process.exitCode = 1; throw Error(failed + " route-feel test(s) failed"); }

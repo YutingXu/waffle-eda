@@ -216,6 +216,7 @@ COMMANDS = {
                           dict(SEL, transition={"enum": ["mitered", "rounded"]})),
     "diffpair_retrace": cmd("Retrace a differential pair at the rule's min, max or preferred gap, the current gap, or a custom gap.", "edit", ("diffpair",),
                             dict(SEL, gap_mode={"enum": ["min", "max", "preferred", "current", "custom"]}, gap=MM(0.001, 100),
+                                 width=MM(0.001, 100), pair=S(),
                                  transition={"enum": ["mitered", "rounded", "step"]})),
     "route_tabs": cmd("Tabbed routing: add T or trapezoid tabs along the given tracks.", "edit", ("router",),
                       dict(SEL, shape={"enum": ["T", "trapezoid"]}, side={"enum": ["inner", "outer", "both"]}, pitch=MM(0.01, 100),

@@ -412,6 +412,104 @@ test("route-habits: importText rejects invalid JSON format and neck-down compare
   assert.equal(p.classes.Default.neck.necked, 1, "narrow entry segment is counted as necked down");
 });
 
+test("AtriumRouter.invalidate(board) invalidates route-suggest-engine cached world", () => {
+  const {d, defs} = board();
+  const W1 = E.world(d, defs, {revision: 1});
+  assert.equal(E.world(d, defs, {revision: 1}), W1, "reuses shared cached world at same revision");
+  assert.equal(R.world(d, defs, {revision: 1}), W1, "shares cache with AtriumRouter.world");
+  // Mutate items in place (same array ref and revision) and invalidate through AtriumRouter:
+  d.items.push({id: "lateObs", kind: "pad", x: 20, y: 15, w: 2, h: 2, shape: "round", layer: "Top", net: "BLK"});
+  R.invalidate(d);
+  const W2 = E.world(d, defs, {revision: 1});
+  assert.notEqual(W2, W1, "AtriumRouter.invalidate(board) forces a fresh suggestion world");
+  assert.ok(W2.ownerById.has("lateObs"), "fresh world sees the newly added obstacle");
+});
+
+test("route-suggest-engine audits stacked HDI microvia parts via viaSpanClear and rounds toPlan via coords", () => {
+  const d = {kind: "pcb", outline: [[0, 0], [30, 0], [30, 20], [0, 20]],
+    stackup: {layers: [{key: "Top", type: "Signal"}, {key: "Inner 1", type: "Signal"}, {key: "Inner 2", type: "Signal"}, {key: "Bottom", type: "Signal"}]},
+    items: [
+      // Obstacle on Bottom (outside Top..Inner 2 stack): must NOT block the stacked microvia!
+      {id: "botObs", kind: "pad", x: 10, y: 5, w: 1, h: 1, shape: "round", layer: "Bottom", net: "OTHER"}
+    ]};
+  const stackedAlt = {
+    legs: [{layer: "Top", width: 0.2, points: [[2, 5], [10, 5]]}, {layer: "Inner 2", width: 0.2, points: [[10, 5], [18, 5]]}],
+    vias: [{x: 10.123456789, y: 5.987654321, diameter: 0.6, drill: 0.3, parts: [
+      {fromLayer: "Top", toLayer: "Inner 1", extra: {diameter: 0.6, drill: 0.3}},
+      {fromLayer: "Inner 1", toLayer: "Inner 2", extra: {diameter: 0.8, drill: 0.3}}
+    ]}],
+    length: 16
+  };
+  // Verify toPlan emits round6 coordinates and per-part diameters/drills/spans.
+  const plan = E.toPlan(stackedAlt, {net: "SIG"});
+  const vias = plan.add.filter(i => i.kind === "via");
+  assert.equal(vias.length, 2, "stacked via expands to 2 board via items");
+  assert.equal(vias[0].x, 10.123457); assert.equal(vias[0].y, 5.987654);
+  assert.equal(vias[0].fromLayer, "Top"); assert.equal(vias[0].toLayer, "Inner 1"); assert.equal(vias[0].diameter, 0.6);
+  assert.equal(vias[1].fromLayer, "Inner 1"); assert.equal(vias[1].toLayer, "Inner 2"); assert.equal(vias[1].diameter, 0.8);
+  // With obstacle only on Bottom (outside Top..Inner 2), stacked via at (10, 5) is legal.
+  const altClear = {...stackedAlt, vias: [{...stackedAlt.vias[0], x: 10, y: 5}]};
+  const resOk = E.validate(d, new Map(), altClear, {net: "SIG"});
+  assert.equal(resOk.ok, true, "Bottom obstacle outside Top..Inner 2 does not block stacked microvia: " + resOk.reason);
+  // Add an obstacle on Inner 2 at y = 5.55 (0.55 mm from center): clears base 0.6/2 + 0.2 = 0.50 mm,
+  // but collides with the Inner 1..Inner 2 part's 0.8/2 + 0.2 = 0.60 mm radius+clearance!
+  d.items.push({id: "in2Obs", kind: "track", layer: "Inner 2", width: 0.02, net: "OTHER", points: [[8, 5.55], [12, 5.55]]});
+  R.invalidate(d);
+  const resBad = E.validate(d, new Map(), altClear, {net: "SIG"});
+  assert.equal(resBad.ok, false, "stacked part with larger diameter on Inner 2 fails viaSpanClear audit");
+});
+
+test("validatePush reuses cached world + W.scene and enforces project clearance rules", () => {
+  require("../../app/checks/project-rules.js");
+  const d = {id: "pcb-push", kind: "pcb", outline: [[-2, -6], [14, -6], [14, 6], [-2, 6]], items: [
+    {id: "p1", kind: "pad", x: 0, y: 0, w: 1, h: 1, shape: "round", layer: "Top", net: "A"},
+    {id: "p2", kind: "pad", x: 10, y: 0, w: 1, h: 1, shape: "round", layer: "Top", net: "A"},
+    {id: "sh", kind: "track", layer: "Top", width: 0.25, net: "B", points: [[5, -4], [5, 4]]},
+    {id: "near", kind: "pad", x: 6.5, y: 3, w: 0.6, h: 0.6, shape: "round", layer: "Top", net: "C"}
+  ]};
+  const defs = new Map();
+  // Project clearance rule of 0.8 mm: shoved track at x=5.5 clears `near` (x=6.5, r=0.3, hw=0.125 -> edge gap 0.575 mm)
+  // under default 0.2 mm rules, but MUST be rejected under project's 0.8 mm clearance rule!
+  const project = {name: "PRJ", documents: [d], library: []};
+  globalThis.AtriumProjectRules.edit(project, b => {
+    const r = b.list.find(x => x.type === "clearance");
+    if (r) r.gap = 0.8;
+  });
+  let rev = 1, lastInfo = "";
+  const prevHost = globalThis.AtriumNavHost;
+  globalThis.AtriumNavHost = {
+    doc: () => d, defs: () => defs, revision: () => rev, project: () => project, tool: () => "route",
+    activeLayer: () => "Top", view: () => ({scale: () => 10}), redrawOverlay: () => {},
+    info: m => { lastInfo = m; }, edit: fn => { fn(); rev++; }
+  };
+  try {
+    // Pre-warm the cached world and ensure validatePush reuses it without rebuilding and resets W.scene.
+    const rules = R.core.rulesFor(d, {}, project, defs);
+    const W0 = R.world(d, defs, {revision: rev, project, rules});
+    const origBuild = R.core.buildWorld;
+    let builds = 0;
+    R.core.buildWorld = (...a) => { builds++; return origBuild(...a); };
+    try {
+      const pushAlt = {kind: "shove", label: "Push aside",
+        legs: [{layer: "Top", width: 0.25, points: [[0, 0], [10, 0]]}], vias: [],
+        modify: [{id: "sh", points: [[5, -4], [5.5, 3], [5, 4]]}], length: 10, viaCount: 0, bends: 0, layers: ["Top"]};
+      RS._state.query = {net: "A", from: [0, 0], to: [10, 0], fromLayer: "Top", doc: d, rev};
+      RS._state.result = {ok: true, alternatives: [pushAlt], net: "A"};
+      RS._state.index = 0; RS._state.key = "test-push-prj";
+      assert.equal(RS.accept("all"), true);
+      assert.equal(rev, 1, "rejected shoved track violating 0.8 mm project clearance rule");
+      assert.match(lastInfo, /out of date/i);
+      assert.equal(builds, 0, "validatePush reused cached R.world without calling buildWorld");
+      assert.equal(W0.scene.dirty, false, "W.scene was cleanly reset after validatePush");
+    } finally {
+      R.core.buildWorld = origBuild;
+    }
+  } finally {
+    RS.dismiss();
+    globalThis.AtriumNavHost = prevHost;
+  }
+});
+
 globalThis.__testDone = (async () => {
   for (const [name, fn] of tests) {
     try { await fn(); console.log("ok   " + name); }

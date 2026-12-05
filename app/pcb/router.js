@@ -47,6 +47,21 @@ globalThis.AtriumRouter = (() => {
     }
     return [...names].sort((a, b) => layerIndex(a) - layerIndex(b));
   }
+  // Copper layers eligible for routing: excludes Plane layers when Signal layers exist and
+  // enforces rules.allowsLayer for every net in `nets`.
+  function routingLayers(board, defs, rules, nets, at) {
+    let list = copperLayers(board, defs);
+    try {
+      const st = globalThis.AtriumStackup?.get?.(board, defs);
+      const planes = new Set((st?.layers || []).filter(l => l.type === "Plane" && l.key).map(l => l.key));
+      if (planes.size && list.some(l => !planes.has(l))) list = list.filter(l => !planes.has(l));
+    } catch { /* no stack-up module */ }
+    if (rules?.allowsLayer) {
+      const netList = Array.isArray(nets) ? (nets.length ? nets : [""]) : [nets || ""];
+      list = list.filter(layer => netList.every(net => rules.allowsLayer(net, layer, at) !== false));
+    }
+    return list;
+  }
   // The smallest drill pair spanning both layers, or a through via.
   function viaSpan(board, from, to) {
     // hdi-route: with an HDI build-up (doc.hdi) viastack.js picks the span or a stacked chain (parts) and microvia fields (extra).
@@ -67,32 +82,134 @@ globalThis.AtriumRouter = (() => {
     return {lo:0, hi:127};
   }
 
-  function viaFitsSpan(rules, net, style, at, span) {
-    return (span.parts || [span]).every(part => {
-      const v = part.extra ? {...style,...part.extra} : style;
-      const interval = copperInterval(part.fromLayer, part.toLayer);
-      const layers = interval[0] >= 0 ? interval : [span.lo,span.hi];
-      return rules.via(net,v,at,layers).legal;
+  // Expands a via span or session via record into normalized per-segment parts.
+  function viaParts(spanOrVia, style) {
+    const src = spanOrVia || {};
+    const baseInt = copperInterval(src.fromLayer, src.toLayer);
+    const baseLo = finite(src.lo) ? src.lo : baseInt[0] >= 0 ? baseInt[0] : 0;
+    const baseHi = finite(src.hi) ? src.hi : baseInt[0] >= 0 ? baseInt[1] : 127;
+    const baseDia = finite(style?.diameter) ? style.diameter : finite(src.diameter) ? src.diameter : 0.6;
+    const baseDrill = finite(style?.drill) ? style.drill : finite(src.drill) ? src.drill : baseDia / 2;
+    const baseV = {...(style && typeof style === "object" ? style : {}), diameter:baseDia, drill:baseDrill};
+    const raw = Array.isArray(src.parts) && src.parts.length ? src.parts : [src];
+    return raw.map(part => {
+      const p = part || {};
+      const iv = copperInterval(p.fromLayer, p.toLayer);
+      const a = finite(p.lo) ? p.lo : iv[0] >= 0 ? iv[0] : baseLo;
+      const b = finite(p.hi) ? p.hi : iv[0] >= 0 ? iv[1] : baseHi;
+      const lo = Math.min(a, b), hi = Math.max(a, b);
+      const extra = p.extra && typeof p.extra === "object" ? p.extra : undefined;
+      const diameter = finite(extra?.diameter) ? extra.diameter : (p !== src && finite(p.diameter)) ? p.diameter : baseDia;
+      const drill = finite(extra?.drill) ? extra.drill : (p !== src && finite(p.drill)) ? p.drill : baseDrill;
+      const v = extra ? {...baseV, ...extra, diameter, drill} : {...baseV, diameter, drill};
+      const fromLayer = p.fromLayer ?? (src.parts?.length ? undefined : src.fromLayer);
+      const toLayer = p.toLayer ?? (src.parts?.length ? undefined : src.toLayer);
+      return {lo, hi, diameter, drill, fromLayer, toLayer, extra, v};
     });
+  }
+  function viaFitsSpan(rules, net, style, at, span) {
+    return viaParts(span, style).every(part => rules.via(net, part.v, at, [part.lo, part.hi]).legal);
   }
   function viaSpanClear(W, rules, netId, net, q, style, span, ignore) {
-    return (span.parts || [span]).every(part => {
-      const interval = copperInterval(part.fromLayer, part.toLayer);
-      const lo = interval[0] >= 0 ? interval[0] : span.lo;
-      const hi = interval[0] >= 0 ? interval[1] : span.hi;
-      const d = finite(part.extra?.diameter) ? part.extra.diameter : style.diameter;
-      return viaClear(W, rules, netId, net, q, d / 2, lo, hi, ignore);
-    });
+    return viaParts(span, style).every(part => viaClear(W, rules, netId, net, q, part.diameter / 2, part.lo, part.hi, ignore));
   }
-
+  // Span-aware clearance between two via parts on their overlapping layers.
+  function viaPairClearance(board, defs, rules, netA, netB, ptA, ptB, at) {
+    const loA = finite(ptA?.lo) ? ptA.lo : 0, hiA = finite(ptA?.hi) ? ptA.hi : 127;
+    const loB = finite(ptB?.lo) ? ptB.lo : 0, hiB = finite(ptB?.hi) ? ptB.hi : 127;
+    const ovLo = Math.max(loA, loB), ovHi = Math.min(hiA, hiB);
+    if (ovLo > ovHi) return 0;
+    if (rules?.physical) {
+      const dA = finite(ptA?.diameter) ? ptA.diameter : 0.6, dB = finite(ptB?.diameter) ? ptB.diameter : 0.6;
+      const pA = at || (finite(ptA?.x) && finite(ptA?.y) ? [ptA.x, ptA.y] : [0, 0]);
+      const pB = finite(ptB?.x) && finite(ptB?.y) ? [ptB.x, ptB.y] : pA;
+      const sA = {kind:"via", ck:"via", net:netA || "", layer:"Multi", span:[ovLo, ovHi], diameter:dA, at:pA, box:[pA[0] - dA / 2, pA[1] - dA / 2, pA[0] + dA / 2, pA[1] + dA / 2]};
+      const sB = {kind:"via", ck:"via", net:netB || "", layer:"Multi", span:[ovLo, ovHi], diameter:dB, at:pB, box:[pB[0] - dB / 2, pB[1] - dB / 2, pB[0] + dB / 2, pB[1] + dB / 2]};
+      const g = rules.physical(sA, sB);
+      if (finite(g)) return g;
+    }
+    const layers = copperLayers(board, defs).filter(lay => { const li = layerIndex(lay); return li >= ovLo && li <= ovHi; });
+    if (!layers.length) layers.push(layerName(ovLo));
+    let clr = 0;
+    for (const lay of layers) {
+      const v = rules.clearance(netA || "", netB || "", lay, at);
+      if (finite(v) && v > clr) clr = v;
+    }
+    return clr;
+  }
+  // Span-aware clearance against session vias already placed in this route.
+  function viaClearsOwnVias(board, defs, rules, net, at, style, span, ownVias) {
+    if (!ownVias?.length) return true;
+    const partsA = viaParts(span, style);
+    for (const ev of ownVias) {
+      if (!ev) continue;
+      const d = dist(at, [ev.x, ev.y]);
+      const evNet = ev.net !== undefined ? ev.net : net;
+      const sameNet = evNet === net;
+      const partsB = viaParts(ev);
+      for (const ptA of partsA) {
+        for (const ptB of partsB) {
+          const ovLo = Math.max(ptA.lo, ptB.lo), ovHi = Math.min(ptA.hi, ptB.hi);
+          if (ovLo > ovHi) continue;
+          const minD = sameNet ? Math.max(ptA.diameter, ptB.diameter)
+            : ptA.diameter / 2 + ptB.diameter / 2 + viaPairClearance(board, defs, rules, net, evNet, ptA, ptB, at);
+          if (d < minD - TOL) return false;
+        }
+      }
+    }
+    return true;
+  }
+  // Normalized session via record preserving per-part base diameters and cloned HDI metadata.
+  function makeViaRecord(at, style, span, net) {
+    const x = Array.isArray(at) ? at[0] : at.x, y = Array.isArray(at) ? at[1] : at.y;
+    const sp = span || {lo:0, hi:127};
+    const parts = viaParts(sp, style);
+    const diameter = Math.max(...parts.map(p => p.diameter));
+    const drill = Math.max(...parts.map(p => p.drill));
+    const lo = Math.min(...parts.map(p => p.lo)), hi = Math.max(...parts.map(p => p.hi));
+    const rec = {x, y, diameter, drill, lo, hi};
+    if (net !== undefined) rec.net = net;
+    if (sp.fromLayer) { rec.fromLayer = sp.fromLayer; rec.toLayer = sp.toLayer; }
+    if (Array.isArray(sp.parts) && sp.parts.length) {
+      rec.parts = parts.map(p => ({
+        lo:p.lo, hi:p.hi, diameter:p.diameter, drill:p.drill,
+        ...(p.fromLayer ? {fromLayer:p.fromLayer, toLayer:p.toLayer} : {}),
+        ...(p.extra ? {extra:{...p.extra}} : {})
+      }));
+    } else if (sp.extra && typeof sp.extra === "object") {
+      rec.extra = {...sp.extra};
+    }
+    return rec;
+  }
   // Board vias for one routed via record: one per stacked part (hdi-route), with microvia fields.
   function viaItems(v, idOf, net) {
-    return (v.parts || [v]).map(p => {
-      const via = {id:idOf(), kind:"via", x:round6(v.x), y:round6(v.y), diameter:v.diameter, drill:v.drill, layer:"Multi", net};
+    const viaNet = net !== undefined ? net : (v.net ?? "");
+    return viaParts(v).map(p => {
+      const via = {id:idOf(), kind:"via", x:round6(v.x), y:round6(v.y), diameter:p.diameter, drill:p.drill, layer:"Multi", net:viaNet};
       if (p.fromLayer) { via.fromLayer = p.fromLayer; via.toLayer = p.toLayer; }
-      if (p.extra) Object.assign(via, p.extra);
+      if (p.extra) Object.assign(via, p.extra, {diameter:p.diameter, drill:p.drill});
       return via;
     });
+  }
+  // Shallow board+project shadow copy that preserves stored rules and signal ownership without
+  // clobbering sibling documents' owners in AtriumSignals.
+  function shadowBoard(board, items, project = null, extra = null) {
+    const S = globalThis.AtriumSignals, p0 = project || S?.projectOf?.(board) || null;
+    const copy = {...board, ...(extra || {}), ...(items !== undefined ? {items} : {})};
+    if (copy.rules == null && globalThis.AtriumRules?.stored) {
+      const storedRules = globalThis.AtriumRules.stored(board, p0);
+      if (storedRules != null) copy.rules = storedRules;
+    }
+    if (!p0) return {board:copy, project:null};
+    let matched = false;
+    const docs = (p0.documents || []).map(d => {
+      if (d === board || (board?.id != null && d?.id === board.id)) { matched = true; return copy; }
+      return d;
+    });
+    if (!matched) docs.push(copy);
+    const shadowProject = {...p0, documents:docs};
+    if (S?.bindOwner) S.bindOwner(copy, shadowProject);
+    return {board:copy, project:shadowProject};
   }
 
   // ---------------------------------------------------------------- rules
@@ -109,8 +226,18 @@ globalThis.AtriumRouter = (() => {
     }
     return undefined;
   }
+  const isResolvedRules = r => !!(r && typeof r === "object" && typeof r.clearance === "function" && typeof r.width === "function" && typeof r.via === "function" && typeof r.allowsLayer === "function");
+  const diffPairOpts = o => {
+    if (!o) return undefined;
+    const out = {};
+    if (o.project !== undefined && o.project !== null) out.project = o.project;
+    const r = o.rules;
+    if (r && typeof r === "object" && (Array.isArray(r.list) || Array.isArray(r.diffPairs))) out.rules = r;
+    return Object.keys(out).length ? out : undefined;
+  };
   const ruleCache = new WeakMap();
   function rulesFor(board, user = {}, project = null, defs) {
+    if (isResolvedRules(user)) return user;
     if (!user || typeof user !== "object") user = {};
     const custom = Object.keys(user).length > 0, versions = globalThis.AtriumUndoStore?.documentVersions?.(board), stored = (globalThis.AtriumRules?.stored ? AtriumRules.stored(board, project) : board?.rules) || null;
     const stackSig = globalThis.AtriumStackup?.signature ? AtriumStackup.signature(board) : "";
@@ -192,11 +319,10 @@ globalThis.AtriumRouter = (() => {
     }
     function diffPair(p, n, pairName, layer, at) {
       const r = ask(["diffPairsRouting", "diffPair", "differentialPair"], {net:p, net2:n, pairName, layer, at});
-      const w = width(p, layer, at).preferred;
+      const ww = width(p, layer, at), w = ww.preferred;
       let gap = pick(r, ["gapPreferred", "gap", "preferredGap"]) ?? pick(r, ["gapMin"]), wid = pick(r, ["widthPreferred", "width", "preferredWidth"]) ?? pick(r, ["widthMin"]);
       if (finite(user.gap)) gap = user.gap;
       if (finite(user.width)) wid = user.width;
-      const ww = width(p, layer, at);
       const g = gap ?? Math.max(clearance(p, n, layer), 0.15), wd = wid ?? w;
       // Minimums (the auto-shrink floor) come from the Diff Pairs Routing rule; with an impedance profile, auto-shrink
       // stops at the profile's warn window (stackup.js warnMinWidth / warnMinGap), inside the tolerance DRC flags.
@@ -205,10 +331,12 @@ globalThis.AtriumRouter = (() => {
       if (r && typeof r === "object" && r.impedanceProfile && layer) {
         try { const v = globalThis.AtriumStackup?.profileValues?.(board, r.impedanceProfile, layer); if (v?.warnMinWidth > 0) wFloor = v.warnMinWidth; if (v?.warnMinGap > 0) gFloor = v.warnMinGap; } catch { /* no stack-up */ }
       }
+      const ownNeck = r && typeof r === "object" ? pick(r, ["neckLength", "neckMaxLength"]) : undefined;
+      const neck = R?.neckLength ? R.neckLength(board, r && typeof r === "object" ? {...r, neckLength:ownNeck} : null) : finite(ownNeck) && ownNeck > 0 ? ownNeck : 2.5;
       return {gap:g, width:wd,
         minGap:finite(user.gap) ? Math.min(g, rMinG ?? g) : Math.min(g, Math.max(rMinG ?? g, gFloor)), maxGap:pick(r, ["gapMax", "maxGap"]) ?? gap ?? Infinity,
         minWidth:finite(user.width) ? Math.min(wd, rMinW ?? wd) : Math.min(wd, Math.max(rMinW ?? wd, ww.min, wFloor)), maxWidth:pick(r, ["widthMax", "maxWidth"]) ?? Math.max(ww.max, wd),
-        maxUncoupled:pick(r, ["maxUncoupled", "maxUncoupledLength", "maxUncoupledLen"]) ?? Infinity};
+        maxUncoupled:pick(r, ["maxUncoupled", "maxUncoupledLength", "maxUncoupledLen"]) ?? Infinity, neck, neckLength:neck};
     }
     function corners(net) {
       const r = ask(["routingCorners", "corners", "cornerStyle"], {net});
@@ -236,13 +364,15 @@ globalThis.AtriumRouter = (() => {
       return any ? m : undefined;
     }
     const physical = !finite(user.clearance) && typeof user.clearance !== "function" && q?.typedClearance && q.clearanceReady !== false ? q.clearanceBetween : null;
-    const api = {physical, spatial:!!(physical && q.spatialClearance), holes:!!(physical && q.holeClearance), clearance, width, allowsLayer, via, diffPair, corners, edgeClearance, maxClearance, ask};
+    const dpOpts = diffPairOpts({project, rules:user});
+    const api = {physical, spatial:!!(physical && q.spatialClearance), holes:!!(physical && q.holeClearance), dpOpts, clearance, width, allowsLayer, via, diffPair, corners, edgeClearance, maxClearance, ask};
     if (!custom && versions && board && q && q.clearanceReady !== false) ruleCache.set(board, {rules:stored, stackSig, project, defs, versions, api});
     return api;
   }
 
   // ---------------------------------------------------------------- geometry
-  const {inRingAt, orientAt: orient, pointSegmentDistanceSquared: pt2, segmentDistanceSquared: segSeg2} = globalThis.AtriumGeometry;
+  const G = globalThis.AtriumGeometry || {};
+  const {inRingAt, orientAt: orient, pointSegmentDistanceSquared: pt2, segmentDistanceSquared: segSeg2} = G;
   function inConvex(pv, o, m, x, y) {
     let pos = false, neg = false;
     for (let i = 0; i < m; i++) {
@@ -254,9 +384,9 @@ globalThis.AtriumRouter = (() => {
     return true;
   }
   const dist = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
-  function pathLength(pts) { let s = 0; for (let i = 1; i < pts.length; i++) s += dist(pts[i - 1], pts[i]); return s; }
+  const pathLength = G.polylineLength || (pts => { let s = 0; for (let i = 1; i < pts.length; i++) s += dist(pts[i - 1], pts[i]); return s; });
   // Drops repeated and collinear vertices (including back-tracking spikes).
-  function simplify(pts) {
+  const simplify = G.simplifyPolyline || (pts => {
     const out = [];
     for (const p of pts) {
       if (out.length && Math.abs(p[0] - out[out.length - 1][0]) < 1e-9 && Math.abs(p[1] - out[out.length - 1][1]) < 1e-9) continue;
@@ -270,6 +400,167 @@ globalThis.AtriumRouter = (() => {
     }
     if (out.length === 1 && pts.length > 1) out.push(pts[pts.length - 1]);
     return out;
+  });
+  const isArcTrack = i => !!globalThis.Atrium?.pathArc?.(i);
+  function snapDirection(dx, dy, base = "45") {
+    const b = baseCorner(base);
+    const a = Math.atan2(dy, dx), step = b === "90" ? Math.PI / 2 : b === "any" ? 0 : Math.PI / 4;
+    const q = step ? Math.round(a / step) * step : a;
+    const c = Math.cos(q), s = Math.sin(q);
+    return [Math.abs(c) < 1e-12 ? 0 : c, Math.abs(s) < 1e-12 ? 0 : s];
+  }
+  // Unified parallel polyline offset (positive d is to the left of travel: [-uy, ux]).
+  function offsetPolyline(pts, dOrArray, opts = {}) {
+    const mode = opts.mode || "bisector";
+    const isArr = Array.isArray(dOrArray);
+    if (mode === "miter") {
+      const withSource = !!opts.withSource;
+      const wrap = (p, s) => withSource ? {pts:p, src:s} : p;
+      if (!pts || pts.length < 2) return wrap((pts || []).map(p => [p[0], p[1]]), (pts || []).map((_, i) => i));
+      if (!isArr && Math.abs(dOrArray) < 1e-12) return wrap(pts.map(p => [p[0], p[1]]), pts.map((_, i) => i));
+      const segs = [];
+      for (let i = 1; i < pts.length; i++) {
+        const a = pts[i - 1], b = pts[i], l = dist(a, b);
+        if (l < 1e-12) continue;
+        const di = isArr ? dOrArray[i - 1] : dOrArray;
+        const u = [(b[0] - a[0]) / l, (b[1] - a[1]) / l], nn = [-u[1], u[0]];
+        segs.push({a:[a[0] + nn[0] * di, a[1] + nn[1] * di], b:[b[0] + nn[0] * di, b[1] + nn[1] * di], u, d:di, p1:b, i0:i - 1, i1:i});
+      }
+      if (!segs.length) return wrap([pts[0].slice()], [0]);
+      const meet = (s, t) => {
+        const den = s.u[0] * t.u[1] - s.u[1] * t.u[0];
+        if (Math.abs(den) < 1e-12) return null;
+        const wx = t.a[0] - s.a[0], wy = t.a[1] - s.a[1], k = (wx * t.u[1] - wy * t.u[0]) / den;
+        return [s.a[0] + s.u[0] * k, s.a[1] + s.u[1] * k];
+      };
+      const maxPasses = opts.foldReversed ? 4 * segs.length + 4 : 1;
+      for (let guard = 0; guard < maxPasses; guard++) {
+        const V = [segs[0].a];
+        for (let i = 1; i < segs.length; i++) {
+          const m = meet(segs[i - 1], segs[i]);
+          V.push(m || [(segs[i - 1].b[0] + segs[i].a[0]) / 2, (segs[i - 1].b[1] + segs[i].a[1]) / 2]);
+        }
+        V.push(segs[segs.length - 1].b);
+        let bad = -1;
+        if (opts.foldReversed) {
+          for (let i = 0; i < segs.length; i++) {
+            const vx = V[i + 1][0] - V[i][0], vy = V[i + 1][1] - V[i][1];
+            if (vx * segs[i].u[0] + vy * segs[i].u[1] < -1e-9) { bad = i; break; }
+          }
+        }
+        if (bad < 0 || segs.length <= 1) {
+          const outPts = [V[0]], outSrc = [segs[0].i0];
+          const bevel = opts.bevelLimit > 0 ? opts.bevelLimit : 0;
+          const radial = opts.radialClamp > 0 ? opts.radialClamp : 0;
+          for (let i = 1; i < segs.length; i++) {
+            const s = segs[i - 1], t = segs[i];
+            let m = V[i];
+            if (bevel) {
+              const dot = s.u[0] * t.u[0] + s.u[1] * t.u[1];
+              const ext = (m[0] - s.b[0]) * s.u[0] + (m[1] - s.b[1]) * s.u[1];
+              const maxMitre = bevel * Math.max(Math.abs(s.d), Math.abs(t.d));
+              if (dot < -0.5 && ext > maxMitre) { outPts.push(s.b, t.a); outSrc.push(t.i0, t.i0); continue; }
+            }
+            if (radial) {
+              const maxOff = Math.max(Math.abs(s.d), Math.abs(t.d)), limit = radial * maxOff;
+              if (maxOff > 0) {
+                const dx = m[0] - s.p1[0], dy = m[1] - s.p1[1], ml = Math.hypot(dx, dy);
+                if (ml > limit) m = [s.p1[0] + dx * limit / ml, s.p1[1] + dy * limit / ml];
+              }
+            }
+            outPts.push(m); outSrc.push(t.i0);
+          }
+          outPts.push(V[V.length - 1]); outSrc.push(segs[segs.length - 1].i1);
+          return wrap(outPts, outSrc);
+        }
+        segs.splice(bad, 1);
+      }
+      return wrap(segs.length ? [segs[0].a, segs[segs.length - 1].b] : [pts[0].slice()], [0, pts.length - 1]);
+    }
+    // mode: "bisector"
+    const minCos = finite(opts.minCos) ? opts.minCos : 0.2;
+    const reject = !!opts.rejectReversed;
+    const fpts = [], fds = isArr ? [] : null;
+    for (let i = 0; i < (pts?.length || 0); i++) {
+      if (fpts.length && dist(pts[i], fpts[fpts.length - 1]) <= 1e-12) continue;
+      fpts.push(pts[i]);
+      if (fds) fds.push(dOrArray[i]);
+    }
+    if (fpts.length < 2) return reject ? null : fpts.map(p => [p[0], p[1]]);
+    const out = [];
+    for (let i = 0; i < fpts.length; i++) {
+      const a = fpts[Math.max(0, i - 1)], b = fpts[i], c = fpts[Math.min(fpts.length - 1, i + 1)];
+      let n1 = null, n2 = null;
+      if (i > 0) { const l = dist(a, b); n1 = [-(b[1] - a[1]) / l, (b[0] - a[0]) / l]; }
+      if (i < fpts.length - 1) { const l = dist(b, c); n2 = [-(c[1] - b[1]) / l, (c[0] - b[0]) / l]; }
+      if (!n1) n1 = n2; if (!n2) n2 = n1;
+      let mx = n1[0] + n2[0], my = n1[1] + n2[1]; const ml = Math.hypot(mx, my);
+      if (ml < 1e-9) { if (reject) return null; mx = n1[0]; my = n1[1]; } else { mx /= ml; my /= ml; }
+      const di = fds ? fds[i] : dOrArray;
+      const k = di / Math.max(minCos, mx * n1[0] + my * n1[1]);
+      out.push([b[0] + mx * k, b[1] + my * k]);
+    }
+    if (reject) {
+      for (let i = 1; i < out.length; i++) {
+        const u0 = fpts[i][0] - fpts[i - 1][0], u1 = fpts[i][1] - fpts[i - 1][1];
+        const v0 = out[i][0] - out[i - 1][0], v1 = out[i][1] - out[i - 1][1];
+        if (u0 * v0 + u1 * v1 <= 1e-9) return null;
+      }
+    }
+    return out;
+  }
+  function junctionClear(W, point, li, ignoreItems, tol = 1e-6) {
+    const ignore = ignoreItems instanceof Set ? ignoreItems : new Set(ignoreItems || []);
+    const m = candidates(W, point[0], point[1], point[0], point[1], Math.max(1e-4, tol), li, li), qb = W.qb;
+    for (let i = 0; i < m; i++) {
+      const f = qb[i], o = W.own[f];
+      if (o < 0) continue;
+      const rec = W.owners[o];
+      if (!rec || ignore.has(rec.item) || (rec.id != null && ignore.has(rec.id))) continue;
+      if (fdist(W, f, point[0], point[1], point[0], point[1]) <= tol) return false;
+    }
+    return true;
+  }
+  function sceneOverlays(W) {
+    const pushed = [], hidden = [];
+    for (const [o, g] of W.scene.mods) {
+      const rec = W.owners[o];
+      if (!rec) continue;
+      hidden.push(rec.id);
+      if (g.kind === "track") pushed.push({id:rec.id, kind:"track", points:g.points, width:g.width, layer:g.layer, net:W.netName(g.net)});
+      else pushed.push({id:rec.id, kind:"via", x:g.x, y:g.y, diameter:g.diameter, drill:rec.item?.drill, net:W.netName(g.net)});
+    }
+    return {pushed, hidden};
+  }
+  function sceneModifications(W, mods) {
+    const modify = [];
+    if (!mods) return modify;
+    for (const [o, g] of mods) {
+      const rec = W.owners[o];
+      if (!rec) continue;
+      if (g.kind === "track") modify.push({id:rec.id, points:g.points.map(p => [round6(p[0]), round6(p[1])])});
+      else modify.push({id:rec.id, x:round6(g.x), y:round6(g.y)});
+    }
+    return modify;
+  }
+  function cycleWidthPreset(list, current, step = 1) {
+    if (!Array.isArray(list) || !list.length) return current;
+    let i;
+    if (step < 0) {
+      i = -1;
+      for (let k = list.length - 1; k >= 0; k--) if (list[k] < current - 1e-9) { i = k; break; }
+      if (i < 0) i = list.length - 1;
+    } else {
+      i = list.findIndex(w => w > current + 1e-9);
+      if (i < 0) i = 0;
+    }
+    return list[i];
+  }
+  function cycleViaPreset(list, current, step = 1) {
+    if (!Array.isArray(list) || !list.length) return current ? {...current} : null;
+    const i = current ? list.findIndex(v => Math.abs(v.diameter - current.diameter) < 1e-9 && Math.abs(v.drill - current.drill) < 1e-9) : -1;
+    if (i < 0) return step < 0 ? list[list.length - 1] : list[0];
+    return list[((i + step) % list.length + list.length) % list.length];
   }
   // Cuts out self-intersection loops; the result follows the original geometry. Each pass cuts the
   // loop of the first segment that crosses a later one, at the last segment it crosses. Candidate
@@ -650,7 +941,7 @@ globalThis.AtriumRouter = (() => {
 
   // Candidate features along a swept segment on layers lo..hi. Fills W.qb; returns the count.
   /** @param {"track"|"via"} [target] Routed object tested against object-specific keepout restrictions. */
-  function candidates(W, ax, ay, bx, by, rad, lo, hi, target = "track") {
+  function candidates(W, ax, ay, bx, by, rad, lo, hi, target = "track", ignoreTransient = false) {
     if (++W.stampV >= 0xfffffff0) { W.stamp.fill(0); W.stampV = 1; }
     const sv = W.stampV, G = W.grid, start = G.start, refs = G.refs, stamp = W.stamp, dead = W.dead, L = W.lo, H = W.hi;
     let qb = W.qb, m = 0;
@@ -681,6 +972,7 @@ globalThis.AtriumRouter = (() => {
       const xa = Math.min(ax, bx) - rad, xb = Math.max(ax, bx) + rad, ya = Math.min(ay, by) - rad, yb = Math.max(ay, by) + rad;
       for (let f = W.nPersist; f < W.n; f++) {
         if (dead[f] || L[f] > hi || H[f] < lo) continue;
+        if (ignoreTransient && W.own[f] < 0) continue;
         if (W.x0[f] > xb || W.x1[f] < xa || W.y0[f] > yb || W.y1[f] < ya) continue;
         if (m >= qb.length) { const q = new Int32Array(qb.length * 2); q.set(qb); W.qb = qb = q; }
         qb[m++] = f;
@@ -756,7 +1048,7 @@ globalThis.AtriumRouter = (() => {
   // A context fixes the routed copper: layer, half width, net(s) and clearances.
   function makeContext(W, rules, o) {
     const ctx = {W, rules, layer:o.layer, li:layerIndex(o.layer), hw:o.hw, net:o.net, net2:o.net2 ?? -99, netName:o.netName || "", net2Name:o.net2Name,
-      dirs:o.dirs || 8, base:o.base || "45", exempt:new Set(), endExempt:new Set(), hulls:new Map(), deadline:Infinity, checks:0};
+      dirs:o.dirs || 8, base:o.base || "45", ignoreTransient:!!o.ignoreTransient, exempt:new Set(), endExempt:new Set(), hulls:new Map(), deadline:Infinity, checks:0};
     const N = W.netNames.length, clr = new Float64Array(N + NET0);
     const pair = (other, layer) => {
       let v = rules.clearance(ctx.netName, other, layer);
@@ -818,12 +1110,14 @@ globalThis.AtriumRouter = (() => {
   };
   // First colliding feature on segment a-b (exact), or -1. Exempt features are skipped unless `all`.
   function segmentHit(ctx, ax, ay, bx, by, all) {
-    const W = ctx.W, m = candidates(W, ax, ay, bx, by, ctx.reach, ctx.li, ctx.li), qb = W.qb;
+    const W = ctx.W, skipTrans = !!ctx.ignoreTransient, m = candidates(W, ax, ay, bx, by, ctx.reach, ctx.li, ctx.li, "track", skipTrans), qb = W.qb;
     ctx.checks++; querySegment(ctx, ax, ay, bx, by);
     let best = -1, bestT = Infinity;
     const xa = Math.min(ax, bx), xb = Math.max(ax, bx), ya = Math.min(ay, by), yb = Math.max(ay, by);
     for (let i = 0; i < m; i++) {
-      const f = qb[i], req = required(ctx, f);
+      const f = qb[i];
+      if (skipTrans && W.own[f] < 0) continue;
+      const req = required(ctx, f);
       if (req < 0) continue;
       if (W.x0[f] - req > xb || W.x1[f] + req < xa || W.y0[f] - req > yb || W.y1[f] + req < ya) continue;
       if (!all && (ctx.exempt.size || ctx.endExempt.size) && (ctx.exempt.has(f) || ctx.endExempt.has(f))) continue;
@@ -1204,26 +1498,29 @@ globalThis.AtriumRouter = (() => {
     return shortcut(pts, isOctilinear(pts, 1e-6) ? "45" : "any", 60, deadline, clear, (2 * hw + maxClr) * (2 * hw + maxClr) * 0.5);
   }
   // Differential pairs on the world's board, by net id (AtriumDiffPair, when loaded): net -> partner.
-  function pairsOf(W) {
-    if (W.pairs !== undefined) return W.pairs;
+  function pairsOf(W, o) {
+    const dpO = diffPairOpts(o);
+    const kp = dpO?.project ?? null, kr = dpO?.rules ?? null;
+    if (W.pairs !== undefined && W.pairsKey?.project === kp && W.pairsKey?.rules === kr) return W.pairs;
     let m = null;
     try {
-      for (const p of globalThis.AtriumDiffPair?.pairs?.(W.board || {items:[]}) || []) {
+      for (const p of globalThis.AtriumDiffPair?.pairs?.(W.board || {items:[]}, dpO) || []) {
         const a = W.netIds.get(p.positive), b = W.netIds.get(p.negative);
         if (a === undefined || b === undefined) continue;
         m ||= new Map();
         m.set(a, {partner:b, P:p.positive, N:p.negative, name:p.name}); m.set(b, {partner:a, P:p.positive, N:p.negative, name:p.name});
       }
     } catch { m = null; }
+    W.pairsKey = {project:kp, rules:kr};
     return W.pairs = m;
   }
   // Shoves other-net tracks and vias out of the way of `heads`. Mutates the scene.
   function shove(_unused, ctx, heads, budget) {
     const W = ctx.W, sc = W.scene, rules = ctx.rules, deadline = Math.min(ctx.deadline, now() + budget.ms);
-    const pairCache = new Map();
-    const clrOf = (a, b, layer = ctx.layer) => {
+    const ctxLayer = ctx.layer, ctxLayerMap = new Map(), pairCache = new Map([[ctxLayer, ctxLayerMap]]);
+    const clrOf = (a, b, layer = ctxLayer) => {
       if (a === b && a >= 0) return 0;
-      let layerMap = pairCache.get(layer);
+      let layerMap = layer === ctxLayer ? ctxLayerMap : pairCache.get(layer);
       if (!layerMap) pairCache.set(layer, layerMap = new Map());
       const k = a < 1048576 && b < 1048576 ? (a + NET0) * 1048576 + (b + NET0) : a + "," + b;
       let v = layerMap.get(k);
@@ -1233,7 +1530,7 @@ globalThis.AtriumRouter = (() => {
         else {
           v = rules.clearance(W.netName(a), W.netName(b), layer);
           // The two traces of a differential pair keep at least their gap when shoved apart or together.
-          const q = a >= 0 && b >= 0 ? pairsOf(W)?.get(a) : null;
+          const q = a >= 0 && b >= 0 ? pairsOf(W, rules.dpOpts)?.get(a) : null;
           if (q && q.partner === b) { try { const g = rules.diffPair(q.P, q.N, q.name, layer).gap; if (g > v) v = g; } catch { /* clearance only */ } }
         }
         layerMap.set(k, v);
@@ -1287,6 +1584,7 @@ globalThis.AtriumRouter = (() => {
       if (W.ostamp.length < W.owners.length) W.ostamp = new Uint32Array(W.owners.length * 2);
       const hitOwners = [];
       const reach = P.hw + ctx.maxClr + 0.5;
+      const pSingle = P.lo === P.hi, pLayer = pSingle ? layerName(P.lo) : null;
       for (let i = P.pts.length === 1 ? 0 : 1; i < P.pts.length; i++) {
         const a = P.pts[i === 0 ? 0 : i - 1], b = P.pts[i];
         const m = candidates(W, a[0], a[1], b[0], b[1], reach, P.lo, P.hi, P.pts.length === 1 ? "via" : "track"), qb = W.qb;
@@ -1296,7 +1594,7 @@ globalThis.AtriumRouter = (() => {
           if (n >= 0 && (n === P.net || n === P.net2)) continue;
           if (n === HOLE && o >= 0 && W.owners[o] && W.owners[o].net >= 0 && (W.owners[o].net === P.net || W.owners[o].net === P.net2)) continue;
           if (o >= 0 && W.ostamp[o] === W.ostampV) continue;
-          const hitLayer = P.lo === P.hi ? layerName(P.lo) : layerName(Math.max(P.lo, W.lo[f]));
+          const hitLayer = pSingle ? pLayer : layerName(Math.max(P.lo, W.lo[f]));
           const req = P.hw + Math.max(clrOf(P.net, n, hitLayer), P.net2 >= 0 ? clrOf(P.net2, n, hitLayer) : 0, o < 0 && P.owner >= 0 && ctx.net2 >= 0 && n === ctx.net ? clrOf(P.net, ctx.net2, hitLayer) : 0);
           if (fdist(W, f, a[0], a[1], b[0], b[1]) >= req - TOL) continue;
           if (o < 0) { if (P.owner >= 0) return fail("route", -1); continue; }
@@ -1328,7 +1626,7 @@ globalThis.AtriumRouter = (() => {
         if (rec.kind === "via") {
           // The shove proposal accounts for the largest land; the scene keeps individual copper rows.
           let x = g.x, y = g.y; const r = g.shoveRadius ?? g.diameter / 2;
-          const vLayer = P.lo === P.hi ? layerName(P.lo) : layerName(Math.max(P.lo, g.lo));
+          const vLayer = pSingle ? pLayer : layerName(Math.max(P.lo, g.lo));
           const need = P.hw + Math.max(clrOf(P.net, rec.net, vLayer), P.net2 >= 0 ? clrOf(P.net2, rec.net, vLayer) : 0) + r;
           let moved = false;
           for (let it = 0; it < 8; it++) {
@@ -1421,7 +1719,8 @@ globalThis.AtriumRouter = (() => {
   const worlds = new WeakMap();
   function worldFor(board, defs, o = {}) {
     if (o.world) return o.world;
-    const journal = globalThis.AtriumUndoStore, host = globalThis.AtriumNavHost, holes = !!rulesFor(board, o.rules, o.project, defs).holes;
+    const journal = globalThis.AtriumUndoStore, host = globalThis.AtriumNavHost;
+    const holes = o.holes !== undefined ? !!o.holes : !!(isResolvedRules(o.rules) ? o.rules.holes : rulesFor(board, o.rules, o.project, defs).holes);
     if (host?.doc?.() === board && host.drag?.()?.before) return buildWorld(board, defs, holes);
     const v = journal?.documentVersions?.(board, o.project || undefined, true), c = worlds.get(board);
     if (c && c.defs === defs && c.W.holes === holes && c.items === board.items) {
@@ -1514,7 +1813,7 @@ globalThis.AtriumRouter = (() => {
   }
   function begin(board, defs, o = {}) {
     if (!board || board.kind && board.kind !== "pcb") throw Error("Open a PCB layout to route.");
-    const W = worldFor(board, defs, o), rules = rulesFor(board, o.rules, o.project, defs);
+    const rules = rulesFor(board, o.rules, o.project, defs), W = worldFor(board, defs, o.holes !== undefined ? o : {...o, holes:rules.holes});
     W.scene.reset();
     const net = o.net || "";
     let layer = o.layer || "Top";
@@ -1565,12 +1864,9 @@ globalThis.AtriumRouter = (() => {
       const lines = [];
       for (const l of st.legs) if (layerIndex(l.layer) === layerI && l.points.length > 1) lines.push({pts:l.points, hw:l.width / 2, net:netId, net2:-99, lo:layerI, hi:layerI});
       for (const v of st.vias) {
-        for (const part of v.parts || [v]) {
-          const interval = copperInterval(part.fromLayer, part.toLayer);
-          const plo = interval[0] >= 0 ? interval[0] : v.lo, phi = interval[0] >= 0 ? interval[1] : v.hi;
-          if (plo <= layerI && phi >= layerI) {
-            const d = finite(part.extra?.diameter) ? part.extra.diameter : v.diameter;
-            lines.push({pts:[[v.x, v.y]], hw:d / 2, net:netId, net2:-99, lo:plo, hi:phi});
+        for (const part of viaParts(v)) {
+          if (part.lo <= layerI && part.hi >= layerI) {
+            lines.push({pts:[[v.x, v.y]], hw:part.diameter / 2, net:netId, net2:-99, lo:part.lo, hi:part.hi});
           }
         }
       }
@@ -1668,12 +1964,7 @@ globalThis.AtriumRouter = (() => {
       const leg = st.legs[st.legs.length - 1];
       if (head.length > 1) preview.push({points:head, width:st.width, layer:leg.layer, net, head:true});
       if (r && r.neck) preview.push({points:r.neck.path, width:r.neck.width, layer:leg.layer, net, head:true, neck:true});
-      const pushedItems = [], hidden = [];
-      for (const [o, g] of W.scene.mods) {
-        const rec = W.owners[o]; hidden.push(rec.id);
-        if (g.kind === "track") pushedItems.push({id:rec.id, kind:"track", points:g.points, width:g.width, layer:g.layer, net:W.netName(g.net)});
-        else pushedItems.push({id:rec.id, kind:"via", x:g.x, y:g.y, diameter:g.diameter, drill:rec.item.drill, net:W.netName(g.net)});
-      }
+      const {pushed:pushedItems, hidden} = sceneOverlays(W);
       let length = 0; for (const l of st.legs) length += pathLength(l.points);
       const headLength = pathLength(head), neckLength = r && r.neck ? pathLength(r.neck.path) : 0;
       const c = context(), clr = c.clr[NONET + NET0];
@@ -1746,9 +2037,9 @@ globalThis.AtriumRouter = (() => {
         const at = legEnd(), span = viaSpan(board, leg.layer, next);
         const requested = finite(style?.diameter) ? style : st.viaOverride ? st.via : undefined;
         const {diameter, drill} = rules.via(net, requested, at, [span.lo, span.hi]), v = {diameter, drill};
-        const parts = span.parts || [span];
-        const effDia = Math.max(...parts.map(p => finite(p.extra?.diameter) ? p.extra.diameter : v.diameter));
-        const effDrill = Math.max(...parts.map(p => finite(p.extra?.drill) ? p.extra.drill : v.drill));
+        const parts = viaParts(span, v);
+        const effDia = Math.max(...parts.map(p => p.diameter));
+        const effDrill = Math.max(...parts.map(p => p.drill));
         // Back off along the anchored leg until the via clears every layer it spans.
         let pos = at, ok = false, legalSize = false, cut = null;
         const pts = leg.points;
@@ -1771,9 +2062,10 @@ globalThis.AtriumRouter = (() => {
             if (fits(q)) { ok = true; pos = q; cut = simplify([...pts.slice(0, seg), q]); }
           }
         }
-        const pv = st.vias[st.vias.length - 1], near = o => dist(pos, [o.x, o.y]) < Math.max(o.diameter, effDia);
+        const pv = st.vias[st.vias.length - 1];
         const back = pv && st.legs.length > 1 && st.legs[st.legs.length - 2].layer === next;
-        if (back && (dist(at, [pv.x, pv.y]) < Math.max(pv.diameter, effDia) || ok && near(pv))) {
+        const nearPv = q => !viaClearsOwnVias(board, defs, rules, net, q, v, span, [pv]);
+        if (back && (nearPv(at) || ok && nearPv(pos))) {
           restoreState(saved);
           const keep = st.vias.length - 1;
           while (st.vias.length > keep && api.back()) {}
@@ -1785,12 +2077,12 @@ globalThis.AtriumRouter = (() => {
           return {ok:false, message:legalSize ? "No room for a via here." : "The via diameter and drill do not meet this span's design rules."};
         }
         if (!rules.allowsLayer(net, next, pos)) { restoreState(saved); return {ok:false, message:layerDenial(next)}; }
-        if (st.vias.some(near)) { restoreState(saved); return {ok:false, message:"Too close to another via of this route."}; }
+        if (!viaClearsOwnVias(board, defs, rules, net, pos, v, span, st.vias)) { restoreState(saved); return {ok:false, message:"Too close to another via of this route."}; }
         const prevPoints = leg.points.slice();
         if (cut) leg.points = cut;
         const moved = dist(at, pos);
         st.undo.push({legs:st.legs.length, points:prevPoints, vias:st.vias.length, base:new Map(st.base), width:leg.width, layer:leg.layer, hasArc:!!leg.hasArc});
-        st.vias.push({x:pos[0], y:pos[1], diameter:effDia, drill:effDrill, lo:span.lo, hi:span.hi, fromLayer:span.fromLayer, toLayer:span.toLayer, ...span.parts ? {parts:span.parts} : {}, ...span.extra ? {extra:span.extra} : {}});
+        st.vias.push(makeViaRecord(pos, v, span, net));
         if (!st.widthOverride) st.width = rules.width(net, next, pos).preferred;
         st.legs.push({layer:next, width:st.width, points:[[pos[0], pos[1]]]});
         st.last = null; ctx = null;
@@ -1804,14 +2096,14 @@ globalThis.AtriumRouter = (() => {
         const saved = saveState();
         if (st.last && st.last.path.length > 1) api.click();
         restoreScene(); // Via clearance only uses shoves retained by an accepted anchor.
-        const leg = st.legs[st.legs.length - 1], at = legEnd();
+        const leg = st.legs[st.legs.length - 1], at = legEnd(), addSpan = {lo:0, hi:127};
         const requested = style && finite(style.diameter) ? style : st.viaOverride ? st.via : undefined;
         const vr = rules.via(net, requested, at, [0, 127]), v = {diameter:vr.diameter, drill:vr.drill};
-        if (!viaFitsSpan(rules, net, vr, at, {lo:0, hi:127})) { restoreState(saved); return {ok:false, message:"The via diameter and drill do not meet this span's design rules."}; }
-        if (!viaClear(W, rules, netId, net, at, v.diameter / 2, 0, 127, st.mode === "ignore")) { restoreState(saved); return {ok:false, message:"No room for a via here."}; }
-        if (st.vias.some(o => dist(at, [o.x, o.y]) < Math.max(o.diameter, v.diameter))) { restoreState(saved); return {ok:false, message:"There is already a via here."}; }
+        if (!viaFitsSpan(rules, net, vr, at, addSpan)) { restoreState(saved); return {ok:false, message:"The via diameter and drill do not meet this span's design rules."}; }
+        if (!viaSpanClear(W, rules, netId, net, at, v, addSpan, st.mode === "ignore")) { restoreState(saved); return {ok:false, message:"No room for a via here."}; }
+        if (!viaClearsOwnVias(board, defs, rules, net, at, v, addSpan, st.vias)) { restoreState(saved); return {ok:false, message:"There is already a via here."}; }
         st.undo.push({legs:st.legs.length, points:leg.points.slice(), vias:st.vias.length, base:new Map(st.base), width:leg.width, layer:leg.layer, hasArc:!!leg.hasArc});
-        st.vias.push({x:at[0], y:at[1], diameter:v.diameter, drill:v.drill, lo:0, hi:127});
+        st.vias.push(makeViaRecord(at, v, addSpan, net));
         st.last = null;
         return {ok:true, via:{x:at[0], y:at[1], diameter:v.diameter, drill:v.drill}};
       },
@@ -1853,8 +2145,8 @@ globalThis.AtriumRouter = (() => {
       setArcRadius(r) { st.arcRadius = finite(r) && r > 0 ? r : null; st.last = null; return st.arcRadius; },
       presets() { return presets(board, net, st.legs[st.legs.length - 1].layer, {rules:o.rules, project:o.project, defs}); },
       // Cycles Shift+W width presets; returns the new width.
-      nextWidth(step = 1) { const list = api.presets().widths; let i = list.findIndex(w => w > st.width + 1e-9); if (step < 0) i = list.length - 1 - [...list].reverse().findIndex(w => w < st.width - 1e-9); if (i < 0 || i >= list.length) i = step > 0 ? 0 : list.length - 1; return api.setWidth(list[i]); },
-      nextVia(step = 1) { const list = api.presets().vias; if (!list.length) return {...st.via}; let i = list.findIndex(v => Math.abs(v.diameter - st.via.diameter) < 1e-9 && Math.abs(v.drill - st.via.drill) < 1e-9); i = (i + step + list.length) % list.length; return api.setVia(list[i]); },
+      nextWidth(step = 1) { return api.setWidth(cycleWidthPreset(api.presets().widths, st.width, step)); },
+      nextVia(step = 1) { const list = api.presets().vias; if (!list.length) return {...st.via}; return api.setVia(cycleViaPreset(list, st.via, step)); },
       // Returns {add, remove, modify}. Pass {head:true} to include the unanchored head.
       commit(opt = {}) {
         if (opt.head && st.last && st.last.path.length > 1) api.click();
@@ -1872,12 +2164,7 @@ globalThis.AtriumRouter = (() => {
           if (points.length > 1) add.push({id:idOf(), kind:"track", points, width:l.width, layer:l.layer, net});
         }
         for (const v of st.vias) add.push(...viaItems(v, idOf, net));
-        const modify = [];
-        if (add.length) for (const [o, g] of st.base) {
-          const rec = W.owners[o];
-          if (g.kind === "track") modify.push({id:rec.id, points:g.points.map(p => [round6(p[0]), round6(p[1])])});
-          else modify.push({id:rec.id, x:round6(g.x), y:round6(g.y)});
-        }
+        const modify = add.length ? sceneModifications(W, st.base) : [];
         const remove = opt.removeLoops === false ? [] : loops(W, netId, add.filter(i => i.kind === "track"), new Set(modify.map(m => m.id)));
         if (!opt.keepScene) W.scene.reset();
         let length = 0; for (const t of add) if (t.points) length += pathLength(t.points);
@@ -1995,7 +2282,7 @@ globalThis.AtriumRouter = (() => {
   // Point-to-point route on one layer (or several with vias). Walkaround first,
   // then a grid A* fallback; both validated with exact clearance checks.
   function route(board, defs, o = {}) {
-    const t0 = now(), W = worldFor(board, defs, o), rules = rulesFor(board, o.rules, o.project, defs);
+    const t0 = now(), rules = rulesFor(board, o.rules, o.project, defs), W = worldFor(board, defs, o.holes !== undefined ? o : {...o, holes:rules.holes});
     const layers = o.layers && o.layers.length ? o.layers : [o.layer || "Top"];
     const net = o.net || "";
     const method = o.method || "auto";
@@ -2080,6 +2367,103 @@ globalThis.AtriumRouter = (() => {
     return {push, pop};
   }
 
+  // Rasterizes only copper layers actually spanned by at least one (a, b) via span, stamping
+  // directly into a shared mask (when all spans match) or per-layer masks (for HDI / blind vias).
+  function rasterViaLayers(W, rules, opts) {
+    const layers = opts.layers || [], L = layers.length;
+    const x0 = opts.box ? opts.box[0] : opts.x0, y0 = opts.box ? opts.box[1] : opts.y0;
+    const x1 = opts.box ? opts.box[2] : opts.x1, y1 = opts.box ? opts.box[3] : opts.y1;
+    const pitch = opts.pitch, nx = opts.nx ?? (Math.ceil((x1 - x0) / pitch) + 1), ny = opts.ny ?? (Math.ceil((y1 - y0) / pitch) + 1), N = nx * ny;
+    const slack = opts.slack ?? pitch * Math.SQRT1_2;
+    const net = opts.net || "", netId = opts.netId ?? (W.netIds.has(net) ? W.netIds.get(net) : net ? 1e9 : NONET);
+    const via = opts.via || rules.via(net, opts.viaStyle);
+    const base = baseCorner(opts.corner || "45"), margin = opts.margin || 0;
+    const invert = !!opts.invert, blockedVal = invert ? 0 : 1;
+    const net2Opts = opts.net2Name != null ? {net2:opts.net2 ?? (W.netIds.get(opts.net2Name) ?? -99), net2Name:opts.net2Name} : {};
+    const allCopper = [...new Set([...copperLayers(W.board, W.defs), ...layers])].map(name => ({name, li:layerIndex(name)})).filter(x => x.li >= 0);
+    const routedSet = new Set(layers);
+    const spans = new Map(), layerEntries = new Map();
+    let singleSpanKey = null, allSameSpan = true;
+    for (let a = 0; a < L; a++) for (let b = a + 1; b < L; b++) {
+      const sp = viaSpan(W.board, layers[a], layers[b]);
+      const parts = viaParts(sp, via);
+      const spKey = parts.map(p => p.lo + ":" + p.hi + ":" + p.diameter).join("|");
+      if (singleSpanKey === null) singleSpanKey = spKey;
+      else if (singleSpanKey !== spKey) allSameSpan = false;
+      const touched = [];
+      for (const pt of parts) {
+        const r = pt.diameter / 2 + margin;
+        for (const cl of allCopper) {
+          if (cl.li < pt.lo || cl.li > pt.hi) continue;
+          if (opts.extraOnly && routedSet.has(cl.name)) continue;
+          const lk = cl.li + ":" + Math.round(r * 1e6);
+          if (!layerEntries.has(lk)) layerEntries.set(lk, {li:cl.li, name:cl.name, r, mask:null});
+          if (!touched.includes(lk)) touched.push(lk);
+        }
+      }
+      spans.set(a * 128 + b, {sp, parts, keys:touched});
+      spans.set(b * 128 + a, {sp, parts, keys:touched});
+    }
+    const stampInto = (c, li, mask) => {
+      const m = candidates(W, (x0 + x1) / 2, y0, (x0 + x1) / 2, y1, (x1 - x0) / 2 + c.reach, li, li, "via");
+      const list = Array.from(W.qb.subarray(0, m));
+      for (const f of list) {
+        const req = required(c, f); if (req < 0) continue;
+        const lim = req + slack;
+        const cx0 = Math.max(0, Math.floor((W.x0[f] - lim - x0) / pitch)), cx1 = Math.min(nx - 1, Math.ceil((W.x1[f] + lim - x0) / pitch));
+        const cy0 = Math.max(0, Math.floor((W.y0[f] - lim - y0) / pitch)), cy1 = Math.min(ny - 1, Math.ceil((W.y1[f] + lim - y0) / pitch));
+        for (let y = cy0; y <= cy1; y++) {
+          const py = y0 + y * pitch, row = y * nx;
+          for (let x = cx0; x <= cx1; x++) {
+            const k = row + x;
+            if (mask[k] === blockedVal) continue;
+            if (fdist(W, f, x0 + x * pitch, py, x0 + x * pitch, py) < lim) mask[k] = blockedVal;
+          }
+        }
+      }
+    };
+    const useShared = !opts.perLayer && !opts.extraOnly && allSameSpan;
+    const shared = useShared ? new Uint8Array(N).fill(invert ? 1 : 0) : null;
+    const extra = [];
+    for (const entry of layerEntries.values()) {
+      const mask = shared || new Uint8Array(N).fill(invert ? 1 : 0);
+      const vc = makeContext(W, rules, {layer:entry.name, hw:entry.r, net:netId, netName:net, base, dirs:8, ...net2Opts});
+      if (vc.subject) {
+        vc.subject.kind = "via"; vc.subject.ck = "via"; vc.subject.diameter = entry.r * 2;
+        if (vc.partner) { vc.partner.kind = "via"; vc.partner.ck = "via"; vc.partner.diameter = entry.r * 2; }
+      }
+      stampInto(vc, entry.li, mask);
+      entry.mask = mask;
+      if (!routedSet.has(entry.name)) extra.push({li:entry.li, layer:entry.name, r:entry.r, mask, ...(invert ? {free:mask} : {})});
+    }
+    if (opts.noViaAt?.length) {
+      const rad = finite(opts.noViaRadius) ? opts.noViaRadius : via.diameter + (rules.clearance(net, "", layers[0]) || 0.2);
+      const masksToBlock = shared ? [shared] : [...layerEntries.values()].map(e => e.mask);
+      for (const p of opts.noViaAt) {
+        const cx0 = Math.max(0, Math.floor((p[0] - rad - x0) / pitch)), cx1 = Math.min(nx - 1, Math.ceil((p[0] + rad - x0) / pitch));
+        const cy0 = Math.max(0, Math.floor((p[1] - rad - y0) / pitch)), cy1 = Math.min(ny - 1, Math.ceil((p[1] + rad - y0) / pitch));
+        for (let y = cy0; y <= cy1; y++) {
+          const py = y0 + y * pitch, row = y * nx;
+          for (let x = cx0; x <= cx1; x++) {
+            if (Math.hypot(x0 + x * pitch - p[0], py - p[1]) < rad) {
+              for (const m of masksToBlock) m[row + x] = blockedVal;
+            }
+          }
+        }
+      }
+    }
+    const spanMasks = new Map();
+    for (const [k, info] of spans) spanMasks.set(k, shared ? [shared] : info.keys.map(lk => layerEntries.get(lk).mask));
+    const isBlocked = (a, b, cell) => {
+      if (shared) return shared[cell] === blockedVal;
+      const list = spanMasks.get(a * 128 + b);
+      if (!list) return false;
+      for (let i = 0; i < list.length; i++) if (list[i][cell] === blockedVal) return true;
+      return false;
+    };
+    return {shared, masks:layerEntries, extra, spans, isBlocked, spannedCount:layerEntries.size};
+  }
+
   function gridRoute(W, rules, o) {
     const span = globalThis.AtriumDiagnostics?.performance?.begin("routing", "build");
     return span ? span.run(searchGrid, W, rules, o) : searchGrid(W, rules, o);
@@ -2118,40 +2502,13 @@ globalThis.AtriumRouter = (() => {
     }
     for (let l = 0; l < L; l++) raster(ctxs[l], layerIndex(layers[l]), 0, blocked, l * N);
     for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++) if (!insideOutline(W, x0 + x * pitch, y0 + y * pitch)) for (let l = 0; l < L; l++) blocked[l * N + y * nx + x] = 1;
-    let viaBlocked = null;
+    let viaGrid = null;
     if (L > 1 && via.legal) {
-      viaBlocked = new Uint8Array(N);
-      for (let l = 0; l < L; l++) {
-        const tmp = new Uint8Array(N);
-        raster(ctxs[l], layerIndex(layers[l]), via.diameter / 2 - hw, tmp, 0);
-        for (let i = 0; i < N; i++) if (tmp[i]) viaBlocked[i] = 1;
-      }
-      // Rasterize intermediate copper layers spanned by layer-change vias so A* avoids inner obstacles.
-      let minLo = 127, maxHi = 0;
-      for (let a = 0; a < L; a++) for (let b = a + 1; b < L; b++) {
-        const sp = viaSpan(W.board, layers[a], layers[b]);
-        if (sp.lo < minLo) minLo = sp.lo;
-        if (sp.hi > maxHi) maxHi = sp.hi;
-      }
-      const routedSet = new Set(layers);
-      for (const cl of copperLayers(W.board, W.defs)) {
-        if (routedSet.has(cl)) continue;
-        const cli = layerIndex(cl);
-        if (cli < minLo || cli > maxHi) continue;
-        const vc = makeContext(W, rules, {layer:cl, hw, net:netId, netName:net, base:baseCorner(o.corner || "45"), dirs:8});
-        const tmp = new Uint8Array(N);
-        raster(vc, cli, via.diameter / 2 - hw, tmp, 0);
-        for (let i = 0; i < N; i++) if (tmp[i]) viaBlocked[i] = 1;
-      }
-      // No vias in the terminal pads unless asked for.
-      if (!o.viaInPad) {
-        const rad = via.diameter + Math.max(...ctxs.map(c => c.clr[NONET + NET0]));
-        for (const p of [o.from, o.to]) {
-          const cx0 = Math.max(0, Math.floor((p[0] - rad - x0) / pitch)), cx1 = Math.min(nx - 1, Math.ceil((p[0] + rad - x0) / pitch));
-          const cy0 = Math.max(0, Math.floor((p[1] - rad - y0) / pitch)), cy1 = Math.min(ny - 1, Math.ceil((p[1] + rad - y0) / pitch));
-          for (let y = cy0; y <= cy1; y++) for (let x = cx0; x <= cx1; x++) if (Math.hypot(x0 + x * pitch - p[0], y0 + y * pitch - p[1]) < rad) viaBlocked[y * nx + x] = 1;
-        }
-      }
+      viaGrid = rasterViaLayers(W, rules, {
+        layers, x0, y0, x1, y1, nx, ny, pitch, slack, net, netId, via, corner:o.corner,
+        noViaAt:o.viaInPad ? null : [o.from, o.to],
+        noViaRadius:via.diameter + Math.max(...ctxs.map(c => c.clr[NONET + NET0]))
+      });
     }
     const cellOf = p => Math.max(0, Math.min(ny - 1, Math.round((p[1] - y0) / pitch))) * nx + Math.max(0, Math.min(nx - 1, Math.round((p[0] - x0) / pitch)));
     const sCell = cellOf(from), gCell = cellOf(to);
@@ -2190,8 +2547,9 @@ globalThis.AtriumRouter = (() => {
         const cost = g[st] + pitch * (d % 2 ? Math.SQRT2 : 1) + (pdir >= 0 && pdir !== d ? turn : 0);
         if (cost < g[ns]) { g[ns] = cost; parent[ns] = st; push(cost + h(nc), ns); }
       }
-      if (via.legal && viaBlocked && !viaBlocked[cell]) for (let k = 0; k < L; k++) {
+      if (via.legal && viaGrid && (!viaGrid.shared || !viaGrid.shared[cell])) for (let k = 0; k < L; k++) {
         if (k === l) continue; const ns = k * N + cell; if (blocked[ns] || closed[ns]) continue;
+        if (!viaGrid.shared && viaGrid.isBlocked(l, k, cell)) continue;
         const cost = g[st] + viaCost;
         if (cost < g[ns]) { g[ns] = cost; parent[ns] = st; push(cost + h(cell), ns); }
       }
@@ -2207,10 +2565,7 @@ globalThis.AtriumRouter = (() => {
           const q = cur.points[cur.points.length - 1], sp = viaSpan(W.board, layers[cur.l], layers[l]);
           if (!viaFitsSpan(rules, net, via, q, sp)) return {ok:false, status:"No legal via dimensions at this layer change."};
           if (!viaSpanClear(W, rules, netId, net, q, via, sp, false)) return {ok:false, status:"violation"};
-          const parts = sp.parts || [sp];
-          const effDia = Math.max(...parts.map(pt => finite(pt.extra?.diameter) ? pt.extra.diameter : via.diameter));
-          const effDrill = Math.max(...parts.map(pt => finite(pt.extra?.drill) ? pt.extra.drill : via.drill));
-          vias.push({x:q[0], y:q[1], diameter:effDia, drill:effDrill, ...sp.fromLayer ? {fromLayer:sp.fromLayer, toLayer:sp.toLayer} : {}, ...sp.parts ? {parts:sp.parts} : {}, ...sp.extra ? {extra:sp.extra} : {}});
+          vias.push(makeViaRecord(q, via, sp, net));
           cur = {l, points:[q]}; legs.push(cur);
         }
         else { cur = {l, points:[p]}; legs.push(cur); }
@@ -2254,10 +2609,10 @@ globalThis.AtriumRouter = (() => {
   // Tidies tracks: merges end-to-end pieces, drops redundant vertices and shortcuts
   // wiggles where the clearance allows. Returns an edit plan.
   function gloss(board, defs, o = {}) {
-    const W = worldFor(board, defs, o), rules = rulesFor(board, o.rules, o.project, defs);
+    const rules = rulesFor(board, o.rules, o.project, defs), W = worldFor(board, defs, o.holes !== undefined ? o : {...o, holes:rules.holes});
     W.scene.reset();
     const ids = o.ids ? new Set(o.ids) : null;
-    const tracks = board.items.filter(i => i.kind === "track" && Array.isArray(i.points) && i.points.length >= 2 && !i.locked && (!ids || ids.has(i.id)) && (!o.net || i.net === o.net) && (!o.layer || i.layer === o.layer));
+    const tracks = board.items.filter(i => i.kind === "track" && Array.isArray(i.points) && i.points.length >= 2 && !i.locked && !isArcTrack(i) && (!ids || ids.has(i.id)) && (!o.net || i.net === o.net) && (!o.layer || i.layer === o.layer));
     const modify = [], remove = new Set();
     const key = p => Math.round(p[0] * 1e5) + "," + Math.round(p[1] * 1e5);
     // Merge pairs of tracks that meet end to end where nothing else connects.
@@ -2268,12 +2623,10 @@ globalThis.AtriumRouter = (() => {
       for (const t of all) for (const p of [t.points[0], t.points[t.points.length - 1]]) { const k = t.layer + "|" + key(p); if (!ends.has(k)) ends.set(k, []); ends.get(k).push(t); }
       for (const [k, list] of ends) {
         if (list.length !== 2) continue;
-        const [a, b] = list; if (a === b || a.net !== b.net || Math.abs(a.width - b.width) > 1e-9 || !work.has(a.id) || !work.has(b.id) || remove.has(a.id) || remove.has(b.id)) continue;
+        const [a, b] = list; if (a === b || a.net !== b.net || Math.abs(a.width - b.width) > 1e-9 || isArcTrack(a) || isArcTrack(b) || !work.has(a.id) || !work.has(b.id) || remove.has(a.id) || remove.has(b.id)) continue;
         const p = k.slice(k.indexOf("|") + 1).split(",").map(n => n / 1e5), li = layerIndex(a.layer);
         // A pad, via or other copper at the junction keeps the pieces separate.
-        const m = candidates(W, p[0], p[1], p[0], p[1], 1e-4, li, li), qb = W.qb; let other = false;
-        for (let i = 0; i < m; i++) { const rec = W.owners[W.own[qb[i]]]; if (rec && rec.item !== a && rec.item !== b && fdist(W, qb[i], p[0], p[1], p[0], p[1]) <= 1e-6) { other = true; break; } }
-        if (other) continue;
+        if (!junctionClear(W, p, li, [a, b])) continue;
         const wa = work.get(a.id), wb = work.get(b.id);
         let pa = wa.points, pb = wb.points;
         if (key(pa[0]) === key(p)) pa = pa.slice().reverse();
@@ -2310,7 +2663,7 @@ globalThis.AtriumRouter = (() => {
   // Re-applies the current width and clearance rules to tracks, rerouting each
   // vertex-to-vertex leg around obstacles. Returns an edit plan.
   function retrace(board, defs, o = {}) {
-    const W = worldFor(board, defs, o), rules = rulesFor(board, o.rules, o.project, defs);
+    const rules = rulesFor(board, o.rules, o.project, defs), W = worldFor(board, defs, o.holes !== undefined ? o : {...o, holes:rules.holes});
     const ids = new Set(o.ids || []), modify = [], failed = [];
     for (const t of board.items) {
       if (t.kind !== "track" || !ids.has(t.id) || t.locked) continue;
@@ -2365,7 +2718,7 @@ globalThis.AtriumRouter = (() => {
   function dragSession(board, defs, partIds, o = {}) {
     if (!board || board.kind && board.kind !== "pcb") throw Error("Open a PCB layout to drag components.");
     if (o && !Array.isArray(partIds) && !(partIds instanceof Set) && typeof partIds === "object" && partIds) { o = partIds; partIds = o.ids || []; }
-    const t0 = now(), W = worldFor(board, defs, o), rules = rulesFor(board, o.rules, o.project, defs);
+    const t0 = now(), rules = rulesFor(board, o.rules, o.project, defs), W = worldFor(board, defs, o.holes !== undefined ? o : {...o, holes:rules.holes});
     const ids = new Set(partIds || []);
     let enabled = o.enabled !== false, maxConn = finite(o.maxConnections) ? Math.max(0, o.maxConnections | 0) : 16;
     const budget = finite(o.budgetMs) ? Math.max(0.5, o.budgetMs) : 4, reach0 = finite(o.reach) ? o.reach : 2;
@@ -2558,7 +2911,7 @@ globalThis.AtriumRouter = (() => {
         for (const c of conns) {
           const part = c.pad && byId.get(c.pad.part), pad = part && defs2.get(part.def)?.footprint?.pads?.find(p => String(p.number) === String(c.pad.number));
           if (!pad) continue;
-          const layer = pad.layer || (pad.drill > 0 ? "Multi" : part.layer || "Top");
+          const layer = globalThis.AtriumPCBAppearance?.padLayer ? AtriumPCBAppearance.padLayer(part, pad) : (pad.layer || (pad.drill > 0 ? "Multi" : part.layer || "Top"));
           if (layer !== "Multi" && layer !== c.layer) continue;
           const pts = c.item.points.map(p => [p[0], p[1]]);
           pts[c.reversed ? pts.length - 1 : 0] = globalThis.Atrium.world([pad.x, pad.y], part);
@@ -2571,8 +2924,10 @@ globalThis.AtriumRouter = (() => {
         for (const k of ["move", "setEnabled", "setMaxConnections", "commit", "cancel", "restart"]) api[k] = next[k];
         api.world = next.world;
         Object.defineProperty(api, "state", {get:() => next.state, configurable:true, enumerable:true});
+        Object.defineProperty(api, "alive", {get:() => next.alive, configurable:true, enumerable:true});
         return next.move(delta);
       },
+      get alive() { return alive; },
       world:W
     };
     return api;
@@ -2584,7 +2939,7 @@ globalThis.AtriumRouter = (() => {
   // DRC treats them as same-net copper. Each tab is clearance-checked; a pair's inner
   // tabs are staggered and clamped to keep the pair's minimum gap.
   function tabs(board, defs, o = {}) {
-    const t0 = now(), W = worldFor(board, defs, o), rules = rulesFor(board, o.rules, o.project, defs);
+    const t0 = now(), rules = rulesFor(board, o.rules, o.project, defs), W = worldFor(board, defs, o.holes !== undefined ? o : {...o, holes:rules.holes});
     W.scene.reset(); W.n = W.nPersist;
     const ids = new Set(o.ids || []);
     const tracks = (board.items || []).filter(i => i.kind === "track" && ids.has(i.id) && Array.isArray(i.points) && i.points.length >= 2 && layerIndex(i.layer) >= 0 && i.width > 0);
@@ -2592,10 +2947,11 @@ globalThis.AtriumRouter = (() => {
     const side0 = ["left", "right", "both", "inner", "outer", "alternate"].includes(o.side) ? o.side : "inner";
     const add = [], skipped = [], group = o.group === false ? null : o.groupId || "tabs-" + idOf();
     let uncoupledAdded = 0, count = 0;
+    const dpO = diffPairOpts(o);
     // A pair partner for inner/outer sides: the nearest other-net selected track on the layer.
     const partnerOf = t => {
       let best = null, bd = Infinity;
-      const DP = globalThis.AtriumDiffPair, pr = DP && t.net ? (() => { try { return DP.find(board, t.net); } catch { return null; } })() : null;
+      const DP = globalThis.AtriumDiffPair, pr = DP && t.net ? (() => { try { return DP.find(board, t.net, dpO); } catch { return null; } })() : null;
       const want = pr ? (pr.positive === t.net ? pr.negative : pr.positive) : null;
       for (const u of (board.items || [])) {
         if (u.kind !== "track" || u === t || u.layer !== t.layer || !u.points || u.net === t.net) continue;
@@ -2707,8 +3063,10 @@ globalThis.AtriumRouter = (() => {
     return [{points:pts.filter((p, i) => !i || dist(p, pts[i - 1]) > 1e-9), width:rw}];
   }
 
-  const core = {routeHeap, viaFitsSpan,layerIndex, layerName, rulesFor, worldFor, buildWorld, makeContext, walkaround, optimize, shove, connector, fillet, simplify, pathLength,
+  const core = {routeHeap, viaParts, viaFitsSpan, viaSpanClear, viaPairClearance, viaClearsOwnVias, makeViaRecord, viaItems, shadowBoard, routingLayers, rasterViaLayers,
+    layerIndex, layerName, rulesFor, worldFor, buildWorld, makeContext, walkaround, optimize, shove, connector, fillet, simplify, pathLength, pt2,
+    snapDirection, offsetPolyline, junctionClear, isArcTrack, sceneOverlays, sceneModifications, cycleWidthPreset, cycleViaPreset,
     pathHit, pathClear, segmentHit, segSeg2, truncate, candidates, fdist, required, isOrthogonal, makeContextFor:makeContext, baseCorner, hasArc, sameNetAt, viaSpan, viaClear, boundaries, insideOutline, isOctilinear, round6, trackPoints, NONET, MODES, CORNERS, MODE_NAMES, CORNER_NAMES};
-  return Object.freeze({begin, route, gloss, retrace, presets, apply, invalidate, updateWorld, world:worldFor, check, copperLayers, dragSession, tabs,
+  return Object.freeze({begin, route, gloss, retrace, presets, apply, invalidate, updateWorld, world:worldFor, check, copperLayers, routingLayers, dragSession, tabs,
     modes:MODES.slice(), corners:CORNERS.slice(), modeNames:MODE_NAMES, cornerNames:CORNER_NAMES, dragStatusNames:DRAG_STATUS, core});
 })();

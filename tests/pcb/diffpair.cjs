@@ -828,6 +828,126 @@ test("commands-headless diffpair_retrace and diffpair_gloss invalidate router wo
   }
 });
 
+test("begin rejects disallowed layers, addVia skips Plane and excluded layers", () => {
+  const savedR = globalThis.AtriumRules, savedS = globalThis.AtriumStackup;
+  // 1. begin() rejects disallowed layer for either P or N (global and spatial).
+  globalThis.AtriumRules = {
+    types:{diffPairsRouting:{}, clearance:{}, routingLayers:{}},
+    resolver:() => (t, ctx) => {
+      if (t === "routingLayers") {
+        if (ctx.net === "USB_N" && ctx.layer === "Bottom") return {excluded:["Bottom"]};
+        if (ctx.net === "USB_N" && ctx.at && ctx.at[1] > 0.2) return {excluded:["Inner 1"]};
+      }
+      if (t === "clearance") return {gap:.2};
+      return null;
+    }
+  };
+  try {
+    const b = pads([
+      {id:"spb", kind:"pad", x:0, y:-.5, w:.6, h:.6, shape:"round", layer:"Bottom", net:"USB_P"},
+      {id:"snb", kind:"pad", x:0, y:.5, w:.6, h:.6, shape:"round", layer:"Bottom", net:"USB_N"},
+      {id:"spi", kind:"pad", x:0, y:-.5, w:.6, h:.6, shape:"round", layer:"Inner 1", net:"USB_P"},
+      {id:"sni", kind:"pad", x:0, y:.5, w:.6, h:.6, shape:"round", layer:"Inner 1", net:"USB_N"}
+    ]);
+    assert.throws(() => DP.begin(b, new Map(), {net:"USB_P", layer:"Bottom", start:[0, -.5]}), /not allowed/i, "global exclusion rejects begin()");
+    assert.throws(() => DP.begin(b, new Map(), {net:"USB_P", layer:"Inner 1", start:[0, -.5]}), /not allowed/i, "spatial exclusion at sN rejects begin()");
+  } finally { globalThis.AtriumRules = savedR; }
+
+  // 2. addVia() skips Plane layers in stackup and excluded layers from routingLayers rules.
+  globalThis.AtriumStackup = {
+    get:() => ({layers:[
+      {key:"Top", type:"Signal"},
+      {key:"Inner 1", type:"Plane"},
+      {key:"Inner 2", type:"Signal"},
+      {key:"Inner 3", type:"Signal"},
+      {key:"Bottom", type:"Signal"}
+    ]})
+  };
+  globalThis.AtriumRules = {
+    types:{diffPairsRouting:{}, clearance:{}, routingLayers:{}},
+    resolver:() => (t, ctx) => {
+      if (t === "routingLayers" && ctx.net === "USB_N") return {excluded:["Inner 2"]};
+      if (t === "clearance") return {gap:.2};
+      return null;
+    }
+  };
+  try {
+    const b4 = pads([
+      {id:"i1", kind:"track", points:[[-2, -7], [-1, -7]], width:.2, layer:"Inner 1", net:"GND"},
+      {id:"i2", kind:"track", points:[[-2, -7], [-1, -7]], width:.2, layer:"Inner 2", net:"GND"},
+      {id:"i3", kind:"track", points:[[-2, -7], [-1, -7]], width:.2, layer:"Inner 3", net:"GND"}
+    ]);
+    const s = DP.begin(b4, new Map(), {net:"USB_P", layer:"Top", start:[0, -.5], gap:GAP, width:W});
+    s.move([8, 0]); s.click();
+    const av = s.addVia({diameter:.5, drill:.25});
+    assert.ok(av.ok, av.message);
+    assert.equal(s.state.layer, "Inner 3", "addVia skips Plane Inner 1 and excluded Inner 2, landing on Inner 3");
+  } finally { globalThis.AtriumRules = savedR; globalThis.AtriumStackup = savedS; }
+});
+
+test("HDI microvia preview uses effective diameter/drill, back() restores st.width0, and presets() forwards defs", () => {
+  // 1. HDI microvia preview diameter/drill reflects span.extra / span.parts effective sizes, not session default 0.6/0.3.
+  const savedVS = globalThis.AtriumViaStack;
+  globalThis.AtriumViaStack = {
+    hdi:{
+      routeSpan:(_b, from, to) => to === "Inner 1"
+        ? {lo:0, hi:1, fromLayer:from, toLayer:to, extra:{diameter:.25, drill:.1, microvia:true}}
+        : {lo:0, hi:127, parts:[
+            {fromLayer:"Top", toLayer:"Inner 1", extra:{diameter:.3, drill:.15, microvia:true}},
+            {fromLayer:"Inner 1", toLayer:"Bottom", extra:{diameter:.5, drill:.25}}
+          ]}
+    }
+  };
+  try {
+    const bHdi = {...pads([{id:"in1", kind:"track", points:[[-2, -7], [-1, -7]], width:.2, layer:"Inner 1", net:"GND"}]), hdi:{preset:"1-N-1"}};
+    const s1 = open(bHdi);
+    s1.move([8, 0]); s1.click();
+    assert.ok(s1.switchLayer("Inner 1", {diameter:.6, drill:.3}).ok);
+    const r1 = s1.move([12, 0]);
+    assert.equal(r1.vias.length, 2);
+    assert.ok(r1.vias.every(v => v.diameter === .25 && v.drill === .1), "microvia preview diameter/drill: " + JSON.stringify(r1.vias));
+
+    const s2 = open(bHdi);
+    s2.move([8, 0]); s2.click();
+    assert.ok(s2.switchLayer("Bottom", {diameter:.6, drill:.3}).ok);
+    const r2 = s2.move([12, 0]);
+    assert.equal(r2.vias.length, 2);
+    assert.ok(r2.vias.every(v => v.diameter === .5 && v.drill === .25), "stacked HDI preview uses max part diameter/drill: " + JSON.stringify(r2.vias));
+  } finally { globalThis.AtriumViaStack = savedVS; }
+
+  // 2. back() restores st.width0 so presets() lower bound does not stay stuck at Bottom layer's narrower width0.
+  const savedR = globalThis.AtriumRules;
+  let seenDefs = null;
+  globalThis.AtriumRules = {
+    types:{diffPairsRouting:{}, clearance:{}, width:{}},
+    resolver:(_b, opts) => {
+      if (opts && opts.defs) seenDefs = opts.defs;
+      return (t, ctx) => {
+        if (t === "diffPairsRouting") return ctx.layer === "Bottom"
+          ? {widthMin:.10, widthPreferred:.12, widthMax:.20, gapMin:.10, gapPreferred:.12, gapMax:.20}
+          : {widthMin:.20, widthPreferred:.25, widthMax:.35, gapMin:.15, gapPreferred:.20, gapMax:.30};
+        if (t === "width") return {min:.10, preferred:.25, max:.50};
+        if (t === "clearance") return {gap:.2};
+        return null;
+      };
+    }
+  };
+  try {
+    const defs = new Map([["fp1", {id:"fp1", items:[]}]]);
+    const s = DP.begin(pads(), defs, {net:"USB_P", layer:"Top", start:[0, -.5]});
+    seenDefs = null;
+    const pTopBefore = s.presets();
+    assert.strictEqual(seenDefs, defs, "presets() passes defs to RT.presets()");
+    assert.ok(pTopBefore.widths.every(w => w >= .20 - 1e-9), "Top presets floor is 0.20: " + JSON.stringify(pTopBefore.widths));
+    s.move([8, 0]); s.click();
+    assert.ok(s.switchLayer("Bottom", {diameter:.5, drill:.25}).ok);
+    assert.ok(s.presets().widths.some(w => w < .15), "Bottom presets include narrow width");
+    assert.ok(s.back());
+    const pTopAfter = s.presets();
+    assert.ok(pTopAfter.widths.every(w => w >= .20 - 1e-9), "back() restores st.width0 so Top presets floor returns to 0.20: " + JSON.stringify(pTopAfter.widths));
+  } finally { globalThis.AtriumRules = savedR; }
+});
+
 let failed = 0;
 for (const c of cases) {
   try { c.run(); console.log("PASS " + c.name); }

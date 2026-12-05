@@ -99,7 +99,54 @@ globalThis.AtriumGeometry = (() => {
     }
     return {point, direction, bounds};
   }
-  return {...create(), orient, strictCrossing, projectPointOnSegment, pointSegmentDistance, closestSegments, segmentDistance, create, createAffine3D, affine3D: createAffine3D()};
+  const base = create();
+  function simplifyPolyline(pts, eps = 1e-9) {
+    if (!Array.isArray(pts)) return [];
+    const out = [];
+    for (const p of pts) {
+      if (out.length && Math.abs(p[0] - out[out.length - 1][0]) < eps && Math.abs(p[1] - out[out.length - 1][1]) < eps) continue;
+      while (out.length >= 2) {
+        const a = out[out.length - 2], b = out[out.length - 1];
+        const ux = b[0] - a[0], uy = b[1] - a[1], vx = p[0] - b[0], vy = p[1] - b[1];
+        const c = ux * vy - uy * vx, s = Math.hypot(ux, uy) * Math.hypot(vx, vy);
+        if (Math.abs(c) <= eps * s + 1e-14) out.pop(); else break;
+      }
+      out.push(p);
+    }
+    if (out.length === 1 && pts.length > 1) out.push(pts[pts.length - 1]);
+    return out;
+  }
+  function polylineLength(pts) {
+    let s = 0;
+    for (let i = 1; i < (pts?.length || 0); i++) s += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+    return s;
+  }
+  function polylineDistance(A, B) {
+    if (!A || !B || A.length < 2 || B.length < 2) return Infinity;
+    let best2 = Infinity, best = Infinity;
+    for (let i = 1; i < A.length; i++) {
+      const a0 = A[i - 1], a1 = A[i];
+      const ax0 = a0[0] < a1[0] ? a0[0] : a1[0], ax1 = a0[0] < a1[0] ? a1[0] : a0[0];
+      const ay0 = a0[1] < a1[1] ? a0[1] : a1[1], ay1 = a0[1] < a1[1] ? a1[1] : a0[1];
+      for (let j = 1; j < B.length; j++) {
+        const b0 = B[j - 1], b1 = B[j];
+        if (best < Infinity) {
+          const bx0 = b0[0] < b1[0] ? b0[0] : b1[0], bx1 = b0[0] < b1[0] ? b1[0] : b0[0];
+          if (bx0 > ax1 + best || bx1 < ax0 - best) continue;
+          const by0 = b0[1] < b1[1] ? b0[1] : b1[1], by1 = b0[1] < b1[1] ? b1[1] : b0[1];
+          if (by0 > ay1 + best || by1 < ay0 - best) continue;
+        }
+        const d2 = base.segmentDistanceSquared(a0[0], a0[1], a1[0], a1[1], b0[0], b0[1], b1[0], b1[1]);
+        if (d2 < best2) {
+          best2 = d2;
+          if (d2 === 0) return 0;
+          best = Math.sqrt(d2);
+        }
+      }
+    }
+    return best;
+  }
+  return {...base, orient, strictCrossing, projectPointOnSegment, pointSegmentDistance, closestSegments, segmentDistance, simplifyPolyline, polylineLength, polylineDistance, create, createAffine3D, affine3D: createAffine3D()};
 })();
 
 if (typeof module === "object" && module.exports) module.exports = globalThis.AtriumGeometry;

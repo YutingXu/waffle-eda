@@ -40,7 +40,7 @@ globalThis.AtriumMultiRoute = (() => {
     if (new Set(nets).size !== nets.length) fail("Each start must be on its own net: " + nets.filter((n, i) => nets.indexOf(n) !== i).join(", ") + " repeats.");
     const layer = o.layer || starts[0].layer || "Top";
     if (R.core.layerIndex(layer) < 0) fail("Choose a copper layer to route on.");
-    const rules = R.core.rulesFor(board, o.rules, o.project);
+    const rules = R.core.rulesFor(board, o.rules, o.project, defs);
     const width = finite(o.width) && o.width > 0 ? o.width : Math.max(...nets.map(n => rules.width(n, layer).preferred));
     let gap = 0;
     for (let i = 0; i < nets.length; i++) for (let j = i + 1; j < nets.length; j++) gap = Math.max(gap, rules.clearance(nets[i], nets[j], layer));
@@ -69,10 +69,9 @@ globalThis.AtriumMultiRoute = (() => {
       order.forEach((k, slot) => { const off = (slot - (starts.length - 1) / 2) * (pitch + SLACK); ends[k] = [r6(o.to[0] + nx * off), r6(o.to[1] + ny * off)]; });
     }
     const budget = finite(o.budgetMs) ? o.budgetMs : 400;
-    const shadowProject = work => o.project ? {...o.project, documents: (o.project.documents || []).map(d => d === board ? work : d)} : undefined;
     function attempt(sequence) {
       // A working copy: routed members become obstacles for the next one.
-      const work = {...board, items: board.items.slice()}, proj = shadowProject(work), W = R.world(work, defs, {rules: o.rules, project: proj});
+      const sh = R.core.shadowBoard(board, board.items.slice(), o.project), work = sh.board, proj = sh.project, W = R.world(work, defs, {rules: o.rules, project: proj});
       const members = [], add = [];
       let total = 0, routed = 0;
       for (const k of sequence) {
@@ -107,7 +106,7 @@ globalThis.AtriumMultiRoute = (() => {
       // The trunk leaves straight along the bus direction for a short lead before the router may bend it.
       const lead = Math.max(pitch, B / 2);
       if (ahead + lead + pitch >= len) return null;
-      const p0 = [r6(cx + dx * ahead), r6(cy + dy * ahead)], launch = [r6(p0[0] + dx * lead), r6(p0[1] + dy * lead)], work = {...board, items: board.items.slice()}, proj = shadowProject(work), W = R.world(work, defs, {rules: o.rules, project: proj});
+      const p0 = [r6(cx + dx * ahead), r6(cy + dy * ahead)], launch = [r6(p0[0] + dx * lead), r6(p0[1] + dy * lead)], sh = R.core.shadowBoard(board, board.items.slice(), o.project), work = sh.board, proj = sh.project, W = R.world(work, defs, {rules: o.rules, project: proj});
       let c;
       try {
         c = R.route(work, defs, {from: launch, to: [o.to[0], o.to[1]], net: "", layer, width: B, method: "walkaround", fallback: false, budgetMs: budget * 2,
@@ -116,11 +115,11 @@ globalThis.AtriumMultiRoute = (() => {
       const routed = c.ok && c.plan?.add?.[0]?.points;
       if (!routed || routed.length < 2) return null;
       const centre = [p0, ...routed];
-      const add = [], members = [], trunkEnds = new Array(starts.length), idOf = o.makeId || (() => globalThis.Atrium?.id?.() || "mr" + Math.random().toString(36).slice(2));
+      const add = [], members = [], idOf = o.makeId || (() => globalThis.Atrium?.id?.() || "mr" + Math.random().toString(36).slice(2));
       const ul = Math.hypot(centre[1][0] - centre[0][0], centre[1][1] - centre[0][1]);
       const u = [(centre[1][0] - centre[0][0]) / ul, (centre[1][1] - centre[0][1]) / ul], nn = [-u[1], u[0]];
       for (const [slot, k] of order.entries()) {
-        const off = (slot - (n - 1) / 2) * step, path = offset(centre, off);
+        const off = (slot - (n - 1) / 2) * step, path = R.core.offsetPolyline(centre, off, {minCos: 0.3, rejectReversed: true});
         if (!path) return null;
         // Fan-in: a 45° jog from the start onto the member's lane, then along the lane to the trunk.
         const rel = [starts[k].at[0] - centre[0][0], starts[k].at[1] - centre[0][1]], lat = off - (rel[0] * nn[0] + rel[1] * nn[1]);
@@ -129,13 +128,13 @@ globalThis.AtriumMultiRoute = (() => {
         const pts = [starts[k].at, entry, ...path].map(q => [r6(q[0]), r6(q[1])]).filter((q, i, l) => !i || Math.hypot(q[0] - l[i - 1][0], q[1] - l[i - 1][1]) > 1e-9);
         if (R.core.simplify) { const sp = R.core.simplify(pts); if (sp.length >= 2) pts.splice(0, pts.length, ...sp); }
         add.push({id: idOf(), kind: "track", points: pts, width, layer, net: starts[k].net});
-        trunkEnds[k] = pts[pts.length - 1];
       }
       R.apply(work, {add}); R.updateWorld(W, {add}, defs);
       let total = 0;
+      const polyLen = globalThis.AtriumGeometry?.polylineLength || R.core.pathLength;
       for (const t of add) {
         if (!R.check(W, rules, t).ok) return null;
-        let l = 0; for (let i = 1; i < t.points.length; i++) l += Math.hypot(t.points[i][0] - t.points[i - 1][0], t.points[i][1] - t.points[i - 1][1]);
+        const l = polyLen(t.points);
         total += l;
         members.push({index: starts.findIndex(q => q.net === t.net), net: t.net, ok: true, length: r6(l), from: t.points[0], to: t.points[t.points.length - 1]});
       }
@@ -151,31 +150,6 @@ globalThis.AtriumMultiRoute = (() => {
     }
     return {ok: best.routed === starts.length, routed: best.routed, plan: {add: best.add, remove: [], modify: []}, members: best.members, strategy: best.strategy,
       layer, width: r6(width), gap: r6(gap), pitch: r6(pitch), order: order.map(k => starts[k].net), length: r6(best.total), ms: Math.round(now() - t0)};
-  }
-
-  // A parallel offset of a polyline (left of travel for d > 0) with mitred corners; null when an offset segment
-  // would reverse (the bend is too tight for this member), so the caller falls back to routing one by one.
-  function offset(pts, d) {
-    pts = pts.filter((p, i) => !i || Math.hypot(p[0] - pts[i - 1][0], p[1] - pts[i - 1][1]) > 1e-12);
-    if (pts.length < 2) return null;
-    const out = [];
-    for (let i = 0; i < pts.length; i++) {
-      const a = pts[Math.max(0, i - 1)], b = pts[i], c = pts[Math.min(pts.length - 1, i + 1)];
-      let n1 = null, n2 = null;
-      if (i > 0) { const l = Math.hypot(b[0] - a[0], b[1] - a[1]); n1 = [-(b[1] - a[1]) / l, (b[0] - a[0]) / l]; }
-      if (i < pts.length - 1) { const l = Math.hypot(c[0] - b[0], c[1] - b[1]); n2 = [-(c[1] - b[1]) / l, (c[0] - b[0]) / l]; }
-      if (!n1) n1 = n2; if (!n2) n2 = n1;
-      let mx = n1[0] + n2[0], my = n1[1] + n2[1]; const ml = Math.hypot(mx, my);
-      if (ml < 1e-9) return null;
-      mx /= ml; my /= ml;
-      const k = d / Math.max(0.3, mx * n1[0] + my * n1[1]);
-      out.push([b[0] + mx * k, b[1] + my * k]);
-    }
-    for (let i = 1; i < out.length; i++) {
-      const u = [pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]], v = [out[i][0] - out[i - 1][0], out[i][1] - out[i - 1][1]];
-      if (u[0] * v[0] + u[1] * v[1] <= 1e-9) return null;
-    }
-    return out;
   }
 
   // ---------------------------------------------------------------- editor

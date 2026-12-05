@@ -50,7 +50,7 @@ Headless paths run in the MCP server (`python3 mcp/server.py --project X.waffle`
 | `place_designators` | edit | document_id, ids, designators | Auto-place component designators on the silkscreen (all, or the given components). |
 | `length_tune` | edit | document_id, groups, phase, tolerance, distance, rounding | Tune short members of matched-length groups automatically; with phase, static phase matching of pairs. |
 | `diffpair_gloss` | edit | document_id, ids, designators, transition | Smooth differential pair width and gap transitions on the given tracks. |
-| `diffpair_retrace` | edit | document_id, ids, designators, gap_mode, gap, transition | Retrace a differential pair at the rule's min, max or preferred gap, the current gap, or a custom gap. |
+| `diffpair_retrace` | edit | document_id, ids, designators, gap_mode, gap, width, pair, transition | Retrace a differential pair at the rule's min, max or preferred gap, the current gap, or a custom gap. |
 | `route_tabs` | edit | document_id, ids, designators, shape, side, pitch, tab_width, tab_length | Tabbed routing: add T or trapezoid tabs along the given tracks. |
 | `rooms_fit` | edit | document_id, room_ids, margin | Fit rooms to their components (all unlocked rooms, or the given ones). |
 | `list_component_classes` | read | document_id | List component classes: user-defined, per sheet, per room and from the ComponentClass parameter. |

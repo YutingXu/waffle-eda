@@ -1,5 +1,6 @@
 "use strict";
 if (!globalThis.AtriumGeometry && typeof require === "function") require("../core/geometry.js");
+if (!globalThis.AtriumPCBAppearance && typeof require === "function") require("./pcb-appearance.js");
 // Dynamic re-route on component drag (lazy: loads with AtriumRouter).
 //
 // While parts (or a selection of parts, vias and pads) are dragged, every routed track attached to a
@@ -28,7 +29,7 @@ if (!globalThis.AtriumGeometry && typeof require === "function") require("../cor
 //   s.move([dx, dy]) -> preview   s.flush() -> preview (finish pending work now)   s.commit([dx,dy]) -> plan
 //   s.cancel()   s.setShift(bool)   s.setEnabled(bool)   s.setMaxConnections(n)   s.state   s.restart(board, defs)
 globalThis.AtriumDragReroute = (() => {
-  const {segmentDistance} = globalThis.AtriumGeometry;
+  const {polylineLength, polylineDistance} = globalThis.AtriumGeometry;
   const now = typeof performance !== "undefined" && performance.now ? () => performance.now()
     : typeof preciseTime === "function" ? () => preciseTime() * 1000 : () => Date.now();
   const finite = v => typeof v === "number" && Number.isFinite(v);
@@ -57,15 +58,6 @@ globalThis.AtriumDragReroute = (() => {
   const unit = (a, b) => { const l = dist(a, b); return l > 1e-12 ? [(b[0] - a[0]) / l, (b[1] - a[1]) / l] : null; };
   const lerp = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
   const mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-  function plen(pts) { let s = 0; for (let i = 1; i < pts.length; i++) s += dist(pts[i - 1], pts[i]); return s; }
-  function polyDist(A, B) {
-    let m = Infinity;
-    for (let i = 1; i < A.length; i++) for (let j = 1; j < B.length; j++) {
-      const distance = segmentDistance(A[i - 1], A[i], B[j - 1], B[j]);
-      if (distance < m) m = distance;
-    }
-    return m;
-  }
   // Smallest interior angle (radians) where segment u (arriving) meets v (leaving); PI is straight.
   function joinAngle(a, b, c) {
     const u = unit(b, a), v = unit(b, c);
@@ -95,11 +87,11 @@ globalThis.AtriumDragReroute = (() => {
   }
   // Diff pairs of a board (AtriumDiffPair.pairs scans every item): once per board revision.
   const pairCache = new WeakMap();
-  function pairsCached(board, DP, revision) {
+  function pairsCached(board, DP, revision, project, rules) {
     const c = pairCache.get(board);
-    if (c && revision != null && c.revision === revision && c.items === board.items) return c.list;
-    const list = DP.pairs ? DP.pairs(board) : [];
-    pairCache.set(board, {revision, items:board.items, list});
+    if (c && revision != null && c.revision === revision && c.items === board.items && c.project === project && c.rules === rules) return c.list;
+    const list = DP.pairs ? DP.pairs(board, {project, rules}) : [];
+    pairCache.set(board, {revision, items:board.items, project, rules, list});
     return list;
   }
   function dragSession(board, defs, partIds, o = {}) {
@@ -215,7 +207,7 @@ globalThis.AtriumDragReroute = (() => {
     if (DP?.find) {
       const byNet = new Map(); for (const c of conns) if (c.netName) (byNet.get(c.netName) || byNet.set(c.netName, []).get(c.netName)).push(c);
       const pairOf = new Map();
-      if (conns.length) { let list = []; try { list = pairsCached(board, DP, o.revision); } catch { list = []; } for (const pr of list) { pairOf.set(pr.positive, pr); pairOf.set(pr.negative, pr); } }
+      if (conns.length) { let list = []; try { list = pairsCached(board, DP, o.revision, o.project, o.rules); } catch { list = []; } for (const pr of list) { pairOf.set(pr.positive, pr); pairOf.set(pr.negative, pr); } }
       for (const c of conns) {
         if (paired.has(c) || !c.netName) continue;
         const pr = pairOf.get(c.netName) || null;
@@ -229,7 +221,7 @@ globalThis.AtriumDragReroute = (() => {
         const w = Math.max(pos.width, neg.width);
         // The user's gap where the pair runs coupled (beyond the pads), else the rule's.
         let measured = Infinity;
-        for (let i = 1; i < pos.pts.length; i++) if (pos.cum[i] > 0.3) measured = Math.min(measured, polyDist([pos.pts[i - 1], pos.pts[i]], neg.pts.filter((_, j) => neg.cum[j] > 0.3)) - w);
+        for (let i = 1; i < pos.pts.length; i++) if (pos.cum[i] > 0.3) measured = Math.min(measured, polylineDistance([pos.pts[i - 1], pos.pts[i]], neg.pts.filter((_, j) => neg.cum[j] > 0.3)) - w);
         const ruleGap = finite(rule?.gap) ? rule.gap : 0.15;
         const gap = finite(measured) && measured > 0.5 * ruleGap && measured < 2.5 * ruleGap ? measured : ruleGap;
         const u = {kind:"pair", conns:[pos, neg], gap, w, minGap:finite(rule?.minGap) ? rule.minGap : gap, name:pr.name || pos.netName, res:null, prio:0, ctx:null};
@@ -374,13 +366,13 @@ globalThis.AtriumDragReroute = (() => {
         if (m) { path = direct; status = "pushed"; pushed = m; }
         else { const r = walk(); if (r) { path = r.path; status = r.ok ? "routed" : "violation"; } }
       } else if (routeMode === "hug") {
-        const r = walk(), detour = r && plen(r.path) > 1.4 * plen(direct) + 0.5;
+        const r = walk(), detour = r && polylineLength(r.path) > 1.4 * polylineLength(direct) + 0.5;
         if (!r || detour) { const m = shove(direct); if (m) { path = direct; status = "pushed"; pushed = m; } }
         if (!path && r) { path = r.path; status = r.ok ? "routed" : "violation"; }
       } else { const r = walk(); if (r) { path = r.path; status = r.ok ? "routed" : "violation"; } }
       if (path && dist(path[path.length - 1], b) > 1e-6) { path = null; status = "rubber"; pushed = null; }
       // A walk that wanders far around the board is not a re-route: leave the connection open instead.
-      if (path && plen(path) > 3 * dist(a, b) + 6) { path = null; status = "rubber"; if (pushed) { rebuild(); pushed = null; } }
+      if (path && polylineLength(path) > 3 * dist(a, b) + 6) { path = null; status = "rubber"; if (pushed) { rebuild(); pushed = null; } }
       if (path && prefix) path = C.simplify([...prefix, ...path.slice(1)]);
       return {path, status, pushed, timedOut:!path && now() >= deadline};
     }
@@ -450,7 +442,7 @@ globalThis.AtriumDragReroute = (() => {
         const flip = dist(A[0], a) + dist(B[0], b) > dist(B[0], a) + dist(A[0], b);
         const LP = flip ? B : A, LN = flip ? A : B;
         pathP = C.simplify([...(sp || [p.start]), ...LP, p.cut.at]); pathN = C.simplify([...(sn || [n.start]), ...LN, n.cut.at]);
-        ok = routeMode === "ignore" || (!C.pathHit(cP, pathP, true) && !C.pathHit(cN, pathN, true) && polyDist(pathP, pathN) - u.w >= Math.max(clr, u.minGap || 0) - 1e-6);
+        ok = routeMode === "ignore" || (!C.pathHit(cP, pathP, true) && !C.pathHit(cN, pathN, true) && polylineDistance(pathP, pathN) - u.w >= Math.max(clr, u.minGap || 0) - 1e-6);
       }
       if (!ok) {
         if (now() >= deadline && !final) return false;
@@ -622,7 +614,7 @@ globalThis.AtriumDragReroute = (() => {
       for (const c of conns) {
         const L = lengthNets.get(c.netName); if (!L) continue;
         const h = headOf(c, final), cut = c.cut;
-        const now2 = h ? plen(h.path) : enabledNow() ? dist(c.start, cut.at) : plen(C.simplify([c.start, ...c.pts.slice(1, cut.next)]).concat([cut.at]));
+        const now2 = h ? polylineLength(h.path) : enabledNow() ? dist(c.start, cut.at) : polylineLength(C.simplify([c.start, ...c.pts.slice(1, cut.next)]).concat([cut.at]));
         const length = L.base - cut.old + now2, delta = length - L.target, tol = L.tolerance;
         out.push({net:c.netName, length, target:L.target, delta, tolerance:tol, band:Math.abs(delta) <= tol ? "ok" : Math.abs(delta) <= 2 * tol ? "close" : "out", approx:!h || h.status === "stale"});
       }
@@ -665,9 +657,10 @@ globalThis.AtriumDragReroute = (() => {
     function busPlans() {
       const out = [];
       if (!bus.records.length) return out;
-      const moved = {...board, items:board.items.map(i => origin.has(i.id) && origin.get(i.id) ? {...i, x:origin.get(i.id)[0] + dx, y:origin.get(i.id)[1] + dy} : i)};
+      const movedItems = board.items.map(i => origin.has(i.id) && origin.get(i.id) ? {...i, x:origin.get(i.id)[0] + dx, y:origin.get(i.id)[1] + dy} : i);
+      const sh = C.shadowBoard(board, movedItems, o.project);
       for (const rec of bus.records) {
-        try { const r = BR.reroutePlan(moved, defs, rec, {project: o.project, rules: o.rules}); if (r?.r?.plan) out.push({rec, add:r.r.plan.add || [], modify:r.r.plan.modify || [], remove:r.remove || rec.ids || [], hops:r.r.plan.hops ?? r.r.hops}); } catch { /* the members re-route one by one */ }
+        try { const r = BR.reroutePlan(sh.board, defs, rec, {project: sh.project, rules}); if (r?.r?.plan) out.push({rec, add:r.r.plan.add || [], modify:r.r.plan.modify || [], remove:r.remove || rec.ids || [], hops:r.r.plan.hops ?? r.r.hops}); } catch { /* the members re-route one by one */ }
       }
       return out;
     }
@@ -742,15 +735,12 @@ globalThis.AtriumDragReroute = (() => {
           if (C.pathHit(ctx, P, true)) {
             ctx.deadline = now() + 6;
             const r = C.walkaround(ctx, P[0], P[P.length - 1], false, {iterations:48, budget:120});
-            if (r.ok && dist(r.path[r.path.length - 1], P[P.length - 1]) < 1e-6 && plen(r.path) <= 3 * dist(P[0], P[P.length - 1]) + 6) P = r.path; else bad++;
+            if (r.ok && dist(r.path[r.path.length - 1], P[P.length - 1]) < 1e-6 && polylineLength(r.path) <= 3 * dist(P[0], P[P.length - 1]) + 6) P = r.path; else bad++;
           }
         }
         modify.push({id:x.item.id, points:pts6(P)});
       }
-      for (const [k, g] of shoves) {
-        const it = W.owners[k].item;
-        if (g.kind === "track") modify.push({id:it.id, points:pts6(g.points)}); else modify.push({id:it.id, x:r6(g.x), y:r6(g.y)});
-      }
+      modify.push(...C.sceneModifications(W, shoves));
       for (const b of buses) {
         remove.push(...b.remove.filter(id => board.items.some(i => i.id === id)));
         add.push(...b.add); modify.push(...b.modify);
@@ -812,7 +802,7 @@ globalThis.AtriumDragReroute = (() => {
         for (const c of conns) {
           const part = c.pad && byId.get(c.pad.part), pad = part && defs2.get(part.def)?.footprint?.pads?.find(p => String(p.number) === String(c.pad.number));
           if (!pad) continue;
-          const layer = globalThis.AtriumPCBAppearance?.padLayer ? AtriumPCBAppearance.padLayer(part, pad) : (pad.layer || (pad.drill > 0 ? "Multi" : part.layer || "Top"));
+          const layer = AtriumPCBAppearance.padLayer(part, pad);
           if (layer !== "Multi" && layer !== c.layer) continue;
           const first = c.items[0], it = byId.get(first.item.id) || first.item;
           const pts = it.points.map(p => [p[0], p[1]]);

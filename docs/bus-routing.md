@@ -46,7 +46,7 @@ An address/command or clock group is one ribbon that visits every load in turn.
 ![The SDRAM address bus on GargantuRAM on its second fly-by hop, from RAM_0 on to RAM_1 (0 mm stub), with the Bus section in Properties](images/bus-routing-flyby-hop2.png)
 ![The 3-hop SDRAM fly-by finished on GargantuRAM: Lassye3 → RAM_0 → RAM_1 → RAM_2](images/bus-routing-flyby-done.png)
 
-**Tune Bus Group on a fly-by** tunes **hop by hop**, so the members arrive matched at every load, not just at the end. Each hop gets its own tuning zones. A per-hop target from the rule (`hopTargets` over MCP) is used where one is set.
+**Tune Bus Group on a fly-by** tunes **hop by hop**, so the members arrive matched at every load, not just at the end. Each hop gets its own tuning zones. A per-hop target from the rule (`hop_targets` over MCP) is used where one is set.
 
 ## Live length and timing
 

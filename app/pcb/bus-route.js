@@ -37,42 +37,56 @@ globalThis.AtriumBusRoute = (() => {
   const RT = () => globalThis.AtriumRouter || fail("Bus routing needs the router (router.js).");
   const MAX = 64, EPS = 1e-6, SQ2 = Math.SQRT2, SLACK = 5e-5;   // SLACK: lanes sit this far outside the exact gap (survives rounding)
   const dist = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
-  const plen = pts => { let s = 0; for (let i = 1; i < pts.length; i++) s += dist(pts[i - 1], pts[i]); return s; };
+  const plen = pts => (globalThis.AtriumGeometry?.polylineLength || RT().core.pathLength)(pts);
   const PATTERNS = ["inline", "staggered"];
   const PATTERN_NAMES = {inline: "In-line via array", staggered: "Staggered via array"};
 
   // ---------------------------------------------------------------- bus discovery
-  // Differential pairs among the nets: the rules' pair list, else _P/_N, +/- name pairs.
+  // Differential pairs among the nets: declared pairs (rules / AtriumDiffPair) plus AtriumRules.detectDiffPairs / AtriumNetIntent.
   function pairsOf(board, nets, o = {}) {
-    const out = new Map(), have = new Set(nets);
-    let list = [];
+    const out = new Map(), have = new Set(nets), declared = [];
+    const add = p => {
+      if (!p) return;
+      const pos = p.positive ?? p.p ?? p.netP ?? p.pos ?? p.plus;
+      const neg = p.negative ?? p.n ?? p.netN ?? p.neg ?? p.minus;
+      if (!pos || !neg || !have.has(pos) || !have.has(neg) || out.has(pos) || out.has(neg)) return;
+      const x = {name: p.name || pos, positive: pos, negative: neg};
+      out.set(pos, x); out.set(neg, x);
+    };
     const dpOpts = {...(o?.project ? {project: o.project} : {}), ...(o?.rules && (o.rules.diffPairs || Array.isArray(o.rules.list)) ? {rules: o.rules} : {})};
-    try { list = globalThis.AtriumRules?.diffPairs?.(board, dpOpts) || []; } catch { list = []; }
-    for (const p of list) if (have.has(p.positive) && have.has(p.negative)) { const x = {name: p.name, positive: p.positive, negative: p.negative}; out.set(p.positive, x); out.set(p.negative, x); }
-    const mateMap = {"_P": "_N", "_N": "_P", "_p": "_n", "_n": "_p", "_T": "_C", "_C": "_T", "_t": "_c", "_c": "_t", "+": "-", "-": "+", P: "N", N: "P"};
+    const DP = globalThis.AtriumDiffPair, AR = globalThis.AtriumRules, NI = globalThis.AtriumNetIntent;
+    if (DP?.pairs && board) {
+      try {
+        for (const p of DP.pairs(board, dpOpts) || []) {
+          add(p);
+          if (p.source !== "names") declared.push(p);
+        }
+      } catch { /* ignore */ }
+    } else if (AR?.diffPairs && board) {
+      try {
+        for (const p of AR.diffPairs(board, dpOpts) || []) { add(p); declared.push(p); }
+      } catch { /* ignore */ }
+    }
+    for (const p of board?.diffPairs || []) { add(p); declared.push(p); }
+    let detected = null;
+    if (AR?.detectDiffPairs) { try { detected = AR.detectDiffPairs(nets, declared); } catch { detected = null; } }
+    if (!detected && NI?.pairs) { try { detected = NI.pairs(nets, declared); } catch { detected = null; } }
+    if (detected) {
+      for (const p of detected) add(p);
+      return out;
+    }
+    // Minimal fallback when neither rules.js nor net-intent.js is loaded (delimited suffixes only, no bare P/N).
+    const mateMap = {"_P": "_N", "_N": "_P", "_p": "_n", "_n": "_p", "_T": "_C", "_C": "_T", "_t": "_c", "_c": "_t", "+": "-", "-": "+"};
     for (const n of nets) {
       if (out.has(n)) continue;
-      const m = /^(.*?)(_P|_N|_p|_n|_T|_C|_t|_c|\+|-|P|N)$/.exec(n);
+      const m = /^(.+?)(_P|_N|_p|_n|_T|_C|_t|_c|\+|-)$/.exec(n);
       if (!m) continue;
       const partner = m[1] + mateMap[m[2]];
-      if (!have.has(partner) || out.has(partner) || !m[1]) continue;
-      const pos = /^(?:_?[PpTt]|\+)$/.test(m[2]) ? n : partner, neg = pos === n ? partner : n, x = {name: m[1], positive: pos, negative: neg};
-      out.set(pos, x); out.set(neg, x);
+      if (!have.has(partner) || out.has(partner)) continue;
+      const pos = /^(?:_[PpTt]|\+)$/.test(m[2]) ? n : partner, neg = pos === n ? partner : n;
+      add({name: m[1], positive: pos, negative: neg});
     }
     return out;
-  }
-  // Shallow board+project shadow copy that preserves stored rules and signal/xSignal/diff-pair linkage
-  // without perturbing the original project's document ownership map.
-  function withShadow(board, items, project, extra) {
-    const S = globalThis.AtriumSignals, p0 = project ?? S?.projectOf?.(board) ?? null;
-    const storedRules = globalThis.AtriumRules?.stored ? globalThis.AtriumRules.stored(board, p0) : board.rules;
-    const copy = {...board, ...(storedRules && board.rules == null ? {rules: storedRules} : {}), ...(extra || {}), items};
-    if (!p0) return {board: copy, project: null};
-    const docs = (p0.documents || []).map(d => d === board ? copy : d);
-    if (!docs.includes(copy)) docs.push(copy);
-    const shadowProject = {...p0, documents: docs};
-    if (S?.attach) { S.attach(shadowProject); S.attach(p0); }
-    return {board: copy, project: shadowProject};
   }
   // Group adjacent diff-pair members into atomic units when reordering a bus with up/down buttons.
   function moveInOrder(order, index, delta, pairs) {
@@ -291,67 +305,10 @@ globalThis.AtriumBusRoute = (() => {
 
   // ---------------------------------------------------------------- geometry
   // Octilinear unit vector nearest to the direction (dx, dy).
-  function octant(dx, dy) {
-    const a = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4);
-    const c = Math.cos(a), s = Math.sin(a);
-    return [Math.abs(c) < 1e-12 ? 0 : c, Math.abs(s) < 1e-12 ? 0 : s];
-  }
+  const octant = (dx, dy) => RT().core.snapDirection(dx, dy, "45");
   // Parallel offset of a polyline, left of travel for d > 0, mitred. Segments that would reverse (a corner tighter than
   // the offset) are folded away by intersecting their neighbours. Returns {pts, src} (src: spine vertex of each point).
-  function offsetPath(pts, d) {
-    if (pts.length < 2) return {pts: pts.map(p => [p[0], p[1]]), src: pts.map((p, i) => i)};
-    if (Math.abs(d) < 1e-12) return {pts: pts.map(p => [p[0], p[1]]), src: pts.map((p, i) => i)};
-    // Offset lines per segment: point + direction.
-    let segs = [];
-    for (let i = 1; i < pts.length; i++) {
-      const a = pts[i - 1], b = pts[i], l = dist(a, b);
-      if (l < 1e-12) continue;
-      const u = [(b[0] - a[0]) / l, (b[1] - a[1]) / l], nn = [-u[1], u[0]];
-      segs.push({a: [a[0] + nn[0] * d, a[1] + nn[1] * d], b: [b[0] + nn[0] * d, b[1] + nn[1] * d], u, i0: i - 1, i1: i});
-    }
-    if (!segs.length) return {pts: [pts[0].slice()], src: [0]};
-    const meet = (s, t) => {
-      const den = s.u[0] * t.u[1] - s.u[1] * t.u[0];
-      if (Math.abs(den) < 1e-12) return null;   // parallel: no corner
-      const wx = t.a[0] - s.a[0], wy = t.a[1] - s.a[1], k = (wx * t.u[1] - wy * t.u[0]) / den;
-      return [s.a[0] + s.u[0] * k, s.a[1] + s.u[1] * k];
-    };
-    for (let guard = 0; guard < 4 * segs.length + 4; guard++) {
-      // Vertices: first start, joints, last end.
-      const V = [segs[0].a];
-      for (let i = 1; i < segs.length; i++) {
-        const m = meet(segs[i - 1], segs[i]);
-        V.push(m || segs[i].a);
-      }
-      V.push(segs[segs.length - 1].b);
-      let bad = -1;
-      for (let i = 0; i < segs.length; i++) {
-        const v = [V[i + 1][0] - V[i][0], V[i + 1][1] - V[i][1]];
-        if (v[0] * segs[i].u[0] + v[1] * segs[i].u[1] < -1e-9) { bad = i; break; }
-      }
-      if (bad < 0 || segs.length <= 1) {
-        const outPts = [V[0]], outSrc = [segs[0].i0], maxMitre = 3 * Math.abs(d);
-        for (let i = 1; i < segs.length; i++) {
-          const s = segs[i - 1], t = segs[i], m = V[i];
-          const dot = s.u[0] * t.u[0] + s.u[1] * t.u[1];
-          const ext = (m[0] - s.b[0]) * s.u[0] + (m[1] - s.b[1]) * s.u[1];
-          if (dot < -0.5 && ext > maxMitre) {
-            outPts.push(s.b, t.a);
-            outSrc.push(t.i0, t.i0);
-          } else {
-            outPts.push(m);
-            outSrc.push(t.i0);
-          }
-        }
-        outPts.push(V[V.length - 1]);
-        outSrc.push(segs[segs.length - 1].i1);
-        return {pts: outPts, src: outSrc};
-      }
-      // A reversed end segment: drop it (the ribbon end is then the neighbour's end); else fold it away.
-      segs.splice(bad, 1);
-    }
-    return {pts: segs.length ? [segs[0].a, segs[segs.length - 1].b] : [pts[0]], src: [0, pts.length - 1]};
-  }
+  const offsetPath = (pts, d) => RT().core.offsetPolyline(pts, d, {mode: "miter", foldReversed: true, bevelLimit: 3, withSource: true});
   // Converges members from start points onto parallel lanes along direction u (a unit octilinear vector).
   //   starts[k] {at, r}: start point and the radius of the copper there (pad, via or track end)
   //   lanes[k]: lane offset of member k across the ribbon (left of travel positive)
@@ -459,19 +416,8 @@ globalThis.AtriumBusRoute = (() => {
     const NET0 = (() => { const c = C.makeContext(W, rules, {layer, hw: 0.1, net: -1, netName: ""}); return c.clr.length - W.netNames.length; })();
     const netId = net => W.netIds.has(net) ? W.netIds.get(net) : 1e9;
     const pairs = pairsOf(board, nets, {project: o.project, rules: o.rules});
-    const pt2 = globalThis.AtriumGeometry?.pointSegmentDistanceSquared || ((x, y, ax, ay, bx, by) => C.segSeg2(ax, ay, bx, by, x, y, x, y));
-    function spanParts(span, style) {
-      return (span.parts || [span]).map(part => {
-        const pv = part.extra ? {...style, ...part.extra} : style;
-        const a = part.fromLayer ? C.layerIndex(part.fromLayer) : -1, b = part.toLayer ? C.layerIndex(part.toLayer) : -1;
-        const lo = a >= 0 && b >= 0 ? Math.min(a, b) : span.lo;
-        const hi = a >= 0 && b >= 0 ? Math.max(a, b) : span.hi;
-        return {v: pv, diameter: pv.diameter, drill: pv.drill, lo, hi, fromLayer: part.fromLayer, toLayer: part.toLayer, extra: part.extra};
-      });
-    }
-    function viaParts(v) {
-      return spanParts(v, {diameter: v.diameter, drill: v.drill});
-    }
+    const netIdx = new Map(nets.map((n, k) => [n, k]));
+    let prevCache = null;
     const grp = groupTarget(board, defs, nets, o);
     const corner0 = rules.corners(nets[0]);
     // Each member's destination (its nearest other copper end): the readout projects lengths onto it while routing.
@@ -688,6 +634,55 @@ globalThis.AtriumBusRoute = (() => {
       }
       return rules.clearance(vNet, tNet, tLay);
     }
+    function getPrevCache(lay) {
+      const legsLen = st.legs.length, viasLen = st.vias.length;
+      if (prevCache && prevCache.legsLen === legsLen && prevCache.viasLen === viasLen && prevCache.lay === lay) return prevCache;
+      const li = lay ? C.layerIndex(lay) : -1;
+      const prevSegs = [], layerVias = [];
+      let maxSegSpan = 0, maxViaDia = 0;
+      if (legsLen > 1) {
+        for (let idx = 0; idx < legsLen - 1; idx++) {
+          const L = st.legs[idx];
+          if (L.layer !== lay || !L.lines?.length) continue;
+          for (const em of L.lines) {
+            const pieces = em.pre ? [[em.pts, em.width], [em.pre.pts, em.pre.width]] : [[em.pts, em.width]];
+            for (const [pts, w] of pieces) for (let i = 1; i < pts.length; i++) {
+              const a = pts[i - 1], b = pts[i], r = w / 2;
+              const x0 = Math.min(a[0], b[0]) - r, x1 = Math.max(a[0], b[0]) + r;
+              const y0 = Math.min(a[1], b[1]) - r, y1 = Math.max(a[1], b[1]) + r;
+              if (x1 - x0 > maxSegSpan) maxSegSpan = x1 - x0;
+              prevSegs.push({a, b, r, w, k: em.k, net: em.net, layer: em.layer, box: [x0, y0, x1, y1]});
+            }
+          }
+        }
+        prevSegs.sort((a, b) => a.box[0] - b.box[0]);
+      }
+      if (viasLen > 0 && li >= 0) {
+        for (const v of st.vias) {
+          const k = netIdx.get(v.net) ?? -1;
+          for (const vp of C.viaParts(v)) {
+            if (vp.lo <= li && vp.hi >= li) {
+              const r = vp.diameter / 2;
+              if (vp.diameter > maxViaDia) maxViaDia = vp.diameter;
+              layerVias.push({x: v.x, y: v.y, diameter: vp.diameter, r, lo: vp.lo, hi: vp.hi, net: v.net, k, x0: v.x - r});
+            }
+          }
+        }
+        layerVias.sort((a, b) => a.x0 - b.x0);
+      }
+      prevCache = {legsLen, viasLen, lay, prevSegs, layerVias, maxSegSpan, maxViaDia};
+      return prevCache;
+    }
+    function lowerBoundSegs(arr, xMin) {
+      let lo = 0, hi = arr.length;
+      while (lo < hi) { const mid = (lo + hi) >>> 1; if (arr[mid].box[0] < xMin) lo = mid + 1; else hi = mid; }
+      return lo;
+    }
+    function lowerBoundVias(arr, xMin) {
+      let lo = 0, hi = arr.length;
+      while (lo < hi) { const mid = (lo + hi) >>> 1; if (arr[mid].x0 < xMin) lo = mid + 1; else hi = mid; }
+      return lo;
+    }
     // Validates member lines against the board (exact clearance), earlier legs and placed vias: first failing member and segment, or null.
     function firstHit(lines, pendingJoin = false) {
       for (const m of lines) {
@@ -697,25 +692,11 @@ globalThis.AtriumBusRoute = (() => {
         if (m.pre) { const hp = C.pathHit(memberCtx(m.layer, m.k, m.pre.width), m.pre.pts, true); if (hp) return {k: m.k, seg: 0, f: hp.f}; }
       }
       // Cross-leg and self-via collisions on overlapping layers (excluding same-net joints).
-      const hasPrevLegs = st.legs.length > 1, hasVias = st.vias.length > 0;
-      if (hasPrevLegs || hasVias) {
-        const lay = lines[0]?.layer, li = lay ? C.layerIndex(lay) : -1;
-        const prevLegs = hasPrevLegs ? st.legs.slice(0, -1).filter(L => L.layer === lay && L.lines?.length) : [];
-        const layerVias = [];
-        if (hasVias && li >= 0) {
-          for (const v of st.vias) for (const vp of viaParts(v)) {
-            if (vp.lo <= li && vp.hi >= li) layerVias.push({x: v.x, y: v.y, diameter: vp.diameter, r: vp.diameter / 2, lo: vp.lo, hi: vp.hi, net: v.net, k: nets.indexOf(v.net)});
-          }
-        }
-        if (prevLegs.length || layerVias.length) {
-          const prevSegs = [];
-          for (const L of prevLegs) for (const em of L.lines) {
-            const pieces = em.pre ? [[em.pts, em.width], [em.pre.pts, em.pre.width]] : [[em.pts, em.width]];
-            for (const [pts, w] of pieces) for (let i = 1; i < pts.length; i++) {
-              const a = pts[i - 1], b = pts[i], r = w / 2;
-              prevSegs.push({a, b, r, w, k: em.k, net: em.net, layer: em.layer, box: [Math.min(a[0], b[0]) - r, Math.min(a[1], b[1]) - r, Math.max(a[0], b[0]) + r, Math.max(a[1], b[1]) + r]});
-            }
-          }
+      if (st.legs.length > 1 || st.vias.length > 0) {
+        const lay = lines[0]?.layer;
+        const {prevSegs, layerVias, maxSegSpan, maxViaDia} = getPrevCache(lay);
+        if (prevSegs.length || layerVias.length) {
+          const finClr = Number.isFinite(scMax);
           for (const m of lines) {
             const pieces = m.pre ? [[m.pts, m.width, false], [m.pre.pts, m.pre.width, true]] : [[m.pts, m.width, false]];
             for (const [pts, w, isPre] of pieces) {
@@ -723,19 +704,31 @@ globalThis.AtriumBusRoute = (() => {
               for (let i = 1; i < pts.length; i++) {
                 const a = pts[i - 1], b = pts[i];
                 const box = [Math.min(a[0], b[0]) - r, Math.min(a[1], b[1]) - r, Math.max(a[0], b[0]) + r, Math.max(a[1], b[1]) + r];
-                for (const s of prevSegs) {
-                  if (s.k === m.k) continue;
-                  if (box[2] + scMax < s.box[0] || s.box[2] + scMax < box[0] || box[3] + scMax < s.box[1] || s.box[3] + scMax < box[1]) continue;
-                  const gap = trackGap(m.net, m.layer, w, box, s.net, s.layer, s.w, s.box);
-                  const need = Math.max(0, r + s.r + gap - 1e-6);
-                  if (C.segSeg2(a[0], a[1], b[0], b[1], s.a[0], s.a[1], s.b[0], s.b[1]) < need * need) return {k: m.k, seg: isPre ? 0 : i - 1, f: -1};
+                if (prevSegs.length) {
+                  const maxX = box[2] + scMax;
+                  const start = prevSegs.length > 8 && finClr ? lowerBoundSegs(prevSegs, box[0] - scMax - maxSegSpan) : 0;
+                  for (let j = start; j < prevSegs.length; j++) {
+                    const s = prevSegs[j];
+                    if (s.box[0] > maxX) break;
+                    if (s.k === m.k) continue;
+                    if (s.box[2] + scMax < box[0] || box[3] + scMax < s.box[1] || s.box[3] + scMax < box[1]) continue;
+                    const gap = trackGap(m.net, m.layer, w, box, s.net, s.layer, s.w, s.box);
+                    const need = Math.max(0, r + s.r + gap - 1e-6);
+                    if (C.segSeg2(a[0], a[1], b[0], b[1], s.a[0], s.a[1], s.b[0], s.b[1]) < need * need) return {k: m.k, seg: isPre ? 0 : i - 1, f: -1};
+                  }
                 }
-                for (const v of layerVias) {
-                  if (v.k === m.k || v.net === m.net) continue;
-                  if (box[2] + v.r + scMax < v.x || v.x + v.r + scMax < box[0] || box[3] + v.r + scMax < v.y || v.y + v.r + scMax < box[1]) continue;
-                  const gap = viaTrackGap(v.net, v.diameter, [v.x, v.y], v.lo, v.hi, m.net, m.layer, w, box);
-                  const need = Math.max(0, r + v.r + gap - 1e-6);
-                  if (pt2(v.x, v.y, a[0], a[1], b[0], b[1]) < need * need) return {k: m.k, seg: isPre ? 0 : i - 1, f: -1};
+                if (layerVias.length) {
+                  const maxX = box[2] + scMax;
+                  const start = layerVias.length > 8 && finClr ? lowerBoundVias(layerVias, box[0] - scMax - maxViaDia) : 0;
+                  for (let j = start; j < layerVias.length; j++) {
+                    const v = layerVias[j];
+                    if (v.x0 > maxX) break;
+                    if (v.k === m.k || v.net === m.net) continue;
+                    if (v.x + v.r + scMax < box[0] || box[3] + v.r + scMax < v.y || v.y + v.r + scMax < box[1]) continue;
+                    const gap = viaTrackGap(v.net, v.diameter, [v.x, v.y], v.lo, v.hi, m.net, m.layer, w, box);
+                    const need = Math.max(0, r + v.r + gap - 1e-6);
+                    if (C.pt2(v.x, v.y, a[0], a[1], b[0], b[1]) < need * need) return {k: m.k, seg: isPre ? 0 : i - 1, f: -1};
+                  }
                 }
               }
             }
@@ -773,7 +766,7 @@ globalThis.AtriumBusRoute = (() => {
         if (C.layerIndex(L.layer) !== li) continue;
         for (const m of L.lines || []) { out.push({pts: m.pts, hw: m.width / 2, net: netId(m.net), net2: -99, lo: li, hi: li}); if (m.pre) out.push({pts: m.pre.pts, hw: m.pre.width / 2, net: netId(m.net), net2: -99, lo: li, hi: li}); }
       }
-      for (const v of st.vias) for (const vp of viaParts(v)) if (vp.lo <= li && vp.hi >= li) out.push({pts: [[v.x, v.y]], hw: vp.diameter / 2, net: netId(v.net), net2: -99, lo: vp.lo, hi: vp.hi});
+      for (const v of st.vias) for (const vp of C.viaParts(v)) if (vp.lo <= li && vp.hi >= li) out.push({pts: [[v.x, v.y]], hw: vp.diameter / 2, net: netId(v.net), net2: -99, lo: vp.lo, hi: vp.hi});
       return out;
     }
     function compute(p, pendingJoin = false) {
@@ -828,15 +821,25 @@ globalThis.AtriumBusRoute = (() => {
         }
       }
       status = pushed ? "pushed" : res.sp.status;
-      // Arc corners: fillet the head (and join at the last anchor) where every member stays clear.
-      if (C.hasArc(st.corner) && res.sp.spine.length > 2) {
-        const fs = filletSpine(res.sp.anchored, res.sp.head, lay, cfg, st.mode === "ignore" ? null : test);
-        res = {sp: {...res.sp, spine: fs.spine, anchoredLen: fs.anchoredLen}, lines: memberLines(L, fs.spine, cfg)};
-      }
       // Exact check; a blocked head is cut back to its longest clear prefix (anchored copper is never cut).
-      if (st.mode !== "ignore") {
+      if (st.mode === "ignore") {
+        if (C.hasArc(st.corner) && res.sp.spine.length > 2) {
+          const fs = filletSpine(res.sp.anchored, res.sp.head, lay, cfg, null);
+          res = {sp: {...res.sp, spine: fs.spine, anchoredLen: fs.anchoredLen}, lines: memberLines(L, fs.spine, cfg)};
+        }
+      } else {
         const hit = "hit" in res ? res.hit : test(res.lines);
-        if (hit) {
+        if (!hit) {
+          // Clear unfilleted path: fillet once with test, falling back to unfilleted if the splice clips gather/anchored copper.
+          if (C.hasArc(st.corner) && res.sp.spine.length > 2) {
+            const fs = filletSpine(res.sp.anchored, res.sp.head, lay, cfg, test);
+            const changed = fs.spine.length !== res.sp.spine.length || fs.spine.some((q, i) => q[0] !== res.sp.spine[i][0] || q[1] !== res.sp.spine[i][1]);
+            if (changed) {
+              const fl = memberLines(L, fs.spine, cfg);
+              if (!test(fl)) res = {sp: {...res.sp, spine: fs.spine, anchoredLen: fs.anchoredLen}, lines: fl};
+            }
+          }
+        } else {
           const anchoredSpine = res.sp.anchored, headPart = res.sp.head;
           const total = plen(headPart);
           const cutHead = t => {
@@ -849,22 +852,30 @@ globalThis.AtriumBusRoute = (() => {
             }
             return C.simplify(out);
           };
-          const buildCut = t => {
-            const hd = cutHead(t);
-            if (hd.length < 2) return {spine: anchoredSpine.slice(), anchoredLen: anchoredSpine.length};
-            return filletSpine(anchoredSpine, hd, lay, cfg, test);
-          };
-          let lo = 0, hi = 1, best = null;
-          const zero = buildCut(0), zSpine = zero.spine.length > 1 ? zero.spine : [zero.spine[0], zero.spine[0]];
+          const buildUnfilleted = hd => hd.length < 2
+            ? {spine: anchoredSpine.slice(), anchoredLen: anchoredSpine.length}
+            : {spine: [...anchoredSpine.slice(0, -1), ...hd], anchoredLen: anchoredSpine.length};
+          const zero = buildUnfilleted([headPart[0]]), zSpine = zero.spine.length > 1 ? zero.spine : [zero.spine[0], zero.spine[0]];
           const zl = memberLines(L, zSpine, cfg);
           if (test(zl)) { status = "violation"; }
           else {
+            let lo = 0, hi = 1, best = null, bestHd = null, bestLines = null;
             for (let i = 0; i < 18; i++) {
-              const t = (lo + hi) / 2, cand = buildCut(t);
-              if (cand.spine.length > 1 && !test(memberLines(L, cand.spine, cfg))) { lo = t; best = cand; } else hi = t;
+              const t = (lo + hi) / 2, hd = cutHead(t), cand = buildUnfilleted(hd);
+              const cl = cand.spine.length > 1 ? memberLines(L, cand.spine, cfg) : null;
+              if (cl && !test(cl)) { lo = t; best = cand; bestHd = hd; bestLines = cl; } else hi = t;
             }
-            if (best && plen(best.spine) > 1e-6) res = {sp: {...res.sp, spine: best.spine, anchoredLen: best.anchoredLen}, lines: memberLines(L, best.spine, cfg)};
-            else res = {sp: {...res.sp, spine: zero.spine, anchoredLen: zero.anchoredLen}, lines: zl};
+            if (best && plen(best.spine) > 1e-6) {
+              if (C.hasArc(st.corner) && best.spine.length > 2 && bestHd && bestHd.length >= 2) {
+                const fs = filletSpine(anchoredSpine, bestHd, lay, cfg, test);
+                const changed = fs.spine.length !== best.spine.length || fs.spine.some((q, i) => q[0] !== best.spine[i][0] || q[1] !== best.spine[i][1]);
+                if (changed) {
+                  const fl = memberLines(L, fs.spine, cfg);
+                  if (!test(fl)) { best = fs; bestLines = fl; }
+                }
+              }
+              res = {sp: {...res.sp, spine: best.spine, anchoredLen: best.anchoredLen}, lines: bestLines};
+            } else res = {sp: {...res.sp, spine: zero.spine, anchoredLen: zero.anchoredLen}, lines: zl};
             status = "blocked";
           }
         }
@@ -917,12 +928,7 @@ globalThis.AtriumBusRoute = (() => {
         if (a.length > 1) preview.push({points: a, width: m.width, layer: m.layer, net: m.net});
         if (h.length > 1) preview.push({points: h, width: m.width, layer: m.layer, net: m.net, head: true});
       }
-      const pushedItems = [], hidden = [];
-      for (const [ow, g] of W.scene.mods) {
-        const rec = W.owners[ow]; hidden.push(rec.id);
-        if (g.kind === "track") pushedItems.push({id: rec.id, kind: "track", points: g.points, width: g.width, layer: g.layer, net: W.netName(g.net)});
-        else pushedItems.push({id: rec.id, kind: "via", x: g.x, y: g.y, diameter: g.diameter, drill: rec.item.drill, net: W.netName(g.net)});
-      }
+      const {pushed: pushedItems, hidden} = C.sceneOverlays(W);
       const rows = readout(r), L = r?.L || leg();
       const cfg = r?.cfg || L.cfg || {half: 0.5, widths: [0.2]};
       const clr = rules.clearance(nets[0], "", L.layer);
@@ -939,7 +945,7 @@ globalThis.AtriumBusRoute = (() => {
         const pitch = Math.abs(cfg.offsets[b] - cfg.offsets[a]);
         return {pitch: r6(pitch), gap: r6(pitch - (cfg.widths[a] + cfg.widths[b]) / 2)};
       })();
-      const out = {preview, vias: st.vias.map(v => ({x: v.x, y: v.y, diameter: Math.max(...viaParts(v).map(p => p.diameter)), drill: v.extra?.drill ?? v.drill, fromLayer: v.fromLayer, toLayer: v.toLayer})),
+      const out = {preview, vias: st.vias.map(v => ({x: v.x, y: v.y, diameter: Math.max(...C.viaParts(v).map(p => p.diameter)), drill: v.extra?.drill ?? v.drill, fromLayer: v.fromLayer, toLayer: v.toLayer})),
         pushed: pushedItems, hidden, status: r ? r.status : "ok", reached: st.done, end, length: longest, headLength: r ? plen(r.spine || []) : 0,
         mode: st.mode, modeName: C.MODE_NAMES[st.mode], corner: st.corner, cornerName: C.CORNER_NAMES[st.corner], layer: L.layer, width: Math.max(...(cfg.widths || [0.2]).filter(finite)), via: {...st.via}, ms: r ? r.ms : 0,
         halo: r?.spine && r.spine.length > 1 ? {points: r.spine, width: 2 * cfg.half + 2 * clr, layer: L.layer} : null, boundaries: [],
@@ -961,7 +967,7 @@ globalThis.AtriumBusRoute = (() => {
       return {legs: st.legs.map(L => ({...L, starts: L.starts.map(s => ({...s})), spine: L.spine.map(q => q.slice()), tails: L.tails ? L.tails.map(t => t && t.map(q => q.slice())) : null, lines: L.lines})),
         vias: st.vias.slice(), base: new Map(st.base), done: st.done, swaps: st.swaps.slice(), dests: st.dests, visited: st.visited.slice(), hop: st.hop, arrivals: st.arrivals.slice(), clicks: st.clicks.slice()};
     }
-    function restore(s) { st.legs = s.legs; st.vias = s.vias; st.base = s.base; st.done = s.done; st.swaps = s.swaps; st.dests = s.dests; st.visited = s.visited; st.hop = s.hop; st.arrivals = s.arrivals; st.clicks = s.clicks; st.last = null; ctxCache.clear(); }
+    function restore(s) { st.legs = s.legs; st.vias = s.vias; st.base = s.base; st.done = s.done; st.swaps = s.swaps; st.dests = s.dests; st.visited = s.visited; st.hop = s.hop; st.arrivals = s.arrivals; st.clicks = s.clicks; st.last = null; ctxCache.clear(); prevCache = null; }
     // Freezes the current computation into the leg: direction, lanes, gather and spine.
     function anchor(r) {
       const L = leg();
@@ -974,53 +980,71 @@ globalThis.AtriumBusRoute = (() => {
     // Fly-by: the loads in order (AtriumTopology.specFor: custom source and order, terminator last), else every part
     // other than the source that has pads of most members, nearest first. Visited loads drop out.
     function traceConnectedSourceParts(m) {
-      const items = inventory.groups.get(m.net) || [];
-      const pads = (inventory.ends.get(m.net) || []).filter(e => e.kind === "pad" && e.part);
-      if (!pads.length) return [];
-      const tracks = items.filter(i => i.kind === "track" && i.points?.length > 1);
-      const vias = items.filter(i => i.kind === "via");
-      const viaEnd = v => ({at: [v.x, v.y], layer: null, r: (v.diameter || 0.6) / 2, via: v});
-      const onTrack = (p, lay, t, extra = 1e-4) => {
-        if (lay && t.layer !== lay) return false;
-        const r2 = ((t.width || 0.2) / 2 + extra) ** 2;
-        for (let i = 1; i < t.points.length; i++) if (pt2(p[0], p[1], t.points[i - 1][0], t.points[i - 1][1], t.points[i][0], t.points[i][1]) <= r2) return true;
-        return false;
+      const nid = netId(m.net);
+      if (nid >= 1e9) return [];
+      const tol = 1e-4, seenO = new Set(), found = new Map(), q = [];
+      const noteOwner = ow => {
+        if (seenO.has(ow)) return;
+        seenO.add(ow);
+        const rec = W.owners[ow];
+        if (!rec || rec.net !== nid) return;
+        if (rec.parent?.id) {
+          const cx = (W.x0[rec.first] + W.x1[rec.first]) / 2, cy = (W.y0[rec.first] + W.y1[rec.first]) / 2;
+          const d = dist(m.at, [cx, cy]);
+          if (!found.has(rec.parent.id) || d < found.get(rec.parent.id)) found.set(rec.parent.id, d);
+        }
+        q.push(ow);
       };
-      const trackTouchesTrack = (a, b) => {
-        if (a.layer !== b.layer) return false;
-        const r2 = ((a.width || 0.2) / 2 + (b.width || 0.2) / 2 + 1e-4) ** 2;
-        for (let i = 1; i < a.points.length; i++) for (let j = 1; j < b.points.length; j++)
-          if (C.segSeg2(a.points[i - 1][0], a.points[i - 1][1], a.points[i][0], a.points[i][1], b.points[j - 1][0], b.points[j - 1][1], b.points[j][0], b.points[j][1]) <= r2) return true;
-        return false;
+      const seedAt = (lo, hi) => {
+        const r0 = (m.r || 0) + tol;
+        const cnt = C.candidates(W, m.at[0], m.at[1], m.at[0], m.at[1], r0, lo, hi);
+        for (let i = 0; i < cnt; i++) {
+          const f = W.qb[i], ow = W.own[f];
+          if (ow < 0 || W.net[f] !== nid) continue;
+          if (C.fdist(W, f, m.at[0], m.at[1], m.at[0], m.at[1]) <= r0) noteOwner(ow);
+        }
       };
-      const seenT = new Set(), seenV = new Set(), found = new Map();
-      const notePad = p => { const d = dist(m.at, p.at); if (!found.has(p.part) || d < found.get(p.part)) found.set(p.part, d); };
-      const q = [{kind: "point", at: m.at, layer: m.layer || null, r: m.r || 0}];
-      while (q.length) {
-        const cur = q.shift();
-        if (cur.kind === "point") {
-          for (const p of pads) if (onLayer(p, cur.layer) && dist(cur.at, p.at) <= p.r + cur.r + 1e-4) notePad(p);
-          for (const v of vias) if (!seenV.has(v)) {
-            const ve = viaEnd(v);
-            if ((!cur.layer || onLayer(ve, cur.layer)) && dist(cur.at, ve.at) <= ve.r + cur.r + 1e-4) { seenV.add(v); q.push({kind: "via", ve}); }
+      const seedLay = m.layer || layer;
+      const li = seedLay ? C.layerIndex(seedLay) : -1;
+      if (li >= 0) seedAt(li, li);
+      else seedAt(0, 127);
+      for (let head = 0; head < q.length; head++) {
+        const rec = W.owners[q[head]];
+        for (let f = rec.first; f < rec.first + rec.count; f++) {
+          if (W.net[f] !== nid || (W.dead[f] & 3)) continue;
+          const fLo = W.lo[f], fHi = W.hi[f], fR = W.r[f];
+          let ax, ay, bx, by, rad;
+          if (W.kind[f] === 0) {
+            ax = W.ax[f]; ay = W.ay[f]; bx = W.bx[f]; by = W.by[f];
+            rad = fR + tol;
+          } else {
+            ax = (W.x0[f] + W.x1[f]) / 2; ay = (W.y0[f] + W.y1[f]) / 2;
+            bx = ax; by = ay;
+            rad = Math.hypot(W.x1[f] - W.x0[f], W.y1[f] - W.y0[f]) / 2 + tol;
           }
-          for (const t of tracks) if (!seenT.has(t) && onTrack(cur.at, cur.layer, t, cur.r + 1e-4)) { seenT.add(t); q.push({kind: "track", t}); }
-        } else if (cur.kind === "via") {
-          const ve = cur.ve;
-          for (const p of pads) if ((!p.layer || onLayer(ve, p.layer)) && dist(ve.at, p.at) <= p.r + ve.r + 1e-4) notePad(p);
-          for (const v of vias) if (!seenV.has(v)) {
-            const ve2 = viaEnd(v);
-            if (dist(ve.at, ve2.at) <= ve.r + ve2.r + 1e-4) { seenV.add(v); q.push({kind: "via", ve: ve2}); }
+          const cnt = C.candidates(W, ax, ay, bx, by, rad, fLo, fHi);
+          for (let i = 0; i < cnt; i++) {
+            const g = W.qb[i], ow2 = W.own[g];
+            if (ow2 < 0 || seenO.has(ow2) || W.net[g] !== nid) continue;
+            if (W.x0[g] > W.x1[f] + tol || W.x1[g] < W.x0[f] - tol || W.y0[g] > W.y1[f] + tol || W.y1[g] < W.y0[f] - tol) continue;
+            let touch = false;
+            if (W.kind[f] === 0) {
+              touch = C.fdist(W, g, ax, ay, bx, by) <= fR + tol;
+            } else if (W.kind[g] === 0) {
+              touch = C.fdist(W, f, W.ax[g], W.ay[g], W.bx[g], W.by[g]) <= W.r[g] + tol;
+            } else {
+              const o = W.poff[f], mLen = W.plen[f], pv = W.pv;
+              for (let e = 0; e < mLen && !touch; e++) {
+                const e2 = e + 1 === mLen ? 0 : e + 1;
+                if (C.fdist(W, g, pv[o + 2 * e], pv[o + 2 * e + 1], pv[o + 2 * e2], pv[o + 2 * e2 + 1]) <= fR + tol) touch = true;
+              }
+              if (!touch && W.plen[g] > 0) {
+                const og = W.poff[g];
+                if (C.fdist(W, f, pv[og], pv[og + 1], pv[og], pv[og + 1]) <= W.r[g] + tol) touch = true;
+              }
+            }
+            if (touch) noteOwner(ow2);
           }
-          for (const t of tracks) if (!seenT.has(t) && onLayer(ve, t.layer) && onTrack(ve.at, t.layer, t, ve.r + 1e-4)) { seenT.add(t); q.push({kind: "track", t}); }
-        } else {
-          const t = cur.t;
-          for (const p of pads) if (onLayer(p, t.layer) && onTrack(p.at, t.layer, t, p.r + 1e-4)) notePad(p);
-          for (const v of vias) if (!seenV.has(v)) {
-            const ve = viaEnd(v);
-            if (onLayer(ve, t.layer) && onTrack(ve.at, t.layer, t, ve.r + 1e-4)) { seenV.add(v); q.push({kind: "via", ve}); }
-          }
-          for (const t2 of tracks) if (!seenT.has(t2) && trackTouchesTrack(t, t2)) { seenT.add(t2); q.push({kind: "track", t: t2}); }
         }
       }
       if (found.size <= 1) return [...found.keys()];
@@ -1155,11 +1179,11 @@ globalThis.AtriumBusRoute = (() => {
       toggleNeck() {
         const L = leg();
         if (!L.frozen) {
-          const prevWidths = L.cfg?.widths?.slice();
+          const prevLeg = st.legs[st.legs.length - 2];
           L.neck = !L.neck;
           if (L.cfg) L.cfg = cfgFor(L.cfg.order, L.neck, L.layer);
-          if (!L.neck && st.legs.length > 1 && prevWidths) L.preWidths = prevWidths;
-          else if (L.neck) delete L.preWidths;
+          if (!L.neck && prevLeg?.neck && prevLeg.cfg?.widths) L.preWidths = prevLeg.cfg.widths.slice();
+          else delete L.preWidths;
           st.last = null;
           if (st.legs.length > 1) st.clicks.push({kind: "neck"});
           return L.neck;
@@ -1172,7 +1196,7 @@ globalThis.AtriumBusRoute = (() => {
         nl.neck = neck; nl.fixedOrder = true; nl.fixedU = L.gather ? octant(...dirOf(L.spine)) : null;
         if (!neck) nl.preWidths = L.cfg.widths.slice();
         st.clicks.push({kind: "neck"});
-        st.legs.push(nl); st.last = null;
+        st.legs.push(nl); st.last = null; prevCache = null;
         return neck;
       },
       cycleViaPattern(step = 1) { st.pattern = PATTERNS[(PATTERNS.indexOf(st.pattern) + PATTERNS.length + step) % PATTERNS.length]; return st.pattern; },
@@ -1203,16 +1227,17 @@ globalThis.AtriumBusRoute = (() => {
         const denied = nets.find(n => !rules.allowsLayer(n, next));
         if (denied) return {ok: false, message: "Layer " + next + " is not allowed for routing (" + denied + ")."};
         const v = style && finite(style.diameter) ? {...style, drill: finite(style.drill) ? style.drill : st.via.drill} : st.via;
-        const span = C.viaSpan(board, L0.layer, next), parts = spanParts(span, v);
-        if (!parts.every(pt => rules.via(nets, pt.v, undefined, [pt.lo, pt.hi]).legal)) {
+        const span = C.viaSpan(board, L0.layer, next), parts = C.viaParts(span, v);
+        if (!C.viaFitsSpan(rules, nets, v, undefined, span)) {
           return {ok: false, message: "No shared via of this diameter and drill meets the member nets' design rules."};
         }
-        const preSnap = snapshot(), preUndoLen = st.undo.length, preLast = st.last;
+        const preSnap = snapshot(), preUndoLen = st.undo.length;
         const rollback = message => {
           st.undo.length = preUndoLen;
           restore(preSnap);
           restoreScene();
-          st.last = preLast;
+          st.last = null;
+          if (st.cursor) st.last = compute(st.cursor);
           return {ok: false, message};
         };
         if (st.last && st.last.spine && st.last.spine.length > 1) api.click();
@@ -1221,14 +1246,15 @@ globalThis.AtriumBusRoute = (() => {
         const d0 = dirOf(L.spine), oct = octant(...d0), u = dist(d0, oct) < 1e-6 ? oct : d0;
         const nrm = [-u[1], u[0]], E = L.spine[L.spine.length - 1], cfg = L.cfg, order = cfg.order, n = order.length;
         const nextCfg = cfgFor(order, L.neck, next);
-        const allLayers = R.copperLayers ? R.copperLayers(board, defs) : [L.layer, next];
-        const layersOf = (lo, hi) => {
-          const list = allLayers.filter(lay => { const li = C.layerIndex(lay); return li >= lo && li <= hi; });
-          return list.length ? list : [L.layer, next];
-        };
-        const spanLayers = [...new Set([L.layer, next, ...layersOf(span.lo, span.hi)])];
-        const maxClr = (a, b, lays = spanLayers) => Math.max(...lays.map(lay => rules.clearance(a, b, lay)));
-        const vgap = Math.max(...nets.map((a, i) => Math.max(...nets.map((b, j) => i === j ? 0 : maxClr(a, b)))));
+        let vgap = 0;
+        for (let i = 0; i < nets.length; i++) {
+          for (let j = i + 1; j < nets.length; j++) {
+            for (const ptA of parts) for (const ptB of parts) {
+              const g = C.viaPairClearance(board, defs, rules, nets[i], nets[j], ptA, ptB, E);
+              if (g > vgap) vgap = g;
+            }
+          }
+        }
         const wmax = Math.max(...cfg.widths, ...nextCfg.widths);
         const maxDia = Math.max(...parts.map(pt => pt.diameter));
         const curLi = C.layerIndex(L.layer), nextLi = C.layerIndex(next);
@@ -1248,7 +1274,6 @@ globalThis.AtriumBusRoute = (() => {
           const starts = nets.map((_, k) => ({at: at(pos[k][0], pos[k][1] + shift), r: curDia / 2}));
           return {starts, g: gather(starts, lanesBack, cfg.widths, gapOf(L.layer), back, {c: 0, origin: E})};
         };
-        const existingViaParts = st.vias.flatMap(ev => viaParts(ev).map(ep => ({...ep, x: ev.x, y: ev.y, net: ev.net})));
         const prevLegs = st.legs.slice(0, -1).filter(lg => lg.lines?.length);
         const D0 = trial(0).g.D;
         let shift = D0, placed = null;
@@ -1268,7 +1293,7 @@ globalThis.AtriumBusRoute = (() => {
                 if (box[2] + r + scMax < sAt[0] || sAt[0] + r + scMax < box[0] || box[3] + r + scMax < sAt[1] || sAt[1] + r + scMax < box[1]) continue;
                 const gap = viaTrackGap(nets[k], pt.diameter, sAt, pt.lo, pt.hi, m.net, m.layer, w, box);
                 const need = Math.max(0, r + hr + gap - 1e-6);
-                if (pt2(sAt[0], sAt[1], a[0], a[1], b[0], b[1]) < need * need) return true;
+                if (C.pt2(sAt[0], sAt[1], a[0], a[1], b[0], b[1]) < need * need) return true;
               }
             }
           }
@@ -1278,26 +1303,19 @@ globalThis.AtriumBusRoute = (() => {
           const t = trial(shift);
           const okVias = t.starts.every((s, k) => {
             if (!rules.allowsLayer(nets[k], next, s.at)) return false;
-            return parts.every(pt => {
-              if (!rules.via(nets[k], pt.v, s.at, [pt.lo, pt.hi]).legal) return false;
-              if (!C.viaClear(W, rules, netIdOf(k), nets[k], s.at, pt.diameter / 2, pt.lo, pt.hi, st.mode === "ignore")) return false;
-              const ptLayers = layersOf(pt.lo, pt.hi);
-              for (let j = 0; j < t.starts.length; j++) {
-                if (j === k) continue;
-                if (dist(s.at, t.starts[j].at) < pt.diameter + maxClr(nets[k], nets[j], ptLayers) - 1e-9) return false;
+            if (!C.viaFitsSpan(rules, nets[k], v, s.at, span)) return false;
+            if (!C.viaSpanClear(W, rules, netIdOf(k), nets[k], s.at, v, span, st.mode === "ignore")) return false;
+            for (let j = 0; j < t.starts.length; j++) {
+              if (j === k) continue;
+              const sj = t.starts[j], d = dist(s.at, sj.at);
+              for (const ptA of parts) for (const ptB of parts) {
+                if (Math.max(ptA.lo, ptB.lo) > Math.min(ptA.hi, ptB.hi)) continue;
+                const clr = C.viaPairClearance(board, defs, rules, nets[k], nets[j], {...ptA, x: s.at[0], y: s.at[1]}, {...ptB, x: sj.at[0], y: sj.at[1]}, s.at);
+                if (d < ptA.diameter / 2 + ptB.diameter / 2 + clr - 1e-9) return false;
               }
-              if (st.mode !== "ignore") {
-                for (const ep of existingViaParts) {
-                  const ovLo = Math.max(pt.lo, ep.lo), ovHi = Math.min(pt.hi, ep.hi);
-                  if (ovLo > ovHi) continue;
-                  const need = ep.net === nets[k]
-                    ? Math.max(pt.diameter, ep.diameter) - 1e-9
-                    : pt.diameter / 2 + ep.diameter / 2 + maxClr(nets[k], ep.net, layersOf(ovLo, ovHi)) - 1e-6;
-                  if (dist(s.at, [ep.x, ep.y]) < need) return false;
-                }
-              }
-              return true;
-            });
+            }
+            if (st.mode !== "ignore" && !C.viaClearsOwnVias(board, defs, rules, nets[k], s.at, v, span, st.vias)) return false;
+            return true;
           });
           if (!okVias) continue;
           // Tails: reversed spread paths, extended along the ribbon if the vias were moved further out.
@@ -1318,12 +1336,11 @@ globalThis.AtriumBusRoute = (() => {
         st.undo.push(snapshot());
         L.tails = placed.tails;
         L.lines = placed.spliced;
-        placed.t.starts.forEach((s, k) => st.vias.push({x: s.at[0], y: s.at[1], diameter: v.diameter, drill: v.drill, lo: span.lo, hi: span.hi, fromLayer: span.fromLayer, toLayer: span.toLayer, net: nets[k],
-          ...span.parts ? {parts: span.parts.map(p => ({...p, ...(p.extra ? {extra: {...p.extra}} : {})}))} : {}, ...span.extra ? {extra: {...span.extra}} : {}}));
+        placed.t.starts.forEach((s, k) => st.vias.push(C.makeViaRecord(s.at, v, span, nets[k])));
         const nextStarts = placed.t.starts.map(s => ({at: s.at.slice(), r: nextDia / 2}));
         const nl = newLeg(next, nextStarts, nextCfg);
         nl.neck = L.neck; nl.fixedOrder = true; nl.fixedU = C.baseCorner(st.corner) === "any" ? u : octant(...u);
-        st.legs.push(nl); st.last = null; ctxCache.clear();
+        st.legs.push(nl); st.last = null; ctxCache.clear(); prevCache = null;
         st.clicks.push({kind: "layer", layer: next, pattern: st.pattern, via: {...v}});
         if (st.cursor) st.last = compute(st.cursor);
         return {ok: true, layer: next, vias: placed.t.starts.length, pattern: st.pattern, message: PATTERN_NAMES[st.pattern] + " · " + placed.t.starts.length + " vias · " + next};
@@ -1403,7 +1420,7 @@ globalThis.AtriumBusRoute = (() => {
           st.legs.push(nl);
           const nx = padsOn(more[0]);
           st.dests = nx ? nx.map(e => ({at: e.at})) : null;
-          st.last = null; ctxCache.clear();
+          st.last = null; ctxCache.clear(); prevCache = null;
           if (st.cursor) st.last = compute(st.cursor);
           result(st.last);
           const nextRef = board.items.find(i => i.id === more[0])?.ref;
@@ -1421,8 +1438,12 @@ globalThis.AtriumBusRoute = (() => {
       setWidth(w) { if (finite(w) && w > 0 && !leg().frozen && st.legs.length === 1) { st.width = w; st.last = null; } return st.width; },
       setVia(vv) { if (vv && finite(vv.diameter) && vv.diameter > 0) st.via = {diameter: vv.diameter, drill: finite(vv.drill) ? vv.drill : vv.diameter / 2}; return {...st.via}; },
       setArcRadius(r) { st.arcRadius = finite(r) && r > 0 ? r : null; st.last = null; return st.arcRadius; },
-      presets() { return R.presets(board, nets[0], leg().layer, {rules:o.rules,project:o.project,nets}); },
-      nextVia(step = 1) { const list = api.presets().vias; if (!list.length) return {...st.via}; let i = list.findIndex(x => Math.abs(x.diameter - st.via.diameter) < 1e-9); i = (i + step + list.length) % list.length; return api.setVia(list[i]); },
+      presets() { return R.presets(board, nets[0], leg().layer, {defs, rules: o.rules, project: o.project, nets}); },
+      nextWidth(step = 1) {
+        const L = leg(), cur = st.width ?? (L.cfg ? Math.max(...L.cfg.widths) : rules.width(nets[0], L.layer).preferred);
+        return api.setWidth(C.cycleWidthPreset(api.presets().widths, cur, step));
+      },
+      nextVia(step = 1) { const list = api.presets().vias; if (!list.length) return {...st.via}; return api.setVia(C.cycleViaPreset(list, st.via, step)); },
       // Bus keys (editor action bus-key): N neck, V via pattern, / reverse order.
       key(k) {
         if (k === "neck") return {neck: api.toggleNeck(), message: leg().neck ? "Bus necked down to the minimum width and gap" : "Bus spread back to the preferred width and gap"};
@@ -1440,19 +1461,9 @@ globalThis.AtriumBusRoute = (() => {
           const pts = C.simplify(part.pts).map(q => [r6(q[0]), r6(q[1])]);
           if (pts.length >= 2 && plen(pts) > 1e-6) { const t = {id: idOf(), kind: "track", points: pts, width: part.width, layer: m.layer, net: m.net}; add.push(t); (hops[L.hop || 0] ||= []).push(t.id); }
         }
-        for (const v of st.vias) for (const part of v.parts || [v]) {
-          const via = {id: idOf(), kind: "via", x: r6(v.x), y: r6(v.y), diameter: v.diameter, drill: v.drill, layer: "Multi", net: v.net};
-          if (part.fromLayer) { via.fromLayer = part.fromLayer; via.toLayer = part.toLayer; }
-          if (part.extra) Object.assign(via, part.extra);
-          add.push(via);
-        }
-        const modify = [];
-        for (const [ow, g] of st.base) {
-          const rec = W.owners[ow];
-          if (g.kind === "track") modify.push({id: rec.id, points: g.points.map(q => [r6(q[0]), r6(q[1])])});
-          else modify.push({id: rec.id, x: r6(g.x), y: r6(g.y)});
-        }
-        W.scene.reset();
+        for (const v of st.vias) add.push(...C.viaItems(v, idOf, v.net));
+        const modify = add.length ? C.sceneModifications(W, st.base) : [];
+        if (!opt?.keepScene) W.scene.reset();
         unswapWorld();
         const rows = readout(null);
         const longest = Math.max(...rows.map(x => x.length));
@@ -1462,7 +1473,7 @@ globalThis.AtriumBusRoute = (() => {
         if (st.swaps.length) plan.beforeApply = (project, doc, defs2) => { const PS = globalThis.AtriumPinSwap; if (PS?.applyPlans) PS.applyPlans(project, doc, defs2, st.swaps); else applySwapsToBoard(doc, st.swaps); };
         return plan;
       },
-      cancel() { unswapWorld(); W.scene.reset(); st.last = null; st.legs.length = 1; Object.assign(st.legs[0], {frozen: false, spine: [], lines: null, tails: null}); st.vias.length = 0; st.base = new Map(); st.undo.length = 0; st.done = false; st.swaps = []; },
+      cancel() { unswapWorld(); W.scene.reset(); st.last = null; st.legs.length = 1; Object.assign(st.legs[0], {frozen: false, spine: [], lines: null, tails: null}); st.vias.length = 0; st.base = new Map(); st.undo.length = 0; st.done = false; st.swaps = []; prevCache = null; },
       world: W
     };
     if (o.cursor) api.move(o.cursor);
@@ -1687,6 +1698,8 @@ globalThis.AtriumBusRoute = (() => {
       for (let round = 0; round < 5; round++) {
         const cur = sc.measure(work, workProject), top = Math.max(sc.h == null ? grp.target ?? 0 : o.hopTargets?.[sc.h] ?? 0, ...cur.map(x => x.length));
         if (!cur.some(x => top - x.length > grp.tolerance / 2)) break;
+        const W = R.world(work, defs, {project: workProject, rules: o.rules});
+        const workById = new Map(work.items.map(i => [i.id, i]));
         let best = null, longestRun = 0;
         for (const minLen of [4, 2, 1.2]) {
           const zs = zones(work, nets, minLen, sc.keep).slice(0, 6);
@@ -1704,20 +1717,33 @@ globalThis.AtriumBusRoute = (() => {
               const mid = forward ? g.lines[sg.k] : g.lines[sg.k].slice().reverse();
               return {id: t.id, points: C.simplify([...t.points.slice(0, sg.i), ...mid, ...t.points.slice(sg.i)]).map(q => [r6(q[0]), r6(q[1])])};
             });
-            // Exact clearance of every rebuilt member against the board with the rebuilt bus.
-            const sh = withShadow(work, work.items.map(i => i.kind === "track" ? {...i} : i), workProject);
-            const copy = sh.board, byId = new Map(copy.items.map(i => [i.id, i]));
-            for (const m of mods) byId.get(m.id).points = m.points;
-            const W = R.world(copy, defs, {project: sh.project, rules: o.rules});
-            if (!mods.every(m => R.check(W, rules, byId.get(m.id)).ok)) continue;
-            best = {spread, mods, copy, copyProject: sh.project, zone: {layer: z.layer, hop: sc.h, from: r6(g.s0), to: r6(g.s1), bumps: g.bumps, amplitudes: g.A.map(r6)}};
+            // Exact clearance of every rebuilt member against the board with the rebuilt bus (reusing W.scene).
+            let ok = true;
+            try {
+              W.scene.reset();
+              const checkLines = [];
+              for (const m of mods) {
+                const t = workById.get(m.id), ow = W.ownerById.get(m.id);
+                if (!t || ow == null) { ok = false; break; }
+                W.scene.set(ow, {kind: "track", points: m.points, width: t.width, layer: t.layer, net: W.owners[ow].net});
+                checkLines.push({points: m.points, width: t.width, layer: t.layer, net: t.net, selfOwner: ow});
+              }
+              if (ok) for (const cl of checkLines) if (!R.check(W, rules, cl).ok) { ok = false; break; }
+            } finally {
+              W.scene.reset();
+            }
+            if (!ok) continue;
+            best = {spread, mods, zone: {layer: z.layer, hop: sc.h, from: r6(g.s0), to: r6(g.s1), bumps: g.bumps, amplitudes: g.A.map(r6)}};
             if (spread <= grp.tolerance / 4) break;
           }
           if (best) break;
         }
         if (!best) { notes.push((sc.h != null ? "hop " + (sc.h + 1) + ": " : "") + (longestRun ? "no clean tuning zone (longest parallel run " + longestRun.toFixed(1) + " mm)" : "no straight parallel run of 1.2 mm or more")); break; }
+        const sh = C.shadowBoard(work, work.items.map(i => i.kind === "track" ? {...i} : i), workProject);
+        const byId = new Map(sh.board.items.map(i => [i.id, i]));
+        for (const m of best.mods) byId.get(m.id).points = m.points;
         for (const m of best.mods) byMod.set(m.id, m);
-        zonesUsed.push(best.zone); work = best.copy; workProject = best.copyProject;
+        zonesUsed.push(best.zone); work = sh.board; workProject = sh.project;
       }
       if (sc.h != null) {
         const m = sc.measure(work, workProject);
@@ -1733,7 +1759,7 @@ globalThis.AtriumBusRoute = (() => {
     let fixed = [], failed = [];
     const shadowItems = board.items.map(i => i.kind === "track" ? {...i} : i), sById = new Map(shadowItems.map(i => [i.id, i]));
     for (const m of modify) sById.get(m.id).points = m.points;
-    const sh0 = withShadow(board, shadowItems, o.project);
+    const sh0 = C.shadowBoard(board, shadowItems, o.project);
     const shadow0 = sh0.board;
     const mid = measureNets(shadow0, defs, nets, {project: sh0.project, rules: o.rules});
     const target = grp.target != null ? Math.max(grp.target, ...mid.map(x => x.length)) : Math.max(...mid.map(x => x.length));
@@ -1741,7 +1767,7 @@ globalThis.AtriumBusRoute = (() => {
       const name = "__bus__" + nets.length;
       const store = board.lengthTuning && typeof board.lengthTuning === "object" ? board.lengthTuning : {version: 1, groups: [], targets: {}};
       const lt = {...store, groups: [...(store.groups || []).filter(g => g.name !== name), {name, members: nets.slice(), tolerance: grp.tolerance, target}], targets: {...(store.targets || {}), ["group:" + name]: target}};
-      const sh1 = withShadow(shadow0, shadow0.items, sh0.project, {lengthTuning: lt});
+      const sh1 = C.shadowBoard(shadow0, shadow0.items, sh0.project, {lengthTuning: lt});
       const r = Lm.autoTune(sh1.board, defs, {keys: ["group:" + name], tolerance: Math.min(grp.tolerance / 4, 0.02), style: o.style, gap: o.gap, project: sh1.project, rules: o.rules});
       fixed = r.fixed; failed = r.failed;
       const byMod = new Map(modify.map(m => [m.id, m]));
@@ -1750,7 +1776,7 @@ globalThis.AtriumBusRoute = (() => {
     }
     const afterItems = board.items.map(i => i.kind === "track" ? {...i} : i), byId = new Map(afterItems.map(i => [i.id, i]));
     for (const m of modify) { const t = byId.get(m.id); if (t) t.points = m.points; }
-    const shAfter = withShadow(board, afterItems, o.project);
+    const shAfter = C.shadowBoard(board, afterItems, o.project);
     const after = measureNets(shAfter.board, defs, nets, {project: shAfter.project, rules: o.rules});
     const tgt = grp.target != null ? Math.max(grp.target, ...after.map(x => x.length)) : Math.max(...after.map(x => x.length));
     const within = hopSets ? hopReport.every(h => h.ok) : after.every(x => !x.unrouted && Math.abs(x.length - tgt) <= grp.tolerance + 1e-6);
@@ -1841,7 +1867,7 @@ globalThis.AtriumBusRoute = (() => {
     const plan = s.commit({makeId: o.makeId});
     let tune = null;
     if (o.tune) {
-      const sh = withShadow(board, JSON.parse(JSON.stringify(board.items)), o.project);
+      const sh = RT().core.shadowBoard(board, JSON.parse(JSON.stringify(board.items)), o.project);
       const copy = sh.board;
       if (plan.swaps?.length) applySwapsToBoard(copy, plan.swaps);
       RT().apply(copy, plan);
@@ -1858,6 +1884,23 @@ globalThis.AtriumBusRoute = (() => {
 
   // ---------------------------------------------------------------- editor
   let host = null, lastNets = null, tunePreview = null, tuneBanner = null, tuneDoc = null, offTuneKey = null, offRenderer = null, hintShown = false;
+  function uiBtn(text, onClick, opts = {}) {
+    if (globalThis.AtriumUI?.nativeButton) {
+      return globalThis.AtriumUI.nativeButton(text, onClick, opts.cls, opts.title, {
+        variant: opts.variant, size: opts.size, disabled: opts.disabled
+      });
+    }
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = opts.cls ? "ui-button " + opts.cls : "ui-button";
+    if (opts.variant) b.dataset.variant = opts.variant;
+    if (opts.size) b.dataset.size = opts.size;
+    if (text != null) b.textContent = text;
+    if (opts.title) b.title = opts.title;
+    if (opts.disabled) b.disabled = true;
+    if (onClick) b.onclick = onClick;
+    return b;
+  }
   function clearTunePreview() {
     if (tuneBanner) { tuneBanner.remove(); tuneBanner = null; }
     if (offTuneKey && typeof window !== "undefined") { window.removeEventListener("keydown", offTuneKey, true); offTuneKey = null; }
@@ -1885,7 +1928,7 @@ globalThis.AtriumBusRoute = (() => {
       if (key) box.append(" · ", hint(key), label);
     }
     box.append(" · Ctrl+click reaches the next load or finishes · ", hint("Escape"), " ends.");
-    const x = document.createElement("button"); x.type = "button"; x.className = "ui-button"; x.dataset.size = "sm"; x.textContent = "Got it"; x.onclick = e => { e.stopPropagation(); box.remove(); };
+    const x = uiBtn("Got it", e => { e.stopPropagation(); box.remove(); }, {size: "sm"});
     box.append(x); anchor.after(box);
     setTimeout(() => box.remove(), 20000);
   }
@@ -2061,14 +2104,13 @@ globalThis.AtriumBusRoute = (() => {
       const li = document.createElement("li"); li.append(document.createTextNode(n));
       for (const [txt, d] of [["↑", -1], ["↓", 1]]) {
         const nextOrder = moveInOrder(order, i, d, ordPairs);
-        const bt = document.createElement("button"); bt.type = "button"; bt.className = "ui-button"; bt.dataset.size = "sm"; bt.textContent = txt;
-        bt.title = d < 0 ? "Move up" : "Move down"; bt.disabled = !can || !nextOrder;
-        bt.onclick = () => { if (!nextOrder) return; s.setOrder(nextOrder); s.refresh(); host.redraw?.(); panelSync(true); };
+        const bt = uiBtn(txt, () => { if (!nextOrder) return; s.setOrder(nextOrder); s.refresh(); host.redraw?.(); panelSync(true); },
+          {size: "sm", title: d < 0 ? "Move up" : "Move down", disabled: !can || !nextOrder});
         li.append(bt);
       }
       ol.append(li);
     });
-    const rev = document.createElement("button"); rev.type = "button"; rev.className = "ui-button"; rev.dataset.size = "sm"; rev.textContent = "Reverse order"; rev.disabled = !can; rev.onclick = () => busKey("reverse");
+    const rev = uiBtn("Reverse order", () => busKey("reverse"), {size: "sm", disabled: !can});
     const reverseKey = busShortcut("reverse");
     if (reverseKey) {
       const badge = AtriumShortcut.render(reverseKey, {variant:"inline"}); badge.setAttribute("aria-hidden", "true");
@@ -2102,14 +2144,19 @@ globalThis.AtriumBusRoute = (() => {
   }
   function partCenter(d, defs, partId, nets) {
     if (!partId) return null;
-    const pts = [];
-    for (const n of nets) {
-      const e = endpoints(d, defs, n).find(x => x.part === partId);
-      if (e) pts.push(e.at);
+    const part = d.items.find(i => i.id === partId);
+    if (!part) return null;
+    const def = defs?.get ? defs.get(part.def) : defs?.[part.def];
+    const pads = def?.footprint?.pads || [], pinNets = part.pinNets || {}, netSet = new Set(nets), seen = new Set(), pts = [];
+    for (const pad of pads) {
+      if (pad.holeOnly) continue;
+      const n = pinNets[String(pad.number)];
+      if (!n || !netSet.has(n) || seen.has(n)) continue;
+      seen.add(n);
+      pts.push(AtriumPCBAppearance.padCenter(pad, part));
     }
     if (pts.length) return [pts.reduce((s, q) => s + q[0], 0) / pts.length, pts.reduce((s, q) => s + q[1], 0) / pts.length];
-    const p = d.items.find(i => i.id === partId);
-    return p && finite(p.x) && finite(p.y) ? [p.x, p.y] : null;
+    return finite(part.x) && finite(part.y) ? [part.x, part.y] : null;
   }
   // Fast signature of the bus's tracked parts (transform + pinNets for the bus nets) and fixed non-part starts.
   function padSig(d, rec, partMap) {
@@ -2127,7 +2174,7 @@ globalThis.AtriumBusRoute = (() => {
   }
   function reroutePlan(d, defs, rec, opts = {}) {
     const members = rec.members.map(m => ({...m, at: padNow(d, defs, m)}));
-    const sh = withShadow(d, d.items.filter(i => !rec.ids.includes(i.id)), opts?.project ?? host?.project?.());
+    const sh = RT().core.shadowBoard(d, d.items.filter(i => !rec.ids.includes(i.id)), opts?.project ?? host?.project?.());
     const without = sh.board;
     const visitSteps = (rec.clicks || []).filter(c => c.kind === "visit"), lastVisit = visitSteps[visitSteps.length - 1];
     const events = (rec.clicks || []).map(c => {
@@ -2161,10 +2208,19 @@ globalThis.AtriumBusRoute = (() => {
   function watchMoves() {
     const d = host?.doc?.(), list = d && routes.get(d);
     if (!list?.length || typeof document === "undefined") return;
-    const itemIds = new Set(), partMap = new Map();
-    for (const it of d.items) { itemIds.add(it.id); if (it.kind === "part") partMap.set(it.id, it); }
+    const wantIds = new Set(), wantParts = new Set();
     for (const rec of list) {
-      if (!rec.ids.some(id => itemIds.has(id))) continue;
+      for (const id of rec.ids) wantIds.add(id);
+      for (const m of rec.members) if (m.part) wantParts.add(m.part);
+      for (const id of rec.loadParts || []) if (id) wantParts.add(id);
+    }
+    const liveIds = new Set(), partMap = new Map();
+    for (const it of d.items) {
+      if (wantIds.has(it.id)) liveIds.add(it.id);
+      if (it.kind === "part" && wantParts.has(it.id)) partMap.set(it.id, it);
+    }
+    for (const rec of list) {
+      if (!rec.ids.some(id => liveIds.has(id))) continue;
       const sig = padSig(d, rec, partMap);
       // The first look after the commit (whose pin swaps change pad nets) sets the reference.
       if (rec.sig == null) { rec.sig = sig; continue; }
@@ -2173,8 +2229,8 @@ globalThis.AtriumBusRoute = (() => {
       offered = offerKey;
       const anchor = document.getElementById("status"); if (!anchor) return;
       const box = document.createElement("span"); box.className = "ui-notice bus-route-hint"; box.dataset.tone = "info"; box.setAttribute("role", "status");
-      const b = (t, fn, cls) => { const x = document.createElement("button"); x.type = "button"; x.textContent = t; x.className = "ui-button"; x.dataset.size = "sm"; if (cls) { x.classList.add(cls); x.dataset.variant = "primary"; } x.onclick = e => { e.stopPropagation(); box.remove(); fn(); }; return x; };
-      box.append(document.createTextNode("Parts of bus " + rec.name + " moved. "), b("Re-route bus", () => { offered = ""; reroute(rec.ids[0]); }, "is-primary"), b("Keep", () => { rec.sig = sig; offered = ""; watchMoves(); }));
+      const b = (t, fn, variant) => uiBtn(t, e => { e.stopPropagation(); box.remove(); fn(); }, {size: "sm", variant});
+      box.append(document.createTextNode("Parts of bus " + rec.name + " moved. "), b("Re-route bus", () => { offered = ""; reroute(rec.ids[0]); }, "primary"), b("Keep", () => { rec.sig = sig; offered = ""; watchMoves(); }));
       anchor.after(box); setTimeout(() => { box.remove(); if (offered === offerKey) offered = ""; }, 30000);
       return;
     }
@@ -2225,11 +2281,9 @@ globalThis.AtriumBusRoute = (() => {
         ol.replaceChildren(...nets.map((n, i) => {
           const li = document.createElement("li"); li.textContent = n;
           const upOrder = moveInOrder(nets, i, -1, ordPairs);
-          const up = document.createElement("button"); up.type = "button"; up.className = "ui-button"; up.dataset.size = "sm"; up.textContent = "↑"; up.title = "Move up"; up.disabled = !upOrder;
-          up.onclick = () => { if (!upOrder) return; nets = upOrder; render(); };
+          const up = uiBtn("↑", () => { if (!upOrder) return; nets = upOrder; render(); }, {size: "sm", title: "Move up", disabled: !upOrder});
           const dnOrder = moveInOrder(nets, i, 1, ordPairs);
-          const dn = document.createElement("button"); dn.type = "button"; dn.className = "ui-button"; dn.dataset.size = "sm"; dn.textContent = "↓"; dn.title = "Move down"; dn.disabled = !dnOrder;
-          dn.onclick = () => { if (!dnOrder) return; nets = dnOrder; render(); };
+          const dn = uiBtn("↓", () => { if (!dnOrder) return; nets = dnOrder; render(); }, {size: "sm", title: "Move down", disabled: !dnOrder});
           li.append(up, dn); return li;
         }));
       };
@@ -2247,11 +2301,9 @@ globalThis.AtriumBusRoute = (() => {
       ol.addEventListener("click", () => { manual = true; });
       sel.onchange = refresh; q.oninput = refresh;
       const row = document.createElement("div"); row.className = "dialog-actions work-actions ui-dialog-actions";
-      const go = document.createElement("button"); go.type = "button"; go.className = "ui-button"; go.dataset.variant = "primary"; go.textContent = "Start";
-      const cancel = document.createElement("button"); cancel.type = "button"; cancel.className = "ui-button"; cancel.textContent = "Cancel";
       const done = v => { dlg.close(); dlg.remove(); resolve(v); };
-      go.onclick = () => nets.length >= 2 ? done({nets: nets.slice(), order: manual ? nets.slice() : null}) : (msg.textContent = "Choose two or more nets.");
-      cancel.onclick = () => done(null);
+      const go = uiBtn("Start", () => nets.length >= 2 ? done({nets: nets.slice(), order: manual ? nets.slice() : null}) : (msg.textContent = "Choose two or more nets."), {variant: "primary"});
+      const cancel = uiBtn("Cancel", () => done(null));
       dlg.addEventListener("cancel", e => { e.preventDefault(); done(null); });
       row.append(cancel, go);
       dlg.append(h, sel, q, ol, msg, row);
@@ -2297,12 +2349,12 @@ globalThis.AtriumBusRoute = (() => {
     const discard = () => { clearTunePreview(); host.info("Tuning discarded."); };
     if (typeof document === "undefined" || !document.getElementById("status")) { accept(); return; }
     const box = document.createElement("span"); box.className = "ui-notice bus-route-hint"; box.dataset.tone = "info"; box.setAttribute("role", "status");
-    const b = (t, fn, cls) => { const x = document.createElement("button"); x.type = "button"; x.textContent = t; x.className = "ui-button"; x.dataset.size = "sm"; if (cls) { x.classList.add(cls); x.dataset.variant = "primary"; } x.onclick = e => { e.stopPropagation(); fn(); }; return x; };
-    box.append(document.createTextNode(summary + ". "), b("Accept", accept, "is-primary"), b("Discard", discard));
+    const b = (t, fn, variant) => uiBtn(t, e => { e.stopPropagation(); fn(); }, {size: "sm", variant});
+    box.append(document.createTextNode(summary + ". "), b("Accept", accept, "primary"), b("Discard", discard));
     tuneBanner = box;
     document.getElementById("status").after(box);
     if (typeof window !== "undefined") {
-      offTuneKey = e => { if (e.key === "Escape") { e.preventDefault?.(); discard(); } };
+      offTuneKey = e => { if (e.key === "Escape") { e.preventDefault?.(); e.stopPropagation?.(); discard(); } };
       window.addEventListener("keydown", offTuneKey, true);
     }
     host.info(summary + " (preview).");

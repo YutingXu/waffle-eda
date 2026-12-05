@@ -69,7 +69,7 @@ globalThis.AtriumNetIntent=(()=>{
       if(!t||!j&&(t.k!=="w"||x.length===1))return false;
       if(t.k==="s")return t.v!=="lead";
       if(t.k!=="w"||!(x in POL))return false;
-      if(x==="T"||x==="C")return t.raw!==x;
+      if(x==="T"||x==="C")return t.raw!==x||!(j>0&&x==="C"&&ok(j-1,true))&&T.slice(0,j).some(y=>y.k==="w"&&(y.t==="DQS"||CLOCK.has(y.t)||/CLK$|^(?:LP)?DDR/.test(y.t)));
       if(x==="H"||x==="L")return protocol==="CAN";
       if(x==="A"||x==="B")return /^(?:RS485|RS422|PROFIBUS)$/.test(protocol);
       if(x==="M")return T.slice(0,j).some(y=>IN.test(y.t));

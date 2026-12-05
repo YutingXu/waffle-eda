@@ -139,6 +139,10 @@ globalThis.AtriumSignals = (() => {
     for (const d of project?.documents || []) if (d && typeof d === "object") owners.set(d, project);
     return project;
   }
+  function bindOwner(doc, project) {
+    if (doc && typeof doc === "object") owners.set(doc, project);
+    return doc;
+  }
   function projectOf(board) {
     if (!board) return null;
     const p = owners.get(board);
@@ -944,7 +948,7 @@ globalThis.AtriumSignals = (() => {
     return n;
   }
 
-  return Object.freeze({VERSION, KINDS, validate, attach, projectOf, series, parsePins, model, scopeEnv, fromLegacy, toLegacy, canonicalLegacy, legacyOf, effective,
+  return Object.freeze({VERSION, KINDS, validate, attach, bindOwner, projectOf, series, parsePins, model, scopeEnv, fromLegacy, toLegacy, canonicalLegacy, legacyOf, effective,
     edit, applyClasses, xsView, renameNet, hash, exportName, supply, directives});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.AtriumSignals;

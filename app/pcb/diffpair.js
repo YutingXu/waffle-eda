@@ -10,7 +10,7 @@ globalThis.AtriumDiffPair = (() => {
   const now = typeof performance !== "undefined" && performance.now ? () => performance.now()
     : typeof preciseTime === "function" ? () => preciseTime() * 1000 : () => Date.now();
   const finite = v => typeof v === "number" && Number.isFinite(v);
-  const {simplify, pathLength, connector, fillet} = C;
+  const {simplify, pathLength, connector, fillet, isArcTrack} = C;
   const dist = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
 
   // ------------------------------------------------------------ pair definitions
@@ -63,24 +63,7 @@ globalThis.AtriumDiffPair = (() => {
 
   // ------------------------------------------------------------ geometry
   // Parallel offset with mitred joins: positive d is to the left of travel (x right, y down: -uy, ux).
-  function offset(pts, d) {
-    // Keeps collinear vertices (callers index the result); only repeats are dropped.
-    pts = pts.filter((p, i) => !i || dist(p, pts[i - 1]) > 1e-12);
-    if (pts.length < 2) return pts.map(p => [p[0], p[1]]);
-    const out = [];
-    for (let i = 0; i < pts.length; i++) {
-      const a = pts[Math.max(0, i - 1)], b = pts[i], c = pts[Math.min(pts.length - 1, i + 1)];
-      let n1 = null, n2 = null;
-      if (i > 0) { const l = dist(a, b); n1 = [-(b[1] - a[1]) / l, (b[0] - a[0]) / l]; }
-      if (i < pts.length - 1) { const l = dist(b, c); n2 = [-(c[1] - b[1]) / l, (c[0] - b[0]) / l]; }
-      if (!n1) n1 = n2; if (!n2) n2 = n1;
-      let mx = n1[0] + n2[0], my = n1[1] + n2[1]; const ml = Math.hypot(mx, my);
-      if (ml < 1e-9) { mx = n1[0]; my = n1[1]; } else { mx /= ml; my /= ml; }
-      const k = d / Math.max(0.2, mx * n1[0] + my * n1[1]);
-      out.push([b[0] + mx * k, b[1] + my * k]);
-    }
-    return out;
-  }
+  const offset = (pts, d) => C.offsetPolyline(pts, d);
   // Signed coupled-bend length difference: the left offset changes length by
   // -d * 2 tan(theta/2) at each left turn (+ at right turns).
   function bendSkew(pts, d) {
@@ -93,11 +76,6 @@ globalThis.AtriumDiffPair = (() => {
     }
     return s;
   }
-  const snapDir = (v, base) => {
-    const a = Math.atan2(v[1], v[0]), step = base === "90" ? Math.PI / 2 : base === "any" ? 0 : Math.PI / 4;
-    const q = step ? Math.round(a / step) * step : a;
-    return [Math.cos(q), Math.sin(q)];
-  };
   function centreOf(W, f) {
     if (W.kind[f] === 0) return [(W.ax[f] + W.bx[f]) / 2, (W.ay[f] + W.by[f]) / 2];
     return [W.ax[f], W.ay[f]];
@@ -253,22 +231,7 @@ globalThis.AtriumDiffPair = (() => {
     return {pts, d, w, zones:Z};
   }
   // Mitred parallel offset with a per-vertex signed distance (positive = left of travel).
-  function offsetVar(pts, ds) {
-    const out = [];
-    for (let i = 0; i < pts.length; i++) {
-      const a = pts[Math.max(0, i - 1)], b = pts[i], c = pts[Math.min(pts.length - 1, i + 1)];
-      let n1 = null, n2 = null;
-      if (i > 0) { const l = dist(a, b); n1 = [-(b[1] - a[1]) / l, (b[0] - a[0]) / l]; }
-      if (i < pts.length - 1) { const l = dist(b, c); n2 = [-(c[1] - b[1]) / l, (c[0] - b[0]) / l]; }
-      if (!n1) n1 = n2; if (!n2) n2 = n1;
-      if (!n1) { out.push([b[0], b[1]]); continue; }
-      let mx = n1[0] + n2[0], my = n1[1] + n2[1]; const ml = Math.hypot(mx, my);
-      if (ml < 1e-9) { mx = n1[0]; my = n1[1]; } else { mx /= ml; my /= ml; }
-      const k = ds[i] / Math.max(0.2, mx * n1[0] + my * n1[1]);
-      out.push([b[0] + mx * k, b[1] + my * k]);
-    }
-    return out;
-  }
+  const offsetVar = (pts, ds) => C.offsetPolyline(pts, ds);
   const qw = w => Math.round(w * 1e6) / 1e6;
   // Splits a polyline with per-segment widths into constant-width track pieces.
   function piecesOf(pts, segW) {
@@ -309,6 +272,9 @@ globalThis.AtriumDiffPair = (() => {
     const P = pair.positive, N = pair.negative;
     const idP = W.netIds.has(P) ? W.netIds.get(P) : 1e9, idN = W.netIds.has(N) ? W.netIds.get(N) : 1e9 + 1;
     let layer = o.layer || "Top";
+    if (C.layerIndex(layer) < 0) throw Error("Choose a copper layer to route on.");
+    if (rules.allowsLayer && (!rules.allowsLayer(P, layer) || !rules.allowsLayer(N, layer)))
+      throw Error("Layer " + layer + " is not allowed for routing.");
     const dp = rules.diffPair(P, N, pair.name, layer);
     const st = {
       mode:C.MODES.includes(o.mode) ? o.mode : "walkaround",
@@ -339,6 +305,8 @@ globalThis.AtriumDiffPair = (() => {
       if (!t.P || !t.N) throw Error("Start on a pad of " + P + " or " + N + " with its partner nearby.");
       sP = t.P.at; sN = t.N.at; st.startOwners = new Set([t.P.owner, t.N.owner]);
     }
+    if (rules.allowsLayer && (!rules.allowsLayer(P, layer, sP) || !rules.allowsLayer(N, layer, sN)))
+      throw Error("Layer " + layer + " is not allowed for routing.");
     const newLeg = (lay, a, b) => ({layer:lay, sP:[a[0], a[1]], sN:[b[0], b[1]], centre:null, dir:null, side:0, width:st.width, gap:st.gap, zones:[], manualEnd:0});
     st.legs.push(newLeg(layer, sP, sN));
     let ctx = null;
@@ -363,38 +331,25 @@ globalThis.AtriumDiffPair = (() => {
       let c = netCtxCache.get(k);
       if (!c || c.epoch !== W.hullEpoch) {
         const id = net === P ? idP : idN;
-        c = C.makeContext(W, rules, {layer:lay, hw:width / 2, net:id, netName:net, base:"any", dirs:8});
+        c = C.makeContext(W, rules, {layer:lay, hw:width / 2, net:id, netName:net, base:"any", dirs:8, ignoreTransient:true});
         c.epoch = W.hullEpoch;
         if (netCtxCache.size > 32) netCtxCache.clear();
         netCtxCache.set(k, c);
       }
       c.exempt.clear(); c.endExempt.clear();
-      // Exempt only transient self-obstacles (W.own < 0) so they never mask real board obstacles.
-      for (let f = W.nPersist; f < W.n; f++) if (W.own[f] < 0) c.exempt.add(f);
       return c;
     }
     function context() { const l = leg(); ctx = contextFor(l.layer, st.gap / 2 + st.width); return ctx; }
-    function spanParts(span, v) {
-      const baseLo = finite(span.lo) ? span.lo : span.fromLayer ? C.layerIndex(span.fromLayer) : 0;
-      const baseHi = finite(span.hi) ? span.hi : span.toLayer ? C.layerIndex(span.toLayer) : 127;
-      return (span.parts || [span]).map(part => {
-        const a = finite(part.lo) ? part.lo : part.fromLayer ? C.layerIndex(part.fromLayer) : baseLo;
-        const b = finite(part.hi) ? part.hi : part.toLayer ? C.layerIndex(part.toLayer) : baseHi;
-        const lo = Math.min(a, b), hi = Math.max(a, b);
-        const diameter = part.extra?.diameter ?? v.diameter, drill = part.extra?.drill ?? v.drill;
-        return {lo, hi, diameter, drill, fromLayer:part.fromLayer, toLayer:part.toLayer, extra:part.extra};
-      });
-    }
     function saveState() {
       return {
         legs:st.legs.map(l => ({...l, sP:[l.sP[0], l.sP[1]], sN:[l.sN[0], l.sN[1]], centre:l.centre ? l.centre.slice() : null, zones:(l.zones || []).slice()})),
         vias:st.vias.length, undo:st.undo.length, base:new Map(st.base),
-        width:st.width, gap:st.gap, minWidth:st.minWidth, minGap:st.minGap, maxUncoupled:st.maxUncoupled
+        width:st.width, width0:st.width0, gap:st.gap, minWidth:st.minWidth, minGap:st.minGap, maxUncoupled:st.maxUncoupled
       };
     }
     function restoreState(s) {
       st.legs = s.legs; st.vias.length = s.vias; st.undo.length = s.undo; st.base = s.base;
-      st.width = s.width; st.gap = s.gap; st.minWidth = s.minWidth; st.minGap = s.minGap; st.maxUncoupled = s.maxUncoupled;
+      st.width = s.width; st.width0 = s.width0; st.gap = s.gap; st.minWidth = s.minWidth; st.minGap = s.minGap; st.maxUncoupled = s.maxUncoupled;
       st.last = null; ctx = null;
       restoreScene();
       if (st.cursor) st.last = evaluate(st.cursor).r;
@@ -438,7 +393,7 @@ globalThis.AtriumDiffPair = (() => {
       const curL = leg(), curLi = C.layerIndex(curL.layer);
       for (const v of st.vias) {
         const isCurStart = dist([v.x, v.y], curL.sP) < 1e-6 || dist([v.x, v.y], curL.sN) < 1e-6;
-        for (const pt of spanParts(v, v)) {
+        for (const pt of C.viaParts(v)) {
           const clr = Math.max(clrPN(C.layerName(pt.lo)), clrPN(C.layerName(pt.hi)), pt.lo <= curLi && curLi <= pt.hi ? clrPN(curL.layer) : 0);
           const r = pt.diameter / 2 + clr;
           if (isCurStart && pt.lo <= curLi && curLi <= pt.hi && (!curL.centre || curL.centre.length < 2 || dist(curL.centre[curL.centre.length - 1], [v.x, v.y]) <= r + (st.gap / 2 + st.width) + 0.05)) continue;
@@ -513,10 +468,10 @@ globalThis.AtriumDiffPair = (() => {
     function exitDir(a, b, toward, base) {
       const m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], ax = b[0] - a[0], ay = b[1] - a[1], l = Math.hypot(ax, ay);
       const v = [toward[0] - m[0], toward[1] - m[1]];
-      if (l < 1e-9) return Math.hypot(v[0], v[1]) > 1e-9 ? snapDir(v, base) : [1, 0];
+      if (l < 1e-9) return Math.hypot(v[0], v[1]) > 1e-9 ? C.snapDirection(v[0], v[1], base) : [1, 0];
       let n = [-ay / l, ax / l];
       if (v[0] * n[0] + v[1] * n[1] < 0) n = [-n[0], -n[1]];
-      return snapDir(n, base === "90" ? "90" : "45");
+      return C.snapDirection(n[0], n[1], base === "90" ? "90" : "45");
     }
     // Arc-length intervals of `path` where copper of half width cf.hw does not fit.
     function constrictions(cf, path) {
@@ -546,10 +501,12 @@ globalThis.AtriumDiffPair = (() => {
       const fullEnd = full.path[full.path.length - 1], fullReach = !force && dist(fullEnd, target) < 1e-6 && (full.status === "ok" || full.status === "pushed");
       const fullLen = pathLength(full.path);
       if (fullReach && fullLen <= 1.15 * direct + 0.3) return null;
+      const deadline = force ? st.t0 + st.moveMs : st.t0 + st.moveMs * 0.85;
+      if (now() > deadline) return null;
       const fullMods = new Map(W.scene.mods);
       restoreScene();
       const cn = contextFor(leg().layer, lim.g / 2 + lim.w);
-      cn.deadline = Math.max(now() + st.moveMs * 0.25, st.t0 + st.moveMs * 0.85);
+      cn.deadline = deadline;
       const sb = !!stub && C.segmentHit(cn, stub[0], stub[1], a[0], a[1], true) >= 0;
       const rn = centreRoute(cn, sb ? stub : a, target, sb ? null : stub, false);
       const nEnd = rn.path[rn.path.length - 1], nReach = dist(nEnd, target) < 1e-6 && (rn.status === "ok" || rn.status === "pushed"), nLen = pathLength(rn.path);
@@ -566,7 +523,7 @@ globalThis.AtriumDiffPair = (() => {
           return true;
         };
         let lo = 0, hi = 1;
-        if (now() < st.t0 + st.moveMs && fits(1)) for (let k = 0; k < 5 && now() < st.t0 + st.moveMs * 1.1; k++) { const m = (lo + hi) / 2; if (fits(m)) hi = m; else lo = m; }
+        if (now() < st.t0 + st.moveMs && fits(1)) for (let k = 0; k < 5 && now() < st.t0 + st.moveMs; k++) { const m = (lo + hi) / 2; if (fits(m)) hi = m; else lo = m; }
         const w = Math.max(lim.w, Math.floor((st.width - (st.width - lim.w) * hi) * 1e4) / 1e4), g = Math.max(lim.g, Math.floor((st.gap - (st.gap - lim.g) * hi) * 1e4) / 1e4);
         zones.push({s0, s1, width:w, gap:g, kind:"shrink"});
       }
@@ -595,7 +552,7 @@ globalThis.AtriumDiffPair = (() => {
       const cap = finite(st.maxUncoupled) && st.maxUncoupled > 0 ? Math.max(0, st.maxUncoupled - priorUn) : Math.max(2.5, 6 * pitch);
       if (cap <= 1e-9) return null;
       const lay = leg().layer, curDp = rules.diffPair(P, N, pair.name, lay);
-      const neckCap = finite(curDp.neckLength) && curDp.neckLength > 0 ? curDp.neckLength : finite(curDp.neck) && curDp.neck > 0 ? curDp.neck : Infinity;
+      const neckCap = finite(curDp.neck) && curDp.neck > 0 ? curDp.neck : Infinity;
       const step = Math.max(0.05, pitch / 4), base = C.baseCorner(st.corner), stop = now() + 2 * st.moveMs + 8;
       const widths = [st.width, ...(finite(st.minWidth) && st.minWidth < st.width - 1e-9 ? [st.minWidth] : [])];
       let routes = 0;
@@ -699,8 +656,15 @@ globalThis.AtriumDiffPair = (() => {
           endFansBad = !fanClear(fP, P, st.width, l.layer) || !fanClear(fN, N, st.width, l.layer);
         }
         if (!reachedTarget || endFansBad) {
+          const preEntryMods = new Map(W.scene.mods), preEntryGen = W.scene.gen;
           const e = padEntry(c, a, stub, endBreak, sd, priorUncoupled(br, u), reachedTarget ? r : null);
-          if (e) { r = e.r; zones = []; target = e.target; endBreak = e.endBreak; }
+          if (e) {
+            if (e.r !== r) zones = [];
+            r = e.r; target = e.target; endBreak = e.endBreak;
+          } else if (W.scene.gen !== preEntryGen) {
+            restoreScene();
+            for (const [k, g] of preEntryMods) W.scene.set(k, g);
+          }
         }
       }
       return {centre:r.path, br, u, endBreak, zones, status:r.status, pushed:r.pushed, twisted:!!endBreak?.twisted, swap:endBreak?.swap || null,
@@ -777,7 +741,8 @@ globalThis.AtriumDiffPair = (() => {
         lenP += pathLength(tP); lenN += pathLength(tN);
         const piecesP = piecesOf(TP.pts, TP.segW), piecesN = piecesOf(TN.pts, TN.segW);
         // Validate every offset piece (including outer bend miters) against board copper.
-        if (!copperBad) {
+        // Earlier anchored legs were validated when anchored; re-check them only when scene shoves exist.
+        if (!copperBad && (sp.last || W.scene.mods.size > 0)) {
           for (const q of piecesP) if (!pieceClear(q.points, P, q.width, l.layer)) { copperBad = true; break; }
           if (!copperBad) for (const q of piecesN) if (!pieceClear(q.points, N, q.width, l.layer)) { copperBad = true; break; }
         }
@@ -796,7 +761,7 @@ globalThis.AtriumDiffPair = (() => {
       if (st.vias.length && (PP.length || NN.length)) {
         for (const v of st.vias) {
           const list = v.net === P ? NN : PP;
-          for (const pt of spanParts(v, v)) for (const q of list) {
+          for (const pt of C.viaParts(v)) for (const q of list) {
             const qli = C.layerIndex(q.layer);
             if (qli < pt.lo || qli > pt.hi) continue;
             const vp = [v.x, v.y], h = (q.width + pt.diameter) / 2;
@@ -835,20 +800,21 @@ globalThis.AtriumDiffPair = (() => {
     function evaluate(p) {
       let r = compute(p), t = traces(r);
       // If an outer bend miter clips board copper, retry with miter-padded centreline (or auto-shrink).
-      if (t.copperBad && !t.fanBad && r && !r.empty && st.mode !== "ignore" && r._a && r._target) {
+      if (t.copperBad && !t.fanBad && r && !r.empty && st.mode !== "ignore" && r._a && r._target && now() <= st.t0 + st.moveMs * 0.8) {
         const l = leg(), base = C.baseCorner(st.corner);
         const pad = Math.min(half(), Math.max(maxMiterProtrusion(r.centre, half()), half() * (base === "90" ? Math.SQRT2 - 1 : 1 / Math.cos(Math.PI / 8) - 1)) + 0.002);
+        const qPad = Math.ceil(pad * 200) / 200;
         const savedMods = new Map(W.scene.mods);
         restoreScene();
-        const cPad = contextFor(l.layer, st.gap / 2 + st.width + pad);
-        cPad.deadline = Math.max(now() + st.moveMs * 0.5, st.t0 + st.moveMs);
+        const cPad = contextFor(l.layer, st.gap / 2 + st.width + qPad);
+        cPad.deadline = st.t0 + st.moveMs;
         const sb = !!r._stub && C.segmentHit(cPad, r._stub[0], r._stub[1], r._a[0], r._a[1], true) >= 0;
         const rp = centreRoute(cPad, sb && (st.mode === "walkaround" || st.mode === "stop") ? r._stub : r._a, r._target, sb && (st.mode === "walkaround" || st.mode === "stop") ? null : r._stub, sb && st.mode !== "walkaround" && st.mode !== "stop");
         const reachedP = !!r.endBreak && rp.status !== "blocked" && dist(rp.path[rp.path.length - 1], r._target) < 1e-6;
         let r2 = {...r, centre:rp.path, status:rp.status, pushed:rp.pushed, zones:[], endBreak:reachedP ? r.endBreak : null, reached:reachedP};
         let t2 = traces(r2);
         let accepted = !t2.copperBad && !t2.pairBad && !t2.fanBad && (rp.status === "ok" || rp.status === "pushed" || st.mode === "stop");
-        if (!accepted && st.autoShrink) {
+        if (!accepted && st.autoShrink && now() <= st.t0 + st.moveMs) {
           const s = shrinkRoute(context(), r._a, r._target, r._stub, {path:r.centre, status:"blocked"}, C.layerIndex(l.layer), true);
           if (s) {
             const reachedS = !!r.endBreak && s.r.status !== "blocked" && dist(s.r.path[s.r.path.length - 1], r._target) < 1e-6;
@@ -883,11 +849,7 @@ globalThis.AtriumDiffPair = (() => {
         for (const q of l.piecesP) preview.push({points:q.points, width:q.width, layer:l.layer, net:P, head:l.head});
         for (const q of l.piecesN) preview.push({points:q.points, width:q.width, layer:l.layer, net:N, head:l.head});
       }
-      const pushed = [], hidden = [];
-      for (const [k, g] of W.scene.mods) {
-        const rec = W.owners[k]; hidden.push(rec.id);
-        pushed.push(g.kind === "track" ? {id:rec.id, kind:"track", points:g.points, width:g.width, layer:g.layer, net:W.netName(g.net)} : {id:rec.id, kind:"via", x:g.x, y:g.y, diameter:g.diameter, drill:rec.item.drill, net:W.netName(g.net)});
-      }
+      const {pushed, hidden} = C.sceneOverlays(W);
       let status = r && !r.empty ? ((t.fanBad || t.copperBad) && r.status === "ok" ? "violation" : r.status) : "ok";
       if (t.pairBad) status = "violation";
       const shrinkLen = t.necks.filter(n => n.kind === "shrink").reduce((s, n) => s + n.length, 0);
@@ -912,7 +874,7 @@ globalThis.AtriumDiffPair = (() => {
     }
     const pushUndo = l => st.undo.push({legs:st.legs.length, centre:l.centre ? l.centre.slice() : null, br:l.br, side:l.side, dir:l.dir, base:new Map(st.base), vias:st.vias.length,
       endBreak:l.endBreak, zones:(l.zones || []).slice(), width:l.width, gap:l.gap, manualEnd:l.manualEnd || 0,
-      stWidth:st.width, stGap:st.gap, stMinWidth:st.minWidth, stMinGap:st.minGap, stMaxUncoupled:st.maxUncoupled});
+      stWidth:st.width, stWidth0:st.width0, stGap:st.gap, stMinWidth:st.minWidth, stMinGap:st.minGap, stMaxUncoupled:st.maxUncoupled});
     const api = {
       get state() { return {mode:st.mode, corner:st.corner, layer:leg().layer, width:st.width, gap:st.gap, via:{...st.via}, pair:{...pair}, autoShrink:st.autoShrink, transition:st.transition,
         minWidth:shrinkLimits().w, minGap:shrinkLimits().g, arcRadius:st.arcRadius, anchors:st.undo.length}; },
@@ -946,7 +908,7 @@ globalThis.AtriumDiffPair = (() => {
         const u = st.undo.pop(); if (!u) return false;
         st.legs.length = u.legs; const l = leg();
         Object.assign(l, {centre:u.centre, br:u.br, side:u.side, dir:u.dir, endBreak:u.endBreak, zones:u.zones, width:u.width, gap:u.gap, manualEnd:u.manualEnd});
-        st.width = u.stWidth; st.gap = u.stGap;
+        st.width = u.stWidth; if (u.stWidth0 !== undefined) st.width0 = u.stWidth0; st.gap = u.stGap;
         if (u.stMinWidth !== undefined) st.minWidth = u.stMinWidth;
         if (u.stMinGap !== undefined) st.minGap = u.stMinGap;
         if (u.stMaxUncoupled !== undefined) st.maxUncoupled = u.stMaxUncoupled;
@@ -971,43 +933,22 @@ globalThis.AtriumDiffPair = (() => {
         if (len < 1e-9) { restoreState(saved); return {ok:false, message:"Route the pair before changing layers."}; }
         const u = [(a[0] - b[0]) / len, (a[1] - b[1]) / len], n = [-u[1], u[0]];
         const span = C.viaSpan(board, l.layer, next);
-        const parts = spanParts(span, v);
-        const viaClrFor = (pt, at) => {
-          if (rules.physical) {
-            const box = [at[0] - pt.diameter / 2, at[1] - pt.diameter / 2, at[0] + pt.diameter / 2, at[1] + pt.diameter / 2];
-            const sP = {kind:"via", ck:"via", net:P, layer:"Multi", span:[pt.lo, pt.hi], diameter:pt.diameter, at, box};
-            const sN = {kind:"via", ck:"via", net:N, layer:"Multi", span:[pt.lo, pt.hi], diameter:pt.diameter, at, box};
-            const g = rules.physical(sP, sN);
-            if (finite(g)) return g;
-          }
-          const layers = RT.copperLayers(board, defs).filter(ln => { const li = C.layerIndex(ln); return li >= pt.lo && li <= pt.hi; });
-          if (!layers.includes(l.layer) && C.layerIndex(l.layer) >= pt.lo && C.layerIndex(l.layer) <= pt.hi) layers.push(l.layer);
-          if (!layers.includes(next) && C.layerIndex(next) >= pt.lo && C.layerIndex(next) <= pt.hi) layers.push(next);
-          return layers.length ? Math.max(...layers.map(ln => clrPN(ln))) : Math.max(clrPN(l.layer), clrPN(next));
-        };
-        const pitch = Math.max(st.gap + st.width, ...parts.map(pt => pt.diameter + viaClrFor(pt, a)));
+        const parts = C.viaParts(span, v);
+        const pitch = Math.max(st.gap + st.width, ...parts.map(pt => pt.diameter + C.viaPairClearance(board, defs, rules, P, N, pt, pt, a)));
         const q = [a[0] + u[0] * Math.max(0, pitch / 2 - half()), a[1] + u[1] * Math.max(0, pitch / 2 - half())];
         const vP = [q[0] + n[0] * l.side * pitch / 2, q[1] + n[1] * l.side * pitch / 2], vN = [q[0] - n[0] * l.side * pitch / 2, q[1] - n[1] * l.side * pitch / 2];
         if (rules.allowsLayer && (!rules.allowsLayer(P, next, vP) || !rules.allowsLayer(N, next, vN))) { restoreState(saved); return {ok:false, message:"Layer " + next + " is not allowed for routing."}; }
         if (!C.viaFitsSpan(rules, P, v, vP, span) || !C.viaFitsSpan(rules, N, v, vN, span)) { restoreState(saved); return {ok:false, message:"No shared via of this diameter and drill meets the member nets' design rules."}; }
-        const okP = parts.every(pt => C.viaClear(W, rules, idP, P, vP, pt.diameter / 2, pt.lo, pt.hi, st.mode === "ignore"));
-        const okN = parts.every(pt => C.viaClear(W, rules, idN, N, vN, pt.diameter / 2, pt.lo, pt.hi, st.mode === "ignore"));
+        const okP = C.viaSpanClear(W, rules, idP, P, vP, v, span, st.mode === "ignore");
+        const okN = C.viaSpanClear(W, rules, idN, N, vN, v, span, st.mode === "ignore");
         if (!okP || !okN) { restoreState(saved); return {ok:false, message:"No room for the pair's vias here."}; }
-        if (st.mode !== "ignore") {
-          for (const [nv, nNet] of [[vP, P], [vN, N]]) for (const pt of parts) for (const ev of st.vias) for (const ept of spanParts(ev, ev)) {
-            if (pt.hi < ept.lo || ept.hi < pt.lo) continue;
-            const minD = ev.net === nNet ? Math.max(pt.diameter, ept.diameter) : pt.diameter / 2 + ept.diameter / 2 + viaClrFor({lo:Math.max(pt.lo, ept.lo), hi:Math.min(pt.hi, ept.hi), diameter:Math.max(pt.diameter, ept.diameter)}, nv);
-            if (dist(nv, [ev.x, ev.y]) < minD - 1e-7) { restoreState(saved); return {ok:false, message:"Too close to another via of this route."}; }
-          }
+        if (st.mode !== "ignore" && (!C.viaClearsOwnVias(board, defs, rules, P, vP, v, span, st.vias) || !C.viaClearsOwnVias(board, defs, rules, N, vN, v, span, st.vias))) {
+          restoreState(saved); return {ok:false, message:"Too close to another via of this route."};
         }
         pushUndo(l);
         // The coupled section runs on to the via pair; each trace ends on its via.
         l.endBreak = {P:vP, N:vN, m:q, c0:a, out:[-u[0], -u[1]]};
-        const viaRec = {diameter:v.diameter, drill:v.drill, lo:span.lo, hi:span.hi,
-          ...(span.fromLayer ? {fromLayer:span.fromLayer, toLayer:span.toLayer} : {}),
-          ...(span.parts ? {parts:span.parts} : {}),
-          ...(span.extra ? {extra:span.extra} : {})};
-        st.vias.push({x:vP[0], y:vP[1], net:P, ...viaRec}, {x:vN[0], y:vN[1], net:N, ...viaRec});
+        st.vias.push(C.makeViaRecord(vP, v, span, P), C.makeViaRecord(vN, v, span, N));
         applyLayerRules(next);
         st.legs.push(newLeg(next, vP, vN));
         st.last = null; ctx = null; if (st.cursor) st.last = evaluate(st.cursor).r;
@@ -1015,26 +956,22 @@ globalThis.AtriumDiffPair = (() => {
       },
       // Altium "2": a via pair at the head; the pair continues on the next copper layer.
       addVia(style) {
-        const ls = RT.copperLayers(board, defs), cur = leg().layer;
+        const l = leg(), cur = l.layer, at = (l.centre || st.last?.centre)?.at(-1);
+        const ls = RT.routingLayers(board, defs, rules, [P, N], at);
         const next = ls.find(x => C.layerIndex(x) > C.layerIndex(cur)) || ls.find(x => x !== cur);
-        if (!next) return {ok:false, message:"The board has one copper layer."};
+        if (!next) return {ok:false, message:"No other routing layer is available."};
         const r = api.switchLayer(next, style);
         return r.ok ? {...r, message:"Via pair · " + next} : r;
       },
       presets() {
         const lay = leg().layer, curDp = rules.diffPair(P, N, pair.name, lay);
-        const pr = RT.presets(board, P, lay, {rules:o.rules, project:o.project, nets:[P, N]}), lim = shrinkLimits();
+        const pr = RT.presets(board, P, lay, {defs, rules:o.rules, project:o.project, nets:[P, N]}), lim = shrinkLimits();
         const lo = Math.min(lim.w, curDp.width, st.width, st.width0), hi = finite(curDp.maxWidth) ? Math.max(curDp.maxWidth, curDp.width) : pr.maxWidth;
         const widths = [...new Set([...pr.widths, curDp.width, st.width].filter(w => w >= lo - 1e-9 && w <= hi + 1e-9).map(w => +w.toFixed(4)))].sort((a, b) => a - b);
         return {...pr, widths, preferredWidth:curDp.width};
       },
-      nextWidth(step = 1) {
-        const list = api.presets().widths; if (!list.length) return st.width;
-        let i = step > 0 ? list.findIndex(w => w > st.width + 1e-9) : list.length - 1 - [...list].reverse().findIndex(w => w < st.width - 1e-9);
-        if (i < 0 || i >= list.length) i = step > 0 ? 0 : list.length - 1;
-        return api.setWidth(list[i]);
-      },
-      nextVia(step = 1) { const list = api.presets().vias; if (!list.length) return {...st.via}; let i = list.findIndex(v => Math.abs(v.diameter - st.via.diameter) < 1e-9 && Math.abs(v.drill - st.via.drill) < 1e-9); i = (i + step + list.length) % list.length; return api.setVia(list[i]); },
+      nextWidth(step = 1) { const list = api.presets().widths; return list.length ? api.setWidth(C.cycleWidthPreset(list, st.width, step)) : st.width; },
+      nextVia(step = 1) { const list = api.presets().vias; return list.length ? api.setVia(C.cycleViaPreset(list, st.via, step)) : {...st.via}; },
       cycleMode(step = 1) { st.mode = C.MODES[(C.MODES.indexOf(st.mode) + C.MODES.length + step) % C.MODES.length]; st.last = null; return st.mode; },
       cycleCorner(step = 1) { st.corner = C.CORNERS[(C.CORNERS.indexOf(st.corner) + C.CORNERS.length + step) % C.CORNERS.length]; st.last = null; return st.corner; },
       toggleBend() { st.bend = !st.bend; st.last = null; return st.bend; },
@@ -1051,21 +988,15 @@ globalThis.AtriumDiffPair = (() => {
       commit(opt = {}) {
         if (opt.head && st.last && !st.last.empty) api.click();
         restoreScene();
-        const t = traces(null), idOf = opt.makeId || (() => Atrium.id()), r6 = C.round6;
+        const t = traces(null), idOf = opt.makeId || (() => Atrium.id());
         if (!opt.keepScene) W.scene.reset();
         const add = [];
         for (const l of t.legs) for (const [list, net] of [[l.piecesP, P], [l.piecesN, N]]) for (const q of list) {
           const points = C.trackPoints(q.points);
           if (points.length > 1) add.push({id:idOf(), kind:"track", points, width:q.width, layer:l.layer, net});
         }
-        for (const v of st.vias) for (const part of v.parts || [v]) {
-          const via = {id:idOf(), kind:"via", x:r6(v.x), y:r6(v.y), diameter:v.diameter, drill:v.drill, layer:"Multi", net:v.net};
-          if (part.fromLayer) { via.fromLayer = part.fromLayer; via.toLayer = part.toLayer; }
-          if (part.extra) Object.assign(via, part.extra);
-          add.push(via);
-        }
-        const modify = [];
-        if (add.length) for (const [k, g] of st.base) { const rec = W.owners[k]; modify.push(g.kind === "track" ? {id:rec.id, points:g.points.map(p => [r6(p[0]), r6(p[1])])} : {id:rec.id, x:r6(g.x), y:r6(g.y)}); }
+        for (const v of st.vias) add.push(...C.viaItems(v, idOf, v.net));
+        const modify = add.length ? C.sceneModifications(W, st.base) : [];
         return {add, remove:[], modify, lengthP:t.lenP, lengthN:t.lenN, skew:t.lenP - t.lenN, pairGap:t.pairGap, pairOk:!t.pairBad};
       },
       cancel() { W.scene.reset(); st.last = null; st.legs.length = 1; Object.assign(st.legs[0], {centre:null, dir:null, br:null, side:0, endBreak:null, zones:[], manualEnd:0}); st.vias.length = 0; st.base = new Map(); st.undo.length = 0; },
@@ -1076,28 +1007,7 @@ globalThis.AtriumDiffPair = (() => {
   // ------------------------------------------------------------ retrace and gloss
   // Shifts each segment of a polyline by its own signed left offset; vertices are the
   // intersections of consecutive shifted lines (mitred joins, clamped on sharp angles).
-  function shiftPolyline(pts, offs) {
-    const n = pts.length, nrm = [];
-    for (let i = 0; i < n - 1; i++) { const l = dist(pts[i], pts[i + 1]) || 1; nrm.push([-(pts[i + 1][1] - pts[i][1]) / l, (pts[i + 1][0] - pts[i][0]) / l]); }
-    const out = [[pts[0][0] + nrm[0][0] * offs[0], pts[0][1] + nrm[0][1] * offs[0]]];
-    for (let i = 1; i < n - 1; i++) {
-      const a1 = [pts[i - 1][0] + nrm[i - 1][0] * offs[i - 1], pts[i - 1][1] + nrm[i - 1][1] * offs[i - 1]], b1 = [pts[i][0] + nrm[i - 1][0] * offs[i - 1], pts[i][1] + nrm[i - 1][1] * offs[i - 1]];
-      const a2 = [pts[i][0] + nrm[i][0] * offs[i], pts[i][1] + nrm[i][1] * offs[i]], b2 = [pts[i + 1][0] + nrm[i][0] * offs[i], pts[i + 1][1] + nrm[i][1] * offs[i]];
-      const rx = b1[0] - a1[0], ry = b1[1] - a1[1], sx = b2[0] - a2[0], sy = b2[1] - a2[1], den = rx * sy - ry * sx;
-      if (Math.abs(den) < 1e-12 * Math.hypot(rx, ry) * Math.hypot(sx, sy) + 1e-15) { out.push([(b1[0] + a2[0]) / 2, (b1[1] + a2[1]) / 2]); continue; }
-      const t = ((a2[0] - a1[0]) * sy - (a2[1] - a1[1]) * sx) / den;
-      let q = [a1[0] + rx * t, a1[1] + ry * t];
-      const maxOff = Math.max(Math.abs(offs[i - 1]), Math.abs(offs[i])), limit = 5 * maxOff;
-      if (maxOff > 0) {
-        const dx = q[0] - pts[i][0], dy = q[1] - pts[i][1], m = Math.hypot(dx, dy);
-        if (m > limit) q = [pts[i][0] + dx * limit / m, pts[i][1] + dy * limit / m];
-      }
-      out.push(q);
-    }
-    const k = n - 2;
-    out.push([pts[n - 1][0] + nrm[k][0] * offs[k], pts[n - 1][1] + nrm[k][1] * offs[k]]);
-    return out;
-  }
+  const shiftPolyline = (pts, offs) => C.offsetPolyline(pts, offs, {mode:"miter", radialClamp:5});
   // From `from` onto the polyline `line` over length L: a 45° ramp ("mitered"), an
   // S-curve ("rounded") or a jog ("step"). Returns {points, ramp:index of the ramp end}.
   function rampOnto(from, line, style, steps) {
@@ -1133,7 +1043,6 @@ globalThis.AtriumDiffPair = (() => {
     }
     return best;
   }
-  const isArcTrack = i => !!globalThis.Atrium?.pathArc?.(i);
   function pairOf(board, o) {
     if (o.pair && o.pair.positive) return o.pair;
     if (typeof o.pair === "string") { const p = pairs(board, o).find(x => x.name === o.pair) || find(board, o.pair, o); if (p) return p; }
@@ -1284,6 +1193,14 @@ globalThis.AtriumDiffPair = (() => {
     const nets = pair ? new Set([pair.positive, pair.negative]) : null;
     const allTracks = (board.items || []).filter(i => i.kind === "track" && Array.isArray(i.points) && i.points.length > 1);
     const tracks = allTracks.filter(i => !i.locked && !isArcTrack(i) && (!ids || ids.has(i.id)) && (!nets || nets.has(i.net)));
+    const tracksByNetLayer = new Map();
+    for (const t of allTracks) {
+      if (!t.net) continue;
+      const bk = t.net + "|" + t.layer;
+      let bucket = tracksByNetLayer.get(bk);
+      if (!bucket) tracksByNetLayer.set(bk, bucket = []);
+      bucket.push(t);
+    }
     const seedIds = new Set(tracks.map(t => t.id));
     const modify = new Map(), add = [], idOf = o.makeId || (() => Atrium.id()), key = p => Math.round(p[0] * 1e5) + "," + Math.round(p[1] * 1e5);
     const ptsOf = t => modify.get(t.id)?.points || t.points;
@@ -1311,8 +1228,9 @@ globalThis.AtriumDiffPair = (() => {
           const needGap = finite(dp.minGap) ? dp.minGap : 0;
           if (needGap > 0) {
             const pNet = t.net === tp.positive ? tp.negative : tp.positive;
-            const partnerPieces = allTracks.filter(pt => pt.net === pNet && pt.layer === t.layer).map(pt => ({points:ptsOf(pt), width:pt.width, layer:pt.layer}));
-            if (partnerPieces.length) {
+            const partnerTracks = tracksByNetLayer.get(pNet + "|" + t.layer);
+            if (partnerTracks?.length) {
+              const partnerPieces = partnerTracks.map(pt => ({points:ptsOf(pt), width:pt.width, layer:pt.layer}));
               const gNew = minGap([{points:pts, width, layer:t.layer}], partnerPieces).gap;
               const gOld = minGap([{points:oldPts, width, layer:t.layer}], partnerPieces).gap;
               if (gNew < Math.min(needGap, gOld) - 1e-6) ok = false;
@@ -1374,14 +1292,7 @@ globalThis.AtriumDiffPair = (() => {
       if (La < 1e-6 || Lb < 1e-6) continue;
       if ((J[0] - A[0]) * (B[0] - J[0]) + (J[1] - A[1]) * (B[1] - J[1]) < 0.999 * La * Lb) continue;
       // Reject junctions with a pad, via, or third track touching J on this layer.
-      const li = C.layerIndex(wide.t.layer), m = C.candidates(W, J[0], J[1], J[0], J[1], 1e-4, li, li);
-      let blocked = false;
-      for (let ci = 0; ci < m; ci++) {
-        const f = W.qb[ci], ow = W.own[f], rec = ow >= 0 ? W.owners[ow] : null;
-        if (!rec || rec.item === wide.t || rec.item === narrow.t) continue;
-        if (C.fdist(W, f, J[0], J[1], J[0], J[1]) <= 1e-6) { blocked = true; break; }
-      }
-      if (blocked) continue;
+      if (!C.junctionClear(W, J, C.layerIndex(wide.t.layer), [wide.t, narrow.t])) continue;
       const dw = (wide.t.width - narrow.t.width) / 2, L = Math.min(La * 0.45, Math.max(dw, 0.01) * (style === "rounded" ? 2.5 : 1) * 2);
       const u = [(J[0] - A[0]) / La, (J[1] - A[1]) / La], n = style === "rounded" ? Math.max(4, steps) : steps;
       const cut = [J[0] - u[0] * L, J[1] - u[1] * L];

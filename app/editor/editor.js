@@ -1394,7 +1394,7 @@
       }catch(e){routeSession=null;info(e.message);return;}
       routeCornerOverride=null;routePreview=routeSession.move(p);routeStatus();draw();return;
     }
-    if(clickCtrl&&routeSession.complete){const r=routeSession.complete(p);routePointer=null;if(r?.done){finishRoute();return;}if(r?.ok){routePreview=routeSession.move(p);routeStatus();}else info(r?.message||"Couldn't complete this connection automatically.");draw();return;}
+    if(clickCtrl&&routeSession.complete){const r=routeSession.complete(p);routePointer=null;if(r?.done){finishRoute();return;}if(r?.ok){routePreview=routeSession.move(p);if(r.message)info(r.message);else routeStatus();}else info(r?.message||"Couldn't complete this connection automatically.");draw();return;}
     routePreview=routeSession.move(p);const r=routeSession.click();routePointer=null;
     if(r?.done)finishRoute();else{routeStatus();draw();}
   }
@@ -2263,12 +2263,11 @@
       case "route-conflict":if(routeArm)routeArm.steps++;else cycleConflict(1);return;
       case "route-layer-next":case "route-layer-prev":{
         if(!routeSession)return;const all=currentLayers();if(all.length<2)return;
-        const planes=new Set((globalThis.AtriumStackup?.get?.(doc(),defs)?.layers||[]).filter(l=>l.type==="Plane"&&l.key).map(l=>l.key));
-        const st=routeSession.state||{},nets=st.pair?[st.pair.positive,st.pair.negative].filter(Boolean):[st.net||""];
-        const at=routeSession.anchor?.()?.point||routePreview?.end||pointer,rules=globalThis.AtriumRouter?.core?.rulesFor?.(doc(),{},project,defs);
-        const allowed=l=>!planes.has(l)&&(!rules?.allowsLayer||nets.every(n=>rules.allowsLayer(n,l,at)));
+        const st=routeSession.state||{},nets=Array.isArray(st.nets)&&st.nets.length?st.nets:st.pair?[st.pair.positive,st.pair.negative].filter(Boolean):[st.net||""];
+        const at=routeSession.anchor?.()?.point||routePreview?.end||routeSession.cursor||st.cursor||pointer,R=globalThis.AtriumRouter;
+        const ok=R?.routingLayers?new Set(R.routingLayers(doc(),defs,R.core?.rulesFor?.(doc(),{},project,defs),nets,at)):null;
         const k=Math.max(0,all.indexOf(layer)),step=action==="route-layer-next"?1:-1;
-        let next=null;for(let i=1;i<all.length;i++){const c=all[(k+step*i+all.length*i)%all.length];if(allowed(c)){next=c;break;}}
+        let next=null;for(let i=1;i<all.length;i++){const c=all[(k+step*i+all.length*i)%all.length];if(!ok||ok.has(c)){next=c;break;}}
         if(!next){info("No other copper layer is allowed for routing.");return;}
         routerLayer(next);return;}
       case "route-via":if(routeSession?.addVia){const r=routeSession.addVia();if(r?.ok&&r.layer){layer=r.layer;syncTools();}if(r?.message)info(r.message);routePointer=null;draw();}return;

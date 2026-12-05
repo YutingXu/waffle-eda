@@ -669,6 +669,115 @@ test("M1-M9 & L fixes: updateRecord, toggleNeck before click, switchLayer rollba
   assert.ok(Math.abs(zg.lens[0] - zg.lens[1]) <= 0.02 + 1e-6, "zoneGeometry tightens skew to maxSkew 0.02: " + Math.abs(zg.lens[0] - zg.lens[1]));
 });
 
+test("Wave 2B: pairsOf rejects STOP/STON & CAP/CAN, typed via-via clearance, switchLayer rollback, keepScene, blind-via source trace, 45arc perf", () => {
+  // 1. pairsOf: rejects false positives (STOP/STON, CAP/CAN, EN/EP) while pairing CLK_T/CLK_C, DQS0_T/DQS0_C, DQS0_P/DQS0_N.
+  const fp = B.pairsOf({items: []}, ["STOP", "STON", "CAP", "CAN", "EN", "EP", "CLK_T", "CLK_C", "DQS0_T", "DQS0_C", "DQS0_P", "DQS0_N"]);
+  assert.equal(fp.has("STOP"), false, "STOP must not pair with STON");
+  assert.equal(fp.has("STON"), false);
+  assert.equal(fp.has("CAP"), false, "CAP must not pair with CAN");
+  assert.equal(fp.has("CAN"), false);
+  assert.equal(fp.has("EN"), false, "EN must not pair with EP");
+  assert.equal(fp.has("EP"), false);
+  assert.equal(fp.get("CLK_T")?.negative, "CLK_C");
+  assert.equal(fp.get("DQS0_T")?.negative, "DQS0_C");
+  assert.equal(fp.get("DQS0_P")?.negative, "DQS0_N");
+
+  // 2. Typed rules.physical via-to-via clearance (0.35 mm vs 0.1 mm track clearance) enforced in switchLayer.
+  const {board, defs, BYTE} = makeAtriumDDRBoard({obstacles: false});
+  const sub = BYTE.slice(0, 4);
+  const bTyped = clone(board);
+  const clrRule = bTyped.rules.list.find(r => r.type === "clearance");
+  clrRule.objects = {"via-via": 0.35};
+  for (const pattern of ["inline", "staggered"]) {
+    const s = B.begin(bTyped, defs, {nets: sub, near: [18, 25], layer: "Top", viaPattern: pattern});
+    s.move([24, 24.6]); s.click();
+    const sw = s.switchLayer("Bottom");
+    assert.equal(sw.ok, true, pattern + ": " + sw.message);
+    s.move([34, 24.6]); s.click();
+    const p = s.commit(), vias = p.add.filter(i => i.kind === "via");
+    assert.equal(vias.length, 4);
+    for (let i = 0; i < vias.length; i++) for (let j = i + 1; j < vias.length; j++) {
+      const d = Math.hypot(vias[i].x - vias[j].x, vias[i].y - vias[j].y);
+      assert.ok(d >= 0.45 + 0.35 - 1e-6, pattern + " typed via-via clearance 0.35 respected: " + d);
+    }
+    const after = applyAll(clone(bTyped), p);
+    const bad = drc(after, defs, []).filter(x => !["matchedLengths", "unrouted"].includes(x.type));
+    assert.deepEqual(bad.map(x => x.type + " " + x.message), [], pattern + " typed via-via DRC 0");
+  }
+
+  // 3. switchLayer rollback recomputes st.last cleanly in sync with W.scene after push preview.
+  const ddrObs = makeAtriumDDRBoard();
+  const bRoll = clone(ddrObs.board);
+  // Put blocking pads on Bottom so Top push preview succeeds on GPIO7, while switchLayer("Bottom") fails and rolls back.
+  for (let x = 28; x <= 42; x += 1.2) for (let y = 18; y <= 32; y += 1.2)
+    bRoll.items.push({id: "rb_" + x + "_" + y, kind: "pad", x, y, w: 1.1, h: 1.1, shape: "round", drill: 0, layer: "Bottom", net: "GND"});
+  const sRoll = B.begin(bRoll, ddrObs.defs, {nets: BYTE, near: [18, 25], layer: "Top", mode: "push"});
+  sRoll.move([21.5, 24.6]); sRoll.click();
+  const pushedBefore = sRoll.move([29, 24.6]);
+  assert.equal(pushedBefore.status, "pushed");
+  const swFail = sRoll.switchLayer("Bottom");
+  assert.equal(swFail.ok, false, "blocked via array fails and rolls back");
+  assert.equal(sRoll.state.anchors, 1, "rollback restores anchor count");
+  assert.ok(sRoll.world.scene.mods.size > 0, "rollback recomputed st.last in sync with W.scene push");
+  assert.equal(sRoll.click().anchored, true, "click after rollback anchors cleanly using refreshed st.last");
+  // commit({keepScene: true}) preserves W.scene.mods; commit() without keepScene resets it.
+  const pKeep = sRoll.commit({keepScene: true});
+  assert.ok(pKeep.add.length > 0 && pKeep.modify.length > 0);
+  assert.ok(sRoll.world.scene.mods.size > 0, "commit({keepScene: true}) preserves W.scene");
+  sRoll.commit();
+  assert.equal(sRoll.world.scene.mods.size, 0, "commit() resets W.scene");
+
+  // 4. Empty commit emits no modify entries even if st.base is empty, and double-toggle neck does not invent preWidths.
+  const sNeck = B.begin(board, defs, {nets: sub, near: [18, 25], layer: "Top"});
+  assert.deepEqual(sNeck.commit().modify, []);
+  sNeck.move([24, 24.6]); sNeck.click();
+  assert.equal(sNeck.switchLayer("Bottom").ok, true);
+  assert.equal(sNeck.toggleNeck(), true);
+  assert.equal(sNeck.toggleNeck(), false); // double toggle while previous leg was NOT necked
+  const rNeck = sNeck.move([34, 24.6]);
+  const botHeads = rNeck.preview.filter(p => p.layer === "Bottom" && !p.head);
+  assert.ok(botHeads.every(p => Math.abs(p.width - 0.1) < 1e-9), "double-toggle neck on non-necked prev leg keeps preferred width");
+
+  // 5. traceConnectedSourceParts respects non-overlapping blind vias (Top..Inner 1 vs Inner 2..Bottom at same XY).
+  const bBlind = clone(board);
+  bBlind.stackup = AtriumStackup.build(["Signal", "Signal", "Signal", "Signal"]);
+  const u1Pads = B.membersNear(bBlind, defs, sub, [18, 25]);
+  const u2Pads = B.membersNear(bBlind, defs, sub, [43, 25]);
+  const startMembers = [];
+  sub.forEach((net, k) => {
+    const vx = 25, vy = 22 + k * 0.8;
+    // Top..Inner 1 blind via connected to U1 on Top
+    bBlind.items.push({id: "bt_u1_" + k, kind: "track", net, layer: "Top", width: 0.1, points: [u1Pads[k].at.slice(), [vx, vy]]});
+    bBlind.items.push({id: "bv_top_" + k, kind: "via", net, layer: "Multi", fromLayer: "Top", toLayer: "Inner 1", x: vx, y: vy, diameter: 0.4, drill: 0.2});
+    // Inner 2..Bottom blind via at the EXACT same (vx, vy), connected to U2 on Bottom (no copper overlap with Top..Inner 1!)
+    bBlind.items.push({id: "bt_u2_" + k, kind: "track", net, layer: "Bottom", width: 0.1, points: [u2Pads[k].at.slice(), [vx, vy]]});
+    bBlind.items.push({id: "bv_bot_" + k, kind: "via", net, layer: "Multi", fromLayer: "Inner 2", toLayer: "Bottom", x: vx, y: vy, diameter: 0.4, drill: 0.2});
+    startMembers.push({net, at: [vx, vy], layer: null, r: 0.2, kind: "via"});
+  });
+  // Starting on Top: only U1 is traced as source (U2 remains the destination load, not excluded as a source!).
+  const sBlind = B.begin(bBlind, defs, {members: startMembers, layer: "Top"});
+  const rBlind = sBlind.move([30, 23]);
+  assert.equal(rBlind.bus.next, "U2", "Top blind-via start traces U1 only and keeps U2 as next load");
+
+  // 6. Performance smoke check on blocked 45arc multi-leg move (cached prevSegs/layerVias + unfilleted bisection).
+  const sPerf = B.begin(ddrObs.board, ddrObs.defs, {nets: BYTE, near: [18, 25], layer: "Top", corner: "45arc", mode: "stop"});
+  sPerf.move([21, 24.6]); sPerf.click();
+  assert.equal(sPerf.switchLayer("Bottom").ok, true);
+  sPerf.move([26, 20.6]); sPerf.click();
+  assert.equal(sPerf.switchLayer("Top").ok, true);
+  sPerf.move([28, 20.6]); sPerf.click();
+  const perfMs = [];
+  for (let i = 0; i < 15; i++) {
+    const t0 = performance.now();
+    const r = sPerf.move([35.0 + i * 0.05, 24.6]);
+    perfMs.push(performance.now() - t0);
+    assert.equal(r.status, "blocked");
+  }
+  perfMs.sort((a, b) => a - b);
+  const p95 = perfMs[Math.floor(perfMs.length * 0.95)];
+  assert.ok(p95 <= 16, "45arc blocked multi-leg move p95 " + p95.toFixed(2) + " ms <= 16 ms");
+});
+
 let failed = 0;
 for (const c of cases) {
   try { c.run(); console.log("ok - " + c.name); }
