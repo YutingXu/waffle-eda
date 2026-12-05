@@ -89,19 +89,39 @@ globalThis.WaffleSchObjectInspector = (() => {
   // schematic, so the section scans no documents; without it, the other documents are searched.
   // c.place(section): the section's slot in the inspector's group order (editor.js), else the panel's end.
   const linkable = i => globalThis.WaffleSchObjects.linkable(i);
+  // A form built for one part of a board serves the next (Properties in editor.js, showForm): c.linked is then
+  // a function that gives the linked parts of the part shown now, and the section is made again when the
+  // links differ, put in its place when the part brings the first, and taken away with the last.
   function partLinks(panel, part, def, c, {el}) {
-    const defs = c.defs?.(), other = [];
-    const baseLink = l => globalThis.WaffleMultichannel?.baseLink ? WaffleMultichannel.baseLink(l) : String(l || "").split("@")[0], wantLink = baseLink(part.link);
-    const linked = Array.isArray(c.linked) ? c.linked : !wantLink ? [] :
-      (c.project()?.documents || []).flatMap(d => d === c.doc() ? [] : d.items.filter(i => i.kind === "part" && (part.link.includes("@") && i.link?.includes("@") ? i.link === part.link : baseLink(i.link) === wantLink)));
-    for (const i of linked) other.push(i.parameters, defs?.get(i.def)?.parameters);
-    const links = linksOf(part.parameters, def?.parameters, ...other);
-    if (!links.length) return;
-    const s = el("section", null, "inspect-section"), list = el("div", null, "ui-list");
-    list.setAttribute("role", "list"); list.setAttribute("aria-label", "Web links");
-    for (const link of links) list.append(linkRow(el, link));
-    s.append(el("h3", "Web links"), list);
-    if (typeof c.place === "function") c.place(s); else panel.append(s);
+    const baseLink = l => globalThis.WaffleMultichannel?.baseLink ? WaffleMultichannel.baseLink(l) : String(l || "").split("@")[0];
+    const read = () => {
+      const defs = c.defs?.(), other = [], wantLink = baseLink(part.link);
+      const linked = typeof c.linked === "function" ? c.linked() || [] : Array.isArray(c.linked) ? c.linked : !wantLink ? [] :
+        (c.project()?.documents || []).flatMap(d => d === c.doc() ? [] : d.items.filter(i => i.kind === "part" && (part.link.includes("@") && i.link?.includes("@") ? i.link === part.link : baseLink(i.link) === wantLink)));
+      for (const i of linked) other.push(i.parameters, defs?.get(i.def)?.parameters);
+      return linksOf(part.parameters, def?.parameters, ...other);
+    };
+    const build = links => {
+      const s = el("section", null, "inspect-section"), list = el("div", null, "ui-list");
+      list.setAttribute("role", "list"); list.setAttribute("aria-label", "Web links");
+      for (const link of links) list.append(linkRow(el, link));
+      s.append(el("h3", "Web links"), list);
+      return s;
+    };
+    let links = read(), shown = links.length ? build(links) : null, said = JSON.stringify(links);
+    if (shown) { if (typeof c.place === "function") c.place(shown); else panel.append(shown); }
+    if (typeof c.linked !== "function" || typeof c.place !== "function" || typeof c.displace !== "function") return;
+    globalThis.WaffleNavHost?.ui?.rebinds?.({free: "*", to(next) {
+      part = next; def = c.defs?.()?.get(next.def);
+      links = read();
+      const now = JSON.stringify(links);
+      if (now === said) return;
+      said = now;
+      // The rows of a section that stands are replaced where they are: the section keeps its place and its heading.
+      if (shown && links.length) { const list = shown.querySelector(".ui-list"); list.replaceChildren(...links.map(link => linkRow(el, link))); return; }
+      if (shown) { shown.remove(); shown = null; c.displace(); }
+      else c.place(shown = build(links));
+    }});
   }
   // Cmd+click on macOS (where Ctrl+click is the secondary click, so a contextmenu), Ctrl+click elsewhere.
   // A Ctrl+right-click on Windows and Linux is a context menu click, never a link.

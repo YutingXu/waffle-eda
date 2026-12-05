@@ -522,7 +522,7 @@ globalThis.WaffleSupportPlace = (() => {
   }
 
   // ------------------------------------------------------------------ editor UI (browser)
-  let H = null, card = null, session = null, inspectObs = null;
+  let H = null, card = null, session = null;
   const hasDOM = () => typeof document !== "undefined" && !!document.createElement;
   const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
   const css = (name, fallback) => { try { return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback; } catch { return fallback; } };
@@ -705,44 +705,95 @@ globalThis.WaffleSupportPlace = (() => {
     }
     return rolesOf.get(board);
   }
-  function decorate() {
-    const panel = document.getElementById("inspector"), board = H.doc();
-    if (!panel || board?.kind !== "pcb" || panel.querySelector(".spc-section")) return;
-    const sel = H.selection();
-    if (sel.length !== 1) return;
-    const item = H.selectedItems ? H.selectedItems()[0] : board.items.find(i => i.id === sel[0]);
-    if (item?.kind !== "part") return;
-    const c = roleOf(board, item.id), r = c.by.get(item.id), part = c.a.model?.byId.get(item.id);
-    if (!part || !(r || part.pads.length === 2 || part.type === "crystal" || part.type === "connector")) return;
-    const o = board.sync?.support?.[item.id];
-    const s = H.ui.section(panel, "Placement role");
-    s.classList.add("spc-section");
-    s.append(el("p", r ? explain(r) : o?.kind === "none" ? "No placement role (turned off by hand)." : "No support role detected.", "spc-explain"));
-    if (r?.reason) s.append(el("p", r.reason, "spc-reason"));
-    // Role and target pin. Candidates: pins of ICs on this part's nets.
-    const nets = new Set(part.pads.map(p => p.net).filter(Boolean)), cands = [];
-    for (const n of nets) if (!isGround(n)) for (const e of c.a.model.nets.get(n) || []) if (e.part !== part && (e.part.type === "ic" || e.part.type === "crystal")) cands.push(e);
-    const kindSel = el("select"), pinSel = el("select");
-    kindSel.add(new Option("Automatic" + (r && !o ? " (" + LABEL[r.kind] + ")" : ""), ""));
-    for (const k of KINDS) kindSel.add(new Option(LABEL[k], k));
-    kindSel.add(new Option("None (never place)", "none"));
-    kindSel.value = o?.kind || "";
-    for (const e of cands) pinSel.add(new Option(e.part.ref + " pin " + e.pad.number + (e.pad.name && e.pad.name !== e.pad.number ? " " + e.pad.name : "") + " · " + e.pad.net, e.part.ref + "\u0000" + e.pad.number));
-    const cur = o?.ref ? o.ref + "\u0000" + o.pin : r?.target ? r.target.ref + "\u0000" + r.target.pin : "";
-    if (cur) pinSel.value = cur;
-    pinSel.disabled = !cands.length || !kindSel.value || kindSel.value === "none" || kindSel.value === "connector";
-    const save = () => {
-      const k = kindSel.value, [ref, pin] = (pinSel.value || "").split("\u0000");
-      const v = !k ? null : k === "none" || k === "connector" ? {kind: k} : ref ? {kind: k, ref, pin} : null;
-      if (k && k !== "none" && k !== "connector" && !ref) { H.info("Choose the pin this part serves."); return; }
-      H.edit(() => setOverride(board, item.id, v));
-    };
-    kindSel.onchange = () => { pinSel.disabled = !cands.length || !kindSel.value || kindSel.value === "none" || kindSel.value === "connector"; if (!kindSel.value || kindSel.value === "none" || kindSel.value === "connector" || pinSel.value) save(); };
-    pinSel.onchange = save;
-    kindSel.setAttribute("aria-label", "Placement role"); pinSel.setAttribute("aria-label", "Target pin");
-    const row = (label, ctl) => { const l = el("label", null, "ui-prop-row"); ctl.classList.add("ui-field"); l.append(el("span", label), ctl); s.append(l); };
-    row("Role", kindSel); if (cands.length) row("Serves", pinSel);
-    if (r && r.kind !== "connector") s.append(H.ui.button("Place next to its pin", () => { H.select([item.id], item.id); open("support"); }));
+  // The section is built once for a panel and shows the part selected then. A form that serves another part
+  // (Properties in editor.js, showForm) gives it that part: the texts, the role and the pin are set again, the
+  // rows a part does not have are taken out, and the pins on offer are made again only when they differ
+  // (parts on the same nets share them). A part without a role has no section.
+  function roleSection(panel, item) {
+    const board = H.doc(), anchor = panel.lastChild;
+    let s = null, explained, reason, kindSel, pinSel, roleRow, pinRow, place, cands = [], pins = null, offered = null;
+    const idle = () => !cands.length || !kindSel.value || kindSel.value === "none" || kindSel.value === "connector";
+    // The pins on offer. A select that cannot be opened (the role is automatic, or needs no pin) holds only
+    // the pin it shows, in one option of its own; it is given them all when a role that takes a pin enables it.
+    const only = new Option("", "");
+    function offer(value, first) {
+      if (!pinSel.disabled) {
+        if (offered !== pins) { pinSel.replaceChildren(...pins.options.map(([label, v]) => new Option(label, v))); offered = pins; }
+        if (first) pinSel.selectedIndex = pinSel.options.length ? 0 : -1; else pinSel.value = value;
+        return;
+      }
+      const at = first ? pins.options[0] : pins.options.find(o => o[1] === value);
+      offered = null;
+      if (!at) { if (pinSel.firstChild) pinSel.replaceChildren(); return; }
+      if (only.text !== at[0]) only.text = at[0];
+      if (only.value !== at[1]) only.value = at[1];
+      if (pinSel.firstChild !== only || pinSel.childNodes.length !== 1) pinSel.replaceChildren(only);
+      pinSel.selectedIndex = 0;
+    }
+    function build() {
+      s = H.ui.section(document.createDocumentFragment(), "Placement role");
+      s.classList.add("spc-section");
+      explained = el("p", "", "spc-explain"); reason = el("p", "", "spc-reason");
+      kindSel = el("select"); pinSel = el("select");
+      kindSel.add(new Option("Automatic", ""));
+      for (const k of KINDS) kindSel.add(new Option(LABEL[k], k));
+      kindSel.add(new Option("None (never place)", "none"));
+      const save = () => {
+        const k = kindSel.value, [ref, pin] = (pinSel.value || "").split("\u0000");
+        const v = !k ? null : k === "none" || k === "connector" ? {kind: k} : ref ? {kind: k, ref, pin} : null;
+        if (k && k !== "none" && k !== "connector" && !ref) { H.info("Choose the pin this part serves."); return; }
+        H.edit(() => setOverride(board, item.id, v));
+      };
+      kindSel.onchange = () => {
+        const shown = pinSel.value;
+        pinSel.disabled = idle();
+        offer(shown, false);
+        if (!kindSel.value || kindSel.value === "none" || kindSel.value === "connector" || pinSel.value) save();
+      };
+      pinSel.onchange = save;
+      kindSel.setAttribute("aria-label", "Placement role"); pinSel.setAttribute("aria-label", "Target pin");
+      const row = (label, ctl) => { const l = el("label", null, "ui-prop-row"); ctl.classList.add("ui-field"); l.append(el("span", label), ctl); return l; };
+      roleRow = row("Role", kindSel); pinRow = row("Serves", pinSel);
+      place = H.ui.button("Place next to its pin", () => { H.select([item.id], item.id); open("support"); });
+      s.append(explained, roleRow);
+    }
+    function show() {
+      const c = roleOf(board, item.id), r = c.by.get(item.id), part = c.a.model?.byId.get(item.id);
+      if (!part || !(r || part.pads.length === 2 || part.type === "crystal" || part.type === "connector")) { s?.remove(); return; }
+      const o = board.sync?.support?.[item.id];
+      if (!s) build();
+      if (s.parentNode !== panel) { if (anchor?.parentNode === panel) anchor.after(s); else panel.append(s); }
+      const text = r ? explain(r) : o?.kind === "none" ? "No placement role (turned off by hand)." : "No support role detected.";
+      if (explained.textContent !== text) explained.textContent = text;
+      if (r?.reason) { if (reason.textContent !== r.reason) reason.textContent = r.reason; if (!reason.parentNode) explained.after(reason); }
+      else if (reason.parentNode) reason.remove();
+      // Role and target pin. Candidates: pins of ICs on this part's nets, kept with the roles for the parts on the same nets.
+      const nets = []; for (const p of part.pads) if (p.net && !isGround(p.net) && !nets.includes(p.net)) nets.push(p.net);
+      const key = nets.join("\u0001") + (part.type === "ic" || part.type === "crystal" ? "\u0002" + item.id : "");
+      pins = (c.pins ||= new Map()).get(key);
+      if (!pins) {
+        pins = {cands: [], options: []};
+        for (const n of nets) for (const e of c.a.model.nets.get(n) || []) if (e.part !== part && (e.part.type === "ic" || e.part.type === "crystal")) pins.cands.push(e);
+        for (const e of pins.cands) pins.options.push([e.part.ref + " pin " + e.pad.number + (e.pad.name && e.pad.name !== e.pad.number ? " " + e.pad.name : "") + " · " + e.pad.net, e.part.ref + "\u0000" + e.pad.number]);
+        c.pins.set(key, pins);
+      }
+      cands = pins.cands;
+      const auto = "Automatic" + (r && !o ? " (" + LABEL[r.kind] + ")" : "");
+      if (kindSel.options[0].text !== auto) kindSel.options[0].text = auto;
+      kindSel.value = o?.kind || "";
+      const cur = o?.ref ? o.ref + "\u0000" + o.pin : r?.target ? r.target.ref + "\u0000" + r.target.pin : "";
+      pinSel.disabled = idle();
+      offer(cur, !cur);
+      if (cands.length) { if (!pinRow.parentNode) roleRow.after(pinRow); } else if (pinRow.parentNode) pinRow.remove();
+      if (r && r.kind !== "connector") { if (!place.parentNode) (pinRow.parentNode ? pinRow : roleRow).after(place); } else if (place.parentNode) place.remove();
+    }
+    show();
+    H.ui.rebinds?.({free: "*", to(next) { item = next; try { show(); } catch (e) { s?.remove(); globalThis.console?.error?.(e); } }});
+  }
+  // Called by the editor while it builds Properties for one part of a board, after everything else in the panel.
+  function inspect(panel, item) {
+    if (!H || !panel || H.doc()?.kind !== "pcb" || item?.kind !== "part" || panel.querySelector(".spc-section")) return;
+    try { roleSection(panel, item); } catch (e) { globalThis.console?.error?.(e); }
   }
   function install(host) {
     H = host;
@@ -753,16 +804,13 @@ globalThis.WaffleSupportPlace = (() => {
     install.done = true;
     host.addRenderer(d => session && d?.id === session.board.id ? {overlay} : null);
     host.on("document", () => { if (session && host.currentId?.() !== session.board.id) closeCard(); });
-    const panel = document.getElementById("inspector");
-    if (panel && typeof MutationObserver === "function") {
-      inspectObs = new MutationObserver(() => { try { decorate(); } catch (e) { globalThis.console?.error?.(e); } });
-      inspectObs.observe(panel, {childList: true});
-      try { decorate(); } catch {}
-    }
+    // The panel built before this module arrived shows a part: its role joins it now.
+    const panel = document.getElementById("inspector"), sel = host.doc()?.kind === "pcb" ? host.selection() : [];
+    if (panel?.childElementCount && sel.length === 1) inspect(panel, host.selectedItems ? host.selectedItems()[0] : host.doc().items.find(i => i.id === sel[0]));
   }
   if (hasDOM() && globalThis.WaffleNavCommon?.ready) WaffleNavCommon.ready(install);
   const api = {KINDS, LABEL, SETS, DEFAULTS, associate, propose, apply, explain, setOverride, setPrefs, prefsOf, headless, quantity, showFarads, sizeOf, isGround, isPowerName,
-    open: (h, set) => { if (h && !H) install(h); open(set || "support"); }, close: closeCard, session: () => session};
+    open: (h, set) => { if (h && !H) install(h); open(set || "support"); }, close: closeCard, session: () => session, inspect};
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   return api;
 })();
