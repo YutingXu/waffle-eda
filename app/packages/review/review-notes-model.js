@@ -5,10 +5,14 @@
 globalThis.WaffleMarkup = (() => {
   const G = globalThis;
   const colours = Object.freeze(["ink", "blue", "green", "amber", "red", "violet"]);
+  // Light pigments: [accentLine, darkAccentLine, lightPaper, lightBorder, darkCalloutBorder, darkStickyPaper, darkStickyBorder, darkStickyInk]
   const pigments = {
-    ink:["#30383f","#ecf0f3","#eff1f1","#333b40"], blue:["#17558a","#a1cdff","#e4f0fb","#263e56"],
-    green:["#226345","#95ddb0","#e3f1e8","#284536"], amber:["#785411","#f9d16e","#fcf1c9","#493e24"],
-    red:["#913b3d","#ffadb0","#fae7e6","#503438"], violet:["#6a4686","#d9b9f4","#f2eafa","#44344e"]
+    ink:   ["#424d58","#b8c4d4","#f3f5f7","#d3dbe3","rgba(255,255,255,0.14)","#d7dce4","#bcc3ce","#1c1e22"],
+    blue:  ["#1e64a8","#6cb4ff","#eaf4fe","#b8daf9","rgba(108,180,255,0.28)","#a9cef4","#8ab6e3","#16202c"],
+    green: ["#1f704c","#6dd492","#e8f6ee","#b3e2c8","rgba(109,212,146,0.28)","#a4dab6","#82c098","#16241b"],
+    amber: ["#9a6510","#f0c056","#fef6d8","#f0d88b","rgba(240,192,86,0.28)", "#ead27f","#cfb45e","#1c1e22"],
+    red:   ["#a9383c","#f27c77","#fdeceb","#f3c1c3","rgba(242,124,119,0.28)","#f2ada9","#da8e8a","#291616"],
+    violet:["#6b4594","#b89eff","#f4edfc","#d9c3f4","rgba(184,158,255,0.28)","#c8b8f2","#ac99de","#1e192b"]
   };
   const names = {sticky:"Sticky note",callout:"Callout",inkStroke:"Sketch",reviewChecklist:"Review checklist"};
   const kind = i => i?.kind !== "textframe" ? null : i.sticky ? "sticky" : i.callout ? "callout" :
@@ -34,16 +38,21 @@ globalThis.WaffleMarkup = (() => {
     const a=i.callout?.anchor;
     return k==="sticky"||a && finitePoint(a.at) && token(a.docId) && [a.itemId,a.instanceId,a.pin].every(v=>v==null||token(v));
   }
-  function paint(colour, dark=false) {
-    const values = pigments[colour] || pigments.ink;
-    return {line:values[dark?1:0],paper:values[dark?3:2],ink:dark?"#faf8f3":"#22292e"};
+  function paint(colour, dark=false, noteKind="") {
+    const v = pigments[colour] || pigments.ink;
+    if (!dark) {
+      if (noteKind==="callout") return {line:v[0],paper:"#ffffff",border:v[3],ink:"#1f262e",link:"#1559a7",broken:"#b42318",shadow:"rgba(15,23,42,0.10)"};
+      return {line:v[0],paper:v[2],border:v[3],ink:"#1f262e",link:"#1559a7",broken:"#b42318",shadow:"rgba(15,23,42,0.12)"};
+    }
+    if (noteKind==="sticky") return {line:v[1],paper:v[5],border:v[6],ink:v[7],link:"#1559a7",broken:"#b42318",shadow:"rgba(0,0,0,0.42)",postIt:true};
+    return {line:v[1],paper:"#24272c",border:v[4],ink:"#edf1f5",link:"#89c4ff",broken:"#ff837c",shadow:"rgba(0,0,0,0.38)"};
   }
   function darkPaper(opts={}) {
     if(typeof opts.notesDark==="boolean")return opts.notesDark;
     if(opts.print || opts.notesPurpose && opts.notesPurpose!=="screen" || opts.purpose && opts.purpose!=="screen")return false;
-    const paper=G.WaffleTheme?.canvasPalette?.("sch")?.paper || G.WaffleRichText?.colours?.().paper;
-    const hex=/^#([0-9a-f]{6})$/i.exec(paper || "");
-    if(hex){const rgb=[0,2,4].map(n=>parseInt(hex[1].slice(n,n+2),16));return .213*rgb[0]+.715*rgb[1]+.072*rgb[2]<120;}
+    const paper=G.WaffleSchAppearance?.paper || G.WaffleTheme?.canvasPalette?.("sch")?.paper || G.WaffleRichText?.colours?.().paper;
+    const hex=/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(String(paper || "").trim());
+    if(hex){const h=hex[1].length===3?hex[1].replace(/./g,c=>c+c):hex[1];const rgb=[0,2,4].map(n=>parseInt(h.slice(n,n+2),16));return .213*rgb[0]+.715*rgb[1]+.072*rgb[2]<120;}
     return G.document?.documentElement?.getAttribute("data-theme")==="dark";
   }
   function body(text,project,doc) {
@@ -184,12 +193,23 @@ globalThis.WaffleMarkup = (() => {
     if(v.minimized(row)) return Math.hypot(p[0]-i.x-1.5,p[1]-i.y-1.5)-1.5;
     return G.WaffleSchObjects.hit(i,p,tol);
   }
+  function rrect(ctx,x,y,w,h,r) {
+    const cr=Math.max(0,Math.min(r,w/2,h/2));
+    ctx.beginPath();
+    ctx.moveTo(x+cr,y); ctx.arcTo(x+w,y,x+w,y+h,cr); ctx.arcTo(x+w,y+h,x,y+h,cr);
+    ctx.arcTo(x,y+h,x,y,cr); ctx.arcTo(x,y,x+w,y,cr); ctx.closePath();
+  }
   function drawLeader(ctx,i,loc,palette) {
     const r=G.WaffleSchNoteLeader.route(rect(i),loc);
     if(!r.points.length)return;
-    ctx.strokeStyle=palette.line;ctx.lineWidth=.35;ctx.setLineDash(r.broken?[1.2,.8]:[]);
+    ctx.save();
+    ctx.strokeStyle=palette.line;ctx.lineWidth=.32;ctx.lineCap="round";ctx.lineJoin="round";
+    ctx.setLineDash(r.broken?[1.1,.75]:[]);
     ctx.beginPath();ctx.moveTo(...r.points[0]);for(const p of r.points.slice(1))ctx.lineTo(...p);ctx.stroke();ctx.setLineDash([]);
-    const p=r.points.at(-1);ctx.beginPath();ctx.arc(p[0],p[1],.62,0,2*Math.PI);ctx.fillStyle=palette.line;ctx.fill();
+    const p=r.points.at(-1);
+    ctx.beginPath();ctx.arc(p[0],p[1],.82,0,2*Math.PI);ctx.fillStyle=palette.paper;ctx.fill();
+    ctx.beginPath();ctx.arc(p[0],p[1],.52,0,2*Math.PI);ctx.fillStyle=palette.line;ctx.fill();
+    ctx.restore();
   }
   function drawLeaders(ctx,doc,defs,opts,viewport) {
     const project=projectFor(doc,opts),index=sheetIndex(project,doc,opts.noteIndexes),v=policy(doc,opts);
@@ -206,7 +226,7 @@ globalThis.WaffleMarkup = (() => {
           const box=hit.box || [...hit.at,...hit.at];
           if(viewport && (Math.max(i.x+i.w,box[2])<viewport[0]||Math.min(i.x,box[0])>viewport[2]||
             Math.max(i.y+i.h,box[3])<viewport[1]||Math.min(i.y,box[1])>viewport[3]))continue;
-          drawLeader(ctx,i,hit,paint(i.callout.colour,dark));
+          drawLeader(ctx,i,hit,paint(i.callout.colour,dark,"callout"));
         }
       }finally{ctx.restore();}
     }
@@ -217,7 +237,7 @@ globalThis.WaffleMarkup = (() => {
     if(!v.visible(row))return;
     const project=projectFor(doc,opts),screen=!opts.notesPurpose && !opts.purpose || [opts.notesPurpose,opts.purpose].includes("screen");
     const dark=darkPaper(opts);
-    const palette=paint(i[k]?.colour || i.ink?.colour,dark);
+    const palette=paint(i[k]?.colour || i.ink?.colour,dark,k);
     function render() {
       ctx.save();
       try {
@@ -234,20 +254,73 @@ globalThis.WaffleMarkup = (() => {
         }
         if(k==="reviewChecklist") {
           const view=opts.widgetViews?.get(i.id) || G.WaffleSheetWidgets.view(project,doc,i,opts);
-          G.WaffleSheetWidgets.draw(ctx,view,{...i,theme:palette});return;
+          const checkTheme={
+            paper:palette.paper, line:palette.border || palette.line, ink:palette.ink, shadow:palette.shadow,
+            accent:palette.line, accentText:palette.line, onPrimary:dark?"#141414":"#ffffff",
+            headerBg:dark?"rgba(255,255,255,0.05)":"rgba(0,0,0,0.03)",
+            subtle:dark?"rgba(255,255,255,0.08)":"rgba(0,0,0,0.05)",
+            muted:dark?"#b8c2cc":"#5c6878", lineStrong:dark?"#7c8794":"#94a3b8",
+            success:dark?"#7dd8a5":"#156b2a", warning:dark?"#f0c46a":"#9a5b00", broken:dark?"#ff837c":"#c4281c",
+            tintAccent:dark?"rgba(137,196,255,0.18)":"rgba(21,89,167,0.11)",
+            tintSuccess:dark?"rgba(125,216,165,0.16)":"rgba(21,107,42,0.11)",
+            tintWarning:dark?"rgba(240,196,106,0.16)":"rgba(154,91,0,0.12)",
+            tintDanger:dark?"rgba(255,131,124,0.16)":"rgba(196,40,28,0.11)"
+          };
+          G.WaffleSheetWidgets.draw(ctx,view,{x:i.x,y:i.y,w:i.w,h:i.h,scale:opts.scale,print:!screen,assets:opts.assets,viewport:opts.viewport,theme:checkTheme});return;
         }
         const anchor=k==="callout" && locate(project,doc,i.callout.anchor,defs,opts.noteIndexes);
         if(anchor && !opts.leaderDrawn && !anchor.remote) drawLeader(ctx,i,anchor,palette);
-        ctx.fillStyle=palette.paper;ctx.strokeStyle=palette.line;ctx.lineWidth=.32;
-        if(v.minimized(row)) {ctx.beginPath();ctx.arc(i.x+1.5,i.y+1.5,1.35,0,2*Math.PI);ctx.fill();ctx.stroke();return;}
-        ctx.fillRect(i.x,i.y,i.w,i.h);ctx.strokeRect(i.x,i.y,i.w,i.h);
-        ctx.fillStyle=palette.line;ctx.fillRect(i.x,i.y,.8,i.h);
+        const sc=opts.scale || 1, shadow=screen && sc>=1.2 && typeof ctx.shadowBlur==="number";
+        if(v.minimized(row)) {
+          if(shadow){ctx.save();ctx.shadowColor=palette.shadow;ctx.shadowBlur=Math.min(8,Math.max(3,sc));ctx.shadowOffsetY=Math.min(2.5,Math.max(1,sc*.3));
+            ctx.beginPath();ctx.arc(i.x+1.5,i.y+1.5,1.4,0,2*Math.PI);ctx.fillStyle=palette.paper;ctx.fill();ctx.restore();}
+          ctx.beginPath();ctx.arc(i.x+1.5,i.y+1.5,1.4,0,2*Math.PI);ctx.fillStyle=palette.paper;ctx.fill();
+          ctx.strokeStyle=palette.line;ctx.lineWidth=.26;ctx.stroke();
+          ctx.beginPath();ctx.moveTo(i.x+.9,i.y+1.25);ctx.lineTo(i.x+2.1,i.y+1.25);ctx.moveTo(i.x+.9,i.y+1.8);ctx.lineTo(i.x+1.8,i.y+1.8);
+          ctx.strokeStyle=palette.line;ctx.lineWidth=.22;ctx.lineCap="round";ctx.stroke();
+          return;
+        }
+        const rad=Math.min(1.6,i.w/6,i.h/6);
+        if(shadow) {
+          ctx.save();
+          ctx.shadowColor=palette.shadow;ctx.shadowBlur=Math.min(11,Math.max(4,sc*1.3));
+          ctx.shadowOffsetX=0;ctx.shadowOffsetY=Math.min(3.5,Math.max(1.2,sc*.42));
+          rrect(ctx,i.x,i.y,i.w,i.h,rad);ctx.fillStyle=palette.paper;ctx.fill();
+          ctx.restore();
+        }
+        ctx.save();
+        rrect(ctx,i.x,i.y,i.w,i.h,rad);
+        ctx.clip();
+        ctx.fillStyle=palette.paper; ctx.fillRect(i.x,i.y,i.w,i.h);
+        if(k==="callout") {
+          ctx.fillStyle=palette.line; ctx.fillRect(i.x,i.y,.62,i.h);
+        } else if(k==="sticky") {
+          ctx.fillStyle=dark?"rgba(255,255,255,0.22)":"rgba(255,255,255,0.45)"; ctx.fillRect(i.x,i.y,i.w,.24);
+        }
+        ctx.restore();
+        rrect(ctx,i.x+.1,i.y+.1,Math.max(0,i.w-.2),Math.max(0,i.h-.2),rad);
+        ctx.strokeStyle=palette.border || palette.line;ctx.lineWidth=.22;ctx.stroke();
         if(G.WaffleRichText?.draw) {
           if(anchor && (!anchor.live || anchor.remote)) {
-            ctx.font="600 1.7px system-ui";ctx.fillStyle=palette.line;ctx.textAlign="left";ctx.textBaseline="bottom";
-            ctx.fillText(anchor.remote || "Target missing",i.x+.6,i.y-.45);
+            const label=anchor.remote || "Target missing", warn=!anchor.live;
+            ctx.save();
+            ctx.font="500 1.25px system-ui";
+            const tw=ctx.measureText ? ctx.measureText(label).width : label.length*.75;
+            const ph=2.2, pw=tw+1.8, px=i.x, py=i.y-ph-.65;
+            rrect(ctx,px,py,pw,ph,ph/2);
+            ctx.fillStyle=warn?(dark?"rgba(240,192,86,0.15)":"rgba(154,91,0,0.11)"):(dark?"rgba(108,180,255,0.16)":"rgba(21,89,167,0.11)");
+            ctx.fill();
+            if(warn){ctx.strokeStyle=dark?"rgba(240,192,86,0.34)":"rgba(154,91,0,0.28)";ctx.lineWidth=.16;ctx.stroke();}
+            ctx.fillStyle=warn?(dark?"#f4cb70":"#9a5b00"):palette.line;
+            ctx.textAlign="left";ctx.textBaseline="middle";
+            ctx.fillText(label,px+.9,py+ph/2+.04);
+            ctx.restore();
           }
-          G.WaffleRichText.draw(ctx,i,{...opts,project,doc,print:!screen,scale:opts.scale || 1});return;
+          const richColours=dark?{...(G.WaffleRichText.colours?.()||{}),ink:palette.ink,paper:palette.paper,field:palette.link,broken:palette.broken}:undefined;
+          const nudge=k==="callout" ? .55 : 0;
+          if(nudge){ctx.save();ctx.translate(nudge,0);}
+          try{G.WaffleRichText.draw(ctx,i,{...opts,selected:false,project,doc,print:!screen,scale:opts.scale || 1,...(richColours?{colours:richColours}:{})});}finally{if(nudge)ctx.restore();}
+          return;
         }
         ctx.beginPath();ctx.rect(i.x+1,i.y+.3,i.w-1.3,i.h-.6);ctx.clip();
         ctx.textAlign="left";ctx.textBaseline="top";ctx.font="600 1.65px system-ui";ctx.fillStyle=palette.line;

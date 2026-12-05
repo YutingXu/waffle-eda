@@ -167,6 +167,25 @@ globalThis.WaffleDRCMarkers = (() => {
     return {v, all, box: boundsOf(all, v), id: v.id, other: v.otherId, x: v.at?.[0], y: v.at?.[1], ox: v.otherAt?.[0], oy: v.otherAt?.[1],
       type: v.type, warning: v.warning, waived: v.waived, value: v.delay?.actual ?? v.actual};
   }
+  // A new publication is a new list, but the check keeps the finding objects it did not replace
+  // (drc-view.js adopt()). Their rows carry over from the publication before, unless the journal
+  // moved one of their objects since those rows were made. One earlier publication is held for this.
+  const NO_IDS = new Set();
+  function carried(g, doc, publication, wanted) {
+    if (g.recent?.publication !== publication) { g.prior = g.recent; g.recent = {publication, entries: new Map()}; }
+    const prior = g.prior;
+    if (!wanted || !prior?.entries.size) return null;
+    if (prior.carry?.seq === g.seq) return prior.carry.rows;
+    const rows = new Map();
+    for (const e of prior.entries.values()) {
+      if (e.preview) continue;
+      const ids = e.seq === g.seq ? NO_IDS : g.store?.recordedChanges(doc, e.seq)?.ids;
+      if (!ids) continue;
+      for (const r of e.rows) if (r && !ids.has(r.id) && !ids.has(r.other)) rows.set(r.v, r);
+    }
+    prior.carry = {seq: g.seq, rows};
+    return rows;
+  }
   // Only live DRC publications carry a snapshot identity. Ad-hoc lists may change entries in place.
   function rowsOf(doc, defs, list, rev, preview, publication = null) {
     if (!list?.length) return null;
@@ -177,11 +196,12 @@ globalThis.WaffleDRCMarkers = (() => {
     const advanced = c && c.seq !== g.seq, changed = advanced ? g.store?.recordedChanges(doc, c.seq) : null;
     const rows = c && (!advanced || changed?.ids) ? c.rows : [];
     const dirty = preview || c?.preview ? new Set([...(changed?.ids || []), ...(c?.preview || []), ...(preview || [])]) : changed?.ids;
+    const kept = publication && !preview ? carried(g, doc, publication, !c) : null;
     // Each violation still selects its own nearest pad. The transformed footprint
     // is shared only inside this pass, including when a live drag bypasses Undo.
     let partPins;
     for (let k = 0; k < list.length; k++) {
-      const v = list[k], r = rows[k];
+      const v = list[k], r = kept ? kept.get(v) : rows[k];
       if (!v || v.type === "unrouted") { rows[k] = null; continue; }
       // DRC results can be reordered, replaced, or have their points edited in place independently
       // of the board. Reuse only the actual row at this position with the same shape inputs.
@@ -189,11 +209,12 @@ globalThis.WaffleDRCMarkers = (() => {
           r.ox !== v.otherAt?.[0] || r.oy !== v.otherAt?.[1] || r.type !== v.type || r.warning !== v.warning ||
           r.waived !== v.waived || r.value !== (v.delay?.actual ?? v.actual) || dirty?.has(v.id) || dirty?.has(v.otherId)) {
         rows[k] = makeRow(doc, defs, g.ids, v, partPins ??= new Map());
-      }
+      } else if (kept) rows[k] = r;
     }
     rows.length = list.length;
     const entry = {rows, seq: g.seq, preview, publication};
     lists.set(list, entry);
+    if (publication) g.recent?.entries.set(list, entry);
     return entry;
   }
   function context(host, doc, defs, frame) {
@@ -290,11 +311,15 @@ globalThis.WaffleDRCMarkers = (() => {
     paneEligibility.set(canvas, state);
     return state;
   }
+  // No active findings (the waived ones may still draw): one list, so its plan is kept between calls.
+  const NONE = Object.freeze([]);
   function markerPlan(doc, defs, list, o, frame) {
     if (o.host) o = {...o, ...context(o.host, doc, defs, frame)};
     const v = globalThis.WaffleUndoStore?.documentVersions?.(doc);
+    // The painter and the pointer must describe the same board with the same key: a board with no
+    // waived findings has no waived list, whichever way a caller spells that.
     const input = o.publication && v && !o.preview && (o.visual || !o.selectable) && !o.view ?
-      [doc, o.publication, list, o.waived, defs, v.seq, v.floor, v.outer, v.library, v.pours,
+      [doc, o.publication, list, o.waived || null, defs, v.seq, v.floor, v.outer, v.library, v.pours,
         ...(o.visual || []), ...(o.hidden || [])] : null;
     const stamp = input && [...input, o.focused, o.hover];
     return planFor(doc, frame, stamp, () => {
@@ -327,7 +352,7 @@ globalThis.WaffleDRCMarkers = (() => {
       if (plan.overview) {
         // A damage strip uses the whole view's cell winners and outline style order.
         const strips = clip && (a.damageRects?.length > 1 ? a.damageRects.map(rect => a.worldViewport(rect, PADDING)) : [clip]);
-        const retain = !plan.cell || plan.clustered.length;
+        const retain = !plan.cell || plan.grouped;
         if (!retain || !retainedOverview(ctx, a, plan, o)) drawOverview(ctx, a, rows, o, plan, strips);
         return;
       }
@@ -463,11 +488,21 @@ globalThis.WaffleDRCMarkers = (() => {
     const at = v.at || v.otherAt;
     return at && Math.floor(at[0] / cell) + "," + Math.floor(at[1] / cell);
   }
+  // span: the world box of the members' anchors, the only places the group's glyph can be drawn.
+  const widen = (s, at) => {
+    if (at[0] < s[0]) s[0] = at[0]; else if (at[0] > s[2]) s[2] = at[0];
+    if (at[1] < s[1]) s[1] = at[1]; else if (at[1] > s[3]) s[3] = at[1];
+  };
+  function spanOf(group) {
+    if (!group.span) { const [x, y] = group.at, s = group.span = [x, y, x, y]; for (const row of group.members) widen(s, atOf(row)); }
+    return group.span;
+  }
   function addIndexedMember(group, row, i) {
     if (!row) return group;
-    if (!group) return {first: i, rep: row, members: [row], at: atOf(row), score: row.score};
-    group.members.push(row);
-    if (row.score > group.score) { group.rep = row; group.at = atOf(row); group.score = row.score; }
+    const at = atOf(row);
+    if (!group) return {first: i, rep: row, members: [row], at, score: row.score, span: [at[0], at[1], at[0], at[1]]};
+    group.members.push(row); widen(group.span, at);
+    if (row.score > group.score) { group.rep = row; group.at = at; group.score = row.score; }
     return group;
   }
   function indexedCells(owner, entry, exceptions, cell) {
@@ -617,6 +652,8 @@ globalThis.WaffleDRCMarkers = (() => {
     const inspect = [], clustered = [], reach = P.hit(z.screen * 1.2);
     const mark = (row, members) => ({row, score: row.score, v: row.v, at: atOf(row), live: row.live,
       members, reach, n: 1, hot: row.v === o.hover, pinned: row.v === o.focused});
+    let distant = false;
+    const screen = P.screenBox(frame);
     for (const group of groups) {
       if (group.members.length === 1) {
         const row = group.rep, m = mark(row, group.members);
@@ -624,8 +661,14 @@ globalThis.WaffleDRCMarkers = (() => {
         else { single.push(m); if (!row.v.waived) outlines.push(row); }
         continue;
       }
-      clustered.push(group);
-      const row = P.visibleWinner(group, frame, atOf, scoreOf);
+      // A group is in the plan when an object of a member reaches the view, but its glyph is drawn at a
+      // member's anchor. With every anchor outside the padded view the glyph is off screen at this
+      // camera and at the one a pan step came from: the group keeps its representative, and has no
+      // pan damage. On a board of long tracks and pours most groups in a close view are like this,
+      // and looking for a visible member would project each of theirs.
+      const near = !o.view || reaches(spanOf(group), o.view);
+      if (near) clustered.push(group); else distant = true;
+      const row = near ? P.visibleWinner(group, frame, atOf, scoreOf, 0, 0, screen) : group.rep;
       if (row.v !== o.hover && row.v !== o.focused) ordinary.push(mark(row, group.members));
       if (o.hover || o.focused) for (const member of group.members) {
         if (member.v !== o.hover && member.v !== o.focused) continue;
@@ -636,7 +679,7 @@ globalThis.WaffleDRCMarkers = (() => {
     // even when a proxy changes at a distant edge. The picker uses this same order.
     ordinary.sort((a, b) => markerStyle(a) - markerStyle(b));
     inspected.sort((a, b) => Number(a.pinned) - Number(b.pinned));
-    return {rows, waived, rowLists, hasRows, overview: true, cell, clustered, ordinary, single, outlines, inspected, inspect,
+    return {rows, waived, rowLists, hasRows, overview: true, cell, grouped: distant || clustered.length > 0, clustered, ordinary, single, outlines, inspected, inspect,
       marks: [...single, ...ordinary, ...inspected]};
   }
   const mergeAt = (rows, scale) => P.cluster(rows, atOf, scale, "pcb", r => RANK_OF[severity(r.v)]);
@@ -751,10 +794,20 @@ globalThis.WaffleDRCMarkers = (() => {
     const px = 1 / a.scale, hot = [], drawn = new Set();
     const lineStyles = new Map(), fixedStyles = [], groups = [], z = P.size(a.scale, "pcb");
     const inDamage = row => (!included || included(row)) && (!strips || strips.some(box => reaches(row.row.box, box)));
+    // An ordinary glyph is ink around its anchor only (no count, no value), well inside a strip's
+    // padding: a strip takes the glyphs anchored in it, not every glyph whose objects reach it. On a
+    // board of long tracks and pours those are most of the view, and the strip is a few pixels.
+    const glyphIn = m => {
+      if (included && !included(m.row)) return false;
+      if (!strips) return true;
+      const x = m.at[0], y = m.at[1];
+      for (const s of strips) if (x >= s[0] && x <= s[2] && y >= s[1] && y <= s[3]) return true;
+      return false;
+    };
     if (plan.cell) {
       if (plan.outlines.length || plan.single.length)
-        drawRows(ctx, a, plan.outlines.filter(inDamage), o, plan.single.filter(m => inDamage(m.row)));
-      drawOverviewGlyphs(ctx, z, px, plan.ordinary, inDamage);
+        drawRows(ctx, a, plan.outlines.filter(inDamage), o, plan.single.filter(glyphIn));
+      drawOverviewGlyphs(ctx, z, px, plan.ordinary, glyphIn);
       if (plan.inspected.length) drawRows(ctx, a, plan.inspect.filter(inDamage), o, plan.inspected.filter(m => inDamage(m.row)));
       return;
     }
@@ -798,11 +851,11 @@ globalThis.WaffleDRCMarkers = (() => {
       ctx.stroke(); ctx.setLineDash([]);
     }
     ctx.restore();
-    drawOverviewGlyphs(ctx, z, px, plan.ordinary, inDamage);
+    drawOverviewGlyphs(ctx, z, px, plan.ordinary, glyphIn);
     if (plan.hot.length) drawRows(ctx, a, hot, o, plan.hot.filter(m => inDamage(m.row)));
   }
   // Markers by style: halo, outline and glyph, each one path.
-  function drawOverviewGlyphs(ctx, z, px, ordinary, inDamage) {
+  function drawOverviewGlyphs(ctx, z, px, ordinary, glyphIn) {
     if (!ordinary.length) return;
     ctx.save(); ctx.lineCap = "round"; ctx.lineJoin = "round";
     const styles = new Map();
@@ -812,7 +865,7 @@ globalThis.WaffleDRCMarkers = (() => {
       const live = row.live, waived = !(score & 4), x = row.cross, key = markerStyle(mark);
       let st = styles.get(key);
       if (!st) styles.set(key, st = {sev, x: x && sev !== "waived", live, waived, list: []});
-      if (inDamage(row)) st.list.push(at);
+      if (glyphIn(mark)) st.list.push(at);
     }
     const {r, w} = z;
     for (const [key, st] of styles) {
@@ -835,7 +888,7 @@ globalThis.WaffleDRCMarkers = (() => {
   // drc-view.js renderer: null when markers are off.
   function renderFor(host, doc, list, {focused = null, hover = null, waived = null, publication = null} = {}) {
     if (!visible || !list?.length && !waived?.length) return null;
-    return {overlay: overlay(doc, host.defs(), list || [], {host, focused, hover, waived, publication, unit: host.units?.() || "mm", rev: revOf(host)})};
+    return {overlay: overlay(doc, host.defs(), list || NONE, {host, focused, hover, waived, publication, unit: host.units?.() || "mm", rev: revOf(host)})};
   }
 
   // ------------------------------------------------------------------ pointer
@@ -849,7 +902,7 @@ globalThis.WaffleDRCMarkers = (() => {
     if (doc?.kind !== "pcb") return null;
     const b = pane.canvas.getBoundingClientRect();
     const frame = P.paneFrame(pane, b);
-    const plan = markerPlan(doc, host.defs(), list || [], {host, rev: revOf(host), waived, publication, focused, hover}, frame);
+    const plan = markerPlan(doc, host.defs(), list || NONE, {host, rev: revOf(host), waived, publication, focused, hover}, frame);
     const mark = P.pick(plan, clientX - b.left, clientY - b.top);
     if (!mark) return null;
     const rows = mark.members.filter(r => r.live), members = rows.map(r => r.v), K = globalThis.WaffleChecks;

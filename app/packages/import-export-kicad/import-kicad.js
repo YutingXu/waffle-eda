@@ -1,11 +1,12 @@
 "use strict";
+if (!globalThis.WaffleKiCadRecords) { if (typeof importScripts === "function" && !globalThis.WaffleEmbeddedTranslatorScripts) importScripts("../../shared/parsers/kicad-records.js"); else if (typeof require === "function") require("../../shared/parsers/kicad-records.js"); }
 // KiCad 6–9 importer: .kicad_pcb boards, .kicad_sch sheets and .kicad_pro project
 // settings, read from the publicly documented S-expression file format.
 // Coordinates are millimetres with Y down in both programs, so points carry over
 // unchanged. KiCad angles turn counter-clockwise on screen; Waffle's turn the other
 // way, so every angle is negated (the inverse of kicad-export.js).
 globalThis.WaffleKiCadImport = (() => {
-  const A = Waffle, {all, one, val, num, xy, flag} = WaffleSexpr;
+  const A = Waffle, {all, one, val, num, xy, flag} = WaffleSexpr, KR = globalThis.WaffleKiCadRecords;
   const F = () => WaffleImportFormats, G = () => WaffleImportFormats.geom;
   const isL = Array.isArray;
   const P = p => G().P(p);
@@ -14,23 +15,12 @@ globalThis.WaffleKiCadImport = (() => {
     if (!axes.every(Number.isFinite)) throw Error("A KiCad point needs two numeric coordinates.");
     return axes;
   }
-  const n360 = a => ((a % 360) + 360) % 360;
-  const norm = a => { const v = n360(a); return v > 180 ? v - 360 : v; };
-  const r4 = v => Math.round(v * 1e4) / 1e4 + 0;
-  const strokeWidth = n => num(val(n, "width") ?? val(one(n, "stroke"), "width"), 0);
-  const fillOn = n => { const f = one(n, "fill"); if (!f) return false; const t = isL(f[1]) ? f[1][1] : f[1]; return ["solid", "yes", "background", "outline", "color"].includes(t) && t !== "none"; };
-  const textSize = n => num(one(one(one(n, "effects"), "font"), "size")?.[1], 1.27);
-  const hidden = n => flag(n, "hide") || flag(one(n, "effects"), "hide");
-  // KiCad 7+ escapes characters in names and label text ({slash}, {colon}, …; string_utils.cpp
-  // EscapeString). Text and net names are compared unescaped: "VPP{slash}MCLR" and "VPP/MCLR"
-  // are one net in KiCad, so they must be one net here too.
-  const ESCAPES = {dblquote: '"', quote: "'", lt: "<", gt: ">", backslash: "\\", slash: "/", bar: "|", comma: ",", colon: ":", space: " ", dollar: "$", tab: "\t", return: "\n", brace: "{"};
-  const unescape = s => String(s ?? "").replace(/\{(dblquote|quote|lt|gt|backslash|slash|bar|comma|colon|space|dollar|tab|return|brace)\}/g, (m, k) => ESCAPES[k]);
-  const plain = s => unescape(String(s ?? "").replace(/~\{([^}]*)\}/g, "$1"));
-  // A source lock, in each way KiCad writes one: a bare word (KiCad 6–7 "locked"), an empty list
-  // "(locked)" or "(locked yes)" (KiCad 8+). from skips a record's name or text, which may be the word.
-  const lockedOf = (n, from = 1) => isL(n) && (n.slice(from).includes("locked") || (l => !!l && (l.length === 1 || l[1] === "yes"))(one(n, "locked")));
-  const lockFields = (n, from) => lockedOf(n, from) ? {locked: true} : {};
+  const n360 = KR.n360, norm = KR.normAngle, r4 = KR.r4;
+  const strokeWidth = KR.strokeWidth, fillOn = KR.fillOn, textSize = KR.textSize, hidden = KR.hidden;
+  // KiCad 7+ escapes characters in names and label text ({slash}, {colon}, …) via WaffleKiCadRecords.
+  const unescape = KR.unescapeString, plain = KR.plain;
+  // A source lock, in each way KiCad writes one: bare word (KiCad 6-7), "(locked)" or "(locked yes)" (KiCad 8+).
+  const lockedOf = KR.lockedOf, lockFields = KR.lockFields;
   // KiCad 6-7 write a text's lock as a bare word straight after the token, before the text (and an
   // fp_text's before its type): (gr_text locked "Six" (at ...)). Read once here, so the text stays the
   // text and every reader below sees (locked yes). A text that reads "locked" has no word after it.
@@ -203,13 +193,7 @@ globalThis.WaffleKiCadImport = (() => {
   }
 
   // ------------------------------------------------------------ boards
-  const TECH = {"F.SilkS": "Silk", "B.SilkS": "Bottom silk", "F.Silkscreen": "Silk", "B.Silkscreen": "Bottom silk",
-    "F.Mask": "Top mask", "B.Mask": "Bottom mask", "F.Paste": "Top paste", "B.Paste": "Bottom paste",
-    "Dwgs.User": "Mechanical", "User.Drawings": "Mechanical", "Cmts.User": "Drill drawing", "User.Comments": "Drill drawing",
-    "Eco1.User": "Mechanical 11", "Eco2.User": "Mechanical 12", "User.Eco1": "Mechanical 11", "User.Eco2": "Mechanical 12",
-    "F.Fab": "Mechanical 13", "B.Fab": "Mechanical 14", "F.CrtYd": "Mechanical 15", "B.CrtYd": "Mechanical 16",
-    "F.Courtyard": "Mechanical 15", "B.Courtyard": "Mechanical 16", "F.Adhes": "Mechanical 17", "B.Adhes": "Mechanical 18",
-    "F.Adhesive": "Mechanical 17", "B.Adhesive": "Mechanical 18", "Margin": "Mechanical 19", "User.Margin": "Mechanical 19"};
+  const TECH = KR.TECH_FROM_KICAD;
   // Footprint field anchors are local to the placement. The saved board text
   // angle is absolute even for a rotated footprint.
   // A text's effects as PCB text fields (pcb-text.js): height, font width, stroke width, anchor, mirror and font.
@@ -249,17 +233,10 @@ globalThis.WaffleKiCadImport = (() => {
     const map = new Map([["F.Cu", "Top"], ["B.Cu", "Bottom"]]);
     inner.forEach((n, i) => map.set(n, "Inner " + (i + 1)));
     const planes = new Set(copper.filter(l => l[2] === "power").map(l => map.get(l[1])));
-    const layer = name => {
-      if (map.has(name)) return map.get(name);
-      const m = /^In(\d+)\.Cu$/.exec(name || "");
-      if (m) return "Inner " + m[1];
-      const u = /^User\.(\d+)$/.exec(name || "");
-      if (u) return "Mechanical " + u[1];
-      return Object.hasOwn(TECH, name) ? TECH[name] : null;
-    };
+    const layer = name => KR.kicadLayerToWaffle(name, {edgeCuts: false, wildcards: false, copperMap: map});
     return {layer, copperNames: ["F.Cu", ...inner, "B.Cu"], planes};
   }
-  const isCopper = l => l === "Top" || l === "Bottom" || /^Inner \d+$/.test(l || "");
+  const isCopper = KR.isWaffleCopperLayer;
   function stackupOf(t, L) {
     const st = one(one(t, "setup"), "stackup");
     if (!st) return null;
@@ -296,8 +273,8 @@ globalThis.WaffleKiCadImport = (() => {
       return byId.has(String(v)) ? byId.get(String(v)) : /^\d+$/.test(v) ? "" : name(v);
     };
   }
-  const PAD_SHAPES = {circle: "round", rect: "rect", oval: "oval", roundrect: "roundrect", trapezoid: "rect", chamfered_rect: "rect", custom: "rect"};
-  const PAD_FILMS = new Map([["F.Paste", "Top paste"], ["B.Paste", "Bottom paste"], ["F.Mask", "Top mask"], ["B.Mask", "Bottom mask"]]);
+  const PAD_SHAPES = KR.PAD_SHAPES_FROM_KICAD;
+  const PAD_FILMS = new Map(Object.entries(KR.PAD_FILMS_FROM_KICAD));
   // KiCad's oval is a capsule, and so is Waffle's "oval" pad (pcb-appearance.js padShape: obround).
 
   const BOARD_MARGINS = {mask: "pad_to_mask_clearance", paste: "pad_to_paste_clearance", ratio: "pad_to_paste_clearance_ratio"};
@@ -865,7 +842,7 @@ globalThis.WaffleKiCadImport = (() => {
     const outline = one(k, "polygon"), points = outline ? pts(outline).map(P) : [];
     if (points.length < 3) return;
     const layers = [val(k, "layer"), ...(one(k, "layers") || []).slice(1)].filter(Boolean)
-      .flatMap(l => l === "F&B.Cu" ? ["F.Cu", "B.Cu"] : l === "*.Cu" ? L.copperNames : [l]);
+      .flatMap(l => KR.expandLayerWildcard(l, L.copperNames));
     const net = unescape(val(k, "net_name") ?? "") || netOf(one(k, "net"));
     const keep = one(k, "keepout");
     if (keep) {
@@ -929,9 +906,8 @@ globalThis.WaffleKiCadImport = (() => {
   }
 
   // ------------------------------------------------------------ schematics
-  const ELECTRICAL = {input: 0, bidirectional: 1, output: 2, open_collector: 3, passive: 4, tri_state: 5, open_emitter: 6,
-    power_in: 7, power_out: 7, unspecified: 4, free: 4, no_connect: 4};
-  const LABEL_IO = {input: "input", output: "output", bidirectional: "bidirectional", tri_state: "bidirectional", passive: "unspecified"};
+  const ELECTRICAL = KR.PIN_ELECTRICAL_FROM_KICAD;
+  const LABEL_IO = KR.LABEL_IO_FROM_KICAD;
   function globalShapeLoss(shape) {
     if (shape === "tri_state") return "Tri-state global labels use bidirectional off-sheet connectors.";
     if (shape === "passive") return "Passive global labels keep an unspecified direction and use the native untyped connector outline.";
@@ -960,7 +936,7 @@ globalThis.WaffleKiCadImport = (() => {
       const properties = new Set(["symbol", "extends", "property", "power", "pin_names", "pin_numbers", "in_bom", "on_board", "exclude_from_sim", "embedded_fonts"]);
       for (const node of lib) if (isL(node) && !properties.has(node[0])) audit.record("symbol-setting", "dropped", node, null, unsupported);
     }
-    const map = p => [r4(p[0]), r4(-p[1])];
+    const map = KR.symPointFromKiCad;
     const shapes = [], pins = [], implicit = [];
     const namesHidden = flag(one(lib, "pin_names"), "hide"), offset = num(val(one(lib, "pin_names"), "offset"), .508);
     const sections = all(lib, "symbol").map(s => { const m = /_(\d+)_(\d+)$/.exec(s[1] || ""); return {s, unit: m ? +m[1] : 0, style: m ? +m[2] : 0}; });
@@ -1007,7 +983,14 @@ globalThis.WaffleKiCadImport = (() => {
           continue;
         }
         const pinTag = parts > 1 && unit > 0 ? {part: unit} : {};
-        pins.push({x: hx, y: hy, number, name: pinName === "~" ? "" : pinName, hidden: isHidden, electrical: Object.hasOwn(ELECTRICAL, k[1]) ? ELECTRICAL[k[1]] : 4, ...pinTag});
+        const {electrical, kicadElectrical} = KR.kicadPinElectricalToWaffle(k[1]);
+        const kicadPinStyle = KR.kicadPinStyleToWaffle(k[2]);
+        pins.push({
+          x: hx, y: hy, number, name: pinName === "~" ? "" : pinName, hidden: isHidden, electrical,
+          ...(kicadElectrical && KR.PIN_ELECTRICAL_TO_KICAD[electrical] !== kicadElectrical ? {kicadElectrical} : {}),
+          ...(kicadPinStyle !== "line" ? {kicadPinStyle} : {}),
+          ...pinTag
+        });
         if (audit) {
           const reason = !Object.hasOwn(ELECTRICAL, k[1]) || ["power_in", "power_out", "free", "no_connect"].includes(k[1]) || k[2] !== "line" ?
             "KiCad pin type or pin-end artwork is simplified in the native symbol." : undefined;
@@ -1018,7 +1001,7 @@ globalThis.WaffleKiCadImport = (() => {
         const dx = Math.sign(r4(inner[0] - hx));
         if (!namesHidden && pinName && pinName !== "~" && dx) {
           const size = textSize(one(k, "name")), w = pinName.length * size * .6, gap = offset > 0 ? offset : .4;
-          shapes.push({kind: "text", x: r4(dx > 0 ? inner[0] + gap : inner[0] - gap - w), y: r4(inner[1] + size * .35), text: pinName, size, style: "body", ...pinTag});
+          shapes.push({kind: "text", x: r4(dx > 0 ? inner[0] + gap : inner[0] - gap - w), y: r4(inner[1] + size * .35), text: pinName, size, style: "body", kicadPinName: true, ...pinTag});
         }
       }
       if (audit && head !== "pin") {

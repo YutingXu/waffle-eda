@@ -88,7 +88,7 @@ globalThis.WafflePaletteView = (() => {
     cut:"select", copy:"select", paste:"plus", delete:"delete", "zoom-in":"plus", "zoom-out":"minus",
     fit:"fit", "fit-objects":"fit", "fit-document":"fit", grid:"grid", "grid-picker":"grid", "toggle-units":"measure",
     rotate:"rotate", "camera-turn-reset":"rotate", "camera-turn-right":"rotate", "camera-turn-left":"rotate",
-    route:"route", via:"via", pan:"pan", "new-schematic":"schematic", "new-pcb":"board", "new-drawing":"drawing",
+    route:"route", via:"via", "polygon-pour":"polygon", "pcb-pour-cutout":"polygon", pan:"pan", "new-schematic":"schematic", "new-pcb":"board", "new-drawing":"drawing",
     preferences:"settings", "keyboard-shortcuts":"command", "export-pdf":"drawing", print:"drawing"
   };
   const actionsKey = e => !e.isComposing && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k";
@@ -657,7 +657,7 @@ globalThis.WafflePaletteView = (() => {
         painter=()=>{if (!node.isConnected) return;const ratio=globalThis.devicePixelRatio || 1, width=node.clientWidth || 180;
           node.width=Math.ceil(width*ratio);node.height=Math.ceil(node.width*value.scene.height/value.scene.width);
           const c=node.getContext("2d"), k=node.width/value.scene.width;c.setTransform(k,0,0,k,0,0);
-          WaffleSheetWidgets.draw(c,value.scene,{theme:globalThis.WaffleSheetWidgetRuntime?.theme()});};
+          WaffleSheetWidgets.draw(c,value.scene,{theme:globalThis.WaffleSheetWidgetRuntime?.theme({surface:"ui"})});};
       } else if (kind === "image") {
         node = picture(value.url, value.alt || name);
       } else if (kind === "equation" && typeof value.tex === "string" && typeof globalThis.WaffleMathEditor?.preview === "function") {

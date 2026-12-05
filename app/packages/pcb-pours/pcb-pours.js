@@ -158,7 +158,7 @@ globalThis.WafflePCBPours=(()=>{
   // Fingerprint the content affecting stored artwork. Component identity enters
   // only when rules or smart connections read it. Sorted object keys keep a
   // saved/reopened Git-friendly project identical to its in-memory version.
-  const geometryFields=["kind","x","y","angle","points","w","h","width","diameter","drill","shape","layer","fromLayer","toLayer","plated","net","pinNets","closed","fill","size","text","keepoutRestrictions","stackMode","padStack","backdrill","tent","ipc4761","slotLength","slotAngle","holeOnly","roundrectRadiusRatio"];
+  const geometryFields=["kind","x","y","angle","points","w","h","width","diameter","drill","shape","layer","fromLayer","toLayer","plated","net","pinNets","footprintName","closed","fill","size","text","keepoutRestrictions","stackMode","padStack","backdrill","tent","ipc4761","slotLength","slotAngle","holeOnly","roundrectRadiusRatio"];
   const zoneFields=["outline","priority","pourIndex","clearance","pourOverSameNet","removeDeadCopper","connectStyle","viaConnectStyle","connectOverrides","reliefConductorWidth","reliefEntries","reliefAngle","reliefAirGap","minPrimLength","arcApproximation","islandAreaThreshold","boardClearance","cutout","shelved","fillMode","hatchPitch","hatchWidth","hatchAngle","powerPlane"];
   // signatureSteps yields every `chunk` items (live pours hash in idle slices); signature drains it.
   // Signals by name, whether stored natively or derived from imported classes.
@@ -228,7 +228,7 @@ globalThis.WafflePCBPours=(()=>{
       for(const k of ["arc","fillRect","sourcePour","planeVoid"])if(i[k]!=null){text(k);value(i[k]);}
       if(scoped)value([i.name,i.ref,i.number]);
       if(i.kind==="part"){
-        const def=defs.get(i.def),g=def?.footprint;
+        const def=defs.get(i.def),g=globalThis.Waffle?.resolveFootprint?Waffle.resolveFootprint(def,i):def?.footprint;
         if(variable)value([i.ref,i.value,def?.name,def?.value,def?.footprintName,g?.name]);
         if(!used.has(g)){used.set(g,used.size);value(g?.pads||[]);value(g?.shapes||[]);}
         text("def"+used.get(g));

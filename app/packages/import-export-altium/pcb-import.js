@@ -4,29 +4,16 @@
 if (!globalThis.WaffleGeometryCurves && typeof require === "function") require("../../kernel/geometry/resolved-geometry-curves.js");
 if (!globalThis.WaffleAltiumRecords) { if (typeof importScripts === "function" && !globalThis.WaffleEmbeddedTranslatorScripts) importScripts("../../shared/parsers/altium-records.js"); else if (typeof require === "function") require("../../shared/parsers/altium-records.js"); }
 globalThis.WafflePCB = (() => {
-  const A = Waffle;
-  const unit = 0.00000254;
+  const A = Waffle, R = WaffleAltiumRecords;
+  const unit = R.TICK;
   // An integer Altium tick is exactly 127/50 nm. The integer product is exact for int32 input.
-  const tickMM = ticks => ticks * 127 / 50000000;
-  const decoder = new TextDecoder("windows-1252");
+  const tickMM = R.tickMM;
   const noOwner = 0xffff;
   const yes=s=>/^(true|1|t)$/i.test(s||"");
   // Arcs, pads, vias, tracks, texts, fills and regions share one binary header. Bit 2 of its flags
   // byte (offset 1) is set while the primitive is unlocked. base is the header's first byte.
   const primitiveLocked=(bytes,base=0)=>(bytes[base+1]&4)===0;
-  const numbers = {1:"Top",32:"Bottom",33:"Silk",34:"Bottom silk",35:"Top paste",36:"Bottom paste",
-    37:"Top mask",38:"Bottom mask",55:"Drill guide",56:"Keepout",73:"Drill drawing",74:"Multi"};
-  function layer(n) {
-    if (typeof n === "number" || /^\d+$/.test(n)) {
-      n=Number(n);
-      return numbers[n] || (n>1 && n<32 ? "Inner "+(n-1) : n>=57 && n<=72 ? "Mechanical "+(n-56) : "Layer "+n);
-    }
-    const s=String(n||"").trim().toUpperCase().replace(/[ _-]/g,"");
-    return ({TOP:"Top",TOPLAYER:"Top",BOTTOM:"Bottom",BOTTOMLAYER:"Bottom",TOPOVERLAY:"Silk",
-      BOTTOMOVERLAY:"Bottom silk",MULTILAYER:"Multi",KEEPOUT:"Keepout",KEEPOUTLAYER:"Keepout",
-      TOPSOLDER:"Top mask",BOTTOMSOLDER:"Bottom mask",TOPPASTE:"Top paste",BOTTOMPASTE:"Bottom paste",DRILLDRAWING:"Drill drawing"})[s] ||
-      (/^MID(?:LAYER)?([1-9]|[1-9]\d|1[01]\d|12[0-6])$/.test(s) ? "Inner "+/\d+/.exec(s)[0] : /^MECHANICAL([1-9]|1[0-6])$/.test(s) ? "Mechanical "+/\d+/.exec(s)[0] : n || "Unknown");
-  }
+  const layer = R.pcbLayerFromAltium;
   function copper(l) {return l==="Top" || l==="Bottom" || l==="Multi" || /^Inner \d+$/.test(l);}
   function mm(s) {
     if(s===undefined || s==="")return 0;
@@ -116,25 +103,14 @@ globalThis.WafflePCB = (() => {
   }
   // Per-sheet classes are settled after linking: import-link.js settleComponentClasses.
   function props(s) { return WaffleAltiumRecords.properties(s, true, true); }
+  function asciiProps(s) { return WaffleAltiumRecords.asciiPropertyRecord(s, true, true); }
   // PCB ASCII contains a DXPRule and (in Designer's own Save As) a Protel
   // compatibility Rule with the same index. That copy can be disabled or have
   // a wider scope. Prefer the modern record regardless of their physical order.
   function asciiRuleRecords(text, observe) {
     const records=[], modern=new Set();
-    let byteForChar;
     function ruleBody(line) {
-      return line.split("|").filter(s=>s&&!/^(?:RECORD|INDEXFORSAVE)=/i.test(s)).map(field=>{
-        if (!/^%UTF8%[^=]+=/i.test(field)) return field;
-        // io.js decodes the container as Windows-1252; this field alone is UTF-8.
-        if (!byteForChar) {
-          const table = decoder.decode(Uint8Array.from({length:256}, (_,i)=>i));
-          byteForChar = new Map(Array.from(table,(ch,i)=>[ch,i]));
-        }
-        const at=field.indexOf("=")+1,value=field.slice(at);
-        if (Array.from(value).some(ch=>!byteForChar.has(ch))) return field;
-        try {return field.slice(0,at)+new TextDecoder("utf-8",{fatal:true}).decode(Uint8Array.from(value,ch=>byteForChar.get(ch)));}
-        catch {return field;}
-      }).join("|");
+      return R.decodeAsciiUtf8Line(line.split("|").filter(s=>s&&!/^(?:RECORD|INDEXFORSAVE)=/i.test(s)).join("|"));
     }
     for(const [i,line] of text.split(/\r\n|\r|\n/).entries()){
       if(!/(?:^|\|)RECORD=(?:DXPRule|Rule)(?:\||$)/i.test(line))continue;
@@ -183,7 +159,7 @@ globalThis.WafflePCB = (() => {
     if(!count || count>(bytes.length-12)/12)return null;
     for(let i=0;i<count;i++){
       const rowLength=word();if(!rowLength || rowLength>bytes.length-pos)return null;
-      const row=props(decoder.decode(bytes.subarray(pos,pos+rowLength)));pos+=rowLength;
+      const row=props(R.decodeCp1252(bytes.subarray(pos,pos+rowLength)));pos+=rowLength;
       if(!/^\d+$/.test(row.HOLEMARK) || !/^(Pad|Via)$/i.test(row.OBJECTID) ||
           row.LAYERPAIR!=="0" || row.DRILLTYPE!=="0" || !/^(0|2)$/.test(row.HOLETYPE) ||
           !/^(true|false)$/i.test(row.PLATED) || !row.TOOLSIZE || !row.TOOLLENGTH)return null;
@@ -309,7 +285,7 @@ globalThis.WafflePCB = (() => {
   function shortString(b) {
     if(!b.length)return "";
     if(b[0]>b.length-1)throw Error("Truncated PCB string");
-    return decoder.decode(b.subarray(1,b[0]+1)).replace(/\0+$/,"");
+    return R.decodeCp1252(b.subarray(1,b[0]+1)).replace(/\0+$/,"");
   }
   function arcPath(c,r,start,end,l,width,clockwise=false,legacy=false) {
     if(![...c,r,start,end].every(Number.isFinite))throw Error("Invalid PCB arc geometry");
@@ -417,7 +393,7 @@ globalThis.WafflePCB = (() => {
     if(end-base<22)throw Error("Truncated region header.");
     const v=view(bytes),start=base+22+v.getUint32(base+18,true);
     if(start+4>end)throw Error("Truncated region properties.");
-    const p=props(decoder.decode(bytes.subarray(base+22,start)));
+    const p=R.propertyRecord(bytes.subarray(base+22,start),true,true);
     return {p,start,layer:layer(p.V7_LAYER||bytes[base]),keep:!!(bytes[base+2]&2)||truth(p.KEEPOUT),locked:primitiveLocked(bytes,base),
       net:v.getUint16(base+3,true),poly:v.getUint16(base+5,true),owner:v.getUint16(base+7,true),holes:v.getUint16(base+14,true)};
   }
@@ -558,6 +534,7 @@ globalThis.WafflePCB = (() => {
       obj.regionShape={version:1,contour:contour||linesOf(rings[0]),cutouts:rings.slice(1).map(linesOf)};
       if(globalThis.WaffleBoardShape)obj.regionShape.sig=WaffleBoardShape.signature(points);
     }
+    Object.assign(obj,manualMaskFields(p));
     return obj;
   }
   // One ring from an outline and its holes: each hole, rightmost first, joins
@@ -838,7 +815,7 @@ globalThis.WafflePCB = (() => {
     while(c.i<bytes.length){
       const src="smartunions/data#"+index++;
       const b=block(bytes,c);if(!b.length)continue;
-      const p=props(WaffleAltiumRecords.textLine(b,true));
+      const p=R.propertyRecord(b,true,true);
       const uIdx=unionIndex({UNIONINDEX:p.UNIONINDEX??p.FUNIONINDEX});
       const uType=/^\d+$/.test(String(p.UNIONTYPE??"").trim())?Number(p.UNIONTYPE):null;
       if(!isAccordionSmartUnion(p)){
@@ -997,11 +974,18 @@ globalThis.WafflePCB = (() => {
     layers.push({type:"Overlay",name:"Top Overlay",material:"",thickness:0},surface("Top"));
     chain.forEach((id,i)=>{
       const f=s=>p["LAYER"+id+s],copper=f("COPTHICK")!=null?mm(f("COPTHICK")):.03556;
-      layers.push({type:id>=39?"Plane":"Signal",name:String(f("NAME")).slice(0,80)||key(i),material:"Copper",thickness:positive(copper)&&copper<10?copper:.03556,key:key(i)});
+      const entry={type:id>=39?"Plane":"Signal",name:String(f("NAME")).slice(0,80)||key(i),material:"Copper",thickness:positive(copper)&&copper<10?copper:.03556,key:key(i)};
       if(id>=39){
-        const name="PLANE"+(id-38),raw=p[name+"PULLBACK"];planes[name]=key(i);
-        if(raw!=null&&raw!==""){try{const back=mm(raw);if(back>=0&&back<10)pullback[name]=back;}catch{/* an unreadable pullback is left out */}}
+        const planeIdx=id-38, name="PLANE"+planeIdx;
+        planes[name]=key(i);
+        const pbRaw=p[name+"PULLBACK"]??f("PULLBACKDISTANCE")??f("PULLBACK")??p["V9_CACHE_LAYER"+(50+planeIdx)+"_PULLBACKDISTANCE"];
+        if(pbRaw!=null&&pbRaw!==""){
+          try{const pb=mm(pbRaw);if(Number.isFinite(pb)&&pb>=0&&pb<100){entry.pullback=pb;if(pb<10)pullback[name]=pb;}}catch{/* an unreadable pullback is left out */}
+        }
+        const pn=String(p["PLANE"+planeIdx+"NETNAME"]||"").trim();
+        if(pn && !/^\(no net\)$/i.test(pn))entry.planeNet=pn;
       }else if(layer(id)!==key(i))keys[layer(id)]=key(i);
+      layers.push(entry);
       if(id>=39||layer(id)!==key(i))ruleLayers[key(i)]=null;
       if(i===n-1)return;
       const height=f("DIELHEIGHT")!=null?mm(f("DIELHEIGHT")):1.524,material=f("DIELMATERIAL")||"FR-4",type=Number(f("DIELTYPE"));
@@ -1011,18 +995,52 @@ globalThis.WafflePCB = (() => {
         dielectric:prepreg?"Prepreg":"Core",dk:number(f("DIELCONST"),4.8)});
     });
     layers.push(surface("Bottom"),{type:"Overlay",name:"Bottom Overlay",material:"",thickness:0});
+    const mapLayer=raw=>{
+      if(!raw)return null;
+      const up=String(raw).trim().toUpperCase();
+      if(Object.hasOwn(planes,up))return planes[up];
+      const l=layer(raw);
+      return Object.hasOwn(keys,l)?keys[l]:copper(l)?l:null;
+    };
+    const copperOrder=new Map(layers.filter(l=>l.key).map((l,idx)=>[l.key,idx]));
+    const seenPairs=new Set(),rawPairs=[];
+    const addPair=(aRaw,bRaw)=>{
+      let from=mapLayer(aRaw),to=mapLayer(bRaw);
+      if(!from||!to||from===to)return;
+      if((copperOrder.get(from)??0)>(copperOrder.get(to)??0))[from,to]=[to,from];
+      const pk=from+"\0"+to;
+      if(!seenPairs.has(pk)){seenPairs.add(pk);rawPairs.push({from,to});}
+    };
+    // Real Altium Board/Board6 drill pairs use LAYERPAIR<n>LOW / LAYERPAIR<n>HIGH.
+    for(let k=0;k<128;k++){
+      const lo=p["LAYERPAIR"+k+"LOW"],hi=p["LAYERPAIR"+k+"HIGH"];
+      if(lo==null && hi==null)break;
+      addPair(lo,hi);
+    }
+    const dpCount=Math.min(128,Math.max(0,Number(p.DRILLPAIRCOUNT)||0));
+    for(let k=0;k<dpCount;k++)addPair(p["DRILLPAIR"+k+"LOWLAYER"],p["DRILLPAIR"+k+"HIGHLAYER"]);
+    // A lone Top-Bottom through pair is Waffle's implicit default; keep drillPairs empty in that case.
+    const hasNonThrough=rawPairs.some(pr=>!(pr.from==="Top"&&pr.to==="Bottom"));
+    const drillPairs=hasNonThrough?rawPairs:[];
     // A source mid-layer number can now identify a different physical layer or an internal plane.
     Object.assign(ruleLayers,keys);
-    return {stackup:{version:1,source:"Altium",layers,drillPairs:[]},keys,planes,pullback,ruleLayers};
+    return {stackup:{version:1,source:"Altium",layers,drillPairs},keys,planes,pullback,ruleLayers};
   }
   function renumber(doc,library,keys,negative){
     if(!Object.keys(keys).length)return;
     const fix=o=>{
       // A track drawn on a negative plane is already a finished void aperture.
-      if(negative.has(o?.layer)&&["track","graphic","path","circle"].includes(o.kind)){
+      if(negative.has(o?.layer)&&!o?.dimension&&["track","graphic","path","circle"].includes(o.kind)){
         o.planeVoid=true;o.keepout=true;if(o.kind==="track")o.kind="graphic";
       }
       for(const f of ["layer","fromLayer","toLayer"])if(o&&Object.hasOwn(keys,o[f]??""))o[f]=keys[o[f]];
+      if(o?.backdrill && Object.hasOwn(keys,o.backdrill.toLayer??""))o.backdrill.toLayer=keys[o.backdrill.toLayer];
+      if(o?.stackMode==="full" && o.padStack && typeof o.padStack==="object"){
+        const next={};
+        for(const [k,v] of Object.entries(o.padStack))if(!Object.hasOwn(keys,k))next[k]=v;
+        for(const [k,v] of Object.entries(o.padStack))if(Object.hasOwn(keys,k))next[keys[k]]=v;
+        o.padStack=next;
+      }
     };
     doc.items.forEach(i=>{if(!i.powerPlane)fix(i);});
     for(const def of library){def.footprint?.pads?.forEach(fix);def.footprint?.shapes?.forEach(fix);}
@@ -1055,10 +1073,7 @@ globalThis.WafflePCB = (() => {
     const mid=[(x1+x2)/2,(y1+y2)/2];
     return [[x1,y1],[x2,y1],[x2,y2],[x1,y2],[x1,y1]].map(p=>A.world([p[0]-mid[0],p[1]-mid[1]],{x:mid[0],y:mid[1],angle}));
   }
-  function padShape(value) {
-    const s=String(value||"").toUpperCase();
-    return /^(1|ROUND|CIRCULAR|CIRCLE|OVAL)$/.test(s)?"round":/^(9|ROUNDEDRECTANGLE|ROUNDRECT)$/.test(s)?"roundrect":"rect";
-  }
+  const padShape = R.padShapeFromAltium;
   // Pads6 and Vias6 record the final mask state on each outside face. Their
   // settings distinguish a manual expansion (2) from a value cached from a rule (1).
   function binaryMask(geom,type,L) {
@@ -1106,7 +1121,7 @@ globalThis.WafflePCB = (() => {
     box.writingOffset=[mirrored?-q[0]:q[0],q[1]].map(v=>Number(v.toFixed(9)));
     box.sourceJustify=obj.justify;
   }
-  function binaryObject(bytes,c,report,textPlacement,legacyArcPaths=false,nativeText=false,keepoutExtension=true) {
+  function binaryObject(bytes,c,report,textPlacement,legacyArcPaths=false,nativeText=false,keepoutExtension=true,wideStrings=null) {
     const type=bytes[c.i++], b=block(bytes,c);
     let geom=b,number="",padDetails;
     if(type===2){
@@ -1125,7 +1140,13 @@ globalThis.WafflePCB = (() => {
         try{g=regionGeometry(b,r.start,b.length,r.holes,false);}
         catch{g=regionGeometry(b,r.start,b.length,r.holes,true);}
         if(truth(r.p.ISSHAPEBASED)&&!g.contour)report("Shape-based footprint regions retained as stored outlines");
-        return {obj:regionItem(kind,r.layer,g,r.p),owner:r.owner,net:r.net,locked:r.locked};
+        const out={obj:regionItem(kind,r.layer,g,r.p),owner:r.owner,net:r.net,locked:r.locked};
+        if(r.p["WAFFLE.CUSTOMPAD"] && r.p["WAFFLE.CUSTOMPADINDEX"]!=null){
+          out.customPad={index:Number(r.p["WAFFLE.CUSTOMPADINDEX"]),
+            w:r.p["WAFFLE.CUSTOMPADW"]!=null?mm(r.p["WAFFLE.CUSTOMPADW"]):null,
+            h:r.p["WAFFLE.CUSTOMPADH"]!=null?mm(r.p["WAFFLE.CUSTOMPADH"]):null,ring:g.rings[0]};
+        }
+        return out;
       }catch(error){report("Unreadable footprint region: "+error.message);return null;}
     }
     if(![1,2,3,4,5,6].includes(type)){
@@ -1175,7 +1196,9 @@ globalThis.WafflePCB = (() => {
       obj=path([[x,y],position(21)],l,L(29));
     } else if(type===5){
       if(geom.length<123){report("Legacy text records");return null;}
-      const text=shortString(block(bytes,c));
+      const rawText=shortString(block(bytes,c));
+      const wideIdx=geom.length>=119?v.getUint32(115,true):null;
+      const text=wideStrings && wideIdx!=null && wideStrings.has(wideIdx)?wideStrings.get(wideIdx):rawText;
       obj={kind:"label",x,y,text,angle:-D(27),size:L(21),layer:l,...textStyle(geom,L,U,report)};
       // Texts6 stores the unrotated ink dimensions, or the layout rectangle for a text frame.
       // Older records only carry the lower-left writing origin; newer ones also save justification.
@@ -1363,8 +1386,24 @@ globalThis.WafflePCB = (() => {
       const hole=padHole(size,length,Number(p.HOLEROTATION||0),holeType,report);
       const {drill}=hole;
       const stackRow=k=>({w:mm(p[k+"XSIZE"]),h:mm(p[k+"YSIZE"]),shape:padShape(p[k+"SHAPE"]||p.SHAPE)});
-      const land=/^(1|top[-_ ]?middle[-_ ]?bottom)$/i.test(p.PADMODE||"") && ["TOP","MID","BOT"].every(k=>p[k+"XSIZE"]!=null && p[k+"YSIZE"]!=null)?
+      let land;
+      if(/^(2|full[-_ ]?stack)$/i.test(p.PADMODE||"")){
+        const fullStack={};
+        for(let idx=0;idx<=31;idx++){
+          if(p["XSTACK"+idx]==null||p["YSTACK"+idx]==null)continue;
+          const k=idx===0?"Top":idx===31?"Bottom":"Inner "+idx;
+          fullStack[k]={w:mm(p["XSTACK"+idx]),h:mm(p["YSTACK"+idx]),shape:padShape(p["SHAPESTACK"+idx]||p.SHAPE)};
+        }
+        const entries=Object.values(fullStack);
+        const nominal=entries.find(r=>r.w>0&&r.h>0);
+        if(nominal){
+          const base=padLand(nominal.w,nominal.h,drill);
+          land=base && {...base,shape:nominal.shape,stackMode:"full",padStack:fullStack};
+        }
+      }
+      if(!land)land=/^(1|top[-_ ]?middle[-_ ]?bottom)$/i.test(p.PADMODE||"") && ["TOP","MID","BOT"].every(k=>p[k+"XSIZE"]!=null && p[k+"YSIZE"]!=null)?
         stackPad({Top:stackRow("TOP"),Mid:stackRow("MID"),Bottom:stackRow("BOT")},drill):padLand(w,h,drill);
+      if(!land && p["WAFFLE.CUSTOMPAD"] && w===0 && h===0)land={w:0,h:0};
       if(!land){report("Pads without top geometry");return null;}
       obj={kind:"pad",x,y,shape,...land,...hole,number:p.NAME||p.DESIGNATOR||"",angle:-Number(p.ROTATION||0),layer:l};
       if(obj.shape==="roundrect" && p.CRPERCENTAGE!=null && Number.isFinite(+p.CRPERCENTAGE) && +p.CRPERCENTAGE>=0 && +p.CRPERCENTAGE<=100)
@@ -1373,12 +1412,73 @@ globalThis.WafflePCB = (() => {
     } else if(type==="via"){
       const diameter=mm(p.DIAMETER||p.SIZE);if(diameter<=0){report("Vias without diameter");return null;}
       obj={kind:"via",x,y,diameter,drill:mm(p.HOLESIZE),layer:"Multi",fromLayer:layer(p.STARTLAYER),toLayer:layer(p.ENDLAYER)};
+      const viaShape=v=>{const s=String(v||"").toUpperCase();return /^(2|RECT|RECTANGLE|SQUARE)$/.test(s)?"rect":/^(3|OCTAGON|OCTAGONAL)$/.test(s)?"octagon":"round";};
+      if(p.SHAPE){const vs=viaShape(p.SHAPE);if(vs!=="round")obj.shape=vs;}
+      const modeText=String(p.DIAMETERSTACKMODE||"").trim().toLowerCase();
+      if(modeText==="1"||modeText==="topmiddlebottom"){
+        const padStack={};
+        for(const [k,pre] of [["Top","TOP"],["Mid","MID"],["Bottom","BOT"]]){
+          const d=p[pre+"DIA"]!=null?mm(p[pre+"DIA"]):diameter;
+          const s=p[pre+"SHAPE"]?viaShape(p[pre+"SHAPE"]):undefined;
+          padStack[k]={diameter:d,...(s&&s!=="round"?{shape:s}:{})};
+        }
+        obj.stackMode="tmb";obj.padStack=padStack;
+      }else if(modeText==="2"||modeText==="fullstack"){
+        const padStack={};
+        for(let idx=0;idx<=31;idx++){
+          if(p["DIAMETERSTACK"+idx]==null)continue;
+          const k=idx===0?"Top":idx===31?"Bottom":"Inner "+idx;
+          const d=mm(p["DIAMETERSTACK"+idx]);
+          const s=p["SHAPESTACK"+idx]?viaShape(p["SHAPESTACK"+idx]):undefined;
+          padStack[k]={diameter:d,...(s&&s!=="round"?{shape:s}:{})};
+        }
+        if(Object.keys(padStack).length){obj.stackMode="full";obj.padStack=padStack;}
+      }
+      if(p.IPC4761 && /^(I|II|III|IV|V|VI|VII)$/.test(p.IPC4761)){
+        obj.ipc4761=p.IPC4761;
+        if(p.IPCSIDES && /^(top|bottom|both)$/i.test(p.IPCSIDES))obj.ipcSides=p.IPCSIDES.toLowerCase();
+      }
+      if(yes(p.VIAINPAD))obj.viaInPad=true;
+      if(yes(p.MICROVIA))obj.microvia=true;
+      if(yes(p.BACKDRILL) && p.BACKDRILLTOLAYER){
+        const toLayer=layer(p.BACKDRILLTOLAYER);
+        if(toLayer){
+          obj.backdrill={
+            from:/^bottom$/i.test(p.BACKDRILLFROM||"")?"bottom":"top",
+            toLayer,
+            stubMax:p.BACKDRILLSTUBMAX!=null?mm(p.BACKDRILLSTUBMAX):0,
+            ...(p.BACKDRILLDIAMETER!=null&&p.BACKDRILLDIAMETER!==""?{diameter:mm(p.BACKDRILLDIAMETER)}:{})
+          };
+        }
+      }
+    } else if(type==="dimension"){
+      const kind=Number(p.DIMENSIONKIND||1), refCount=Math.min(8,Math.max(0,Number(p.REFERENCES_COUNT)||0));
+      const pts=[];
+      for(let k=0;k<refCount;k++){
+        if(p["REFERENCE"+k+"POINTX"]!=null&&p["REFERENCE"+k+"POINTY"]!=null)pts.push(unitPoint(p,"REFERENCE"+k+"POINTX","REFERENCE"+k+"POINTY"));
+      }
+      if(!pts.length && p.X1!=null && p.Y1!=null && p.X2!=null && p.Y2!=null)pts.push(unitPoint(p,"X1","Y1"),unitPoint(p,"X2","Y2"));
+      const dimType=/^(linear|aligned|radial|angular)$/i.test(p["WAFFLE.DIMTYPE"]||"")?p["WAFFLE.DIMTYPE"].toLowerCase():
+        kind===2?"angular":kind===3?"radial":"linear";
+      if(pts.length<(dimType==="angular"?3:2)){report("Incomplete dimension records");return null;}
+      const units=R.DIM_UNIT_FROM_ALTIUM[String(p.TEXTDIMENSIONUNIT||"").toLowerCase()]||"auto";
+      const dim={type:dimType,textHeight:p.TEXTHEIGHT!=null?mm(p.TEXTHEIGHT)||1:1,units,export:!/^(false|f|0)$/i.test(p["WAFFLE.DIMEXPORT"]||"")};
+      if(p.TEXTPRECISION!=null && Number.isFinite(+p.TEXTPRECISION))dim.precision=Math.max(0,Math.round(+p.TEXTPRECISION));
+      if(dimType==="linear"){
+        const ang=((Number(p.ANGLE||0)%360)+360)%360;
+        dim.dir=p["WAFFLE.DIMDIR"]==="v"||p["WAFFLE.DIMDIR"]==="h"?p["WAFFLE.DIMDIR"]:(Math.abs((ang%180)-90)<1?"v":"h");
+        dim.offset=p["WAFFLE.DIMOFFSET"]!=null?mm(p["WAFFLE.DIMOFFSET"]):(p.HEIGHT!=null?(ang>135&&ang<315?1:-1)*mm(p.HEIGHT):0);
+      }else if(dimType==="aligned"){
+        dim.offset=p["WAFFLE.DIMOFFSET"]!=null?mm(p["WAFFLE.DIMOFFSET"]):(p.HEIGHT!=null?mm(p.HEIGHT):0);
+      }else if(dimType==="angular"){
+        dim.radius=p["WAFFLE.DIMRADIUS"]!=null?mm(p["WAFFLE.DIMRADIUS"]):(p.HEIGHT!=null?Math.abs(mm(p.HEIGHT))||5:5);
+        if(yes(p["WAFFLE.DIMREFLEX"]))dim.reflex=true;
+      }
+      if(p["WAFFLE.DIMDIR"]||p["WAFFLE.DIMOFFSET"]!=null)waffleLocalDims.add(dim);
+      obj={kind:"graphic",layer:layer(p.DIMENSIONLAYER||p.LAYER)||"Mechanical 2",width:p.LINEWIDTH!=null?mm(p.LINEWIDTH)||.1:.1,points:pts.slice(0,dimType==="angular"?3:2),dimension:dim};
     } else if(type==="text"){
       let text=p.TEXT||"";
-      if(p.WIDESTRING && /^(?:\d{1,5},)*\d{1,5}$/.test(p.WIDESTRING)){
-        const codes=p.WIDESTRING.split(",").map(Number);
-        if(codes.every(n=>n<=65535))text=codes.map(n=>String.fromCharCode(n)).join("");
-      }
+      if(p.WIDESTRING){const decoded=R.decodeWideText(p.WIDESTRING);if(decoded!=null)text=decoded;}
       obj={kind:"label",x,y,text,angle:-Number(p.ROTATION||0),size:mm(p.HEIGHT),layer:l};
       if(p.WIDTH!=null)obj.width=mm(p.WIDTH);
       if(p.MIRROR!=null)obj.mirrored=yes(p.MIRROR);
@@ -1419,7 +1519,7 @@ globalThis.WafflePCB = (() => {
       if(top||bottom)obj.fabTestpoint=top&&bottom?"Both":top?"Top":"Bottom";
       if(type==="pad"&&/^(?:false|f|0)$/i.test(p.PLATED||""))obj.plated=false;
     }
-    if(["pad","via","track","arc"].includes(type))Object.assign(obj,manualMaskFields(p));
+    if(["pad","via","track","arc","fill"].includes(type))Object.assign(obj,manualMaskFields(p));
     if(/^(true|t)$/i.test(p.KEEPOUT||"")&&["track","arc","fill"].includes(type)){
       const mask=/^\d+$/.test(p.KEEPOUTRESTRICTIONS?.trim())?Number(p.KEEPOUTRESTRICTIONS):undefined;
       obj=keepoutObject(obj,mask);
@@ -1460,6 +1560,7 @@ globalThis.WafflePCB = (() => {
       (target.def.parameters??={})[name]=String(value);
     }
   }
+  const waffleLocalDims=new WeakSet();
   function local(point,item) {return A.rotate([point[0]-item.x,point[1]-item.y],-item.angle);}
   function addToFootprint(part,obj) {
     const {item,def}=part,fp=def.footprint;
@@ -1477,15 +1578,28 @@ globalThis.WafflePCB = (() => {
         const sig=S?.signature(points);
         regionShape={version:1,contour:map(regionShape.contour),cutouts:regionShape.cutouts.map(map),...(sig!==undefined?{sig}:{})};
       }
+      let dimension=obj.dimension;
+      if(dimension && dimension.type==="linear" && !waffleLocalDims.has(dimension)){
+        const rotDeg=((Math.round((item.angle||0)*1e6)/1e6)%360+360)%360;
+        if(Math.abs(rotDeg-90)<1e-3||Math.abs(rotDeg-270)<1e-3){
+          const off=dimension.offset||0;
+          const nextDir=dimension.dir==="v"?"h":"v";
+          const nextOff=(rotDeg>180?-1:1)*(dimension.dir==="v"?-off:off);
+          dimension={...dimension,dir:nextDir,offset:nextOff};
+        }else if(Math.abs(rotDeg-180)<1e-3){
+          dimension={...dimension,offset:-(dimension.offset||0)};
+        }
+      }
       fp.shapes.push({kind:"path",points,style:obj.layer==="Silk"?"silk":"body",
         width:obj.width,layer:obj.layer,closed:!!obj.closed,fill:!!obj.fill,net:obj.net,...(obj.arc?{arc:A.transformArc(obj.arc,p=>local(p,item),-item.angle)}:{}),...(obj.cutout?{cutout:true}:{}),...(obj.keepoutRestrictions!=null?{keepoutRestrictions:obj.keepoutRestrictions}:{}),...(regionShape?{regionShape}:{}),...(obj.keepout?{keepout:true}:{}),
+        ...(dimension?{dimension}:{}),
         ...(Number.isFinite(obj.maskExpansion)?{maskExpansion:obj.maskExpansion}:{}),
         ...(Number.isFinite(obj.pasteExpansion)?{pasteExpansion:obj.pasteExpansion}:{})});
       return fp.shapes.at(-1);
     }
     const [x,y]=local([obj.x,obj.y],item);
     if(obj.kind==="label"){fp.shapes.push({kind:"text",x,y,text:obj.text,size:obj.size,angle:(obj.angle||0)-item.angle,layer:obj.layer,style:"silk",...styleOf(obj)});return fp.shapes.at(-1);}
-    const p=obj.kind==="via"?{...obj,number:"",w:obj.diameter,h:obj.diameter,shape:"round"}:obj;
+    const p=obj.kind==="via"?{...obj,number:"",w:obj.diameter,h:obj.diameter,shape:obj.shape||"round"}:obj;
     fp.pads.push({...p,x,y,angle:(p.angle||0)-item.angle});
     if(p.number && p.net)item.pinNets[p.number]=p.net;
     return fp.pads.at(-1);
@@ -1603,7 +1717,7 @@ globalThis.WafflePCB = (() => {
           if (end > b.length || end - start < 22) throw Error("Truncated ComponentBodies6 record.");
           const cursor = start + 22 + v.getUint32(start + 18, true);
           if (cursor > end) throw Error("Truncated ComponentBodies6 properties.");
-          const p = props(decoder.decode(b.subarray(start + 22, cursor))), owner = entry ? entry.owner : v.getUint16(start + 7, true);
+          const p = R.propertyRecord(b.subarray(start + 22, cursor), true, true), owner = entry ? entry.owner : v.getUint16(start + 7, true);
           const layerName = layer(p.V7_LAYER || b[start]), sourceRecord = key + "#" + index;
           const signature = JSON.stringify([owner, layerName, p.MODELID, p.IDENTIFIER, p.BODYPROJECTION, p["MODEL.2D.X"], p["MODEL.2D.Y"],
             p["MODEL.2D.ROTATION"], p["MODEL.3D.ROTX"], p["MODEL.3D.ROTY"], p["MODEL.3D.ROTZ"], p["MODEL.3D.DZ"], p.STANDOFFHEIGHT, p.OVERALLHEIGHT]);
@@ -1685,8 +1799,22 @@ globalThis.WafflePCB = (() => {
     function primitive(kind, ref, parse, owner, binaryRef) {
       const warnings=[];
       const row=parse(evidence ? why=>{warnings.push(why);report(why);} : report);
+      if(row?.customPad && owner?.def?.footprint?.pads){
+        const targetPad=owner.def.footprint.pads[row.customPad.index];
+        if(targetPad && row.customPad.ring?.length>=3){
+          if(!targetPad.poly){
+            const localPoly=row.customPad.ring.map(q=>A.rotate([q[0]-targetPad.x,q[1]-targetPad.y],-(targetPad.angle||0)));
+            targetPad.shape="custom";targetPad.poly=localPoly;
+            delete targetPad.plotLand;delete targetPad.holeOnly;
+            if(row.customPad.w>0 && row.customPad.h>0){targetPad.w=row.customPad.w;targetPad.h=row.customPad.h;}
+          }
+          evidence?.(kind,ref,"kept",targetPad);
+          return targetPad;
+        }
+      }
       const target=put(row,owner,binaryRef,ref);
       evidence?.(kind,ref,target?(warnings.length?"approximated":"kept"):"dropped",target,warnings.join(". ") || (target?undefined:"No usable native geometry."));
+      return target;
     }
     let stack=null,mechNames={};
     function readStack(p){
@@ -1783,7 +1911,7 @@ globalThis.WafflePCB = (() => {
       }
     }
     if(ascii!=null){
-      const data=ascii.split(/\r\n|\r|\n/).filter(s=>/(^|\|)\s*RECORD\s*=/i.test(s)).map(props);
+      const data=ascii.split(/\r\n|\r|\n/).filter(s=>/(^|\|)\s*RECORD\s*=/i.test(s)).map(asciiProps);
       const indices=fidelity?new Map(data.map((p,i)=>[p,i])):null;
       const at=p=>indices?"ASCII record#"+indices.get(p):null;
       if(!data.some(p=>/^(board|component|library)$/i.test(p.RECORD)))throw Error("Unrecognised ASCII PCB file.");
@@ -1796,7 +1924,7 @@ globalThis.WafflePCB = (() => {
       }));
       if(ruleLines.length)doc.sourceRules=ruleLines;
       // Net classes, pair classes and pairs (signals.js reads them as tags and signals; altium-rules.js classes()).
-      const classLines=isLib?[]:ascii.split(/\r\n|\r|\n/).filter(s=>/(?:^|\|)RECORD=(?:Class|DifferentialPair)(?:\||$)/i.test(s)).map(s=>s.replace(/^\|/,""));
+      const classLines=isLib?[]:ascii.split(/\r\n|\r|\n/).filter(s=>/(?:^|\|)RECORD=(?:Class|DifferentialPair)(?:\||$)/i.test(s)).map(s=>R.decodeAsciiUtf8Line(s.replace(/^\|/,"")));
       // Designer spreads one board's properties across multiple Board records.
       const boardFields=Object.create(null);
       for(const p of data)if(p.RECORD?.toLowerCase()==="board")Object.assign(boardFields,p);
@@ -1833,21 +1961,28 @@ globalThis.WafflePCB = (() => {
         }
         ordinal++;
       }
+      const customPads=new Map();
       for(const p of data){
         const t=p.RECORD?.toLowerCase();if(!t||["board","component","net","library","rule","dxprule","class","differentialpair","polygon","componentbody"].includes(t))continue;
         const owned=p.POLYGON!=null&&+p.POLYGON!==noOwner&&+p.POLYGON!==-1;
         const zone=owned?asciiZones.get(+p.POLYGON):null;
-        if(["pad","arc","track","fill","text","via"].includes(t)){
+        if(["pad","arc","track","fill","text","via","dimension"].includes(t)){
           if(owned&&(!zone||zone.shelved||zone.cutout)){
             report("Omitted primitive with unavailable polygon owner");
             evidence?.(t[0].toUpperCase()+t.slice(1),at(p),"dropped",null,"Polygon owner is unavailable, shelved or a cutout.");
             continue;
           }
-          primitive(t[0].toUpperCase()+t.slice(1),at(p),warn=>{
+          const target=primitive(t[0].toUpperCase()+t.slice(1),at(p),warn=>{
             const row=asciiObject(p,warn);
             if(row){row.uid=p.UNIQUEID;if(zone){row.pourId=zone.id;row.pourNet=zone.net;}}
             return row;
           },null,null);
+          if(t==="pad" && target && p["WAFFLE.CUSTOMPAD"]){
+            const compId=p.COMPONENT!=null?Number(p.COMPONENT):noOwner;
+            customPads.set(p["WAFFLE.CUSTOMPAD"],{pad:target,part:parts.get(compId)||null,
+              w:p["WAFFLE.CUSTOMPADW"]!=null?mm(p["WAFFLE.CUSTOMPADW"]):null,
+              h:p["WAFFLE.CUSTOMPADH"]!=null?mm(p["WAFFLE.CUSTOMPADH"]):null});
+          }
         }
         else if(t==="region"){
           const l=layer(p.V7_LAYER||p.LAYER),kind=regionKind(p,l,truth(p.KEEPOUT));
@@ -1863,6 +1998,27 @@ globalThis.WafflePCB = (() => {
           }
           try{
             const g=asciiRegion(p);
+            const customEntry=!owned && p["WAFFLE.CUSTOMPAD"] && customPads.get(p["WAFFLE.CUSTOMPAD"]);
+            if(customEntry && g.rings?.[0]?.length>=3){
+              if(!customEntry.pad.poly){
+                const {pad:targetPad,part}=customEntry;
+                let pts=g.rings[0];
+                if(part)pts=pts.map(q=>local(q,part.item));
+                const localPoly=pts.map(q=>A.rotate([q[0]-targetPad.x,q[1]-targetPad.y],-(targetPad.angle||0)));
+                targetPad.shape="custom";
+                targetPad.poly=localPoly;
+                delete targetPad.plotLand;
+                delete targetPad.holeOnly;
+                if(customEntry.w>0 && customEntry.h>0){targetPad.w=customEntry.w;targetPad.h=customEntry.h;}
+                else{
+                  const xs=localPoly.map(q=>q[0]),ys=localPoly.map(q=>q[1]);
+                  targetPad.w=Math.max(1e-4,Math.max(...xs)-Math.min(...xs));
+                  targetPad.h=Math.max(1e-4,Math.max(...ys)-Math.min(...ys));
+                }
+              }
+              evidence?.("Region",at(p),"kept",customEntry.pad);
+              continue;
+            }
             if(owned){
               const si=Number(p.SUBPOLYINDEX);
               if(!Number.isInteger(si)||si<0)throw Error("Invalid polygon island index.");
@@ -1919,6 +2075,18 @@ globalThis.WafflePCB = (() => {
         const c={i:0},fpName=shortString(block(bytes,c));
         if(!fpName || /[\x00-\x1f]/.test(fpName))continue;
         const parameters=records(streams.get(root+"/parameters"))[0]||{};
+        const wsRec=records(streams.get(root+"/widestrings"))[0];
+        let wideStrings=null;
+        if(wsRec){
+          wideStrings=new Map();
+          for(const [k,v] of Object.entries(wsRec)){
+            const m=/^ENCODEDTEXT(\d+)$/.exec(k);
+            if(!m)continue;
+            const decoded=R.decodeWideText(v);
+            if(decoded!=null)wideStrings.set(Number(m[1]),decoded);
+          }
+          if(!wideStrings.size)wideStrings=null;
+        }
         const owner = parameters.ID == null ? parts.size : Number(parameters.ID);
         const part=component({...parameters,PATTERN:parameters.PATTERN||fpName},parts.size,null,root+"/parameters");
         for(let index=0;c.i<bytes.length;index++){
@@ -1927,7 +2095,7 @@ globalThis.WafflePCB = (() => {
             inline.push({owner,index,bytes:bytes.subarray(start,c.i)});
           }else {
             const type=bytes[c.i],name=["","Arc","Pad","Via","Track","Text","Fill"][type] || (type===11?"Region":"3D body");
-            primitive(name,root+"/data#"+index,warn=>binaryObject(bytes,c,warn,appearance&&textPlacement,false,preserveText),part,null);
+            primitive(name,root+"/data#"+index,warn=>binaryObject(bytes,c,warn,appearance&&textPlacement,false,preserveText,true,wideStrings),part,null);
           }
         }
       }
@@ -2089,6 +2257,27 @@ globalThis.WafflePCB = (() => {
               warning="Region used its stored tessellation: "+error.message;report(warning);
             }
             if(kind==="board cutout"){addBoardCutout(doc,g);boards++;evidence?.("Region",ref,warning?"approximated":"kept",null,warning);continue;}
+            if(p["WAFFLE.CUSTOMPAD"] && p["WAFFLE.CUSTOMPADINDEX"]!=null && owner!==noOwner){
+              const ownerPart=parts.get(owner),targetPad=ownerPart?.def?.footprint?.pads?.[Number(p["WAFFLE.CUSTOMPADINDEX"])];
+              if(targetPad && g.rings?.[0]?.length>=3){
+                if(!targetPad.poly){
+                  const pts=g.rings[0].map(q=>local(q,ownerPart.item));
+                  const localPoly=pts.map(q=>A.rotate([q[0]-targetPad.x,q[1]-targetPad.y],-(targetPad.angle||0)));
+                  targetPad.shape="custom";targetPad.poly=localPoly;
+                  delete targetPad.plotLand;delete targetPad.holeOnly;
+                  const cw=p["WAFFLE.CUSTOMPADW"]!=null?mm(p["WAFFLE.CUSTOMPADW"]):null;
+                  const ch=p["WAFFLE.CUSTOMPADH"]!=null?mm(p["WAFFLE.CUSTOMPADH"]):null;
+                  if(cw>0 && ch>0){targetPad.w=cw;targetPad.h=ch;}
+                  else{
+                    const xs=localPoly.map(q=>q[0]),ys=localPoly.map(q=>q[1]);
+                    targetPad.w=Math.max(1e-4,Math.max(...xs)-Math.min(...xs));
+                    targetPad.h=Math.max(1e-4,Math.max(...ys)-Math.min(...ys));
+                  }
+                }
+                evidence?.("Region",ref,warning?"approximated":"kept",targetPad,warning);
+                continue;
+              }
+            }
             const obj=regionItem(kind,r.layer,g,p);
             const target=put({obj,owner,net,locked:r.locked,union:unionIndex(p)},null,ref);evidence?.(overlay?"Silkscreen polygon region":"Region",ref,warning?"approximated":"kept",target,warning);
             if(kind==="polygon cutout")cutouts++;

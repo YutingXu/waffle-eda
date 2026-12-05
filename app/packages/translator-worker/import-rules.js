@@ -28,7 +28,7 @@ globalThis.WaffleImportRules = (() => {
   const MODES = ["ask", "use", "keep"];
   const plural = (n, one, many = one + "s") => globalThis.WaffleI18n?.plural?.(n, one, many) ?? n + " " + (n === 1 ? one : many);
 
-  const converted = (project, d) => !!d.ruleCheckSelection || !!d.appliedSourceRuleRecords?.length || !!globalThis.WaffleProjectRules?.book(project).list.some(r => r.origin?.kind === "import" && r.origin.board === d.id);
+  const converted = (project, d) => !!d.appliedSourceRuleRecords?.length || !!globalThis.WaffleProjectRules?.book(project).list.some(r => r.origin?.kind === "import" && r.origin.board === d.id);
   function pending(project, documentIds) {
     const selected = documentIds && new Set(documentIds), list = [];
     for (const doc of project?.documents || []) {

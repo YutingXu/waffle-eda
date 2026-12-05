@@ -446,12 +446,12 @@ globalThis.WaffleImpedance = (() => {
     if (up >= 0 && down >= 0) {
       const a = gapBetween(layers, up, at), b = gapBetween(layers, at, down);
       const er = (a.h * a.er + b.h * b.er) / (a.h + b.h), df = (a.h * a.df + b.h * b.df) / (a.h + b.h);
-      return {...base, structure:"stripline", h1:a.h, h2:b.h, er, tanD:df};
+      return {...base, structure:"stripline", h1:a.h, h2:b.h, er, tanD:df, er1:a.er, er2:b.er, tanD1:a.df, tanD2:b.df};
     }
     if (up < 0 && down < 0) return {...base, structure:"none"};
     const below = down >= 0, sub = below ? gapBetween(layers, at, down) : gapBetween(layers, up, at);
     const cov = below ? span(layers, 0, at) : span(layers, at + 1, layers.length);
-    return {...base, structure:"microstrip", h:sub.h, er:sub.er, tanD:sub.df, cover:cov.h > 0 ? {t:cov.h, er:cov.er} : null, facing:below ? "up" : "down"};
+    return {...base, structure:"microstrip", h:sub.h, er:sub.er, tanD:sub.df, cover:cov.h > 0 ? {t:cov.h, er:cov.er, tanD:cov.df} : null, facing:below ? "up" : "down"};
   }
 
   // The one εeff and delay (ps/mm) fallback, for a layer whose stack-up cannot be solved (no stack,

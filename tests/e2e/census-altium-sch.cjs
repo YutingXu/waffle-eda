@@ -175,11 +175,11 @@ const textVal = (e, key) => e.extra.utf8Decoded?.[key] ?? e.fields[key] ?? "";
 const mod360 = a => ((a % 360) + 360) % 360;
 const sameAngle = (a, b, t = 1e-2) => { const d = Math.abs(mod360(a) - mod360(b)); return d < t || 360 - d < t; };
 
-function graphicMatches(rec, f, shape, part) {
+function graphicMatches(rec, f, shape, part, e = null) {
   const mapPt = p => (part ? toLocal(p, part) : p);
   if (rec === 4) {
     const p = mapPt(pt(f));
-    return shape.kind === "text" && shape.text === f.TEXT && samePt([shape.x, shape.y], p);
+    return shape.kind === "text" && shape.text === (e ? textVal(e, "TEXT") : f.TEXT) && samePt([shape.x, shape.y], p);
   }
   if (rec === 13) {
     const a = mapPt(pt(f)), b = mapPt(pt(f, "CORNER"));
@@ -189,7 +189,11 @@ function graphicMatches(rec, f, shape, part) {
   if (rec === 14 || rec === 10) {
     const a = pt(f), b = pt(f, "CORNER");
     const corners = [a, [b[0], a[1]], b, [a[0], b[1]]].map(mapPt);
-    return shape.kind === "path" && shape.points?.length >= 4 && corners.every((c, k) => samePt(shape.points[k], c));
+    const pts = shape.points?.slice(0, 4);
+    if (shape.kind !== "path" || pts?.length !== 4) return false;
+    return [0, 1, 2, 3].some(o =>
+      corners.every((c, k) => samePt(pts[(k + o) % 4], c)) ||
+      corners.every((c, k) => samePt(pts[(o - k + 4) % 4], c)));
   }
   if (rec === 6 || rec === 7) {
     const pts = wireVertices(f).map(mapPt);
@@ -258,14 +262,35 @@ function reportOf(M, e) {
   return M.status.get((e.extra.file + "\0" + obj).toLowerCase()) || null;
 }
 
-const told = r => r && ["dropped", "approximated", "notApplicable"].includes(r.status);
+// A dropped or inapplicable record explains its absence and all of its fields. An approximated
+// record explains an absent object (or a missing field) only when its reason matches the specific
+// approximation expected for that record kind or field.
+function objectReason(e) {
+  const rec = e.extra.recordNo;
+  if (rec === 41 && (e.extra.ownerRecord == null || e.extra.ownerRecord === 31)) {
+    return /^Sheet parameter used for resolving template text\.$/i;
+  }
+  if (rec === 43) {
+    return /^The directive is on pin .+; a wire or net label of its net .+ carries it\.$/i;
+  }
+  if (rec === 30) {
+    return /^The selected project files do not include the referenced image\.$/i;
+  }
+  return null;
+}
+
+const excuses = (rep, reason) => !!rep && (
+  rep.status === "dropped" ||
+  rep.status === "notApplicable" ||
+  (rep.status === "approximated" && !!reason && reason.test(rep.reason || ""))
+);
 
 function normField(kind, name) {
   if (/^%UTF8%/.test(name)) return "%UTF8%<field>";
   if (/^(X|Y)\d+$/.test(name)) return name[0] + "<n>";
   if (/^(X|Y)\d+_FRAC$/.test(name)) return name[0] + "<n>_FRAC";
   if (/^(FONTNAME|SIZE|BOLD|ITALIC|UNDERLINE)\d+$/.test(name)) return name.replace(/\d+$/, "<n>");
-  if (/^(MODELDATAFILEENTITY|MODELDATAFILEKIND)\d+$/.test(name)) return name.replace(/\d+$/, "<n>");
+  if (/^(MODELDATAFILE|MODELDATAFILEENTITY|MODELDATAFILEKIND)\d+$/.test(name)) return name.replace(/\d+$/, "<n>");
   if (/^DESIMP\d+$/.test(name)) return "DESIMP<n>";
   return name;
 }
@@ -384,7 +409,7 @@ function locateRecord(M, e, compByFileIdx, sheetSymByFileIdx) {
       const part = compByFileIdx.get(e.extra.file + "\0" + e.extra.owner);
       const def = part && M.defs.get(part.def);
       if (!def?.symbol?.shapes) return null;
-      const sh = def.symbol.shapes.find(s => graphicMatches(rec, f, s, part));
+      const sh = def.symbol.shapes.find(s => graphicMatches(rec, f, s, part, e));
       return sh ? {part, def, shape:sh} : null;
     }
     if (direct) return direct;
@@ -402,12 +427,23 @@ function locateRecord(M, e, compByFileIdx, sheetSymByFileIdx) {
     return doc.items.find(i => i.kind === "wire" && i.points?.some((q, k) => k > 0 && onSegment(p, i.points[k - 1], q)))
       || doc.items.find(i => i.kind === "netlabel" && samePt([i.x, i.y], p)) || null;
   }
-  if (rec === 45 && e.extra.ownerRecord === 1) {
-    const part = compByFileIdx.get(e.extra.file + "\0" + e.extra.owner);
+  if (rec === 45) {
+    let compIdx = -1;
+    if (e.extra.ownerRecord === 1) compIdx = e.extra.owner;
+    else if (e.extra.ownerRecord === 44 && e.extra.ownerFields) {
+      const grand = num(e.extra.ownerFields.OWNERINDEX, -1);
+      if (grand >= 0 && Number(e.extra.allRecords?.[grand]?.RECORD) === 1) compIdx = grand;
+    }
+    const part = compIdx >= 0 ? compByFileIdx.get(e.extra.file + "\0" + compIdx) : null;
     const def = part && M.defs.get(part.def);
     if (!def) return null;
-    if ((f.MODELTYPE || "PCBLIB").toUpperCase() === "PCBLIB" && def.footprintName === (f.MODELNAME || "")) return def;
-    return null;
+    const type = (f.MODELTYPE || "PCBLIB").toUpperCase();
+    if (type === "PCBLIB") {
+      if (!f.MODELNAME) return null;
+      if (def.footprintName === f.MODELNAME) return def;
+      return (def.footprintModels || []).find(m => m.name === f.MODELNAME) || null;
+    }
+    return (def.models || []).find(m => m.type === type && m.name === (f.MODELNAME || "")) || null;
   }
   return null;
 }
@@ -487,8 +523,16 @@ function checkField(M, e, target, normName) {
       if (pc <= 2) return cur <= 1 ? {held:true} : {outside:"Single-part Altium component active part id."};
       return target.schPaint?.designatorUnit === cur || (target.unit || 1) === cur ? {held:true} : {lost:"current part ID"};
     }
-    if (normName === "DISPLAYMODECOUNT") return num(f.DISPLAYMODECOUNT, 1) <= 1 || def?.symbol?.alternate ? {held:true} : {lost:"display mode count"};
-    if (normName === "DISPLAYMODE") return (num(f.DISPLAYMODE, 0) > 0) === !!target.alt ? {held:true} : {lost:"display mode"};
+    if (normName === "DISPLAYMODECOUNT") {
+      const count = num(f.DISPLAYMODECOUNT, 1);
+      if (count <= 1) return {held:true};
+      const hasModes = Array.isArray(def?.symbol?.displayModes) ? def.symbol.displayModes.length >= count : (count === 2 && !!def?.symbol?.alternate);
+      return hasModes ? {held:true} : {lost:"display mode count"};
+    }
+    if (normName === "DISPLAYMODE") {
+      const actualMode = Number.isInteger(target.displayMode) ? target.displayMode : (target.alt ? 1 : 0);
+      return actualMode === num(f.DISPLAYMODE, 0) ? {held:true} : {lost:"display mode"};
+    }
     if (normName === "COMPONENTKIND") return def?.componentKind === COMP_KINDS[num(f.COMPONENTKIND, 0)] ? {held:true} : {lost:"component kind"};
     if (normName === "ISMIRRORED") {
       if (falsy(f.ISMIRRORED)) return !target.mirror ? {held:true} : {lost:"unexpected mirror"};
@@ -517,10 +561,17 @@ function checkField(M, e, target, normName) {
     if (normName === "SWAPIDPART") {
       // GROUP¦&¦SEQUENCE: the pin's part-swap group and its place in that group's pin order ("¦"
       // stands in for "|", the record separator; the Windows-1252 twin of the %UTF8% text may carry
-      // another stand-in byte). An empty group ("¦&¦", "¦&¦1") puts the pin in no part swap.
-      const [group = "", sequence = ""] = String(textVal(e, "SWAPIDPART")).split(/[\u00a6\u017d]&[\u00a6\u017d]/).map(t => t.trim());
-      if (!group) return {outside:"Empty Altium part-swap group: the pin takes part in no part swap, so a sequence number orders nothing."};
-      return {lost:"part-swap group " + JSON.stringify(group) + (sequence ? " (sequence " + sequence + ")" : "") + " has no model field"};
+      // another stand-in byte like "Ž" 0x8E, and binary SchLib pins use "|"). An empty or "0" group
+      // ("¦&¦", "¦&¦1", "0¦&¦") puts the pin in no part swap.
+      const [group = "", sequence = ""] = String(textVal(e, "SWAPIDPART")).split(/[\u00a6\u017d|]&[\u00a6\u017d|]/).map(t => t.trim());
+      if (!group || group === "0") {
+        if (target.partSwapGroup) return {lost:"unexpected partSwapGroup " + JSON.stringify(target.partSwapGroup)};
+        return {outside:"Empty or zero Altium part-swap group: the pin takes part in no part swap, so a sequence number orders nothing."};
+      }
+      if (target.partSwapGroup !== group) return {lost:"pin partSwapGroup (want " + JSON.stringify(group) + ", got " + JSON.stringify(target.partSwapGroup || "") + ")"};
+      if (sequence && (target.partSwapSeq || "") !== sequence) return {lost:"pin partSwapSeq (want " + JSON.stringify(sequence) + ", got " + JSON.stringify(target.partSwapSeq || "") + ")"};
+      if (!sequence && target.partSwapSeq) return {lost:"unexpected pin partSwapSeq " + JSON.stringify(target.partSwapSeq)};
+      return {held:true};
     }
     if (["FORMALTYPE", "DESCRIPTION", "PINPROPAGATIONDELAY"].includes(normName)) return {outside:"Altium formal pin metadata/propagation delay outside Waffle symbol pin schema."};
   }
@@ -617,8 +668,12 @@ function checkField(M, e, target, normName) {
   }
 
   if (rec === 4) {
-    if (normName === "TEXT") return target.text === textVal(e, "TEXT") ? {held:true} : {lost:"text"};
-    if (["LOCATION.X", "LOCATION.Y", "LOCATION.X_FRAC", "LOCATION.Y_FRAC"].includes(normName)) return samePt([target.x, target.y], pt(f)) ? {held:true} : {lost:"text position"};
+    const obj = target?.shape && target?.part ? target.shape : target;
+    if (normName === "TEXT") return obj.text === textVal(e, "TEXT") ? {held:true} : {lost:"text"};
+    if (["LOCATION.X", "LOCATION.Y", "LOCATION.X_FRAC", "LOCATION.Y_FRAC"].includes(normName)) {
+      const pos = target?.shape && target?.part ? world([obj.x, obj.y], target.part) : [obj.x, obj.y];
+      return samePt(pos, pt(f)) ? {held:true} : {lost:"text position"};
+    }
     if (["JUSTIFICATION", "ORIENTATION", "ISHIDDEN"].includes(normName)) return {outside:COSMETIC};
   }
 
@@ -626,6 +681,9 @@ function checkField(M, e, target, normName) {
     if (["LOCATION.X", "LOCATION.Y", "LOCATION.X_FRAC", "LOCATION.Y_FRAC", "CORNER.X", "CORNER.Y", "CORNER.X_FRAC", "CORNER.Y_FRAC", "RADIUS", "RADIUS_FRAC", "SECONDARYRADIUS", "SECONDARYRADIUS_FRAC", "STARTANGLE", "ENDANGLE"].includes(normName)) {
       const shape = target?.shape || (target?.kind === "graphic" ? {...target, kind:"path"} : null);
       return shape && graphicMatches(rec, f, shape, target?.part || null) ? {held:true} : {lost:"graphic geometry"};
+    }
+    if (rec === 10 && ["CORNERXRADIUS", "CORNERYRADIUS", "CORNERXRADIUS_FRAC", "CORNERYRADIUS_FRAC"].includes(normName)) {
+      return {reason:/Rounded rectangles use square corners/i};
     }
   }
 
@@ -643,8 +701,9 @@ function checkField(M, e, target, normName) {
   if (rec === 43 && ["LOCATION.X", "LOCATION.Y", "LOCATION.X_FRAC", "LOCATION.Y_FRAC"].includes(normName)) return {held:true};
 
   if (rec === 45) {
-    if (normName === "MODELNAME") return target.footprintName === (f.MODELNAME || "") ? {held:true} : {lost:"model name"};
-    if (["MODELTYPE", "DESCRIPTION", "USECOMPONENTLIBRARY", "DATAFILECOUNT", "MODELDATAFILEENTITY<n>", "MODELDATAFILEKIND<n>", "ISCURRENT", "DATALINKSLOCKED", "DATABASEDATALINKSLOCKED", "INTEGRATEDMODEL", "DATABASEMODEL"].includes(normName))
+    if (normName === "MODELNAME") return (target.footprintName ?? target.name) === (f.MODELNAME || "") ? {held:true} : {lost:"model name"};
+    if (normName === "MODELTYPE" && target.type) return target.type === (f.MODELTYPE || "PCBLIB").toUpperCase() ? {held:true} : {lost:"model type"};
+    if (["MODELTYPE", "DESCRIPTION", "USECOMPONENTLIBRARY", "DATAFILECOUNT", "MODELDATAFILE<n>", "MODELDATAFILEENTITY<n>", "MODELDATAFILEKIND<n>", "ISCURRENT", "DATALINKSLOCKED", "DATABASEDATALINKSLOCKED", "INTEGRATEDMODEL", "DATABASEMODEL", "MODELVAULTGUID", "MODELITEMGUID", "MODELREVISIONGUID"].includes(normName))
       return {outside:"Altium model implementation metadata; footprint association is checked on MODELNAME."};
   }
 
@@ -679,7 +738,7 @@ function account(entries, imported, files) {
         s = "held";
         if (e.extra.recordNo === 1) compByFileIdx.set(e.extra.file + "\0" + e.extra.index, t);
         if (e.extra.recordNo === 15) sheetSymByFileIdx.set(e.extra.file + "\0" + e.extra.index, t);
-      } else if (told(rep)) {
+      } else if (excuses(rep, objectReason(e))) {
         s = "reported";
       } else {
         s = "lost";
@@ -688,7 +747,12 @@ function account(entries, imported, files) {
     if (t) targetOf.set(e, t);
     statusOf.set(e, s);
     r[s]++;
-    if (s === "lost" && r.detail.length < 6) r.detail.push(e.id + " (RECORD=" + e.fields.RECORD + "): not found in model and not reported");
+    if (s === "lost" && r.detail.length < 6) {
+      r.detail.push(e.id + " (RECORD=" + e.fields.RECORD + "): " +
+        (rep?.status === "approximated"
+          ? "not found in model (approximation reason did not excuse absence: " + JSON.stringify(rep.reason || "") + ")"
+          : "not found in model and not reported"));
+    }
   }
 
   for (const e of entries) {
@@ -700,7 +764,7 @@ function account(entries, imported, files) {
       if (s === "outside") how = "outside";
       else {
         const res = t ? checkField(M, e, t, name) : (Object.hasOwn(COMMON_OUTSIDE, name) ? {outside:COMMON_OUTSIDE[name]} : null);
-        const repMatch = rep && (rep.status === "dropped" || rep.status === "notApplicable" || (rep.status === "approximated" && res?.reason && res.reason.test(rep.reason || "")));
+        const repMatch = excuses(rep, res?.reason);
         if (res?.outside) how = "outside";
         else if (res?.held) how = "held";
         else if (s === "reported" || repMatch) how = "reported";

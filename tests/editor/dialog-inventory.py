@@ -14,6 +14,9 @@ STATIC = re.compile(r"^\s*(<dialog\b[^>]*>)", re.M)
 SHELL = re.compile(r"""\b(?:WaffleShell|WaffleUI|Shell|S)\.dialog\(\s*\{""")
 DOCK = re.compile(r"\bdialog\(\s*\{title:")
 LIBRARY = re.compile(r"\b(?:ui|U)\.dialog\(")
+# A tool surface (WaffleShell.openTool): docked, floating or torn off, it is probed like a dialog.
+# The site carries the tool's ID, which is how the browser suite recognises the opened surface.
+TOOL = re.compile(r"""\bopenTool(?:\?\.)?\(\s*\{\s*id\s*:\s*["']([\w-]+)["']""")
 
 
 PANEL_ELEMENT = re.compile(r"""\b(?:createElement|el|element|mk|node)\(\s*["']section["'](?:\s*,\s*null)?\s*,\s*["']([^"']+)["']""")
@@ -23,13 +26,14 @@ PANEL_SPEC = re.compile(r"\{([^{}]+)\}")
 DOCK_REGISTER = re.compile(r"\bWaffleDock(?:\?\.|\.)register(?:\?\.)?\(\s*(\{[^{}]+\}|[\w$]+)")
 
 
-def location(source, kind, script, start, template=None):
+def location(source, kind, script, start, template=None, tool=None):
     return {
         "source": source,
         "kind": kind,
         "line": script.count("\n", 0, start) + 1,
         "column": start - script.rfind("\n", 0, start),
         **({"template": template} if template else {}),
+        **({"tool": tool} if tool else {}),
     }
 
 
@@ -114,7 +118,7 @@ def main():
     documented = Counter()
     rows = []
     for source, kind, sites, name in re.findall(r"^\| (app/\S+) \| (\w+) \| (\d+) \| (.*?) \|$", INVENTORY.read_text(), re.M):
-        mode = kind if kind in {"popover", "shell", "library"} else "element"
+        mode = kind if kind in {"popover", "shell", "library", "tool"} else "element"
         documented[source, mode] += int(sites)
         rows.append({"source": source, "kind": kind, "count": int(sites), "name": name})
 
@@ -149,6 +153,10 @@ def main():
                           "library": r"\.show\("}
                 if not re.search(shared[kind], script):
                     missing.append(f"{source} is missing shared {kind} styling or construction.")
+        tools = list(TOOL.finditer(script))
+        if tools:
+            found[source, "tool"] = len(tools)
+            locations.extend(location(source, "tool", script, match.start(), tool=match[1]) for match in tools)
     for key in sorted(documented.keys() | found.keys()):
         if documented[key] != found[key]:
             source, kind = key

@@ -18,6 +18,27 @@ globalThis.WaffleDesignWorker = (() => {
   function* rows(type, values, index) {
     for (let at=0; at<values.length; at+=batchSize) yield {type,index,rows:values.slice(at,at+batchSize)};
   }
+  // A board's fields without its objects, for a document the worker already holds. Poured regions are
+  // replaced, never edited, by the pour engine: the ones the worker has from the last stream (sent)
+  // are named by their place in it, and only the new ones travel. A region's copper is read as text
+  // when it is sent, so a refill costs the regions it replaced, not every region of the board.
+  function fieldsMessage(index, doc, version, sent) {
+    const {items, ...fields} = doc, pours = fields.pcbDrawing?.pours;
+    let regions;
+    if (Array.isArray(pours) && sent) {
+      const places = new Map(), keep = new Int32Array(pours.length), fresh = [];
+      sent.forEach((region, place) => places.set(region, place));
+      pours.forEach((region, place) => {
+        const held = places.get(region);
+        keep[place] = held ?? -1;
+        if (held === undefined) fresh.push(region);
+      });
+      fields.pcbDrawing = {...fields.pcbDrawing, pours: null};
+      regions = {keep, fresh};
+    }
+    return {type:"fields",index,fields,pours:version?.pours,regions};
+  }
+  const regionsOf = doc => Array.isArray(doc.pcbDrawing?.pours) ? doc.pcbDrawing.pours.slice() : null;
   function* snapshot(where, previous, next, generation) {
     const {project,revision} = where, store = journal();
     const old = previous?.where.project === project ? previous : null;
@@ -44,7 +65,7 @@ globalThis.WaffleDesignWorker = (() => {
       const sameFields = sameDoc && before.version.outer === version.outer && before.version.pours === version.pours;
       const itemsChanged = !sameDoc || before.version.items !== version.items || gap && before.items !== doc.items;
       const edits = sameDoc && itemsChanged && !gap && store.orderedItemChanges?.(doc,before.version.seq,id=>before.ids.has(id));
-      if (!sameFields || itemsChanged && !edits) {
+      if (!sameDoc || itemsChanged && !edits) {
         const {items,...fields} = doc;
         const ids = new Set();
         yield {type:"document",index,fields,pours:version?.pours};
@@ -52,11 +73,17 @@ globalThis.WaffleDesignWorker = (() => {
           for (const row of batch.rows) ids.add(row.id);
           yield batch;
         }
-        next.documents.set(doc.id,{doc,version,ids,items:doc.items});
+        next.documents.set(doc.id,{doc,version,ids,items:doc.items,regions:regionsOf(doc)});
         continue;
       }
-      const entry = {doc,version,ids:before.ids,items:doc.items};
+      const entry = {doc,version,ids:before.ids,items:doc.items,regions:before.regions};
       next.documents.set(doc.id,entry);
+      // Its fields changed and its objects did not (a refill, a board setting): the worker keeps the
+      // objects it has, with their indexes, and takes the fields in place.
+      if (!sameFields) {
+        yield fieldsMessage(index,doc,version,before.regions);
+        entry.regions = regionsOf(doc);
+      }
       if (edits) {
         const added = new Set(edits.append.map(row=>row.id)), changes = [];
         for (const id of edits.change.ids) if (!added.has(id)) changes.push([id,edits.change.items.get(id) ?? null]);

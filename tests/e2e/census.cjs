@@ -38,100 +38,120 @@
 // read the difference before committing it. Prepare app assets first with python3 scripts/prepare-assets.py.
 const fs = require("node:fs"), os = require("node:os"), path = require("node:path");
 const root = path.join(__dirname, "../..");
-require("./modules.cjs").load(root);
-
-// The report reader must unpack a grouped reference, or a board with more than 256 parts reads as
-// one that lost the rest. No vendored fixture is that large, so it is checked here.
-{
-  const got = require("./census-report.cjs").references({references:[{source:{file:"f", object:"a#0"}, id:"x"},
-    {source:{file:"f"}, grouped:true, objects:[{prefix:"a#", first:1, last:3, width:0}, "b"], ids:["p", "q", "r", "s"]}]});
-  if (got.map(r => r.object + "=" + r.id).join(" ") !== "a#0=x a#1=p a#2=q a#3=r b=s") throw Error("census-report.cjs no longer unpacks grouped report references.");
-}
 
 const FORMATS = ["kicad", "altium", "eagle", "kicad-sch", "altium-sch"];
-const args = process.argv.slice(2), flag = (name, def = null) => { const i = args.indexOf(name); return i < 0 ? def : args.splice(i, 2)[1]; };
-const tier = flag("--tier", "fast");
-if (tier !== "fast" && tier !== "full") { console.error("Unknown --tier: " + tier); process.exit(2); }
-const cacheDir = path.resolve(flag("--cache", path.join(os.homedir(), ".cache/waffle/altium-fidelity")));
-const jsonOut = flag("--json"), verbose = args.includes("--verbose") && !!args.splice(args.indexOf("--verbose"), 1);
-const update = args.includes("--update-known") && !!args.splice(args.indexOf("--update-known"), 1);
-const only = args[0] === "--only" ? new Set(args.slice(1)) : null;
-const knownFile = path.join(__dirname, "census-known-failures.json"), knownList = JSON.parse(fs.readFileSync(knownFile, "utf8"));
-const known = knownList.failures;
-if (update && only) { console.error("--update-known rewrites the whole list; run it without --only."); process.exit(2); }
+const defaultCacheDir = () => path.join(typeof os.homedir === "function" ? os.homedir() : os.tmpdir(), ".cache/waffle/altium-fidelity");
+const CORPUS_FORMAT = {
+  kicad: {translator: "kicad"},
+  altium: {translator: "altium"},
+  "kicad-sch": {translator: "kicad", ext: /\.kicad_sch$/i},
+  "altium-sch": {translator: "altium", ext: /\.schdoc$/i},
+};
 
-function cachedCorpusFixtures(format) {
+function cachedCorpusFixtures(format, {tier = "fast", cacheDir = defaultCacheDir()} = {}) {
   if (tier !== "full") return [];
+  const spec = CORPUS_FORMAT[format];
+  if (!spec) return [];
   const corpus = JSON.parse(fs.readFileSync(path.join(__dirname, "corpus.json"), "utf8")).projects;
   const altium = new Map(JSON.parse(fs.readFileSync(path.join(root, "tests/altium-fidelity/fixtures.json"), "utf8")).projects.map(p => [p.id, p]));
   const out = [];
   for (const entry of corpus) {
     const p = entry.fixtures === "altium-fidelity" ? {translator: "altium", ...altium.get(entry.id)} : entry;
-    if (p.translator !== format) continue;
+    if (p.translator !== spec.translator) continue;
     const rawItems = p.translator === "altium"
       ? (p.assets || []).flatMap(a => a.members || [a])
       : (p.files || []);
     const files = rawItems
       .filter(m => m.role === "source")
-      .map(m => path.join(cacheDir, p.id, p.revision, path.basename(m.path || decodeURIComponent(new URL(m.url).pathname))));
+      .map(m => path.basename(m.path || decodeURIComponent(new URL(m.url).pathname)))
+      .filter(name => !spec.ext || spec.ext.test(name))
+      .map(name => path.join(cacheDir, p.id, p.revision, name));
+    if (!files.length) continue;
     out.push({id: p.id, translator: p.translator, absFiles: files});
   }
   return out;
 }
 
-let status = 0;
-const reports = [];
-for (const format of FORMATS) {
-  const file = path.join(__dirname, "census-" + format + ".cjs");
-  if (!fs.existsSync(file)) continue;
-  const Census = require(file);
-  const fixtures = [
-    ...Census.FIXTURES.map(f => ({...f, absFiles: f.files.map(rel => path.join(root, rel))})),
-    ...cachedCorpusFixtures(format),
-  ];
-  for (const fixture of fixtures) {
-    if (only && !only.has(format) && !only.has(fixture.id)) continue;
-    if (fixture.absFiles.some(f => !fs.existsSync(f))) {
-      console.log("SKIP  " + format + " " + fixture.id + " (not cached in " + cacheDir + ")");
-      continue;
-    }
-    const files = fixture.absFiles.map(f => ({name:path.basename(f), bytes:new Uint8Array(fs.readFileSync(f))}));
-    let rows;
-    try {
-      const imported = WaffleTranslators.import(files, {name:fixture.id, source_rules:"use", ...(fixture.translator ? {translator:fixture.translator} : {})});
-      rows = Census.account(Census.census(files), imported, files);
-    } catch (error) {
-      rows = [{id:"census", pass:false, gating:true, metric:{error:String(error?.stack || error).split("\n").slice(0, 2).join(" | ").slice(0, 300)}, detail:[]}];
-    }
-    const lines = [];
-    let failed = false;
-    for (const r of rows) {
-      const k = known.find(k => k.fixture === fixture.id && k.check === r.id);
-      const tag = !r.gating ? "info" : r.pass ? (k ? "FIXED" : "ok") : k ? "known" : "FAIL";
-      if (tag === "FAIL" || tag === "FIXED") failed = true;
-      if (tag === "ok" || tag === "known" && !verbose) continue;  // known losses are listed with --verbose
-      lines.push("  " + tag.padEnd(5) + " " + r.id.padEnd(44) + " " + JSON.stringify(r.metric).slice(0, 200));
-      if (tag === "FAIL" || tag === "known") for (const d of (r.detail || []).slice(0, 4)) lines.push("          " + String(d).slice(0, 200));
-      if (tag === "known") lines.push("          known: " + k.bug);
-      if (tag === "FIXED") lines.push("          now passes; remove it from tests/e2e/census-known-failures.json");
-    }
-    const gating = rows.filter(r => r.gating);
-    const listed = rows.filter(r => r.gating && !r.pass && known.some(k => k.fixture === fixture.id && k.check === r.id));
-    const proven = listed.filter(r => r.metric.lost > 0 || r.metric.error).length;
-    console.log((failed ? "FAIL" : "ok  ") + "  " + format + " " + fixture.id + " (" + gating.filter(r => r.pass).length + " of " + gating.length + " accounted for" +
-      (listed.length ? "; known: " + proven + " lost, " + (listed.length - proven) + " unmapped" : "") + ")");
-    if (lines.length) console.log(lines.join("\n"));
-    if (failed) status = 1;
-    reports.push({format, id:fixture.id, results:rows});
+function main(argv) {
+  require("./modules.cjs").load(root);
+
+  // The report reader must unpack a grouped reference, or a board with more than 256 parts reads as
+  // one that lost the rest. No vendored fixture is that large, so it is checked here.
+  {
+    const got = require("./census-report.cjs").references({references:[{source:{file:"f", object:"a#0"}, id:"x"},
+      {source:{file:"f"}, grouped:true, objects:[{prefix:"a#", first:1, last:3, width:0}, "b"], ids:["p", "q", "r", "s"]}]});
+    if (got.map(r => r.object + "=" + r.id).join(" ") !== "a#0=x a#1=p a#2=q a#3=r b=s") throw Error("census-report.cjs no longer unpacks grouped report references.");
   }
+
+  const args = argv.slice(), flag = (name, def = null) => { const i = args.indexOf(name); return i < 0 ? def : args.splice(i, 2)[1]; };
+  const tier = flag("--tier", "fast");
+  if (tier !== "fast" && tier !== "full") { console.error("Unknown --tier: " + tier); process.exit(2); }
+  const cacheDir = path.resolve(flag("--cache", defaultCacheDir()));
+  const jsonOut = flag("--json"), verbose = args.includes("--verbose") && !!args.splice(args.indexOf("--verbose"), 1);
+  const update = args.includes("--update-known") && !!args.splice(args.indexOf("--update-known"), 1);
+  const only = args[0] === "--only" ? new Set(args.slice(1)) : null;
+  const knownFile = path.join(__dirname, "census-known-failures.json"), knownList = JSON.parse(fs.readFileSync(knownFile, "utf8"));
+  const known = knownList.failures;
+  if (update && only) { console.error("--update-known rewrites the whole list; run it without --only."); process.exit(2); }
+
+  let status = 0;
+  const reports = [];
+  for (const format of FORMATS) {
+    const file = path.join(__dirname, "census-" + format + ".cjs");
+    if (!fs.existsSync(file)) continue;
+    const Census = require(file);
+    const fixtures = [
+      ...Census.FIXTURES.map(f => ({...f, absFiles: f.files.map(rel => path.join(root, rel))})),
+      ...cachedCorpusFixtures(format, {tier, cacheDir}),
+    ];
+    for (const fixture of fixtures) {
+      if (only && !only.has(format) && !only.has(fixture.id)) continue;
+      if (fixture.absFiles.some(f => !fs.existsSync(f))) {
+        console.log("SKIP  " + format + " " + fixture.id + " (not cached in " + cacheDir + ")");
+        continue;
+      }
+      const files = fixture.absFiles.map(f => ({name:path.basename(f), bytes:new Uint8Array(fs.readFileSync(f))}));
+      let rows;
+      try {
+        const imported = WaffleTranslators.import(files, {name:fixture.id, source_rules:"use", ...(fixture.translator ? {translator:fixture.translator} : {})});
+        rows = Census.account(Census.census(files), imported, files);
+      } catch (error) {
+        rows = [{id:"census", pass:false, gating:true, metric:{error:String(error?.stack || error).split("\n").slice(0, 2).join(" | ").slice(0, 300)}, detail:[]}];
+      }
+      const lines = [];
+      let failed = false;
+      for (const r of rows) {
+        const k = known.find(k => k.fixture === fixture.id && k.check === r.id);
+        const tag = !r.gating ? "info" : r.pass ? (k ? "FIXED" : "ok") : k ? "known" : "FAIL";
+        if (tag === "FAIL" || tag === "FIXED") failed = true;
+        if (tag === "ok" || tag === "known" && !verbose) continue;  // known losses are listed with --verbose
+        lines.push("  " + tag.padEnd(5) + " " + r.id.padEnd(44) + " " + JSON.stringify(r.metric).slice(0, 200));
+        if (tag === "FAIL" || tag === "known") for (const d of (r.detail || []).slice(0, 4)) lines.push("          " + String(d).slice(0, 200));
+        if (tag === "known") lines.push("          known: " + k.bug);
+        if (tag === "FIXED") lines.push("          now passes; remove it from tests/e2e/census-known-failures.json");
+      }
+      const gating = rows.filter(r => r.gating);
+      const listed = rows.filter(r => r.gating && !r.pass && known.some(k => k.fixture === fixture.id && k.check === r.id));
+      const proven = listed.filter(r => r.metric.lost > 0 || r.metric.error).length;
+      console.log((failed ? "FAIL" : "ok  ") + "  " + format + " " + fixture.id + " (" + gating.filter(r => r.pass).length + " of " + gating.length + " accounted for" +
+        (listed.length ? "; known: " + proven + " lost, " + (listed.length - proven) + " unmapped" : "") + ")");
+      if (lines.length) console.log(lines.join("\n"));
+      if (failed) status = 1;
+      reports.push({format, id:fixture.id, results:rows});
+    }
+  }
+  if (jsonOut) fs.writeFileSync(jsonOut, JSON.stringify(reports, null, 1));
+  if (update) {
+    const count = m => [m.lost ? m.lost + " lost" : "", m.unmapped ? m.unmapped + " unmapped" : ""].filter(Boolean).join(", ") || "failed";
+    const failures = reports.flatMap(r => r.results.filter(x => x.gating && !x.pass).map(x => ({fixture:r.id, check:x.id,
+      bug:count(x.metric) + (x.metric.source ? " of " + x.metric.source : "") + ". First: " + String((x.detail || [])[0] ?? JSON.stringify(x.metric)).slice(0, 160)})));
+    fs.writeFileSync(knownFile, JSON.stringify({...knownList, failures}, null, 1) + "\n");
+    console.log("Wrote " + failures.length + " known failures to " + path.relative(root, knownFile) + ".");
+    status = 0;
+  }
+  process.exitCode = status;
 }
-if (jsonOut) fs.writeFileSync(jsonOut, JSON.stringify(reports, null, 1));
-if (update) {
-  const count = m => [m.lost ? m.lost + " lost" : "", m.unmapped ? m.unmapped + " unmapped" : ""].filter(Boolean).join(", ") || "failed";
-  const failures = reports.flatMap(r => r.results.filter(x => x.gating && !x.pass).map(x => ({fixture:r.id, check:x.id,
-    bug:count(x.metric) + (x.metric.source ? " of " + x.metric.source : "") + ". First: " + String((x.detail || [])[0] ?? JSON.stringify(x.metric)).slice(0, 160)})));
-  fs.writeFileSync(knownFile, JSON.stringify({...knownList, failures}, null, 1) + "\n");
-  console.log("Wrote " + failures.length + " known failures to " + path.relative(root, knownFile) + ".");
-  status = 0;
-}
-process.exitCode = status;
+
+if (require.main === module) main(process.argv.slice(2));
+
+module.exports = {FORMATS, CORPUS_FORMAT, cachedCorpusFixtures};

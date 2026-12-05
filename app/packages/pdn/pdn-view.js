@@ -7,15 +7,21 @@ globalThis.WafflePDNView = (() => {
   const P = () => globalThis.WafflePDN;
   const r4 = v => Number.isFinite(v) ? Math.round(v * 1e4) / 1e4 + 0 : v;
   const now = () => globalThis.performance?.now?.() ?? Date.now();
-  let H = null, dlg = null, ui = null, setup = null, cur = 0, docId = null, job = null;
+  let H = null, isOpen = false, ui = null, setup = null, cur = 0, docId = null, job = null;
   // Results per net-setup id: {report, supply, ret, docId, revision, stamp}
   const results = new Map();
   const view = {show: "voltage", which: "supply", layer: "active"};
   const images = new Map();   // cache: key -> canvas
   let stamp = 0;
 
-  function el(tag, text, cls, attrs) { return WaffleNavCommon.elWithAttributes(tag, text, cls, attrs, {omitNull:true}); }
-  const button = (text, act, cls, title) => globalThis.WaffleUI.nativeButton(text, act, cls, title);
+  const activeDoc = () => ui?.tDoc?.() || document;
+  const activeWin = () => ui?.tWin?.() || window;
+  function el(tag, text, cls, attrs) {
+    const n = WaffleNavCommon.elementIn(activeDoc(), tag, text, cls);
+    for (const [k, v] of Object.entries(attrs || {})) if (v != null) n.setAttribute(k, v);
+    return n;
+  }
+  const button = (text, act, cls, title) => globalThis.WaffleUI.nativeButton(text, act, cls, title, {doc: activeDoc()});
   function option(sel, value, label, selected) { const o = el("option", label); o.value = value; if (selected) o.selected = true; sel.append(o); return o; }
   const fmtV = v => v == null || !Number.isFinite(v) ? "—" : (Math.abs(v) < 1 ? (v * 1000).toFixed(2) + " mV" : v.toFixed(4) + " V");
   const fmtmV = v => v == null || !Number.isFinite(v) ? "—" : (v * 1000).toFixed(2) + " mV";
@@ -33,7 +39,7 @@ globalThis.WafflePDNView = (() => {
   }
   function save() {
     const doc = board();
-    if (!doc || doc.id !== docId) return;
+    if (!doc || doc.id !== docId || !setup) return;
     const next = P().normalize(setup);
     if (JSON.stringify(next) === JSON.stringify(P().read(doc)) && doc.pdn) return;
     try { H.edit(() => { P().write(doc, next); }); } catch (e) { H.info?.(e.message); }
@@ -48,68 +54,79 @@ globalThis.WafflePDNView = (() => {
       if (!b) { H.info("Open a board layout for the PDN analysis."); return null; }
       H.selectDocument(b.id); doc = H.doc();
     }
-    if (dlg?.open) { dlg.querySelector("select, input, button")?.focus(); return dlg; }
-    load(doc);
-    const d = el("dialog", null, "ui-dialog ui-split-dialog pdn-dialog", {"aria-labelledby": "pdn-heading", "data-tool": "pdn"});
-    dlg = d;
+    return globalThis.WaffleShell.openTool({
+      id: "pdn",
+      title: "PDN Analyzer",
+      scope: "pcb",
+      defaultHost: "float",
+      preferredDockArea: "right",
+      defaultSize: {w: 840, h: 620},
+      minSize: {w: 320, h: 320},
+      rememberPosition: true,
+      tearable: true,
+      className: "ui-split-dialog pdn-dialog",
+      build(sctx) {
+        isOpen = true;
+        load(doc);
+        const tDoc = () => sctx.doc(), tWin = () => sctx.win();
+        ui = {tDoc, tWin, strip: null, headBadge: null, headMeta: null, status: null, setupBox: null, resultBox: null, run: null, msgs: null, readout: null, canvas: null};
 
-    const head = el("header", null, "ui-split-head"), headMain = el("div", null, "ui-split-head-main"), headActs = el("div", null, "ui-split-head-actions");
-    const title = el("h2", "PDN Analyzer", "ui-dialog-title", {id: "pdn-heading"});
-    const headBadge = el("span", "Ready", "ui-badge");
-    const headMeta = el("span", "", "ui-split-meta");
-    headMain.append(title, headBadge, headMeta);
-    const dockBtn = el("button", null, "ui-icon-button", {type: "button", title: "Dock to side", "aria-label": "Dock to side", "aria-pressed": "false"});
-    if (globalThis.WaffleNavCommon?.icon) dockBtn.append(WaffleNavCommon.icon("right"));
-    dockBtn.onclick = () => {
-      const docked = d.dataset.docked === "true";
-      if (docked) delete d.dataset.docked; else d.dataset.docked = "true";
-      dockBtn.setAttribute("aria-pressed", String(!docked));
-      dockBtn.title = docked ? "Dock to side" : "Float dialog";
-      dockBtn.setAttribute("aria-label", dockBtn.title);
-      globalThis.requestAnimationFrame?.(() => paintMap());
-    };
-    const closeX = el("button", "×", "ui-close", {type: "button", "aria-label": "Close PDN Analyzer"});
-    closeX.onclick = () => d.close();
-    headActs.append(dockBtn, closeX);
-    head.append(headMain, headActs);
+        const headBadge = el("span", "Ready", "ui-badge");
+        const headMeta = el("span", "", "ui-split-meta");
+        sctx.setBadge(headBadge);
 
-    const strip = el("div", null, "pdn-strip");
-    const body = el("div", null, "ui-split-workspace");
-    const setupBox = el("section", null, "ui-workspace-controls pdn-form", {"aria-label": "Setup"});
-    const resultBox = el("section", null, "ui-workspace-stage pdn-results", {"aria-label": "Results"});
-    body.append(setupBox, resultBox);
+        const strip = el("div", null, "pdn-strip");
+        const body = el("div", null, "ui-split-workspace");
+        const setupBox = el("section", null, "ui-workspace-controls pdn-form", {"aria-label": "Setup"});
+        const resultBox = el("section", null, "ui-workspace-stage pdn-results", {"aria-label": "Results"});
+        body.append(setupBox, resultBox);
 
-    const status = el("span", "", "pdn-status", {role: "status", "aria-live": "polite"});
-    const foot = el("footer", null, "ui-split-foot");
-    const footStart = el("div", null, "ui-split-foot-start");
-    const msgs = button("Send to Messages", () => toMessages(true), "ui-button", "List the PDN findings in the Messages panel");
-    footStart.append(msgs, status);
-    const actions = el("div", null, "work-actions ui-split-foot-end");
-    const closeBtn = button("Close", () => d.close(), "ui-button");
-    const run = button("Analyse", () => analyse(), "ui-button", "Solve the power net and its return net");
-    run.dataset.variant = "primary";
-    actions.append(closeBtn, run);
-    foot.append(footStart, actions);
+        const status = el("span", "", "pdn-status", {role: "status", "aria-live": "polite"});
+        const footStart = el("div", null, "ui-split-foot-start");
+        const msgs = button("Send to Messages", () => toMessages(true), "ui-button", "List the PDN findings in the Messages panel");
+        footStart.append(msgs, status);
+        const actions = el("div", null, "work-actions ui-split-foot-end");
+        const run = button("Analyse", () => analyse(), "ui-button", "Solve the power net and its return net");
+        run.dataset.variant = "primary";
+        actions.append(run);
+        globalThis.WaffleUI?.orderActions?.(actions);
 
-    d.append(head, strip, body, foot);
-    d.addEventListener("keydown", e => {
-      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); d.close(); return; }
-      if (e.target.closest?.(".ui-tabs, .ui-segmented") && /^(Arrow(Left|Right|Up|Down)|Home|End)$/.test(e.key)) return;
-      e.stopPropagation();
+        ui = {tDoc, tWin, strip, headBadge, headMeta, status, setupBox, resultBox, run, msgs, readout: null, canvas: null};
+        paintSetup(); paintResults();
+        (tWin().requestAnimationFrame || globalThis.requestAnimationFrame)(() => paintMap());
+        if (results.get(netSetup()?.id)) say("Showing last result for " + netSetup().net + ".");
+        else say("Check setup, then click Analyse.");
+
+        const content = tDoc().createDocumentFragment();
+        content.append(strip, body);
+        const footer = tDoc().createDocumentFragment();
+        footer.append(footStart, actions);
+        return {content, footer};
+      },
+      onReuse(sctx) {
+        const d = board();
+        if (d && d.id !== docId) { save(); load(d); paintSetup(); paintResults(); }
+        else (sctx.win().requestAnimationFrame || globalThis.requestAnimationFrame)(() => paintMap());
+      },
+      onHostChange() {
+        (activeWin().requestAnimationFrame || globalThis.requestAnimationFrame)(() => paintMap());
+      },
+      // A dock sash, float or window resize: the preview bitmap is drawn for the canvas's size.
+      onResize() {
+        (activeWin().requestAnimationFrame || globalThis.requestAnimationFrame)(() => paintMap());
+      },
+      onClose() {
+        job?.cancel(); job = null;
+        save();
+        isOpen = false;
+        ui = null;
+        H?.invalidate?.();
+      },
     });
-    d.addEventListener("close", () => { job?.cancel(); job = null; save(); if (dlg === d) { dlg = null; ui = null; } d.remove(); H.invalidate(); });
-    ui = {d, strip, headBadge, headMeta, status, setupBox, resultBox, run, msgs, readout: null, canvas: null};
-    paintSetup(); paintResults();
-    globalThis.WaffleShell.adoptDialog(d, {title, body, actions, modeless: true, order: "provided", defaultAction: false});
-    document.body.append(d); d.show();
-    globalThis.requestAnimationFrame?.(() => paintMap());
-    if (results.get(netSetup()?.id)) say("Showing last result for " + netSetup().net + ".");
-    else say("Check setup, then click Analyse.");
-    return d;
   }
   const say = (t, kind) => { if (!ui) return; ui.status.textContent = t; ui.status.dataset.kind = kind || ""; };
 
-  const numInput = (value, onValue, opts) => globalThis.WaffleUIKit.nullableNumber(value, onValue, opts);
+  const numInput = (value, onValue, opts) => globalThis.WaffleUIKit.nullableNumber(value, onValue, {...opts, doc: activeDoc()});
   function propRow(label, control, unit) {
     control.classList.add("ui-field");
     if (unit) control.classList.add("ui-field-number");
@@ -151,8 +168,10 @@ globalThis.WafflePDNView = (() => {
     const del = button("Remove", () => { if (S.nets.length <= 1) return; results.delete(N.id); S.nets.splice(cur, 1); cur = Math.max(0, cur - 1); paintSetup(); paintResults(); H.invalidate(); }, "ui-button", "Remove this net setup");
     del.dataset.variant = "quiet"; del.disabled = S.nets.length <= 1;
     stripLeft.append(el("span", "Rail setup", "pdn-kicker"), pick, add, del);
+    const stripRight = el("div", null, "pdn-strip-right");
     const limSummary = el("span", "Max " + (N?.maxDropPct ?? 5) + "% drop · " + (N?.maxDensity ?? 100) + " A/mm² · " + (S.temperature ?? 25) + " °C", "ui-split-meta");
-    strip.append(stripLeft, limSummary);
+    stripRight.append(ui.headMeta, limSummary);
+    strip.append(stripLeft, stripRight);
     if (!N) return;
 
     // Section 1: Source & Return
@@ -227,7 +246,7 @@ globalThis.WafflePDNView = (() => {
       mode.onchange = () => { ld.mode = mode.value; };
       const rm = el("button", null, "ui-icon-button", {type: "button", title: "Remove load", "aria-label": "Remove load " + (ld.ref || i + 1)});
       rm.dataset.size = "sm";
-      if (globalThis.WaffleNavCommon?.icon) rm.append(WaffleNavCommon.icon("delete")); else rm.textContent = "×";
+      if (globalThis.WaffleUIKit?.icon) rm.append(WaffleUIKit.icon("delete", activeDoc())); else rm.textContent = "×";
       rm.onclick = () => { N.loads.splice(i, 1); paintSetup(); paintMap(); };
       for (const node of [ref, pin, amtRow, mode, rm]) { const td = el("td"); td.append(node); tr.append(td); }
       tb.append(tr);
@@ -262,7 +281,7 @@ globalThis.WafflePDNView = (() => {
   function paintMap() {
     const canvas = ui?.canvas, doc = board();
     if (!canvas || !doc) return;
-    const W = Math.max(280, Math.round(canvas.clientWidth || 420)), Hh = canvas.clientHeight || 204, dpr = Math.min(2, globalThis.devicePixelRatio || 1);
+    const W = Math.max(280, Math.round(canvas.clientWidth || 420)), Hh = canvas.clientHeight || 204, dpr = Math.min(2, activeWin().devicePixelRatio || globalThis.devicePixelRatio || 1);
     if (canvas.width !== Math.round(W * dpr) || canvas.height !== Math.round(Hh * dpr)) {
       canvas.width = Math.round(W * dpr); canvas.height = Math.round(Hh * dpr);
     }
@@ -466,7 +485,7 @@ globalThis.WafflePDNView = (() => {
   function paintResults() {
     const box = ui?.resultBox;
     if (!box) return;
-    const activeGroup = document.activeElement?.closest(".pdn-seg, .pdn-tabs");
+    const activeGroup = activeDoc().activeElement?.closest(".pdn-seg, .pdn-tabs");
     const focusGroup = box.contains(activeGroup) ? activeGroup.classList.contains("pdn-tabs") ? "tab" : "radio" : null;
     box.replaceChildren();
     const N = netSetup(), res = N && results.get(N.id);
@@ -608,7 +627,7 @@ globalThis.WafflePDNView = (() => {
       };
       tr.onclick = go; tr.onkeydown = e => { if (e.key === "Enter") go(); };
       return tr;
-    }, {wrapClass: "ui-tool-table-wrap", tableClass: "ui-tool-table", emptyClass: "ui-tool-empty"});
+    }, {wrapClass: "ui-tool-table-wrap", tableClass: "ui-tool-table", emptyClass: "ui-tool-empty", doc: activeDoc()});
   }
 
   // ---------------------------------------------------------------- heat map
@@ -633,6 +652,8 @@ globalThis.WafflePDNView = (() => {
     if (images.has(key)) return images.get(key);
     const g = which.layers[li].grid;
     if (!g) { images.set(key, null); return null; }
+    // These bitmaps are painted onto the board in the editor's window, so they belong to the
+    // editor's document: one made in a torn-off window would keep that window alive after it closes.
     const c = document.createElement("canvas");
     c.width = g.nx; c.height = g.ny;
     const ctx = c.getContext("2d"), img = ctx.createImageData(g.nx, g.ny), px = img.data, span = scale.hi - scale.lo;
@@ -737,14 +758,14 @@ globalThis.WafflePDNView = (() => {
     if (H === host) return;
     H = host;
     host.registerAction("pdn-analysis", () => open(host));
-    host.addRenderer(d => d?.kind === "pcb" && dlg?.open && view.show !== "off" && current() ? {overlay: (g, info) => draw(g, info)} : null);
+    host.addRenderer(d => d?.kind === "pcb" && isOpen && view.show !== "off" && current() ? {overlay: (g, info) => draw(g, info)} : null);
     // A different board or project: the panel follows it.
     host.on?.("document", () => {
-      if (!dlg?.open) return;
+      if (!isOpen) return;
       const doc = board();
       if (doc && doc.id !== docId) { save(); load(doc); paintSetup(); paintResults(); }
     });
   }
   if (typeof document !== "undefined" && globalThis.WaffleNavCommon?.ready) WaffleNavCommon.ready(install);
-  return Object.freeze({open: () => open(H), install, analyse, state: () => ({open: !!dlg?.open, setup, cur, view: {...view}, result: results.get(netSetup()?.id)?.report || null}), _results: results});
+  return Object.freeze({open: () => open(H), install, analyse, state: () => ({open: isOpen, setup, cur, view: {...view}, result: results.get(netSetup()?.id)?.report || null}), _results: results});
 })();

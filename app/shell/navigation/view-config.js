@@ -33,10 +33,13 @@ globalThis.WaffleViewConfig=(()=>{
       const seen=new Set();
       for(const i of doc.items||[]){
         add(i.layer);
-        if(i.kind==="part"&&defs&&!seen.has(i.def)){
-          seen.add(i.def);const g=defs.get(i.def)?.footprint;
-          for(const s of g?.shapes||[])add(PCB.shapeLayer(i,s));
-          for(const p of g?.pads||[])add(PCB.padLayer(i,p));
+        if(i.kind==="part"&&defs){
+          const seenKey=i.def+"\0"+(i.footprintName||"");
+          if(!seen.has(seenKey)){
+            seen.add(seenKey);const d=defs.get(i.def),g=globalThis.Waffle?.resolveFootprint?Waffle.resolveFootprint(d,i):d?.footprint;
+            for(const s of g?.shapes||[])add(PCB.shapeLayer(i,s));
+            for(const p of g?.pads||[])add(PCB.padLayer(i,p));
+          }
         }
       }
       for(const r of doc.pcbDrawing?.pours||[])add(r.layer);

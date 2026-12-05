@@ -364,7 +364,8 @@ return parts.length + " rows";`}
     const open = typeof force === "boolean" ? force : panel.root.hidden;
     panel.root.hidden = !open;
     doc.body.classList.toggle("script-console-open", open);
-    for (const n of doc.querySelectorAll('[data-action="scripting-console"]')) n.setAttribute("aria-pressed", String(open));
+    globalThis.WaffleNavCommon?.setChecked?.("scripting-console", open);
+    for (const n of doc.querySelectorAll('[data-action="scripting-console"]:not([data-checkable])')) n.setAttribute("aria-pressed", String(open));
     if (open) { panel.fillScripts(); panel.area.focus(); }
     return open;
   }

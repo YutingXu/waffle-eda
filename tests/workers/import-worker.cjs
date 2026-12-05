@@ -154,9 +154,23 @@ if (!isMainThread) {
       const copyRes = await host({bundle: true}).api.prepareSource(d, prj.library, withClass, {project: prj});
       assert.ok(copyRes.records.includes(trk.sourceRecord) && copyRes.changes.length >= 1 && copyRes.bytes.byteLength > 0);
     }
+    // Cold bundled worker export of Altium .SchLib, .PcbLib, and combined libraries.
+    {
+      const libWorker = host({bundle: true}).api;
+      const pcbLibRes = await libWorker.export("altium", opened.model, {scope: "pcblib", name: "WorkerPiDP", provenance: opened.provenance});
+      assert.equal(pcbLibRes.files.length, 1);
+      assert.equal(pcbLibRes.files[0].name, "WorkerPiDP.PcbLib");
+      assert.deepEqual([...pcbLibRes.files[0].bytes.slice(0, 8)], [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
+      assert.ok(pcbLibRes.details.counts.footprints > 0 && pcbLibRes.details.counts.models > 0, "bundled worker .PcbLib preserves footprints and embedded STEP models");
+    }
 
     for (const name of ["parts","sch-objects","hierarchy","multichannel","erc","netlist"]) require(require("../support/app-source-paths.cjs").appFile(name+".js"));
     const project = WaffleParts.example(), child = project.documents.find(d => d.kind === "schematic");
+    {
+      const bothRes = await host({bundle: true}).api.export("altium", project, {scope: "libraries", name: "WorkerExample"});
+      assert.deepEqual(bothRes.files.map(f => f.name), ["WorkerExample.SchLib", "WorkerExample.PcbLib"]);
+      assert.ok(bothRes.details.counts.components > 0 && bothRes.details.counts.footprints > 0);
+    }
     const parent = Waffle.sheet("schematic","Two channels");
     parent.items.push(WaffleSchObjects.make("sheetsymbol",[40,0],{name:"Repeat(CH,1,2)",sheet:child.id}));
     project.documents.unshift(parent);

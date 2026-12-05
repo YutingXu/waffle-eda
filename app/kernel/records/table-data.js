@@ -266,7 +266,7 @@ globalThis.WaffleTableData = (() => {
   }
   // An older Waffle that cannot draw a full table shows widget.fallback. It names the table and
   // never copies cell text, so one cell edit still saves one record and cannot go stale.
-  const fallbackNote="Open this sheet in a newer Waffle to see the table's cells.";
+  const fallbackNote="Open this sheet in a newer Waffle, or turn on the Tables beta preference (butter.tables), to see the table's cells.";
   const fallback=title=>({type:"text",text:(title && title!=="Table" ? title.split("\n")[0].slice(0,512)+": " : "")+fallbackNote});
   // The authored text of the first rows and columns, for the read-only view drawn while Tables is
   // turned off. Nothing is evaluated: a formula shows its source and a field its expression.

@@ -139,7 +139,7 @@ globalThis.WaffleConstraints = (() => {
     const metrics = new Map();
     const M = {project, doc, defs, set, q, revision: opts.revision ?? 0};
     M.index = () => idx ||= buildIndex(doc);
-    M.lengths = () => lengths ||= Rl.netLengths(doc, defs, opts.revision != null ? {match: true, revision: opts.revision} : {match: true}); // the length engine, as the delay column (matchLength); a revision keeps its buckets
+    M.lengths = () => lengths ||= Rl.netLengths(doc, defs, {match: true, ...(opts.revision != null ? {revision: opts.revision} : null), ...(project ? {project} : null)}); // the length engine, as the delay column (matchLength); a revision keeps its buckets
     const classMap = new Map(), pairOf = new Map(), pairClasses = new Map();
     for (const [c, nets] of Object.entries(set.netClasses || {})) for (const n of nets) { if (!classMap.has(n)) classMap.set(n, []); classMap.get(n).push(c); }
     for (const p of set.diffPairs || []) { pairOf.set(p.positive, p); pairOf.set(p.negative, p); }
@@ -189,7 +189,7 @@ globalThis.WaffleConstraints = (() => {
         if (t.len > best) { best = t.len; out.layer = t.layer; out.width = t.width; }
       }
       out.delay += (L?.viaLength || 0) * viaFactor;
-      if (globalThis.WaffleTiming) { try { out.delay = WaffleTiming.netDelay(doc, defs, net); } catch { /* keep the estimate */ } } // same delay as DRC
+      if (globalThis.WaffleTiming) { try { out.delay = WaffleTiming.netDelay(doc, defs, net, {revision: M.revision, ...(project ? {project} : null)}); } catch { /* keep the estimate */ } } // same delay as DRC
       return out;
     }
     const fmtRange = (a, b) => a == null ? "—" : Math.abs(a - b) < EPS ? String(r4(a)) : r4(a) + "–" + r4(b);
@@ -223,7 +223,7 @@ globalThis.WaffleConstraints = (() => {
     function groupRows() {
       const L = globalThis.WaffleLength;
       if (L?.evaluate) {
-        try { groups = L.evaluate(doc, defs, {revision: M.revision}); } catch { groups = null; }
+        try { groups = L.evaluate(doc, defs, {revision: M.revision, project}); } catch { groups = null; }
       }
       if (!groups) {
         const len = M.lengths();
@@ -262,10 +262,10 @@ globalThis.WaffleConstraints = (() => {
       const X = globalThis.WaffleXSignals, L = globalThis.WaffleLength, out = [], seen = new Set();
       const row = (x, source) => ({key: source + ":" + x.name, name: x.name, xs: x, source, classes: (x.classes || []).join(", "), from: x.from.ref + "." + x.from.pin, to: x.to.ref + "." + x.to.pin,
         through: (x.through || []).join(", ") || "—", netList: x.nets || [], nets: (x.nets || []).join(" → "), scope: {kind: "net", value: (x.nets || [])[0] || ""}});
-      for (const x of X?.list?.(doc) || []) { out.push(row(x, "xSignal")); for (const n of x.nets || []) seen.add(n); }
+      for (const x of X?.list?.(doc, null, project) || []) { out.push(row(x, "xSignal")); for (const n of x.nets || []) seen.add(n); }
       if (L?.seriesXSignal) for (const n of netNames()) {
         if (seen.has(n)) continue;
-        let a = null; try { a = L.seriesXSignal(doc, n, {revision: M.revision}); } catch { a = null; }
+        let a = null; try { a = L.seriesXSignal(doc, n, {defs: M.defs, revision: M.revision, project}); } catch { a = null; }
         if (!a) continue;
         for (const m of a.nets) seen.add(m);
         out.push(row(a, "Series (auto)"));
@@ -280,7 +280,7 @@ globalThis.WaffleConstraints = (() => {
       out.heavy = () => {
         if (out.heavyDone) return; out.heavyDone = true;
         const L = globalThis.WaffleLength; if (!L?.xSignalLength) return;
-        let r = null; try { r = L.xSignalLength(doc, defs, row.xs, {revision: M.revision}); } catch { r = null; }
+        let r = null; try { r = L.xSignalLength(doc, defs, row.xs, {revision: M.revision, project}); } catch { r = null; }
         if (r && !r.unrouted) { cells.length = r.length; cells.series = r.series ?? 0; cells.delay = r.delay; }
         if (!groups) groupRows();
         for (const g of groups || []) {

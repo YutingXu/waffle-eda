@@ -122,6 +122,13 @@ assert.equal(L.apply(board,defs,[u1.id,part(board,"R1").id],"name","U9").skipped
   assert.deepEqual([rejected.changed,rejected.skipped,pad.w,pad.h,pad.drill],[0,1,2,1,.9]);
   assert.equal(L.apply(doc,new Map(),[pad.id],"size","3mm").changed,1);
   assert.deepEqual([pad.w,pad.h,pad.drill],[3,1.5,.9]);
+  const cutout = {id: "cut1", kind: "polygon", cutout: true, layer: "Top", closed: true, width: 0, points: [[0,0],[2,0],[2,2],[0,2]]};
+  doc.items.push(cutout);
+  assert.equal(L.editable("net", cutout), false, "polygon cutout net is read-only");
+  assert.equal(L.apply(doc, new Map(), [cutout.id], "net", "GND").skipped, 1, "polygon cutout skips net edits");
+  assert.equal(cutout.net, undefined);
+  assert.equal(L.apply(doc, new Map(), [cutout.id], "layer", "Multi").changed, 1);
+  assert.equal(cutout.layer, "Multi");
 }
 
 // The same List on a sheet (SCH List): schematic kinds, the same Designator / Comment / X / Y / Rotation edits.

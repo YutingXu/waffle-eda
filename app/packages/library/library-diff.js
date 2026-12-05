@@ -55,7 +55,7 @@ globalThis.WaffleLibraryDiff = (() => {
       }
       for (const [k, q] of ma) if (!mb.has(k)) out.pins.removed.push(q);
       const art = s => stable((s.shapes || []).filter(x => !x.pinArt && x.style !== "pin"));
-      out.symbolArt = art(a.symbol) !== art(b.symbol) || (a.symbol.parts || 1) !== (b.symbol.parts || 1);
+      out.symbolArt = art(a.symbol) !== art(b.symbol) || (A().unitCount(a) || 1) !== (A().unitCount(b) || 1);
     }
     out.pads = L().compareLands(a?.footprint, b?.footprint);
     if (!!a?.footprint !== !!b?.footprint) out.footprint = b?.footprint ? "added" : "removed";
@@ -75,18 +75,18 @@ globalThis.WaffleLibraryDiff = (() => {
   function impact(project, def, next, comparison) {
     const users = [], designators = new Set(), lostNets = [], routedPads = [], gates = [], joinedNets = [];
     const incoming = {...next, id: def.id}, mirror = project.library.find(x => x.mirrorOf === def.id);
-    const pinsChanged = (def.symbol?.parts || 1) !== (next.symbol?.parts || 1) || !!def.symbol?.alternate !== !!next.symbol?.alternate ||
+    const pinsChanged = (A().unitCount(def) || 1) !== (A().unitCount(next) || 1) || !!def.symbol?.alternate !== !!next.symbol?.alternate ||
       stable(def.pinMap || null) !== stable(next.pinMap || null) || stable(def.symbol?.pins || []) !== stable(next.symbol?.pins || []);
     const keepPads = padMap(next.footprint);
     const lands = comparison?.pads || L().compareLands(def.footprint, next.footprint);
     const affectedPads = new Set([...lands.moved.map(m => m.before), ...lands.removed].map(p => String(p.number)));
-    const parts = Math.max(1, next.symbol?.parts || 1);
+    const parts = Math.max(1, A().unitCount(next) || 1);
     for (const d of project.documents || []) {
       const mine = (d.items || []).filter(i => i.kind === "part" && (i.def === def.id || d.kind === "pcb" && mirror && i.def === mirror.id));
       if (!mine.length) continue;
       for (const i of mine) { users.push({doc: d, item: i}); if (i.ref) designators.add(i.ref); }
       if (d.kind === "schematic" && def.symbol) {
-        for (const i of mine) if ((i.unit || i.part || 1) > parts) gates.push(i.ref + String.fromCharCode(64 + (i.unit || i.part)));
+        for (const i of mine) { const u = A().unitOf(i) || 1; if (u > parts) gates.push(i.ref + String.fromCharCode(64 + u)); }
         if (pinsChanged) {
           // Only items this operation can mutate need a copy. Preview uses the same electrical
           // update and connectivity as apply, including unit-specific pins and interior contacts.

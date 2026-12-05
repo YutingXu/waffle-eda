@@ -214,7 +214,7 @@ interface PartItem extends ItemCommon {
   boardLabels?: PcbBoardLabel[];
   hiddenBoardLabels?: PcbBoardLabel[];
 }
-interface WireItem extends ItemCommon { kind: "wire"; points: Point[]; }
+interface WireItem extends ItemCommon { kind: "wire"; points: Point[]; implicitNet?: boolean; }
 interface BusItem extends ItemCommon { kind: "bus"; points: Point[]; }
 /** Circular geometry in model millimetres with counter-clockwise angles in degrees. Equal angles make a full circle. */
 interface CircularArc { kind: "arc"; c: Point; r: number; start: number; end: number; ccw: boolean; }

@@ -1,6 +1,6 @@
 "use strict";
 const assert=require("node:assert/strict"),fs=require("node:fs"),os=require("node:os"),path=require("node:path"),cp=require("node:child_process");
-for(const module of ["model","parts","kicad-export","kicad-schematic"])require(require("../support/app-source-paths.cjs").appFile(module+".js"));
+for(const module of ["model","parts","sexpr","import-link","import-kicad","kicad-export","kicad-schematic"])require(require("../support/app-source-paths.cjs").appFile(module+".js"));
 const A=Waffle,K=WaffleKiCadSchematic;
 const child=(node,key)=>node.find(i=>Array.isArray(i)&&i[0]===key);
 const children=(node,key)=>node.filter(i=>Array.isArray(i)&&i[0]===key);
@@ -159,6 +159,206 @@ try{
     assert.deepEqual(typesOf("U1"),{"1":["passive",true],"2":["power_in",true],"3":["power_in",false]},"unwired hidden power pin is written passive");
     assert.deepEqual(typesOf("U2"),{"1":["power_in",true],"2":["power_in",true],"3":["power_in",false]},"hidden power pins on their named nets stay power_in");
     assert.ok(res.out.diagnostics.some(d=>/Hidden power pins not on the net named after the pin were written as KiCad passive/.test(d)));
+  }
+  {
+    // A KiCad power_out pin keeps its type across a round trip while electrical stays 7, and follows edits when changed.
+    const src=`(kicad_sch (version 20231120) (generator test) (uuid "00000000-0000-0000-0000-000000000001") (paper "A4")
+      (lib_symbols
+        (symbol "Reg:LDO"
+          (symbol "LDO_0_1" (rectangle (start -5.08 5.08) (end 5.08 -5.08) (stroke (width 0.254)) (fill (type background))))
+          (symbol "LDO_1_1"
+            (pin power_in line (at -7.62 0 0) (length 2.54) (name "IN" (effects (font (size 1.27 1.27)))) (number "1" (effects (font (size 1.27 1.27)))))
+            (pin power_out line (at 7.62 0 180) (length 2.54) (name "OUT" (effects (font (size 1.27 1.27)))) (number "2" (effects (font (size 1.27 1.27)))))
+            (pin power_out line (at 0 -7.62 90) (length 2.54) hide (name "AUX" (effects (font (size 1.27 1.27)))) (number "3" (effects (font (size 1.27 1.27))))))))
+      (symbol (lib_id "Reg:LDO") (at 50.8 50.8 0) (unit 1) (in_bom yes) (on_board yes) (uuid "00000000-0000-0000-0000-000000000002")
+        (property "Reference" "U1" (at 50.8 43.18 0) (effects (font (size 1.27 1.27))))
+        (property "Value" "LDO" (at 50.8 58.42 0) (effects (font (size 1.27 1.27))))
+        (pin "1" (uuid "00000000-0000-0000-0000-000000000003"))
+        (pin "2" (uuid "00000000-0000-0000-0000-000000000004"))
+        (pin "3" (uuid "00000000-0000-0000-0000-000000000005"))))`;
+    const imported=WaffleKiCadImport.readSheet("reg.kicad_sch",src);
+    const ldo=imported.library.find(d=>d.symbol?.pins?.length===3);
+    assert.equal(ldo.symbol.pins.find(p=>p.number==="2").electrical,7);
+    assert.equal(ldo.symbol.pins.find(p=>p.number==="2").kicadElectrical,"power_out");
+    const pinTypes=res=>{
+      const sym=children(child(res.root,"lib_symbols"),"symbol")[0];
+      const pins=children(sym,"symbol").flatMap(u=>children(u,"pin"));
+      return Object.fromEntries(pins.map(n=>[child(n,"number")[1],n[1]]));
+    };
+    const rt1=verify(imported,imported.documents[0],dir);
+    assert.deepEqual(pinTypes(rt1),{"1":"power_in","2":"power_out","3":"power_out"},"power_out survives round trip");
+    ldo.symbol.pins.find(p=>p.number==="2").electrical=2;
+    const rt2=verify(imported,imported.documents[0],dir);
+    assert.deepEqual(pinTypes(rt2),{"1":"power_in","2":"output","3":"power_out"},"edited pin electrical overrides source power_out");
+    // Symbol editor (#222): load and drive the real symbol-editor.js edit paths (pin table paste,
+    // Update pins by number, pin table Type dropdown, Properties Electrical type dropdown, and
+    // name-only rename) so reverting any setPinElectrical call in symbol-editor.js fails this test.
+    require(require("../support/app-source-paths.cjs").appFile("library-panel.js"));
+    require(require("../support/app-source-paths.cjs").appFile("symbol-editor.js"));
+    const L=WaffleLibrary;
+    const makeNode=(tag,text,cls)=>{
+      const attrs={},listeners={},node={
+        tagName:String(tag).toUpperCase(),textContent:text ?? "",className:cls || "",children:[],dataset:{},style:{},options:[],value:"",checked:false,open:true,
+        classList:{add(){},remove(){},contains(){return false;}},
+        append(...items){for(const it of items)if(it!=null&&typeof it==="object")this.children.push(it);},
+        replaceChildren(...items){this.children=[];this.append(...items);},
+        setAttribute(k,v){attrs[k]=String(v);},getAttribute(k){return attrs[k] ?? null;},
+        addEventListener(type,fn){(listeners[type] ||= []).push(fn);},
+        dispatchEvent(e){for(const fn of listeners[e.type] || [])fn(e);},
+        add(opt){this.options.push(opt);},focus(){},select(){},close(){this.open=false;},
+        walk(){return [this,...this.children.flatMap(c=>c.walk ? c.walk() : [])];},
+        querySelector(sel){return this.walk().find(n=>sel==="h2" ? n.tagName==="H2" : false) || null;}
+      };
+      return node;
+    };
+    const editInSymbolEditor=fn=>{
+      const project=WaffleKiCadImport.readSheet("reg.kicad_sch",src),def=project.library.find(d=>d.symbol?.pins?.length===3);
+      const prevNav=globalThis.WaffleNavCommon,prevOption=globalThis.Option,prevCam=globalThis.WaffleCamera;
+      let paletteApi=null;
+      const stubUI={
+        mono:"monospace",
+        el:(t,text,cls)=>makeNode(t,text,cls),
+        button:(text,fn,cls)=>{const b=makeNode("button",text,cls);b.onclick=fn;return b;},
+        showOpenTab:()=>null,
+        editorSurface:()=>{const d=makeNode("dialog");d.heading=makeNode("div");d.heading.append(makeNode("h2"));return d;},
+        editorTool:(label,key,fn)=>stubUI.button(label,fn),
+        editorKeys:()=>makeNode("div"),
+        shortcut:()=>{},
+        activationKey:()=>false,
+        editorSection:(parent,title)=>{const s=makeNode("section");s.title=title;parent.append(s);return s;},
+        propertyFields:()=>(parent,label,val,onChange,opts)=>{
+          const f=makeNode("field");f.label=label;f.value=val;f.onChange=onChange;f.opts=opts;parent.append(f);return f;
+        },
+        stage:()=>({render(){},observe(){},fit(){},zoom(){},scale:()=>1,toScreen:p=>p}),
+        paletteSurface:(_d,_k,_c,_s,api)=>{paletteApi=api;},
+        showSurface:()=>{}
+      };
+      try{
+        globalThis.WaffleLibrary={...L,ui:stubUI};
+        globalThis.WaffleNavCommon={shortcutParts:t=>t};
+        globalThis.WaffleCamera={stopWheel(){}};
+        globalThis.Option=function(text,value){this.text=text;this.value=String(value);};
+        const ed=WaffleSymbolEditor.open({def,library:project.library});
+        fn(ed,paletteApi);
+        def.symbol=ed.build().symbol;
+      }finally{
+        globalThis.WaffleLibrary=L;
+        if(prevNav===undefined)delete globalThis.WaffleNavCommon;else globalThis.WaffleNavCommon=prevNav;
+        if(prevOption===undefined)delete globalThis.Option;else globalThis.Option=prevOption;
+        if(prevCam===undefined)delete globalThis.WaffleCamera;else globalThis.WaffleCamera=prevCam;
+      }
+      return pinTypes(verify(project,project.documents[0],dir));
+    };
+    // 1. Pin table paste ("2 VDD power in / 3 EN input" from row 2): exercises applyRows(rows, at, false).
+    assert.deepEqual(editInSymbolEditor(ed=>{
+      ed.setTab("pins");
+      const table=ed.dialog.walk().find(n=>n.tagName==="TABLE");
+      table.dispatchEvent({type:"paste",target:{dataset:{row:"1"}},preventDefault(){},clipboardData:{getData:()=>"2\tVDD\tpower in\n3\tEN\tinput"}});
+    }),{"1":"power_in","2":"power_in","3":"input"},"symbol-editor pin table paste retypes the pins");
+    // 2. "Update pins by number": exercises applyRows(rows, 0, true).
+    assert.deepEqual(editInSymbolEditor(ed=>{
+      ed.setTab("pins");
+      const all=ed.dialog.walk();
+      all.find(n=>n.tagName==="TEXTAREA").value="2\tVDD\tpower in";
+      all.find(n=>n.tagName==="BUTTON"&&n.textContent==="Update pins by number").onclick();
+    }),{"1":"power_in","2":"power_in","3":"power_out"},"symbol-editor Update pins by number retypes the pin");
+    // 3. Pin table Type dropdown (Power -> Output -> Power): exercises pinTable() select onchange.
+    assert.deepEqual(editInSymbolEditor(ed=>{
+      ed.setTab("pins");
+      const sel=()=>ed.dialog.walk().find(n=>n.tagName==="SELECT"&&n.getAttribute("aria-label")==="Type of pin 2");
+      sel().value="2";sel().onchange();
+      sel().value="7";sel().onchange();
+    }),{"1":"power_in","2":"power_in","3":"power_out"},"symbol-editor pin table type dropdown round trip drops power_out hint");
+    // 4. Properties inspector Electrical type dropdown (Power -> Output -> Power): exercises pinFields() Electrical type handler.
+    assert.deepEqual(editInSymbolEditor((ed,api)=>{
+      api.select(1);
+      const elec=()=>ed.dialog.walk().find(n=>n.tagName==="FIELD"&&n.label==="Electrical type");
+      elec().onChange("2");
+      elec().onChange("7");
+    }),{"1":"power_in","2":"power_in","3":"power_out"},"symbol-editor Properties Electrical type dropdown round trip drops power_out hint");
+    // 5. Name-only edit in the pin table keeps the source power_out type.
+    assert.deepEqual(editInSymbolEditor(ed=>{
+      ed.setTab("pins");
+      const inp=ed.dialog.walk().find(n=>n.tagName==="INPUT"&&n.getAttribute("aria-label")==="Name of pin 2");
+      inp.value="VOUT";inp.onchange();
+    }),{"1":"power_in","2":"power_out","3":"power_out"},"symbol-editor name-only edit keeps power_out");
+  }
+  // Round-2 C2 (switchable footprints in schematic export) & C4 (multi-display-mode symbols including mode >= 2)
+  {
+    const fpA={name:"SOIC-8",pads:[{number:"1",x:-2,y:0,w:1,h:0.5,shape:"rect",layer:"Top"}],shapes:[]};
+    const fpB={name:"QFN-16",pads:[{number:"1",x:-1,y:0,w:0.5,h:0.3,shape:"rect",layer:"Top"}],shapes:[]};
+    const dmDef={
+      id:"def-sch-dm",name:"TRI_MODE",prefix:"U",value:"TRI",
+      footprint:fpA,footprints:[fpA,fpB],activeFootprint:"SOIC-8",
+      symbol:{
+        displayModes:["Normal","De Morgan","IEEE"],
+        pins:[
+          {x:-5.08,y:-2.54,number:"1",name:"A",electrical:0,displayMode:0},
+          {x:-5.08,y:2.54,number:"2",name:"B",electrical:0,displayMode:0},
+          {x:-7.62,y:-2.54,number:"1",name:"A",electrical:0,displayMode:1},
+          {x:-7.62,y:2.54,number:"2",name:"B",electrical:0,displayMode:1},
+          {x:-10.16,y:-5.08,number:"1",name:"A",electrical:0,displayMode:2},
+          {x:-10.16,y:5.08,number:"2",name:"B",electrical:0,displayMode:2},
+          {x:5.08,y:0,number:"3",name:"Y",electrical:2}
+        ],
+        shapes:[
+          {kind:"path",style:"body",points:[[-2.54,-2.54],[2.54,-2.54],[2.54,2.54],[-2.54,2.54]],closed:true,width:0.2,displayMode:0},
+          {kind:"path",style:"body",points:[[-5.08,-2.54],[2.54,0],[-5.08,2.54]],closed:true,width:0.2,displayMode:1},
+          {kind:"circle",style:"body",x:-2.54,y:0,r:2.54,width:0.2,displayMode:2}
+        ]
+      }
+    };
+    const proj=A.project("SchC2C4",[dmDef]),sch=proj.documents[0],pcb=proj.documents[1];
+    sch.items.push(
+      {id:"u1",kind:"part",def:dmDef.id,ref:"U1",value:"TRI",link:"link-u1",x:20,y:20,angle:0,displayMode:0},
+      {id:"u2",kind:"part",def:dmDef.id,ref:"U2",value:"TRI",x:50,y:20,angle:0,displayMode:1,footprintName:"TSSOP-8"},
+      {id:"u3",kind:"part",def:dmDef.id,ref:"U3",value:"TRI",x:80,y:20,angle:0,displayMode:2}
+    );
+    pcb.items.push(
+      {id:"pcb-u1",kind:"part",def:dmDef.id,ref:"U1",value:"TRI",link:"link-u1",x:10,y:10,angle:0,layer:"Top",footprintName:"QFN-16"}
+    );
+    const out=K.exportSheet(proj,sch),root=parse(out.content);
+    const libSyms=new Map(children(child(root,"lib_symbols"),"symbol").map(s=>[s[1],s]));
+    const placed=children(root,"symbol");
+    const byRef=ref=>placed.find(s=>children(s,"property").some(p=>p[1]==="Reference"&&p[2]===ref));
+    const fpOf=sym=>children(sym,"property").find(p=>p[1]==="Footprint")?.[2];
+    const sU1=byRef("U1"),sU2=byRef("U2"),sU3=byRef("U3");
+    // C2: linked board alternate footprint & unlinked schematic item.footprintName
+    assert.equal(fpOf(sU1),"Waffle:QFN-16","C2: linked board part's alternate footprint propagates to schematic");
+    assert.equal(fpOf(sU2),"Waffle:TSSOP-8","C2: schematic item.footprintName honored");
+    assert.equal(fpOf(sU3),"Waffle:SOIC-8","C2: default primary footprint preserved");
+    // C4: mode 0, mode 1 (convert 2), and mode 2 (mode-specific embedded library symbol with zero duplicate pins)
+    assert.equal(child(sU1,"convert"),undefined,"C4: mode 0 has no convert 2");
+    assert.equal(child(sU2,"convert")?.[1],"2","C4: displayMode 1 emits (convert 2)");
+    assert.equal(child(sU3,"convert"),undefined,"C4: displayMode 2 uses mode-specific single-style symbol without convert");
+    assert.equal(child(sU1,"lib_id")[1],child(sU2,"lib_id")[1],"C4: mode 0 and mode 1 share one embedded library symbol");
+    assert.notEqual(child(sU3,"lib_id")[1],child(sU1,"lib_id")[1],"C4: mode 2 gets its own mode-specific embedded library symbol");
+    const u1Lib=libSyms.get(child(sU1,"lib_id")[1]);
+    const u1SecNames=children(u1Lib,"symbol").map(u=>u[1]);
+    assert.ok(u1SecNames.some(n=>n.endsWith("_0_0")),"C4: shared section 0_0 emitted");
+    assert.ok(u1SecNames.some(n=>n.endsWith("_0_1")),"C4: mode 0 section 0_1 emitted");
+    assert.ok(u1SecNames.some(n=>n.endsWith("_0_2")),"C4: mode 1 section 0_2 emitted");
+    assert.equal(children(u1Lib,"symbol").flatMap(u=>children(u,"circle")).length,0,"C4: mode 2 shape excluded from normal lib symbol");
+    const u3Lib=libSyms.get(child(sU3,"lib_id")[1]);
+    const u3LibPins=children(u3Lib,"symbol").flatMap(u=>children(u,"pin"));
+    const u3PinNums=u3LibPins.map(p=>child(p,"number")[1]).sort();
+    assert.deepEqual(u3PinNums,["1","2","3"],"C4: mode 2 embedded library symbol has zero duplicate pins");
+    assert.equal(children(u3Lib,"symbol").flatMap(u=>children(u,"circle")).length,1,"C4: mode 2 embedded library symbol keeps mode 2 shape");
+    assert.equal(children(sU3,"pin").length,3,"C4: placed mode 2 symbol lists exactly 3 pins");
+    assert.ok(out.diagnostics.some(d=>/at most 2 symbol body styles/i.test(d)),"C4: diagnostic emitted for mode >= 2 placement");
+    // Re-import exported schematic and verify placements (U1 mode 0, U2 convert 2, U3 mode 2 exact pins with zero duplicates).
+    const re=WaffleKiCadImport.readSheet(out.name,out.content);
+    const reDefs=new Map(re.library.map(d=>[d.id,d]));
+    for(const orig of sch.items){
+      const rePart=re.documents[0].items.find(i=>i.kind==="part"&&i.ref===orig.ref);
+      assert.ok(rePart,"reimported "+orig.ref);
+      const got=A.pins(rePart,reDefs.get(rePart.def),"schematic").map(p=>[p.number,Math.round(p.at[0]*1000),Math.round(p.at[1]*1000)]).sort();
+      assert.equal(got.length,3,"C4: zero duplicate pins on re-import for "+orig.ref);
+      if(orig.ref==="U2"){assert.equal(rePart.alt,true,"C4: U2 round-trips (convert 2) as alt: true");continue;}
+      const want=A.pins(orig,dmDef,"schematic").map(p=>[p.number,Math.round((p.at[0]+out.offset[0])*1000),Math.round((p.at[1]+out.offset[1])*1000)]).sort();
+      assert.deepEqual(got,want,"C4: round-tripped active pins & positions match for "+orig.ref);
+    }
+    console.log("PASS Round-2 C2/C4 KiCad schematic export regressions (switchable footprints + multi-display-mode >= 2)");
   }
   const fx=process.argv.indexOf("--fixtures");
   if(fx>=0){

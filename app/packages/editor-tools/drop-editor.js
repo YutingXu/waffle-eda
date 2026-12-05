@@ -60,13 +60,25 @@ globalThis.WaffleDropEditor = (() => {
   }
 
   const editPlan = change => ({apply:({commit})=>{commit(); return change();}});
+  const primaryDef = (def, project) => def?.mirrorOf && project?.library ? project.library.find(d => d.id === def.mirrorOf) || def : def;
+  const isPlaceableDef = (def, project) => {
+    const p = primaryDef(def, project);
+    return G.WaffleLibraryStore?.isPlaceable ? G.WaffleLibraryStore.isPlaceable(p) : String(p?.state || "").trim().toLowerCase() !== "obsolete";
+  };
+  const obsoleteMessage = (def, project) => {
+    const p = primaryDef(def, project);
+    return G.WaffleLibraryStore?.obsoleteMessage ? G.WaffleLibraryStore.obsoleteMessage(p) : (p?.name || p?.id || "This component") + " is marked obsolete and cannot be placed. Replace it with another component or change its lifecycle state.";
+  };
   function place(host,doc,point,definition,library) {
     const A = G.Waffle, project = host.project();
+    if (!isPlaceableDef(definition, project)) throw Error(obsoleteMessage(definition, project));
     let instance;
     const accepted = host.edit(()=>{
       const def = library ? G.WaffleLibrary.addFromLibrary(library,definition,project) : definition;
+      if (!isPlaceableDef(def, project)) throw Error(obsoleteMessage(def, project));
       if (!A.geometries(def,doc.kind)) throw Error("This component has no symbol or footprint for this editor.");
       instance = A.instantiate(project,def,point.map(value=>A.snap(value,doc.grid)));
+      if (doc.kind === "schematic" && (A.unitCount(def) || 1) > 1) instance.unit = 1;
       doc.items.push(instance);
     },"Place library component",undefined,{documents:[doc.id],items:[]});
     if (accepted && host.doc()===doc && doc.items.includes(instance)) host.select([instance.id]);
@@ -89,6 +101,7 @@ globalThis.WaffleDropEditor = (() => {
       "place-library": async ({target,signal,check}) => {
         const result = packet.prepare ? await packet.prepare(signal) : {def:host.defs().get(source.id)};
         check();
+        if (!isPlaceableDef(result?.def, host.project())) throw Error(obsoleteMessage(result?.def, host.project()));
         if (!G.Waffle.geometries(result?.def,doc.kind)) throw Error("This component has no symbol or footprint for this editor.");
         return editPlan(()=>place(host,doc,target.point,result.def,result.lib));
       },
@@ -145,6 +158,7 @@ globalThis.WaffleDropEditor = (() => {
     const candidates = library.defs.filter(def=>G.Waffle.geometries(def,doc.kind));
     if (candidates.length !== 1) throw Error(candidates.length ? "Open the library and drag a single component onto the canvas." :
       "The library has no component for this editor.");
+    if (!isPlaceableDef(candidates[0], host.project())) throw Error(obsoleteMessage(candidates[0], host.project()));
     return editPlan(()=>place(host,doc,point,candidates[0],library));
   }
 
