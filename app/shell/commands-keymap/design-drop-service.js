@@ -18,7 +18,13 @@
     const def = project.library.find(row => row.id === args.definitionId);
     if (!["schematic","pcb"].includes(doc.kind) || !G.Waffle.geometries(def, doc.kind))
       fail("unsupported_target", "Choose a component with a symbol or footprint for this editor.");
+    const primary = def.mirrorOf ? project.library.find(row => row.id === def.mirrorOf) || def : def;
+    const placeable = G.WaffleLibraryStore?.isPlaceable ? G.WaffleLibraryStore.isPlaceable(primary) : String(primary?.state || "").trim().toLowerCase() !== "obsolete";
+    if (!placeable) {
+      fail("unsupported_target", G.WaffleLibraryStore?.obsoleteMessage ? G.WaffleLibraryStore.obsoleteMessage(primary) : (primary.name || primary.id) + " is marked obsolete and cannot be placed. Replace it with another component or change its lifecycle state.");
+    }
     const item = G.Waffle.instantiate(project,def,[args.x,args.y]);
+    if (doc.kind === "schematic" && (G.Waffle.unitCount(def) || 1) > 1) item.unit = 1;
     return {result:{documentId:doc.id, definitionId:def.id, objectId:item.id, reference:item.ref},
       ops:[{op:"add", target:"item", document:doc.id, value:item, after_id:doc.items.at(-1)?.id ?? null}]};
   }

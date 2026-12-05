@@ -383,7 +383,7 @@ globalThis.WaffleRooms = (() => {
   }
   // One room pick for the room commands: the editor's pickPoint, then the room under the pointer.
   async function pickRoom(doc, what) {
-    shown = true; H.redraw();
+    shown = true; globalThis.WaffleNavCommon?.setChecked?.("rooms-show", true); H.redraw();
     const p = await H.pickPoint(what + ": click inside a room. Escape cancels.");
     if (!p || H.doc() !== doc) return null;
     const room = roomFor(doc, {point:H.pointer?.() || p});

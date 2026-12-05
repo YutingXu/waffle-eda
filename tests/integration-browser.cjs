@@ -559,6 +559,7 @@ async function main(){
     if(process.argv.includes("--show-in-messages-only")){await require("./checks/browser-show-in-messages.js")(browser);return;}
     if(process.argv.includes("--canvas-hover-only")){await require("./editor/browser-canvas-hover.js")(browser);return;}
     if(process.argv.includes("--rotated-markers-only")){await require("./checks/browser-insights-polish.js").rotatedMarkers(browser);return;}
+    if(process.argv.includes("--insights-refill-only")){await require("./checks/browser-insights-refill.js")(browser);return;}
     if(process.argv.includes("--no-quirks-only")){await require("./editor/browser-no-quirks.js")(browser);return;}
     if(process.argv.includes("--frame-monitor-only")){await require("./canvas/browser-frame-monitor.js")(browser,snapshot);return;}
     if(dockOnly){await require("./editor/browser-dock-beta.cjs")(browser);return;}
@@ -879,6 +880,7 @@ async function main(){
     await require("./editor/browser-canvas-hover.js")(browser);
     await require("./checks/browser-annular-problems.js")(browser);
     await require("./checks/browser-drc-messages.js")(browser);
+    await require("./checks/browser-insights-refill.js")(browser);
     await require("./checks/browser-show-in-messages.js")(browser);
     await require("./canvas/browser-schematic-net-navigation.js")(browser);
     await require("./canvas/browser-minimap-clusters.js")(browser);
@@ -891,6 +893,15 @@ async function main(){
     await require("./pcb/browser-track-slide.js")(browser);
     await require("./pcb/browser-bus-reroute.cjs")(browser);
     await require("./pcb/browser-route-corridor.js")(browser);
+    await require("./pcb/browser-polygon-actions.cjs")(browser);
+    await require("./pcb/browser-board-cutouts.cjs")(browser);
+    await require("./pcb/browser-pour-cutout.cjs")(browser);
+    await require("./pcb/browser-keepout-restrictions.cjs")(browser);
+    await require("./pcb/browser-stackup-field-solver.cjs")(browser);
+    await require("./checks/browser-rule-check-selection.js")(browser);
+    await require("./analysis/browser-spice-plot.js")(browser);
+    await require("./checks/browser-rules-query-ui.cjs")(browser);
+    await require("./notebook/browser-annotate-quick.cjs")(browser);
     await require("./canvas/browser-dense-edit-refresh.js")(browser);
     await require("./editor/browser-properties-keep.js")(browser);
   }

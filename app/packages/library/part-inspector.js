@@ -12,7 +12,8 @@ globalThis.WafflePartInspector = (() => {
   const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
   // 3D body height, as step-export reads it: part.height, then the definition's.
   function bodyHeight(part, def) {
-    for (const v of [part.height, part.model3d?.height, def?.height, def?.footprint?.height]) {
+    const fp = globalThis.Waffle?.resolveFootprint ? Waffle.resolveFootprint(def, part) : def?.footprint;
+    for (const v of [part.height, part.model3d?.height, def?.height, fp?.height]) {
       const n = typeof v === "number" ? v : parseFloat(v);
       if (Number.isFinite(n) && n > 0) return {mm: n, own: v === part.height};
     }
@@ -79,8 +80,119 @@ globalThis.WafflePartInspector = (() => {
     const lib = def ? (def.library || def.source || def.libraryName || (def.builtin || def.id?.startsWith?.("std-") ? "Waffle standard parts" : "Project library")) : "Missing from the library";
     const text = typeof lib === "string" ? lib : "Project library";
     row(section, "Library", text).title = def ? text + " · library component " + def.name : "This part's library component is missing.";
+    if (def) {
+      const S = globalThis.WaffleLibraryStore;
+      const defsMap = typeof ctx.defs === "function" ? ctx.defs() : null;
+      const proj = typeof ctx.project === "function" ? ctx.project() : globalThis.WaffleNavHost?.project?.();
+      const primary = def.mirrorOf
+        ? (defsMap?.get?.(def.mirrorOf) || proj?.library?.find?.(d => d.id === def.mirrorOf) || def)
+        : def;
+      const lifeStates = S?.LIFECYCLE_STATES || ["draft", "review", "released", "deprecated", "obsolete"];
+      const lifeLabels = S?.LIFECYCLE_LABELS || {draft: "Draft", review: "In Review", released: "Released", deprecated: "Deprecated", obsolete: "Obsolete"};
+      const lifeTones = S?.LIFECYCLE_TONES || {draft: "", review: "info", released: "success", deprecated: "warning", obsolete: "danger"};
+      const life = S?.lifecycleOf ? S.lifecycleOf(primary) : (typeof primary.state === "string" && lifeStates.includes(primary.state.trim().toLowerCase()) ? primary.state.trim().toLowerCase() : "draft");
+      const badgeRow = el("div", null, "ui-prop-row");
+      const badge = el("span", lifeLabels[life] || life, "ui-badge");
+      if (lifeTones[life]) badge.dataset.tone = lifeTones[life];
+      badge.title = "Lifecycle: " + (lifeLabels[life] || life);
+      badgeRow.append(el("span", "Status"), badge);
+      section.append(badgeRow);
+      if (typeof ctx.edit === "function") {
+        const lRow = el("label", null, "ui-prop-row");
+        const sel = el("select", null, "ui-field");
+        sel.setAttribute("aria-label", "Lifecycle state");
+        for (const st of lifeStates) sel.add(new Option(lifeLabels[st] || st, st));
+        sel.value = life;
+        sel.onchange = () => {
+          const next = sel.value;
+          try {
+            const check = S?.canTransition ? S.canTransition(primary, next, {project: proj}) : {ok: true, warnings: []};
+            if (!check.ok) { sel.value = life; ctx.info?.(check.errors[0]); return; }
+            ctx.edit(() => { if (S?.setLifecycle) S.setLifecycle(primary, next, {project: proj}); else primary.state = next; }, "Change lifecycle state", [{library: true}]);
+            ctx.info?.((primary.name || primary.id) + " marked " + (lifeLabels[next] || next));
+          } catch (e) { sel.value = life; ctx.info?.(e.message); }
+        };
+        lRow.append(el("span", "Lifecycle"), sel);
+        section.append(lRow);
+      }
+      if (life === "obsolete" || life === "deprecated") {
+        const notice = el("div", null, "ui-notice");
+        notice.dataset.tone = life === "obsolete" ? "danger" : "warning";
+        notice.textContent = life === "obsolete"
+          ? "Obsolete component: already placed on this design, but new placements are blocked. Replace it or change its lifecycle state."
+          : "Deprecated component: prefer a newer replacement for new designs.";
+        section.append(notice);
+      }
+    }
+    if (!pcb && def?.symbol) {
+      const A = globalThis.Waffle;
+      const modes = A?.displayModesOf ? A.displayModesOf(def.symbol) : (Array.isArray(def.symbol.displayModes) && def.symbol.displayModes.length ? def.symbol.displayModes : def.symbol.alternate ? ["Normal", "De Morgan"] : ["Normal"]);
+      if (modes.length > 1) {
+        const curMode = A?.partDisplayMode ? A.partDisplayMode(part) : (Number.isInteger(part.displayMode) && part.displayMode >= 0 ? part.displayMode : (part.alt ? 1 : 0));
+        const l = el("label", null, "ui-prop-row"), sel = el("select", null, "ui-field");
+        sel.setAttribute("aria-label", "Display mode");
+        modes.forEach((m, i) => sel.add(new Option(m, String(i))));
+        sel.value = String(Math.min(curMode, modes.length - 1));
+        sel.onchange = () => {
+          const m = Math.max(0, parseInt(sel.value, 10) || 0);
+          edit(p => {
+            if (m === 0) { delete p.displayMode; delete p.alt; }
+            else if (m === 1) { p.displayMode = 1; p.alt = true; }
+            else { p.displayMode = m; delete p.alt; }
+          });
+        };
+        l.append(el("span", "Display mode"), sel);
+        section.append(l);
+      }
+    }
+    if (!pcb && def) {
+      const S = globalThis.WaffleLibraryStore;
+      const sp = S?.readSpiceModel ? S.readSpiceModel(def) : def.spiceModel;
+      const ib = S?.readIbisModel ? S.readIbisModel(def) : def.ibisModel;
+      if (sp) {
+        const spName = typeof sp === "string" ? sp : (sp.name || sp.subckt || sp.file || "SPICE");
+        const spKind = typeof sp === "object" && sp.kind ? " (" + sp.kind + ")" : "";
+        row(section, "SPICE model", spName + spKind).title = "Library SPICE model binding";
+      }
+      if (ib) {
+        const ibName = typeof ib === "string" ? ib : (ib.component || ib.model || ib.file || "IBIS");
+        row(section, "IBIS model", ibName).title = "Library IBIS model binding";
+      }
+    }
+    const fps = globalThis.Waffle?.footprintsOf ? Waffle.footprintsOf(def) : (def?.footprint ? [def.footprint] : []);
+    const activeFp = globalThis.Waffle?.resolveFootprint ? Waffle.resolveFootprint(def, part) : def?.footprint;
+    if (fps.length > 1 && !section.querySelector('select[data-part-footprint]')) {
+      const currentName = activeFp?.name || fps[0].name || "";
+      const onChange = nextName => edit(p => {
+        const isDef = def?.footprint && String(def.footprint.name || "").trim().toUpperCase() === String(nextName).trim().toUpperCase();
+        if (isDef) delete p.footprintName;
+        else p.footprintName = nextName;
+        if (pcb && p.pinNets) {
+          const nextFp = globalThis.Waffle?.resolveFootprint ? Waffle.resolveFootprint(def, p) : null;
+          if (nextFp) {
+            const keep = new Set((nextFp.pads || []).map(pad => String(pad.number)));
+            p.pinNets = Object.fromEntries(Object.entries(p.pinNets).filter(([k]) => keep.has(k)));
+          }
+        }
+      });
+      const K = globalThis.WaffleUIKit;
+      if (K?.select && K?.propRow) {
+        const sel = K.select(fps.map(f => [f.name, f.name]), {value: currentName, label: "Footprint", onChange});
+        sel.dataset.partFootprint = "1";
+        section.append(K.propRow("Footprint", sel));
+      } else {
+        const wrap = el("label", null, "ui-prop-row"), sel = el("select", null, "ui-field");
+        sel.setAttribute("aria-label", "Footprint");
+        sel.dataset.partFootprint = "1";
+        for (const f of fps) sel.add(new Option(f.name, f.name));
+        sel.value = currentName;
+        sel.onchange = () => onChange(sel.value);
+        wrap.append(el("span", "Footprint"), sel);
+        section.append(wrap);
+      }
+    }
     if (pcb) {
-      const pads = def?.footprint?.pads?.length || 0;
+      const pads = activeFp?.pads?.length || 0;
       row(section, "Pads", String(pads));
       const h = bodyHeight(part, def), U = globalThis.Waffle?.units;
       // The placeholder "Library" marks a height that follows the library; its value is in the tooltip.

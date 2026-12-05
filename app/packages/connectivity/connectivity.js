@@ -365,7 +365,7 @@ globalThis.WaffleConnectivity = (() => {
       if(["pad","track","via"].includes(i.kind))addEntity(i,null,0);
       if(i.kind==="graphic")graphic(i,null,0);
       if(i.kind!=="part")return;
-      const fp=defs.get(i.def)?.footprint;if(!fp){b.excluded++;return;}
+      const fp=Waffle.resolveFootprint(defs.get(i.def), i);if(!fp){b.excluded++;return;}
       (fp.pads||[]).forEach((p,j)=>addEntity({...p,kind:p.kind==="via"?"via":"pad",diameter:p.diameter||p.w},i,"pad"+j));
       (fp.shapes||[]).forEach((s,j)=>graphic(s,i,"shape"+j));
     };

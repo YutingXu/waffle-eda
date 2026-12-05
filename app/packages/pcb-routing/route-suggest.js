@@ -384,7 +384,8 @@ globalThis.WaffleRouteSuggest = (() => {
         g.globalAlpha = .9; g.strokeStyle = col; g.lineWidth = 1.2 * px; g.setLineDash([5 * px, 4 * px]);
         g.beginPath(); l.points.forEach((p, k) => k ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.stroke(); g.setLineDash([]);
       }
-      for (const v of alt.vias) {
+      const pv = globalThis.WaffleRouter?.core?.previewVias ? globalThis.WaffleRouter.core.previewVias(alt.vias) : alt.vias;
+      for (const v of pv) {
         g.globalAlpha = .4; g.fillStyle = env.copper ? env.copper("Multi") : "#c0c0c0";
         g.beginPath(); g.arc(v.x, v.y, v.diameter / 2, 0, Math.PI * 2); g.fill();
         g.globalAlpha = .9; g.strokeStyle = ink; g.lineWidth = 1.2 * px; g.beginPath(); g.arc(v.x, v.y, v.drill / 2, 0, Math.PI * 2); g.stroke();
@@ -477,7 +478,7 @@ globalThis.WaffleRouteSuggest = (() => {
     const keys = [stepKey && K.display(stepKey) + " for the next segment", finishKey && K.display(finishKey) + " for the rest"].filter(Boolean);
     H.info?.((rest ? "Accepted up to the " + (atVia ? "via" : "bend") + (keys.length ? " (" + keys.join(", ") + ")" : "") : "Suggestion accepted") + " · " + (H.len ? H.len(accLen) : accLen.toFixed(2) + " mm"));
     if (rest && rest.legs.some(l => l.points.length > 1)) {
-      rest.length = rest.legs.reduce((a, l) => a + E().pathLength(l.points), 0); rest.viaCount = rest.vias.length;
+      rest.length = rest.legs.reduce((a, l) => a + E().pathLength(l.points), 0); rest.viaCount = rest.vias.reduce((n, v) => n + (v.parts?.length || 1), 0);
       S.result = {...result, alternatives: [rest]}; S.index = 0; S.pinned = true; S.key = "p|" + q0.key;
       S.query = {...q0, ...boardStamp(), session: false};
     } else {
@@ -512,7 +513,7 @@ globalThis.WaffleRouteSuggest = (() => {
   function dismiss() { if (!S.key) return false; S.dismissed = S.query ? connKey(S.query) : S.key; clear(); return true; }
   function toggle() {
     const v = !enabled();
-    try { globalThis.WafflePrefs?.set?.(PREFS.on, v); } catch { /* prefs optional */ }
+    try { (globalThis.WafflePref || globalThis.WafflePrefs)?.set?.(PREFS.on, v); } catch { /* prefs optional */ }
     if (!v) clear();
     syncMenu();
     host()?.info?.(v ? "Route suggestions on" : "Route suggestions off"); return v;
@@ -551,15 +552,18 @@ globalThis.WaffleRouteSuggest = (() => {
     add({id: "route-suggest-toggle", title: "Toggle route suggestions", category: "Routing", when: "pcb"});
     add({id: "route-habits", title: "Routing habits…", category: "Routing", when: "pcb"});
   }
-  function syncMenu() { const b = globalThis.document?.querySelector?.('[data-action="route-suggest-toggle"]'); if (b) b.setAttribute("aria-checked", String(enabled())); }
+  function syncMenu() { globalThis.WaffleNavCommon?.setChecked?.("route-suggest-toggle", enabled()); }
   function install() {
     const H = host(); if (S.installed || !H) return;
     S.installed = true;
     registerCommands();
     const N = globalThis.WaffleNavCommon;
-    N?.menuItem?.("route", "route-suggest-toggle", "Route Suggestions", {after: "drag-reroute-toggle", scope: "pcb", checkable: true});
+    N?.menuItem?.("route", "route-suggest-toggle", "Route Suggestions", {after: "drag-reroute-toggle", scope: "pcb", checkable: true, checked: enabled()});
     N?.menuItem?.("route", "route-habits", "Routing Habits…", {after: "route-suggest-toggle", scope: "pcb"});
     syncMenu();
+    const watchPrefs = P => P?.on?.("routing.suggest", ({key}) => { if (key === PREFS.on) { syncMenu(); if (!enabled()) clear(); } });
+    if (globalThis.WafflePrefs) watchPrefs(globalThis.WafflePrefs);
+    else globalThis.WaffleLazy?.need?.("WafflePrefs")?.then?.(watchPrefs, () => {});
     // Clicks and keys change a live route's anchor without moving the pointer.
     const later = e => {
       if (e.target === host()?.canvas?.()) setTimeout(() => probe(S.lastPointer), 0);

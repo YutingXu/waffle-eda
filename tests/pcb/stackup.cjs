@@ -359,4 +359,73 @@ assert.equal(S.preset(4).layers.find(l=>l.key==="Inner 1").name,"GND");
   edit(()=>{doc.items.push({id:"n",kind:"track",layer:"Inner 1",width:.2,points:[[0,1],[1,1]]});});assert.equal(copper(),3,"an added inner track");
   U.reset();
 }
-console.log("PASS layer stack defaults and presets; add, move and blocked or moved removal; drill pairs; X2 layer facts; KiCad stackup; Altium import; IPC-2141 impedance; solver policy; revision-keyed caches; derived stacks follow the journal.");
+// 2D Field Solver profiles: solver/solverQuality persistence, dual-dielectric er1/er2 propagation,
+// geometry-keyed cache validation & invalidation, delay integration, and undo/redo.
+{
+  require(require("../support/app-source-paths.cjs").appFile("field-solver.js"));
+  const F=WaffleFieldSolver,I=WaffleImpedance,U=WaffleUndoStore;
+  const st=S.preset(6);delete st.derived;
+  // Give Inner 2 distinct dielectrics above (Dk 3.6, Df 0.01) and below (Dk 4.8, Df 0.025).
+  const diels=st.layers.filter(l=>l.type==="Dielectric");
+  diels[1].dk=3.6;diels[1].df=.01;
+  diels[2].dk=4.8;diels[2].df=.025;
+  const baseProfile={id:"fs50",name:"FS 50",type:"single",target:50,tolerance:10,policy:"fab",solver:"field-solver",solverQuality:"fast",
+    layers:{Top:{enabled:true}, "Inner 2":{enabled:true}}};
+  const doc=board(),defs=new Map();
+  doc.stackup=S.normalize({...st,impedanceProfiles:[baseProfile]});
+  const p=doc.stackup.impedanceProfiles[0];
+  assert.equal(p.solver,"field-solver");assert.equal(p.solverQuality,"fast");
+  // Before any field cache exists: falls back cleanly to closed-form with stale: true.
+  const staleTop=S.profileValues(doc,"fs50","Top",defs);
+  assert.equal(staleTop.solver,"closed-form");assert.equal(staleTop.stale,true);assert.equal(staleTop.requestedSolver,"field-solver");
+  // Dual-dielectric er1/er2/tanD1/tanD2 propagated into stripline geom.
+  const staleInner=S.profileValues(doc,"fs50","Inner 2",defs);
+  close(staleInner.geom.er1,3.6,1e-9,"er1 propagated");close(staleInner.geom.er2,4.8,1e-9,"er2 propagated");
+  close(staleInner.geom.tanD1,.01,1e-9,"tanD1 propagated");close(staleInner.geom.tanD2,.025,1e-9,"tanD2 propagated");
+  // Populate valid geometry-keyed 2D field cache for Top.
+  const synth=F.synthesize(staleTop.geom,{target:50,min:.1,max:10,quality:"fast",fGHz:1});
+  assert.ok(synth.ok);
+  const packed=S.packFieldResult(staleTop.fieldSig,"fast",synth.w,null,null,true,"gap",synth.result);
+  doc.stackup.impedanceProfiles[0].layers.Top.field=packed;
+  S.touch(doc);
+  // Normalize preserves solver, solverQuality and valid field cache; drops bad values and strips field on closed-form.
+  const norm=S.normalize(doc.stackup);
+  assert.equal(norm.impedanceProfiles[0].solver,"field-solver");
+  assert.equal(norm.impedanceProfiles[0].solverQuality,"fast");
+  assert.equal(norm.impedanceProfiles[0].layers.Top.field.sig,staleTop.fieldSig);
+  const cfNorm=S.normalize({...doc.stackup,impedanceProfiles:[{...doc.stackup.impedanceProfiles[0],solver:"closed-form",solverQuality:"bogus"}]});
+  assert.equal(cfNorm.impedanceProfiles[0].solver,undefined);
+  assert.equal(cfNorm.impedanceProfiles[0].solverQuality,undefined);
+  assert.equal(cfNorm.impedanceProfiles[0].layers.Top.field,undefined,"closed-form profiles do not carry field caches");
+  // profileValues and delay honor validated 2D cache.
+  const freshTop=S.profileValues(doc,"fs50","Top",defs);
+  assert.equal(freshTop.solver,"field-solver");assert.equal(freshTop.stale,false);assert.equal(freshTop.solverQuality,"fast");
+  close(freshTop.width,packed.width,1e-9);close(freshTop.z,packed.z,1e-4);close(freshTop.result.delay,packed.delay,1e-5);
+  assert.ok(freshTop.minWidth<freshTop.width&&freshTop.width<freshTop.maxWidth,"2D tolerance band brackets 2D width");
+  assert.ok(freshTop.result.loss.conductor>0&&freshTop.result.loss.dielectric>0,"normalized loss fields");
+  assert.ok(Number.isFinite(freshTop.deltaPct)&&freshTop.closedForm?.ok,"closed-form delta computed");
+  close(S.delay(doc,"Top",freshTop.width,defs,{profile:"fs50"}),packed.delay,1e-6,"delay() uses validated 2D profile delay");
+  // Mutating dielectric thickness invalidates cache (stale: true, falls back to closed-form); undo restores it!
+  U.reset();
+  const project=A.project("FieldUndo");project.documents.push(doc);
+  const history=[],future=[];
+  const mark=()=>U.mark(project,{current:doc.id});
+  const m0=mark();
+  doc.stackup.layers.find(l=>l.type==="Dielectric").thickness*=1.5;
+  S.touch(doc);
+  U.checkpoint(history,future,m0,"thicken");U.touch(project);
+  const afterEdit=S.profileValues(doc,"fs50","Top",defs);
+  assert.equal(afterEdit.solver,"closed-form");assert.equal(afterEdit.stale,true,"thickness change invalidates field cache");
+  assert.notEqual(afterEdit.fieldSig,staleTop.fieldSig);
+  // Undo restores exact thickness -> field cache becomes valid again!
+  U.jump(history,future,mark(),-1);
+  const afterUndo=S.profileValues(doc,"fs50","Top",defs);
+  assert.equal(afterUndo.solver,"field-solver");assert.equal(afterUndo.stale,false,"undo restores valid field cache");
+  close(afterUndo.width,packed.width,1e-9);
+  // Redo re-applies thickness change -> invalidates again!
+  U.jump(history,future,mark(),1);
+  const afterRedo=S.profileValues(doc,"fs50","Top",defs);
+  assert.equal(afterRedo.solver,"closed-form");assert.equal(afterRedo.stale,true,"redo invalidates field cache again");
+  U.reset();
+}
+console.log("PASS layer stack defaults and presets; add, move and blocked or moved removal; drill pairs; X2 layer facts; KiCad stackup; Altium import; IPC-2141 impedance; solver policy; revision-keyed caches; derived stacks follow the journal; 2D field-solver profiles.");

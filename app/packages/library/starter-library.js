@@ -230,7 +230,7 @@ globalThis.WaffleStarterLibrary = (() => {
   function build() {
     if (!L()?.buildSymbol || !W()?.generate) throw Error("The starter library needs the library editor modules.");
     return PARTS.map(p => {
-      const def = {id: p.id, name: p.name, category: p.category, prefix: p.prefix, value: p.value, parameters: {...p.params}, source: "atrium-starter"};
+      const def = {id: p.id, name: p.name, category: p.category, prefix: p.prefix, value: p.value, parameters: {...p.params}, source: "atrium-starter", state: "released"};
       const pkg = packageOf(p);
       if (pkg) def.package = pkg;
       // Generic on purpose: no manufacturer or supplier part numbers are invented here.

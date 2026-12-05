@@ -439,7 +439,7 @@ KM.setBindings("toggle-units",[{key:"Mod+Z"}]);
 let c=KM.conflicts();assert.equal(c.length,1);assert.equal(c[0].type,"conflict");assert.match(c[0].message,/Undo/);
 assert.equal(KM.resolve("Mod+Z",sch),"toggle-units","a user binding wins its conflict");
 KM.setBindings("toggle-units",[{key:"Mod+Z",when:"pcb"}]);assert.equal(KM.conflicts().length,1);assert.equal(KM.resolve("Mod+Z",sch),"undo");
-KM.setBindings("toggle-units",[{key:"P"}]);c=KM.conflicts();assert.equal(c.length,26+15/*pcb-draw P sequences*/);assert.ok(c.every(x=>x.type==="shadow"));
+KM.setBindings("toggle-units",[{key:"P"}]);c=KM.conflicts();assert.equal(c.length,26+16/*pcb-draw P sequences*/);assert.ok(c.every(x=>x.type==="shadow"));
 assert.equal(KM.resolve("P",sch),"prefix","the sequence prefix hides the single key");
 KM.setBindings("toggle-units",[{key:"D"}]);assert.equal(KM.resolve("D",sch),"prefix","D U (Update PCB Document) makes D a prefix in schematics too");
 assert.equal(KM.conflicts().length,5/*D R, D S E, D K, D U, D C*/);

@@ -479,6 +479,16 @@ class Smoke(unittest.TestCase):
         self.assertFalse(schema["additionalProperties"])
         self.assertIn("teardrops", listing["commands"][0]["actions"])
 
+    def test_altium_library_export_headless(self):
+        for scope, exts in [("schlib", [".schlib"]), ("pcblib", [".pcblib"]), ("libraries", [".schlib", ".pcblib"])]:
+            r = self.cli("export_design", {"translator": "altium", "options": {"scope": scope}, "output_dir": "altium-" + scope})
+            self.assertEqual(r.returncode, 0, f"scope={scope}: {r.stderr}")
+            out = json.loads(r.stdout)
+            names = [Path(f["path"]).suffix.lower() for f in out.get("files", [])]
+            self.assertEqual(sorted(names), sorted(exts), f"scope={scope}: {out}")
+            for f in out.get("files", []):
+                self.assertEqual((self.dir / f["path"]).read_bytes()[:8], b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", f["path"])
+
 
 if __name__ == "__main__":
     unittest.main()

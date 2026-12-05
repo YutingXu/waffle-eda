@@ -1,43 +1,21 @@
 "use strict";
 if (!globalThis.WaffleAltiumRecords) { if (typeof importScripts === "function" && !globalThis.WaffleEmbeddedTranslatorScripts) importScripts("../../shared/parsers/altium-records.js"); else if (typeof require === "function") require("../../shared/parsers/altium-records.js"); }
 globalThis.WaffleSCH = (() => {
-  const A = Waffle;
-  const legacy = new TextDecoder("windows-1252");
+  const A = Waffle, R = WaffleAltiumRecords;
   const numeric = (v, fallback=0) => Number.isFinite(Number(v)) ? Number(v) : fallback;
   const isTrue = v => /^(T|true|1)$/i.test(v || "");
   function mm(r, key) {
-    const whole = numeric(r[key]), frac = numeric(r[key + "_FRAC"]);
-    // Native ticks are 127/50 nm. Combine the signed fields before conversion so
-    // the 2.0 import binding records the source decimal, including at midpoint ties.
-    const ticks = whole * 100000 + frac;
-    if (Number.isInteger(whole) && Number.isInteger(frac) && Number.isSafeInteger(ticks * 127)) return ticks * 127 / 50000000;
-    return whole * .254 + frac * .00000254;
+    return R.dxpTicks(numeric(r[key]), numeric(r[key + "_FRAC"]));
   }
   const at = (r,stem="LOCATION") => [mm(r,stem+".X"),-mm(r,stem+".Y")];
   const xy = ([x,y]) => ({x,y});
   const delta = (a,b) => [a[0]-b[0],a[1]-b[1]];
   const path = (points,closed=false,fill=false) => ({kind:"path",style:"body",points,closed,fill});
-  const KINDS=[null,"mechanical","graphical","netTie","netTieNoBom","standardNoBom","jumper"];
+  const KINDS = R.COMPONENT_KIND_FROM_CODE;
   const KIND_NAMES={mechanical:"mechanical",graphical:"graphical",netTie:"net tie",netTieNoBom:"net tie (no BOM)",standardNoBom:"standard (no BOM)",jumper:"jumper"};
   const recordNames={3:"IEEE symbols",5:"Bézier curves",7:"polygons",9:"pie charts",10:"rounded rectangles",11:"elliptical arcs",15:"hierarchical sheet symbols",16:"sheet entries",18:"ports",22:"No ERC markers",26:"buses",28:"text frames",30:"embedded images",32:"sheet names",33:"sheet filenames",37:"bus entries",39:"sheet templates",43:"parameter sets",45:"models",209:"notes",211:"compile masks",215:"harness connectors",216:"harness entries",217:"harness types",218:"signal harnesses",225:"blankets"};
   function properties(text) { return WaffleAltiumRecords.properties(text, true, false); }
-  function binaryPin(bytes) {
-    const d=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
-    const fail=()=>{throw Error("Invalid binary pin record.");};
-    if(bytes.length<26 || d.getInt32(0,true)!==2)fail();
-    let p=12;
-    function string(){
-      if(p>=bytes.length)fail();
-      const end=p+1+bytes[p];if(end>bytes.length)fail();
-      const value=legacy.decode(bytes.subarray(p+1,end));p=end;return value;
-    }
-    string(); // Optional description precedes all pin geometry.
-    if(p+13>bytes.length)fail();
-    const r={RECORD:"2",OWNERPARTID:d.getInt16(5,true),OWNERPARTDISPLAYMODE:bytes[7],
-      ELECTRICAL:bytes[p+1],PINCONGLOMERATE:bytes[p+2],PINLENGTH:d.getInt16(p+3,true),
-      "LOCATION.X":d.getInt16(p+5,true),"LOCATION.Y":d.getInt16(p+7,true),COLOR:d.getUint32(p+9,true)};
-    p+=13;r.NAME=string();r.DESIGNATOR=string();return r;
-  }
+  function binaryPin(bytes) { return R.readBinaryPin(bytes); }
   function decodeBinary(bytes) {
     const records=[];
     for(let off=0;off<bytes.length;){
@@ -54,23 +32,11 @@ globalThis.WaffleSCH = (() => {
     }
     return records;
   }
-  // An ASCII file is read as Windows-1252, so a %UTF8% value arrives as its UTF-8 bytes, one
-  // character per byte: map the characters back to those bytes and decode them as UTF-8.
-  const CP1252_BYTE={0x20ac:0x80,0x201a:0x82,0x192:0x83,0x201e:0x84,0x2026:0x85,0x2020:0x86,0x2021:0x87,0x2c6:0x88,0x2030:0x89,0x160:0x8a,0x2039:0x8b,
-    0x152:0x8c,0x17d:0x8e,0x2018:0x91,0x2019:0x92,0x201c:0x93,0x201d:0x94,0x2022:0x95,0x2013:0x96,0x2014:0x97,0x2dc:0x98,0x2122:0x99,0x161:0x9a,
-    0x203a:0x9b,0x153:0x9c,0x17e:0x9e,0x178:0x9f};
-  function utf8Field(v){
-    if(typeof v!=="string"||!/[^\x00-\x7f]/.test(v))return v;
-    const b=new Uint8Array(v.length);
-    for(let i=0;i<v.length;i++){const c=v.charCodeAt(i),x=c<0x100?c:CP1252_BYTE[c];if(x==null)return v;b[i]=x;}
-    try{return new TextDecoder("utf-8",{fatal:true}).decode(b);}catch{return v;}
-  }
   function decodeAscii(text) {
     const records=[];
     for(const line of text.replace(/^\uFEFF/,"").split(/\r\n|\r|\n/)){
       if(!line.trim())continue;
-      const r=properties(line);
-      for(const k of Object.keys(r))if(k.startsWith("%UTF8%"))r[k.slice(6)]=utf8Field(r[k]);
+      const r=R.asciiPropertyRecord(line,true,false);
       if(r.RECORD!==undefined)records.push(r);
     }
     if(!records.length)throw Error("This file contains no schematic records.");
@@ -100,7 +66,8 @@ globalThis.WaffleSCH = (() => {
     const [x,y]=at(r),rx=mm(r,"RADIUS"), ry=t===8||t===11?mm(r,"SECONDARYRADIUS")||rx:rx;
     if(rx<=0||ry<=0)return null;
     const full=t===8,start=full?0:numeric(r.STARTANGLE),end=full?360:numeric(r.ENDANGLE);
-    const span=((end-start)%360+360)%360 || 360;
+    const rawSpan=((end-start)%360+360)%360;
+    const span=Math.round(rawSpan*1e8)/1e8 || 360;
     const n=Math.max(4,Math.ceil(span/8)),s=A.rad(start);
     const points=Array.from({length:n+1},(_,i)=>{
       const a=A.rad(start+span*i/n);return [x+rx*Math.cos(a),y-ry*Math.sin(a)];
@@ -209,6 +176,7 @@ globalThis.WaffleSCH = (() => {
       const inactive = fidelity ? new Map() : null;
       recs=records;
       const components=new Map(),ports=[],sheetSymbols=new Map(),harness=[],crossRefs=new Map(),connectorLabels=new Map(),parameterSets=new Map(),modelsByRecord=new Map(),modelListsByRecord=new Map();
+      const rects=new WeakSet(),pinLabels=new WeakMap();
       const sheet=records.find(r=>Number(r.RECORD)===31)||{};
       const settings=appearance?sheetSettings(sheet):null;
       if(settings && textPlacement && streams && doc)settings.textPlacement=textPlacement;
@@ -222,10 +190,11 @@ globalThis.WaffleSCH = (() => {
       let tagging=null;
       const tag=()=>{
         if(!tagging)return;
-        const {c,part,alt,s,p,x}=tagging;
+        const {c,part,alt,displayMode,s,p,x}=tagging;
         for(const list of [[c.symbol.shapes,s],[c.symbol.pins,p],[c.pinText,x]])for(let k=list[1];k<list[0].length;k++){
           if(part)list[0][k].part=part;
           if(alt!==undefined)list[0][k].alt=alt;
+          if(displayMode!==undefined)list[0][k].displayMode=displayMode;
         }
       };
       // Parameter sets (Altium directives) become signal directive fields on the wire, or the net
@@ -337,10 +306,11 @@ globalThis.WaffleSCH = (() => {
         }
         if(t===1){
           const defName=r.LIBREFERENCE||r.DESIGNITEMID||"Symbol";
-          const modeCount=numeric(r.DISPLAYMODECOUNT,1),mode=numeric(r.DISPLAYMODE),alternate=modeCount>1 || mode>0;
-          const c={origin:at(r),activePart:numeric(r.CURRENTPARTID,1)||1,partCount:numeric(r.PARTCOUNT),mode,
+          const modeCount=Math.max(numeric(r.DISPLAYMODECOUNT,1),1),mode=numeric(r.DISPLAYMODE),totalModes=Math.max(modeCount,mode+1),alternate=totalModes>1;
+          const displayModes=totalModes>2?Array.from({length:totalModes},(_,i)=>i===0?"Normal":i===1?"De Morgan":"Mode "+(i+1)):null;
+          const c={origin:at(r),activePart:numeric(r.CURRENTPARTID,1)||1,partCount:numeric(r.PARTCOUNT),mode,modeCount:totalModes,
             angle:libraryStream?0:componentAngle(r),mirror:!libraryStream&&isTrue(r.ISMIRRORED),
-            symbol:alternate?{shapes:[],pins:[],alternate:true}:{shapes:[],pins:[]},params:Object.create(null),paramNames:Object.create(null),prefix:"U",ref:"",value:"",name:defName,
+            symbol:alternate?{shapes:[],pins:[],alternate:true,...(displayModes?{displayModes}:{})}:{shapes:[],pins:[]},params:Object.create(null),paramNames:Object.create(null),prefix:"U",ref:"",value:"",name:defName,
             footprintName:"",desc:r.COMPONENTDESCRIPTION||"",index:idx,pinText:[],captions:[],kind:numeric(r.COMPONENTKIND,0),pinRanges:[]};
           kept();ancestors[idx]=c;components.set(idx,c);activeLibraryRoot=idx;recognized++;continue;
         }
@@ -348,7 +318,7 @@ globalThis.WaffleSCH = (() => {
         const c=ancestor || (libraryStream ? components.get(activeLibraryRoot) : null);
         const ownerPart=numeric(r.OWNERPARTID,-1),gates=libraryStream && c && c.partCount>2;
         const recMode=numeric(r.OWNERPARTDISPLAYMODE);
-        const modeMatch=c && (c.symbol.alternate ? (recMode===0 || recMode===1) : recMode===c.mode);
+        const modeMatch=c && (c.symbol.alternate ? (recMode>=0 && recMode<c.modeCount) : recMode===c.mode);
         const partMatch=c && (gates || ownerPart<=0 || ownerPart===c.activePart);
         if(c && (!partMatch || !modeMatch)){
           dropped("Inactive component part or alternate display mode.");
@@ -357,7 +327,7 @@ globalThis.WaffleSCH = (() => {
           continue;
         }
         if((gates && ownerPart>0) || c?.symbol.alternate)
-          tagging={c,part:gates&&ownerPart>0?ownerPart:0,alt:c.symbol.alternate?recMode>0:undefined,s:c.symbol.shapes.length,p:c.symbol.pins.length,x:c.pinText.length};
+          tagging={c,part:gates&&ownerPart>0?ownerPart:0,alt:c.symbol.alternate?(recMode<=1?recMode>0:undefined):undefined,displayMode:c.symbol.displayModes?recMode:undefined,s:c.symbol.shapes.length,p:c.symbol.pins.length,x:c.pinText.length};
         if(t===31){if(doc&&settings)kept(settings);recognized++;continue;}
         if([44,46,47,48].includes(t)){
           const impl=t===44?null:(t===47?(modelListsByRecord.get(owner)||modelsByRecord.get(owner)):modelsByRecord.get(owner))||(libraryStream&&c?.lastImpl)||null;
@@ -397,13 +367,17 @@ globalThis.WaffleSCH = (() => {
             dataFiles,pinMap:Object.create(null),params:Object.create(null)}:null;
           if(impl){modelsByRecord.set(idx,impl);c.lastImpl=impl;}
           const footprint=c && type==="PCBLIB";
-          if(footprint && (!c.footprintName || isTrue(r.ISCURRENT))){
-            // A current footprint replaces an alternate read before it.
-            if(c.footprintRecord!=null)mark(c.footprintRecord,"dropped",null,"Alternate footprint. Waffle keeps the component's current footprint.");
-            c.footprintName=r.MODELNAME||"";c.footprintRecord=c.footprintName?idx:null;c.pcblibImpl=impl;
-            if(c.footprintName)approximated("Footprint name retained as a component association.");
-          }else if(footprint && r.MODELNAME)dropped("Alternate footprint. Waffle keeps the component's current footprint.");
-          else if(impl && type!=="PCBLIB"){(c.models||=[]).push(impl);kept(impl);recognized++;}
+          if(footprint){
+            if(impl)(c.pcblibImpls||=[]).push(impl);
+            if(!c.footprintName || isTrue(r.ISCURRENT)){
+              // A current footprint replaces an alternate read before it; the earlier alternate is still retained.
+              if(c.footprintRecord!=null)mark(c.footprintRecord,"approximated",null,"Alternate footprint name retained as a component association.");
+              c.footprintName=r.MODELNAME||"";c.footprintRecord=c.footprintName?idx:null;c.pcblibImpl=impl;
+              if(c.footprintName)approximated("Footprint name retained as a component association.");
+            }else if(r.MODELNAME){
+              approximated("Alternate footprint name retained as a component association.");
+            }
+          }else if(impl && type!=="PCBLIB"){(c.models||=[]).push(impl);kept(impl);recognized++;}
           else if(impl && !c.pcblibImpl)c.pcblibImpl=impl;
           continue;
         }
@@ -425,7 +399,7 @@ globalThis.WaffleSCH = (() => {
           if(t===41 && ownerRecord===48 && /^Available Preview Images$/i.test(r.NAME||"")){inapplicable("Altium's list of preview images for this model.");continue;}
           const implModel=t===41 && ownerRecord===48 ? modelListsByRecord.get(owner) : null;
           if(implModel){
-            if(r.NAME){implModel.params[r.NAME]=r.TEXT??"";kept(implModel.params);}
+            if(r.NAME){implModel.params[r.NAME]=R.decodeParamText?R.decodeParamText(r.TEXT??""):(r.TEXT??"");kept(implModel.params);}
             else inapplicable("Unnamed model parameter.");
             continue;
           }
@@ -462,11 +436,12 @@ globalThis.WaffleSCH = (() => {
           const hidden=Boolean(flags&4), s0=c.symbol.shapes.length, x0=c.pinText.length;
           if(hidden)simplified.add("Hidden pins retain their locations. Implicit hidden-pin net assignments require review.");
           const swap=r.SWAPIDPIN!=null?String(r.SWAPIDPIN).trim():"";
-          c.symbol.pins.push({...xy(end),number,name:pinName,hidden,electrical:numeric(r.ELECTRICAL,4),...(swap&&swap!=="0"?{swapGroup:swap}:{})});
+          const swapPart=R.parseSwapIdPart(r.SWAPIDPART);
+          c.symbol.pins.push({...xy(end),number,name:pinName,hidden,electrical:numeric(r.ELECTRICAL,4),...(swap&&swap!=="0"?{swapGroup:swap}:{}),...(swapPart?{partSwapGroup:swapPart.group,...(swapPart.seq?{partSwapSeq:swapPart.seq}:{})}:{}),...(flags&8?{}:{showName:false}),...(flags&16?{}:{showDesignator:false})});
           kept(c.symbol.pins.at(-1));if(hidden)approximated("Implicit hidden-pin net assignment requires review.");
           if(!hidden){
             // A pin record has no width. Altium draws the pin line with the Small pen, the same as a Small wire.
-            c.symbol.shapes.push({...path([start,end]),...(appearance?{schPaint:{...stroke(r,"#000000"),width:smallPen}}:{})});
+            if(len>0)c.symbol.shapes.push({...path([start,end]),...(appearance?{schPaint:{...stroke(r,"#000000"),width:smallPen}}:{})});
             if(appearance && (flags&24)){
               const pin={start,end,name:flags&8?pinName:"",number:flags&16?number:"",direction};
               if(pinFont){
@@ -480,11 +455,13 @@ globalThis.WaffleSCH = (() => {
               if(r.DESIGNATOR_CUSTOMPOSITION_MARGIN!=null)pin.numberMargin=mm(r,"DESIGNATOR_CUSTOMPOSITION_MARGIN");
               c.pinText.push(pin);
             }
-            // Horizontal pin labels stay inside the body with their source pin.
-            if((flags&8) && pinName && direction[0]){
-              const w=pinName.length*0.73;
-              const x=start[0]-(direction[0]>0?w+0.55:-0.55);
-              c.symbol.shapes.push({kind:"text",x,y:start[1]+0.4,text:pinName,size:1.35,style:"body",...(appearance?{schPaint:{pinNameFallback:true}}:{})});
+            // Horizontal pin labels stay inside the body in symbol-local axes so rotated and mirrored
+            // placements share one library definition.
+            const localDir=(c.mirror?q=>[-q[0],q[1]]:q=>q)(A.rotate(direction,-c.angle)).map(v=>Math.round(v));
+            if((flags&8) && pinName && localDir[0]){
+              const shape={kind:"text",x:0,y:0,text:pinName,size:1.35,style:"body",...(appearance?{schPaint:{pinNameFallback:true}}:{})};
+              pinLabels.set(shape,{start,direction});
+              c.symbol.shapes.push(shape);
             }
           }
           if(c.symbol.alternate)c.pinRanges.push({pinIdx:c.symbol.pins.length-1,s0,s1:c.symbol.shapes.length,x0,x1:c.pinText.length,alt:recMode>0,start,end});
@@ -492,7 +469,7 @@ globalThis.WaffleSCH = (() => {
         }
         if(t===6||t===7){graphic(vertices(r),t===7,isTrue(r.ISSOLID));continue;}
         if(t===13){graphic([position,at(r,"CORNER")]);continue;}
-        if(t===10||t===14){graphic(rectangle(r),true,isTrue(r.ISSOLID));if(t===10){simplified.add("Rounded rectangles use square corners.");approximated("Rounded rectangles use square corners.");}continue;}
+        if(t===10||t===14){graphic(rectangle(r),true,isTrue(r.ISSOLID));if(c)rects.add(c.symbol.shapes.at(-1));if(t===10){simplified.add("Rounded rectangles use square corners.");approximated("Rounded rectangles use square corners.");}continue;}
         if([8,11,12].includes(t)){
           const g=curve(r,t),closed=t===8,fill=isTrue(r.ISSOLID),paint=appearance?{schPaint:stroke(r)}:{};
           if(!g)continue;
@@ -597,7 +574,7 @@ globalThis.WaffleSCH = (() => {
       }
       tag();tagging=null;
       const deduplicateDeMorganPins = c => {
-        if (!c.symbol.alternate || !c.pinRanges.length) return;
+        if (!c.symbol.alternate || c.modeCount > 2 || !c.pinRanges.length) return;
         const clearAlt = e => {
           delete c.symbol.pins[e.pinIdx].alt;
           for (let k = e.s0; k < e.s1; k++) delete c.symbol.shapes[k].alt;
@@ -630,7 +607,8 @@ globalThis.WaffleSCH = (() => {
             const count = Math.min(norm.length, alt.length);
             for (let i = 0; i < count; i++) {
               const n = norm[i], a = alt[i], pn = c.symbol.pins[n.pinIdx], pa = c.symbol.pins[a.pinIdx];
-              if (Math.hypot(pn.x - pa.x, pn.y - pa.y) < 1e-4 && !!pn.hidden === !!pa.hidden && pn.electrical === pa.electrical && pn.name === pa.name) {
+              if (Math.hypot(pn.x - pa.x, pn.y - pa.y) < 1e-4 && !!pn.hidden === !!pa.hidden && pn.electrical === pa.electrical && pn.name === pa.name &&
+                  (pn.swapGroup || "") === (pa.swapGroup || "") && (pn.partSwapGroup || "") === (pa.partSwapGroup || "") && (pn.partSwapSeq || "") === (pa.partSwapSeq || "")) {
                 const sameStem = near(n.start, a.start) && near(n.end, a.end);
                 if (sameStem) clearAlt(n); else delete pn.alt;
                 dropEntry(a, !sameStem);
@@ -657,36 +635,93 @@ globalThis.WaffleSCH = (() => {
         // part by reflecting its local X and then turning it (part.mirror, part.angle; see
         // componentAngle for how that matches Altium's ORIENTATION and ISMIRRORED).
         // Rounding removes harmless binary float differences after translation.
-        const round=v=>Math.round(v*1e8)/1e8,flipX=c.mirror?q=>[-q[0],q[1]]:q=>q;
-        const normalize=p=>flipX(A.rotate(p,-c.angle)).map(round);
+        const round=v=>Math.round(v*1e8)/1e8+0,flipX=c.mirror?q=>[-q[0],q[1]]:q=>q;
+        const rawNormalize=p=>flipX(A.rotate(p,-c.angle)),normalize=p=>rawNormalize(p).map(round);
         const turned=a=>round(a-c.angle);
+        const wrap360=a=>{const v=round(((a%360)+360)%360);return v===360?0:v;};
         // A reflection takes screen angle a to 180 - a and reverses the arc's clockwise sweep, so the
         // arc starts from its other end (and its samples run the other way).
         const arcEnds=(start,end)=>{
-          if(!c.mirror)return [turned(start),turned(end)];
-          const from=((180-turned(end))%360+360)%360;return [round(from),round(from+end-start)];
+          const span=round(end-start);
+          const from=wrap360(c.mirror?180-turned(end):turned(start));
+          return [from,round(from+span)];
         };
         // A mirrored part's symbol text keeps readable glyphs and swaps left and right alignment
         // (canvas.js mirrorText); store the swap so the text draws as the file aligns it.
         const swapped=s=>a=>Math.abs(Math.cos(A.rad(s.angle||0)))>.5?({left:"right",right:"left"})[a||"left"]||a:a;
         for(const s of c.symbol.shapes){
-          if(s.points)s.points=s.points.map(normalize);
+          const pinLabel=pinLabels.get(s);
+          if(pinLabel){
+            const ls=normalize(pinLabel.start),ld=normalize(pinLabel.direction),w=s.text.length*0.73;
+            s.x=round(ls[0]-(ld[0]>0?w+0.55:-0.55));
+            s.y=round(ls[1]+0.4);
+            continue;
+          }
+          if(s.points){
+            s.points=s.points.map(normalize);
+            if(rects.has(s)){
+              const xs=s.points.map(p=>p[0]),ys=s.points.map(p=>p[1]);
+              const x0=Math.min(...xs),x1=Math.max(...xs),y0=Math.min(...ys),y1=Math.max(...ys);
+              s.points=[[x0,y1],[x1,y1],[x1,y0],[x0,y0]];
+            }
+          }
           else Object.assign(s,xy(normalize([s.x,s.y])));
-          if(s.arc){const [x,y]=normalize([s.arc.x,s.arc.y]),[start,end]=arcEnds(s.arc.start,s.arc.end);s.arc={...s.arc,x,y,start,end};if(c.mirror&&s.points)s.points.reverse();}
-          if(c.mirror&&s.kind==="text"){const flip=swapped(s);s.align=flip(s.align);if(s.schPaint)s.schPaint={...s.schPaint,align:flip(s.schPaint.align)};}
-          if(s.ellipse)s.ellipse={...s.ellipse,a:normalize(s.ellipse.a),b:normalize(s.ellipse.b)};
+          if(s.arc){
+            const [x,y]=normalize([s.arc.x,s.arc.y]),span=round(s.arc.end-s.arc.start);
+            if(Math.abs(span)>=360-1e-9){
+              const n=s.points?Math.max(4,s.points.length-1):45;
+              s.arc={...s.arc,x,y,start:0,end:360};
+              if(s.points)s.points=Array.from({length:n+1},(_,i)=>{const a=A.rad(360*i/n);return [round(x+s.arc.r*Math.cos(a)),round(y-s.arc.r*Math.sin(a))];});
+            }else{
+              const [start,end]=arcEnds(s.arc.start,s.arc.end);
+              s.arc={...s.arc,x,y,start,end};
+              if(c.mirror&&s.points)s.points.reverse();
+            }
+          }
+          if(c.mirror&&s.kind==="text"){const flip=swapped(s);if(s.align!==undefined)s.align=flip(s.align);if(s.schPaint)s.schPaint={...s.schPaint,align:flip(s.schPaint.align)};}
+          if(s.ellipse){
+            let a=rawNormalize(s.ellipse.a),b=rawNormalize(s.ellipse.b),sweep=round(s.ellipse.sweep);
+            if(Math.abs(sweep)>=360-1e-9&&s.points?.length>1&&Math.abs(a[0]*a[1]+b[0]*b[1])<=1e-5*(Math.hypot(...a)*Math.hypot(...b)+1)){
+              const ec=[round(s.points[0][0]-a[0]),round(s.points[0][1]-a[1])],rx=round(Math.hypot(a[0],b[0])),ry=round(Math.hypot(a[1],b[1])),n=s.points.length-1;
+              a=[rx,0];b=[0,-ry];sweep=360;
+              s.points=Array.from({length:n+1},(_,i)=>{const ang=A.rad(360*i/n);return [round(ec[0]+rx*Math.cos(ang)),round(ec[1]-ry*Math.sin(ang))];});
+            }else if(c.mirror){
+              const r=A.rad(sweep),cs=Math.cos(r),sn=Math.sin(r),a0=a,b0=b;
+              a=[round(a0[0]*cs+b0[0]*sn),round(a0[1]*cs+b0[1]*sn)];
+              b=[round(a0[0]*sn-b0[0]*cs),round(a0[1]*sn-b0[1]*cs)];
+              if(s.points)s.points.reverse();
+            }else{
+              a=a.map(round);b=b.map(round);
+            }
+            s.ellipse={...s.ellipse,a,b,sweep};
+          }
           if(s.bezier)s.bezier={...s.bezier,controlPoints:s.bezier.controlPoints.map(normalize)};
         }
         for(const p of c.symbol.pins)Object.assign(p,xy(normalize([p.x,p.y])));
         const def={id:A.id(),name:c.name,description:c.desc,category:"Imported symbols",prefix:c.prefix,value,
           symbol:c.symbol,footprintName:c.footprintName,parameters:params,sourceName:name};
-        const rawMap=c.pcblibImpl?.pinMap;
-        if(rawMap){
+        const cleanPinMap=rawMap=>{
+          if(!rawMap)return null;
           const nonTrivial=Object.create(null);let hasNonTrivial=false;
           for(const [pin,pads] of Object.entries(rawMap)){
             if(pads.length!==1 || pads[0]!==pin){nonTrivial[pin]=pads;hasNonTrivial=true;}
           }
-          if(hasNonTrivial)def.pinMap=Object.assign({},nonTrivial);
+          return hasNonTrivial?Object.assign({},nonTrivial):null;
+        };
+        const activePinMap=cleanPinMap(c.pcblibImpl?.pinMap);
+        if(activePinMap)def.pinMap=activePinMap;
+        if(c.pcblibImpls?.length>1){
+          const seenFp=new Map(),fpModels=[];
+          for(const impl of c.pcblibImpls){
+            const nm=String(impl.name||"").trim();
+            if(!nm)continue;
+            const k=nm.toUpperCase(),pm=cleanPinMap(impl.pinMap);
+            const cur=impl===c.pcblibImpl||impl.isCurrent;
+            const entry={name:nm,...(cur?{current:true}:{}),...(impl.description&&impl.description!==nm?{description:impl.description}:{}),...(pm?{pinMap:pm}:{})};
+            if(seenFp.has(k)){if(cur)fpModels[seenFp.get(k)]=entry;}
+            else{seenFp.set(k,fpModels.length);fpModels.push(entry);}
+          }
+          if(fpModels.length>1)def.footprintModels=fpModels;
         }
         if(c.models?.length){
           def.models=c.models.map(m=>({type:m.type,name:m.name,...(m.isCurrent?{current:true}:{}),...(m.description?{description:m.description}:{}),
@@ -698,7 +733,7 @@ globalThis.WaffleSCH = (() => {
         if(kind){def.componentKind=kind;if(c.kind===3||c.kind===4)c.symbol.netTie=true;kinds.set(kind,(kinds.get(kind)||0)+1);}
         if(appearance&&c.pinText.length)def.schDrawing={...(pinFont?{pinFont}:{}),pins:c.pinText.map(pin=>({...pin,start:normalize(pin.start),
           end:normalize(pin.end),direction:normalize(pin.direction)}))};
-        const key=JSON.stringify([def.name,def.value,def.symbol,def.footprintName,params,def.schDrawing,kind,def.pinMap,def.models]);
+        const key=JSON.stringify([def.name,def.value,def.symbol,def.footprintName,def.footprintModels,params,def.schDrawing,kind,def.pinMap,def.models]);
         const existing=symbolDefs.get(key);
         if(!existing){if(ids)def.id=ids.def(key);library.push(def);symbolDefs.set(key,def);}
         const matched=existing||def;
@@ -706,7 +741,8 @@ globalThis.WaffleSCH = (() => {
           /** @type {PartItem} */
           const item={id:A.id(),kind:"part",def:matched.id,ref:c.ref||c.prefix+"?",value,link:ids&&records[c.index]?.UNIQUEID?ids.link("part:"+records[c.index].UNIQUEID):A.id(),pinNets:{},...xy(c.origin),angle:c.angle};
           if(c.mirror)item.mirror=true;
-          if(c.mode>0)item.alt=true;
+          if(c.mode>1)item.displayMode=c.mode;
+          else if(c.mode===1)item.alt=true;
           const sourceId=ids&&globalThis.WaffleAltiumIds.sourceLink(records[c.index]?.UNIQUEID);
           if(sourceId)item.link=item.altiumSourceId=sourceId;
           if(appearance && (c.refPaint||c.valuePaint))item.schPaint={...(c.refPaint?{ref:c.refPaint}:{}),...(c.valuePaint?{value:c.valuePaint}:{})};

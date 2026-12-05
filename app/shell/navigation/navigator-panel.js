@@ -34,9 +34,12 @@ globalThis.WaffleNavigatorPanel = (() => {
             boardNets.get(net).push({type:"pin", docId:doc.id, partId:i.id, pin, label:i.ref + "-" + pin});
             pins = true;
           }
-          if (!pins) for (const p of defs.get(i.def)?.footprint?.pads || []) if (p.net) {
-            if (!boardNets.has(p.net)) boardNets.set(p.net, []);
-            boardNets.get(p.net).push({type:"pin", docId:doc.id, partId:i.id, pin:String(p.number), label:i.ref + "-" + p.number});
+          if (!pins) {
+            const def = defs.get(i.def), fp = globalThis.Waffle?.resolveFootprint ? Waffle.resolveFootprint(def, i) : def?.footprint;
+            for (const p of fp?.pads || []) if (p.net) {
+              if (!boardNets.has(p.net)) boardNets.set(p.net, []);
+              boardNets.get(p.net).push({type:"pin", docId:doc.id, partId:i.id, pin:String(p.number), label:i.ref + "-" + p.number});
+            }
           }
         }
       } else if (globalThis.WaffleSchObjects?.isFrame(i)) frames.push({type:"frame", id:i.id, docId:doc.id, label:i.text, detail:doc.name});
@@ -502,7 +505,7 @@ globalThis.WaffleNavigatorPanel = (() => {
       const doc = host.docById(r.docId); if (!doc) return;
       const id = r.entry.id;
       Q?.applyIds(r.docId, [id], [], m);
-      if (r.type === "part") {const p = doc.items.find(i => i.id === id); if (p) counterpart(r.docId, {kind:"part", ref:p.ref, link:p.link, docId:r.docId});}
+      if (r.type === "part") {const p = doc.items.find(i => i.id === id); if (p) counterpart(r.docId, {kind:"part", partId:p.id, ref:p.ref, link:p.link, docId:r.docId, instanceId:r.instanceId || globalThis.WaffleNavCommon?.paletteInstance?.(host, r.docId)});}
       host.info("Navigator: " + r.label + " on " + doc.name);
       return;
     }
@@ -515,7 +518,7 @@ globalThis.WaffleNavigatorPanel = (() => {
         if (r.net) host.setHighlight(r.net, compiled ? WaffleCrossProbe.compiledNetMembers(compiled) : null);
         activateInstance(doc, r.instanceId, r.net);
         if (b && m.zoom) host.zoomTo(b.box);
-        counterpart(r.docId, {kind:"pin", ref:part.ref, link:part.link, pin:r.pin, docId:r.docId});
+        counterpart(r.docId, {kind:"pin", partId:part.id, ref:part.ref, link:part.link, pin:r.pin, docId:r.docId, instanceId:r.instanceId});
         host.info("Navigator: pin " + r.label + (r.net ? " · net " + r.net : ""));
       });
       return;

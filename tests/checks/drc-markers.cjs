@@ -158,6 +158,46 @@ test("one footprint transformation serves all related violation projections in a
   } finally { A.pins = pins; U.reset(); }
 });
 
+test("a new publication keeps the rows of the findings it kept", () => {
+  const U = WaffleUndoStore, p = part("p", "U1", 10, 3, {}), q = part("q", "U2", 30, 3, {}), b = board([p, q]);
+  const lib = new Map([[r2.id, r2]]), project = {library:[r2], documents:[b]};
+  const finding = (item, i) => ({id:item.id, type:"clearance", at:[item.x + (i % 2) * 2.54, item.y]});
+  let list = [...Array.from({length:40}, (_, i) => finding(p, i)), ...Array.from({length:40}, (_, i) => finding(q, i))];
+  const pins = A.pins;
+  let transformed = 0;
+  // Each pass transforms a footprint once per part whose rows it builds.
+  function check(publication, parts, why) {
+    const expected = list.map(v => M.shapes(b, lib, v));
+    transformed = 0;
+    const rows = M.visibleList(b, lib, list, {rev:1, publication});
+    assert.deepEqual(rows.map(row => row.shapes), expected, why);
+    assert.equal(transformed, parts, why);
+    return rows.map(row => row.row);
+  }
+  U.reset();
+  A.pins = (...args) => { transformed++; return pins(...args); };
+  try {
+    U.record(project);
+    const first = check(() => 1, 2, "the first publication builds every row");
+    list = list.slice();
+    const second = check(() => 2, 0, "a new list of the same findings builds none");
+    assert.ok(second.every((row, i) => row === first[i]), "the rows themselves carry over");
+    // The check replaced one finding and the journal moved one part: only their rows are rebuilt.
+    list = list.slice(); list[41] = finding(q, 0);
+    p.x += .5;
+    U.record(project, {doc:b, items:[p]});
+    for (let i = 0; i < 40; i++) list[i] = {...list[i], at:[list[i].at[0] + .5, list[i].at[1]]};
+    const third = check(() => 3, 2, "a moved part and a replaced finding are rebuilt");
+    assert.ok(third.slice(42).every((row, i) => row === second[i + 42]) && third[40] === second[40], "the other rows carry over");
+    // Findings kept across a move of their object do not reuse the row made before it.
+    list = list.slice();
+    q.x += .5;
+    U.record(project, {doc:b, items:[q]});
+    const fourth = check(() => 4, 1, "rows of a part moved since they were made are rebuilt");
+    assert.ok(fourth.slice(0, 40).every((row, i) => row === third[i]));
+  } finally { A.pins = pins; U.reset(); }
+});
+
 test("dense cached marker paths draw the same ordered strokes as a fresh immediate overlay", () => {
   for (const mod of ["path-record", "pdf", "print"]) require(require("../support/app-source-paths.cjs").appFile(mod + ".js"));
   const U = globalThis.WaffleUndoStore, items = [], list = [], waived = [];
@@ -350,6 +390,45 @@ test("camera moves reuse world eligibility and leave the exact projected glyphs 
   } finally { U.reset(); }
 });
 
+test("the pointer and the painter share one plan on a board with no waived findings", () => {
+  // drc-view.js hands the painter its waived list through an option (absent: null) and the pointer
+  // the same list as an argument (absent: undefined). Both describe one board.
+  const U = WaffleUndoStore, tracks = [1, 5, 9].map((x, i) => track("t" + i, "A", [[x, 0], [x + 1, 0]]));
+  const b = board(tracks), list = tracks.map(i => ({type: "width", id: i.id, at: i.points[0]}));
+  U.reset(); U.record({library: [], documents: [b]});
+  try {
+    const canvas = {getBoundingClientRect: () => ({left: 0, top: 0, width: 500, height: 200})};
+    const options = {hidden: new Set(), layer: "Top", layerMode: "all"}, scale = 20, publication = () => true;
+    let tested = [], projections = 0;
+    const counted = i => { tested.push(i.id); return true; };
+    const view = {scale: () => scale, worldToScreen: ([x, y]) => { projections++; return [x * scale, y * scale + 30]; },
+      worldViewport: () => [-1, -1, 30, 12], selectable: counted};
+    const pane = {docId: b.id, canvas, view, options}, host = {doc: () => b, defs: () => defs, revision: () => 1};
+    const paint = hover => M.renderFor(host, b, list, {publication, hover, waived: undefined}).overlay(WafflePDF.recorder(500, 200).ctx,
+      {canvas, width: 500, height: 200, scale, options, worldToScreen: view.worldToScreen, worldViewport: view.worldViewport, selectable: counted});
+    const pick = (v, hover = null) => {
+      const [x, y] = view.worldToScreen(v.at);
+      return M.groupAt(host, pane, list, x, y, undefined, publication, null, hover)?.v || null;
+    };
+    paint(null);
+    assert.deepEqual(tested, ["t0", "t1", "t2"]);
+    tested = [];
+    assert.equal(pick(list[1]), list[1]);
+    assert.deepEqual(tested, [], "the pointer reuses the rows the painter resolved");
+    // The hover changes: the frame that shows it and the next pointer move resolve nothing again.
+    paint(list[1]);
+    assert.equal(pick(list[2], list[1]), list[2]);
+    paint(list[2]);
+    assert.equal(pick(list[2], list[2]), list[2]);
+    assert.deepEqual(tested, [], "a hover change keeps every row");
+    // With the hover unchanged the pointer picks from the plan already laid out: it projects its own
+    // point and the three points of the plan's camera key, and no marker again.
+    projections = 0;
+    assert.equal(pick(list[0], list[2]), list[0]);
+    assert.equal(projections, 4, "the pointer picks from the plan already laid out");
+  } finally { U.reset(); }
+});
+
 test("dense published cameras reuse world cell keys but recalculate the visible winners", () => {
   const U = WaffleUndoStore, line = track("long", "A", [[-20, 1], [42, 1]]), b = board([line]);
   const err = {type:"clearance", id:line.id, at:[-3,1]}, warn = {type:"width", at:[-1,2], warning:true};
@@ -421,6 +500,57 @@ test("dense cells require an exact member bound even when their joint box reache
     const waived = Array.from({length:280}, (_,i)=>({type:"width",id:x.id,waived:{id:"W"+i}}));
     assert.equal(paint(70,0,true,[],waived).length,0,"anchorless waived-only rows produce no marker ink");
     assert.equal(paint(80,80,true,[],waived).length,0,"anchorless waivers outside the view produce no marker ink");
+  } finally { U.reset(); }
+});
+
+test("a pan step searches only the dense cells that have an anchor near the view", () => {
+  const U = WaffleUndoStore, x = track("x","A",[[0,0],[110,1]]), doc = board([x]), canvas = {}, publication = {};
+  // One world cell (8 mm at this scale): its representative at the origin, 280 more members beside it.
+  const list = [{id:x.id,type:"width",at:[0,0]}, ...Array.from({length:280}, () => ({type:"width",at:[7,1],warning:true}))];
+  const host = {doc:()=>doc,defs:()=>defs,revision:()=>1}, scale=6, width=24, height=24;
+  let projected = 0;
+  const frame = (left, top) => ({canvas,width,height,scale,
+    worldToScreen: ([x,y]) => { projected++; return [scale*(x-left),scale*(y-top)]; },
+    worldViewport: (a, p=0) => { const [l,t,r,b] = a || [0,0,width,height]; return [left+(l-p)/scale,top+(t-p)/scale,left+(r+p)/scale,top+(b+p)/scale]; }});
+  const damage = (left, top, dx, dy) => M.renderFor(host,doc,list,{publication}).overlay.panDamage(frame(left,top),dx,dy);
+  U.reset(); U.record({library:[],documents:[doc]});
+  try {
+    // The long track brings the cell into this plan, but every anchor is far to the left of the view.
+    assert.deepEqual(damage(70,0,-4,0),[],"a cell with no anchor near the view has no pan damage");
+    assert.ok(projected < 20,"and none of its " + list.length + " members is projected (" + projected + " projections)");
+    projected = 0;
+    assert.deepEqual(damage(71,0,6,0),[],"at the next camera too");
+    assert.ok(projected < 20,"a new camera does not search it either (" + projected + " projections)");
+    // The screen edge cuts the cell: the representative has just left, the members at x = 7 are in view.
+    assert.equal(damage(3.5,0,-24,0).length,2,"a cut cell still changes to its visible member, and repairs both anchors");
+    assert.equal(damage(-1,-1,2,0).length,0,"a cell whose representative stays on screen needs no repair");
+  } finally { U.reset(); }
+});
+
+test("a strip repaint submits the glyphs anchored in it, and every outline that crosses it", () => {
+  const U = WaffleUndoStore, x = track("x","A",[[0,0],[110,0]]), lone = track("lone","B",[[1,2],[110,2]]);
+  const doc = board([x,lone]), canvas = {}, publication = {}, host = {doc:()=>doc,defs:()=>defs,revision:()=>1};
+  const cluster = [{id:x.id,type:"width",at:[0,0]}, ...Array.from({length:280}, () => ({type:"width",at:[7,1],warning:true}))];
+  const single = [{id:lone.id,type:"width",at:[1,2]}, ...Array.from({length:280}, () => ({type:"width",at:[900,900],warning:true}))];
+  const paint = (list, area=null) => {
+    const scale=6, width=240, height=24, left=-1, top=-1, rec=WafflePDF.recorder(width,height);
+    const worldToScreen = ([x,y]) => [scale*(x-left),scale*(y-top)];
+    const worldViewport = (a, p=0) => { const [l,t,r,b] = a || [0,0,width,height]; return [left+(l-p)/scale,top+(t-p)/scale,left+(r+p)/scale,top+(b+p)/scale]; };
+    rec.ctx.setTransform(scale,0,0,scale,-left*scale,-top*scale);
+    M.renderFor(host,doc,list,{publication}).overlay(rec.ctx,{canvas,width,height,scale,area,worldToScreen,worldViewport});
+    return rec.list;
+  };
+  const near = [0,0,40,24], far = [200,0,240,24];
+  U.reset(); U.record({library:[],documents:[doc]});
+  try {
+    // Both tracks run through the far strip; both glyphs are anchored at the left of the view.
+    const whole = paint(cluster);
+    assert.equal(whole.length,3,"the cell is one glyph: halo, border and interior");
+    assert.deepEqual(paint(cluster,near),whole,"the strip that holds the anchor draws the glyph");
+    assert.equal(paint(cluster,far).length,0,"a strip that only the member's track crosses draws no glyph");
+    const alone = paint(single), crossing = paint(single,far);
+    assert.deepEqual(paint(single,near),alone,"an isolated finding draws whole in the strip that holds its anchor");
+    assert.ok(crossing.length > 0 && crossing.length < alone.length,"its outline crosses the far strip, its glyph does not");
   } finally { U.reset(); }
 });
 

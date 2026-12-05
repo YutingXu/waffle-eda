@@ -1628,23 +1628,24 @@ globalThis.WaffleExtensions = (() => {
     // null in y (NaN does not survive JSON) breaks the line.
     const series = (Array.isArray(v.series) ? v.series : []).slice(0, 8).map(sr => ({name: String(sr?.name ?? ""), x: Array.from(sr?.x || [], Number), y: Array.from(sr?.y || [], y => (y === null ? NaN : Number(y))),
       color: Number.isInteger(sr?.color) && sr.color >= 0 && sr.color < 8 ? sr.color : null, style: sr?.style === "dash" || sr?.style === "faint" ? sr.style : ""}));
-    const fx = x => (v.xLog ? Math.log10(x) : x), ok = (x, y) => Number.isFinite(fx(x)) && Number.isFinite(y);
+    const fx = x => (v.xLog ? Math.log10(x) : x), unfx = u => (v.xLog ? 10 ** u : u), ok = (x, y) => Number.isFinite(fx(x)) && Number.isFinite(y);
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
     for (const sr of series) for (let i = 0; i < Math.min(sr.x.length, sr.y.length); i++) if (ok(sr.x[i], sr.y[i])) {
       const x = fx(sr.x[i]); x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, sr.y[i]); y1 = Math.max(y1, sr.y[i]);
     }
     const range = r => Array.isArray(r) && r.length === 2 && r.every(Number.isFinite) && r[1] > r[0] ? r : null;
-    const hl = (Array.isArray(v.hlines) ? v.hlines : []).slice(0, 8).filter(h => Number.isFinite(h?.y)), vl = (Array.isArray(v.vlines) ? v.vlines : []).slice(0, 8).filter(c => Number.isFinite(c?.x));
-    if (range(v.xRange)) [x0, x1] = range(v.xRange).map(fx);
-    if (range(v.yRange)) [y0, y1] = range(v.yRange); else if (x0 !== Infinity) for (const h of hl) { y0 = Math.min(y0, h.y); y1 = Math.max(y1, h.y); }
+    const hl = (Array.isArray(v.hlines) ? v.hlines : []).slice(0, 8).filter(h => Number.isFinite(h?.y)), vl = (Array.isArray(v.vlines) ? v.vlines : []).slice(0, 8).filter(c => Number.isFinite(fx(c?.x)));
+    const xr = range(v.xRange), yr = range(v.yRange);
+    if (xr && (!v.xLog || xr[0] > 0)) [x0, x1] = xr.map(fx);
+    if (yr) [y0, y1] = yr; else if (Number.isFinite(y0)) for (const h of hl) { y0 = Math.min(y0, h.y); y1 = Math.max(y1, h.y); }
     const figure = el("figure", null, "ext-plot" + (big ? " is-large" : ""));
     if (v.title) figure.append(el("figcaption", String(v.title)));
     const svg = svgEl("svg", {viewBox: "0 0 " + W + " " + H, role: "img", "aria-label": String(v.title || "Plot")});
     figure.append(svg);
-    if (x0 === Infinity) { figure.append(el("p", "No data.", "ext-text is-muted")); return figure; }
+    if (!Number.isFinite(x0) || !Number.isFinite(x1) || !Number.isFinite(y0) || !Number.isFinite(y1)) { figure.append(el("p", "No data.", "ext-text is-muted")); return figure; }
     if (x1 === x0) x1 = x0 + 1; if (y1 === y0) { y1 += 1; y0 -= 1; }
-    if (!range(v.yRange)) { const pad = (y1 - y0) * 0.04; y0 -= pad; y1 += pad; }
-    const sx = x => L + (fx(x) - x0) / (x1 - x0) * (W - L - R), sy = y => H - B - (y - y0) / (y1 - y0) * (H - T - B);
+    if (!yr) { const pad = (y1 - y0) * 0.04; y0 -= pad; y1 += pad; }
+    const su = u => L + (u - x0) / (x1 - x0) * (W - L - R), sx = x => su(fx(x)), sy = y => H - B - (y - y0) / (y1 - y0) * (H - T - B);
     const fmt = n => { const a = Math.abs(n); return a !== 0 && (a >= 1e4 || a < 1e-2) ? n.toExponential(1) : String(Number(n.toPrecision(3))); };
     const text = (t, attrs, cls) => { const n = svgEl("text", {...attrs, class: cls}); n.textContent = t; svg.append(n); };
     svg.append(svgEl("rect", {x: L, y: T, width: W - L - R, height: H - T - B, class: "ext-plot-frame"}));
@@ -1653,7 +1654,7 @@ globalThis.WaffleExtensions = (() => {
       const fy = y0 + (y1 - y0) * i / (ticks - 1), fxv = x0 + (x1 - x0) * i / (ticks - 1), py = sy(fy), px = L + (W - L - R) * i / (ticks - 1);
       if (big && i > 0 && i < ticks - 1) { svg.append(svgEl("line", {x1: L, x2: W - R, y1: py, y2: py, class: "ext-plot-grid"})); svg.append(svgEl("line", {x1: px, x2: px, y1: T, y2: H - B, class: "ext-plot-grid"})); }
       text(fmt(fy), {x: L - 4, y: i === ticks - 1 ? T + 4 : i === 0 ? H - B : py + 3, "text-anchor": "end"}, "ext-plot-tick");
-      text(fmt(v.xLog ? 10 ** fxv : fxv), {x: px, y: H - B + 12, "text-anchor": i === 0 ? "start" : i === ticks - 1 ? "end" : "middle"}, "ext-plot-tick");
+      text(fmt(unfx(fxv)), {x: px, y: H - B + 12, "text-anchor": i === 0 ? "start" : i === ticks - 1 ? "end" : "middle"}, "ext-plot-tick");
     }
     if (v.xLabel) text(String(v.xLabel), {x: (L + W - R) / 2, y: H - 3, "text-anchor": "middle"}, "ext-plot-label");
     if (v.yLabel) text(String(v.yLabel), {x: 10, y: (T + H - B) / 2, "text-anchor": "middle", transform: "rotate(-90 10 " + (T + H - B) / 2 + ")"}, "ext-plot-label");
@@ -1671,8 +1672,9 @@ globalThis.WaffleExtensions = (() => {
       for (const pts of runs) if (pts.length) svg.append(svgEl("polyline", {points: pts.join(" "), "clip-path": "url(#" + clip + ")", class: "ext-plot-line ext-plot-s" + (sr.color ?? k) + (sr.style ? " is-" + sr.style : "")}));
     });
     for (const c of vl) if (fx(c.x) >= x0 && fx(c.x) <= x1) {
-      svg.append(svgEl("line", {x1: sx(c.x), x2: sx(c.x), y1: T, y2: H - B, class: "ext-plot-cursor"}));
-      if (c.label) text(String(c.label).slice(0, 4), {x: sx(c.x) + 2, y: T + 9}, "ext-plot-tick");
+      const px = sx(c.x), right = px > W - R - 18;
+      svg.append(svgEl("line", {x1: px, x2: px, y1: T, y2: H - B, class: "ext-plot-cursor"}));
+      if (c.label) text(String(c.label).slice(0, 4), {x: right ? px - 2 : px + 2, y: T + 9, ...(right ? {"text-anchor": "end"} : {})}, "ext-plot-tick");
     }
     if (v.legend !== false && (series.length > 1 || series[0]?.name)) {
       const legend = el("div", null, "ext-plot-legend"), seen = new Set();
@@ -1681,30 +1683,39 @@ globalThis.WaffleExtensions = (() => {
     }
     // Declarative interaction: the extension gets data-space values and re-renders.
     const zoom = typeof v.zoomCommand === "string" ? v.zoomCommand : null, cursor = typeof v.cursorCommand === "string" ? v.cursorCommand : null;
-    if ((zoom || cursor) && !v.xLog) {
+    if (zoom || cursor) {
       figure.classList.add("is-interactive");
-      const toX = ev => { const r = svg.getBoundingClientRect(), px = (ev.clientX - r.left) * W / (r.width || W); return x0 + (Math.max(L, Math.min(W - R, px)) - L) / (W - L - R) * (x1 - x0); };
-      let start = null, band = null;
-      svg.addEventListener("pointerdown", ev => { if (ev.button !== 0) return; start = {x: toX(ev), cx: ev.clientX, shift: ev.shiftKey}; svg.setPointerCapture?.(ev.pointerId); });
+      const toU = ev => { const r = svg.getBoundingClientRect(), px = (ev.clientX - r.left) * W / (r.width || W); return x0 + (Math.max(L, Math.min(W - R, px)) - L) / (W - L - R) * (x1 - x0); };
+      let start = null, band = null, zooming = false;
+      svg.addEventListener("pointerdown", ev => { if (ev.button !== 0) return; start = {u: toU(ev), cx: ev.clientX, shift: ev.shiftKey}; svg.setPointerCapture?.(ev.pointerId); });
       svg.addEventListener("pointermove", ev => {
         if (!start || !zoom || Math.abs(ev.clientX - start.cx) < 4) return;
         if (!band) { band = svgEl("rect", {y: T, height: H - T - B, class: "ext-plot-band"}); svg.append(band); }
-        const a = sx(start.x), b = sx(toX(ev)); band.setAttribute("x", Math.min(a, b)); band.setAttribute("width", Math.abs(b - a));
+        const a = su(start.u), b = su(toU(ev)); band.setAttribute("x", Math.min(a, b)); band.setAttribute("width", Math.abs(b - a));
       });
       for (const type of ["pointercancel", "lostpointercapture"]) svg.addEventListener(type, () => { start = null; band?.remove(); band = null; });
       svg.addEventListener("pointerup", ev => {
         if (!start) return;
         const s = start; start = null; band?.remove(); band = null;
-        if (zoom && Math.abs(ev.clientX - s.cx) >= 4) { const x = toX(ev); run(zoom, {x0: Math.min(s.x, x), x1: Math.max(s.x, x)}); }
-        else if (cursor) run(cursor, {x: toX(ev), cursor: s.shift || ev.shiftKey ? "b" : "a"});
+        const u = toU(ev);
+        if (zoom && Math.abs(ev.clientX - s.cx) >= 4) {
+          const u0 = Math.min(s.u, u), u1 = Math.max(s.u, u);
+          const d0 = unfx(u0), d1 = unfx(u1);
+          if (Number.isFinite(d0) && Number.isFinite(d1) && d1 > d0) run(zoom, {x0: d0, x1: d1});
+        } else if (cursor) run(cursor, {x: unfx(u), cursor: s.shift || ev.shiftKey ? "b" : "a"});
       });
       if (zoom) {
         svg.addEventListener("dblclick", () => run(zoom, {fit: true}));
         svg.addEventListener("wheel", ev => {
           if (!(ev.ctrlKey || ev.metaKey)) return; // plain wheel scrolls the panel
           ev.preventDefault();
-          const at = toX(ev), f = ev.deltaY > 0 ? 1.25 : 0.8;
-          run(zoom, {x0: at - (at - x0) * f, x1: at + (x1 - at) * f, wheel: true});
+          if (zooming) return;
+          const at = toU(ev), f = ev.deltaY > 0 ? 1.25 : 0.8;
+          const d0 = unfx(at - (at - x0) * f), d1 = unfx(at + (x1 - at) * f);
+          if (Number.isFinite(d0) && Number.isFinite(d1) && d1 > d0) {
+            zooming = true;
+            Promise.resolve(run(zoom, {x0: d0, x1: d1, wheel: true})).finally(() => { zooming = false; });
+          }
         }, {passive: false});
       }
     }

@@ -216,8 +216,10 @@ globalThis.WaffleImport = (() => {
     const host = globalThis.WaffleNavHost;
     const folder = host?.project?.() === model ? host.folderProject?.() : null;
     const scope = options.scope || (options.documentId ? "document" : "project");
+    const isLibExport = (id === "altium" && ["schlib", "pcblib", "libraries"].includes(scope)) ||
+      (id === "kicad" && ["kicad-sym", "kicad-mod", "symlib", "modlib", "libraries"].includes(scope));
     const documentIds = scope === "document" && options.documentId ? [options.documentId] : options.documentIds;
-    if ((id==="kicad" || id==="altium") && !options.notebookProjection &&
+    if ((id==="kicad" || id==="altium") && !isLibExport && !options.notebookProjection &&
         model.documents?.some(d=>(!documentIds || documentIds.includes(d.id)) && d.items?.some(i=>
           i.asset && i.kind==="image" || i.ink || i.kind==="imageMarkup" || i.kind==="inkStroke"))) {
       const notes=globalThis.WaffleNotebookForeign || await globalThis.WaffleLazy?.need("WaffleNotebookForeign");

@@ -401,10 +401,11 @@ globalThis.WaffleSchAppearance = (() => {
   function pinText(ctx,part,def,scale,selected){
     if(def?.sourceSymbolShapes || !def?.schDrawing?.pins)return;
     const ink=selected?select:null,sourceFont=def.schDrawing.pinFont;
-    const unit=part.unit||part.part||1,alt=!!part.alt; // pin text of a multi-part or De Morgan symbol carries its gate/view
+    const unit=part.unit||part.part||1,mode=Number.isInteger(part.displayMode)&&part.displayMode>=0?part.displayMode:(part.alt?1:0); // pin text of a multi-part or alternate-mode symbol carries its gate/view
     for(const p of def.schDrawing.pins){
       if(p.part>0&&p.part!==unit)continue;
-      if(p.alt!=null&&!!p.alt!==alt)continue;
+      const pm=Number.isInteger(p.displayMode)&&p.displayMode>=0?p.displayMode:(p.alt==null?null:p.alt?1:0);
+      if(pm!=null&&pm!==mode)continue;
       const start=A.world(p.start,part),end=A.world(p.end,part),d=A.rotate(part.mirror?[-p.direction[0],p.direction[1]]:p.direction,part.angle||0);
       const vertical=Math.abs(d[1])>.5;
       const angle=vertical?-90:0,sign=vertical?-Math.sign(d[1]):Math.sign(d[0]);
@@ -508,16 +509,26 @@ globalThis.WaffleSchAppearance = (() => {
     }
   }
   // Altium marks a selection with a thin dashed outline in its selection green and
-  // small square grips; editable vertices and pin ends take the same grip.
+  // small square grips; resizable cards use a tight outline with clean rounded handles.
   function grip(ctx,p,scale){
-    const s=3.2/scale;
-    ctx.fillStyle=palette.paper;ctx.fillRect(p[0]-s,p[1]-s,s*2,s*2);
-    ctx.strokeStyle=select;ctx.lineWidth=1.2/scale;ctx.setLineDash?.([]);ctx.strokeRect(p[0]-s,p[1]-s,s*2,s*2);
+    const s=3.6/scale, r=1.1/scale, x=p[0]-s, y=p[1]-s, w=s*2;
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w,y+w,r);ctx.arcTo(x+w,y+w,x,y+w,r);ctx.arcTo(x,y+w,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath();
+    ctx.fillStyle="#ffffff";ctx.fill();
+    ctx.strokeStyle=select;ctx.lineWidth=1.4/scale;ctx.setLineDash?.([]);ctx.stroke();
+    ctx.restore();
   }
-  function selection(ctx,b,scale){
+  function selection(ctx,b,scale,gripsOnly=false){
     if(!b)return;
+    ctx.save();ctx.strokeStyle=select;
+    if(gripsOnly){
+      ctx.lineWidth=1.35/scale;ctx.setLineDash?.([]);
+      ctx.strokeRect(b[0],b[1],b[2]-b[0],b[3]-b[1]);
+      ctx.restore();return;
+    }
     const pad=3/scale,x=b[0]-pad,y=b[1]-pad,r=b[2]+pad,v=b[3]+pad;
-    ctx.save();ctx.strokeStyle=select;ctx.lineWidth=1/scale;ctx.setLineDash?.([4/scale,3/scale]);
+    ctx.lineWidth=1/scale;ctx.setLineDash?.([4/scale,3/scale]);
     ctx.strokeRect(x,y,r-x,v-y);ctx.setLineDash?.([]);
     for(const p of [[x,y],[r,y],[r,v],[x,v]]){const s=2.4/scale;ctx.fillStyle=select;ctx.fillRect(p[0]-s,p[1]-s,s*2,s*2);}
     ctx.restore();

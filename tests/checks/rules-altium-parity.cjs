@@ -76,7 +76,7 @@ assert.equal(cl(R.drc(board([pad("h1", "A", 0, 0, 1.6, 1.6, 1)]), defs, withRule
     track("unassigned", "", [[0, 3], [5, 3]]),
     {id:"stale", kind:"graphic", teardrop:true, teardropTrack:"removed", net:"A",
       layer:"Top", closed:true, fill:true, points:[[8, 0], [9, 0], [8, 1]]}
-  ], {ruleCheckSelection:{batch:[]}});
+  ], {ruleCheckSelection:{batch:["width"],online:[]}});
   const keepout = WafflePCBDraw.place(doc, {type:"keepout", shape:"fill", a:[2,-1], b:[3,1]});
   doc.items.push(keepout);
   for (const rules of [zero, zeroMatrix]) {
@@ -84,7 +84,7 @@ assert.equal(cl(R.drc(board([pad("h1", "A", 0, 0, 1.6, 1.6, 1)]), defs, withRule
     assert.equal(result.stats.candidates, 0, "zero clearance runs no copper or hole neighborhood scan");
     assert.ok(result.violations.some(v => v.id === "stale" && v.what === "Stale teardrop"));
     assert.ok(result.violations.some(v => v.otherId === keepout.id), "the keepout still flags touching copper");
-    assert.ok(result.notes.some(n => n.includes("imported Altium batch")));
+    assert.ok(result.notes.some(n => n.includes("batch check selection")));
     assert.ok(result.notes.some(n => n.includes("without a net")));
     assert.equal(result.notes.some(n => n.includes("matrix cells for polygons")), rules === zeroMatrix);
     assert.equal(result.rules.find(r => r.type === "clearance").count, result.total);

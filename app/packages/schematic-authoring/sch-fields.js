@@ -176,7 +176,7 @@ globalThis.WaffleSchFields = (() => {
     for (let n = nearby.length - 1; n >= 0; n--) {
       const i = nearby[n];
       if (i.kind !== "part" || i.locked || opts.selectable && !opts.selectable(i)) continue;
-      const rows = Array.from(PCB.partText(doc,i,PCB.readDefinition(defs,i.def,doc)));
+      const rows = Array.from(PCB.partText(doc,i,PCB.readDefinition(defs,i.def,doc,i)));
       const hit = row => PCB.visible(row.text.layer,i,opts) &&
         (row.kind!=="annotation" || row.text.size*scale>3.3) && C().partTextDistance(row,doc,p)<=tol;
       if(rows[0]?.kind==="designator" && hit(rows[0]))return {item:i,label:{kind:"designator"}};
@@ -189,7 +189,7 @@ globalThis.WaffleSchFields = (() => {
   }
   function boardSession(doc, defs, i, l) {
     const PCB = globalThis.WafflePCBAppearance;
-    const row=Array.from(PCB.partText(doc,i,PCB.readDefinition(defs,i.def,doc)))
+    const row=Array.from(PCB.partText(doc,i,PCB.readDefinition(defs,i.def,doc,i)))
       .find(row=>row.kind===l.kind && row.index===l.index);
     if(!row)return null;
     const text=row.text;

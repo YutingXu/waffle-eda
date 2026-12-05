@@ -63,8 +63,8 @@
 .dock-tab-wrap.dock-tab-squeezed > .dock-tab {min-inline-size:0 !important}
 .dock-tab-overflow {display:flex;align-items:center;gap:var(--s-4);flex:none;margin-inline-start:auto;padding-inline:var(--s-4)}
 .dock-tab-more {display:inline-flex;align-items:center;justify-content:center;inline-size:var(--ctl-h);block-size:var(--ctl-h);padding:0;color:var(--icon-ink)}
-[data-dock-panel] > header,[data-dock-panel] > .pane-heading {cursor:default}
-[data-dock-panel] > header :is(button,input,select),[data-dock-panel] > .pane-heading :is(button,input,select) {cursor:default}
+[data-dock-panel] > :is(header,.pane-heading,.ui-tool-head,.ui-split-head) {cursor:default}
+[data-dock-panel] > :is(header,.pane-heading,.ui-tool-head,.ui-split-head) :is(button,input,select) {cursor:default}
 
 /* ---- sashes: 4 px hit area on the edge, accent while dragging */
 @media (min-width:621px) {
@@ -87,12 +87,15 @@
 .dock-empty-left #navigator,.dock-empty-right #properties {display:none}
 
 /* ---- floating windows */
+.dock-floats {position:relative;z-index:var(--z-float)}
 .dock-float {position:fixed;z-index:var(--z-float);display:flex;flex-direction:column;min-width:220px;min-height:140px;resize:both;overflow:hidden;
   background:var(--surface);border:1px solid var(--line-strong);border-radius:var(--r-md);box-shadow:var(--elev-2)}
+.dock-floats > .dock-float {z-index:1}
 .dock-float[hidden] {display:none}
 /* The window's tab strip is its title bar: its empty space moves the window, and Dock sits before the ⋯. */
 .dock-float > .dock-group > .dock-tabs {cursor:move}
 .dock-float > .dock-group > .dock-tabs > * {cursor:default}
+.dock-float > .dock-group > .dock-tabs > .ui-tool-strip-lead {cursor:move}
 .dock-float-dock {padding:0 var(--s-6);height:var(--ctl-h-sm);font-size:var(--fs-11);color:var(--muted)}
 .dock-float > .dock-group {flex:1 1 0}
 

@@ -129,6 +129,25 @@
       entry.historyRows-=old.ids.size;
     }
   }
+  // A document's fields replaced in place, its objects and their history kept. Poured regions the
+  // sender did not send again are the ones held here, by their place in the previous list.
+  function refield(entry, update, at) {
+    const doc=entry.doc, fields=update.fields, regions=update.regions;
+    if (regions) {
+      const held=doc.pcbDrawing?.pours;
+      if (!Array.isArray(held) || !fields.pcbDrawing) throw Error("A design mirror update has no source regions.");
+      let fresh=0;
+      fields.pcbDrawing.pours=Array.from(regions.keep,place=>{
+        if (place<0) return regions.fresh[fresh++];
+        if (place>=held.length) throw Error("A design mirror update has no source region.");
+        return held[place];
+      });
+    }
+    for (const key of Object.keys(doc)) if (key!=="items" && !Object.hasOwn(fields,key)) delete doc[key];
+    Object.assign(doc,fields);
+    entry.outer=at;
+    entry.pours=update.pours;
+  }
   function install(next) {
     const at=next.generation;
     if (next.reset) {
@@ -150,7 +169,10 @@
         doc.items.forEach((row,offset)=>positions.set(row.id,offset));
         entry={doc,positions,items:at,outer:at,floor:at,pours:update.pours,history:[],historyRows:0};
         byDocument.set(doc,entry);
-      } else if (entry && update) edit(entry,update,at);
+      } else if (entry && update) {
+        if (update.fields) refield(entry,update,at);
+        edit(entry,update,at);
+      }
       if (!entry) throw Error("A design mirror document was not sent.");
       entry.index=index;
       entry.version={seq:at,floor:entry.floor,items:entry.items,outer:entry.outer,pours:entry.pours,
@@ -317,6 +339,11 @@
     if (!update) pending.updates.set(msg.index,update={});
     if (msg.type==="document") {
       update.doc={...msg.fields,items:[]};
+      update.pours=msg.pours;
+    }
+    else if (msg.type==="fields") {
+      update.fields=msg.fields;
+      update.regions=msg.regions;
       update.pours=msg.pours;
     }
     else if (msg.type==="items") update.doc.items.push(...msg.rows);

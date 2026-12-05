@@ -136,8 +136,9 @@ globalThis.WaffleInsightsUI = (() => {
     const L = G.WaffleLazy, mods = new Set();
     for (const c of E().enabledChecks(d.kind)) for (const m of c.needs || []) if (!G[m]) mods.add(m);
     // The signal-integrity engine only matters where there is reference copper to check.
+    const hasPlane = !!(d.stackup?.layers || []).some(l => l?.type === "Plane");
     if ((mods.has("WaffleSI") || mods.has("WaffleReturnPath")) &&
-        !d.items.some(i => i.kind === "polygon") && !(d.pcbDrawing?.pours || []).length) { mods.delete("WaffleSI"); mods.delete("WaffleReturnPath"); }
+        !hasPlane && !d.items.some(i => i.kind === "polygon") && !(d.pcbDrawing?.pours || []).length) { mods.delete("WaffleSI"); mods.delete("WaffleReturnPath"); }
     const want = [...mods].filter(m => L?.modules?.().includes(m) && !L.pending?.(m));
     return want;
   }
@@ -657,7 +658,7 @@ globalThis.WaffleInsightsUI = (() => {
       }});
     P.on?.("insights.", ({key, value}) => {
       if (key === "insights.enabled") setEnabled(value !== false, {quiet: true});
-      else if (key === "insights.markers") { markers = value !== false; host?.invalidate?.(); }
+      else if (key === "insights.markers") { markers = value !== false; C()?.setChecked?.("insights-markers", markers); if (!markers) closeCard(); host?.invalidate?.(); }
       else { shown.clear(); schedule({now: true}); }
     });
   }

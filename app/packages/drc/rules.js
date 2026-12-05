@@ -268,6 +268,19 @@ globalThis.WaffleRules = (() => {
   const ORDER=Object.keys(TYPES);
   // Rule types the design rule check enforces. The others are stored for routing, fanout and fabrication tools.
   const CHECKED=new Set(ORDER.filter(t=>!["routingTopology","routingPriority","routingCorners","fanoutControl","solderMask","pasteMask","supplyNets"].includes(t)));
+  // Net-wide checks stay in batch DRC; unrouted connections show as ratsnest, not markers.
+  const NET_WIDE=new Set(["unrouted","modifiedPolygon","length","matchedLengths","delay","matchedDelays"]);
+  // Checks that only run in batch DRC (not online while editing).
+  const BATCH_ONLY=new Set([...NET_WIDE,"routingTopology","roomDefinition"]);
+  // Built-in board checks governed by doc.ruleCheckSelection alongside authored rule types.
+  const BUILTIN_CHECKS=[
+    {type:"netAntennae",title:"Net Antennae",category:"Built-in Checks",help:"Track ends that connect to nothing of their net (stubs)."},
+    {type:"courtyard",title:"Missing Courtyard",category:"Built-in Checks",help:"Placed footprints without a courtyard outline."},
+    {type:"roomDefinition",title:"Room Definition",category:"Built-in Checks",help:"Components assigned to a room must lie inside it."}
+  ];
+  const isCheckableType=t=>CHECKED.has(t)||t==="routingTopology";
+  const CHECKABLE_TYPES=ORDER.filter(isCheckableType);
+  const ALL_CHECK_TYPES=[...CHECKABLE_TYPES,...BUILTIN_CHECKS.map(c=>c.type)];
   const CATEGORIES=["Electrical","Routing","Mask","Plane","Manufacturing","High Speed","Signal Integrity","Rigid-Flex","Placement"];
   const LEGACY=[["clearance","clearance","gap"],["width","trackWidth","min"],["viaStyle","viaDrill","holeMin"]];
   const SCOPE_KINDS=[["all","All"],["net","Net"],["netclass","Net class"],["diffpair","Differential pair"],["diffpairclass","Differential pair class"],["layer","Layer"],["component","Component"],["componentclass","Component class"],["signal","Signal"],["tag","Tag"]];
@@ -1432,7 +1445,7 @@ globalThis.WaffleRules = (() => {
       if(it.kind!=="via"&&it.kind!=="pad")return "its pad or via was removed";
       at=[it.x,it.y];r=it.kind==="via"?(it.diameter||0)/2:Math.min(it.w||0,it.h||0)/2;padNet=it.net||"";span=layerSpan(it,null);
     }else{
-      const number=anchor.slice(k+1),pad=it.kind==="part"&&defs?.get(it.def)?.footprint?.pads?.find(p=>String(p.number)===number);
+      const number=anchor.slice(k+1),pad=it.kind==="part"&&A.resolveFootprint(defs?.get(it.def),it)?.pads?.find(p=>String(p.number)===number);
       if(!pad)return "its pad was removed";
       at=A.world([pad.x,pad.y],it);r=Math.min(pad.w||0,pad.h||0)/2;
       padNet=(it.pinNets&&own(it.pinNets,pad.number)?it.pinNets[pad.number]:pad.net)||"";span=layerSpan({...pad,kind:"pad"},it);
@@ -1652,7 +1665,7 @@ globalThis.WaffleRules = (() => {
       else if(item.kind==="label"&&SILK.has(item.layer))geo.silkText++;
       else if(item.kind==="part") {
         const view=globalThis.WafflePCBAppearance;
-        const fp=(view?.readDefinition?.(defs,item.def,doc)??defs.get(item.def))?.footprint;
+        const fp=A.resolveFootprint(view?.readDefinition?.(defs,item.def,doc,item)??defs.get(item.def),item);
         (fp?.pads||[]).forEach((p,n,pads)=>{if(!holesOnly||p.drill>0)copper({...p,kind:"pad"},item,n,pads.length);});
         if(holesOnly)continue;
         // Net-tie bridge copper (net-ties.js) carries the tie's first net, so other nets keep their clearance from it.
@@ -1741,7 +1754,7 @@ globalThis.WaffleRules = (() => {
           collect(item,item.layer||(item.kind==="label"?"Silk":null),item,null,null);
         continue;
       }
-      const def=defs.get(item.def),fp=def?.footprint;
+      const def=defs.get(item.def),fp=A.resolveFootprint(def,item);
       if(!fp)continue;
       (fp.shapes||[]).forEach((s,n)=>{
         const layer=PCB?.shapeLayer(item,s)??s.layer??(s.style==="silk"?(item.layer==="Bottom"?"Bottom silk":"Silk"):null);
@@ -1794,7 +1807,7 @@ globalThis.WaffleRules = (() => {
     }
     for(const item of doc.items){
       if(item.kind==="pad")collect(item,null);
-      if(item.kind==="part")PCB.readDefinition(defs,item.def,doc)?.footprint?.pads?.forEach((pad,n)=>collect(pad,item,n));
+      if(item.kind==="part")PCB.readDefinition(defs,item.def,doc,item)?.footprint?.pads?.forEach((pad,n)=>collect(pad,item,n));
     }
     const reach=Math.max(...R.byType.silkToMask.map(rule=>rule.gap))+maxExpansion;
     return pairs(ink.concat(openings),reach,(a,b)=>{
@@ -1939,7 +1952,7 @@ globalThis.WaffleRules = (() => {
       only=options.types||excluded?new Set((options.types??ORDER).filter(t=>!excluded?.includes(t))):null;
     const active=t=>(!only||only.has(t))&&R.byType[t].length>0;
     const cap=options.limit??2000,tallies=new Map(),violations=[],notes=[],stats={candidates:0};
-    if(excluded&&mode==="batch")notes.push("Using the imported Altium batch check selection.");
+    if(excluded?.length&&mode==="batch")notes.push("Using the board's batch check selection (Design › Rules › Check Selection).");
     function flag(r,v){
       let t=tallies.get(r.id);if(!t)tallies.set(r.id,t={count:0});
       if(++t.count<=cap)violations.push({type:r.type,ruleId:r.id,ruleName:r.name,source:r.label||r.name,...(set.ruleSets?{ruleSet:ruleSetOf(r)}:null),...v});
@@ -2084,7 +2097,7 @@ globalThis.WaffleRules = (() => {
       for(const part of doc.items)if(part.kind==="part"){
         const at=[part.x,part.y],o={id:part.id,item:part,kind:"part",component:part.ref,at,layer:part.layer||"Top",box:[...at,...at]};
         const r=R.first("componentHeight",o);if(!r)continue;
-        const bodies=part.bodies3d,height=bodies?.length?bodies.every(b=>Number.isFinite(b.maxZ))?Math.max(...bodies.map(b=>b.maxZ)):null:part.height??defs.get(part.def)?.footprint?.height;
+        const bodies=part.bodies3d,height=bodies?.length?bodies.every(b=>Number.isFinite(b.maxZ))?Math.max(...bodies.map(b=>b.maxZ)):null:part.height??(A.resolveFootprint?A.resolveFootprint(defs.get(part.def),part):defs.get(part.def)?.footprint)?.height;
         if(!Number.isFinite(height)){unknown++;continue;}
         if(height+EPS<r.min||r.max!=null&&height-EPS>r.max){const low=height+EPS<r.min;flag(r,{id:part.id,title:part.ref||"Component",what:"Component height",at,actual:height,required:low?r.min:r.max,limit:low?"min":"max"});}
       }
@@ -2175,11 +2188,11 @@ globalThis.WaffleRules = (() => {
     if(active("returnPathVia")){
       const F=globalThis.WaffleViaFence;
       if(!F)notes.push("Return path via checks need the via fencing module.");
-      else{const nets=F.boardNets(doc,defs),seen=new Set();
+      else{const fullDoc=options.scopeDoc||doc,nets=F.boardNets(fullDoc,defs),seen=new Set();
         for(const r of R.byType.returnPathVia){
           const refs=nets.filter(n=>allScope(r.scope2)?F.isGround(n):r.m2(netSubject(n)));if(!refs.length)continue;
           const signal=(_net,via)=>r.m1(copperSubject(via,null,"via",[via.x,via.y]));
-          for(const v of F.returnPathCheck(doc,defs,{signal,referenceNets:refs,distance:r.distance})){
+          for(const v of F.returnPathCheck(doc,defs,{signal,referenceNets:refs,distance:r.distance,boardNetsDoc:fullDoc})){
             if(seen.has(v.id))continue;seen.add(v.id);flag(r,v);}
         }}
     }
@@ -2191,7 +2204,7 @@ globalThis.WaffleRules = (() => {
     if(active("dfaSpacing")){const D=globalThis.WaffleDFA;if(D)D.drc(doc,defs,{rules:R.byType.dfaSpacing,flag,notes,stats});else notes.push("DFA spacing checks need the DFA module (dfa.js).");}
     if(active("componentClearance")){const C3=globalThis.WaffleCollision3D;if(C3)C3.drc(doc,defs,{rules:R.byType.componentClearance,flag,notes,stats,project:options.project});else notes.push("Component clearance checks need the 3D collision module (collision-3d.js).");}
     if(active("diffPairsRouting")&&R.pairs.size)diffPairCheck(geo,R,flag,doc,zText);
-    if(active("width")||active("diffPairsRouting")){const IC=globalThis.WaffleImpedanceChecks;if(IC)IC.drc(doc,defs,{geo,R,flag,notes,sideSpan,project:options.project});}/* impedance checks: window, neck-down, reference (impedance-checks.js) */
+    if(active("width")||active("diffPairsRouting")){const IC=globalThis.WaffleImpedanceChecks;if(IC)IC.drc(doc,defs,{geo,R,flag,notes,sideSpan,project:options.project,boardNetsDoc:options.scopeDoc||doc});}/* impedance checks: window, neck-down, reference (impedance-checks.js) */
     // Rigid-flex: regions, bends, stiffeners (rigid-flex.js).
     let flexBoard=false;
     try{flexBoard=!!globalThis.WaffleRigidFlex?.regionsResolved(doc,defs).split;}catch(e){notes.push("Rigid-flex checks skipped: "+e.message);}
@@ -2230,7 +2243,7 @@ globalThis.WaffleRules = (() => {
       }
       if(lengths&&active("matchedLengths"))for(const g of matchedGroups(doc,{compiled:R,nets:lengths.keys()})){
         // hs-series: a net through a series part (or in a stored xSignal) is matched source pin → part → load pin (WaffleLength.matchLength).
-        const ML=globalThis.WaffleLength?.matchLength,xl=new Map(),mx=n=>{if(!ML)return null;if(!xl.has(n)){let x=null;try{x=ML(doc,defs,n,{routingIndex});}catch{x=null;}xl.set(n,x&&x.xSignal&&!x.unrouted?x:null);}return xl.get(n);};
+        const ML=globalThis.WaffleLength?.matchLength,xl=new Map(),mx=n=>{if(!ML)return null;if(!xl.has(n)){let x=null;try{x=ML(doc,defs,n,{routingIndex,project:options.project});}catch{x=null;}xl.set(n,x&&x.xSignal&&!x.unrouted?x:null);}return xl.get(n);};
         const r=R.byType.matchedLengths.find(x=>x.id===g.ruleId),len=n=>(mx(n)?.length??lengths.get(n)?.length)||0,seenXs=new Set();
         const target=Math.max(...g.nets.map(len));
         for(const n of g.nets){const e=lengths.get(n),xs=mx(n);if(xs){if(seenXs.has(xs.xSignal))continue;seenXs.add(xs.xSignal);}if(target-len(n)>r.tolerance+EPS)
@@ -2241,19 +2254,19 @@ globalThis.WaffleRules = (() => {
       }
     }
     // Propagation Delay and Matched Delays (timing-vision.js): delays from the layer stack.
-    if(active("delay")||active("matchedDelays")){const T=globalThis.WaffleTiming;if(T)T.drc(doc,defs,{R,active,flag,notes,routingIndex});else notes.push("Delay checks need the timing module (timing-vision.js).");}
-    if(xsActive){const X=globalThis.WaffleXSignals;if(X)X.drc(doc,defs,{routingIndex,R:{...R,byType:{...R.byType,...xsBy}},active:t=>(!only||only.has(t))&&xsBy[t]?.length>0,flag,notes});else notes.push("xSignal rules need the xSignals module (xsignals.js).");}
+    if(active("delay")||active("matchedDelays")){const T=globalThis.WaffleTiming;if(T)T.drc(doc,defs,{R,active,flag,notes,routingIndex,project:options.project});else notes.push("Delay checks need the timing module (timing-vision.js).");}
+    if(xsActive){const X=globalThis.WaffleXSignals;if(X)X.drc(doc,defs,{routingIndex,project:options.project,R:{...R,byType:{...R.byType,...xsBy}},active:t=>(!only||only.has(t))&&xsBy[t]?.length>0,flag,notes});else notes.push("xSignal rules need the xSignals module (xsignals.js).");}
     // hs-rules: routing topology (topology.js), parallel segments (parallel-segment.js), return path (return-path.js).
     if((!only||only.has("routingTopology"))&&R.byType.routingTopology.some(r=>TOPO_CHECKED.has(r.topology))){const T=globalThis.WaffleTopology;if(T)T.drc(doc,defs,{R,flag,notes,project:options.project});else notes.push("Routing topology checks need the topology module (topology.js).");}
     if(active("parallelSegment")){const P=globalThis.WaffleParallelSegment;if(P)stats.candidates+=P.drc(doc,defs,{R,rules:R.byType.parallelSegment,flag,notes})||0;else notes.push("Parallel segment checks need the parallel segment module (parallel-segment.js).");}
-    if(active("returnPath")){const RP=globalThis.WaffleReturnPath;if(RP)RP.drc(doc,defs,{R,rules:R.byType.returnPath,flag,notes,project:options.project});else notes.push("Return path checks need the return path module (return-path.js).");}
+    if(active("returnPath")){const RP=globalThis.WaffleReturnPath;if(RP)RP.drc(doc,defs,{R,rules:R.byType.returnPath,flag,notes,project:options.project,boardNetsDoc:options.scopeDoc||doc});else notes.push("Return path checks need the return path module (return-path.js).");}
     if(geo.unassigned&&active("clearance"))notes.push(geo.unassigned+" copper objects without a net were not checked for clearance.");
     if(geo.excluded)notes.push(geo.excluded+" copper objects with unsupported shapes were not checked.");
     if((doc.pcbDrawing?.pours||[]).some(p=>!p.polygon)||(doc.notes||[]).some(n=>/polygon|pour|region/i.test(n)))notes.push("Imported copper pours and regions are not checked; Waffle polygon pours are checked for clearance and starved thermals.");
     const diagnostics=R.diagnostics.concat([...R.measurementIssues.values()]).filter(d=>!only||only.has(d.type));
     for(const d of diagnostics)flag(set.list.find(r=>r.id===d.ruleId),{id:d.objectId,what:"Rule scope",title:d.message,detail:d.message,scopeDiagnostic:d});
     const summary=set.list.filter(r=>ruleActive(set,r)&&(tallies.has(r.id)||CHECKED.has(r.type)||r.type==="routingTopology"&&TOPO_CHECKED.has(r.topology)/* hs-topology */)&&(!only||only.has(r.type))&&(flexBoard||!RIGID_FLEX.has(r.type))).map(r=>({id:r.id,name:r.name,type:r.type,priority:r.priority,count:tallies.get(r.id)?.count||0,description:describe(r,"mm"),...(set.ruleSets?{ruleSet:ruleSetOf(r)}:null)}));
-    if(globalThis.WaffleRooms&&(!only||only.has("roomDefinition"))){const room=WaffleRooms.drc(doc,defs,flag,tallies);if(room)summary.push(room);}
+    if(globalThis.WaffleRooms&&checkSelected(scopeDoc,"roomDefinition",options)){const room=WaffleRooms.drc(doc,defs,flag,tallies);if(room)summary.push(room);}
     const total=summary.reduce((n,r)=>n+r.count,0);
     return {violations,rules:summary,total,complete:!diagnostics.length,diagnostics,unassigned:geo.unassigned,excluded:geo.excluded,notes,emptyScopes:empty,
       stats:{...stats,objects:geo.objects,copper:geo.copper.length,silk:geo.silk.length,holes:geo.holes.length,ms:Math.round(now()-started)}};
@@ -2860,7 +2873,20 @@ globalThis.WaffleRules = (() => {
     let calcBase=copyRules(calcRules),calcDefaultsBase={...calcDefaults},calcLoading=null;
     let extrasBase=JSON.stringify([...extras]),ercBase=JSON.stringify(ercWork),sourceAdoption=null;
     let working=migrate(stored(doc,project)),baseline=JSON.stringify(working);
-    const fieldDrafts=new Map();
+    const readCheckSel=src=>({
+      batch:new Set(Array.isArray(src?.batch)?src.batch:[]),
+      online:new Set(Array.isArray(src?.online)?src.online:[])
+    });
+    const normalizeCheckSel=s=>{
+      const batch=[...s.batch].sort(cmp),online=[...s.online].sort(cmp);
+      return batch.length||online.length?{batch,online}:null;
+    };
+    let checkSel=readCheckSel(doc.ruleCheckSelection),checkSelBase=JSON.stringify(normalizeCheckSel(checkSel));
+    const isBatchExcluded=t=>checkSel.batch.has(t);
+    const isOnlineExcluded=t=>!BATCH_ONLY.has(t)&&checkSel.online.has(t);
+    const excludedCheckCount=()=>{let n=0;for(const t of ALL_CHECK_TYPES)if(isBatchExcluded(t)||isOnlineExcluded(t))n++;return n;};
+    const fieldDrafts=new Map(),scopeControllers=[];
+    const disposeScopes=()=>{while(scopeControllers.length){try{scopeControllers.pop()?.dispose?.();}catch{}}};
     // Rules a newer Waffle wrote (setAside): shown read-only, written back unchanged on save (compat.js).
     const newer=(project?.atriumCompat?.rules?.[""]?.rules||[]).map(([,r])=>r).filter(r=>plain(r)&&!P?.isErc(r.type)&&(!P||P.appliesToBoard(r,doc.id)));
     const sourceView=()=>{const s=P?.sourceDocument(doc)||doc;return doc.sourceRuleLayers&&s!==doc?Object.assign(Object.create(s),{sourceRuleLayers:doc.sourceRuleLayers}):s;};
@@ -2982,6 +3008,8 @@ globalThis.WaffleRules = (() => {
       if(subject&&matches("Rules for This…"))add("Rules for This…",{kind:"for"},1);
       if(!q||matches("Design Rules"))add("Design Rules",{kind:"root"},1,{count:working.list.length});
       if(!q||matches("Rule Hints"))add("Rule Hints",{kind:"hints"},2);
+      const excludedCount=excludedCheckCount();
+      if(!q||matches("Check Selection"))add("Check Selection",{kind:"checks"},2,excludedCount?{count:excludedCount}:{});
       for(const category of CATEGORIES){
         const catTypes=ORDER.filter(t=>TYPES[t].category===category);
         const catMatch=matches(category);
@@ -3036,11 +3064,13 @@ globalThis.WaffleRules = (() => {
     };
 
     function paintPane(){
+      disposeScopes();
       pane.replaceChildren();units.paint();
       sub.textContent=doc.name+" · "+working.list.length+" rules";
       if(sel.kind==="rule"&&!byId(sel.id))sel={kind:"root"};
       if(sel.kind==="root")return summaryView(working.list,"Design Rules","Every rule on this board by category and priority. Select a rule to edit it.");
       if(sel.kind==="hints")return hintView();
+      if(sel.kind==="checks")return checksView();
       if(sel.kind==="category")return summaryView(working.list.filter(r=>TYPES[r.type].category===sel.category),sel.category);
       if(sel.kind==="type")return typeView(sel.type);
       if(sel.kind==="rule")return ruleView(byId(sel.id));
@@ -3114,10 +3144,111 @@ globalThis.WaffleRules = (() => {
       pane.append(el("h3",heading));if(help)pane.append(el("p",help,"rules-help"));
       pane.append(rules.length?ruleTable(rules,{type:true}):el("p","No rules in this category.","rules-help"));
     }
+    function checksView(){
+      pane.append(el("h3","Check Selection"),el("p","Choose which rule types run live while editing (Online) and during Run Design Rule Check (Batch). Active rules still govern interactive routing, polygon pours and Release pre-flight checks.","rules-help"));
+      const tools=el("div",null,"rules-toolbar");
+      const updateAll=fn=>{fn();paintTree();paintPane();};
+      tools.append(
+        button("Enable all",()=>updateAll(()=>{checkSel.batch.clear();checkSel.online.clear();})),
+        button("Online: all",()=>updateAll(()=>{checkSel.online.clear();})),
+        button("Online: none",()=>updateAll(()=>{for(const t of ALL_CHECK_TYPES)if(!BATCH_ONLY.has(t))checkSel.online.add(t);})),
+        button("Batch: all",()=>updateAll(()=>{checkSel.batch.clear();})),
+        button("Batch: none",()=>updateAll(()=>{for(const t of ALL_CHECK_TYPES)checkSel.batch.add(t);}))
+      );
+      pane.append(tools);
+      const table=el("table",null,"ui-table rules-table rules-checks-table"),thead=el("thead"),hr=el("tr"),tbody=el("tbody");
+      for(const [h,cls] of [["Check / Rule Type"],["Active Rules","rules-col-center"],["Online","rules-col-center"],["Batch","rules-col-center"]]){
+        const th=el("th",h);if(cls)th.className=cls;hr.append(th);
+      }
+      thead.append(hr);table.append(thead,tbody);
+      const courtyardOff=!optedIn("courtyard",{});
+      const addRow=({type,title,help,builtin})=>{
+        const batchOnly=BATCH_ONLY.has(type);
+        const rowMuted=()=>isBatchExcluded(type)&&(batchOnly||isOnlineExcluded(type));
+        const tr=el("tr",null,rowMuted()?"is-muted":"");
+        const nameCell=el("td");
+        if(builtin){
+          const label=el("span",title);if(help)label.title=help;nameCell.append(label);
+          if(type==="courtyard"&&courtyardOff){
+            if(globalThis.WafflePrefs?.open||globalThis.WaffleLazy?.modules?.().includes("WafflePrefs")){
+              const note=el("div",null,"rules-check-note");
+              const prefBtn=button("Off in Preferences › Design Checks",safe(async()=>{
+                const prefs=globalThis.WafflePrefs||await globalThis.WaffleLazy?.need?.("WafflePrefs");
+                prefs?.open?.("checks");
+              }));
+              prefBtn.dataset.variant="quiet";prefBtn.dataset.size="sm";
+              note.append(prefBtn);nameCell.append(note);
+            }else{
+              nameCell.append(el("span","Off in Preferences › Design Checks","rules-check-note"));
+            }
+          }
+        }else{
+          nameCell.append(button(title,()=>select({kind:"type",type},true),"rules-link"));
+        }
+        const activeCell=el("td",builtin?"Built-in":String(rulesOf(type).filter(r=>ruleActive(working,r)&&extras.get(r.id)?.severity!=="off").length),"rules-col-center rules-priority-col");
+        const onlineCell=el("td",null,"rules-col-center");
+        if(batchOnly){
+          const box=el("label",null,"ui-checkbox-row rules-check-batch-only");
+          const cb=el("input",null,"ui-checkbox");cb.type="checkbox";cb.disabled=true;cb.checked=false;
+          cb.setAttribute("aria-label",title+" Online DRC (batch only)");
+          box.title="Only checked during batch Design Rule Check.";
+          box.append(cb,el("span","Batch only"));
+          onlineCell.append(box);
+        }else{
+          const cb=el("input",null,"ui-checkbox");cb.type="checkbox";cb.checked=!checkSel.online.has(type);
+          cb.setAttribute("aria-label",title+" Online DRC");
+          cb.onchange=()=>{if(cb.checked)checkSel.online.delete(type);else checkSel.online.add(type);tr.classList.toggle("is-muted",rowMuted());paintTree();};
+          onlineCell.append(cb);
+        }
+        const batchCell=el("td",null,"rules-col-center");
+        const bcb=el("input",null,"ui-checkbox");bcb.type="checkbox";bcb.checked=!checkSel.batch.has(type);
+        bcb.setAttribute("aria-label",title+" Batch DRC");
+        bcb.onchange=()=>{if(bcb.checked)checkSel.batch.delete(type);else checkSel.batch.add(type);tr.classList.toggle("is-muted",rowMuted());paintTree();};
+        batchCell.append(bcb);
+        tr.append(nameCell,activeCell,onlineCell,batchCell);
+        tbody.append(tr);
+      };
+      const addGroup=(heading,rows)=>{
+        if(!rows.length)return;
+        const gtr=el("tr",null,"rules-checks-group"),gtd=el("td",heading);gtd.colSpan=4;gtr.append(gtd);tbody.append(gtr);
+        for(const r of rows)addRow(r);
+      };
+      for(const category of CATEGORIES){
+        const rows=CHECKABLE_TYPES.filter(t=>TYPES[t].category===category).map(t=>({type:t,title:TYPES[t].title,builtin:false}));
+        addGroup(category,rows);
+      }
+      addGroup("Built-in Checks",BUILTIN_CHECKS.map(c=>({...c,builtin:true})));
+      const wrap=el("div",null,"rules-table-wrap");wrap.append(table);pane.append(wrap);
+    }
     function typeView(type){
       const t=TYPES[type],rs=rulesOf(type),tools=el("div",null,"rules-toolbar");
       tools.append(button("New rule",()=>newRule(type)));
-      pane.append(el("h3",t.title),el("p",t.help,"rules-help"),tools);
+      pane.append(el("h3",t.title),el("p",t.help,"rules-help"));
+      if(isCheckableType(type)){
+        const modes=el("div",null,"rules-check-modes"),batchOnly=BATCH_ONLY.has(type);
+        modes.setAttribute("role","group");modes.setAttribute("aria-label","Design rule check modes");
+        const onlineRow=el("label",null,"ui-checkbox-row"),onlineCb=el("input",null,"ui-checkbox");
+        onlineCb.type="checkbox";
+        if(batchOnly){
+          onlineCb.disabled=true;onlineCb.checked=false;
+          onlineCb.setAttribute("aria-label",t.title+" Online DRC (batch only)");
+          onlineRow.title="Only checked during batch Design Rule Check.";
+          onlineRow.append(onlineCb,el("span","Online DRC (batch only)"));
+        }else{
+          onlineCb.checked=!checkSel.online.has(type);
+          onlineCb.setAttribute("aria-label",t.title+" Online DRC");
+          onlineCb.onchange=()=>{if(onlineCb.checked)checkSel.online.delete(type);else checkSel.online.add(type);paintTree();};
+          onlineRow.append(onlineCb,el("span","Online DRC"));
+        }
+        const batchRow=el("label",null,"ui-checkbox-row"),batchCb=el("input",null,"ui-checkbox");
+        batchCb.type="checkbox";batchCb.checked=!checkSel.batch.has(type);
+        batchCb.setAttribute("aria-label",t.title+" Batch DRC");
+        batchCb.onchange=()=>{if(batchCb.checked)checkSel.batch.delete(type);else checkSel.batch.add(type);paintTree();};
+        batchRow.append(batchCb,el("span","Batch DRC"));
+        modes.append(onlineRow,batchRow);
+        pane.append(modes);
+      }
+      pane.append(tools);
       pane.append(rs.length?ruleTable(rs,{order:true}):el("p","No "+t.title+" rules. Nothing is checked for this rule type.","rules-help"));
     }
     function newRule(type){
@@ -3141,6 +3272,18 @@ globalThis.WaffleRules = (() => {
       const up=button("Increase priority",()=>move(r,-1)),down=button("Decrease priority",()=>move(r,1));
       up.disabled=r.priority===1;down.disabled=r.priority===count;tools.append(dup,del,up,down);
       pane.append(heading,el("p",t.category+" › "+t.title+". "+t.help,"rules-help"),tools);
+      if(isCheckableType(r.type)&&(isOnlineExcluded(r.type)||isBatchExcluded(r.type))){
+        const onlineOff=isOnlineExcluded(r.type),batchOff=isBatchExcluded(r.type);
+        const notice=el("div",null,"ui-notice rules-check-notice");notice.dataset.tone="warning";notice.setAttribute("role","status");
+        const dot=el("span",null,"ui-dot");dot.setAttribute("aria-hidden","true");
+        const msg=onlineOff&&batchOff?"Online and Batch DRC are off for "+t.title+" on this board."
+          :onlineOff?"Online DRC is off for "+t.title+" on this board."
+          :"Batch DRC is off for "+t.title+" on this board.";
+        const actions=el("div",null,"ui-notice-actions"),jump=button("Check Selection",()=>select({kind:"checks"},true));
+        jump.dataset.variant="quiet";jump.dataset.size="sm";actions.append(jump);
+        notice.append(dot,el("div",msg,"ui-notice-text"),actions);
+        pane.append(notice);
+      }
       const form=el("div",null,"rules-form"),name=el("input"),comment=el("input"),enabled=el("input");
       name.value=r.name;name.maxLength=128;name.setAttribute("aria-label","Rule name");
       name.onchange=()=>{
@@ -3189,7 +3332,36 @@ globalThis.WaffleRules = (() => {
         feedback.textContent="";fill();preview.textContent=scopeQuery(r[key]);
       };
       value.onchange=()=>{r[key]=records.selector(kind.value,value.value);preview.textContent=scopeQuery(r[key]);};
-      fill();const row=el("div",null,"rules-scope-row");row.append(kind,value);globalThis.WaffleQuery?.scopeField?.({row,kind,value,preview,rule:r,key,scopeQuery,project,doc,defs:ctx.defs});fs.append(row,el("span","Query","rules-field-label"),preview);return fs;
+      fill();const row=el("div",null,"rules-scope-row");row.append(kind,value);
+      const scopeEntities=()=>{
+        let eff=null;try{eff=effective(doc,project);}catch{eff=null;}
+        const mergeNames=(...lists)=>{
+          const seen=new Set(),out=[];
+          for(const list of lists)for(const raw of list||[]){
+            if(typeof raw!=="string")continue;
+            const v=raw.trim(),k=v.toLowerCase();
+            if(!k||seen.has(k))continue;
+            seen.add(k);out.push(v);
+          }
+          return out;
+        };
+        return {
+          nets:mergeNames(netList(),Object.values(eff?.netClasses||{}).flat(),(eff?.diffPairs||[]).flatMap(p=>[p?.positive,p?.negative])),
+          netClasses:builtin("All Nets",mergeNames(Object.keys(eff?.netClasses||{}),Object.keys(working.netClasses||{}))),
+          diffPairs:mergeNames((eff?.diffPairs||[]).map(p=>p?.name),(working.diffPairs||[]).map(p=>p?.name)),
+          diffPairClasses:builtin("All Differential Pairs",mergeNames(Object.keys(eff?.diffPairClasses||{}),Object.keys(working.diffPairClasses||{}))),
+          layers:[...copperLayers,...otherLayers],
+          components,
+          componentClasses:builtin("All Components",componentClassNames),
+          signals:signalNames.signals,
+          tags:signalNames.tags,
+          rooms:(doc.rooms||[]).map(x=>x.name).filter(Boolean),
+          polygons:[...new Set((doc.items||[]).filter(i=>i.kind==="polygon"&&i.name).map(i=>i.name))]
+        };
+      };
+      const ctrl=globalThis.WaffleQuery?.scopeField?.({row,kind,value,preview,rule:r,key,scopeQuery,project,doc,defs:ctx.defs,working,entities:scopeEntities,host:globalThis.WaffleNavHost,legend});
+      if(ctrl)scopeControllers.push(ctrl);
+      fs.append(row,el("span","Query","rules-field-label"),preview);return fs;
     }
     function numberField(input, r, path, options) {
       const target={scope:"rule",documentId:doc.id,ruleId:r.id,path};
@@ -3573,6 +3745,10 @@ globalThis.WaffleRules = (() => {
         const originalSet=sources===openedSources&&JSON.stringify(normalize(working))===baseline&&JSON.stringify([...extras])===extrasBase;
         const r=replaceWithSource(working,sources,sourceView());
         for(const [id,record] of r.origins)extras.set(id,{boards:[doc.id],origin:{kind:"import",tool:"Altium",board:doc.id,record}});
+        if(sources===openedSources){
+          const selFromSource=sourceCheckSelection(sourceView());
+          if(selFromSource)checkSel=readCheckSel(selFromSource);
+        }
         sourceAdoption=originalSet&&r.converted?{rules:JSON.stringify(normalize(working)),extras:JSON.stringify([...extras])}:null;
         status.textContent=r.converted+" of "+r.total+" source rules converted. "+r.types+" rule types replaced.";paintTree();paintPane();
       }),button("Export source .RUL",safe(async()=>{await ctx.exportFile((doc.name||"Board").replace(/[\\/:*?"<>|]/g,"-")+".RUL",D.write(sources));})));
@@ -3628,19 +3804,26 @@ globalThis.WaffleRules = (() => {
     async function store(){
       const ui=globalThis.WaffleNumericFields;
       if(ui?.pending(d) && !await ui.flush(d))return false;
+      for(const ctrl of [...scopeControllers])if(ctrl?.flush)await ctrl.flush();
       // Accepting the source rules re-signs the stored copper under them: their scopes need the compiler.
       if(sourceAdoption&&!globalThis.WaffleDesignQuery&&globalThis.WaffleLazy?.need)await WaffleLazy.need("WaffleDesignQuery");
       const invalidScope=d.querySelector(".rules-query-input:not([hidden]):invalid");
       if(invalidScope){invalidScope.focus();throw Error(invalidScope.validationMessage);}
       const data=normalize(working);validate(data);
       const json=JSON.stringify(data),extrasNow=JSON.stringify([...extras]),ercNow=JSON.stringify(ercWork);
+      const nextCheckSel=normalizeCheckSel(checkSel),checkSelNow=JSON.stringify(nextCheckSel),checkSelChanged=checkSelNow!==checkSelBase;
       const limitsChanged=json!==baseline||extrasNow!==extrasBase||ercNow!==ercBase,sourcesChanged=sources!==openedSources;
       if((editorProject&&editorProject()!==project)||(sourceView().sourceRules||emptySources)!==openedSources)
         throw Error("The board or its original rules have changed. Reopen the Rules editor to use the current source.");
       if(sourcesChanged&&doc.sourceRules===undefined&&!globalThis.WaffleImportReports?.setSourceRules)
         throw Error("The import report is unavailable. Reopen the Rules editor to import this rule file.");
       const calculationChanged=JSON.stringify([calcRules,calcDefaults])!==JSON.stringify([calcBase,calcDefaultsBase]);
-      if(limitsChanged||sourcesChanged||calculationChanged||fieldDrafts.size)ctx.edit(()=>{
+      const applyCheckSel=()=>{
+        if(!checkSelChanged)return;
+        if(nextCheckSel)doc.ruleCheckSelection=nextCheckSel;
+        else delete doc.ruleCheckSelection;
+      };
+      if(limitsChanged||sourcesChanged||calculationChanged||fieldDrafts.size||checkSelChanged)ctx.edit(()=>{
         let adopted;
         if(sourcesChanged){
           const positions=sourcePositions(sources);
@@ -3648,11 +3831,14 @@ globalThis.WaffleRules = (() => {
         }
         if(limitsChanged || fieldDrafts.size){
           // The project rule book: this board's rules and the schematic rules.
-          const commit=()=>P.edit(project,b=>{P.setBoard(b,project,doc,JSON.parse(json),extras);P.setErc(b,[...ercWork,...b.list.filter(r=>r.type===P.CALCULATION)]);});
-          if(!sourcesChanged&&sourceAdoption?.rules===json&&sourceAdoption.extras===extrasNow)adoptSourcePours(doc,project,ctx.defs,()=>{
-            commit();const selection=sourceCheckSelection(sourceView());if(selection)doc.ruleCheckSelection=selection;
-          });
+          const commit=()=>{
+            P.edit(project,b=>{P.setBoard(b,project,doc,JSON.parse(json),extras);P.setErc(b,[...ercWork,...b.list.filter(r=>r.type===P.CALCULATION)]);});
+            applyCheckSel();
+          };
+          if(!sourcesChanged&&sourceAdoption?.rules===json&&sourceAdoption.extras===extrasNow)adoptSourcePours(doc,project,ctx.defs,commit);
           else commit();
+        }else if(checkSelChanged){
+          applyCheckSel();
         }
         for(const {target,entry} of fieldDrafts.values())globalThis.WaffleNumericFields.remember(project,target,entry);
         if(calculationChanged)P.edit(project,b=>P.setCalculationOptions(b,calcRules,calcBase,calcDefaults,calcDefaultsBase));
@@ -3672,7 +3858,7 @@ globalThis.WaffleRules = (() => {
       });
       if(fieldDrafts.size){fieldDrafts.clear();globalThis.WaffleNumericFields.attachHost(globalThis.WaffleNavHost);}
       calcBase=copyRules(calcRules);calcDefaultsBase={...calcDefaults};
-      baseline=json;extrasBase=extrasNow;ercBase=ercNow;sourceAdoption=null;return true;
+      baseline=json;extrasBase=extrasNow;ercBase=ercNow;checkSelBase=checkSelNow;sourceAdoption=null;return true;
     }
     // ---- project rule fields: severity, and (with several boards) the boards a rule applies to
     function v3Fields(r){
@@ -3780,6 +3966,7 @@ globalThis.WaffleRules = (() => {
       const f=await ctx.pickFile([".waffle-rules",".rul"]);if(!f)return;
       await loadRuleFile(f);
     })),button("Export rules",safe(async()=>{
+      for(const ctrl of [...scopeControllers])if(ctrl?.flush)await ctrl.flush();
       const data=normalize(working);validate(data);
       await ctx.exportFile((project.name||"Board").replace(/[\\/:*?"<>|]/g,"-")+".waffle-rules",JSON.stringify(data,null,2));
     })),button("Apply & run DRC",safe(async()=>{
@@ -3797,6 +3984,7 @@ globalThis.WaffleRules = (() => {
     d.addEventListener("keydown",e=>{if(e.key==="Escape"){e.preventDefault();if(tabbed)V.hide("rules");else d.close();}});
     d.append(head,body,feedback,status,footer);
     d.addEventListener("close",()=>{
+      disposeScopes();
       d.remove();
       if(openEditor!==d)return;
       openEditor=null;
@@ -3804,6 +3992,7 @@ globalThis.WaffleRules = (() => {
     },{once:true});
     if(tabbed)V.open("rules",{title:"Rules and Constraints",icon:"book",mount:box=>box.append(d),onClose:()=>{if(d.open)d.close();}});else document.body.append(d);
     if(ctx.section==="sources"&&sources.length)sel={kind:"sources"};/* import-rules.js: Review… */
+    else if(ctx.section==="checks")sel={kind:"checks"};
     globalThis.WaffleShell?.adoptDialog?.(d,{defaultAction:false});
     paintTree();paintPane();if(typeof d.show==="function")d.show();else d.setAttribute("open","");
     applyTreeW(treeW);
@@ -3827,7 +4016,7 @@ globalThis.WaffleRules = (() => {
     if(i.kind==="part"){
       const top=i.layer==="Bottom"?"Bottom":"Top";
       out.push({id:i.id,item:i,component:i.ref,kind:"part",layer:top,span:sideSpan(top),at:[i.x,i.y],box:[i.x,i.y,i.x,i.y]});
-      const pads=(globalThis.WafflePCBAppearance?.readDefinition?.(defs,i.def,doc)??defs?.get?.(i.def))?.footprint?.pads||[];
+      const pads=A.resolveFootprint(globalThis.WafflePCBAppearance?.readDefinition?.(defs,i.def,doc,i)??defs?.get?.(i.def),i)?.pads||[];
       for(const p of pads)land(p.kind?p:{...p,kind:"pad"},i,"pad");
     }else land(i,null,i.kind==="polygon"?"polygon":i.kind==="label"||i.kind==="text"?"text":undefined);
     return out;
@@ -4092,7 +4281,7 @@ globalThis.WaffleRules = (() => {
     create,migrate,normalize,effective,drc,netLengths,staleTeardrops,fillPieces,
     query,resolver,sizeVia:A.preferredViaSize,netClasses,diffPairs,matchedGroups,detectDiffPairs,stored,store,neckLength,NECK_DEFAULT,
     compiled:compiledRules,reportInput,modulesFor,/* hs-xsignals */isXsScope:XS_SCOPE,topologyChecked:[...TOPO_CHECKED],
-    expansion,expansionResolver,maskRuleResolver,fromAltium,sourceReport,replaceWithSource,adoptSourcePours,sourceCheckSelection,checkSelected,checkMode,OPT_IN,describe,constraintText,scopeQuery,layerLabel,scopeCoverage,
+    expansion,expansionResolver,maskRuleResolver,fromAltium,sourceReport,replaceWithSource,adoptSourcePours,sourceCheckSelection,checkSelected,checkMode,OPT_IN,NET_WIDE,BATCH_ONLY,describe,constraintText,scopeQuery,layerLabel,scopeCoverage,
     clearanceKinds:CLEAR_KINDS.map(([k,label])=>({key:k,label})),clearanceKey:clearKey,clearanceGap,clearanceMax,clearanceRoute,
     types:TYPES,categories:CATEGORIES,scopeKinds:SCOPE_KINDS,checkedTypes:[...CHECKED],DEFAULT_RULE_SET,ruleSetOf,ruleActive,
     units:{parse:parseLength,format:formatLength,value:lengthValue,initial:initialUnit,remember:rememberUnit}};
