@@ -13,10 +13,33 @@ for (const file of [...WaffleTranslatorWorkerModules["polygon-pour"], "viastack.
   "zip.js", "fab-outputs.js"])
   require(appFileFrom(app,file));
 
+// POUR_SOLVERS=1 (tests/workers/live-pour-solvers.cjs): the refill worker gets nested workers, so it
+// hands its solves to solve workers as it does in a browser (live-pour-worker.js solverPool,
+// polygon-pour.js repourParallel and stickySolveSource).
+// The solve workers take the Rust/WebAssembly core, as the refill worker does when the editor has it.
+const withSolvers = process.env.POUR_SOLVERS === "1";
+if (withSolvers) require(resolve(app,"engine-core.js"));
 const bootstrap = `
-  const {parentPort, workerData:app} = require("node:worker_threads");
+  const {parentPort, workerData:{app, solvers}, Worker:Thread} = require("node:worker_threads");
   const {readFileSync} = require("node:fs");
   const {resolve} = require("node:path");
+  if (solvers) {
+    const sources = new Map();
+    globalThis.Blob = class { constructor(parts) { this.text = parts.join(""); } };
+    URL.createObjectURL = blob => { const id = "blob:test/" + sources.size; sources.set(id, blob.text); return id; };
+    globalThis.Worker = class {
+      constructor(url) {
+        const shim = 'const {parentPort} = require("node:worker_threads"); globalThis.postMessage = (data, transfer) => parentPort.postMessage(data, transfer); globalThis.onmessage = null;';
+        const w = this.w = new Thread(shim + sources.get(url) + ';parentPort.on("message", data => globalThis.onmessage({data}));', {eval:true});
+        w.on("message", data => this.onmessage?.({data}));
+        w.on("error", e => this.onerror?.(e));
+        parentPort.postMessage({type:"test-solver-started"});
+      }
+      postMessage(data, transfer) { this.w.postMessage(data, transfer); }
+      terminate() { return this.w.terminate(); }
+    };
+    Object.defineProperty(globalThis, "navigator", {value:{hardwareConcurrency:8}, configurable:true});
+  }
   globalThis.importScripts = (...files) => {
     for (const file of files) new Function("require", "module", readFileSync(resolve(app,"packages","pcb-pours",file),"utf8"))();
   };
@@ -27,11 +50,11 @@ const bootstrap = `
 const G = globalThis, P = WafflePolygonPour, U = WaffleUndoStore;
 G.document = {baseURI:"https://waffle.test/app/index.html"};
 G.Worker = Worker;
-let workers = 0, holdResult = false, held = null, releaseHeld = null, requests = 0, crashNext = false;
+let workers = 0, holdResult = false, held = null, releaseHeld = null, requests = 0, crashNext = false, solversStarted = 0;
 G.WaffleWorkerPool = {script(name) {
   assert.equal(name, "packages/pcb-pours/live-pour-worker.js");
   workers++;
-  const w = new Worker(bootstrap, {eval:true, workerData:app});
+  const w = new Worker(bootstrap, {eval:true, workerData:{app, solvers:withSolvers}});
   const client = {
     postMessage(data) {
       if (data.type === "refill") {
@@ -47,6 +70,7 @@ G.WaffleWorkerPool = {script(name) {
     terminate() {return w.terminate();}
   };
   w.on("message", data => {
+    if (data.type === "test-solver-started") { solversStarted++; return; }
     if (data.type === "result" && holdResult && !held) {
       held = () => client.onmessage?.({data});
       return;
@@ -808,5 +832,9 @@ const cases = [
 ];
 globalThis.__testDone = (async () => {
   for (const [check, fixture] of cases) await check(fixture);
+  if (withSolvers) {
+    assert.ok(solversStarted >= 2, "the refill worker started its solve workers: " + solversStarted);
+    console.log("solve workers: " + solversStarted + " started");
+  }
 })().finally(() => P.live.reset());
 if (require.main === module) globalThis.__testDone.catch(e => {console.error(e);process.exitCode=1;});
