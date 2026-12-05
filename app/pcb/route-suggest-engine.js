@@ -53,7 +53,7 @@ globalThis.AtriumRouteSuggestEngine = (() => {
     const opts = {project: o.project, revision: o.revision};
     if (o.rules !== undefined) opts.rules = o.rules;
     if (o.holes !== undefined) opts.holes = !!o.holes;
-    else if (o.rules) opts.holes = !!o.rules.holes;
+    else if (o.rules && typeof o.rules.holes === "boolean") opts.holes = o.rules.holes;
     return R.world(board, defs, opts);
   }
 
@@ -435,8 +435,7 @@ globalThis.AtriumRouteSuggestEngine = (() => {
         const sp = spanFor(v.a, v.b).sp;
         v.at = [C.round6(v.at[0]), C.round6(v.at[1])];
         if (!C.viaFitsSpan(rules, net, via, v.at, sp) || !C.viaSpanClear(W, rules, netId, net, v.at, via, sp, false)) return null;
-        vout.push({x: v.at[0], y: v.at[1], diameter: via.diameter, drill: via.drill, ...(sp.fromLayer ? {fromLayer: sp.fromLayer, toLayer: sp.toLayer} : {}),
-          ...(sp.parts ? {parts: sp.parts} : {}), ...(sp.extra ? {extra: sp.extra} : {})});
+        vout.push(C.makeViaRecord(v.at, via, sp));
       }
       return describe({kind, label, legs: out, vias: vout, modify: [], corner});
     };

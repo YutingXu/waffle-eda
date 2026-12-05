@@ -948,6 +948,33 @@ test("HDI microvia preview uses effective diameter/drill, back() restores st.wid
   } finally { globalThis.AtriumRules = savedR; }
 });
 
+test("diffPairOpts: router rule overrides do not drop declared diffPairs in pairs() or dragSession()", () => {
+  const {appFile} = require("../support/app-source-paths.cjs");
+  require(appFile("rules.js"));
+  require(appFile("drag-reroute.js"));
+  const R = globalThis.AtriumRules, DR = globalThis.AtriumDragReroute;
+  const set = R.create();
+  set.diffPairs = [{name:"MY_PAIR", positive:"SIG_ALPHA", negative:"SIG_BETA"}];
+  const defs = new Map([["fp", {id:"fp", footprint:{pads:[
+    {number:"1", x:0, y:-.5, w:.5, h:.5, shape:"round", layer:"Top"},
+    {number:"2", x:0, y:.5, w:.5, h:.5, shape:"round", layer:"Top"}
+  ]}}]]);
+  const board = {
+    kind:"pcb", outline:[[-5, -5], [20, -5], [20, 5], [-5, 5]], rules:R.normalize(set),
+    items:[
+      {id:"u1", kind:"part", designator:"U1", def:"fp", x:0, y:0, layer:"Top", pinNets:{"1":"SIG_ALPHA", "2":"SIG_BETA"}},
+      {id:"p1", kind:"pad", x:12, y:-.5, w:.5, h:.5, shape:"round", layer:"Top", net:"SIG_ALPHA"},
+      {id:"p2", kind:"pad", x:12, y:.5, w:.5, h:.5, shape:"round", layer:"Top", net:"SIG_BETA"},
+      {id:"t1", kind:"track", points:[[0, -.5], [12, -.5]], width:.2, layer:"Top", net:"SIG_ALPHA"},
+      {id:"t2", kind:"track", points:[[0, .5], [12, .5]], width:.2, layer:"Top", net:"SIG_BETA"}
+    ]
+  };
+  assert.ok(DP.pairs(board, {rules:{clearance:.2}}).some(p => p.name === "MY_PAIR"), "DP.pairs preserves declared board.rules.diffPairs under router override");
+  const ds = DR.dragSession(board, defs, ["u1"], {rules:{clearance:.2}});
+  assert.equal(ds.state.pairs, 1, "dragSession preserves declared pair under router rule override");
+  ds.cancel();
+});
+
 let failed = 0;
 for (const c of cases) {
   try { c.run(); console.log("PASS " + c.name); }

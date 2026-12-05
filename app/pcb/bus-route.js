@@ -53,7 +53,7 @@ globalThis.AtriumBusRoute = (() => {
       const x = {name: p.name || pos, positive: pos, negative: neg};
       out.set(pos, x); out.set(neg, x);
     };
-    const dpOpts = {...(o?.project ? {project: o.project} : {}), ...(o?.rules && (o.rules.diffPairs || Array.isArray(o.rules.list)) ? {rules: o.rules} : {})};
+    const dpOpts = globalThis.AtriumRouter?.core?.diffPairOpts?.(o);
     const DP = globalThis.AtriumDiffPair, AR = globalThis.AtriumRules, NI = globalThis.AtriumNetIntent;
     if (DP?.pairs && board) {
       try {

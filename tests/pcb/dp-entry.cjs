@@ -238,6 +238,11 @@ test("padEntry honors real diffPairsRouting neckLength and impedance profile nec
   const rProfLong = DP.begin(bProfLong, new Map(), {net:"USB_P", layer:"Top", start:[0, -.5], autoShrink:false}).move([20, 0]);
   assert.equal(rProfLong.status, "ok", JSON.stringify(rProfLong.notes));
   assert.ok(rProfLong.reached && rProfLong.entry && rProfLong.entry.width < .35 - 1e-9, "impedance profile neck.maxLength=2.0 allows neck-down pad entry");
+
+  // 3. Impedance profile neck.maxLength=0 forbids neck-down (must not degenerate to Infinity).
+  const bZero = makeBoard({impedanceProfile:"d90"}, 0);
+  const rZero = DP.begin(bZero, new Map(), {net:"USB_P", layer:"Top", start:[0, -.5], autoShrink:false}).move([20, 0]);
+  assert.ok(!rZero.reached && !rZero.entry, "impedance profile neck.maxLength=0 forbids neck-down pad entry");
 });
 
 let failed = 0;

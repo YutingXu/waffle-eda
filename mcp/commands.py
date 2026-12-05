@@ -42,7 +42,7 @@ for _name, _spec in {
     "impedance": _mod("analysis/impedance"),
     "calculators": _mod("analysis/calculators", "preferred-values", "stackup", "impedance", "ipc2152", "generic-parts"),
     "autoplace": _mod("pcb/autoplace", "model", "rules", "dfa", "rooms", "connectivity", "pcb-appearance", "pcb-draw", "board-shape"),
-    "route-planner": _mod("pcb/route-planner", "autoplace", "autorouter", "fanout"),
+    "route-planner": _mod("pcb/route-planner", "autoplace", "autorouter", "fanout", "router"),
     "plane-planner": _mod("pcb/plane-planner", "autoplace", "stackup", "impedance", "calculators", "polygon-pour", "autorouter"),
     "dynamic-symbol": _mod("schematic/dynamic-symbol", "model", "library", "footprint-wizard"),
     "query": _mod("checks/query", "geometry", "model", "hierarchy", "component-classes"),

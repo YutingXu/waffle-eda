@@ -23,7 +23,7 @@ globalThis.AtriumDiffPair = (() => {
     const R = globalThis.AtriumRules;
     if (R && typeof R.diffPairs === "function") {
       try {
-        const ro = opts && (opts.project !== undefined || opts.rules !== undefined) ? {project:opts.project, rules:opts.rules} : undefined;
+        const ro = C.diffPairOpts ? C.diffPairOpts(opts) : (opts && (opts.project !== undefined || opts.rules !== undefined) ? {project:opts.project, rules:opts.rules} : undefined);
         for (const p of (ro ? R.diffPairs(board, ro) : R.diffPairs(board)) || []) {
           const pos = p.positive ?? p.p ?? p.netP ?? p.pos ?? p.plus, neg = p.negative ?? p.n ?? p.netN ?? p.neg ?? p.minus;
           if (pos && neg && !seen.has(pos) && !seen.has(neg)) { out.push({name:p.name || String(pos).replace(/[_+]?P?$/i, ""), positive:pos, negative:neg, source:"rules"}); seen.add(pos); seen.add(neg); }
@@ -552,7 +552,7 @@ globalThis.AtriumDiffPair = (() => {
       const cap = finite(st.maxUncoupled) && st.maxUncoupled > 0 ? Math.max(0, st.maxUncoupled - priorUn) : Math.max(2.5, 6 * pitch);
       if (cap <= 1e-9) return null;
       const lay = leg().layer, curDp = rules.diffPair(P, N, pair.name, lay);
-      const neckCap = finite(curDp.neck) && curDp.neck > 0 ? curDp.neck : Infinity;
+      const neckCap = finite(curDp.neck) && curDp.neck >= 0 ? curDp.neck : Infinity;
       const step = Math.max(0.05, pitch / 4), base = C.baseCorner(st.corner), stop = now() + 2 * st.moveMs + 8;
       const widths = [st.width, ...(finite(st.minWidth) && st.minWidth < st.width - 1e-9 ? [st.minWidth] : [])];
       let routes = 0;

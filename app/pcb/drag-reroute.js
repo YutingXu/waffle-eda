@@ -88,10 +88,12 @@ globalThis.AtriumDragReroute = (() => {
   // Diff pairs of a board (AtriumDiffPair.pairs scans every item): once per board revision.
   const pairCache = new WeakMap();
   function pairsCached(board, DP, revision, project, rules) {
+    const dpOpts = globalThis.AtriumRouter?.core?.diffPairOpts?.({project, rules});
+    const normProject = dpOpts?.project ?? null, normRules = dpOpts?.rules ?? null;
     const c = pairCache.get(board);
-    if (c && revision != null && c.revision === revision && c.items === board.items && c.project === project && c.rules === rules) return c.list;
-    const list = DP.pairs ? DP.pairs(board, {project, rules}) : [];
-    pairCache.set(board, {revision, items:board.items, project, rules, list});
+    if (c && revision != null && c.revision === revision && c.items === board.items && c.project === normProject && c.rules === normRules) return c.list;
+    const list = DP.pairs ? (dpOpts ? DP.pairs(board, dpOpts) : DP.pairs(board)) : [];
+    pairCache.set(board, {revision, items:board.items, project:normProject, rules:normRules, list});
     return list;
   }
   function dragSession(board, defs, partIds, o = {}) {

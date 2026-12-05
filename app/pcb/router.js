@@ -152,7 +152,7 @@ globalThis.AtriumRouter = (() => {
           const ovLo = Math.max(ptA.lo, ptB.lo), ovHi = Math.min(ptA.hi, ptB.hi);
           if (ovLo > ovHi) continue;
           const minD = sameNet ? Math.max(ptA.diameter, ptB.diameter)
-            : ptA.diameter / 2 + ptB.diameter / 2 + viaPairClearance(board, defs, rules, net, evNet, ptA, ptB, at);
+            : ptA.diameter / 2 + ptB.diameter / 2 + viaPairClearance(board, defs, rules, net, evNet, ptA, {...ptB, x:ev.x, y:ev.y}, at);
           if (d < minD - TOL) return false;
         }
       }
@@ -232,7 +232,7 @@ globalThis.AtriumRouter = (() => {
     const out = {};
     if (o.project !== undefined && o.project !== null) out.project = o.project;
     const r = o.rules;
-    if (r && typeof r === "object" && (Array.isArray(r.list) || Array.isArray(r.diffPairs))) out.rules = r;
+    if (r && typeof r === "object" && (Array.isArray(r.list) || Array.isArray(r.diffPairs) || r.version >= 2)) out.rules = r;
     return Object.keys(out).length ? out : undefined;
   };
   const ruleCache = new WeakMap();
@@ -3063,7 +3063,7 @@ globalThis.AtriumRouter = (() => {
     return [{points:pts.filter((p, i) => !i || dist(p, pts[i - 1]) > 1e-9), width:rw}];
   }
 
-  const core = {routeHeap, viaParts, viaFitsSpan, viaSpanClear, viaPairClearance, viaClearsOwnVias, makeViaRecord, viaItems, shadowBoard, routingLayers, rasterViaLayers,
+  const core = {routeHeap, viaParts, viaFitsSpan, viaSpanClear, viaPairClearance, viaClearsOwnVias, makeViaRecord, viaItems, shadowBoard, diffPairOpts, routingLayers, rasterViaLayers,
     layerIndex, layerName, rulesFor, worldFor, buildWorld, makeContext, walkaround, optimize, shove, connector, fillet, simplify, pathLength, pt2,
     snapDirection, offsetPolyline, junctionClear, isArcTrack, sceneOverlays, sceneModifications, cycleWidthPreset, cycleViaPreset,
     pathHit, pathClear, segmentHit, segSeg2, truncate, candidates, fdist, required, isOrthogonal, makeContextFor:makeContext, baseCorner, hasArc, sameNetAt, viaSpan, viaClear, boundaries, insideOutline, isOctilinear, round6, trackPoints, NONET, MODES, CORNERS, MODE_NAMES, CORNER_NAMES};
