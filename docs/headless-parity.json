@@ -3002,6 +3002,46 @@
    "target": "export_idx"
   },
   {
+   "action": "export-kicad-mod",
+   "commands": [
+    "export-kicad-mod"
+   ],
+   "labels": [
+    "KiCad Footprint Library (.kicad_mod)\u2026",
+    "Export KiCad footprint library (.kicad_mod)\u2026"
+   ],
+   "menus": [
+    "file"
+   ],
+   "sources": [
+    "index.html",
+    "packages/import-export-kicad/kicad-library-ui.js registerAction",
+    "shell/commands-keymap/keymap.js"
+   ],
+   "status": "tool",
+   "target": "export_design"
+  },
+  {
+   "action": "export-kicad-sym",
+   "commands": [
+    "export-kicad-sym"
+   ],
+   "labels": [
+    "KiCad Symbol Library (.kicad_sym)\u2026",
+    "Export KiCad symbol library (.kicad_sym)\u2026"
+   ],
+   "menus": [
+    "file"
+   ],
+   "sources": [
+    "index.html",
+    "packages/import-export-kicad/kicad-library-ui.js registerAction",
+    "shell/commands-keymap/keymap.js"
+   ],
+   "status": "tool",
+   "target": "export_design"
+  },
+  {
    "action": "export-netlist-csv",
    "commands": [],
    "labels": [
@@ -10813,10 +10853,10 @@
  ],
  "summary": {
   "command": 128,
-  "headless": 291,
+  "headless": 293,
   "interactive": 321,
   "missing": 0,
-  "tool": 163,
-  "total": 612
+  "tool": 165,
+  "total": 614
  }
 }

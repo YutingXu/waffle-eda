@@ -14,6 +14,8 @@ globalThis.WaffleERC = (() => {
       help:"A component designator is empty or still contains '?'."},
     {id:"missingFootprint", group:"Components", name:"Components without a footprint", level:"Warning",
       help:"The component has no footprint model and no linked board component."},
+    {id:"obsoletePart", group:"Components", name:"Obsolete components", level:"Warning",
+      help:"A placed component's library definition is marked obsolete."},
     {id:"floatingInputs", group:"Nets", name:"Floating input pins", level:"Error",
       help:"An input pin is not connected to anything."},
     {id:"unconnectedPins", group:"Nets", name:"Unconnected pins", level:"Warning",
@@ -449,6 +451,9 @@ globalThis.WaffleERC = (() => {
       const d = defs.get(p.i.def);
       if (!d?.footprint && !String(d?.footprintName || "").trim() && !onBoard(p))
         report("missingFootprint", p.doc, "Component " + p.i.ref + " " + (d?.name || "") + " has no footprint", p.i);
+      const life = globalThis.WaffleLibraryStore?.lifecycleOf ? WaffleLibraryStore.lifecycleOf(d) : String(d?.state || "").trim().toLowerCase();
+      if (life === "obsolete")
+        report("obsoletePart", p.doc, "Component " + p.i.ref + " (" + (d?.name || p.i.def) + ") uses an obsolete library definition", p.i);
     }
     for (const board of boards) {
       const placed = boardParts.filter(p => p.doc === board);

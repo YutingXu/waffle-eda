@@ -53,10 +53,10 @@ globalThis.WaffleECO = (() => {
         if((boardRefs.get(sp.ref.toUpperCase())||[]).some(i=>i.id!==bp.id))issues.add(sp.ref+" is already in use on the board. Review related renames together.");
       }
       add("value",bp.value,sp.value);
-      const pins=pinTable(sd),pads=padTable(bd?.footprint),padOwner=new Map();
+      const pins=pinTable(sd),pads=padTable(A.resolveFootprint(bd,bp)),padOwner=new Map();
       for(const [number,pinGroup] of pins){
         if(pinGroup.length!==1){issues.add(sp.ref+" pin "+number+" is ambiguous.");continue;}
-        for(const padNum of padsFor(sd,number)){
+        for(const padNum of padsFor(sd,number,sp)){
           if(!pads.has(padNum))issues.add(sp.ref+" pin "+number+" has no matching footprint pad"+(padNum!==number?" "+padNum:"")+".");
           else padOwner.set(padNum,{pinNum:number,pin:pinGroup[0]});
         }
@@ -147,7 +147,7 @@ globalThis.WaffleECO = (() => {
   const unitOf=p=>A.unitOf(p)||1;
   const gateName=u=>u<=26?String.fromCharCode(64+u):"#"+u;
   const fail=m=>{throw Error(m);};
-  const wanted=d=>String(d?.footprintName||d?.footprint?.name||"").trim();
+  const wanted=(d,item)=>String(item?.footprintName||d?.activeFootprint||d?.footprintName||d?.footprint?.name||"").trim();
   const changeId=(action,...keys)=>JSON.stringify([action,...keys.map(k=>k??"")]);
   const GROUP_OF={link:"Link Components",addComponent:"Add Components",removeComponent:"Remove Components",ref:"Change Components",
     value:"Change Components",footprint:"Change Components",param:"Change Components",addNet:"Add Nets",renameNet:"Rename Nets",
@@ -160,17 +160,25 @@ globalThis.WaffleECO = (() => {
   const SCH_PLANNERS=[];
   function extendSch(action,{group,label,run,plan}){GROUP_OF[action]=group;if(!GROUPS.includes(group))GROUPS.push(group);if(!RUN_ORDER.includes(action))RUN_ORDER.push(action);ACTION_LABEL[action]=label;SCH[action]=run;if(plan&&!SCH_PLANNERS.includes(plan))SCH_PLANNERS.push(plan);}
   function groupInto(map,k,v){if(!map.has(k))map.set(k,[]);map.get(k).push(v);}
-  function footprintDef(project,sd){
-    if(sd?.footprint)return sd;
-    const w=up(wanted(sd));if(!w)return null;
-    return project.library.find(d=>d.footprint&&up(d.footprint.name)===w)||null;
+  function footprintDef(project,sd,fpName){
+    const w=up(fpName||wanted(sd));
+    if(sd){
+      if(w&&A.footprintsOf(sd).some(f=>up(f.name)===w))return sd;
+      if(!fpName&&sd.footprint)return sd;
+    }
+    if(!w)return sd?.footprint?sd:null;
+    return project.library.find(d=>!d.mirrorOf&&A.footprintsOf(d).some(f=>up(f.name)===w))||(sd?.footprint?sd:null);
   }
-  const padsFor=(def,pinNum)=>A.padsForPin?A.padsForPin(def,pinNum):[String(pinNum??"")];
+  const padsFor=(def,pinNum,item)=>A.padsForPin?A.padsForPin(def,pinNum,item):[String(pinNum??"")];
   function pinTable(sd){
-    const m=new Map(),list=sd?.symbol?.pins||[];
+    const m=new Map(),list=sd?.symbol?.pins||[],seen=new Set();
+    const modeOf=p=>A.itemDisplayMode?A.itemDisplayMode(p):(Number.isInteger(p.displayMode)&&p.displayMode>=0?p.displayMode:(p.alt===true?1:p.alt===false?0:null));
     for(const p of list){
       if(p.number===""||p.number==null)continue;
-      if(p.alt===true&&list.some(q=>q!==p&&!q.alt&&String(q.number)===String(p.number)&&(q.part||0)===(p.part||0)))continue;
+      const dm=modeOf(p),k=(p.part||0)+"\0"+String(p.number);
+      if(dm!=null&&dm>0&&list.some(q=>{if(q===p||String(q.number)!==String(p.number)||(q.part||0)!==(p.part||0))return false;const qm=modeOf(q);return qm==null||qm<dm;}))continue;
+      if(dm!=null&&dm>0&&seen.has(k))continue;
+      seen.add(k);
       groupInto(m,String(p.number),p);
     }
     return m;
@@ -249,14 +257,19 @@ globalThis.WaffleECO = (() => {
           issues.add("Duplicate schematic designator "+p.ref+".");duplicateRefs.add(key);
           key=JSON.stringify([key,p.id,p.mcInstance?.id||""]);c=null;
         }
-        if(!c){c={key,ref:p.ref.trim(),def:p.def,value:p.value??"",parameters:p.parameters||null,gates:[],inScope:false};comps.set(key,c);}
-        else if((p.value??"")!==c.value)issues.add("The gates of "+c.ref+" have different comments ("+c.value+", "+(p.value??"")+").");
+        if(!c){c={key,ref:p.ref.trim(),def:p.def,value:p.value??"",footprintName:p.footprintName||"",parameters:p.parameters||null,gates:[],inScope:false};comps.set(key,c);}
+        else{
+          if((p.value??"")!==c.value)issues.add("The gates of "+c.ref+" have different comments ("+c.value+", "+(p.value??"")+").");
+          if(up(p.footprintName||"")!==up(c.footprintName||""))issues.add("The gates of "+c.ref+" have different footprints ("+(c.footprintName||"(default)")+", "+(p.footprintName||"(default)")+").");
+        }
         if(scoped)c.inScope=true;
         c.gates.push({p,sheet,graph:(p.mcInstance&&hier?.byInstance.get(p.mcInstance.id))||g.graph,bad:g.bad,stored:g.stored});
       }
     }
     for(const c of comps.values()){
-      c.sd=defs.get(c.def);c.fd=footprintDef(project,c.sd);c.sheet=(c.gates.find(g=>inScope.has(g.sheet.id))||c.gates[0]).sheet;
+      c.sd=defs.get(c.def);c.fd=footprintDef(project,c.sd,c.footprintName);
+      c.fp=c.fd?A.resolveFootprint(c.fd,c.footprintName?{footprintName:c.footprintName}:null):null;
+      c.sheet=(c.gates.find(g=>inScope.has(g.sheet.id))||c.gates[0]).sheet;
       c.links=[...new Set(c.gates.map(g=>g.p.link).filter(Boolean))];
       // A pin's net comes from whichever placed gate owns it (shared pins: the first gate that names one).
       c.net=n=>{for(const g of c.gates){const v=g.graph.byPin.get(g.p.id+"/"+n)||(g.stored&&g.p.pinNets?.[n]);if(v)return {net:v,bad:!!g.bad?.has(v)};}return {net:"",bad:false};};
@@ -276,9 +289,9 @@ globalThis.WaffleECO = (() => {
       bySource.set(c.sourceKey,c);
       left.push(C.describe(p,c.sd,{key:c.sourceKey,ids:c.gates.map(g=>g.p.id),links:c.links,unit:1,sheet:g.sheet.id,
         channel,room:up(p.mcInstance?.suffix?.slice(1)||g.sheet.name),plane:g.sheet.id,
-        footprint:up(c.fd?.footprint?.name||wanted(c.sd)),pins(){
+        footprint:up(c.fp?.name||wanted(c.sd,c)),pins(){
           const m=new Map();
-          for(const n of pinTable(c.sd).keys()){const r=c.net(n);if(r.net&&!r.bad)for(const padNum of padsFor(c.sd,n))m.set(padNum,r.net);}
+          for(const n of pinTable(c.sd).keys()){const r=c.net(n);if(r.net&&!r.bad)for(const padNum of padsFor(c.sd,n,c))m.set(padNum,r.net);}
           return m;
         }}));
     }
@@ -357,7 +370,7 @@ globalThis.WaffleECO = (() => {
       if((++tick&127)===0)yield;
       const p=byTarget.get(id),pick=targetPicks.get(id),signature=stamp(targetRecords.get(id));
       const assigned=taken.has(id),waiting=waitingTargets.has(id);
-      const row={target:id,ref:p.ref,at:[p.x,p.y],value:p.value||"",footprint:defs.get(p.def)?.footprint?.name||"",locked:!!p.locked,stamp:signature,assigned,waiting};
+      const row={target:id,ref:p.ref,at:[p.x,p.y],value:p.value||"",footprint:A.resolveFootprint(defs.get(p.def),p)?.name||"",locked:!!p.locked,stamp:signature,assigned,waiting};
       if(!assigned&&!waiting){
         if(p.locked||opts.direction==="sch")row.choice="keep";
         else if(pick?.stamp===signature&&["keep","remove"].includes(pick.action))row.choice=pick.action;
@@ -432,7 +445,7 @@ globalThis.WaffleECO = (() => {
   // Relative layout of one cluster: schematic positions scaled to the footprints, then each part
   // (largest first) takes the free spot nearest its scaled position. Returns sizes and offsets.
   function packCluster(entries){
-    const items=entries.map(e=>{const g=e.comp.gates.find(x=>x.sheet.id===e.comp.sheet.id)||e.comp.gates[0],b=footprintBox(e.comp.fd.footprint);
+    const items=entries.map(e=>{const g=e.comp.gates.find(x=>x.sheet.id===e.comp.sheet.id)||e.comp.gates[0],b=footprintBox(e.comp.fp||e.comp.fd.footprint);
       return {e,b,w:b[2]-b[0]+GAP,h:b[3]-b[1]+GAP,sx:+g.p.x||0,sy:+g.p.y||0};});
     const area=items.reduce((s,q)=>s+q.w*q.h,0),sb=A.bounds(items.map(q=>[q.sx,q.sy])),sw=Math.max(sb[2]-sb[0],1),sh=Math.max(sb[3]-sb[1],1);
     const k=Math.max(0.03,Math.min(1,Math.sqrt(area*2.2/(sw*sh))));
@@ -497,7 +510,7 @@ globalThis.WaffleECO = (() => {
       const pins=pinTable(c.sd),table=padTable(fp),padOwner=new Map();
       for(const [n,group] of pins){
         if(group.length!==1){issues.add(c.ref+" pin "+n+" is ambiguous.");continue;}
-        for(const padNum of padsFor(c.sd,n)){
+        for(const padNum of padsFor(c.sd,n,c)){
           if(!table.has(padNum))issues.add(c.ref+" pin "+n+" has no matching footprint pad"+(padNum!==n?" "+padNum:"")+".");
           else padOwner.set(padNum,{pinNum:n,pin:group[0]});
         }
@@ -515,26 +528,32 @@ globalThis.WaffleECO = (() => {
     }
     for(const c of [...cx.comps.values()].filter(c=>!c.skip&&c.inScope).sort((a,b)=>cmp(a.ref,b.ref))){
       const m=cx.matched.get(c.key),base={sheet:c.sheet.id,sheetName:c.sheet.name,component:c.ref,sourceIds:c.gates.map(g=>g.p.id),document:board.name};
-      if(!c.fd){
-        issues.add(c.sheet.name+" / "+c.ref+(wanted(c.sd)?" needs footprint "+wanted(c.sd)+", which is not in the project library.":" has no footprint."));
+      if(!c.fd||!c.fp){
+        issues.add(c.sheet.name+" / "+c.ref+(wanted(c.sd,c)?" needs footprint "+wanted(c.sd,c)+", which is not in the project library.":" has no footprint."));
         if(!m)continue;
       }
       if(!m){
-        const partId=A.id(),ch=add({...base,action:"addComponent",id:changeId("addComponent",c.key),object:c.ref,before:"",after:c.fd.footprint.name,
-          def:c.fd.id,value:c.value,link:c.preferredLink,partId,at:[0,0],angle:0});
+        const partId=A.id(),overrideFp=c.fd.footprint&&up(c.fp.name)!==up(c.fd.footprint.name)?c.fp.name:null;
+        const ch=add({...base,action:"addComponent",id:changeId("addComponent",c.key),object:c.ref,before:"",after:c.fp.name,
+          def:c.fd.id,value:c.value,link:c.preferredLink,partId,at:[0,0],angle:0,...(overrideFp?{footprintName:overrideFp}:{})});
         if(c.parameters&&Object.keys(c.parameters).length)ch.parameters={...c.parameters};
         fresh.push({change:ch,comp:c});
-        pads(c,null,c.fd.footprint,ch.id,partId,null);
+        pads(c,null,c.fp,ch.id,partId,null);
         continue;
       }
       const bp=m.bp,bd=defs.get(bp.def),t={...base,targetId:bp.id};
       addLink(c,bp,t,add);
       if(c.ref!==bp.ref)add({...t,action:"ref",id:changeId("ref",bp.id),object:bp.ref,before:bp.ref,after:c.ref});
       if(c.value!==(bp.value??""))add({...t,action:"value",id:changeId("value",bp.id),object:c.ref,before:bp.value??"",after:c.value});
-      let fp=bd?.footprint,fpId=null;
-      if(c.fd&&fp&&up(c.fd.footprint.name)!==up(fp.name)){
+      let fp=A.resolveFootprint(bd,bp),fpId=null;
+      if(c.fd&&c.fp&&fp&&up(c.fp.name)!==up(fp.name)){
         if(bp.locked)issues.add(board.name+" / "+bp.ref+" is locked; its footprint stays "+fp.name+".");
-        else{fpId=add({...t,action:"footprint",id:changeId("footprint",bp.id),object:c.ref,before:fp.name,after:c.fd.footprint.name,beforeDef:bp.def,def:c.fd.id}).id;fp=c.fd.footprint;}
+        else{
+          const nextFpName=c.fd.footprint&&up(c.fp.name)!==up(c.fd.footprint.name)?c.fp.name:null;
+          fpId=add({...t,action:"footprint",id:changeId("footprint",bp.id),object:c.ref,before:fp.name,after:c.fp.name,beforeDef:bp.def,def:c.fd.id,
+            beforeFootprintName:bp.footprintName??null,footprintName:nextFpName}).id;
+          fp=c.fp;
+        }
       }
       const sp=c.parameters||{},bpp=bp.parameters||{};
       for(const k of Object.keys(sp).sort(cmp)){
@@ -551,7 +570,7 @@ globalThis.WaffleECO = (() => {
       if(i.kind==="part"){
         const seen=new Set();
         for(const [n,v] of Object.entries(i.pinNets||{})){if(v)entry(v).pads.push(i.id+"/"+n);seen.add(n);}
-        for(const p of defs.get(i.def)?.footprint?.pads||[])if(!seen.has(String(p.number))&&p.net)entry(p.net).pads.push(i.id+"/"+p.number);
+        for(const p of A.resolveFootprint(defs.get(i.def),i)?.pads||[])if(!seen.has(String(p.number))&&p.net)entry(p.net).pads.push(i.id+"/"+p.number);
       }else if(typeof i.net==="string"&&i.net)entry(i.net).copper++;
     }
     // Pads whose schematic pin was compared. Only nets whose every pad was compared may be
@@ -665,12 +684,22 @@ globalThis.WaffleECO = (() => {
         }else issues.add("The board designators of "+before+" do not share one designator under the project's channel naming scheme.");
       }
       if(consistent(p=>p.value??"","comment")&&(bp.value??"")!==c.value)add({...t,action:"value",id:changeId("value",c.key),object:c.ref,before:c.value,after:bp.value??""});
-      if(consistent(p=>up(defs.get(p.def)?.footprint?.name),"footprint")&&bd?.footprint&&up(bd.footprint.name)!==up(wanted(c.sd))){
-        const pinKey=def=>[...pinTable(def).keys()].flatMap(n=>padsFor(def,n)).sort(cmp).join();
-        const pins=pinKey(c.sd),compatible=bd.symbol&&!bd.mirrorOf&&pinKey(bd)===pins&&JSON.stringify(c.sd?.pinMap||null)===JSON.stringify(bd.pinMap||null);
-        const name=(c.sd?.name||"Component")+" ("+bd.footprint.name+")",reuse=project.library.find(d=>d.name===name&&d.symbol&&up(d.footprint?.name)===up(bd.footprint.name));
-        add({...t,action:"footprint",id:changeId("footprint",c.key),object:c.ref,before:wanted(c.sd)||"(none)",after:bd.footprint.name,beforeDef:c.def,
-          def:compatible?bd.id:reuse?reuse.id:A.id(),...(compatible||reuse?{}:{cloneOf:c.def,boardDef:bd.mirrorOf||bd.id,name})});
+      const bfp=A.resolveFootprint(bd,bp),wantSchFp=wanted(c.sd,c);
+      if(consistent(p=>up(A.resolveFootprint(defs.get(p.def),p)?.name),"footprint")&&bfp&&up(bfp.name)!==up(wantSchFp)){
+        const ownAlt=c.sd&&A.footprintsOf(c.sd).find(f=>up(f.name)===up(bfp.name));
+        if(ownAlt){
+          const nextFpName=c.sd.footprint&&up(ownAlt.name)!==up(c.sd.footprint.name)?ownAlt.name:null;
+          add({...t,action:"footprint",id:changeId("footprint",c.key),object:c.ref,before:wantSchFp||"(none)",after:ownAlt.name,beforeDef:c.def,
+            def:c.def,beforeFootprintName:c.footprintName||null,footprintName:nextFpName});
+        }else{
+          const pinKey=def=>[...pinTable(def).keys()].flatMap(n=>padsFor(def,n)).sort(cmp).join();
+          const pins=pinKey(c.sd),compatible=bd.symbol&&!bd.mirrorOf&&pinKey(bd)===pins&&JSON.stringify(c.sd?.pinMap||null)===JSON.stringify(bd.pinMap||null);
+          const name=(c.sd?.name||"Component")+" ("+bfp.name+")",reuse=project.library.find(d=>d.name===name&&d.symbol&&up(d.footprint?.name)===up(bfp.name));
+          add({...t,action:"footprint",id:changeId("footprint",c.key),object:c.ref,before:wantSchFp||"(none)",after:bfp.name,beforeDef:c.def,
+            def:compatible?bd.id:reuse?reuse.id:A.id(),beforeFootprintName:c.footprintName||null,
+            footprintName:compatible&&bd.footprint&&up(bfp.name)!==up(bd.footprint.name)?bfp.name:null,
+            ...(compatible||reuse?{}:{cloneOf:c.def,boardDef:bd.mirrorOf||bd.id,boardFootprint:bfp.name,name})});
+        }
       }
       const bpp=bp.parameters||{},sp=c.parameters||{};
       const keys=group?new Set(group.flatMap(x=>Object.keys(cx.matched.get(x.key)?.bp.parameters||{}))):Object.keys(bpp);
@@ -732,7 +761,7 @@ globalThis.WaffleECO = (() => {
     for(const c of cx.comps.values()){
       const m=cx.matched.get(c.key);if(!m)continue;
       if(c.links.includes(m.bp.link)||m.how==="id"||m.how==="source")locations[m.bp.id]=c.location;
-      const bp=m.bp,bd=cx.defs.get(bp.def),s=[c.ref,c.value,c.fd?.footprint?.name||wanted(c.sd)],d=[bp.ref,bp.value??"",bd?.footprint?.name||""];
+      const bp=m.bp,bd=cx.defs.get(bp.def),s=[c.ref,c.value,c.fp?.name||wanted(c.sd,c)],d=[bp.ref,bp.value??"",A.resolveFootprint(bd,bp)?.name||""];
       const next=(base[bp.id]||[null,null,null]).slice(0,3);
       for(let i=0;i<3;i++)if(i===1?s[i]===d[i]:up(s[i])===up(d[i]))next[i]=d[i];
       if(next.some(v=>v!=null))base[bp.id]=next;
@@ -790,7 +819,7 @@ globalThis.WaffleECO = (() => {
   }
   function libDef(env,id){return env.lib.get(id)||env.project.library.find(d=>d.id===id);}
   function flush(env){if(env.removed.size){env.board.items=env.board.items.filter(i=>!env.removed.has(i.id));env.removed.clear();}}
-  const padNetOf=(env,part,pin)=>own(part.pinNets,pin)?part.pinNets[pin]:((libDef(env,part.def)?.footprint?.pads||[]).find(p=>String(p.number)===pin)?.net||"");
+  const padNetOf=(env,part,pin)=>own(part.pinNets,pin)?part.pinNets[pin]:((A.resolveFootprint(libDef(env,part.def),part)?.pads||[]).find(p=>String(p.number)===pin)?.net||"");
   // net -> [{item}] for copper and [{item,pin}] for pads, built once; entries are re-checked on use.
   function netIndex(env){
     if(env.index)return env.index;
@@ -800,7 +829,7 @@ globalThis.WaffleECO = (() => {
       if(i.kind==="part"){
         const seen=new Set();
         for(const [k,v] of Object.entries(i.pinNets||{})){put(v,{item:i,pin:k});seen.add(k);}
-        for(const p of libDef(env,i.def)?.footprint?.pads||[]){const k=String(p.number);if(!seen.has(k)&&p.net){put(p.net,{item:i,pin:k});seen.add(k);}}
+        for(const p of A.resolveFootprint(libDef(env,i.def),i)?.pads||[]){const k=String(p.number);if(!seen.has(k)&&p.net){put(p.net,{item:i,pin:k});seen.add(k);}}
       }else if(typeof i.net==="string")put(i.net,{item:i});
     }
     return env.index=idx;
@@ -851,7 +880,11 @@ globalThis.WaffleECO = (() => {
     value(env,c){const bp=boardPart(env,c.targetId);expect((bp.value??"")===c.before);bp.value=c.after;},
     footprint(env,c){
       const bp=boardPart(env,c.targetId);let d=libDef(env,c.def);
-      expect(bp.def===c.beforeDef);expect(!bp.locked,"The footprint is locked.");expect(d?.footprint,"Footprint "+c.after+" is not in the library.");
+      expect(bp.def===c.beforeDef);
+      if(c.beforeFootprintName!==undefined)expect((bp.footprintName??null)===c.beforeFootprintName);
+      expect(!bp.locked,"The footprint is locked.");
+      const targetFp=A.resolveFootprint(d,c.footprintName?{footprintName:c.footprintName}:null);
+      expect(targetFp,"Footprint "+c.after+" is not in the library.");
       let note="";
       // A bottom-side part takes the mirrored definition of the new footprint (pcb-edit.js).
       if(bp.layer==="Bottom"){
@@ -859,8 +892,10 @@ globalThis.WaffleECO = (() => {
         if(E2?.counterpart){d=E2.counterpart(env.project,d,null,{inner:E2.innerCount?.(env.board,env.lib)});env.lib.set(d.id,d);note="Mirrored for the bottom side";}
         else note="Placed with the top-side footprint; flip it twice to mirror it.";
       }
-      const keep=new Set(d.footprint.pads.map(p=>String(p.number)));
       bp.def=d.id;
+      if(c.footprintName)bp.footprintName=c.footprintName;else delete bp.footprintName;
+      const resolved=A.resolveFootprint(d,bp);
+      const keep=new Set((resolved?.pads||[]).map(p=>String(p.number)));
       if(bp.pinNets)bp.pinNets=Object.fromEntries(Object.entries(bp.pinNets).filter(([k])=>keep.has(k)));
       return note;
     },
@@ -871,8 +906,8 @@ globalThis.WaffleECO = (() => {
     },
     addComponent(env,c){
       expect(!env.parts.has(c.partId),"This component was already added.");
-      const d=libDef(env,c.def);expect(d?.footprint,"Footprint "+c.after+" is not in the library.");
-      const gates=schParts(env,c.sourceIds),item={id:c.partId,kind:"part",def:c.def,ref:c.object,value:c.value??"",link:c.link,x:c.at[0],y:c.at[1],angle:c.angle||0,pinNets:{}};
+      const d=libDef(env,c.def);expect(A.resolveFootprint(d,c.footprintName?{footprintName:c.footprintName}:null),"Footprint "+c.after+" is not in the library.");
+      const gates=schParts(env,c.sourceIds),item={id:c.partId,kind:"part",def:c.def,ref:c.object,value:c.value??"",link:c.link,x:c.at[0],y:c.at[1],angle:c.angle||0,pinNets:{},...(c.footprintName?{footprintName:c.footprintName}:{})};
       if(c.parameters)item.parameters={...c.parameters};
       env.board.items.push(item);env.parts.set(item.id,item);
       for(const g of gates)setSchLink(env,g,c.link);
@@ -890,7 +925,7 @@ globalThis.WaffleECO = (() => {
       return n+" object"+(n===1?"":"s")+" renamed";
     },
     padNet(env,c){
-      const bp=boardPart(env,c.targetId),pads=(libDef(env,bp.def)?.footprint?.pads||[]).filter(p=>String(p.number)===c.pin);
+      const bp=boardPart(env,c.targetId),pads=(A.resolveFootprint(libDef(env,bp.def),bp)?.pads||[]).filter(p=>String(p.number)===c.pin);
       expect(pads.length,"Pad "+c.pin+" is not on the footprint.");
       expect(padNetOf(env,bp,c.pin)===c.before);
       bp.pinNets={...bp.pinNets,[c.pin]:c.after};
@@ -936,15 +971,20 @@ globalThis.WaffleECO = (() => {
     },
     footprint(env,c){
       const g=schParts(env,c.sourceIds);expect(g.every(p=>p.def===c.beforeDef));
+      if(c.beforeFootprintName!==undefined)expect(g.every(p=>(p.footprintName||null)===c.beforeFootprintName));
       let d=libDef(env,c.def);
       if(!d){
-        const base=libDef(env,c.cloneOf),fp=libDef(env,c.boardDef)?.footprint;
+        const base=libDef(env,c.cloneOf),bd=libDef(env,c.boardDef),fp=A.resolveFootprint(bd,c.boardFootprint?{footprintName:c.boardFootprint}:null);
         expect(base?.symbol&&fp,"The component or footprint is no longer in the library.");
         d={...JSON.parse(JSON.stringify(base)),id:c.def,name:c.name,footprint:JSON.parse(JSON.stringify(fp)),footprintName:fp.name};
+        delete d.footprints;delete d.activeFootprint;
         delete d.mirrorOf;delete d.mirrorSig;env.project.library.push(d);env.lib.set(d.id,d);
       }
       expect(d.symbol,"The new definition has no symbol.");
-      for(const p of g)p.def=d.id;
+      for(const p of g){
+        p.def=d.id;
+        if(c.footprintName!==undefined){if(c.footprintName)p.footprintName=c.footprintName;else delete p.footprintName;}
+      }
       return c.cloneOf?"New library entry "+c.name:"";
     }
   };
@@ -1198,7 +1238,7 @@ globalThis.WaffleECO = (() => {
   const hostCtx=H=>({currentProject:()=>H.project(),project:H.project(),doc:H.doc(),edit:H.edit,info:H.info,
     pickFile:(accept,opts)=>globalThis.WaffleIO?.pickFile?.(accept,opts),exportFile:(name,text)=>globalThis.WaffleIO?.exportFile?.(name,text)});
   function itemBox(item,def,kind){
-    const g=A.geometries(def,kind);if(!g)return null;
+    const g=A.geometries(def,kind,item);if(!g)return null;
     const pts=A.symbolPoints(g).map(p=>A.world(p,item));
     return A.bounds(pts.length?pts:[[item.x,item.y]]);
   }

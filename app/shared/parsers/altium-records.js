@@ -208,6 +208,29 @@ globalThis.WaffleAltiumRecords = (() => {
   function readShortString(bytes) {
     return bytes && bytes.length ? cp1252.decode(bytes.subarray(1, 1 + Math.min(bytes[0], bytes.length - 1))) : "";
   }
+  // Parse and format Altium SWAPIDPART ("GROUP¦&¦SEQUENCE", where "¦" U+00A6 or "Ž" 0x8E
+  // escapes "|" in text records, and "|" is used directly in binary SchLib TPin records).
+  // An empty or "0" group means the pin belongs to no part-swap group.
+  const SWAP_PART_SEP = /[\u00a6\u017d|]&[\u00a6\u017d|]/;
+  function parseSwapIdPart(raw) {
+    if (raw == null) return null;
+    const s = String(raw).trim();
+    if (!s) return null;
+    const [rawGroup = "", rawSeq = ""] = s.split(SWAP_PART_SEP);
+    const group = rawGroup.trim();
+    if (!group || group === "0") return null;
+    const rawS = rawSeq.trim();
+    const seq = rawS && rawS !== "0" ? rawS : "";
+    return {group, seq};
+  }
+  function formatSwapIdPart(group, seq, sep = "\u00a6") {
+    const g = group == null ? "" : cleanField(group).trim();
+    if (!g || g === "0") return "";
+    const rawQ = seq == null ? "" : cleanField(seq).trim();
+    const q = rawQ && rawQ !== "0" ? rawQ : "";
+    return g + sep + "&" + sep + q;
+  }
+
   // Bidirectional binary SchLib TPin (RECORD=2, flag=1) codec.
   function readBinaryPin(bytes) {
     const d = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -233,11 +256,18 @@ globalThis.WaffleAltiumRecords = (() => {
     r.NAME = string();
     r.DESIGNATOR = string();
     if (p < bytes.length) {
-      try { const sw = string(); if (sw && sw !== "0") r.SWAPIDPIN = sw; } catch { /* trailing optional fields */ }
+      try {
+        const swPin = string();
+        if (swPin && swPin !== "0") r.SWAPIDPIN = swPin;
+        if (p < bytes.length) {
+          const swPart = string();
+          if (parseSwapIdPart(swPart)) r.SWAPIDPART = swPart;
+        }
+      } catch { /* trailing optional fields */ }
     }
     return r;
   }
-  function writeBinaryPin({ownerPartId, displayMode, electrical, conglomerate, lengthDxp, xDxp, yDxp, color, name, designator, swapIdPin}) {
+  function writeBinaryPin({ownerPartId, displayMode, electrical, conglomerate, lengthDxp, xDxp, yDxp, color, name, designator, swapIdPin, swapIdPart}) {
     const head = new Uint8Array(12), hdv = new DataView(head.buffer);
     hdv.setInt32(0, 2, true);
     hdv.setInt16(5, ownerPartId, true);
@@ -252,7 +282,7 @@ globalThis.WaffleAltiumRecords = (() => {
     mdv.setInt16(7, Math.round(yDxp), true);
     mdv.setUint32(9, (color || 0) >>> 0, true);
     const empty = new Uint8Array([0]);
-    return concatBytes([head, descB, mid, shortStringBytes(name), shortStringBytes(designator), shortStringBytes(swapIdPin || ""), empty, empty]);
+    return concatBytes([head, descB, mid, shortStringBytes(name), shortStringBytes(designator), shortStringBytes(swapIdPin || ""), shortStringBytes(swapIdPart || ""), empty]);
   }
   // SchLib SectionKeys: text property record |KEYCOUNT=n|LIBREF0=...|SECTIONKEY0=...|.
   function schLibSectionKeys(pairs, report) {
@@ -443,14 +473,53 @@ globalThis.WaffleAltiumRecords = (() => {
     return null;
   }
 
+  const MODEL_TEXT_PREFIX = "waffle-b64:";
+  const B64_ABC = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  function bytesToB64(bytes) {
+    let out = "";
+    for (let i = 0; i < bytes.length; i += 3) {
+      const a = bytes[i], b = i + 1 < bytes.length ? bytes[i + 1] : 0, c = i + 2 < bytes.length ? bytes[i + 2] : 0;
+      const n = (a << 16) | (b << 8) | c;
+      out += B64_ABC[(n >>> 18) & 63] + B64_ABC[(n >>> 12) & 63]
+        + (i + 1 < bytes.length ? B64_ABC[(n >>> 6) & 63] : "=")
+        + (i + 2 < bytes.length ? B64_ABC[n & 63] : "=");
+    }
+    return out;
+  }
+  function b64ToBytes(str) {
+    const clean = str.replace(/[^A-Za-z0-9+/=]/g, "");
+    const out = [];
+    for (let i = 0; i < clean.length; i += 4) {
+      const c0 = B64_ABC.indexOf(clean[i]), c1 = B64_ABC.indexOf(clean[i + 1]);
+      const c2 = clean[i + 2] === "=" ? -1 : B64_ABC.indexOf(clean[i + 2]);
+      const c3 = clean[i + 3] === "=" ? -1 : B64_ABC.indexOf(clean[i + 3]);
+      if (c0 < 0 || c1 < 0) return null;
+      out.push((c0 << 2) | (c1 >>> 4));
+      if (c2 >= 0) out.push(((c1 & 15) << 4) | (c2 >>> 2));
+      if (c3 >= 0) out.push(((c2 & 3) << 6) | c3);
+    }
+    return new Uint8Array(out);
+  }
+  function encodeParamText(value) {
+    const s = String(value ?? "");
+    if (!/[\r\n|]/.test(s) && !s.startsWith(MODEL_TEXT_PREFIX)) return s;
+    return MODEL_TEXT_PREFIX + bytesToB64(utf8Enc.encode(s));
+  }
+  function decodeParamText(value) {
+    const s = String(value ?? "");
+    if (!s.startsWith(MODEL_TEXT_PREFIX)) return s;
+    const bytes = b64ToBytes(s.slice(MODEL_TEXT_PREFIX.length));
+    return bytes ? utf8.decode(bytes) : s;
+  }
+
   return Object.freeze({
     MIL, DXP, TICK,
     isCp1252Char, decodeCp1252, encodeCp1252, decodeUtf8Field,
     mod, n4, tickMM, ticks, mil, T, TRUE, dxp, dxpTicks, delphiFloat,
     frame, properties, propertyRecord, asciiPropertyRecord, decodeAsciiUtf8Line, textLine,
-    cleanField, record, encodeWideText, decodeWideText,
+    cleanField, record, encodeWideText, decodeWideText, encodeParamText, decodeParamText,
     concatBytes, u32Bytes, binaryFrame, textBlock, shortStringBytes, shortStringBlock, readShortString,
-    schLibSectionKeys, pcbLibSectionKeys, readBinaryPin, writeBinaryPin,
+    schLibSectionKeys, pcbLibSectionKeys, parseSwapIdPart, formatSwapIdPart, readBinaryPin, writeBinaryPin,
     uniqueId, guid,
     pcbLayerFromAltium, pcbLayerToName, pcbLayerToByte, pcbCopperCode, pcbCopperStackIndex,
     V7_LAYER_BY_BYTE, v7LayerId,

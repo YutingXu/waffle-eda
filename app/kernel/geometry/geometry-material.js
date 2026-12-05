@@ -57,7 +57,7 @@ globalThis.WaffleGeometryMaterial = (() => {
     for (const name of ["Outline", "Top mask", "Bottom mask", "Top paste", "Bottom paste", "Silk", "Bottom silk"]) add(name);
     for (const item of doc.items || []) {
       if (item.kind !== "part") { add(PCB.boardLayer(item)); continue; }
-      const footprint = PCB.readDefinition(defs, item.def, doc)?.footprint;
+      const footprint = PCB.readDefinition(defs, item.def, doc, item)?.footprint;
       for (const pad of footprint?.pads || []) add(PCB.padLayer(item, pad));
       for (const shape of footprint?.shapes || []) add(PCB.shapeLayer(item, shape));
       for (const label of PCB.sourceLabels(doc, item) || []) add(label.layer);
@@ -112,7 +112,7 @@ globalThis.WaffleGeometryMaterial = (() => {
     const emit = (pad, parent, member) => visitPad(pad, parent, keys, copper, member, defaults, bore, diagnose);
     if (item.kind === "pad" || item.kind === "via") emit(item, null, []);
     else if (item.kind === "part") {
-      const pads = pcb().readDefinition(defs, item.def, doc)?.footprint?.pads;
+      const pads = pcb().readDefinition(defs, item.def, doc, item)?.footprint?.pads;
       pads?.forEach((pad, i) => emit(pad, item, ["pad", String(i)]));
     }
   }

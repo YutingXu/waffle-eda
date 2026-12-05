@@ -25,6 +25,7 @@ globalThis.WafflePolygonPour=(()=>{
   const now=()=>globalThis.performance?.now?.()??Date.now();
   const own=(o,k)=>o!=null&&Object.prototype.hasOwnProperty.call(o,k);
   const finite=Number.isFinite;
+  const partFp=(def,item)=>globalThis.Waffle?.resolveFootprint?Waffle.resolveFootprint(def,item):def?.footprint;
 
   // ---------------------------------------------------------------- layers
   const appearance=()=>globalThis.WafflePCBAppearance;
@@ -1976,7 +1977,7 @@ globalThis.WafflePolygonPour=(()=>{
     }
     for(const i of doc.items||[]){
       if(i.kind!=="part")continue;
-      const def=defs?.get?.(i.def),fp=def?.footprint;if(!fp)continue;
+      const def=defs?.get?.(i.def),fp=partFp(def,i);if(!fp)continue;
       const counts=new Map();
       for(const p of fp.pads||[]){const n=own(i.pinNets,p.number)?i.pinNets[p.number]:p.net||"";if(n)counts.set(n,(counts.get(n)||0)+1);}
       for(const [n,c] of counts){let l=onNet.get(n);if(!l)onNet.set(n,l=[]);l.push({part:i,def,fp,count:c,net:n});}
@@ -2089,7 +2090,7 @@ globalThis.WafflePolygonPour=(()=>{
       if(i.kind==="via")take(i,null,i.id,0);
       else if(i.kind==="pad")take(i,null,i.id,0);
       else if(i.kind==="part"){
-        const def=defs?.get?.(i.def),fp=def?.footprint;if(!fp)continue;
+        const def=defs?.get?.(i.def),fp=partFp(def,i);if(!fp)continue;
         (fp.pads||[]).forEach((p,j)=>take({...p,kind:p.kind==="via"?"via":"pad",w:p.w||p.diameter,h:p.h||p.diameter},i,i.id,"pad"+j,j,fp,def));
       }
     }
@@ -2461,7 +2462,7 @@ globalThis.WafflePolygonPour=(()=>{
         // meet the copper: it connects by its own rule too.
         let d=decided.get(key);
         if(!d&&connect){
-          const fp=parent?defs?.get?.(parent.def)?.footprint:null,o=connectTarget(P,p,parent,link[0],link[1],index,fp,parent?defs?.get?.(parent.def):undefined,null);
+          const def=parent?defs?.get?.(parent.def):undefined,fp=parent?partFp(def,parent):null,o=connectTarget(P,p,parent,link[0],link[1],index,fp,def,null);
           if(o){d=connect.decide(o);decided.set(key,d);}
         }
         d||={style:isVia?"direct":"relief",spokeWidth:P.reliefConductorWidth,entries:P.reliefEntries,angle:P.reliefAngle,airGap:P.reliefAirGap};
@@ -2492,7 +2493,7 @@ globalThis.WafflePolygonPour=(()=>{
       if(options.slices&&++tick%SLICE_CHUNK===0)yield;
       const id=i.id;cur=id;
       const old=previous?.sources.get(id),def=sourceRecords&&i.kind==="part"?defs?.get?.(i.def):null;
-      const footprint=def?.footprint,decision=sourceDecisions?.has(id)?JSON.stringify(sourceDecisions.get(id)):null;
+      const footprint=partFp(def,i),decision=sourceDecisions?.has(id)?JSON.stringify(sourceDecisions.get(id)):null;
       if(old&&!sourceRecords.has(id)&&old.item===i&&old.def===def&&old.footprint===footprint&&old.decision===decision&&!area.changedItems.has(id)){
         const base=anchors.length;
         for(const s of old.shapes){include(s.areaBox);shapes.push(s);if(gatherScale!=null)collect(s.areaInteger,s);}
@@ -2519,7 +2520,7 @@ globalThis.WafflePolygonPour=(()=>{
           break;
         }
         case "part":{
-          const fp=defs?.get?.(i.def)?.footprint;if(!fp)break;
+          const fp=partFp(defs?.get?.(i.def),i);if(!fp)break;
           (fp.pads||[]).forEach((p,j)=>pad({...p,kind:p.kind==="via"?"via":"pad",w:p.w||p.diameter,h:p.h||p.diameter},i,[id,"pad"+j],j));
           (fp.shapes||[]).forEach((s,j)=>{
             const l=s.layer||(s.style==="package"?"Mechanical":s.style==="silk"?"Silk":i.layer||"Top");
@@ -4072,7 +4073,7 @@ globalThis.WafflePolygonPour=(()=>{
     const points=i.kind==="polygon"?outlineOf(i):i.points;
     if(Array.isArray(points)&&points.length)return pathBox(i,points,(+i.width||0)/2)||[Infinity,Infinity,-Infinity,-Infinity];
     if(i.kind==="part"){
-      const fp=defs?.get?.(i.def)?.footprint,pts=[];
+      const fp=partFp(defs?.get?.(i.def),i),pts=[];
       for(const p of fp?.pads||[]){const s=landExtent(p)*.75;const c=world(+p.x||0,+p.y||0,i);pts.push(c[0]-s,c[1]-s,c[0]+s,c[1]+s);}
       for(const s of fp?.shapes||[]){
         const q=s.points||(finite(s.x)?[[s.x,s.y]]:[]),m=(+s.r||0)+(+s.width||0)+(s.kind==="text"?(String(s.text||"").length+1)*(+s.size||1):0);
@@ -4107,7 +4108,7 @@ globalThis.WafflePolygonPour=(()=>{
     return true;
   }
   function fpWords(fps,defs,i,projectPrecision){
-    const g=defs?.get?.(i.def)?.footprint;
+    const g=partFp(defs?.get?.(i.def),i);
     if (!fps.has(g)) {
       const q = fastHasher(projectPrecision);
       // Native row identities are for record links and do not change copper geometry.
@@ -4424,7 +4425,7 @@ globalThis.WafflePolygonPour=(()=>{
   function reuseInput(rc,p,P,key){
     const e=reuseEntry(rc.doc,p.id);
     if(!e||e.key!==key||rc.seq==null||e.seq==null||e.outer!==rc.outer)return null;
-    for(let k=0;k<e.lib.length;k+=3){const def=rc.defs?.get?.(e.lib[k]);if(def!==e.lib[k+1]||def?.footprint!==e.lib[k+2])return null;}
+    for(let k=0;k<e.lib.length;k+=4){const def=rc.defs?.get?.(e.lib[k]);if(def!==e.lib[k+1]||partFp(def,{footprintName:e.lib[k+3]})!==e.lib[k+2])return null;}
     const ch=changesSince(rc,e.seq);if(!ch.ids)return null;
     const probe=[];
     for(const id of ch.ids){
@@ -4449,7 +4450,7 @@ globalThis.WafflePolygonPour=(()=>{
     if(old?.spec&&old.regions!==x.regions)specWaste(old);
     // The library entries of contributing parts, by reference (a library swapped outside the undo store).
     if(!rc.byId||rc.byId.n!==rc.doc.items.length){rc.byId=new Map();rc.byId.n=rc.doc.items.length;for(const i of rc.doc.items)rc.byId.set(i.id,i);}
-    const lib=[];for(const cid of x.contrib){const i=rc.byId.get(cid);if(i?.kind==="part"){const def=rc.defs?.get?.(i.def);lib.push(i.def,def,def?.footprint);}}
+    const lib=[];for(const cid of x.contrib){const i=rc.byId.get(cid);if(i?.kind==="part"){const def=rc.defs?.get?.(i.def);lib.push(i.def,def,partFp(def,i),i.footprintName||"");}}
     const e={id:p.id,doc:rc.doc,key:x.key,seq:x.seq,outer:rc.outer,contrib:x.contrib,hash1:x.hash1,job:x.job,solved1:x.solved1,earlier:x.earlier,
       regions:x.regions,stats:x.stats,lib,saved:x.regions.map(r=>[dataKey(r),r.links,r.arcs,r.bounds]),
       spec:spec&&x.solved?true:old?.spec&&old.regions===x.regions?old.spec:false};
@@ -5858,7 +5859,7 @@ globalThis.WafflePolygonPour=(()=>{
       else if(i.kind==="via")pad(i,null,[i.id,0]);
       else if(i.kind==="pad")pad(i,null,[i.id,0]);
       else if(i.kind==="part"){
-        const fp=defs?.get?.(i.def)?.footprint;if(!fp)continue;
+        const fp=partFp(defs?.get?.(i.def),i);if(!fp)continue;
         (fp.pads||[]).forEach((p,j)=>pad({...p,kind:p.kind==="via"?"via":"pad",w:p.w||p.diameter,h:p.h||p.diameter},i,[i.id,"pad"+j]));
         (fp.shapes||[]).forEach((s,j)=>{if(s.kind==="path"&&!s.cutout&&!s.keepout)path(s,s.net,[i.id,"shape"+j],i);});
       }
@@ -6964,11 +6965,11 @@ globalThis.WafflePolygonPour=(()=>{
       gx0,gy0,TS,cols:Math.max(1,Math.ceil((gx1-gx0)/TS)),rows:Math.max(1,Math.ceil((gy1-gy0)/TS)),pack:packJob(job)};
   }
   // What an item contributes to a pour, compared field by field (references first).
-  const PRINT_FIELDS=[...new Set(["kind","x","y","angle","points","w","h","width","diameter","drill","shape","layer","fromLayer","toLayer","plated","net","pinNets","closed","fill","size","text","keepout","keepoutRestrictions","cutout","stackMode","padStack","backdrill","tent","ipc4761","def","sourcePour","r","style","pourIndex"])];
+  const PRINT_FIELDS=[...new Set(["kind","x","y","angle","points","w","h","width","diameter","drill","shape","layer","fromLayer","toLayer","plated","net","pinNets","closed","fill","size","text","keepout","keepoutRestrictions","cutout","stackMode","padStack","backdrill","tent","ipc4761","def","footprintName","sourcePour","r","style","pourIndex"])];
   const fpPrints=new WeakMap();
   function fpPrint(defs,i){
     if(i.kind!=="part")return null;
-    const def=defs?.get?.(i.def),fp=def?.footprint;if(!fp)return null;
+    const def=defs?.get?.(i.def),fp=partFp(def,i);if(!fp)return null;
     const old=fpPrints.get(fp);
     if(old&&old.pads===fp.pads&&old.shapes===fp.shapes&&old.name===fp.name&&old.defName===def.name&&old.value===def.value&&old.footprintName===def.footprintName)return old.hash;
     const h=fastHasher();h.value(fp.pads||[]);h.value(fp.shapes||[]);h.value([fp.name,def.name,def.value,def.footprintName]);
@@ -6979,7 +6980,7 @@ globalThis.WafflePolygonPour=(()=>{
     track:["kind","points","width","layer","net","fill","closed","keepout","sourcePour"],
     via:["kind","x","y","diameter","drill","layer","fromLayer","toLayer","net","plated","stackMode","padStack","backdrill","tent","ipc4761"],
     pad:["kind","x","y","w","h","diameter","angle","shape","drill","layer","fromLayer","toLayer","net","plated","stackMode","padStack","backdrill"],
-    part:["kind","x","y","angle","def","pinNets","layer","ref","value"],
+    part:["kind","x","y","angle","def","footprintName","pinNets","layer","ref","value"],
     label:["kind","x","y","angle","size","text","layer"],
     polygon:["kind","points","outline","layer","cutout"]};
   KIND_FIELDS.graphic=KIND_FIELDS.track;
@@ -7655,7 +7656,7 @@ globalThis.WafflePolygonPour=(()=>{
   function copperLayers(doc,defs){
     const names=new Set(["Top","Bottom"]);
     const take=i=>{for(const l of [i?.layer,i?.fromLayer,i?.toLayer])if(COPPER.test(l||""))names.add(l);};
-    for(const i of doc.items||[]){take(i);if(i.kind==="part"){const fp=defs?.get?.(i.def)?.footprint;fp?.pads?.forEach(take);fp?.shapes?.forEach(take);}}
+    for(const i of doc.items||[]){take(i);if(i.kind==="part"){const fp=partFp(defs?.get?.(i.def),i);fp?.pads?.forEach(take);fp?.shapes?.forEach(take);}}
     const {index}=appearance();
     return [...names].sort((a,b)=>index(a)-index(b));
   }
@@ -7673,7 +7674,7 @@ globalThis.WafflePolygonPour=(()=>{
     const pads=new Map();
     for(const i of doc.items||[]){
       if(i.kind!=="part")continue;
-      const fp=defs?.get?.(i.def)?.footprint;
+      const fp=partFp(defs?.get?.(i.def),i);
       for(const p of fp?.pads||[]){const n=own(i.pinNets||{},p.number)?i.pinNets[p.number]:p.net||"";if(n)pads.set(n,(pads.get(n)||0)+1);}
     }
     for(const i of doc.items||[])if(i.net&&!pads.has(i.net))pads.set(i.net,0);

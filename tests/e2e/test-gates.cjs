@@ -9,6 +9,7 @@
 const assert = require("node:assert/strict");
 const {execFileSync} = require("node:child_process");
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 
 const ROOT = path.resolve(__dirname, "../..");
@@ -293,6 +294,34 @@ assert run.mutation_coverage({"a": 2, "b": 0}, subset=True) == 0
 assert run.mutation_coverage({"a": 0, "b": 0}, subset=True) == 1
 `;
   execFileSync(process.env.WAFFLE_PYTHON || "python3", ["-B", "-c", pyScript], {encoding: "utf8"});
+}
+
+// 5. census.cjs --tier full selects and runs cached corpus SchDocs
+{
+  const {cachedCorpusFixtures} = require("./census.cjs");
+  const tmpCache = fs.mkdtempSync(path.join(os.tmpdir(), "waffle-census-full-"));
+  const jsonOut = path.join(tmpCache, "report.json");
+  try {
+    const schFixtures = cachedCorpusFixtures("altium-sch", {tier: "full", cacheDir: tmpCache});
+    const pidp = schFixtures.find(f => f.id === "pidp11-io-expander");
+    assert.ok(pidp && pidp.absFiles.length === 1 && /PiDP11IOExpander\.SchDoc$/i.test(pidp.absFiles[0]));
+    fs.mkdirSync(path.dirname(pidp.absFiles[0]), {recursive: true});
+    fs.copyFileSync(path.join(ROOT, "tests/fixtures/altium/pidp11-io-expander/PiDP11IOExpander.SchDoc"), pidp.absFiles[0]);
+    const stdout = execFileSync(process.execPath, [
+      path.join(__dirname, "census.cjs"),
+      "--tier", "full",
+      "--cache", tmpCache,
+      "--json", jsonOut,
+      "--only", "altium-sch",
+    ], {encoding: "utf8"});
+    assert.match(stdout, /ok\s+altium-sch pidp11-io-expander\b/);
+    assert.match(stdout, /SKIP\s+altium-sch snes-tap\b/);
+    const reports = JSON.parse(fs.readFileSync(jsonOut, "utf8"));
+    const ran = reports.find(r => r.format === "altium-sch" && r.id === "pidp11-io-expander");
+    assert.ok(ran && ran.results.every(r => !r.gating || r.pass), "cached corpus pidp11-io-expander SchDoc passes full-tier census");
+  } finally {
+    fs.rmSync(tmpCache, {recursive: true, force: true});
+  }
 }
 
 console.log("test-gates: ok");

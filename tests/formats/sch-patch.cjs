@@ -41,7 +41,10 @@ const valueRecord=split(result)[4].toString("latin1");assert.match(valueRecord,/
 const output=parsed(new Map([["fileheader",result]])),p=output.documents[0].items.find(i=>i.kind==="part");assert.equal(p.ref,"R9");assert.equal(p.value,"47 kΩ");
 assert.ok(Math.abs(p.x-geometry.x)<1.3e-6);assert.ok(Math.abs(p.y-geometry.y)<1.3e-6);assert.equal(output.documents[0].items.filter(i=>i.text==="OUTPUT").length,1);
 assert.deepEqual(output.library[0].symbol,parsed(source).library[0].symbol);
-assert.throws(()=>WaffleSchPatch.plan(source,[changed(part,{angle:90})]),/angle/);
+const rotated=WaffleSchPatch.plan(source,[changed(part,{angle:90})]);
+const rotDoc=parsed(new Map([...source,...rotated.replacements])).documents[0];
+assert.equal(rotDoc.items.find(i=>i.kind==="part").angle,90);
+assert.throws(()=>WaffleSchPatch.plan(source,[changed(part,{angle:45})]),/non-cardinal/);
 assert.throws(()=>WaffleSchPatch.plan(source,[changed(part,{value:"bad|field"})]),/literal/);
 const longer=WaffleSchPatch.plan(source,[changed(wire,{points:[[0,0],[1,2],[2,2]]})]);
 const expanded=parsed(new Map([...source,...longer.replacements])).documents[0].items.find(i=>i.kind==='wire');assert.equal(expanded.points.length,3);

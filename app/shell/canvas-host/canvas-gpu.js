@@ -979,7 +979,7 @@ void main(){
     };
     let dep = false;
     if (i.kind === "part") {
-      const def = PCB.readDefinition(S.defs,i.def,S.cache.doc), fp = def?.footprint;
+      const def = PCB.readDefinition(S.defs,i.def,S.cache.doc,i), fp = def?.footprint;
       if (!fp) return out;
       const {angle:a,at:tf,mirror} = PCB.footprintPlacement(i);
       for (const group of PCB.footprintLayers(i, fp)) {

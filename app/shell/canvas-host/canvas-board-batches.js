@@ -28,7 +28,7 @@ globalThis.WaffleCanvasBoardBatches = { create({A,PCB,T,chosen,netInk,boardLayer
       return geom?{box,kind:"p",geom}:null;
     }
     if(i.kind!=="part")return null;
-    const fp=PCB.readDefinition(defs,i.def,doc)?.footprint;
+    const fp=PCB.readDefinition(defs,i.def,doc,i)?.footprint;
     if(!fp)return null;
     const info={box,kind:"part",groups:[],texts:[],maxText:0,pads:[],maxPad:0,nets:new Set()};
     for(const group of PCB.footprintLayers(i,fp)){

@@ -76,14 +76,25 @@ globalThis.WafflePaletteActions = (() => {
     if (!item) return;
     host.setTool("select"); host.select([item.id]); host.canvas().focus(); return item;
   }
+  const primaryDef = (def, defs) => def?.mirrorOf && defs?.get ? defs.get(def.mirrorOf) || def : def;
+  const isPlaceableDef = (def, defs) => {
+    const p = primaryDef(def, defs);
+    return globalThis.WaffleLibraryStore?.isPlaceable ? WaffleLibraryStore.isPlaceable(p) : String(p?.state || "").trim().toLowerCase() !== "obsolete";
+  };
+  const obsoleteMessage = (def, defs) => {
+    const p = primaryDef(def, defs);
+    return globalThis.WaffleLibraryStore?.obsoleteMessage ? WaffleLibraryStore.obsoleteMessage(p) : (p?.name || p?.id || "This component") + " is marked obsolete and cannot be placed. Replace it with another component or change its lifecycle state.";
+  };
   async function placeLibrary(def, request, value) {
     const ctx = request.context, {host} = ctx, source = request.library;
+    if (!isPlaceableDef(def, host.defs?.())) throw Error(obsoleteMessage(def, host.defs?.()));
     const [library, placement] = await Promise.all([source ? need("WaffleLibrary") : null,
       ctx.kind === "schematic" ? need("WaffleSchPlace") : null]);
     // The library panel's source-aware copy operation preserves attribution and family membership.
-    const doc = owner(ctx), project = host.project();
+    const doc = owner(ctx), project = host.project(), defs = host.defs?.();
     if (!["schematic", "pcb"].includes(doc.kind) || !model().geometries(def, doc.kind)) throw Error("This part has no geometry for the active editor.");
-    const saved = source ? project.library.find(d => library.sameLibrary(source, d.libraryRef) && d.libraryRef.id === def.id) : host.defs().get(def.id);
+    const saved = source ? project.library.find(d => library.sameLibrary(source, d.libraryRef) && d.libraryRef.id === def.id) : defs?.get(def.id);
+    if (saved && !isPlaceableDef(saved, defs)) throw Error(obsoleteMessage(saved, defs));
     const at = anchor(ctx);
     return add(ctx, "Place " + (def.name || "component"), () => {
       if (saved) def = saved;
@@ -388,9 +399,10 @@ globalThis.WafflePaletteActions = (() => {
     const rec = t.type === "library" ? index?.get(entry.key) : null;
     const def = item ? defs.get(item.def) : rec?.def || defs.get(t.id) || G.WaffleCatalogue?.get?.(t.id, {project});
     if (!def) return [];
-    if ((ctx.kind === "pcb" || ctx.kind === "schematic") && (projected(ctx, def) || projected(ctx, def.stub || {})))
+    if ((ctx.kind === "pcb" || ctx.kind === "schematic") && isPlaceableDef(def, defs) && (projected(ctx, def) || projected(ctx, def.stub || {})))
       include("place", ctx.kind === "pcb" ? "Place Footprint" : "Place Component", async () => {
         const loaded = def.stub && rec?.library ? await (await need("WaffleLibrarySources")).load(rec.library, def.id) : def;
+        if (!isPlaceableDef(loaded, h.defs?.())) throw Error(obsoleteMessage(loaded, h.defs?.()));
         return placeLibrary(loaded, {...request, library:rec?.library, part:item}, item?.value);
       });
     const P = model().partParameters, parameters = P.parameters(item, def);
