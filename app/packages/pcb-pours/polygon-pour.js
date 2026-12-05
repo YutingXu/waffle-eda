@@ -2100,6 +2100,18 @@ globalThis.WafflePolygonPour=(()=>{
       const holes=isl.holes.map(h=>{area+=area2(h.ring);return h.ring;});
       return {ring,holes,linked:isl.links.length>0,area:area/2,box,sides,kept:true};
     }
+    // A tile's pieces. They keep rings only, and the engine gives a solution's rings as views of one
+    // buffer that holds its edge tags too: the kept rings go into one buffer of their own for the tile.
+    function tilePieces(islands,b){
+      const pieces=islands.map(i=>tilePiece(i,b));
+      let n=0,views=false;
+      for(const p of pieces){n+=p.ring.length;if(p.ring.byteLength!==p.ring.buffer.byteLength)views=true;for(const h of p.holes)n+=h.length;}
+      if(!views)return pieces;
+      const data=new Int32Array(n);let o=0;
+      const take=r=>{data.set(r,o);const v=data.subarray(o,o+r.length);o+=r.length;return v;};
+      for(const p of pieces){p.ring=take(p.ring);p.holes=p.holes.map(take);}
+      return pieces;
+    }
     // A shape far larger than the tile, as the tile needs it: on each side of the tile's box (grown by
     // THIN_MARGIN), a run of vertices beyond that side keeps its first and last vertex. The edges
     // that enter the box are the shape's own (a seam crossing is the same point in both tiles), the
@@ -2158,7 +2170,7 @@ globalThis.WafflePolygonPour=(()=>{
       if(ac){let w=0;for(const e of ac)if(!e.dead){ac[w++]=e;if(meets(e.box,b))anchors.push(e.ring);}ac.length=w;}
       const r=core.solve({shapes,K:s.K,hasBoard:s.hasBoard,anchors,removeDead:false,minArea:0,minSize:0},cache);
       s.stats.edges=(s.stats.edges||0)+(r.stats.edges||0);s.stats.shapes=(s.stats.shapes||0)+shapes.length;
-      return {pieces:r.islands.map(i=>tilePiece(i,b))};
+      return {pieces:tilePieces(r.islands,b)};
     }
     function overlaps(a,b){
       for(let i=0;i<a.length;i+=2)for(let j=0;j<b.length;j+=2)if(Math.min(a[i+1],b[j+1])>Math.max(a[i],b[j]))return true;
@@ -6083,7 +6095,8 @@ globalThis.WafflePolygonPour=(()=>{
   // `islands` (a solution's) with what `previous` (the islands the pour's last solution finished with)
   // already holds, by content: an island with the same rings, edge tags and other fields is the
   // previous island; otherwise a ring or tag array with the same content is the previous array, in a
-  // new island record. Nothing given is changed. Returns the list.
+  // new island record. Nothing given is changed. Returns the list. A ring it returns that is not a
+  // previous one owns its buffer (alone): the list holds nothing of the buffer the solution came in.
   function sameIslands(islands,previous){
     if(!previous?.length||!islands.length)return islands;
     const same=(a,b)=>{if(a===b)return true;if(!a||!b||a.length!==b.length)return false;for(let i=0;i<a.length;i++)if(a[i]!==b[i])return false;return true;};
@@ -6115,13 +6128,23 @@ globalThis.WafflePolygonPour=(()=>{
         for(let q=0;all&&q<keys.length;q++){const key=keys[q];if(key!=="ring"&&key!=="tags"&&key!=="holes")all=equal(isl[key],o[key]);}
       }
       if(all)out[i]=o;
-      else if(!any)out[i]=isl;
+      else if(!any)out[i]=aloneIsland(isl);
       else{
         const t=twin[first];
-        out[i]={...isl,ring:t?t.ring:isl.ring,tags:t?t.tags:isl.tags,holes:isl.holes.map((h,q)=>{const u=twin[first+1+q];return u?{...h,ring:u.ring,tags:u.tags}:h;})};
+        out[i]={...isl,ring:t?t.ring:alone(isl.ring),tags:t?t.tags:alone(isl.tags),holes:isl.holes.map((h,q)=>{const u=twin[first+1+q];return u?{...h,ring:u.ring,tags:u.tags}:aloneRing(h);})};
       }
     }
     return out;
+  }
+  // A ring or tag array that is a view of a larger buffer (the engine gives a solution's rings as
+  // views of one copy of its output), as an array of its own: what is kept of a solution that is
+  // otherwise dropped must not hold the whole of it. An array that owns its buffer is itself.
+  const alone=a=>a&&a.buffer&&a.byteLength!==a.buffer.byteLength?a.slice():a;
+  const aloneRing=h=>{const ring=alone(h.ring),tags=alone(h.tags);return ring===h.ring&&tags===h.tags?h:{...h,ring,tags};};
+  function aloneIsland(isl){
+    const outer=aloneRing(isl);let same=outer===isl;
+    const holes=isl.holes.map(h=>{const x=aloneRing(h);if(x!==h)same=false;return x;});
+    return same?isl:{...outer,holes};
   }
   // One pour: stage 1 (reused by the input key or the task hash, else solved), then once the pours
   // it depends on are done, stage 2 (reused when stage 1 and the earlier copper it clears are the
@@ -6426,18 +6449,20 @@ globalThis.WafflePolygonPour=(()=>{
   // A task with previewOpts (Repour All with the progress display) first posts the display-only
   // preview (pour-preview.js, when it was loaded before the workers started) as a progress message.
   const solveSource=()=>'"use strict";'+(globalThis.WaffleEngine?.workerSource?.()||"")+(globalThis.WafflePourPreview?.source?.()||"")+'const PourCore='+PourCore.toString()+';const C=PourCore();\n'+
-    'const bufs=r=>{const tr=[];for(const i of r.islands){tr.push(i.ring.buffer,i.tags.buffer);for(const h of i.holes)tr.push(h.ring.buffer,h.tags.buffer);}return tr;};\n'+
+    'const bufs=r=>{const tr=[],seen=new Set();let last=null;const add=b=>{if(b!==last&&!seen.has(b)){seen.add(b);tr.push(b);}last=b;};for(const i of r.islands){add(i.ring.buffer);add(i.tags.buffer);for(const h of i.holes){add(h.ring.buffer);add(h.tags.buffer);}}return tr;};\n'+
     'onmessage=e=>{const id=e.data.id;try{const task=e.data.task;'+
     'if(task.groups||task.componentMode){const r=C.solvePiece(task);postMessage({id,result:r},!r?[]:r.edges?[r.edges.buffer]:bufs(r));return;}'+
     'if(task.previewOpts&&typeof PourPreview==="function"){try{const p=PourPreview().solve(task,{...task.previewOpts,core:C});postMessage({id,progress:p},bufs(p));}catch{/* no preview */}}'+
     'if(task.previewOnly){postMessage({id,result:null});return;}const r=C.solve(task);postMessage({id,result:r},r?bufs(r):[]);}catch(err){postMessage({id,error:String(err&&err.message||err)});}};';
+  // (bufs: the buffers of a solution's rings, each once. The engine gives a solution's rings as views
+  // of one buffer; the JS core gives each ring its own.)
   // A solve worker of the live refill (live-pour-worker.js): the same core, with each pour's solved
   // components kept between its solves (key: the pour and stage; C.solve's content cache; only
   // stage 1 looks for places that prove a component needs the snap round, findWitnesses), so the
   // refill worker can hand every stale pour's solve to the worker that knows the pour. {keep: ids}
   // drops the components of pours not named.
   const stickySolveSource=()=>'"use strict";'+(globalThis.WaffleEngine?.workerSource?.()||"")+'const PourCore='+PourCore.toString()+';const C=PourCore();\n'+
-    'const bufs=r=>{const tr=[];for(const i of r.islands){tr.push(i.ring.buffer,i.tags.buffer);for(const h of i.holes)tr.push(h.ring.buffer,h.tags.buffer);}return tr;};\n'+
+    'const bufs=r=>{const tr=[],seen=new Set();let last=null;const add=b=>{if(b!==last&&!seen.has(b)){seen.add(b);tr.push(b);}last=b;};for(const i of r.islands){add(i.ring.buffer);add(i.tags.buffer);for(const h of i.holes){add(h.ring.buffer);add(h.tags.buffer);}}return tr;};\n'+
     'const kept=new Map();\n'+
     'onmessage=e=>{const m=e.data;if(m.keep){const keep=new Set(m.keep);for(const k of [...kept.keys()])if(!keep.has(k.slice(0,k.lastIndexOf(":"))))kept.delete(k);return;}'+
     'const id=m.id;try{const task=m.task;'+
@@ -9852,5 +9877,5 @@ globalThis.WafflePolygonPour=(()=>{
     signature: (doc,defs,project,rules) => WafflePCBPours.signature(doc,defs,project,false,rules),
     copperBases,adoptSourceCopper,adoptRuleTransition,needsScopeTrace,polygonSignatureSteps,polygonSignatures,rings,encode,protectStoredLands,svgPath,fromAltium,polygons,adopt,adoptAsync,pendingPlanes,linkStored,repourOne,
     boolean:booleanMm,union,difference,intersection,open,defaultNet,
-    mainSolve,_internal:{heldRules,signedKept,signRows,followRows,takeRow,followedRows,signFollowed,fastHasher,areaArcValues,areaSameArcs,stickySolveSource,repourParallel,itemsByLayer,keepRefillWorker,narrowScopes,scopeTable,scopeTouched,mirrorBoard,forwardMarkPrerequisites,MAIN,interacting,liveWorkerSteps,yieldTurn,scopedWorkerSnapshot,itemBox,pool:solvePool,discTemplate,morphOf,rounded,overlayInt,pointInRing,area2,core:CORE,prepare,prepareSteps,finish,finishSteps,PourCore,PourTiles,offsetRing,jobWords,clipRing,stage2Steps,finalize,solveStages,CLIP_MM}});
+    mainSolve,_internal:{heldRules,signedKept,sameIslands,signRows,followRows,takeRow,followedRows,signFollowed,fastHasher,areaArcValues,areaSameArcs,stickySolveSource,repourParallel,itemsByLayer,keepRefillWorker,narrowScopes,scopeTable,scopeTouched,mirrorBoard,forwardMarkPrerequisites,MAIN,interacting,liveWorkerSteps,yieldTurn,scopedWorkerSnapshot,itemBox,pool:solvePool,discTemplate,morphOf,rounded,overlayInt,pointInRing,area2,core:CORE,prepare,prepareSteps,finish,finishSteps,PourCore,PourTiles,offsetRing,jobWords,clipRing,stage2Steps,finalize,solveStages,CLIP_MM}});
 })();

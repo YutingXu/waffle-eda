@@ -247,10 +247,17 @@ function createWaffleEngine(kind, base64, mode = "auto", asyncCompile = false) {
         return parts;
       }
       const st = u32(api.out_u32(0), 9);
-      const ring = () => ({ring: ints(), tags: ints()});
+      // The rings and edge tags of a solution are views of one copy of the output: a pour has
+      // thousands of rings, and a copy and a buffer for each costs more than the solution's own
+      // bytes (to make here, and to hand to another thread). A holder that keeps a few rings of a
+      // solution and drops the rest copies those out (polygon-pour.js sameIslands).
+      const whole = out.slice();
+      const view = () => { const n = whole[at++], r = whole.subarray(at, at + n); at += n; return r; };
+      const ring = () => ({ring: view(), tags: view()});
       const islands = [];
       for (let n = out[at++]; n > 0; n--) {
-        const r = ring(), links = Array.from(ints()), holes = [];
+        const r = ring(), links = new Array(out[at++]), holes = [];
+        for (let q = 0; q < links.length; q++) links[q] = out[at++];
         for (let h = out[at++]; h > 0; h--) holes.push(ring());
         islands.push({ring: r.ring, tags: r.tags, links, holes});
       }
